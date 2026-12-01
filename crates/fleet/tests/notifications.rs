@@ -231,11 +231,34 @@ fn embedded_bundle_keeps_its_signature_icon_sounds_and_literal_payload_after_ins
         value,
         serde_json::json!({"title":"Question for you","subtitle":"équipe · sujet","body":"-body\n\"literal\"","sound":"Glass.aiff"})
     );
-    let invalid = Command::new(&binary)
-        .args(["--validate", "t", "s", "b", "invalid"])
-        .status()
-        .expect("invalid payload");
-    assert_eq!(invalid.code(), Some(2));
+    let linked = Command::new(&binary)
+        .args([
+            "--validate",
+            "t",
+            "s",
+            "b",
+            "done",
+            "https://github.com/o/r/pull/7",
+        ])
+        .output()
+        .expect("validate a link");
+    assert!(linked.status.success());
+    let value: serde_json::Value = serde_json::from_slice(&linked.stdout).expect("linked payload");
+    assert_eq!(value["url"], "https://github.com/o/r/pull/7");
+    for (sound, link) in [
+        ("invalid", None),
+        ("done", Some("http://github.com/o/r/pull/7")),
+        ("done", Some("file:///etc/passwd")),
+        ("done", Some("https://")),
+        ("done", Some("")),
+    ] {
+        let invalid = Command::new(&binary)
+            .args(["--validate", "t", "s", "b", sound])
+            .args(link)
+            .status()
+            .expect("invalid payload");
+        assert_eq!(invalid.code(), Some(2), "{sound} {link:?}");
+    }
     assert_eq!(
         fs::metadata(&binary)
             .expect("metadata")

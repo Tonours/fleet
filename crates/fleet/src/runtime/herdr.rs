@@ -524,7 +524,7 @@ impl HerdrCli {
         body: &str,
         sound: Sound,
     ) -> Result<(), RuntimeError> {
-        self.notification_show_with_heading(title, body, sound, None)
+        self.notification_show_with_heading(title, body, sound, None, None)
             .await
     }
 
@@ -534,6 +534,7 @@ impl HerdrCli {
         body: &str,
         sound: Sound,
         heading: Option<(&str, &str)>,
+        link: Option<&str>,
     ) -> Result<(), RuntimeError> {
         if let Some(binary) = &self.native_notifier {
             let (headline, subtitle) =
@@ -544,6 +545,7 @@ impl HerdrCli {
                 subtitle,
                 body,
                 sound,
+                link,
                 self.health.clone(),
             )
             .await?
@@ -765,9 +767,10 @@ impl PaneRuntime for HerdrCli {
         body: &'a str,
         sound: Sound,
         heading: Option<(&'a str, &'a str)>,
+        link: Option<&'a str>,
     ) -> LocalFuture<'a, Result<(), RuntimeError>> {
         Box::pin(HerdrCli::notification_show_with_heading(
-            self, title, body, sound, heading,
+            self, title, body, sound, heading, link,
         ))
     }
 

@@ -350,6 +350,7 @@ pub trait PaneRuntime {
         body: &'a str,
         sound: Sound,
         heading: Option<(&'a str, &'a str)>,
+        link: Option<&'a str>,
     ) -> LocalFuture<'a, Result<(), RuntimeError>>;
     fn agent_focus<'a>(&'a self, target: &'a str) -> LocalFuture<'a, Result<(), RuntimeError>>;
     fn pane_report_metadata<'a>(

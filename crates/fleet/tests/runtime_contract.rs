@@ -997,7 +997,13 @@ async fn fake_runtime_with_notifications_disabled_does_not_record_them() {
         .notification_show("Title", "Body", Sound::Request)
         .await;
     let headed = fake
-        .notification_show_with_heading("Title", "Body", Sound::Request, Some(("Fleet", "Agent")))
+        .notification_show_with_heading(
+            "Title",
+            "Body",
+            Sound::Request,
+            Some(("Fleet", "Agent")),
+            None,
+        )
         .await;
     for result in [plain, headed] {
         let error = result.expect_err("notifications disabled must fail");

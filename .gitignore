@@ -1,0 +1,13 @@
+*.sqlite
+*.sqlite-*
+.env
+.env.*
+.workflow/
+target/
+!crates/fleet/tests/fixtures/ts-v23-populated.sqlite
+/bin/
+.DS_Store
+/app/mods/*/*.d.ts
+/app/mods/*/jsconfig.json
+docs/plan/
+docs/research/

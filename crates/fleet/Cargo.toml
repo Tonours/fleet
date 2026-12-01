@@ -1,0 +1,32 @@
+[package]
+name = "fleet"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
+futures-util = { version = "0.3.34", default-features = false, features = ["sink"] }
+jiff = "0.2.38"
+libc = "0.2.191"
+plist = { version = "~1.10.4", features = ["enable_unstable_features_that_may_break_with_minor_version_bumps"] }
+ratatui = { version = "0.30.2", default-features = false, features = ["std", "layout-cache"] }
+regex = "1.13.1"
+rusqlite = { version = "0.40.2", features = ["bundled", "backup"] }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = { version = "1.0.154", features = ["preserve_order", "float_roundtrip"] }
+serde_yaml_ng = "0.10.0"
+sha2 = "0.11.1"
+socket2 = "0.6.5"
+tokio = { version = "1.54.1", features = ["rt", "process", "time", "io-util", "macros", "sync", "signal", "net"] }
+tokio-tungstenite = { version = "0.30.0", default-features = false, features = ["connect", "native-tls"] }
+toml = { version = "1.1.8", features = ["preserve_order"] }
+unicode-normalization = "0.1.26"
+unicode-segmentation = "1.13.3"
+unicode-width = "0.2.2"
+
+[dev-dependencies]
+tempfile = "3.27.0"
+tokio = { version = "1.54.1", features = ["test-util"] }

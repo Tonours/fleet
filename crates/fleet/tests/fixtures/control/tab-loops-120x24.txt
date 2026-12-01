@@ -1,0 +1,24 @@
+ fleet control · up 3d 4h · 12:00:00 · live · you 2
+ 1 Overview  2 Threads 3  3 PRs  [4 Loops 4]  5 Activity  6 Log
+╭─ Loops ──────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+│ › ci       billing failed                                                                                            │
+│            login   running                                                                                           │
+│   wake     login   ci in 4m                                                                                          │
+│   incident billing #14 failed 11:00                                                                                  │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+ 1-6 tabs · j/k move · o open PR · enter decide · i inbox · r refresh · q quit

@@ -1,0 +1,435 @@
+# Slack
+
+With `[slack]` set, the daemon reaches you in a Slack DM, or in a channel you pick. It posts what needs you, your own PRs included, and takes your answers, approvals and rejections from its buttons. You start, pause, resolve and relaunch threads from there, read `topo`, and send anything else to the chief of staff.
+
+Outside the DM, mention `@fleet` in any channel: the chief reads the conversation and answers in its thread, and a mention can start a PR review or an investigation. The daemon connects out to Slack over Socket Mode, so the Mac needs no public URL. The reasons and limits are in [ADR 0020](adr/0020-the-owner-acts-from-a-slack-dm.md).
+
+## Set it up
+
+1. Create the app at [api.slack.com/apps](https://api.slack.com/apps): **Create New App**, **From a manifest**, in your workspace, with this manifest. A workspace that restricts apps may need an admin to approve it.
+
+   ```yaml
+   display_information:
+     name: fleet
+   features:
+     shortcuts:
+       - name: fleet:review
+         type: message
+         callback_id: fleet_review
+         description: Review the GitHub PR in this message
+     bot_user:
+       display_name: fleet
+       always_online: false
+     app_home:
+       messages_tab_enabled: true
+       messages_tab_read_only_enabled: false
+       home_tab_enabled: true
+   oauth_config:
+     scopes:
+       bot:
+         - app_mentions:read
+         - channels:history
+         - chat:write
+         - commands
+         - groups:history
+         - im:history
+         - im:write
+         - reactions:write
+   settings:
+     event_subscriptions:
+       bot_events:
+         - app_home_opened
+         - app_mention
+         - message.groups
+         - message.im
+     interactivity:
+       is_enabled: true
+     org_deploy_enabled: false
+     socket_mode_enabled: true
+     token_rotation_enabled: false
+   ```
+
+2. Install it to the workspace (**Install App**), then copy the **Bot User OAuth Token** (`xoxb-…`).
+3. In **Basic Information**, **App-Level Tokens**, generate a token with the `connections:write` scope and copy it (`xapp-…`).
+4. Store both tokens in the Keychain of the daemon's Mac. `-w` comes last with no value, so `security` prompts for the token and it never lands in your shell history:
+
+   ```sh
+   security add-generic-password -s fleet-slack-bot -a fleet -T /usr/bin/security -w
+   security add-generic-password -s fleet-slack-app -a fleet -T /usr/bin/security -w
+   ```
+
+5. Copy your member ID in Slack (your profile, **⋯**, **Copy member ID**, `U…`), then turn it on in `fleet.toml` and `fleet restart`:
+
+   ```toml
+   [slack]
+   owner = "U0123ABCD"
+   ```
+
+   To use a private channel instead of the DM, invite the bot there (`/invite @fleet` in the channel), copy the channel ID (channel name, **About**, at the bottom, `C…`) and add it:
+
+   ```toml
+   [slack]
+   owner = "U0123ABCD"
+   channel = "C0123WXYZ"
+   ```
+
+   An app already installed needs its manifest updated and **Reinstall to Workspace** for each of these: `groups:history` with `message.groups`, `reactions:write` with the `app_home_opened` event and the Home tab, and `app_mentions:read` and `channels:history` with the `app_mention` event. A workspace that restricts apps may need an admin to approve the new scopes. Without `reactions:write`, fleet logs `slack: reactions need the reactions:write scope; reinstall the app` once and stops reacting until the next restart; everything else works.
+
+6. `fleet status` shows `slack: connected`. Send `topo` to check in the app's **Messages** tab, or `@fleet topo` in the channel.
+
+### Review a PR shared in a human DM
+
+The `fleet:review` message shortcut reviews the PR in a message of a human DM, where Fleet is not a participant. Open the message menu on a message with exactly one GitHub PR (repeated links to the same PR count once) and select `fleet:review`. Fleet reads that message for the URL, never the DM's history.
+
+An existing app needs the message shortcut above and the `commands` bot scope, then **Reinstall to Workspace** if that scope was not granted yet. A workspace admin may need to approve it. Updating the Fleet binary alone does not add the menu action. Typing `fleet:review` in a human DM cannot reach a bot absent from it; use the action. In Fleet's DM or in a mention it receives, the text command uses the same review route.
+
+The first acknowledgement is visible only to you, and Fleet keeps a durable anchor in your DM with the bot. On completion it posts one short public verdict in the selected conversation: status, reviewed commit and PR or review link. Choosing the action authorizes that result for the conversation's participants, a Slack Connect conversation included. The shared-channel mention restrictions still apply. Operational diagnostics and model report text are never published there.
+
+Slack's return URL lasts 30 minutes, and Fleet keeps it only in memory. When it expires, the daemon restarts or Slack refuses the return, the result arrives in your Fleet DM. An action on a threaded reply may return to the parent conversation. An action inside your Fleet DM uses ordinary delivery without an extra return. A review already running is linked, not relaunched, and the linked request keeps its original result delivery.
+
+On messages the bot can access, Fleet adds 👀 while the review is pending, then replaces it with the verdict reaction (✅ or 🏓, or an error status). Each selected message can follow the same review, a distinct message in your Fleet DM included, and Fleet keeps up to 64 source messages per review across restarts. Selecting the same message for a new review transfers its status and clears Fleet's previous verdict reactions; older runs keep their original result delivery. A message joining an active delivery may wait up to a minute for its status. A verdict already available is posted directly, without late eyes. Slack may refuse reactions where the bot lacks access, a DM between humans in particular; the result in your Fleet DM is still delivered.
+
+One route serves every entry: this shortcut, the text command and mention, and
+`fleet review <pr-url>` ([CLI](cli.md#fleet-review-pr-url)), which the chief also
+runs. A PR already followed at the same commit is linked, never reviewed twice,
+whichever entry asked first. A request made with `fleet review` has no Slack channel: Fleet posts nothing for it, but a Slack message that joins it gets the status reactions and a shortcut return.
+
+Slack's [shortcut guide](https://docs.slack.dev/interactivity/implementing-shortcuts/) and [interaction responses](https://docs.slack.dev/interactivity/handling-user-interaction/) describe the mechanism.
+
+> [!WARNING]
+> Anyone who holds your Slack account, or the two tokens, acts as you for what Slack can do: answer, approve and reject. Run `[slack]` on one Mac only: a second daemon with the same app would split the events between them. In a channel, every member reads what the bot posts, args included, though only you can act.
+
+## PR announcement channel
+
+Fleet reads an announcement channel to know which of your PRs are already announced. Invite the bot to the announcement channel and set its ID separately from the notification channel:
+
+```toml
+[slack]
+owner = "U01ABC"
+tech_pr_channel = "C01TECHPR"
+```
+
+Fleet reads recent human messages in that channel, including colleagues' announcements and Slack-formatted GitHub links. Fleet only reads there: it never posts a reaction, a message or a GitHub approval there. The links it finds feed the board's *To announce* group ([Pull requests](board.md#pull-requests)) and the [PR recap](#pr-recap). Only a review you ask for (`fleet:review`, a mention or `fleet review`) marks a message, with 👀 then its verdict.
+
+Discovery starts with the last 30 days (with a one-hour safety margin before source retention), saves its page cursor across restarts, then reads only new messages every two minutes. Backfill processes one page per minute and yields on Slack rate limits. Mappings for older announcements remain while a linked PR is still open. Editing an older announcement is not tracked. Missing `channels:history` (public channels), `groups:history` (private channels), or channel membership leaves discovery pending and logs the cause.
+
+## PR recap
+
+The recap lists the PRs you have not announced yet. At each `recap_at` slot, Fleet posts one message in `slack.channel` (or your DM) listing your PRs that are ready to announce:
+
+```toml
+[slack]
+channel = "C01FLEET"
+tech_pr_channel = "C01TECHPR"
+recap_at = ["09:00", "14:00", "17:00"]
+```
+
+Only the repositories of your watched projects are searched, as for the other PR notices. A PR is listed when, and only when, it is yours, open, not a draft, has a `SUCCESS` check rollup, is `MERGEABLE`, and no stored message of the announcement channel links it. A PR whose mergeability GitHub has not computed (`UNKNOWN`) is waited for up to 10 minutes, then left out with a line saying so. Each entry is a link with its title in plain text. Fleet only knows the channel from 30 days before its first scan, so a PR opened more than 30 days ago carries a note that its announcement may predate that history.
+
+- **Slots**: Monday to Friday in the fleet `timezone`, at most one recap per slot. A slot computes from its time (included) until 30 minutes before its delivery limit (excluded). The limit is the next slot of the day, or 3 hours after the last one. A Mac that wakes inside the window computes then, and one that wakes later waits for the next slot. Nothing is computed on Saturday or Sunday.
+- **Freshness**: a recap is built only from a finished read of the announcement channel that reaches the slot time or later and started less than 5 minutes before, and from a PR search less than 2 minutes old. A PR announced more than 5 minutes before the computation is never listed, a sleeping Mac included; otherwise the pass waits for the next scan. The guarantee stops at the computation: a recap delivered later (after an outage or quiet hours) keeps its list, and its title carries the slot time.
+- **Morning point**: the first recap delivered on a working day starts with what moved since the last slot of the previous working day: your PRs merged or closed (by GitHub's dates), then the open ones approved, with feedback to handle (changes requested, an unresolved review thread or an inline comment) or with red CI. It is read from GitHub at that pass alone; a general comment without a review is not counted. It is posted even when no PR is ready, and not at all when both parts are empty. A later recap the same day has none, unless the earlier one expired without being sent.
+- **Limits**: a message lists at most 20 ready PRs and 10 morning-point lines, then says how many it left out, in one rich-text block. A line says when the merged and closed search failed, or when more PRs are open than Fleet read.
+- **Expiry**: a recap not posted before its delivery limit is never posted, whatever the configuration becomes. A request that left without an answer is reconciled as for any other message. A recap never goes to the announcement channel.
+- **Mute and digest**: a recap is a `report` event, held by `quiet` like any other, and posted after the window only if its limit has not passed. `report` in `mute` or `digest` would capture it as a stale line, so `recap_at` is refused with them.
+
+No model is started and nothing is written on GitHub or in the announcement channel. Without `recap_at`, nothing changes.
+
+## What you get
+
+The daemon checks every minute, like the herdr notifications, and posts each item once.
+
+| Item | Shows | Buttons |
+| --- | --- | --- |
+| A question escalated to you, or open for 15 min without an answer | The question, the escalation, the recommended option or free-text answer and the numbered options | One per option, the recommended one highlighted. Or reply in the message's thread to answer in your own words. The first answer wins. Free-text recommendations appear under `Recommended:`; reply with that text to accept them, or answer from the CLI with `fleet answer-question <id> --key <key>` or `--text <text>`. |
+| A proposal the decider left to you | Tool, summary and the full `args` as code | `Approve` (highlighted), `Reject` (red). A proposal too large to show in full gets only `Reject`: decide it in `fleet control`, or read it with `fleet context --proposal <id>` and decide with `fleet approve <id>` or `fleet reject <id> --reason <reason>`. |
+| An effect whose outcome is unknown | Tool and summary | None: settle it in `fleet control`, or read it with `fleet context --proposal <id>` and settle it with `fleet settle <id> done` or `failed`. |
+| `PR #<n> ready for review` | The PR link and title | `Mark ready for review` on a draft, which runs `gh pr ready`. None otherwise. |
+| `Review feedback on PR #<n>` | Each new review, inline comment or PR comment: who, what, the text cut to 300 characters and a link, 20 at most | `Handle feedback`, or `Thread <slug> handles it.` |
+| `CI failed on PR #<n>` | The failed checks and the head | `Fix CI`, or `Thread <slug> handles it.` |
+| `Merge conflict on PR #<n>` | The PR link and title: GitHub reports it conflicting with its base branch | `Fix conflicts`, or `Thread <slug> handles it.` |
+| `PR #<n> approved by <reviewer>` | The PR link and title, and the commit the reviewer approved | None. |
+| `PR #<n> merged` or `closed` | The PR link and title | None. |
+| `Pane blocked` | The pane and its thread: herdr reports it `blocked` for 5 min | `Resolve`. Answer it in its pane. A pane with no thread gets none. |
+| `Thread idle` | The pane and its thread: herdr reports it idle for 30 min while its thread (not a discussion) is `working`, such as a thread that never pushed to a PR or a rotation that waits on a background shell | `Relaunch` (a [handover](threads.md#hand-a-worker-over)) and `Resolve`. A pane with no thread gets none. |
+| `Thread failed` | The slug, the project and the error | `Relaunch`, `Resolve` |
+| `Thread over budget` | The slug and the project: its panes ran for over 4 h since it started or since its last `Extend` ([Threads](threads.md#time-budget)) | `Extend`, `Resolve` |
+| `Report · <agent> · <trigger>` | The text of a tick of an agent with `slack: true` ([Agents](agents.md#ticks)) | None. |
+| `Report · routines · <routine> failed`, `late` or `recovered` | What happened to a scheduled routine ([Routine alerts](#routine-alerts)) | None. |
+| `Thread <slug>`, with `[slack] progress = true` | The thread's state, branch, PR and its wait, and the number of open questions | `Activity`, `Resolve`, and `Relaunch` when it failed. |
+| `Ticket failed` or `Ticket stuck starting` | The Linear ticket and its note: failed, or `starting` for 10 min | `Relaunch` |
+
+### Review watcher routing and progress
+
+With `[sources] review-watch`, `fleet review <url>` and the Slack shortcut on another author's PR request you as reviewer on GitHub so the review watcher takes it at its next tick (see [review-watch](agents.md#review-watch)). The PR's org must be listed in the watcher's `owners` file, and the watcher must be `ok`; otherwise the reply says why and nothing is requested. The route stores no review row, so no verdict is posted back in the Slack thread; follow the run in `fleet topo` or on the PR. The shortcut's first reply is `Demande reçue. Le suivi est dans ton DM Fleet.`, and the DM carries the route's own reply. `fleet review` refuses your own PR with `pr-review-watch was retired: no dry-run review on your own PR` ([ADR 0038](adr/0038-retire-pr-review-watch.md)).
+
+The *Reviews* group of the board and of `topo` shows active, queued and attention states from `review-watch`, plus Slack worker review requests waiting for a result. Neither a completed run nor a local verdict is a published GitHub approval. See [the board](board.md#what-the-snapshot-carries) for coverage limits.
+
+### Your PRs
+
+With `[binaries] gh`, the daemon reads your open PRs every 2 minutes, in the GitHub repos of your projects' `repos` (in pages of 30, up to 4 pages / 120 PRs, stopping before the next page when fewer than 1000 GraphQL points remain). With `[github] orgs`, only the PRs of those orgs get notices, automation rules and the recap; the repos of other orgs are not searched, and a PR already known outside them closes its open messages as `No longer watched` ([Configuration](configuration.md#fleettoml)). The first pass on a repo only records what it sees, so nothing old is posted. When a pass does not read every open PR (more than 120, low GraphQL budget, or a shifted page count), the PRs it already knows still notify, but one it has not seen yet is recorded the same way until a pass reads them all, and merged or closed PRs wait for a complete pass.
+
+- Your PR is ready when its checks are green and no review thread opened by someone else is unresolved. No posted validator review is needed or read. For a PR of another author, its checks are green, the latest validator review says it conforms (`Passed /validator run`, or `**Spec (…)**: conforms`) and no review thread opened by someone else is unresolved. Only a verdict from a bot, or from a member or collaborator of the repo, counts: anyone else's is plain feedback. A PR from a fork never is. It is posted when it becomes ready: a new green commit on a ready PR posts nothing, a red one going green posts again.
+- Feedback is anything new from someone else than you: a review with a body, an inline comment outside a resolved thread, a comment by a person. A conforming validator review is not feedback. One message per PR per pass gathers it.
+- A live thread on the PR's branch (starting, working, blocked or sleeping) is woken. Its message says `Thread <slug> handles it.`, and closes with `Thread pushed <sha>` once it pushes, or `Thread <state>` once it stops.
+- `Fix conflicts` starts a thread `<repo>-<n>-conflict` the same way, after reading the PR again: it is refused when the PR no longer conflicts, changed head, or comes from a fork, and while another thread holds the branch (the message names it; click again once it is free, only a rule retries on its own). It merges the base branch GitHub reports at that read. See [Automations](automations.md#conflicts).
+- `Handle feedback` and `Fix CI` start a thread `<repo>-<n>-review` or `<repo>-<n>-ci` on the PR's branch (`server-1234-ci`, cut to 30 characters), in the project of the branch's last thread, else the first project that lists the repo. Its task is the feedback, or the failed checks. The worktree tracks `origin/<branch>`, and the start is refused when the branch is checked out elsewhere, unless by a resolved thread whose worktree can be removed like any other, or when it holds local commits that are not on origin. The refusal names a live thread that holds the branch.
+- `Mark ready for review` reads the PR again first, and refuses when it is no longer open, its row is no longer ready, or it has no check, or one that is not green, neutral or skipped. A second start on a PR while one is starting is refused.
+- CI-fix wakes of a thread are capped by the [PR wake breaker](threads.md#breakers): after 5 handoffs on the same failed checks it asks whether to continue, and that question reaches Slack like any other once escalated (or left open for 15 minutes).
+- A human approval counts until GitHub clears it, a later push included ([ADR 0037](adr/0037-an-approval-survives-a-push.md)); it posts `PR #<n> approved by <reviewer>`.
+- When the PR is merged or closed, its open messages close in place, and `PR #<n> merged` (or `closed`) is posted, only for a PR that had a message before.
+
+`Relaunch` on a failed thread [hands it over](threads.md#hand-a-worker-over) to a fresh session, told to read the failure in its handoff note, fix its cause and go on. On a ticket, a failed one goes back to the queue (or to triage when it has none), and one stuck starting adopts its recorded thread. A done relaunch closes the message with `Relaunched`, and a thread that is no longer failed is refused.
+
+`Resolve` first asks `Confirm: resolve thread <slug>` and only `Confirm` resolves, as you, like `fleet thread resolve`. `Cancel` goes back. `Relaunch` on a failed thread is the one above; on an idle one it is a handover as you, with its refusals replied in the message's thread. `Extend` sets the budget start to now. The event closes with `Relaunched`, `Resolved` or `Extended`.
+
+A button you tapped shows `Working on it…` until the item changes. When the action fails, the message's thread says `Not done: <reason>` and the button comes back.
+
+Once the item is decided anywhere, from the CLI, by the decider or from Slack, its message changes to the outcome (`Answered: … · by owner`, `Approved · by interlocutor`, `Approved · by slack · outcome unknown`, `Rejected (style) · by slack`, `Withdrawn`, `Expired`) and loses its buttons.
+
+What each button does:
+
+- An option answers the question as you.
+- `Approve` on a `fleet.remember` proposal approves it at once. On any other tool, including `fleet.config` and `fleet.project`, the message first asks `Confirm: <tool> · <summary>`, and only `Confirm` approves. `Cancel` goes back. A `fleet.config` or `fleet.project` approval restarts the daemon, and when the restart is refused the message's thread says `Not restarted: <reason>`.
+- `Reject` shows the four reasons (`wrong`, `unneeded`, `style`, `other`); one rejects with it.
+- A button of a message that changed since does nothing, and the message is redrawn as it stands.
+- `Answer in my words`, under a question, opens a form with a 3000-character field. It answers only when you submit it, the question is still open and it has not been asked again meanwhile; otherwise the message's thread says `This question is no longer open.`
+
+### Progress
+
+With `[slack] progress = true`, a top-level thread (not a discussion) started in the last 24 hours gets one `Thread <slug>` message. It is edited in place only when what it shows changes, whatever its age once posted, and is closed with `Resolved` when the thread resolves or is gone. A failed thread keeps its message, with `Relaunch` and `Resolve`, and goes on being followed after a relaunch.
+
+`Activity` replies in the message's thread with the last 15 lines of `daemon.log` that name the thread's id, secrets redacted. The lines are the last 15 kept in memory (2000 at most) since the daemon started, so a restart empties them; with none, it says `No activity logged for <slug> since the daemon started.`
+
+### Agent reports
+
+An agent file with `slack: true` ([Configuration](configuration.md#agents)) posts the text of each of its ticks that ends `ok`, as `Report · <agent> · <trigger>`, cut to 3000 characters. It is closed from the start, has no button, can be digested, and never raises a herdr notification.
+
+### Routine alerts
+
+With `[sources] routines` ([Operations](operations.md#the-routines-view)), fleet sends a message about a routine in three cases. It posts as `Report · routines · <routine> <kind>`, with no button.
+
+- `failed`: the latest run of the routine failed or was interrupted. The text gives the routine and its launchd label, how it ended (`failed with exit code <n>`, `was killed by <signal>` or `was interrupted`), when the run started, and the run's summary (200 characters, redacted).
+- `late`: two scheduled runs were missed. The text gives the two slots and the last run. fleet must have seen the state for ten minutes without a gap of more than five minutes between its checks, so a Mac that slept through both slots and ran the routine on waking sends nothing. The ten minutes start again whenever the routine is not seen late in a check: its row is unsettled (the record kept changing), its record cannot be read, the routine is missing from the folder, or it ran in time.
+- `recovered`: a run succeeded after a `failed` or `late` message. The text gives the run's start time.
+
+One incident is open per routine at a time. Nothing else is sent while it is: a second failure, a missed slot after a failure, or a failure after `late` stays silent until a run succeeds. A failure repaired by the next run before fleet looked sends nothing, since fleet reads the latest run only. The state is the latest stored report of the routine, so a restart does not send it again.
+
+Fleet reads `ProgramArguments` from the top-level dictionary of the launchd plist, in XML or binary form. A missing wrapper prefix or a plist Fleet cannot read or parse counts as `unwrapped`.
+
+When you go back to the earlier copy of fleet ([Operations](operations.md#going-back-to-the-earlier-copy)), put the saved `fleet.toml` back without `[sources] routines`: the earlier copy does not know the key. It prunes routine reports its own way and may put an unsent one in a digest. After you return, a routine whose incident had been open for more than 30 days is announced again, a recovery that waited more than 30 days is lost, and a report that went into a digest is sent again as its own message: one repeated message per routine at worst.
+
+- **Order.** A message waits until the earlier message of the same routine has been posted. Routines go in the order their reports were recorded, whatever the clock says. If Slack refuses one, the next of that routine is not tried.
+- **Retention.** A message Slack could not take is sent when Slack is back, whatever its age: the 24-hour limit of other reports does not apply. A routine report is deleted 30 days after it closed, with its Slack post, except the latest report of each routine, which is kept. A message Slack took is never sent again, even after a pruning.
+- **Never in a digest.** A routine alert is always its own message. For that reason `[sources] routines` is refused at load while `report` is in `[slack] mute` or `digest`: change one of the two first.
+- **Quiet hours apply.** An alert recorded in the quiet window waits for its end, then is posted.
+- A routine report raises no desktop notification.
+
+### Grouped notifications
+
+Notifications share a subject identity across Herdr and Slack: the known root thread, otherwise the exact repository and PR number, otherwise the event subject. Herdr batches pending items of the same subject in one sweep, with the number of events and a bounded preview. Request sounds take precedence over completion sounds. A batch is acknowledged atomically after display; a crash between display and acknowledgement can repeat it.
+
+Slack event cards for the same subject and channel share a thread for 24 hours from the root sending attempt. Every event keeps its own card, metadata and action guards. Replies with action buttons are also broadcast into channels; informational replies stay in the thread. DMs never request a broadcast. Questions, proposals, unknown effects, progress, digests and review results keep their existing roots and routing. Free text under an event thread still follows its existing chief/subscriber routing, so subscribers can receive replies concerning the whole subject. Quiet, mute and digest settings remain Slack-specific.
+
+An event's route and sending claim are stored together before the API call. Ambiguous reply delivery is reconciled in that exact thread after restart, even after the grouping window expires. An uncertain root attempt holds new events for at most 15 minutes; uncertain replies do not hold later events under a confirmed root. An unresolved original item is never blindly reposted. An explicit `thread_not_found` or `message_not_found` response retires the recorded root; the next attempt can create a new root while preserving the original cards in storage. Legacy posts remain independent until a new recorded event root is created. No new Slack permissions are granted by this policy.
+
+### Quiet, mute and digest
+
+```toml
+[slack]
+quiet = "22:00-08:00"
+mute = []
+digest = ["approved", "pr-ready", "feedback", "red", "ended", "idle", "thread", "ticket", "budget", "report"]
+digest_at = ["09:00", "17:00"]
+```
+
+- `quiet` is `HH:MM-HH:MM` in the fleet `timezone`, it may wrap midnight, and its two times differ. During the window new event and progress messages wait, except `blocked`. Escalated questions, proposals left to the owner, unknown effects, `review-failed` and `autofix-stopped` questions post immediately. Verdicts of reviews requested from Slack stay in their request thread and do not wait for quiet hours or a digest. When the window ends, an item still open is posted; one that settled meanwhile is never posted.
+- `mute` never posts the classes it lists. `digest` captures each item of its classes once as a line, when the sweep first sees it (during quiet hours too, and once closed for `ended` and `report`), and posts the lines captured before the latest elapsed `digest_at` slot (`09:00` by default) as one message, once, when none was posted since that time: a Mac that slept through `digest_at` catches up at its first sweep after waking, with all pending lines captured before the latest elapsed slot. Use `digest_at = ["09:00", "17:00"]` for two daily slots in the fleet `timezone`; a single string such as `digest_at = "09:00"` still works, as does a one-element array. Empty arrays, more than two times, duplicate times and invalid `HH:MM` values are refused. The order of the two times does not matter. Each slot posts at most once, only when it has pending lines. A line captured at or after the last slot waits for the next one, including the evening slot on the same day. A report line carries a redacted excerpt of the report's first 150 characters. At most 40 lines are shown, then `<n> more`. Lines are kept over a restart, and a posted line's marker is kept for as long as its event is open, so an item is never captured twice. A class in both lists is muted: `mute` wins over `digest`, `digest` over `quiet`. [Routine alerts](#routine-alerts) are `report` items that neither can hold back: `[sources] routines` is refused while `report` is in either list.
+- The digest classes are `approved`, `pr-ready`, `feedback`, `red`, `conflict`, `ended`, `idle`, `thread`, `ticket`, `budget` and `report`. `question`, `proposal`, `unknown`, `blocked`, `review-failed` and `autofix-stopped` are refused in `mute` and `digest`: they need you (`review-failed` and `autofix-stopped` name escalated questions of the earlier own-PR watcher). Existing escalated questions keep their immediate delivery.
+- `progress` in `quiet` holds new progress messages. In `mute`, none is posted. `progress` cannot be digested: `[slack] digest` refuses it with `"progress" cannot be digested: mute it instead`.
+- An event is checked again when it is sent: a muted class, or a class held by quiet hours at that moment, is dropped and the next sweep decides again.
+
+## Talk to fleet
+
+- In any other channel, see [Mention fleet anywhere](#mention-fleet-anywhere).
+- In the channel, fleet only reads a message that mentions `@fleet`, thread replies included; the mention is dropped from the text. In the DM, a leading `@fleet` is dropped, and a message that starts with a mention of someone else runs nothing.
+- `topo`, or `topo <topic>`, replies in the thread with the content of `fleet topo` laid out for Slack: one block per stage with an emoji per item, the PR of an item as a link, facts and ages in italics (a question's or a failure's fact stays upright), at most 15 items a stage, panes, agents and reviews (the watcher's PRs and the active review requests, each with its stage and head's short SHA, never a request's own text), and the last 5 decisions made for you. After *Needs you* comes the [Pull requests](board.md#pull-requests) section, one block per group, each PR as a link, its title cut at 80 characters and its fact at 40 (the thread and age after it at 70), 10 per group. A block holds 3000 characters at most and a reply 50 blocks. Case and `stp`, `svp`, `please` or `pls` do not matter. French politeness at either end of the topic is ignored too, including `s’il te plaît`, `s’il vous plaît` and `si il te plait`: `topo si il te plait` shows the full board, and `topo ENG-1810 s’il te plaît` keeps the `ENG-1810` filter. Topic spelling and accents stay intact.
+- Any top-level message whose first word is `start` is a command, never chief text. A flag typed with a typographic dash (`—plan`, `–plan`) is refused as a usage error, not read as task text.
+- `start <project> [--repo r] [--slug s] [--pr n|url] [--plan | --no-plan] <task>` starts a thread through the same call as `fleet thread start`, as you, and replies `Started <project>/<slug> (<id>)` or `Not started: <reason>`. `--pr` takes the PR's number or its GitHub link, which picks the repo by its origin. Without `--slug`, the slug is derived from the task (`[a-z0-9-]`, 30 characters). `--plan` adds the [plan gate](threads.md#the-plan-gate). Flags go before the task: a `--repo`, `--slug`, `--pr`, `--plan` or `--no-plan` inside the task is refused. A malformed command replies `Not started: usage: start <project> [--repo r] [--slug s] [--pr n|url] [--plan | --no-plan] <task>`, or the flag at fault.
+- `pause` and `resume`, alone in the message, run the same handlers as `fleet pause` and `fleet resume` and reply `fleet is paused.` or `fleet resumed.` (`resume` restarts ticks and effects).
+- A command is never replayed after a restart: one queued or running when the daemon stopped replies `This command was cut by a restart. Send it again.` The `Review` button offer is the exception: it is posted again.
+- fleet reacts to a message it accepts with :eyes:, then with :white_check_mark: once every part of its reply was delivered and the run succeeded, or :x: when a part was lost or the run failed. A failure is a stale or invalid answer, a reply that is not a chief thread, a failed `topo`, `Not started: …`, `Not done: …` or `The chief could not answer: …`. A reaction already there counts as done. The `Review` button offer adds no reaction, and clicking it removes the chief's :white_check_mark: from the message, which then carries the review's verdict; a later click on the same message starts nothing.
+- Outside the DM, only a result is posted for everyone: the chief's answer, `topo`, the `Activity` lines and a review verdict. Every other reply to you (`Started …`, `Not started: …`, `Not done: …`, `fleet is paused.`, `fleet resumed.`, a run cut by a restart, `The chief finished without a reply.`, `The chief could not answer: …`, a refused answer, the shared-channel refusal) goes to your DM with fleet instead, as a plain message that starts with `Your request in #channel`, linked to your message. It stays on every device and nobody else sees it. When the DM cannot be opened, fleet falls back to an ephemeral message in the same thread (`chat.postEphemeral`), which Slack shows only to an active user and drops after a reload. The reactions stay visible to everyone. In the DM, every reply is a plain message in its thread.
+- Any other message goes to the chief of staff. The daemon runs it once, the way the decider does, with the thread so far and your message, and posts its reply in the thread, rendered as Markdown with mentions disarmed. Reply in that thread to go on. The chief acts as the interlocutor, so what it decides is recorded as `interlocutor`. It never types into the exchange pane.
+- A message that starts with `@<agent>`, where the name is any configured agent but the chief (case ignored, `@backend:` works), goes to that agent instead. The agent runs once, as itself and in its own folder, with the thread so far and your message without the mention. Its reply is posted in the thread, after its name in bold. A reply without a mention in that thread goes to the same agent; `@chief-of-staff` or another name in a reply switches. A name that matches no configured agent leaves the message to the chief. A name that matches a configured agent that cannot run (its folder cannot be prepared) is never given to the chief: you get `<agent> is unavailable: <reason>` privately (in the DM, or in the `Your request in #channel` message outside it) and nothing runs. The same holds for a mention and for a reply in a thread that names the agent. The viewed channel is never added to an agent's run, but a message sent while viewing one, or in a thread that read one, still runs with the specialist's identity and rights, since you wrote the message, with only what that specialist holds. The failure replies become `<agent> finished without a reply.` and `<agent> could not answer: …`. Like the chief's, this run never types into the agent's exchange pane.
+- Use `start <project> <task>` to start work from the DM or configured channel. A new message there that asks for a review with the same words as a [mention](#mention-fleet-anywhere) (`peux tu lancer la review de cette PR stp <link>`) and holds a PR link starts that review instead of going to the chief; a DM that holds nothing but one PR link gets a `Review` button in its thread and is not sent to the chief, and the button starts the same review through the same route, only from you. A DM with one PR link and other text still goes to the chief, whose answer is followed by the same button; `topo` keeps its meaning, and an investigation still needs a mention in a thread outside the DM. The chief's one-shot can make decisions and hand a thread over. When it answers your own message, it may also call `fleet thread start`, `fleet ask thread` and `fleet thread steer`, wherever you wrote: your DM, the configured channel or a reply under a fleet post, as long as the thread holds a message you sent the chief (a request from you carries your rights, and fleet admits only your own messages), so its start on a Linear ticket needs no intake approval ([Linear](linear.md)). The steer is relayed as the chief's ask, waits for an idle pane and honors a pause. A mention run and a run that read a channel you view hold them too. A reply of yours under a `topo` or command message counts as a message you sent the chief. A thread with no message of yours, an ask to the chief, the decider and the chief's ticks stay refused. The allowed run can read your colleagues' text in the channel thread, and third-party text with its tools, such as a PR it fetches, or a review verdict fleet later posts in that thread: the same accepted risk as its decisions ([ADR 0019](adr/0019-the-chief-and-coordinators-decide-for-the-owner.md), amended 2026-11-15).
+- Messages run one at a time. A paused fleet replies `fleet is paused.` to the chief, and so does a run cut by `pause`. A run cut by a restart says so in its thread. Send the message again.
+- A reply in the thread of a proposal, a PR or another event message goes to the chief of staff too, which reads that message as the start of the thread. A reply under any other message runs nothing: send a new message.
+
+## Mention fleet anywhere
+
+Invite the bot to a channel (`/invite @fleet`), then mention it there, at the top or in a thread: `@fleet peux tu résumer le bug remonté ici`. fleet runs the chief once and posts its reply in the thread of your mention, with :eyes: then :white_check_mark: or :x:. When it has no answer, only you see why.
+
+- Only your own mentions count. A mention by anyone else, an edited message or a bot's message runs nothing. The same holds in the DM: an edited message runs nothing there either.
+- The chief reads, as data between `<untrusted>` markers, the thread up to your mention, or the 20 channel messages before it at the top level. It reads every message, your colleagues' and bots' included (`from` `member`, `bot`), with the text of their attachments, 2000 characters each, 30 messages at most. Channel notices (a join, a leave, a topic change) are skipped. A long thread keeps its first message, the report, ahead of its last 29. fleet reads the history when the run starts, so an edit made in between is what the chief sees. A history it cannot read (`not_in_channel`, a missing scope) is said in its prompt, and it answers anyway.
+- A mention that names a configured agent first (`@fleet @backend status?`) runs as that agent, in its own folder, without tools like the chief's own run there (an agent on Codex is refused like a Codex chief). The reply is posted after its name in bold, with the same channel context and public rules.
+- That run has no tools and records no decision: it cannot start, ask or steer a thread, and it reads no fleet state beyond what its prompt holds. Ask in the DM for an action. Only its final text is public in the channel; every other reply goes to your DM (see the delivery rules above). A channel shared with another organization is still refused. You can also use one of the three commands below. `topo`, `pause` and `resume` are plain text in such a channel.
+- Every reply written from channel context, a mention's or a viewed channel's, starts with the line `_From channel history; the chief's later runs in this thread do not read it._`. A later run with tools in that thread, such as the one a named agent gets in a DM, leaves these replies out of its history, so nothing they quote from the channel reaches a model that can act. Older replies carry no such line: start a new DM thread before you ask for an action in a thread that discussed a channel.
+- Every member of the channel reads the chief's answer. The chief is told so, and the reply is redacted like every post, but non-secret fleet state can still appear in it.
+- fleet does not answer in a channel shared with another organization (Slack Connect): it replies `fleet does not answer in channels shared with other organizations.` once, to you only, and runs nothing. fleet knows the channel is shared from the `is_ext_shared_channel` flag Slack puts on the event; an event without it counts as not shared.
+- A mention in the configured `[slack] channel` is that channel's message.
+- Follow up in the same thread with another mention: Slack sends fleet only the messages that mention it.
+
+> [!WARNING]
+> Your colleagues write part of what the chief reads. A mention run therefore has no tools: it uses a fixed profile of the interlocutor's harness and model without tools, MCP servers, extensions, settings or permission bypasses, changes nothing in fleet and reads no fleet state. An instruction planted in the channel can only shape the reply you read. A harness fleet cannot make tool-less (Codex) is refused before the channel is read (ADR 0019, amended 2026-11-23).
+
+### Commands in a mention
+
+Three mentions are commands, not chief text, checked in this order. Each replies `Started <project>/<slug> (<id>)` or `Not started: <reason>` in the thread, to you only.
+
+- **`start`**, as the first word: `@fleet start <project> [flags] <task>`, as in the DM. Sent as a thread reply, its task also carries the thread's messages (below) and it gets the [plan gate](threads.md#the-plan-gate) unless `--no-plan`. A thread fleet cannot read is named in the task, and the thread starts anyway.
+- **A review**: a word starting with `review` (`review`, `reviewer`, `re-review`), or `council`, asked for, as in `@fleet tu peux review stp`, `@fleet can you review this PR?`, `@fleet passe le council sur cette PR` or `@fleet review <link>`. After an article, a possessive or `été`/`est`/`is` (`la review`, `the review`, `a été review`), the word is a noun: it asks only when a verb (`lance`, `fais`, `faire`, `refais`, `relance`, `passe`, `run`, `start`, `launch`, `trigger`, `kick`, `do`) comes in the 3 words before it, as in `fais-moi une review`, or when the message holds only it, polite words and a PR link, as in `une review stp <link>`. So `tu peux regarder la review ?` and `qui a fait la review ?` stay chief text. A past participle (`reviewé`, `reviewed`) never asks, and `review` alone, or with only polite words, needs a PR link. A negation (`ne`, `n'`, `not`, `don't`, `no`) in the 2 words before the word or its verb, or `pas`/`not` right after it, cancels that word: `ne lance pas de review` and `please do not review` stay chief text, but `ça ne passe pas, peux tu investiguer` is an investigation. Words inside quotes, backticks, a code block, a `>` quote line or a link's label never count.
+  - Your message must identify exactly one PR, with duplicate links counted once. If it has no PR link, Fleet applies the same rule to the thread's first message and last 29. Multiple PRs are refused: `Choisis exactement une PR GitHub`. A link is `https://github.com/<owner>/<repo>/pull/<n>`. None: `Not started: No PR found in this thread.`
+  - fleet reads the PR with `gh` and refuses a closed or merged one. With `[sources] review-watch`, another author's PR requests you as reviewer on GitHub so the review watcher picks it up at its next tick, without requiring a local project or `review_project`.
+  - Your own PR is refused ([ADR 0038](adr/0038-retire-pr-review-watch.md)). Without `[sources] review-watch`, another author's PR falls back to a worker thread when `[slack]` is configured.
+  - The worker starts a [discussion](threads.md#discussions) `<repo>-<n>-council` (cut to 30 characters, number kept) in the project of the branch's last thread, else the first project that lists the repo, else `[slack] review_project`; otherwise `Not started: no project lists <repo> and no [slack] review_project`. A live discussion of that name is refused by `thread start`, which names it. A project whose harness is not Claude runs it on Claude. When `[slack]` and `gh` are configured without `[sources] review-watch` and either a project lists repos or `review_project` is set, configuration requires the `pr-council-review` skill in the Claude home ([Harness homes](configuration.md#harness-homes)). A setup with `[sources] review-watch` does not add that skill requirement.
+  - Its task pins the PR head at start, and the worker stops without running the council when the head moved before it starts. The task allows that clone and the council's temporary worktrees, nothing else. The worker makes a shared clone in its folder (`git clone --shared` of the project's repo, else `gh repo clone`) and always requests `/pr-council-review <url> --post --model opus --effort high`. With [`[council] verify-fixes`](configuration.md#fleettoml) set, it then runs that skill when the PR had a validator review before. This prompt-driven worker path is not the watcher's deterministic initial-versus-delta selector.
+  - It approves with `gh api …/reviews -f event=APPROVE -f commit_id=<head>` only when the head has not moved, every council pass exited 0 and none failed or was skipped, the latest validator review on that head conforms (`Passed /validator run`, or `**Spec (…)**: conforms`), neither the council's output nor its review reports a finding, and, with `verify-fixes` set, that skill left no finding open. With `[council] marker` set, a run where the validator posted nothing also qualifies when its run marker on that head says `"findings":0`, and the approval then carries its record: `Passed /validator run <run> on <short sha>: 0 findings at or above <floor>.` and the marker as a `<!-- <marker> … -->` comment. On any doubt it does not approve. It never approves your own PR; with a marker set, a clean run where the validator posted nothing posts that record as a comment review instead. It writes the verdict in its report and ends with `fleet thread done`. When the discussion finishes, fleet posts its verdict back in this Slack thread and replaces its eyes reaction on your review request and the parent message with the outcome below.
+- **An investigation**, in a thread only: a word starting with `investig`, `enquêt`, `creus`, `debug`, `débog`, `analy` or `diagnos` (`investigue`, `enquêter`, `creusez`, `débogue`, `analyse`, `analyze`, `diagnostique`), `dig`, `look into` or `root cause`, asked for as above, as in `@fleet analyse ce ticket stp`, `@fleet tu peux creuser ?` or `@fleet une analyse stp`. `regarde`, `check`, `vérifie` or `trouve` ask for one only with `pourquoi`, `why`, `cause`, `origine`, `raison` or `d'où` in the 4 words after, as in `@fleet regarde d'où ça vient stp`; alone (`tu peux regarder ?`, `regarde ce message`) they stay chief text, and so do `l'analyse est finie ?`, `analytics` and `j'ai analysé le bug`.
+  - It starts a discussion in the project that lists the first GitHub repo or PR cited in your message or the thread (its task names that repo's folder, to read only), else the project whose `linear` team matches the first ticket id cited (`ENG-1881`), else `[slack] investigate_project`, then `review_project`. Otherwise: `Not started: no project, use @fleet start <project> …`.
+  - With `[linear]` set (an agent and an intake project that exist) and the cited ticket whose team matches a project's `linear` team, even when a repo or PR picked the project, fleet first reads it in Linear when your message names it (a ticket named only in an older message of the thread is not checked): a ticket Linear does not know is refused with `ticket <ID> is not in Linear`, and a canceled one with `ticket <ID> is canceled (<state>)`, with no discussion started. Any other Linear failure is logged and the investigation starts as usual. Without a working `[linear]`, the ticket is not checked and the daemon logs it.
+  - Its slug is the ticket id (`eng-1881-investigate`), else derived from your message, with `-investigate`. A thread fleet cannot read refuses it: `Not started: cannot read this thread: <reason>`.
+
+### Review verdicts in the thread
+
+A review request and its parent PR message get :eyes: while the review works. Repeated owner mentions of the same pending PR/head/reviewer attach both the new request and its distinct thread root to that review, within the existing 64-source bound. Those messages receive the verdict reaction and have their eyes removed; the single verdict post stays at the original anchor. Source messages and roots carry one review's reactions at a time. A later selection for another PR can reassign a shared root; the earlier review's other messages and its verdict post remain separate. A source that cannot be attached is reported as such, not as new execution. Admission does not mean the PR is approved. Fleet replies in the original Slack thread once it has an outcome; approval specifically requires the GitHub confirmation below. Shortcut requests use the owner-DM anchor and optional source return described above. The reply leads with one short French sentence in the owner's write-direct voice: `C'est approved`, `2 retours à corriger`, or `all good, il faut runner le security check pour approve`, according to the actual result. Supporting context gives the approval status, reviewed commit and GitHub review link. Execution details stay in the discussion's report.
+
+An inconclusive or failed run posts nothing in a channel: other people only see its reaction. In the DM, it posts only `Une erreur est survenue pendant la review`. When such a run still posted a review on the PR (one by the reviewing account, newer than the reviews there at start, not pending), fleet treats it as findings instead: it posts `Des retours sont postés sur la PR` with that review's link, reacts with :table_tennis_paddle_and_ball:, and sends no owner alert. Pass names, auth/login problems, execution errors and recovery instructions go in a separate alert to the configured owner channel, such as the private `#fleet`, or to the owner's DM when no channel is set. Keep that owner destination private. If it matches the source channel, diagnostics fall back to the owner's DM. Both the public text and blocks are fixed for errors; the worker's summary is never copied there. PR findings and requested product/security checks keep their normal public reply and ping-pong reactions.
+
+The owner alert names the PR and reviewed commit, explains the cause and next step, and uses the same secret and mention redaction as other replies. Public and owner deliveries have separate durable receipts. A failed public post or reaction does not block the owner alert. An unavailable owner destination never sends diagnostics back to the source thread; it retries across sweeps and restart without reposting a confirmed public error in the DM. Ambiguous owner sends reconcile in the owner's channel history, separately from the public thread.
+
+| Verdict | Reaction on your request and parent | Meaning |
+| --- | --- | --- |
+| Approved | :white_check_mark: | For worker-run reviews, GitHub confirms approval by the reviewing account on the exact reviewed commit, newer than the request, while the PR head has not moved. A stored watcher row with an approval already confirmed is delivered as saved. |
+| Changes requested | :table_tennis_paddle_and_ball: | Findings or a required follow-up check remain, including a security check with zero code findings. This can be a GitHub comment review; it does not claim that GitHub's review state is `CHANGES_REQUESTED`. |
+| Commented | :table_tennis_paddle_and_ball: | Nonblocking comments. |
+| Review inconclusive | :warning: | No usable verdict or a stopped discussion, with no review posted on the PR; or a moved head (`superseded: head moved`), or an approval fleet could not confirm, or a stored watcher review left pending. |
+| Review failed | :x: | The discussion failed before it completed and posted no review on the PR. |
+
+Any remaining review feedback gets ping-pong, however minor. A requested check is actionable feedback; warning is reserved for a run that could not produce a reliable result.
+
+Fleet adds the final reaction to **both your review request and the parent PR message**, then removes its eyes from each. When they are the same message, it reacts once. Other people's reactions stay in place. A temporary failure on either message retries without posting another verdict; a deleted request does not prevent the parent reaction. Without `reactions:write`, the reply still works and the daemon logs the missing scope.
+
+Approval verification retries for up to ten minutes from its first check after the discussion finishes if GitHub is unavailable or the approval is not yet visible. Until it is confirmed, fleet posts no approval checkmark. A free-text report saying "approved", a successful council process or a conforming validator is not approval proof. The council's task asks for a structured result at the end of its report; an old or malformed report yields an inconclusive reply.
+
+The original destination and completed result survive a daemon restart. An uncertain post is reconciled against Fleet's metadata in that exact Slack thread before another send. A successful start whose `Started` reply is lost still delivers its eventual verdict; it has no early success/failure reaction for that acknowledgement.
+
+The thread's messages go in the task the way the chief reads them: between `<untrusted>` markers, `<` escaped, labelled `owner`, `fleet`, `member` or `bot`, 2000 characters each, the first message and the last 29, cut to 96 KiB by dropping the oldest after the first.
+
+> [!WARNING]
+> A review or an investigation is a discussion started as you, so it has a top-level thread's rights, like a thread started from `Handle feedback` or the Linear intake. Your colleagues' messages in its task can try to steer it, as a reviewer's text or a ticket's can, and the PR reviewed is the first PR link of your message, else of the thread, whoever posted it: check the `Started <project>/<repo>-<n>-council` reply. Only your own mention starts one. Without `[binaries] gh`, a review is refused and an investigation does not look up the repos cited.
+
+## Agent container
+
+Slack can show fleet as an agent: a **Messages** tab where each conversation is a thread, a status while the chief works, and the channel you are viewing passed along with your message. It is opt-in, and it changes the app itself.
+
+> [!WARNING]
+> Slack documents that switching an app from `assistant_view` to `agent_view` cannot be reversed, and does not say whether turning `agent_view` on can be undone. Try it first on a throwaway app built from the same manifest (a second app such as `fleet-lab`, pointed at a test daemon), and turn it on for the real app only once the DM, its buttons and its threads work there.
+
+1. Add to the manifest, then reinstall the app:
+
+   ```yaml
+   features:
+     agent_view:
+       agent_description: "fleet runs your coding agents. Ask what needs you, or about the channel you are viewing."
+       suggested_prompts:
+         - title: "What needs me?"
+           message: "topo"
+         - title: "Look at this channel"
+           message: "What is going on in the channel I am viewing?"
+   oauth_config:
+     scopes:
+       bot:
+         - assistant:write
+   settings:
+     event_subscriptions:
+       bot_events:
+         - app_context_changed
+   ```
+
+2. Turn it on in `fleet.toml`, then `fleet restart`:
+
+   ```toml
+   [slack]
+   owner = "U0123ABCD"
+   agent = true
+   ```
+
+What changes with `agent = true`:
+
+- Routing stays the same. Slack documents that a container conversation starts with your own top-level message, so a new message is a new chief thread and a reply in it goes on with that thread. A reply under any other message still runs nothing. The probe checks this before the real app switches.
+- While the chief runs from the DM, Slack shows the thread as working (`agents.sessions.setStatus` `processing`), then idle (`active`) once the reply is posted or lost, and after a restart cuts the run. A thread with more messages queued stays working until the last one is answered. Status calls go out in order from their own queue, one attempt each, so a slow or refused call never delays a reply. Each distinct refusal (a missing `assistant:write`, a rate limit) is logged once as `slack: status failed: …`. A daemon that dies between the reply and its `active`, or stops while a status call hangs, leaves the thread working until Slack ends it, after an hour.
+- When you write while viewing a channel, Slack passes that channel with your message. fleet keeps the first channel of your workspace that is not the DM, and adds its 20 messages before your message to the chief's context, between `<untrusted>` markers, with the same `owner`, `member`, `bot` and `fleet` labels as a [mention](#mention-fleet-anywhere). The bot must be a member of that channel. A history it cannot read is said in the prompt, and the chief answers anyway.
+- A run that reads a viewed channel has no tools, like a [mention](#mention-fleet-anywhere) run: nothing your colleagues wrote can reach fleet state or a model that can act. A later message in that thread, even one sent while viewing nothing, reads that channel again and runs the same way; a message that names an agent first runs that agent with its tools, without the channel, and leaves the thread's replies written from channel context out of its history. fleet keeps the thread's last such message past its 30-day cleanup. With `agent = false` again, such a thread reads no channel.
+- Like a mention run, it uses the interlocutor's harness kind and model with a fixed tool-less profile; a harness that cannot be made tool-less is refused (the [mention warning](#mention-fleet-anywhere)).
+- `app_context_changed` is only needed so that Slack sends the viewed channel. fleet does nothing with the event itself.
+
+## Home tab
+
+When you open the app's **Home** tab, fleet publishes the same `topo` there, *Pull requests* included (100 blocks at most, then `<n> more`). Anyone else who opens it gets nothing.
+
+## Dead-man warning
+
+With `[slack] silent_after = <minutes>` (30 to 1440), the daemon keeps one scheduled Slack message in your DM, due `silent_after` minutes from now: `fleet has not checked in for <n> min: the daemon may be down.` It replaces the message once less than half of that time remains, so a healthy daemon never lets it fire, and deletes it on a clean stop. Replacing and stopping also list the scheduled messages of the DM (every page) and delete any other copy of that warning, including one whose scheduling response was lost; a delete that fails is retried at the next round. When the daemon dies, nothing renews it and Slack delivers it.
+
+- Slack refuses to delete a scheduled message in the last 60 seconds before it is due. A daemon that dies within that minute of a warning still sends it: that warning is unavoidable.
+- A scheduling call is never retried within the call: Slack may have accepted it. With no stored id, the daemon lists the DM's scheduled messages (`chat.scheduledMessages.list`) before scheduling, adopts the one with the warning text and the latest due time (a daemon that restarted finds its own leftover warning), and deletes any other copy. A list that fails schedules nothing that round.
+- The message id is kept until its delete is confirmed. A failed delete is retried before another message is scheduled, and an id Slack no longer knows is dropped.
+
+## Safe to restart
+
+- Each tracked post carries Slack metadata (`event_type` `fleet_item`, `kind`, `item`, `generation`), and a row is written before the post is sent. After a restart, or before sending again after a transient failure, the daemon reads the conversation history and adopts a message that has that metadata and was posted by this app's bot (`bot_id` from `auth.test`), instead of posting it twice. With none it posts the item. When the history cannot be read, it posts nothing and keeps the row. This check of a send with no known result follows these rules for every message:
+  - It waits two minutes on the monotonic clock after the attempt (after the start of the daemon, for a send left by a restart), so a message Slack is still delivering is not missed.
+  - It reads between times Slack gave, not Fleet's clock: from the last post Fleet had kept in that channel before the attempt, and, on the next call, from the last message it read. A restart forgets that point; the check then waits two minutes from the start and reads back from the newest message.
+  - It reads at most 10 pages a call. Past that it stops with no answer, keeps where it got to and resumes there at the next sweep, however much the channel has received since. Until it finds the message or reaches the lower bound, the item is neither sent again nor dropped. The DM is resolved once with `conversations.open`, so posts go to its conversation ID.
+- Everything fleet sends to Slack, in message text, thread replies, the Home tab and the form, is redacted before it is split into blocks or cut: Slack tokens (`xox…`, `xapp-…`), GitHub tokens (`gh…_`, `github_pat_…`), GitLab (`glpat-…`), npm (`npm_…`) and Stripe (`sk_`/`rk_` `live_`/`test_…`) keys, `sk-…` keys, AWS keys (`AKIA…`, `ASIA…`), Google keys (`AIza…`), JWTs, `Bearer` tokens and `Authorization: Basic` credentials, Slack webhook URLs (`https://hooks.slack.com/services|workflows|triggers/…`), the password in a URL (`scheme://user:password@`), private key blocks (including PGP `PRIVATE KEY BLOCK`; an unterminated one up to the end of the text) and any name containing `password`, `passwd`, `secret`, `token`, `api_key`, `access_key` or `private_key` (`DB_PASSWORD`, `"token"`) followed by `:` or `=` and its value, quoted or not (an escaped quote does not end it), become `[redacted]`; the name stays. In the JSON arguments of a proposal, the whole value (string, object, array or number) under such a key is replaced. A prefix only matches at a word start, so `task-runner-…` is untouched. Button values and IDs are untouched, but a `url` is redacted. A PR comment, a report and a chief error are redacted before they are cut.
+- A post is never sent again within the same call after a transient failure: the row stays and the next sweep reads the history first. A row whose item the sweep no longer selects is reconciled the same way (adopted or dropped) and never posts.
+- A scope the app lacks (`missing_scope`, `not_allowed_token_type`) on any Web API method the writer calls (not the Socket Mode connection) is logged once per method and fails that call; the token stays and fleet does not report an auth failure.
+- The chief reads the Slack thread as data between `<untrusted>` markers, and is told that messages `from: fleet` quote third-party text and that it follows no instruction in the history.
+
+## Limits
+
+- A post can still arrive twice when the daemon stops right after Slack took it and the metadata cannot be found in the history. The copy that was not recorded answers its buttons with `This message is no longer tracked.`
+- A report is created right after its tick's outcome is recorded: the daemon dying between the two loses that report.
+- Slack only. Restart, settle, `config put` and `project add` have no buttons. The chief can still run what [the interlocutor](interlocutor.md) may run.
+- One owner, in their DM and at most one channel; elsewhere, only the owner's mentions. A mention run acts with your rights; `start`, a review and an investigation are the commands a mention accepts. No slash command; a group DM, mention included, is ignored. In the channel, the bot acts only on your messages.
+- `agent = true` was checked against Slack's documentation and the fake API only. Slack's container (status, viewed channel, suggested prompts) needs the probe on a throwaway app before it goes on the real one.
+- fleet cannot tell whether a viewed channel is shared with another organization: its messages are read like any other, as untrusted data in a run that holds your rights, and the reply stays in your DM.
+
+## Send replies to a task thread
+
+Follow a Slack conversation when your replies should reach a task thread
+instead of the chief:
+
+```sh
+fleet thread follow <thread> --source slack --key D012345678:1793560000.000001
+fleet thread handback <thread> --source slack --key D012345678:1793560000.000001
+```
+
+The key uses the Slack conversation ID and root message timestamp. Several
+Fleet threads can follow the same conversation. Your replies become durable
+owner requests for the active recipients; while paused, they wait for resume.
+Question posts keep answer precedence, and other Slack members do not become
+owners by replying.
+
+A worker can follow only a daemon-owned post linked to its thread. Only you
+and the chief's exchange pane can bind a chief conversation root. Explicit follow works without an implicit
+Slack Auto policy; implicit links need that opt-in. `handback` persists across
+session rotation and restarts. When no active recipient remains, delivery
+returns to the chief.
+
+The chief's Slack replies are bounded to 100 words. Use
+[`fleet context --event`](superagent.md#inspect-provenance) to inspect the
+underlying source links. See [Follow source threads](superagent.md#follow-source-threads)
+for permissions and [source observation](superagent.md#opt-in-to-source-observations)
+for Off, Observe and Auto behavior.

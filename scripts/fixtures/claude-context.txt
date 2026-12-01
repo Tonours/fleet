@@ -1,0 +1,12 @@
+81.2k/1m tokens (8%)
+System prompt: 2k tokens (0.2%)
+System tools: 14.2k tokens (1.4%)
+MCP tools: 1.7k tokens (0.2%)
+MCP server instructions: 6.9k tokens (0.7%)
+Custom agents: 4.7k tokens (0.5%)
+Memory files: 6.8k tokens (0.7%)
+Skills: 10k tokens (1.0%)
+Messages: 35.1k tokens (3.5%)
+Free space: 885.8k (88.6%)
+Autocompact buffer: 33k tokens (3.3%)
+Auto-compact window: 1m tokens

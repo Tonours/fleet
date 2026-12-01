@@ -1,0 +1,23 @@
+# Merge these profiles into fleet.toml; keep the project's threadHarness unchanged.
+# Both harnesses need their existing [binaries] entries and working credentials.
+[profiles.coordinator-sonnet]
+kind = "claude"
+model = "claude-sonnet-5-5"
+effort = "medium"
+fallback = ["coordinator-glm"]
+
+[profiles.coordinator-glm]
+kind = "pi"
+model = "zai/glm-5.3"
+effort = "high"
+
+# Optional worker profiles; select by name only when the task calls for it.
+[profiles.worker-opus-medium]
+kind = "claude"
+model = "claude-opus-5-5"
+effort = "medium"
+
+[profiles.worker-sonnet]
+kind = "claude"
+model = "claude-sonnet-5-5"
+effort = "medium"

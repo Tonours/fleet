@@ -1,0 +1,64 @@
+#!/bin/sh
+set -eu
+
+data=${FLEET_DATA_DIR:-$HOME/Library/Application Support/fleet}
+checkout=${FLEET_SOURCE:-$data/source}
+repo=${FLEET_REPO:-https://github.com/Tonours/fleet.git}
+ref=${FLEET_REF:-main}
+
+fail() {
+	echo "fleet install: $1" >&2
+	exit 1
+}
+
+unset HERDR_PLUGIN_ROOT HERDR_PLUGIN_STATE_DIR
+mkdir -p "$(dirname "$checkout")"
+lock=$(dirname "$checkout")/.install.lock
+guard=$lock.takeover
+if ! ln -s "$$" "$lock" 2>/dev/null; then
+	owner=$(readlink "$lock" || true)
+	if [ -z "$owner" ] || ps -p "$owner" >/dev/null 2>&1; then
+		fail "another install runs (pid ${owner:-unknown}); if none does, remove $lock and run again"
+	fi
+	mkdir "$guard" 2>/dev/null || fail "another install is taking $lock over; if none runs, remove $guard and run again"
+	if [ "$(readlink "$lock" || true)" != "$owner" ] || ! { rm -f "$lock" && ln -s "$$" "$lock" 2>/dev/null; }; then
+		rmdir "$guard"
+		fail "another install took $lock over"
+	fi
+	rmdir "$guard"
+	echo "fleet install: took $lock over from the stopped install $owner" >&2
+fi
+trap 'rm -f "$lock"' EXIT
+herdr=${HERDR_BIN_PATH:-$(command -v herdr || true)}
+for dir in "$HOME/.local/bin" "$HOME/bin" /opt/homebrew/bin /usr/local/bin; do
+	if [ -z "$herdr" ] && [ -x "$dir/herdr" ]; then
+		herdr=$dir/herdr
+	fi
+done
+if [ -n "$herdr" ]; then
+	plugins=$("$herdr" plugin list --plugin fleet --json 2>&1) || fail "cannot list the herdr plugins with $herdr: $plugins"
+	if printf '%s' "$plugins" | grep -q '"plugin_id": *"fleet"'; then
+		fail "the herdr plugin fleet is installed; update it with fleet: update, or remove it first with herdr plugin uninstall fleet"
+	fi
+fi
+
+before=
+if [ -d "$checkout/.git" ]; then
+	if [ -n "$(git -C "$checkout" status --porcelain --untracked-files=no)" ]; then
+		fail "$checkout has local changes"
+	fi
+	before=$(git -C "$checkout" rev-parse HEAD)
+	git -C "$checkout" pull --quiet --ff-only || fail "cannot fast-forward $checkout"
+	after=$(git -C "$checkout" rev-parse HEAD)
+else
+	git clone --quiet --branch "$ref" "$repo" "$checkout" || fail "cannot clone $repo"
+fi
+
+if ! sh "$checkout/plugin/fleet.sh" build; then
+	if [ -n "$before" ] && [ "$(git -C "$checkout" rev-parse HEAD)" = "$after" ] && [ -z "$(git -C "$checkout" status --porcelain --untracked-files=all)" ]; then
+		git -C "$checkout" reset --quiet --hard "$before"
+		fail "the build failed; $checkout is back on $before"
+	fi
+	fail "the build failed; $checkout is left as it is"
+fi
+"$checkout/bin/fleet-service" setup

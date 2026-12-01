@@ -1,0 +1,145 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { existsSync, readFileSync, statSync } from 'node:fs';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { DatabaseSync } from 'node:sqlite';
+import { auditWindowFor, readDecisions, sampleDecisions, runWeekly } from './weekly.mjs';
+import { fixture } from './test-helpers.mjs';
+import { privateDir, readJson } from './state.mjs';
+
+const day = '2026-11-08';
+const window = { from: '2026-11-02T00:00:00.000Z', to: '2026-11-09T00:00:00.000Z' };
+const decision = (i, fields = {}) => ({ id: `question-${i}`, kind: 'automatic-reply', at: '2026-11-05T12:00:00.000Z', by: 'interlocutor', summary: `Question ${i}`, answer: 'yes', source: { table: 'questions', id: String(i) }, ...fields });
+
+function database(t) {
+  const home = fixture(t), state = privateDir(join(home, '.local/share/fleet-improvement'));
+  const path = join(privateDir(join(home, 'Library/Application Support/fleet')), 'fleet.sqlite');
+  const db = new DatabaseSync(path);
+  db.exec(`CREATE TABLE proposals (id TEXT PRIMARY KEY, summary TEXT, status TEXT, decided_at TEXT, decided_via TEXT, external_ref TEXT);
+    CREATE TABLE questions (id TEXT PRIMARY KEY, text TEXT, status TEXT, answered_at TEXT, answered_by TEXT, answer_key TEXT, answer_text TEXT);
+    CREATE TABLE pr_autofix (repo TEXT, number INTEGER, passes INTEGER, head TEXT, state TEXT, delivered INTEGER, claimed_at INTEGER, updated_at TEXT, thread TEXT);`);
+  t.after(() => db.close());
+  return { config: { home, state }, db, path };
+}
+
+test('the audit captures the last closed UTC week, including late runs and year boundaries', () => {
+  assert.deepEqual(auditWindowFor(day), window);
+  assert.deepEqual(auditWindowFor('2026-11-09'), window);
+  assert.deepEqual(auditWindowFor('2026-11-14'), window);
+  assert.deepEqual(auditWindowFor('2026-11-15'), { from: '2026-11-09T00:00:00.000Z', to: '2026-11-16T00:00:00.000Z' });
+  assert.deepEqual(auditWindowFor('2027-01-03'), { from: '2026-12-28T00:00:00.000Z', to: '2027-01-04T00:00:00.000Z' });
+  assert.throws(() => auditWindowFor('2026-02-30'), /invalid-day/);
+});
+
+test('a seeded sample is distinct, order independent, and excludes both sides of its seven-day window', () => {
+  const rows = Array.from({ length: 30 }, (_, i) => decision(i));
+  const sampled = sampleDecisions(rows, window);
+  assert.equal(sampled.decisions.length, 5);
+  assert.equal(new Set(sampled.decisions.map(x => x.id)).size, 5);
+  assert.equal(sampled.available, 30);
+  assert.deepEqual(sampleDecisions([...rows].reverse(), window), sampled);
+  assert.notDeepEqual(sampled.decisions.map(x => x.id), rows.slice(0, 5).map(x => x.id));
+  const outside = [decision('old', { at: '2026-11-01T23:59:59.999Z' }), decision('future', { at: window.to }), decision('invalid', { at: 'invalid' })];
+  assert.deepEqual(sampleDecisions([...outside, ...rows, ...rows], window), sampled);
+  const boundary = sampleDecisions([decision('from', { at: window.from }), ...outside], window);
+  assert.deepEqual(boundary.decisions.map(x => x.id), ['question-from']);
+  assert.equal(boundary.available, 1);
+});
+
+test('read-only Fleet records distinguish autonomous decisions from owner actions and undelivered claims', t => {
+  const { config, db, path } = database(t);
+  const proposal = db.prepare('INSERT INTO proposals VALUES (?, ?, ?, ?, ?, ?)');
+  proposal.run('p', 'Approve repair', 'done', '2026-11-03T12:00:00Z', 'interlocutor', null);
+  for (const by of ['cli', 'board', 'slack', 'owner', null]) proposal.run(String(by), 'Human approval', 'done', '2026-11-03T12:00:00Z', by, null);
+  proposal.run('reject', 'Rejected', 'rejected', '2026-11-03T12:00:00Z', 'interlocutor', null);
+  const question = db.prepare('INSERT INTO questions VALUES (?, ?, ?, ?, ?, ?, ?)');
+  question.run('q', 'Choose a repair', 'answered', '2026-11-04T12:00:00Z', 'thread:worker', 'yes', 'Use the verified repair');
+  question.run('human', 'Owner answer', 'answered', '2026-11-04T12:00:00Z', 'owner', 'yes', null);
+  question.run('old', 'Old answer', 'answered', '2026-10-01T12:00:00Z', 'interlocutor', 'yes', null);
+  const pass = db.prepare('INSERT INTO pr_autofix VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)');
+  const at = Date.parse('2026-11-05T12:00:00Z');
+  pass.run('Tonours/fleet', 42, 2, 'a'.repeat(40), 'fixing', 1, at, '2026-11-10T12:00:00Z', 'worker');
+  pass.run('Tonours/fleet', 43, 1, 'b'.repeat(40), 'fixing', 0, at, '2026-11-05T12:00:00Z', null);
+  pass.run('Tonours/fleet', 44, 0, 'c'.repeat(40), 'clean', 1, at, '2026-11-05T12:00:00Z', null);
+  pass.run('Tonours/fleet', 45, 2, 'd'.repeat(40), 'exhausted', 1, at, '2026-11-05T12:00:00Z', 'worker');
+  const before = readFileSync(path);
+  const rows = readDecisions(config, window);
+  assert.deepEqual(rows.map(x => x.kind).sort(), ['autofix-pass', 'automatic-reply', 'decider-approval']);
+  assert.equal(rows.find(x => x.kind === 'autofix-pass').url, 'https://github.com/tonours/fleet/pull/42');
+  assert.equal(rows.find(x => x.kind === 'autofix-pass').at, new Date(at).toISOString());
+  assert.equal(rows.find(x => x.kind === 'automatic-reply').answer, 'Use the verified repair');
+  assert.deepEqual(readFileSync(path), before);
+});
+
+test('weekly artifacts keep fewer than five honestly, have working private links, and survive replay without rereading Fleet', t => {
+  const { config } = database(t); let reads = 0;
+  const source = () => { reads++; return [decision(1), decision(2), decision(1)]; };
+  const audit = runWeekly(config, day, source);
+  assert.equal(audit.status, 'completed'); assert.equal(audit.available, 2); assert.equal(audit.decisions.length, 2);
+  assert.deepEqual(audit.window, window); assert.equal(audit.coverage, 'fleet-records-partial');
+  for (const row of audit.decisions) {
+    assert.ok(row.url.startsWith('file://'));
+    const path = fileURLToPath(row.url);
+    assert.ok(existsSync(path)); assert.equal(statSync(path).mode & 0o777, 0o600);
+    assert.equal(readJson(path).id, row.id);
+  }
+  assert.deepEqual(runWeekly(config, '2026-11-12', () => { throw Error('must not reread'); }), audit);
+  assert.equal(reads, 1); assert.deepEqual(readJson(join(config.state, 'audit.json')), audit);
+  assert.equal(runWeekly(config, '2026-11-15', () => []).decisions.length, 0);
+});
+
+test('an older week replayed after a newer one never rewinds the dashboard pointer', t => {
+  const { config } = database(t);
+  const newer = runWeekly(config, '2026-11-15', () => []);
+  const older = runWeekly(config, day, () => [decision(1)]);
+  assert.notEqual(older.week, newer.week);
+  assert.deepEqual(readJson(join(config.state, 'audit.json')), newer);
+});
+
+test('missing or incompatible Fleet data is unavailable, coded, and retried without freezing an empty week', t => {
+  const state = fixture(t), config = { home: state, state };
+  const unavailable = runWeekly(config, day);
+  assert.equal(unavailable.status, 'unavailable'); assert.equal(unavailable.reason, 'audit-source-unavailable');
+  assert.equal(existsSync(join(state, 'Library/Application Support/fleet/fleet.sqlite')), false);
+  const retry = runWeekly(config, day, () => [decision(1)]);
+  assert.equal(retry.status, 'completed'); assert.equal(retry.decisions.length, 1);
+  const other = database(t); other.db.exec('DROP TABLE questions');
+  assert.equal(runWeekly(other.config, day).reason, 'audit-source-unavailable');
+  const failed = runWeekly({ state: fixture(t) }, day, () => { throw Error('private /path or SQL details'); });
+  assert.equal(failed.reason, 'audit-source-unavailable');
+});
+
+test('five selected decisions retain their own proof link and the next week changes the seeded order', t => {
+  const config = { state: fixture(t) };
+  const rows = Array.from({ length: 20 }, (_, i) => decision(i));
+  const audit = runWeekly(config, day, () => rows);
+  assert.equal(audit.decisions.length, 5); assert.equal(audit.available, 20);
+  for (const row of audit.decisions) {
+    assert.ok(row.url); assert.equal(row.url, row.evidenceUrl);
+    assert.equal(readJson(fileURLToPath(row.url)).id, row.id);
+  }
+  const nextRows = rows.map(row => ({ ...row, at: '2026-11-12T12:00:00Z' }));
+  const next = runWeekly(config, '2026-11-15', () => nextRows);
+  assert.notDeepEqual(next.decisions.map(row => row.id), audit.decisions.map(row => row.id));
+});
+
+test('a late first run captures the closed week its key names, never the current one', t => {
+  const config = { state: fixture(t) };
+  const audit = runWeekly(config, '2026-11-12', () => [decision('old', { at: '2026-11-05T23:59:59.999Z' }), decision('recent', { at: '2026-11-12T12:00:00Z' })]);
+  assert.equal(audit.week, '2026-11-09');
+  assert.deepEqual(audit.window, window);
+  assert.deepEqual(audit.decisions.map(row => row.id), ['question-old']);
+  assert.deepEqual(runWeekly(config, '2026-11-14', () => { throw Error('must not reread'); }), audit);
+});
+
+test('exceeding a source limit reports coded unavailable coverage instead of truncating the population', t => {
+  const { config, db } = database(t);
+  db.exec('BEGIN');
+  const insert = db.prepare('INSERT INTO questions VALUES (?, ?, ?, ?, ?, ?, ?)');
+  for (let i = 0; i <= 10000; i++) insert.run(String(i), 'Question', 'answered', '2026-11-04T12:00:00Z', 'interlocutor', 'yes', null);
+  db.exec('COMMIT');
+  const audit = runWeekly(config, day);
+  assert.equal(audit.status, 'unavailable'); assert.equal(audit.reason, 'audit-source-limit');
+  assert.equal(audit.available, undefined);
+});

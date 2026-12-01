@@ -1,0 +1,654 @@
+//! The shapes the board reads from the daemon (`BoardSnapshot`, `BoardItem`
+//! and what they hold in `src/daemon/board.ts` and `src/storage/db.ts`),
+//! deserialized from the JSON the `board` and `item` methods return. A reply
+//! that lacks a field the board reads fails here, where the TS fails on the
+//! first access.
+
+use crate::storage::db::QuestionFrom;
+use serde::{Deserialize, Deserializer};
+use serde_json::Value;
+
+/// Destinations advertised by the board are stored, canonical Linear issue links.
+pub(crate) fn linear_issue_url(url: &str) -> Option<&str> {
+    use regex::Regex;
+    use std::sync::LazyLock;
+    static ISSUE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(
+        r"\Ahttps://linear\.app/[A-Za-z0-9_-]+/issue/[A-Za-z0-9_]+-[0-9]+(?:/(?:[\p{L}\p{N}_-]|%[A-Fa-f0-9]{2})+)?/?\z"
+    ).expect("Linear issue URL")
+    });
+    static ESCAPED_SEPARATOR: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new("(?i)%(2e|2f|5c)").expect("escaped path separator"));
+    (ISSUE.is_match(url) && !ESCAPED_SEPARATOR.is_match(url)).then_some(url)
+}
+
+/// A key that is there, `null` included, so an older feed reads apart from an empty one.
+fn present<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
+    deserializer: D,
+) -> Result<Option<T>, D::Error> {
+    T::deserialize(deserializer).map(Some)
+}
+
+impl<'de> Deserialize<'de> for QuestionFrom {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        enum Raw {
+            Agent(String),
+            Thread(String),
+        }
+        Ok(match Raw::deserialize(deserializer)? {
+            Raw::Agent(name) => Self::Agent(name),
+            Raw::Thread(name) => Self::Thread(name),
+        })
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct BoardList<T> {
+    pub items: Vec<T>,
+    pub more: usize,
+}
+
+impl<T> Default for BoardList<T> {
+    fn default() -> Self {
+        Self {
+            items: Vec::new(),
+            more: 0,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct BoardPane {
+    pub session: String,
+    pub name: String,
+    pub agent: Option<String>,
+    pub harness: String,
+    pub cwd: String,
+    pub state: String,
+    pub pending: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BoardProposal {
+    pub id: String,
+    pub agent: String,
+    pub tool: String,
+    pub summary: String,
+    pub expires_at: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct BoardTrust {
+    pub project: String,
+    pub repo: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct BoardBlocked {
+    pub session: String,
+    pub name: String,
+    pub agent: Option<String>,
+    pub since: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LastTick {
+    pub admitted_at: String,
+    pub outcome: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LastError {
+    pub admitted_at: String,
+    pub outcome: Option<String>,
+    pub exit_code: Option<i64>,
+}
+
+/// An agent's newest run: its last tick, or its last other one-shot.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct LastRun {
+    pub kind: String,
+    pub at: String,
+    pub outcome: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BoardAgent {
+    pub name: String,
+    pub project: Option<String>,
+    #[serde(default)]
+    pub last_run: Option<LastRun>,
+    pub last_tick: Option<LastTick>,
+    pub last_error: Option<LastError>,
+    pub open_asks: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct ThreadPr {
+    pub number: i64,
+    pub state: String,
+    pub waiting: Option<String>,
+    #[serde(default)]
+    pub url: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct BoardTicket {
+    pub url: Option<String>,
+    pub identifier: String,
+    pub title: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct TicketItem {
+    pub url: Option<String>,
+    pub id: String,
+    pub identifier: String,
+    pub title: String,
+    pub project: String,
+    pub state: String,
+    pub thread: Option<String>,
+    pub question: Option<String>,
+}
+
+/// A one-shot run (a tick, an ask, a decider or a Slack run), running or ended
+/// in the last 30 minutes.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BoardOneShot {
+    pub id: String,
+    pub agent: Option<String>,
+    pub kind: String,
+    /// The ask's request, one line and bounded: for local views only.
+    pub request: Option<String>,
+    pub started_at: String,
+    pub ended_at: Option<String>,
+    pub outcome: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct Decided {
+    pub at: String,
+    pub by: String,
+    pub what: String,
+    pub answer: String,
+    #[serde(default)]
+    pub kind: Option<String>,
+    #[serde(default)]
+    pub project: Option<String>,
+    #[serde(default)]
+    pub from: Option<String>,
+    #[serde(default)]
+    pub note: Option<String>,
+}
+
+/// Only public routing facts and source timestamps belong on a board subject.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, serde::Serialize)]
+pub struct ActorEvidence {
+    pub actor: String,
+    pub label: String,
+    pub reason: String,
+    pub at: Option<String>,
+}
+
+/// A thread's last tool call and whether its working pane has stopped moving.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ThreadActivity {
+    pub tool: Option<String>,
+    pub running: bool,
+    /// The transcript's last movement.
+    pub at: String,
+    /// When the last tool call ran, if the transcript says.
+    #[serde(default)]
+    pub tool_at: Option<String>,
+    pub stalled: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BoardThread {
+    #[serde(default)]
+    pub ci_history: Vec<crate::storage::db::CiIncident>,
+    pub next_actor: Option<ActorEvidence>,
+    pub id: String,
+    pub project: String,
+    pub slug: String,
+    pub kind: String,
+    pub state: String,
+    pub branch: Option<String>,
+    pub error: Option<String>,
+    pub session: Option<String>,
+    pub pr: Option<ThreadPr>,
+    pub pr_ready: Option<bool>,
+    pub resolution: Option<String>,
+    pub kept: Option<String>,
+    pub parent: Option<String>,
+    #[serde(default)]
+    pub ticket: Option<BoardTicket>,
+    #[serde(default)]
+    pub limited_until: Option<String>,
+    #[serde(default)]
+    pub activity: Option<ThreadActivity>,
+    #[serde(default)]
+    pub wake: Option<String>,
+    #[serde(default)]
+    pub checks: Option<String>,
+    #[serde(default)]
+    pub review: Option<String>,
+    /// The progress line the thread's agent wrote, and when.
+    #[serde(default)]
+    pub note: Option<String>,
+    #[serde(default)]
+    pub note_at: Option<String>,
+    /// The live relay of the thread, none without one or once stopped.
+    #[serde(default)]
+    pub relay: Option<ThreadRelay>,
+    /// The steps recorded for the thread and their estimate; absent from a
+    /// snapshot that predates them and from a thread without rows.
+    #[serde(default)]
+    pub progress: Option<ThreadProgress>,
+}
+
+/// A thread's recorded steps (`threads.items[].progress`).
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ThreadProgress {
+    /// The last 12 stage values, oldest first.
+    pub visits: Vec<String>,
+    pub active_ms: ActiveMs,
+    /// An escalated question of the thread is open.
+    pub waiting: bool,
+    /// The resolved threads the estimate learned from, 0 to 20.
+    pub sample: i64,
+    #[serde(default)]
+    pub estimate: Option<StepEstimate>,
+}
+
+/// Active time per working step, owner waits taken out.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, serde::Serialize)]
+pub struct ActiveMs {
+    pub progress: i64,
+    pub checks: i64,
+    pub review: i64,
+}
+
+/// How far a thread is and how long it has left, at the snapshot's `at`.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StepEstimate {
+    pub elapsed_ms: i64,
+    pub remaining_ms: i64,
+    pub percent: i64,
+    pub late: bool,
+}
+
+/// A thread's relay: its phase and the adversary runs used of the cap.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ThreadRelay {
+    pub phase: String,
+    pub runs: i64,
+    pub run_cap: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct BoardBrief {
+    pub since: String,
+    pub until: String,
+    pub synthesis: Option<Vec<String>>,
+    pub note: Option<String>,
+    pub changes: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReviewPr {
+    pub repo: String,
+    pub number: i64,
+    pub state: String,
+    pub sha: Option<String>,
+    pub mode: Option<String>,
+    pub attempt: Option<i64>,
+    pub exit_code: Option<i64>,
+    pub updated_at: Option<String>,
+    pub approval_pending: bool,
+    pub clean: bool,
+    pub too_big: Option<String>,
+    #[serde(default)]
+    pub seen_sha: Option<String>,
+    #[serde(default)]
+    pub seen_at: Option<String>,
+    /// `watcher` (or legacy `forest`, `etabli`); absent from a snapshot that predates the field.
+    #[serde(default)]
+    pub source: Option<String>,
+    /// The reason of a `skipped` state.
+    #[serde(default)]
+    pub reason: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WatcherHealth {
+    pub name: String,
+    pub health: String,
+    #[serde(default)]
+    pub last_tick: Option<i64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(untagged)]
+pub enum ReviewWatch {
+    Error {
+        error: String,
+    },
+    Watch {
+        off: bool,
+        watched: i64,
+        prs: Vec<ReviewPr>,
+        more: usize,
+        #[serde(default)]
+        watchers: Vec<WatcherHealth>,
+    },
+}
+
+/// One routine of `[sources] routines` (`sources::routines::RoutineRow`).
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RoutineRow {
+    pub name: String,
+    pub label: Option<String>,
+    pub state: String,
+    pub reason: Option<String>,
+    pub started: Option<String>,
+    pub ended: Option<String>,
+    pub exit: Option<i64>,
+    pub signal: Option<String>,
+    pub summary: Option<String>,
+    pub next: Option<String>,
+    pub missed: usize,
+    pub schedule_unknown: bool,
+    pub attention: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(untagged)]
+pub enum Routines {
+    Error { error: String },
+    Rows { rows: Vec<RoutineRow>, more: usize },
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct ReviewRecord {
+    pub repo: String,
+    pub number: i64,
+    pub head: String,
+    pub state: String,
+    pub note: Option<String>,
+    pub verdict: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReviewRequest {
+    pub id: String,
+    pub repo: String,
+    pub number: i64,
+    pub head: String,
+    pub executor: String,
+    pub thread_state: Option<String>,
+    pub intake: String,
+    pub verifying: bool,
+    pub verdict: Option<String>,
+    pub delivery: String,
+    pub created_at: String,
+    pub completed_at: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NeedsYou {
+    pub unknown: BoardList<BoardProposal>,
+    pub proposals: BoardList<BoardProposal>,
+    pub questions: BoardList<Question>,
+    pub blocked: BoardList<BoardBlocked>,
+    pub kept: BoardList<BoardThread>,
+    pub trust: BoardList<BoardTrust>,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DaemonInfo {
+    pub rss_bytes: f64,
+    /// When the daemon started (ISO); absent from an older daemon.
+    #[serde(default)]
+    pub started_at: Option<String>,
+}
+
+/// When a polled source (`github`, `linear`, `watcher`) was last read, and
+/// whether that is older than its limit.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SourceRead {
+    pub name: String,
+    pub read_at: Option<String>,
+    pub limit_ms: i64,
+    pub stale: bool,
+}
+
+/// The thread holding a PR's branch when the snapshot was taken.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct PrThread {
+    pub slug: String,
+    pub state: String,
+}
+
+/// One open PR of the owner in the `Pull requests` section.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PrRow {
+    pub repo: String,
+    pub number: i64,
+    pub url: String,
+    pub title: String,
+    pub fact: String,
+    pub since: Option<String>,
+    /// `approved` or `opened`.
+    pub since_kind: String,
+    pub thread: Option<PrThread>,
+    /// Whether the owner acts next; absent from an older daemon.
+    pub for_you: Option<bool>,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct PrGroup {
+    #[serde(rename = "forYou")]
+    pub for_you: Option<usize>,
+    /// `merge`, `feedback`, `blocked`, `announce`, `waiting` or `progress`.
+    pub key: String,
+    pub title: String,
+    pub count: usize,
+    pub items: Vec<PrRow>,
+}
+
+/// The owner's open PRs by next action (`docs/board.md` § Pull requests).
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PrOverview {
+    pub read_at: String,
+    /// GitHub's count of open PRs; more than `read` when the search was cut.
+    pub total: i64,
+    pub read: i64,
+    pub for_you: i64,
+    pub groups: Vec<PrGroup>,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Snapshot {
+    pub at: String,
+    pub timezone: String,
+    pub paused: bool,
+    pub daemon: DaemonInfo,
+    pub needs_you: NeedsYou,
+    pub panes: Vec<BoardPane>,
+    pub threads: BoardList<BoardThread>,
+    #[serde(default)]
+    pub tickets: BoardList<TicketItem>,
+    #[serde(default)]
+    pub recent: BoardList<BoardThread>,
+    #[serde(default)]
+    pub decided: Vec<Decided>,
+    #[serde(default)]
+    pub one_shots: BoardList<BoardOneShot>,
+    pub agents: Vec<BoardAgent>,
+    pub brief: Option<BoardBrief>,
+    pub reviews: Option<ReviewWatch>,
+    pub pr_reviews: Option<Vec<ReviewRecord>>,
+    /// Absent without `[sources] routines`.
+    #[serde(default)]
+    pub routines: Option<Routines>,
+    #[serde(default)]
+    pub scheduled_tasks: Option<Vec<Value>>,
+    #[serde(default)]
+    pub review_requests: Option<BoardList<ReviewRequest>>,
+    #[serde(default)]
+    pub sources: Vec<SourceRead>,
+    /// `None` from an older daemon that has no `prs`; `Some(None)` before the first PR read,
+    /// without `gh` or without watched repositories.
+    #[serde(default, deserialize_with = "present")]
+    pub prs: Option<Option<PrOverview>>,
+    /// The `mode` reply; absent from an older daemon.
+    #[serde(default)]
+    pub mode: Option<ModeView>,
+}
+
+/// The running mode (`None`: the base config), whether the mode file names
+/// another one, the modes `fleet.toml` has, why a mode is held off, how many
+/// open sessions still move onto the running mode, and how many a switch to
+/// each other mode would move.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ModeView {
+    pub mode: Option<String>,
+    pub pending: bool,
+    pub modes: Vec<String>,
+    pub mode_error: Option<String>,
+    pub stale: usize,
+    #[serde(default)]
+    pub moves: std::collections::BTreeMap<String, usize>,
+}
+
+impl Snapshot {
+    pub fn from_value(value: Value) -> Result<Self, String> {
+        serde_json::from_value(value).map_err(|error| error.to_string())
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct QuestionOption {
+    pub key: String,
+    pub label: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct QuestionAnswer {
+    pub key: Option<String>,
+    pub text: Option<String>,
+    pub at: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Question {
+    pub id: String,
+    pub escalated_at: Option<String>,
+    pub from: QuestionFrom,
+    pub text: String,
+    pub options: Vec<QuestionOption>,
+    pub status: String,
+    pub created_at: String,
+    pub answer: Option<QuestionAnswer>,
+    #[serde(default)]
+    pub asker: Option<String>,
+    #[serde(default)]
+    pub recommended: Option<String>,
+    #[serde(default)]
+    pub recommended_text: Option<String>,
+    /// The daemon's token for the question as `item` drew it, echoed by an
+    /// answer; absent from the snapshot and from a daemon that predates it.
+    #[serde(default)]
+    pub seen: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(tag = "kind", rename_all = "kebab-case")]
+pub enum Precondition {
+    PrHead {
+        repo: String,
+        number: i64,
+        sha: String,
+    },
+    PrOpen {
+        repo: String,
+        number: i64,
+    },
+    #[serde(rename_all = "camelCase")]
+    TicketUpdated {
+        key: String,
+        updated_at: String,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct Decision {
+    pub at: String,
+    pub via: String,
+    pub reason: Option<String>,
+    pub note: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Proposal {
+    pub id: String,
+    pub agent: String,
+    pub project: Option<String>,
+    pub tool: String,
+    #[serde(default)]
+    pub args: Value,
+    pub summary: String,
+    pub preconditions: Vec<Precondition>,
+    pub status: String,
+    pub expires_at: String,
+    pub decision: Option<Decision>,
+    pub attempts: i64,
+    pub external_ref: Option<String>,
+    pub failure: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(tag = "kind", rename_all = "lowercase")]
+pub enum BoardItem {
+    Proposal { proposal: Proposal },
+    Question { question: Question },
+}
+
+impl BoardItem {
+    pub fn from_value(value: Value) -> Result<Self, String> {
+        serde_json::from_value(value).map_err(|error| error.to_string())
+    }
+
+    pub fn id(&self) -> &str {
+        match self {
+            Self::Proposal { proposal } => &proposal.id,
+            Self::Question { question } => &question.id,
+        }
+    }
+}

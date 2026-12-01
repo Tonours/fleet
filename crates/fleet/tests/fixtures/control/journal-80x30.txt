@@ -1,0 +1,30 @@
+ fleet control · up 3d 4h · 12:00:00 · live · you 2
+ [1 Overview]  2 Threads 3  3 PRs  4 Loops 5  5 Activity  6 Log
+╭─ You ────────────────────────────────────────────────────────────────────────╮
+│ login · Answer question 4m                                                   │
+│ deploy · Pane blocked 2m                                                     │
+├─ Threads ────────────────────────────────────────────────────────────────────┤
+│ 1 in progress · 1 in checks                                                  │
+├─ Failing 1 ──────────────────────────────────────────────────────────────────┤
+│ ci     billing failed                                                        │
+├─ Journal ────────────────────────────────────────────────────────────────────┤
+│ 11:58:00 source   linear ENG-1 new                                           │
+│ 11:59:00 relay    login planning -> judging                                  │
+│ 12:00:00 ci       login failed abc1234                                       │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+╰──────────────────────────────────────────────────────────────────────────────╯
+ 1-6 tabs · enter decide · i inbox · r refresh · q quit

@@ -1,0 +1,539 @@
+# CLI reference
+
+`fleet` is the command line to the daemon, for you, the interlocutor and every session. Results are JSON, except `fleet topo`, which prints text. Run it as:
+
+- `fleet <command>` once `<data dir>/bin/fleet` is on your `PATH`. The daemon rewrites that file at each start, and puts it first on the `PATH` of every session.
+- `bin/fleet <command>` from the checkout.
+
+The socket is `FLEET_SOCKET`, else `$FLEET_DATA_DIR/fleet.sock`, else `~/Library/Application Support/fleet/fleet.sock`.
+
+## Output and exit codes
+
+| Exit | Meaning |
+| --- | --- |
+| 0 | Success. The result is JSON on stdout, or text for `topo` and help. `hook` normally prints nothing. |
+| 1 | The daemon refused, cannot be reached, or an input file cannot be read, is not JSON (`propose`) or is out of bounds. The reason is on stderr. |
+| 2 | Usage error. The usage follows. |
+
+`fleet --help`, `fleet help` and `fleet <command> --help` print the usage on stdout and exit 0.
+
+## Who may call what
+
+The daemon identifies the caller from its process, never from an argument. Anything running in a fleet pane is that session, including a command you type there after attaching. Run owner commands from a terminal outside fleet panes.
+
+| Caller | Commands |
+| --- | --- |
+| Anyone | `hello`, `status`, `mode`, `context`, `ask-result`, `queue` |
+| Owner or the interlocutor | `topo`, `control`, `config show` |
+| Owner, the interlocutor, a specialist or a coordinator thread | `pause`, `resume`, `fresh`, `restart`, `jump`, `answer-question`, `escalate`, `approve`, `reject`, `settle`, `thread start`, `thread handover`, `queue max`, `project add`, `config put`, `config remove`, `automation list`, `schedule list`, `schedule show`, `metrics`, `day` |
+| Owner or a `generalist` session | `merge` |
+| Owner, the interlocutor, or the controllers of a thread | `thread cost` for that thread |
+| Owner, the interlocutor, the specialist that started the thread or its coordinator | `thread resolve` that thread |
+| A thread's controllers | `thread follow`, `thread handback`, `job stop` for that thread |
+| Owner, the interlocutor, and the coordinator or specialist that queued the item | `queue remove` |
+| Owner or the interlocutor's exchange pane | `review`, `thread prune`; `thread steer` also takes the chief's one-shot for your own Slack message, and the specialist or coordinator that controls the thread |
+| OS owner outside Fleet panes | `run`, `mode <name>`, `schedule edit`, `automation acknowledge`, `ahead list`, `ahead show`, `ahead cancel`, `ahead retry`, `ahead publish`; the independent `watchdog` process uses owner-only observation methods |
+| Sessions | `ask`, `answer`, `question`, `withdraw-question`, `note`, `answer-worker`, `propose`, `remember`, `ask thread`, `thread done` |
+
+Details:
+
+- One check says who acts as the owner: you, any open session of the interlocutor (the exchange pane or a one-shot, such as the decider), any open session of a [specialist](agents.md#specialists), on the threads its sessions started, and the open pane session of a coordinator thread. A worker, an agent that is not a specialist and an ended or replaced session are refused: `owner action refused: caller descends from fleet session <id>; run it from a terminal outside fleet panes` ([The interlocutor](interlocutor.md#what-it-may-do)).
+- A proposal made by a session that acts as the owner (`project add`, `config put`, `config remove`, `remember`) is approved at creation ([Configuration](configuration.md#from-the-interlocutor)).
+- Each decision records who made it: `answered_by`, `decided_via`, `settled_via`.
+- A coordinator thread is a top-level thread or discussion pane that no specialist started, `working` or `blocked`. It runs `thread start` to start its own workers, in any project, and `thread handover` on its own workers only ([Threads](threads.md#worker-threads)).
+- `thread start` is an exception to the general owner check: it accepts you, the interlocutor's exchange pane, a specialist's session (a top-level thread, with no cap) and a coordinator's pane, and the chief's one-shot for your own Slack message, in your DM, the configured channel or a reply under a fleet post, in a thread that holds a message you sent the chief, but refuses any other one-shot of the chief (the decider, an ask to the chief, a run with no message of yours in its thread). `ask thread` takes the same two chief sessions, the thread's specialist or the worker's coordinator. `thread handover` accepts a one-shot of the chief too, and a specialist on its own threads.
+- A plan-review question is answered only by you, through the CLI or Slack. The interlocutor and coordinators cannot answer it.
+- A socket client waits for the response before exiting: a caller already gone is refused owner actions.
+- Source recall is scoped to recipients and their controllers. The chief can inspect admitted receipts; an unrelated session cannot read private source asks through `context` or `ask-result`.
+- `thread prune` accepts you and the interlocutor's exchange pane, never a one-shot of the chief (a Slack run reads your colleagues' text), a specialist, a coordinator or a worker. `thread steer` also takes the chief's one-shot for your own Slack message, under the same rule as `thread start`. `ahead` uses a stricter check: tracked chief, coordinator and worker sessions are refused. See [Source routing commands](#source-routing-commands).
+
+> [!WARNING]
+> `FLEET_SESSION_ID`, when set, is sent as a claim that must match the caller. Unset it in an owner terminal, or every command is refused with `caller claims session … but is not a fleet session`.
+
+## Text inputs
+
+Commands that take a text accept it inline or from a file: `--text <text>` or `--text-file <path>`, and so on.
+
+- Giving both is a usage error: `give --<option> or --<file option>, not both`.
+- Giving neither: `missing --<option> or --<file option>`.
+- A text that starts with `-` is written `--<option>=<text>`.
+
+Sessions run one plain `fleet` command per shell call, never chained, piped or with a heredoc, and write long texts to a file with their file tools. A permission such as `Bash(fleet:*)` allows only that shape.
+
+## Hook
+
+### fleet hook
+
+Claude Code's PreToolUse hook. The daemon wires it through `--settings` into the Claude threads and the interlocutor's Claude exchange it starts. You never run it yourself.
+
+It reads the hook's JSON on stdin and denies a session that would poll CI or a PR: `gh pr checks --watch`, `gh run watch`, a Bash `until` or `while` loop with `gh` and `sleep`, a Monitor that runs `gh`, and CronCreate. The reason is `fleet: do not poll CI or the PR; end your turn: fleet wakes this session when checks finish, a review lands or the PR changes`. For anything else it prints nothing.
+
+An agent with an [`allow`](configuration.md#agents) list gets it as `--fleet-allow`; `fleet hook` then also denies what the list does not allow: `fleet: <tool> is not in this agent's allow list`.
+
+Settings fold:
+
+- Claude applies only the last `--settings`, so the daemon folds the `--settings` of the harness args (a JSON string, or a regular file of at most 1 MiB relative to the session folder) and the hook into one. Objects merge, arrays append, and the hook's values win.
+- `disableAllHooks: true` in your settings drops only your own hooks.
+- A `/path` rule (`Read(/…)`, `Edit(/…)` and the other path tools) becomes absolute at the folder it was relative to.
+- The fold goes to a private file beside the thread's worktree (`<worktree>.settings.json`, or `exchange.settings.json` in the data folder for the interlocutor), so no setting shows on a command line or in a log. Removing the worktree deletes the file.
+- One value the daemon cannot read or parse drops the whole fold: the error is logged and the args stay as they were, with the hook appended as its own `--settings`.
+
+Pi threads get the same rule from the `fleet-guard` extension. The daemon writes `bin/fleet-guard.ts` in its data folder at start and loads it with `-e` into each Pi thread session and each Pi one-shot it starts; a Pi session already running when the daemon is upgraded keeps its argv until it ends. The extension sends each bash call to `fleet hook` as a Claude PreToolUse input and blocks the call on a deny, or when `fleet hook` cannot run, exits non-zero or answers what it cannot read. With an `allow` list, it sends every tool call under its Claude name, with the list in `FLEET_ALLOW`.
+
+## Read and inspect
+
+### fleet hello
+
+Prints the daemon's protocol version, Fleet version, storage schema, configured
+runtime and its capabilities, and the socket methods with their access classes.
+
+### fleet status
+
+Prints the daemon's pid, its current and previous runs, its storage settings, `paused`, `mode`, `modeError` and `slack` (`off`, `connecting`, `connected` or `disconnected: <reason>`).
+
+### fleet context [\<project\>] [--index | --ids \<id\>[,\<id\>...]] | --thread \<thread\> | --event \<event-id\> | --proposal \<proposal-id\> | --question \<question-id\> | --memory
+
+The fleet state as the caller sees it: `paused`, agents, open asks and questions, the decision queue (`proposals`, pending and unknown, with their exact arguments), threads, PR reviews, and `self` for a session. Each proposal, question and question option carries `shows`, the line an optional `--shows` is checked against, or `null`. Every open question stays whole, with an `escalated` field. Without a project it also lists `projects`, each `{ slug, goal, repos }`. With a project, it lists only that project's threads.
+
+Read a proposal's arguments, not only its summary, before `fleet approve`. Every field is described in [state.md](../skills/fleet/references/state.md).
+
+Selectors, one at a time and without a positional project:
+
+- `--thread <thread>`: a thread's source links, recipient asks and recent session references.
+- `--event <id>`: a source receipt and its links, including an Acting Ahead job when present.
+- `--proposal <id>` and `--question <id>`: one record, private to its author and controllers (`proposal recall is private to its author and controllers`, `question recall is private to its author and controllers`).
+
+`--index` prints up to 24 KiB of compact JSON. It keeps the IDs of listed threads and open questions. `indexReads.byId` reads up to ten of those IDs in the same project scope, with the same rows and permissions as full context. Use `indexReads.full` for other omitted sections. The index defaults to compact output on a terminal and uses it when `--pretty` would exceed 24 KiB. See [Reading Fleet context](../skills/fleet/references/state.md#compact-index).
+
+`--ids` accepts only an optional project. Private recall with `--thread`, `--event`, `--proposal` or `--question` keeps its own permissions. Use `fleet ask-result <id>` for an exact stored ask before forwarding or relaying. Update the CLI and the daemon together.
+
+`--memory` prints only the caller's memory, whole: a specialist's `{ agent, project, shared }`, and for a thread or discussion session `{ project }`, its project's entries newest first (100 at most). A thread's first message carries only the newest entries that fit 8 KiB and says how many are left out; `--memory` reads the rest. It prints `null` for the owner. It takes no project and cannot be combined with `--index`, `--thread`, `--event`, `--proposal` or `--question`.
+
+### fleet day [\<specialist\>] [--since \<time\>]
+
+Each specialist's day since `--since` (an ISO time; 24 hours ago by default), or one specialist's: `{ since, specialists: [{ name, ticks, threads, decisions }] }`. `ticks` are its ticks admitted since then (`id`, `trigger`, `admittedAt`, `outcome`, `endedAt`), `threads` the threads its sessions started (`id`, `project`, `slug`, `state`, `createdAt`, `pr`, `resolution`), `decisions` what it decided (as `specialist:<name>`) and its own proposals approved at creation (`proposer`), each list oldest first and at most its newest 100. From you, the chief, a specialist or a coordinator. See [Ops](agents.md#ops).
+
+### fleet merge \<pr-url\>
+
+Squash-merges a PR on one of the `generalist`'s repos, from you or a `generalist` session; anyone else is refused (`merge refused: only the owner or generalist merges a PR`), and so is another repo (`merge refused: <repo> is not one of generalist's repos`). The daemon reads the PR once and refuses it, naming why, unless it is open and not a draft, has no `hold` label, changes fewer than 400 lines, touches no path with an `adr` folder or `hook` or `guard` in it (a rename's old path counts), has every check passed (SUCCESS, NEUTRAL or SKIPPED), and `tonours-reviewer`'s latest review on its head commit, not dismissed, carries its `pr-reviewer:review:<head>` marker and a `## ✅ GO` verdict (GO with notes counts). A list of 100 checks or reviews, which `gh` may have cut, is refused. It then runs `gh pr merge <n> --squash --delete-branch --match-head-commit <head> --subject "<title> (#<n>)" --body ""` and prints `{ repo, number, head }`. See [Generalist](agents.md#generalist).
+
+### fleet topo [\<topic\> | --json]
+
+The board's grouped list as text, without a model. Groups: Needs you, `Décidé pour toi`, Triage, In progress, Checks, In review, Done, Failed / stopped, Other panes, [Pull requests](board.md#pull-requests), Agents and Reviews, one row per topic with its plain fact.
+
+With a topic, it keeps only the topics whose ticket identifier, title, slug or project contain it (case-insensitive), then prints one `PR <url>` line per PR of those topics. When none matches, stderr says `no topic matches <topic>; topics: <a>, <b>` (or `; no topic is open`) and the exit code is 1.
+
+Without a topic, the text ends, after a blank line, with the needs list: one line per escalated question, pending proposal, unknown effect and blocked pane, each with the commands that decide it and its id printed whole, never cut to the terminal width.
+
+- Question: `question <id>: fleet context --question <id>, then fleet answer-question <id> --key <key> or --text <text>`
+- Proposal: `proposal <id>: fleet context --proposal <id>, then fleet approve <id> or fleet reject <id> --reason <reason>`
+- Unknown effect: `fleet context --proposal <id>, then fleet settle <id> done or fleet settle <id> failed`
+- Blocked pane: `fleet jump <session>`
+
+A list the snapshot cut at 100 adds `<kind>: <n> more not listed`.
+
+Before that blank line, with or without a topic, each trust need of the shown topics reads `trust <project>: cd <repo> && claude, accept once`. The shell reads back the exact path:
+
+- The repo stays bare when it holds only letters, digits and `_./-`.
+- It is single-quoted, with `'` written `'\''`, when every character shows as typed.
+- Otherwise it is `$'…'`, with each control or format character (tab, newline, escape, bidi or zero-width mark) written as its UTF-8 bytes in octal.
+
+`--json` prints the board document instead, on one line, and exits 0 even when the daemon is down: `{"ok":false,"error":"down"|"timeout"|"error","detail":…}` with a detail of at most 300 characters. It waits 2 s, takes no topic and never sends `FLEET_SESSION_ID`.
+
+### fleet control [--once]
+
+Your full-screen cockpit, read from the same `board` snapshot as `fleet topo`. Open Threads with `2` to inspect an agent or press `i` to answer questions. See the [Control guide](control.md) for the inspector, Inbox and decision keys.
+
+It needs a terminal: without one it prints `fleet control needs a terminal; use --once` and exits 1 (over ssh, use `ssh -t`). `--once` prints one picture as plain text at `COLUMNS` (80 by default, at most 1000), every row of every panel, timed at the snapshot, and exits 0, or 1 with the reason when there is no snapshot. It never sends `FLEET_SESSION_ID`: the daemon knows its caller by process, so from a thread or specialist pane the read is refused (`board refused: ...`), as for `fleet topo`.
+
+**Header.** The title, the daemon's uptime, the clock with seconds, `live`, `loading`, `stale` (no good snapshot for 10 s) or `down` (no socket), `paused`, and how many items need you. On a narrow screen it drops the uptime first, then the title, then the clock, so the state shows from 40 columns (a narrower `--once` can clip it).
+
+**Panels.**
+
+- You: what needs you.
+- Threads: each open topic with its stage and fact. A topic that is exactly one thread also shows the steps it recorded, never backfilled, up to the last 12, as a trail such as `Progress > Checks`, cut first on a narrow row.
+- Loops: per thread, its CI state when the board knows it is `running` or `failed` (an unknown or passing state shows nothing, never a pass), its latest CI recovery incident (recovery incidents only; the board keeps at most five per thread, not every CI run) and its next pending wake (the first one not started). It covers the threads the snapshot carries (at most 100; the rest count under Threads only) and the recently resolved and kept ones it lists, each thread once.
+
+**Estimate.** Once at least 5 comparable resolved threads have a recorded history and the thread has one too, an estimate comes before the trail, such as `~62 % · ~15:10` (the clock time rounded up to the minute, with the day when it falls on another day) or `~88 % · late` once the current step runs past its median. Once the PR is merged or closed, only the rest of the current step is left. The estimate is a guess from past threads. It is hidden while the thread needs you (an escalated question or a blocked pane; a blocked pane's time still counts as active), when it failed, and for a group of several threads. A ticket-only row has none.
+
+**Refresh and layout.**
+
+- The screen repaints every second on its own timer and asks the daemon for a snapshot every 2 s, never while one is pending; a snapshot has 5 s to arrive. `r` asks for one now, unless one is pending.
+- From 100 columns the panels sit in two columns (in `--once`, You and Loops on the left, Threads on the right; on the live Overview, You on the left, the Threads line and Failing on the right). Below that they stack.
+- A panel with more rows than its share shows its first rows then `+N more`. N in You and Threads also counts the items the snapshot left out; Loops counts only its own rows. The header's need count includes the needs left out, never the threads.
+- Below 40 columns or 10 rows the screen only says it is too small, except on the Log tab, and draws the cockpit again once resized.
+- `m` then `y` switches modes ([control.md](control.md#switching-modes)).
+- `q` or Ctrl-C ends the session, as do SIGINT, SIGTERM, SIGHUP (a closed terminal) and an output error, each restoring the terminal.
+
+**Tabs.** The live cockpit groups its views in six tabs, named on a bar under the header, the open one in brackets: `1 Overview`, `2 Threads <n>`, `3 PRs <n>` (your open PRs; the count is red while one waits for you), `4 Loops <n>` (red while a CI run fails, the open tab included), `5 Activity` and `6 Log`. `1` to `6` open a tab, Tab and Shift-Tab step through them, Esc returns to Overview. `enter` opens the You list from any tab and keeps every key while it is open.
+
+- Each view sits in one rounded frame that fills the screen: the first panel title is in the top border, the next ones are dividers, and on a wide Overview the Journal has its own frame below the two columns. In truecolor the header and the footer are bars on the panel background; the footer lists the keys of the open tab.
+- Overview opens first and stays light: You, a Threads line counting the work per stage (`5 in progress · 2 in review`, with `+N not listed` for the items the snapshot left out), a Failing panel listing the failed or stopped threads and the threads whose CI failed (`none` when nothing fails), then the newest Journal events. A panel left with no row on a short screen is not drawn, its title included.
+- Threads, PRs and Loops show their list at full width, the names in one padded column (at most 28 columns). PRs groups the PRs by next action as the board does (`repo#N`, the fact with its age, the title), says `no PR read yet` before the first GitHub read, and `PRs need a newer daemon` on a daemon without them.
+- Activity shows the series then the Journal; Log shows the daemon log. Each is cut to the rows the terminal has (`+N more` as above).
+- On a short screen, Overview serves Failing first (one failure and its `+N more`), then a title and a row for each other panel while they fit, dropping a panel that does not fit, all before the Journal; a Journal too short to draw its rows gives them back. The Activity tab keeps three Journal rows (its title, the count of events left out, the newest event) before the series. A bar too wide for the screen names only the open tab and drops the counts.
+- `--once` keeps the single flat picture: You, Loops and Threads, with the same aligned names, and no PRs, Activity, Journal, frame, cursor or bar.
+
+**Cursor and PR.** On Threads, PRs and Loops, `j`/`k` or the arrows move a cursor, one per tab, kept on its list when it shrinks. The selected row is lit and marked `›`, and the list scrolls to keep it in view, with `↑N more` above and `+N more` below.
+
+`o` opens the selected row's PR in the browser (`open` on macOS, `xdg-open` elsewhere, the URL as its only argument, no shell). A Threads row opens the first PR of its topic, a Loops row its thread's PR (a Loops incident row only while that is still the thread's PR), a PRs row its own. Only ASCII `https://` and `http://` URLs without spaces or control characters open. The footer says `opening <url>`, then `opened <url>` once the opener exits with status 0 or `open failed: <cause>` otherwise, or at once `no PR on this row` or `not a web URL`, each for 5 s.
+
+**Activity.** The Activity tab draws five one-row sparklines over the 24 UTC hours ending with the current, partial one, oldest left, each followed by its peak:
+
+- `wakes`: wakes started, dated by `started_at`; a pending wake counts nowhere.
+- `ticks ok` and `failed`: ticks dated by the end of the tick, `ok`, and `error`, `timeout`, `spawn-failed` or `output-too-large`; an open tick counts nowhere.
+- `1-shot tok`: input plus output tokens of one-shot sessions, dated by the session's end. Pane sessions record none; for a thread's tokens see `fleet thread cost`.
+- `socket ms`: mean socket call time over the `socket.*` health keys except `ask` and `ask-thread`, which can wait for an answer.
+
+A blank cell is an hour with no row; a recorded 0 still draws `▁`. A peak prints counts as integers, tokens as is below 10 000 then `12k` or `1.2M`, and socket ms to one decimal; a line with no row at all shows `-`.
+
+The data comes from stored rows through the owner-only `series` method, asked every 60 s (never while one is pending, 5 s to arrive, apart from the 2 s board fetch; `r` asks for both). The daemon stores socket timings once a minute, so the current hour's latency can trail by up to two minutes. The title adds `· stale` once the last good reply is older than 125 s. A daemon without `series` shows `series is not served by this daemon; run fleet-service update` and is asked again. `--once` draws no Activity panel.
+
+**Journal.** The Journal sits below the series on the Activity tab and shows as the newest events on Overview: the daemon's journal events, oldest first and newest last, as `HH:MM:SS kind thread text` (sessions, ticks, wakes, questions, CI recovery steps, relay phases, source events). It polls the owner-only `timeline` method every second, one call in flight, and draws each event once. When more than 500 events arrive between two good polls, it draws the newest 500 and one line `... N earlier events not shown` (they stay in the daemon's journal); a panel too short for its events counts the ones left out the same way in its first row. A failed call keeps the list and marks the panel `stale`. Loops also lists each live relay as `relay <thread> <phase>`, with ` <runs>/<runCap>` added in the `planning`, `judging`, `amending` and `asking` phases while the relay plans. `--once` draws no Journal.
+
+**Log.** The Log tab shows the tail of the daemon log (`~/Library/Logs/fleet/daemon.log`). `l` opens it from any tab; `l` or Esc returns to Overview.
+
+### fleet ask-result \<ask-id\>
+
+The state and answer of an ask.
+
+### fleet thread cost \<thread\>
+
+Prints the tokens a thread used (its id), read from the harness transcripts of its pane sessions and the stored tokens of its plan adversary runs. See [Token cost](threads.md#token-cost).
+
+### fleet queue
+
+Lists the queued starts, one line each: id, queue, state, `<project>/<slug>`, then the thread that holds the slot or the error. It shows every `queued` item and the `started` ones whose thread holds a slot, then the `failed` or `cancelled` ones of the last 24 hours, with no task text. See [Threads](threads.md#queue-thread-starts).
+
+### fleet config show \<file\>
+
+Prints `{ file, content }`. See [Configuration](configuration.md#change-the-configuration).
+
+## Owner
+
+### fleet schedule list, fleet schedule show and fleet schedule edit
+
+`fleet schedule show <id>` returns the running task and recent executions. For an agent trigger or the PR recap it also returns `editor.fields` and `editor.revision` from the same read of the configuration file. Pass that revision to edit. From an owner terminal, for example,
+
+```sh
+id=agent:chief-of-staff:morning
+revision=$(fleet schedule show "$id" | jq -er '.editor.revision')
+fleet schedule edit "$id" --revision="$revision" --changes='{"cron":"30 8 * * 1-5","catchUp":"skip","description":"Review overnight PRs"}'
+```
+
+For `recap:prs` send `{"times":["09:00","14:00"]}`. Omit unchanged fields. A null description removes the key. An identical setting returns `unchanged`. A write returns the new revision and `restarting` or `restart-pending` with the daemon's restart message. Run `schedule show` again to check what is saved and what is running. A conflict or unsupported layout exits with a refusal and leaves the file intact.
+
+For a registered Mac routine, such as `routine:backup`, the editor reads the producer's installed definition. Use `{"slots":[{"weekday":1,"hour":9,"minute":30}],"description":"Back up working files"}`. Use `null` or omit the weekday for a daily slot, and use an empty string to clear the description. Success returns `applied` or `unchanged` with the effective fields and revision. When the producer reports a conflict or an uncertain save, reopen the task before retrying. `fleet schedule list <after-routine-name>` reads the next page from the registered Mac routines.
+
+### fleet pause and fleet resume
+
+`fleet pause` is the kill switch. Nothing new starts: ticks, asks, effects and wakes wait for `fleet resume`, and `thread start` and `fleet run` are refused. Working pane agents get `esc`, and threads interrupted that way go to sleep until `fleet resume` ([Threads](threads.md#pause)). An agent that opens a dialog at that instant can have it dismissed. The pause persists across restarts. Interruptions keep coming while paused.
+
+### fleet metrics [--since \<window\>]
+
+Prints JSON for the last `7d` by default, from retained daemon records. `--since`
+accepts a positive integer followed by `s`, `m`, `h` or `d`, up to `36500d`.
+`since` is inclusive and `until` exclusive; both are UTC timestamps. Fractions
+are in 0–1 and are `null` without a denominator. Mean delays are milliseconds,
+`null` without a completed observation. The command flushes pending health counters and leaves workflow cursors and session, review and owner-action records unchanged.
+
+- `health`: daemon observations retained for 30 days. Its `since` and `until`
+  explicitly cover `[floor(requested since to UTC hour), ceil(requested until
+  to UTC hour))`; other sections retain the exact requested window. Calls are
+  assigned to their completion hour, so a partial hour includes calls outside
+  the exact request. Coverage describes bucket selection, not continuous uptime.
+  `host`, `command`, `socket` and `board` map bounded keys to `calls`, disjoint `ok`,
+  `failed`, `timeouts`, `cancelled`, `totalDurationMs`, `meanMs` and `maxMs`.
+  `board` records each snapshot stage: `sessions`, `pane_states`, `threads`,
+  `activity_signals` and `rest`. Completed stages count as successful; an error
+  belongs to the stage that failed, and dropping a snapshot cancels its active
+  stage. Later stages have no observation. These timings locate snapshot cost;
+  they do not count additional host requests.
+  The mean is summed duration divided by calls across all selected buckets.
+  Durations use a monotonic clock and include failed and cancelled calls.
+  `openFilesLimit` is the daemon's current OS soft limit; it is `null` with
+  `openFilesLimitError` when unavailable, never a configured target.
+  Keys ending in `.spawn` measure only process creation when used by a
+  persistent transport; ordinary command keys measure complete one-shot commands.
+  Host methods and the underlying hc command measure separate layers; do not
+  add the categories to obtain a unique operation count. Binary keys contain
+  only basenames; unknown methods and excess keys use `other`, never arguments,
+  output, environment values or secrets. A running metrics request appears in
+  the next query after it completes. See [Operations](operations.md#health-counters)
+  for the instrumentation inventory and persistence/crash limits.
+- `escalations`: questions escalated in the window, answered count and mean
+  escalation-to-answer delay for answers before `until`. A withdrawn escalation
+  still counts; a reopened one leaves its window (its escalation time is cleared).
+- `recommendations`: recommended key or text share of escalations; followed
+  share among those recommendations answered before `until`. Followed means
+  exact key equality or exact free-text equality, with no semantic inference.
+- `notifications`: `owner_events` created in the window and the share with a
+  recorded `acted_at` before `until`. This measures recorded actions, not reads.
+- `slackPosts`: `immediate` counts recorded `slack_posts` at their posting time;
+  `digestPosts` counts distinct digest slots, `digestItems` their lines; a digest
+  is recorded at the slot it served, not when Slack received it, so a late post
+  counts in its slot's window,
+  and `pendingDigestItems` lines captured in the window whose slot is not
+  before `until` (still unposted when `until` is now; a past `until` misses a line
+  whose slot passed but whose post came later).
+  Slack messages without a daemon post record are outside these counts.
+- `reviewRequests`: requests created in the window, grouped by verdict, and mean
+  time to verdict. `reacted_at` is the available completion timestamp, so that
+  duration includes settlement/delivery delay. Unsettled requests are `pending`;
+  malformed stored results are `unknown` and excluded from the mean.
+- `githubVerdicts`: settled, published verdicts of other people's PRs compared
+  with a read-only GitHub GET of the linked review: verdict, requested head,
+  reviewer, link and submission after admission must match. Dry runs, failures
+  and pending requests are `notApplicable`, as is a verdict with no review link.
+  Missing `gh`, failed
+  or unreadable reads and checks beyond the seven-second budget are `unavailable`,
+  never matches. This is GitHub state at read time, so a later dismissal can
+  change the result; it checks the review's commit, not the PR's current head.
+- `failedThreads`: currently failed threads updated in the window, by their
+  stored error, cut to 80 characters (`unknown` when absent); a few errors quote
+  their cause, so keys can be near unique. This is retained state, not a history
+  of every failure transition.
+- `autofix`: PR records updated in the window, their retained pass counts,
+  finding leftovers and exhausted count. Counts are snapshots since the last
+  clean review; clean/reset or pruned history cannot be reconstructed.
+
+- `ownerInteractions`: `steers` counts `thread steer` calls from you or the chief's exchange pane (the two cannot be told apart), and `relayedSteers` those the chief relayed from your Slack DM; Slack thread replies are not steers. `panePrompts` is `null` and `note` says `pane prompts unavailable`: the daemon does not record direct owner input.
+- `threadStarts`: retained thread and discussion starts by UTC day.
+
+Records older than the retention window are absent from all metrics. For fixed records, bounds and GitHub responses the aggregates are deterministic.
+
+### fleet fresh [\<agent\>]
+
+Rotates the interlocutor's exchange now when it is idle, or, when it is working, at the next sweep that finds it idle (`{"outcome":"requested"}`). With an agent, it rotates that specialist's exchange ([Agents](agents.md#its-exchange)); an agent with none is refused: `fresh refused: <agent> has no exchange`. See [The interlocutor](interlocutor.md#fleet-fresh).
+
+### fleet restart
+
+Applies a configuration change, after checking it. See [Configuration](configuration.md#restart).
+
+### fleet mode [\<name\>] [--force]
+
+Without a name, prints the mode the daemon runs (`null` = the base config), `pending` when the mode file names another one (no launchd agent), the `modes` of `fleet.toml` as it is now, `modeError` when the named mode could not load at boot, `stale`, the count of open pane sessions that move at their next wake or rotation, and `moves`, per other mode the count of open sessions a switch to it would move, read from `fleet.toml` as it is now. With a name, owner's terminal only: checks the config and homes under that mode, writes it to `<data dir>/mode` and restarts the daemon (`{"mode":"perso","status":"restarting"}`). The mode the daemon already runs, with no hold, answers `unchanged` and restarts nothing. It is refused while one-shot sessions run, since the restart stops them; `--force` skips that guard. Without the launchd agent it answers `restart-pending`: the mode applies at the next start, and one-shots keep running until that restart stops them. See [Configuration](configuration.md#modes).
+
+### fleet jump [\<session-id\>]
+
+Focuses a pane in herdr. Without an argument: the pane of the oldest open question asked from a pane, else the first pane herdr reports `blocked`. With an id: that open pane session. A pane herdr no longer has is skipped.
+
+### fleet answer-question \<question-id\> [--key \<key\>] [--text \<text\>] [--shows \<line\>]
+
+Answers a question with one of its option keys, a text, or both. `--shows` is optional; when given it must be the option's `shows` line, or the question's for a text alone: `--shows does not match question <id>, which shows: <line>` otherwise. A thread never answers its own question: `answer-question refused: question <id> is thread <thread>'s own; the owner or the interlocutor answers it`. The socket method also takes an optional `seen`, the token `fleet control` read with the item: a question that changed since is refused with `question <id> changed since you opened it; open it again` ([control.md](control.md)).
+
+### fleet approve \<proposal-id\> [--shows \<line\>]
+
+Approves a pending proposal. Its effect runs at once ([Agents](agents.md#proposals-and-effects)). `--shows` is optional; when given it must be the proposal's `shows` line. A proposal with no line is then refused as having no one-line form.
+
+### fleet reject \<proposal-id\> --reason \<wrong|unneeded|style|other\> [--note \<text\>]
+
+Rejects a proposal with a reason.
+
+### fleet settle \<proposal-id\> \<done|failed\>
+
+Settles an effect left `unknown`, once the source is checked.
+
+### fleet review \<pr-url\>
+
+Asks for a review of one GitHub pull request, by its full URL (`https://github.com/<owner>/<repo>/pull/<n>`), and prints `{"thread": ..., "label": ...}`. It is the one review route: the Slack shortcut, the text command and the mention use it too.
+
+- Another author's PR with `[sources] review-watch`: Fleet requests you as reviewer on GitHub so the [review watcher](agents.md#review-watch) picks it up. It works without `[slack]`. The watcher's `owners` file must list the PR's org, or the review is refused ([`sources.review-watch`](configuration.md#fleettoml)).
+- Another author's PR without `review-watch`: a worker thread reviews it, which requires `[slack]` to settle the result. When the PR is already followed at the same commit, the answer is `Review déjà suivie : <url>` with the first request's thread, and nothing starts.
+- Your own PR: refused (`pr-review-watch was retired: no dry-run review on your own PR`; see [ADR 0038](adr/0038-retire-pr-review-watch.md)).
+
+Fleet also refuses a text that is not exactly one pull request URL, a paused fleet (`fleet est en pause`) and a missing `gh`. Only you and the chief's pane may ask: the request runs as you, so a coordinator or a specialist is refused. Two entries asking at once share one request: the second waits for the first admission and gets its link. A request made here has no Slack channel, so Fleet posts nothing to Slack for it; its verdict shows in the `Reviews` group of `fleet topo`.
+
+### fleet thread prune [--older-than 1d] [--dry-run] [--force] [--after <thread-id>]
+
+Removes old resolved thread metadata from Fleet, with their unreferenced ended sessions. It keeps repository files, worktrees and branches.
+
+Only you and the chief's exchange pane may run it (`thread prune refused: only the owner or chief-of-staff prunes threads`); a one-shot of the chief, a specialist, a coordinator and a worker cannot. Like every owner action on the socket, the refusal follows Fleet's process provenance: it walks the caller's ancestry to tell a session from your shell, and it does not stop code that deliberately detaches under the same Unix user ([kickoff spec](spec/0001-fleet-kickoff.md#effect-execution)).
+
+Start with `fleet thread prune --older-than 1d --dry-run`. The JSON result lists age in milliseconds, resolution, recorded and freshly assessed saved work, and a keep or remove reason. Ages accept integer `s`, `m`, `h`, `d` (up to 36500 days); the boundary is strict. Unknown dates are kept.
+
+Kept: uncommitted changes, ignored plan recovery files, unpushed commits, commits on no branch, merged branches or worktree HEADs that differ from the PR head, a recovery directory left aside, a discussion's saved-work marker and uncertain Git checks. `--force` forgets this metadata while keeping the files; it cannot override active sessions, pending work, open tickets, children or the age bound. Referenced ended sessions are kept and counted.
+
+A run inspects at most 50 resolved rows, within a 30-second assessment budget, and keeps unassessed rows. Pass the returned `next` id as `--after` to continue past a batch, including rows kept for saved work. The CLI waits 75 seconds; a client timeout is not a rollback, and re-running is safe. The command runs no broad historical retention.
+
+### fleet thread resolve \<thread\> [--no-report]
+
+Ends a thread: closes its session, removes its worktree when nothing would be lost, withdraws its open questions. `--no-report` lets a discussion end without a report, and is ignored on any other thread. `<thread>` is an id, `<project>/<slug>` or a slug. A thread already resolved with nothing kept answers `"already": true` and changes nothing. A thread busy in another step is waited for up to 30 s, as by `thread handover`. You, the interlocutor, the specialist that started the thread or its coordinator run it; any other specialist or coordinator is refused. See [Threads](threads.md#resolve).
+
+## Owner, the interlocutor's exchange, a specialist or a coordinator thread
+
+### fleet thread start
+
+```
+fleet thread start <project> --slug <slug> (--task <text> | --task-file <path>)
+  [--repo <path> | --discussion] [--branch <type>/<ticket>-<slug> | --pr <number|url>]
+  [--model <model>] [--effort <level>] [--harness <claude|codex|pi> | --profile <name> [--implement-profile <name>]] [--plan]
+  [--queue <name>]
+```
+
+Starts a thread (or, with `--discussion`, a discussion) in its own worktree and pane. It prints `{ thread, outcome, session, dir, branch, base, profile }`, `outcome` being `started`, `blocked` (answer the harness dialog in the pane) or `paused`. See [Threads](threads.md#start-a-thread).
+
+Options:
+
+- `--harness` runs it on another harness than the project's, bare.
+- `--profile` runs it on a [profile](configuration.md#profiles) of `fleet.toml`, with its kind, model and args. `--model` and `--effort` still override it; `--profile` with `--harness` is refused.
+- `--implement-profile` makes the thread a [relay](threads.md#the-relay): it plans on `--profile`, and the daemon hands it over to this profile once its `PLAN.md` is READY, a plan adversary of another model family approved it and you said `go`. With `go: auto` in the project's `relay` (which also covers a relay started by hand in that project), it hands over on the approval, or after the second contest with its findings, without asking you.
+- A project with a `relay` key gives a relay to a code start that passes none of `--profile`, `--harness`, `--model`, `--implement-profile`, `--pr`, `--plan` or `--discussion` ([A project relay](threads.md#a-project-relay)).
+- `--plan` (owner, interlocutor and specialists only) tells the thread to ask for your go with `fleet question --plan` before it edits a file ([Threads](threads.md#the-plan-gate)).
+- `--pr` takes a PR number or its GitHub URL (`https://github.com/<owner>/<repo>/pull/<n>`) and starts the thread on the branch of that open PR. Use it for a PR's CI, feedback or conflicts, never for a thread told to check out another branch. With a URL and no `--repo`, the daemon picks the project repo whose `origin` is that `<owner>/<repo>`: `no repo of project <p> has origin <owner>/<repo>` when none is, `repos <a>, <b> of project <p> share origin <owner>/<repo>: pass --repo` when several are. With `--repo`, that repo's origin must match (`<repo> has no origin <owner>/<repo>`).
+- `--discussion --pr <number|url>` starts a discussion with the PR's head checked out, push disabled, in `<dir>/repo`, holding no branch ([Threads](threads.md#review-a-pr-in-a-discussion)). A bare number needs a project with exactly one repo (`--pr <number> needs a PR URL in a project with several repos`), and a URL whose `<owner>/<repo>` several repos share is refused (`repos <a>, <b> of project <p> share origin <owner>/<repo>: a discussion cannot choose between them`), as a discussion takes no `--repo`.
+
+`--queue <name>` records the start in that queue instead and prints `{ queued, queue, ahead }`. The daemon starts it when the queue has a free slot, as started by the caller: the starter is recorded when queued and checked again before the start. It takes no `--pr`. See [Threads](threads.md#queue-thread-starts).
+
+### fleet queue remove \<item-id\>
+
+Cancels a queued start that is still `queued`. You and the interlocutor remove any, a coordinator its own workers' items, a specialist the items its sessions queued. Prints `{ removed }`.
+
+### fleet queue max \<name\> \<n\>
+
+Sets how many threads of a queue may hold a slot at once, from 1 to 8 (1 by default). It takes the callers `thread start` takes. Prints `{ queue, max }`.
+
+### fleet thread handover
+
+```
+fleet thread handover <thread> (--step <text> | --step-file <path>)
+  [--harness <claude|codex|pi> | --profile <name>] [--model <model>] [--effort <level>]
+fleet thread handover <thread> --cancel
+```
+
+Ends an idle thread's session and starts a fresh one in the same folder, optionally on another harness, with the next step typed in full. `--profile` moves the thread to that profile; `--harness` alone moves it to a bare kind and drops its profile; with neither, the thread keeps its profile. A coordinator hands over only its own workers. Prints `{ thread, harness, profile, session }`, `session` being `null` until the new pane starts. A thread that is busy (pane not idle, draft in the input box, background work, open question, answer not yet typed, another call holding it) does not refuse the handover: it is recorded, the call answers `{ deferred, waitsOn }`, the command says the handover is waiting and exits 0, and a second handover of that thread is refused while it waits. The sweep applies a waiting handover once the thread is free and expires it after 30 minutes. `--cancel` (alone) cancels it for anyone who may hand that thread over, even while the fleet is paused, prints `handover <id> of thread <thread> cancelled` and exits 0; `thread <id> has no handover waiting` when none waits. Resolving the thread, any other handover of it, or a gone author cancels it too. `fleet context` lists waiting and recently ended handovers under `handovers`. See [Threads](threads.md#hand-a-worker-over).
+
+### fleet project add
+
+Writes a new project file, or proposes it from the interlocutor. See [Configuration](configuration.md#project-add).
+
+### fleet config put \<file\> --from \<path\> and fleet config remove \<file\>
+
+Change one configuration file. See [Configuration](configuration.md#config-put-and-config-remove).
+
+## Sessions
+
+### fleet ask \<agent\> (--request \<text\> | --request-file \<path\>) [--wait]
+
+Asks another agent, which must be in the caller's `canAsk`. The asked agent runs one-shot and has 30 minutes to answer. `--wait` waits up to 60 s, then returns the ask's current state; read it later with `fleet ask-result`. The same request to the same agent from the same chain returns that ask with `"created": false` until its deadline, open or answered, so a replayed tick reads its first answer. From a pane or a Slack thread's own run, an answered ask is not returned (an agent that thread asked still reads its first answer): the same request is a new ask. Past the deadline, it is always a new ask. A new ask's id is suffixed `:2`, `:3`, and so on, and the old answer stays readable with `fleet ask-result`. A pane or Slack retry cut between the answer and its delivery asks again, so the asked agent runs twice. A thread session asks only the agents its project's `canAsk` lists, one open ask at a time and 6 an hour ([Configuration](configuration.md)).
+
+### fleet answer \<ask-id\> (--text \<text\> | --file \<path\>)
+
+Answers an ask. Only the first answer is recorded.
+
+### fleet question (--text \<text\> | --text-file \<path\>) [--option \<key\>=\<label\>]... [--coordinator] [--plan]
+
+Asks a question, with optional option keys: 1 to 8 lowercase letters or digits, such as `a`, `b` or `safe` (`server-safe` is refused). A thread that asks becomes `blocked` until it is answered ([Threads](threads.md#questions)). A worker's question goes to its coordinator, which answers or escalates it, or to the decider once the coordinator is resolved or failed ([Threads](threads.md#questions-for-the-coordinator)); `--coordinator` is accepted and changes nothing. Another question goes to the [decider](interlocutor.md#the-decider) and reaches you only if it is escalated. The interlocutor's and a discussion's questions are escalated at once. `--plan`, only from a thread started with `--plan`, escalates the question to you at once ([Threads](threads.md#the-plan-gate)).
+
+### fleet note (--text \<text\> | --clear)
+
+A thread writes its progress line, the phase it is in (`review round 1`, `waiting on CI`). The board shows it with its age on the thread's row in `fleet topo` (never in Slack `topo`: it can quote private text), and the thread contract tells the agent to write one at each phase change. The note is the calling thread's own: only the open session of a working or blocked thread may write it, and it cannot name another thread. The text collapses to one line, must not be empty and is refused above 200 characters (not cut). A new note replaces the last; `--clear` removes it. A resolved or failed thread shows none, and a new session of the thread starts without one. It is not the handoff note, which is written once, at handoff.
+
+### fleet withdraw-question \<question-id\>
+
+A thread takes back one of its own open questions once it no longer matters. Only the thread's own live session may; a breaker question stays yours ([Threads](threads.md#questions)).
+
+### fleet escalate \<question-id\> --text \<text\> (--recommend \<key\> | --recommend-text \<text\>)
+
+Hands an open question to the owner with its rephrasing (1 to 2000 bytes) and exactly one recommendation: `--recommend <key>` selects an existing option, or `--recommend-text <text>` supplies a nonblank answer (1 to 2000 bytes), including for a question without options. Missing recommendations, both flags together and unknown option keys are refused without changing the question. `fleet context --question <id>` shows the advice, and `fleet answer-question <id> --key <key>` or `--text <text>` takes it. Automatic owner questions and decider failure fallbacks can still arrive without advice. Only escalated questions show in Needs you. Questions also notify after 15 minutes unanswered, even before escalation ([Interruptions](board.md#interruptions)).
+
+### fleet answer-worker \<question-id\> [--key \<key\>] [--text \<text\>]
+
+A coordinator thread answers a question one of its live workers asked with `fleet question`. Any other caller or question is refused ([Threads](threads.md#questions-for-the-coordinator)).
+
+### fleet propose \<tool\> --args-file \<path\> --summary \<text\> [--preconditions-file \<path\>]
+
+Proposes an effect, with its arguments and preconditions as JSON files. No built-in effect tool exists, so it refuses every tool in a real configuration.
+
+### fleet remember (--text \<text\> | --text-file \<path\>) [--project | --shared]
+
+Proposes a memory line for the agent, for its project with `--project`, or for the [shared memory](agents.md#shared-memory) with `--shared` (from `ops` only). The summary reads `remember for agent <name>: <text>`, cut at 80 characters. An approved line is stored at once.
+
+From a thread's or a discussion's current session, the line is always for the thread's project, with or without `--project` (a call with `scope: agent` is refused), and the proposal is the thread's own, as a `## Remember` line of its report would be: a coordinator's is approved at once, a worker's waits for the decider. An older or ended session of the thread is refused: `session <id> is no longer the session of thread <thread>`.
+
+### fleet run --thread \<thread\> [--resource \<name\>] -- \<command\> [args...]
+
+From the owner's terminal outside Fleet panes, starts `<command>` as a daemon child for the named thread and prints `{ job, log }` at once. Every model session is refused, including sessions that may perform other owner actions. With `--resource`, the job waits for the jobs of that resource ahead of it, and the reply adds `queued`, their number. `-h` and `--help` after `--` belong to the command. See [Run a long command](threads.md#run-a-long-command).
+
+### fleet ask thread \<thread\> (--request \<text\> | --request-file \<path\>) [--wait]
+
+The interlocutor's exchange asks a live thread, or a coordinator one of its own workers. `<thread>` is an id, `<project>/<slug>` or a slug. See [Threads](threads.md#ask-a-thread).
+
+### fleet thread done
+
+A discussion ends itself once its report is written. See [Threads](threads.md#discussions).
+
+## Source routing commands
+
+### Follow and stop following
+
+```sh
+fleet thread follow <thread> --source <slack|github|linear> --key <key>
+fleet thread handback <thread> --source <slack|github|linear> --key <key>
+```
+
+Keys are `channel:root-timestamp` for Slack, `owner/repo#number` for GitHub PRs
+and `TEAM:TEAM-42` for Linear tickets. You or the chief can manage subscriptions.
+A coordinator controls its workers; a current worker controls itself. Worker
+Slack keys must refer to a daemon-owned post linked to that thread. Chief roots
+need your consent or the chief's exchange pane. A subscription supplies context, not permission to act.
+`handback` also suppresses an implicit Slack link and router delivery for that key.
+
+### Steer a thread or stop a job
+
+```sh
+fleet thread steer <thread> (--request <text> | --request-file <path>)
+fleet job stop <job-id>
+```
+
+Run `steer` from your owner terminal, outside Fleet panes, from the Chief's exchange pane, or ask the chief on Slack. It queues the request
+for an active thread. A working Claude pane receives it after Fleet checks the
+input box; blocked and unknown panes refuse input. Other harnesses keep idle
+delivery. A steer from the chief's Slack run comes from `chief-of-staff`, not
+from you: it waits for an idle pane like `fleet ask thread`, and is refused while
+Fleet is paused. The specialist that started a thread and a coordinator, for its
+own workers, steer it signed with their label (`specialist:<name>` or
+`thread:<id>`), typed only into a restful pane and
+refused while Fleet is paused; a worker, or a specialist or coordinator on any
+other thread, is refused ([ADR 0031](adr/0031-a-threads-controller-steers-it.md)).
+
+`job stop` checks control of the job's thread, stops the job and emits one
+completion wake. Resolving the thread takes precedence over that wake.
+
+### Read the automations
+
+```sh
+fleet automation list
+```
+
+Prints each rule of `automations/` with its mode and limits, and its runs in the last 24 hours. Unresolved dispatches stay visible until settled. After checking an ambiguous result, the OS owner can release the hold with `fleet automation acknowledge <event>`. See [Automations](automations.md#read-what-rules-did).
+
+### Inspect and publish a shadow candidate
+
+```sh
+fleet ahead list
+fleet ahead show <shadow-id>
+fleet ahead cancel <shadow-id>
+fleet ahead retry <shadow-id>
+fleet ahead publish <shadow-id> --head <candidate-sha>
+```
+
+All `ahead` commands require your owner terminal. `show` includes the exact SHA,
+a bounded diff/stat and a truncation flag. `cancel` stops unpublished candidate
+work before the publication claim. `retry` rechecks current source and policy
+without resetting the daily counter.
+
+Publication requires `publish = true`, a confirmed candidate and its exact SHA.
+It requests a draft PR, never a merge. An ambiguous publication stays `unknown`
+and needs manual reconciliation before any further remote action.
+
+### Observe progress and inspect source history
+
+- `fleet watchdog [--once | --print-plist]`: run an explicitly configured independent observer. `--print-plist` prints a launchd definition and installs nothing. Recovery and daemon restart are disabled by default.
+- `fleet context --thread <thread>`: inspect a thread's source links, recipient asks and recent session references.
+- `fleet context --event <id>`: inspect a source receipt and its links, including an Acting Ahead job when present.
+- `fleet context --proposal <id>` and `fleet context --question <id>`: read one proposal or question record. Both are private to its author and controllers (`proposal recall is private to its author and controllers`, `question recall is private to its author and controllers`).
+
+Use one selector at a time, without a positional project.
+
+See [Source routing and the progress watchdog](superagent.md) for admission policies, caller boundaries, recovery limits and the opt-in Acting Ahead executor.

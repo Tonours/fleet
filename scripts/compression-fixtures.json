@@ -1,0 +1,77 @@
+[
+  {
+    "id": "log-info",
+    "kind": "log",
+    "query": "Return JSON with the special order identifier, retryAllowed boolean and latencyMs number. Preserve the explicit negation.",
+    "expected": {
+      "order": "order-017",
+      "retryAllowed": false,
+      "latencyMs": 481
+    },
+    "markers": [
+      "order-017",
+      "false",
+      "481"
+    ],
+    "bytes": 29967,
+    "inputSha256": "81ec2f7b48aa3436d41a2a9a19c2b4b92e691e9817a4b3b32944904a23263e08",
+    "oracleSha256": "748ccdca445544c9bcfa0982b5e7c38503a4d57c9478970f5cb7bd730a06a8db"
+  },
+  {
+    "id": "json-disabled",
+    "kind": "json",
+    "query": "Return JSON for job-87 with id, enabled boolean and timeoutMs number.",
+    "expected": {
+      "id": "job-87",
+      "enabled": false,
+      "timeoutMs": 913
+    },
+    "markers": [
+      "job-87",
+      "false",
+      "913"
+    ],
+    "bytes": 35468,
+    "inputSha256": "4880adc20bfbef18ebc09f89b67fb24be6e68f90a7244e578e9724f14f769269",
+    "oracleSha256": "8d4150fbcaf16d69aead37a575172dc3eab621c3124588954d27ea6a674c6136"
+  },
+  {
+    "id": "cargo-failure",
+    "kind": "test",
+    "format": "cargo-test",
+    "query": "Return JSON with failed (number of failed tests in the source summary), test (failing test name), error (exact error identifier). Do not count duplicate listings as separate failures.",
+    "expected": {
+      "failed": 1,
+      "test": "suite::case_99",
+      "error": "ERR-B17"
+    },
+    "markers": [
+      "1 failed",
+      "suite::case_99",
+      "ERR-B17"
+    ],
+    "bytes": 2937,
+    "inputSha256": "6037a0b008ad6d919e48e1a58bc0f3bd830d9b89e65ec04b9551de549abfbdd8",
+    "oracleSha256": "1e985533908659f5cb4e84fcea4ba8174d732f8cefd33378fa91f32d4982f4c2"
+  },
+  {
+    "id": "tiny-control",
+    "kind": "log",
+    "query": "Return JSON with source, enabled boolean, units and value number.",
+    "expected": {
+      "source": "control",
+      "enabled": false,
+      "units": "ms",
+      "value": 7
+    },
+    "markers": [
+      "control",
+      "false",
+      "ms",
+      "7"
+    ],
+    "bytes": 51,
+    "inputSha256": "9c73f813e6f1e2f55a13d6f1da390c6d72999cecf7a12e4487cbe4f0ec11e1b4",
+    "oracleSha256": "62643064ae640c8576ba94d3b73daee58d3a70b340da5a772d3ed81d4a1ab404"
+  }
+]

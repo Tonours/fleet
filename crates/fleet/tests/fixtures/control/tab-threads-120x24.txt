@@ -1,0 +1,24 @@
+ fleet control · up 3d 4h · 12:00:00 · live · you 2
+ 1 Overview  [2 Threads 3]  3 PRs  4 Loops 4  5 Activity  6 Log
+╭─ Threads 3 ──────────────────────────╮ ╭─ login ─────────────────────────────────────────────────────────────────────╮
+│ › Needs you   login    Answer quest… │ │ Next · You · Answer the question                                            │
+│   In progress search   No agent run… │ │ Agent activity · No observation yet                                         │
+│   Checks      billing  #14 · Checks… │ │ CI · running   Review · unknown                                             │
+│                                      │ │ Recent events · Journal unavailable                                         │
+│                                      │ │                                                                             │
+│                                      │ │                                                                             │
+│                                      │ │                                                                             │
+│                                      │ │                                                                             │
+│                                      │ │                                                                             │
+│                                      │ │                                                                             │
+│                                      │ │                                                                             │
+│                                      │ │                                                                             │
+│                                      │ │                                                                             │
+│                                      │ │                                                                             │
+│                                      │ │                                                                             │
+│                                      │ │                                                                             │
+│                                      │ │                                                                             │
+│                                      │ │                                                                             │
+│                                      │ │                                                                             │
+╰──────────────────────────────────────╯ ╰─────────────────────────────────────────────────────────────────────────────╯
+ 1-6 tabs · j/k move · enter inspect · o open PR · i inbox · r refresh · q quit

@@ -1,0 +1,618 @@
+use super::Slack;
+use super::blocks::{escaped, plain};
+use super::writer::Reaction;
+use crate::daemon::prs::Approval;
+use crate::daemon::threads::{read_report, report_path};
+use crate::storage::db::{
+    SlackInboxKind, SlackKind, SlackReview, SlackReviewExecutor, StorageError, ThreadState,
+};
+use crate::time::{iso_string, parse_ms};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::future::Future;
+use std::path::Path;
+use std::pin::Pin;
+use std::rc::Rc;
+
+const PREFIX: &str = "fleet-review-result: ";
+const VERIFY_MS: i64 = 10 * 60_000;
+pub(super) const DIAGNOSTIC: &str = "diagnostic";
+const PUBLIC_ERROR: &str = "Une erreur est survenue pendant la review";
+const POSTED: &str = "Des retours sont postés sur la PR";
+
+pub struct ReviewOrigin {
+    pub channel: String,
+    pub root_ts: String,
+    pub request_ts: String,
+    pub created_at: String,
+}
+
+impl ReviewOrigin {
+    /// A request made outside Slack: no channel, and a timestamp of its own so
+    /// that the `(channel, request_ts)` key stays unique.
+    pub fn local(created_at: String) -> Self {
+        let request_ts = format!("local-{}", crate::ids::uuid_v4());
+        Self {
+            channel: String::new(),
+            root_ts: request_ts.clone(),
+            request_ts,
+            created_at,
+        }
+    }
+}
+
+pub struct ReviewStarted {
+    pub label: String,
+    pub thread: String,
+}
+
+pub type ReviewStartFn = Rc<
+    dyn Fn(
+        Value,
+        ReviewOrigin,
+    ) -> Pin<Box<dyn Future<Output = std::result::Result<ReviewStarted, String>>>>,
+>;
+pub type ReviewApprovalFn =
+    Rc<dyn Fn(SlackReview) -> Pin<Box<dyn Future<Output = std::result::Result<Approval, String>>>>>;
+pub type ReviewPostedFn = Rc<
+    dyn Fn(
+        SlackReview,
+    ) -> Pin<Box<dyn Future<Output = std::result::Result<Option<String>, String>>>>,
+>;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "kebab-case")]
+enum Verdict {
+    Approved,
+    ChangesRequested,
+    Commented,
+    Inconclusive,
+    Failed,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Result {
+    verdict: Verdict,
+    summary: String,
+    review_url: Option<String>,
+}
+
+const APPROVED_REACTION: &str = "white_check_mark";
+const FEEDBACK_REACTION: &str = "table_tennis_paddle_and_ball";
+const INCONCLUSIVE_REACTION: &str = "warning";
+const FAILED_REACTION: &str = "x";
+const VERDICT_REACTIONS: [&str; 4] = [
+    APPROVED_REACTION,
+    FEEDBACK_REACTION,
+    INCONCLUSIVE_REACTION,
+    FAILED_REACTION,
+];
+
+impl Result {
+    fn is_error(&self) -> bool {
+        matches!(self.verdict, Verdict::Inconclusive | Verdict::Failed)
+    }
+
+    fn inconclusive(summary: &str) -> Self {
+        Self {
+            verdict: Verdict::Inconclusive,
+            summary: summary.to_string(),
+            review_url: None,
+        }
+    }
+
+    fn reaction(&self) -> &'static str {
+        match self.verdict {
+            Verdict::Approved => APPROVED_REACTION,
+            Verdict::ChangesRequested | Verdict::Commented => FEEDBACK_REACTION,
+            Verdict::Inconclusive => INCONCLUSIVE_REACTION,
+            Verdict::Failed => FAILED_REACTION,
+        }
+    }
+}
+
+fn review_link(link: &str, run: &SlackReview) -> bool {
+    let prefix = format!("https://github.com/{}/pull/{}", run.repo, run.number);
+    link.rsplit_once("#pullrequestreview-")
+        .is_some_and(|(path, id)| {
+            path.eq_ignore_ascii_case(&prefix)
+                && !id.is_empty()
+                && id.bytes().all(|c| c.is_ascii_digit())
+        })
+}
+
+fn parse_report(text: &str, run: &SlackReview) -> Option<Result> {
+    let mut lines = text
+        .lines()
+        .rev()
+        .map(str::trim)
+        .filter(|line| !line.is_empty());
+    let last = lines.next()?;
+    let line = if last == "```" {
+        let line = lines.next()?;
+        if !matches!(lines.next()?, "```" | "```json" | "```text") {
+            return None;
+        }
+        line
+    } else {
+        last
+    };
+    let line = line
+        .strip_prefix('`')
+        .and_then(|line| line.strip_suffix('`'))
+        .unwrap_or(line);
+    let mut result: Result = serde_json::from_str(line.strip_prefix(PREFIX)?).ok()?;
+    if result.verdict == Verdict::Failed {
+        return None;
+    }
+    if result.summary.trim().is_empty()
+        || result
+            .review_url
+            .as_deref()
+            .is_some_and(|link| link.len() > 512 || !review_link(link, run))
+    {
+        return None;
+    }
+    result.summary = result.summary.trim().chars().take(1000).collect();
+    Some(result)
+}
+
+impl Slack {
+    async fn completed_review(
+        &self,
+        run: &SlackReview,
+    ) -> std::result::Result<Option<Result>, StorageError> {
+        if run.executor == SlackReviewExecutor::Watcher {
+            return Ok(Some(Result::inconclusive("pr-review-watch retired")));
+        }
+        let Some(thread) = self.storage.thread(&run.thread)? else {
+            return Ok(Some(Result::inconclusive(
+                "Je ne retrouve plus la review, je ne peux pas confirmer l'approval",
+            )));
+        };
+        if thread.state == ThreadState::Failed {
+            return Ok(Some(Result {
+                verdict: Verdict::Failed,
+                summary: "La review a planté, je ne peux pas confirmer l'approval".to_string(),
+                review_url: None,
+            }));
+        }
+        if thread.state != ThreadState::Resolved {
+            return Ok(None);
+        }
+        if thread.done_at.is_none() {
+            return Ok(Some(Result::inconclusive(
+                "La review a été arrêtée avant la fin, je ne peux pas confirmer l'approval",
+            )));
+        }
+        let project = Path::new(&thread.dir).parent().and_then(Path::parent);
+        let report = project
+            .and_then(|project| project.to_str())
+            .map(|project| report_path(project, &thread.id, &thread.slug));
+        let result = report
+            .as_deref()
+            .and_then(|path| read_report(path).ok().flatten())
+            .and_then(|text| parse_report(&text, run))
+            .unwrap_or_else(|| {
+                Result::inconclusive(
+                    "Je n'ai pas de verdict fiable pour cette review, il faut checker le résultat sur GitHub",
+                )
+            });
+        Ok(Some(result))
+    }
+
+    async fn posted_instead(&self, run: &SlackReview, result: Result) -> Result {
+        if run.executor != SlackReviewExecutor::Thread || !result.is_error() {
+            return result;
+        }
+        match (self.actions.review_posted)(run.clone()).await {
+            Ok(Some(url)) if review_link(&url, run) => {
+                (self.log)(&format!(
+                    "slack: review {} ended without a verdict but posted {url}",
+                    run.thread
+                ));
+                Result {
+                    verdict: Verdict::Commented,
+                    summary: POSTED.to_string(),
+                    review_url: Some(url),
+                }
+            }
+            Ok(_) => result,
+            Err(error) => {
+                (self.log)(&format!(
+                    "slack: review {} posted review lookup failed: {error}",
+                    run.thread
+                ));
+                result
+            }
+        }
+    }
+
+    async fn verify_result(
+        &self,
+        run: &SlackReview,
+        mut result: Result,
+    ) -> std::result::Result<Option<Result>, StorageError> {
+        if result.verdict != Verdict::Approved {
+            return Ok(Some(result));
+        }
+        if run.own {
+            return Ok(Some(Result::inconclusive(
+                "C'est ta PR, je ne peux pas l'approve avec ton compte",
+            )));
+        }
+        // Legacy pr-review-watch rows only persisted `Approved` after GitHub
+        // approval was already confirmed on `run.head`; deliver that saved
+        // verdict directly on upgrade even if a newer commit has since landed.
+        if run.executor == SlackReviewExecutor::Watcher {
+            return Ok(Some(result));
+        }
+        let now = (self.now)();
+        self.storage
+            .begin_slack_review_verification(&run.thread, &iso_string(now))?;
+        let refreshed = self
+            .storage
+            .slack_review(&run.thread)?
+            .unwrap_or_else(|| run.clone());
+        match (self.actions.review_approval)(refreshed.clone()).await {
+            Ok(Approval::Confirmed(url)) if review_link(&url, run) => {
+                result.review_url = Some(url);
+                Ok(Some(result))
+            }
+            Ok(Approval::Moved) => Ok(Some(Result::inconclusive(
+                "La PR a changé depuis la review ; ce commit n’est pas approuvé.",
+            ))),
+            _ => {
+                let since = refreshed
+                    .verify_started_at
+                    .as_deref()
+                    .and_then(parse_ms)
+                    .unwrap_or(now - VERIFY_MS);
+                if now.saturating_sub(since) < VERIFY_MS {
+                    self.once(
+                        &format!("review-verify:{}", run.thread),
+                        "slack: review approval verification pending; retrying on the next sweep",
+                    );
+                    Ok(None)
+                } else {
+                    Ok(Some(Result::inconclusive(
+                        "Je n'arrive pas à confirmer l'approval sur ce commit après 10 min, il faut checker GitHub",
+                    )))
+                }
+            }
+        }
+    }
+
+    pub(super) async fn prepare_review_post(
+        &self,
+        item: &str,
+    ) -> std::result::Result<bool, StorageError> {
+        let Some(run) = self.storage.slack_review(item)? else {
+            return Ok(false);
+        };
+        let Some(result) = run
+            .result
+            .as_deref()
+            .and_then(|text| serde_json::from_str::<Result>(text).ok())
+        else {
+            return Ok(false);
+        };
+        let Some(mut result) = self.verify_result(&run, result).await? else {
+            return Ok(false);
+        };
+        self.expire_source_returns();
+        let returns = self
+            .source_returns
+            .borrow_mut()
+            .remove(item)
+            .unwrap_or_default();
+        let source_link = if !returns.is_empty() && !result.is_error() && !run.own {
+            if result.verdict == Verdict::Approved {
+                result.review_url.clone()
+            } else {
+                (self.actions.review_posted)(run.clone())
+                    .await
+                    .ok()
+                    .flatten()
+            }
+        } else {
+            None
+        };
+        if let Some(link) = source_link.filter(|url| review_link(url, &run)) {
+            let status = match result.verdict {
+                Verdict::Approved => "Approved",
+                Verdict::ChangesRequested => "Des retours restent à corriger",
+                Verdict::Commented if run.own => "Review terminée, sans auto-approval",
+                _ => "Review terminée, approval non confirmée",
+            };
+            let text = format!(
+                "{status} · commit {} · {link}",
+                &run.head[..run.head.len().min(7)]
+            );
+            let mut sent = false;
+            for target in returns {
+                if target.expires_at <= (self.now)() {
+                    continue;
+                }
+                sent |= self.api.respond(&target.response, &json!({"response_type":"in_channel","replace_original":false,"text":text,"unfurl_links":false,"unfurl_media":false})).await.is_ok();
+            }
+            if sent && self.dm_channel().await?.as_deref() == Some(run.channel.as_str()) {
+                result.summary = "Verdict publié dans la conversation d'origine".into();
+            }
+        }
+        self.storage.update_unposted_slack_review_result(
+            item,
+            &serde_json::to_string(&result).expect("serializable review result"),
+        )
+    }
+
+    pub(super) fn review_message(
+        &self,
+        item: &str,
+        generation: &str,
+    ) -> std::result::Result<Option<Value>, StorageError> {
+        let Some(run) = self.storage.slack_review(item)? else {
+            return Ok(None);
+        };
+        let Some(result) = run
+            .result
+            .as_deref()
+            .and_then(|text| serde_json::from_str::<Result>(text).ok())
+        else {
+            return Ok(None);
+        };
+        if generation == DIAGNOSTIC {
+            if !result.is_error() {
+                return Ok(None);
+            }
+            let error = self.storage.thread(item)?.and_then(|thread| thread.error);
+            let detail = error
+                .filter(|error| !error.trim().is_empty())
+                .map(|error| format!("\n{}", error.chars().take(1000).collect::<String>()))
+                .unwrap_or_default();
+            let text = format!(
+                "Erreur de review sur {}#{}\n{}{detail}\nhttps://github.com/{}/pull/{} · commit {}",
+                run.repo,
+                run.number,
+                result.summary,
+                run.repo,
+                run.number,
+                &run.head[..run.head.len().min(7)],
+            );
+            return Ok(Some(json!({"text": escaped(&text), "blocks": [
+                {"type":"section","text":plain(&text)}
+            ]})));
+        }
+        if !generation.is_empty() {
+            return Ok(None);
+        }
+        if result.is_error() {
+            if !run.channel.starts_with('D') {
+                return Ok(None);
+            }
+            return Ok(Some(json!({"text": PUBLIC_ERROR, "blocks": [
+                {"type":"section","text":plain(PUBLIC_ERROR)}
+            ]})));
+        }
+        let status = match result.verdict {
+            Verdict::Approved => "approved",
+            Verdict::ChangesRequested => "à corriger",
+            Verdict::Commented if run.own => "ta PR, approval non publiée",
+            Verdict::Commented if run.executor == SlackReviewExecutor::Watcher => {
+                "retours publiés, approval non confirmée"
+            }
+            Verdict::Commented => "commentaires non bloquants",
+            Verdict::Inconclusive | Verdict::Failed => return Ok(None),
+        };
+        let reference = result
+            .review_url
+            .unwrap_or_else(|| format!("https://github.com/{}/pull/{}", run.repo, run.number));
+        let context = format!(
+            "{status} · commit {} · {reference}",
+            &run.head[..run.head.len().min(7)],
+        );
+        let text = format!("{}\n{context}", result.summary);
+        Ok(Some(json!({"text": escaped(&text), "blocks": [
+            {"type":"section","text":plain(&result.summary)},
+            {"type":"context","elements":[plain(&context)]}
+        ]})))
+    }
+
+    fn review_target_current(
+        &self,
+        item: &str,
+        channel: &str,
+        ts: &str,
+        source_id: Option<i64>,
+    ) -> std::result::Result<bool, StorageError> {
+        Ok(match self.storage.slack_review_source_owner(channel, ts)? {
+            Some((owner, id)) => owner == item && source_id == Some(id),
+            None => source_id.is_none(),
+        })
+    }
+
+    async fn reset_review_source(
+        &self,
+        item: &str,
+        source: &crate::storage::db::SlackReviewSource,
+    ) -> std::result::Result<Reaction, StorageError> {
+        if !source.reset_status {
+            return Ok(Reaction::Done);
+        }
+        let mut unavailable = false;
+        for name in VERDICT_REACTIONS {
+            if !self.review_target_current(item, &source.channel, &source.ts, Some(source.id))? {
+                return Ok(Reaction::Done);
+            }
+            match self
+                .remove_reaction(&source.channel, &source.ts, name)
+                .await?
+            {
+                Reaction::Pending => return Ok(Reaction::Pending),
+                Reaction::Unavailable => unavailable = true,
+                Reaction::Done => {}
+            }
+        }
+        self.storage.mark_slack_review_source_reset(source.id)?;
+        Ok(if unavailable {
+            Reaction::Unavailable
+        } else {
+            Reaction::Done
+        })
+    }
+
+    pub(super) async fn finish_review(&self, item: &str) -> std::result::Result<(), StorageError> {
+        let Some(run) = self.storage.slack_review(item)? else {
+            return Ok(());
+        };
+        if run.reaction != "pending" {
+            return Ok(());
+        }
+        let sources = self.storage.slack_review_sources(item)?;
+        let max_id = sources.last().map_or(0, |source| source.id);
+        let result = match run.result.as_deref() {
+            Some(text) => serde_json::from_str::<Result>(text).ok(),
+            None => {
+                let Some(result) = self.completed_review(&run).await? else {
+                    for source in sources.iter().filter(|source| !source.eyes_done) {
+                        if self.reset_review_source(item, source).await? == Reaction::Pending {
+                            continue;
+                        }
+                        if !self.review_target_current(
+                            item,
+                            &source.channel,
+                            &source.ts,
+                            Some(source.id),
+                        )? {
+                            continue;
+                        }
+                        if self.react(&source.channel, &source.ts, "eyes").await?
+                            != Reaction::Pending
+                        {
+                            self.storage.mark_slack_review_source_eyes(source.id)?;
+                        }
+                    }
+                    return Ok(());
+                };
+                let result = self.posted_instead(&run, result).await;
+                self.storage.set_slack_review_result(
+                    item,
+                    &serde_json::to_string(&result).expect("serializable review result"),
+                )?;
+                Some(result)
+            }
+        };
+        if result.is_none() {
+            return Ok(());
+        }
+        // A request made outside Slack (`fleet review`, the dashboard, the chief)
+        // has no channel: nothing is posted, only the verdict is settled and the
+        // Slack messages attached to it are reacted to.
+        let local = run.channel.is_empty();
+        if local {
+            if !self.prepare_review_post(item).await? {
+                return Ok(());
+            }
+        } else {
+            self.post(SlackKind::Review, item, Some(item), "").await?;
+        }
+        let Some(result) = self
+            .storage
+            .slack_review(item)?
+            .and_then(|run| run.result)
+            .and_then(|text| serde_json::from_str::<Result>(&text).ok())
+        else {
+            return Ok(());
+        };
+        if !local {
+            if result.is_error() {
+                self.post(SlackKind::Review, item, Some(item), DIAGNOSTIC)
+                    .await?;
+            }
+            let public = !result.is_error() || run.channel.starts_with('D');
+            if public
+                && self
+                    .storage
+                    .slack_post_of(SlackKind::Review, item, "")?
+                    .is_none()
+            {
+                return Ok(());
+            }
+        }
+        let mut targets = Vec::new();
+        if !local {
+            targets.push((run.channel.as_str(), run.request_ts.as_str()));
+            if run.root_ts != run.request_ts {
+                targets.push((run.channel.as_str(), run.root_ts.as_str()));
+            }
+        }
+        for source in &sources {
+            let target = (source.channel.as_str(), source.ts.as_str());
+            if !targets.contains(&target) {
+                targets.push(target);
+            }
+        }
+        let mut unavailable = false;
+        for source in &sources {
+            match self.reset_review_source(item, source).await? {
+                Reaction::Pending => return Ok(()),
+                Reaction::Unavailable => unavailable = true,
+                Reaction::Done => {}
+            }
+        }
+        for (channel, ts) in targets {
+            let source_id = sources
+                .iter()
+                .find(|s| s.channel == channel && s.ts == ts)
+                .map(|s| s.id);
+            if !self.review_target_current(item, channel, ts, source_id)? {
+                continue;
+            }
+            let reaction = self.react(channel, ts, result.reaction()).await?;
+            if reaction == Reaction::Pending {
+                return Ok(());
+            }
+            if !self.review_target_current(item, channel, ts, source_id)? {
+                continue;
+            }
+            let removed = self.remove_reaction(channel, ts, "eyes").await?;
+            if removed == Reaction::Pending {
+                return Ok(());
+            }
+            unavailable |= reaction == Reaction::Unavailable || removed == Reaction::Unavailable;
+            // A message adopted from a `Review` button may still carry the
+            // chief's ✅: only an approval keeps one on the anchor.
+            if result.reaction() != APPROVED_REACTION
+                && channel == run.channel
+                && ts == run.request_ts
+                && self
+                    .storage
+                    .slack_inbox(channel, ts)?
+                    .is_some_and(|row| row.kind == SlackInboxKind::Chief)
+            {
+                let cleared = self.remove_reaction(channel, ts, APPROVED_REACTION).await?;
+                if cleared == Reaction::Pending {
+                    return Ok(());
+                }
+                unavailable |= cleared == Reaction::Unavailable;
+            }
+        }
+        if !local
+            && result.is_error()
+            && self
+                .storage
+                .slack_post_of(SlackKind::Review, item, DIAGNOSTIC)?
+                .is_none()
+        {
+            return Ok(());
+        }
+        self.storage.finish_slack_review_reaction(
+            item,
+            unavailable,
+            &iso_string((self.now)()),
+            max_id,
+        )?;
+        Ok(())
+    }
+}

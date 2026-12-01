@@ -1,0 +1,68 @@
+id = "fleet"
+name = "fleet"
+version = "0.1.1"
+description = "The fleet actions and the count of what needs the owner."
+min_herdr_version = "0.9.0"
+platforms = ["macos"]
+
+[[build]]
+command = ["sh", "plugin/fleet.sh", "build"]
+
+[[startup]]
+command = ["sh", "-c", "exec \"$HERDR_PLUGIN_ROOT/plugin/fleet.sh\" startup"]
+
+[[actions]]
+id = "fleet-pause"
+title = "fleet: pause"
+description = "Pause the fleet until it is resumed."
+contexts = ["pane", "workspace"]
+command = ["sh", "-c", "exec \"$HERDR_PLUGIN_ROOT/plugin/fleet.sh\" pause"]
+
+[[actions]]
+id = "fleet-resume"
+title = "fleet: resume"
+description = "Resume a paused fleet."
+contexts = ["pane", "workspace"]
+command = ["sh", "-c", "exec \"$HERDR_PLUGIN_ROOT/plugin/fleet.sh\" resume"]
+
+[[actions]]
+id = "fleet-jump"
+title = "fleet: jump"
+description = "Focus the pane session that needs you most."
+contexts = ["pane", "workspace"]
+command = ["sh", "-c", "exec \"$HERDR_PLUGIN_ROOT/plugin/fleet.sh\" jump"]
+
+[[actions]]
+id = "fleet-fresh"
+title = "fleet: fresh"
+description = "Rotate the interlocutor's exchange now, or start it."
+contexts = ["pane", "workspace"]
+command = ["sh", "-c", "exec \"$HERDR_PLUGIN_ROOT/plugin/fleet.sh\" fresh"]
+
+[[actions]]
+id = "fleet-restart"
+title = "fleet: restart"
+description = "Check the fleet configuration, then restart the daemon's launchd agent to load it."
+contexts = ["pane", "workspace"]
+command = ["sh", "-c", "exec \"$HERDR_PLUGIN_ROOT/plugin/fleet.sh\" restart"]
+
+[[actions]]
+id = "fleet-setup"
+title = "fleet: setup"
+description = "Write a starter fleet configuration when none exists and install or refresh the daemon as a launchd agent."
+contexts = ["pane", "workspace"]
+command = ["sh", "-c", "exec \"$HERDR_PLUGIN_ROOT/plugin/fleet.sh\" setup"]
+
+[[actions]]
+id = "fleet-update"
+title = "fleet: update"
+description = "Update the installed plugin from GitHub, then run the daemon from the new version."
+contexts = ["pane", "workspace"]
+command = ["sh", "-c", "exec \"$HERDR_PLUGIN_ROOT/plugin/fleet.sh\" update"]
+
+[[actions]]
+id = "fleet-remove-service"
+title = "fleet: remove service"
+description = "Stop the daemon's launchd agent and delete it."
+contexts = ["pane", "workspace"]
+command = ["sh", "-c", "exec \"$HERDR_PLUGIN_ROOT/plugin/fleet.sh\" remove-service"]

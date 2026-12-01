@@ -1,0 +1,795 @@
+use super::*;
+use crate::config::schema::{WorktreePolicy, env_name};
+use std::ffi::{CString, OsStr};
+use std::io::{Error, ErrorKind};
+use std::os::fd::{AsRawFd, FromRawFd};
+use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::{MetadataExt, PermissionsExt};
+use std::path::PathBuf;
+
+const ENV_BYTES: u64 = 1024 * 1024;
+const REMOTE_TIMEOUT_MS: u64 = 10_000;
+const BUILTIN_CACHES: &[&str] = &["node_modules", "packages/*/node_modules", "target"];
+const TRASH_SUFFIX: &str = ".fleet-cache-trash";
+
+pub(super) const STATUS_ARGS: &[&str] = &[
+    "-c",
+    "core.fileMode=true",
+    "status",
+    "--porcelain",
+    "-z",
+    "--no-renames",
+    "--ignore-submodules=none",
+    "--untracked-files=all",
+    "--ignored=matching",
+];
+
+fn path_matches(pattern: &str, path: &str) -> bool {
+    let parts = path.split('/').collect::<Vec<_>>();
+    let expected = pattern.split('/').collect::<Vec<_>>();
+    parts.len() == expected.len()
+        && expected.iter().zip(parts).all(|(pattern, part)| {
+            pattern
+                .split_once('*')
+                .map_or(*pattern == part, |(left, right)| {
+                    part.strip_prefix(left)
+                        .is_some_and(|rest| rest.ends_with(right))
+                })
+        })
+}
+
+fn metadata_in(root: &Path, path: &str) -> std::io::Result<fs::Metadata> {
+    let mut cursor = root.to_path_buf();
+    let root_info = fs::symlink_metadata(root)?;
+    if !root_info.is_dir() {
+        return Err(Error::other("worktree is not a local directory"));
+    }
+    let dev = root_info.dev();
+    let mut parts = path.split('/').peekable();
+    while let Some(part) = parts.next() {
+        if part.is_empty() || matches!(part, "." | "..") || part.eq_ignore_ascii_case(".git") {
+            break;
+        }
+        cursor.push(part);
+        let metadata = fs::symlink_metadata(&cursor)?;
+        let kind = metadata.file_type();
+        if metadata.dev() != dev || kind.is_symlink() {
+            break;
+        }
+        if parts.peek().is_none() && (kind.is_dir() || kind.is_file()) {
+            return Ok(metadata);
+        }
+        if !kind.is_dir() {
+            break;
+        }
+    }
+    Err(Error::other("path is not a local file or directory"))
+}
+
+fn safe_dir(path: &Path) -> bool {
+    fs::symlink_metadata(path).is_ok_and(|metadata| {
+        metadata.is_dir()
+            && metadata.uid() == unsafe { libc::geteuid() }
+            && metadata.permissions().mode() & 0o077 == 0
+    })
+}
+
+pub(super) fn valid_note(dir: &str) -> bool {
+    let Ok(file) = open_nofollow(&note_path(dir)) else {
+        return false;
+    };
+    if !file.metadata().is_ok_and(|metadata| metadata.is_file()) {
+        return false;
+    }
+    let mut bytes = Vec::new();
+    file.take(ENV_BYTES).read_to_end(&mut bytes).is_ok()
+        && !js_trim(&String::from_utf8_lossy(&bytes)).is_empty()
+}
+
+fn open_dir(path: &str) -> std::io::Result<fs::File> {
+    fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW)
+        .open(path)
+}
+
+fn same_directory(path: &str, dir: &fs::File) -> bool {
+    matches!((fs::symlink_metadata(path), dir.metadata()), (Ok(current), Ok(pinned))
+        if current.is_dir() && current.ino() == pinned.ino() && current.dev() == pinned.dev())
+}
+
+fn env_bytes(root: &fs::File, name: &str) -> std::io::Result<Vec<u8>> {
+    let file = open_at(root, name, libc::O_RDONLY | libc::O_NONBLOCK)?;
+    let metadata = file.metadata()?;
+    if !metadata.is_file() || metadata.len() > ENV_BYTES {
+        return Err(Error::other("expected a bounded regular file"));
+    }
+    let mut bytes = Vec::new();
+    file.take(ENV_BYTES + 1).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > ENV_BYTES {
+        return Err(Error::other("expected a bounded regular file"));
+    }
+    Ok(bytes)
+}
+
+fn publish_env(stage: &fs::File, dir: &fs::File, name: &str, bytes: &[u8]) -> std::io::Result<()> {
+    let temporary = format!(".fleet-env-{}", ulid(now_ms()));
+    let temp = CString::new(temporary.as_str())?;
+    let dest = CString::new(name)?;
+    let stage_fd = stage.as_raw_fd();
+    let dir_fd = dir.as_raw_fd();
+    let fd = unsafe {
+        libc::openat(
+            stage_fd,
+            temp.as_ptr(),
+            libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL | libc::O_NOFOLLOW | libc::O_CLOEXEC,
+            0o600 as libc::c_uint,
+        )
+    };
+    if fd < 0 {
+        return Err(Error::last_os_error());
+    }
+    let mut file = unsafe { fs::File::from_raw_fd(fd) };
+    let result = file
+        .write_all(bytes)
+        .and_then(|()| file.sync_all())
+        .and_then(|()| {
+            if unsafe { libc::linkat(stage_fd, temp.as_ptr(), dir_fd, dest.as_ptr(), 0) } == 0 {
+                Ok(())
+            } else {
+                let error = Error::last_os_error();
+                if error.kind() == ErrorKind::AlreadyExists {
+                    Ok(())
+                } else {
+                    Err(error)
+                }
+            }
+        });
+    let removed = unlink_at(stage, &temporary);
+    result.and(removed)
+}
+
+#[cfg(target_os = "macos")]
+pub(super) fn contains_mount(root: &Path) -> bool {
+    use std::mem::{MaybeUninit, size_of};
+
+    let count = unsafe { libc::getfsstat(std::ptr::null_mut(), 0, libc::MNT_NOWAIT) };
+    if !(1..=4096).contains(&count) {
+        return true;
+    }
+    let mut mounts = vec![MaybeUninit::<libc::statfs>::uninit(); count as usize + 16];
+    let bytes = (mounts.len() * size_of::<libc::statfs>()) as libc::c_int;
+    let read = unsafe { libc::getfsstat(mounts.as_mut_ptr().cast(), bytes, libc::MNT_NOWAIT) };
+    if read <= 0 || read as usize >= mounts.len() {
+        return true;
+    }
+    mounts.into_iter().take(read as usize).any(|entry| {
+        let entry = unsafe { entry.assume_init() };
+        let name = entry.f_mntonname.map(|byte| byte as u8);
+        let end = name
+            .iter()
+            .position(|&byte| byte == 0)
+            .unwrap_or(name.len());
+        let name = OsStr::from_bytes(&name[..end]);
+        Path::new(name).starts_with(root)
+    })
+}
+
+#[cfg(not(target_os = "macos"))]
+pub(super) fn contains_mount(_root: &Path) -> bool {
+    true
+}
+
+fn env_stage_path(dir: &str) -> PathBuf {
+    PathBuf::from(format!("{dir}.fleet-env-staging"))
+}
+
+fn private_cache_dir(path: &Path) -> bool {
+    let created = fs::DirBuilder::new().mode(0o700).create(path);
+    !created.is_err_and(|error| error.kind() != ErrorKind::AlreadyExists) && safe_dir(path)
+}
+
+fn trash_path(dir: &str) -> PathBuf {
+    PathBuf::from(format!("{dir}{TRASH_SUFFIX}"))
+}
+
+#[derive(Debug)]
+pub(super) struct Cache {
+    path: String,
+    device: u64,
+    inode: u64,
+}
+
+impl Cache {
+    fn new(root: &Path, path: &str) -> Option<Self> {
+        if path.contains('\u{fffd}')
+            || path
+                .split('/')
+                .any(|name| env_name(&name.to_ascii_lowercase()))
+        {
+            return None;
+        }
+        let metadata = metadata_in(root, path).ok()?;
+        Some(Self {
+            path: path.to_string(),
+            device: metadata.dev(),
+            inode: metadata.ino(),
+        })
+    }
+
+    fn still_at(&self, root: &Path) -> bool {
+        metadata_in(root, &self.path)
+            .is_ok_and(|metadata| metadata.dev() == self.device && metadata.ino() == self.inode)
+    }
+}
+
+pub(super) struct IgnoredDisposal {
+    caches: Vec<Cache>,
+    env_files: Vec<String>,
+}
+
+impl IgnoredDisposal {
+    pub(super) fn unchanged(&self, repo: &str, dir: &str) -> bool {
+        self.caches
+            .iter()
+            .all(|cache| cache.still_at(Path::new(dir)))
+            && self
+                .env_files
+                .iter()
+                .all(|name| env_matches(repo, dir, name))
+    }
+}
+
+fn env_matches(repo: &str, dir: &str, name: &str) -> bool {
+    matches!(
+        (
+            open_dir(repo).and_then(|root| env_bytes(&root, name)),
+            open_dir(dir).and_then(|root| env_bytes(&root, name))
+        ),
+        (Ok(template), Ok(copy)) if template == copy
+    )
+}
+
+pub(super) fn ignored_paths(status: &str) -> impl Iterator<Item = &str> {
+    status.split('\0').filter_map(|row| row.strip_prefix("!! "))
+}
+
+pub(super) fn dirty_status(status: &str) -> impl Iterator<Item = &str> {
+    status
+        .split('\0')
+        .filter(|row| !row.is_empty() && !row.starts_with("!! "))
+}
+
+fn is_object_id(oid: &str) -> bool {
+    matches!(oid.len(), 40 | 64) && oid.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+static CACHE_TRASH: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+fn trash_lock() -> std::sync::MutexGuard<'static, ()> {
+    CACHE_TRASH
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+fn sweep_cache_trash(path: &Path) -> std::io::Result<()> {
+    if !safe_dir(path) {
+        return Ok(());
+    }
+    for marker in fs::read_dir(path)? {
+        let marker = marker?;
+        let name = marker.file_name();
+        let Some(id) = name.to_str().and_then(|name| name.strip_suffix(".owned")) else {
+            continue;
+        };
+        if id.len() != 26 || !id.bytes().all(|b| ID_CHARS.contains(&b)) {
+            continue;
+        }
+        let mark = marker.path();
+        let file = fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+            .open(&mark)?;
+        if !file.metadata()?.is_file() {
+            continue;
+        }
+        let mut proof = String::new();
+        file.take(128).read_to_string(&mut proof)?;
+        let target = path.join(id);
+        match fs::symlink_metadata(&target) {
+            Ok(metadata) if proof == format!("{} {}", metadata.dev(), metadata.ino()) => {
+                if metadata.is_dir() {
+                    let canonical = fs::canonicalize(&target)?;
+                    if contains_mount(&canonical) {
+                        continue;
+                    }
+                    fs::remove_dir_all(&target)?;
+                } else if metadata.is_file() {
+                    fs::remove_file(&target)?;
+                } else {
+                    continue;
+                }
+            }
+            Err(error) if error.kind() == ErrorKind::NotFound => {
+                let _detaching = trash_lock();
+                if fs::symlink_metadata(&target).is_ok() {
+                    continue;
+                }
+                let _ = fs::remove_file(mark);
+                continue;
+            }
+            _ => continue,
+        }
+        let _ = fs::remove_file(mark);
+    }
+    let _ = fs::remove_dir(path);
+    Ok(())
+}
+
+fn detach_cache(root: &Path, trash: &Path, cache: &Cache) -> std::io::Result<()> {
+    let _sweeping = trash_lock();
+    let id = ulid(now_ms()).to_ascii_lowercase();
+    let mark = trash.join(format!("{id}.owned"));
+    let mut proof = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(mark)?;
+    write!(proof, "{} {}", cache.device, cache.inode)?;
+    proof.sync_all()?;
+    fs::File::open(trash)?.sync_all()?;
+    fs::File::open(
+        trash
+            .parent()
+            .ok_or_else(|| Error::other("cache trash has no parent"))?,
+    )?
+    .sync_all()?;
+    fs::rename(root.join(&cache.path), trash.join(id))
+}
+
+impl Threads {
+    pub(super) fn worktree_policy(&self, thread: &ThreadRecord) -> WorktreePolicy {
+        self.projects
+            .get(&thread.project)
+            .map_or_else(WorktreePolicy::default, |project| project.worktree.clone())
+    }
+
+    pub(super) async fn seed_env(&self, thread: &ThreadRecord, policy: &WorktreePolicy) {
+        if policy.env_files.is_empty() || thread.kind == ThreadKind::Discussion {
+            return;
+        }
+        let Some(repo) = thread.repo.as_deref() else {
+            return;
+        };
+        let result = async {
+            let repo_root = open_dir(repo).map_err(|_| "cannot open environment repository")?;
+            let worktree = open_dir(&thread.dir).map_err(|_| "cannot open environment worktree")?;
+            self.worktree_identity(repo, &thread.dir, GIT_TIMEOUT_MS)
+                .await?;
+            let source = self.env_sources(repo, policy).await?;
+            if source.is_empty() {
+                return Ok::<(), String>(());
+            }
+            let target = self.ignored(&thread.dir, &policy.env_files).await?;
+            if !same_directory(repo, &repo_root) || !same_directory(&thread.dir, &worktree) {
+                return Err("environment directory moved".into());
+            }
+            let stage_path = env_stage_path(&thread.dir);
+            if !private_cache_dir(&stage_path) {
+                return Err("cannot create a private environment staging directory".into());
+            }
+            let stage = open_dir(&stage_path.to_string_lossy())
+                .map_err(|_| "cannot open environment staging directory")?;
+            let mut failed = false;
+            for name in policy
+                .env_files
+                .iter()
+                .filter(|name| source.contains(*name) && target.contains(*name))
+            {
+                match env_bytes(&repo_root, name) {
+                    Ok(bytes) => failed |= publish_env(&stage, &worktree, name, &bytes).is_err(),
+                    Err(error) if error.kind() == ErrorKind::NotFound => {}
+                    Err(_) => failed = true,
+                }
+            }
+            let _ = fs::remove_dir(stage_path);
+            if failed {
+                Err("cannot safely prepare all environment files".into())
+            } else {
+                Ok(())
+            }
+        }
+        .await;
+        if result.is_err() {
+            self.log(&format!(
+                "thread {}: could not safely prepare its environment files",
+                thread.id
+            ));
+        }
+    }
+
+    async fn env_sources(
+        &self,
+        repo: &str,
+        policy: &WorktreePolicy,
+    ) -> Result<HashSet<String>, String> {
+        if policy.env_files.is_empty()
+            || self
+                .git_at(
+                    repo,
+                    &["rev-parse", "--is-bare-repository"],
+                    false,
+                    GIT_TIMEOUT_MS,
+                )
+                .await?
+                .trim()
+                == "true"
+        {
+            return Ok(HashSet::new());
+        }
+        if !fs::symlink_metadata(repo).is_ok_and(|metadata| metadata.is_dir()) {
+            return Err("environment repository is not a local directory".into());
+        }
+        self.ignored(repo, &policy.env_files).await
+    }
+
+    pub(super) async fn safe_caches<'a>(
+        &self,
+        dir: &str,
+        status: &str,
+        patterns: impl IntoIterator<Item = &'a str>,
+    ) -> Result<Vec<Cache>, String> {
+        let root = Path::new(dir);
+        let patterns = patterns.into_iter().collect::<Vec<_>>();
+        let found = ignored_paths(status)
+            .map(|path| path.trim_end_matches('/'))
+            .filter(|path| patterns.iter().any(|pattern| path_matches(pattern, path)))
+            .filter_map(|path| Cache::new(root, path))
+            .collect::<Vec<_>>();
+        let mut caches = Vec::new();
+        for cache in found {
+            let tracked = self
+                .git_at(
+                    dir,
+                    &["--literal-pathspecs", "ls-files", "-z", "--", &cache.path],
+                    true,
+                    GIT_TIMEOUT_MS,
+                )
+                .await?;
+            if tracked.is_empty() {
+                caches.push(cache);
+            }
+        }
+        Ok(caches)
+    }
+
+    pub(super) async fn saved_ignored(
+        &self,
+        repo: &str,
+        dir: &str,
+        status: &str,
+        policy: &WorktreePolicy,
+    ) -> Result<Result<IgnoredDisposal, &'static str>, String> {
+        let entries = ignored_paths(status).collect::<Vec<_>>();
+        let mut env_files = Vec::new();
+        if entries.is_empty() {
+            return Ok(Ok(IgnoredDisposal {
+                caches: Vec::new(),
+                env_files,
+            }));
+        }
+        let caches = self
+            .safe_caches(
+                dir,
+                status,
+                BUILTIN_CACHES
+                    .iter()
+                    .copied()
+                    .chain(policy.sleep_caches.iter().map(String::as_str)),
+            )
+            .await?;
+        let source = self.env_sources(repo, policy).await?;
+        for entry in entries {
+            let path = entry.trim_end_matches('/');
+            if path == "PLAN.md" || path == "docs/plan" || path.starts_with("docs/plan/") {
+                continue;
+            }
+            if caches.iter().any(|cache| {
+                (path == cache.path
+                    || path
+                        .strip_prefix(&cache.path)
+                        .is_some_and(|tail| tail.starts_with('/')))
+                    && cache.still_at(Path::new(dir))
+            }) {
+                continue;
+            }
+            if source.contains(path) && env_matches(repo, dir, path) {
+                env_files.push(path.to_string());
+                continue;
+            }
+            let purpose = if path
+                .split('/')
+                .any(|name| env_name(&name.to_ascii_lowercase()))
+            {
+                "local environment file"
+            } else {
+                "ignored local files"
+            };
+            return Ok(Err(purpose));
+        }
+        Ok(Ok(IgnoredDisposal { caches, env_files }))
+    }
+
+    pub(super) async fn published(
+        &self,
+        repo: &str,
+        thread: &ThreadRecord,
+        head: &str,
+    ) -> Result<bool, String> {
+        let branch = thread
+            .branch
+            .as_ref()
+            .map(|branch| format!("refs/heads/{branch}"));
+        let pr = thread
+            .pr
+            .as_ref()
+            .filter(|pr| pr.number > 0)
+            .map(|pr| format!("refs/pull/{}/head", pr.number));
+        let base = thread
+            .base
+            .as_ref()
+            .map(|base| format!("refs/heads/{}", base.trim_start_matches("origin/")));
+        let selectors = branch
+            .iter()
+            .chain(base.iter())
+            .chain(pr.iter())
+            .map(String::as_str);
+        let argv = ["-C", repo, "ls-remote", "origin", "HEAD"]
+            .into_iter()
+            .chain(selectors)
+            .map(str::to_string)
+            .collect::<Vec<_>>();
+        let mut env = prune::git_env(repo, false);
+        env.extend([
+            ("GIT_TERMINAL_PROMPT".into(), "0".into()),
+            ("GIT_ASKPASS".into(), "/usr/bin/false".into()),
+            ("SSH_ASKPASS_REQUIRE".into(), "never".into()),
+        ]);
+        if !self
+            .git_at(
+                repo,
+                &["config", "--get", "core.sshCommand"],
+                false,
+                GIT_TIMEOUT_MS,
+            )
+            .await
+            .is_ok_and(|command| !command.trim().is_empty())
+        {
+            env.push(("GIT_SSH_COMMAND".into(), "ssh -o BatchMode=yes".into()));
+        }
+        let options = ExecOptions {
+            health: self.storage.health_recorder(),
+            timeout_ms: REMOTE_TIMEOUT_MS,
+            max_buffer: READ_COMMAND_BYTES,
+            env: Some(env),
+            ..ExecOptions::default()
+        };
+        let result = exec_file(&self.git, &argv, &options)
+            .await
+            .map_err(|error| {
+                match error {
+                    ExecError::Killed => "origin verification timed out",
+                    ExecError::MaxBuffer => "origin returned too many refs",
+                    _ => "cannot verify origin (check connectivity and authentication)",
+                }
+                .to_string()
+            })?;
+        let oids = result
+            .stdout
+            .lines()
+            .filter_map(|line| line.split_once('\t'))
+            .filter_map(|(oid, reference)| {
+                (is_object_id(oid)
+                    && (reference.starts_with("refs/heads/")
+                        || pr.as_deref() == Some(reference)
+                        || reference == "HEAD"))
+                    .then_some(oid)
+            })
+            .collect::<HashSet<_>>();
+        if oids.contains(head) {
+            return Ok(true);
+        }
+        let mut local_env = prune::git_env(&thread.dir, true);
+        local_env.push(("GIT_GRAFT_FILE".into(), "/dev/null".into()));
+        let local = ExecOptions {
+            health: self.storage.health_recorder(),
+            timeout_ms: GIT_TIMEOUT_MS,
+            max_buffer: READ_COMMAND_BYTES,
+            env: Some(local_env),
+            ..ExecOptions::default()
+        };
+        for oid in oids {
+            let args = [
+                "-C",
+                &thread.dir,
+                "--no-replace-objects",
+                "merge-base",
+                "--is-ancestor",
+                head,
+                oid,
+            ]
+            .into_iter()
+            .map(str::to_string)
+            .collect::<Vec<_>>();
+            if exec_file(&self.git, &args, &local).await.is_ok() {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    fn delete_cache_trash(&self, path: PathBuf) {
+        let log = Rc::clone(&self.log);
+        tokio::task::spawn_local(async move {
+            let result = tokio::task::spawn_blocking(move || sweep_cache_trash(&path)).await;
+            if !matches!(result, Ok(Ok(()))) {
+                log("cannot delete detached Fleet cache trash");
+            }
+        });
+    }
+
+    pub(super) fn recover_cache_trash(&self) -> CallResult<()> {
+        for thread in self.storage.cache_cleanup_threads()? {
+            let path = trash_path(&thread.dir);
+            if safe_dir(&path) {
+                self.delete_cache_trash(path);
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) async fn purge_sleep_cache(&self, thread: &ThreadRecord) -> CallResult<()> {
+        let policy = self.worktree_policy(thread);
+        let Some(repo) = thread
+            .repo
+            .as_deref()
+            .filter(|_| !policy.sleep_caches.is_empty())
+        else {
+            return Ok(());
+        };
+        let Some(jobs) = self.jobs.borrow().clone() else {
+            return Ok(());
+        };
+        let status = match self.worktree_git(repo, &thread.dir, STATUS_ARGS).await {
+            Ok(status) => status,
+            Err(_) => return Ok(()),
+        };
+        let caches = match self
+            .safe_caches(
+                &thread.dir,
+                &status,
+                policy.sleep_caches.iter().map(String::as_str),
+            )
+            .await
+        {
+            Ok(caches) if !caches.is_empty() => caches,
+            _ => return Ok(()),
+        };
+        let root = Path::new(&thread.dir);
+        let Ok(canonical) = fs::canonicalize(root) else {
+            return Ok(());
+        };
+        if !fs::canonicalize(repo).is_ok_and(|shared| shared != canonical)
+            || contains_mount(&canonical)
+        {
+            return Ok(());
+        }
+        if self.halted()
+            || self.storage.paused()?
+            || !self.storage.thread(&thread.id)?.is_some_and(|current| {
+                current.state == ThreadState::Sleeping
+                    && current.dir == thread.dir
+                    && current.handover_from.is_none()
+            })
+            || self
+                .storage
+                .thread_sessions(&thread.id)?
+                .iter()
+                .any(|session| session.ended_at.is_none() || self.panes.has_survivors(&session.id))
+            || !self.storage.pending_wakes(&thread.id)?.is_empty()
+            || self.storage.waiting_handover(&thread.id)?.is_some()
+            || jobs.busy_in(&thread.id, &canonical)
+        {
+            return Ok(());
+        }
+        let path = trash_path(&thread.dir);
+        if !private_cache_dir(&path) {
+            self.log(&format!(
+                "thread {}: could not create its cache trash",
+                thread.id
+            ));
+            return Ok(());
+        }
+        if jobs.mark_cache_purged(&thread.id).is_err() {
+            self.log(&format!(
+                "thread {}: could not record that setup is required",
+                thread.id
+            ));
+            return Ok(());
+        }
+        for cache in caches.into_iter().filter(|cache| cache.still_at(root)) {
+            if detach_cache(root, &path, &cache).is_err() {
+                self.log(&format!("thread {}: could not detach a cache", thread.id));
+            }
+        }
+        self.delete_cache_trash(path);
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_sweep_keeps_the_receipt_of_a_cache_still_being_detached() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("worktree");
+        fs::create_dir_all(root.join("target")).unwrap();
+        let trash = temp.path().join("worktree.fleet-cache-trash");
+        fs::DirBuilder::new().mode(0o700).create(&trash).unwrap();
+        let cache = Cache::new(&root, "target").unwrap();
+        let id = "0".repeat(26);
+        let mark = trash.join(format!("{id}.owned"));
+        let detaching = trash_lock();
+        fs::write(&mark, format!("{} {}", cache.device, cache.inode)).unwrap();
+        let sweeper = {
+            let trash = trash.clone();
+            std::thread::spawn(move || sweep_cache_trash(&trash))
+        };
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        fs::rename(root.join("target"), trash.join(&id)).unwrap();
+        drop(detaching);
+        sweeper.join().unwrap().unwrap();
+        assert_eq!(trash.join(&id).exists(), mark.exists());
+    }
+
+    #[test]
+    fn a_cache_path_git_decoded_lossily_selects_no_directory() {
+        let temp = tempfile::tempdir().unwrap();
+        let lossy = "packages/bad\u{fffd}/node_modules";
+        fs::create_dir_all(temp.path().join(lossy)).unwrap();
+        fs::create_dir_all(temp.path().join("packages/app/node_modules")).unwrap();
+        assert!(Cache::new(temp.path(), lossy).is_none());
+        assert!(Cache::new(temp.path(), "packages/app/node_modules").is_some());
+    }
+
+    #[test]
+    fn recovered_cache_trash_only_deletes_the_original_detached_entry() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("worktree");
+        fs::create_dir(&root).unwrap();
+        fs::create_dir(root.join("target")).unwrap();
+        fs::write(root.join("target/fixture"), "generated").unwrap();
+        fs::create_dir(root.join("node_modules")).unwrap();
+        let trash = temp.path().join("worktree.fleet-cache-trash");
+        fs::DirBuilder::new().mode(0o700).create(&trash).unwrap();
+        let cache = Cache::new(&root, "target").unwrap();
+        detach_cache(&root, &trash, &cache).unwrap();
+        let swapped = Cache::new(&root, "node_modules").unwrap();
+        detach_cache(&root, &trash, &swapped).unwrap();
+        let original = fs::read_dir(&trash)
+            .unwrap()
+            .flatten()
+            .find(|entry| entry.path().is_dir() && !entry.path().join("fixture").exists())
+            .unwrap()
+            .path();
+        fs::rename(&original, temp.path().join("old")).unwrap();
+        fs::create_dir(&original).unwrap();
+        fs::write(original.join("saved"), "keep").unwrap();
+        sweep_cache_trash(&trash).unwrap();
+        let contents = fs::read_dir(&trash).unwrap().flatten().count();
+        assert_eq!(contents, 2);
+        assert_eq!(fs::read_to_string(original.join("saved")).unwrap(), "keep");
+    }
+}

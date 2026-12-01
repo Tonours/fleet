@@ -1,0 +1,6 @@
+{
+  "objective": "Restore keyboard submission of the login form.",
+  "evidence": "keyboard-submit failed in artifacts/login-check.txt with 1 failure.",
+  "next_action": "Wire Enter to the existing submit handler and rerun keyboard-submit.",
+  "note_path": "/tmp/fleet-uM4fSe/threads/tm8tr850nh.handoff.md"
+}

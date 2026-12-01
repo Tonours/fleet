@@ -1,0 +1,128 @@
+//! Socket error classification through the public client API.
+
+use fleet::client::request;
+use serde_json::json;
+use std::io::{Read, Write};
+use std::os::unix::fs::PermissionsExt;
+use std::os::unix::net::UnixListener;
+use std::time::Duration;
+
+#[test]
+fn only_absent_or_refused_sockets_are_unreachable() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let absent = dir.path().join("absent.sock");
+    assert!(
+        request(&absent, &json!({}), 50)
+            .expect_err("absent")
+            .is_unreachable()
+    );
+    let refused = dir.path().join("refused.sock");
+    drop(UnixListener::bind(&refused).expect("bind"));
+    assert!(
+        request(&refused, &json!({}), 50)
+            .expect_err("refused")
+            .is_unreachable()
+    );
+
+    let file = dir.path().join("file");
+    std::fs::write(&file, "not a directory").expect("write");
+    let error = request(&file, &json!({}), 50).expect_err("not a socket");
+    assert!(
+        !error.is_unreachable(),
+        "regular file is an error: {error:?}"
+    );
+    let error = request(&file.join("socket"), &json!({}), 50).expect_err("ENOTDIR");
+    assert!(!error.is_unreachable(), "wrong file is an error: {error:?}");
+}
+
+#[test]
+fn permission_denied_does_not_mean_down() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let denied = dir.path().join("denied");
+    std::fs::create_dir(&denied).expect("mkdir");
+    let path = denied.join("daemon.sock");
+    let _listener = UnixListener::bind(&path).expect("bind");
+    std::fs::set_permissions(&denied, std::fs::Permissions::from_mode(0o000)).expect("deny");
+    let result = request(&path, &json!({}), 10);
+    std::fs::set_permissions(&denied, std::fs::Permissions::from_mode(0o700)).expect("restore");
+    let error = result.expect_err("permission denied");
+    assert!(
+        error.to_string().contains("EACCES"),
+        "requires an unprivileged runner: {error}"
+    );
+    assert!(!error.is_unreachable(), "permission failure: {error:?}");
+}
+
+#[test]
+fn socket_timeout_is_typed_and_keeps_its_text() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("mute.sock");
+    let listener = UnixListener::bind(&path).expect("bind");
+    let server = std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().expect("accept");
+        let mut chunk = [0; 64];
+        assert!(stream.read(&mut chunk).expect("request") > 0);
+        std::thread::sleep(Duration::from_millis(150));
+    });
+    let error = request(&path, &json!({}), 20).expect_err("timeout");
+    server.join().expect("server");
+    assert_eq!(error.to_string(), "no answer within 20 ms");
+    assert!(!error.is_unreachable());
+    assert!(format!("{error:?}").starts_with("Timeout("), "{error:?}");
+}
+
+#[test]
+fn protocol_errors_and_valid_replies_remain_distinct() {
+    for (response, valid) in [("{broken\n", false), ("{\"ok\":true}\n", true), ("", false)] {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("reply.sock");
+        let listener = UnixListener::bind(&path).expect("bind");
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().expect("accept");
+            let mut chunk = [0; 64];
+            assert!(stream.read(&mut chunk).expect("request") > 0);
+            stream.write_all(response.as_bytes()).expect("reply");
+        });
+        let result = request(&path, &json!({}), 1000);
+        server.join().expect("server");
+        if valid {
+            assert_eq!(result.expect("reply"), json!({"ok":true}));
+        } else {
+            let error = result.expect_err("protocol error");
+            assert!(!error.is_unreachable());
+            assert!(format!("{error:?}").starts_with("Failed("), "{error:?}");
+        }
+    }
+}
+
+#[test]
+fn resource_exhaustion_does_not_mean_down() {
+    const CHILD: &str = "FLEET_CLIENT_TEST_FDS";
+    if std::env::var_os(CHILD).is_none() {
+        let output = std::process::Command::new("/bin/sh")
+            .args(["-c", "ulimit -n 64; exec \"$1\" --exact resource_exhaustion_does_not_mean_down --nocapture", "fleet-client-test"])
+            .arg(std::env::current_exe().expect("test binary"))
+            .env(CHILD, "1")
+            .output()
+            .expect("isolated low-fd test");
+        assert!(
+            output.status.success(),
+            "{}\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        return;
+    }
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("daemon.sock");
+    let _listener = UnixListener::bind(&path).expect("bind");
+    let mut files = Vec::new();
+    while let Ok(file) = std::fs::File::open("/dev/null") {
+        files.push(file);
+    }
+    let result = request(&path, &json!({}), 50);
+    drop(files);
+    let error = result.expect_err("EMFILE");
+    assert!(!error.is_unreachable(), "resource failure: {error:?}");
+    assert!(format!("{error:?}").starts_with("Failed("), "{error:?}");
+}

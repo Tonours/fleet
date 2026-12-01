@@ -1,0 +1,145 @@
+# Fleet socket protocol
+
+Fleet speaks JSON over a local Unix-domain stream socket. Use `FLEET_SOCKET`
+if set, then `fleet.sock` under `FLEET_DATA_DIR` or the default Fleet data
+directory. Fleet creates the socket with mode `0600` in a data directory
+with mode `0700`. The filesystem controls who can connect. Fleet checks the
+process behind the connection for operations that require caller identity.
+
+Send one JSON object per line, terminated by a newline (`LF`). Fleet measures
+the 1 MiB limit in UTF-8 bytes after replacing malformed sequences with U+FFFD,
+excluding the terminating `LF`. If a line exceeds this limit, Fleet replies
+with `bad_request` without an `id` and closes the connection. Reconnect before
+sending another request. Fleet serves 64 connections at once and closes any
+further one, keeps up to 16 requests pending per connection, and closes a
+connection with no pending request after 30 idle seconds.
+
+Set `method` to a string and use `params` for its arguments. Fleet echoes an
+optional `id` on replies to requests it can read, with its JSON type intact.
+Send an optional nonempty `session` only when the caller runs in that Fleet
+session; Fleet verifies it against the peer process.
+
+```json
+{"id":1,"method":"status"}
+```
+
+A successful reply has `ok: true` and `result`. A failed reply has `ok: false`,
+a machine-readable `code` and a human-readable `error`. Display the message
+to the caller and use the code for program decisions. A daemon can omit
+`code`. Tolerate additional fields in replies and in the results described
+below.
+
+| Failure code | Meaning |
+| --- | --- |
+| `bad_request` | The line is too long, the JSON request or method field is malformed, or the session claim is invalid. |
+| `unknown_method` | The daemon does not register the named method. |
+| `forbidden` | The session claim does not match the caller or the socket access check refuses the call. |
+| `refused` | The handler refuses the action. |
+| `invalid` | The handler reports an invalid value or range. |
+| `storage` | A fatal storage error occurred. |
+| `schedule_layout` | The schedule layout cannot be safely edited. |
+| `schedule_conflict` | The schedule revision changed. |
+| `producer` | A schedule producer reported a failure. |
+| `error` | The daemon is stopping or the handler has another error. |
+
+Schedule failures may also include the legacy `errorCode` field. For
+`schedule_layout` it is `unsupported-layout`, for `schedule_conflict` it is
+`conflict`, and for `producer` it carries the producer's code.
+
+## Discovery
+
+Call `hello` without parameters, or run `fleet hello`, to discover an
+installed daemon. Protocol 1 returns an integer `protocol` (currently 1),
+the Fleet crate version string `fleet`, the integer SQLite schema version
+`schema`, `runtime`, and an object `methods` mapping method names to access
+strings. `runtime.name` is the active adapter identifier.
+`runtime.capabilities` reports boolean `focus`, `notify` and `metadata`
+support and an `identity` string. `reported` is the identity mode
+used by the current adapters. Capability values reflect startup
+configuration. For example, `hc` reports focus support when its Herdr app
+is configured. The SQLite schema version and the [board feed version](board.md)
+track separate contracts. A daemon that replies `unknown method: hello` has no discovery.
+
+The access in `methods` describes the socket gate. Handlers may apply
+further checks based on the caller and the target of the request.
+
+| Access | Socket gate |
+| --- | --- |
+| `public` | No caller classification is needed unless the request supplies a session claim. |
+| `any` | No owner or session restriction at the socket gate. The handler can check the caller. |
+| `owner` | A verified owner or a verified session with the daemon's owner delegation. |
+| `owner-terminal` | A verified owner terminal. Every Fleet session is refused, including sessions with the daemon's owner delegation. |
+| `session` | A verified Fleet session. |
+
+## Methods
+
+`stable` methods are supported for external clients under protocol 1.
+`internal` methods are listed for discovery and may change during a protocol
+version. Parameters below are required unless marked optional. Use the
+[CLI](cli.md) for actions outside the stable socket contract.
+
+| Method | Access | Parameters | Result | Stability |
+| --- | --- | --- | --- | --- |
+| `ahead-cancel` | `owner` | `id` | `cancelled` job ID | `internal` |
+| `ahead-list` | `owner` | None | `enabled`, `publish`, `jobs` | `internal` |
+| `ahead-publish` | `owner` | `id`, exact candidate commit `head` | Pull request `url` and optional `replayed` | `internal` |
+| `ahead-retry` | `owner` | `id` | `queued` job ID | `internal` |
+| `ahead-show` | `owner` | `id` | `job`, `runs`, `preview` | `internal` |
+| `answer` | `session` | `id`, `answer` | `recorded` and updated `ask` | `internal` |
+| `answer-question` | `owner` | `id`, at least one of `key` and `text`, optional `shows`, optional `seen` (the hash `item` returned; refused when the question changed since) | Updated question record | `internal` |
+| `answer-worker` | `session` | `id`, at least one of `key` and `text` | Updated worker question record | `internal` |
+| `approve` | `owner` | `id`, optional `shows` and owner-only `via` (`cli` or `board`) | Updated proposal and any configuration apply status | `internal` |
+| `ask` | `session` | `to`, `request`, optional boolean `wait` | Ask record with its current status | `internal` |
+| `ask-result` | `any` | `id` | Ask record visible to the caller | `internal` |
+| `ask-thread` | `session` | `thread`, `request`, optional boolean `wait` | Ask record with its current status | `internal` |
+| `automation-acknowledge` | `owner` | `event` | `event`, `outcome` | `internal` |
+| `automation-list` | `owner` | None | `automations`, `orphanRuns` | `internal` |
+| `board` | `owner` | None | Daemon board snapshot read by `fleet topo`, `fleet topo --json` and the herdr spaces list; the handler further limits reads to the owner and chief-of-staff | `internal` |
+| `config-put` | `any` | `file`, `content` | Configuration change or proposed change | `internal` |
+| `config-remove` | `any` | `file` | Configuration removal or proposed change | `internal` |
+| `config-show` | `owner` | `file` | `file`, `content`; the handler further limits reads to the owner and chief-of-staff | `internal` |
+| `context` | `any` | Optional `project`, `thread`, `event`, `proposal` or `question` selector; give at most one. `index: true` can accompany a project. `memory: true` is a standalone selector. | Context, index, recalled source event, proposal or question, or memory visible to the caller | `internal` |
+| `day` | `owner` | Optional `since`, `specialist` | `since`, `specialists` with activity and decisions in the window | `internal` |
+| `escalate` | `owner` | `id`, `text` and one of `recommend` or `recommendText` | Updated question record | `internal` |
+| `fresh` | `owner` | Optional `agent` | Exchange rotation or start result | `internal` |
+| `hello` | `any` | None | Protocol, Fleet and SQLite versions, runtime capabilities and method access map described above | `stable` |
+| `item` | `owner` | `id` | `kind` and either `question` (with `seen`, the hash of what it draws and of its opening) or `proposal`; the handler further limits reads to the owner and chief-of-staff | `internal` |
+| `job-stop` | `any` | `id` | `job`, `stopped` | `internal` |
+| `jump` | `owner` | Optional `session` inside `params` selects the destination | Focused `session`, `name` | `internal` |
+| `merge` | `owner` | `pr`, a GitHub pull request URL | `repo`, `number`, source commit `head` from the pull request | `internal` |
+| `metrics` | `owner` | Optional duration string `since` (default `7d`) | Metrics for the time window | `internal` |
+| `mode` | `public` | None | `mode` running (`null` = base), `pending`, `modes`, `modeError`, `stale` (open sessions still to move onto the running mode), `moves` (per other mode, the open sessions a switch to it would move). The `board` snapshot carries the same object as `mode`. | `internal` |
+| `mode-set` | `owner-terminal` | `name`, optional boolean `force`, optional `from` (the mode the caller saw running, `null` for the base config; refused when another runs) | `mode`, `status`: `restarting`, `restart-pending` or `unchanged` | `internal` |
+| `note` | `session` | `text` or `clear: true` | `thread`, `note`, and `at` for a saved note | `internal` |
+| `pause` | `owner` | None | `paused: true` | `internal` |
+| `project-add` | `any` | `slug`, `goal`, `threadHarness`, `instructions`, optional `dir` and `repos` | Added project and configuration status or a proposal | `internal` |
+| `propose` | `session` | `tool`, `args`, `summary`, optional `preconditions` | Proposal creation result | `internal` |
+| `question` | `session` | `text`, optional `options` and booleans `coordinator` and `plan` | Open question result | `internal` |
+| `queue` | `any` | None | Queued `items` | `internal` |
+| `queue-max` | `any` | `queue`, integer `max` | `queue`, updated `max` | `internal` |
+| `queue-remove` | `any` | `id` | Removed queued start | `internal` |
+| `reject` | `owner` | `id`, `reason`, optional `note` and owner-only `via` (`cli` or `board`) | Updated proposal record | `internal` |
+| `remember` | `session` | `text`, optional `scope` | Memory proposal creation result | `internal` |
+| `restart` | `owner` | None | `restarting: true` | `internal` |
+| `resume` | `owner` | None | `paused: false` | `internal` |
+| `review` | `owner` | GitHub pull request `url` | Review `thread`, `label` | `internal` |
+| `run` | `owner-terminal` | `thread` (id, `project/slug` or slug), argument array `command`, `cwd`, string map `env`, optional `resource` | `job`, `log` path, and optional `queued` count | `internal` |
+| `schedule-edit` | `owner` | `id`, `revision`, `changes` | Edit outcome and revision or a routine producer reply | `internal` |
+| `schedule-list` | `owner` | Cursor `after` | `tasks`, next `after` cursor, `more` | `internal` |
+| `schedule-show` | `owner` | `id` | `task`, `instructions`, `history`, `editor` | `internal` |
+| `series` | `owner` | None | `from` and 24 hourly entries (number or null) in `wakes`, `ticksOk`, `ticksFailed`, `tokens` (one-shot sessions), `socketMs` (mean, except `ask`, `ask-thread`) | `internal` |
+| `settle` | `owner` | `id`, `outcome` of `done` or `failed`, optional owner-only `via` (`cli` or `board`) | Updated proposal record | `internal` |
+| `status` | `public` | None | Stable fields are integer `pid` and boolean `paused`. Diagnostics such as `run`, `previousRun`, `storage`, `mode`, `modeError` and `slack` are internal. | `stable` |
+| `thread-cost` | `any` | `id` | Cost breakdown for a thread | `internal` |
+| `thread-done` | `session` | None | `thread`, `outcome: "resolving"` | `internal` |
+| `thread-follow` | `any` | `id`, `source`, `key` | Source subscription for the thread | `internal` |
+| `thread-handback` | `any` | `id`, `source`, `key` | Source subscription marked as no longer followed | `internal` |
+| `thread-handover` | `any` | `id`, `step`, optional `harness`, `profile`, `model`, `effort`. Use `id` and `cancel: true` to cancel. | Handover result, deferred request or cancellation | `internal` |
+| `thread-prune` | `owner` | Optional `olderThan`, `dryRun`, `force` and `after` | Matching threads and cleanup outcome | `internal` |
+| `thread-resolve` | `owner` | `id`, optional boolean `noReport` | Thread resolution and any kept paths or report | `internal` |
+| `thread-start` | `any` | `project`, `slug`, `task` for a new thread. Optional `repo`, `discussion`, `branch`, `pr`, `prRepo`, `model`, `effort`, `harness`, `profile`, `plan`, `implementProfile` and `queue`. A queued start excludes `pr` and `prRepo`. | Started thread with `outcome` or queue receipt with `queued`, `queue`, `ahead` | `internal` |
+| `thread-steer` | `owner` | `id`, `request` | Recorded `event` and `queued: true` | `internal` |
+| `timeline` | `owner` | Optional `epoch`, `after` (with `epoch` only) and `limit` (1 to 500, default 500) | `epoch`, `events` (`seq`, `at`, `kind`, `thread`, `subject`, `text`), `next`, `skipped`, `reset` | `internal` |
+| `watchdog-report` | `owner` | `snapshot`, `judgment`, `observations` | Watchdog decision or recovery status | `internal` |
+| `watchdog-snapshot` | `owner` | `id` | Thread identity, pane and activity evidence with `launch` (the daemon's mode, homes and chief-of-staff `inspection` harness and binary), or `paused: true` | `internal` |
+| `withdraw-question` | `session` | `id` | Updated question record | `internal` |

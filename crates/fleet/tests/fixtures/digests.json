@@ -1,0 +1,342 @@
+{
+  "proposals": [
+    {
+      "argsJson": "{\"text\":\"hello\"}",
+      "preconditions": [],
+      "salt": null,
+      "stringified": "{\"tool\":\"fake.post\",\"args\":{\"text\":\"hello\"},\"preconditions\":[]}",
+      "digest": "fb4ff7d88972ba616b429a406075462c29237e346c97b51b1be5b8712cab4611"
+    },
+    {
+      "argsJson": "{\"text\":\"hello\"}",
+      "preconditions": [],
+      "salt": "s1",
+      "stringified": "{\"tool\":\"fake.post\",\"args\":{\"text\":\"hello\"},\"preconditions\":[],\"salt\":\"s1\"}",
+      "digest": "0b79073567cadc08dbc48e0d790d7bfd55faa8271b5e5cbc6a7d8459a132e13e"
+    },
+    {
+      "argsJson": "{\"text\":\"hello\"}",
+      "preconditions": [
+        {
+          "kind": "file",
+          "path": "/tmp/x",
+          "sha256": "ab"
+        }
+      ],
+      "salt": null,
+      "stringified": "{\"tool\":\"fake.post\",\"args\":{\"text\":\"hello\"},\"preconditions\":[{\"kind\":\"file\",\"path\":\"/tmp/x\",\"sha256\":\"ab\"}]}",
+      "digest": "01299d41af9dfa93c929d9720d1523d18d9eb335a79eefc81337777dd4dc88a2"
+    },
+    {
+      "argsJson": "{\"text\":\"hello\"}",
+      "preconditions": [
+        {
+          "kind": "file",
+          "path": "/tmp/x",
+          "sha256": "ab"
+        }
+      ],
+      "salt": "s1",
+      "stringified": "{\"tool\":\"fake.post\",\"args\":{\"text\":\"hello\"},\"preconditions\":[{\"kind\":\"file\",\"path\":\"/tmp/x\",\"sha256\":\"ab\"}],\"salt\":\"s1\"}",
+      "digest": "d76ede6bd520b03d06636493c20c281ed06b56578ae5f3a07b2cd97298c2845b"
+    },
+    {
+      "argsJson": "{\"b\":1,\"a\":2,\"10\":\"x\",\"2\":\"y\",\"-1\":\"z\",\"01\":\"w\"}",
+      "preconditions": [],
+      "salt": null,
+      "stringified": "{\"tool\":\"fake.post\",\"args\":{\"2\":\"y\",\"10\":\"x\",\"b\":1,\"a\":2,\"-1\":\"z\",\"01\":\"w\"},\"preconditions\":[]}",
+      "digest": "691b841f7fecaf6986a262b46428d258e0d8b8a9e72c344ab4403cb4ae50b722"
+    },
+    {
+      "argsJson": "{\"b\":1,\"a\":2,\"10\":\"x\",\"2\":\"y\",\"-1\":\"z\",\"01\":\"w\"}",
+      "preconditions": [],
+      "salt": "s1",
+      "stringified": "{\"tool\":\"fake.post\",\"args\":{\"2\":\"y\",\"10\":\"x\",\"b\":1,\"a\":2,\"-1\":\"z\",\"01\":\"w\"},\"preconditions\":[],\"salt\":\"s1\"}",
+      "digest": "19d5c21887eeef5c5ee04e903d97393c15bf94f66f94867c31cb7ead3b1659e2"
+    },
+    {
+      "argsJson": "{\"b\":1,\"a\":2,\"10\":\"x\",\"2\":\"y\",\"-1\":\"z\",\"01\":\"w\"}",
+      "preconditions": [
+        {
+          "kind": "file",
+          "path": "/tmp/x",
+          "sha256": "ab"
+        }
+      ],
+      "salt": null,
+      "stringified": "{\"tool\":\"fake.post\",\"args\":{\"2\":\"y\",\"10\":\"x\",\"b\":1,\"a\":2,\"-1\":\"z\",\"01\":\"w\"},\"preconditions\":[{\"kind\":\"file\",\"path\":\"/tmp/x\",\"sha256\":\"ab\"}]}",
+      "digest": "d9c6f078d38917cfed7782982ba6f81e20be1c85478a41956ed17bb2eeb887de"
+    },
+    {
+      "argsJson": "{\"b\":1,\"a\":2,\"10\":\"x\",\"2\":\"y\",\"-1\":\"z\",\"01\":\"w\"}",
+      "preconditions": [
+        {
+          "kind": "file",
+          "path": "/tmp/x",
+          "sha256": "ab"
+        }
+      ],
+      "salt": "s1",
+      "stringified": "{\"tool\":\"fake.post\",\"args\":{\"2\":\"y\",\"10\":\"x\",\"b\":1,\"a\":2,\"-1\":\"z\",\"01\":\"w\"},\"preconditions\":[{\"kind\":\"file\",\"path\":\"/tmp/x\",\"sha256\":\"ab\"}],\"salt\":\"s1\"}",
+      "digest": "17618e30f2e719f880e8e2ff47d4fc6cbf101514c7981013b7e776e62cac45a3"
+    },
+    {
+      "argsJson": "{\"n\":1.0,\"f\":0.1,\"e\":1e21,\"s\":1e-7,\"big\":12345678901234567890,\"neg\":-0.0,\"exp\":2.5E+3}",
+      "preconditions": [],
+      "salt": null,
+      "stringified": "{\"tool\":\"fake.post\",\"args\":{\"n\":1,\"f\":0.1,\"e\":1e+21,\"s\":1e-7,\"big\":12345678901234567000,\"neg\":0,\"exp\":2500},\"preconditions\":[]}",
+      "digest": "6c9f9f9b00969a26ab54c3bcaeb189d33098e176eefbbb2ebac738743649481f"
+    },
+    {
+      "argsJson": "{\"n\":1.0,\"f\":0.1,\"e\":1e21,\"s\":1e-7,\"big\":12345678901234567890,\"neg\":-0.0,\"exp\":2.5E+3}",
+      "preconditions": [],
+      "salt": "s1",
+      "stringified": "{\"tool\":\"fake.post\",\"args\":{\"n\":1,\"f\":0.1,\"e\":1e+21,\"s\":1e-7,\"big\":12345678901234567000,\"neg\":0,\"exp\":2500},\"preconditions\":[],\"salt\":\"s1\"}",
+      "digest": "e355e92ba53a628c2b68f7758e6280a0629324e3b0ebf826828363e8958c97ec"
+    },
+    {
+      "argsJson": "{\"n\":1.0,\"f\":0.1,\"e\":1e21,\"s\":1e-7,\"big\":12345678901234567890,\"neg\":-0.0,\"exp\":2.5E+3}",
+      "preconditions": [
+        {
+          "kind": "file",
+          "path": "/tmp/x",
+          "sha256": "ab"
+        }
+      ],
+      "salt": null,
+      "stringified": "{\"tool\":\"fake.post\",\"args\":{\"n\":1,\"f\":0.1,\"e\":1e+21,\"s\":1e-7,\"big\":12345678901234567000,\"neg\":0,\"exp\":2500},\"preconditions\":[{\"kind\":\"file\",\"path\":\"/tmp/x\",\"sha256\":\"ab\"}]}",
+      "digest": "9d32c73747eab6c96b0e7597bf7f00eaa04829e8c30770c1916e74bc88912606"
+    },
+    {
+      "argsJson": "{\"n\":1.0,\"f\":0.1,\"e\":1e21,\"s\":1e-7,\"big\":12345678901234567890,\"neg\":-0.0,\"exp\":2.5E+3}",
+      "preconditions": [
+        {
+          "kind": "file",
+          "path": "/tmp/x",
+          "sha256": "ab"
+        }
+      ],
+      "salt": "s1",
+      "stringified": "{\"tool\":\"fake.post\",\"args\":{\"n\":1,\"f\":0.1,\"e\":1e+21,\"s\":1e-7,\"big\":12345678901234567000,\"neg\":0,\"exp\":2500},\"preconditions\":[{\"kind\":\"file\",\"path\":\"/tmp/x\",\"sha256\":\"ab\"}],\"salt\":\"s1\"}",
+      "digest": "e2496cc184f764741d2156ada9d81d62090e624cbbc7773428a5905bda2c7965"
+    },
+    {
+      "argsJson": "{\"u\":\"é ✓ 😀\",\"ctl\":\"\\u0001\\b\\f\\n\\r\\t\\\"\\\\/\",\"ls\":\"\\u2028\\u2029\"}",
+      "preconditions": [],
+      "salt": null,
+      "stringified": "{\"tool\":\"fake.post\",\"args\":{\"u\":\"é ✓ 😀\",\"ctl\":\"\\u0001\\b\\f\\n\\r\\t\\\"\\\\/\",\"ls\":\"  \"},\"preconditions\":[]}",
+      "digest": "66e18fb00a89da0e08be6a5e3f2cfc72634cdc6c63af73acd72e9c287421c438"
+    },
+    {
+      "argsJson": "{\"u\":\"é ✓ 😀\",\"ctl\":\"\\u0001\\b\\f\\n\\r\\t\\\"\\\\/\",\"ls\":\"\\u2028\\u2029\"}",
+      "preconditions": [],
+      "salt": "s1",
+      "stringified": "{\"tool\":\"fake.post\",\"args\":{\"u\":\"é ✓ 😀\",\"ctl\":\"\\u0001\\b\\f\\n\\r\\t\\\"\\\\/\",\"ls\":\"  \"},\"preconditions\":[],\"salt\":\"s1\"}",
+      "digest": "582a10224570719529660f1f84590e5fed0e1523da758f84f0d787937cf9ae3e"
+    },
+    {
+      "argsJson": "{\"u\":\"é ✓ 😀\",\"ctl\":\"\\u0001\\b\\f\\n\\r\\t\\\"\\\\/\",\"ls\":\"\\u2028\\u2029\"}",
+      "preconditions": [
+        {
+          "kind": "file",
+          "path": "/tmp/x",
+          "sha256": "ab"
+        }
+      ],
+      "salt": null,
+      "stringified": "{\"tool\":\"fake.post\",\"args\":{\"u\":\"é ✓ 😀\",\"ctl\":\"\\u0001\\b\\f\\n\\r\\t\\\"\\\\/\",\"ls\":\"  \"},\"preconditions\":[{\"kind\":\"file\",\"path\":\"/tmp/x\",\"sha256\":\"ab\"}]}",
+      "digest": "816946c2ea8a30862811cf3dd0504b8c7035231c2df13657ae9c5f340362642c"
+    },
+    {
+      "argsJson": "{\"u\":\"é ✓ 😀\",\"ctl\":\"\\u0001\\b\\f\\n\\r\\t\\\"\\\\/\",\"ls\":\"\\u2028\\u2029\"}",
+      "preconditions": [
+        {
+          "kind": "file",
+          "path": "/tmp/x",
+          "sha256": "ab"
+        }
+      ],
+      "salt": "s1",
+      "stringified": "{\"tool\":\"fake.post\",\"args\":{\"u\":\"é ✓ 😀\",\"ctl\":\"\\u0001\\b\\f\\n\\r\\t\\\"\\\\/\",\"ls\":\"  \"},\"preconditions\":[{\"kind\":\"file\",\"path\":\"/tmp/x\",\"sha256\":\"ab\"}],\"salt\":\"s1\"}",
+      "digest": "dc897d95ecbf3675d9b0a93b75abfd39df0e5fbbc193d01a56e538afaec2a32b"
+    },
+    {
+      "argsJson": "[1,\"two\",null,true,false,{\"z\":[],\"y\":{}}]",
+      "preconditions": [],
+      "salt": null,
+      "stringified": "{\"tool\":\"fake.post\",\"args\":[1,\"two\",null,true,false,{\"z\":[],\"y\":{}}],\"preconditions\":[]}",
+      "digest": "6016ece3021f139a835affa588ec50676a14227f833560e2747f5603da214075"
+    },
+    {
+      "argsJson": "[1,\"two\",null,true,false,{\"z\":[],\"y\":{}}]",
+      "preconditions": [],
+      "salt": "s1",
+      "stringified": "{\"tool\":\"fake.post\",\"args\":[1,\"two\",null,true,false,{\"z\":[],\"y\":{}}],\"preconditions\":[],\"salt\":\"s1\"}",
+      "digest": "37fe6c9227c6d02a5bc4572ba04481a1e5aa98e94f9345613fce379ae68d6650"
+    },
+    {
+      "argsJson": "[1,\"two\",null,true,false,{\"z\":[],\"y\":{}}]",
+      "preconditions": [
+        {
+          "kind": "file",
+          "path": "/tmp/x",
+          "sha256": "ab"
+        }
+      ],
+      "salt": null,
+      "stringified": "{\"tool\":\"fake.post\",\"args\":[1,\"two\",null,true,false,{\"z\":[],\"y\":{}}],\"preconditions\":[{\"kind\":\"file\",\"path\":\"/tmp/x\",\"sha256\":\"ab\"}]}",
+      "digest": "39b13b731b06823c583682225e2c13b563f18fd30c3ea126fa9b309b77565825"
+    },
+    {
+      "argsJson": "[1,\"two\",null,true,false,{\"z\":[],\"y\":{}}]",
+      "preconditions": [
+        {
+          "kind": "file",
+          "path": "/tmp/x",
+          "sha256": "ab"
+        }
+      ],
+      "salt": "s1",
+      "stringified": "{\"tool\":\"fake.post\",\"args\":[1,\"two\",null,true,false,{\"z\":[],\"y\":{}}],\"preconditions\":[{\"kind\":\"file\",\"path\":\"/tmp/x\",\"sha256\":\"ab\"}],\"salt\":\"s1\"}",
+      "digest": "db33e3eaf4a1b820d7eeed7692919fa957d027094042d799d4258e505366bae0"
+    },
+    {
+      "argsJson": "\"plain\"",
+      "preconditions": [],
+      "salt": null,
+      "stringified": "{\"tool\":\"fake.post\",\"args\":\"plain\",\"preconditions\":[]}",
+      "digest": "2da57f0106241afed514e58bc1f2762023e9e27efe1bbbcddf7d9bc0f9e3e3ed"
+    },
+    {
+      "argsJson": "\"plain\"",
+      "preconditions": [],
+      "salt": "s1",
+      "stringified": "{\"tool\":\"fake.post\",\"args\":\"plain\",\"preconditions\":[],\"salt\":\"s1\"}",
+      "digest": "75424925e8b1c7ee754b141afa8e3bf3acf019d34d2cb232117566feeafaf227"
+    },
+    {
+      "argsJson": "\"plain\"",
+      "preconditions": [
+        {
+          "kind": "file",
+          "path": "/tmp/x",
+          "sha256": "ab"
+        }
+      ],
+      "salt": null,
+      "stringified": "{\"tool\":\"fake.post\",\"args\":\"plain\",\"preconditions\":[{\"kind\":\"file\",\"path\":\"/tmp/x\",\"sha256\":\"ab\"}]}",
+      "digest": "64daefa9820a53de086fd080c09266946a97f1726fb124864769a26966fca58d"
+    },
+    {
+      "argsJson": "\"plain\"",
+      "preconditions": [
+        {
+          "kind": "file",
+          "path": "/tmp/x",
+          "sha256": "ab"
+        }
+      ],
+      "salt": "s1",
+      "stringified": "{\"tool\":\"fake.post\",\"args\":\"plain\",\"preconditions\":[{\"kind\":\"file\",\"path\":\"/tmp/x\",\"sha256\":\"ab\"}],\"salt\":\"s1\"}",
+      "digest": "a28aece83c307da2497636f02af70a046ee5ab7d40df498b1c07df1c2c11d6e5"
+    },
+    {
+      "argsJson": "42",
+      "preconditions": [],
+      "salt": null,
+      "stringified": "{\"tool\":\"fake.post\",\"args\":42,\"preconditions\":[]}",
+      "digest": "12afe530f4ab8a7573fd661cde0030cecfe2ed39174545b8f84fe88142ed90b4"
+    },
+    {
+      "argsJson": "42",
+      "preconditions": [],
+      "salt": "s1",
+      "stringified": "{\"tool\":\"fake.post\",\"args\":42,\"preconditions\":[],\"salt\":\"s1\"}",
+      "digest": "50680e93bec7350b1551aa93ccb33e409108e3e78604d78eda61288b827d117f"
+    },
+    {
+      "argsJson": "42",
+      "preconditions": [
+        {
+          "kind": "file",
+          "path": "/tmp/x",
+          "sha256": "ab"
+        }
+      ],
+      "salt": null,
+      "stringified": "{\"tool\":\"fake.post\",\"args\":42,\"preconditions\":[{\"kind\":\"file\",\"path\":\"/tmp/x\",\"sha256\":\"ab\"}]}",
+      "digest": "68a8a6601eff74c723340046a33e3ad71047282a9d891b5203132e46fef96491"
+    },
+    {
+      "argsJson": "42",
+      "preconditions": [
+        {
+          "kind": "file",
+          "path": "/tmp/x",
+          "sha256": "ab"
+        }
+      ],
+      "salt": "s1",
+      "stringified": "{\"tool\":\"fake.post\",\"args\":42,\"preconditions\":[{\"kind\":\"file\",\"path\":\"/tmp/x\",\"sha256\":\"ab\"}],\"salt\":\"s1\"}",
+      "digest": "db3a1301553f490475f67325fbc7c10f78f47d9e6f9f65c425ef2c5f5bf991f6"
+    },
+    {
+      "argsJson": "null",
+      "preconditions": [],
+      "salt": null,
+      "stringified": "{\"tool\":\"fake.post\",\"args\":null,\"preconditions\":[]}",
+      "digest": "89b90c4465c167422dd12296b43c9fc3b375ae15ea7b4197714326033ff8a82d"
+    },
+    {
+      "argsJson": "null",
+      "preconditions": [],
+      "salt": "s1",
+      "stringified": "{\"tool\":\"fake.post\",\"args\":null,\"preconditions\":[],\"salt\":\"s1\"}",
+      "digest": "cc437b058b025ed2e6b91ac909caf5552dd52e47f97e3d9fc9f9ad9d65f67553"
+    },
+    {
+      "argsJson": "null",
+      "preconditions": [
+        {
+          "kind": "file",
+          "path": "/tmp/x",
+          "sha256": "ab"
+        }
+      ],
+      "salt": null,
+      "stringified": "{\"tool\":\"fake.post\",\"args\":null,\"preconditions\":[{\"kind\":\"file\",\"path\":\"/tmp/x\",\"sha256\":\"ab\"}]}",
+      "digest": "7fff2abd3cdd618db7495d0097a980041b8e7d5575f4ac06bc4bc0f3ea9351bd"
+    },
+    {
+      "argsJson": "null",
+      "preconditions": [
+        {
+          "kind": "file",
+          "path": "/tmp/x",
+          "sha256": "ab"
+        }
+      ],
+      "salt": "s1",
+      "stringified": "{\"tool\":\"fake.post\",\"args\":null,\"preconditions\":[{\"kind\":\"file\",\"path\":\"/tmp/x\",\"sha256\":\"ab\"}],\"salt\":\"s1\"}",
+      "digest": "995cf34532f2eecf159fe1411757960ff6276982b4050706935bf91fdeec1904"
+    }
+  ],
+  "asks": [
+    {
+      "text": "",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "text": "2+2 then ×10",
+      "sha256": "60abe7adaec1db65158e5ac18d8ebc67a180c6ce75568bf9ca08472d89a197ae"
+    },
+    {
+      "text": "line\nbreak",
+      "sha256": "697affca60d5d0dc96f00aac4b2d833e3adc0708a4efd8b657acc4229f4449ef"
+    },
+    {
+      "text": "😀",
+      "sha256": "f0443a342c5ef54783a111b51ba56c938e474c32324d90c3a60c9c8e3a37e2d9"
+    }
+  ]
+}

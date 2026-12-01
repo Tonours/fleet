@@ -1,0 +1,542 @@
+mod common;
+#[path = "common/scripted.rs"]
+mod scripted;
+#[path = "common/threads.rs"]
+mod support;
+
+use common::support::run;
+use common::{temp_dir, text};
+use fleet::config::schema::FleetSpec;
+use fleet::daemon::asks::thread_activity_cached;
+use fleet::daemon::board::{BoardDeps, board_snapshot};
+use fleet::daemon::panes::{PaneStateFn, PaneStatus};
+use fleet::daemon::threads::thread_marker;
+use fleet::harness::transcripts::Homes;
+use fleet::runtime::AgentStatus;
+use fleet::storage::db::{
+    NewThread, NewWake, PaneFields, PrState, ThreadFields, ThreadKind, ThreadPr, ThreadState,
+    WakeRuleName,
+};
+use fleet::time::{iso_string, now_ms};
+use scripted::scripted;
+use serde_json::{Value, json};
+use std::fs;
+use std::rc::Rc;
+use support::{Env, project_with};
+use tempfile::TempDir;
+
+struct A {
+    env: Env,
+    homes: Homes,
+    dir: String,
+    _home: TempDir,
+}
+
+fn setup(with_session: bool) -> A {
+    let root = fs::canonicalize(support::keep_dir())
+        .expect("realpath")
+        .display()
+        .to_string();
+    let dir = format!("{root}/threads/t1");
+    fs::create_dir_all(&dir).expect("mkdir");
+    let (env, _) = scripted(
+        vec![project_with(|spec| spec.dir = root.clone())],
+        true,
+        |_| {},
+    );
+    env.storage
+        .record_thread(&NewThread {
+            id: "t1".into(),
+            project: "p1".into(),
+            slug: "login".into(),
+            repo: None,
+            dir: dir.clone(),
+            task: "Fix the login.".into(),
+            created_by: "owner".into(),
+            kind: None,
+            parent: None,
+            model: None,
+            effort: None,
+            harness: None,
+            profile: None,
+        })
+        .expect("record");
+    env.storage.prepare_thread("t1", None).expect("prepare");
+    if with_session {
+        env.storage
+            .begin_session(
+                "s1",
+                env.run_id,
+                "claude",
+                Some(&PaneFields {
+                    agent_name: "t1".into(),
+                    cwd: dir.clone(),
+                    thread: Some("t1".into()),
+                }),
+                None,
+                None,
+                None,
+            )
+            .expect("session");
+        env.storage
+            .set_thread_state(
+                "t1",
+                ThreadState::Working,
+                &ThreadFields {
+                    session_id: Some("s1".into()),
+                    error: None,
+                },
+            )
+            .expect("working");
+    }
+    let home = temp_dir();
+    let at = |name: &str| text(&home.path().join(name));
+    let homes = Homes {
+        claude: at("claude"),
+        codex: at("codex"),
+        pi: at("pi"),
+    };
+    A {
+        env,
+        homes,
+        dir,
+        _home: home,
+    }
+}
+
+impl A {
+    fn transcript(&self, lines: &[Value]) {
+        let name: String = self
+            .dir
+            .chars()
+            .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+            .collect();
+        let folder = format!("{}/projects/{name}", self.homes.claude);
+        fs::create_dir_all(&folder).expect("mkdir");
+        let body: Vec<String> = lines.iter().map(Value::to_string).collect();
+        fs::write(format!("{folder}/a.jsonl"), body.join("\n") + "\n").expect("write");
+    }
+
+    fn activity(&self, pane: &str, later_ms: i64) -> Value {
+        thread_activity_cached(
+            &self.env.storage,
+            &self.homes,
+            "t1",
+            &json!(pane),
+            now_ms() + later_ms,
+            None,
+        )
+        .expect("activity")
+    }
+
+    fn run_tool(&self) {
+        let marker = thread_marker("t1", "p1", "login", ThreadKind::Thread);
+        self.transcript(&[
+            json!({"type": "user", "cwd": self.dir, "message": {"role": "user", "content": marker}}),
+            json!({"type": "assistant", "isSidechain": false, "cwd": self.dir, "message": {"role": "assistant", "content": [
+                {"type": "tool_use", "id": "t", "name": "Task", "input": {"description": "council"}},
+            ]}}),
+        ]);
+    }
+}
+
+// it: reports the last tool call, stalled only when the pane works and the transcript is over 10 minutes old
+#[test]
+fn reports_the_last_tool_call_and_stalls_a_working_pane_whose_transcript_stopped() {
+    let a = setup(true);
+    a.run_tool();
+    let fresh = a.activity("working", 0);
+    assert_eq!(fresh["tool"], json!("Task: council"));
+    assert_eq!(fresh["running"], json!(true));
+    assert_eq!(fresh["stalled"], json!(false));
+    assert!(
+        fresh["at"]
+            .as_str()
+            .is_some_and(|at| at.starts_with(&iso_string(now_ms())[..10]))
+    );
+    assert_eq!(a.activity("working", 9 * 60_000)["stalled"], json!(false));
+    assert_eq!(a.activity("working", 11 * 60_000)["stalled"], json!(true));
+    assert_eq!(a.activity("idle", 11 * 60_000)["stalled"], json!(false));
+    assert_eq!(a.activity("blocked", 11 * 60_000)["stalled"], json!(false));
+}
+
+// it: reports no activity without an open session or a readable transcript
+#[test]
+fn reports_no_activity_without_an_open_session_or_a_transcript() {
+    let a = setup(true);
+    assert_eq!(a.activity("working", 0), Value::Null);
+    let none = setup(false);
+    assert_eq!(none.activity("working", 0), Value::Null);
+}
+
+fn deps_of(a: &A, later_ms: i64) -> BoardDeps {
+    let pane_state: PaneStateFn =
+        Rc::new(|_| Box::pin(async { Ok(PaneStatus::Agent(AgentStatus::Working)) }));
+    let at = now_ms() + later_ms;
+    BoardDeps {
+        storage: Rc::clone(&a.env.storage),
+        worker: None,
+        fleet: FleetSpec {
+            timezone: "UTC".into(),
+            agents: vec![],
+            projects: vec![].into(),
+        },
+        pane_state,
+        blocked_since: Rc::new(|_| None),
+        pending: None,
+        untrusted: None,
+        reviews: None,
+        pr_reviews: None,
+        routines: None,
+        recap_at: Vec::new(),
+        prs: None,
+        homes: Some(a.homes.clone()),
+        turns: Default::default(),
+        pid: 1,
+        started_at: iso_string(at),
+        rss_bytes: Rc::new(|| 0),
+        now: Some(Rc::new(move || at)),
+        mode: None,
+    }
+}
+
+fn snapshot_of(deps: &BoardDeps) -> Value {
+    run(async { board_snapshot(deps).await }).expect("snapshot")
+}
+
+/// The first thread row of a board snapshot taken `later_ms` from now, its
+/// pane working.
+fn board_row(a: &A, later_ms: i64) -> Value {
+    snapshot_of(&deps_of(a, later_ms))["threads"]["items"][0].clone()
+}
+
+// it: a thread row without an open session has no activity
+#[test]
+fn board_rows_without_an_open_session_have_no_activity() {
+    let a = setup(false);
+    assert_eq!(board_row(&a, 0)["activity"], Value::Null);
+}
+
+// it: the board snapshot gives each thread row its last tool, stall, wake cause, checks and review
+#[test]
+fn board_rows_carry_the_activity_signals() {
+    let a = setup(true);
+    a.run_tool();
+    a.env
+        .storage
+        .set_thread_pr(
+            "t1",
+            Some(&ThreadPr {
+                number: 7,
+                url: "https://github.com/o/r/pull/7".into(),
+                state: PrState::Open,
+                waiting: Some("changes requested".into()),
+            }),
+        )
+        .expect("pr");
+    a.env
+        .storage
+        .record_wakes(
+            "t1",
+            &[
+                NewWake {
+                    key: "t1:review-commented:1".into(),
+                    rule: WakeRuleName::ReviewCommented,
+                    event: "review".into(),
+                    cause: Some("by alice".into()),
+                    question_id: None,
+                    session_id: None,
+                },
+                NewWake {
+                    key: "t1:review-commented:2".into(),
+                    rule: WakeRuleName::ReviewCommented,
+                    event: "review".into(),
+                    cause: Some("by bob".into()),
+                    question_id: None,
+                    session_id: None,
+                },
+            ],
+        )
+        .expect("wake");
+    let fresh = board_row(&a, 0);
+    assert_eq!(fresh["activity"]["tool"], json!("Task"));
+    assert_eq!(fresh["activity"]["stalled"], json!(false));
+    let stalled = board_row(&a, 12 * 60_000);
+    assert_eq!(stalled["activity"]["stalled"], json!(true));
+    assert_eq!(
+        stalled["wake"],
+        json!("review by alice"),
+        "the first of two pending wakes"
+    );
+    assert_eq!(stalled["review"], json!("changes-requested"));
+    assert_eq!(stalled["checks"], Value::Null);
+}
+
+impl A {
+    fn marked(&self, lines: &[Value]) {
+        let marker = thread_marker("t1", "p1", "login", ThreadKind::Thread);
+        let mut all = vec![
+            json!({"type": "user", "cwd": self.dir, "message": {"role": "user", "content": marker}}),
+        ];
+        all.extend_from_slice(lines);
+        self.transcript(&all);
+    }
+}
+
+// it: the board row names the tool and never carries what the tool was given
+#[test]
+fn board_rows_name_the_tool_without_its_input() {
+    let a = setup(true);
+    a.run_tool();
+    a.marked(&[json!({"type": "assistant", "isSidechain": false, "cwd": a.dir, "message": {"role": "assistant", "content": [
+        {"type": "tool_use", "id": "t", "name": "Bash", "input": {"description": "export TOKEN=sk-secret-123", "command": "echo sk-secret-123"}},
+    ]}})]);
+    let snapshot = snapshot_of(&deps_of(&a, 0));
+    assert_eq!(
+        snapshot["threads"]["items"][0]["activity"]["tool"],
+        json!("Bash")
+    );
+    assert!(!snapshot.to_string().contains("sk-secret"));
+}
+
+// it: a session that has not called a tool yet has an activity without a tool
+#[test]
+fn board_rows_before_any_tool_call_have_no_tool() {
+    let a = setup(true);
+    a.marked(&[json!({"type": "assistant", "isSidechain": false, "cwd": a.dir, "message": {"role": "assistant", "content": [
+        {"type": "text", "text": "hello"},
+    ]}})]);
+    let row = board_row(&a, 0);
+    assert_eq!(row["activity"]["tool"], Value::Null);
+    assert_eq!(row["activity"]["toolAt"], Value::Null);
+}
+
+// it: the tool's own time is kept apart from the transcript's last movement
+#[test]
+fn board_rows_date_the_tool_by_its_entry_not_the_file() {
+    let a = setup(true);
+    let then = iso_string(now_ms() - 20 * 60_000);
+    a.marked(&[
+        json!({"type": "assistant", "isSidechain": false, "timestamp": then, "cwd": a.dir, "message": {"role": "assistant", "content": [
+            {"type": "tool_use", "id": "t", "name": "Read", "input": {"file_path": "/x"}},
+        ]}}),
+        json!({"type": "assistant", "isSidechain": false, "timestamp": iso_string(now_ms()), "cwd": a.dir, "message": {"role": "assistant", "content": [
+            {"type": "text", "text": "thinking"},
+        ]}}),
+    ]);
+    let row = board_row(&a, 0);
+    assert_eq!(row["activity"]["tool"], json!("Read"));
+    assert_eq!(row["activity"]["toolAt"], json!(then));
+    assert_eq!(row["activity"]["stalled"], json!(false));
+}
+
+// it: an unchanged transcript is read once across snapshots, and only for a working pane
+#[test]
+fn board_snapshots_read_an_unchanged_transcript_once() {
+    let a = setup(true);
+    a.run_tool();
+    let deps = deps_of(&a, 0);
+    snapshot_of(&deps);
+    snapshot_of(&deps);
+    assert_eq!(deps.turns.borrow().reads, 1);
+    let idle: PaneStateFn =
+        Rc::new(|_| Box::pin(async { Ok(PaneStatus::Agent(AgentStatus::Idle)) }));
+    let mut quiet = deps_of(&a, 0);
+    quiet.pane_state = idle;
+    assert_eq!(
+        snapshot_of(&quiet)["threads"]["items"][0]["activity"],
+        Value::Null
+    );
+    assert_eq!(quiet.turns.borrow().reads, 0);
+}
+
+// it: an open PR without checks reports none
+#[test]
+fn board_rows_report_no_checks_for_a_pr_without_any() {
+    let a = setup(true);
+    a.env
+        .storage
+        .set_thread_pr(
+            "t1",
+            Some(&ThreadPr {
+                number: 7,
+                url: "https://github.com/o/r/pull/7".into(),
+                state: PrState::Open,
+                waiting: Some("awaiting review".into()),
+            }),
+        )
+        .expect("pr");
+    assert_eq!(board_row(&a, 0)["checks"], Value::Null);
+}
+
+// it: the board row carries the progress note and its time while the thread lives, and none once it ends
+#[test]
+fn board_rows_carry_the_progress_note_of_a_live_thread_only() {
+    let a = setup(true);
+    assert_eq!(board_row(&a, 0)["note"], Value::Null);
+    let at = iso_string(now_ms());
+    a.env
+        .storage
+        .set_thread_note("t1", Some(("review round 1", &at)))
+        .expect("note");
+    let row = board_row(&a, 0);
+    assert_eq!(row["note"], json!("review round 1"));
+    assert_eq!(row["noteAt"], json!(at));
+    a.env
+        .storage
+        .set_thread_state(
+            "t1",
+            ThreadState::Failed,
+            &ThreadFields {
+                session_id: None,
+                error: Some("boom".into()),
+            },
+        )
+        .expect("failed");
+    let row = board_row(&a, 0);
+    assert_eq!(
+        (row["note"].clone(), row["noteAt"].clone()),
+        (Value::Null, Value::Null)
+    );
+}
+
+// it: a new session drops the last session's note, the same session keeps it
+#[test]
+fn a_new_session_drops_the_progress_note() {
+    let a = setup(true);
+    let at = iso_string(now_ms());
+    let storage = &a.env.storage;
+    storage
+        .set_thread_note("t1", Some(("review round 1", &at)))
+        .expect("note");
+    let current = storage
+        .thread("t1")
+        .expect("read")
+        .expect("t1")
+        .session_id
+        .expect("session");
+    storage
+        .finish_wake("t1", &[], &[], &current, ThreadState::Working)
+        .expect("same session");
+    assert_eq!(board_row(&a, 0)["note"], json!("review round 1"));
+    for session in ["next-session", "third-session"] {
+        storage
+            .begin_session(
+                session,
+                a.env.run_id,
+                "claude",
+                Some(&PaneFields {
+                    agent_name: "t1".into(),
+                    cwd: a.dir.clone(),
+                    thread: Some("t1".into()),
+                }),
+                None,
+                None,
+                None,
+            )
+            .expect("session");
+    }
+    // A wake stamps its new session first, then finishes on that same id.
+    storage
+        .wake_session("t1", "next-session")
+        .expect("stamp new session");
+    storage
+        .finish_wake("t1", &[], &[], "next-session", ThreadState::Working)
+        .expect("new session");
+    let thread = storage.thread("t1").expect("read").expect("t1");
+    assert_eq!((thread.note, thread.note_at), (None, None));
+    // A state change naming another session drops it too; one naming none keeps it.
+    storage
+        .set_thread_note("t1", Some(("waiting on CI", &at)))
+        .expect("note again");
+    storage
+        .set_thread_state(
+            "t1",
+            ThreadState::Blocked,
+            &ThreadFields {
+                session_id: None,
+                error: None,
+            },
+        )
+        .expect("blocked");
+    assert_eq!(
+        storage
+            .thread("t1")
+            .expect("read")
+            .expect("t1")
+            .note
+            .as_deref(),
+        Some("waiting on CI")
+    );
+    storage
+        .set_thread_state(
+            "t1",
+            ThreadState::Working,
+            &ThreadFields {
+                session_id: Some("third-session".into()),
+                error: None,
+            },
+        )
+        .expect("third session");
+    assert_eq!(storage.thread("t1").expect("read").expect("t1").note, None);
+}
+
+// it: a transcript that grew is read again at once, so a new tool shows
+#[test]
+fn board_snapshots_reread_a_transcript_that_grew() {
+    let a = setup(true);
+    a.run_tool();
+    let deps = deps_of(&a, 0);
+    snapshot_of(&deps);
+    a.marked(&[json!({"type": "assistant", "isSidechain": false, "cwd": a.dir, "message": {"role": "assistant", "content": [
+        {"type": "tool_use", "id": "u", "name": "Read", "input": {"file_path": "/x"}},
+    ]}})]);
+    let row = snapshot_of(&deps)["threads"]["items"][0].clone();
+    assert_eq!(deps.turns.borrow().reads, 2);
+    assert_eq!(row["activity"]["tool"], json!("Read"));
+}
+
+// it: a transcript that cannot be read is not remembered as having no turn
+#[test]
+fn board_snapshots_do_not_cache_a_read_error() {
+    use std::os::unix::fs::PermissionsExt;
+    let a = setup(true);
+    a.run_tool();
+    let file = fs::read_dir(format!(
+        "{}/projects/{}",
+        a.homes.claude,
+        a.dir
+            .chars()
+            .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+            .collect::<String>()
+    ))
+    .expect("dir")
+    .next()
+    .expect("file")
+    .expect("entry")
+    .path();
+    fs::set_permissions(&file, fs::Permissions::from_mode(0o000)).expect("chmod");
+    let deps = deps_of(&a, 0);
+    assert_eq!(
+        snapshot_of(&deps)["threads"]["items"][0]["activity"],
+        Value::Null
+    );
+    fs::set_permissions(&file, fs::Permissions::from_mode(0o644)).expect("chmod");
+    assert_eq!(
+        snapshot_of(&deps)["threads"]["items"][0]["activity"]["tool"],
+        json!("Task")
+    );
+}
+
+// it: a snapshot forgets the transcripts it did not use
+#[test]
+fn board_snapshots_evict_transcripts_they_no_longer_read() {
+    let a = setup(true);
+    a.run_tool();
+    let mut deps = deps_of(&a, 0);
+    snapshot_of(&deps);
+    assert_eq!(deps.turns.borrow().len(), 1);
+    deps.pane_state = Rc::new(|_| Box::pin(async { Ok(PaneStatus::Agent(AgentStatus::Idle)) }));
+    snapshot_of(&deps);
+    assert_eq!(deps.turns.borrow().len(), 0);
+}

@@ -1,0 +1,954 @@
+//! Port of `src/daemon/board.ts`: the snapshot the board shows and the one
+//! item it opens.
+//!
+//! Keep local pane observations on the daemon and render durable state on a worker.
+
+use super::asks::{record, text, thread_activity_cached, thread_view, to_json};
+use super::panes::{PaneStateFn, PaneStatus};
+use super::pr_overview::{PrFeed, PrRead, overview_json};
+use super::progress::{Phase, progress};
+use super::shows::question_seen;
+use super::socket::{CallError, CallResult};
+use crate::board::render::clean;
+use crate::config::schema::{FleetSpec, HarnessKind};
+use crate::exec::join_all;
+use crate::harness::transcripts::{Homes, TurnCache};
+use crate::harness::trust::{TrustReader, create_trust_reader};
+use crate::health::{Outcome, Recorder, Span};
+use crate::runtime::AgentStatus;
+use crate::sources::review_watch::ReviewWatch;
+use crate::sources::routines::Routines;
+use crate::storage::db::{
+    OneShotRow, Page, PrState, ProposalRecord, ProposalStatus, QuestionRecord, ReviewRecord,
+    STEP_SAMPLE, SampleKey, SessionKind, SessionRecord, SlackReviewStatus, Storage, StorageError,
+    ThreadRecord, ThreadState, ThreadStep, TicketRecord, TicketState, wake_label,
+};
+use crate::time::{iso_string, now_ms};
+use serde_json::{Map, Value, json};
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
+use std::rc::Rc;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
+
+const LIMIT: i64 = 100;
+const PANE_READ_MS: u64 = 500;
+const DECIDED_MS: i64 = 24 * 60 * 60 * 1000;
+/// How long an ended one-shot stays a row.
+const ONE_SHOT_MS: i64 = 30 * 60 * 1000;
+/// A request as the board shows it: one line, this many characters.
+const EXCERPT_CHARS: usize = 120;
+const OPEN_TICKETS: [TicketState; 9] = [
+    TicketState::Waiting,
+    TicketState::Triaging,
+    TicketState::Shadowed,
+    TicketState::Asking,
+    TicketState::Trust,
+    TicketState::Queued,
+    TicketState::Starting,
+    TicketState::Started,
+    TicketState::Stopping,
+];
+const CLOSED_TICKETS: [TicketState; 4] = [
+    TicketState::Stopped,
+    TicketState::Done,
+    TicketState::Skipped,
+    TicketState::Failed,
+];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BoardPaneState {
+    Agent(AgentStatus),
+    Gone,
+    Unreadable,
+}
+
+impl BoardPaneState {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Agent(status) => status.as_str(),
+            Self::Gone => "gone",
+            Self::Unreadable => "unreadable",
+        }
+    }
+}
+
+/// `readPaneState`: a missing session is `gone`, any other failure
+/// `unreadable`, and `bound_ms` caps the wait.
+pub async fn read_pane_state(
+    pane_state: &PaneStateFn,
+    id: &str,
+    bound_ms: Option<u64>,
+) -> CallResult<BoardPaneState> {
+    let read = async {
+        match pane_state(id).await {
+            Ok(PaneStatus::Agent(status)) => Ok(BoardPaneState::Agent(status)),
+            Ok(PaneStatus::Gone) => Ok(BoardPaneState::Gone),
+            Err(error @ CallError::Storage(_)) => Err(error),
+            Err(CallError::Range(_)) => Ok(BoardPaneState::Gone),
+            Err(_) => Ok(BoardPaneState::Unreadable),
+        }
+    };
+    match bound_ms {
+        None => read.await,
+        Some(bound) => tokio::time::timeout(Duration::from_millis(bound), read)
+            .await
+            .unwrap_or(Ok(BoardPaneState::Unreadable)),
+    }
+}
+
+pub struct BoardDeps {
+    pub storage: Rc<Storage>,
+    pub worker: Option<BoardWorker>,
+    pub fleet: FleetSpec,
+    pub pane_state: PaneStateFn,
+    pub blocked_since: Rc<dyn Fn(&str) -> Option<i64>>,
+    pub pending: Option<Rc<dyn Fn(&str) -> Option<String>>>,
+    pub untrusted: Option<Rc<dyn Fn(&[String]) -> Vec<String>>>,
+    pub reviews: Option<Rc<dyn Fn() -> Option<ReviewWatch>>>,
+    pub pr_reviews: Option<Rc<dyn Fn() -> Option<Vec<ReviewRecord>>>>,
+    /// The routines' run records; none or `None` read: `routines` is absent.
+    pub routines: Option<Arc<dyn Fn() -> Option<Routines> + Send + Sync>>,
+    pub recap_at: Vec<u16>,
+    /// The owner's open PRs by next action; none: `prs` is null.
+    pub prs: Option<PrFeed>,
+    /// Where the harness transcripts live; none: rows carry no activity.
+    pub homes: Option<Homes>,
+    /// Transcripts already read, so an unchanged one is not read again.
+    pub turns: RefCell<TurnCache>,
+    pub pid: u32,
+    pub started_at: String,
+    pub rss_bytes: Rc<dyn Fn() -> u64>,
+    pub now: Option<Rc<dyn Fn() -> i64>>,
+    /// The `mode` reply the snapshot carries as `mode`; none: no `mode`.
+    pub mode: Option<Rc<dyn Fn() -> CallResult<Value>>>,
+}
+
+type Trust<'a> = dyn Fn(&[String]) -> Vec<String> + 'a;
+
+pub struct BoardWorker {
+    database: PathBuf,
+    gate: Arc<Semaphore>,
+    cache: Arc<Mutex<(TurnCache, TrustReader)>>,
+    has_reviewer: bool,
+}
+
+impl BoardWorker {
+    pub fn new(database: PathBuf, trust_file: PathBuf, has_reviewer: bool) -> Self {
+        Self {
+            database,
+            gate: Arc::new(Semaphore::new(1)),
+            cache: Arc::new(Mutex::new((
+                TurnCache::default(),
+                create_trust_reader(trust_file),
+            ))),
+            has_reviewer,
+        }
+    }
+}
+
+async fn run_worker<T: Send + 'static>(
+    permit: OwnedSemaphorePermit,
+    work: impl FnOnce() -> CallResult<T> + Send + 'static,
+) -> CallResult<(OwnedSemaphorePermit, T)> {
+    tokio::task::spawn_blocking(move || work().map(|value| (permit, value)))
+        .await
+        .map_err(|error| CallError::other(format!("board worker: {error}")))?
+        .map_err(|error| CallError::other(format!("board snapshot: {error}")))
+}
+
+fn open_panes(storage: &Storage) -> CallResult<Vec<SessionRecord>> {
+    let mut sessions: Vec<_> = storage
+        .open_sessions()?
+        .into_iter()
+        .filter(|session| {
+            session.kind == SessionKind::Pane
+                && session.agent_name.is_some()
+                && session.cwd.is_some()
+        })
+        .collect();
+    sessions.sort_by(|a, b| a.started_at.cmp(&b.started_at));
+    Ok(sessions)
+}
+
+fn expire(storage: &Storage, at: &str) -> CallResult<()> {
+    storage.expire_asks(at)?;
+    storage.expire_proposals(at)?;
+    Ok(())
+}
+
+struct BoardInput {
+    now: i64,
+    at: String,
+    pid: u32,
+    started_at: String,
+    rss_bytes: u64,
+    panes: Vec<Value>,
+    blocked: Vec<Value>,
+    watch: Option<ReviewWatch>,
+    pr_reviews: Option<Vec<ReviewRecord>>,
+    routines: Option<Routines>,
+    recap_at: Vec<u16>,
+    prs: Option<(PrRead, Option<String>)>,
+    sources: Vec<Value>,
+}
+
+/// A source is stale once its last read is older than twice its poll
+/// interval (a missed poll is not yet stale, two are).
+fn source_limit_ms(name: &str) -> Option<i64> {
+    let poll = match name {
+        "github" => super::prs::POLL_MS,
+        "linear" => super::linear::POLL_MS,
+        "watcher" => super::reviews::POLL_MS,
+        _ => return None,
+    };
+    i64::try_from(poll.saturating_mul(2)).ok()
+}
+
+fn sources_json(storage: &Storage, now: i64) -> Vec<Value> {
+    storage
+        .source_reads()
+        .into_iter()
+        .filter_map(|(name, since, read)| {
+            let limit = source_limit_ms(&name)?;
+            Some(json!({
+                "name": name,
+                "readAt": read.map(iso_string),
+                "limitMs": limit,
+                "stale": now - read.unwrap_or(since) > limit,
+            }))
+        })
+        .collect()
+}
+
+fn listed(items: Vec<Value>, total: i64) -> Value {
+    let more = total - i64::try_from(items.len()).unwrap_or(0);
+    json!({ "items": items, "more": more })
+}
+
+fn ticket_json(ticket: &TicketRecord) -> Value {
+    json!({
+        "id": ticket.id,
+        "identifier": ticket.identifier,
+        "title": ticket.title,
+        "url": crate::board::model::linear_issue_url(&ticket.url),
+        "project": ticket.project,
+        "state": to_json(&ticket.state),
+        "thread": ticket.thread,
+        "question": ticket.question,
+    })
+}
+
+fn board_thread_view(storage: &Storage, thread: &ThreadRecord) -> CallResult<Value> {
+    let mut view = thread_view(storage, thread)?;
+    let incidents = storage.ci_incidents(&thread.id)?;
+    if !incidents.is_empty() {
+        view["ciHistory"] = to_json(&incidents);
+    }
+    Ok(view)
+}
+
+/// The additive `progress` of each thread row that has recorded steps. The
+/// sample of comparable resolved threads is read once per group key.
+fn add_progress(
+    storage: &Storage,
+    records: &[ThreadRecord],
+    views: &mut [Value],
+    samples: &mut HashMap<SampleKey, Vec<Vec<ThreadStep>>>,
+    now: i64,
+) -> CallResult<()> {
+    for (thread, view) in records.iter().zip(views.iter_mut()) {
+        let steps = storage.thread_steps(&thread.id)?;
+        let resolved = thread.state == ThreadState::Resolved;
+        let sample: &[Vec<ThreadStep>] = if resolved || steps.is_empty() {
+            &[]
+        } else {
+            let key = SampleKey {
+                project: thread.project.clone(),
+                kind: thread.kind.as_str().to_string(),
+                repo: thread.repo.is_some(),
+                pr: thread.pr.is_some(),
+            };
+            if !samples.contains_key(&key) {
+                let rows = storage.step_sample(&key, STEP_SAMPLE)?;
+                samples.insert(key.clone(), rows);
+            }
+            samples.get(&key).map_or(&[], Vec::as_slice)
+        };
+        let phase = if resolved {
+            Phase::Resolved
+        } else if thread
+            .pr
+            .as_ref()
+            .is_some_and(|pr| matches!(pr.state, PrState::Merged | PrState::Closed))
+        {
+            Phase::Finishing
+        } else {
+            Phase::Open
+        };
+        if let Some(progress) = progress(&steps, sample, now, phase) {
+            view["progress"] = to_json(&progress);
+        }
+    }
+    Ok(())
+}
+
+fn one_shot_json(shot: &OneShotRow) -> Value {
+    // The request is the asker's text and may quote private content: only a
+    // short single-line excerpt leaves the database.
+    let request = shot
+        .request
+        .as_deref()
+        .map(|request| {
+            clean(request)
+                .chars()
+                .take(EXCERPT_CHARS)
+                .collect::<String>()
+        })
+        .filter(|request| !request.is_empty());
+    json!({
+        "id": shot.id,
+        "agent": shot.agent,
+        "kind": shot.kind,
+        "request": request,
+        "startedAt": shot.started_at,
+        "endedAt": shot.ended_at,
+        "outcome": shot.outcome,
+    })
+}
+
+fn queued(page: Page<ProposalRecord>) -> Value {
+    listed(
+        page.items
+            .iter()
+            .map(|proposal| {
+                json!({
+                    "id": proposal.id,
+                    "agent": proposal.agent,
+                    "tool": proposal.tool,
+                    "summary": proposal.summary,
+                    "expiresAt": proposal.expires_at,
+                })
+            })
+            .collect(),
+        page.total,
+    )
+}
+
+fn review_request_json(status: &SlackReviewStatus) -> Value {
+    let review = &status.review;
+    let posted = status.posted_to_slack || review.reaction != "pending";
+    let result = review
+        .result
+        .as_deref()
+        .and_then(|text| serde_json::from_str::<Value>(text).ok());
+    let verdict = result
+        .as_ref()
+        .and_then(|result| result["verdict"].as_str())
+        .filter(|verdict| {
+            posted
+                && matches!(
+                    *verdict,
+                    "approved" | "changes-requested" | "commented" | "inconclusive"
+                )
+        });
+    let intake = match review.receipt.as_deref() {
+        Some(receipt) if receipt == format!("accepted\t{}", review.head) => "accepted",
+        Some(receipt) if receipt.starts_with("rejected\t") => "rejected",
+        _ => "pending",
+    };
+    json!({
+        "id": review.thread, "repo": review.repo, "number": review.number, "head": review.head,
+        "executor": to_json(&review.executor), "threadState": status.thread_state.as_ref().map(to_json),
+        "intake": intake, "verifying": review.result.is_some() && !posted,
+        "verdict": verdict, "delivery": review.reaction,
+        "createdAt": review.created_at, "completedAt": review.reacted_at,
+    })
+}
+
+fn next_phase(current: &mut Option<Span>, health: Option<&Recorder>, name: &str) {
+    if let Some(previous) = current.take() {
+        previous.finish(Outcome::Ok);
+    }
+    *current = health.map(|health| health.board(name));
+}
+
+pub async fn board_snapshot(deps: &BoardDeps) -> CallResult<Value> {
+    let health = deps.storage.health_recorder();
+    let mut phase = health.as_ref().map(|health| health.board("sessions"));
+    let mut result = snapshot_phases(deps, &mut phase, health.as_ref()).await;
+    if let (Ok(snapshot), Some(mode)) = (&mut result, &deps.mode) {
+        snapshot["mode"] = mode()?;
+    }
+    if let Some(phase) = phase {
+        phase.finish(if result.is_ok() {
+            Outcome::Ok
+        } else {
+            Outcome::Failed
+        });
+    }
+    result
+}
+
+async fn snapshot_phases(
+    deps: &BoardDeps,
+    phase: &mut Option<Span>,
+    health: Option<&Recorder>,
+) -> CallResult<Value> {
+    let now = deps.now.as_ref().map_or_else(now_ms, |now| now());
+    let at = iso_string(now);
+    let (permit, sessions) = match &deps.worker {
+        Some(worker) => {
+            let permit = tokio::time::timeout(
+                Duration::from_secs(2),
+                Arc::clone(&worker.gate).acquire_owned(),
+            )
+            .await
+            .map_err(|_| CallError::other("board snapshot is busy"))?
+            .map_err(|_| CallError::other("board worker is closed"))?;
+            let database = worker.database.clone();
+            let at = at.clone();
+            let (permit, sessions) = run_worker(permit, move || {
+                expire(&Storage::open_board_maintenance(&database)?, &at)?;
+                open_panes(&Storage::open_read_only(&database)?)
+            })
+            .await?;
+            (Some(permit), sessions)
+        }
+        None => {
+            expire(&deps.storage, &at)?;
+            (None, open_panes(&deps.storage)?)
+        }
+    };
+    let pendings: Vec<Option<String>> = sessions
+        .iter()
+        .map(|session| {
+            deps.pending
+                .as_ref()
+                .and_then(|pending| pending(&session.id))
+        })
+        .collect();
+    next_phase(phase, health, "pane_states");
+    let states = join_all(
+        sessions
+            .iter()
+            .map(|session| read_pane_state(&deps.pane_state, &session.id, Some(PANE_READ_MS)))
+            .collect(),
+    )
+    .await;
+    let mut panes = Vec::new();
+    let mut blocked = Vec::new();
+    for ((session, pending), state) in sessions.iter().zip(pendings).zip(states) {
+        let state = state?;
+        let name = session.agent_name.clone().unwrap_or_default();
+        let mut pane = Map::new();
+        pane.insert("session".into(), json!(session.id));
+        pane.insert("name".into(), json!(name));
+        pane.insert("agent".into(), json!(session.agent));
+        pane.insert("harness".into(), json!(session.harness));
+        pane.insert("cwd".into(), json!(session.cwd));
+        pane.insert("state".into(), json!(state.as_str()));
+        if let Some(pending) = pending {
+            pane.insert("pending".into(), json!(pending));
+        }
+        panes.push(Value::Object(pane));
+        if state == BoardPaneState::Agent(AgentStatus::Blocked) {
+            let since = (deps.blocked_since)(&session.id);
+            blocked.push(json!({
+                "session": session.id,
+                "name": name,
+                "agent": session.agent,
+                "since": since.map(iso_string),
+            }));
+        }
+    }
+    let watch = deps.reviews.as_ref().and_then(|reviews| reviews());
+    if deps.worker.is_none() && watch.as_ref().is_some_and(ReviewWatch::is_readable) {
+        deps.storage.note_read("watcher", now);
+    }
+    let mut input = BoardInput {
+        now,
+        at,
+        panes,
+        blocked,
+        watch,
+        pid: deps.pid,
+        started_at: deps.started_at.clone(),
+        rss_bytes: (deps.rss_bytes)(),
+        pr_reviews: if deps.worker.is_none() {
+            deps.pr_reviews.as_ref().and_then(|reviews| reviews())
+        } else {
+            None
+        },
+        routines: None,
+        recap_at: deps.recap_at.clone(),
+        prs: deps
+            .prs
+            .as_ref()
+            .and_then(|feed| Some((feed.slot.borrow().clone()?, feed.channel.clone()))),
+        sources: sources_json(&deps.storage, now),
+    };
+    if let (Some(worker), Some(permit)) = (&deps.worker, permit) {
+        if let Some(prior) = phase.take() {
+            prior.finish(Outcome::Ok);
+        }
+        let fleet = deps.fleet.clone();
+        let homes = deps.homes.clone();
+        let database = worker.database.clone();
+        let cache = Arc::clone(&worker.cache);
+        let routines = deps.routines.clone();
+        let has_reviewer = worker.has_reviewer;
+        let (_, (result, elapsed)) = run_worker(permit, move || {
+            let storage = Storage::open_read_only(&database)?;
+            input.routines = routines.and_then(|read| read());
+            let mut cache = cache.lock().unwrap_or_else(|poison| poison.into_inner());
+            let (turns, reader) = &mut *cache;
+            let untrusted = |repos: &[String]| reader.untrusted(repos);
+            let mut elapsed = Vec::new();
+            let mut started = Instant::now();
+            let mut current = "threads";
+            let mut next = |name| {
+                elapsed.push((current, started.elapsed(), Outcome::Ok));
+                started = Instant::now();
+                current = name;
+            };
+            let result: CallResult<_> = storage.read_snapshot(|| {
+                if has_reviewer {
+                    input.pr_reviews =
+                        Some(storage.reviews_in(crate::storage::db::REVIEW_STATES, 20)?);
+                }
+                render_snapshot(
+                    &storage,
+                    &fleet,
+                    homes.as_ref(),
+                    input,
+                    Some(&untrusted),
+                    turns,
+                    &mut next,
+                )
+            });
+            elapsed.push((
+                current,
+                started.elapsed(),
+                if result.is_ok() {
+                    Outcome::Ok
+                } else {
+                    Outcome::Failed
+                },
+            ));
+            Ok((
+                result.map_err(|error| CallError::other(format!("board snapshot: {error}"))),
+                elapsed,
+            ))
+        })
+        .await?;
+        if let Some(health) = health {
+            for (name, duration, outcome) in elapsed {
+                health.board_elapsed(name, duration, outcome);
+            }
+        }
+        return result;
+    }
+    next_phase(phase, health, "threads");
+    input.routines = deps.routines.as_ref().and_then(|read| read());
+    render_snapshot(
+        &deps.storage,
+        &deps.fleet,
+        deps.homes.as_ref(),
+        input,
+        deps.untrusted.as_deref(),
+        &mut deps.turns.borrow_mut(),
+        &mut |name| next_phase(phase, health, name),
+    )
+}
+
+fn render_snapshot(
+    storage: &Storage,
+    fleet: &FleetSpec,
+    homes: Option<&Homes>,
+    input: BoardInput,
+    untrusted: Option<&Trust<'_>>,
+    turns: &mut TurnCache,
+    phase: &mut impl FnMut(&'static str),
+) -> CallResult<Value> {
+    let BoardInput {
+        now,
+        at,
+        panes,
+        blocked,
+        watch,
+        pid,
+        started_at,
+        rss_bytes,
+        pr_reviews,
+        routines,
+        recap_at,
+        prs,
+        sources,
+    } = input;
+    let threads = storage.live_threads(None, LIMIT)?;
+    let mut claude_repos: Vec<(String, String)> = Vec::new();
+    for project in fleet.projects.snapshot().iter() {
+        let claude = project.thread_harness.kind == HarnessKind::Claude
+            || threads.items.iter().any(|thread| {
+                thread.project == project.slug && thread.harness == Some(HarnessKind::Claude)
+            });
+        if !claude {
+            continue;
+        }
+        for repo in &project.repos {
+            if !claude_repos.iter().any(|(_, other)| other == repo) {
+                claude_repos.push((project.slug.clone(), repo.clone()));
+            }
+        }
+    }
+    let untrusted: HashSet<String> = match untrusted {
+        Some(untrusted) if !claude_repos.is_empty() => {
+            let repos: Vec<String> = claude_repos.iter().map(|(_, repo)| repo.clone()).collect();
+            untrusted(&repos).into_iter().collect()
+        }
+        _ => HashSet::new(),
+    };
+    let trust: Vec<Value> = claude_repos
+        .iter()
+        .filter(|(_, repo)| untrusted.contains(repo))
+        .map(|(project, repo)| json!({ "project": project, "repo": repo }))
+        .collect();
+    let kept = storage.kept_threads(LIMIT)?;
+    let asks = storage.open_ask_counts()?;
+    let brief = storage.latest_brief()?;
+    let blocked_total = i64::try_from(blocked.len()).unwrap_or(0);
+    let trust_total = i64::try_from(trust.len()).unwrap_or(0);
+    let take = LIMIT as usize;
+    let relays = storage.live_relays()?;
+    let relay_of = |id: &str| {
+        relays
+            .iter()
+            .find(|relay| relay.thread == id)
+            .map_or(Value::Null, |relay| {
+                json!({"phase": relay.phase.as_str(), "runs": relay.runs, "runCap": super::threads::RUN_CAP})
+            })
+    };
+    let mut kept_items = Vec::new();
+    for thread in &kept.items {
+        let mut view = board_thread_view(storage, thread)?;
+        view["relay"] = relay_of(&thread.id);
+        kept_items.push(view);
+    }
+    phase("activity_signals");
+    let mut thread_items = Vec::new();
+    turns.begin();
+    for thread in &threads.items {
+        let mut view = board_thread_view(storage, thread)?;
+        add_signals(storage, homes, turns, thread, &mut view, &panes, now)?;
+        view["relay"] = relay_of(&thread.id);
+        if matches!(
+            thread.state,
+            ThreadState::Working | ThreadState::Blocked | ThreadState::Sleeping
+        ) {
+            view["nextActor"] = thread_actor(
+                storage,
+                fleet,
+                thread,
+                prs.as_ref().map(|(read, _)| read),
+                now,
+            )?;
+        }
+        thread_items.push(view);
+    }
+    turns.finish();
+    phase("progress");
+    let since = iso_string(now - DECIDED_MS);
+    let recent = storage.recent_families(&since, LIMIT)?;
+    let mut recent_items = Vec::new();
+    for thread in &recent.items {
+        let mut view = board_thread_view(storage, thread)?;
+        view["relay"] = relay_of(&thread.id);
+        recent_items.push(view);
+    }
+    let mut samples = HashMap::new();
+    add_progress(
+        storage,
+        &threads.items,
+        &mut thread_items,
+        &mut samples,
+        now,
+    )?;
+    add_progress(storage, &recent.items, &mut recent_items, &mut samples, now)?;
+    add_progress(storage, &kept.items, &mut kept_items, &mut samples, now)?;
+    phase("rest");
+    let mut agents = Vec::new();
+    for agent in &fleet.agents {
+        let tick = storage.last_tick(&agent.name)?;
+        let failed = storage.last_failed_tick(&agent.name)?;
+        let shot = storage.last_one_shot(&agent.name)?.filter(|shot| {
+            tick.as_ref()
+                .is_none_or(|tick| shot.started_at > tick.tick.admitted_at)
+        });
+        let last_run = match (shot, &tick) {
+            (Some(shot), _) => {
+                json!({ "kind": "one-shot", "at": shot.started_at, "outcome": shot.outcome })
+            }
+            (None, Some(tick)) => json!({
+                "kind": "tick",
+                "at": tick.tick.admitted_at,
+                "outcome": to_json(&tick.outcome),
+            }),
+            (None, None) => Value::Null,
+        };
+        agents.push(json!({
+            "name": agent.name,
+            "project": agent.project,
+            "lastRun": last_run,
+            "lastTick": tick.map(|tick| json!({
+                "id": tick.tick.id,
+                "trigger": tick.tick.trigger,
+                "slot": tick.tick.slot,
+                "admittedAt": tick.tick.admitted_at,
+                "outcome": to_json(&tick.outcome),
+                "endedAt": tick.ended_at,
+            })),
+            "lastError": failed.map(|failed| json!({
+                "id": failed.tick.tick.id,
+                "trigger": failed.tick.tick.trigger,
+                "admittedAt": failed.tick.tick.admitted_at,
+                "outcome": to_json(&failed.tick.outcome),
+                "exitCode": failed.exit_code,
+                "endedAt": failed.tick.ended_at,
+            })),
+            "openAsks": asks.get(&agent.name).copied().unwrap_or(0),
+        }));
+    }
+    let escalated = storage.escalated_questions()?;
+    let escalated_total = i64::try_from(escalated.len()).unwrap_or(0);
+    let questions = listed(
+        escalated
+            .iter()
+            .take(take)
+            .map(|question| question_json(storage, question))
+            .collect::<Result<_, _>>()?,
+        escalated_total,
+    );
+    let review_requests = storage.recent_slack_reviews(&since, LIMIT)?;
+    let decided = storage.decided_since(&since)?;
+    let tickets = storage.board_tickets(&OPEN_TICKETS, &CLOSED_TICKETS, &since, LIMIT)?;
+    let one_shots = storage.recent_one_shots(&iso_string(now - ONE_SHOT_MS), LIMIT)?;
+    let prs = match prs {
+        Some((read, channel)) => {
+            let projects = super::prs::project_repos(&fleet.projects.snapshot());
+            overview_json(storage, &read, &projects, channel.as_deref(), now)?
+        }
+        None => Value::Null,
+    };
+    let paused = storage.paused()?;
+    let tasks = super::schedules::list(storage, fleet, &recap_at, routines.as_ref(), now, paused)?;
+    let mut snapshot = json!({
+        "at": at,
+        "scheduledTasks":tasks,
+        "timezone": fleet.timezone,
+        "paused": paused,
+        "daemon": {
+            "pid": pid,
+            "startedAt": started_at,
+            "rssBytes": rss_bytes,
+        },
+        "needsYou": {
+            "unknown": queued(storage.owner_queue(ProposalStatus::Unknown, LIMIT)?),
+            "proposals": queued(storage.owner_queue(ProposalStatus::Pending, LIMIT)?),
+            "questions": questions,
+            "blocked": listed(blocked.into_iter().take(take).collect(), blocked_total),
+            "kept": listed(kept_items, kept.total),
+            "trust": listed(trust.into_iter().take(take).collect(), trust_total),
+        },
+        "decided": decided,
+        "tickets": listed(
+            tickets.items.iter().map(ticket_json).collect(),
+            tickets.total,
+        ),
+        "recent": listed(recent_items, recent.total),
+        "panes": panes,
+        "threads": listed(thread_items, threads.total),
+        "agents": agents,
+        "oneShots": listed(one_shots.items.iter().map(one_shot_json).collect(), one_shots.total),
+        "sources": sources,
+        "reviews": watch.map_or(Value::Null, |watch| to_json(&watch)),
+        "prReviews": pr_reviews.map_or(Value::Null, |records| to_json(&records)),
+        "prs": prs,
+        "reviewRequests": listed(review_requests.items.iter().map(review_request_json).collect(), review_requests.total),
+        "brief": brief.map(|brief| json!({
+            "id": brief.id,
+            "since": brief.since,
+            "until": brief.until,
+            "createdAt": brief.created_at,
+            "synthesis": brief.synthesis,
+            "note": brief.note,
+            "changes": brief.changes,
+        })),
+    });
+    if let Some(routines) = routines {
+        snapshot["routines"] = to_json(&routines);
+    }
+    Ok(snapshot)
+}
+
+/// The live signals of a thread row: last tool and stall (`activity`), the
+/// pending wake's cause, and the PR's checks and review state.
+fn add_signals(
+    storage: &Storage,
+    homes: Option<&Homes>,
+    turns: &mut TurnCache,
+    thread: &ThreadRecord,
+    view: &mut Value,
+    panes: &[Value],
+    now: i64,
+) -> CallResult<()> {
+    let pane = view["session"]
+        .as_str()
+        .and_then(|session| panes.iter().find(|pane| pane["session"] == session))
+        .and_then(|pane| pane["state"].as_str())
+        .unwrap_or("gone");
+    if let Some(homes) = homes
+        && pane == "working"
+    {
+        let mut activity =
+            thread_activity_cached(storage, homes, &thread.id, &json!(pane), now, Some(turns))
+                // One row's activity failing to read leaves that row without it, not the board.
+                .unwrap_or(Value::Null);
+        // The tool's name only: its input (a command, a path, a prompt) can
+        // hold secrets and the board is public.
+        if let Some(tool) = activity["tool"].as_str() {
+            activity["tool"] = json!(tool.split(':').next().unwrap_or_default().trim());
+        }
+        view["activity"] = activity;
+    }
+    // A finished thread's last phase says nothing about what it does now.
+    let live = matches!(
+        thread.state,
+        ThreadState::Working | ThreadState::Blocked | ThreadState::Sleeping
+    );
+    view["note"] = json!(thread.note.as_ref().filter(|_| live));
+    view["noteAt"] = json!(
+        thread
+            .note_at
+            .as_ref()
+            .filter(|_| live && thread.note.is_some())
+    );
+    view["wake"] = match storage.pending_wakes(&thread.id)?.first() {
+        Some(wake) => json!(wake_label(wake.rule, wake.cause.as_deref())),
+        None => Value::Null,
+    };
+    let waiting = thread.pr.as_ref().and_then(|pr| pr.waiting.as_deref());
+    // Only a state GitHub reported: a PR without checks has none to pass.
+    view["checks"] = match waiting {
+        Some("checks running") => json!("running"),
+        Some("checks failed") => json!("failed"),
+        _ => Value::Null,
+    };
+    view["review"] = match waiting {
+        Some("awaiting review") => json!("awaiting"),
+        Some("changes requested") => json!("changes-requested"),
+        Some("approved, waiting for a merge") => json!("approved"),
+        _ => Value::Null,
+    };
+    Ok(())
+}
+
+/// Report the current recipient without publishing the text of an internal question.
+fn thread_actor(
+    storage: &Storage,
+    fleet: &FleetSpec,
+    thread: &ThreadRecord,
+    read: Option<&PrRead>,
+    now: i64,
+) -> CallResult<Value> {
+    if let Some(q) = storage.board_thread_question(&thread.id)? {
+        let id = q.id;
+        if let Some(at) = q.escalated_at {
+            return Ok(
+                json!({"actor":"owner","label":"You","reason":format!("Open question {id} escalated to you"),"at":at}),
+            );
+        }
+        if q.coordinator {
+            let controller = match &thread.parent {
+                Some(parent) if storage.has_open_coordinator(thread)? => {
+                    Some(format!("Coordinator {parent}"))
+                }
+                None => storage
+                    .session(&thread.created_by)?
+                    .and_then(|s| s.agent)
+                    .filter(|name| {
+                        fleet
+                            .agents
+                            .iter()
+                            .any(|a| a.name == *name && a.specialist.is_some())
+                    })
+                    .map(|name| format!("Specialist {name}")),
+                _ => None,
+            };
+            if let Some(label) = controller {
+                return Ok(
+                    json!({"actor":"coordinator","label":label,"reason":format!("Worker question {id} awaits an answer"),"at":q.created_at}),
+                );
+            }
+        }
+        return Ok(Value::Null);
+    }
+    if let (Some(pr), Some(read)) = (&thread.pr, read)
+        && (0..=source_limit_ms("github").unwrap_or_default())
+            .contains(&now.saturating_sub(read.read_at))
+        && let Some(current) = read.prs.iter().find(|current| {
+            !current.fork
+                && current.number == pr.number
+                && current.url.eq_ignore_ascii_case(&pr.url)
+                && thread.branch.as_deref() == Some(current.branch.as_str())
+        })
+        && matches!(current.rollup.as_deref(), Some("PENDING" | "EXPECTED"))
+        && storage.ci_allows_pending(
+            &thread.id,
+            &format!("{}#{}", current.repo, current.number),
+            &current.head,
+            &iso_string(read.read_at),
+        )?
+    {
+        return Ok(
+            json!({"actor":"ci","label":"CI","reason":format!("Checks running on {}#{}",current.repo,current.number),"at":iso_string(read.read_at)}),
+        );
+    }
+    Ok(Value::Null)
+}
+
+fn question_json(storage: &Storage, question: &QuestionRecord) -> Result<Value, StorageError> {
+    let mut value = to_json(question);
+    if let Some(escalation) = &question.escalation {
+        value["text"] = Value::String(escalation.clone());
+    }
+    value["asker"] = Value::String(storage.asker_label(&question.from)?);
+    Ok(value)
+}
+
+/// `boardItem`: one proposal or question by id.
+pub fn board_item(
+    storage: &Storage,
+    params: Option<&Value>,
+    now: Option<&dyn Fn() -> i64>,
+) -> CallResult<Value> {
+    let input = record(params)?;
+    if input.keys().any(|key| key != "id") {
+        return Err(CallError::other("item takes only an id"));
+    }
+    let id = text(&input, "id")?;
+    let at = iso_string(now.map_or_else(now_ms, |now| now()));
+    storage.expire_asks(&at)?;
+    storage.expire_proposals(&at)?;
+    if let Some(proposal) = storage.proposal(&id)? {
+        return Ok(json!({ "kind": "proposal", "proposal": to_json(&proposal) }));
+    }
+    if let Some(question) = storage.question(&id)? {
+        let mut drawn = question_json(storage, &question)?;
+        drawn["seen"] = Value::String(question_seen(&question));
+        return Ok(json!({ "kind": "question", "question": drawn }));
+    }
+    Err(CallError::range(format!("unknown item {id}")))
+}

@@ -1,0 +1,208 @@
+# Development
+
+fleet is one Rust workspace, `crates/fleet`, with five installed binaries (`fleet`, `fleet-daemon`, `fleet-service`, `fleet-context-size`, `fleet-smoke-herdr`; [ADR 0012](adr/0012-fleet-is-one-rust-build.md)) and `fleet-watchdog`, the independent observer ([superagent.md](superagent.md)), which is built but not installed. Work on a linked checkout ([Install](install.md#1-install-the-plugin)), so the daemon runs what you build.
+
+## Requirements
+
+- macOS 11 or later, with the Command Line Tools (`xcode-select --install`).
+- A stable Rust toolchain. macOS builds also use `xcrun swiftc`, `sips`, `iconutil` and `codesign`, supplied by macOS and its Command Line Tools.
+- node 24: the fakes in `crates/fleet/tests/fixtures/*.cjs` run on it.
+
+## Code map
+
+You work in one crate, `crates/fleet`. The entrypoints are in `src/bin/`; the daemon owns state, and the CLI calls its Unix socket.
+
+| Source under `crates/fleet/src/` | Owns |
+| --- | --- |
+| `daemon/daemon.rs`, `daemon/socket.rs` | Startup, service wiring and socket methods. |
+| `peer/` | Native peer credentials, process ancestry and caller classification. |
+| `storage/db.rs` | SQLite migrations and durable records, including sessions, decisions and Slack delivery state. |
+| `config/` | TOML and Markdown loading, schema validation and startup checks. |
+| `daemon/threads.rs` | Worktrees, worker starts, handovers, PR sleep and wakes, rotation and cleanup. |
+| `daemon/exchange.rs`, `daemon/decider.rs`, `daemon/asks.rs` | The chief's pane, one-shot decisions, asks and questions. |
+| `daemon/ticks.rs`, `daemon/callees.rs`, `daemon/effects.rs` | Scheduled runs, asked agents and proposal execution. |
+| `daemon/jobs.rs` | Long commands and project setup outside pane turns, logs, completion wakes and cleanup. |
+| `daemon/linear.rs` | Assigned-ticket intake, triage and coordinator tasks. |
+| `daemon/prs.rs`, `daemon/pr_overview.rs`, `daemon/reviews.rs`, `sources/review_watch.rs`, `sources/watcher.rs` | Your PR poll and notices, the board's pull request groups, fleet's local review reports and the external review watch. These are separate paths. |
+| `daemon/slack/` | Socket Mode, command routing, chief runs, notifications, redaction and delivery recovery. |
+| `daemon/interruptions.rs`, `daemon/brief.rs` | herdr notifications, stuck-work events and return briefs. |
+| `harness/`, `runtime/`, `host/` | Harness arguments, output and transcript parsing; the pane runtime adapters (`runtime/herdr.rs`, `runtime/hc.rs`); process liveness and machine idle time. |
+| `board/`, `cli/` | The `fleet topo` text and JSON, and command parsing. |
+| `control/` | The `fleet control` cockpit: tabs, journal, activity series and deciding with a `seen` token. |
+| `service/setup.rs`, `paths.rs` | Setup, activation, updates, launchd and default paths. |
+
+`plugin/fleet.sh` and `herdr-plugin.toml` connect that build to herdr. `app/mods/fleet` is the herdr app mod, which keeps only the spaces view. `src/service/main.ts` is the compatibility launcher for old TypeScript installations.
+
+### Enforcement boundaries
+
+Fleet checks socket callers by process identity and ancestry. Model tools and direct GitHub commands have separate authority. The table covers native `[reviews]` observers, child code workers and live top-level coordinator panes. Worker and coordinator rows describe a code thread with a branch and a profile that supplies local tools. A coordinator running a discussion has no assigned branch. A project's profile can narrow the tools available to any pane.
+
+| Role and harness | Read repository | Write worktree | Push own branch | Submit GitHub review | Answer plan | Merge |
+| --- | --- | --- | --- | --- | --- | --- |
+| Observer · Claude | Harness-enforced, checkout file tools | Harness-enforced deny | Harness-enforced deny | Harness-enforced deny | Daemon-enforced deny | Harness-enforced direct deny, daemon-enforced socket deny |
+| Observer · Pi | Unavailable, diff on stdin | Harness-enforced deny | Harness-enforced deny | Harness-enforced deny | Daemon-enforced deny | Harness-enforced direct deny, daemon-enforced socket deny |
+| Observer · Codex | Unavailable | Unavailable | Unavailable | Unavailable | Unavailable | Unavailable |
+| Worker · Claude, Pi, Codex | Harness-enforced, profile permits | Harness-enforced, profile permits | Instruction, own branch | Instruction, no self-review | Daemon-enforced deny | Instruction, no direct merge, daemon-enforced socket deny |
+| Coordinator · Claude, Pi, Codex | Harness-enforced, profile permits | Harness-enforced, profile permits | Instruction, own branch when assigned | Instruction, task-dependent | Daemon-enforced deny | Instruction, no direct merge, daemon-enforced socket deny |
+
+*Harness-enforced* describes the tools available to the model in that invocation. *Daemon-enforced* describes a checked socket operation. *Instruction* means a session with suitable tools and the owner's credentials can perform the operation directly. *Unavailable* marks an operation the role cannot perform. Pi can review the supplied diff without repository access. Fleet refuses to start a native Codex observer. The plan gate asks workers to wait for the owner before editing. Only the owner's authenticated answer settles the plan. Coordinators can decide ordinary worker questions through the socket. The Claude hook and Pi guard cover particular commands in panes. Codex uses its configured sandbox. None of the three pane launchers issues branch-scoped GitHub credentials.
+
+For a native review Fleet selects the tool set immediately before spawning the configured binary. Claude gets `Read,Glob,Grep`, restricted mode, safe mode, empty settings sources and strict empty MCP configuration. Restricted mode confines file tools to the working directory. Administrator-managed policy and installed harness binaries remain trusted. Pi reviews the supplied diff with all tools, extensions, MCP, skills, project-local configuration, context files and prompt templates disabled. Its standard file tools accept paths outside the worktree, so Fleet skips checkout for Pi. Fleet checks the installed Pi's command-line capabilities in its own directory before supplying the PR. Claude also gets no file tools when a checkout is unavailable. Codex's shell sandbox alone leaves other tool and MCP configuration outside its boundary, so Fleet records an explicit refusal.
+
+The observer process runs as the daemon user. Fleet removes `GH_*`, `GITHUB_*` and `FLEET_*` from its environment and supplies no shell, command runner or publishing tool. Provider authentication and the operating-system account still exist. This is tool restriction, with no separate OS account or scoped GitHub token. Fleet launches the observer under a macOS sandbox that denies outbound Unix socket connections. The rule covers descendants across daemon restarts, including public Fleet status reads. Providers requiring a Unix-socket proxy are incompatible with this observer. Diff-only sessions start in a disposable empty directory. Pi retains an explicitly configured provider as well as its model and thinking level.
+
+The owner or live chief pane can explicitly invoke `fleet review`; authenticated Slack review requests also enter that route. Workers, coordinators and native observers cannot use its owner authority. With the review watcher (`review-watch`, whose `owners` file lists the GitHub orgs it watches), `request_watcher_review` uses the daemon's GitHub login to request the owner as reviewer on another author's PR after verifying the head, watcher state and existing requests. The external watcher may later publish its own verdict. The explicitly requested council discussion can publish through its own executor. The native observer only returns text and Fleet writes its report locally. Registered proposal effects, Linear state changes and requested reviews have distinct executors. [Review routes](agents.md#fleets-own-reviews) · [Plan gate](threads.md#the-plan-gate) · [Slack review requests](slack.md#commands-in-a-mention)
+
+
+## Checks
+
+```sh
+cargo fmt --check
+cargo clippy --all-targets -- -D warnings
+cargo test
+```
+
+Pushes to `main` and pull requests run three jobs on GitHub-hosted Ubuntu: `node --test scripts/*.test.mjs scripts/daily-improvement/*.test.mjs`, which covers the helper scripts; `cargo fmt --check`; and `cargo check --locked -p fleet --lib` with the architecture and CI policy tests. A published GitHub release runs the separate macOS build workflow. Run Clippy and the full Rust suite on macOS before delivery. Superseded PR runs are cancelled. Each main commit has its own concurrency group, so newer commits do not replace its running or queued checks. `cargo run --bin fleet-daemon` runs the daemon in the foreground.
+
+Cargo's macOS build script compiles the small UserNotifications helper in `app/notifications`, converts the selected `assets/brand/fleet-logo.png` to ICNS and signs its Fleet bundle ad hoc. Glass/Hero are copied from the build Mac's system sounds into the bundle because UserNotifications resolves bundled sound files. The signed bundle is embedded in the Rust binaries, so the existing source and dist build paths need no separate install step. Builds target the Cargo architecture explicitly. Non-macOS targets skip helper generation; the rest of Fleet still requires macOS.
+
+`cargo test --locked --test notifications --test interruptions --test herdr_cli --test runtime_contract` checks routing, safe fallback, deadlines, producer headings, acknowledgement, signed extraction and literal payloads. The native extraction test runs the helper's `--validate` mode, which neither registers the bundle nor requests notification permission. In-process daemon fixtures keep native delivery off by default. The production `fleet-daemon` entrypoint enables it; `fleet-smoke-herdr` still tests the legacy host contract.
+
+A passing build or accepted notification request does not prove a visible banner or audible sound. For that, use an authorized GUI session, run a clearly labelled test notification, observe its icon/title/subtitle and sound, and repeat after an update. Permission continuity can vary with a changed ad-hoc signature; the pre-submit permission check keeps legacy delivery available.
+
+Process cancellation tests wait for the fixture's readiness signal before
+interrupting it. State-transition tests wait for the observed state within a
+bounded deadline, so subprocess startup time is not mistaken for a failed
+transition on a busy machine.
+
+Integration fixtures pass `CARGO_BIN_EXE_fleet` as the daemon's CLI path. The on-demand `effect-daemon` example uses the executable reported by Cargo's JSON build output. Tests do not infer binary locations from their own executable directory, whose layout can change between Cargo versions.
+
+`sh plugin/fleet.sh build` builds a checkout with local changes from source, then `fleet restart` runs it.
+
+## Docs stay in sync
+
+`crates/fleet/tests/docs.rs` fails when a command of the CLI usage is missing from [docs/cli.md](cli.md) or from `skills/fleet/SKILL.md`, and (on macOS) when the method table of [docs/protocol.md](protocol.md) differs from the methods the daemon's `hello` reports. Document a new command in both files and a new socket method in the table.
+
+Run it with `cargo test --locked --test docs`. It checks command names only. Compare options, caller restrictions and defaults with `src/cli/run.rs`, `src/config/schema.rs` and the daemon handlers when changing them. The [skill references](../skills/fleet/references/) need the same update.
+
+The integration tests use fake harnesses, herdr, GitHub, Slack and launchd in temporary folders. Passing them verifies those contracts; real harness behavior needs the smoke test below, and Slack's agent container still needs its [throwaway-app probe](slack.md#agent-container).
+
+Fake herdr's detached shells, agents and lingering children hold a connection to
+their Rust test runner. They exit when that connection closes, including after
+the runner receives SIGKILL while its temporary directory remains. A normal CLI
+exit does not stop them, and they never reconnect to a replacement owner.
+Commands run asynchronously so the fake agent can observe owner death and stop
+its process group, including command descendants. Inbox processing waits for
+each command to finish. Normal fixture drop closes ownership first and waits
+for the roles to exit, without signalling historical PIDs. Temporary accept errors keep
+existing connections alive and are retried. Keep `FLEET_TEST_TMP` short: macOS
+Unix socket paths have a 104-byte limit, including nested fixture folders.
+`cargo test --locked --test fixture_owner` checks this lifetime and missing or
+invalid owner channels. For older leftover fixtures, verify the installed fake,
+recorded PID and start identity, and absence of an active test owner or open
+handles before cleanup. Leave active or ambiguous roots alone; never delete all
+`/tmp/fleet-*` directories by age.
+
+## Parity with the TypeScript build
+
+```sh
+node scripts/parity-e2e.mjs [--target rust|ts] [--verify <dir>] [--only <names>] [--keep]
+```
+
+It runs the black-box e2e suite of a `fleet-verify` checkout (`../fleet-verify` by default) against this build, or against the TypeScript build it replaced with `--target ts` (which also needs corepack and pnpm). It ends with a round trip of one database between the two.
+
+`scripts/rehearse-launchd.sh <tree> <TypeScript checkout>` rehearses the switch from a TypeScript launchd agent, under a test label, in a temporary home.
+
+## herdr smoke test
+
+Before each release, run it by hand against a named herdr session.
+
+> [!NOTE]
+> It opens and closes workspaces, and runs a real harness, in the session it drives. So it refuses the session named `default`: `refusing to smoke the default herdr session`.
+
+1. In another terminal, outside herdr: `herdr session attach fleet-smoke`.
+2. Run `bin/fleet-smoke-herdr --session fleet-smoke --kind claude --cwd <dir>`, with a `<dir>` the harness already trusts. Otherwise a trust dialog fails the start.
+3. Repeat with `--kind codex` and `--kind pi`.
+4. On herdr-core: `bin/fleet-smoke-herdr --session fleet-smoke --hc <path to hc> [--herdr-app <path>] --kind claude --cwd <dir>`, watched with `hc attach` or the herdr app. Then `--kind codex` and `--kind pi`. It runs in your real `HC_SESSION=fleet-smoke` core. Terminals inherit the core's environment, so start that core yourself first, from a clean one, without launchd:
+
+   ```sh
+   env -i HOME="$HOME" USER="$USER" LOGNAME="$USER" SHELL=/bin/zsh TERM=xterm-256color LANG=en_US.UTF-8 \
+     PATH=/usr/bin:/bin:/usr/sbin:/sbin HC_SESSION=fleet-smoke SSH_CONNECTION="127.0.0.1 0 127.0.0.1 0" \
+     <path to hc> server start
+   ```
+
+   If a shell startup file of yours `exec`s a wrapper ([caveats](hc.md#caveats)), add its opt-out variable to that list, such as `CURSOR_RECORD_SESSION=1`.
+
+   For focus, open a window of its own on that core: `HC_SESSION=fleet-smoke HERDR_APP_HOME=/tmp/fha-smoke HERDR_CORE_DIRS=<folder of hc> DO_NOT_TRACK=1 /Applications/Herdr.app/Contents/MacOS/Herdr &`, and run the smoke with the same `HERDR_APP_HOME`. On hc the environment scenario prints `SKIP`: macOS hides the environment of hc terminal processes from `ps`, and `hc_e2e` checks it from inside the pane. Afterwards, quit that window and run `HC_SESSION=fleet-smoke hc server stop`.
+
+It prints one `PASS` or `FAIL` line per scenario and exits 0 only when all pass. It ends its session and reports any leftover workspace or process, even on failure.
+
+`FAIL start: … the agent does not run inside the pane shell` means the harness stays in the pane shell's process group, which fleet refuses, or that a shell startup file replaced the shell with a wrapper ([herdr-core caveats](hc.md#caveats)). That harness is not supported in panes yet. It is not a fleet bug.
+
+## hc suites
+
+`scripts/hc-e2e.sh` downloads the pinned herdr-core release into `../.hc/<version>/` (or `$HC_CACHE`), checks its SHA-256, and runs three suites against a real `hc`:
+
+- `runtime_contract`: one scenario list against the fake herdr and against `hc`, same assertions.
+- `hc_isolation`: the guard below.
+- `hc_e2e`: the daemon on `hc`, from start to end, with pause and the idle tab reaper.
+
+Without `FLEET_TEST_HC=<path to hc>`, each hc case passes after printing `SKIP hc: FLEET_TEST_HC unset`, shown by `cargo test -- --nocapture`.
+
+`cargo test --locked --test hc_connection` checks persistent connection ownership,
+overlapping replies, cancellation, deadlines, output limits, health accounting
+and shutdown with a fake JSON-lines host. Its resource probe runs in a separate
+test process to keep descriptor counts independent of other tests.
+Set `FLEET_HC_RESOURCE_LOG` to an absolute JSONL path to record the owned cores'
+scratch roots and start/reap events for a scoped process post-check.
+
+The explicit native soak runs both the pinned and installed binaries for at least
+two hours, restarting only the cores it owns after two minutes. It writes raw
+PID, descriptor and reconnect evidence to `FLEET_SOAK_LOG`:
+
+```sh
+FLEET_SOAK_HC_PINNED=/absolute/path/to/0.1.17/hc \
+FLEET_SOAK_HC_INSTALLED=/absolute/path/to/installed/hc \
+FLEET_SOAK_LOG=/absolute/path/to/soak.jsonl \
+cargo test --locked --test hc_soak -- --ignored --nocapture
+```
+
+Verify each binary's version/hash and isolation settings before running this
+test. It uses the scratch core rig below and never controls the default core.
+
+Each case starts its own core under a scratch `/tmp/fh-*` root: its own `HOME`, `XDG_STATE_HOME`, `XDG_CONFIG_HOME`, `XDG_RUNTIME_DIR` (mode 700), `HC_SESSION` and `HC_SOCKET`. The core is the test's child (`HC_LAUNCHD_DIRECT`), never a launchd job. Two traps are closed on purpose:
+
+- An `hc` client starts a missing core itself, through launchd on macOS, and that start boots out `dev.herdr.core.*` jobs it finds stale. The rig sets `SSH_CONNECTION`, which makes `hc` skip launchd, and waits for the core's socket without calling `hc`.
+- macOS `path_helper` in the login shell's `/etc/zprofile` moves system folders before the pane's `PATH`, so a real `claude` in `/opt/homebrew/bin` would win over the fake. The scratch `.zshenv` and `.zprofile` restore the `PATH` the terminal was given.
+
+`hc_isolation` asserts no `dev.herdr.core.*` job and no `/tmp/hc-launchd-*` folder appear, even after an accidental client call once the core stopped. It also asserts your `~/.local/state/herdr-core` and `~/.config/herdr-core` are untouched, that the pane sees only the scratch environment, and that the core and agent processes and the root are gone at the end.
+
+## Release
+
+Run the native checks and the herdr smoke test before tagging the commit to release.
+
+```sh
+cargo clippy --locked --all-targets -- -D warnings
+cargo test --locked --no-fail-fast
+```
+
+Create a version tag and publish its GitHub Release with release notes. The [release workflow](../.github/workflows/release.yml) builds the tagged commit on a GitHub-hosted Apple silicon runner and attaches `fleet-macos-arm64.tar.gz`. The archive contains the five executables in `bin/` and the source SHA in `COMMIT`.
+
+```sh
+gh release download <tag> --repo Tonours/fleet --pattern fleet-macos-arm64.tar.gz
+tar -xzf fleet-macos-arm64.tar.gz
+```
+
+The manual `sh scripts/publish-dist.sh <commit>` command supplies the plugin's existing `dist` channel when needed. The plugin fetches that channel and requires a matching checkout SHA. See [Operations](operations.md#prebuilt-from-the-dist-branch).
+
+### Runners
+
+Every CI job runs on GitHub-hosted `ubuntu-latest` runners, for every event, forks included. The workflow has read-only `contents` permission, keeps no checkout credentials and pins every action to a commit SHA, so a fork's pull request runs with no secret and no write access.
+
+## Design records
+
+- [`CONTEXT.md`](../CONTEXT.md): the glossary. Use its terms in code and docs.
+- [`docs/adr/`](adr/): one file per decision.
+- [`docs/spec/0001-fleet-kickoff.md`](spec/0001-fleet-kickoff.md): the original tech spec.
+
+Read the ADRs before you change a behavior they cover.

@@ -1,0 +1,84 @@
+# herdr-core
+
+fleet runs its panes on herdr-core (`hc`) when `runtime = "hc"`, and on herdr by default. herdr-core is the terminal core split off the herdr TUI; the herdr desktop app is one of its clients.
+
+The daemon runs two lazy `hc connect` children. Reads (`terminal.get`,
+`terminal.list`, `terminal.read`, `server.status`, `server.info`) share one.
+Mutations share a second, serially, and a timed-out write is never replayed. A
+`terminal.send` that waits keeps its own one-shot process.
+Reads have a 10 s deadline including admission and transport, with at most 64
+pending callers. Cancelling a caller leaves the other reads and partial reply
+frames intact. A failed connection settles its pending reads and reaps the child
+before the next read can reconnect; daemon shutdown awaits that cleanup before
+closing storage. Each connection generation accepts at most 16 MiB of output,
+with a 16 KiB stderr tail and at most 4096 diagnostic characters shown.
+An EOF failure includes captured stderr and an exit status when already available.
+
+```toml
+timezone = "Europe/Paris"
+runtime = "hc"
+
+[binaries]
+node = "/opt/homebrew/bin/node"
+herdr = "/opt/homebrew/bin/herdr"
+hc = "/opt/me/.local/bin/hc"
+herdr-app = "/opt/me/.local/bin/herdr-app"
+claude = "/opt/me/.local/bin/claude"
+```
+
+Then run `fleet restart`. fleet is tested with `hc` 0.1.x and refuses to start a pane on another series.
+
+## What changes
+
+| On herdr | On hc |
+| --- | --- |
+| A workspace, its tabs and panes | Terminals that share a `fleet.workspace` label. A tab is one terminal. |
+| Panes labelled `fleet:<id>` | Terminals named after the session, such as `fix-login`, so `hc ls` and `hc attach fix-login` show them. |
+| Status read from the screen | Status the agent reports itself (OSC 7501). `error` counts as blocked. A shell back in front, or any program other than the one fleet started (`fleet.pid`), means the agent ended. |
+| Sidebar tokens | Labels: `fleet.display`, `fleet.state`, `fleet.thread`, … Read them with `hc get <name>`. |
+| Native Fleet notifications on macOS | The same Fleet sender, with the official icon and action/topic hierarchy. Until authorized, hc falls back to `osascript` and Herdr to its own sender. |
+| `jump` focuses the pane | `jump` focuses the terminal in the herdr app (`herdr-app do agent.focus`). Without `[binaries] herdr-app` it fails: `focus needs the herdr app`. |
+| Workspaces and tabs in the herdr TUI | The herdr app shows each fleet workspace as a space and each terminal as a tab: fleet labels them `herdr.space=<workspace>` and `herdr.tab=fleet-<name>`. |
+
+The pane proof is the same: the shell must lead its own process group and session and be born after the create call, and the agent must be a tracked descendant leading another foreground group.
+
+## Harnesses
+
+- Claude Code and Codex report OSC 7501. The [smoke test](development.md#herdr-smoke-test) passed with Claude Code 2.1.317 and codex-cli 0.166.0 on `hc` 0.1.17.
+- Pi reports it from 1.1.0, once the terminal answers its support query, as hc does. With Pi 1.5.0 on `hc` 0.1.17 the smoke test passed start, prompt, read, and pause and resume while working; update to 1.5.0 or later, which stops writing shell prompt markers (OSC 133) in its `regular` TUI mode. An older Pi, or one with `PI_PROGRAM_STATUS=0`, fails to start: `agent <name> did not start: no status report (OSC 7501) within <n> ms`.
+
+## Caveats
+
+- Terminals inherit the core's environment. A core started from inside a Claude Code session passes its `CLAUDE_CODE_*` variables to every agent. Start the core from a plain terminal or from the app.
+- A login zsh runs macOS `path_helper`, which moves system folders before the `PATH` fleet gives the pane. That is how herdr panes behave too.
+- `hc send` waits for a person to stop typing in that terminal for 3 s before it types a prompt or a key.
+- Any `hc` call starts the core when it is not running, so fleet never reports `herdr server is not running` on hc.
+- A shell startup file that `exec`s a wrapper with its own terminal hides the agent from hc, and the start fails with `the agent does not run inside the pane shell`. cursor-agent's shell integration does it (`exec agent record`) unless `CURSOR_RECORD_SESSION` or `SSH_CONNECTION` is set. herdr panes opened over ssh inherit `SSH_CONNECTION`; hc terminals do not. Skip that line of your `.zshrc` when `HC_TERMINAL_ID` is set.
+- fleet finds a session's terminal by its address (`t7`), whatever labels other terminals carry, and an agent by its `fleet.agent` label. Do not name a fleet agent like an address: an agent called `t7` is looked up as terminal `t7`. Once terminal `t7` is gone, `t7` goes back to the label lookup: a terminal labelled `fleet.agent=t7` answers for it. Only `hc label` and `hc run --label` set labels; Claude Code threads may run neither, while Codex and Pi threads run without tool denies (they can already `hc send` to any terminal).
+- hc reads are plain text with the terminal's hard wraps: `hc read` has no unwrapped or ANSI form (0.1.17). The rotation's and the watchdog's screen snapshots get that text on hc.
+- macOS does not show the environment of processes in hc terminals to `ps -E`. fleet does not read it; check a pane's variables from inside it.
+- The app turns on core keep for the terminals it shows. After a core crash, a session's terminal comes back as a shell at the same address, and fleet reads that as the agent ended.
+- Closing a fleet tab in the app ends its terminal and the agent in it, as closing a herdr pane does.
+- The fleet mod names spaces after their workspace and tabs after their role (`coordinator`). Thread spaces are named `project/slug`, including discussions; agent spaces keep names like `chief-of-staff`. A thread space named `↳ project/slug` gets its plain name back, even when marked custom. Other custom names stay in place. Setting a name to `""` restores Fleet's name when a new mod instance opens. Herdr defaults to the first terminal's folder and the tab number.
+
+## The herdr app mod
+
+`fleet-service setup` (and every activation) copies `app/mods/fleet` into the app's home, `~/.config/herdr-app/mods/fleet` (or `$HERDR_APP_HOME`), when that folder exists. It writes `.fleet.json` beside it, with the `bin` folder of the running fleet and `FLEET_CONFIG_DIR`/`FLEET_DATA_DIR` when they are set. A `mods/fleet` folder without `.fleet.json` is yours, and setup leaves it.
+
+The mod is one view: Fleet's spaces list, in place of the app's **Spaces** list. Its `mod.json` says `"place": "none"`, so the app docks nothing by itself; put it in the layout (`~/.config/herdr-app/layouts/<name>.json`) by swapping the `spaces` block for:
+
+```json
+{ "mod": "fleet" }
+```
+
+A layout that still says `{ "mod": "fleet", "props": { "view": "spaces" } }` keeps working: the mod draws the spaces list whatever `view` says.
+
+It groups the spaces as Fleet sees them: **Fleet** for agents without a project (the chief of staff), then each project in the order its spaces appear with its threads only, then **Other spaces**, folded by default, for project agents, spaces fleet did not label and spaces on other machines. A thread row shows `↳`, its slug (a custom name stays as is) and, while the board is fresh, its step word (Code, CI, Review...); the hover tooltip adds its PR number and state. The oldest live labelled terminal of a space names it (an ended one when none is live). The mark on the right answers one question, does it need me: **●** needs you (a live terminal asks, or its PR is flagged for you), a red **●** failed, a spinner while working, a dim **●** done, and nothing while it waits on someone else. A group heading counts the rows that need you, folded or not. A click selects the space, a right click opens the app's space menu, and **+** creates one. Groups fold and stay folded. Under 160 px the sidebar draws compact cells, every space shown, as the shipped list does.
+
+The grouping is visual: the app's space order is unchanged, so dragging spaces stays in the shipped list. Every copy reads `fleet topo --json` every 5 s, sharing one read between copies, and names unnamed spaces and tabs after their Fleet labels. When a proposal, an unknown effect or a trust need appears, the app toasts it once: the toast says to run `fleet topo` and to act with `fleet approve`, `reject` or `settle`, and gives each trust need its step, `cd <repo> && claude`, accepted once. `pane.go` reaches the list (`"focusable": true`); of the bound keys it answers only `fleet.focus`.
+
+Decisions are taken on the CLI ([`fleet control`](control.md), [`fleet topo`](cli.md), `fleet answer-question`, `fleet approve`, `fleet reject`, `fleet settle`) or in Slack. Pause, resume, fresh chief, restart and update are `fleet pause`, `fleet resume`, `fleet fresh`, `fleet restart` and `fleet-service update`.
+
+The icons come from [Lucide](https://lucide.dev) (ISC, `app/mods/fleet/LICENSE.icons`).
+
+See [ADR 0023](adr/0023-herdr-core-is-a-second-pane-runtime.md) for the decision.

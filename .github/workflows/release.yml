@@ -1,0 +1,49 @@
+name: release
+
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: write
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  macos:
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec
+        with:
+          toolchain: stable
+      - name: Build macOS binaries
+        run: cargo build --release --locked --bins
+      - name: Package Apple silicon binaries
+        run: |
+          stage="$(mktemp -d "$RUNNER_TEMP/fleet.XXXXXX")"
+          trap 'rm -rf "$stage"' EXIT
+          mkdir "$stage/bin"
+          for name in fleet fleet-daemon fleet-service fleet-context-size fleet-smoke-herdr; do
+            lipo "target/release/$name" -verify_arch arm64
+            install -m 0755 "target/release/$name" "$stage/bin/$name"
+          done
+          git rev-parse HEAD > "$stage/COMMIT"
+          status=0
+          "$stage/bin/fleet" </dev/null >/dev/null 2>&1 || status=$?
+          if [ "$status" -ne 2 ]; then
+            echo "The packaged fleet CLI did not run as expected (exit $status)." >&2
+            exit 1
+          fi
+          COPYFILE_DISABLE=1 tar -czf "$RUNNER_TEMP/fleet-macos-arm64.tar.gz" -C "$stage" COMMIT bin
+      - name: Attach archive to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: gh release upload --repo "$GITHUB_REPOSITORY" -- "$RELEASE_TAG" "$RUNNER_TEMP/fleet-macos-arm64.tar.gz"

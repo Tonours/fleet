@@ -1,0 +1,1450 @@
+//! Port of `src/daemon/socket.ts`: the daemon's newline-JSON unix socket
+//! server, access classes and caller checks.
+//!
+//! Intentional differences: handlers return [`CallResult`] and the error
+//! variant carries what the TS tests by `instanceof` (`RefusedError`,
+//! `RangeError`, storage errors); `isFatal` is "the error is a storage
+//! error". A connection is a reader task feeding a sequential worker, so a
+//! request in flight never blocks the detection of a closed connection.
+
+use crate::harness::run::AbortSignal;
+use crate::peer::caller::Caller;
+use crate::runtime::RuntimeError;
+use crate::storage::db::StorageError;
+use crate::time::now_ms;
+use serde_json::{Map, Value, json};
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
+use std::fmt;
+use std::os::fd::{AsRawFd, RawFd};
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use std::sync::Arc;
+use std::time::Duration;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::unix::OwnedWriteHalf;
+use tokio::net::{UnixListener, UnixStream};
+use tokio::sync::{Mutex, OwnedSemaphorePermit, Semaphore, mpsc, watch};
+use tokio::task::JoinHandle;
+
+pub const MAX_LINE_BYTES: usize = 1024 * 1024;
+const DRAIN_TIMEOUT_MS: u64 = 2000;
+const IDLE_TIMEOUT_MS: u64 = 30_000;
+const RESPONSE_WRITE_TIMEOUT_MS: u64 = 5_000;
+const MAX_CONNECTIONS: usize = 64;
+const MAX_PENDING_REQUESTS: usize = 16;
+const MAX_QUEUED_BYTES: usize = 16 * MAX_LINE_BYTES;
+
+pub use crate::tools::registry::LocalFuture;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Access {
+    /// Does not need caller classification unless the client claims a session.
+    Public,
+    Any,
+    /// Only the OS owner's terminal, never a fleet-managed model session.
+    OwnerTerminal,
+    Owner,
+    Session,
+}
+
+impl Access {
+    pub(crate) const fn as_str(self) -> &'static str {
+        match self {
+            Self::Public => "public",
+            Self::Any => "any",
+            Self::OwnerTerminal => "owner-terminal",
+            Self::Owner => "owner",
+            Self::Session => "session",
+        }
+    }
+}
+
+/// What a handler can throw: the TS error classes the daemon tells apart.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CallError {
+    /// `RefusedError`: logged by the socket server.
+    Refused(String),
+    /// Schedule edits need to preserve source layout and match the opened file.
+    ScheduleLayout,
+    ScheduleConflict,
+    Producer(&'static str, String),
+    /// A storage failure: fatal to the daemon.
+    Storage(StorageError),
+    /// `RangeError`.
+    Range(String),
+    /// Any other `Error` (`TypeError`, plain `Error`): only the message matters.
+    Other(String),
+}
+
+impl CallError {
+    fn code(&self) -> &'static str {
+        match self {
+            Self::Refused(_) => "refused",
+            Self::ScheduleLayout => "schedule_layout",
+            Self::ScheduleConflict => "schedule_conflict",
+            Self::Producer(..) => "producer",
+            Self::Storage(_) => "storage",
+            Self::Range(_) => "invalid",
+            Self::Other(_) => "error",
+        }
+    }
+
+    pub fn message(&self) -> &str {
+        match self {
+            Self::Refused(message)
+            | Self::Range(message)
+            | Self::Other(message)
+            | Self::Producer(_, message) => message,
+            Self::Storage(error) => error.message(),
+            Self::ScheduleLayout => {
+                "unsupported-layout: cannot edit this layout without losing formatting; edit the configuration file directly"
+            }
+            Self::ScheduleConflict => {
+                "conflict: schedule file changed; refresh and review your draft"
+            }
+        }
+    }
+
+    pub fn other(message: impl Into<String>) -> Self {
+        Self::Other(message.into())
+    }
+
+    pub fn range(message: impl Into<String>) -> Self {
+        Self::Range(message.into())
+    }
+
+    pub fn refused(message: impl Into<String>) -> Self {
+        Self::Refused(message.into())
+    }
+}
+
+impl fmt::Display for CallError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.message())
+    }
+}
+
+impl std::error::Error for CallError {}
+
+impl From<StorageError> for CallError {
+    fn from(error: StorageError) -> Self {
+        if error.is_refusal() {
+            Self::Refused(error.message().into())
+        } else {
+            Self::Storage(error)
+        }
+    }
+}
+
+impl From<RuntimeError> for CallError {
+    fn from(error: RuntimeError) -> Self {
+        Self::Other(error.message)
+    }
+}
+
+pub type CallResult<T> = Result<T, CallError>;
+
+#[derive(Clone)]
+pub struct CallContext {
+    /// Classified lazily, once per request.
+    pub caller: Rc<dyn Fn() -> Caller>,
+    pub signal: Rc<AbortSignal>,
+}
+
+pub type Handler =
+    Rc<dyn Fn(Option<Value>, CallContext) -> LocalFuture<'static, CallResult<Value>>>;
+
+#[derive(Clone)]
+pub struct Method {
+    pub access: Access,
+    pub handler: Handler,
+}
+
+pub type Methods = HashMap<String, Method>;
+
+#[derive(Debug, Clone, Copy)]
+pub struct Connection {
+    pub fd: Option<RawFd>,
+    pub connected_at_ms: f64,
+}
+
+pub type Classify = Rc<dyn Fn(&Connection) -> Result<Caller, String>>;
+pub type PrepareCaller = Rc<dyn Fn() -> LocalFuture<'static, Result<(), String>>>;
+
+pub struct SocketServerOptions {
+    pub health: Option<crate::health::Recorder>,
+    pub on_fatal: Rc<dyn Fn(&StorageError)>,
+    pub classify: Classify,
+    pub prepare_caller: Option<PrepareCaller>,
+    pub acts_as_owner: Rc<dyn Fn(&str) -> bool>,
+    pub log: Rc<dyn Fn(&str)>,
+    pub stopping: Rc<dyn Fn() -> bool>,
+    pub max_line_bytes: usize,
+}
+
+impl SocketServerOptions {
+    pub fn new(classify: Classify, on_fatal: Rc<dyn Fn(&StorageError)>) -> Self {
+        Self {
+            health: None,
+            on_fatal,
+            classify,
+            prepare_caller: None,
+            acts_as_owner: Rc::new(|_| false),
+            log: Rc::new(|_| {}),
+            stopping: Rc::new(|| false),
+            max_line_bytes: MAX_LINE_BYTES,
+        }
+    }
+}
+
+struct Refusal {
+    error: String,
+    log: String,
+}
+
+fn same(error: String) -> Refusal {
+    Refusal {
+        log: error.clone(),
+        error,
+    }
+}
+
+fn claim_refusal(claim: &str, caller: &Caller) -> Option<Refusal> {
+    match caller {
+        Caller::Session { session_id } => (session_id != claim).then(|| {
+            same(format!(
+                "caller claims session {claim} but runs in session {session_id}"
+            ))
+        }),
+        Caller::Owner => Some(same(format!(
+            "caller claims session {claim} but is not a fleet session"
+        ))),
+        Caller::Unknown { reason } => Some(same(format!(
+            "caller claims session {claim} but cannot be verified ({reason})"
+        ))),
+    }
+}
+
+fn access_refusal(
+    access: Access,
+    caller: &dyn Fn() -> Caller,
+    acts_as_owner: &dyn Fn(&str) -> bool,
+) -> Option<Refusal> {
+    if matches!(access, Access::Any | Access::Public) {
+        return None;
+    }
+    let classified = caller();
+    if access == Access::OwnerTerminal {
+        return match classified {
+            Caller::Owner => None,
+            Caller::Session { session_id } => Some(Refusal {
+                error: format!(
+                    "owner-terminal action refused: caller descends from fleet session {session_id}; run it from a terminal outside fleet panes"
+                ),
+                log: format!(
+                    "owner-terminal action refused: caller descends from session {session_id}"
+                ),
+            }),
+            Caller::Unknown { reason } => Some(Refusal {
+                error: "owner-terminal action refused: cannot verify the caller".to_string(),
+                log: format!("owner-terminal action refused: {reason}"),
+            }),
+        };
+    }
+    if access == Access::Owner {
+        return match classified {
+            Caller::Session { session_id } => {
+                if acts_as_owner(&session_id) {
+                    None
+                } else {
+                    Some(Refusal {
+                        error: format!(
+                            "owner action refused: caller descends from fleet session {session_id}; run it from a terminal outside fleet panes"
+                        ),
+                        log: format!(
+                            "owner action refused: caller descends from session {session_id}"
+                        ),
+                    })
+                }
+            }
+            Caller::Unknown { reason } => Some(Refusal {
+                error: "owner action refused: cannot verify the caller".to_string(),
+                log: format!("owner action refused: {reason}"),
+            }),
+            Caller::Owner => None,
+        };
+    }
+    match classified {
+        Caller::Session { .. } => None,
+        Caller::Owner => Some(same(
+            "session command refused: the caller is not a fleet session".to_string(),
+        )),
+        Caller::Unknown { reason } => Some(same(format!(
+            "session command refused: cannot verify the caller ({reason})"
+        ))),
+    }
+}
+
+/// `String(value)` for the `unknown method` text.
+fn js_string(value: Option<&Value>) -> String {
+    match value {
+        None => "undefined".to_string(),
+        Some(Value::Null) => "null".to_string(),
+        Some(Value::Bool(flag)) => flag.to_string(),
+        Some(Value::Number(number)) => match number.as_f64() {
+            Some(float) if float.fract() == 0.0 && float.abs() < 1e21 => {
+                format!("{float:.0}")
+            }
+            _ => number.to_string(),
+        },
+        Some(Value::String(text)) => text.clone(),
+        Some(Value::Array(items)) => items
+            .iter()
+            .map(|item| match item {
+                Value::Null => String::new(),
+                other => js_string(Some(other)),
+            })
+            .collect::<Vec<_>>()
+            .join(","),
+        Some(Value::Object(_)) => "[object Object]".to_string(),
+    }
+}
+
+fn response(id: Option<&Value>, outcome: Result<Value, (&'static str, String)>) -> Value {
+    let mut map = Map::new();
+    if let Some(id) = id {
+        map.insert("id".to_string(), id.clone());
+    }
+    match outcome {
+        Ok(result) => {
+            map.insert("ok".to_string(), Value::Bool(true));
+            map.insert("result".to_string(), result);
+        }
+        Err((code, error)) => {
+            map.insert("ok".to_string(), Value::Bool(false));
+            map.insert("code".to_string(), Value::String(code.to_string()));
+            map.insert("error".to_string(), Value::String(error));
+        }
+    }
+    Value::Object(map)
+}
+
+enum Item {
+    Line {
+        text: String,
+        _bytes: OwnedSemaphorePermit,
+    },
+    TooLong,
+}
+
+struct Conn {
+    pending: Rc<watch::Sender<usize>>,
+    destroy: Rc<AbortSignal>,
+    worker: JoinHandle<()>,
+    reader: Option<JoinHandle<()>>,
+}
+
+struct Inner {
+    methods: Methods,
+    options: SocketServerOptions,
+    connections: RefCell<HashMap<u64, Conn>>,
+    next_id: Cell<u64>,
+    accept: RefCell<Option<JoinHandle<()>>>,
+    path: RefCell<Option<PathBuf>>,
+    queued_bytes: Arc<Semaphore>,
+}
+
+#[derive(Clone)]
+pub struct SocketServer {
+    inner: Rc<Inner>,
+}
+
+pub fn create_socket_server(methods: Methods, options: SocketServerOptions) -> SocketServer {
+    SocketServer {
+        inner: Rc::new(Inner {
+            methods,
+            options,
+            connections: RefCell::new(HashMap::new()),
+            next_id: Cell::new(0),
+            accept: RefCell::new(None),
+            path: RefCell::new(None),
+            queued_bytes: Arc::new(Semaphore::new(MAX_QUEUED_BYTES)),
+        }),
+    }
+}
+
+impl Inner {
+    /// A refusal is logged with the session the handler classified, if any;
+    /// a handler that never asked who called is not classified for its log.
+    fn failure(&self, id: Option<&Value>, error: &CallError, caller: Option<Caller>) -> Value {
+        if let CallError::Storage(error) = error {
+            (self.options.on_fatal)(error);
+        }
+        if let CallError::Refused(message) = error {
+            match caller {
+                Some(Caller::Session { session_id }) if !message.contains(&session_id) => {
+                    (self.options.log)(&format!("{message} [session {session_id}]"));
+                }
+                _ => (self.options.log)(message),
+            }
+        }
+        let mut reply = response(id, Err((error.code(), error.message().to_string())));
+        match error {
+            CallError::Producer(code, _) => reply["errorCode"] = json!(code),
+            CallError::ScheduleLayout => reply["errorCode"] = json!("unsupported-layout"),
+            CallError::ScheduleConflict => reply["errorCode"] = json!("conflict"),
+            _ => {}
+        }
+        reply
+    }
+
+    async fn handle(&self, line: &str, connection: Connection, signal: Rc<AbortSignal>) -> Value {
+        let parsed = serde_json::from_str::<Value>(line);
+        let method = parsed
+            .as_ref()
+            .ok()
+            .and_then(|message| message.get("method").and_then(Value::as_str));
+        let span = self.options.health.as_ref().map(|health| {
+            health.socket(
+                method.unwrap_or(""),
+                method.is_some_and(|name| self.methods.contains_key(name)),
+            )
+        });
+        let result = match parsed {
+            Ok(message) => {
+                self.handle_inner(&message, connection, Rc::clone(&signal))
+                    .await
+            }
+            Err(_) => response(None, Err(("bad_request", "malformed JSON".to_string()))),
+        };
+        if let Some(span) = span {
+            span.finish(if result["ok"] == true {
+                crate::health::Outcome::Ok
+            } else {
+                crate::health::Outcome::Failed
+            });
+        }
+        result
+    }
+
+    async fn handle_inner(
+        &self,
+        message: &Value,
+        connection: Connection,
+        signal: Rc<AbortSignal>,
+    ) -> Value {
+        let object = match message {
+            Value::Object(map) => Some(map),
+            Value::Array(_) => None,
+            _ => {
+                return response(
+                    None,
+                    Err(("bad_request", "request must be a JSON object".to_string())),
+                );
+            }
+        };
+        let id = object.and_then(|map| map.get("id"));
+        let method = object.and_then(|map| map.get("method"));
+        let params = object.and_then(|map| map.get("params")).cloned();
+        let entry = match method {
+            Some(Value::String(name)) => self.methods.get(name),
+            _ => None,
+        };
+        let Some(entry) = entry else {
+            let code = if method.is_some_and(Value::is_string) {
+                "unknown_method"
+            } else {
+                "bad_request"
+            };
+            return response(
+                id,
+                Err((code, format!("unknown method: {}", js_string(method)))),
+            );
+        };
+        if (self.options.stopping)() {
+            return response(id, Err(("error", "fleet is stopping".to_string())));
+        }
+        let refuse = |code, refusal: Refusal| {
+            (self.options.log)(&refusal.log);
+            response(id, Err((code, refusal.error)))
+        };
+        let claim = match object.and_then(|map| map.get("session")) {
+            Some(Value::String(claim)) if !claim.is_empty() => Some(claim.as_str()),
+            Some(_) => return refuse("bad_request", same("invalid session claim".to_string())),
+            None => None,
+        };
+        let unknown = if (entry.access != Access::Public || claim.is_some())
+            && let Some(prepare) = &self.options.prepare_caller
+        {
+            prepare()
+                .await
+                .err()
+                .map(|reason| Caller::Unknown { reason })
+        } else {
+            None
+        };
+        if (self.options.stopping)() {
+            return response(id, Err(("error", "fleet is stopping".to_string())));
+        }
+        let classified: Rc<RefCell<Option<Caller>>> = Rc::new(RefCell::new(unknown));
+        let caller: Rc<dyn Fn() -> Caller> = {
+            let classified = Rc::clone(&classified);
+            let classify = Rc::clone(&self.options.classify);
+            Rc::new(move || {
+                let cached = classified.borrow().clone();
+                if let Some(caller) = cached {
+                    return caller;
+                }
+                let caller = match classify(&connection) {
+                    Ok(caller) => caller,
+                    Err(reason) => Caller::Unknown { reason },
+                };
+                *classified.borrow_mut() = Some(caller.clone());
+                caller
+            })
+        };
+        if let Some(claim) = claim
+            && let Some(refused) = claim_refusal(claim, &caller())
+        {
+            return refuse("forbidden", refused);
+        }
+        if let Some(refused) = access_refusal(
+            entry.access,
+            caller.as_ref(),
+            self.options.acts_as_owner.as_ref(),
+        ) {
+            return refuse("forbidden", refused);
+        }
+        let context = CallContext { caller, signal };
+        match (entry.handler)(params, context).await {
+            Ok(result) => response(id, Ok(result)),
+            Err(error) => self.failure(id, &error, classified.borrow().clone()),
+        }
+    }
+}
+
+type Writer = Rc<Mutex<Option<OwnedWriteHalf>>>;
+
+async fn send(writer: &Writer, value: &Value, timeout: Duration) -> bool {
+    let mut guard = writer.lock().await;
+    if let Some(half) = guard.as_mut() {
+        let text = format!("{value}\n");
+        if matches!(
+            tokio::time::timeout(timeout, half.write_all(text.as_bytes())).await,
+            Ok(Ok(()))
+        ) {
+            return true;
+        }
+        guard.take();
+    }
+    false
+}
+
+async fn close_writer(writer: &Writer) {
+    if let Some(mut half) = writer.lock().await.take() {
+        let _ = tokio::time::timeout(
+            Duration::from_millis(RESPONSE_WRITE_TIMEOUT_MS),
+            half.shutdown(),
+        )
+        .await;
+    }
+}
+
+fn increment_pending(pending: &watch::Sender<usize>) {
+    pending.send_modify(|count| *count += 1);
+}
+
+fn decrement_pending(pending: &watch::Sender<usize>) {
+    pending.send_modify(|count| *count = count.saturating_sub(1));
+}
+
+async fn send_queued(
+    sender: &mpsc::Sender<Item>,
+    pending: &watch::Sender<usize>,
+    destroy: &AbortSignal,
+    item: Item,
+) -> bool {
+    let sent = tokio::select! {
+        () = destroy.wait_aborted() => false,
+        result = sender.send(item) => result.is_ok(),
+    };
+    if !sent {
+        decrement_pending(pending);
+    }
+    sent
+}
+
+async fn queue_line(
+    sender: &mpsc::Sender<Item>,
+    pending: &watch::Sender<usize>,
+    destroy: &AbortSignal,
+    queued_bytes: &Arc<Semaphore>,
+    text: String,
+) -> bool {
+    increment_pending(pending);
+    let bytes = u32::try_from(text.len()).expect("line length is capped below u32::MAX");
+    let permit = tokio::select! {
+        () = destroy.wait_aborted() => None,
+        result = Arc::clone(queued_bytes).acquire_many_owned(bytes) => result.ok(),
+    };
+    let Some(permit) = permit else {
+        decrement_pending(pending);
+        return false;
+    };
+    send_queued(
+        sender,
+        pending,
+        destroy,
+        Item::Line {
+            text,
+            _bytes: permit,
+        },
+    )
+    .await
+}
+
+async fn queue_too_long(
+    sender: &mpsc::Sender<Item>,
+    pending: &watch::Sender<usize>,
+    destroy: &AbortSignal,
+) -> bool {
+    increment_pending(pending);
+    send_queued(sender, pending, destroy, Item::TooLong).await
+}
+
+async fn read_loop(
+    mut reader: tokio::net::unix::OwnedReadHalf,
+    sender: mpsc::Sender<Item>,
+    pending: Rc<watch::Sender<usize>>,
+    destroy: Rc<AbortSignal>,
+    queued_bytes: Arc<Semaphore>,
+    max_line_bytes: usize,
+    idle_timeout: Duration,
+) {
+    let mut pending_changes = pending.subscribe();
+    let mut buffer: Vec<u8> = Vec::new();
+    let mut chunk = vec![0u8; 65536];
+    let mut idle_at = tokio::time::Instant::now() + idle_timeout;
+    let mut was_busy = false;
+    loop {
+        let read = loop {
+            let idle = { *pending_changes.borrow_and_update() == 0 };
+            if idle {
+                if was_busy {
+                    idle_at = tokio::time::Instant::now() + idle_timeout;
+                    was_busy = false;
+                }
+                tokio::select! {
+                    () = destroy.wait_aborted() => return,
+                    () = tokio::time::sleep_until(idle_at) => return,
+                    changed = pending_changes.changed() => {
+                        if changed.is_err() {
+                            return;
+                        }
+                    }
+                    read = reader.read(&mut chunk) => break read,
+                }
+            } else {
+                was_busy = true;
+                tokio::select! {
+                    () = destroy.wait_aborted() => return,
+                    changed = pending_changes.changed() => {
+                        if changed.is_err() {
+                            return;
+                        }
+                    }
+                    read = reader.read(&mut chunk) => break read,
+                }
+            }
+        };
+        let count = match read {
+            Ok(0) | Err(_) => return,
+            Ok(count) => count,
+        };
+        buffer.extend_from_slice(&chunk[..count]);
+        while let Some(end) = buffer.iter().position(|byte| *byte == b'\n') {
+            let rest = buffer.split_off(end + 1);
+            let mut line = std::mem::replace(&mut buffer, rest);
+            line.pop();
+            let text = String::from_utf8_lossy(&line).into_owned();
+            if text.len() > max_line_bytes || text.len() > MAX_QUEUED_BYTES {
+                if !queue_too_long(&sender, &pending, &destroy).await {
+                    return;
+                }
+                destroy.wait_aborted().await;
+                return;
+            }
+            if !crate::config::schema::js_trim(&text).is_empty()
+                && !queue_line(&sender, &pending, &destroy, &queued_bytes, text).await
+            {
+                return;
+            }
+        }
+        let buffered = decoded_len(&buffer);
+        if buffered > max_line_bytes || buffered > MAX_QUEUED_BYTES {
+            if !queue_too_long(&sender, &pending, &destroy).await {
+                return;
+            }
+            destroy.wait_aborted().await;
+            return;
+        }
+    }
+}
+
+/// The UTF-8 length of `bytes` once decoded as the TS socket decodes its
+/// stream: each invalid sequence becomes U+FFFD (3 bytes), and a sequence cut
+/// at the end is held back until the rest arrives.
+fn decoded_len(bytes: &[u8]) -> usize {
+    let mut len = 0;
+    let mut chunks = bytes.utf8_chunks().peekable();
+    while let Some(chunk) = chunks.next() {
+        len += chunk.valid().len();
+        let invalid = chunk.invalid();
+        let cut = chunks.peek().is_none()
+            && std::str::from_utf8(invalid).is_err_and(|error| error.error_len().is_none());
+        if !invalid.is_empty() && !cut {
+            len += '\u{FFFD}'.len_utf8();
+        }
+    }
+    len
+}
+
+async fn serve(
+    inner: Rc<Inner>,
+    id: u64,
+    stream: UnixStream,
+    pending: Rc<watch::Sender<usize>>,
+    destroy: Rc<AbortSignal>,
+) {
+    let connection = Connection {
+        fd: Some(stream.as_raw_fd()),
+        connected_at_ms: now_ms() as f64,
+    };
+    let (reader, writer_half) = stream.into_split();
+    let writer: Writer = Rc::new(Mutex::new(Some(writer_half)));
+    let closed = Rc::new(AbortSignal::default());
+    let (sender, mut receiver) = mpsc::channel::<Item>(MAX_PENDING_REQUESTS);
+    let max_line_bytes = inner.options.max_line_bytes;
+    let queued_bytes = Arc::clone(&inner.queued_bytes);
+    {
+        let (closed, destroy, pending) =
+            (Rc::clone(&closed), Rc::clone(&destroy), Rc::clone(&pending));
+        let reader = tokio::task::spawn_local(async move {
+            read_loop(
+                reader,
+                sender,
+                pending,
+                destroy,
+                queued_bytes,
+                max_line_bytes,
+                Duration::from_millis(IDLE_TIMEOUT_MS),
+            )
+            .await;
+            closed.abort();
+        });
+        inner
+            .connections
+            .borrow_mut()
+            .get_mut(&id)
+            .expect("registered connection")
+            .reader = Some(reader);
+    }
+    while let Some(item) = receiver.recv().await {
+        let keep_serving = match item {
+            Item::Line { text, _bytes } => {
+                let answer = inner.handle(&text, connection, Rc::clone(&closed)).await;
+                send(
+                    &writer,
+                    &answer,
+                    Duration::from_millis(RESPONSE_WRITE_TIMEOUT_MS),
+                )
+                .await
+            }
+            Item::TooLong => {
+                let answer = response(
+                    None,
+                    Err(("bad_request", "request line too long".to_string())),
+                );
+                let _ = send(
+                    &writer,
+                    &answer,
+                    Duration::from_millis(RESPONSE_WRITE_TIMEOUT_MS),
+                )
+                .await;
+                close_writer(&writer).await;
+                false
+            }
+        };
+        decrement_pending(&pending);
+        if !keep_serving {
+            destroy.abort();
+            break;
+        }
+    }
+    // The reader ended: a client that half-closed after its request still
+    // gets the answers queued before.
+    close_writer(&writer).await;
+    inner.connections.borrow_mut().remove(&id);
+}
+
+impl SocketServer {
+    /// Bind and accept. The error text is Node's (`listen EADDRINUSE: ...`).
+    pub fn listen(&self, path: &Path) -> Result<(), String> {
+        let listener = UnixListener::bind(path).map_err(|error| {
+            let shown = path.to_string_lossy();
+            match crate::errno::code_name(&error) {
+                Some("EADDRINUSE") => format!("listen EADDRINUSE: address already in use {shown}"),
+                Some(code) => format!("listen {code} {shown}"),
+                None => error.to_string(),
+            }
+        })?;
+        *self.inner.path.borrow_mut() = Some(path.to_path_buf());
+        let inner = Rc::clone(&self.inner);
+        let task = tokio::task::spawn_local(async move {
+            loop {
+                let Ok((stream, _)) = listener.accept().await else {
+                    continue;
+                };
+                if inner.connections.borrow().len() >= MAX_CONNECTIONS {
+                    drop(stream);
+                    continue;
+                }
+                let id = inner.next_id.get();
+                inner.next_id.set(id + 1);
+                let pending = Rc::new(watch::channel(0usize).0);
+                let destroy = Rc::new(AbortSignal::default());
+                let worker = tokio::task::spawn_local(serve(
+                    Rc::clone(&inner),
+                    id,
+                    stream,
+                    Rc::clone(&pending),
+                    Rc::clone(&destroy),
+                ));
+                inner.connections.borrow_mut().insert(
+                    id,
+                    Conn {
+                        pending: Rc::clone(&pending),
+                        destroy: Rc::clone(&destroy),
+                        worker,
+                        reader: None,
+                    },
+                );
+            }
+        });
+        *self.inner.accept.borrow_mut() = Some(task);
+        Ok(())
+    }
+
+    /// `server.close()`: stop accepting and remove the socket file.
+    pub fn close(&self) {
+        if let Some(task) = self.inner.accept.borrow_mut().take() {
+            task.abort();
+        }
+        if let Some(path) = self.inner.path.borrow_mut().take() {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+
+    /// Wait for every connection's queued requests, at most two seconds.
+    pub async fn drain(&self) {
+        let receivers: Vec<_> = self
+            .inner
+            .connections
+            .borrow()
+            .values()
+            .map(|conn| conn.pending.subscribe())
+            .collect();
+        let all = async {
+            for mut receiver in receivers {
+                let _ = receiver.wait_for(|count| *count == 0).await;
+            }
+        };
+        let _ = tokio::time::timeout(Duration::from_millis(DRAIN_TIMEOUT_MS), all).await;
+    }
+
+    pub fn destroy_connections(&self) {
+        let destroys: Vec<_> = self
+            .inner
+            .connections
+            .borrow()
+            .values()
+            .map(|conn| Rc::clone(&conn.destroy))
+            .collect();
+        for destroy in destroys {
+            destroy.abort();
+        }
+    }
+
+    /// Finish queued answers, then cancel and join every remaining handler.
+    pub async fn stop(&self) {
+        let accepting = self.inner.accept.borrow_mut().take();
+        self.close();
+        if let Some(accepting) = accepting {
+            accepting.abort();
+            let _ = accepting.await;
+        }
+        self.drain().await;
+        let connections = std::mem::take(&mut *self.inner.connections.borrow_mut());
+        for connection in connections.values() {
+            connection.destroy.abort();
+            connection.worker.abort();
+        }
+        for (_, connection) in connections {
+            if let Some(reader) = connection.reader {
+                let _ = reader.await;
+            }
+            let _ = connection.worker.await;
+        }
+    }
+}
+
+#[cfg(test)]
+mod resource_tests {
+    use super::*;
+
+    async fn wait_until(mut condition: impl FnMut() -> bool) {
+        tokio::time::timeout(Duration::from_secs(1), async {
+            while !condition() {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("condition met");
+    }
+
+    fn text(item: &Item) -> &str {
+        match item {
+            Item::Line { text, .. } => text,
+            Item::TooLong => panic!("expected line"),
+        }
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn bounded_channel_backpressures_the_reader() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let (sender, mut receiver) = mpsc::channel(1);
+                let pending = Rc::new(watch::channel(0usize).0);
+                let destroy = Rc::new(AbortSignal::default());
+                let queued_bytes = Arc::new(Semaphore::new(2));
+                assert!(queue_line(&sender, &pending, &destroy, &queued_bytes, "a".into()).await);
+                let blocked = {
+                    let (sender, pending, destroy, queued_bytes) = (
+                        sender.clone(),
+                        Rc::clone(&pending),
+                        Rc::clone(&destroy),
+                        Arc::clone(&queued_bytes),
+                    );
+                    tokio::task::spawn_local(async move {
+                        queue_line(&sender, &pending, &destroy, &queued_bytes, "b".into()).await
+                    })
+                };
+                wait_until(|| *pending.borrow() == 2 && queued_bytes.available_permits() == 0)
+                    .await;
+                assert_eq!(receiver.len(), 1);
+                assert!(!blocked.is_finished());
+                let first = receiver.recv().await.expect("first line");
+                assert_eq!(text(&first), "a");
+                drop(first);
+                assert!(blocked.await.expect("queue task"));
+                let second = receiver.recv().await.expect("second line");
+                assert_eq!(text(&second), "b");
+            })
+            .await;
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn shared_byte_budget_backpressures_connections() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let (sender, mut receiver) = mpsc::channel(2);
+                let pending = Rc::new(watch::channel(0usize).0);
+                let destroy = Rc::new(AbortSignal::default());
+                let queued_bytes = Arc::new(Semaphore::new(1));
+                assert!(queue_line(&sender, &pending, &destroy, &queued_bytes, "a".into()).await);
+                let blocked = {
+                    let (sender, pending, destroy, queued_bytes) = (
+                        sender.clone(),
+                        Rc::clone(&pending),
+                        Rc::clone(&destroy),
+                        Arc::clone(&queued_bytes),
+                    );
+                    tokio::task::spawn_local(async move {
+                        queue_line(&sender, &pending, &destroy, &queued_bytes, "b".into()).await
+                    })
+                };
+                wait_until(|| *pending.borrow() == 2).await;
+                let first = receiver.recv().await.expect("first line");
+                assert_eq!(text(&first), "a");
+                assert!(
+                    tokio::time::timeout(Duration::from_millis(10), receiver.recv())
+                        .await
+                        .is_err()
+                );
+                assert!(!blocked.is_finished());
+                drop(first);
+                assert!(blocked.await.expect("queue task"));
+                let second = receiver.recv().await.expect("second line");
+                assert_eq!(text(&second), "b");
+            })
+            .await;
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn idle_reader_releases_its_queue() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let (server, _client) = UnixStream::pair().expect("socket pair");
+                let (reader, _writer) = server.into_split();
+                let (sender, mut receiver) = mpsc::channel(1);
+                let pending = Rc::new(watch::channel(0usize).0);
+                let destroy = Rc::new(AbortSignal::default());
+                let task = tokio::task::spawn_local(read_loop(
+                    reader,
+                    sender,
+                    Rc::clone(&pending),
+                    destroy,
+                    Arc::new(Semaphore::new(1)),
+                    1,
+                    Duration::from_millis(10),
+                ));
+                tokio::time::timeout(Duration::from_secs(1), task)
+                    .await
+                    .expect("idle deadline")
+                    .expect("reader task");
+                assert_eq!(*pending.borrow(), 0);
+                assert!(receiver.recv().await.is_none());
+            })
+            .await;
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn blank_lines_do_not_refresh_the_idle_deadline() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let (server, client) = UnixStream::pair().expect("socket pair");
+                let (reader, _server_writer) = server.into_split();
+                let (_client_reader, mut client) = client.into_split();
+                let (sender, mut receiver) = mpsc::channel(1);
+                let pending = Rc::new(watch::channel(0usize).0);
+                let destroy = Rc::new(AbortSignal::default());
+                let task = tokio::task::spawn_local(read_loop(
+                    reader,
+                    sender,
+                    Rc::clone(&pending),
+                    destroy,
+                    Arc::new(Semaphore::new(1)),
+                    1,
+                    Duration::from_millis(50),
+                ));
+                let chatter = tokio::task::spawn_local(async move {
+                    for _ in 0..100 {
+                        let _ = client.write_all(b"\n").await;
+                        tokio::time::sleep(Duration::from_millis(5)).await;
+                    }
+                });
+                tokio::time::timeout(Duration::from_millis(120), task)
+                    .await
+                    .expect("idle deadline")
+                    .expect("reader task");
+                chatter.await.expect("chatter task");
+                assert_eq!(*pending.borrow(), 0);
+                assert!(receiver.recv().await.is_none());
+            })
+            .await;
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn blocked_response_write_drops_the_writer() {
+        let (server, _client) = UnixStream::pair().expect("socket pair");
+        let (_reader, writer) = server.into_split();
+        let writer = Rc::new(Mutex::new(Some(writer)));
+        let response = json!("x".repeat(MAX_QUEUED_BYTES));
+        assert!(!send(&writer, &response, Duration::from_millis(10)).await);
+        assert!(writer.lock().await.is_none());
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn listener_caps_concurrent_connections() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let server = create_socket_server(
+                    Methods::new(),
+                    SocketServerOptions::new(
+                        Rc::new(|_| Ok(Caller::Owner)),
+                        Rc::new(|error| panic!("{error}")),
+                    ),
+                );
+                let dir = tempfile::tempdir().expect("tempdir");
+                let path = dir.path().join("socket");
+                server.listen(&path).expect("listen");
+                let mut clients = Vec::new();
+                for expected in 1..=MAX_CONNECTIONS {
+                    clients.push(UnixStream::connect(&path).await.expect("connect"));
+                    wait_until(|| server.inner.connections.borrow().len() == expected).await;
+                }
+                let mut rejected = UnixStream::connect(&path).await.expect("connect at limit");
+                let mut byte = [0u8; 1];
+                assert_eq!(
+                    tokio::time::timeout(Duration::from_secs(1), rejected.read(&mut byte))
+                        .await
+                        .expect("rejection deadline")
+                        .expect("rejection read"),
+                    0
+                );
+                assert_eq!(server.inner.connections.borrow().len(), MAX_CONNECTIONS);
+                server.stop().await;
+                drop(clients);
+            })
+            .await;
+    }
+}
+
+#[cfg(test)]
+mod health_tests {
+    use super::*;
+    use crate::health::Recorder;
+    use crate::storage::db::Storage;
+
+    #[test]
+    fn owner_terminal_access_never_delegates_to_a_session() {
+        let delegated = || Caller::Session {
+            session_id: "model".into(),
+        };
+        assert!(
+            access_refusal(Access::OwnerTerminal, &delegated, &|_| true).is_some(),
+            "even an owner-delegated model session must be refused"
+        );
+        assert!(
+            access_refusal(Access::OwnerTerminal, &|| Caller::Owner, &|_| false).is_none(),
+            "the OS owner's terminal remains authorized"
+        );
+    }
+
+    #[test]
+    fn handler_errors_keep_their_message_and_legacy_code() {
+        let dir = tempfile::tempdir().unwrap();
+        let storage_error = Storage::open_read_only(dir.path().join("missing.sqlite"))
+            .expect_err("cannot open missing database read-only");
+        let fatal_calls = Rc::new(Cell::new(0));
+        let on_fatal = Rc::clone(&fatal_calls);
+        let server = create_socket_server(
+            Methods::new(),
+            SocketServerOptions::new(
+                Rc::new(|_| panic!("failure does not classify the caller")),
+                Rc::new(move |_| on_fatal.set(on_fatal.get() + 1)),
+            ),
+        );
+        for (error, code, legacy_code) in [
+            (CallError::refused("declined"), "refused", None),
+            (CallError::range("out of bounds"), "invalid", None),
+            (CallError::other("handler failed"), "error", None),
+            (CallError::Storage(storage_error), "storage", None),
+            (
+                CallError::ScheduleLayout,
+                "schedule_layout",
+                Some("unsupported-layout"),
+            ),
+            (
+                CallError::ScheduleConflict,
+                "schedule_conflict",
+                Some("conflict"),
+            ),
+            (
+                CallError::Producer("conflict", "conflict: fixture".into()),
+                "producer",
+                Some("conflict"),
+            ),
+        ] {
+            let reply = server.inner.failure(Some(&json!(9)), &error, None);
+            assert_eq!(reply["id"], 9);
+            assert_eq!(reply["ok"], false);
+            assert_eq!(reply["code"], code);
+            assert_eq!(reply["error"], error.message());
+            assert_eq!(reply.get("errorCode").and_then(Value::as_str), legacy_code);
+        }
+        assert_eq!(fatal_calls.get(), 1);
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn drain_keeps_half_closed_handlers_until_they_finish() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let entered = Rc::new(tokio::sync::Notify::new());
+                let ready = entered.clone();
+                let options = SocketServerOptions::new(
+                    Rc::new(|_| Ok(Caller::Owner)),
+                    Rc::new(|error| panic!("{error}")),
+                );
+                let methods = HashMap::from([(
+                    "slow".into(),
+                    Method {
+                        access: Access::Any,
+                        handler: Rc::new(move |_, context| {
+                            let ready = ready.clone();
+                            Box::pin(async move {
+                                context.signal.wait_aborted().await;
+                                ready.notify_one();
+                                std::future::pending().await
+                            })
+                        }),
+                    },
+                )]);
+                let server = create_socket_server(methods, options);
+                let dir = tempfile::tempdir().unwrap();
+                let path = dir.path().join("socket");
+                server.listen(&path).unwrap();
+                let mut client = UnixStream::connect(&path).await.unwrap();
+                client.write_all(b"{\"method\":\"slow\"}\n").await.unwrap();
+                client.shutdown().await.unwrap();
+                tokio::time::timeout(Duration::from_secs(5), entered.notified())
+                    .await
+                    .unwrap();
+                assert!(
+                    tokio::time::timeout(Duration::from_millis(25), server.drain())
+                        .await
+                        .is_err(),
+                    "a half-close must not hide the live handler from draining"
+                );
+                server.stop().await;
+            })
+            .await;
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn stop_joins_handlers_before_the_final_health_flush() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                for half_close in [false, true] {
+                    let dir = tempfile::tempdir().unwrap();
+                    let db = dir.path().join("health.sqlite");
+                    let storage = Storage::open(&db).unwrap();
+                    let recorder = Recorder::new(Rc::new(|_| {}), Rc::new(|| 0));
+                    storage.set_health_recorder(recorder.clone()).unwrap();
+                    let mut options = SocketServerOptions::new(
+                        Rc::new(|_| Ok(Caller::Owner)),
+                        Rc::new(|error| panic!("{error}")),
+                    );
+                    options.health = Some(recorder.clone());
+                    let entered = Rc::new(tokio::sync::Notify::new());
+                    let ready = entered.clone();
+                    let methods = HashMap::from([(
+                        "slow".into(),
+                        Method {
+                            access: Access::Any,
+                            handler: Rc::new(move |_, _| {
+                                let ready = ready.clone();
+                                let recorder = recorder.clone();
+                                Box::pin(async move {
+                                    let _host = recorder.host("terminal.list");
+                                    ready.notify_one();
+                                    std::future::pending().await
+                                })
+                            }),
+                        },
+                    )]);
+                    let server = create_socket_server(methods, options);
+                    let path = dir.path().join("socket");
+                    server.listen(&path).unwrap();
+                    let mut client = UnixStream::connect(&path).await.unwrap();
+                    client.write_all(b"{\"method\":\"slow\"}\n").await.unwrap();
+                    if half_close {
+                        client.shutdown().await.unwrap();
+                    }
+                    tokio::time::timeout(Duration::from_secs(5), entered.notified())
+                        .await
+                        .unwrap();
+                    tokio::time::timeout(Duration::from_secs(5), server.stop())
+                        .await
+                        .unwrap();
+                    assert!(server.inner.connections.borrow().is_empty());
+                    storage.close().unwrap();
+                    let reopened = Storage::open(&db).unwrap();
+                    let m = reopened
+                        .metrics("1970-01-01T00:00:00.000Z", "1970-01-01T00:00:00.001Z")
+                        .unwrap()
+                        .0;
+                    assert_eq!(m["health"]["socket"]["slow"]["cancelled"], 1);
+                    assert_eq!(m["health"]["host"]["terminal.list"]["cancelled"], 1);
+                }
+            })
+            .await;
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn half_closed_client_records_the_completed_result() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                use tokio::io::{AsyncBufReadExt, BufReader};
+                let dir = tempfile::tempdir().unwrap();
+                let storage = Storage::open(dir.path().join("health.sqlite")).unwrap();
+                let recorder = Recorder::new(Rc::new(|_| {}), Rc::new(|| 0));
+                storage.set_health_recorder(recorder.clone()).unwrap();
+                let mut options = SocketServerOptions::new(
+                    Rc::new(|_| Ok(Caller::Owner)),
+                    Rc::new(|error| panic!("{error}")),
+                );
+                options.health = Some(recorder);
+                let methods = HashMap::from([(
+                    "ok".into(),
+                    Method {
+                        access: Access::Any,
+                        handler: Rc::new(|_, context| {
+                            Box::pin(async move {
+                                context.signal.wait_aborted().await;
+                                Ok(Value::Null)
+                            })
+                        }),
+                    },
+                )]);
+                let server = create_socket_server(methods, options);
+                let path = dir.path().join("socket");
+                server.listen(&path).unwrap();
+                let mut client = UnixStream::connect(&path).await.unwrap();
+                client.write_all(b"{\"method\":\"ok\"}\n").await.unwrap();
+                client.shutdown().await.unwrap();
+                let mut line = String::new();
+                tokio::time::timeout(
+                    Duration::from_secs(5),
+                    BufReader::new(client).read_line(&mut line),
+                )
+                .await
+                .unwrap()
+                .unwrap();
+                assert_eq!(serde_json::from_str::<Value>(&line).unwrap()["ok"], true);
+                let m = storage
+                    .metrics("1970-01-01T00:00:00.000Z", "1970-01-01T00:00:00.001Z")
+                    .unwrap()
+                    .0;
+                assert_eq!(m["health"]["socket"]["ok"]["ok"], 1);
+                assert_eq!(m["health"]["socket"]["ok"]["cancelled"], 0);
+                server.close();
+                server.destroy_connections();
+            })
+            .await;
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_failed_identity_refresh_leaves_only_unclaimed_public_status_available() {
+        let mut options = SocketServerOptions::new(
+            Rc::new(|_| {
+                panic!("classification must not use stale identity after a failed refresh")
+            }),
+            Rc::new(|_| panic!("unexpected storage error")),
+        );
+        options.prepare_caller = Some(Rc::new(|| Box::pin(async { Err("scan failed".into()) })));
+        let methods = [
+            (
+                "status".into(),
+                Method {
+                    access: Access::Public,
+                    handler: Rc::new(|_, _| Box::pin(async { Ok(Value::Null) })),
+                },
+            ),
+            (
+                "protected".into(),
+                Method {
+                    access: Access::Owner,
+                    handler: Rc::new(|_, _| panic!("owner handler should not run")),
+                },
+            ),
+        ]
+        .into_iter()
+        .collect();
+        let server = create_socket_server(methods, options);
+        let connection = Connection {
+            fd: None,
+            connected_at_ms: 0.0,
+        };
+        for (line, ok) in [
+            (r#"{"method":"status"}"#, true),
+            (r#"{"method":"status","session":"example"}"#, false),
+            (r#"{"method":"protected"}"#, false),
+        ] {
+            let response = server
+                .inner
+                .handle(line, connection, Rc::new(AbortSignal::default()))
+                .await;
+            assert_eq!(response["ok"], ok, "{response}");
+        }
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn dispatch_counts_success_refusal_unknown_and_dropped_handler() {
+        let dir = tempfile::tempdir().unwrap();
+        let storage = Storage::open(dir.path().join("health.sqlite")).unwrap();
+        let recorder = Recorder::new(Rc::new(|_| {}), Rc::new(|| 0));
+        storage.set_health_recorder(recorder.clone()).unwrap();
+        let mut options = SocketServerOptions::new(
+            Rc::new(|_| {
+                Ok(Caller::Unknown {
+                    reason: "test".into(),
+                })
+            }),
+            Rc::new(|e| panic!("unexpected storage failure: {e}")),
+        );
+        options.health = Some(recorder);
+        let mut methods = Methods::new();
+        methods.insert(
+            "ok".into(),
+            Method {
+                access: Access::Any,
+                handler: Rc::new(|_, _| Box::pin(async { Ok(Value::Null) })),
+            },
+        );
+        methods.insert(
+            "owner".into(),
+            Method {
+                access: Access::Owner,
+                handler: Rc::new(|_, _| Box::pin(async { panic!("must refuse") })),
+            },
+        );
+        methods.insert(
+            "slow".into(),
+            Method {
+                access: Access::Any,
+                handler: Rc::new(|_, _| Box::pin(std::future::pending())),
+            },
+        );
+        let server = create_socket_server(methods, options);
+        let connection = Connection {
+            fd: None,
+            connected_at_ms: 0.0,
+        };
+        for (line, code) in [
+            (r#"{"method":"ok"}"#, None),
+            (r#"{"method":"owner"}"#, Some("forbidden")),
+            (r#"{"method":"private token"}"#, Some("unknown_method")),
+            ("broken JSON", Some("bad_request")),
+        ] {
+            let response = server
+                .inner
+                .handle(line, connection, Rc::new(AbortSignal::default()))
+                .await;
+            assert_eq!(response["ok"], code.is_none());
+            assert_eq!(response.get("code").and_then(Value::as_str), code);
+        }
+        assert!(
+            tokio::time::timeout(
+                Duration::from_millis(25),
+                server.inner.handle(
+                    r#"{"method":"slow"}"#,
+                    connection,
+                    Rc::new(AbortSignal::default())
+                )
+            )
+            .await
+            .is_err()
+        );
+        let m = storage
+            .metrics("1970-01-01T00:00:00.000Z", "1970-01-01T00:00:00.001Z")
+            .unwrap()
+            .0;
+        assert_eq!(m["health"]["socket"]["ok"]["ok"], 1);
+        assert_eq!(m["health"]["socket"]["owner"]["failed"], 1);
+        assert_eq!(m["health"]["socket"]["other"]["failed"], 2);
+        assert_eq!(m["health"]["socket"]["slow"]["cancelled"], 1);
+        assert!(!m["health"].to_string().contains("private token"));
+    }
+}

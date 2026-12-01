@@ -1,0 +1,24 @@
+fleet control · up 3d 4h · 12:00:00 · live · you 8
+─ You ──────────────────────────────────────────────────────────────────────────
+  pane0 · Pane blocked
+  pane1 · Pane blocked
+  pane2 · Pane blocked
+  work-00 · Answer question 4m
+  work-01 · Answer question 4m
+  work-02 · Answer question 4m
+  +2 more
+─ Threads 25 ───────────────────────────────────────────────────────────────────
+  In progress work-05  No agent running
+              work-06  No agent running · checks running
+              work-07  No agent running
+              work-08  No agent running
+              work-09  No agent running · checks running
+  +20 more
+─ Loops ────────────────────────────────────────────────────────────────────────
+  ci       work-00 running
+           work-03 running
+           work-06 running
+           work-09 running
+           work-12 running
+  +5 more
+1-6 or tab views · enter decide · q quit · r refresh

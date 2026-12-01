@@ -1,0 +1,12 @@
+fleet control · up 3d 4h · 12:00:00 · live · you 2
+─ You ──────────────────────────────────────────────────────────────────────────
+  login · Answer question 4m
+  deploy · Pane blocked 2m
+─ Threads 2 ────────────────────────────────────────────────────────────────────
+  In progress search   No agent running
+  Checks      billing  #14 · Checks failed
+─ Loops ────────────────────────────────────────────────────────────────────────
+  ci       billing failed
+           login   running
+  wake     login   ci in 4m
+  incident billing #14 failed 11:00

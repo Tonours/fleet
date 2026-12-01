@@ -1,0 +1,3 @@
+{"type":"agent_start"}
+{"type":"message_end","message":{"role":"assistant","content":[],"api":"openai-completions","provider":"zai","model":"glm-5.3","usage":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"reasoning":0,"totalTokens":0},"stopReason":"error","timestamp":1792146761966,"errorMessage":"429 Too Many Requests: rate limit reached"}}
+{"type":"agent_settled","aborted":false}

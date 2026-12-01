@@ -1,0 +1,285 @@
+31
+index|asks_from|asks|CREATE INDEX asks_from ON asks (from_agent, created_at)
+index|asks_status|asks|CREATE INDEX asks_status ON asks (status, created_at)
+index|briefs_created|briefs|CREATE INDEX briefs_created ON briefs (created_at)
+index|memory_owner|memory|CREATE INDEX memory_owner ON memory (scope, owner, created_at)
+index|proposals_agent|proposals|CREATE INDEX proposals_agent ON proposals (agent, created_at)
+index|proposals_status|proposals|CREATE INDEX proposals_status ON proposals (status, created_at)
+index|questions_from|questions|CREATE INDEX questions_from ON questions (from_agent, created_at)
+index|questions_status|questions|CREATE INDEX questions_status ON questions (status, created_at)
+index|questions_thread|questions|CREATE INDEX questions_thread ON questions (from_thread, created_at)
+index|reviews_state|reviews|CREATE INDEX reviews_state ON reviews (state, seen_at)
+index|sessions_thread|sessions|CREATE INDEX sessions_thread ON sessions (thread)
+index|slack_inbox_state|slack_inbox|CREATE INDEX slack_inbox_state ON slack_inbox (state, ts)
+index|slack_posts_to_check|slack_posts|CREATE INDEX slack_posts_to_check ON slack_posts (posted_at, ts) WHERE closed_at IS NULL OR rendered_rev < rev OR unsure_at IS NOT NULL
+index|sqlite_autoindex_asks_1|asks|
+index|sqlite_autoindex_briefs_1|briefs|
+index|sqlite_autoindex_interruptions_1|interruptions|
+index|sqlite_autoindex_memory_1|memory|
+index|sqlite_autoindex_proposals_1|proposals|
+index|sqlite_autoindex_proposals_2|proposals|
+index|sqlite_autoindex_questions_1|questions|
+index|sqlite_autoindex_questions_2|questions|
+index|sqlite_autoindex_questions_3|questions|
+index|sqlite_autoindex_reviews_1|reviews|
+index|sqlite_autoindex_schedule_cursors_1|schedule_cursors|
+index|sqlite_autoindex_sessions_1|sessions|
+index|sqlite_autoindex_slack_inbox_1|slack_inbox|
+index|sqlite_autoindex_slack_posts_1|slack_posts|
+index|sqlite_autoindex_slack_posts_2|slack_posts|
+index|sqlite_autoindex_threads_1|threads|
+index|sqlite_autoindex_tickets_1|tickets|
+index|sqlite_autoindex_ticks_1|ticks|
+index|sqlite_autoindex_wakes_1|wakes|
+index|threads_state|threads|CREATE INDEX threads_state ON threads (state, created_at)
+index|tickets_state|tickets|CREATE INDEX tickets_state ON tickets (state, created_at)
+index|ticks_agent|ticks|CREATE INDEX ticks_agent ON ticks (agent, admitted_at)
+index|ticks_open|ticks|CREATE INDEX ticks_open ON ticks (admitted_at) WHERE outcome IS NULL
+index|wakes_pending|wakes|CREATE INDEX wakes_pending ON wakes (thread) WHERE started_at IS NULL
+index|wakes_rule|wakes|CREATE INDEX wakes_rule ON wakes (thread, rule, created_at)
+table|asks|asks|CREATE TABLE asks (
+		id TEXT PRIMARY KEY,
+		from_agent TEXT NOT NULL,
+		to_agent TEXT NOT NULL,
+		chain TEXT NOT NULL,
+		stack TEXT NOT NULL,
+		request TEXT NOT NULL,
+		session_id TEXT NOT NULL REFERENCES sessions(id),
+		status TEXT NOT NULL CHECK (status IN ('open', 'answered', 'expired')),
+		created_at TEXT NOT NULL,
+		deadline_at TEXT NOT NULL,
+		answer TEXT,
+		answered_at TEXT,
+		answer_session_id TEXT REFERENCES sessions(id)
+	, typed_at TEXT)
+table|briefs|briefs|CREATE TABLE briefs (
+		id TEXT PRIMARY KEY,
+		since TEXT NOT NULL,
+		until TEXT NOT NULL,
+		created_at TEXT NOT NULL,
+		changes TEXT NOT NULL,
+		synthesis TEXT,
+		synthesis_status TEXT NOT NULL CHECK (synthesis_status IN ('pending', 'retry', 'done', 'failed')),
+		note TEXT
+	)
+table|daemon_runs|daemon_runs|CREATE TABLE daemon_runs (
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		pid INTEGER NOT NULL,
+		started_at TEXT NOT NULL,
+		ended_at TEXT,
+		clean INTEGER NOT NULL DEFAULT 0,
+		reason TEXT
+	)
+table|fleet_state|fleet_state|CREATE TABLE fleet_state (
+		id INTEGER PRIMARY KEY CHECK (id = 1),
+		paused INTEGER NOT NULL DEFAULT 0,
+		changed_at TEXT NOT NULL
+	, seen_at TEXT)
+table|interruptions|interruptions|CREATE TABLE interruptions (
+		key TEXT PRIMARY KEY,
+		at TEXT NOT NULL
+	)
+table|memory|memory|CREATE TABLE memory (
+		id TEXT PRIMARY KEY,
+		scope TEXT NOT NULL CHECK (scope IN ('agent', 'project')),
+		owner TEXT NOT NULL,
+		text TEXT NOT NULL,
+		created_at TEXT NOT NULL
+	)
+table|proposals|proposals|CREATE TABLE proposals (
+		id TEXT PRIMARY KEY,
+		agent TEXT NOT NULL,
+		project TEXT,
+		chain TEXT NOT NULL,
+		digest TEXT NOT NULL,
+		session_id TEXT NOT NULL REFERENCES sessions(id),
+		tool TEXT NOT NULL,
+		args TEXT NOT NULL,
+		summary TEXT NOT NULL,
+		preconditions TEXT NOT NULL,
+		status TEXT NOT NULL CHECK (status IN ('pending', 'rejected', 'expired', 'approved', 'executing', 'done', 'failed', 'unknown')),
+		created_at TEXT NOT NULL,
+		expires_at TEXT NOT NULL,
+		decided_at TEXT,
+		decided_via TEXT,
+		reject_reason TEXT CHECK (reject_reason IN ('wrong', 'unneeded', 'style', 'other')),
+		note TEXT,
+		settled_at TEXT,
+		attempts INTEGER NOT NULL DEFAULT 0,
+		external_ref TEXT, failure TEXT, decider_at TEXT, settled_via TEXT,
+		UNIQUE (agent, chain, digest)
+	)
+table|questions|questions|CREATE TABLE "questions" (
+		id TEXT PRIMARY KEY,
+		from_agent TEXT,
+		from_thread TEXT,
+		project TEXT,
+		chain TEXT NOT NULL,
+		digest TEXT NOT NULL,
+		session_id TEXT REFERENCES sessions(id),
+		text TEXT NOT NULL,
+		options TEXT NOT NULL,
+		status TEXT NOT NULL CHECK (status IN ('open', 'answered', 'withdrawn')),
+		created_at TEXT NOT NULL,
+		answer_key TEXT,
+		answer_text TEXT,
+		answered_at TEXT,
+		delivered_at TEXT, coordinator INTEGER NOT NULL DEFAULT 0, escalated_at TEXT, escalation TEXT, recommended TEXT, answered_by TEXT, decider_at TEXT, opened INTEGER NOT NULL DEFAULT 0,
+		CHECK ((from_agent IS NULL) = (from_thread IS NOT NULL)),
+		UNIQUE (from_agent, chain, digest),
+		UNIQUE (from_thread, chain, digest)
+	)
+table|reviews|reviews|CREATE TABLE reviews (
+		id TEXT PRIMARY KEY,
+		repo TEXT NOT NULL,
+		number INTEGER NOT NULL,
+		head TEXT NOT NULL,
+		url TEXT NOT NULL,
+		title TEXT NOT NULL,
+		author TEXT,
+		state TEXT NOT NULL CHECK (state IN ('waiting', 'running', 'reviewed', 'failed', 'skipped')),
+		note TEXT,
+		attempts INTEGER NOT NULL DEFAULT 0,
+		session_id TEXT REFERENCES sessions(id),
+		report TEXT,
+		verdict TEXT CHECK (verdict IN ('approve', 'comment', 'request-changes')),
+		seen_at TEXT NOT NULL,
+		started_at TEXT,
+		ended_at TEXT
+	)
+table|schedule_cursors|schedule_cursors|CREATE TABLE schedule_cursors (
+		agent TEXT NOT NULL,
+		trigger TEXT NOT NULL,
+		checked_at TEXT NOT NULL,
+		PRIMARY KEY (agent, trigger)
+	)
+table|sessions|sessions|CREATE TABLE "sessions" (
+		id TEXT PRIMARY KEY,
+		run_id INTEGER NOT NULL REFERENCES daemon_runs(id),
+		kind TEXT NOT NULL CHECK (kind IN ('one-shot', 'pane')),
+		harness TEXT NOT NULL,
+		agent_name TEXT,
+		cwd TEXT,
+		workspace_id TEXT,
+		pane_id TEXT,
+		pid INTEGER,
+		pid_started_at_ms REAL,
+		started_at TEXT NOT NULL,
+		ended_at TEXT,
+		outcome TEXT,
+		exit_code INTEGER,
+		input_tokens INTEGER,
+		cached_input_tokens INTEGER,
+		output_tokens INTEGER
+	, agent TEXT, chain TEXT, stack TEXT, thread TEXT, args TEXT, handoff_asked_at TEXT, handoff_tokens INTEGER)
+table|slack_inbox|slack_inbox|CREATE TABLE slack_inbox (
+		channel TEXT NOT NULL,
+		ts TEXT NOT NULL,
+		thread_ts TEXT,
+		kind TEXT NOT NULL CHECK (kind IN ('answer', 'topo', 'chief', 'untracked')),
+		target TEXT,
+		text TEXT NOT NULL,
+		state TEXT NOT NULL DEFAULT 'queued' CHECK (state IN ('queued', 'running', 'done', 'interrupted')),
+		created_at TEXT NOT NULL,
+		PRIMARY KEY (channel, ts)
+	)
+table|slack_posts|slack_posts|CREATE TABLE slack_posts (
+		channel TEXT NOT NULL,
+		ts TEXT NOT NULL,
+		kind TEXT NOT NULL CHECK (kind IN ('question', 'proposal', 'unknown', 'ready')),
+		item TEXT NOT NULL,
+		thread TEXT,
+		generation TEXT NOT NULL,
+		rev INTEGER NOT NULL DEFAULT 0,
+		rendered_rev INTEGER NOT NULL DEFAULT 0,
+		unsure_at TEXT,
+		mode TEXT NOT NULL DEFAULT 'buttons' CHECK (mode IN ('buttons', 'confirm', 'reasons')),
+		posted_at TEXT NOT NULL,
+		closed_at TEXT,
+		PRIMARY KEY (channel, ts),
+		UNIQUE (kind, item, generation)
+	)
+table|sqlite_sequence|sqlite_sequence|CREATE TABLE sqlite_sequence(name,seq)
+table|threads|threads|CREATE TABLE "threads" (
+		id TEXT PRIMARY KEY,
+		project TEXT NOT NULL,
+		slug TEXT NOT NULL,
+		repo TEXT,
+		branch TEXT,
+		base TEXT,
+		dir TEXT NOT NULL,
+		task TEXT NOT NULL,
+		state TEXT NOT NULL CHECK (state IN ('starting', 'working', 'blocked', 'sleeping', 'resolved', 'failed')),
+		error TEXT,
+		session_id TEXT REFERENCES sessions(id),
+		created_by TEXT NOT NULL,
+		prepared_at TEXT,
+		created_at TEXT NOT NULL,
+		updated_at TEXT NOT NULL,
+		pr_number INTEGER,
+		pr_url TEXT,
+		pr_state TEXT CHECK (pr_state IN ('OPEN', 'CLOSED', 'MERGED')),
+		pr_waiting TEXT,
+		slept_at TEXT,
+		resolution TEXT CHECK (resolution IN ('merged', 'closed', 'owner', 'done')),
+		resolved_at TEXT,
+		resolved_head TEXT,
+		kept TEXT,
+		kind TEXT NOT NULL DEFAULT 'thread' CHECK (kind IN ('thread', 'discussion')),
+		checks_passed_at TEXT,
+		parent TEXT,
+		model TEXT,
+		effort TEXT,
+		pr_ready TEXT,
+		reported TEXT,
+		done_at TEXT
+	, harness TEXT CHECK (harness IN ('pi', 'claude', 'codex')), step TEXT, handover_from TEXT, kept_attempts INTEGER NOT NULL DEFAULT 0, kept_retry_at TEXT, decider_at TEXT)
+table|tickets|tickets|CREATE TABLE tickets (
+	id TEXT PRIMARY KEY,
+	identifier TEXT NOT NULL,
+	team TEXT NOT NULL,
+	team_id TEXT NOT NULL,
+	project TEXT NOT NULL,
+	title TEXT NOT NULL,
+	url TEXT NOT NULL,
+	state TEXT NOT NULL CHECK (state IN ('waiting', 'triaging', 'shadowed', 'asking', 'trust', 'queued', 'starting', 'started', 'stopping', 'stopped', 'done', 'skipped', 'failed')),
+	seen_updated_at TEXT NOT NULL,
+	content_updated_at TEXT,
+	hash TEXT,
+	revision INTEGER NOT NULL DEFAULT 0,
+	snapshot TEXT,
+	triage TEXT,
+	attempts INTEGER NOT NULL DEFAULT 0,
+	question TEXT,
+	clarification TEXT,
+	thread TEXT,
+	starting_at TEXT,
+	move_tried_at TEXT,
+	moved INTEGER NOT NULL DEFAULT 0,
+	starts INTEGER NOT NULL DEFAULT 0,
+	note TEXT,
+	created_at TEXT NOT NULL,
+	updated_at TEXT NOT NULL
+)
+table|ticks|ticks|CREATE TABLE ticks (
+		id TEXT PRIMARY KEY,
+		agent TEXT NOT NULL,
+		trigger TEXT NOT NULL,
+		slot TEXT NOT NULL,
+		admitted_at TEXT NOT NULL,
+		outcome TEXT CHECK (outcome IN ('ok', 'error', 'timeout', 'spawn-failed', 'output-too-large')),
+		session_id TEXT REFERENCES sessions(id),
+		ended_at TEXT
+	)
+table|wakes|wakes|CREATE TABLE "wakes" (
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		key TEXT NOT NULL UNIQUE,
+		thread TEXT NOT NULL REFERENCES threads(id),
+		rule TEXT NOT NULL CHECK (rule IN ('checks-failed', 'review-commented', 'question-answered', 'resumed', 'rotated', 'worker', 'asked', 'handover', 'checks-passed')),
+		event TEXT NOT NULL,
+		question_id TEXT REFERENCES questions(id),
+		created_at TEXT NOT NULL,
+		session_id TEXT REFERENCES sessions(id),
+		started_at TEXT,
+		cause TEXT
+	)

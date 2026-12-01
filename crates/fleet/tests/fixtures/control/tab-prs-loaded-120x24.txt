@@ -1,0 +1,24 @@
+ fleet control · up 3d 4h · 12:00:00 · live · you 2
+ 1 Overview  2 Threads 3  [3 PRs 3]  4 Loops 4  5 Activity  6 Log
+╭─ PRs 3 · 1 for you ──────────────────────────────────────────────────────────────────────────────────────────────────╮
+│ › Feedback       o/fleet#301  changes requested · no fleet thread · opened 1h  Cockpit tabs                          │
+│   Ready to merge o/fleet#299  approved · opened 1h                             Journal panel                         │
+│                  o/etabli#40  approved · opened 1h                             Plan archive                          │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+ 1-6 tabs · j/k move · o open PR · enter decide · i inbox · r refresh · q quit

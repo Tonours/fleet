@@ -738,12 +738,18 @@ fn lists_what_needs_the_owner() {
         json!({
             "id": "SOON",
             "agent": "alpha",
+            "project": null,
             "tool": "fake.post",
+            "args": "{}",
             "summary": "post SOON",
             "expiresAt": iso(now() + 10 * MINUTE),
         })
     );
     let questions = &snapshot["needsYou"]["questions"];
+    let item = fleet::daemon::board::board_item(&storage, Some(&json!({ "id": "Q000" })), None)
+        .expect("item");
+    assert_eq!(questions["items"][0]["seen"], item["question"]["seen"]);
+    assert!(item["question"]["seen"].is_string());
     assert_eq!(questions["items"].as_array().map(Vec::len), Some(100));
     assert_eq!(questions["items"][0]["id"], json!("Q000"));
     assert_eq!(questions["more"], json!(2));
@@ -1811,12 +1817,12 @@ fn builds_the_panel_data_as_json() {
         json!([
             {
                 "kind": "question", "id": "Q1", "label": "Merge now, or wait for the freeze?",
-                "text": "Merge now,\nor wait for the freeze?",
+                "text": "Merge now,\nor wait for the freeze?", "seen": null,
                 "options": [{ "key": "a", "label": "Merge now" }, { "key": "b", "label": "Wait" }],
                 "recommended": "b", "recommendedText": null,
             },
             {
-                "kind": "question", "id": "Q2", "label": "Which base?", "text": "Which base?",
+                "kind": "question", "id": "Q2", "label": "Which base?", "text": "Which base?", "seen": null,
                 "options": [], "recommended": null, "recommendedText": null,
             },
         ])
@@ -3868,6 +3874,94 @@ fn sources_carry_their_read_time_and_a_stale_flag_against_their_poll_limit() {
 }
 
 #[test]
+fn hands_the_panel_the_token_of_a_faithful_question_only() {
+    for (text, label, seen) in [
+        ("Where?", "staging", json!("S1")),
+        ("Whe\u{202e}re?", "staging", Value::Null),
+        ("Where?", "stag\u{200b}ing", Value::Null),
+    ] {
+        let mut question = open_question(
+            "Q1",
+            json!({ "agent": "beta" }),
+            text,
+            json!([{ "key": "a", "label": label }]),
+        );
+        question["seen"] = json!("S1");
+        let value = empty_with(needs_with(json!({
+            "questions": { "items": [question], "more": 0 },
+        })));
+        let board = board_json(&snap(&value), None).expect("json");
+        let decision = &board["stages"][0]["topics"][0]["decisions"][0];
+        assert_eq!(decision["seen"], seen, "{text:?} {label:?}");
+    }
+}
+
+#[test]
+fn hands_the_panel_a_proposal_s_content_and_its_args_only_as_written() {
+    let first = |proposal: Value, list: &str| {
+        let value = empty_with(needs_with(json!({
+            list: { "items": [proposal], "more": 0 },
+        })));
+        board_json(&snap(&value), None).expect("json")["stages"][0]["topics"][0].clone()
+    };
+    let proposal = |summary: &str, args: Value| {
+        let mut proposal = queued("P1", summary);
+        proposal["project"] = json!("web");
+        proposal["args"] = args;
+        proposal
+    };
+    for (list, kind) in [("proposals", "proposal"), ("unknown", "unknown")] {
+        let topic = first(proposal("merge #87", json!("{\n  \"pr\": 87\n}")), list);
+        assert_eq!(topic["kind"], json!(kind));
+        let decision = &topic["proposal"];
+        assert_eq!(decision["summary"], json!("merge #87"));
+        assert_eq!(decision["tool"], json!("fake.post"));
+        assert_eq!(decision["agent"], json!("alpha"));
+        assert_eq!(decision["project"], json!("web"));
+        assert_eq!(decision["args"], json!("{\n  \"pr\": 87\n}"));
+        assert_eq!(decision["expiresAt"], json!(iso(now() + 30 * MINUTE)));
+    }
+    for hidden in [
+        proposal("merge #87", json!("{\"pr\": \"\u{202e}78\"}")),
+        proposal("merge\u{200b} #87", json!("{}")),
+        queued("P1", "merge #87"),
+    ] {
+        assert_eq!(first(hidden, "proposals")["proposal"]["args"], Value::Null);
+    }
+}
+
+#[test]
+fn leaves_long_proposal_args_out_of_the_snapshot() {
+    let Seeded { storage, _dir, .. } = seeded();
+    let fleet = fleet_dir();
+    for (id, length) in [("FITS", 3900), ("LONG", 4000)] {
+        storage
+            .record_proposal(&NewProposal {
+                args: json!({ "body": "x".repeat(length) }),
+                ..proposal(id)
+            })
+            .expect("record");
+    }
+    storage
+        .mark_decider(&[], &["FITS".into(), "LONG".into()], &[], &iso(now()))
+        .expect("mark decider");
+    let mut board = deps(
+        &storage,
+        spec_of(&fleet),
+        pane_fn(Box::new(|_| Ok(PaneStatus::Gone))),
+    );
+    board.now = Some(Rc::new(now));
+    let snapshot = snapshot_of(&board);
+    let items = snapshot["needsYou"]["proposals"]["items"]
+        .as_array()
+        .expect("items");
+    let carried =
+        |id: &str| items.iter().find(|item| item["id"] == id).expect(id)["args"].is_string();
+    assert!(carried("FITS"));
+    assert!(!carried("LONG"));
+}
+
+#[test]
 fn drops_a_text_recommendation_beside_unfaithful_options() {
     let mut question = open_question(
         "Q1",
@@ -4114,6 +4208,20 @@ fn hands_the_pr_section_to_the_panel_with_its_facts_cleaned() {
     let panel = board_json(&snap(&board), None).expect("json");
     let prs = &panel["prs"];
     assert_eq!((&prs["total"], &prs["forYou"]), (&json!(16), &json!(14)));
+    assert_eq!(prs["requests"], Value::Null);
+    let mut asked = pr_sample();
+    asked["requests"] = json!([{
+        "repo": "o/r", "number": 9, "title": "Add\u{1b}[31m mean", "author": "amy",
+        "createdAt": iso(now()),
+    }]);
+    let asked = board_json(&snap(&with(&family(), json!({ "prs": asked }))), None).expect("json");
+    assert_eq!(
+        asked["prs"]["requests"],
+        json!([{
+            "repo": "o/r", "number": 9, "title": "Add [31m mean", "author": "amy",
+            "createdAt": iso(now()),
+        }])
+    );
     let keys: Vec<&str> = prs["groups"]
         .as_array()
         .unwrap()
@@ -4242,6 +4350,7 @@ fn the_snapshot_classifies_the_last_pr_read_once_there_is_one() {
         read_at: now() - MINUTE,
         total: 3,
         prs: parse_search(&text).expect("parse").prs,
+        requests: None,
         watched: Vec::new(),
     }));
     let snapshot = snapshot_of(&board);
@@ -4844,6 +4953,7 @@ fn names_ci_only_for_a_fresh_observation_of_the_threads_own_pr() {
         read_at: now() - MINUTE,
         total: 1,
         prs: parse_search(&data.to_string()).unwrap().prs,
+        requests: None,
         watched: vec![],
     };
     let actor = |r: &PrRead| {

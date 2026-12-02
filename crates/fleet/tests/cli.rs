@@ -1122,6 +1122,7 @@ fn takes_the_text_of_ask_thread_start_answer_question_and_remember_inline_or_fro
             vec!["thread", "handover", "t1", "--cancel"],
             vec!["answer", "a1", "--text", "42"],
             vec!["answer-question", "q1", "--key=-x"],
+            vec!["answer-question", "q1", "--text", "go", "--seen", "S1"],
             vec!["question", "--text", "Round mean?", "--option", "yes=Yes"],
             vec![
                 "remember",
@@ -1189,6 +1190,7 @@ fn takes_the_text_of_ask_thread_start_answer_question_and_remember_inline_or_fro
             json!({"method": "thread-handover", "params": {"id": "t1", "cancel": true}}),
             json!({"method": "answer", "params": {"id": "a1", "answer": "42"}}),
             json!({"method": "answer-question", "params": {"id": "q1", "key": "-x"}}),
+            json!({"method": "answer-question", "params": {"id": "q1", "text": "go", "seen": "S1"}}),
             json!({"method": "question", "params": {"text": "Round mean?", "options": [{"key": "yes", "label": "Yes"}]}}),
             json!({"method": "remember", "params": {"text": "Helpers are one per file", "scope": "project"}}),
             json!({"method": "remember", "params": {"text": "Staging resets nightly", "scope": "shared"}}),

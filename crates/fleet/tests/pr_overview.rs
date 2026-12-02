@@ -521,6 +521,7 @@ fn read(nodes: &[Value], total: i64) -> PrRead {
         read_at: NOW - 60_000,
         total,
         prs: parsed(nodes),
+        requests: None,
         watched: vec![("o/r".to_string(), REPO_DIR.to_string())],
     }
 }

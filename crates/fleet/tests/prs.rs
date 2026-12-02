@@ -3581,6 +3581,47 @@ fn hands_each_parsed_search_to_the_pr_overview_and_keeps_it_when_a_read_fails() 
 }
 
 #[test]
+fn reads_the_requested_reviews_of_the_configured_orgs_with_the_open_prs() {
+    run(async {
+        let requested = |repo: &str, number: i64| {
+            json!({
+                "number": number, "title": "Add mean", "createdAt": "2026-11-25T02:00:00Z",
+                "author": { "login": "amy" }, "repository": { "nameWithOwner": repo },
+            })
+        };
+        let mut answer: Value = serde_json::from_str(&search(&[], None)).unwrap();
+        answer["data"]["requested"] = json!({
+            "nodes": [requested("o/r", 4), requested("elsewhere/r", 5), {}],
+        });
+        let rig = rig(&["o/r"]);
+        let (prs, slot) = in_orgs(&rig, &["O"], Rc::new(|_| Ok(true)));
+        rig.gh.set(&json!({
+            "routes": [{ "argv": ["api", "graphql"], "stdout": answer.to_string() }],
+        }));
+        prs.pass().await.expect("pass");
+        let requests = slot.borrow().as_ref().expect("read").requests.clone();
+        let requests = requests.expect("list");
+        assert_eq!(requests.len(), 1);
+        assert_eq!(
+            (
+                requests[0].repo.as_str(),
+                requests[0].number,
+                requests[0].author.as_str()
+            ),
+            ("o/r", 4, "amy")
+        );
+        assert!(requests[0].created_at.is_some());
+        let calls = rig.gh.calls();
+        assert!(calls[0]["argv"].as_array().unwrap().contains(&json!(
+            "r=is:pr is:open draft:false archived:false user-review-requested:@me sort:created-asc"
+        )));
+        rig.answer(&[], None, json!([]));
+        prs.pass().await.expect("pass");
+        assert_eq!(slot.borrow().as_ref().expect("read").requests, None);
+    });
+}
+
+#[test]
 fn clears_the_pr_overview_once_no_repository_is_watched() {
     run(async {
         let rig = rig(&[]);
@@ -3588,6 +3629,7 @@ fn clears_the_pr_overview_once_no_repository_is_watched() {
             read_at: T0,
             total: 0,
             prs: Vec::new(),
+            requests: None,
             watched: Vec::new(),
         })));
         let prs = overview_of(&rig, &[], &slot);

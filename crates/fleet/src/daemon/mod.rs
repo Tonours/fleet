@@ -19,6 +19,7 @@ pub mod gh;
 pub mod interruptions;
 pub mod jobs;
 pub mod jump;
+pub mod ladder;
 pub mod linear;
 pub mod modes;
 pub mod notification_groups;

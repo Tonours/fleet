@@ -1,0 +1,318 @@
+//! The idle ladder ([ADR 0039](../../../../docs/adr/0039-the-daemon-hands-the-chief-what-it-cannot-settle.md)):
+//! a working thread whose pane stays idle gets one nudge, then one handover,
+//! then one question for the chief, 30 minutes apart. The step never moves
+//! backwards within 24 hours, so a thread gets each of them once a day.
+
+use super::panes::{PanePromptResult, PaneStateFn, PaneStatus};
+use super::socket::{CallError, CallResult};
+use super::tasks::{Done, spawn_eager};
+use crate::runtime::AgentStatus;
+use crate::storage::db::{
+    LadderRow, NewQuestion, QuestionFrom, SessionKind, Storage, StorageError, ThreadKind,
+    ThreadRecord, ThreadState,
+};
+use crate::time::{iso_string, now_ms, parse_ms};
+use crate::tools::registry::LocalFuture;
+use std::cell::{Cell, RefCell};
+use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
+use std::time::Duration;
+use tokio::task::JoinHandle;
+
+const DEFAULT_SWEEP_MS: u64 = 60_000;
+/// The idle time before each step: the same 30 minutes as the idle notification.
+const IDLE_MS: i64 = 30 * 60_000;
+const WINDOW_MS: i64 = 24 * 60 * 60_000;
+const TASK_CHARS: usize = 300;
+
+pub const NUDGE: &str = "Fleet: your pane has been idle for 30 minutes while your thread is still working. Continue your task. If you are waiting on something, ask it with `fleet question`; if your work is finished, say so in your report.";
+
+/// Types a text into a pane session: `(session, text)`.
+pub type PromptFn =
+    Rc<dyn Fn(String, String) -> LocalFuture<'static, CallResult<PanePromptResult>>>;
+/// Hands a thread over to a fresh session: `(thread, step)`.
+pub type HandoverFn = Rc<dyn Fn(String, String) -> LocalFuture<'static, CallResult<()>>>;
+
+pub struct LadderDeps {
+    pub storage: Rc<Storage>,
+    pub pane_state: PaneStateFn,
+    pub prompt: PromptFn,
+    pub handover: HandoverFn,
+    /// Whether a project's `idle-ladder` rule is on.
+    pub rule_on: Rc<dyn Fn(&str) -> bool>,
+    pub log: Rc<dyn Fn(&str)>,
+    pub on_fatal: Rc<dyn Fn(&StorageError)>,
+    pub sweep_ms: Option<u64>,
+    pub now: Option<Rc<dyn Fn() -> i64>>,
+}
+
+pub struct Ladder {
+    deps: LadderDeps,
+    sweep_ms: u64,
+    now: Rc<dyn Fn() -> i64>,
+    inflight: RefCell<Option<Done>>,
+    timer: RefCell<Option<JoinHandle<()>>>,
+    stopped: Cell<bool>,
+}
+
+pub fn create_ladder(deps: LadderDeps) -> Rc<Ladder> {
+    Rc::new(Ladder {
+        sweep_ms: deps.sweep_ms.unwrap_or(DEFAULT_SWEEP_MS),
+        now: deps.now.clone().unwrap_or_else(|| Rc::new(now_ms)),
+        deps,
+        inflight: RefCell::new(None),
+        timer: RefCell::new(None),
+        stopped: Cell::new(false),
+    })
+}
+
+impl Ladder {
+    fn log(&self, line: &str) {
+        (self.deps.log)(line);
+    }
+
+    fn storage(&self) -> &Storage {
+        &self.deps.storage
+    }
+
+    /// The working threads that sit idle, by thread, with the pane to type into;
+    /// the threads whose pane could not be read are left out of both sets.
+    async fn idle_threads(
+        &self,
+        now: i64,
+    ) -> Result<(HashMap<String, (ThreadRecord, String)>, HashSet<String>), StorageError> {
+        let mut idle = HashMap::new();
+        let mut unread = HashSet::new();
+        for session in self.storage().open_sessions()? {
+            let (SessionKind::Pane, Some(_), Some(id)) =
+                (session.kind, &session.agent_name, &session.thread)
+            else {
+                continue;
+            };
+            let Some(thread) = self.storage().thread(id)? else {
+                continue;
+            };
+            if !self.waits_for_nothing(&thread, now)? {
+                continue;
+            }
+            match (self.deps.pane_state)(&session.id).await {
+                Ok(PaneStatus::Agent(AgentStatus::Idle | AgentStatus::Done)) => {
+                    idle.insert(thread.id.clone(), (thread, session.id));
+                }
+                Ok(_) => {}
+                Err(CallError::Storage(error)) => return Err(error),
+                Err(_) => {
+                    unread.insert(thread.id);
+                }
+            }
+        }
+        Ok((idle, unread))
+    }
+
+    /// A working thread that is not a discussion and waits for nothing.
+    fn waits_for_nothing(&self, thread: &ThreadRecord, now: i64) -> Result<bool, StorageError> {
+        if thread.state != ThreadState::Working
+            || thread.kind == ThreadKind::Discussion
+            || thread.pr.as_ref().is_some_and(|pr| pr.waiting.is_some())
+            || thread
+                .limited_until
+                .as_deref()
+                .is_some_and(|until| parse_ms(until).is_none_or(|until| until > now))
+            || !(self.deps.rule_on)(&thread.project)
+        {
+            return Ok(false);
+        }
+        Ok(!self.storage().watchdog_held(&thread.id)?
+            && self.storage().open_thread_question(&thread.id)?.is_none())
+    }
+
+    async fn sweep_once(&self) -> Result<(), StorageError> {
+        if self.stopped.get() || self.storage().paused()? {
+            return Ok(());
+        }
+        let now = (self.now)();
+        let at = iso_string(now);
+        self.storage().ladder_prune(&iso_string(now - WINDOW_MS))?;
+        let (idle, unread) = self.idle_threads(now).await?;
+        let rows: HashMap<String, LadderRow> = self
+            .storage()
+            .ladder_rows()?
+            .into_iter()
+            .map(|row| (row.thread.clone(), row))
+            .collect();
+        for thread in rows.keys().filter(|thread| !idle.contains_key(*thread)) {
+            if !unread.contains(thread) {
+                self.storage().ladder_end(thread, &at)?;
+            }
+        }
+        let mut candidates: Vec<_> = idle.into_values().collect();
+        candidates.sort_by(|a, b| a.0.id.cmp(&b.0.id));
+        for (thread, session) in candidates {
+            if self.stopped.get() {
+                return Ok(());
+            }
+            let Some(row) = rows.get(&thread.id).filter(|row| row.since.is_some()) else {
+                self.storage().ladder_begin(&thread.id, &at)?;
+                continue;
+            };
+            let since = row.since.as_deref().and_then(parse_ms).unwrap_or(now);
+            let step_at = row.step_at.as_deref().and_then(parse_ms).unwrap_or(since);
+            if now - since.max(step_at) >= IDLE_MS {
+                self.climb(&thread, &session, row, now).await?;
+            }
+        }
+        Ok(())
+    }
+
+    async fn climb(
+        &self,
+        thread: &ThreadRecord,
+        session: &str,
+        row: &LadderRow,
+        now: i64,
+    ) -> Result<(), StorageError> {
+        let at = iso_string(now);
+        let id = &thread.id;
+        match row.step {
+            0 => {
+                match (self.deps.prompt)(session.to_string(), NUDGE.to_string()).await {
+                    Ok(PanePromptResult::Paused) => return Ok(()),
+                    Ok(PanePromptResult::RuntimeError { code, message }) => {
+                        self.log(&format!(
+                            "ladder: thread {id} nudge failed: {code}: {message}"
+                        ));
+                    }
+                    Ok(PanePromptResult::Settled { .. }) => {
+                        self.log(&format!("ladder: thread {id} nudged"));
+                    }
+                    Err(CallError::Storage(error)) => return Err(error),
+                    Err(error) => {
+                        self.log(&format!(
+                            "ladder: thread {id} nudge failed: {}",
+                            error.message()
+                        ));
+                    }
+                }
+                self.storage().ladder_advance(id, 1, &at)?;
+            }
+            1 => {
+                let recovered = self
+                    .storage()
+                    .watchdog_recovered_since(id, &iso_string(now - WINDOW_MS))?;
+                if let Some(recovered) = recovered {
+                    self.log(&format!(
+                        "ladder: thread {id} handover skipped: the watchdog recovered it at {recovered}"
+                    ));
+                } else {
+                    let nudged = row.step_at.as_deref().unwrap_or(&row.updated_at);
+                    let step = format!(
+                        "Fleet idle ladder: the previous session went idle for 30 minutes, did not move after a nudge at {nudged}. Check `git status` and the thread's task, then continue it or ask what blocks you with `fleet question`."
+                    );
+                    match (self.deps.handover)(id.clone(), step).await {
+                        Ok(()) => self.log(&format!("ladder: thread {id} handed over")),
+                        Err(CallError::Storage(error)) => return Err(error),
+                        Err(error) => {
+                            // No fresh session to wait for: the chief decides now.
+                            let failed = error.message();
+                            self.log(&format!("ladder: thread {id} handover failed: {failed}"));
+                            let tried =
+                                format!("a nudge at {nudged}; the handover failed: {failed}");
+                            self.raise(thread, &tried, now)?;
+                            return self.storage().ladder_advance(id, 3, &at);
+                        }
+                    }
+                }
+                self.storage().ladder_advance(id, 2, &at)?;
+            }
+            2 => {
+                let step_at = row.step_at.as_deref().unwrap_or(&row.updated_at);
+                let recovered = self
+                    .storage()
+                    .watchdog_recovered_since(id, &iso_string(now - WINDOW_MS))?;
+                let tried = match recovered {
+                    Some(at) => {
+                        format!("a nudge; handover skipped: the watchdog recovered it at {at}")
+                    }
+                    None => format!("a nudge and a fresh session at {step_at}"),
+                };
+                self.raise(thread, &tried, now)?;
+                self.storage().ladder_advance(id, 3, &at)?;
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
+    /// The question for the chief, naming what was `tried`. Not escalated: the
+    /// decider takes it, and its fallback escalates it when the chief leaves it.
+    /// One a day per thread: the ladder reaches this step once in 24 hours.
+    fn raise(&self, thread: &ThreadRecord, tried: &str, now: i64) -> Result<(), StorageError> {
+        let id = &thread.id;
+        let key = format!("ladder-{id}-{}", now / WINDOW_MS);
+        let task: String = thread.task.chars().take(TASK_CHARS).collect();
+        let text = format!(
+            "Fleet idle ladder: thread {} ({id}) has been idle for 30 minutes again after {tried}. Task: {task}. Decide: hand it over with what it needs (`fleet thread handover {id} --step <text>`), resolve it if its work is done or moot (`fleet thread resolve {id}`), or answer this question (your answer is typed into its pane). Escalate it with your recommendation only if the owner alone can decide.",
+            thread.slug
+        );
+        self.storage().record_question(&NewQuestion {
+            id: format!("q{key}"),
+            from: QuestionFrom::Thread(id.clone()),
+            project: Some(thread.project.clone()),
+            chain: "ladder".into(),
+            digest: key,
+            session_id: None,
+            text,
+            options: vec![],
+            created_at: iso_string(now),
+        })?;
+        self.log(&format!("ladder: thread {id} raised to the chief"));
+        Ok(())
+    }
+
+    /// One sweep at a time: a call during a sweep waits for it.
+    pub async fn sweep(self: &Rc<Self>) {
+        let existing = self.inflight.borrow().clone();
+        let done = match existing {
+            Some(done) => done,
+            None => {
+                let this = Rc::clone(self);
+                let done = spawn_eager(async move {
+                    if let Err(error) = this.sweep_once().await {
+                        this.stopped.set(true);
+                        (this.deps.on_fatal)(&error);
+                    }
+                    *this.inflight.borrow_mut() = None;
+                });
+                if !done.is_done() {
+                    *self.inflight.borrow_mut() = Some(done.clone());
+                }
+                done
+            }
+        };
+        done.wait().await;
+    }
+
+    pub fn start(self: &Rc<Self>) {
+        let this = Rc::clone(self);
+        *self.timer.borrow_mut() = Some(tokio::task::spawn_local(async move {
+            loop {
+                this.sweep().await;
+                if this.stopped.get() {
+                    return;
+                }
+                tokio::time::sleep(Duration::from_millis(this.sweep_ms)).await;
+            }
+        }));
+    }
+
+    pub async fn stop(&self) {
+        self.stopped.set(true);
+        if let Some(handle) = self.timer.borrow_mut().take() {
+            handle.abort();
+        }
+        let pending = self.inflight.borrow().clone();
+        if let Some(done) = pending {
+            done.wait().await;
+        }
+    }
+}

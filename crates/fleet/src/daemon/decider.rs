@@ -165,6 +165,7 @@ fn prompt_with_budget(agent: &str, items: &[Item], budget: usize) -> String {
         format!("You are {agent}, deciding for the owner in one run, alone."),
         "Decide each item below with what fleet, your memory, Linear, GitHub and the code tell you. Read the fleet state with `fleet context`, or a truncated item whole with `fleet context --proposal <id>`, `fleet context --question <id>` or `fleet context --thread <id>`.".to_string(),
         "- a question: `fleet answer-question <id> --key <key>` or `--text <text>`;".to_string(),
+        "- a question from fleet (chain `ladder`): a thread went idle and a nudge and a fresh session did not restart it; act with `fleet thread handover <id> --step <text>` or `fleet thread resolve <id>`, then answer it, or answer it with what the thread needs (the answer is typed into its pane);".to_string(),
         "- a proposal: read its arguments, then `fleet approve <id>` or `fleet reject <id> --reason <wrong|unneeded|style|other> [--note <text>]`;".to_string(),
         "- an unknown effect: check its source, then `fleet settle <id> done` or `fleet settle <id> failed`;".to_string(),
         "- a kept worktree: the daemon could not clean up a resolved thread; fix the cause when it is safe (never drop uncommitted work or commits on no branch), then `fleet thread resolve <id>` to clean again.".to_string(),

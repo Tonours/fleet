@@ -24,6 +24,27 @@ pub struct SourceEvent {
     pub decision: Option<String>,
 }
 
+/// A thread's place on the idle ladder (migration 71): `since` is when its
+/// current idle episode began, none between episodes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LadderRow {
+    pub thread: String,
+    pub since: Option<String>,
+    pub step: i64,
+    pub step_at: Option<String>,
+    pub updated_at: String,
+}
+
+fn ladder_row(row: &Row<'_>) -> rusqlite::Result<LadderRow> {
+    Ok(LadderRow {
+        thread: row.get("thread")?,
+        since: row.get("since")?,
+        step: row.get("step")?,
+        step_at: row.get("step_at")?,
+        updated_at: row.get("updated_at")?,
+    })
+}
+
 fn subscription_row(row: &Row<'_>) -> rusqlite::Result<Subscription> {
     Ok(Subscription {
         thread: row.get("thread")?,
@@ -90,6 +111,75 @@ impl Storage {
             Ok(())
         })
     }
+    pub fn ladder_rows(&self) -> Result<Vec<LadderRow>, StorageError> {
+        self.with("read ladder", |conn| {
+            query_all(conn, "SELECT * FROM ladder ORDER BY thread", [], ladder_row)
+        })
+    }
+
+    /// Starts an idle episode at `at`, keeping the step of an earlier one.
+    pub fn ladder_begin(&self, thread: &str, at: &str) -> Result<(), StorageError> {
+        self.with("begin ladder episode", |conn| {
+            execute(
+                conn,
+                "INSERT INTO ladder (thread, since, step, updated_at) VALUES (?1, ?2, 0, ?2) ON CONFLICT(thread) DO UPDATE SET since = ?2, updated_at = ?2",
+                params![thread, at],
+            )?;
+            Ok(())
+        })
+    }
+
+    /// Ends an idle episode, keeping the step.
+    pub fn ladder_end(&self, thread: &str, at: &str) -> Result<(), StorageError> {
+        self.with("end ladder episode", |conn| {
+            execute(
+                conn,
+                "UPDATE ladder SET since = NULL, updated_at = ? WHERE thread = ? AND since IS NOT NULL",
+                params![at, thread],
+            )?;
+            Ok(())
+        })
+    }
+
+    /// Records that the ladder moved to `step` at `at`.
+    pub fn ladder_advance(&self, thread: &str, step: i64, at: &str) -> Result<(), StorageError> {
+        self.with("advance ladder", |conn| {
+            execute(
+                conn,
+                "UPDATE ladder SET step = ?, step_at = ?, updated_at = ? WHERE thread = ?",
+                params![step, at, at, thread],
+            )?;
+            Ok(())
+        })
+    }
+
+    /// Drops the rows of resolved threads and the rows idle-free since `before`.
+    pub fn ladder_prune(&self, before: &str) -> Result<usize, StorageError> {
+        self.with("prune ladder", |conn| {
+            execute(
+                conn,
+                "DELETE FROM ladder WHERE thread IN (SELECT id FROM threads WHERE state = 'resolved') OR (since IS NULL AND COALESCE(step_at, updated_at) < ?)",
+                params![before],
+            )
+        })
+    }
+
+    /// When the watchdog last recovered the thread, within the window from `since`.
+    pub fn watchdog_recovered_since(
+        &self,
+        thread: &str,
+        since: &str,
+    ) -> Result<Option<String>, StorageError> {
+        self.with("read watchdog recovery", |conn| {
+            query_value(
+                conn,
+                "SELECT max(created_at) FROM watchdog_reports WHERE thread = ? AND recovery = 1 AND created_at >= ?",
+                params![thread, since],
+            )
+            .map(Option::flatten)
+        })
+    }
+
     pub fn watchdog_held(&self, thread: &str) -> Result<bool, StorageError> {
         self.with("read watchdog breaker", |conn| {
             let questions=query_all(conn, "SELECT * FROM questions WHERE rowid IN (SELECT max(rowid) FROM questions WHERE from_thread = ? AND chain LIKE 'breaker:%' GROUP BY chain)", params![thread], question_row)?;

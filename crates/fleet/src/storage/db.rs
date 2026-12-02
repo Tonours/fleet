@@ -1489,7 +1489,7 @@ const REVIEW_SELECT: &str = "SELECT id, repo, number, head, url, title, author, 
 
 /// The migrations, 1 to 23 verbatim from `src/storage/db.ts`; migration `n` takes the
 /// database from `user_version` `n - 1` to `n`.
-pub const MIGRATIONS: [&str; 70] = [
+pub const MIGRATIONS: [&str; 71] = [
     r##"CREATE TABLE daemon_runs (
 		id INTEGER PRIMARY KEY AUTOINCREMENT,
 		pid INTEGER NOT NULL,
@@ -2540,6 +2540,7 @@ ALTER TABLE sessions ADD COLUMN stage TEXT CHECK (stage IN ('plan','implement','
 CREATE INDEX ticks_ended ON ticks (ended_at);"##,
     include_str!("db/thread_steps.sql"),
     "ALTER TABLE sessions ADD COLUMN mode TEXT;\nALTER TABLE sessions ADD COLUMN follow_up INTEGER NOT NULL DEFAULT 0;\nALTER TABLE sessions ADD COLUMN launch TEXT;",
+    "CREATE TABLE ladder (thread TEXT PRIMARY KEY REFERENCES threads(id), since TEXT, step INTEGER NOT NULL DEFAULT 0, step_at TEXT, updated_at TEXT NOT NULL);",
 ];
 
 /// A stored published verdict can be compared with the exact GitHub review it links.
@@ -8800,7 +8801,7 @@ impl Storage {
 
 #[path = "routing.rs"]
 mod routing;
-pub use routing::{SourceEvent, Subscription};
+pub use routing::{LadderRow, SourceEvent, Subscription};
 #[path = "ahead.rs"]
 mod ahead;
 #[path = "automations.rs"]

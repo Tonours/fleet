@@ -17,12 +17,13 @@ pub const AUTONOMY_LEVELS: [AutonomyLevel; 4] = [
     AutonomyLevel::Propose,
     AutonomyLevel::Act,
 ];
-pub const WAKE_RULES: [WakeRule; 5] = [
+pub const WAKE_RULES: [WakeRule; 6] = [
     WakeRule::ChecksFailed,
     WakeRule::ChecksPassed,
     WakeRule::ReviewCommented,
     WakeRule::QuestionAnswered,
     WakeRule::Worker,
+    WakeRule::IdleLadder,
 ];
 
 /// `NAME_PATTERN`: `^[a-z][a-z0-9-]*$`.
@@ -81,6 +82,7 @@ pub enum WakeRule {
     ReviewCommented,
     QuestionAnswered,
     Worker,
+    IdleLadder,
 }
 
 impl WakeRule {
@@ -91,6 +93,7 @@ impl WakeRule {
             Self::ReviewCommented => "review-commented",
             Self::QuestionAnswered => "question-answered",
             Self::Worker => "worker",
+            Self::IdleLadder => "idle-ladder",
         }
     }
 }
@@ -353,6 +356,7 @@ pub struct Rules {
     pub review_commented: Option<bool>,
     pub question_answered: Option<bool>,
     pub worker: Option<bool>,
+    pub idle_ladder: Option<bool>,
 }
 
 impl Rules {
@@ -363,6 +367,7 @@ impl Rules {
             WakeRule::ReviewCommented => self.review_commented,
             WakeRule::QuestionAnswered => self.question_answered,
             WakeRule::Worker => self.worker,
+            WakeRule::IdleLadder => self.idle_ladder,
         }
     }
 
@@ -373,6 +378,7 @@ impl Rules {
             WakeRule::ReviewCommented => &mut self.review_commented,
             WakeRule::QuestionAnswered => &mut self.question_answered,
             WakeRule::Worker => &mut self.worker,
+            WakeRule::IdleLadder => &mut self.idle_ladder,
         };
         *slot = Some(value);
     }

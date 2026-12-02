@@ -39,6 +39,7 @@ pub(super) fn delete_thread_rows(
         "watchdog_reports",
         "relays",
         "deferred_handovers",
+        "ladder",
     ] {
         run(&format!("DELETE FROM {table} WHERE thread IN ({gone})"))?;
     }

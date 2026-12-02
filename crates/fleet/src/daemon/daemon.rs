@@ -989,6 +989,7 @@ pub struct Daemon {
     callees: Rc<super::callees::Callees>,
     effects: Rc<super::effects::Effects>,
     interruptions: Rc<super::interruptions::Interruptions>,
+    ladder: Rc<super::ladder::Ladder>,
     routine_watch: Option<Rc<super::routines::RoutineWatch>>,
     tokens: Rc<super::tokens::Tokens>,
     /// The chief's exchange first, then each specialist's.
@@ -1898,6 +1899,44 @@ pub async fn start_daemon(options: DaemonOptions) -> Result<Daemon, StartupError
         storage: Rc::clone(&storage),
         herdr: herdr.clone(),
         pane_state: Rc::clone(&pane_state),
+        log: Rc::clone(&log),
+        on_fatal: Rc::clone(&on_fatal),
+        sweep_ms: options.interrupt_sweep_ms,
+        now: None,
+    });
+    let ladder = super::ladder::create_ladder(super::ladder::LadderDeps {
+        storage: Rc::clone(&storage),
+        pane_state: Rc::clone(&pane_state),
+        prompt: {
+            let panes = Rc::clone(&panes);
+            Rc::new(move |id: String, text: String| {
+                let panes = Rc::clone(&panes);
+                Box::pin(async move { Panes::prompt(&panes, &id, &text, 30_000, false).await })
+            })
+        },
+        handover: {
+            let threads = Rc::clone(&threads);
+            Rc::new(move |id: String, step: String| {
+                let threads = Rc::clone(&threads);
+                Box::pin(async move {
+                    threads
+                        .handover_now(&Caller::Owner, Some(&json!({"id": id, "step": step})))
+                        .await
+                        .map(|_| ())
+                })
+            })
+        },
+        rule_on: {
+            let catalog = fleet.projects.clone();
+            Rc::new(move |project: &str| {
+                catalog.get(project).is_some_and(|project| {
+                    crate::config::schema::wake_rule_enabled(
+                        &project,
+                        crate::config::schema::WakeRule::IdleLadder,
+                    )
+                })
+            })
+        },
         log: Rc::clone(&log),
         on_fatal: Rc::clone(&on_fatal),
         sweep_ms: options.interrupt_sweep_ms,
@@ -3774,6 +3813,7 @@ pub async fn start_daemon(options: DaemonOptions) -> Result<Daemon, StartupError
     effects_slot.set(Rc::clone(&effects));
     effects.dispatch();
     interruptions.start();
+    ladder.start();
     let routine_watch = config.sources.routines.as_ref().map(|_| {
         let watch = super::routines::create_routine_watch(super::routines::RoutineWatchOptions {
             storage: Rc::clone(&storage),
@@ -4076,6 +4116,7 @@ pub async fn start_daemon(options: DaemonOptions) -> Result<Daemon, StartupError
         callees,
         effects,
         interruptions,
+        ladder,
         routine_watch,
         tokens,
         exchanges,
@@ -4172,6 +4213,8 @@ impl Daemon {
         let effects_stopped = spawn_eager(async move { effects.stop().await });
         let interruptions = Rc::clone(&self.interruptions);
         let interruptions_stopped = spawn_eager(async move { interruptions.stop().await });
+        let ladder = Rc::clone(&self.ladder);
+        let ladder_stopped = spawn_eager(async move { ladder.stop().await });
         let routine_watch_stopped = self
             .routine_watch
             .clone()
@@ -4237,6 +4280,7 @@ impl Daemon {
             callees_stopped,
             effects_stopped,
             interruptions_stopped,
+            ladder_stopped,
             tokens_stopped,
             exchange_stopped,
             briefs_stopped,

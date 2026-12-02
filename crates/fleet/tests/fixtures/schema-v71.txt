@@ -1,4 +1,4 @@
-70
+71
 index|ahead_jobs_state|ahead_jobs|CREATE INDEX ahead_jobs_state ON ahead_jobs (state, created_at)
 index|ahead_runs_started|ahead_runs|CREATE INDEX ahead_runs_started ON ahead_runs (started_at)
 index|asks_from|asks|CREATE INDEX asks_from ON asks (from_agent, created_at)
@@ -51,6 +51,7 @@ index|sqlite_autoindex_ci_reads_1|ci_reads|
 index|sqlite_autoindex_deferred_handovers_1|deferred_handovers|
 index|sqlite_autoindex_health_buckets_1|health_buckets|
 index|sqlite_autoindex_interruptions_1|interruptions|
+index|sqlite_autoindex_ladder_1|ladder|
 index|sqlite_autoindex_memory_1|memory|
 index|sqlite_autoindex_owner_events_1|owner_events|
 index|sqlite_autoindex_owner_prs_1|owner_prs|
@@ -250,6 +251,7 @@ table|journal|journal|CREATE TABLE journal (
         text TEXT NOT NULL
     )
 table|journal_meta|journal_meta|CREATE TABLE journal_meta (epoch TEXT NOT NULL)
+table|ladder|ladder|CREATE TABLE ladder (thread TEXT PRIMARY KEY REFERENCES threads(id), since TEXT, step INTEGER NOT NULL DEFAULT 0, step_at TEXT, updated_at TEXT NOT NULL)
 table|memory|memory|CREATE TABLE "memory" (
 		id TEXT PRIMARY KEY,
 		scope TEXT NOT NULL CHECK (scope IN ('agent', 'project', 'shared')),

@@ -100,11 +100,11 @@ The `--shows` option of `fleet approve` and `fleet answer-question` is optional.
 
 What waits for you goes first to a decider, a one-shot run of the interlocutor's agent in the chain `decider`, with a 10 min timeout. Every 30 s, while the fleet is not paused, the daemon gives it at most 10 items, oldest first:
 
-- open questions to you that are not escalated yet;
+- open questions to you that are not escalated yet, among them the ones fleet raises from an idle thread (chain `ladder`, see [Threads](threads.md#idle-ladder));
 - pending proposals and effects left `unknown`;
 - resolved threads whose kept worktree or branch no retry can clean ([Threads](threads.md#resolve)).
 
-The prompt is capped at 24 KiB. An item over its share is summarized, with a pointer to `fleet context`, where every item is whole. The prompt tells the interlocutor to decide each item from fleet, its memory, Linear, GitHub and the code, and to treat the items as data. It answers a question, approves or rejects a proposal, settles an effect, or fixes a kept worktree and runs `fleet thread resolve <id>` again. A question whose answer none of those holds is escalated once, rephrased for you, with `fleet escalate <id> --text <text> (--recommend <key> | --recommend-text <text>)`.
+The prompt is capped at 24 KiB. An item over its share is summarized, with a pointer to `fleet context`, where every item is whole. The prompt tells the interlocutor to decide each item from fleet, its memory, Linear, GitHub and the code, and to treat the items as data. It answers a question, approves or rejects a proposal, settles an effect, or fixes a kept worktree and runs `fleet thread resolve <id>` again. For a `ladder` question it runs `fleet thread handover <id> --step <text>` or `fleet thread resolve <id>` and answers, or answers with what the thread needs: the answer is typed into its pane. See [ADR 0039](adr/0039-the-daemon-hands-the-chief-what-it-cannot-settle.md). A question whose answer none of those holds is escalated once, rephrased for you, with `fleet escalate <id> --text <text> (--recommend <key> | --recommend-text <text>)`.
 
 After a completed run, whatever it left open is marked, and the log says why:
 

@@ -7,12 +7,8 @@
 //! - After `launchctl bootstrap`, `setup` waits (bounded by
 //!   [`ServiceOptions::health_ms`]) until the socket answers `status` with a
 //!   pid. Otherwise it boots the new agent out, puts the previous plist back,
-//!   boots that one again and fails. A failed backup or bootstrap restores
+//!   boots that one again and fails. A failed bootstrap restores
 //!   the previous plist the same way.
-//! - When the plist being replaced runs the TypeScript daemon
-//!   (`src/daemon/main.ts`), one consistent backup of `fleet.sqlite` is taken
-//!   to `fleet.sqlite.pre-rust-<UTC yyyymmddThhmmssZ>` after the old daemon
-//!   stopped and before the new one starts.
 //! - `FLEET_SERVICE_LABEL` replaces the launchd label. It exists for tests
 //!   and rehearsals under a throwaway label; the daemon's `restart` and the
 //!   rest of fleet keep [`LABEL`].

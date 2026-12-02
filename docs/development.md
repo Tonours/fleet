@@ -31,7 +31,7 @@ You work in one crate, `crates/fleet`. The entrypoints are in `src/bin/`; the da
 | `control/` | The `fleet control` cockpit: tabs, journal, activity series and deciding with a `seen` token. |
 | `service/setup.rs`, `paths.rs` | Setup, activation, updates, launchd and default paths. |
 
-`plugin/fleet.sh` and `herdr-plugin.toml` connect that build to herdr. `app/mods/fleet` is the herdr app mod, which keeps only the spaces view. `src/service/main.ts` is the compatibility launcher for old TypeScript installations.
+`plugin/fleet.sh` and `herdr-plugin.toml` connect that build to herdr. `app/mods/fleet` is the herdr app mod, which keeps only the spaces view.
 
 ### Enforcement boundaries
 
@@ -102,16 +102,6 @@ invalid owner channels. For older leftover fixtures, verify the installed fake,
 recorded PID and start identity, and absence of an active test owner or open
 handles before cleanup. Leave active or ambiguous roots alone; never delete all
 `/tmp/fleet-*` directories by age.
-
-## Parity with the TypeScript build
-
-```sh
-node scripts/parity-e2e.mjs [--target rust|ts] [--verify <dir>] [--only <names>] [--keep]
-```
-
-It runs the black-box e2e suite of a `fleet-verify` checkout (`../fleet-verify` by default) against this build, or against the TypeScript build it replaced with `--target ts` (which also needs corepack and pnpm). It ends with a round trip of one database between the two.
-
-`scripts/rehearse-launchd.sh <tree> <TypeScript checkout>` rehearses the switch from a TypeScript launchd agent, under a test label, in a temporary home.
 
 ## herdr smoke test
 

@@ -135,10 +135,6 @@ Inventory and retain these as one rollback generation, recording the resolved pa
 
 Rehearse on a populated scratch copy of the previous schema with the previous generation's binaries and plugin, its enabled watchdog included. Stop the relevant jobs and readers, make the online backup, activate the new complete generation, and verify `status`, the board, metrics, session and wake continuity and the new watchdog. Then stop the new jobs and restore the backup with its matching previous binaries, plugin and plists before restarting the previously enabled jobs. Move the failed database and its sidecars aside together before restoring, and never replay a failed generation's WAL over the restored main file. Verify the same sessions and wakes with the old readers. Repeat the paired procedure in production only after the rehearsal succeeds, and record the actual backup paths.
 
-### Upgrade from the TypeScript fleet
-
-When the plist it replaces ran the TypeScript daemon, setup first copies the database with SQLite's online backup to `<data dir>/fleet.sqlite.pre-rust-<UTC timestamp>`, once the old daemon stopped.
-
 ### Remove
 
 `fleet: remove service` (or `bin/fleet-service remove`) unloads the agent and deletes the plist. Configuration and data stay.

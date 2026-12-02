@@ -9,7 +9,6 @@ use super::setup::{
 use crate::config::schema::FleetConfig;
 use crate::harness::run::read_command;
 use crate::json::js_number;
-use crate::time::now_ms;
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::fs;
@@ -21,9 +20,6 @@ use tokio::time::sleep;
 
 const SETTLE_POLL_MS: u64 = 100;
 const HEALTH_POLL_MS: u64 = 100;
-/// What an old install's plist ran; its presence means the TS daemon is
-/// being replaced.
-const TS_DAEMON: &str = "src/daemon/main.ts";
 
 fn installed_node(previous_plist: &str) -> Option<PathBuf> {
     let plist = plist::Value::from_reader_xml(previous_plist.as_bytes()).ok()?;
@@ -225,43 +221,6 @@ async fn stop_if_loaded(options: &ServiceOptions) -> Outcome<()> {
     Ok(())
 }
 
-/// One consistent copy of `fleet.sqlite` taken while no daemon runs.
-fn back_up_database(options: &ServiceOptions) -> Outcome<()> {
-    let database = options.data_dir.join("fleet.sqlite");
-    if !database.exists() {
-        return Ok(());
-    }
-    let stamp = jiff::Timestamp::from_millisecond(now_ms())
-        .map(|at| at.strftime("%Y%m%dT%H%M%SZ").to_string())
-        .unwrap_or_default();
-    let backup = options
-        .data_dir
-        .join(format!("fleet.sqlite.pre-rust-{stamp}"));
-    let failed = |error: String| {
-        ServiceError::Setup(format!(
-            "fleet setup: cannot back up {} to {}: {error}",
-            database.display(),
-            backup.display()
-        ))
-    };
-    let copy = || -> rusqlite::Result<()> {
-        let source = rusqlite::Connection::open(&database)?;
-        let mut target = rusqlite::Connection::open(&backup)?;
-        rusqlite::backup::Backup::new(&source, &mut target)?.run_to_completion(
-            64,
-            Duration::from_millis(20),
-            None,
-        )
-    };
-    copy().map_err(|error| failed(error.to_string()))?;
-    options.say(&format!(
-        "backed up {} to {}",
-        database.display(),
-        backup.display()
-    ));
-    Ok(())
-}
-
 /// Wait until the socket answers `status` with the LaunchAgent's PID.
 async fn answers(options: &ServiceOptions, socket: &Path) -> bool {
     let deadline = Instant::now() + Duration::from_millis(options.health_ms);
@@ -284,28 +243,19 @@ async fn answers(options: &ServiceOptions, socket: &Path) -> bool {
     }
 }
 
-/// A missing executable or legacy TypeScript entry point would fail on restart.
+/// A missing executable would fail on restart.
 fn missing_program_path(plist: &str) -> Option<String> {
     let plist = plist::Value::from_reader_xml(plist.as_bytes()).ok()?;
     let dict = plist.as_dictionary()?;
-    let arguments = dict
-        .get("ProgramArguments")
-        .and_then(plist::Value::as_array)
-        .map(Vec::as_slice)
-        .unwrap_or_default();
     let executable = dict
         .get("Program")
-        .or_else(|| arguments.first())?
+        .or_else(|| {
+            dict.get("ProgramArguments")
+                .and_then(plist::Value::as_array)
+                .and_then(|arguments| arguments.first())
+        })?
         .as_string()?;
-    let legacy_entry_points = arguments
-        .iter()
-        .skip(1)
-        .filter_map(plist::Value::as_string)
-        .filter(|path| path.ends_with(TS_DAEMON));
-    std::iter::once(executable)
-        .chain(legacy_entry_points)
-        .find(|path| path.starts_with('/') && !Path::new(path).exists())
-        .map(str::to_owned)
+    (executable.starts_with('/') && !Path::new(executable).exists()).then(|| executable.to_owned())
 }
 
 fn remove_plist(path: &Path) -> Outcome<()> {
@@ -747,16 +697,6 @@ pub(super) async fn setup_agent(
     if let Some(journal) = rollback.as_deref_mut()
         && journal.previous_pid.take().is_some()
         && let Err(error) = journal.save(options)
-    {
-        return Err(SetupFailure::after_restore(
-            error,
-            restore(options, previous.as_deref(), service.loaded, rollback).await,
-        ));
-    }
-    if previous
-        .as_deref()
-        .is_some_and(|text| text.contains(TS_DAEMON))
-        && let Err(error) = back_up_database(options)
     {
         return Err(SetupFailure::after_restore(
             error,

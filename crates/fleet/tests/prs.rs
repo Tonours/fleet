@@ -4472,7 +4472,7 @@ fn pagination_reads_two_pages_passes_cursor_and_ends_merged_prs() {
             "page 1 sends no after cursor: {args1:?}"
         );
         assert!(
-            args2.iter().any(|arg| *arg == "after=CUR-1"),
+            args2.contains(&"after=CUR-1"),
             "page 2 passes endCursor: {args2:?}"
         );
     });

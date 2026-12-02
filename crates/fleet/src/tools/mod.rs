@@ -1,3 +1,3 @@
-//! Port of `src/tools/`.
+//! The tool registry.
 
 pub mod registry;

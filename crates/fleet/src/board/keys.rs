@@ -107,6 +107,8 @@ pub struct ListScreen {
     pub below: Option<usize>,
 }
 
+// Deleted with `fleet control`: not worth boxing.
+#[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Prompt {
     /// Waiting for a reason key.

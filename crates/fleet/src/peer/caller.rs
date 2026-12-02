@@ -1,5 +1,4 @@
-//! Port of `src/peer/caller.ts`: who is behind a socket connection, from the
-//! peer pid and its ancestry.
+//! Who is behind a socket connection, from the peer pid and its ancestry.
 
 use super::native::ProcessInfo;
 use std::collections::HashSet;

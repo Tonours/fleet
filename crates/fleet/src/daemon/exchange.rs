@@ -1,7 +1,6 @@
-//! Port of `src/daemon/exchange.ts`: the interlocutor (chief-of-staff) pane
-//! session, its handoff text, and the supervision that rotates it. A
-//! specialist's exchange (ADR 0024, amended) runs the same supervision under
-//! its own name, with its own handoff.
+//! The interlocutor (chief-of-staff) pane session, its handoff text, and the
+//! supervision that rotates it. A specialist's exchange (ADR 0024, amended)
+//! runs the same supervision under its own name, with its own handoff.
 //!
 //! Intentional differences: `fresh` and `ensure` take the busy flag
 //! synchronously at the call, as the TS does before its first `await`; the

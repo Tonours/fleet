@@ -1,9 +1,8 @@
 use super::*;
 use crate::config::schema::{WorktreePolicy, env_name};
-use std::ffi::{CString, OsStr};
+use std::ffi::CString;
 use std::io::{Error, ErrorKind};
 use std::os::fd::{AsRawFd, FromRawFd};
-use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::PathBuf;
 
@@ -151,7 +150,9 @@ fn publish_env(stage: &fs::File, dir: &fs::File, name: &str, bytes: &[u8]) -> st
 
 #[cfg(target_os = "macos")]
 pub(super) fn contains_mount(root: &Path) -> bool {
+    use std::ffi::OsStr;
     use std::mem::{MaybeUninit, size_of};
+    use std::os::unix::ffi::OsStrExt;
 
     let count = unsafe { libc::getfsstat(std::ptr::null_mut(), 0, libc::MNT_NOWAIT) };
     if !(1..=4096).contains(&count) {

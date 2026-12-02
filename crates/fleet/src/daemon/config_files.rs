@@ -1,5 +1,5 @@
-//! Port of `src/daemon/config-files.ts`: reading, replacing and removing
-//! configuration files, directly for the owner or as a proposal.
+//! Reading, replacing and removing configuration files, directly for the owner
+//! or as a proposal.
 
 mod schedule;
 

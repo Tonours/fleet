@@ -1,4 +1,4 @@
-//! Port of `src/host/alive.ts`.
+//! Whether a process is alive.
 
 use crate::peer::native;
 

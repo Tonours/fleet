@@ -1,4 +1,4 @@
-//! Port of `src/board/style.ts`: tones, display columns, cutting and painting.
+//! Tones, display columns, cutting and painting.
 //!
 //! Differences: widths and limits are `i64` where the TS arithmetic can go
 //! negative (a cut to `free - GAP` columns); `tone` returns a [`Part`]. The

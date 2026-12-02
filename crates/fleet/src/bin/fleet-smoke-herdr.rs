@@ -1,5 +1,4 @@
-//! Port of `scripts/smoke-herdr.ts`: smoke the daemon against a real herdr
-//! session, through the eight scenarios of the TS script.
+//! Smoke the daemon against a real herdr session, through eight scenarios.
 
 use fleet::args::parse_string_options;
 use fleet::config::schema::{HarnessKind, HarnessProfile};
@@ -513,7 +512,7 @@ fn describe_prompt(result: &PanePromptResult) -> String {
     }
 }
 
-/// The scenarios of the TS script; true when none failed.
+/// The smoke scenarios; true when none failed.
 async fn run_scenarios(
     session: &str,
     kind: HarnessKind,

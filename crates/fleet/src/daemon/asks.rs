@@ -1,5 +1,4 @@
-//! Port of `src/daemon/asks.ts`: agent-to-agent asks, owner questions and the
-//! `context` view.
+//! Agent-to-agent asks, owner questions and the `context` view.
 //!
 //! Differences: `ask` and `ask_thread` are `async fn` (the synchronous prefix
 //! of the TS runs on the first poll); `now` is a clock seam standing for the

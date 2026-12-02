@@ -1,5 +1,5 @@
-//! Port of `src/daemon/proposals.ts`: proposals of effects and memory,
-//! the owner's decisions and the digest that makes a repeat a no-op.
+//! Proposals of effects and memory, the owner's decisions and the digest that
+//! makes a repeat a no-op.
 //!
 //! Differences: the clock is a seam (`now`); `appliers` return a
 //! [`CallResult`] so an applier can throw a `RangeError`; the date check of

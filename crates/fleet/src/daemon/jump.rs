@@ -1,4 +1,4 @@
-//! Port of `src/daemon/jump.ts`: focus the pane session that needs the owner.
+//! Focus the pane session that needs the owner.
 
 use super::asks::{optional_text, record};
 use super::panes::{PaneStateFn, PaneStatus};

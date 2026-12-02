@@ -1,6 +1,5 @@
-//! Port of `src/config/schema.ts`. The zod schemas become hand-written
-//! validators over `serde_json::Value` that report the same issue paths and
-//! messages, in the same order (shape keys first, unrecognized keys last).
+//! Hand-written validators over `serde_json::Value`. Each reports its issues
+//! by path, shape keys first and unrecognized keys last.
 
 use super::cron::parse_cron;
 use super::superagent::SuperagentConfig;

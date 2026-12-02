@@ -1,5 +1,5 @@
-//! Port of `src/harness/transcripts.ts`: the context size of a harness
-//! session, read from the tail of its newest transcript.
+//! The context size of a harness session, read from the tail of its newest
+//! transcript.
 //!
 //! Intentional differences from the TS: the functions are synchronous (plain
 //! `std::fs`, bounded to 16 MiB per transcript); the daemon calls them

@@ -15282,7 +15282,7 @@ fi
                 .join(" ")
                 .leak();
             assert!(long.len() > 3000);
-            let (rig, _chief) = chief_rig_on(Some(interlocutor()), says(&long), true, None);
+            let (rig, _chief) = chief_rig_on(Some(interlocutor()), says(long), true, None);
             rig.queue(
                 "conversations.history",
                 &json!({ "ok": true, "messages": [] }).to_string(),

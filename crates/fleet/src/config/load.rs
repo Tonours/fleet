@@ -1,6 +1,5 @@
-//! Port of `src/config/load.ts`: `fleet.toml`, `agents/*.md`,
-//! `projects/*.md` and `automations/*.md` into a [`FleetConfig`], every
-//! refusal as one message.
+//! `fleet.toml`, `agents/*.md`, `projects/*.md` and `automations/*.md` into a
+//! [`FleetConfig`], every refusal as one message.
 //!
 //! Intentional difference from the TS: TOML and YAML syntax errors carry the
 //! Rust parsers' text after the same `invalid TOML: ` / `invalid YAML: `

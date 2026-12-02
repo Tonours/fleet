@@ -1,4 +1,4 @@
-//! Port of `src/cli/main.ts`: the `fleet` command.
+//! The `fleet` command.
 
 use fleet::cli::run::{Output, run};
 use fleet::daemon::shows::hook_reply;

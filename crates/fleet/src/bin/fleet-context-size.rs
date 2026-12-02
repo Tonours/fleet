@@ -1,4 +1,5 @@
-//! Port of `scripts/context-size.ts`.
+//! `fleet-context-size`: the context size of each harness session, read from
+//! its transcripts.
 //!
 //! Intentional difference: `--since` accepts the ISO 8601 forms `Date.parse`
 //! reads (`YYYY`, `YYYY-MM`, `YYYY-MM-DD` as UTC; date-time with an offset or

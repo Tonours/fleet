@@ -1699,7 +1699,7 @@ fn refuses_live_linear_and_slack_reviews_without_their_skills() {
         errors_of(
             &write_fleet(linear_fleet(
                 format!("{base}[slack]\nowner = \"U01ABC\"\n"),
-                &[repo.clone()],
+                std::slice::from_ref(&repo),
             ))
             .config_dir(),
         ),

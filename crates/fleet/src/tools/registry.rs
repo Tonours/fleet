@@ -1,4 +1,4 @@
-//! Port of `src/tools/registry.ts`: what a tool is to the daemon.
+//! What a tool is to the daemon.
 //!
 //! The TS tool methods are `async`; here they return boxed local futures
 //! (the daemon is single-threaded, so no `Send`), and a thrown `Error` is a

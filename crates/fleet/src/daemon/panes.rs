@@ -1,5 +1,5 @@
-//! Port of `src/daemon/panes.ts`: pane sessions, interactive agents run in
-//! herdr panes whose shell the daemon identifies, tracks and reaps.
+//! Pane sessions, interactive agents run in herdr panes whose shell the daemon
+//! identifies, tracks and reaps.
 
 use super::socket::{CallError, CallResult, LocalFuture};
 use super::tasks::{Done, spawn_eager};

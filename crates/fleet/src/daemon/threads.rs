@@ -5560,7 +5560,7 @@ impl Threads {
             // the intake project; a coordinator start is the ticket's own.
             let Some(record) = self
                 .storage
-                .ticket_by_identifier(&identifier)?
+                .ticket_by_identifier(identifier)?
                 .filter(|record| specialist.is_some() || record.project == project)
             else {
                 return Err(no_approval());
@@ -5734,6 +5734,7 @@ impl Threads {
     /// per `mode` stops (`Check`, `None`), or records and launches it. Every
     /// check of a direct start runs in each mode; `Item` also asks
     /// `replayed` again, with no await before the insert.
+    #[allow(clippy::too_many_arguments)]
     async fn start_as(
         self: &Rc<Self>,
         created_by: String,

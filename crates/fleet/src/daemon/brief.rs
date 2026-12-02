@@ -1,5 +1,5 @@
-//! Port of `src/daemon/brief.ts`: the brief of what changed while the owner
-//! was away, and its synthesis by the interlocutor.
+//! The brief of what changed while the owner was away, and its synthesis by the
+//! interlocutor.
 
 use super::daemon::{DaemonOneShotResult, OneShotRequest, outcome_name};
 use super::exchange::INTERLOCUTOR;

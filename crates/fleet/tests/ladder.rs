@@ -465,7 +465,6 @@ fn raises_one_report_question_for_an_idle_discussion_with_a_report_at_30_minutes
         let questions = rig.storage.decider_questions(10).expect("questions");
         assert_eq!(questions.len(), 1);
         let asked = &questions[0];
-        assert_eq!(asked.id.starts_with("qreport-d1-"), true);
         assert_eq!(asked.escalated_at, None);
         assert_eq!(asked.from, QuestionFrom::Thread("d1".to_string()));
         assert!(asked.id.starts_with("qreport-d1-"));

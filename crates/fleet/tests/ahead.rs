@@ -4,12 +4,14 @@ mod platform;
 
 use common::support::run;
 use fleet::daemon::ahead_processes::ShadowProcesses;
+#[cfg(target_os = "macos")]
 use fleet::daemon::ahead_sandbox::{Sandbox, credential_paths, entry_bytes};
 use fleet::harness::command::Outcome;
 use fleet::harness::run::AbortSignal;
 use fleet::peer::native::LibcNative;
 use fleet::storage::db::Storage;
 use std::fs;
+#[cfg(target_os = "macos")]
 use std::path::Path;
 use std::rc::Rc;
 

@@ -1,5 +1,5 @@
-//! Port of `src/herdr/cli.ts`: the `herdr` command line behind async
-//! methods, with herdr's own errors passed through.
+//! The `herdr` command line behind async methods, with herdr's own errors
+//! passed through.
 //!
 //! [`HerdrOptions::env`] adds variables to the inherited environment of every call.
 

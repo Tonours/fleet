@@ -1,5 +1,4 @@
-//! Port of `src/client.ts`: one newline-JSON request over a unix socket
-//! (blocking `std` implementation).
+//! One newline-JSON request over a unix socket (blocking `std` implementation).
 
 use crate::errno;
 use serde_json::Value;

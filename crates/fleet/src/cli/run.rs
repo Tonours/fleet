@@ -1,4 +1,4 @@
-//! Port of `src/cli/run.ts`: the `fleet` command line.
+//! The `fleet` command line.
 //!
 //! The argument parser is the strict `node:util` `parseArgs` the TS uses
 //! (long options only, positionals allowed), with Node's messages. The

@@ -1,5 +1,5 @@
-//! Port of `src/daemon/ticks.ts`: schedule triggers become ticks, ticks run
-//! as one-shots, and a breaker stops an agent that keeps failing.
+//! Schedule triggers become ticks, ticks run as one-shots, and a breaker stops
+//! an agent that keeps failing.
 //!
 //! Differences: wall-clock conversion uses `jiff` instead of `Intl`; `now`
 //! is a clock seam; `evaluate` and `start` return the storage error a

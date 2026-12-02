@@ -1,4 +1,4 @@
-//! Port of `src/daemon/main.ts`.
+//! `fleet-daemon`: starts the daemon in the foreground.
 //!
 //! Difference: only storage errors are fatal in the Rust daemon, and a panic
 //! logs `fatal: <message>` (no stack) and exits 1 as the uncaught exception

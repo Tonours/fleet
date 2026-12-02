@@ -1,5 +1,5 @@
-//! Port of `src/host/idle.ts`: the idle time of the machine, the smallest of
-//! what each configured command reports.
+//! The idle time of the machine, the smallest of what each configured command
+//! reports.
 
 use crate::exec::join_all;
 use crate::harness::run::read_command;

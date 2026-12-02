@@ -1,6 +1,5 @@
-//! Port of `src/daemon/interruptions.ts`: notifies the owner once of what
-//! needs them, a question escalated to them and a ready PR, and tracks since
-//! when each pane is blocked for the board.
+//! Notifies the owner once of what needs them, a question escalated to them and
+//! a ready PR, and tracks since when each pane is blocked for the board.
 
 use super::notification_groups::{event_subject, question_subject};
 use super::panes::{PaneStateFn, PaneStatus};

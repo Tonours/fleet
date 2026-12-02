@@ -1,5 +1,5 @@
-//! Port of `src/harness/run.ts`: run a harness one-shot and keep track of
-//! its whole process tree so a timeout, an abort or a stop kills all of it.
+//! Run a harness one-shot and keep track of its whole process tree so a
+//! timeout, an abort or a stop kills all of it.
 //!
 //! Requirements the TS did not have to state: [`ProcessScanner`] spawns its
 //! timer with `tokio::task::spawn_local`, so it must be used inside a

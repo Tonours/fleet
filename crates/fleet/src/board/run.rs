@@ -1,5 +1,4 @@
-//! Port of `src/board/run.ts` (and `main.ts`): the fetching, the one-shot
-//! prints and the interactive loop.
+//! The fetching, the one-shot prints and the interactive loop.
 //!
 //! Differences: the loop is gone (`fleet control` drives the screen); Node
 //! emitters become the listener methods of [`BoardInput`] and

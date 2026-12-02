@@ -124,7 +124,7 @@ Also yours, with their own enforcement (`slack-and-sources.md`):
 
 Approving, rejecting, settling and answering are the owner's. The interlocutor (exchange or decider run) and the coordinators make them for the owner; from the owner's terminal you print the command instead.
 
-- `fleet answer-question <question-id> [--key <key>] [--text <text>] [--shows <line>]`. A plan review question only the owner answers.
+- `fleet answer-question <question-id> [--key <key>] [--text <text>] [--shows <line>] [--seen <token>]`. A plan review question only the owner answers.
 - `fleet approve <proposal-id> [--shows <line>]`, after reading its `args` in `fleet context`, not only its summary.
 - `fleet reject <proposal-id> --reason <wrong|unneeded|style|other> [--note <text>]`.
 - `fleet settle <proposal-id> <done|failed>` for an effect in `unknown`, once its real outcome is checked.

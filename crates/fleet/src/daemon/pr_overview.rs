@@ -1,7 +1,7 @@
 //! The owner's open PRs grouped by their next action, one list for every board client
 //! (`docs/board.md` § Pull requests). The PR pass stores what it read; each snapshot
 //! classifies it again with the threads and the announcement channel as they are then.
-use super::prs::{POLL_MS, SeenPr, branch_owner, pr_conflicting, pr_red};
+use super::prs::{POLL_MS, RequestedPr, SeenPr, branch_owner, pr_conflicting, pr_red};
 use super::slack::TECH_PR_WINDOW_MS as WINDOW_MS;
 use crate::storage::db::{Checkout, Followup, Storage, StorageError, TechPrScan};
 use crate::time::iso_string;
@@ -17,6 +17,9 @@ pub struct PrRead {
     /// GitHub's `issueCount`: more than `prs` holds when the search was cut.
     pub total: i64,
     pub prs: Vec<SeenPr>,
+    /// The PRs whose review is requested from the owner, oldest first; none when the
+    /// answer carried no such list.
+    pub requests: Option<Vec<RequestedPr>>,
     /// The watched `(repository slug lowercased, checkout dir)` pairs of that pass.
     pub watched: Vec<(String, String)>,
 }
@@ -355,5 +358,12 @@ pub fn overview_json(
         "read": read.prs.len(),
         "forYou": for_you,
         "groups": groups,
+        "requests": read.requests.as_ref().map(|requests| requests.iter().map(|pr| json!({
+            "repo": pr.repo,
+            "number": pr.number,
+            "title": pr.title,
+            "author": pr.author,
+            "createdAt": pr.created_at.map(iso_string),
+        })).collect::<Vec<_>>()),
     }))
 }

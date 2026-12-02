@@ -318,12 +318,18 @@ fn one_shot_json(shot: &OneShotRow) -> Value {
     })
 }
 
+/// Longest proposal args the snapshot carries, in characters.
+const ARGS_CHARS: usize = 4000;
+
 fn queued(page: Page<ProposalRecord>) -> Value {
     listed(
         page.items
             .iter()
             .map(|proposal| {
+                let args = format!("{:#}", proposal.args);
                 json!({
+                    "args": (args.chars().count() <= ARGS_CHARS).then_some(args),
+                    "project": proposal.project,
                     "id": proposal.id,
                     "agent": proposal.agent,
                     "tool": proposal.tool,
@@ -924,6 +930,7 @@ fn question_json(storage: &Storage, question: &QuestionRecord) -> Result<Value, 
         value["text"] = Value::String(escalation.clone());
     }
     value["asker"] = Value::String(storage.asker_label(&question.from)?);
+    value["seen"] = Value::String(question_seen(question));
     Ok(value)
 }
 
@@ -945,9 +952,7 @@ pub fn board_item(
         return Ok(json!({ "kind": "proposal", "proposal": to_json(&proposal) }));
     }
     if let Some(question) = storage.question(&id)? {
-        let mut drawn = question_json(storage, &question)?;
-        drawn["seen"] = Value::String(question_seen(&question));
-        return Ok(json!({ "kind": "question", "question": drawn }));
+        return Ok(json!({ "kind": "question", "question": question_json(storage, &question)? }));
     }
     Err(CallError::range(format!("unknown item {id}")))
 }

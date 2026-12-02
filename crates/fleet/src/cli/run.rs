@@ -79,7 +79,7 @@ pub const USAGE: &str = "usage: fleet <command>
   config remove <file>
   answer <ask-id> (--text <text> | --file <path>)
   question (--text <text> | --text-file <path>) [--option <key>=<label>]... [--coordinator] [--plan]
-  answer-question <question-id> [--key <key>] [--text <text>] [--shows <line>]
+  answer-question <question-id> [--key <key>] [--text <text>] [--shows <line>] [--seen <token>]
   answer-worker <question-id> [--key <key>] [--text <text>]
   escalate <question-id> --text <text> (--recommend <key> | --recommend-text <text>)
   withdraw-question <question-id>
@@ -401,6 +401,7 @@ fn command(name: &str) -> Option<Command> {
                 ("key", Kind::Text),
                 ("text", Kind::Text),
                 ("shows", Kind::Text),
+                ("seen", Kind::Text),
             ],
         ),
         "propose" => (
@@ -1104,6 +1105,7 @@ fn build(name: &str, positionals: &[String], values: &Values) -> Result<Call, Re
             insert_text(&mut params, values, "key");
             insert_text(&mut params, values, "text");
             insert_text(&mut params, values, "shows");
+            insert_text(&mut params, values, "seen");
             Ok(Call::new(name, Some(Value::Object(params))))
         }
         "escalate" => {

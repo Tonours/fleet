@@ -78,6 +78,12 @@ pub struct BoardProposal {
     pub tool: String,
     pub summary: String,
     pub expires_at: String,
+    #[serde(default)]
+    pub project: Option<String>,
+    /// The args as indented JSON; none when too long for the snapshot or from
+    /// a daemon that predates them.
+    #[serde(default)]
+    pub args: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -487,6 +493,20 @@ pub struct PrOverview {
     pub read: i64,
     pub for_you: i64,
     pub groups: Vec<PrGroup>,
+    /// The PRs whose review is requested from the owner; none from a daemon
+    /// that did not read them.
+    #[serde(default)]
+    pub requests: Option<Vec<RequestedPr>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RequestedPr {
+    pub repo: String,
+    pub number: i64,
+    pub title: String,
+    pub author: String,
+    pub created_at: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -581,8 +601,8 @@ pub struct Question {
     pub recommended: Option<String>,
     #[serde(default)]
     pub recommended_text: Option<String>,
-    /// The daemon's token for the question as `item` drew it, echoed by an
-    /// answer; absent from the snapshot and from a daemon that predates it.
+    /// The daemon's token for the question as it drew it, echoed by an
+    /// answer; absent from a daemon that predates it.
     #[serde(default)]
     pub seen: Option<String>,
 }

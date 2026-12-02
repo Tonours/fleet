@@ -51,7 +51,10 @@ const LIVE: [ThreadState; 4] = [
     ThreadState::Sleeping,
 ];
 
-const QUERY: &str = "query($q: String!, $after: String) { viewer { login } rateLimit { remaining resetAt } search(query: $q, type: ISSUE, first: 30, after: $after) { issueCount pageInfo { hasNextPage endCursor } nodes { ... on PullRequest { number url title isDraft mergeable createdAt mergeStateStatus reviewDecision isCrossRepository author { login } headRefName headRefOid repository { nameWithOwner viewerPermission } commits(last: 1) { nodes { commit { statusCheckRollup { state contexts(first: 100) { nodes { __typename ... on CheckRun { name conclusion } ... on StatusContext { context state } } } } } } } latestOpinionatedReviews(first: 100) { pageInfo { hasNextPage } nodes { id url state submittedAt commit { oid } authorAssociation author { __typename login } } } reviews(last: 30) { nodes { id url state body submittedAt commit { oid } authorAssociation author { __typename login } } } reviewThreads(first: 50) { pageInfo { hasNextPage } nodes { isResolved comments(first: 10) { pageInfo { hasNextPage } nodes { id url body authorAssociation pullRequestReview { id } author { __typename login } } } } } comments(last: 30) { nodes { id url body createdAt authorAssociation author { __typename login } } } } } } }";
+const QUERY: &str = "query($q: String!, $r: String!, $after: String) { viewer { login } requested: search(query: $r, type: ISSUE, first: 50) { nodes { ... on PullRequest { number title createdAt author { login } repository { nameWithOwner } } } } rateLimit { remaining resetAt } search(query: $q, type: ISSUE, first: 30, after: $after) { issueCount pageInfo { hasNextPage endCursor } nodes { ... on PullRequest { number url title isDraft mergeable createdAt mergeStateStatus reviewDecision isCrossRepository author { login } headRefName headRefOid repository { nameWithOwner viewerPermission } commits(last: 1) { nodes { commit { statusCheckRollup { state contexts(first: 100) { nodes { __typename ... on CheckRun { name conclusion } ... on StatusContext { context state } } } } } } } latestOpinionatedReviews(first: 100) { pageInfo { hasNextPage } nodes { id url state submittedAt commit { oid } authorAssociation author { __typename login } } } reviews(last: 30) { nodes { id url state body submittedAt commit { oid } authorAssociation author { __typename login } } } reviewThreads(first: 50) { pageInfo { hasNextPage } nodes { isResolved comments(first: 10) { pageInfo { hasNextPage } nodes { id url body authorAssociation pullRequestReview { id } author { __typename login } } } } } comments(last: 30) { nodes { id url body createdAt authorAssociation author { __typename login } } } } } } }";
+
+const REQUESTED: &str =
+    "r=is:pr is:open draft:false archived:false user-review-requested:@me sort:created-asc";
 
 static COMMENTS: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?s)<!--.*?-->").expect("valid pattern"));
@@ -120,11 +123,23 @@ pub struct SeenPr {
     pub writable: bool,
 }
 
+/// A PR whose review is requested from the owner.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RequestedPr {
+    pub repo: String,
+    pub number: i64,
+    pub title: String,
+    pub author: String,
+    pub created_at: Option<i64>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Search {
     pub viewer: String,
     pub total: i64,
     pub prs: Vec<SeenPr>,
+    /// None when the answer carried no list of requested reviews.
+    pub requests: Option<Vec<RequestedPr>>,
     pub raw_nodes: i64,
     pub has_next_page: bool,
     pub end_cursor: Option<String>,
@@ -437,6 +452,18 @@ fn parse_pr(node: &Value, viewer: &str) -> Option<SeenPr> {
     })
 }
 
+fn parse_requested(node: &Value) -> Option<RequestedPr> {
+    Some(RequestedPr {
+        repo: text_at(node, "/repository/nameWithOwner")?.to_string(),
+        number: node.get("number")?.as_i64()?,
+        title: clean_text(text_at(node, "/title").unwrap_or(""), ITEM_CHARS),
+        author: text_at(node, "/author/login")
+            .unwrap_or("ghost")
+            .to_string(),
+        created_at: text_at(node, "/createdAt").and_then(parse_ms),
+    })
+}
+
 pub fn parse_search(text: &str) -> Result<Search, String> {
     let value: Value = serde_json::from_str(text).map_err(|error| error.to_string())?;
     if let Some(errors) = value.get("errors").filter(|errors| !errors.is_null()) {
@@ -473,6 +500,10 @@ pub fn parse_search(text: &str) -> Result<Search, String> {
             .iter()
             .filter_map(|node| parse_pr(node, viewer))
             .collect(),
+        requests: value
+            .pointer("/data/requested/nodes")
+            .and_then(Value::as_array)
+            .map(|nodes| nodes.iter().filter_map(parse_requested).collect()),
         raw_nodes,
         has_next_page,
         end_cursor,
@@ -1360,7 +1391,9 @@ impl Prs {
             let query_arg = format!("query={QUERY}");
             let q_arg = format!("q={query}");
             let after_arg = after.as_deref().map(|cursor| format!("after={cursor}"));
-            let mut args = vec!["api", "graphql", "-f", &query_arg, "-f", &q_arg];
+            let mut args = vec![
+                "api", "graphql", "-f", &query_arg, "-f", &q_arg, "-f", REQUESTED,
+            ];
             if let Some(after_arg) = &after_arg {
                 args.push("-f");
                 args.push(after_arg);
@@ -1464,6 +1497,13 @@ impl Prs {
                         read_at: read_started_at,
                         total: search.total,
                         prs: search.prs.clone(),
+                        requests: search.requests.as_ref().map(|requests| {
+                            requests
+                                .iter()
+                                .filter(|pr| super::gh::in_orgs(&self.deps.orgs, &pr.repo))
+                                .cloned()
+                                .collect()
+                        }),
                         watched: watched
                             .iter()
                             .map(|known| (known.slug.clone(), known.dir.clone()))

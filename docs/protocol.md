@@ -86,7 +86,7 @@ version. Parameters below are required unless marked optional. Use the
 | `ahead-retry` | `owner` | `id` | `queued` job ID | `internal` |
 | `ahead-show` | `owner` | `id` | `job`, `runs`, `preview` | `internal` |
 | `answer` | `session` | `id`, `answer` | `recorded` and updated `ask` | `internal` |
-| `answer-question` | `owner` | `id`, at least one of `key` and `text`, optional `shows`, optional `seen` (the hash `item` returned; refused when the question changed since) | Updated question record | `internal` |
+| `answer-question` | `owner` | `id`, at least one of `key` and `text`, optional `shows`, optional `seen` (the hash `item` or `board` returned; refused when the question changed since) | Updated question record | `internal` |
 | `answer-worker` | `session` | `id`, at least one of `key` and `text` | Updated worker question record | `internal` |
 | `approve` | `owner` | `id`, optional `shows` and owner-only `via` (`cli` or `board`) | Updated proposal and any configuration apply status | `internal` |
 | `ask` | `session` | `to`, `request`, optional boolean `wait` | Ask record with its current status | `internal` |
@@ -94,7 +94,7 @@ version. Parameters below are required unless marked optional. Use the
 | `ask-thread` | `session` | `thread`, `request`, optional boolean `wait` | Ask record with its current status | `internal` |
 | `automation-acknowledge` | `owner` | `event` | `event`, `outcome` | `internal` |
 | `automation-list` | `owner` | None | `automations`, `orphanRuns` | `internal` |
-| `board` | `owner` | None | Daemon board snapshot read by `fleet topo`, `fleet topo --json` and the herdr spaces list; the handler further limits reads to the owner and chief-of-staff | `internal` |
+| `board` | `owner` | None | Daemon board snapshot read by `fleet topo`, `fleet topo --json` and the herdr app mod; the handler further limits reads to the owner and chief-of-staff | `internal` |
 | `config-put` | `any` | `file`, `content` | Configuration change or proposed change | `internal` |
 | `config-remove` | `any` | `file` | Configuration removal or proposed change | `internal` |
 | `config-show` | `owner` | `file` | `file`, `content`; the handler further limits reads to the owner and chief-of-staff | `internal` |

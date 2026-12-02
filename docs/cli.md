@@ -332,9 +332,9 @@ Without a name, prints the mode the daemon runs (`null` = the base config), `pen
 
 Focuses a pane in herdr. Without an argument: the pane of the oldest open question asked from a pane, else the first pane herdr reports `blocked`. With an id: that open pane session. A pane herdr no longer has is skipped.
 
-### fleet answer-question \<question-id\> [--key \<key\>] [--text \<text\>] [--shows \<line\>]
+### fleet answer-question \<question-id\> [--key \<key\>] [--text \<text\>] [--shows \<line\>] [--seen \<token\>]
 
-Answers a question with one of its option keys, a text, or both. `--shows` is optional; when given it must be the option's `shows` line, or the question's for a text alone: `--shows does not match question <id>, which shows: <line>` otherwise. A thread never answers its own question: `answer-question refused: question <id> is thread <thread>'s own; the owner or the interlocutor answers it`. The socket method also takes an optional `seen`, the token `fleet control` read with the item: a question that changed since is refused with `question <id> changed since you opened it; open it again` ([control.md](control.md)).
+Answers a question with one of its option keys, a text, or both. `--shows` is optional; when given it must be the option's `shows` line, or the question's for a text alone: `--shows does not match question <id>, which shows: <line>` otherwise. A thread never answers its own question: `answer-question refused: question <id> is thread <thread>'s own; the owner or the interlocutor answers it`. `--seen` is optional: the token `fleet control` reads with the item, or a question's `seen` in `fleet topo --json`. A question that changed since is refused with `question <id> changed since you opened it; open it again` ([control.md](control.md)).
 
 ### fleet approve \<proposal-id\> [--shows \<line\>]
 

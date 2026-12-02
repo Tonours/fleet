@@ -111,6 +111,8 @@ fn decision(snapshot: &Snapshot, decision: &Decision) -> Value {
                     && !look.is_empty()
                     && labels.insert(look)
             });
+        // Without the token a client has no reply to send.
+        out["seen"] = json!(question.seen.as_ref().filter(|_| faithful));
         out["options"] = if faithful {
             question
                 .options
@@ -131,6 +133,29 @@ fn decision(snapshot: &Snapshot, decision: &Decision) -> Value {
         );
     }
     out
+}
+
+/// What a proposal or unknown effect topic would do; null for another topic.
+fn proposal(snapshot: &Snapshot, topic: &Topic) -> Value {
+    let needs = &snapshot.needs_you;
+    let list = match topic.kind {
+        EntryKind::Proposal => &needs.proposals,
+        EntryKind::Unknown => &needs.unknown,
+        _ => return Value::Null,
+    };
+    let Some(proposal) = list.items.iter().find(|item| item.id == topic.id) else {
+        return Value::Null;
+    };
+    json!({
+        "summary": clean(&proposal.summary),
+        "tool": clean(&proposal.tool),
+        "agent": clean(&proposal.agent),
+        "project": proposal.project.as_deref().map(clean),
+        "expiresAt": proposal.expires_at,
+        // A client approves in place only what shows as written.
+        "args": (proposal.args.as_ref())
+            .filter(|args| !SUSPECT.is_match(args) && !SUSPECT.is_match(&proposal.summary)),
+    })
 }
 
 /// A thread of a topic, for the board view's cards.
@@ -320,6 +345,7 @@ pub fn board_json(snapshot: &Snapshot, home: Option<&str>) -> Result<Value, Stri
                         "excerpt": topic.excerpt,
                         "sessions": topic.panes.iter().map(|pane| pane.session.clone()).collect::<Vec<_>>(),
                         "decisions": topic.decisions.iter().map(|item| decision(snapshot, item)).collect::<Vec<_>>(),
+                        "proposal": proposal(snapshot, topic),
                         "members": topic.members.iter().map(|item| member(snapshot, item)).collect::<Vec<_>>(),
                         "ciHistory": topic.members.iter().flat_map(|member| member.thread.ci_history.iter()
                             .map(|incident| clean(&incident.timeline(&snapshot.at)))).collect::<Vec<_>>(),
@@ -462,6 +488,13 @@ fn pr_json(snapshot: &Snapshot, prs: &PrOverview, now: i64) -> Value {
         "read": prs.read,
         "forYou": prs.for_you,
         "notes": pr_notes(snapshot, prs, now),
+        "requests": prs.requests.as_ref().map(|requests| requests.iter().map(|pr| json!({
+            "repo": clean(&pr.repo),
+            "number": pr.number,
+            "title": clean(&pr.title),
+            "author": clean(&pr.author),
+            "createdAt": pr.created_at,
+        })).collect::<Vec<_>>()),
         "groups": prs.groups.iter().map(|group| json!({
             "key": clean(&group.key),
             "title": clean(&group.title),

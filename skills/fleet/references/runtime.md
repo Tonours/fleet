@@ -24,7 +24,7 @@ With `runtime = "hc"`, herdr-core provides the terminals and the herdr app displ
 ## Update (owner)
 
 - Plugin install: the action `fleet: update` (`herdr plugin action invoke fleet-update --plugin fleet`).
-- Install without herdr: `fleet-service update` or the mod's **Update** button. A clone with local changes is refused; a failed build returns the clone to its commit.
+- Install without herdr: `fleet-service update`. A clone with local changes is refused; a failed build returns the clone to its commit.
 - Linked checkout (the Mac where fleet is developed): `git pull --ff-only`, `sh plugin/fleet.sh build`, `fleet restart`.
 - Switching to hc ends the sessions open in herdr panes; later restarts keep the hc ones running.
 

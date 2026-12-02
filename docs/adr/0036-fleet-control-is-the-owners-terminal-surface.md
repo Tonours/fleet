@@ -26,3 +26,4 @@ the hourly activity series of the last 24 UTC hours.
 - Amends ADR 0002: the board pane is no longer the only place the owner reads and decides.
 - Every new read the surface needs is an owner-only method documented in the protocol reference, not a second path into the database.
 - The herdr-app mod loses its other panels; the spaces list stays.
+- Amended by [ADR 0041](0041-the-herdr-app-window-takes-decisions.md): the mod gets a bar and a window that answers.

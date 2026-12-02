@@ -12,4 +12,5 @@ In v1 the owner reaches the fleet only through herdr: a board pane, one decision
 - Amended by ADR 0020: with `[slack]`, a Slack DM is a second, opt-in surface for answers, approvals, rejections, `topo` and the chief.
 - Amended by ADR 0023: with `runtime = "hc"`, panes run on herdr-core and the herdr app can show them.
 - Amended by ADR 0036: `fleet control` is the owner's terminal surface for reading and deciding, and the herdr app keeps only the spaces list.
+- Amended by ADR 0041: the herdr app also counts what waits and takes decisions in a window.
 - [ADR 0034](0034-pane-runtimes-are-adapters.md) defines the boundary for pane runtimes and Fleet clients.

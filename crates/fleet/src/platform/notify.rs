@@ -10,18 +10,19 @@ pub(crate) async fn show(
     subtitle: &str,
     body: &str,
     sound: Sound,
+    link: Option<&str>,
     health: Option<crate::health::Recorder>,
 ) -> Result<bool, RuntimeError> {
-    let args = [
-        title,
-        subtitle,
-        body,
-        match sound {
-            Sound::Request => "request",
-            Sound::Done => "done",
-        },
-    ]
-    .map(str::to_string);
+    let sound = match sound {
+        Sound::Request => "request",
+        Sound::Done => "done",
+    };
+    // The optional fifth field is the https URL a click on the banner opens.
+    let args: Vec<String> = [title, subtitle, body, sound]
+        .into_iter()
+        .chain(link)
+        .map(str::to_string)
+        .collect();
     let span = health
         .as_ref()
         .map(|health| health.command(&binary.to_string_lossy()));

@@ -1728,9 +1728,10 @@ fn native_pr_headings_cover_each_state_and_grouped_updates_without_changing_soun
             assert_eq!(args[0], title);
             assert_eq!(args[1], "PR #7 · o/r");
             assert_eq!(args[3], sound);
+            assert_eq!(args[4..], ["https://github.com/o/r/pull/7"], "{kind:?}");
             if kind == EventKind::Ready {
                 storage.apply_events(&EventChanges {
-                    events: vec![NewEvent { kind: EventKind::Feedback, subject: "o/r#7".to_string(), body: json!({"repo":"o/r", "number":7, "url":"https://github.com/o/r/pull/7"}), thread: None }, NewEvent { kind: EventKind::Red, subject: "o/r#7".to_string(), body: json!({"repo":"o/r", "number":7, "checks":["test"]}), thread: None }],
+                    events: vec![NewEvent { kind: EventKind::Feedback, subject: "o/r#7".to_string(), body: json!({"repo":"o/r", "number":7, "url":"https://github.com/o/r/pull/7"}), thread: None }, NewEvent { kind: EventKind::Red, subject: "o/r#7".to_string(), body: json!({"repo":"o/r", "number":7, "url":"https://github.com/o/r/pull/7", "checks":["test"]}), thread: None }],
                     ..EventChanges::default()
                 }, &iso(now())).expect("grouped events");
                 rig.interruptions.sweep().await;
@@ -1743,6 +1744,7 @@ fn native_pr_headings_cover_each_state_and_grouped_updates_without_changing_soun
                     .collect();
                 assert_eq!(&args[..2], ["📬 2 updates", "PR #7 · o/r"]);
                 assert_eq!(args[3], "request");
+                assert_eq!(args[4..], ["https://github.com/o/r/pull/7"]);
                 assert!(args[2].contains("CI failed"));
                 assert!(args[2].contains("review feedback"));
             }
@@ -1800,7 +1802,73 @@ fn native_stuck_work_headings_keep_the_actual_subject_and_attention_sound() {
             assert_eq!(args[0], title, "{case}");
             assert_eq!(args[1], subtitle, "{case}");
             assert_eq!(args[3], "request", "{case}");
+            assert_eq!(args.len(), 4, "{case}: only PR banners carry a link");
             assert!(rig.notifier.shown().is_empty());
+        }
+    });
+}
+
+#[test]
+fn native_links_need_one_https_pr_for_the_whole_banner() {
+    run(async {
+        for (urls, expected) in [
+            (
+                vec![
+                    "https://github.com/o/r/pull/7",
+                    "https://github.com/o/r/pull/8",
+                ],
+                None,
+            ),
+            (vec!["https://github.com/o/r/pull/7", ""], None),
+            (vec!["", "https://github.com/o/r/pull/7"], None),
+            (vec!["http://github.com/o/r/pull/7"], None),
+            (vec!["https://github.com/o/r/pull/7 x"], None),
+            (vec!["javascript:alert(1)"], None),
+            (
+                vec!["https://github.com/o/r/pull/7"; 2],
+                Some("https://github.com/o/r/pull/7"),
+            ),
+        ] {
+            let seeded = seeded();
+            let storage = &seeded.storage;
+            thread(storage, "link-thread", "links", None);
+            storage
+                .apply_events(
+                    &EventChanges {
+                        events: urls
+                            .iter()
+                            .enumerate()
+                            .map(|(index, url)| NewEvent {
+                                kind: if index == 0 {
+                                    EventKind::Red
+                                } else {
+                                    EventKind::Conflict
+                                },
+                                subject: format!("o/r#{}", 7 + index),
+                                body: json!({"repo":"o/r", "number":7 + index, "url":url}),
+                                thread: Some("link-thread".to_string()),
+                            })
+                            .collect(),
+                        ..EventChanges::default()
+                    },
+                    &iso(now()),
+                )
+                .expect("events");
+            let native = seeded._dir.path().join("native");
+            fs::write(&native, "#!/bin/sh\nprintf '%s\\0' \"$@\" > \"$0.log\"\n")
+                .expect("recorder");
+            fs::set_permissions(&native, fs::Permissions::from_mode(0o755)).expect("chmod");
+            let rig = rig_configured(storage, None, Some(native.clone()));
+            rig.interruptions.sweep().await;
+            let bytes = fs::read(native.with_extension("log")).expect("native call");
+            let args: Vec<_> = bytes
+                .strip_suffix(&[0])
+                .unwrap()
+                .split(|byte| *byte == 0)
+                .map(|arg| std::str::from_utf8(arg).unwrap())
+                .collect();
+            assert_eq!(args.get(4).copied(), expected, "{urls:?}: {args:?}");
+            assert!(args.len() <= 5);
         }
     });
 }

@@ -4634,6 +4634,7 @@ mod tests {
                 _body: &'a str,
                 _sound: Sound,
                 _heading: Option<(&'a str, &'a str)>,
+                _link: Option<&'a str>,
             ) -> LocalFuture<'a, Result<(), RuntimeError>> {
                 Box::pin(async { Err(RuntimeError::unsupported("stub", "notify")) })
             }

@@ -678,7 +678,7 @@ impl PaneRuntime for FakeRuntime {
         body: &'a str,
         sound: Sound,
     ) -> LocalFuture<'a, Result<(), RuntimeError>> {
-        self.notification_show_with_heading(title, body, sound, None)
+        self.notification_show_with_heading(title, body, sound, None, None)
     }
 
     fn notification_show_with_heading<'a>(
@@ -687,6 +687,7 @@ impl PaneRuntime for FakeRuntime {
         body: &'a str,
         _sound: Sound,
         _heading: Option<(&'a str, &'a str)>,
+        _link: Option<&'a str>,
     ) -> LocalFuture<'a, Result<(), RuntimeError>> {
         Box::pin(async move {
             if !self.capabilities.notify {

@@ -17,25 +17,72 @@ func printJSON(_ value: [String: Any]) {
     FileHandle.standardOutput.write(Data("\n".utf8))
 }
 
+/// The only links a banner opens: absolute https URLs.
+func httpsLink(_ value: Any?) -> URL? {
+    guard let text = value as? String, let url = URL(string: text),
+          url.scheme == "https", let host = url.host, !host.isEmpty else {
+        return nil
+    }
+    return url
+}
+
 let args = Array(CommandLine.arguments.dropFirst())
 let statusOnly = args == ["--status"]
-let requestOnly = args == ["--request"] || args.isEmpty
-let validateOnly = args.count == 5 && args.first == "--validate"
+// Launch Services starts the bundle without arguments, both when the owner
+// opens Fleet.app and when a click on a banner relaunches it.
+let launched = args.isEmpty
+let requestOnly = args == ["--request"] || launched
+let validateOnly = (args.count == 5 || args.count == 6) && args.first == "--validate"
 let fields = validateOnly ? Array(args.dropFirst()) : args
 let content = UNMutableNotificationContent()
 
 if !statusOnly && !requestOnly {
-    guard fields.count == 4, ["request", "done"].contains(fields[3]) else {
-        finish(2, "Usage: fleet-notify TITLE SUBTITLE BODY request|done; --status; --request; --validate TITLE SUBTITLE BODY request|done")
+    guard fields.count == 4 || fields.count == 5, ["request", "done"].contains(fields[3]) else {
+        finish(2, "Usage: fleet-notify TITLE SUBTITLE BODY request|done [HTTPS-URL]; --status; --request; --validate TITLE SUBTITLE BODY request|done [HTTPS-URL]")
     }
     content.title = fields[0]
     content.subtitle = fields[1]
     content.body = fields[2]
     let sound = fields[3] == "request" ? "Glass.aiff" : "Hero.aiff"
     content.sound = UNNotificationSound(named: UNNotificationSoundName(rawValue: sound))
+    if fields.count == 5 {
+        guard let url = httpsLink(fields[4]) else {
+            finish(2, "fleet-notify: the link must be an https URL.")
+        }
+        content.userInfo = ["url": url.absoluteString]
+    }
     if validateOnly {
-        printJSON(["title": content.title, "subtitle": content.subtitle, "body": content.body, "sound": sound])
+        var payload: [String: Any] = ["title": content.title, "subtitle": content.subtitle, "body": content.body, "sound": sound]
+        payload["url"] = content.userInfo["url"]
+        printJSON(payload)
         finish(0)
+    }
+}
+
+/// Opens the banner's link on a click. macOS relaunches the bundle for a click
+/// after this process has exited, and delivers the response to this delegate
+/// once launching finishes, so it is set before `app.run()`.
+final class Clicks: NSObject, UNUserNotificationCenterDelegate {
+    func userNotificationCenter(
+        _ center: UNUserNotificationCenter,
+        didReceive response: UNNotificationResponse,
+        withCompletionHandler completionHandler: @escaping () -> Void
+    ) {
+        let clicked = response.actionIdentifier == UNNotificationDefaultActionIdentifier
+        let link = httpsLink(response.notification.request.content.userInfo["url"])
+        let done = {
+            DispatchQueue.main.async {
+                completionHandler()
+                if launched {
+                    finish(0)
+                }
+            }
+        }
+        guard clicked, let link = link else {
+            return done()
+        }
+        // A relaunched helper exits only once LaunchServices has taken the link.
+        NSWorkspace.shared.open(link, configuration: NSWorkspace.OpenConfiguration()) { _, _ in done() }
     }
 }
 
@@ -46,6 +93,9 @@ guard registered == noErr else {
 let app = NSApplication.shared
 app.setActivationPolicy(.accessory)
 let center = UNUserNotificationCenter.current()
+// The center holds its delegate weakly.
+let clicks = Clicks()
+center.delegate = clicks
 
 // Accessed only on the main queue, including the authorization callback below.
 var submitted = false
@@ -89,7 +139,14 @@ center.getNotificationSettings { settings in
                 if !granted {
                     finish(3, "Enable Fleet in System Settings > Notifications. Fleet keeps using its previous notification sender until then.")
                 }
-                finish(0)
+                guard launched else {
+                    finish(0)
+                }
+                // A relaunch by a click receives its response just after
+                // launching: leave it time to arrive before exiting.
+                DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
+                    finish(0)
+                }
             }
             return
         }

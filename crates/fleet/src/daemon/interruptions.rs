@@ -87,6 +87,8 @@ struct Item {
     native_subtitle: String,
     body: String,
     sound: Sound,
+    /// The PR a click on the native banner opens.
+    link: Option<String>,
 }
 
 pub struct Interruptions {
@@ -327,6 +329,20 @@ fn event_item(event: &OwnerEvent, subject: String) -> Option<Item> {
         native_subtitle: one_line(&native_subtitle),
         body: one_line(&text),
         sound,
+        link: Some(event.text("url"))
+            .filter(|url| {
+                matches!(
+                    event.kind,
+                    EventKind::Approved
+                        | EventKind::Ready
+                        | EventKind::Feedback
+                        | EventKind::Red
+                        | EventKind::Conflict
+                        | EventKind::Ended
+                ) && url.starts_with("https://")
+                    && !url.contains(char::is_whitespace)
+            })
+            .map(str::to_string),
     })
 }
 
@@ -356,6 +372,7 @@ impl Interruptions {
                 native_subtitle: one_line(&topic),
                 body: one_line(question.escalation.as_deref().unwrap_or(&question.text)),
                 sound: Sound::Request,
+                link: None,
             });
         }
         for event in &selection.events {
@@ -621,6 +638,11 @@ impl Interruptions {
                 };
                 (format!("📬 {} updates", group.len()), subtitle)
             };
+            // A click opens a PR only when the whole group is about that one PR.
+            let link = first
+                .link
+                .as_deref()
+                .filter(|link| group.iter().all(|item| item.link.as_deref() == Some(*link)));
             if let Err(error) = self
                 .herdr
                 .notification_show_with_heading(
@@ -628,6 +650,7 @@ impl Interruptions {
                     &body,
                     sound,
                     Some((&native_title, native_subtitle)),
+                    link,
                 )
                 .await
             {

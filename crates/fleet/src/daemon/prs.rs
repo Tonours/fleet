@@ -1696,10 +1696,10 @@ impl Prs {
                 }
                 Some(_) => {}
             }
-        } else if let Some(owner) = found.owner {
-            if event.kind != EventKind::Conflict {
-                changes.threads.push((event.id.clone(), owner.id.clone()));
-            }
+        } else if let Some(owner) = found.owner
+            && event.kind != EventKind::Conflict
+        {
+            changes.threads.push((event.id.clone(), owner.id.clone()));
         }
         Ok(match event.kind {
             EventKind::Red if green(pr) => Some("Checks green".to_string()),
@@ -2343,7 +2343,7 @@ impl Prs {
                 DispatchError::Refused("This message no longer starts a thread.".into())
             })?;
         let pin = if event.kind == EventKind::Conflict {
-            Some(self.conflict_pin(event, &repo, &branch, &watched).await?)
+            Some(self.conflict_pin(event, repo, branch, &watched).await?)
         } else {
             None
         };

@@ -1,4 +1,4 @@
-//! Port of `src/config/`.
+//! The fleet configuration: `fleet.toml`, agent files, schemas and checks.
 
 pub mod checks;
 pub mod cron;

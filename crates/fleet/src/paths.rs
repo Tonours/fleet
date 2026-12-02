@@ -1,4 +1,4 @@
-//! Port of `src/paths.ts`.
+//! Default paths: the config, data and threads directories and the socket.
 
 use std::path::PathBuf;
 

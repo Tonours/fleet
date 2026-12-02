@@ -1,5 +1,5 @@
-//! Port of `test/reviews.test.ts`. The fake `gh` is the shared fixture
-//! (`once` routes included); the origin is a real bare repository under
+//! Port of `test/reviews.test.ts`. The fake `gh` is the shared fixture (`once`
+//! routes included); the origin is a real bare repository under
 //! `github.com/o/r.git`.
 
 mod common;
@@ -798,11 +798,7 @@ fn drops_a_review_whose_head_moved_during_the_final_requester_lookup() {
         t.reviews.poll().await;
         t.advance(10 * MIN);
         t.reviews.poll().await;
-        wait_for(
-            || t.in_state(&[ReviewState::Skipped]).first().is_some(),
-            5000,
-        )
-        .await;
+        wait_for(|| !t.in_state(&[ReviewState::Skipped]).is_empty(), 5000).await;
         t.reviews.stop().await;
         assert!(t.requests.borrow().is_empty(), "no model ran");
         assert_eq!(

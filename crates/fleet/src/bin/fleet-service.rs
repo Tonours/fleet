@@ -1,4 +1,4 @@
-//! Port of `src/service/main.ts`: the `fleet-service` command.
+//! The `fleet-service` command.
 
 use fleet::service::setup::{run_service, service_options};
 use std::collections::HashMap;

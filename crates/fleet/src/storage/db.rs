@@ -1,4 +1,4 @@
-//! Port of `src/storage/db.ts`: the SQLite store behind the daemon.
+//! The SQLite store behind the daemon.
 //!
 //! `Storage` is the TS `Storage` interface as one struct over a single
 //! `rusqlite::Connection` (WAL, `synchronous = FULL`). Every statement, the 23

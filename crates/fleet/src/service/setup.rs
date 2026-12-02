@@ -1,4 +1,4 @@
-//! Port of `src/service/setup.ts`: `fleet-service setup|activate|update|remove`.
+//! `fleet-service setup|activate|update|remove`.
 //!
 //! Differences from the TS, all for the Rust build:
 //!

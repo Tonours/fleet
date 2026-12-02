@@ -1,5 +1,5 @@
-//! Port of `src/daemon/effects.ts`: runs approved proposals through their
-//! effect tools with intent logged first, then reconciles on a retry.
+//! Runs approved proposals through their effect tools with intent logged first,
+//! then reconciles on a retry.
 //!
 //! A tool whose `check` result is `Failed("")` or whose `apply` returns an
 //! empty external ref is the TS `TypeError` case and ends the same way.

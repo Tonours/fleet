@@ -1,5 +1,5 @@
-//! Port of `src/daemon/projects.ts`: adding a project file, directly for the
-//! owner or as a proposal for the interlocutor.
+//! Adding a project file, directly for the owner or as a proposal for the
+//! interlocutor.
 //!
 //! Difference: the frontmatter is written by `serde_yaml_ng`, so its layout
 //! (indentation of lists, quoting) differs from the `yaml` package's while

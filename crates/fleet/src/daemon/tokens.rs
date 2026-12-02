@@ -1,5 +1,5 @@
-//! Port of `src/daemon/tokens.ts`: reports each pane session's project,
-//! thread and state to herdr as metadata tokens.
+//! Reports each pane session's project, thread and state to herdr as metadata
+//! tokens.
 
 use super::panes::{PaneStateFn, PaneStatus};
 use super::socket::CallError;

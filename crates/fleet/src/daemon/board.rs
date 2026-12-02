@@ -1,5 +1,4 @@
-//! Port of `src/daemon/board.ts`: the snapshot the board shows and the one
-//! item it opens.
+//! The snapshot the board shows and the one item it opens.
 //!
 //! Keep local pane observations on the daemon and render durable state on a worker.
 

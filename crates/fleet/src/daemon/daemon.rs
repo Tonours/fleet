@@ -1,5 +1,4 @@
-//! Port of `src/daemon/daemon.ts`: wiring of every loop, the methods table
-//! and the daemon handle.
+//! Wiring of every loop, the methods table and the daemon handle.
 //!
 //! Differences from the TS, all forced by the runtime:
 //! - the daemon runs on a `current_thread` runtime inside a `LocalSet`;

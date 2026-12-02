@@ -1,4 +1,4 @@
-//! Port of `src/ids.ts`.
+//! Random bytes, ULIDs and UUIDs.
 
 use std::collections::hash_map::RandomState;
 use std::fs::File;

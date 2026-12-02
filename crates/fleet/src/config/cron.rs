@@ -1,4 +1,4 @@
-//! Port of `src/config/cron.ts`.
+//! Cron expressions: parsing and matching a wall-clock minute.
 
 use regex::Regex;
 use std::collections::BTreeSet;

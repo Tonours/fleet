@@ -1,4 +1,4 @@
-//! Port of `src/config/checks.ts`: startup checks that need the tool registry.
+//! Startup checks that need the tool registry.
 
 use crate::config::load::{Overlay, load_config_in};
 use crate::config::schema::{AUTONOMY_LEVELS, AutonomyLevel, FleetConfig};

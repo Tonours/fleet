@@ -1,6 +1,6 @@
-//! Port of `src/board/render.ts`: the plain topo text, the interactive
-//! screen as sections (the grid and stack layout is `layout.rs`), plus the helpers the
-//! daemon uses (`clean`, `askerOf`, `hoursAway`, `clock`).
+//! The plain topo text, the interactive screen as sections (the grid and stack
+//! layout is `layout.rs`), plus the helpers the daemon uses (`clean`,
+//! `askerOf`, `hoursAway`, `clock`).
 //!
 //! Differences: a time zone Intl rejects makes the rendering functions return
 //! a [`RenderError`] (the TS throws a `RangeError`); the daemon's [`clock`]

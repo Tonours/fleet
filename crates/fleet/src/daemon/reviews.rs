@@ -1,6 +1,6 @@
-//! Port of `src/daemon/reviews.ts`: native PR reviews. The loop polls `gh`
-//! for review requests, lets a head settle, then reviews it in a detached
-//! checkout (or from the diff alone) through the one-shot runner.
+//! Native PR reviews. The loop polls `gh` for review requests, lets a head
+//! settle, then reviews it in a detached checkout (or from the diff alone)
+//! through the one-shot runner.
 //!
 //! Differences from the TS, all forced by the runtime: the zod schemas are
 //! hand-checked serde structs (the text of a malformed answer differs), and
@@ -250,7 +250,7 @@ fn trust_of(latest: Option<(bool, Option<String>)>, trusted: &[String]) -> Reque
         None => RequestTrust::NoRequestEvent,
         Some((true, _)) => RequestTrust::Withdrawn,
         Some((false, requester)) => {
-            if requester.is_some_and(|requester| trusted.iter().any(|known| *known == requester)) {
+            if requester.is_some_and(|requester| trusted.contains(&requester)) {
                 RequestTrust::Trusted
             } else {
                 RequestTrust::Untrusted

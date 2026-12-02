@@ -125,6 +125,7 @@ impl Storage {
 
     /// Project a single original event on the observed head, even if feedback
     /// and red CI reached the same tick. Only a terminal tick can report it.
+    #[allow(clippy::too_many_arguments)]
     pub fn specialist_pr_followup(
         &self,
         repo: &str,

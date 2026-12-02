@@ -1,5 +1,5 @@
-//! Port of `src/harness/trust.ts`: which repositories Claude Code has not
-//! trusted, read from its `~/.claude.json`.
+//! Which repositories Claude Code has not trusted, read from its
+//! `~/.claude.json`.
 //!
 //! Intentional difference from the TS: synchronous `std::fs` (see
 //! `harness::transcripts`).

@@ -1,5 +1,5 @@
-//! Port of `src/daemon/socket.ts`: the daemon's newline-JSON unix socket
-//! server, access classes and caller checks.
+//! The daemon's newline-JSON unix socket server, access classes and caller
+//! checks.
 //!
 //! Intentional differences: handlers return [`CallResult`] and the error
 //! variant carries what the TS tests by `instanceof` (`RefusedError`,

@@ -1,5 +1,4 @@
-//! Port of `src/daemon/callees.ts`: runs the agent an ask is addressed to,
-//! as a one-shot, until it answers.
+//! Runs the agent an ask is addressed to, as a one-shot, until it answers.
 
 use super::asks::RUN_ALONE;
 use super::daemon::{DaemonOneShotResult, OneShotRequest, outcome_name};

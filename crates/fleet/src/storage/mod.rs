@@ -1,3 +1,3 @@
-//! Port of `src/storage/`.
+//! The SQLite store.
 
 pub mod db;

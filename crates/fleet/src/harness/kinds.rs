@@ -1,5 +1,4 @@
-//! Port of `src/harness/kinds.ts`: each harness kind's one-shot argv and the
-//! parser of its JSON-lines output.
+//! Each harness kind's one-shot argv and the parser of its JSON-lines output.
 //!
 //! Intentional difference from the TS: token counts are `u64`, so a
 //! fractional count in the output counts as missing (the TS keeps it).

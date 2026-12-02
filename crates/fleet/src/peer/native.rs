@@ -1,7 +1,6 @@
-//! Port of `src/peer/native.ts` and `native/fleet_native.c`: the peer pid of a
-//! unix socket and the process table, through `libc` instead of a Node
-//! addon. This is the only module allowed `unsafe`; every block says why it
-//! is sound.
+//! The peer pid of a unix socket and the process table, through `libc` instead
+//! of a Node addon. This is the only module allowed `unsafe`; every block says
+//! why it is sound.
 //!
 //! On macOS, `kinfo_proc` is read from the `sysctl` buffer at fixed offsets
 //! because the `libc` crate lacks the struct.

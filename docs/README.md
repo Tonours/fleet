@@ -22,7 +22,7 @@ fleet runs agents and task threads through herdr on your Mac. Start with [How fl
 | [Operations](operations.md) | Run the service and the plugin, update, and read context sizes. |
 | [CLI reference](cli.md) | Look up a command, who may call it, and its exit codes. |
 | [Socket protocol](protocol.md) | Discover the daemon and use its stable local JSON interface. |
-| [herdr-core](hc.md) | Run fleet's panes on herdr-core (`hc`) instead of herdr. |
+| [herdr-core](hc.md) | Run fleet's panes on herdr-core (`hc`) instead of herdr, and decide from the herdr app's bar and window. |
 | [Output compression](context-compression.md) | Read large logs and JSON through the Caveman reader, and run the compression pilot. |
 | [Development](development.md) | Find each feature in the code, understand its enforcement boundaries, build, test and release fleet. |
 
@@ -41,7 +41,7 @@ Use the guides above for current behavior. Specs, plans and research keep the co
 
 | ADR | Status |
 | --- | --- |
-| [0002](adr/0002-herdr-is-the-only-v1-surface.md) | Amended by [0020](adr/0020-the-owner-acts-from-a-slack-dm.md), [0023](adr/0023-herdr-core-is-a-second-pane-runtime.md), [0034](adr/0034-pane-runtimes-are-adapters.md), [0036](adr/0036-fleet-control-is-the-owners-terminal-surface.md) |
+| [0002](adr/0002-herdr-is-the-only-v1-surface.md) | Amended by [0020](adr/0020-the-owner-acts-from-a-slack-dm.md), [0023](adr/0023-herdr-core-is-a-second-pane-runtime.md), [0034](adr/0034-pane-runtimes-are-adapters.md), [0036](adr/0036-fleet-control-is-the-owners-terminal-surface.md), [0041](adr/0041-the-herdr-app-window-takes-decisions.md) |
 | [0003](adr/0003-models-woken-only-by-owner-tick-or-own-work.md) | Amended by [0021](adr/0021-opt-in-source-routing-and-independent-progress-observation.md), [0039](adr/0039-the-daemon-hands-the-chief-what-it-cannot-settle.md) |
 | [0004](adr/0004-effects-gated-by-proposals-credentials-in-daemon.md) | Amended by [0018](adr/0018-the-daemon-takes-assigned-linear-tickets-to-a-ready-pr.md), [0019](adr/0019-the-chief-and-coordinators-decide-for-the-owner.md), [0020](adr/0020-the-owner-acts-from-a-slack-dm.md), [0032](adr/0032-fleet-follows-two-review-watchers-and-requests-the-owner-as-reviewer.md) |
 | [0007](adr/0007-acyclic-ask-graph.md) | Partly superseded by [0011](adr/0011-the-interlocutor-asks-threads.md) |
@@ -60,3 +60,4 @@ Use the guides above for current behavior. Specs, plans and research keep the co
 | [0025](adr/0025-named-profiles-make-every-session-harness-neutral.md) | Proposed |
 | [0030](adr/0030-a-thread-asks-the-agents-its-project-lists.md) | Amended by [0031](adr/0031-a-threads-controller-steers-it.md) |
 | [0032](adr/0032-fleet-follows-two-review-watchers-and-requests-the-owner-as-reviewer.md) | Amended by [0038](adr/0038-retire-pr-review-watch.md) |
+| [0036](adr/0036-fleet-control-is-the-owners-terminal-surface.md) | Amended by [0041](adr/0041-the-herdr-app-window-takes-decisions.md) |

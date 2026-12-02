@@ -63,6 +63,8 @@ The pane proof is the same: the shell must lead its own process group and sessio
 
 ## The herdr app mod
 
+![Animated diagram: two threads wait on you and the bar counts their questions; it opens the window, you pick an option and the first thread goes on; the second question changes while you type, fleet refuses the old reply, you edit it and send it, and nothing waits any more.](../assets/docs/window.gif)
+
 `fleet-service setup` (and every activation) copies `app/mods/fleet` into the app's home, `~/.config/herdr-app/mods/fleet` (or `$HERDR_APP_HOME`), when that folder exists. It writes `.fleet.json` beside it, with the `bin` folder of the running fleet and `FLEET_CONFIG_DIR`/`FLEET_DATA_DIR` when they are set. A `mods/fleet` folder without `.fleet.json` is yours, and setup leaves it.
 
 The mod has three views: the spaces list, in place of the app's **Spaces** list, a bar that counts what waits on you, and a window where you answer. Its `mod.json` says `"place": "none"`, so the app docks nothing by itself; put the list in the layout (`~/.config/herdr-app/layouts/<name>.json`) by swapping the `spaces` block for:

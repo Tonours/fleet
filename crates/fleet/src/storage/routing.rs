@@ -45,6 +45,36 @@ fn ladder_row(row: &Row<'_>) -> rusqlite::Result<LadderRow> {
     })
 }
 
+/// A follow-up the chief or a thread set for later (migration 73): it comes
+/// back as a question when `due_at` passes or its `on_event` happens.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FollowupRecord {
+    pub id: String,
+    pub created_by: String,
+    pub thread: Option<String>,
+    pub text: String,
+    pub due_at: Option<String>,
+    pub on_event: Option<String>,
+    pub created_at: String,
+    pub closed_at: Option<String>,
+    pub outcome: Option<String>,
+}
+
+fn followup_row(row: &Row<'_>) -> rusqlite::Result<FollowupRecord> {
+    Ok(FollowupRecord {
+        id: row.get("id")?,
+        created_by: row.get("created_by")?,
+        thread: row.get("thread")?,
+        text: row.get("text")?,
+        due_at: row.get("due_at")?,
+        on_event: row.get("on_event")?,
+        created_at: row.get("created_at")?,
+        closed_at: row.get("closed_at")?,
+        outcome: row.get("outcome")?,
+    })
+}
+
 fn subscription_row(row: &Row<'_>) -> rusqlite::Result<Subscription> {
     Ok(Subscription {
         thread: row.get("thread")?,
@@ -111,6 +141,60 @@ impl Storage {
             Ok(())
         })
     }
+    /// Stores a new open follow-up.
+    pub fn followup_add(&self, followup: &FollowupRecord) -> Result<(), StorageError> {
+        self.with("add follow-up", |conn| {
+            execute(
+                conn,
+                "INSERT INTO followups (id, created_by, thread, text, due_at, on_event, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                params![
+                    followup.id,
+                    followup.created_by,
+                    followup.thread,
+                    followup.text,
+                    followup.due_at,
+                    followup.on_event,
+                    followup.created_at
+                ],
+            )?;
+            Ok(())
+        })
+    }
+
+    pub fn followup(&self, id: &str) -> Result<Option<FollowupRecord>, StorageError> {
+        self.with("read follow-up", |conn| {
+            query_one(
+                conn,
+                "SELECT * FROM followups WHERE id = ?",
+                params![id],
+                followup_row,
+            )
+        })
+    }
+
+    /// The open follow-ups, oldest first.
+    pub fn followups_open(&self) -> Result<Vec<FollowupRecord>, StorageError> {
+        self.with("read follow-ups", |conn| {
+            query_all(
+                conn,
+                "SELECT * FROM followups WHERE closed_at IS NULL ORDER BY created_at, rowid",
+                [],
+                followup_row,
+            )
+        })
+    }
+
+    /// Closes an open follow-up with its `outcome`; false when it was not open.
+    pub fn followup_close(&self, id: &str, outcome: &str, at: &str) -> Result<bool, StorageError> {
+        self.with("close follow-up", |conn| {
+            Ok(execute(
+                conn,
+                "UPDATE followups SET closed_at = ?, outcome = ? WHERE id = ? AND closed_at IS NULL",
+                params![at, outcome, id],
+            )? == 1)
+        })
+    }
+
     pub fn ladder_rows(&self) -> Result<Vec<LadderRow>, StorageError> {
         self.with("read ladder", |conn| {
             query_all(conn, "SELECT * FROM ladder ORDER BY thread", [], ladder_row)

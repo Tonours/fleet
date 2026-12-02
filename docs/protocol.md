@@ -101,6 +101,9 @@ version. Parameters below are required unless marked optional. Use the
 | `context` | `any` | Optional `project`, `thread`, `event`, `proposal` or `question` selector; give at most one. `index: true` can accompany a project. `memory: true` is a standalone selector. | Context, index, recalled source event, proposal or question, or memory visible to the caller | `internal` |
 | `day` | `owner` | Optional `since`, `specialist` | `since`, `specialists` with activity and decisions in the window | `internal` |
 | `escalate` | `owner` | `id`, `text` and one of `recommend` or `recommendText` | Updated question record | `internal` |
+| `followup-add` | `any` | `text`, `at` or `on` (`checks`, `resolved`), optional `thread` | Follow-up record | `internal` |
+| `followup-cancel` | `any` | `id` | `id`, `outcome` | `internal` |
+| `followup-list` | `any` | None | Open `followups`, oldest first | `internal` |
 | `fresh` | `owner` | Optional `agent` | Exchange rotation or start result | `internal` |
 | `hello` | `any` | None | Protocol, Fleet and SQLite versions, runtime capabilities and method access map described above | `stable` |
 | `item` | `owner` | `id` | `kind` and either `question` (with `seen`, the hash of what it draws and of its opening) or `proposal`; the handler further limits reads to the owner and chief-of-staff | `internal` |

@@ -40,6 +40,7 @@ pub(super) fn delete_thread_rows(
         "relays",
         "deferred_handovers",
         "ladder",
+        "followups",
     ] {
         run(&format!("DELETE FROM {table} WHERE thread IN ({gone})"))?;
     }

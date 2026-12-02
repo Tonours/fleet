@@ -5,6 +5,7 @@
 //! An idle discussion with a report gets no nudge: after the same 30 minutes
 //! the chief gets one question to resolve it.
 
+use super::followups;
 use super::panes::{PanePromptResult, PaneStateFn, PaneStatus};
 use super::socket::{CallError, CallResult};
 use super::tasks::{Done, spawn_eager};
@@ -137,6 +138,7 @@ impl Ladder {
             return Ok(());
         }
         let now = (self.now)();
+        followups::sweep(self.storage(), now, &*self.deps.log)?;
         let at = iso_string(now);
         self.storage().ladder_prune(&iso_string(now - WINDOW_MS))?;
         let (idle, unread) = self.idle_threads(now).await?;

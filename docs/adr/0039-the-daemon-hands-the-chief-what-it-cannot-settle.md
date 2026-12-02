@@ -33,10 +33,11 @@ The first source is the idle ladder. Its candidate is a working thread, other th
 
 The step never moves backwards within 24 hours. So a thread gets at most one nudge, one handover and one question a day.
 
-Two more sources raise the same kind of question, with no ladder:
+Three more sources raise the same kind of question, with no ladder:
 
 - `done`: a thread that is not a discussion runs `fleet thread done --evidence <text>` when its `--done` condition holds and it has no open PR. The daemon stores the evidence and raises one question, chain `done`. The chief checks it, then resolves with `--reason done` or answers with what is missing. The ladder leaves that thread alone while the question is open.
 - `report`: a discussion with a report whose pane stays idle for 30 minutes raises one question a day, chain `report`, to resolve it with `--reason done` or to answer and continue it. A discussion never gets a nudge or a handover.
+- `followup`: the chief or a thread runs `fleet followup add` with a time (`--at`) or an event (`--on checks|resolved`, with `--thread`). When it comes due, the daemon raises one question, chain `followup`, from the thread while that is open, else from the chief, and closes the follow-up. A `checks` follow-up whose thread resolved first closes `moot` with no question. Nothing fires while fleet is paused; the `followups` table holds each follow-up and its outcome.
 
 ## Considered Options
 

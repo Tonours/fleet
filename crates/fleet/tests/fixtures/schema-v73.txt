@@ -1,4 +1,4 @@
-72
+73
 index|ahead_jobs_state|ahead_jobs|CREATE INDEX ahead_jobs_state ON ahead_jobs (state, created_at)
 index|ahead_runs_started|ahead_runs|CREATE INDEX ahead_runs_started ON ahead_runs (started_at)
 index|asks_from|asks|CREATE INDEX asks_from ON asks (from_agent, created_at)
@@ -49,6 +49,7 @@ index|sqlite_autoindex_briefs_1|briefs|
 index|sqlite_autoindex_ci_incidents_1|ci_incidents|
 index|sqlite_autoindex_ci_reads_1|ci_reads|
 index|sqlite_autoindex_deferred_handovers_1|deferred_handovers|
+index|sqlite_autoindex_followups_1|followups|
 index|sqlite_autoindex_health_buckets_1|health_buckets|
 index|sqlite_autoindex_interruptions_1|interruptions|
 index|sqlite_autoindex_ladder_1|ladder|
@@ -226,6 +227,7 @@ table|fleet_state|fleet_state|CREATE TABLE fleet_state (
 		paused INTEGER NOT NULL DEFAULT 0,
 		changed_at TEXT NOT NULL
 	, seen_at TEXT)
+table|followups|followups|CREATE TABLE followups (id TEXT PRIMARY KEY, created_by TEXT NOT NULL, thread TEXT REFERENCES threads(id), text TEXT NOT NULL, due_at TEXT, on_event TEXT CHECK (on_event IN ('checks','resolved')), created_at TEXT NOT NULL, closed_at TEXT, outcome TEXT, CHECK ((due_at IS NULL) <> (on_event IS NULL)), CHECK (on_event IS NULL OR thread IS NOT NULL))
 table|health_buckets|health_buckets|CREATE TABLE health_buckets (
         hour INTEGER NOT NULL,
         key TEXT NOT NULL,

@@ -2522,6 +2522,34 @@ pub async fn start_daemon(options: DaemonOptions) -> Result<Daemon, StartupError
         );
     }
     {
+        let storage = Rc::clone(&storage);
+        methods.insert(
+            "followup-add".into(),
+            sync_method(Access::Any, move |params, ctx| {
+                super::followups::add(&storage, &(ctx.caller)(), params.as_ref(), now_ms())
+            }),
+        );
+    }
+    {
+        let storage = Rc::clone(&storage);
+        methods.insert(
+            "followup-list".into(),
+            sync_method(Access::Any, move |params, ctx| {
+                no_params(&params, "followup-list")?;
+                super::followups::list(&storage, &(ctx.caller)())
+            }),
+        );
+    }
+    {
+        let storage = Rc::clone(&storage);
+        methods.insert(
+            "followup-cancel".into(),
+            sync_method(Access::Any, move |params, ctx| {
+                super::followups::cancel(&storage, &(ctx.caller)(), params.as_ref(), now_ms())
+            }),
+        );
+    }
+    {
         let threads = Rc::clone(&threads);
         methods.insert(
             "queue-remove".into(),

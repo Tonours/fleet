@@ -25,12 +25,13 @@ The daemon identifies the caller from its process, never from an argument. Anyth
 | --- | --- |
 | Anyone | `hello`, `status`, `mode`, `context`, `ask-result`, `queue` |
 | Owner or the interlocutor | `topo`, `control`, `config show` |
-| Owner, the interlocutor, a specialist or a coordinator thread | `pause`, `resume`, `fresh`, `restart`, `jump`, `answer-question`, `escalate`, `approve`, `reject`, `settle`, `thread start`, `thread handover`, `queue max`, `project add`, `config put`, `config remove`, `automation list`, `schedule list`, `schedule show`, `metrics`, `day` |
+| Owner, the interlocutor, a specialist or a coordinator thread | `pause`, `resume`, `fresh`, `restart`, `jump`, `answer-question`, `escalate`, `approve`, `reject`, `settle`, `thread start`, `thread handover`, `queue max`, `followup add`, `followup list`, `project add`, `config put`, `config remove`, `automation list`, `schedule list`, `schedule show`, `metrics`, `day` |
 | Owner or a `generalist` session | `merge` |
 | Owner, the interlocutor, or the controllers of a thread | `thread cost` for that thread |
 | Owner, the interlocutor, the specialist that started the thread or its coordinator | `thread resolve` that thread |
 | A thread's controllers | `thread follow`, `thread handback`, `job stop` for that thread |
 | Owner, the interlocutor, and the coordinator or specialist that queued the item | `queue remove` |
+| Owner, and the caller that set the follow-up | `followup cancel` |
 | Owner or the interlocutor's exchange pane | `review`, `thread prune`; `thread steer` also takes the chief's one-shot for your own Slack message, and the specialist or coordinator that controls the thread |
 | OS owner outside Fleet panes | `run`, `mode <name>`, `schedule edit`, `automation acknowledge`, `ahead list`, `ahead show`, `ahead cancel`, `ahead retry`, `ahead publish`; the independent `watchdog` process uses owner-only observation methods |
 | Sessions | `ask`, `answer`, `question`, `withdraw-question`, `note`, `answer-worker`, `propose`, `remember`, `ask thread`, `thread done` |
@@ -393,6 +394,16 @@ Cancels a queued start that is still `queued`. You and the interlocutor remove a
 ### fleet queue max \<name\> \<n\>
 
 Sets how many threads of a queue may hold a slot at once, from 1 to 8 (1 by default). It takes the callers `thread start` takes. Prints `{ queue, max }`.
+
+### fleet followup
+
+```
+fleet followup add --text <text> (--at <time> | --on checks|resolved) [--thread <thread>]
+fleet followup list
+fleet followup cancel <id>
+```
+
+Sets a reminder for the chief. `add` takes a `--text` (2000 bytes at most) and exactly one trigger: `--at` is `<n>m`, `<n>h`, `<n>d` from now, or an RFC 3339 time, in the future and at most 365 days ahead; `--on checks` fires once the thread's PR checks stop running, `--on resolved` when the thread resolves, and both need `--thread`, an open thread. It prints the follow-up with its `id`. When it comes due, fleet raises one question for the chief, chain `followup`, from the thread while that is open, else from the chief. A `checks` follow-up whose thread resolved first closes `moot` and raises nothing. `list` prints the open follow-ups, one line each: id, when, thread, text. `cancel` closes one: you cancel any, others the ones they set. It takes the callers `thread start` takes. See [ADR 0039](adr/0039-the-daemon-hands-the-chief-what-it-cannot-settle.md).
 
 ### fleet thread handover
 

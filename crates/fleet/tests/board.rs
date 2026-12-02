@@ -2242,6 +2242,7 @@ fn new_thread(id: &str, slug: &str, parent: Option<&str>) -> NewThread {
         effort: None,
         harness: None,
         profile: None,
+        done_when: None,
     }
 }
 
@@ -4898,6 +4899,7 @@ fn thread_rows_carry_the_live_relay() {
                     effort: None,
                     harness: None,
                     profile: None,
+                    done_when: None,
                 })
                 .unwrap();
         }

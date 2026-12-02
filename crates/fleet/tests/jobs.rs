@@ -66,6 +66,7 @@ fn setup_with(max_ms: Option<u64>, info: Rc<dyn Fn(i32) -> Option<ProcessInfo>>)
             effort: None,
             harness: None,
             profile: None,
+            done_when: None,
         })
         .expect("record");
     let data = temp_dir();
@@ -706,6 +707,7 @@ fn explicit_stop_kills_the_group_and_wakes_once_with_current_session_authority()
                 effort: None,
                 harness: None,
                 profile: None,
+                done_when: None,
             })
             .expect("other thread");
         t.env

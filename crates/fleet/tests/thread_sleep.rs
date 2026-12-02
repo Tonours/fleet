@@ -162,6 +162,7 @@ impl T {
                 effort: None,
                 harness: None,
                 profile: None,
+                done_when: None,
             })
             .expect("record");
         self.env

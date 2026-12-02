@@ -579,6 +579,15 @@ pub struct ThreadRecord {
     /// When that line was written.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub note_at: Option<String>,
+    /// The condition that ends the thread, set at start (migration 72).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub done_when: Option<String>,
+    /// What the thread says proves it is done (migration 72).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub done_evidence: Option<String>,
+    /// Why the chief resolved it (migration 72).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub resolve_reason: Option<String>,
 }
 
 fn is_zero(count: &i64) -> bool {
@@ -622,6 +631,8 @@ pub struct NewThread {
     pub effort: Option<String>,
     pub harness: Option<HarnessKind>,
     pub profile: Option<String>,
+    /// The condition that ends the thread; none: not set.
+    pub done_when: Option<String>,
 }
 
 /// A thread start recorded to run when its queue has a free slot, with the
@@ -1489,7 +1500,7 @@ const REVIEW_SELECT: &str = "SELECT id, repo, number, head, url, title, author, 
 
 /// The migrations, 1 to 23 verbatim from `src/storage/db.ts`; migration `n` takes the
 /// database from `user_version` `n - 1` to `n`.
-pub const MIGRATIONS: [&str; 71] = [
+pub const MIGRATIONS: [&str; 72] = [
     r##"CREATE TABLE daemon_runs (
 		id INTEGER PRIMARY KEY AUTOINCREMENT,
 		pid INTEGER NOT NULL,
@@ -2541,6 +2552,7 @@ CREATE INDEX ticks_ended ON ticks (ended_at);"##,
     include_str!("db/thread_steps.sql"),
     "ALTER TABLE sessions ADD COLUMN mode TEXT;\nALTER TABLE sessions ADD COLUMN follow_up INTEGER NOT NULL DEFAULT 0;\nALTER TABLE sessions ADD COLUMN launch TEXT;",
     "CREATE TABLE ladder (thread TEXT PRIMARY KEY REFERENCES threads(id), since TEXT, step INTEGER NOT NULL DEFAULT 0, step_at TEXT, updated_at TEXT NOT NULL);",
+    "ALTER TABLE threads ADD COLUMN done_when TEXT;\nALTER TABLE threads ADD COLUMN done_evidence TEXT;\nALTER TABLE threads ADD COLUMN resolve_reason TEXT;",
 ];
 
 /// A stored published verdict can be compared with the exact GitHub review it links.
@@ -2756,6 +2768,9 @@ fn thread_row(row: &Row<'_>) -> rusqlite::Result<ThreadRecord> {
         primary_until: row.get("primary_until")?,
         note: row.get("note")?,
         note_at: row.get("note_at")?,
+        done_when: row.get("done_when")?,
+        done_evidence: row.get("done_evidence")?,
+        resolve_reason: row.get("resolve_reason")?,
     })
 }
 
@@ -4883,6 +4898,21 @@ impl Storage {
         })
     }
 
+    /// The open question a thread raised in one chain, if any.
+    pub fn open_thread_question_in(
+        &self,
+        thread: &str,
+        chain: &str,
+    ) -> Result<Option<String>, StorageError> {
+        self.with("read open thread question", |conn| {
+            query_value(
+                conn,
+                "SELECT id FROM questions WHERE from_thread = ? AND chain = ? AND status = 'open' ORDER BY created_at, rowid LIMIT 1",
+                params![thread, chain],
+            )
+        })
+    }
+
     pub fn open_thread_question(&self, thread: &str) -> Result<Option<String>, StorageError> {
         self.with("read open thread question", |conn| {
             query_value(
@@ -5860,7 +5890,7 @@ impl Storage {
             let at = now();
             execute(
                 conn,
-                "INSERT INTO threads (id, project, slug, repo, dir, task, kind, state, created_by, created_at, updated_at, parent, model, effort, harness, profile) VALUES (?, ?, ?, ?, ?, ?, ?, 'starting', ?, ?, ?, ?, ?, ?, ?, ?)",
+                "INSERT INTO threads (id, project, slug, repo, dir, task, kind, state, created_by, created_at, updated_at, parent, model, effort, harness, profile, done_when) VALUES (?, ?, ?, ?, ?, ?, ?, 'starting', ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 params![
                     thread.id,
                     thread.project,
@@ -5877,6 +5907,7 @@ impl Storage {
                     thread.effort,
                     thread.harness.map(HarnessKind::as_str),
                     thread.profile,
+                    thread.done_when,
                 ],
             )?;
             if let Some(guard) = guard {
@@ -6878,6 +6909,30 @@ impl Storage {
                 conn,
                 "UPDATE threads SET reported = ? WHERE id = ?",
                 params![reported, id],
+            )?;
+            Ok(())
+        })
+    }
+
+    /// Records why the chief resolved a thread.
+    pub fn set_resolve_reason(&self, id: &str, reason: &str) -> Result<(), StorageError> {
+        self.with("set resolve reason", |conn| {
+            execute(
+                conn,
+                "UPDATE threads SET resolve_reason = ? WHERE id = ?",
+                params![reason, id],
+            )?;
+            Ok(())
+        })
+    }
+
+    /// Records what a thread says proves it is done.
+    pub fn set_done_evidence(&self, id: &str, evidence: &str) -> Result<(), StorageError> {
+        self.with("set done evidence", |conn| {
+            execute(
+                conn,
+                "UPDATE threads SET done_evidence = ? WHERE id = ?",
+                params![evidence, id],
             )?;
             Ok(())
         })

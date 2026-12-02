@@ -59,6 +59,7 @@ fn setup(with_session: bool) -> A {
             effort: None,
             harness: None,
             profile: None,
+            done_when: None,
         })
         .expect("record");
     env.storage.prepare_thread("t1", None).expect("prepare");

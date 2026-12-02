@@ -441,6 +441,7 @@ impl Env {
                 effort: None,
                 harness: None,
                 profile: None,
+                done_when: None,
             })
             .expect("record thread")
     }

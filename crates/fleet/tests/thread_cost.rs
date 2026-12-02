@@ -71,6 +71,7 @@ fn thread(id: &str, cwd: &str) -> NewThread {
         effort: None,
         harness: None,
         profile: None,
+        done_when: None,
     }
 }
 

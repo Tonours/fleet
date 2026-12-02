@@ -60,6 +60,7 @@ fn populated_handoff_bytes() {
             step: Some("STEP".into()),
             plan: false,
             relay: None,
+            done_when: None,
         };
         let text = thread_handoff(
             &placed,

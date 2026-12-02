@@ -2147,6 +2147,7 @@ fn holds_a_due_rotation_while_the_exchange_waits_on_its_open_ask_or_on_a_thread_
                 effort: None,
                 harness: None,
                 profile: None,
+                done_when: None,
             })
             .expect("thread");
         t.exchange.sweep().await;

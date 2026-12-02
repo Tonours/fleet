@@ -447,6 +447,7 @@ impl T {
                 effort: model.map(|_| "high".to_string()),
                 harness,
                 profile: profile.map(str::to_string),
+                done_when: None,
             })
             .expect("record");
         self.env
@@ -3038,6 +3039,7 @@ fn prs_search_feedback_admits_worker_wake_via_admit_pr_feedback() {
                 effort: None,
                 harness: None,
                 profile: None,
+                done_when: None,
             })
             .expect("record");
         t.env

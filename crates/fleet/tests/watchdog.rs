@@ -225,6 +225,7 @@ fn fake_model_and_isolated_daemon_escalate_once_without_observer_writing_fleet_s
             effort: None,
             harness: None,
             profile: None,
+            done_when: None,
         })
         .expect("thread");
         db.set_thread_state("t1", ThreadState::Failed, &ThreadFields::default())
@@ -311,6 +312,7 @@ fn guarded_recovery_relaunches_a_failed_thread_once_and_the_persisted_breaker_es
                 effort: None,
                 harness: None,
                 profile: None,
+                done_when: None,
             })
             .expect("thread");
         env.storage.prepare_thread("t1", None).expect("prepared");
@@ -421,6 +423,7 @@ fn stopping_the_observer_cancels_a_running_model_and_its_process_tree() {
             effort: None,
             harness: None,
             profile: None,
+            done_when: None,
         })
         .expect("thread");
         db.set_thread_state("t1", ThreadState::Failed, &ThreadFields::default())
@@ -557,6 +560,7 @@ fn progress_unknown_and_transient_model_results_cause_no_report_or_recovery() {
             effort: None,
             harness: None,
             profile: None,
+            done_when: None,
         })
         .expect("thread");
         db.set_thread_state("t1", ThreadState::Working, &ThreadFields::default())

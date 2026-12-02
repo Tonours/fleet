@@ -1937,6 +1937,10 @@ pub async fn start_daemon(options: DaemonOptions) -> Result<Daemon, StartupError
                 })
             })
         },
+        has_report: {
+            let threads = Rc::clone(&threads);
+            Rc::new(move |thread| threads.has_report(thread))
+        },
         log: Rc::clone(&log),
         on_fatal: Rc::clone(&on_fatal),
         sweep_ms: options.interrupt_sweep_ms,

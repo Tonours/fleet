@@ -376,6 +376,7 @@ fn resolved_thread(
             effort: None,
             harness: None,
             profile: None,
+            done_when: None,
         })
         .expect("thread");
     storage
@@ -451,6 +452,7 @@ fn names_a_thread_asker_of_an_answered_question_as_project_slug() {
             effort: None,
             harness: None,
             profile: None,
+            done_when: None,
         })
         .expect("thread");
     question(storage, "q1", "alpha", "c1", "Ship it?", &[]);

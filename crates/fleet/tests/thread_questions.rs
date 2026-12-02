@@ -112,6 +112,7 @@ fn thread(rig: &Rig, id: &str, session: Option<&str>) {
             effort: None,
             harness: None,
             profile: None,
+            done_when: None,
         })
         .expect("record");
     env.storage.prepare_thread(id, None).expect("prepare");
@@ -429,6 +430,7 @@ fn worker(rig: &Rig, id: &str, parent: &str, session: &str) {
             effort: None,
             harness: None,
             profile: None,
+            done_when: None,
         })
         .expect("record");
     env.storage.prepare_thread(id, None).expect("prepare");
@@ -1314,6 +1316,7 @@ fn escalates_a_discussions_question_and_the_interlocutors_own_at_creation() {
                 effort: None,
                 harness: None,
                 profile: None,
+                done_when: None,
             })
             .expect("record");
         t.env.storage.prepare_thread("d1", None).expect("prepare");

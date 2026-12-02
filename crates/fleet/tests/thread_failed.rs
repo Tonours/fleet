@@ -97,6 +97,7 @@ fn setup(harness: &str, tokens: Option<u64>) -> T {
             effort: None,
             harness: None,
             profile: None,
+            done_when: None,
         })
         .expect("record");
     env.storage.prepare_thread("t1", None).expect("prepare");

@@ -628,6 +628,7 @@ fn lifecycle_sweep_does_not_sleep_or_end_a_now_working_cached_idle_session() {
                     effort: None,
                     harness: None,
                     profile: None,
+                    done_when: None,
                 })
                 .unwrap();
             rig.storage.prepare_thread(id, None).unwrap();

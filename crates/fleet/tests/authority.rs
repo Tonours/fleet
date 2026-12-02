@@ -65,6 +65,7 @@ impl T {
                 effort: None,
                 harness: None,
                 profile: None,
+                done_when: None,
             })
             .expect("thread");
         self.session(session, true, None, Some(id));

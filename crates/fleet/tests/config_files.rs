@@ -301,6 +301,7 @@ fn thread(id: &str, project: &str, slug: &str, task: &str) -> NewThread {
         effort: None,
         harness: None,
         profile: None,
+        done_when: None,
     }
 }
 

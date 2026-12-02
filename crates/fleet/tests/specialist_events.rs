@@ -86,6 +86,7 @@ fn thread_by(storage: &Storage, id: &str, created_by: &str) {
             effort: None,
             harness: None,
             profile: None,
+            done_when: None,
         })
         .expect("thread");
 }
@@ -573,6 +574,7 @@ fn hands_a_ticket_to_its_specialist_and_fails_it_when_the_tick_starts_no_worker(
                 effort: None,
                 harness: None,
                 profile: None,
+                done_when: None,
             })
             .expect("thread");
         let prompts: Rc<RefCell<Vec<String>>> = Rc::new(RefCell::new(Vec::new()));
@@ -1032,6 +1034,7 @@ fn busy_thread(storage: &Storage) {
             effort: None,
             harness: None,
             profile: None,
+            done_when: None,
         })
         .expect("thread");
     storage

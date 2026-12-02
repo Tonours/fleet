@@ -699,6 +699,7 @@ fn thread_with_session(unit: &Unit, id: &str, parent: Option<&str>, session: &st
             effort: None,
             harness: None,
             profile: None,
+            done_when: None,
         })
         .expect("record");
     unit.storage.prepare_thread(id, None).expect("prepare");

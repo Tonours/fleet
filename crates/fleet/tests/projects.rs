@@ -1016,6 +1016,7 @@ fn approves_a_coordinator_threads_project_at_creation_and_refuses_its_workers() 
                 effort: None,
                 harness: None,
                 profile: None,
+                done_when: None,
             })
             .expect("thread");
         unit.storage.prepare_thread(id, None).expect("prepare");

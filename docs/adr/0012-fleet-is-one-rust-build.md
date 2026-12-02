@@ -1,5 +1,7 @@
 # Fleet is one Rust build
 
+> The build now installs five binaries: `fleet-board` is gone, and `fleet topo` prints the board. See [Operations](../operations.md#binaries).
+
 Fleet ran on Node 24: TypeScript run through type stripping, `better-sqlite3`, zod, a small C addon for peer credentials and process data, and pnpm with corepack to install it. The owner asked for a complete rewrite in Rust. The daemon, the CLI, the board, the service setup and the helper commands are now one Cargo workspace (`crates/fleet`) built into six binaries in `<root>/bin/` (`fleet`, `fleet-daemon`, `fleet-board`, `fleet-service`, `fleet-context-size`, `fleet-smoke-herdr`). Its behavior is the TypeScript build's at `349e9d6`, file for file and test for test. The same SQLite schema (version 23) and the same digests keep one database working across the switch in both directions.
 
 We chose it because one native build removes the node runtime, the addon build and the package manager from the install. The port mirrors every module and test, and the black-box e2e suite of `fleet-verify` checks it, so the rewrite changes nothing else.

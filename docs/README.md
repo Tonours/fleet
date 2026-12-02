@@ -37,4 +37,26 @@ When something breaks, see [troubleshooting](../skills/fleet/references/troubles
 
 The glossary is [`CONTEXT.md`](../CONTEXT.md), at the root.
 
-Use the guides above for current behavior. Specs, plans and research keep the context of their original work; a proposal or design validation there does not prove the feature shipped. ADRs record decisions and their amendments. In particular, [ADR 0013](adr/0013-fleet-ships-prebuilt-binaries-on-a-dist-branch.md) is on hold, and [ADR 0019](adr/0019-the-chief-and-coordinators-decide-for-the-owner.md) supersedes the approval lock of ADR 0014 and the `answer-own` flow of ADR 0016.
+Use the guides above for current behavior. Specs, plans and research keep the context of their original work; a proposal or design validation there does not prove the feature shipped. ADRs record decisions and their amendments. The table lists those that another ADR changes, and those on hold or proposed:
+
+| ADR | Status |
+| --- | --- |
+| [0002](adr/0002-herdr-is-the-only-v1-surface.md) | Amended by [0020](adr/0020-the-owner-acts-from-a-slack-dm.md), [0023](adr/0023-herdr-core-is-a-second-pane-runtime.md), [0034](adr/0034-pane-runtimes-are-adapters.md), [0036](adr/0036-fleet-control-is-the-owners-terminal-surface.md) |
+| [0003](adr/0003-models-woken-only-by-owner-tick-or-own-work.md) | Amended by [0021](adr/0021-opt-in-source-routing-and-independent-progress-observation.md), [0039](adr/0039-the-daemon-hands-the-chief-what-it-cannot-settle.md) |
+| [0004](adr/0004-effects-gated-by-proposals-credentials-in-daemon.md) | Amended by [0018](adr/0018-the-daemon-takes-assigned-linear-tickets-to-a-ready-pr.md), [0019](adr/0019-the-chief-and-coordinators-decide-for-the-owner.md), [0020](adr/0020-the-owner-acts-from-a-slack-dm.md), [0032](adr/0032-fleet-follows-two-review-watchers-and-requests-the-owner-as-reviewer.md) |
+| [0007](adr/0007-acyclic-ask-graph.md) | Partly superseded by [0011](adr/0011-the-interlocutor-asks-threads.md) |
+| [0009](adr/0009-projects-added-through-the-daemon.md) | Partly superseded by [0010](adr/0010-configuration-files-changed-through-the-daemon.md) |
+| [0011](adr/0011-the-interlocutor-asks-threads.md) | Amended by [0030](adr/0030-a-thread-asks-the-agents-its-project-lists.md), [0031](adr/0031-a-threads-controller-steers-it.md) |
+| [0012](adr/0012-fleet-is-one-rust-build.md) | Amended by [0013](adr/0013-fleet-ships-prebuilt-binaries-on-a-dist-branch.md) |
+| [0013](adr/0013-fleet-ships-prebuilt-binaries-on-a-dist-branch.md) | On hold |
+| [0014](adr/0014-the-owner-decides-in-the-exchange-through-the-permission-prompt.md) | Superseded by [0019](adr/0019-the-chief-and-coordinators-decide-for-the-owner.md) |
+| [0015](adr/0015-threads-decide-in-task-choices-coordinators-answer-their-workers.md) | Amended by [0019](adr/0019-the-chief-and-coordinators-decide-for-the-owner.md), [0023](adr/0023-herdr-core-is-a-second-pane-runtime.md) |
+| [0016](adr/0016-a-claude-thread-records-the-owners-pick-in-its-own-session.md) | Superseded by [0019](adr/0019-the-chief-and-coordinators-decide-for-the-owner.md) |
+| [0017](adr/0017-coordinator-threads-share-the-interlocutors-rights.md) | Amended by [0019](adr/0019-the-chief-and-coordinators-decide-for-the-owner.md), [0033](adr/0033-a-handover-waits-for-a-free-thread.md) |
+| [0019](adr/0019-the-chief-and-coordinators-decide-for-the-owner.md) | Amended by [0039](adr/0039-the-daemon-hands-the-chief-what-it-cannot-settle.md) |
+| [0020](adr/0020-the-owner-acts-from-a-slack-dm.md) | Amended by [0021](adr/0021-opt-in-source-routing-and-independent-progress-observation.md) |
+| [0023](adr/0023-herdr-core-is-a-second-pane-runtime.md) | Amended by [0034](adr/0034-pane-runtimes-are-adapters.md) |
+| [0024](adr/0024-specialists-own-domains-and-dispatch-threads.md) | Proposed, partly superseded by [0028](adr/0028-specialists-are-consultants.md) |
+| [0025](adr/0025-named-profiles-make-every-session-harness-neutral.md) | Proposed |
+| [0030](adr/0030-a-thread-asks-the-agents-its-project-lists.md) | Amended by [0031](adr/0031-a-threads-controller-steers-it.md) |
+| [0032](adr/0032-fleet-follows-two-review-watchers-and-requests-the-owner-as-reviewer.md) | Amended by [0038](adr/0038-retire-pr-review-watch.md) |

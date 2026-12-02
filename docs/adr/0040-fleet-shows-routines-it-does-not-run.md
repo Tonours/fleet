@@ -1,6 +1,6 @@
-# 29. Fleet shows routines it does not run
+# 40. Fleet shows routines it does not run
 
-Status: accepted, 2026-11-18.
+Status: accepted, 2026-11-18. Renumbered from 0029 on 2026-12-02; another ADR had the same number.
 
 Scheduled routines on the owner's Mac (a nightly brain job, a cleanup) fail or stop running without anyone seeing it. Each run of a wrapped routine now leaves a small run record (etabli ADR 0048, `docs/routines.md` there). Fleet reads these records, shows the routines, and tells the owner when one fails, stops running or recovers. The board observes these routines. The owner can also open a registered routine and ask its producer to edit its calendar or description.
 

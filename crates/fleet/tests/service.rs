@@ -1,5 +1,5 @@
 //! Port of `test/service.test.ts` plus the AC-10 cases (health check with
-//! rollback, pre-Rust database backup, label override).
+//! rollback, label override).
 //!
 //! The fake `launchctl` starts no process, so a thread (`Responder`) plays
 //! the daemon: it serves `status` on `<data>/fleet.sock` while the fake's

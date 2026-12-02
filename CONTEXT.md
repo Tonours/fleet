@@ -29,7 +29,7 @@ _Avoid_: harness, model
 
 **Integration**:
 The host-specific pieces that connect Fleet to another tool. An integration
-can include a runtime adapter, a client such as a spaces list, and packaging
+can include a runtime adapter, a client such as a spaces list or a decision window, and packaging
 that installs or configures them.
 _Avoid_: plugin when the part is ambiguous
 

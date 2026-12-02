@@ -65,6 +65,7 @@ Talk to the chief in the `fleet:chief-of-staff` workspace. Jump to what needs yo
 | --- | --- |
 | See what needs me, and how to decide it | `fleet topo` |
 | Decide from a live cockpit | `fleet control` |
+| Decide from the herdr app | [The bar and its window](docs/hc.md#the-herdr-app-mod) |
 | Follow what happens | `fleet logs` |
 | Start a thread | `fleet thread start <project> --slug <slug> --task <text>` |
 | End a thread and clean up its worktree | `fleet thread resolve <project>/<slug>` |

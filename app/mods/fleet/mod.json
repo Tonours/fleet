@@ -1,1 +1,6 @@
-{ "place": "none", "focusable": true }
+{
+  "place": "none",
+  "focusable": true,
+  "overlay": { "kind": "window", "width": 560, "height": 520 },
+  "palette": [{ "title": "Fleet", "command": "mod.open", "args": { "name": "fleet" }, "words": "questions pull requests threads" }]
+}

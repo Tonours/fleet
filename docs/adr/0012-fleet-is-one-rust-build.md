@@ -16,3 +16,4 @@ We chose it because one native build removes the node runtime, the addon build a
 - The first setup that replaces a TypeScript launchd agent backs the database up to `fleet.sqlite.pre-rust-<UTC>`, and rolls the previous plist back when the new daemon does not answer `status`. The TypeScript build at `349e9d6` still opens the database.
 - `[binaries] node` stays a required setting, so existing `fleet.toml` files keep loading, although fleet no longer runs node.
 - `scripts/parity-e2e.mjs` reruns the e2e suite against this build or the TypeScript baseline, with the round trip of one database between them.
+- Amended 2026-12-02: no TypeScript install remains. `src/service/main.ts`, the `pre-rust` backup, `scripts/parity-e2e.mjs`, `scripts/parity-roundtrip.mjs` and `scripts/rehearse-launchd.sh` are removed.

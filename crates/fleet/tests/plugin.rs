@@ -925,33 +925,3 @@ fn runs_the_manifest_s_commands_from_the_plugin_root_herdr_gives_and_its_startup
         daemon.stop().await.expect("stop");
     });
 }
-
-// New for the Rust build (AC-10): the kept node launcher hands the old updater's call to the binary.
-#[test]
-fn the_compat_launcher_runs_fleet_service_with_the_arguments_and_environment_it_got() {
-    let root = temp_dir();
-    let service = root.path().join("src/service");
-    fs::create_dir_all(&service).expect("mkdir");
-    fs::copy(repo().join("src/service/main.ts"), service.join("main.ts")).expect("copy");
-    let recorder = recorder(
-        &root.path().join("bin"),
-        "fleet-service",
-        "printf '%s\\n' \"$HERDR_PLUGIN_ROOT\" > \"$0.root\"\n",
-    );
-    let output = Command::new("node")
-        .arg(service.join("main.ts"))
-        .arg("activate")
-        .env("HERDR_PLUGIN_ROOT", "/x/root")
-        .output()
-        .expect("run node");
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    assert_eq!(argv(&recorder), ["activate"]);
-    assert_eq!(
-        fs::read_to_string(format!("{}.root", recorder.display())).expect("root"),
-        "/x/root\n"
-    );
-}

@@ -1,5 +1,5 @@
 //! Port of `test/service.test.ts` plus the AC-10 cases (health check with
-//! rollback, pre-Rust database backup, label override).
+//! rollback, label override).
 //!
 //! The fake `launchctl` starts no process, so a thread (`Responder`) plays
 //! the daemon: it serves `status` on `<data>/fleet.sock` while the fake's
@@ -1419,95 +1419,6 @@ fn a_health_check_rollback_reports_failure_to_stop_the_new_agent() {
     });
 }
 
-// New for the Rust build (AC-10): replacing a node plist backs the database up once.
-#[test]
-fn replacing_a_node_plist_takes_exactly_one_consistent_backup() {
-    run(async {
-        let m = default_machine();
-        fs::create_dir_all(&m.options.data_dir).expect("mkdir");
-        let database = m.options.data_dir.join("fleet.sqlite");
-        {
-            let storage = fleet::storage::db::Storage::open(&database).expect("open");
-            storage.begin_run(1).expect("run");
-            storage.close().expect("close");
-        }
-        fs::create_dir_all(m.plist.parent().expect("parent")).expect("mkdir");
-        fs::write(
-            &m.plist,
-            "<array><string>/usr/bin/node</string><string>/old/src/daemon/main.ts</string></array>",
-        )
-        .expect("write plist");
-        let backups = || -> Vec<String> {
-            fs::read_dir(&m.options.data_dir)
-                .expect("readdir")
-                .map(|entry| {
-                    entry
-                        .expect("entry")
-                        .file_name()
-                        .to_string_lossy()
-                        .into_owned()
-                })
-                .filter(|name| matches(r"^fleet\.sqlite\.pre-rust-\d{8}T\d{6}Z$", name))
-                .collect()
-        };
-        setup(&m.options).await.expect("setup");
-        let taken = backups();
-        assert_eq!(taken.len(), 1, "{taken:?}");
-        assert!(matches(
-            r"^fleet\.sqlite\.pre-rust-\d{8}T\d{6}Z$",
-            &taken[0]
-        ));
-        let copy = fleet::storage::db::Storage::open(m.options.data_dir.join(&taken[0]))
-            .expect("open backup");
-        assert_eq!(
-            copy.settings().expect("settings").schema_version,
-            fleet::storage::db::SCHEMA_VERSION
-        );
-        let count = |path: &Path| -> i64 {
-            rusqlite::Connection::open(path)
-                .expect("open")
-                .query_row("SELECT count(*) FROM daemon_runs", [], |row| row.get(0))
-                .expect("count")
-        };
-        assert_eq!(count(&m.options.data_dir.join(&taken[0])), count(&database));
-        assert!(read(&m.plist).contains("/opt/fleet &amp; co/bin/fleet-daemon"));
-        // The plist now runs the Rust daemon: no second backup.
-        setup(&m.options).await.expect("setup again");
-        assert_eq!(backups().len(), 1);
-    });
-}
-
-// New for the Rust build (AC-10): the backup copies the TypeScript database as it is, unmigrated.
-#[test]
-fn the_backup_keeps_the_schema_version_of_the_replaced_daemon() {
-    run(async {
-        let m = default_machine();
-        fs::create_dir_all(&m.options.data_dir).expect("mkdir");
-        let database = m.options.data_dir.join("fleet.sqlite");
-        rusqlite::Connection::open(&database)
-            .expect("open")
-            .execute_batch("CREATE TABLE old (x); PRAGMA user_version = 20;")
-            .expect("old schema");
-        fs::create_dir_all(m.plist.parent().expect("parent")).expect("mkdir");
-        fs::write(
-            &m.plist,
-            "<array><string>/usr/bin/node</string><string>/old/src/daemon/main.ts</string></array>",
-        )
-        .expect("write plist");
-        setup(&m.options).await.expect("setup");
-        let backup = fs::read_dir(&m.options.data_dir)
-            .expect("readdir")
-            .map(|entry| entry.expect("entry").path())
-            .find(|path| path.to_string_lossy().contains(".pre-rust-"))
-            .expect("backup");
-        let version: i64 = rusqlite::Connection::open(&backup)
-            .expect("open backup")
-            .query_row("PRAGMA user_version", [], |row| row.get(0))
-            .expect("version");
-        assert_eq!(version, 20);
-    });
-}
-
 // New for the Rust build (AC-10): a rollback does not start an agent that was not loaded.
 #[test]
 fn a_rollback_restores_an_unloaded_plist_without_starting_it() {
@@ -1540,9 +1451,9 @@ fn a_rollback_does_not_start_a_previous_daemon_whose_files_are_gone() {
     run(async {
         let mut m = default_machine();
         setup(&m.options).await.expect("first setup");
-        let gone = m.home.join("gone & co/src/daemon/main.ts");
+        let gone = m.home.join("gone & co/bin/fleet-daemon");
         let previous = format!(
-            "<plist><dict><key>Label</key><string>{LABEL}</string><key>ProgramArguments</key><array><string>/usr/bin/true</string><string>{}</string></array></dict></plist>",
+            "<plist><dict><key>Label</key><string>{LABEL}</string><key>ProgramArguments</key><array><string>{}</string></array></dict></plist>",
             gone.display().to_string().replace('&', "&amp;")
         );
         fs::write(&m.plist, &previous).expect("write plist");

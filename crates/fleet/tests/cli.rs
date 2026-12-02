@@ -1342,6 +1342,7 @@ fn index_read_commands_recover_only_the_callers_full_context_rows() {
                     effort: None,
                     harness: None,
                     profile: None,
+                    done_when: None,
                 })
                 .unwrap();
             let state = match i {

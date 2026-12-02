@@ -1057,6 +1057,7 @@ fn domain_asks_use_the_daemons_configured_git_through_the_socket() {
                 effort: None,
                 harness: None,
                 profile: None,
+                done_when: None,
             })
             .expect("legacy worker");
         storage

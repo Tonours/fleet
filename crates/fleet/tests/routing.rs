@@ -28,6 +28,7 @@ fn thread(db: &Storage, id: &str, state: ThreadState, parent: Option<&str>) {
         effort: None,
         harness: None,
         profile: None,
+        done_when: None,
     })
     .expect("thread");
     db.set_thread_state(id, state, &ThreadFields::default())

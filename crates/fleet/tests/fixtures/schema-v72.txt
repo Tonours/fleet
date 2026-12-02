@@ -1,4 +1,4 @@
-71
+72
 index|ahead_jobs_state|ahead_jobs|CREATE INDEX ahead_jobs_state ON ahead_jobs (state, created_at)
 index|ahead_runs_started|ahead_runs|CREATE INDEX ahead_runs_started ON ahead_runs (started_at)
 index|asks_from|asks|CREATE INDEX asks_from ON asks (from_agent, created_at)
@@ -595,7 +595,7 @@ table|threads|threads|CREATE TABLE "threads" (
 		pr_ready TEXT,
 		reported TEXT,
 		done_at TEXT
-	, harness TEXT CHECK (harness IN ('pi', 'claude', 'codex')), step TEXT, handover_from TEXT, kept_attempts INTEGER NOT NULL DEFAULT 0, kept_retry_at TEXT, decider_at TEXT, plan INTEGER NOT NULL DEFAULT 0, budget_from TEXT, profile TEXT, limited_until TEXT, primary_profile TEXT, primary_until TEXT, note TEXT, note_at TEXT)
+	, harness TEXT CHECK (harness IN ('pi', 'claude', 'codex')), step TEXT, handover_from TEXT, kept_attempts INTEGER NOT NULL DEFAULT 0, kept_retry_at TEXT, decider_at TEXT, plan INTEGER NOT NULL DEFAULT 0, budget_from TEXT, profile TEXT, limited_until TEXT, primary_profile TEXT, primary_until TEXT, note TEXT, note_at TEXT, done_when TEXT, done_evidence TEXT, resolve_reason TEXT)
 table|tickets|tickets|CREATE TABLE tickets (
 	id TEXT PRIMARY KEY,
 	identifier TEXT NOT NULL,

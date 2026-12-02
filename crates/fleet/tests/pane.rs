@@ -1102,6 +1102,7 @@ fn refuses_thread_steer_from_a_worker_pane_at_the_owner_gate_and_lets_a_coordina
                     effort: None,
                     harness: None,
                     profile: None,
+                    done_when: None,
                 })
                 .expect("thread");
             (id, dir)
@@ -1529,6 +1530,7 @@ fn labels_a_threads_workspace_with_its_project_and_slug_and_closes_it_or_one_wit
                     effort: None,
                     harness: None,
                     profile: None,
+                    done_when: None,
                 })
                 .expect("thread");
         }
@@ -2568,6 +2570,7 @@ fn record_topic(rig: &Rig, threads: &[(&str, Option<&str>)]) -> TempDir {
                 effort: None,
                 harness: None,
                 profile: None,
+                done_when: None,
             })
             .expect("thread");
     }
@@ -3305,6 +3308,7 @@ fn foreign_runtime_sessions_are_ignored_by_topic_workspace_and_reaper() {
                 effort: None,
                 harness: None,
                 profile: None,
+                done_when: None,
             })
             .expect("thread");
 
@@ -3580,6 +3584,7 @@ fn done_discussion_with_live_foreign_session_does_not_abort_thread_sweep() {
                 effort: None,
                 harness: None,
                 profile: None,
+                done_when: None,
             })
             .expect("foreign thread");
         storage
@@ -3633,6 +3638,7 @@ fn done_discussion_with_live_foreign_session_does_not_abort_thread_sweep() {
                 effort: None,
                 harness: None,
                 profile: None,
+                done_when: None,
             })
             .expect("active thread");
         storage

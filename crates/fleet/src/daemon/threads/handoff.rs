@@ -165,6 +165,12 @@ pub(super) fn render(
     lines.push(String::new());
     lines.push("Your task:".into());
     lines.push(thread.task.clone());
+    if let Some(done) = &thread.done_when {
+        lines.push(String::new());
+        lines.push(format!(
+            "Done when: {done}. When it holds and your thread has no open PR, run `fleet thread done --evidence \"<what proves it>\"`."
+        ));
+    }
     if let Some(step) = &thread.step {
         lines.push(String::new());
         lines.push(

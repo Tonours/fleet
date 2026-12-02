@@ -282,6 +282,7 @@ impl T {
                 effort: None,
                 harness: None,
                 profile: None,
+                done_when: None,
             })
             .expect("record");
         self.storage.prepare_thread(id, None).expect("prepare");

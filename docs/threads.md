@@ -26,6 +26,7 @@ Who may call it: you, the interlocutor's exchange or its one-shot that answers y
 | `--profile` | Runs the thread on a [profile](configuration.md#profiles) of `fleet.toml`, with its kind, model and args. `--model` and `--effort` still override them. Refused with `--harness` (`give --profile or --harness, not both: a profile names its harness`) and for a name `fleet.toml` lacks (`profile <name> is not in fleet.toml [profiles]`). |
 | `--implement-profile` | Makes the thread a [relay](#the-relay): it plans on `--profile` and implements on this profile. Refused without `--profile`, with `--discussion`, `--plan` or `--model`, for the `--profile` itself, a name `fleet.toml` lacks or a kind with no binary, and when no `[relay] adversaries` profile has a model family other than the plan profile's. |
 | `--discussion` | Starts a [discussion](#discussions). Takes no `--repo`. With `--pr`, the discussion gets the PR checked out ([review a PR](#review-a-pr-in-a-discussion)). |
+| `--done` | A condition that ends the thread, at most 4096 bytes. The launch prompt (and every handover) says `Done when: <condition>`, and tells the thread to run `fleet thread done --evidence <text>` when it holds and the thread has no open PR ([done claim](#done-claim)). |
 | `--plan` | Adds the [plan gate](#the-plan-gate). Only you, the interlocutor's exchange and a specialist: `thread start refused: only the owner or chief-of-staff starts a thread with --plan` from a thread. |
 
 `--branch` must match `<type>/<ticket>-<slug>` in under 50 characters, `type` being a conventional commit type (`feat/eng-1776-story-scope`). It needs a repo and `[binaries] gh`. The daemon first checks with `gh` that no PR, open or closed, already uses that branch, since it would resolve the new thread (`branch <name> already has PR #<n>`).
@@ -303,6 +304,14 @@ A `working` thread, not a discussion, whose pane stays `idle` or `done` climbs t
 3. Question: the daemon records one question from the thread, chain `ladder`, not escalated. The [decider](interlocutor.md#the-decider) takes it, and its fallback escalates it if it is left open.
 
 The step never goes back within 24 hours: a thread that works again and idles again resumes at the next step, so it gets at most one nudge, one handover and one question a day. The row (table `ladder`) is dropped when the thread resolves, or after 24 hours with no idle episode.
+
+A thread whose [done claim](#done-claim) is open waits like any thread with an open question; once the chief answers, the ladder starts over.
+
+A discussion gets no nudge and no handover. When its pane is `idle` or `done` for 30 minutes, it is `working` with no `done` mark, it has a non-empty report, and it has no open question, the daemon records one question from it, chain `report`, not escalated. It says the discussion seems finished and offers `fleet thread resolve <id> --reason done`, or an answer that continues it. The question id carries the day, so a discussion gets at most one a day.
+
+### Done claim
+
+A thread that is not a discussion and has no open PR ends by claiming it is done: `fleet thread done --evidence "<what proves it>"`, from its own open session while it is `working` or `blocked`. Evidence is 1 to 4096 bytes. The daemon stores it and records one question from the thread to the chief, chain `done`, with the `--done` condition and the evidence. A new claim while one is open updates the evidence and raises no second question. The chief checks it, then runs `fleet thread resolve <id> --reason done`, or answers with what is missing, which types the answer into the pane. A thread with an open PR is refused: its PR ends it. A discussion is refused too: it ends with its report.
 
 It wakes on these rules:
 

@@ -155,6 +155,7 @@ fn setup(git_binary: Option<String>, with_repo: bool) -> R {
             effort: None,
             harness: None,
             profile: None,
+            done_when: None,
         })
         .expect("record");
     t.storage
@@ -255,6 +256,7 @@ impl R {
                 effort: None,
                 harness: None,
                 profile: None,
+                done_when: None,
             })
             .expect("record");
     }
@@ -880,6 +882,7 @@ fn resolves_a_thread_by_its_slug_or_project_slug_names_the_ambiguous_ones_and_ta
                 effort: None,
                 harness: None,
                 profile: None,
+                done_when: None,
             })
             .expect("record");
         t.t.storage
@@ -1027,7 +1030,10 @@ fn refuses_the_owners_call_for_a_bad_param_an_unknown_starting_busy_or_stopping_
         let t = setup(None, true);
         let error = t.refused(json!({ "id": "t1", "force": true })).await;
         assert!(matches!(error, CallError::Other(_)), "{error:?}");
-        assert_eq!(error.message(), "thread-resolve takes only id and noReport");
+        assert_eq!(
+            error.message(),
+            "thread-resolve takes only id, noReport and reason"
+        );
         let error = t.refused(json!({ "id": "t1", "noReport": "yes" })).await;
         assert!(matches!(error, CallError::Other(_)), "{error:?}");
         assert_eq!(error.message(), "noReport must be a boolean");
@@ -1363,6 +1369,7 @@ impl Crew {
                 effort: None,
                 harness: None,
                 profile: None,
+                done_when: None,
             })
             .expect("record");
         self.t
@@ -2053,6 +2060,7 @@ fn follows_the_branch_its_worktree_checked_out_once_that_branch_has_an_open_pr()
                 effort: None,
                 harness: None,
                 profile: None,
+                done_when: None,
             })
             .expect("record");
         t.t.storage
@@ -2686,5 +2694,43 @@ exec /usr/bin/git "$@"
         );
         let late = format!("{}/docs/plan/20261119-late.md", t.dir);
         assert_eq!(fs::read_to_string(late).unwrap(), "Late plan\n");
+    });
+}
+
+#[test]
+fn stores_the_resolve_reason_and_refuses_an_unknown_one() {
+    run(async {
+        let t = setup(None, true);
+        let said = t
+            .refused(json!({ "id": "t1", "reason": "because" }))
+            .await
+            .message()
+            .to_string();
+        assert_eq!(
+            said,
+            "reason must be one of done, superseded, abandoned, moot"
+        );
+        assert_eq!(t.t.thread("t1").state, ThreadState::Working);
+        assert_eq!(t.t.thread("t1").resolve_reason, None);
+        t.resolve(json!({ "id": "t1", "reason": "superseded" }))
+            .await
+            .expect("resolve");
+        let thread = t.t.thread("t1");
+        assert_eq!(thread.state, ThreadState::Resolved);
+        assert_eq!(thread.resolve_reason.as_deref(), Some("superseded"));
+        // A reason given again on a resolved thread still lands.
+        t.resolve(json!({ "id": "t1", "reason": "moot" }))
+            .await
+            .expect("resolve again");
+        assert_eq!(t.t.thread("t1").resolve_reason.as_deref(), Some("moot"));
+    });
+}
+
+#[test]
+fn leaves_the_resolve_reason_empty_when_none_is_given() {
+    run(async {
+        let t = setup(None, true);
+        t.resolve(json!({ "id": "t1" })).await.expect("resolve");
+        assert_eq!(t.t.thread("t1").resolve_reason, None);
     });
 }

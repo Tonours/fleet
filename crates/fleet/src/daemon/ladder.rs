@@ -2,6 +2,8 @@
 //! a working thread whose pane stays idle gets one nudge, then one handover,
 //! then one question for the chief, 30 minutes apart. The step never moves
 //! backwards within 24 hours, so a thread gets each of them once a day.
+//! An idle discussion with a report gets no nudge: after the same 30 minutes
+//! the chief gets one question to resolve it.
 
 use super::panes::{PanePromptResult, PaneStateFn, PaneStatus};
 use super::socket::{CallError, CallResult};
@@ -40,6 +42,8 @@ pub struct LadderDeps {
     pub handover: HandoverFn,
     /// Whether a project's `idle-ladder` rule is on.
     pub rule_on: Rc<dyn Fn(&str) -> bool>,
+    /// Whether a discussion has written a non-empty report.
+    pub has_report: Rc<dyn Fn(&ThreadRecord) -> bool>,
     pub log: Rc<dyn Fn(&str)>,
     pub on_fatal: Rc<dyn Fn(&StorageError)>,
     pub sweep_ms: Option<u64>,
@@ -109,10 +113,12 @@ impl Ladder {
         Ok((idle, unread))
     }
 
-    /// A working thread that is not a discussion and waits for nothing.
+    /// A working thread that waits for nothing, not a discussion that is done.
+    /// A done claim waits as an open question; once answered, the thread is
+    /// back on the ladder.
     fn waits_for_nothing(&self, thread: &ThreadRecord, now: i64) -> Result<bool, StorageError> {
         if thread.state != ThreadState::Working
-            || thread.kind == ThreadKind::Discussion
+            || thread.done_at.is_some()
             || thread.pr.as_ref().is_some_and(|pr| pr.waiting.is_some())
             || thread
                 .limited_until
@@ -157,7 +163,11 @@ impl Ladder {
             };
             let since = row.since.as_deref().and_then(parse_ms).unwrap_or(now);
             let step_at = row.step_at.as_deref().and_then(parse_ms).unwrap_or(since);
-            if now - since.max(step_at) >= IDLE_MS {
+            if thread.kind == ThreadKind::Discussion {
+                if now - since >= IDLE_MS && (self.deps.has_report)(&thread) {
+                    self.raise_report(&thread, now)?;
+                }
+            } else if now - since.max(step_at) >= IDLE_MS {
                 self.climb(&thread, &session, row, now).await?;
             }
         }
@@ -266,6 +276,32 @@ impl Ladder {
             created_at: iso_string(now),
         })?;
         self.log(&format!("ladder: thread {id} raised to the chief"));
+        Ok(())
+    }
+
+    /// The question for the chief about an idle discussion that has a report.
+    /// One a day per thread: the id carries the day.
+    fn raise_report(&self, thread: &ThreadRecord, now: i64) -> Result<(), StorageError> {
+        let id = &thread.id;
+        let key = format!("report-{id}-{}", now / WINDOW_MS);
+        let text = format!(
+            "Fleet idle ladder: discussion {} ({id}) has a report and has been idle for 30 minutes: it seems finished. Read the report (`fleet context --thread {id}`), then resolve it with `fleet thread resolve {id} --reason done`, or answer this question to continue it (your answer is typed into its pane).",
+            thread.slug
+        );
+        let (_, created) = self.storage().record_question(&NewQuestion {
+            id: format!("q{key}"),
+            from: QuestionFrom::Thread(id.clone()),
+            project: Some(thread.project.clone()),
+            chain: "report".into(),
+            digest: key,
+            session_id: None,
+            text,
+            options: vec![],
+            created_at: iso_string(now),
+        })?;
+        if created {
+            self.log(&format!("ladder: discussion {id} raised to the chief"));
+        }
         Ok(())
     }
 

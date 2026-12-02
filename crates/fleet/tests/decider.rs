@@ -195,6 +195,7 @@ impl Rig {
                 effort: None,
                 harness: None,
                 profile: None,
+                done_when: None,
             })
             .expect("thread");
         self.storage
@@ -494,6 +495,7 @@ fn truncated_kept_worktree_preserves_metadata_and_recalls_past_live_threads_cap(
                     effort: None,
                     harness: None,
                     profile: None,
+                    done_when: None,
                 })
                 .expect("live thread");
             rig.storage

@@ -131,13 +131,13 @@ version. Parameters below are required unless marked optional. Use the
 | `settle` | `owner` | `id`, `outcome` of `done` or `failed`, optional owner-only `via` (`cli` or `board`) | Updated proposal record | `internal` |
 | `status` | `public` | None | Stable fields are integer `pid` and boolean `paused`. Diagnostics such as `run`, `previousRun`, `storage`, `mode`, `modeError` and `slack` are internal. | `stable` |
 | `thread-cost` | `any` | `id` | Cost breakdown for a thread | `internal` |
-| `thread-done` | `session` | None | `thread`, `outcome: "resolving"` | `internal` |
+| `thread-done` | `session` | None for a discussion. Optional string `evidence` for any other thread. | `thread`, `outcome: "resolving"` (discussion) or `"claimed"` | `internal` |
 | `thread-follow` | `any` | `id`, `source`, `key` | Source subscription for the thread | `internal` |
 | `thread-handback` | `any` | `id`, `source`, `key` | Source subscription marked as no longer followed | `internal` |
 | `thread-handover` | `any` | `id`, `step`, optional `harness`, `profile`, `model`, `effort`. Use `id` and `cancel: true` to cancel. | Handover result, deferred request or cancellation | `internal` |
 | `thread-prune` | `owner` | Optional `olderThan`, `dryRun`, `force` and `after` | Matching threads and cleanup outcome | `internal` |
-| `thread-resolve` | `owner` | `id`, optional boolean `noReport` | Thread resolution and any kept paths or report | `internal` |
-| `thread-start` | `any` | `project`, `slug`, `task` for a new thread. Optional `repo`, `discussion`, `branch`, `pr`, `prRepo`, `model`, `effort`, `harness`, `profile`, `plan`, `implementProfile` and `queue`. A queued start excludes `pr` and `prRepo`. | Started thread with `outcome` or queue receipt with `queued`, `queue`, `ahead` | `internal` |
+| `thread-resolve` | `owner` | `id`, optional boolean `noReport`, optional `reason` (`done`, `superseded`, `abandoned` or `moot`) | Thread resolution and any kept paths or report | `internal` |
+| `thread-start` | `any` | `project`, `slug`, `task` for a new thread. Optional `repo`, `discussion`, `branch`, `pr`, `prRepo`, `model`, `effort`, `harness`, `profile`, `plan`, `implementProfile`, `queue` and `done`. A queued start excludes `pr` and `prRepo`. | Started thread with `outcome` or queue receipt with `queued`, `queue`, `ahead` | `internal` |
 | `thread-steer` | `owner` | `id`, `request` | Recorded `event` and `queued: true` | `internal` |
 | `timeline` | `owner` | Optional `epoch`, `after` (with `epoch` only) and `limit` (1 to 500, default 500) | `epoch`, `events` (`seq`, `at`, `kind`, `thread`, `subject`, `text`), `next`, `skipped`, `reset` | `internal` |
 | `watchdog-report` | `owner` | `snapshot`, `judgment`, `observations` | Watchdog decision or recovery status | `internal` |

@@ -1403,6 +1403,7 @@ mod render {
                 effort: None,
                 harness: None,
                 profile: None,
+                done_when: None,
             })
             .expect("thread");
         let actions = |event: &OwnerEvent, with: bool| -> Vec<&'static str> {
@@ -3704,6 +3705,7 @@ fi
                     effort: None,
                     harness: None,
                     profile: None,
+                    done_when: None,
                 })
                 .expect("thread");
             storage
@@ -5064,6 +5066,7 @@ fi
                 effort: None,
                 harness: None,
                 profile: None,
+                done_when: None,
             })
             .expect("thread");
     }
@@ -6992,6 +6995,7 @@ esac
                             effort: None,
                             harness: None,
                             profile: None,
+                            done_when: None,
                         },
                         Some(&fleet::storage::db::SlackReview {
                             thread: "t-own-pending".into(),
@@ -7613,6 +7617,7 @@ fi
                             effort: None,
                             harness: None,
                             profile: None,
+                            done_when: None,
                         },
                         Some(&fleet::storage::db::SlackReview {
                             thread: id.clone(),
@@ -7738,6 +7743,7 @@ fi
                     effort: None,
                     harness: None,
                     profile: None,
+                    done_when: None,
                 })
                 .expect("thread");
             rig.storage
@@ -7840,6 +7846,7 @@ fi
                         effort: None,
                         harness: None,
                         profile: None,
+                        done_when: None,
                     })
                     .expect("thread");
                 rig.storage
@@ -7957,6 +7964,7 @@ fi
                     effort: None,
                     harness: None,
                     profile: None,
+                    done_when: None,
                 })
                 .expect("thread");
             rig.storage
@@ -8036,6 +8044,7 @@ fi
                     effort: None,
                     harness: None,
                     profile: None,
+                    done_when: None,
                 })
                 .expect("thread");
             rig.storage
@@ -8147,6 +8156,7 @@ fi
                     effort: None,
                     harness: None,
                     profile: None,
+                    done_when: None,
                 })
                 .expect("thread");
             rig.storage
@@ -8914,6 +8924,7 @@ fi
                         effort: None,
                         harness: None,
                         profile: None,
+                        done_when: None,
                     },
                     Some(&new),
                 )
@@ -9047,6 +9058,7 @@ fi
                                     effort: None,
                                     harness: None,
                                     profile: None,
+                                    done_when: None,
                                 },
                                 Some(&new),
                             )
@@ -9195,6 +9207,7 @@ fi
                             effort: None,
                             harness: None,
                             profile: None,
+                            done_when: None,
                         },
                         Some(&new),
                     )
@@ -9330,6 +9343,7 @@ fi
                         effort: None,
                         harness: None,
                         profile: None,
+                        done_when: None,
                     },
                     Some(&new),
                 )
@@ -10554,6 +10568,7 @@ fi
                 effort: None,
                 harness: None,
                 profile: None,
+                done_when: None,
             })
             .expect("thread");
     }

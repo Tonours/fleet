@@ -1797,6 +1797,7 @@ print('{{"default_branch":"main"}}')
             effort: None,
             harness: None,
             profile: None,
+            done_when: None,
         })
         .expect("real target");
         db.set_thread_state(

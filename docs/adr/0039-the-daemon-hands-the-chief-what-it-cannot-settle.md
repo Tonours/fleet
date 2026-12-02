@@ -33,6 +33,11 @@ The first source is the idle ladder. Its candidate is a working thread, other th
 
 The step never moves backwards within 24 hours. So a thread gets at most one nudge, one handover and one question a day.
 
+Two more sources raise the same kind of question, with no ladder:
+
+- `done`: a thread that is not a discussion runs `fleet thread done --evidence <text>` when its `--done` condition holds and it has no open PR. The daemon stores the evidence and raises one question, chain `done`. The chief checks it, then resolves with `--reason done` or answers with what is missing. The ladder leaves that thread alone while the question is open.
+- `report`: a discussion with a report whose pane stays idle for 30 minutes raises one question a day, chain `report`, to resolve it with `--reason done` or to answer and continue it. A discussion never gets a nudge or a handover.
+
 ## Considered Options
 
 - **A periodic chief tick.** It rereads the chief's context on every tick, even when nothing happened, which is the cost ADR 0003 removed. The decider already runs only when there are items.

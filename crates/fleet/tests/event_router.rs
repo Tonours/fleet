@@ -37,6 +37,7 @@ fn target(db: &Storage) {
         effort: None,
         harness: None,
         profile: None,
+        done_when: None,
     })
     .expect("thread");
     db.set_thread_state("t1", ThreadState::Sleeping, &ThreadFields::default())
@@ -516,6 +517,7 @@ fn older_failed_threads_do_not_hide_an_active_routing_target() {
                 effort: None,
                 harness: None,
                 profile: None,
+                done_when: None,
             })
             .expect("thread");
             db.set_thread_state(&id, ThreadState::Failed, &ThreadFields::default())
@@ -579,6 +581,7 @@ fn oversized_context_settles_batch_once_instead_of_poisoning_queue() {
                 effort: None,
                 harness: None,
                 profile: None,
+                done_when: None,
             })
             .expect("thread");
             db.set_thread_state(&id, ThreadState::Sleeping, &ThreadFields::default())

@@ -476,6 +476,7 @@ impl Rig {
                 effort: None,
                 harness: None,
                 profile: None,
+                done_when: None,
             })
             .expect("thread");
         self.storage

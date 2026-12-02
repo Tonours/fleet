@@ -21,6 +21,7 @@ fn placed(parent: Option<&str>, kind: ThreadKind) -> Placed {
         step: Some("STEP".into()),
         plan: false,
         relay: None,
+        done_when: None,
     }
 }
 
@@ -217,6 +218,7 @@ fn start_and_handover_enrich_records_and_pending_decisions_across_projects() {
                     effort: None,
                     harness: None,
                     profile: None,
+                    done_when: None,
                 })
                 .unwrap();
         }

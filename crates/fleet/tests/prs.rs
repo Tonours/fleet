@@ -605,6 +605,7 @@ fn record_child_on(
             effort: None,
             harness: None,
             profile: None,
+            done_when: None,
         })
         .expect("thread");
     storage

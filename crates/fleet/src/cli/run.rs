@@ -61,15 +61,15 @@ pub const USAGE: &str = "usage: fleet <command>
   ask <agent> (--request <text> | --request-file <path>) [--wait]
   ask thread <thread> (--request <text> | --request-file <path>) [--wait]
   ask-result <ask-id>
-  thread start <project> --slug <slug> (--task <text> | --task-file <path>) [--repo <path> | --discussion] [--branch <type>/<ticket>-<slug> | --pr <number|url>] [--model <model>] [--effort <level>] [--harness <claude|codex|pi> | --profile <name> [--implement-profile <name>]] [--plan] [--queue <name>]
+  thread start <project> --slug <slug> (--task <text> | --task-file <path>) [--repo <path> | --discussion] [--branch <type>/<ticket>-<slug> | --pr <number|url>] [--model <model>] [--effort <level>] [--harness <claude|codex|pi> | --profile <name> [--implement-profile <name>]] [--plan] [--queue <name>] [--done <condition>]
   thread handover <thread> (--step <text> | --step-file <path>) [--harness <claude|codex|pi> | --profile <name>] [--model <model>] [--effort <level>] | --cancel
-  thread resolve <thread> [--no-report]
+  thread resolve <thread> [--no-report] [--reason <done|superseded|abandoned|moot>]
   thread cost <thread>
   thread prune [--older-than 1d] [--dry-run] [--force] [--after <thread-id>]
   thread follow <thread> --source <slack|github|linear> --key <key>
   thread handback <thread> --source <slack|github|linear> --key <key>
   thread steer <thread> (--request <text> | --request-file <path>)
-  thread done
+  thread done [--evidence <text>]
   project add <slug> --goal <text> --harness <claude|codex|pi> (--instructions <text> | --instructions-file <path>) [--repo <path>]... [--dir <path>] [--model <model>] [--harness-arg=<arg>]...
   config show <file>
   config put <file> --from <path>
@@ -323,6 +323,9 @@ fn command(name: &str) -> Option<Command> {
                 ("step", Kind::Text),
                 ("step-file", Kind::Text),
                 ("no-report", Kind::Flag),
+                ("done", Kind::Text),
+                ("evidence", Kind::Text),
+                ("reason", Kind::Text),
                 ("cancel", Kind::Flag),
                 ("older-than", Kind::Text),
                 ("dry-run", Kind::Flag),
@@ -556,11 +559,25 @@ fn thread_call(positionals: &[String], values: &Values) -> Result<Call, Refusal>
     {
         return usage_error("--older-than, --dry-run, --force and --after require thread prune");
     }
+    if command != "done" && values.has("evidence") {
+        return usage_error("--evidence is for thread done");
+    }
+    if command != "resolve" && values.has("reason") {
+        return usage_error("--reason is for thread resolve");
+    }
+    if command != "start" && values.has("done") {
+        return usage_error("--done is for thread start");
+    }
     if command == "done" {
-        if project.is_some() || !values.0.is_empty() {
-            return usage_error("thread done takes no argument");
+        if project.is_some() || values.0.keys().any(|key| key != "evidence") {
+            return usage_error("thread done takes no argument but --evidence");
         }
-        return Ok(Call::new("thread-done", None));
+        return Ok(Call::new(
+            "thread-done",
+            values
+                .text("evidence")
+                .map(|evidence| json!({ "evidence": evidence })),
+        ));
     }
     if command == "prune" {
         if project.is_some()
@@ -627,11 +644,16 @@ fn thread_call(positionals: &[String], values: &Values) -> Result<Call, Refusal>
         );
     }
     if command == "resolve" {
-        if values.0.keys().any(|key| key != "no-report") {
-            return usage_error("thread resolve takes only --no-report");
+        if values
+            .0
+            .keys()
+            .any(|key| key != "no-report" && key != "reason")
+        {
+            return usage_error("thread resolve takes only --no-report and --reason");
         }
         let mut params = Map::new();
         params.insert("id".to_string(), json!(project));
+        insert_text(&mut params, values, "reason");
         if values.flag("no-report") {
             params.insert("noReport".to_string(), json!(true));
         }
@@ -697,6 +719,9 @@ fn thread_call(positionals: &[String], values: &Values) -> Result<Call, Refusal>
     if values.flag("discussion") && values.text("repo").is_some() {
         return usage_error("--discussion takes no --repo");
     }
+    if values.flag("discussion") && values.text("done").is_some() {
+        return usage_error("--discussion takes no --done");
+    }
     if values.has("queue") && values.has("pr") {
         return usage_error("--queue takes no --pr: a PR's thread starts now");
     }
@@ -712,6 +737,7 @@ fn thread_call(positionals: &[String], values: &Values) -> Result<Call, Refusal>
         )?),
     );
     insert_text(&mut params, values, "repo");
+    insert_text(&mut params, values, "done");
     if values.flag("discussion") {
         params.insert("discussion".to_string(), json!(true));
     }

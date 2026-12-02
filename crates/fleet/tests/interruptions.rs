@@ -378,6 +378,7 @@ fn thread(storage: &Storage, id: &str, slug: &str, parent: Option<&str>) {
             effort: None,
             harness: None,
             profile: None,
+            done_when: None,
         })
         .expect("thread");
 }

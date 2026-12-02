@@ -555,6 +555,7 @@ fn record_thread(storage: &Storage, id: &str, parent: Option<&str>) {
             effort: None,
             harness: None,
             profile: None,
+            done_when: None,
         })
         .expect("record thread");
     storage
@@ -1645,6 +1646,7 @@ fn held_thread(fake: &Fake, id: &str, project: &str, slug: &str, branch: Option<
             effort: None,
             harness: None,
             profile: None,
+            done_when: None,
         })
         .expect("record");
     fake.storage

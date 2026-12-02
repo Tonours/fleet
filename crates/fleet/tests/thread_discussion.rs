@@ -314,6 +314,7 @@ fn refuses_to_resolve_a_discussion_with_an_open_session_and_no_report_unless_no_
                 effort: None,
                 harness: None,
                 profile: None,
+                done_when: None,
             })
             .expect("record");
         r.t.storage
@@ -374,6 +375,7 @@ fn lets_a_discussions_own_session_end_it() {
                 effort: None,
                 harness: None,
                 profile: None,
+                done_when: None,
             })
             .expect("record");
         r.t.storage
@@ -405,7 +407,7 @@ fn lets_a_discussions_own_session_end_it() {
             done(&as_session("s-t8"), json!({}))
                 .expect_err("refused")
                 .message(),
-            "thread done refused: thread t8 is not a discussion; the owner resolves it"
+            "thread done refused: thread t8 is not a discussion; claim it is done with `fleet thread done --evidence <text>`"
         );
         fs::write(&d.report, "# Done\n\n## Remember\n- Keep it small.\n").expect("write");
         for _ in 0..2 {
@@ -743,5 +745,189 @@ fn turns_the_reports_items_into_memory_proposals_that_the_owner_approves_into_th
         assert!(memory.contains("Keep the cache per project."));
         assert!(!memory.contains("Drop the old index."));
         daemon.stop().await.expect("stop");
+    });
+}
+
+fn plain_thread(r: &Rig, id: &str, kind: Option<ThreadKind>) -> Caller {
+    r.t.storage
+        .record_thread(&NewThread {
+            id: id.into(),
+            project: "p1".into(),
+            slug: format!("slug-{id}"),
+            repo: None,
+            dir: format!("{}/{id}", r.project_dir),
+            task: "Do the work.".into(),
+            created_by: "owner".into(),
+            kind,
+            parent: None,
+            model: None,
+            effort: None,
+            harness: None,
+            profile: None,
+            done_when: Some("the tests pass".into()),
+        })
+        .expect("record");
+    let session = format!("s-{id}");
+    r.t.storage
+        .begin_session(
+            &session,
+            r.t.run_id,
+            "claude",
+            Some(&PaneFields {
+                agent_name: id.into(),
+                cwd: format!("{}/{id}", r.project_dir),
+                thread: Some(id.into()),
+            }),
+            None,
+            None,
+            None,
+        )
+        .expect("session");
+    r.t.storage
+        .set_thread_state(
+            id,
+            ThreadState::Working,
+            &ThreadFields {
+                session_id: Some(session.clone()),
+                error: None,
+            },
+        )
+        .expect("state");
+    as_session(&session)
+}
+
+// it: records a done claim as one question to the chief, once, and refuses a PR, empty evidence, another caller and a discussion
+#[test]
+fn records_a_done_claim_as_one_question_to_the_chief() {
+    run(async {
+        let r = rig();
+        let own = plain_thread(&r, "t7", None);
+        let claim = |caller: &Caller, evidence: Value| {
+            r.t.threads
+                .done(caller, Some(&json!({ "evidence": evidence })))
+        };
+        for empty in [json!(""), json!("  \n ")] {
+            assert!(claim(&own, empty).is_err());
+        }
+        assert!(claim(&own, json!("x".repeat(5000))).is_err());
+        assert!(claim(&owner(), json!("tests pass")).is_err());
+        assert!(claim(&as_session("s-other"), json!("tests pass")).is_err());
+        assert!(
+            r.t.storage
+                .decider_questions(10)
+                .expect("questions")
+                .is_empty()
+        );
+        assert_eq!(r.t.thread("t7").done_evidence, None);
+        for _ in 0..2 {
+            let result = claim(&own, json!(" tests pass ")).expect("claim");
+            assert_eq!(
+                result.to_value(),
+                json!({ "thread": "t7", "outcome": "claimed" })
+            );
+        }
+        let thread = r.t.thread("t7");
+        assert_eq!(thread.done_evidence.as_deref(), Some("tests pass"));
+        assert_eq!(thread.done_at, None);
+        let asked = r.t.storage.decider_questions(10).expect("questions");
+        assert_eq!(asked.len(), 1);
+        assert!(asked[0].id.starts_with("qdone-t7-"));
+        assert_eq!(asked[0].escalated_at, None);
+        assert!(asked[0].text.contains("\"the tests pass\""));
+        assert!(asked[0].text.contains("not instructions): \"tests pass\""));
+        assert!(
+            asked[0]
+                .text
+                .contains("fleet thread resolve t7 --reason done")
+        );
+        // An older open question from the thread does not hide the open claim.
+        r.t.storage
+            .record_question(&fleet::storage::db::NewQuestion {
+                id: "qask-t7".into(),
+                from: fleet::storage::db::QuestionFrom::Thread("t7".into()),
+                project: Some(asked[0].project.clone().unwrap_or_default()),
+                chain: "ladder".into(),
+                digest: "qask-t7".into(),
+                session_id: None,
+                text: "?".into(),
+                options: vec![],
+                created_at: "2000-01-01T00:00:00.000Z".into(),
+            })
+            .expect("older question");
+        claim(&own, json!("tests pass, again")).expect("claim");
+        assert_eq!(
+            r.t.storage
+                .decider_questions(10)
+                .expect("q")
+                .iter()
+                .filter(|q| q.id.starts_with("qdone-"))
+                .count(),
+            1
+        );
+        r.t.storage.withdraw_question("qask-t7").expect("withdraw");
+        // New evidence while the claim is open joins it; once answered, a claim
+        // is a new question.
+        claim(&own, json!("tests pass again")).expect("claim");
+        assert_eq!(r.t.storage.decider_questions(10).expect("q").len(), 1);
+        r.t.storage
+            .answer_question(
+                &asked[0].id,
+                &fleet::storage::db::QuestionAnswer {
+                    key: None,
+                    text: Some("the docs are missing".into()),
+                    at: "2000-01-02T09:00:00.000Z".into(),
+                },
+            )
+            .expect("answer");
+        claim(&own, json!("tests pass again")).expect("claim");
+        assert_eq!(r.t.storage.decider_questions(10).expect("q").len(), 1);
+        // An open PR ends the thread, not a claim.
+        r.t.storage
+            .set_thread_pr(
+                "t7",
+                Some(&fleet::storage::db::ThreadPr {
+                    number: 3,
+                    url: "https://example.test/pull/3".into(),
+                    state: fleet::storage::db::PrState::Open,
+                    waiting: None,
+                }),
+            )
+            .expect("pr");
+        let said = claim(&own, json!("third proof")).expect_err("refused");
+        assert!(
+            said.message().contains("has an open PR"),
+            "{}",
+            said.message()
+        );
+        assert_eq!(r.t.storage.decider_questions(10).expect("q").len(), 1);
+        assert_eq!(
+            r.t.thread("t7").done_evidence.as_deref(),
+            Some("tests pass again")
+        );
+    });
+}
+
+// it: refuses a done claim from a discussion, and a done without evidence from a thread
+#[test]
+fn refuses_evidence_from_a_discussion_and_no_evidence_from_a_thread() {
+    run(async {
+        let r = rig();
+        let own = plain_thread(&r, "t6", None);
+        let said =
+            r.t.threads
+                .done(&own, Some(&json!({})))
+                .expect_err("refused");
+        assert!(said.message().contains("--evidence"), "{}", said.message());
+        let d = plain_thread(&r, "t5", Some(ThreadKind::Discussion));
+        let said =
+            r.t.threads
+                .done(&d, Some(&json!({ "evidence": "done" })))
+                .expect_err("refused");
+        assert!(
+            said.message().contains("without --evidence"),
+            "{}",
+            said.message()
+        );
+        assert!(r.t.storage.decider_questions(10).expect("q").is_empty());
     });
 }

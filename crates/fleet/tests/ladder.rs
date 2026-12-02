@@ -9,12 +9,12 @@ use fleet::daemon::panes::{PanePromptResult, PaneStatus};
 use fleet::daemon::socket::CallError;
 use fleet::runtime::AgentStatus;
 use fleet::storage::db::{
-    NewQuestion, NewThread, PaneFields, PrState, QuestionFrom, Resolved, Storage, ThreadFields,
-    ThreadKind, ThreadPr, ThreadResolution, ThreadState,
+    NewQuestion, NewThread, PaneFields, PrState, QuestionAnswer, QuestionFrom, Resolved, Storage,
+    ThreadFields, ThreadKind, ThreadPr, ThreadResolution, ThreadState,
 };
 use fleet::time::{iso_string, parse_ms};
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use tempfile::TempDir;
 
@@ -31,6 +31,7 @@ struct Rig {
     typed: Rc<RefCell<Vec<(String, String)>>>,
     handed: Rc<RefCell<Vec<(String, String)>>>,
     rule: Rc<Cell<bool>>,
+    reports: Rc<RefCell<HashSet<String>>>,
     handover_fails: Rc<Cell<bool>>,
     ladder: Rc<Ladder>,
     _dir: TempDir,
@@ -65,6 +66,7 @@ fn thread(storage: &Storage, id: &str, kind: Option<ThreadKind>) {
             effort: None,
             harness: None,
             profile: None,
+            done_when: None,
         })
         .expect("thread");
     storage
@@ -100,6 +102,7 @@ fn rig(ids: &[&str]) -> Rig {
     let handed = Rc::new(RefCell::new(Vec::new()));
     let rule = Rc::new(Cell::new(true));
     let handover_fails = Rc::new(Cell::new(false));
+    let reports = Rc::new(RefCell::new(HashSet::new()));
     let ladder = create_ladder(LadderDeps {
         storage: Rc::clone(&storage),
         pane_state: {
@@ -141,6 +144,10 @@ fn rig(ids: &[&str]) -> Rig {
             let rule = Rc::clone(&rule);
             Rc::new(move |_| rule.get())
         },
+        has_report: {
+            let reports = Rc::clone(&reports);
+            Rc::new(move |thread| reports.borrow().contains(&thread.id))
+        },
         log: Rc::new(|_| {}),
         on_fatal: Rc::new(|error| panic!("fatal: {}", error.message())),
         sweep_ms: None,
@@ -156,6 +163,7 @@ fn rig(ids: &[&str]) -> Rig {
         typed,
         handed,
         rule,
+        reports,
         handover_fails,
         ladder,
         _dir: dir,
@@ -417,5 +425,153 @@ fn raises_the_question_at_once_when_the_handover_fails_and_names_the_failure() {
         rig.at(120, 0).await;
         assert_eq!(rig.handed.borrow().len(), 1);
         assert_eq!(rig.storage.decider_questions(10).expect("q").len(), 1);
+    });
+}
+
+/// A working discussion `id` with an open pane session; `report` writes its report.
+fn discussion(rig: &Rig, id: &str, report: bool) {
+    thread(&rig.storage, id, Some(ThreadKind::Discussion));
+    let (run_row, _) = rig.storage.begin_run(2).expect("run");
+    rig.storage
+        .begin_session(
+            &format!("p-{id}"),
+            run_row.id,
+            "claude",
+            Some(&PaneFields {
+                agent_name: id.to_string(),
+                cwd: "/tmp".to_string(),
+                thread: Some(id.to_string()),
+            }),
+            None,
+            None,
+            None,
+        )
+        .expect("session");
+    if report {
+        rig.reports.borrow_mut().insert(id.to_string());
+    }
+}
+
+#[test]
+fn raises_one_report_question_for_an_idle_discussion_with_a_report_at_30_minutes() {
+    run(async {
+        let rig = rig(&[]);
+        discussion(&rig, "d1", true);
+        rig.at(0, 0).await;
+        rig.at(29, 59).await;
+        assert!(rig.storage.decider_questions(10).expect("q").is_empty());
+        rig.at(30, 0).await;
+        rig.at(31, 0).await;
+        let questions = rig.storage.decider_questions(10).expect("questions");
+        assert_eq!(questions.len(), 1);
+        let asked = &questions[0];
+        assert_eq!(asked.id.starts_with("qreport-d1-"), true);
+        assert_eq!(asked.escalated_at, None);
+        assert_eq!(asked.from, QuestionFrom::Thread("d1".to_string()));
+        assert!(asked.id.starts_with("qreport-d1-"));
+        assert!(asked.text.contains("fleet thread resolve d1 --reason done"));
+        assert!(rig.typed.borrow().is_empty(), "a discussion gets no nudge");
+        assert!(
+            rig.handed.borrow().is_empty(),
+            "a discussion gets no handover"
+        );
+    });
+}
+
+#[test]
+fn raises_no_report_question_without_a_report_or_once_the_discussion_is_done() {
+    for case in ["no-report", "done", "question", "rule-off"] {
+        run(async {
+            let rig = rig(&[]);
+            discussion(&rig, "d1", case != "no-report");
+            match case {
+                "done" => {
+                    assert!(
+                        rig.storage
+                            .mark_thread_done("d1", &iso_string(start()))
+                            .expect("done")
+                    );
+                }
+                "question" => {
+                    rig.storage
+                        .record_question(&question("d1", "ask", "q1"))
+                        .expect("question");
+                }
+                "rule-off" => rig.rule.set(false),
+                _ => {}
+            }
+            rig.at(0, 0).await;
+            rig.at(30, 0).await;
+            rig.at(95, 0).await;
+            let questions = rig.storage.decider_questions(10).expect("questions");
+            assert!(
+                questions
+                    .iter()
+                    .all(|asked| !asked.id.starts_with("qreport")),
+                "{case}"
+            );
+            assert!(rig.typed.borrow().is_empty(), "{case}");
+            assert!(rig.handed.borrow().is_empty(), "{case}");
+        });
+    }
+}
+
+#[test]
+fn raises_the_report_question_once_a_day_even_when_the_chief_clears_it() {
+    run(async {
+        let rig = rig(&[]);
+        discussion(&rig, "d1", true);
+        rig.at(0, 0).await;
+        rig.at(30, 0).await;
+        let first = rig.storage.decider_questions(10).expect("q");
+        assert_eq!(first.len(), 1);
+        assert!(
+            rig.storage
+                .withdraw_question(&first[0].id)
+                .expect("withdraw")
+        );
+        rig.at(31, 0).await;
+        rig.at(62, 0).await;
+        rig.at(100, 0).await;
+        assert!(rig.storage.decider_questions(10).expect("q").is_empty());
+        let all: Vec<_> = rig
+            .storage
+            .questions_from_thread("d1", 10)
+            .expect("all")
+            .into_iter()
+            .filter(|asked| asked.id.starts_with("qreport"))
+            .collect();
+        assert_eq!(all.len(), 1);
+    });
+}
+
+#[test]
+fn skips_a_thread_while_its_done_claim_is_with_the_chief_then_climbs_again() {
+    run(async {
+        let rig = rig(&["t1"]);
+        rig.storage
+            .set_done_evidence("t1", "tests pass")
+            .expect("evidence");
+        rig.storage
+            .record_question(&question("t1", "done", "qdone-t1-1"))
+            .expect("claim");
+        rig.at(0, 0).await;
+        rig.at(30, 0).await;
+        rig.at(60, 0).await;
+        assert!(rig.typed.borrow().is_empty());
+        assert!(rig.handed.borrow().is_empty());
+        rig.storage
+            .answer_question(
+                "qdone-t1-1",
+                &QuestionAnswer {
+                    key: None,
+                    text: Some("the docs are missing".into()),
+                    at: iso_string(start() + 61 * MINUTE),
+                },
+            )
+            .expect("answer");
+        rig.at(62, 0).await;
+        rig.at(92, 0).await;
+        assert_eq!(rig.typed.borrow().len(), 1);
     });
 }

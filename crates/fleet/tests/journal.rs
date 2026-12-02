@@ -35,6 +35,7 @@ fn thread(id: &str) -> NewThread {
         effort: None,
         harness: None,
         profile: None,
+        done_when: None,
     }
 }
 

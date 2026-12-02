@@ -282,6 +282,7 @@ fn reports_a_thread_pane_under_its_threads_project_shown_under_the_threads_slug_
                 effort: None,
                 harness: None,
                 profile: None,
+                done_when: None,
             })
             .expect("thread");
         storage

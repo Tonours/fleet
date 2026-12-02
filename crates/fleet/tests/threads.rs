@@ -96,6 +96,7 @@ fn base_placed() -> Placed {
         step: None,
         plan: false,
         relay: None,
+        done_when: None,
     }
 }
 
@@ -859,7 +860,7 @@ fn refuses_unknown_callers_other_sessions_bad_params_a_pause_and_a_stopping_daem
         assert!(by_owner(json!("x")).await.starts_with("Error: "));
         assert_eq!(
             by_owner(params(&[("wait", json!(true))])).await,
-            "Error: thread-start takes only project, slug, task, repo, discussion, branch, pr, prRepo, model, effort, harness, profile, plan, implementProfile and queue"
+            "Error: thread-start takes only project, slug, task, repo, discussion, branch, pr, prRepo, model, effort, harness, profile, plan, implementProfile, queue and done"
         );
         assert_eq!(
             by_owner(params(&[("discussion", json!("yes"))])).await,
@@ -872,6 +873,14 @@ fn refuses_unknown_callers_other_sessions_bad_params_a_pause_and_a_stopping_daem
             ]))
             .await,
             "RangeError: a discussion takes no repo"
+        );
+        assert_eq!(
+            by_owner(params(&[
+                ("discussion", json!(true)),
+                ("done", json!("the plan is agreed"))
+            ]))
+            .await,
+            "RangeError: a discussion takes no done condition: it ends with its report"
         );
         assert_eq!(
             by_owner(params(&[("project", json!("nope"))])).await,
@@ -2561,6 +2570,7 @@ fn refuses_a_discussion_a_workers_own_start_and_a_ninth_open_worker() {
                     effort: None,
                     harness: None,
                     profile: None,
+                    done_when: None,
                 })
                 .expect("record child");
         }
@@ -4655,5 +4665,36 @@ fn unrostered_pr_event_must_bind_to_the_requested_repository() {
                 .iter()
                 .all(|call| call["argv"][0] != "pr" || call["argv"][2] == url)
         );
+    });
+}
+
+// it: stores a done condition and states it, with how to claim it, in the launch prompt
+#[test]
+fn stores_the_done_condition_and_puts_it_in_the_launch_prompt() {
+    run(async {
+        let repo = repos();
+        let spec = project_with(|spec| spec.repos = vec![repo.clone.clone()]);
+        let env = setup(vec![spec]);
+        let set = started(&env, &params(&[("done", json!("the login test passes"))])).await;
+        assert_eq!(
+            env.thread(&set.thread).done_when.as_deref(),
+            Some("the login test passes")
+        );
+        let text = env.panes.prompts.borrow()[0].text.clone();
+        assert!(text.contains(
+            "Done when: the login test passes. When it holds and your thread has no open PR, run `fleet thread done --evidence \"<what proves it>\"`."
+        ));
+        let unset = started(&env, &params(&[("slug", json!("other"))])).await;
+        assert_eq!(env.thread(&unset.thread).done_when, None);
+        assert!(!env.panes.prompts.borrow()[1].text.contains("Done when:"));
+        for bad in [json!(""), json!("   "), json!(7)] {
+            let said = refused(
+                &env,
+                &owner(),
+                &params(&[("slug", json!("x")), ("done", bad)]),
+            )
+            .await;
+            assert_ne!(said, "started");
+        }
     });
 }

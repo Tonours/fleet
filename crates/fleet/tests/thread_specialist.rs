@@ -197,6 +197,7 @@ fn starts_more_than_twenty_threads_for_one_specialist_in_a_day() {
                     effort: None,
                     harness: None,
                     profile: None,
+                    done_when: None,
                 })
                 .expect("record");
             env.storage
@@ -584,6 +585,7 @@ fn domain_asks_kind(
             effort: None,
             harness: None,
             profile: None,
+            done_when: None,
         })
         .expect("worker");
     env.session("worker-session", "domain-worker", "worker");

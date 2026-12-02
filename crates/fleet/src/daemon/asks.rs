@@ -199,6 +199,15 @@ pub fn thread_view(storage: &Storage, thread: &ThreadRecord) -> CallResult<Value
     }
     view.insert("resolution".into(), to_json(&thread.resolution));
     view.insert("kept".into(), json!(thread.kept));
+    if let Some(done) = &thread.done_when {
+        view.insert("doneWhen".into(), json!(done));
+    }
+    if let Some(evidence) = &thread.done_evidence {
+        view.insert("doneEvidence".into(), json!(evidence));
+    }
+    if let Some(reason) = &thread.resolve_reason {
+        view.insert("resolveReason".into(), json!(reason));
+    }
     view.insert(
         "parent".into(),
         if storage.is_orphan(thread)? {

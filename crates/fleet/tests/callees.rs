@@ -160,6 +160,7 @@ fn delivers_a_threads_ask_as_a_one_shot_whose_prompt_names_the_thread_and_whose_
                 effort: None,
                 harness: None,
                 profile: None,
+                done_when: None,
             })
             .expect("thread");
         storage

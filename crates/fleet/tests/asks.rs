@@ -1734,6 +1734,7 @@ fn reads_each_specialists_day_since_a_time() {
                 effort: None,
                 harness: None,
                 profile: None,
+                done_when: None,
             })
             .expect("thread");
     }
@@ -2010,6 +2011,7 @@ fn thread_unit() -> ThreadUnit {
                 effort: None,
                 harness: None,
                 profile: None,
+                done_when: None,
             })
             .expect("thread");
         storage.prepare_thread(id, None).expect("prepare");

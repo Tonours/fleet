@@ -356,9 +356,9 @@ Kept: uncommitted changes, ignored plan recovery files, unpushed commits, commit
 
 A run inspects at most 50 resolved rows, within a 30-second assessment budget, and keeps unassessed rows. Pass the returned `next` id as `--after` to continue past a batch, including rows kept for saved work. The CLI waits 75 seconds; a client timeout is not a rollback, and re-running is safe. The command runs no broad historical retention.
 
-### fleet thread resolve \<thread\> [--no-report]
+### fleet thread resolve \<thread\> [--no-report] [--reason \<reason\>]
 
-Ends a thread: closes its session, removes its worktree when nothing would be lost, withdraws its open questions. `--no-report` lets a discussion end without a report, and is ignored on any other thread. `<thread>` is an id, `<project>/<slug>` or a slug. A thread already resolved with nothing kept answers `"already": true` and changes nothing. A thread busy in another step is waited for up to 30 s, as by `thread handover`. You, the interlocutor, the specialist that started the thread or its coordinator run it; any other specialist or coordinator is refused. See [Threads](threads.md#resolve).
+Ends a thread: closes its session, removes its worktree when nothing would be lost, withdraws its open questions. `--no-report` lets a discussion end without a report, and is ignored on any other thread. `--reason done|superseded|abandoned|moot` records why you ended it (shown as `resolveReason` in `fleet context --thread`); any other value is refused, and without it nothing is recorded. `<thread>` is an id, `<project>/<slug>` or a slug. A thread already resolved with nothing kept answers `"already": true` and changes nothing but a given `--reason`. A thread busy in another step is waited for up to 30 s, as by `thread handover`. You, the interlocutor, the specialist that started the thread or its coordinator run it; any other specialist or coordinator is refused. See [Threads](threads.md#resolve).
 
 ## Owner, the interlocutor's exchange, a specialist or a coordinator thread
 
@@ -368,7 +368,7 @@ Ends a thread: closes its session, removes its worktree when nothing would be lo
 fleet thread start <project> --slug <slug> (--task <text> | --task-file <path>)
   [--repo <path> | --discussion] [--branch <type>/<ticket>-<slug> | --pr <number|url>]
   [--model <model>] [--effort <level>] [--harness <claude|codex|pi> | --profile <name> [--implement-profile <name>]] [--plan]
-  [--queue <name>]
+  [--queue <name>] [--done <condition>]
 ```
 
 Starts a thread (or, with `--discussion`, a discussion) in its own worktree and pane. It prints `{ thread, outcome, session, dir, branch, base, profile }`, `outcome` being `started`, `blocked` (answer the harness dialog in the pane) or `paused`. See [Threads](threads.md#start-a-thread).
@@ -379,6 +379,7 @@ Options:
 - `--profile` runs it on a [profile](configuration.md#profiles) of `fleet.toml`, with its kind, model and args. `--model` and `--effort` still override it; `--profile` with `--harness` is refused.
 - `--implement-profile` makes the thread a [relay](threads.md#the-relay): it plans on `--profile`, and the daemon hands it over to this profile once its `PLAN.md` is READY, a plan adversary of another model family approved it and you said `go`. With `go: auto` in the project's `relay` (which also covers a relay started by hand in that project), it hands over on the approval, or after the second contest with its findings, without asking you.
 - A project with a `relay` key gives a relay to a code start that passes none of `--profile`, `--harness`, `--model`, `--implement-profile`, `--pr`, `--plan` or `--discussion` ([A project relay](threads.md#a-project-relay)).
+- `--done` states the condition that ends the thread (not a discussion, which ends with its report). The launch prompt repeats it, with how to claim it ([Threads](threads.md#done-claim)).
 - `--plan` (owner, interlocutor and specialists only) tells the thread to ask for your go with `fleet question --plan` before it edits a file ([Threads](threads.md#the-plan-gate)).
 - `--pr` takes a PR number or its GitHub URL (`https://github.com/<owner>/<repo>/pull/<n>`) and starts the thread on the branch of that open PR. Use it for a PR's CI, feedback or conflicts, never for a thread told to check out another branch. With a URL and no `--repo`, the daemon picks the project repo whose `origin` is that `<owner>/<repo>`: `no repo of project <p> has origin <owner>/<repo>` when none is, `repos <a>, <b> of project <p> share origin <owner>/<repo>: pass --repo` when several are. With `--repo`, that repo's origin must match (`<repo> has no origin <owner>/<repo>`).
 - `--discussion --pr <number|url>` starts a discussion with the PR's head checked out, push disabled, in `<dir>/repo`, holding no branch ([Threads](threads.md#review-a-pr-in-a-discussion)). A bare number needs a project with exactly one repo (`--pr <number> needs a PR URL in a project with several repos`), and a URL whose `<owner>/<repo>` several repos share is refused (`repos <a>, <b> of project <p> share origin <owner>/<repo>: a discussion cannot choose between them`), as a discussion takes no `--repo`.
@@ -461,7 +462,11 @@ The interlocutor's exchange asks a live thread, or a coordinator one of its own 
 
 ### fleet thread done
 
-A discussion ends itself once its report is written. See [Threads](threads.md#discussions).
+```
+fleet thread done [--evidence <text>]
+```
+
+A discussion ends itself once its report is written, with no option. See [Threads](threads.md#discussions). Any other thread runs it with `--evidence`, from its own session, to claim its work is done: the chief gets one question. See [Threads](threads.md#done-claim). `--evidence` is refused for a discussion, and a thread without it.
 
 ## Source routing commands
 

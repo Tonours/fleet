@@ -126,6 +126,7 @@ fn child(env: &Env, id: &str, parent: &str) {
             effort: None,
             harness: None,
             profile: None,
+            done_when: None,
         })
         .expect("record child");
 }
@@ -387,7 +388,7 @@ fn starts_a_coordinators_item_as_its_worker_while_it_sleeps_and_takes_no_starter
         for key in ["createdBy", "parent"] {
             assert_eq!(
                 enqueue(&env, &owner(), "x", "q", &[(key, json!(lead))]).await,
-                Err("thread-start takes only project, slug, task, repo, discussion, branch, pr, prRepo, model, effort, harness, profile, plan, implementProfile and queue".to_string()),
+                Err("thread-start takes only project, slug, task, repo, discussion, branch, pr, prRepo, model, effort, harness, profile, plan, implementProfile, queue and done".to_string()),
                 "{key}"
             );
         }
@@ -884,6 +885,7 @@ fn tells_a_coordinator_how_to_queue_a_worker() {
             step: None,
             plan: false,
             relay: None,
+            done_when: None,
         },
         "Be careful.",
         &json!({ "threads": [] }),

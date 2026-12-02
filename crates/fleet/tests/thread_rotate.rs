@@ -140,6 +140,7 @@ fn setup_with(options: Options) -> T {
             effort: None,
             harness: None,
             profile: None,
+            done_when: None,
         })
         .expect("record");
     env.storage.prepare_thread("t1", None).expect("prepare");

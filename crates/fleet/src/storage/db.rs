@@ -26,7 +26,7 @@ pub use series::SERIES_QUERIES;
 mod tech_pr;
 mod thread_prune;
 mod thread_steps;
-pub use journal::{JournalEvent, JournalPage, wake_label};
+pub use journal::{JournalEvent, JournalFilter, JournalPage, wake_label};
 pub use relays::RelayRecord;
 pub use tech_pr::{OwnerPrReview, OwnerReviewState, TechPrMessage, TechPrScan};
 pub use thread_prune::ThreadPruneCommit;

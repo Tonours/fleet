@@ -106,6 +106,99 @@ fn metrics_cli_validates_window_and_sends_default() {
     });
 }
 
+#[test]
+fn logs_sends_its_filters_without_a_session_and_refuses_bad_ones_before_connecting() {
+    run(async {
+        let page = json!({
+            "epoch": "e1", "next": 7, "skipped": 2, "reset": false,
+            "events": [{"seq": 7, "at": "not a time", "kind": "ask", "thread": "t1",
+                "slug": "ui-logs", "project": "fleet", "subject": null, "text": "hello"}],
+        });
+        let server = recording_server_with_result(Some(page));
+        let result = fleet(
+            &[
+                "logs",
+                "--thread",
+                "t1",
+                "--project",
+                "fleet",
+                "--since",
+                "2h",
+                "--no-follow",
+            ],
+            &[
+                ("FLEET_SOCKET", text(&server.path)),
+                ("FLEET_SESSION_ID", "s1"),
+                ("NO_COLOR", "1"),
+            ],
+        )
+        .await;
+        assert_eq!(result.status, 0, "{}", result.stderr);
+        assert_eq!(
+            result.stdout,
+            "... 2 earlier events not shown\nnot a time ask ui-logs hello\n"
+        );
+        assert_eq!(
+            server.requests.lock().unwrap()[..],
+            [json!({"method": "timeline",
+                "params": {"thread": "t1", "project": "fleet", "since": "2h"}})]
+        );
+        let count = counting_server();
+        for args in [
+            vec!["logs", "extra"],
+            vec!["logs", "daemon", "--thread", "t1"],
+            vec!["logs", "daemon", "--since", "1h"],
+            vec!["logs", "--thread", ""],
+            vec!["logs", "--project", ""],
+            vec!["logs", "--since", "0h"],
+            vec!["logs", "--since", "1w"],
+            vec!["logs", "--follow"],
+        ] {
+            assert_eq!(fleet(&args, &count.env()).await.status, 2, "{args:?}");
+        }
+        assert_eq!(count.connections(), 0);
+        let dir = temp_dir();
+        let missing = fleet(
+            &["logs", "--no-follow"],
+            &[("FLEET_SOCKET", text(&dir.path().join("none.sock")))],
+        )
+        .await;
+        assert_eq!(missing.status, 1);
+        assert!(
+            missing.stderr.starts_with("fleet: daemon unreachable: "),
+            "{}",
+            missing.stderr
+        );
+    });
+}
+
+#[test]
+fn logs_daemon_prints_the_end_of_the_daemon_log() {
+    run(async {
+        let home = temp_dir();
+        let path = fleet::service::daemon_log(home.path());
+        let absent = fleet(
+            &["logs", "daemon", "--no-follow"],
+            &[("HOME", text(home.path()))],
+        )
+        .await;
+        assert_eq!(absent.status, 1);
+        assert_eq!(
+            absent.stderr,
+            format!("fleet: no daemon log at {}\n", path.display())
+        );
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, "one\ntwo\n").unwrap();
+        let result = fleet(
+            &["logs", "daemon", "--no-follow"],
+            &[("HOME", text(home.path()))],
+        )
+        .await;
+        assert_eq!(result.status, 0, "{}", result.stderr);
+        assert_eq!(result.stdout, "one\ntwo\n");
+    });
+}
+
 #[derive(Default)]
 struct Sink {
     stdout: String,

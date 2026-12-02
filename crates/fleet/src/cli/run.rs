@@ -5,6 +5,7 @@
 //! request goes through the blocking [`crate::client`], so a caller that
 //! shares a thread with a daemon must run [`run`] off that thread.
 
+use super::logs::{self, Logs};
 use super::v8_json;
 use crate::board::json::feed_json;
 use crate::board::render::{needs_text, topic_names, topo_text};
@@ -58,6 +59,8 @@ pub const USAGE: &str = "usage: fleet <command>
   merge <pr-url>
   topo [<topic> | --json]
   control [--once]
+  logs [--thread <id>] [--project <slug>] [--since <window>] [--no-follow]
+  logs daemon [--no-follow]
   ask <agent> (--request <text> | --request-file <path>) [--wait]
   ask thread <thread> (--request <text> | --request-file <path>) [--wait]
   ask-result <ask-id>
@@ -194,6 +197,8 @@ struct Call {
     topo: Option<Option<String>>,
     /// `control`: the cockpit, `true` for `--once`.
     control: Option<bool>,
+    /// `logs`: what it prints, and whether it follows.
+    logs: Option<(Logs, bool)>,
     /// `topo --json`: the board feed line, always exit 0.
     feed: bool,
     listing: Option<fn(Option<&Value>) -> String>,
@@ -213,6 +218,7 @@ impl Call {
             timeout_ms: None,
             topo: None,
             control: None,
+            logs: None,
             feed: false,
             listing: None,
             format: FormatMode::Auto,
@@ -272,6 +278,15 @@ fn command(name: &str) -> Option<Command> {
         "mode" => ((0, 1), &[("force", Kind::Flag)]),
         "topo" => ((0, 1), &[("json", Kind::Flag)]),
         "control" => ((0, 0), &[("once", Kind::Flag)]),
+        "logs" => (
+            (0, 1),
+            &[
+                ("thread", Kind::Text),
+                ("project", Kind::Text),
+                ("since", Kind::Text),
+                ("no-follow", Kind::Flag),
+            ],
+        ),
         "merge" => ((1, 1), NO_OPTIONS),
         "day" => ((0, 1), &[("since", Kind::Text)]),
         "metrics" => ((0, 0), &[("since", Kind::Text)]),
@@ -1037,6 +1052,7 @@ fn build(name: &str, positionals: &[String], values: &Values) -> Result<Call, Re
         }
         "topo" => Ok(Call::new("board", None).topo(positionals.first().cloned())),
         "control" => Ok(Call::new("board", None).control(values.has("once"))),
+        "logs" => logs_call(positionals, values),
         "merge" => {
             Ok(Call::new("merge", Some(json!({"pr": positionals[0]}))).within(THREAD_TIMEOUT_MS))
         }
@@ -1250,6 +1266,44 @@ fn parse(argv: &[String]) -> Result<Call, Refusal> {
     }
     let mut call = build(name, &positionals, &values)?;
     call.format = format;
+    Ok(call)
+}
+
+/// `logs` and `logs daemon`; the journal filters are checked here, so a bad
+/// one never reaches the daemon.
+fn logs_call(positionals: &[String], values: &Values) -> Result<Call, Refusal> {
+    let follow = !values.flag("no-follow");
+    let what = match positionals {
+        [] => {
+            let mut filter = Map::new();
+            for name in ["thread", "project", "since"] {
+                match values.text(name) {
+                    Some("") => return usage_error(format!("logs --{name} must not be empty")),
+                    Some(value) => {
+                        filter.insert(name.to_string(), json!(value));
+                    }
+                    None => {}
+                }
+            }
+            if values.text("since").is_some_and(|since| {
+                crate::daemon::threads::prune_age_ms(since).is_none_or(|ms| ms == 0)
+            }) {
+                return usage_error(
+                    "logs --since needs a positive integer s, m, h or d (at most 36500d)",
+                );
+            }
+            Logs::Journal(filter)
+        }
+        [daemon] if daemon == "daemon" => {
+            if values.0.keys().any(|key| key != "no-follow") {
+                return usage_error("logs daemon takes only --no-follow");
+            }
+            Logs::Daemon
+        }
+        _ => return usage_error("logs expects no argument or daemon"),
+    };
+    let mut call = Call::new("timeline", None);
+    call.logs = Some((what, follow));
     Ok(call)
 }
 
@@ -1570,6 +1624,21 @@ pub fn run(argv: &[String], env: &dyn Fn(&str) -> Option<String>, output: &mut d
     };
     if let Some(once) = call.control {
         return control(once, env, output);
+    }
+    if let Some((what, follow)) = call.logs {
+        return match what {
+            Logs::Journal(filter) => logs::journal(
+                &socket_path(env),
+                &filter,
+                follow,
+                color_wanted(output.is_tty(), env),
+                output,
+            ),
+            Logs::Daemon => {
+                let home = env("HOME").unwrap_or_default();
+                logs::daemon_log(&crate::service::daemon_log(home.as_ref()), follow, output)
+            }
+        };
     }
     let socket = socket_path(env);
     let index_read = call.method == "context"

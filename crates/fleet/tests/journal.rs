@@ -5,10 +5,10 @@ mod common;
 
 use common::temp_dir;
 use fleet::storage::db::{
-    AheadJob, CiChecks, Handover, JournalEvent, NewQuestion, NewThread, NewTick, NewWake,
-    PaneFields, QuestionAnswer, QuestionFrom, RelayPhase, RelayRecord, SessionEnd, SessionLabel,
-    SessionOutcome, SessionStage, SessionTokens, SourceEvent, Storage, ThreadFields, ThreadState,
-    TickItems, TickOutcome, WakeRuleName,
+    AheadJob, CiChecks, Handover, JournalEvent, JournalFilter, NewQuestion, NewThread, NewTick,
+    NewWake, PaneFields, QuestionAnswer, QuestionFrom, RelayPhase, RelayRecord, SessionEnd,
+    SessionLabel, SessionOutcome, SessionStage, SessionTokens, SourceEvent, Storage, ThreadFields,
+    ThreadState, TickItems, TickOutcome, WakeRuleName,
 };
 use fleet::time::{iso_string, now_ms};
 use rusqlite::Connection;
@@ -125,7 +125,7 @@ fn raw(path: &Path) -> Connection {
 
 fn all(storage: &Storage) -> Vec<JournalEvent> {
     storage
-        .journal_after(None, 100_000)
+        .journal_after(None, 100_000, &JournalFilter::default())
         .expect("journal")
         .events
 }
@@ -142,7 +142,7 @@ fn added(storage: &Storage, write: impl FnOnce()) -> Vec<JournalEvent> {
     write();
     let to = iso_string(now_ms());
     let events = storage
-        .journal_after(Some(before), LIMIT)
+        .journal_after(Some(before), LIMIT, &JournalFilter::default())
         .expect("journal")
         .events;
     for event in &events {
@@ -405,7 +405,10 @@ fn a_wake_recorded_then_dropped_gives_both_events_and_touch_adds_none() {
         f.storage.touch_wake("t1:r:3").expect("touch")
     });
     assert!(moved.is_empty());
-    let page = f.storage.journal_after(Some(seq), LIMIT).expect("page");
+    let page = f
+        .storage
+        .journal_after(Some(seq), LIMIT, &JournalFilter::default())
+        .expect("page");
     assert!(page.events.is_empty());
 }
 
@@ -849,11 +852,14 @@ fn a_page_is_strict_ascending_and_bounded() {
     fill(&f.storage, 12);
     let all = f
         .storage
-        .journal_after(None, 10_000)
+        .journal_after(None, 10_000, &JournalFilter::default())
         .expect("all")
         .events
         .len() as i64;
-    let page = f.storage.journal_after(None, 5).expect("page");
+    let page = f
+        .storage
+        .journal_after(None, 5, &JournalFilter::default())
+        .expect("page");
     assert_eq!(page.events.len(), 5);
     assert_eq!(
         page.skipped,
@@ -865,7 +871,10 @@ fn a_page_is_strict_ascending_and_bounded() {
     assert!(seqs.windows(2).all(|pair| pair[0] < pair[1]));
     assert_eq!(page.events[4].subject, "t1:fill:11", "the newest limit");
     assert_eq!(page.next, Some(seqs[4]));
-    let after = f.storage.journal_after(Some(seqs[2]), LIMIT).expect("page");
+    let after = f
+        .storage
+        .journal_after(Some(seqs[2]), LIMIT, &JournalFilter::default())
+        .expect("page");
     assert_eq!(after.events.first().map(|event| event.seq), Some(seqs[3]));
     assert!(after.events.iter().all(|event| event.seq > seqs[2]));
 }
@@ -875,10 +884,16 @@ fn skipped_counts_only_what_a_full_page_leaves_behind() {
     let f = fixture();
     let start = newest(&f.storage);
     fill(&f.storage, 5);
-    let exact = f.storage.journal_after(Some(start), 5).expect("page");
+    let exact = f
+        .storage
+        .journal_after(Some(start), 5, &JournalFilter::default())
+        .expect("page");
     assert_eq!((exact.events.len(), exact.skipped), (5, 0));
     fill_more(&f.storage, 5, 1);
-    let over = f.storage.journal_after(Some(start), 5).expect("page");
+    let over = f
+        .storage
+        .journal_after(Some(start), 5, &JournalFilter::default())
+        .expect("page");
     assert_eq!((over.events.len(), over.skipped), (5, 1));
     assert_eq!(over.events[4].seq, newest(&f.storage));
     assert_eq!(over.next, Some(newest(&f.storage)));
@@ -896,7 +911,10 @@ fn nothing_new_gives_no_event_and_the_same_cursor() {
     let f = fixture();
     fill(&f.storage, 3);
     let last = newest(&f.storage);
-    let page = f.storage.journal_after(Some(last), LIMIT).expect("page");
+    let page = f
+        .storage
+        .journal_after(Some(last), LIMIT, &JournalFilter::default())
+        .expect("page");
     assert!(page.events.is_empty());
     assert_eq!(
         (page.next, page.skipped, page.reset),
@@ -911,11 +929,14 @@ fn an_after_above_the_newest_seq_is_answered_as_no_after() {
     let last = newest(&f.storage);
     let all = f
         .storage
-        .journal_after(None, 10_000)
+        .journal_after(None, 10_000, &JournalFilter::default())
         .expect("all")
         .events
         .len() as i64;
-    let page = f.storage.journal_after(Some(last + 10), 3).expect("page");
+    let page = f
+        .storage
+        .journal_after(Some(last + 10), 3, &JournalFilter::default())
+        .expect("page");
     assert!(page.reset);
     assert_eq!(page.events.len(), 3);
     assert_eq!(page.skipped, all - 3);
@@ -930,7 +951,10 @@ fn two_pages_then_a_resume_lose_and_repeat_nothing() {
     let mut cursor = Some(start);
     for round in 0..2 {
         fill_more(&f.storage, round * 3, 3);
-        let page = f.storage.journal_after(cursor, 3).expect("page");
+        let page = f
+            .storage
+            .journal_after(cursor, 3, &JournalFilter::default())
+            .expect("page");
         assert_eq!(page.skipped, 0);
         seen.extend(page.events.iter().map(|event| event.seq));
         cursor = page.next;
@@ -939,7 +963,9 @@ fn two_pages_then_a_resume_lose_and_repeat_nothing() {
     drop(f.storage);
     let reopened = Storage::open(&f.path).expect("reopen");
     fill_more(&reopened, 6, 3);
-    let resumed = reopened.journal_after(saved, 3).expect("page");
+    let resumed = reopened
+        .journal_after(saved, 3, &JournalFilter::default())
+        .expect("page");
     assert_eq!(resumed.skipped, 0);
     seen.extend(resumed.events.iter().map(|event| event.seq));
     let expected: Vec<i64> = ((start + 1)..=(start + 9)).collect();
@@ -994,7 +1020,9 @@ fn a_rollback_gap_resumes_above_the_old_seq() {
     reopened
         .record_wakes("t1", &[wake("t1:after", WakeRuleName::Rotated)])
         .expect("write");
-    let page = reopened.journal_after(Some(old), LIMIT).expect("page");
+    let page = reopened
+        .journal_after(Some(old), LIMIT, &JournalFilter::default())
+        .expect("page");
     assert_eq!(page.events.len(), 1);
     assert!(page.events[0].seq > old);
     assert_eq!(page.events[0].subject, "t1:after");
@@ -1010,4 +1038,138 @@ fn the_epoch_is_random_per_database_and_stable_across_reopens() {
     drop(first.storage);
     let reopened = Storage::open(&first.path).expect("reopen");
     assert_eq!(reopened.journal_epoch().expect("epoch"), epoch);
+}
+
+fn in_project(id: &str, project: &str) -> NewThread {
+    NewThread {
+        project: project.to_string(),
+        slug: format!("slug-{id}"),
+        ..thread(id)
+    }
+}
+
+fn wakes_of(storage: &Storage, id: &str, count: usize) {
+    let wakes: Vec<NewWake> = (0..count)
+        .map(|n| wake(&format!("{id}:w:{n}"), WakeRuleName::Rotated))
+        .collect();
+    storage.record_wakes(id, &wakes).expect("wakes");
+}
+
+fn filter(thread: Option<&str>, project: Option<&str>, since: Option<&str>) -> JournalFilter {
+    JournalFilter {
+        thread: thread.map(str::to_string),
+        project: project.map(str::to_string),
+        since: since.map(str::to_string),
+    }
+}
+
+#[test]
+fn a_thread_or_project_filter_keeps_its_events_and_counts_skipped_among_them() {
+    let f = fixture();
+    f.storage
+        .record_thread(&in_project("t2", "p1"))
+        .expect("t2");
+    f.storage
+        .record_thread(&in_project("t3", "p2"))
+        .expect("t3");
+    wakes_of(&f.storage, "t1", 3);
+    wakes_of(&f.storage, "t3", 4);
+    wakes_of(&f.storage, "t2", 2);
+    let everything = all(&f.storage);
+
+    let t3 = f
+        .storage
+        .journal_after(None, 2, &filter(Some("t3"), None, None))
+        .expect("t3");
+    assert_eq!(t3.events.len(), 2);
+    assert!(
+        t3.events
+            .iter()
+            .all(|event| event.thread.as_deref() == Some("t3"))
+    );
+    assert_eq!(t3.skipped, 2, "the skipped count is among t3's events only");
+    assert_eq!(t3.events[0].slug.as_deref(), Some("slug-t3"));
+    assert_eq!(t3.events[0].project.as_deref(), Some("p2"));
+
+    let p1: Vec<i64> = everything
+        .iter()
+        .filter(|event| event.project.as_deref() == Some("p1"))
+        .map(|event| event.seq)
+        .collect();
+    assert!(p1.len() >= 5, "{everything:?}");
+    let page = f
+        .storage
+        .journal_after(None, 1, &filter(None, Some("p1"), None))
+        .expect("p1");
+    assert_eq!(
+        page.events
+            .iter()
+            .map(|event| event.seq)
+            .collect::<Vec<_>>(),
+        vec![*p1.last().expect("p1")]
+    );
+    assert_eq!(page.skipped, p1.len() as i64 - 1);
+
+    let both = f
+        .storage
+        .journal_after(None, LIMIT, &filter(Some("t3"), Some("p1"), None))
+        .expect("both");
+    assert!(both.events.is_empty(), "filters combine with AND");
+}
+
+#[test]
+fn since_keeps_an_event_at_the_limit_and_drops_one_a_millisecond_older() {
+    let f = fixture();
+    let conn = raw(&f.path);
+    for (at, subject) in [
+        ("2026-01-01T09:59:59.999Z", "before"),
+        ("2026-01-01T10:00:00.000Z", "at"),
+    ] {
+        conn.execute(
+            "INSERT INTO journal (at, kind, thread, subject, text) VALUES (?, 'tick', NULL, ?, 'x')",
+            rusqlite::params![at, subject],
+        )
+        .expect("insert");
+    }
+    let page = f
+        .storage
+        .journal_after(
+            None,
+            LIMIT,
+            &filter(None, None, Some("2026-01-01T10:00:00.000Z")),
+        )
+        .expect("since");
+    let subjects: Vec<&str> = page
+        .events
+        .iter()
+        .map(|event| event.subject.as_str())
+        .collect();
+    assert!(subjects.contains(&"at"), "{subjects:?}");
+    assert!(!subjects.contains(&"before"), "{subjects:?}");
+}
+
+#[test]
+fn an_event_of_a_thread_without_a_row_has_no_slug_and_no_project() {
+    let f = fixture();
+    raw(&f.path)
+        .execute(
+            "INSERT INTO journal (at, kind, thread, subject, text) VALUES (?, 'wake', 'gone', 'k', 'x')",
+            rusqlite::params![iso_string(now_ms())],
+        )
+        .expect("insert");
+    let gone = one(f
+        .storage
+        .journal_after(None, LIMIT, &filter(Some("gone"), None, None))
+        .expect("gone")
+        .events);
+    assert_eq!((gone.slug, gone.project), (None, None));
+    let p1 = f
+        .storage
+        .journal_after(None, LIMIT, &filter(None, Some("p1"), None))
+        .expect("p1");
+    assert!(
+        p1.events
+            .iter()
+            .all(|event| event.thread.as_deref() != Some("gone"))
+    );
 }

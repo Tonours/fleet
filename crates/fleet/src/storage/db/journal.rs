@@ -15,7 +15,28 @@ pub struct JournalEvent {
     pub thread: Option<String>,
     pub subject: String,
     pub text: String,
+    /// The thread's slug and project, while the thread row exists.
+    pub slug: Option<String>,
+    pub project: Option<String>,
 }
+
+/// What `journal_after` keeps; every set field must match.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct JournalFilter {
+    pub thread: Option<String>,
+    /// The project of the event's thread.
+    pub project: Option<String>,
+    /// The oldest `at` kept, an ISO timestamp as `iso_string` writes it.
+    pub since: Option<String>,
+}
+
+/// The `WHERE` both journal reads share: `?1` and `?2` bound the `seq`, then
+/// the thread, project and since filters, each skipped when NULL.
+const JOURNAL_WHERE: &str = "FROM journal j LEFT JOIN threads t ON t.id = j.thread
+    WHERE j.seq > ?1 AND j.seq < ?2
+    AND (?3 IS NULL OR j.thread = ?3)
+    AND (?4 IS NULL OR t.project = ?4)
+    AND (?5 IS NULL OR j.at >= ?5)";
 
 /// An answer of `journal_after`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -101,14 +122,16 @@ pub fn wake_label(rule: WakeRuleName, cause: Option<&str>) -> String {
 }
 
 impl Storage {
-    /// The newest `limit` events with `seq` above `after`, ascending, and how
-    /// many older events, above `after` or from the start, they leave out. A cursor
+    /// The newest `limit` events with `seq` above `after` that pass `filter`,
+    /// ascending, and how many older ones, above `after` or from the start,
+    /// they leave out. A cursor
     /// above the newest `seq` ever given is read as no cursor and flagged
     /// `reset`; pruning every row keeps that `seq`, so it never resets.
     pub fn journal_after(
         &self,
         after: Option<i64>,
         limit: usize,
+        filter: &JournalFilter,
     ) -> Result<JournalPage, StorageError> {
         self.with("read the journal", |conn| {
             transaction(conn, false, || {
@@ -119,10 +142,24 @@ impl Storage {
                 )?;
                 let reset = after.is_some_and(|after| after > newest);
                 let after = after.filter(|_| !reset);
+                let JournalFilter {
+                    thread,
+                    project,
+                    since,
+                } = filter;
                 let mut events = query_all(
                     conn,
-                    "SELECT seq, at, kind, thread, subject, text FROM journal WHERE seq > ? ORDER BY seq DESC LIMIT ?",
-                    params![after.unwrap_or(0), i64::try_from(limit).unwrap_or(i64::MAX)],
+                    &format!(
+                        "SELECT j.seq, j.at, j.kind, j.thread, j.subject, j.text, t.slug, t.project {JOURNAL_WHERE} ORDER BY j.seq DESC LIMIT ?6"
+                    ),
+                    params![
+                        after.unwrap_or(0),
+                        i64::MAX,
+                        thread,
+                        project,
+                        since,
+                        i64::try_from(limit).unwrap_or(i64::MAX)
+                    ],
                     |row| {
                         Ok(JournalEvent {
                             seq: row.get(0)?,
@@ -131,14 +168,16 @@ impl Storage {
                             thread: row.get(3)?,
                             subject: row.get(4)?,
                             text: row.get(5)?,
+                            slug: row.get(6)?,
+                            project: row.get(7)?,
                         })
                     },
                 )?;
                 events.reverse();
                 let skipped = match events.first() {
                     Some(first) => conn.query_row(
-                        "SELECT count(*) FROM journal WHERE seq > ? AND seq < ?",
-                        params![after.unwrap_or(0), first.seq],
+                        &format!("SELECT count(*) {JOURNAL_WHERE}"),
+                        params![after.unwrap_or(0), first.seq, thread, project, since],
                         |row| row.get(0),
                     )?,
                     None => 0,

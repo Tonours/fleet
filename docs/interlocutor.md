@@ -118,6 +118,8 @@ Only an escalated question shows in *Needs you*, with its escalation text and re
 
 ## Rotation
 
+![Animated diagram: the chief's context passes 150k tokens, fleet waits until the pane is idle with an empty input and no open request, clears it and types the handoff back into the same pane.](../assets/docs/rotation.gif)
+
 A rotation gives the exchange a fresh context in the same pane:
 
 1. read the last 400 lines of the pane;

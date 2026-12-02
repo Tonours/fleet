@@ -217,6 +217,8 @@ configured daily recovery limit. It records failed actions for inspection.
 
 ## Acting Ahead
 
+![Animated diagram: CI fails on main, fleet reproduces it in a sandbox, a model drafts a private fix, the same test must pass, you read the diff and publish a draft PR.](../assets/docs/acting-ahead.gif)
+
 Acting Ahead prepares a correction without editing your source checkout or handing the task to an ordinary pane thread. It runs in its own native executor, disabled by default. The following configuration only records observations.
 
 You need macOS `sandbox-exec`, GitHub CLI, a Claude `chief-of-staff` (or a Pi

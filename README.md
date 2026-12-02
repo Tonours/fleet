@@ -4,7 +4,11 @@
 
 # fleet
 
-**You ask for a task. fleet runs the coding agents, follows the PR and wakes them when it needs work. You merge.**
+**Run several coding agents at once without holding them all in your head.**
+
+- **One conversation.** You talk to the chief of staff, whatever the number of agents and projects. It starts the others for you.
+- **One list.** What needs you is in one place, with how to decide it.
+- **Few interruptions.** Agents settle what they can between them. fleet follows each PR and wakes its agent when there is work. You decide the rest, and you merge.
 
 fleet is a daemon for your Mac. It runs Claude Code, Codex or Pi through [herdr](https://herdr.dev), on demand or on a schedule.
 
@@ -15,7 +19,7 @@ fleet is a daemon for your Mac. It runs Claude Code, Codex or Pi through [herdr]
   <img src="assets/fleet-loop.gif" alt="Animated diagram: you ask the chief, which starts a coordinator; the coordinator can ask a specialist and starts two workers; each worker opens a PR and sleeps; a check fails, fleet wakes that worker and it fixes the PR; both PRs are ready, and you merge." width="100%">
 </p>
 
-1. **You ask** the chief of staff in plain words. It is the one agent you talk to, and it runs the `fleet` commands for you.
+1. **You ask** the chief of staff in plain words. It runs the `fleet` commands for you.
 2. **It starts a coordinator**, a thread that splits the task into workers and can ask a specialist. One worker, one branch, one git worktree, one PR.
 3. **Each worker opens its PR and sleeps.** A sleeping thread has no session and uses no tokens.
 4. **fleet wakes it** when checks fail, a trusted reviewer comments or you answer its question.

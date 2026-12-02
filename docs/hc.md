@@ -65,15 +65,23 @@ The pane proof is the same: the shell must lead its own process group and sessio
 
 `fleet-service setup` (and every activation) copies `app/mods/fleet` into the app's home, `~/.config/herdr-app/mods/fleet` (or `$HERDR_APP_HOME`), when that folder exists. It writes `.fleet.json` beside it, with the `bin` folder of the running fleet and `FLEET_CONFIG_DIR`/`FLEET_DATA_DIR` when they are set. A `mods/fleet` folder without `.fleet.json` is yours, and setup leaves it.
 
-The mod is one view: Fleet's spaces list, in place of the app's **Spaces** list. Its `mod.json` says `"place": "none"`, so the app docks nothing by itself; put it in the layout (`~/.config/herdr-app/layouts/<name>.json`) by swapping the `spaces` block for:
+The mod has two views: the spaces list, in place of the app's **Spaces** list, and a bar that counts what waits on you. Its `mod.json` says `"place": "none"`, so the app docks nothing by itself; put the list in the layout (`~/.config/herdr-app/layouts/<name>.json`) by swapping the `spaces` block for:
 
 ```json
 { "mod": "fleet" }
 ```
 
-A layout that still says `{ "mod": "fleet", "props": { "view": "spaces" } }` keeps working: the mod draws the spaces list whatever `view` says.
+A layout that still says `{ "mod": "fleet", "props": { "view": "spaces" } }` keeps working: the mod draws the spaces list for any `view` but `bar`.
 
-It groups the spaces as Fleet sees them: **Fleet** for agents without a project (the chief of staff), then each project in the order its spaces appear with its threads only, then **Other spaces**, folded by default, for project agents, spaces fleet did not label and spaces on other machines. A thread row shows `↳`, its slug (a custom name stays as is) and, while the board is fresh, its step word (Code, CI, Review...); the hover tooltip adds its PR number and state. The oldest live labelled terminal of a space names it (an ended one when none is live). The mark on the right answers one question, does it need me: **●** needs you (a live terminal asks, or its PR is flagged for you), a red **●** failed, a spinner while working, a dim **●** done, and nothing while it waits on someone else. A group heading counts the rows that need you, folded or not. A click selects the space, a right click opens the app's space menu, and **+** creates one. Groups fold and stay folded. Under 160 px the sidebar draws compact cells, every space shown, as the shipped list does.
+The bar is a block of 28 px, above or below the `workspace-status` block:
+
+```json
+{ "id": "fleet-bar", "type": "block", "content": { "mod": "fleet", "props": { "view": "bar" } }, "size": { "px": 28 } }
+```
+
+It reads `2 questions · 1 PR · 1 review`: the questions and proposals, the PRs flagged for you, the reviews requested from you, then `autre` for a trust need, an unknown effect, a blocked pane or a need the board left out. With nothing waiting it says how many threads are active. It says `fleet illisible` when no board could be read, and adds `fleet pas à jour` when the last one is over 30 s old.
+
+It groups the spaces as Fleet sees them: **Fleet** for agents without a project (the chief of staff), then each project in the order its spaces appear with its threads only (one that failed or resolved is left out unless it needs you), then **Other spaces**, folded by default, for project agents, spaces fleet did not label and spaces on other machines. A thread row shows `↳`, its slug (a custom name stays as is); while the board is fresh, the hover tooltip adds its PR number and state. The oldest live labelled terminal of a space names it (an ended one when none is live). The mark on the right, **●**, shows only on a row that needs you: a live terminal asks, its pane is blocked, or its PR is flagged for you. A group heading counts the rows that need you, folded or not. A click selects the space, a right click opens the app's space menu, and **+** creates one. Groups fold and stay folded. Under 160 px the sidebar draws compact cells, folded groups shown, as the shipped list does.
 
 The grouping is visual: the app's space order is unchanged, so dragging spaces stays in the shipped list. Every copy reads `fleet topo --json` every 5 s, sharing one read between copies, and names unnamed spaces and tabs after their Fleet labels. When a proposal, an unknown effect or a trust need appears, the app toasts it once: the toast says to run `fleet topo` and to act with `fleet approve`, `reject` or `settle`, and gives each trust need its step, `cd <repo> && claude`, accepted once. `pane.go` reaches the list (`"focusable": true`); of the bound keys it answers only `fleet.focus`.
 

@@ -4,7 +4,7 @@ fleet runs on each Mac as a launchd service. The herdr plugin installs its binar
 
 ## The board
 
-`fleet topo` prints the board and ends with what needs you ([The board](board.md)). `fleet control` shows the same snapshot in a live [cockpit](control.md). `fleet topo --json` is the same snapshot for machine readers, such as the herdr spaces list. A successful board read does not imply fresh upstream data or permission to merge a PR. Routine agent facts and old errors stay in `fleet context` rather than competing with current exceptions.
+`fleet topo` prints the board and ends with what needs you ([The board](board.md)). `fleet control` shows the same snapshot in a live [cockpit](control.md). `fleet topo --json` is the same snapshot for machine readers, such as the herdr app mod. A successful board read does not imply fresh upstream data or permission to merge a PR. Routine agent facts and old errors stay in `fleet context` rather than competing with current exceptions.
 
 ## The routines view
 

@@ -184,7 +184,9 @@ evaluation alone does not reset other threads' observations. The model sees boun
 activity; changing tools still allows a judgment of repetitive work. `unknown`
 and evaluator failures cause no recovery. Three unavailable evaluations hold that
 session until inspection or a session change. Successful judgments keep observation
-armed. Paused Fleet skips reporting and recovery.
+armed. Paused Fleet skips reporting and recovery. The daemon's
+[idle ladder](threads.md#idle-ladder) skips its own handover for a thread the
+watchdog recovered in the last 24 hours.
 
 `watchdog-report` is a narrow socket method for an OS owner process. Chief,
 worker and unknown sessions are refused explicitly, even though the chief acts

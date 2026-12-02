@@ -64,7 +64,7 @@ Exit 1 with the reason on stderr. The refusal is the rule. Never retry it from a
 Read its entry in `fleet context` first.
 
 - `state: "starting"` for minutes with `pane: "blocked"`: the harness asks something at start, often Claude Code's trust prompt for a new repository. The owner answers it in the pane (`fleet jump <session>`).
-- `state: "working"` with `pane: "idle"`: its agent stopped without a question. Look at the pane before typing into it; the coordinator gets a `fleet: worker update` on its own.
+- `state: "working"` with `pane: "idle"`: its agent stopped without a question. Look at the pane before typing into it; the coordinator gets a `fleet: worker update` on its own. With the project's `idle-ladder` rule on (default), fleet nudges it after 30 min, hands it over to a fresh session 30 min later, then raises a question to the chief (chain `ladder`): at most one of each a day.
 - `state: "working"` with `session: null`: its session ended; the owner resolves it or starts a new thread.
 - `state: "sleeping"`: it waits on someone else (a review, a check) or, for a coordinator, on its workers. A matching event wakes it. Nothing to do.
 - `state: "blocked"`: an open question from it in `questions`. Look at `coordinator` and `escalated`: a worker's question waits for its coordinator, another for the decider, and only an escalated one waits for the owner.

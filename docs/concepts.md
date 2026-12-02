@@ -61,6 +61,8 @@ With `gh` configured, the daemon follows the thread's PR:
 2. It wakes in a fresh pane, from its handoff note, when checks fail, checks pass on a draft, a reviewer comments or its question is answered.
 3. A merged or closed PR resolves it. Its worktree goes away when nothing would be lost. Cleanup errors get up to 3 retries, every 10 minutes. Saved changes or commits go straight to the decider. See [Resolve](threads.md#resolve).
 
+A working thread that goes idle without a question climbs the [idle ladder](threads.md#idle-ladder): a nudge, then a fresh session, then a question to the chief. A thread with no PR ends by [claiming it is done](threads.md#done-claim) with `fleet thread done --evidence`; the chief checks the claim and resolves it, with a reason.
+
 A top-level thread is a coordinator. It starts worker threads, one per PR, in any project, and follows them through `fleet context` instead of watching their panes. It sleeps while it waits on its workers. It hands a worker over to a fresh session, maybe of another harness, for its next step: Claude plans, Pi implements, Claude reviews, in one worktree. See [Threads and discussions](threads.md).
 
 A thread's state (`starting`, `working`, `blocked`, `sleeping`, `resolved` or `failed`) says where it is in that life. It does not say whether its agent is busy right now. That is the pane's state, `pane` in `fleet context`.

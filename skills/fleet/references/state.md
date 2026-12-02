@@ -47,6 +47,7 @@ Each thread: `{ id, project, slug, kind, state, dir, branch, base, error, sessio
 - `relay`, on a relay thread: `{ phase, adversary, runs, runCap, contests, contestCap, question }`. `judging` means a verdict is still to apply while the adversary runs. Its questions carry chains `relay:go:`, `relay:contested:`, `relay:runs:` and `relay:returns:`; only the owner answers them.
 - `parent`: the id of the coordinator thread that started this worker, else `null`. A thread with no parent that is `working` or `blocked` is a coordinator, or an orphan: a worker whose coordinator is resolved or failed, which reads `null` here and works as a top-level thread.
 - `kept`: what a resolved thread left behind (its worktree or branch). Cleanup errors get up to 3 retries, every 10 minutes. Saved changes or commits go straight to the decider. See `docs/threads.md`, Resolve.
+- `doneWhen`, `doneEvidence`, `resolveReason`, each absent unless set: the `--done` condition, the evidence of an open or past done claim (`fleet thread done --evidence`), and why `fleet thread resolve --reason` ended it.
 - `pr`: the PR fleet follows for the thread's branch: `{ number, url, state, waiting }`, or `null`. `prReady: true` (absent otherwise) marks a green, non-draft head awaiting review. Owner PR notifications have their own readiness rule: green checks and no unresolved review thread from someone else, plus a conforming validator review on another author's PR (`docs/slack.md`, Your PRs).
 
 ## Your thread and workers
@@ -60,7 +61,7 @@ Each thread: `{ id, project, slug, kind, state, dir, branch, base, error, sessio
 The decider, a one-shot session, takes these first. The owner sees only what it escalates or leaves.
 
 1. `proposals` with `status: "unknown"`: an effect may or may not have happened; `fleet settle <id> done|failed` after checking.
-2. `questions`: each waits for `fleet answer-question`. Only those with `escalated` true are the owner's. A worker's question (`coordinator` true) waits for its coordinator's `fleet answer-worker`; an orphan's goes to the decider and the owner. A thread never answers its own question.
+2. `questions`: each waits for `fleet answer-question`. Only those with `escalated` true are the owner's. A worker's question (`coordinator` true) waits for its coordinator's `fleet answer-worker`; an orphan's goes to the decider and the owner. A thread never answers its own question. Fleet itself raises some, not escalated, for the decider: an idle thread after its nudge and handover (chain `ladder`), a done claim (`done`), an idle discussion with a report (`report`) and a due follow-up (`followup`).
 3. `proposals` with `status: "pending"`: approve or reject before `expiresAt`.
 4. `threads` with `state: "blocked"` or `pane: "blocked"`: something in that pane waits for a person.
 5. `threads` `resolved` with `kept`: a worktree left over; `fleet topo` shows it under Failed / stopped once the decider could not clean it.

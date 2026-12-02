@@ -65,6 +65,7 @@ A handover to a worker that is busy, not idle, holds a draft, runs background wo
 1. `fleet context`: read the thread's `state` and `pane`.
 2. `fleet ask thread <project>/<slug> --request-file <path> --wait` for a working, blocked or sleeping thread. Fleet types it once the pane is idle with an empty input box, or wakes a sleeping thread with it.
 3. Without an answer within 60 s, `fleet ask-result <ask-id>` later.
+4. To come back to it later, `fleet followup add --text <what to check> --at 2h` (or `--on checks --thread <project>/<slug>` once its CI settles, `--on resolved` when it ends). It returns as a question to the chief; `fleet followup list` shows what is pending.
 
 ## Ask another agent (agent session)
 
@@ -88,7 +89,8 @@ A handover to a worker that is busy, not idle, holds a draft, runs background wo
 ## End work
 
 - A thread with a PR resolves itself when the PR merges or closes.
-- A thread with no PR, or a stuck one: the owner, the interlocutor, the specialist that started it or its coordinator runs `fleet thread resolve <project>/<slug>`.
+- A thread with no PR claims it is done from its own session: `fleet thread done --evidence "<what proves it>"`. The chief checks it, then resolves it or answers with what is missing.
+- A thread with no PR, or a stuck one: the owner, the interlocutor, the specialist that started it or its coordinator runs `fleet thread resolve <project>/<slug> [--reason done|superseded|abandoned|moot]`.
 - A resolved thread whose cleanup hit a git or disk error gets up to 3 retries, every 10 minutes. Saved changes or commits go straight to the decider. `fleet thread resolve` on it again cleans what it kept once the cause is fixed.
 - A discussion: write its report, then its own session runs `fleet thread done`; the owner may also resolve it.
 

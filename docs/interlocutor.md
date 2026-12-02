@@ -92,7 +92,7 @@ Every decision records who made it: `answered_by` on a question, `decided_via` o
 `fleet thread prune` requires the chief's exchange pane. `fleet thread start`, `fleet thread steer` and `fleet ask thread` take the exchange pane or the one-shot that answers your own Slack message (your DM, the configured channel, a mention or a reply under a fleet post, in a thread that holds a message you sent the chief), never another one-shot. Those two also start a thread on a Linear ticket without the intake approval, as you do ([Linear](linear.md)). `fleet thread handover` accepts its one-shot sessions too. A question created with `fleet question --plan` is answered only by you, from the CLI or from Slack.
 
 > [!WARNING]
-> No decision waits for your click. A prompt injection in a PR, a ticket, a review or a tool output can make the interlocutor, the decider or a coordinator approve an effect, a config change or a project. `fleet pause` stops them all. Fleet still never merges.
+> No decision waits for your click. A prompt injection in a PR, a ticket, a review or a tool output can make the interlocutor, the decider or a coordinator approve an effect, a config change or a project. `fleet pause` stops them all. The only merge is [`fleet merge`](agents.md#generalist), within the rules the daemon checks.
 
 The `--shows` option of `fleet approve` and `fleet answer-question` is optional. When given, it must be the item's `shows` line from `fleet context` (`--shows does not match …`).
 

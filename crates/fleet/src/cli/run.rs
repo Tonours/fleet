@@ -87,6 +87,9 @@ pub const USAGE: &str = "usage: fleet <command>
   job stop <job-id>
   queue
   queue remove <item-id>
+  followup add --text <text> (--at <10m|2h|1d|rfc3339> | --on <checks|resolved>) [--thread <thread>]
+  followup list
+  followup cancel <id>
   queue max <name> <n>
   automation list
   automation acknowledge <event>
@@ -193,7 +196,7 @@ struct Call {
     control: Option<bool>,
     /// `topo --json`: the board feed line, always exit 0.
     feed: bool,
-    listing: bool,
+    listing: Option<fn(Option<&Value>) -> String>,
     format: FormatMode,
     /// The thread a handover names: its `deferred` reply prints as a sentence.
     deferred_of: Option<String>,
@@ -211,7 +214,7 @@ impl Call {
             topo: None,
             control: None,
             feed: false,
-            listing: false,
+            listing: None,
             format: FormatMode::Auto,
             deferred_of: None,
             cancelled_of: None,
@@ -228,9 +231,9 @@ impl Call {
         self
     }
 
-    /// Prints the queue listing as lines instead of JSON.
-    fn listing(mut self) -> Self {
-        self.listing = true;
+    /// Prints a listing as lines instead of JSON.
+    fn listing(mut self, lines: fn(Option<&Value>) -> String) -> Self {
+        self.listing = Some(lines);
         self
     }
 
@@ -286,6 +289,15 @@ fn command(name: &str) -> Option<Command> {
         ),
         "job" => ((2, 2), NO_OPTIONS),
         "queue" => ((0, 3), NO_OPTIONS),
+        "followup" => (
+            (1, 2),
+            &[
+                ("text", Kind::Text),
+                ("at", Kind::Text),
+                ("on", Kind::Text),
+                ("thread", Kind::Text),
+            ],
+        ),
         "schedule" => ((2, 2), &[("revision", Kind::Text), ("changes", Kind::Text)]),
         "automation" => ((1, 2), NO_OPTIONS),
         "ahead" => ((1, 2), &[("head", Kind::Text)]),
@@ -943,7 +955,7 @@ fn build(name: &str, positionals: &[String], values: &Values) -> Result<Call, Re
                 .within(THREAD_TIMEOUT_MS))
         }
         "queue" => match positionals {
-            [] => Ok(Call::new("queue", None).listing()),
+            [] => Ok(Call::new("queue", None).listing(queue_lines)),
             [action, id] if action == "remove" => {
                 Ok(Call::new("queue-remove", Some(json!({ "id": id }))))
             }
@@ -956,6 +968,7 @@ fn build(name: &str, positionals: &[String], values: &Values) -> Result<Call, Re
             },
             _ => usage_error("queue expects no argument, remove <item-id> or max <name> <n>"),
         },
+        "followup" => followup_call(positionals, values),
         "schedule" => {
             if positionals[0] == "list" && !values.has("revision") && !values.has("changes") {
                 return Ok(Call::new(
@@ -1351,6 +1364,57 @@ fn print_topo(
     }
 }
 
+fn followup_call(positionals: &[String], values: &Values) -> Result<Call, Refusal> {
+    let only = |names: &[&str]| values.0.keys().all(|key| names.contains(&key.as_str()));
+    match positionals {
+        [action] if action == "add" => {
+            if !only(&["text", "at", "on", "thread"]) {
+                return usage_error("followup add takes --text, --at, --on and --thread");
+            }
+            let mut params = Map::new();
+            for name in ["text", "at", "on", "thread"] {
+                insert_text(&mut params, values, name);
+            }
+            Ok(Call::new("followup-add", Some(Value::Object(params))))
+        }
+        [action] if action == "list" && values.0.is_empty() => {
+            Ok(Call::new("followup-list", None).listing(followup_lines))
+        }
+        [action, id] if action == "cancel" && values.0.is_empty() => {
+            Ok(Call::new("followup-cancel", Some(json!({ "id": id }))))
+        }
+        _ => usage_error("followup expects add <options>, list or cancel <id>"),
+    }
+}
+
+fn followup_lines(result: Option<&Value>) -> String {
+    let items = result
+        .and_then(|result| result.get("followups"))
+        .and_then(Value::as_array)
+        .map(Vec::as_slice)
+        .unwrap_or_default();
+    if items.is_empty() {
+        return "no open follow-up\n".to_string();
+    }
+    items
+        .iter()
+        .map(|item| {
+            let field = |name: &str| item.get(name).and_then(Value::as_str).unwrap_or_default();
+            let when = if field("dueAt").is_empty() {
+                format!("on {}", field("onEvent"))
+            } else {
+                format!("at {}", field("dueAt"))
+            };
+            let thread = if field("thread").is_empty() {
+                String::new()
+            } else {
+                format!("  thread {}", field("thread"))
+            };
+            format!("{}  {when}{thread}  {}\n", field("id"), field("text"))
+        })
+        .collect()
+}
+
 /// One line per queued start: id, queue, state, project/slug, then the
 /// thread it started or its error.
 fn queue_lines(result: Option<&Value>) -> String {
@@ -1580,8 +1644,8 @@ pub fn run(argv: &[String], env: &dyn Fn(&str) -> Option<String>, output: &mut d
         if let Some(topic) = call.topo {
             return print_topo(reply.get("result"), topic.as_deref(), env, output);
         }
-        if call.listing {
-            output.stdout(&queue_lines(reply.get("result")));
+        if let Some(lines) = call.listing {
+            output.stdout(&lines(reply.get("result")));
             return 0;
         }
         let result = reply.get("result");

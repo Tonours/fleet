@@ -15,6 +15,7 @@ pub mod decider;
 pub mod effects;
 pub mod event_router;
 pub mod exchange;
+pub mod followups;
 pub mod gh;
 pub mod interruptions;
 pub mod jobs;

@@ -4,7 +4,11 @@
 
 # fleet
 
-**You ask for a task. fleet runs the coding agents, follows the PR and wakes them when it needs work. You merge.**
+**Run several coding agents at once without holding them all in your head.**
+
+- **One conversation.** You talk to the chief of staff, whatever the number of agents and projects. It starts the others for you.
+- **One list.** What needs you is in one place, with how to decide it.
+- **Few interruptions.** Agents settle what they can between them. fleet follows each PR and wakes its agent when there is work. You decide the rest, and you merge.
 
 fleet is a daemon for your Mac. It runs Claude Code, Codex or Pi through [herdr](https://herdr.dev), on demand or on a schedule.
 
@@ -15,7 +19,7 @@ fleet is a daemon for your Mac. It runs Claude Code, Codex or Pi through [herdr]
   <img src="assets/fleet-loop.gif" alt="Animated diagram: you ask the chief, which starts a coordinator; the coordinator can ask a specialist and starts two workers; each worker opens a PR and sleeps; a check fails, fleet wakes that worker and it fixes the PR; both PRs are ready, and you merge." width="100%">
 </p>
 
-1. **You ask** the chief of staff, the one agent you talk to.
+1. **You ask** the chief of staff in plain words. It runs the `fleet` commands for you.
 2. **It starts a coordinator**, a thread that splits the task into workers and can ask a specialist. One worker, one branch, one git worktree, one PR.
 3. **Each worker opens its PR and sleeps.** A sleeping thread has no session and uses no tokens.
 4. **fleet wakes it** when checks fail, a trusted reviewer comments or you answer its question.
@@ -53,28 +57,37 @@ A stable Rust toolchain ([rustup](https://rustup.rs)): each Mac builds `main` fr
    export PATH="$HOME/Library/Application Support/fleet/bin:$PATH"
    ```
 
-5. Check: `fleet status` answers. With `agents/chief-of-staff.md` configured, the chief of staff waits in `fleet:chief-of-staff`. For a Codex-only or Pi-only setup, create that agent yourself ([Configuration](docs/configuration.md#agents)).
+5. Check: `fleet status` answers. With `agents/chief-of-staff.md` configured, the chief of staff waits in `fleet:chief-of-staff`: tell it what you need. For a Codex-only or Pi-only setup, create that agent yourself ([Configuration](docs/configuration.md#agents)).
 
 [Install](docs/install.md) has every step, including how to work on a linked checkout.
 
 ## Every day
 
-Talk to the chief in the `fleet:chief-of-staff` workspace. Jump to what needs you with `prefix+alt+j`.
+**You talk, the chief runs the commands.** Write to the chief of staff in plain words, in the `fleet:chief-of-staff` workspace. It knows the `fleet` CLI from its contract and, on Claude Code and Pi, from its [skill](skills/fleet/SKILL.md), so you have no command to learn. `prefix+alt+j` jumps to what needs you.
 
-| I want to | Command |
+| You say | The chief runs |
 | --- | --- |
-| See what needs me, and how to decide it | `fleet topo` |
-| Decide from a live cockpit | `fleet control` |
-| Decide from the herdr app | [The bar and its window](docs/hc.md#the-herdr-app-mod) |
-| Follow what happens | `fleet logs` |
-| Start a thread | `fleet thread start <project> --slug <slug> --task <text>` |
-| End a thread and clean up its worktree | `fleet thread resolve <project>/<slug>` |
-| Answer a question | `fleet answer-question <question-id> --key <key>` |
-| Approve a proposal | `fleet approve <proposal-id>` |
-| Review someone else's PR: the review is posted on GitHub and may approve it | `fleet review <pr-url>` |
-| Stop anything new from starting, then resume | `fleet pause`, `fleet resume` |
+| "What needs me?" | `fleet topo` |
+| "Start a thread on `api`: the login page times out." | `fleet thread start` |
+| "Where is the login thread?" | `fleet context` |
+| "On its question, go with option a." | `fleet answer-question` |
+| "Approve that proposal." | `fleet approve` |
+| "Review this PR: `<pr-url>`." It posts the review on GitHub and may approve the PR. | `fleet review` |
+| "The login thread is done, clean it up." | `fleet thread resolve` |
+| "Pause everything." Then "Resume." | `fleet pause`, `fleet resume` |
 
-Run them from a terminal outside fleet panes. The [CLI reference](docs/cli.md) lists every command and who may call it.
+### By hand
+
+You can also look and decide without the chief. Run these from a terminal outside fleet panes:
+
+| I want to | Open |
+| --- | --- |
+| Decide from the herdr app | [The bar and its window](docs/hc.md#the-herdr-app-mod) |
+| Decide from a live cockpit | `fleet control` |
+| See what needs me, with the command for each item | `fleet topo` |
+| Follow what happens | `fleet logs` |
+
+Some answers stay yours alone, such as the go on a [plan](docs/threads.md#the-plan-gate). The [CLI reference](docs/cli.md) lists every command and who may call it.
 
 ## Turn on more
 
@@ -96,8 +109,8 @@ All off by default.
 One daemon holds the state. Sessions are disposable.
 
 ```
- owner ───► fleet command ─────────┐
- sessions ► fleet command ─────────┤
+ you ─► chief ─► fleet command ────┐
+ threads, agents ► fleet command ──┤
                                    ▼
                 fleet-daemon (launchd) ──► fleet.sqlite
                                    │

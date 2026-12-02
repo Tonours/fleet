@@ -8,7 +8,7 @@ The board is what fleet knows, read without a model: what needs you, your topics
 - `fleet topo --json` prints it as one JSON line for machine clients ([Other outputs](#other-outputs)).
 - `prefix+alt+j`, or `fleet jump`, focuses the pane that needs you ([Jump](#jump)).
 - `fleet control` is the terminal cockpit: the same snapshot, drawn live in tabs, with the journal and the activity series, and you decide from it ([The control cockpit](control.md)).
-- The Herdr app keeps only Fleet's list of spaces. It shows no board.
+- The Herdr app has Fleet's list of spaces, a bar that counts what waits on you, and a window to decide it ([The herdr app mod](hc.md#the-herdr-app-mod)).
 
 The board reads the daemon over the same socket as the CLI and runs no model.
 
@@ -118,7 +118,7 @@ proposal <id>: fleet context --proposal <id>, then fleet approve <id> or fleet r
 - **Unknown effect**: check the source yourself, read it with `fleet context --proposal <id>`, then `fleet settle <id> done` or `fleet settle <id> failed`.
 - **Blocked pane**: `fleet jump <session>` focuses it.
 
-A list the snapshot cut at 100 ends with `<kind>: <n> more not listed`. A trust need is printed before the blank line, with or without a topic, as `trust <project>: cd <repo> && claude, accept once`; no fleet verb takes it, so run the command in the repository. Slack and the interlocutor decide the same items ([Slack](slack.md#what-you-get)).
+A list the snapshot cut at 100 ends with `<kind>: <n> more not listed`. A trust need is printed before the blank line, with or without a topic, as `trust <project>: cd <repo> && claude, accept once`; no fleet verb takes it, so run the command in the repository. Slack and the interlocutor decide the same items ([Slack](slack.md#what-you-get)); the app window decides the questions and proposals ([The herdr app mod](hc.md#the-herdr-app-mod)).
 
 ## Other outputs
 

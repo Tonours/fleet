@@ -1,12 +1,12 @@
 import { View, div, svg } from "gpui-kit";
-import { v_flex, h_flex } from "gpui-base";
-import { appHome, exec, layout, nextCommand, notify, openOverlay, props, readTextFile, run, shared, setShared, spaces, terminals, theme } from "herdr";
+import { v_flex, h_flex, Input, InputState } from "gpui-base";
+import { appHome, closeOverlay, exec, keys, layout, nextCommand, notify, openOverlay, props, readTextFile, run, shared, setShared, spaces, terminals, theme } from "herdr";
 
 const POLL_MS = 5000;
 const READ_MS = 2500;
 const RESERVATION_MS = 3000;
 const STALE_MS = 30000;
-const FOLDED = ["space-group:others"];
+const FOLDED = /^(space-group:others$|work:)/;
 const plural = (count, one, many = `${one}s`) => `${count} ${count > 1 ? many : one}`;
 const TEXT = {
   questions: (count) => plural(count, "question"),
@@ -16,6 +16,23 @@ const TEXT = {
   calm: (count) => plural(count, "thread actif", "threads actifs"),
   unread: "fleet illisible",
   stale: "fleet pas à jour",
+  tabs: { yours: "À toi", prs: "PR", work: "Chantiers" },
+  empty: "Rien ne t'attend.",
+  alone: (count) => (count > 1 ? `${count} threads avancent seuls.` : `${count} thread avance seul.`),
+  groups: { questions: "Questions", prs: "Tes PRs", reviews: "Reviews demandées", others: "Autres" },
+  prGroups: { review: "À reviewer", blocked: "CI rouge · conflit", feedback: "Retours", merge: "Prêt à merger", waiting: "En attente" },
+  proposal: (agent) => `Proposition · ${agent}`,
+  recommended: (words) => `Recommandé : ${words}`,
+  placeholder: "Réponse courte…",
+  send: "Envoyer",
+  approve: "Approuver",
+  reject: "Rejeter",
+  reasons: { wrong: "Faux", unneeded: "Inutile", style: "Style", other: "Autre" },
+  hidden: (count) => `${plural(count, "autre")} dans fleet topo`,
+  merge: "à merger",
+  red: "CI rouge",
+  noThread: "Aucun thread actif.",
+  noPr: "Aucune PR ouverte.",
 };
 
 const icon = (name) => `mods/fleet/${name}.svg`;
@@ -35,19 +52,35 @@ function needsOf(data) {
 const membersOf = (data) => (data.stages ?? []).flatMap((stage) => stage.topics.flatMap((topic) => topic.members ?? []));
 const over = (member) => member.stage === "failed" || member.stage === "done";
 
-/** The bar's words: what waits on the owner by category, else how many threads run. */
-function barText(data) {
+const activeThreads = (data) => membersOf(data).filter((member) => !over(member)).length + (data.moreLive ?? 0);
+
+/** Shell lines that decide a need the window cannot. */
+function commandsOf({ topic, item }) {
+  if (item.kind === "question") return [`fleet context --question ${shellWord(item.id)}`];
+  if (item.kind === "proposal") return [`fleet context --proposal ${shellWord(item.id)}`];
+  if (item.kind === "unknown") return [`fleet context --proposal ${shellWord(item.id)}`, `fleet settle ${shellWord(item.id)} done|failed`];
+  if (item.kind === "trust") return [`cd ${shellWord(item.id)} && claude`];
+  if (item.kind === "blocked") return [`fleet jump ${shellWord(item.id)}`];
+  return [`fleet topo ${shellWord(topic.name)}`];
+}
+
+/** What waits on the owner, counted by category. */
+function countsOf(data) {
   const needs = needsOf(data);
   const asked = needs.filter(({ item }) => item.kind === "question" || item.kind === "proposal").length;
-  const counts = [
+  return [
     ["questions", asked],
     ["prs", data.prs?.forYou ?? 0],
     ["reviews", data.prs?.requests?.length ?? 0],
     ["others", needs.length - asked + (data.hidden ?? 0)],
   ].filter(([, count]) => count > 0);
+}
+
+/** The bar's words: what waits on the owner by category, else how many threads run. */
+function barText(data) {
+  const counts = countsOf(data);
   if (counts.length) return { hot: true, text: counts.map(([key, count]) => TEXT[key](count)).join(" · ") };
-  const active = membersOf(data).filter((member) => !over(member)).length + (data.moreLive ?? 0);
-  return { hot: false, text: TEXT.calm(active) };
+  return { hot: false, text: TEXT.calm(activeThreads(data)) };
 }
 
 /** A path as one shell word, by the rule `fleet topo` uses (`render.rs` `shell_word`). */
@@ -182,7 +215,7 @@ function decisionsOf(topic) {
 }
 
 export default class Fleet extends View {
-  init(props, cx) {
+  init(_props, cx) {
     this.handle = cx.focus_handle();
     this.config = null;
     this.loaded = false;
@@ -192,6 +225,13 @@ export default class Fleet extends View {
     this.shownStale = false;
     this.folds = stored("folds", {});
     this.renamed = new Set();
+    this.overlay = props()?.overlay ?? null;
+    this.tab = "yours";
+    this.replies = new Map();
+    this.problems = new Map();
+    this.rejecting = null;
+    this.acting = null;
+    if (this.overlay) this.handle.focus();
     this.refresh(cx);
     cx.spawn(async () => {
       for (;;) {
@@ -281,7 +321,10 @@ export default class Fleet extends View {
           this.data = data;
           changed = true;
         }
-        if (good) this.lastGood = result.at;
+        if (good) {
+          this.lastGood = result.at;
+          this.syncReplies();
+        }
       } catch (error) {
         const raw = JSON.stringify({ ok: false, error: "error", detail: String(error?.message ?? error) });
         changed = this.failed(raw, JSON.parse(raw)) || changed;
@@ -361,7 +404,7 @@ export default class Fleet extends View {
   }
 
   fold(key) {
-    return this.folds[key] ?? FOLDED.includes(key);
+    return this.folds[key] ?? FOLDED.test(key);
   }
 
   toggle(key, cx) {
@@ -420,6 +463,7 @@ export default class Fleet extends View {
 
   close() {
     this.closed = true;
+    for (const reply of this.replies.values()) reply.input.release();
     this.pollTimer?.cancel();
     if (this.fetching && shared(this.fetching.key)?.token === this.fetching.token) setShared(this.fetching.key, null);
   }
@@ -518,8 +562,7 @@ export default class Fleet extends View {
   bar(t) {
     const unread = this.loaded && !this.data?.ok;
     const { hot, text } = unread ? { hot: false, text: TEXT.unread } : this.data ? barText(this.data) : { hot: false, text: "fleet" };
-    return h_flex()
-      .id("bar")
+    return this.press(h_flex().id("bar"), t, text, () => run("mod.open", { name: "fleet" }))
       .track_focus(this.handle)
       .size_full()
       .px(14)
@@ -530,11 +573,301 @@ export default class Fleet extends View {
       .text_color(unread ? t.blocked : hot ? t.foreground : t.muted)
       .when(hot, (el) => el.child(div().size(6).rounded(3).bg(t.blocked)))
       .child(text)
+      .cursor_pointer()
+      .on_click(() => run("mod.open", { name: "fleet" }))
       .when(this.stale(), (el) => el.child(div().id("bar-stale").text_color(t.blocked).child(`· ${TEXT.stale}`)));
+  }
+
+  /** Questions the window can answer: faithful text with its freshness token. */
+  answerable() {
+    return new Map(needsOf(this.data).filter(({ item }) => item.kind === "question" && item.seen).map(({ item }) => [item.id, item]));
+  }
+
+  /** One input per answerable question, made outside render and kept across reads. */
+  syncReplies() {
+    if (!this.overlay) return;
+    const questions = this.answerable();
+    for (const [id, reply] of this.replies) {
+      if (questions.has(id)) continue;
+      reply.input.release();
+      this.replies.delete(id);
+    }
+    for (const id of questions.keys()) {
+      if (this.replies.has(id)) continue;
+      const reply = { input: InputState.new({ placeholder: TEXT.placeholder }), seen: null };
+      // The token of the question as it read when the reply began, or when it
+      // was first edited after a refusal.
+      reply.input.on("change", () => {
+        const kept = this.problems.has(id) ? null : reply.seen;
+        this.problems.delete(id);
+        reply.seen = reply.input.value() ? kept ?? this.answerable().get(id)?.seen ?? null : null;
+      });
+      reply.input.on("submit", (_event, cx) => this.sendReply(id, cx));
+      this.replies.set(id, reply);
+    }
+  }
+
+  sendReply(id, cx) {
+    const reply = this.replies.get(id);
+    const text = reply?.input.value().trim();
+    const seen = reply?.seen;
+    if (text && seen) this.act(id, ["answer-question", id, `--text=${text}`, `--seen=${seen}`], cx);
+  }
+
+  /** Run one fleet verb on a need, then read the board again. */
+  act(id, args, cx) {
+    if (this.acting) return;
+    this.acting = id;
+    this.problems.delete(id);
+    cx.notify();
+    cx.spawn(async (cx) => {
+      let problem = null;
+      try {
+        const result = await this.exec("fleet", args);
+        if (result.code !== 0) problem = result.stderr.trim() || `fleet exited ${result.code}`;
+      } catch (error) {
+        problem = String(error?.message ?? error);
+      }
+      this.acting = null;
+      if (this.closed) return;
+      if (problem) this.problems.set(id, problem);
+      this.rejecting = null;
+      setShared(boardKey(this.config), null);
+      this.refresh(cx);
+      cx.notify();
+    });
+  }
+
+  /** A control of the window: a press on it does not drag the window. */
+  control(el, t, label, onClick) {
+    return this.press(el, t, label, onClick)
+      .cursor_pointer()
+      .on_mouse_down("left", (_event, cx) => cx.stop_propagation())
+      .on_click((_event, cx) => onClick(cx));
+  }
+
+  button(t, id, label, primary, onClick) {
+    return this.control(h_flex().id(id), t, label, onClick)
+      .h(26)
+      .px(10)
+      .flex_none()
+      .items_center()
+      .rounded(6)
+      .border_1()
+      .border_color(primary ? t.solid : t.input)
+      .bg(primary ? t.solid : t.raised)
+      .text_color(primary ? t.solid_foreground : t.foreground)
+      .when(Boolean(this.acting), (el) => el.opacity(0.5))
+      .hover((s) => s.opacity(0.88))
+      .child(label);
+  }
+
+  group(t, title) {
+    return div().pt(8).pb(2).text_size(11.5).font_semibold().text_color(t.dim).child(title);
+  }
+
+  card(t, id) {
+    return v_flex().id(id).flex_none().p(10).gap(6).rounded(8).bg(t.raised).border_1().border_color(t.border);
+  }
+
+  source(t, title, age) {
+    return h_flex().gap(8).text_size(11.5).text_color(t.muted).child(div().flex_1().min_w(0).truncate().child(title)).when(Boolean(age), (el) => el.child(div().flex_none().child(age)));
+  }
+
+  problem(t, id) {
+    return div().id(`problem-${id}`).text_size(11.5).text_color(t.blocked).child(this.problems.get(id));
+  }
+
+  commands(t, need) {
+    return v_flex().text_size(11.5).text_color(t.muted).children(commandsOf(need).map((line) => div().child(line)));
+  }
+
+  questionCard(t, need) {
+    const { topic, item } = need;
+    const reply = this.replies.get(item.id);
+    const thread = topic.members?.[0];
+    const advice = item.recommendedText ?? item.options?.find((option) => option.key === item.recommended)?.label;
+    return this.card(t, `question-${item.id}`)
+      .child(this.source(t, thread ? `${thread.project} · ${thread.slug}` : topic.name, topic.age))
+      .child(div().child(item.text ?? item.label))
+      .when(Boolean(advice), (el) => el.child(div().text_color(t.muted).child(TEXT.recommended(advice))))
+      .when(Boolean(reply), (el) => el
+        .when(item.options.length > 0, (box) => box.child(h_flex().flex_wrap().gap(6).children(item.options.map((option) => this.button(t, `option-${item.id}-${option.key}`, option.label, option.key === item.recommended,
+          (cx) => this.act(item.id, ["answer-question", item.id, `--key=${option.key}`, `--seen=${item.seen}`], cx))))))
+        .child(h_flex().gap(6).items_center()
+          .child(div().id(`reply-${item.id}`).flex_1().min_w(0).on_mouse_down("left", (_event, cx) => cx.stop_propagation())
+            .child(Input.new(reply.input).h(28).px(8).rounded(6).border_1().border_color(t.input).bg(t.background).text_color(t.foreground)))
+          .child(this.button(t, `send-${item.id}`, TEXT.send, true, (cx) => this.sendReply(item.id, cx)))))
+      .when(!reply, (el) => el.child(this.commands(t, need)))
+      .when(this.problems.has(item.id), (el) => el.child(this.problem(t, item.id)));
+  }
+
+  proposalCard(t, need) {
+    const { topic, item } = need;
+    const { id } = item;
+    const proposal = topic.proposal;
+    const ready = typeof proposal?.args === "string";
+    return this.card(t, `proposal-${id}`)
+      .child(this.source(t, TEXT.proposal([proposal?.agent, proposal?.project].filter(Boolean).join(" · ") || topic.name), topic.age))
+      .child(div().child(proposal?.summary ?? topic.excerpt ?? item.label))
+      .when(Boolean(proposal), (el) => el.child(div().text_color(t.muted).child(proposal.tool)))
+      .when(ready, (el) => el
+        .child(v_flex().id(`args-${id}`).max_h(140).overflow_y_scrollbar().text_size(11.5).text_color(t.muted).children(proposal.args.split("\n").map((line) => div().child(line))))
+        .child(this.rejecting === id
+          ? h_flex().flex_wrap().gap(6).children(Object.entries(TEXT.reasons).map(([reason, label]) => this.button(t, `reject-${id}-${reason}`, label, false,
+            (cx) => this.act(id, ["reject", id, "--reason", reason], cx))))
+          : h_flex().gap(6)
+            .child(this.button(t, `approve-${id}`, TEXT.approve, true, (cx) => this.act(id, ["approve", id], cx)))
+            .child(this.button(t, `reject-${id}`, TEXT.reject, false, (cx) => { this.rejecting = id; cx.notify(); }))))
+      .when(!ready, (el) => el.child(this.commands(t, need)))
+      .when(this.problems.has(id), (el) => el.child(this.problem(t, id)));
+  }
+
+  otherCard(t, need) {
+    return this.card(t, `other-${need.item.id}`)
+      .child(this.source(t, need.topic.name, need.topic.age))
+      .child(div().child([...new Set([need.item.label, need.topic.excerpt])].filter(Boolean).join(" · ")))
+      .child(this.commands(t, need));
+  }
+
+  prRow(t, id, row, fact, hot) {
+    return this.control(h_flex().id(id), t, `#${row.number} ${row.repo}`, (cx) => cx.open_url(prUrl(row)))
+      .flex_none()
+      .h(28)
+      .px(8)
+      .gap(8)
+      .items_center()
+      .rounded(6)
+      .hover((s) => s.bg(t.hover))
+      .child(div().flex_1().min_w(0).truncate().child(`#${row.number} ${row.repo.split("/").at(-1)} · ${row.title}`))
+      .child(div().flex_none().max_w(220).truncate().text_size(11.5).text_color(t.muted).child(fact))
+      .when(hot, (el) => el.child(div().text_color(t.blocked).child("●")));
+  }
+
+  /** What the board read cut, so nothing is hidden without a word. */
+  more(t, id, count) {
+    return count > 0 ? [div().id(`more-${id}`).px(8).text_color(t.muted).child(TEXT.hidden(count))] : [];
+  }
+
+  yoursTab(t, data) {
+    const needs = needsOf(data);
+    const asked = needs.filter(({ item }) => item.kind === "question" || item.kind === "proposal");
+    const prs = flaggedPrs(data);
+    const reviews = data.prs?.requests ?? [];
+    const others = needs.filter((need) => !asked.includes(need));
+    const hidden = data.hidden ?? 0;
+    const morePrs = (data.prs?.forYou ?? 0) - prs.length;
+    if (!barText(data).hot) {
+      return [v_flex().items_center().pt(60).gap(4).text_color(t.muted).child(TEXT.empty).child(div().text_size(11.5).child(TEXT.alone(activeThreads(data))))];
+    }
+    return [
+      ...(asked.length ? [this.group(t, TEXT.groups.questions)] : []),
+      ...asked.map((need) => (need.item.kind === "question" ? this.questionCard(t, need) : this.proposalCard(t, need))),
+      ...(prs.length || morePrs > 0 ? [this.group(t, TEXT.groups.prs)] : []),
+      ...prs.map((row) => this.prRow(t, `yours-${row.repo}-${row.number}`, row, row.fact, false)),
+      ...this.more(t, "prs", morePrs),
+      ...(reviews.length ? [this.group(t, TEXT.groups.reviews)] : []),
+      ...reviews.map((row) => this.prRow(t, `yours-${row.repo}-${row.number}`, row, row.author, false)),
+      ...(others.length || hidden ? [this.group(t, TEXT.groups.others)] : []),
+      ...others.map((need) => this.otherCard(t, need)),
+      ...this.more(t, "needs", hidden),
+    ];
+  }
+
+  prsTab(t, data) {
+    const of = (...keys) => (data.prs?.groups ?? []).filter((group) => keys.includes(group.key)).flatMap((group) => group.items ?? []);
+    const groups = [
+      ["review", (data.prs?.requests ?? []).map((row) => ({ ...row, fact: row.author }))],
+      ["blocked", of("blocked")],
+      ["feedback", of("feedback")],
+      ["merge", of("merge")],
+      ["waiting", of("announce", "waiting", "progress")],
+    ].filter(([, rows]) => rows.length);
+    const cut = (data.prs?.groups ?? []).reduce((sum, group) => sum + Math.max(0, group.count - (group.items ?? []).length), 0);
+    const notes = (data.prs?.notes ?? []).map((note) => div().text_size(11.5).text_color(t.muted).child(note));
+    if (!groups.length && !cut) return [div().pt(60).text_color(t.muted).child(TEXT.noPr), ...notes];
+    return [...groups.flatMap(([key, rows]) => [this.group(t, TEXT.prGroups[key]), ...rows.map((row) => this.prRow(t, `pr-${row.repo}-${row.number}`, row, row.fact, key === "review" || row.forYou === true))]), ...this.more(t, "groups", cut), ...notes];
+  }
+
+  threadRow(t, member) {
+    const terminal = terminals().find((item) => item.state === "live" && !String(item.address ?? "").includes("/") && item.labels?.["fleet.thread"] === member.id);
+    const row = h_flex().id(`thread-${member.id}`);
+    return (terminal ? this.control(row, t, member.slug, () => run("pane.focus", { terminal: terminal.address })).hover((s) => s.bg(t.hover)) : row)
+      .flex_none()
+      .h(26)
+      .pl(26)
+      .pr(8)
+      .gap(8)
+      .items_center()
+      .rounded(6)
+      .child(div().flex_none().max_w(220).truncate().child(member.slug))
+      .child(div().flex_1().min_w(0).truncate().text_size(11.5).text_color(t.muted).child([member.pr && `#${member.pr.number}`, member.note ?? member.fact].filter(Boolean).join(" · ")));
+  }
+
+  workTab(t, data) {
+    const projects = new Map();
+    for (const member of membersOf(data).filter((item) => !over(item))) projects.set(member.project, [...(projects.get(member.project) ?? []), member]);
+    const more = this.more(t, "threads", data.moreLive ?? 0);
+    if (!projects.size && !more.length) return [div().pt(60).text_color(t.muted).child(TEXT.noThread)];
+    return [...projects].flatMap(([project, members]) => {
+      const waiting = (word) => members.filter((member) => member.pr?.waiting === word).length;
+      const [merge, red] = [waiting("approved, waiting for a merge"), waiting("checks failed")];
+      const prs = members.filter((member) => member.pr).length;
+      const facts = [plural(members.length, "thread"), prs && `${prs} PR`, merge && `${merge} ${TEXT.merge}`, red && `${red} ${TEXT.red}`].filter(Boolean).join(" · ");
+      const key = `work:${project}`;
+      return [
+        this.control(h_flex().id(key), t, `${project}, ${facts}`, (cx) => this.toggle(key, cx))
+          .flex_none()
+          .h(28)
+          .px(8)
+          .gap(8)
+          .items_center()
+          .rounded(6)
+          .hover((s) => s.bg(t.hover))
+          .child(svg(icon(this.fold(key) ? "chevron-right" : "chevron-down")).size(11).flex_none().text_color(t.dim))
+          .child(div().flex_1().min_w(0).truncate().font_semibold().child(project))
+          .child(div().flex_none().text_size(11.5).text_color(t.muted).child(facts)),
+        ...(this.fold(key) ? [] : members.map((member) => this.threadRow(t, member))),
+      ];
+    }).concat(more);
+  }
+
+  window(t) {
+    const data = this.data?.ok ? this.data : null;
+    const tabs = { yours: this.yoursTab, prs: this.prsTab, work: this.workTab };
+    const waiting = data ? countsOf(data).reduce((sum, [, count]) => sum + count, 0) : 0;
+    const body = data ? tabs[this.tab].call(this, t, data) : this.loaded ? [div().pt(60).text_color(t.blocked).child(TEXT.unread)] : [];
+    return v_flex()
+      .id("window")
+      .track_focus(this.handle)
+      .on_key_down((event, cx) => {
+        if (event.key !== "escape") return;
+        cx.stop_propagation();
+        closeOverlay(this.overlay);
+      })
+      .size_full()
+      .min_h(0)
+      .bg(t.popover)
+      .text_size(13)
+      .text_color(t.foreground)
+      .child(h_flex().h(40).flex_none().px(12).gap(4).items_center().border_b(1).border_color(t.border)
+        .children(Object.entries(TEXT.tabs).map(([key, label]) => this.control(h_flex().id(`tab-${key}`), t, label, (cx) => { this.tab = key; cx.notify(); })
+          .h(26)
+          .px(10)
+          .items_center()
+          .rounded(6)
+          .when(this.tab === key, (el) => el.bg(t.selected))
+          .text_color(this.tab === key ? t.foreground : t.muted)
+          .child(key === "yours" && waiting ? `${label} (${waiting})` : label)))
+        .child(div().flex_1())
+        .child(div().text_size(11.5).text_color(t.dim).child(keys().find((binding) => binding.action === "mod.open:fleet")?.keys ?? ""))
+        .when(this.stale(), (el) => el.child(div().id("window-stale").text_size(11.5).text_color(t.blocked).child(TEXT.stale))))
+      .child(v_flex().id("window-body").flex_1().min_h(0).px(12).pb(12).gap(6).overflow_y_scrollbar().children(body));
   }
 
   render() {
     const t = theme();
+    if (this.overlay) return this.window(t);
     return props()?.view === "bar" ? this.bar(t) : this.spacesSidebar(t);
   }
 }

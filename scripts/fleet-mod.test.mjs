@@ -26,7 +26,7 @@ function element() {
 }
 
 function fixture(props = {}, sharedState = new Map(), host = {}) {
-  const notices = [], commands = [], executions = [], tasks = [], timers = [], urls = [], overlays = [], loops = [];
+  const notices = [], commands = [], executions = [], tasks = [], timers = [], urls = [], overlays = [], loops = [], closed = [], inputs = [];
   const queued = [...(host.next ?? [])];
   const handle = { focused: 0, focus() { this.focused++; } };
   const source = readFileSync(new URL('../app/mods/fleet/main.js', import.meta.url), 'utf8')
@@ -38,6 +38,14 @@ function fixture(props = {}, sharedState = new Map(), host = {}) {
     View: class {}, div: element, svg: element, v_flex: element, h_flex: element,
     ownProps: () => props, props: () => props, localStorage: { getItem: k => storage.get(k), setItem: (k, v) => storage.set(k, v) },
     notify: n => notices.push(n), run: (...args) => commands.push(structuredClone(args)), theme: () => host.theme ?? {},
+    Input: { new: state => Object.assign(element(), { state }) },
+    InputState: { new: options => {
+      const state = { options, text: '', handlers: {}, released: 0, value: () => state.text, release: () => state.released++,
+        on: (event, handler) => { state.handlers[event] = handler; }, type: value => { state.text = value; state.handlers.change({}, cx); } };
+      inputs.push(state);
+      return state;
+    } },
+    closeOverlay: id => closed.push(id), keys: () => host.keys ?? [],
     layout: () => host.layout ?? null, openOverlay: o => overlays.push(structuredClone(o)),
     nextCommand: () => queued.length ? Promise.resolve(queued.shift()) : new Promise(() => {}),
     shared: k => sharedState.has(k) ? JSON.parse(JSON.stringify(sharedState.get(k))) : undefined,
@@ -62,7 +70,7 @@ function fixture(props = {}, sharedState = new Map(), host = {}) {
   app.init(props, cx);
   cx.spawn = task => tasks.push(task);
   const flush = async () => { while (tasks.length) await tasks.shift()(cx); };
-  return { app, cx, notices, commands, executions, flush, timers, urls, refresh, overlays, loops, handle, storage, context };
+  return { app, cx, notices, commands, executions, flush, timers, urls, refresh, overlays, loops, handle, storage, context, closed, inputs };
 }
 
 test('native space names follow Fleet, drop the former thread marker and retain custom names and tab labels', async () => {
@@ -585,6 +593,171 @@ test('the bar says when the board cannot be read or is old', async () => {
   broken = true; clock.now += 31_000;
   await poll(copy);
   assert.match(text(find(copy.app.render(copy.cx), 'bar-stale')), /fleet pas à jour/);
+});
+
+test('a click or Enter on the bar opens the window', () => {
+  const { app, cx, commands } = fixture({ view: 'bar' });
+  click(app.render(cx), 'bar', cx);
+  find(app.render(cx), 'bar').attrs.on_key_down[0]({ key: 'enter' }, cx);
+  assert.deepEqual(commands, [['mod.open', { name: 'fleet' }], ['mod.open', { name: 'fleet' }]]);
+});
+
+const QUESTION = { kind: 'question', id: 'q1', label: 'Ship?', text: 'Ship **now**?', options: [{ key: 'yes', label: 'Ship it' }, { key: 'no', label: 'Wait' }], recommended: 'yes', recommendedText: null, seen: 'tok1' };
+const PROPOSAL = { summary: 'Merge acme/web #4', tool: 'github.merge', agent: 'coordinator', project: 'web', expiresAt: 0, args: '{\n  "pr": 4\n}' };
+const asks = (...topics) => data([{ stage: 'needs', topics }]);
+const question = (extra = {}) => ({ ...need('q', 'question'), age: '3m', members: [{ id: 't1', project: 'web', slug: 'checkout', stage: 'needs' }], decisions: [{ ...QUESTION, ...extra }] });
+/** An open window over a board the test can change. */
+async function openWindow(board, host = {}) {
+  const clock = { now: 100_000 };
+  const state = { board, result: { code: 0, stdout: '', stderr: '' } };
+  const polling = pollingHost(clock, async (_command, args) => args.includes('topo') ? reply(state.board) : state.result);
+  const copy = fixture({ overlay: 'o1' }, new Map(), { ...polling, ...host });
+  await poll(copy);
+  copy.app.refresh = copy.refresh;
+  const verbs = () => copy.executions.map(([, args]) => [...args].slice(args.findIndex(arg => arg.endsWith('/fleet')) + 1)).filter(([verb]) => verb !== 'topo');
+  const reread = async next => { state.board = next; clock.now += 5_000; await poll(copy); };
+  return { ...copy, state, verbs, reread, tree: () => copy.app.render(copy.cx), press: id => click(copy.app.render(copy.cx), id, copy.cx) };
+}
+
+test('the window takes the keyboard, closes on Esc and shows the bound shortcut', async () => {
+  const w = await openWindow(data(), { keys: [{ section: 'global', keys: 'cmd-shift-f', action: 'mod.open:fleet' }] });
+  assert.equal(w.handle.focused, 1);
+  assert.match(text(w.tree()), /cmd-shift-f/);
+  assert.match(text(w.tree()), /Rien ne t'attend\. 0 thread avance seul\./);
+  const key = find(w.tree(), 'window').attrs.on_key_down[0];
+  key({ key: 'a' }, w.cx);
+  assert.deepEqual(w.closed, []);
+  key({ key: 'escape' }, w.cx);
+  assert.deepEqual(w.closed, ['o1']);
+});
+
+test('a press on a control of the window does not drag it', async () => {
+  const w = await openWindow(asks(question()));
+  for (const id of ['tab-prs', 'option-q1-yes', 'send-q1', 'reply-q1']) {
+    let stopped = 0;
+    find(w.tree(), id).attrs.on_mouse_down[1]({}, { stop_propagation: () => stopped++ });
+    assert.equal(stopped, 1, id);
+  }
+});
+
+test('a question is answered by an option with the token it was drawn with, and the board is read again', async () => {
+  const w = await openWindow(asks(question()));
+  assert.match(text(w.tree()), /web · checkout/);
+  assert.match(text(w.tree()), /Recommandé : Ship it/);
+  w.press('option-q1-yes');
+  w.press('option-q1-no');
+  await w.flush();
+  assert.deepEqual(w.verbs(), [['answer-question', 'q1', '--key=yes', '--seen=tok1']], 'one action at a time');
+  assert.equal(w.executions.filter(([, args]) => args.includes('topo')).length, 2, 'read again within the poll window');
+});
+
+test('a reply keeps the token of the question it was begun on, then the one shown when it is edited after a refusal', async () => {
+  const w = await openWindow(asks(question()));
+  const [input] = w.inputs;
+  input.type('--no');
+  await w.reread(asks(question({ text: 'Ship tomorrow?', seen: 'tok2' })));
+  assert.equal(w.inputs.length, 1, 'the input survives a read');
+  w.state.result = { code: 1, stdout: '', stderr: 'the question changed' };
+  w.press('send-q1');
+  await w.flush();
+  assert.deepEqual(w.verbs(), [['answer-question', 'q1', '--text=--no', '--seen=tok1']]);
+  assert.match(text(find(w.tree(), 'problem-q1')), /the question changed/);
+  assert.equal(input.released, 0, 'the words stay');
+  input.handlers.submit({}, w.cx);
+  await w.flush();
+  assert.deepEqual(w.verbs()[1], ['answer-question', 'q1', '--text=--no', '--seen=tok1'], 'a second click is no second reading');
+  w.state.result = { code: 0, stdout: '', stderr: '' };
+  input.type('--no!');
+  input.handlers.submit({}, w.cx);
+  await w.flush();
+  assert.deepEqual(w.verbs()[2], ['answer-question', 'q1', '--text=--no!', '--seen=tok2']);
+  input.type('');
+  await w.reread(asks(question({ seen: 'tok3' })));
+  input.handlers.submit({}, w.cx);
+  await w.flush();
+  assert.equal(w.verbs().length, 3, 'an empty reply sends nothing');
+  await w.reread(data());
+  assert.equal(input.released, 1, 'the input goes with its question');
+});
+
+test('closing the window releases its inputs', async () => {
+  const w = await openWindow(asks(question()));
+  w.app.close();
+  assert.equal(w.inputs[0].released, 1);
+});
+
+test('a question the feed cannot show faithfully is answered from the CLI', async () => {
+  const w = await openWindow(asks(question({ seen: null })));
+  assert.equal(w.inputs.length, 0);
+  assert.equal(find(w.tree(), 'option-q1-yes'), undefined);
+  assert.match(text(w.tree()), /fleet context --question q1/);
+});
+
+test('a proposal shows what it does and is approved, or rejected with a reason', async () => {
+  const w = await openWindow(asks(need('p1', 'proposal', { proposal: PROPOSAL })));
+  assert.match(text(w.tree()), /coordinator · web.*Merge acme\/web #4.*github\.merge.*"pr": 4/);
+  w.press('approve-p1');
+  await w.flush();
+  w.press('reject-p1');
+  assert.equal(find(w.tree(), 'approve-p1'), undefined, 'a reason comes next');
+  w.press('reject-p1-style');
+  await w.flush();
+  assert.deepEqual(w.verbs(), [['approve', 'p1'], ['reject', 'p1', '--reason', 'style']]);
+});
+
+test('a proposal the feed cannot show in full is decided from the CLI', async () => {
+  for (const proposal of [{ ...PROPOSAL, args: null }, null]) {
+    const w = await openWindow(asks(need('p1', 'proposal', { proposal })));
+    assert.equal(find(w.tree(), 'approve-p1'), undefined);
+    assert.match(text(w.tree()), /fleet context --proposal p1/);
+  }
+});
+
+test('everything else that waits is shown with the line that settles it', async () => {
+  const w = await openWindow({ ...asks(need('u1', 'unknown'), need('/r/a b', 'trust'), need('s1', 'blocked', { excerpt: 'twice', decisions: [{ kind: 'blocked', id: 's1', label: 'twice' }] })), hidden: 2, prs: { forYou: 3, notes: [], groups: [], requests: [REQUEST] } });
+  const all = text(w.tree());
+  assert.equal(text(find(w.tree(), 'tab-yours')), 'À toi (9)');
+  for (const line of ['fleet settle u1 done|failed', "cd '/r/a b' && claude", 'fleet jump s1', '2 autres dans fleet topo', '3 autres dans fleet topo', '#1290 web · checkout copy']) assert.ok(all.includes(line), line);
+  assert.equal(all.split('twice').length, 2, 'a label that repeats the excerpt is shown once');
+});
+
+test('the PR tab groups by next action and opens a PR', async () => {
+  const row = (number, forYou = false) => ({ repo: 'acme/web', number, title: `pr ${number}`, fact: 'fact', forYou });
+  const group = (key, items, count = items.length) => ({ key, title: key, count, forYou: 0, items });
+  const w = await openWindow({ ...data(), prs: { forYou: 1, notes: ['one repo unread'], requests: [REQUEST], groups: [group('merge', [row(1, true)]), group('feedback', [row(2)]), group('blocked', [row(3)]), group('progress', [row(4)], 6)] } });
+  w.press('tab-prs');
+  assert.match(text(w.tree()), /À reviewer.*#1290.*CI rouge · conflit.*#3.*Retours.*#2.*Prêt à merger.*#1.*En attente.*#4.*5 autres dans fleet topo.*one repo unread/);
+  w.press('pr-acme/web-3');
+  assert.deepEqual(w.urls, ['https://github.com/acme/web/pull/3']);
+});
+
+test('the work tab folds projects and focuses a thread that has a live local terminal', async () => {
+  const member = (id, extra = {}) => ({ id, project: 'web', slug: id, stage: 'progress', fact: 'Working', ...extra });
+  const board = { ...data([{ stage: 'progress', topics: [topic('x', '', [member('t1', { pr: { number: 7, waiting: 'checks failed' } }), member('t2', { note: 'writing tests' }), member('t3', { stage: 'done' })])] }]), moreLive: 2 };
+  const w = await openWindow(board, { terminals: [
+    { address: 'remote/9', state: 'live', labels: { 'fleet.thread': 't2' } },
+    { address: '4', state: 'live', labels: { 'fleet.thread': 't1' } },
+  ] });
+  w.press('tab-work');
+  assert.match(text(find(w.tree(), 'work:web')), /web 2 threads · 1 PR · 1 CI rouge/);
+  assert.match(text(w.tree()), /2 autres dans fleet topo/);
+  assert.equal(find(w.tree(), 'thread-t1'), undefined, 'folded at first');
+  w.press('work:web');
+  assert.equal(find(w.tree(), 'thread-t3'), undefined, 'resolved');
+  assert.match(text(find(w.tree(), 'thread-t2')), /writing tests/);
+  assert.equal(find(w.tree(), 'thread-t2').attrs.on_click, undefined, 'no local terminal');
+  w.press('thread-t1');
+  assert.deepEqual(w.commands, [['pane.focus', { terminal: '4' }]]);
+  assert.deepEqual(w.closed, []);
+});
+
+test('the window says when the board cannot be read or is old', async () => {
+  const cold = await openWindow({ ok: false, error: 'down' });
+  assert.match(text(cold.tree()), /fleet illisible/);
+  const w = await openWindow(asks(question()));
+  w.app.lastGood -= 31_000;
+  assert.match(text(find(w.tree(), 'window-stale')), /fleet pas à jour/);
+  assert.ok(find(w.tree(), 'question-q1'));
 });
 
 test('space PR tooltips and flagged marks join board members by thread id, survive a warm failure and hide on a stale board', async () => {

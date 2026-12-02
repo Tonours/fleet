@@ -16,8 +16,8 @@ fleet is a daemon for your Mac. It runs Claude Code, Codex or Pi through [herdr]
 </p>
 
 1. **You ask** the chief of staff, the one agent you talk to.
-2. **It starts a thread**: one task, one branch, one git worktree, one PR. A bigger task gets a coordinator that splits it into workers.
-3. **The thread opens its PR and sleeps.** A sleeping thread has no session and uses no tokens.
+2. **It starts a coordinator**, a thread that splits the task into workers and can ask a specialist. One worker, one branch, one git worktree, one PR.
+3. **Each worker opens its PR and sleeps.** A sleeping thread has no session and uses no tokens.
 4. **fleet wakes it** when checks fail, a trusted reviewer comments or you answer its question.
 5. **You merge.** A thread never merges its own PR. Only a [generalist](docs/agents.md#generalist) agent, if you add one, may merge small PRs on its repos.
 

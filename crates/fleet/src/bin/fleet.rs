@@ -9,8 +9,10 @@ struct Terminal;
 impl Output for Terminal {
     fn stdout(&mut self, text: &str) {
         let mut out = std::io::stdout().lock();
-        let _ = out.write_all(text.as_bytes());
-        let _ = out.flush();
+        let written = out.write_all(text.as_bytes()).and_then(|()| out.flush());
+        if written.is_err_and(|error| error.kind() == std::io::ErrorKind::BrokenPipe) {
+            std::process::exit(0);
+        }
     }
 
     fn stderr(&mut self, text: &str) {

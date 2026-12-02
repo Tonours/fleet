@@ -66,8 +66,9 @@ use crate::runtime::{PaneRuntime, RuntimeOptions};
 use crate::sources::review_watch::{ReviewWatch, read_watchers};
 use crate::sources::routines::{Reading, Routines, kernel_birth, launch_agents_dir, read_routines};
 use crate::storage::db::{
-    EventKind, OwnerEvent, ProposalRecord, REVIEW_STATES, ReviewRecord, RunEnd, RunRecord,
-    SessionEnd, SessionKind, SessionLabel, SessionOutcome, SessionTokens, Storage, StorageError,
+    EventKind, JournalFilter, OwnerEvent, ProposalRecord, REVIEW_STATES, ReviewRecord, RunEnd,
+    RunRecord, SessionEnd, SessionKind, SessionLabel, SessionOutcome, SessionTokens, Storage,
+    StorageError,
 };
 use crate::time::{iso_string, now_ms, parse_ms};
 use crate::tools::registry::{ToolRegistry, builtin_tools};
@@ -916,18 +917,47 @@ fn session_of(caller: &Caller) -> CallResult<String> {
     }
 }
 
-/// `timeline {epoch, after, limit}`: the journal page above a cursor. A
+/// `timeline {epoch, after, limit, thread, project, since}`: the journal page
+/// above a cursor, kept to one thread, one project or a recent window. A
 /// cursor of another database, or above its newest `seq`, reads as none.
 fn timeline(storage: &Storage, params: Option<&Value>) -> CallResult<Value> {
     let input = record(params)?;
-    if input
-        .keys()
-        .any(|key| !matches!(key.as_str(), "epoch" | "after" | "limit"))
-    {
+    if input.keys().any(|key| {
+        !matches!(
+            key.as_str(),
+            "epoch" | "after" | "limit" | "thread" | "project" | "since"
+        )
+    }) {
         return Err(CallError::range(
-            "timeline takes only epoch, after and limit",
+            "timeline takes only epoch, after, limit, thread, project and since",
         ));
     }
+    let named = |name: &str| -> CallResult<Option<String>> {
+        match optional_text(&input, name)? {
+            Some(value) if value.is_empty() => Err(CallError::range(format!(
+                "timeline {name} must not be empty"
+            ))),
+            value => Ok(value),
+        }
+    };
+    let since = match optional_text(&input, "since")? {
+        None => None,
+        Some(window) => {
+            let age = super::threads::prune_age_ms(&window)
+                .filter(|ms| *ms > 0)
+                .ok_or_else(|| {
+                    CallError::range(
+                        "timeline since needs a positive integer s, m, h or d (at most 36500d)",
+                    )
+                })?;
+            Some(iso_string(now_ms() - age))
+        }
+    };
+    let filter = JournalFilter {
+        thread: named("thread")?,
+        project: named("project")?,
+        since,
+    };
     let sent = optional_text(&input, "epoch")?;
     let after =
         match input.get("after") {
@@ -948,12 +978,13 @@ fn timeline(storage: &Storage, params: Option<&Value>) -> CallResult<Value> {
     };
     let epoch = storage.journal_epoch()?;
     let foreign = sent.is_some_and(|sent| sent != epoch);
-    let page = storage.journal_after(after.filter(|_| !foreign), limit as usize)?;
+    let page = storage.journal_after(after.filter(|_| !foreign), limit as usize, &filter)?;
     Ok(json!({
         "epoch": epoch,
         "events": page.events.iter().map(|event| json!({
             "seq": event.seq, "at": event.at, "kind": event.kind,
             "thread": event.thread, "subject": event.subject, "text": event.text,
+            "slug": event.slug, "project": event.project,
         })).collect::<Vec<_>>(),
         "next": page.next,
         "skipped": page.skipped,
@@ -4913,6 +4944,38 @@ mod tests {
     }
 
     #[test]
+    fn timeline_keeps_one_thread_or_a_recent_window_and_names_the_thread() {
+        let (dir, storage) = timeline_storage(0);
+        let raw = rusqlite::Connection::open(dir.path().join("fleet.sqlite")).expect("raw");
+        for (at, thread) in [
+            ("2020-01-01T00:00:00.000Z".to_string(), "old"),
+            (iso_string(now_ms()), "new"),
+        ] {
+            raw.execute(
+                "INSERT INTO journal (at, kind, thread, subject, text) VALUES (?, 'wake', ?, 'k', 'x')",
+                [at.as_str(), thread],
+            )
+            .expect("insert");
+        }
+        let threads = |params: Value| -> Vec<Value> {
+            timeline(&storage, Some(&params)).expect("page")["events"]
+                .as_array()
+                .expect("events")
+                .iter()
+                .map(|event| event["thread"].clone())
+                .collect()
+        };
+        assert_eq!(threads(json!({"since": "1h"})), vec![json!("new")]);
+        assert_eq!(threads(json!({"thread": "old"})), vec![json!("old")]);
+        assert!(threads(json!({"project": "p"})).is_empty());
+        let event = &timeline(&storage, None).expect("all")["events"][0];
+        assert_eq!(
+            (&event["slug"], &event["project"]),
+            (&Value::Null, &Value::Null)
+        );
+    }
+
+    #[test]
     fn timeline_refuses_unknown_keys_and_out_of_range_values() {
         let (_dir, storage) = timeline_storage(1);
         for bad in [
@@ -4923,7 +4986,13 @@ mod tests {
             json!({"limit": 501}),
             json!({"limit": 1.5}),
             json!({"epoch": 1}),
-            json!({"since": "1h"}),
+            json!({"since": "1h", "x": 1}),
+            json!({"since": "0h"}),
+            json!({"since": "1w"}),
+            json!({"since": 3600}),
+            json!({"thread": ""}),
+            json!({"project": ""}),
+            json!({"thread": 1}),
         ] {
             assert!(timeline(&storage, Some(&bad)).is_err(), "{bad}");
         }

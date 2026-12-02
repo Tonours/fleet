@@ -8,7 +8,7 @@ Read `runtime` in `fleet config show fleet.toml`; the default is Herdr.
 
 With `runtime = "hc"`, herdr-core provides the terminals and the herdr app displays them:
 
-- A session is a terminal named after it (`hc ls`, `hc get <name>`), labelled `fleet.*`. The app shows each fleet workspace as a space and each terminal as a tab; its mod keeps only the spaces list.
+- A session is a terminal named after it (`hc ls`, `hc get <name>`), labelled `fleet.*`. The app shows each fleet workspace as a space and each terminal as a tab; its mod draws the spaces list and a bar that counts what waits on you.
 - The owner's board is `fleet topo` or the `fleet control` cockpit, not the app.
 - `fleet jump` focuses the terminal in the app and fails with `focus needs the herdr app` without `[binaries] herdr-app`.
 - Pi on hc needs Pi 1.5.0 or later; an older one fails with `no status report (OSC 7501)`.

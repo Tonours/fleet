@@ -36,7 +36,7 @@ function fixture(props = {}, sharedState = new Map(), host = {}) {
   const storage = new Map(host.storage ?? []);
   const context = {
     View: class {}, div: element, svg: element, v_flex: element, h_flex: element,
-    ownProps: () => props, localStorage: { getItem: k => storage.get(k), setItem: (k, v) => storage.set(k, v) },
+    ownProps: () => props, props: () => props, localStorage: { getItem: k => storage.get(k), setItem: (k, v) => storage.set(k, v) },
     notify: n => notices.push(n), run: (...args) => commands.push(structuredClone(args)), theme: () => host.theme ?? {},
     layout: () => host.layout ?? null, openOverlay: o => overlays.push(structuredClone(o)),
     nextCommand: () => queued.length ? Promise.resolve(queued.shift()) : new Promise(() => {}),
@@ -95,7 +95,7 @@ test('native space names follow Fleet, drop the former thread marker and retain 
   const host = pollingHost({ now: 100_000 }, async () => reply({ ok: false, error: 'timeout' }));
   const copy = fixture({}, new Map(), { ...host, spaces, terminals });
   await poll(copy);
-  assert.equal(copy.app.problem.error, 'timeout');
+  assert.equal(copy.app.data.error, 'timeout');
   assert.deepEqual(copy.commands, [
     ['space.rename', { id: 'chief', name: 'chief-of-staff' }],
     ['tab.rename', { id: 'coordinator', name: 'coordinator' }],
@@ -227,10 +227,10 @@ test('failed and malformed polls settle for every copy and recover in the next w
     await poll(a, b);
     assert.equal(calls, 1); assert.equal(a.app.data.ok, false); assert.equal(b.app.data.ok, false);
     await poll(a, b);
-    assert.equal(calls, 1); assert.equal(a.app.failures, 1, 'one failure per receipt, not per cache consumer');
+    assert.equal(calls, 1);
     broken = false; clock.now += 5000;
     await poll(a, b);
-    assert.equal(calls, 2); assert.equal(a.app.data.ok, true); assert.equal(b.app.failures, 0);
+    assert.equal(calls, 2); assert.equal(a.app.data.ok, true); assert.equal(b.app.data.ok, true);
   }
 });
 
@@ -260,20 +260,16 @@ test('five failed polls retain the last good fetch and its true age in both shar
       for (const { app, cx } of copies) {
         assert.equal(app.data.ok, true, 'failed polls must retain loaded data');
         assert.equal(app.lastGood, 100_000);
-        assert.equal(app.failures, n);
         assert.equal(clock.now - app.lastGood, n * 10_000, 'the age of the last good fetch keeps growing');
-        assert.equal(app.problem.ok, false);
-        assert.match(app.problem.error, /timeout|error|down/);
       }
       await poll(...copies);
-      for (const { app } of copies) assert.equal(app.failures, n, 'one failure per shared receipt');
+      assert.equal(calls, n + 1, 'one read per shared receipt');
     }
     assert.equal(copies[0].app.stale(), true);
     broken = false; clock.now += 5_000;
     await poll(...copies);
     for (const { app } of copies) {
-      assert.equal(app.failures, 0); assert.equal(app.lastGood, clock.now); assert.equal(app.stale(), false);
-      assert.equal(app.problem, null);
+      assert.equal(app.lastGood, clock.now); assert.equal(app.stale(), false);
     }
   }
 });
@@ -289,9 +285,8 @@ test('cold failures keep their category and never fabricate data', async () => {
     const copy = fixture({}, new Map(), pollingHost({ now: 100_000 }, async () => failure()));
     await poll(copy);
     assert.equal(copy.app.data.ok, false);
-    assert.equal(copy.app.problem.error, error);
+    assert.equal(copy.app.data.error, error);
     assert.equal(copy.app.lastGood, 0);
-    assert.equal(copy.app.failures, 1);
     assert.equal(copy.app.stale(), false);
   }
 });
@@ -310,7 +305,7 @@ test('changing configuration cannot retain another configuration’s last good d
   await poll(copy);
   assert.equal(copy.app.data.ok, false);
   assert.equal(copy.app.lastGood, 0);
-  assert.equal(copy.app.problem.error, 'timeout');
+  assert.equal(copy.app.data.error, 'timeout');
 });
 
 test('an abandoned reservation expires and its late reply cannot replace newer data', async () => {
@@ -461,7 +456,7 @@ function prBoard() {
   ])] }]);
 }
 
-test('any host props render the spaces list', () => {
+test('any view but the bar renders the spaces list', () => {
   for (const props of [{ view: 'spaces' }, { view: 'board' }, {}, { view: 'decided' }, { view: 'sidebar' }]) {
     const { app, cx } = fixture(props, new Map(), spacesHost());
     assert.ok(find(app.render(cx), 'space-list'), JSON.stringify(props));
@@ -512,54 +507,84 @@ test('T10: a group heading counts the rows that need you, folded or not', () => 
   assert.equal(find(tree, 'heading-space-group:fleet').attrs.text_color[0], '#dim');
 });
 
-test('space status shows needs over working and blocked, and done', () => {
-  const theme = { blocked: '#blocked', dim: '#dim', working: '#working', done: '#done' };
-  const host = spacesHost({ theme });
+test('only a row that needs you has a mark', () => {
+  const host = spacesHost({ theme: { blocked: '#blocked' } });
   const { app, cx } = fixture({ view: 'spaces' }, new Map(), host);
   app.folds['space-group:others'] = false;
   const tree = app.render(cx);
   const status = id => find(tree, `space-status-${id}`);
-  assert.equal(status('explore').attrs.tooltip[0], 'needs you');
-  assert.equal(text(status('explore')), '●');
-  assert.equal(status('mixed').attrs.tooltip[0], 'needs you');
-  assert.equal(status('canopy').attrs.tooltip[0], 'done');
-  assert.equal(status('canopy').attrs.text_color[0], '#done');
-  assert.equal(status('gone').attrs.tooltip, undefined, 'an ended terminal no longer needs you');
-  assert.equal(status('chief').attrs.tooltip, undefined);
+  for (const id of ['explore', 'mixed']) {
+    assert.equal(status(id).attrs.tooltip[0], 'needs you');
+    assert.equal(status(id).attrs.text_color[0], '#blocked');
+    assert.equal(text(status(id)), '●');
+  }
+  for (const id of ['canopy', 'gone', 'chief', 'zeta']) {
+    assert.equal(status(id).attrs.tooltip, undefined, id);
+    assert.equal(text(status(id)), '', id);
+  }
   host.terminals = host.terminals.filter(terminal => terminal.labels['fleet.state'] !== 'needs you');
-  const working = find(app.render(cx), 'space-status-explore');
-  assert.equal(working.attrs.tooltip[0], 'working');
-  assert.ok(nodes(working).some(n => n.attrs.spin), 'working spins');
+  assert.equal(text(find(app.render(cx), 'space-status-explore')), '', 'a working thread has no mark');
 });
 
-test('T11: thread marks come from the thread itself: flagged PR, failed member, working, and none while waiting', () => {
-  const theme = { blocked: '#blocked', dim: '#dim', working: '#working', done: '#done', ansi1: '#fault' };
-  const host = spacesHost({ theme });
+test('T11: a flagged PR marks its own thread; a failed or resolved thread is left out unless it needs you', () => {
+  const host = spacesHost();
   host.terminals = host.terminals.filter(terminal => terminal.labels['fleet.state'] !== 'needs you');
   host.spaces.find((space) => space.id === 'mixed').status = undefined;
   const { app, cx } = fixture({ view: 'spaces' }, new Map(), host);
-  const board = (flags) => ({ ...data([{ stage: 'checks', title: 'Checks', topics: [topic('canopy', 'Working', [
-    { id: 't1', slug: 'explore', state: 'sleeping', stage: 'checks', pr: PR },
-    { id: 't2', slug: 'custom', state: 'failed', stage: 'failed' },
-    { id: 't3', slug: 'old', state: 'sleeping', stage: 'review' },
+  const board = (stages, flags) => ({ ...data([{ stage: 'checks', title: 'Checks', topics: [topic('canopy', 'Working', [
+    { id: 't1', slug: 'explore', state: 'sleeping', stage: stages[0], pr: PR },
+    { id: 't2', slug: 'custom', state: 'sleeping', stage: stages[1] },
+    { id: 't3', slug: 'old', state: 'sleeping', stage: stages[2] },
   ])] }]), prs: { total: 1, read: 1, forYou: flags ? 1 : 0, notes: [], groups: [{ key: 'merge', title: 'To merge', count: 1, forYou: flags ? 1 : 0, items: [{ repo: 'acme/canopy', number: 12, title: 'x', fact: 'y', forYou: flags }] }] } });
-  ready(app, board(true));
+  ready(app, board(['checks', 'failed', 'done'], true));
   let tree = app.render(cx);
-  const status = id => find(tree, `space-status-${id}`);
-  assert.equal(status('explore').attrs.tooltip[0], 'needs you');
-  assert.equal(status('explore').attrs.text_color[0], '#blocked');
-  assert.equal(status('custom').attrs.tooltip[0], 'failed');
-  assert.equal(status('custom').attrs.text_color[0], '#fault');
-  assert.equal(status('mixed').attrs.tooltip, undefined, 'a waiting thread has no mark');
-  assert.equal(text(status('mixed')), '');
-  assert.equal(text(find(tree, 'space-step-explore')), 'CI');
-  assert.equal(text(find(tree, 'space-step-mixed')), 'Review');
+  assert.equal(find(tree, 'space-status-explore').attrs.tooltip[0], 'needs you');
+  assert.equal(find(tree, 'space-custom'), undefined, 'failed');
+  assert.equal(find(tree, 'space-mixed'), undefined, 'resolved');
   assert.equal(find(tree, 'space-name-explore').attrs.tooltip[0], 'canopy/explore · #12 open');
-  assert.equal(nodes(tree).some((node) => node.attrs.id?.[0]?.startsWith('pr-space-')), false, 'the PR moves to the tooltip');
-  ready(app, board(false));
+  assert.equal(nodes(tree).some((node) => node.attrs.id?.[0]?.startsWith('space-step-')), false, 'no step word');
+  ready(app, board(['failed', 'checks', 'failed'], true));
+  host.spaces.find((space) => space.id === 'mixed').status = 'blocked';
   tree = app.render(cx);
-  assert.equal(status('explore').attrs.tooltip[0], 'working');
-  assert.ok(nodes(status('explore')).some(n => n.attrs.spin));
+  assert.ok(find(tree, 'space-explore'), 'failed with a flagged PR');
+  assert.ok(find(tree, 'space-mixed'), 'failed and blocked');
+  assert.equal(text(find(tree, 'space-status-custom')), '');
+  ready(app, board(['failed', 'failed', 'failed'], false)); app.lastGood = Date.now() - 31_000;
+  assert.ok(find(app.render(cx), 'space-explore'), 'a stale board hides nothing');
+});
+
+const need = (id, kind, extra = {}) => ({ ...topic(id), kind, decisions: kind === 'proposal' ? [] : [{ kind, id, label: id }], ...extra });
+const REQUEST = { repo: 'acme/web', number: 1290, title: 'checkout copy', author: 'rae', createdAt: '2026-12-01T10:00:00Z' };
+
+test('the bar counts what waits by category, then the active threads', () => {
+  const { app, cx } = fixture({ view: 'bar' }, new Map(), { theme: { blocked: '#blocked', muted: '#muted' } });
+  assert.equal(text(app.render(cx)), 'fleet', 'nothing read yet');
+  const needs = (...topics) => [{ stage: 'needs', topics }];
+  const prs = (forYou, requests) => ({ total: 1, read: 1, forYou, notes: [], groups: [], requests });
+  ready(app, { ...data(needs(need('q', 'question'), need('p', 'proposal'), need('u', 'unknown'), need('t', 'trust'))), hidden: 2, prs: prs(1, [REQUEST]) });
+  assert.match(text(app.render(cx)), /^\s*2 questions · 1 PR · 1 review · 4 autres\s*$/);
+  ready(app, { ...data(needs({ ...need('q', 'question'), decisions: [{ kind: 'question', id: 'a' }, { kind: 'question', id: 'b' }] })), prs: null });
+  assert.match(text(app.render(cx)), /^\s*2 questions\s*$/, 'one per decision');
+  ready(app, data(needs(need('b', 'blocked'))));
+  assert.match(text(app.render(cx)), /^\s*1 autre\s*$/);
+  ready(app, { ...data([{ stage: 'progress', topics: [topic('x', '', [{ id: 'a', stage: 'progress' }, { id: 'b', stage: 'failed' }, { id: 'c', stage: 'done' }])] }]), moreLive: 1, prs: prs(0, []) });
+  assert.equal(text(app.render(cx)), '2 threads actifs');
+  ready(app, data());
+  assert.equal(text(app.render(cx)), '0 thread actif');
+});
+
+test('the bar says when the board cannot be read or is old', async () => {
+  const clock = { now: 100_000 };
+  let broken = true;
+  const copy = fixture({ view: 'bar' }, new Map(), pollingHost(clock, async () => broken ? reply({ ok: false, error: 'down' }) : reply(data())));
+  await poll(copy);
+  assert.equal(text(copy.app.render(copy.cx)), 'fleet illisible');
+  broken = false; clock.now += 5_000;
+  await poll(copy);
+  assert.equal(text(copy.app.render(copy.cx)), '0 thread actif');
+  broken = true; clock.now += 31_000;
+  await poll(copy);
+  assert.match(text(find(copy.app.render(copy.cx), 'bar-stale')), /fleet pas à jour/);
 });
 
 test('space PR tooltips and flagged marks join board members by thread id, survive a warm failure and hide on a stale board', async () => {
@@ -579,7 +604,6 @@ test('space PR tooltips and flagged marks join board members by thread id, survi
   assert.equal(find(copy.app.render(copy.cx), 'space-name-custom').attrs.tooltip[0], 'canopy/My notes');
   broken = true; clock.now += 10_000;
   await poll(copy);
-  assert.equal(copy.app.failures, 1);
   assert.equal(tip(), 'canopy/explore · #12 open');
   clock.now += 30_000;
   await poll(copy);
@@ -601,7 +625,7 @@ test('the spaces view draws every space without config and on a cold board error
     const copy = fixture({ view: 'spaces' }, new Map(), host);
     await poll(copy);
     assert.equal(copy.app.config === null, !board);
-    if (board) assert.equal(copy.app.problem.error, 'down');
+    if (board) assert.equal(copy.app.data.error, 'down');
     const tree = copy.app.render(copy.cx);
     assert.deepEqual(spaceOrder(tree, host), expected);
     assert.equal(nodes(tree).some(n => n.attrs.id?.[0]?.startsWith('pr-space-')), false);

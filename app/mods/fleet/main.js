@@ -1,22 +1,53 @@
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { appHome, exec, layout, nextCommand, notify, openOverlay, readTextFile, run, shared, setShared, spaces, terminals, theme } from "herdr";
+import { appHome, exec, layout, nextCommand, notify, openOverlay, props, readTextFile, run, shared, setShared, spaces, terminals, theme } from "herdr";
 
 const POLL_MS = 5000;
 const READ_MS = 2500;
 const RESERVATION_MS = 3000;
 const STALE_MS = 30000;
 const FOLDED = ["space-group:others"];
-const STEPS = { triage: "Ticket", progress: "Code", checks: "CI", review: "Review", done: "Merge" };
+const plural = (count, one, many = `${one}s`) => `${count} ${count > 1 ? many : one}`;
+const TEXT = {
+  questions: (count) => plural(count, "question"),
+  prs: (count) => `${count} PR`,
+  reviews: (count) => plural(count, "review"),
+  others: (count) => plural(count, "autre"),
+  calm: (count) => plural(count, "thread actif", "threads actifs"),
+  unread: "fleet illisible",
+  stale: "fleet pas à jour",
+};
 
 const icon = (name) => `mods/fleet/${name}.svg`;
 const boardKey = (config) => `fleet-feed:${JSON.stringify([config.bin, Object.entries(config.env ?? {}).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)])}`;
 const prUrl = (row) => `https://github.com/${row.repo}/pull/${row.number}`;
-const stepWord = (stage) => STEPS[stage] ?? null;
 
-/** PR URLs the board flags for the owner. */
+/** PR rows the board flags for the owner. */
 function flaggedPrs(data) {
-  return new Set((data?.prs?.groups ?? []).flatMap((group) => group.items ?? []).filter((row) => row.forYou === true).map(prUrl));
+  return (data?.prs?.groups ?? []).flatMap((group) => group.items ?? []).filter((row) => row.forYou === true);
+}
+
+/** What waits on the owner, one entry per decision. */
+function needsOf(data) {
+  return (data.stages ?? []).filter((stage) => stage.stage === "needs").flatMap((stage) => stage.topics.flatMap((topic) => decisionsOf(topic).map((item) => ({ topic, item }))));
+}
+
+const membersOf = (data) => (data.stages ?? []).flatMap((stage) => stage.topics.flatMap((topic) => topic.members ?? []));
+const over = (member) => member.stage === "failed" || member.stage === "done";
+
+/** The bar's words: what waits on the owner by category, else how many threads run. */
+function barText(data) {
+  const needs = needsOf(data);
+  const asked = needs.filter(({ item }) => item.kind === "question" || item.kind === "proposal").length;
+  const counts = [
+    ["questions", asked],
+    ["prs", data.prs?.forYou ?? 0],
+    ["reviews", data.prs?.requests?.length ?? 0],
+    ["others", needs.length - asked + (data.hidden ?? 0)],
+  ].filter(([, count]) => count > 0);
+  if (counts.length) return { hot: true, text: counts.map(([key, count]) => TEXT[key](count)).join(" · ") };
+  const active = membersOf(data).filter((member) => !over(member)).length + (data.moreLive ?? 0);
+  return { hot: false, text: TEXT.calm(active) };
 }
 
 /** A path as one shell word, by the rule `fleet topo` uses (`render.rs` `shell_word`). */
@@ -104,8 +135,8 @@ function layoutNode(node, id) {
  *  Labels join only local spaces and local terminals; the oldest labelled live
  *  terminal (else the oldest ended one) names the space, and only live
  *  terminals need you. `members` maps a thread id to its board member; a
- *  thread needs you too when its own PR is in `flagged`, and shows failed when
- *  its member failed. */
+ *  thread needs you too when its own PR is in `flagged`, and one that failed
+ *  or resolved is left out unless it needs you. */
 function fleetSpaces(spaceList, terminalList, members, flagged = new Set()) {
   const local = terminalList.filter((terminal) => !String(terminal.address ?? "").includes("/"));
   const fleet = { key: "fleet", title: "Fleet", rows: [] };
@@ -117,7 +148,7 @@ function fleetSpaces(spaceList, terminalList, members, flagged = new Set()) {
     const oldest = (list) => list.filter((terminal) => terminal.labels["fleet.space"]).sort((a, b) => (a.created_ms ?? 0) - (b.created_ms ?? 0))[0]?.labels;
     const labels = oldest(live) ?? oldest(mine);
     const needs = space.status === "blocked" || live.some((terminal) => terminal.labels["fleet.state"] === "needs you");
-    const row = { space, kind: "other", title: space.name, status: needs ? "needs" : space.status ?? null, member: null };
+    const row = { space, kind: "other", title: space.name, needs, member: null };
     if (!labels) {
       others.rows.push(row);
       continue;
@@ -129,8 +160,8 @@ function fleetSpaces(spaceList, terminalList, members, flagged = new Set()) {
     row.kind = thread ? "thread" : "agent";
     if (thread && space.name === fleetName(label)) row.title = space.name.slice(project.length + 1);
     row.member = members.get(labels["fleet.thread"]) ?? null;
-    if (row.member?.pr && flagged.has(row.member.pr.url)) row.status = "needs";
-    else if (row.status !== "needs" && (row.member?.state === "failed" || row.member?.stage === "failed")) row.status = "failed";
+    if (row.member?.pr && flagged.has(row.member.pr.url)) row.needs = true;
+    if (!row.needs && row.member && over(row.member)) continue;
     if (!project) {
       fleet.rows.push(row);
       continue;
@@ -157,9 +188,7 @@ export default class Fleet extends View {
     this.loaded = false;
     this.raw = "";
     this.data = null;
-    this.problem = null;
     this.lastGood = 0;
-    this.failures = 0;
     this.shownStale = false;
     this.folds = stored("folds", {});
     this.renamed = new Set();
@@ -235,10 +264,7 @@ export default class Fleet extends View {
         if (this.config && (!config || boardKey(config) !== boardKey(this.config))) {
           this.data = null;
           this.raw = "";
-          this.problem = null;
           this.lastGood = 0;
-          this.failures = 0;
-          this.boardReceipt = null;
         }
         this.config = config;
         if (!config) return;
@@ -249,19 +275,13 @@ export default class Fleet extends View {
         const data = JSON.parse(raw);
         good = data.ok === true;
         if (!good) {
-          if (this.boardReceipt !== result.token) changed = this.failed(raw, data) || changed;
+          changed = this.failed(raw, data) || changed;
         } else if (raw !== this.raw) {
           this.raw = raw;
           this.data = data;
           changed = true;
         }
-        this.boardReceipt = result.token;
-        if (good) {
-          changed = Boolean(this.problem) || changed;
-          this.problem = null;
-          this.lastGood = result.at;
-          this.failures = 0;
-        }
+        if (good) this.lastGood = result.at;
       } catch (error) {
         const raw = JSON.stringify({ ok: false, error: "error", detail: String(error?.message ?? error) });
         changed = this.failed(raw, JSON.parse(raw)) || changed;
@@ -297,16 +317,12 @@ export default class Fleet extends View {
     }
   }
 
-  /** Keep the last successful fetch and show the latest failure separately. */
+  /** Keep the last successful fetch; a failure shows only before one. */
   failed(raw, data) {
-    this.failures += 1;
-    const changed = Boolean(this.data?.ok) || raw !== this.raw;
-    this.problem = data;
-    if (!this.data?.ok) {
-      this.raw = raw;
-      this.data = data;
-    }
-    return changed;
+    if (this.data?.ok || raw === this.raw) return false;
+    this.raw = raw;
+    this.data = data;
+    return true;
   }
 
   stale() {
@@ -315,9 +331,9 @@ export default class Fleet extends View {
 
   alertUncovered(data) {
     // The daemon covers questions and events; effects and trust still need an alert.
-    const needs = new Map(data.stages.filter((stage) => stage.stage === "needs").flatMap((stage) => stage.topics.flatMap((topic) => decisionsOf(topic)
-      .filter((item) => ["proposal", "unknown", "trust"].includes(item.kind))
-      .map((item) => [`${item.kind}:${item.id}`, { ...item, project: topic.name }]))));
+    const needs = new Map(needsOf(data)
+      .filter(({ item }) => ["proposal", "unknown", "trust"].includes(item.kind))
+      .map(({ topic, item }) => [`${item.kind}:${item.id}`, { ...item, project: topic.name }]));
     const ids = [...needs.keys()];
     const key = `fleet-needs-notified:${this.config.env?.FLEET_DATA_DIR ?? this.config.bin}`;
     const previous = shared(key);
@@ -411,7 +427,7 @@ export default class Fleet extends View {
   /** Board members by thread id while the board is fresh: a stale board shows no PRs. */
   boardMembers() {
     if (!this.data?.ok || this.stale()) return new Map();
-    return new Map((this.data.stages ?? []).flatMap((stage) => stage.topics.flatMap((topic) => topic.members ?? [])).map((member) => [member.id, member]));
+    return new Map(membersOf(this.data).map((member) => [member.id, member]));
   }
 
   selectSpace(space) {
@@ -423,11 +439,8 @@ export default class Fleet extends View {
   }
 
   spaceStatus(t, row) {
-    const label = { needs: "needs you", failed: "failed", working: "working", done: "done" }[row.status];
-    const cell = div().id(`space-status-${row.space.id}`).w(12).flex_none().flex().justify_center().when(Boolean(label), (el) => el.tooltip(label));
-    if (row.status === "working") return cell.child(svg(icon("spinner")).size(10).text_color(t.working).spin(900));
-    const color = { needs: t.blocked, failed: t.ansi1 ?? t.blocked, done: t.done }[row.status];
-    return cell.when(Boolean(color), (el) => el.text_color(color).child("●"));
+    return div().id(`space-status-${row.space.id}`).w(12).flex_none().flex().justify_center()
+      .when(row.needs, (el) => el.tooltip("needs you").text_color(t.blocked).child("●"));
   }
 
   spaceAvatar(t, space) {
@@ -441,7 +454,6 @@ export default class Fleet extends View {
     const { space } = row;
     const thread = row.kind === "thread";
     const pr = row.member?.pr;
-    const step = thread ? stepWord(row.member?.stage) : null;
     return this.press(h_flex().id(`space-${space.id}`), t, `Select ${space.name}`, () => this.selectSpace(space))
       .h(thread ? 28 : 30)
       .flex_none()
@@ -457,7 +469,6 @@ export default class Fleet extends View {
       .child(thread ? div().w(18).flex_none().text_color(t.dim).child("↳") : this.spaceAvatar(t, space))
       .child(div().id(`space-name-${space.id}`).flex_1().min_w(0).truncate().text_color(space.active ? t.foreground : t.muted)
         .tooltip([space.name, pr && `#${pr.number} ${pr.state?.toLowerCase() ?? ""}`.trim()].filter(Boolean).join(" · ")).child(row.title))
-      .when(Boolean(step), (el) => el.child(div().id(`space-step-${space.id}`).flex_none().text_size(11).text_color(t.dim).child(step)))
       .child(this.spaceStatus(t, row));
   }
 
@@ -480,13 +491,13 @@ export default class Fleet extends View {
   }
 
   spacesSidebar(t) {
-    const groups = fleetSpaces(spaces(), terminals(), this.boardMembers(), flaggedPrs(this.data));
+    const groups = fleetSpaces(spaces(), terminals(), this.boardMembers(), new Set(flaggedPrs(this.data).map(prUrl)));
     const rail = (layoutNode(layout(), "sidebar")?.size?.px ?? Infinity) < RAIL_PX;
     const body = rail
       ? groups.flatMap((group) => group.rows.map((row) => this.spaceCell(t, row)))
       : groups.flatMap((group) => {
         const key = `space-group:${group.key}`;
-        const needs = group.rows.filter((row) => row.status === "needs").length;
+        const needs = group.rows.filter((row) => row.needs).length;
         return [this.heading(t, key, group.title, needs || null, needs ? t.blocked : t.dim, true), ...(this.fold(key) ? [] : group.rows.map((row) => this.spaceRow(t, row)))];
       });
     return v_flex()
@@ -504,7 +515,26 @@ export default class Fleet extends View {
       .child(v_flex().id("space-list").flex_1().min_h(0).px(rail ? 0 : 8).pb(14).gap(2).overflow_y_scrollbar().children(body));
   }
 
+  bar(t) {
+    const unread = this.loaded && !this.data?.ok;
+    const { hot, text } = unread ? { hot: false, text: TEXT.unread } : this.data ? barText(this.data) : { hot: false, text: "fleet" };
+    return h_flex()
+      .id("bar")
+      .track_focus(this.handle)
+      .size_full()
+      .px(14)
+      .gap(8)
+      .items_center()
+      .bg(t.chrome)
+      .text_size(11.8)
+      .text_color(unread ? t.blocked : hot ? t.foreground : t.muted)
+      .when(hot, (el) => el.child(div().size(6).rounded(3).bg(t.blocked)))
+      .child(text)
+      .when(this.stale(), (el) => el.child(div().id("bar-stale").text_color(t.blocked).child(`· ${TEXT.stale}`)));
+  }
+
   render() {
-    return this.spacesSidebar(theme());
+    const t = theme();
+    return props()?.view === "bar" ? this.bar(t) : this.spacesSidebar(t);
   }
 }

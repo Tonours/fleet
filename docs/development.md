@@ -31,7 +31,7 @@ You work in one crate, `crates/fleet`. The entrypoints are in `src/bin/`; the da
 | `control/` | The `fleet control` cockpit: tabs, journal, activity series and deciding with a `seen` token. |
 | `service/setup.rs`, `paths.rs` | Setup, activation, updates, launchd and default paths. |
 
-`plugin/fleet.sh` and `herdr-plugin.toml` connect that build to herdr. `app/mods/fleet` is the herdr app mod, which keeps only the spaces view.
+`plugin/fleet.sh` and `herdr-plugin.toml` connect that build to herdr. `app/mods/fleet` is the herdr app mod, which draws the spaces list and a bar of what waits on you.
 
 ### Enforcement boundaries
 

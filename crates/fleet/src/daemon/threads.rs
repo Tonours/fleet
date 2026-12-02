@@ -5798,6 +5798,12 @@ impl Threads {
         if discussion && asked.is_some() {
             return Err(CallError::Range("a discussion takes no repo".into()).into());
         }
+        if discussion && done_when.is_some() {
+            return Err(CallError::Range(
+                "a discussion takes no done condition: it ends with its report".into(),
+            )
+            .into());
+        }
         if let Some(asked) = &asked
             && !project.repos.contains(asked)
         {

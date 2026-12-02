@@ -875,6 +875,14 @@ fn refuses_unknown_callers_other_sessions_bad_params_a_pause_and_a_stopping_daem
             "RangeError: a discussion takes no repo"
         );
         assert_eq!(
+            by_owner(params(&[
+                ("discussion", json!(true)),
+                ("done", json!("the plan is agreed"))
+            ]))
+            .await,
+            "RangeError: a discussion takes no done condition: it ends with its report"
+        );
+        assert_eq!(
             by_owner(params(&[("project", json!("nope"))])).await,
             "RangeError: unknown project nope"
         );

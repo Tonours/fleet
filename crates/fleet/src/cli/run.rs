@@ -719,6 +719,9 @@ fn thread_call(positionals: &[String], values: &Values) -> Result<Call, Refusal>
     if values.flag("discussion") && values.text("repo").is_some() {
         return usage_error("--discussion takes no --repo");
     }
+    if values.flag("discussion") && values.text("done").is_some() {
+        return usage_error("--discussion takes no --done");
+    }
     if values.has("queue") && values.has("pr") {
         return usage_error("--queue takes no --pr: a PR's thread starts now");
     }

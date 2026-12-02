@@ -297,6 +297,8 @@ A coordinator with live workers sleeps the same way once its pane has been idle 
 
 ### Idle ladder
 
+![Animated diagram: an idle thread gets a nudge, 30 minutes later a fresh session, 30 minutes later one question that the decider takes; at most one of each a day.](../assets/docs/idle-ladder.gif)
+
 A `working` thread, not a discussion, whose pane stays `idle` or `done` climbs three steps, 30 minutes apart ([ADR 0039](adr/0039-the-daemon-hands-the-chief-what-it-cannot-settle.md)). It must have no open question, no usage-limit wait, no PR wait and no breaker hold. The project's `idle-ladder` rule must be on (default), and the fleet not paused. The daemon checks every 60 s.
 
 1. Nudge: the daemon types one fixed text into the pane (`ladder: thread <id> nudged`). It is not an owner decision.

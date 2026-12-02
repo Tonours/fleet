@@ -70,6 +70,8 @@ The three tools above are the only effect tools: `fleet propose` refuses any oth
 
 ### At most once
 
+![Animated diagram: an agent proposes a change, the decider approves it, fleet applies it once; after a crash, fleet checks the source before retrying, so it is never applied twice.](../assets/docs/effects.gif)
+
 The effect executor runs each approved proposal, one job per proposal: on approval, at start and on `fleet resume`.
 
 1. It records the intent: `executing`, one more attempt.

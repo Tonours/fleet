@@ -92,7 +92,7 @@ Every decision records who made it: `answered_by` on a question, `decided_via` o
 `fleet thread prune` requires the chief's exchange pane. `fleet thread start`, `fleet thread steer` and `fleet ask thread` take the exchange pane or the one-shot that answers your own Slack message (your DM, the configured channel, a mention or a reply under a fleet post, in a thread that holds a message you sent the chief), never another one-shot. Those two also start a thread on a Linear ticket without the intake approval, as you do ([Linear](linear.md)). `fleet thread handover` accepts its one-shot sessions too. A question created with `fleet question --plan` is answered only by you, from the CLI or from Slack.
 
 > [!WARNING]
-> No decision waits for your click. A prompt injection in a PR, a ticket, a review or a tool output can make the interlocutor, the decider or a coordinator approve an effect, a config change or a project. `fleet pause` stops them all. Fleet still never merges.
+> No decision waits for your click. A prompt injection in a PR, a ticket, a review or a tool output can make the interlocutor, the decider or a coordinator approve an effect, a config change or a project. `fleet pause` stops them all. The only merge is [`fleet merge`](agents.md#generalist), within the rules the daemon checks.
 
 The `--shows` option of `fleet approve` and `fleet answer-question` is optional. When given, it must be the item's `shows` line from `fleet context` (`--shows does not match …`).
 
@@ -117,6 +117,8 @@ A run that failed or timed out marks its items the same way, with that reason. A
 Only an escalated question shows in *Needs you*, with its escalation text and recommendation. It triggers a notification (`fleet: question for you · <topic>`); a question unanswered for 15 minutes also notifies before escalation. `fleet context` keeps open questions whole, with an `escalated` field, up to its list limit.
 
 ## Rotation
+
+![Animated diagram: the chief's context passes 150k tokens, fleet waits until the pane is idle with an empty input and no open request, clears it and types the handoff back into the same pane.](../assets/docs/rotation.gif)
 
 A rotation gives the exchange a fresh context in the same pane:
 

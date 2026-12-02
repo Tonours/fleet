@@ -83,6 +83,8 @@ Mention `@fleet` in any other channel and the chief reads that conversation and 
 
 ## Questions, proposals and effects
 
+![Animated diagram: a worker asks its coordinator, which answers; an agent asks the decider, which looks for the answer first; only a question without an answer is escalated to you, and your answer goes back.](../assets/docs/questions.gif)
+
 Nothing waits for you by default. The chief and the coordinators act as you, and a one-shot decider decides what is left ([ADR 0019](adr/0019-the-chief-and-coordinators-decide-for-the-owner.md)).
 
 - **Question**: a session asks with `fleet question`. A worker's goes to its coordinator, a top-level thread's or an agent's to the decider. The decider answers from fleet, its memory, Linear, GitHub and the code. When none of them holds the answer, it escalates the question once, rephrased, with a recommendation (`fleet escalate --recommend <key>` or `--recommend-text <text>`; one is required). A discussion's question and the interlocutor's own go straight to you. You answer only an escalated question. Your answer is typed back into the pane, or read from `fleet context`.

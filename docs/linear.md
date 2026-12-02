@@ -58,6 +58,8 @@ Open Claude once in the intake project's folder and once in each ticket repo, so
 
 ## What happens
 
+![Animated diagram: a ticket assigned to you is triaged, and shadow mode stops there; in live mode you say go, a coordinator starts a worker, the PR is ready when CI is green and no review thread is left open, and your merge closes the ticket.](../assets/docs/linear.gif)
+
 1. A poll reads your assigned issues in an `unstarted` state of the mapped teams, all pages. A ticket labelled `fleet:skip` is skipped.
 2. The triage rates the ticket: Etabli tier (`small`, `standard`, `high-risk`), security, and three confidence axes from 0 to 1 (requirements, repo, scope). It picks the repo and the branch `<type>/<ticket>-<slug>`, the slug cut to its first 3 words. Three bad answers fail the ticket.
 3. Shadow mode stops here. Live mode goes on:

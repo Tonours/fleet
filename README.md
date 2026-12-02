@@ -12,7 +12,7 @@ fleet is a daemon for your Mac. It runs Claude Code, Codex or Pi through [herdr]
 > A personal tool, in daily use on its author's Macs. macOS only. Agents can propose memory, project and configuration changes, nothing outside fleet.
 
 <p align="center">
-  <img src="assets/coordination.svg" alt="Animated diagram: you ask the chief of staff, which starts a coordinator thread through the fleet daemon; the coordinator consults a specialist and starts worker threads that open PRs and sleep; the daemon wakes a worker on CI or review, the worker reports to the coordinator, and the chief tells you the PR is ready to merge." width="100%">
+  <img src="assets/fleet-loop.gif" alt="Animated diagram: you ask the chief, which starts a coordinator; the coordinator can ask a specialist and starts two workers; each worker opens a PR and sleeps; a check fails, fleet wakes that worker and it fixes the PR; both PRs are ready, and you merge." width="100%">
 </p>
 
 1. **You ask** the chief of staff, the one agent you talk to.

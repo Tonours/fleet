@@ -197,7 +197,7 @@ Then enable banners and sounds under **System Settings > Notifications > Fleet**
 | `fleet: merge conflict on PR #<n> · <repo>` | GitHub reports one of your PRs conflicting with its base. | request |
 | `fleet: PR #<n> · <repo> merged` (or `closed`) | One of your PRs is merged or closed. | done |
 | `fleet: pane blocked · <name>` | herdr reports a pane `blocked` for 5 min. | request |
-| `fleet: thread idle · <name>` | herdr reports a thread's pane idle for 30 min while the thread (not a discussion) is `working`. Closed once the pane works again, the thread leaves `working`, or the session ends. | request |
+| `fleet: thread idle · <name>` | herdr reports a thread's pane idle for 30 min while the thread (not a discussion) is `working`. Closed once the pane works again, the thread leaves `working`, or the session ends. The same idle also starts the [idle ladder](threads.md#idle-ladder). | request |
 | `fleet: thread failed · <slug>` | A thread failed. | request |
 | `fleet: ticket <state> · <IDENTIFIER>` | A Linear ticket failed, or is `starting` for 10 min. | request |
 | `fleet: thread over budget · <slug>` | A thread's pane sessions have run for more than 4 h since its start or last `Extend`. It keeps running. | request |

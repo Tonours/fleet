@@ -7,3 +7,5 @@ Status, bookkeeping and housekeeping never go through a model: the board and `fl
 Model-written automation (routines, wake rules) is out. New wake rules are code, switched on or off per project.
 
 See [ADR 0021](0021-opt-in-source-routing-and-independent-progress-observation.md) for opt-in source routing, owner steering of thread panes and independent progress observation.
+
+Amended by [ADR 0039](0039-the-daemon-hands-the-chief-what-it-cannot-settle.md): an idle thread the ladder could not restart becomes a question from that thread to the decider, at most once a day per thread.

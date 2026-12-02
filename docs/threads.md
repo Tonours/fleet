@@ -294,6 +294,16 @@ The daemon then closes the thread's session and pane, whatever its harness, and 
 
 A coordinator with live workers sleeps the same way once its pane has been idle for 2 minutes, with no open question, no undelivered answer and no pending wake, logged `thread <id> sleeping: waits on its workers`. It needs a top-level thread (not a discussion) with no branch, at least one worker not resolved or failed, and the project's `worker` and `question-answered` wake rules on. A worker change, a question or an answer wakes it.
 
+### Idle ladder
+
+A `working` thread, not a discussion, whose pane stays `idle` or `done` climbs three steps, 30 minutes apart ([ADR 0039](adr/0039-the-daemon-hands-the-chief-what-it-cannot-settle.md)). It must have no open question, no usage-limit wait, no PR wait and no breaker hold. The project's `idle-ladder` rule must be on (default), and the fleet not paused. The daemon checks every 60 s.
+
+1. Nudge: the daemon types one fixed text into the pane (`ladder: thread <id> nudged`). It is not an owner decision.
+2. Handover: the thread is handed over to a fresh session whose step says what was tried (`ladder: thread <id> handed over`). It is skipped when the watchdog recovered the thread in the last 24 hours. A handover that fails goes straight to the question, which names the failure.
+3. Question: the daemon records one question from the thread, chain `ladder`, not escalated. The [decider](interlocutor.md#the-decider) takes it, and its fallback escalates it if it is left open.
+
+The step never goes back within 24 hours: a thread that works again and idles again resumes at the next step, so it gets at most one nudge, one handover and one question a day. The row (table `ladder`) is dropped when the thread resolves, or after 24 hours with no idle episode.
+
 It wakes on these rules:
 
 | Rule | Event | Turn off |

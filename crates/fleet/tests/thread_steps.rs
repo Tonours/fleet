@@ -497,7 +497,7 @@ fn pruning_a_thread_removes_its_rows_and_a_thread_from_before_the_migration_gain
     let version: i64 = raw(&path)
         .pragma_query_value(None, "user_version", |row| row.get(0))
         .expect("version");
-    assert_eq!(version, 70);
+    assert_eq!(version, fleet::storage::db::SCHEMA_VERSION);
 }
 
 fn wake(key: &str) -> NewWake {
@@ -718,7 +718,7 @@ fn the_six_triggers_exist_fresh_and_after_the_upgrade_from_an_older_version() {
         let version: i64 = raw(&path)
             .pragma_query_value(None, "user_version", |row| row.get(0))
             .expect("version");
-        assert_eq!(version, 70, "from {from}");
+        assert_eq!(version, fleet::storage::db::SCHEMA_VERSION, "from {from}");
     }
 }
 

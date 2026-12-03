@@ -6,21 +6,28 @@ Slack routing, source subscriptions, owner steering, Acting Ahead and the watchd
 
 With `[slack]` configured, the owner uses `start <project> [--repo r] [--slug s] [--pr <number|url>] [--plan | --no-plan] <task>`, `topo [<topic>]`, `pause` or `resume` in the DM or the configured channel. The chief's one-shot answering the owner's own message there, or a reply under a fleet post, may call `fleet thread start`, `fleet ask thread` and `fleet thread steer`, as may a mention run and a run that read a viewed channel: they hold the owner's rights, since the owner wrote the message.
 
-Elsewhere, only the owner's mentions run. Plain mention runs act as the chief with the owner's rights; only their final text is public. Explicit `start`, review and investigation mentions start threads as the owner. An investigation needs a Slack thread.
+Elsewhere, only the owner's mentions run, and the owner's :eyes: reaction in the review channels. Plain mention runs act as the chief with the owner's rights; only their final text is public. Explicit `start`, review and investigation mentions start threads as the owner. An investigation needs a Slack thread.
 
 ### Review mentions
 
 - On another author's PR with `[sources] review-watch`: the mention requests the owner as GitHub reviewer, and the review watcher handles it (no discussion, no Slack verdict).
 - Without `review-watch`: it starts a discussion that posts the council's review to GitHub and may approve a clean PR.
 - An own-PR review request is refused.
+- A mention that names several PRs (its links, else the thread's) starts one review per PR, at most five.
+- The owner's :eyes: on a message with PR links, in `tech_pr_channel` or `review_reaction_channels`, starts its reviews as a mention would. Live `reaction_added` events only, never from history, and none older than 10 minutes. Fleet swaps the owner's :eyes: for its own when the `fleet-slack-user` token is in the Keychain.
 
 ### Review verdicts in the thread
 
 - The final verdict returns in the original Slack thread: confirmed approval ✅; changes or nonblocking comments 🏓 (any remaining feedback, however minor); inconclusive ⚠️; failed run ❌, on both the owner's request and the parent PR message. Progress is 👀 on both; fleet removes only its own eyes. `Started` is not an approval.
+- A message carrying several reviews shows one aggregate reaction: 👀 while any is pending, else 🏓 if any has feedback, else ❌ or ⚠️, else ✅. With several PRs in one request, each verdict reply starts with its PR link.
 - A requested security check is ChangesRequested even with zero code findings. Keep Inconclusive for an unreliable review result.
 - A council task specifies a structured final report line: preserve it before `fleet thread done`. Free-text approval claims do not count.
 - A completed review with PR feedback sends its summary to Slack in write-direct: one short French sentence with the outcome or the remaining action, everyday engineering English. Say `C'est approved` only after actual approval; a pending security check reads `all good, il faut runner le security check pour approve`.
 - An inconclusive or failed run sends only a generic error to the source thread. The diagnostic and the daemon error go to the configured owner channel (keep it private, such as #fleet) or the owner DM; auth, login and recovery details stay out of the source thread. Keep the full execution details in the report.
+
+### Review fixed notice
+
+After a thread pushes a fix for a colleague's feedback on the owner's PR, fleet tells each human reviewer once their review threads are resolved: `C'est fixé :white_check_mark:` in the thread of the PR's #tech-pr announcement (its link first when that message announces several PRs), else a DM. Threads left open after 15 minutes wake the fix thread once. `[slack] fixed_notice = false` turns it off.
 
 ### Notifications
 

@@ -115,15 +115,13 @@ owner = "U01ABC"
 tech_pr_channel = "C01TECHPR"
 ```
 
-Fleet reads recent human messages in that channel, including colleagues' announcements and Slack-formatted GitHub links. The links it finds feed the board's *To announce* group ([Pull requests](board.md#pull-requests)) and the [PR recap](#pr-recap). Fleet posts there only for you: the [fixed notice](#review-fixed-notice) reply in an announcement's thread, and the 👀 then verdict reactions of a review you ask for (`fleet:review`, a mention, `fleet review` or [your :eyes:](#review-from-your-eyes-reaction)). Never a top-level message or a GitHub approval.
+Fleet reads recent human messages in that channel, including colleagues' announcements and Slack-formatted GitHub links. The links it finds feed the board's *To announce* group ([Pull requests](board.md#pull-requests)) and the [PR recap](#pr-recap). Fleet posts there only for you, in an announcement's thread: the [fixed notice](#review-fixed-notice), and for a review you ask for (`fleet:review`, a mention, `fleet review` or [your :eyes:](#review-from-your-eyes-reaction)) its 👀 then verdict reactions and its `Started`, `Not started` or verdict replies. Never a top-level message or a GitHub approval.
 
 Discovery starts with the last 30 days (with a one-hour safety margin before source retention), saves its page cursor across restarts, then reads only new messages every two minutes. Backfill processes one page per minute and yields on Slack rate limits. Mappings for older announcements remain while a linked PR is still open. Editing an older announcement is not tracked. Missing `channels:history` (public channels), `groups:history` (private channels), or channel membership leaves discovery pending and logs the cause.
 
 ## Review from your eyes reaction
 
-<p align="center">
-  <img src="../assets/docs/eyes-review.gif" alt="Animated diagram: a #tech-pr message links two PRs; you react with eyes; fleet swaps your eyes for its own and starts one review per PR; one passes, one has feedback; the message shows the ping-pong reaction, since feedback wins over a pass." width="100%">
-</p>
+![Animated diagram: a #tech-pr message links two PRs; you react with eyes; fleet swaps your eyes for its own and starts one review per PR; one passes, one has feedback; the message shows the ping-pong reaction, since feedback wins over a pass.](../assets/docs/eyes-review.gif)
 
 Adding :eyes: yourself to a message with GitHub PR links starts its reviews, exactly as an `@fleet review` mention on that message would (one review per PR, at most five, same refusals). It works in `tech_pr_channel` and in the channels of `review_reaction_channels`, e.g. a test channel the bot has joined:
 
@@ -227,9 +225,7 @@ What each button does:
 
 ### Review fixed notice
 
-<p align="center">
-  <img src="../assets/docs/fixed-notice.gif" alt="Animated diagram: a colleague reviews your PR; fleet wakes its sleeping thread, which fixes, pushes and resolves each review thread; fleet checks that every thread is resolved and replies C'est fixé in the #tech-pr announcement's thread; you wrote nothing." width="100%">
-</p>
+![Animated diagram: a colleague reviews your PR; fleet wakes its sleeping thread, which fixes, pushes and resolves each review thread; fleet checks that every thread is resolved and replies C'est fixé in the #tech-pr announcement's thread; you wrote nothing.](../assets/docs/fixed-notice.gif)
 
 When a fleet thread pushes after a colleague's feedback on your PR (the message closes `Thread pushed <sha>`), each human reviewer of that round is told once, as soon as all their review threads are resolved, or at once when they left only a top-level review. Bots are never told. In #tech-pr (`tech_pr_channel`), the PR's newest announcement gets the reply `C'est fixé :white_check_mark:` in its thread, once per PR and round whatever the number of reviewers; when that message announces several PRs, each fixed PR gets its own reply, its link first: `<PR url|github.com/<owner>/<repo>/pull/<N>> C'est fixé :white_check_mark:`; otherwise, or when Slack refuses that thread (archived, gone, bot not a member), the reviewer gets the DM `C'est fixé sur <PR|repo#N>`. Quiet hours hold it.
 

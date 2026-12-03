@@ -192,7 +192,7 @@ A notification for a question escalated or unanswered for 15 minutes, a ready PR
 _Avoid_: alert, ping, notification
 
 **Slack bot**:
-fleet's own Slack app, run by the daemon over Socket Mode when `[slack]` is set: it posts what needs the owner to their DM, or to `[slack] channel` when set, the owner's own PRs included, takes the owner's answers, approvals and rejections from its buttons, starts threads, pauses and resolves on the owner's word, and passes the owner's other text to a one-shot of the interlocutor. Elsewhere it answers only the owner's mentions, with a run that decides nothing, unless the mention asks for a review or an investigation, which starts a discussion; the owner's :eyes: on a PR announcement starts its reviews too. In the PR announcement channel it posts only review reactions and the fixed notice reply.
+fleet's own Slack app, run by the daemon over Socket Mode when `[slack]` is set: it posts what needs the owner to their DM, or to `[slack] channel` when set, the owner's own PRs included, takes the owner's answers, approvals and rejections from its buttons, starts threads, pauses and resolves on the owner's word, and passes the owner's other text to a one-shot of the interlocutor. Elsewhere it answers only the owner's mentions, with a run that decides nothing, unless the mention asks for a review or an investigation, which starts a discussion; the owner's :eyes: on a PR announcement starts its reviews too. In the PR announcement channel it posts only in an announcement's thread: the reactions and replies of a review the owner asked for, and the fixed notice.
 _Avoid_: Slack integration, chatbot, Hermes
 
 **Report**:

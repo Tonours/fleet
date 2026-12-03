@@ -7985,9 +7985,10 @@ impl Threads {
             ) {
                 let head = &found.head_ref_oid;
                 if self.admit(&current, &next, Some(head))? {
-                    self.storage
+                    let recorded = self
+                        .storage
                         .record_wakes(&thread.id, std::slice::from_ref(&next))?;
-                    if next.rule == WakeRuleName::ReviewCommented {
+                    if next.rule == WakeRuleName::ReviewCommented && !recorded.is_empty() {
                         self.storage.stamp_wake_head(&next.key, head)?;
                     }
                 }
@@ -8074,8 +8075,8 @@ impl Threads {
             let head = event.text("head");
             let head = Some(head).filter(|head| !head.is_empty());
             if self.admit(&thread, &wake, head)? {
-                self.storage.record_wakes(id, std::slice::from_ref(&wake))?;
-                if let Some(head) = head {
+                let recorded = self.storage.record_wakes(id, std::slice::from_ref(&wake))?;
+                if let Some(head) = head.filter(|_| !recorded.is_empty()) {
                     self.storage.stamp_wake_head(&wake.key, head)?;
                 }
             } else {
@@ -8156,6 +8157,7 @@ impl Threads {
                 .iter()
                 .all(|entry| entry.cause.as_deref() == Some(cause.as_str()));
         let relaunched = wake.rule == WakeRuleName::ReviewCommented
+            && thread.state != ThreadState::Working
             && head.is_some()
             && recent.first().is_some_and(|newest| {
                 newest.started_at.is_some()

@@ -2361,6 +2361,58 @@ fn holds_a_reviewers_relaunch_at_the_same_head_and_asks_at_once_then_admits_it_a
 }
 
 #[test]
+fn asks_on_a_reviewers_relaunch_after_an_answer_with_no_push_but_not_while_the_answer_still_runs() {
+    run(async {
+        let t = setup();
+        t.kept();
+        follow_review_pr(&t);
+        let review = |id: &str, review: &str| {
+            let mut event = feedback_event();
+            event.id = id.into();
+            event.body["head"] = json!("1".repeat(40));
+            event.body["wakes"] = json!([{"id": review, "who": "reviewer", "trusted": true}]);
+            event
+        };
+        t.set_state("t1", ThreadState::Working, Some("k1"));
+        t.panes.set_status(IDLE);
+        assert!(
+            t.env
+                .threads
+                .admit_pr_feedback(&review("f1", "PRR_1"))
+                .unwrap()
+        );
+        t.sweep().await;
+        assert_eq!(t.pending_count(), 0);
+        t.panes.set_status(WORKING);
+        assert!(
+            t.env
+                .threads
+                .admit_pr_feedback(&review("f2", "PRR_2"))
+                .unwrap()
+        );
+        assert!(breakers(&t).is_empty());
+        assert_eq!(t.pending_count(), 1);
+        t.panes.set_status(IDLE);
+        t.sweep().await;
+        assert_eq!(t.pending_count(), 0);
+        t.set_state("t1", ThreadState::Sleeping, None);
+        assert!(
+            !t.env
+                .threads
+                .admit_pr_feedback(&review("f3", "PRR_3"))
+                .unwrap()
+        );
+        assert_eq!(t.pending_count(), 0);
+        let all = breakers(&t);
+        assert_eq!(all.len(), 1);
+        assert_eq!(
+            all[0].text,
+            "reviewer relaunched on PR #7 with no new commit since the last answer (thread t1), continue?"
+        );
+    });
+}
+
+#[test]
 fn admits_a_reviewers_wake_once_a_push_changed_the_pr_head_and_the_ci_limit_is_untouched() {
     run(async {
         let t = setup();

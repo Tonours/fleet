@@ -508,6 +508,7 @@ const JOURNAL_EXEMPT: &[&str] = &[
     "storage/db.rs::set_session_ask::sessions",
     "storage/db.rs::set_session_pane::sessions",
     "storage/db.rs::set_session_process::sessions",
+    "storage/db.rs::stamp_wake_head::wakes",
     "storage/db.rs::touch_wake::wakes",
     "storage/db.rs::wake_session::wakes",
     "storage/db.rs::withdraw_question::questions",

@@ -141,6 +141,7 @@ version. Parameters below are required unless marked optional. Use the
 | `thread-prune` | `owner` | Optional `olderThan`, `dryRun`, `force` and `after` | Matching threads and cleanup outcome | `internal` |
 | `thread-resolve` | `owner` | `id`, optional boolean `noReport`, optional `reason` (`done`, `superseded`, `abandoned` or `moot`) | Thread resolution and any kept paths or report | `internal` |
 | `thread-start` | `any` | `project`, `slug`, `task` for a new thread. Optional `repo`, `discussion`, `branch`, `pr`, `prRepo`, `model`, `effort`, `harness`, `profile`, `plan`, `implementProfile`, `queue` and `done`. A queued start excludes `pr` and `prRepo`. | Started thread with `outcome` or queue receipt with `queued`, `queue`, `ahead` | `internal` |
+| `thread-sleep` | `owner` | `id` | `id` and the thread `state` (`sleeping`, or `resolved` when it resolved meanwhile) | `internal` |
 | `thread-steer` | `owner` | `id`, `request` | Recorded `event` and `queued: true` | `internal` |
 | `timeline` | `owner` | Optional `epoch`, `after` (with `epoch` only), `limit` (1 to 500, default 500), and the filters `thread`, `project` (a thread's project slug) and `since` (a window like `2h`, from 1 s to 36500 d); `skipped` counts only matching events | `epoch`, `events` (`seq`, `at`, `kind`, `thread`, `subject`, `text`, and the thread's `slug` and `project`, null when its row is gone), `next`, `skipped`, `reset` | `internal` |
 | `watchdog-report` | `owner` | `snapshot`, `judgment`, `observations` | Watchdog decision or recovery status | `internal` |

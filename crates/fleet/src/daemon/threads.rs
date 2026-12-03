@@ -6847,6 +6847,17 @@ impl Threads {
         {
             return Ok(());
         }
+        self.doze(thread, session, line).await
+    }
+
+    /// Records `Sleeping` for a thread still `Working`, then ends its session,
+    /// purging the sleep caches when its worktree policy names some.
+    async fn doze(
+        self: &Rc<Self>,
+        thread: &ThreadRecord,
+        session: &SessionRecord,
+        line: &str,
+    ) -> CallResult<()> {
         self.awake.borrow_mut().remove(&thread.id);
         self.idle.borrow_mut().remove(&thread.id);
         let still = self.storage.thread(&thread.id)?;
@@ -9715,6 +9726,70 @@ impl Threads {
 
     /// The socket's resolve: a session caller resolves only what it controls,
     /// checked before the wait for a busy thread.
+    /// `fleet thread sleep`: the owner closes the pane of a working thread
+    /// whose agent rests, and keeps its worktree. A steer, an answer or a PR
+    /// event wakes it.
+    pub async fn sleep_owner(self: &Rc<Self>, params: Option<&Value>) -> CallResult<Value> {
+        let fields = record(params)?;
+        if fields.keys().any(|key| key != "id") {
+            return Err(CallError::range("thread sleep takes only id"));
+        }
+        let reference = text(&fields, "id")?;
+        let thread =
+            super::asks::unique_thread(&reference, self.storage.thread_by_ref(&reference)?)?;
+        let id = thread.id.clone();
+        if thread.state == ThreadState::Sleeping {
+            return Ok(json!({ "id": id, "state": "sleeping" }));
+        }
+        if thread.state != ThreadState::Working {
+            return Err(CallError::range(format!(
+                "thread {id} is {}: only a working thread sleeps",
+                thread.state.as_str()
+            )));
+        }
+        if self.inflight.borrow().contains(&id) {
+            return Err(CallError::Other(format!("thread {id} is busy; try again")));
+        }
+        let session = match self.open_session(&thread)? {
+            Some(session) if !self.is_foreign_session(&session) => session,
+            Some(_) => {
+                return Err(CallError::range(format!(
+                    "thread {id} runs on another host"
+                )));
+            }
+            None => return Err(CallError::range(format!("thread {id} has no open pane"))),
+        };
+        let refusal = self
+            .held(&id, async {
+                if !restful(self.panes.state(session.id.clone()).await?) {
+                    return Ok(Some("its agent is working"));
+                }
+                if self.storage.open_thread_question(&id)?.is_some()
+                    || self.storage.waiting_answer(&id)?
+                    || self.storage.workers_question(&id)?
+                {
+                    return Ok(Some("a question waits on it"));
+                }
+                if !self.storage.pending_wakes(&id)?.is_empty() {
+                    return Ok(Some("a wake is pending"));
+                }
+                let line = format!("thread {id} sleeping: the owner put it to sleep");
+                self.doze(&thread, &session, &line).await?;
+                Ok::<_, CallError>(None)
+            })
+            .await?;
+        if let Some(reason) = refusal {
+            return Err(CallError::range(format!(
+                "thread {id} stays awake: {reason}"
+            )));
+        }
+        let state = self
+            .storage
+            .thread(&id)?
+            .map_or("resolved", |thread| thread.state.as_str());
+        Ok(json!({ "id": id, "state": state }))
+    }
+
     pub async fn resolve_for(
         self: &Rc<Self>,
         caller: &Caller,

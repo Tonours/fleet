@@ -293,6 +293,8 @@ A sleeping thread burns nothing. It goes to sleep when all of these hold:
 
 The daemon then closes the thread's session and pane, whatever its harness, and logs `thread <id> sleeping: PR #<n> <what it waits on>`. No pane stays open and no context is cleared: a wake starts a fresh pane from the handoff note. When the PR head is not the branch head, it stays awake (`thread <id> stays awake: the PR head … is not the branch head …`).
 
+You can put a resting thread to sleep yourself with [`fleet thread sleep <id>`](cli.md#fleet-thread-sleep-thread), or from the Fleet window, PR or not; it is logged `thread <id> sleeping: the owner put it to sleep`. A `fleet thread steer` wakes it, as a click on it in the window does.
+
 A coordinator with live workers sleeps the same way once its pane has been idle for 2 minutes, with no open question, no undelivered answer and no pending wake, logged `thread <id> sleeping: waits on its workers`. It needs a top-level thread (not a discussion) with no branch, at least one worker not resolved or failed, and the project's `worker` and `question-answered` wake rules on. A worker change, a question or an answer wakes it.
 
 ### Idle ladder

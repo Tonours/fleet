@@ -6,6 +6,8 @@ const POLL_MS = 5000;
 const READ_MS = 2500;
 const RESERVATION_MS = 3000;
 const STALE_MS = 30000;
+const WAKE_MS = 90000;
+const REOPEN = "The owner reopened this thread from the Fleet window: give your status in one line, then wait.";
 const FOLDED = /^(space-group:others$|work:)/;
 const plural = (count, one, many = `${one}s`) => `${count} ${count > 1 ? many : one}`;
 const TEXT = {
@@ -33,10 +35,18 @@ const TEXT = {
   red: "CI rouge",
   noThread: "Aucun thread actif.",
   noPr: "Aucune PR ouverte.",
+  close: "Fermer",
+  sleep: "Mettre en sleep",
+  resolve: "Clore",
+  outcomes: { done: "Terminé", abandoned: "Abandonné" },
+  asleep: "en sleep",
+  waking: "réveil…",
+  noPane: "Pas de terminal après 90 s : voir fleet topo.",
 };
 
 const icon = (name) => `mods/fleet/${name}.svg`;
 const boardKey = (config) => `fleet-feed:${JSON.stringify([config.bin, Object.entries(config.env ?? {}).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)])}`;
+const liveTerminal = (id) => terminals().find((item) => item.state === "live" && !String(item.address ?? "").includes("/") && item.labels?.["fleet.thread"] === id);
 const prUrl = (row) => `https://github.com/${row.repo}/pull/${row.number}`;
 
 /** PR rows the board flags for the owner. */
@@ -230,8 +240,14 @@ export default class Fleet extends View {
     this.replies = new Map();
     this.problems = new Map();
     this.rejecting = null;
+    this.closing = null;
+    this.hovered = null;
+    this.waking = new Set();
     this.acting = null;
-    if (this.overlay) this.handle.focus();
+    if (this.overlay) {
+      this.handle.focus();
+      cx.timer.after(600, () => this.handle.focus());
+    }
     this.refresh(cx);
     cx.spawn(async () => {
       for (;;) {
@@ -632,6 +648,7 @@ export default class Fleet extends View {
       if (this.closed) return;
       if (problem) this.problems.set(id, problem);
       this.rejecting = null;
+      this.closing = null;
       setShared(boardKey(this.config), null);
       this.refresh(cx);
       cx.notify();
@@ -642,8 +659,39 @@ export default class Fleet extends View {
   control(el, t, label, onClick) {
     return this.press(el, t, label, onClick)
       .cursor_pointer()
-      .on_mouse_down("left", (_event, cx) => cx.stop_propagation())
+      .on_mouse_down("left", (_event, cx) => {
+        this.handle.focus();
+        cx.stop_propagation();
+      })
       .on_click((_event, cx) => onClick(cx));
+  }
+
+  /** An icon control of the window: a press on it neither drags the window nor reaches the row under it. */
+  windowIcon(t, id, name, tooltip, onClick) {
+    return this.iconButton(t, id, icon(name), tooltip, (cx) => {
+      cx.stop_propagation();
+      onClick(cx);
+    }).on_mouse_down("left", (_event, cx) => {
+      this.handle.focus();
+      cx.stop_propagation();
+    });
+  }
+
+  /** Wakes a sleeping thread with an owner steer, then focuses its terminal once it is live. */
+  wake(id, cx) {
+    if (this.waking.has(id) || this.acting) return;
+    this.waking.add(id);
+    this.act(id, ["thread", "steer", id, "--request", REOPEN], cx);
+    cx.spawn(async (cx) => {
+      const until = Date.now() + WAKE_MS;
+      let terminal = null;
+      while (!this.closed && !this.problems.has(id) && Date.now() < until && !(terminal = liveTerminal(id))) await cx.sleep(500);
+      this.waking.delete(id);
+      if (this.closed) return;
+      if (terminal) run("pane.focus", { terminal: terminal.address });
+      else if (!this.problems.has(id)) this.problems.set(id, TEXT.noPane);
+      cx.notify();
+    });
   }
 
   button(t, id, label, primary, onClick) {
@@ -790,18 +838,38 @@ export default class Fleet extends View {
   }
 
   threadRow(t, member) {
-    const terminal = terminals().find((item) => item.state === "live" && !String(item.address ?? "").includes("/") && item.labels?.["fleet.thread"] === member.id);
-    const row = h_flex().id(`thread-${member.id}`);
-    return (terminal ? this.control(row, t, member.slug, () => run("pane.focus", { terminal: terminal.address })).hover((s) => s.bg(t.hover)) : row)
-      .flex_none()
-      .h(26)
-      .pl(26)
-      .pr(8)
-      .gap(8)
-      .items_center()
-      .rounded(6)
-      .child(div().flex_none().max_w(220).truncate().child(member.slug))
-      .child(div().flex_1().min_w(0).truncate().text_size(11.5).text_color(t.muted).child([member.pr && `#${member.pr.number}`, member.note ?? member.fact].filter(Boolean).join(" · ")));
+    const { id } = member;
+    const terminal = liveTerminal(id);
+    const asleep = member.state === "sleeping";
+    const waking = this.waking.has(id);
+    const open = terminal ? () => run("pane.focus", { terminal: terminal.address }) : asleep && !waking ? (cx) => this.wake(id, cx) : null;
+    const closing = this.closing === id;
+    const tools = closing || this.hovered === id;
+    const row = h_flex().id(`thread-${id}`).on_hover((on, cx) => {
+      if (on) this.hovered = id;
+      else if (this.hovered === id) this.hovered = null;
+      cx.notify();
+    });
+    const state = waking ? TEXT.waking : asleep ? TEXT.asleep : null;
+    return [
+      (open ? this.control(row, t, member.slug, open).hover((s) => s.bg(t.hover)) : row)
+        .flex_none()
+        .h(26)
+        .pl(26)
+        .pr(4)
+        .gap(8)
+        .items_center()
+        .rounded(6)
+        .child(div().flex_none().max_w(220).truncate().child(member.slug))
+        .child(div().flex_1().min_w(0).truncate().text_size(11.5).text_color(t.muted).child([member.pr && `#${member.pr.number}`, state, member.note ?? member.fact].filter(Boolean).join(" · ")))
+        .when(tools && !closing && member.state === "working" && Boolean(terminal), (el) => el.child(this.windowIcon(t, `sleep-${id}`, "moon", TEXT.sleep, (cx) => this.act(id, ["thread", "sleep", id], cx))))
+        .when(tools && !closing, (el) => el.child(this.windowIcon(t, `resolve-${id}`, "circle-check", TEXT.resolve, (cx) => { this.closing = id; cx.notify(); })))
+        .when(closing, (el) => el.child(h_flex().flex_none().gap(6).children(Object.entries(TEXT.outcomes).map(([reason, label]) => this.button(t, `resolve-${id}-${reason}`, label, false, (cx) => {
+          cx.stop_propagation();
+          this.act(id, ["thread", "resolve", id, "--reason", reason], cx);
+        }))))),
+      ...(this.problems.has(id) ? [this.problem(t, id).pl(26)] : []),
+    ];
   }
 
   workTab(t, data) {
@@ -827,7 +895,7 @@ export default class Fleet extends View {
           .child(svg(icon(this.fold(key) ? "chevron-right" : "chevron-down")).size(11).flex_none().text_color(t.dim))
           .child(div().flex_1().min_w(0).truncate().font_semibold().child(project))
           .child(div().flex_none().text_size(11.5).text_color(t.muted).child(facts)),
-        ...(this.fold(key) ? [] : members.map((member) => this.threadRow(t, member))),
+        ...(this.fold(key) ? [] : members.flatMap((member) => this.threadRow(t, member))),
       ];
     }).concat(more);
   }
@@ -840,6 +908,7 @@ export default class Fleet extends View {
     return v_flex()
       .id("window")
       .track_focus(this.handle)
+      .on_mouse_down("left", () => this.handle.focus())
       .on_key_down((event, cx) => {
         if (event.key !== "escape") return;
         cx.stop_propagation();
@@ -861,7 +930,8 @@ export default class Fleet extends View {
           .child(key === "yours" && waiting ? `${label} (${waiting})` : label)))
         .child(div().flex_1())
         .child(div().text_size(11.5).text_color(t.dim).child(keys().find((binding) => binding.action === "mod.open:fleet")?.keys ?? ""))
-        .when(this.stale(), (el) => el.child(div().id("window-stale").text_size(11.5).text_color(t.blocked).child(TEXT.stale))))
+        .when(this.stale(), (el) => el.child(div().id("window-stale").text_size(11.5).text_color(t.blocked).child(TEXT.stale)))
+        .child(this.windowIcon(t, "window-close", "x", TEXT.close, () => closeOverlay(this.overlay))))
       .child(v_flex().id("window-body").flex_1().min_h(0).px(12).pb(12).gap(6).overflow_y_scrollbar().children(body));
   }
 

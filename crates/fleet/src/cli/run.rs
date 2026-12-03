@@ -68,6 +68,7 @@ pub const USAGE: &str = "usage: fleet <command>
   thread handover <thread> (--step <text> | --step-file <path>) [--harness <claude|codex|pi> | --profile <name>] [--model <model>] [--effort <level>] | --cancel
   thread resolve <thread> [--no-report] [--reason <done|superseded|abandoned|moot>]
   thread cost <thread>
+  thread sleep <thread>
   thread prune [--older-than 1d] [--dry-run] [--force] [--after <thread-id>]
   thread follow <thread> --source <slack|github|linear> --key <key>
   thread handback <thread> --source <slack|github|linear> --key <key>
@@ -662,6 +663,14 @@ fn thread_call(positionals: &[String], values: &Values) -> Result<Call, Refusal>
             Some(json!({ "id": project,
             "request": bounded(values.text_of("request", "request-file")?, "request", MAX_ASK_BYTES)? })),
         ));
+    }
+    if command == "sleep" {
+        if !values.0.is_empty() {
+            return usage_error("thread sleep takes no option");
+        }
+        return Ok(
+            Call::new("thread-sleep", Some(json!({ "id": project }))).within(THREAD_TIMEOUT_MS)
+        );
     }
     if command == "cost" {
         if !values.0.is_empty() {

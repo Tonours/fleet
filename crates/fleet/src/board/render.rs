@@ -197,7 +197,7 @@ pub(crate) fn watchers_text(watchers: &[WatcherHealth]) -> String {
 
 pub(crate) fn pr_detail(pr: &ReviewPr) -> String {
     let mut text = String::new();
-    if matches!(pr.source.as_deref(), Some("watcher" | "forest")) {
+    if matches!(pr.source.as_deref(), Some("watcher")) {
         if let Some(sha) = &pr.sha {
             text.push_str(&format!(" @{}", head8(sha)));
         }

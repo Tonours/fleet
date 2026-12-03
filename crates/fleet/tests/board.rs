@@ -3063,28 +3063,6 @@ fn renders_the_brief_last() {
 }
 
 #[test]
-fn a_legacy_forest_source_renders_as_the_watcher() {
-    let pr = json!({
-        "repo": "o/a", "number": 1, "state": "running", "sha": "0123456789abcdef", "mode": null,
-        "attempt": null, "exitCode": null, "updatedAt": null, "approvalPending": false,
-        "clean": false, "tooBig": null, "report": null, "source": "forest", "reason": null,
-    });
-    let watch = json!({
-        "dir": "/state", "off": false, "watched": 1, "more": 0,
-        "prs": [pr],
-        "watchers": [],
-    });
-    let lines = listing(&empty_with(json!({ "reviews": watch })), 120);
-    assert_eq!(
-        section(&lines, "Reviews"),
-        [
-            "  review-watch  1 watched",
-            "    o/a#1  running @01234567 · watcher",
-        ]
-    );
-}
-
-#[test]
 fn shows_the_source_of_a_review_row_and_each_watchers_health() {
     let pr = json!({
         "repo": "o/a", "number": 1, "state": "running", "sha": "0123456789abcdef", "mode": null,

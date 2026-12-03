@@ -1907,20 +1907,9 @@ fn fleet_toml(ctx: &mut Ctx, value: &Value) -> Option<FleetToml> {
         map,
         "sources",
         |ctx, inner| {
-            let [review_watch, legacy_review_watch, routines] = path_fields(
-                ctx,
-                inner,
-                ["review-watch", "forest-review-watch", "routines"],
-            )?;
-            if review_watch.is_some() && legacy_review_watch.is_some() {
-                ctx.at("forest-review-watch", |ctx| {
-                    ctx.issue("is an alias of review-watch, set only one of them");
-                    Some(())
-                });
-                return None;
-            }
+            let [review_watch, routines] = path_fields(ctx, inner, ["review-watch", "routines"])?;
             Some(Sources {
-                review_watch: review_watch.or(legacy_review_watch),
+                review_watch,
                 routines,
             })
         },

@@ -445,25 +445,22 @@ fn refuses_the_review_watch_next_to_a_review_agent_and_accepts_each_alone() {
     loaded(load_config_dir(
         &write_fleet(fixture(format!("{base}{reviews}"))).config_dir(),
     ));
-    for key in ["review-watch", "forest-review-watch"] {
-        let watcher = format!("[sources]\n{key} = \"/nowhere/acmeco\"\n");
-        loaded(load_config_dir(
-            &write_fleet(fixture(format!("{base}{watcher}"))).config_dir(),
-        ));
-        let errors = match load_config_dir(
-            &write_fleet(fixture(format!("{base}{watcher}{reviews}"))).config_dir(),
-        ) {
-            Ok(_) => panic!("the native engine would review the same request"),
-            Err(errors) => errors,
-        };
-        assert!(
-            errors
-                .iter()
-                .any(|error| error.contains("sources.review-watch")
-                    && error.contains("reviews.agent")),
-            "{key}: {errors:?}"
-        );
-    }
+    let watcher = "[sources]\nreview-watch = \"/nowhere/acmeco\"\n";
+    loaded(load_config_dir(
+        &write_fleet(fixture(format!("{base}{watcher}"))).config_dir(),
+    ));
+    let errors = match load_config_dir(
+        &write_fleet(fixture(format!("{base}{watcher}{reviews}"))).config_dir(),
+    ) {
+        Ok(_) => panic!("the native engine would review the same request"),
+        Err(errors) => errors,
+    };
+    assert!(
+        errors
+            .iter()
+            .any(|error| error.contains("sources.review-watch") && error.contains("reviews.agent")),
+        "{errors:?}"
+    );
 }
 
 // it: takes harness homes as absolute paths in [homes], none by default, and refuses relative paths and unknown keys
@@ -592,25 +589,6 @@ fn takes_the_review_watch_folder_as_an_optional_absolute_path_in_sources() {
     assert_eq!(
         current.sources.routines.as_deref(),
         Some("/nowhere/routines")
-    );
-    let legacy = loaded(load_config_dir(
-        &write_fleet(toml_fixture(format!(
-            "{base}[sources]\nforest-review-watch = \"/nowhere/acmeco\"\n"
-        )))
-        .config_dir(),
-    ));
-    assert_eq!(
-        legacy.sources.review_watch.as_deref(),
-        Some("/nowhere/acmeco")
-    );
-    expect_refused(
-        &write_fleet(toml_fixture(format!(
-            "{base}[sources]\nreview-watch = \"/nowhere/a\"\nforest-review-watch = \"/nowhere/b\"\n"
-        )))
-        .config_dir(),
-        &[
-            "fleet.toml: sources.forest-review-watch: is an alias of review-watch, set only one of them",
-        ],
     );
     expect_refused(
         &write_fleet(toml_fixture(format!(

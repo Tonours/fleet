@@ -53,6 +53,13 @@ const LIVE: [ThreadState; 4] = [
 
 const QUERY: &str = "query($q: String!, $r: String!, $after: String) { viewer { login } requested: search(query: $r, type: ISSUE, first: 50) { nodes { ... on PullRequest { number title createdAt author { login } repository { nameWithOwner } } } } rateLimit { remaining resetAt } search(query: $q, type: ISSUE, first: 30, after: $after) { issueCount pageInfo { hasNextPage endCursor } nodes { ... on PullRequest { number url title isDraft mergeable createdAt mergeStateStatus reviewDecision isCrossRepository author { login } headRefName headRefOid repository { nameWithOwner viewerPermission } commits(last: 1) { nodes { commit { statusCheckRollup { state contexts(first: 100) { nodes { __typename ... on CheckRun { name conclusion } ... on StatusContext { context state } } } } } } } latestOpinionatedReviews(first: 100) { pageInfo { hasNextPage } nodes { id url state submittedAt commit { oid } authorAssociation author { __typename login } } } reviews(last: 30) { nodes { id url state body submittedAt commit { oid } authorAssociation author { __typename login } } } reviewThreads(first: 50) { pageInfo { hasNextPage } nodes { isResolved comments(first: 10) { pageInfo { hasNextPage } nodes { id url body authorAssociation pullRequestReview { id } author { __typename login } } } } } comments(last: 30) { nodes { id url body createdAt authorAssociation author { __typename login } } } } } } }";
 
+pub const EMAIL_QUERY: &str = "query($login: String!, $org: String!) { user(login: $login) { organizationVerifiedDomainEmails(login: $org) } }";
+/// How long the fix thread has, after its push, to resolve a reviewer's threads before it is
+/// woken once about them.
+pub const FIXED_GRACE_MS: i64 = 15 * 60_000;
+/// How long a reviewer's threads may stay open after the push before the notice is dropped.
+pub const FIXED_EXPIRE_MS: i64 = 3 * 24 * 60 * 60_000;
+
 const REQUESTED: &str =
     "r=is:pr is:open draft:false archived:false user-review-requested:@me sort:created-asc";
 
@@ -75,6 +82,14 @@ pub struct Feedback {
     pub bot: bool,
     pub what: String,
     pub text: String,
+    pub url: String,
+}
+
+/// A review thread, by the author of its first comment.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReviewThread {
+    pub author: String,
+    pub resolved: bool,
     pub url: String,
 }
 
@@ -109,6 +124,9 @@ pub struct SeenPr {
     pub failed: Vec<String>,
     pub verdict: Option<bool>,
     pub open_threads: usize,
+    pub threads: Vec<ReviewThread>,
+    /// Whether `threads` holds every review thread of the PR.
+    pub threads_complete: bool,
     pub feedback: Vec<Feedback>,
     pub approvals: Vec<ApprovedReview>,
     pub review_approvals: Vec<(String, Option<i64>)>,
@@ -429,6 +447,22 @@ fn parse_pr(node: &Value, viewer: &str) -> Option<SeenPr> {
         failed,
         verdict: judged,
         open_threads,
+        threads: nodes(node, "/reviewThreads/nodes")
+            .iter()
+            .map(|thread| ReviewThread {
+                author: text_at(thread, "/comments/nodes/0/author/login")
+                    .unwrap_or("ghost")
+                    .to_string(),
+                resolved: thread.get("isResolved").and_then(Value::as_bool) == Some(true),
+                url: text_at(thread, "/comments/nodes/0/url")
+                    .unwrap_or_default()
+                    .to_string(),
+            })
+            .collect(),
+        threads_complete: node
+            .pointer("/reviewThreads/pageInfo/hasNextPage")
+            .and_then(Value::as_bool)
+            != Some(true),
         feedback: items,
         approvals,
         review_approvals,
@@ -993,6 +1027,9 @@ pub struct PrsDeps {
     pub recap: Option<super::recap::Settings>,
     pub orgs: Vec<String>,
     pub council: CouncilSkills,
+    /// Fixed notices on: the logins `[slack.users]` maps, lowercased. `None`: off, so a
+    /// reviewer's resolved threads end their notice unsent.
+    pub notice: Option<HashSet<String>>,
 }
 
 type RepoNames = Rc<RefCell<HashMap<String, String>>>;
@@ -1603,10 +1640,13 @@ impl Prs {
             self.ends(&known, &search, &slugs, resolved, &open, &mut changes)
                 .await;
         }
+        let rounds = fixed_rounds(&changes, &open, &search, observed_at);
         let added = self.storage().apply_events(&changes, &at)?;
         if !added.is_empty() {
             self.log(&format!("prs: {} owner events", added.len()));
         }
+        self.storage().record_fixed_notices(&rounds, &at)?;
+        self.fixed(&search).await?;
         for event in self.storage().unbridged_pr_feedback()? {
             let current = self.owner_of(
                 event.text("repo"),
@@ -1646,6 +1686,181 @@ impl Prs {
             }
         }
         Ok(())
+    }
+
+    /// Moves each reviewer waiting for a fix: all their review threads resolved makes the
+    /// notice due; still open past the grace wakes the fix thread once about them.
+    async fn fixed(&self, search: &Search) -> Result<(), StorageError> {
+        let rows = self.storage().fixed_notices(&["waiting", "woken"])?;
+        let now = (self.now)();
+        let at = iso_string(now);
+        for row in &rows {
+            let name = subject(&row.repo, row.number);
+            let found = search
+                .prs
+                .iter()
+                .find(|pr| pr.repo.eq_ignore_ascii_case(&row.repo) && pr.number == row.number);
+            let expired = now - row.pushed_at >= FIXED_EXPIRE_MS;
+            let Some(pr) = found.filter(|pr| pr.threads_complete) else {
+                if expired {
+                    self.storage().set_fixed_notice(
+                        row,
+                        "skipped",
+                        None,
+                        Some("PR not read"),
+                        &at,
+                    )?;
+                }
+                continue;
+            };
+            let open: Vec<&ReviewThread> = pr
+                .threads
+                .iter()
+                .filter(|thread| {
+                    !thread.resolved && thread.author.eq_ignore_ascii_case(&row.reviewer)
+                })
+                .collect();
+            if open.is_empty() {
+                let newer = rows.iter().any(|other| {
+                    other.repo == row.repo
+                        && other.number == row.number
+                        && other.reviewer.eq_ignore_ascii_case(&row.reviewer)
+                        && other.event > row.event
+                });
+                let Some(known) = &self.deps.notice else {
+                    self.storage()
+                        .set_fixed_notice(row, "skipped", None, Some("off"), &at)?;
+                    continue;
+                };
+                if newer {
+                    self.storage().set_fixed_notice(
+                        row,
+                        "skipped",
+                        None,
+                        Some("superseded"),
+                        &at,
+                    )?;
+                    continue;
+                }
+                let email = if known.contains(&row.reviewer.to_lowercase()) {
+                    None
+                } else {
+                    match self.reviewer_email(&row.reviewer, &row.repo).await? {
+                        Some(email) => email,
+                        None => continue,
+                    }
+                };
+                self.storage()
+                    .set_fixed_notice(row, "due", email.as_deref(), None, &at)?;
+                continue;
+            }
+            if expired {
+                self.storage().set_fixed_notice(
+                    row,
+                    "skipped",
+                    None,
+                    Some("threads still open"),
+                    &at,
+                )?;
+                self.log(&format!(
+                    "slack: fixed notice for {name} to {}: skipped (threads still open)",
+                    row.reviewer
+                ));
+                continue;
+            }
+            if row.state != "waiting" || now - row.pushed_at < FIXED_GRACE_MS {
+                continue;
+            }
+            let urls: Vec<&str> = open.iter().map(|thread| thread.url.as_str()).collect();
+            let event = OwnerEvent {
+                id: format!("fixed:{}", row.event),
+                kind: EventKind::Feedback,
+                subject: name.clone(),
+                body: json!({
+                    "repo": row.repo,
+                    "number": row.number,
+                    "url": row.url,
+                    "branch": row.branch,
+                    "note": format!(
+                        "Review threads of {} on {} are still unresolved after your push: {}. Reply in each: resolve it once its fix is pushed, or say in it why not.",
+                        row.reviewer, row.url, urls.join(" ")
+                    ),
+                    "wakes": [{"id": format!("unresolved:{}:{}", row.event, row.reviewer), "who": row.reviewer, "trusted": true}],
+                }),
+                thread: row.thread.clone(),
+                outcome: None,
+                acted_at: None,
+                created_at: at.clone(),
+                closed_at: None,
+            };
+            match (self.deps.feedback)(&event) {
+                Ok(true) => {
+                    self.storage()
+                        .set_fixed_notice(row, "woken", None, None, &at)?;
+                    self.log(&format!(
+                        "prs: {} unresolved review threads of {} on {name}: thread {} woken",
+                        open.len(),
+                        row.reviewer,
+                        row.thread.as_deref().unwrap_or("-")
+                    ));
+                }
+                Ok(false) => {}
+                Err(error) => self.once(
+                    &format!("fixed:{}", event.id),
+                    &format!("prs: unresolved threads wake held: {error}"),
+                ),
+            }
+        }
+        Ok(())
+    }
+
+    /// The reviewer's verified email in the PR owner's organization, cached; `None` when
+    /// GitHub could not be read, to try again at the next pass.
+    async fn reviewer_email(
+        &self,
+        login: &str,
+        repo: &str,
+    ) -> Result<Option<Option<String>>, StorageError> {
+        if let Some(found) = self.storage().reviewer_slack(login)? {
+            return Ok(Some(found.email));
+        }
+        let org = repo.split('/').next().unwrap_or_default();
+        let read = self
+            .gh(&[
+                "api",
+                "graphql",
+                "-f",
+                &format!("query={EMAIL_QUERY}"),
+                "-f",
+                &format!("login={login}"),
+                "-f",
+                &format!("org={org}"),
+            ])
+            .await
+            .and_then(|output| {
+                serde_json::from_str::<Value>(&output).map_err(|error| error.to_string())
+            });
+        let value = match read {
+            Ok(value) => value,
+            Err(error) => {
+                self.once(
+                    &format!("email:{login}"),
+                    &format!("prs: cannot read the email of {login}: {error}"),
+                );
+                return Ok(None);
+            }
+        };
+        self.forget(&format!("email:{login}"));
+        let email =
+            text_at(&value, "/data/user/organizationVerifiedDomainEmails/0").map(str::to_string);
+        let found = crate::storage::db::ReviewerSlack {
+            missing: email.is_none().then(|| format!("no verified {org} email")),
+            email,
+            slack: None,
+        };
+        self.storage()
+            .save_reviewer_slack(login, &found, &iso_string((self.now)()))?;
+        Ok(Some(found.email))
     }
 
     async fn ends(
@@ -2648,6 +2863,63 @@ struct Found<'a> {
     baseline: bool,
     owner: Option<&'a ThreadRecord>,
     observed_at: i64,
+}
+
+/// One notice per human reviewer of each feedback event its fix thread just closed by
+/// pushing: the event's head is no longer the PR's.
+fn fixed_rounds(
+    changes: &EventChanges,
+    open: &[OwnerEvent],
+    search: &Search,
+    observed_at: i64,
+) -> Vec<crate::storage::db::FixedNotice> {
+    let mut rounds = Vec::new();
+    for (id, _) in &changes.closes {
+        let Some(event) = open
+            .iter()
+            .find(|event| &event.id == id && event.kind == EventKind::Feedback)
+        else {
+            continue;
+        };
+        let Some(thread) = &event.thread else {
+            continue;
+        };
+        let number = event.body["number"].as_i64().unwrap_or_default();
+        let Some(pr) = search.prs.iter().find(|pr| {
+            pr.own && pr.repo.eq_ignore_ascii_case(event.text("repo")) && pr.number == number
+        }) else {
+            continue;
+        };
+        if pr.head == event.text("head") {
+            continue;
+        }
+        let mut seen = HashSet::new();
+        for item in event.body["items"].as_array().into_iter().flatten() {
+            let who = item["who"].as_str().unwrap_or_default();
+            if who.is_empty()
+                || who == "ghost"
+                || item["bot"].as_bool() == Some(true)
+                || who.ends_with("[bot]")
+                || !seen.insert(who.to_lowercase())
+            {
+                continue;
+            }
+            rounds.push(crate::storage::db::FixedNotice {
+                repo: pr.repo.clone(),
+                number,
+                reviewer: who.to_string(),
+                event: event.id.clone(),
+                url: pr.url.clone(),
+                branch: pr.branch.clone(),
+                thread: Some(thread.clone()),
+                pushed_at: observed_at,
+                state: "waiting".to_string(),
+                email: None,
+                detail: None,
+            });
+        }
+    }
+    rounds
 }
 
 fn end(

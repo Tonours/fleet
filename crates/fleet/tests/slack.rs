@@ -6374,6 +6374,226 @@ fi
             });
         }
     }
+
+    mod fixed_notice {
+        use super::*;
+        use fleet::storage::db::FixedNotice;
+        use std::collections::BTreeMap;
+
+        const CHANNEL: &str = "CTECHPR";
+        const URL: &str = "https://github.com/o/r/pull/7";
+
+        fn users(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
+            pairs
+                .iter()
+                .map(|(login, id)| (login.to_string(), id.to_string()))
+                .collect()
+        }
+
+        fn due(rig: &Rig, email: Option<&str>) {
+            let notice = FixedNotice {
+                repo: "o/r".into(),
+                number: 7,
+                reviewer: "alice".into(),
+                event: "E1".into(),
+                url: URL.into(),
+                branch: "fix-7".into(),
+                thread: Some("T1".into()),
+                pushed_at: T0,
+                state: "waiting".into(),
+                email: None,
+                detail: None,
+            };
+            let at = iso_string(T0);
+            rig.storage
+                .record_fixed_notices(std::slice::from_ref(&notice), &at)
+                .expect("record");
+            rig.storage
+                .set_fixed_notice(&notice, "due", email, None, &at)
+                .expect("due");
+        }
+
+        fn state(rig: &Rig) -> (String, Option<String>) {
+            let row = rig
+                .storage
+                .fixed_notice("o/r", 7, "alice", "E1")
+                .expect("read")
+                .expect("row");
+            (row.state, row.detail)
+        }
+
+        fn dms(rig: &Rig) -> Vec<String> {
+            rig.sent("chat.postMessage")
+                .iter()
+                .filter(|body| body.get("thread_ts").is_none())
+                .map(|body| body["text"].as_str().unwrap_or_default().to_string())
+                .collect()
+        }
+
+        // it: replies "C'est fixé" once in the thread of the PR's #tech-pr announcement
+        #[test]
+        fn replies_once_in_the_tech_pr_thread() {
+            run(async {
+                let rig = rig_with(SlackConfig {
+                    tech_pr_channel: Some(CHANNEL.into()),
+                    users: users(&[("alice", "U0ALICE")]),
+                    ..base_config()
+                });
+                let ts = format!("{}.000001", T0 / 1000 - 10);
+                let stamp = fleet::storage::db::TechPrScan {
+                    channel: CHANNEL.into(),
+                    oldest: ts.clone(),
+                    latest: ts.clone(),
+                    cursor: String::new(),
+                    next_at: i64::MAX,
+                };
+                let message = fleet::storage::db::TechPrMessage {
+                    channel: CHANNEL.into(),
+                    ts: ts.clone(),
+                    prs: vec![("o/r".to_string(), 7)],
+                };
+                rig.storage
+                    .save_tech_pr_page(&stamp, &[message])
+                    .expect("announcement");
+                due(&rig, None);
+                rig.sweep().await;
+                rig.sweep().await;
+                let replies: Vec<Value> = rig
+                    .sent("chat.postMessage")
+                    .into_iter()
+                    .filter(|body| body.get("thread_ts").is_some())
+                    .collect();
+                assert_eq!(replies.len(), 1, "{replies:?}");
+                assert_eq!(replies[0]["channel"], CHANNEL);
+                assert_eq!(replies[0]["thread_ts"], ts.as_str());
+                assert_eq!(replies[0]["text"], "C'est fixé :white_check_mark:");
+                assert!(rig.sent("conversations.open").is_empty());
+                assert_eq!(state(&rig).0, "sent");
+                assert!(
+                    rig.log()
+                        .contains("slack: fixed notice for o/r#7 to alice: replied in tech-pr"),
+                    "{}",
+                    rig.log()
+                );
+                rig.slack.stop().await;
+            });
+        }
+
+        // it: DMs the reviewer the [slack.users] override names when the PR was not announced
+        #[test]
+        fn dms_the_reviewer_named_by_the_override_map() {
+            run(async {
+                let rig = rig_with(SlackConfig {
+                    users: users(&[("alice", "U0ALICE")]),
+                    ..base_config()
+                });
+                due(&rig, Some("alice@o.com"));
+                rig.sweep().await;
+                let opened = rig.sent("conversations.open");
+                assert_eq!(opened.len(), 1);
+                assert_eq!(opened[0]["users"], "U0ALICE");
+                assert_eq!(dms(&rig), [format!("C'est fixé sur <{URL}|r#7>")]);
+                assert!(rig.sent("users.lookupByEmail").is_empty());
+                assert!(
+                    rig.log()
+                        .contains("slack: fixed notice for o/r#7 to alice: dm"),
+                    "{}",
+                    rig.log()
+                );
+                rig.slack.stop().await;
+            });
+        }
+
+        // it: finds an unmapped reviewer by their verified email and caches the Slack id
+        #[test]
+        fn finds_the_reviewer_by_email() {
+            run(async {
+                let rig = rig_with(base_config());
+                rig.queue(
+                    "users.lookupByEmail",
+                    r#"{"ok":true,"user":{"id":"U0ALICE"}}"#,
+                    "200",
+                );
+                due(&rig, Some("alice@o.com"));
+                rig.sweep().await;
+                assert_eq!(rig.sent("conversations.open")[0]["users"], "U0ALICE");
+                assert_eq!(dms(&rig).len(), 1);
+                let cached = rig
+                    .storage
+                    .reviewer_slack("alice")
+                    .expect("read")
+                    .expect("row");
+                assert_eq!(cached.slack.as_deref(), Some("U0ALICE"));
+                rig.slack.stop().await;
+            });
+        }
+
+        // it: skips the DM, logged, when the app lacks users:read.email
+        #[test]
+        fn skips_the_dm_without_the_email_scope() {
+            run(async {
+                let rig = rig_with(base_config());
+                rig.queue(
+                    "users.lookupByEmail",
+                    r#"{"ok":false,"error":"missing_scope","needed":"users:read.email","provided":"chat:write"}"#,
+                    "200",
+                );
+                due(&rig, Some("alice@o.com"));
+                rig.sweep().await;
+                rig.sweep().await;
+                assert!(dms(&rig).is_empty());
+                assert_eq!(
+                    state(&rig),
+                    ("skipped".to_string(), Some("missing_scope".to_string()))
+                );
+                assert_eq!(
+                    rig.log()
+                        .matches("slack: fixed notice for o/r#7 to alice: skipped (missing_scope)")
+                        .count(),
+                    1,
+                    "{}",
+                    rig.log()
+                );
+                rig.slack.stop().await;
+            });
+        }
+
+        // it: holds a due notice through the quiet window and sends it after
+        #[test]
+        fn holds_the_notice_in_quiet_hours() {
+            run(async {
+                let rig = rig_with(SlackConfig {
+                    quiet: Some((60, 120)),
+                    users: users(&[("alice", "U0ALICE")]),
+                    ..base_config()
+                });
+                due(&rig, None);
+                sweep_at(&rig, day_at(1, 30)).await;
+                assert!(dms(&rig).is_empty());
+                assert_eq!(state(&rig).0, "due");
+                sweep_at(&rig, day_at(2, 0)).await;
+                assert_eq!(dms(&rig).len(), 1);
+                rig.slack.stop().await;
+            });
+        }
+
+        // it: sends nothing when fixed_notice is off
+        #[test]
+        fn sends_nothing_when_off() {
+            run(async {
+                let rig = rig_with(SlackConfig {
+                    fixed_notice: false,
+                    users: users(&[("alice", "U0ALICE")]),
+                    ..base_config()
+                });
+                due(&rig, None);
+                rig.sweep().await;
+                assert!(dms(&rig).is_empty());
+                assert_eq!(state(&rig).0, "due");
+                rig.slack.stop().await;
+            });
+        }
+    }
 }
 
 mod socket {
@@ -9467,6 +9687,7 @@ fi
             recap: None,
             orgs: Vec::new(),
             council: fleet::config::schema::CouncilSkills::default(),
+            notice: None,
         })
     }
 
@@ -14586,6 +14807,7 @@ fi
                 recap: None,
                 orgs: Vec::new(),
                 council: fleet::config::schema::CouncilSkills::default(),
+                notice: None,
             });
             APPROVAL_HANDLER.with(|handler| {
                 *handler.borrow_mut() = Some(Rc::new(move |run| {

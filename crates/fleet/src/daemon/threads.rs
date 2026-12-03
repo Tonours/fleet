@@ -7910,7 +7910,10 @@ impl Threads {
             let wake = NewWake {
                 key: format!("{id}:review-commented:{source}"),
                 rule: WakeRuleName::ReviewCommented,
-                event: format!("New feedback on {}. {REPAIR_FEEDBACK}", event.text("url")),
+                event: match event.text("note") {
+                    "" => format!("New feedback on {}. {REPAIR_FEEDBACK}", event.text("url")),
+                    note => format!("{note} {REPAIR_FEEDBACK}"),
+                },
                 cause: Some(format!("by {who}")),
                 question_id: None,
                 session_id: session_id.clone(),

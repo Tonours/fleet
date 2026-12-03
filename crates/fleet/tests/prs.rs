@@ -330,6 +330,7 @@ fn deps_into(
         recap: None,
         orgs: orgs.iter().map(ToString::to_string).collect(),
         council: CouncilSkills::default(),
+        notice: None,
     }
 }
 
@@ -3920,6 +3921,7 @@ fn own_pr_github_feedback_wakes_worker_without_watcher() {
             recap: None,
             orgs: Vec::new(),
             council: CouncilSkills::default(),
+            notice: None,
         });
         rig.thread("T1", "fix-7", ThreadState::Working);
         rig.follow("T1", 7);
@@ -4408,6 +4410,7 @@ fn conflict_start_defers_when_a_thread_takes_the_branch_during_the_start() {
             recap: None,
             orgs: Vec::new(),
             council: CouncilSkills::default(),
+            notice: None,
         });
         let error = prs.dispatch_start(&id).await.expect_err("deferred");
         assert!(
@@ -4831,4 +4834,222 @@ fn parse_search_requires_page_info_and_end_cursor_when_paginated() {
             .expect_err("missing endCursor")
             .contains("endCursor")
     );
+}
+
+mod fixed_notice {
+    use super::*;
+    use std::cell::Cell;
+    use std::collections::HashSet;
+
+    struct Notice {
+        rig: Rig,
+        clock: Rc<Cell<i64>>,
+        admitted: Rc<RefCell<Vec<OwnerEvent>>>,
+    }
+
+    /// A rig whose notices are on (`known` are the `[slack.users]` logins) or off.
+    fn notice_rig(known: Option<&[&str]>) -> Notice {
+        let mut rig = rig(&["o/r"]);
+        let clock = Rc::new(Cell::new(T0));
+        let admitted = Rc::new(RefCell::new(Vec::new()));
+        let feedback: fleet::daemon::prs::AdmitFeedback = {
+            let admitted = Rc::clone(&admitted);
+            Rc::new(move |event: &OwnerEvent| {
+                admitted.borrow_mut().push(event.clone());
+                Ok(true)
+            })
+        };
+        let now: Rc<dyn Fn() -> i64> = {
+            let clock = Rc::clone(&clock);
+            Rc::new(move || clock.get())
+        };
+        let repo = rig.repos[0].clone();
+        rig.prs = create_prs(PrsDeps {
+            notice: known.map(|known| {
+                known
+                    .iter()
+                    .map(ToString::to_string)
+                    .collect::<HashSet<_>>()
+            }),
+            ..deps_into(
+                &rig.gh,
+                &rig.storage,
+                &rig.started,
+                &rig.lines,
+                &[("p1", repo.as_str())],
+                feedback,
+                now,
+                None,
+                &[],
+            )
+        });
+        rig.thread("T1", "fix-7", ThreadState::Working);
+        rig.follow("T1", 7);
+        Notice {
+            rig,
+            clock,
+            admitted,
+        }
+    }
+
+    fn review_thread(who: &str, id: &str, resolved: bool) -> Value {
+        json!({ "isResolved": resolved, "comments": { "nodes": [inline(id, who, "rename")] } })
+    }
+
+    fn rows(rig: &Rig, state: &str) -> Vec<(String, Option<String>)> {
+        rig.storage
+            .fixed_notices(&[state])
+            .expect("notices")
+            .into_iter()
+            .map(|row| (row.reviewer, row.detail))
+            .collect()
+    }
+
+    fn notes(admitted: &RefCell<Vec<OwnerEvent>>) -> Vec<String> {
+        admitted
+            .borrow()
+            .iter()
+            .filter_map(|event| event.body["note"].as_str().map(str::to_string))
+            .collect()
+    }
+
+    // it: makes a human reviewer's notice due once the fix thread pushed and their threads are resolved, bots ignored, once
+    #[test]
+    fn makes_a_reviewers_notice_due_once_their_threads_are_resolved() {
+        run(async {
+            let Notice { rig, admitted, .. } = notice_rig(Some(&["alice"]));
+            rig.pass(&[]).await;
+            let mut seen = pr(7, 'a').by(OWNER);
+            seen.threads.push(review_thread("alice", "C1", false));
+            seen.comments.push(json!({ "id": "I1", "url": "u", "body": "lgtm?", "author": { "__typename": "Bot", "login": "helper[bot]" } }));
+            rig.pass(&[&seen]).await;
+            seen.head = "b".repeat(40);
+            rig.pass(&[&seen]).await;
+            assert_eq!(rows(&rig, "waiting"), [("alice".to_string(), None)]);
+            seen.threads[0]["isResolved"] = json!(true);
+            rig.pass(&[&seen]).await;
+            rig.pass(&[&seen]).await;
+            let due = rig.storage.fixed_notices(&["due"]).expect("due");
+            assert_eq!(due.len(), 1, "{due:?}");
+            assert_eq!(due[0].reviewer, "alice");
+            assert_eq!(due[0].thread.as_deref(), Some("T1"));
+            assert_eq!(due[0].url, "https://github.com/o/r/pull/7");
+            assert!(rows(&rig, "waiting").is_empty());
+            assert!(notes(&admitted).is_empty());
+        });
+    }
+
+    // it: a reviewer who only left a top-level review is due as soon as the fix is pushed
+    #[test]
+    fn a_top_level_review_is_due_once_the_fix_is_pushed() {
+        run(async {
+            let Notice { rig, .. } = notice_rig(Some(&["alice"]));
+            rig.pass(&[]).await;
+            let mut seen = pr(7, 'a').by(OWNER);
+            seen.reviews
+                .push(review("RV2", "alice", "COMMENTED", "rename"));
+            rig.pass(&[&seen]).await;
+            assert!(rows(&rig, "due").is_empty());
+            seen.head = "b".repeat(40);
+            rig.pass(&[&seen]).await;
+            assert_eq!(rows(&rig, "due"), [("alice".to_string(), None)]);
+        });
+    }
+
+    // it: wakes the fix thread once about the reviewer's threads still open after the grace, then gives up after days
+    #[test]
+    fn wakes_the_fix_thread_once_about_unresolved_threads() {
+        run(async {
+            let Notice {
+                rig,
+                clock,
+                admitted,
+            } = notice_rig(Some(&["alice"]));
+            rig.pass(&[]).await;
+            let mut seen = pr(7, 'a').by(OWNER);
+            seen.threads.push(review_thread("alice", "C1", false));
+            rig.pass(&[&seen]).await;
+            seen.head = "b".repeat(40);
+            rig.pass(&[&seen]).await;
+            assert!(notes(&admitted).is_empty(), "inside the grace");
+            clock.set(T0 + fleet::daemon::prs::FIXED_GRACE_MS);
+            rig.pass(&[&seen]).await;
+            rig.pass(&[&seen]).await;
+            let notes = notes(&admitted);
+            assert_eq!(notes.len(), 1, "{notes:?}");
+            assert!(
+                notes[0].contains("https://github.com/o/r/pull/7#C1"),
+                "{}",
+                notes[0]
+            );
+            let woken = admitted
+                .borrow()
+                .iter()
+                .find(|event| event.body.get("note").is_some())
+                .cloned()
+                .expect("woken");
+            assert_eq!(woken.thread.as_deref(), Some("T1"));
+            assert_eq!(rows(&rig, "woken"), [("alice".to_string(), None)]);
+            clock.set(T0 + fleet::daemon::prs::FIXED_EXPIRE_MS);
+            rig.pass(&[&seen]).await;
+            assert_eq!(
+                rows(&rig, "skipped"),
+                [("alice".to_string(), Some("threads still open".to_string()))]
+            );
+            assert!(
+                rig.lines.borrow().iter().any(|line| line
+                    == "slack: fixed notice for o/r#7 to alice: skipped (threads still open)"),
+                "{:?}",
+                rig.lines.borrow()
+            );
+        });
+    }
+
+    // it: with notices off, a resolved reviewer's notice ends unsent
+    #[test]
+    fn notices_off_end_the_round_unsent() {
+        run(async {
+            let Notice { rig, .. } = notice_rig(None);
+            rig.pass(&[]).await;
+            let mut seen = pr(7, 'a').by(OWNER);
+            seen.reviews
+                .push(review("RV2", "alice", "COMMENTED", "rename"));
+            rig.pass(&[&seen]).await;
+            seen.head = "b".repeat(40);
+            rig.pass(&[&seen]).await;
+            assert_eq!(
+                rows(&rig, "skipped"),
+                [("alice".to_string(), Some("off".to_string()))]
+            );
+        });
+    }
+
+    // it: reads a reviewer missing from [slack.users] their verified org email, once
+    #[test]
+    fn reads_the_reviewers_verified_email_once() {
+        run(async {
+            let Notice { rig, .. } = notice_rig(Some(&[]));
+            rig.pass(&[]).await;
+            let mut seen = pr(7, 'a').by(OWNER);
+            seen.reviews
+                .push(review("RV2", "alice", "COMMENTED", "rename"));
+            rig.pass(&[&seen]).await;
+            seen.head = "b".repeat(40);
+            let email = json!({
+                "argv": ["api", "graphql", "-f", format!("query={}", fleet::daemon::prs::EMAIL_QUERY), "-f", "login=alice", "-f", "org=o"],
+                "stdout": json!({"data":{"user":{"organizationVerifiedDomainEmails":["alice@o.com"]}}}).to_string(),
+            });
+            rig.gh.set(&json!({ "routes": [email, { "argv": ["api", "graphql"], "stdout": search(&[&seen], None) }] }));
+            rig.prs.pass().await.expect("pass");
+            let due = rig.storage.fixed_notices(&["due"]).expect("due");
+            assert_eq!(due.len(), 1);
+            assert_eq!(due[0].email.as_deref(), Some("alice@o.com"));
+            let cached = rig
+                .storage
+                .reviewer_slack("Alice")
+                .expect("read")
+                .expect("row");
+            assert_eq!(cached.email.as_deref(), Some("alice@o.com"));
+        });
+    }
 }

@@ -299,6 +299,7 @@ fn prs(gh: &FakeGh, storage: &Rc<Storage>, lines: &Rc<RefCell<Vec<String>>>) -> 
         recap: None,
         orgs: Vec::new(),
         council: fleet::config::schema::CouncilSkills::default(),
+        notice: None,
     })
 }
 

@@ -4698,3 +4698,208 @@ fn stores_the_done_condition_and_puts_it_in_the_launch_prompt() {
         }
     });
 }
+
+fn kept_never_worked() -> Resolved {
+    Resolved {
+        resolution: ThreadResolution::Owner,
+        head: None,
+        kept: Some("worktree kept: handoff note missing or unreadable".into()),
+    }
+}
+
+fn resolve_kept(env: &Env, result: &ThreadStartResult) {
+    env.end_session(
+        result.session.as_deref().expect("pane"),
+        SessionOutcome::Ended,
+    );
+    env.storage
+        .resolve_thread(&result.thread, &kept_never_worked())
+        .expect("resolve")
+        .expect("resolved");
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn frees_the_slug_of_a_kept_worktree_that_never_worked() {
+    run(async {
+        let repo = repos();
+        let spec = project_with(|spec| spec.repos = vec![repo.clone.clone()]);
+        let env = setup(vec![spec.clone()]);
+        let idle = started(&env, &params(&[])).await;
+        resolve_kept(&env, &idle);
+        let again = started(&env, &params(&[])).await;
+        assert_ne!(again.thread, idle.thread);
+        assert!(!Path::new(&thread_dir(&spec.dir, &idle.thread)).exists());
+        assert_eq!(env.thread(&idle.thread).kept, None);
+    });
+}
+
+#[test]
+fn keeps_the_slug_of_a_kept_worktree_that_holds_work() {
+    run(async {
+        let repo = repos();
+        let spec = project_with(|spec| spec.repos = vec![repo.clone.clone()]);
+        let env = setup(vec![spec.clone()]);
+        let first = started(&env, &params(&[])).await;
+        let dir = thread_dir(&spec.dir, &first.thread);
+        fs::write(Path::new(&dir).join("work"), "w").expect("write");
+        resolve_kept(&env, &first);
+        let held = format!(
+            "RefusedError: thread start refused: p1/fix-login is held by resolved thread {} (worktree kept: handoff note missing or unreadable): start it under another slug",
+            first.thread
+        );
+        assert_eq!(refused(&env, &owner(), &params(&[])).await, held);
+        git(&dir, &["add", "work"]);
+        git(&dir, &["commit", "--quiet", "-m", "work"]);
+        assert_eq!(refused(&env, &owner(), &params(&[])).await, held);
+        assert!(Path::new(&dir).join("work").exists());
+        assert_eq!(
+            env.thread(&first.thread).kept.as_deref(),
+            Some("worktree kept: handoff note missing or unreadable")
+        );
+    });
+}
+
+#[test]
+fn resumes_an_existing_branch_and_refuses_one_another_checkout_holds() {
+    run(async {
+        let repo = repos();
+        let gh = fake_gh();
+        let spec = project_with(|spec| spec.repos = vec![repo.clone.clone()]);
+        let binary = gh.binary.to_string_lossy().into_owned();
+        let env = setup_with(vec![spec.clone()], |deps| deps.gh = Some(binary));
+        let branch = "feat/eng-5-resume";
+        let mine = format!("{}/mine", repo.clone);
+        git(
+            &repo.clone,
+            &["worktree", "add", "--quiet", "-b", branch, &mine],
+        );
+        fs::write(Path::new(&mine).join("prior"), "p").expect("write");
+        git(&mine, &["add", "prior"]);
+        git(&mine, &["commit", "--quiet", "-m", "prior"]);
+        let prior = git(&mine, &["rev-parse", "HEAD"]);
+        let on = |slug: &str| params(&[("slug", json!(slug)), ("branch", json!(branch))]);
+        let before = env.storage.live_threads(None, 100).expect("live").total;
+        assert_eq!(
+            refused(&env, &owner(), &on("a")).await,
+            format!(
+                "Error: branch {branch} is checked out at {mine} (not a fleet thread): finish or remove that worktree first, or start with another --branch"
+            )
+        );
+        assert_eq!(
+            env.storage.live_threads(None, 100).expect("live").total,
+            before
+        );
+        git(&repo.clone, &["worktree", "remove", &mine]);
+        git(&repo.clone, &["checkout", "--quiet", branch]);
+        assert_eq!(
+            refused(&env, &owner(), &on("a")).await,
+            format!(
+                "Error: branch {branch} is checked out at {} (the repo's own checkout): switch it to another branch first, or start with another --branch",
+                repo.clone
+            )
+        );
+        git(&repo.clone, &["checkout", "--quiet", "main"]);
+        let first = started(&env, &on("a")).await;
+        let dir = thread_dir(&spec.dir, &first.thread);
+        assert_eq!(git(&dir, &["rev-parse", "HEAD"]), prior);
+        assert_eq!(git(&dir, &["rev-parse", "--abbrev-ref", "HEAD"]), branch);
+        assert!(env.log().contains(&format!(
+            "thread {}: resuming the existing branch {branch}",
+            first.thread
+        )));
+        assert_eq!(
+            refused(&env, &owner(), &on("b")).await,
+            format!(
+                "Error: branch {branch} is checked out by thread p1/a ({}) at {dir}: resolve that thread first, or start with another --branch",
+                first.thread
+            )
+        );
+    });
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn reclaims_an_existing_branch_from_a_resolved_thread() {
+    run(async {
+        let repo = repos();
+        let gh = fake_gh();
+        let spec = project_with(|spec| spec.repos = vec![repo.clone.clone()]);
+        let binary = gh.binary.to_string_lossy().into_owned();
+        let env = setup_with(vec![spec.clone()], |deps| deps.gh = Some(binary));
+        let branch = "feat/eng-5-resume";
+        let on = |slug: &str| params(&[("slug", json!(slug)), ("branch", json!(branch))]);
+        let first = started(&env, &on("a")).await;
+        let dir = thread_dir(&spec.dir, &first.thread);
+        fs::write(Path::new(&dir).join("prior"), "p").expect("write");
+        git(&dir, &["add", "prior"]);
+        git(&dir, &["commit", "--quiet", "-m", "prior"]);
+        let prior = git(&dir, &["rev-parse", "HEAD"]);
+        resolve_kept(&env, &first);
+        let second = started(&env, &on("b")).await;
+        assert!(!Path::new(&dir).exists());
+        assert_eq!(
+            git(
+                &thread_dir(&spec.dir, &second.thread),
+                &["rev-parse", "HEAD"]
+            ),
+            prior
+        );
+        assert_eq!(env.thread(&first.thread).kept, None);
+    });
+}
+
+#[test]
+fn rolls_back_what_a_failed_placement_made_and_keeps_an_older_branch() {
+    run(async {
+        let repo = repos();
+        let gh = fake_gh();
+        let spec = project_with(|spec| spec.repos = vec![repo.clone.clone()]);
+        let binary = gh.binary.to_string_lossy().into_owned();
+        let control = support::keep_dir();
+        let git_binary = format!("{control}/git");
+        fs::write(
+            &git_binary,
+            format!(
+                r#"#!/bin/sh
+case " $* " in
+    *" worktree add "*)
+        if [ -f '{control}/fail' ]; then
+            {GIT} "$@" >/dev/null 2>&1
+            echo 'fatal: placement broke' >&2
+            exit 1
+        fi
+        ;;
+esac
+exec {GIT} "$@"
+"#
+            ),
+        )
+        .unwrap();
+        fs::set_permissions(&git_binary, fs::Permissions::from_mode(0o700)).unwrap();
+        let env = setup_with(vec![spec.clone()], |deps| {
+            deps.gh = Some(binary);
+            deps.git = git_binary;
+        });
+        let branch = "feat/eng-6-retry";
+        let on = |slug: &str| params(&[("slug", json!(slug)), ("branch", json!(branch))]);
+        let worktrees = || git(&repo.clone, &["worktree", "list"]).split('\n').count();
+        fs::write(format!("{control}/fail"), "").expect("fail");
+        let failed = refused(&env, &owner(), &on("a")).await;
+        assert!(
+            failed.contains("cannot create the worktree: ")
+                && failed.ends_with("fatal: placement broke"),
+            "{failed}"
+        );
+        assert_eq!(git(&repo.clone, &["branch", "--list", branch]), "");
+        assert_eq!(worktrees(), 1);
+        git(&repo.clone, &["branch", branch, "main"]);
+        let again = refused(&env, &owner(), &on("b")).await;
+        assert!(again.starts_with("ThreadFailed: "), "{again}");
+        assert_ne!(git(&repo.clone, &["branch", "--list", branch]), "");
+        assert_eq!(worktrees(), 1);
+        fs::remove_file(format!("{control}/fail")).expect("heal");
+        let healed = started(&env, &on("c")).await;
+        assert_eq!(healed.branch.as_deref(), Some(branch));
+    });
+}

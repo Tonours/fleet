@@ -2079,7 +2079,7 @@ fn an_own_pr_with_a_marker_gets_the_record_comment_and_no_approval() {
     });
 }
 
-// it: a configured verify-fixes skill is step 3 and gates the approval
+// it: a configured verify-fixes skill is step 3, resolves the account's closed threads and gates the approval
 #[test]
 fn a_council_with_verify_fixes_runs_it_and_requires_no_finding_left_open() {
     run(async {
@@ -2087,12 +2087,22 @@ fn a_council_with_verify_fixes_runs_it_and_requires_no_finding_left_open() {
         for part in [
             "3. If the PR had a validator review before this run",
             "then run `/verify-fixes https://github.com/o/r/pull/7` from `repo`.",
+            "When it ran, resolve on GitHub each review thread it reported closed at",
+            "whose first comment was written by the account `gh api user -q .login` names",
+            "`gh api graphql -f query='query{repository(owner:\"o\",name:\"r\"){pullRequest(number:7){reviewThreads(first:100){nodes{id isResolved comments(first:1){nodes{author{login} path body}}}}}}}'`",
+            "approving it under the rule below, and resolving the review threads the step below names: do not ask for it.",
+            "`gh api graphql -f query='mutation($id:ID!){resolveReviewThread(input:{threadId:$id}){thread{isResolved}}}' -f id=<thread id>`",
+            "Leave every other thread open: another account's, one /verify-fixes reopened, accepted or declined",
+            "Say in your report how many threads you resolved.",
             "; /verify-fixes, when it ran, left no finding open.",
             "4. Approve only when",
             "5. Write your detailed report",
         ] {
             assert!(task.contains(part), "{part}");
         }
+        assert!(task.contains(&format!(
+            "reported closed at {HEAD} that is still unresolved"
+        )));
     });
 }
 
@@ -2106,6 +2116,8 @@ fn a_council_without_verify_fixes_has_no_step_for_it_and_stays_numbered() {
             "when it ran",
             "left no finding open",
             "If the PR had a validator review",
+            "resolveReviewThread",
+            "resolving the review threads",
             "5. ",
         ] {
             assert!(!task.contains(part), "{part}");

@@ -2313,6 +2313,121 @@ fn trips_on_the_6th_wake_of_the_same_failing_checks_not_before_holds_it_once_log
     });
 }
 
+fn bob_reviews(ids: &[&str]) -> Vec<(&'static str, Value)> {
+    vec![
+        ("url", json!("https://github.com/o/r/pull/7")),
+        (
+            "reviews",
+            Value::Array(ids.iter().map(|id| review_json(id, &[])).collect()),
+        ),
+    ]
+}
+
+#[test]
+fn holds_a_reviewers_relaunch_at_the_same_head_and_asks_at_once_then_admits_it_after_continue() {
+    run(async {
+        let t = setup();
+        t.sleeping();
+        cycle(&t, &"1".repeat(40), &bob_reviews(&["r1"])).await;
+        assert_eq!(t.panes.start_count(), 1);
+        assert!(breakers(&t).is_empty());
+        cycle(&t, &"1".repeat(40), &bob_reviews(&["r1", "r2"])).await;
+        assert_eq!(t.panes.start_count(), 1);
+        assert!(
+            t.env
+                .storage
+                .wake("t1:review-commented:r2")
+                .expect("wake")
+                .is_none()
+        );
+        let all = breakers(&t);
+        assert_eq!(all.len(), 1);
+        assert_eq!(
+            all[0].text,
+            "bob relaunched on PR #7 with no new commit since the last answer (thread t1), continue?"
+        );
+        assert_eq!(all[0].status, QuestionStatus::Open);
+        answer(&t, &all[0].id.clone(), Some("continue")).await;
+        cycle(&t, &"1".repeat(40), &bob_reviews(&["r1", "r2", "r3"])).await;
+        assert_eq!(t.panes.start_count(), 2);
+        assert!(
+            t.env
+                .storage
+                .wake("t1:review-commented:r3")
+                .expect("wake")
+                .is_some()
+        );
+    });
+}
+
+#[test]
+fn asks_on_a_reviewers_relaunch_after_an_answer_with_no_push_but_not_while_the_answer_still_runs() {
+    run(async {
+        let t = setup();
+        t.kept();
+        follow_review_pr(&t);
+        let review = |id: &str, review: &str| {
+            let mut event = feedback_event();
+            event.id = id.into();
+            event.body["head"] = json!("1".repeat(40));
+            event.body["wakes"] = json!([{"id": review, "who": "reviewer", "trusted": true}]);
+            event
+        };
+        t.set_state("t1", ThreadState::Working, Some("k1"));
+        t.panes.set_status(IDLE);
+        assert!(
+            t.env
+                .threads
+                .admit_pr_feedback(&review("f1", "PRR_1"))
+                .unwrap()
+        );
+        t.sweep().await;
+        assert_eq!(t.pending_count(), 0);
+        t.panes.set_status(WORKING);
+        assert!(
+            t.env
+                .threads
+                .admit_pr_feedback(&review("f2", "PRR_2"))
+                .unwrap()
+        );
+        assert!(breakers(&t).is_empty());
+        assert_eq!(t.pending_count(), 1);
+        t.panes.set_status(IDLE);
+        t.sweep().await;
+        assert_eq!(t.pending_count(), 0);
+        t.set_state("t1", ThreadState::Sleeping, None);
+        assert!(
+            !t.env
+                .threads
+                .admit_pr_feedback(&review("f3", "PRR_3"))
+                .unwrap()
+        );
+        assert_eq!(t.pending_count(), 0);
+        let all = breakers(&t);
+        assert_eq!(all.len(), 1);
+        assert_eq!(
+            all[0].text,
+            "reviewer relaunched on PR #7 with no new commit since the last answer (thread t1), continue?"
+        );
+    });
+}
+
+#[test]
+fn admits_a_reviewers_wake_once_a_push_changed_the_pr_head_and_the_ci_limit_is_untouched() {
+    run(async {
+        let t = setup();
+        t.sleeping();
+        cycle(&t, &"1".repeat(40), &bob_reviews(&["r1"])).await;
+        cycle(&t, &"2".repeat(40), &bob_reviews(&["r1", "r2"])).await;
+        assert_eq!(t.panes.start_count(), 2);
+        assert!(breakers(&t).is_empty());
+        let red = failing(&[lint_json()]);
+        cycle(&t, &"2".repeat(40), &red).await;
+        cycle(&t, &"2".repeat(40), &red).await;
+        assert!(breakers(&t).is_empty());
+    });
+}
+
 // it: selects the breaker question for Slack once it is escalated, not before
 #[test]
 fn selects_the_breaker_question_for_slack_once_it_is_escalated_not_before() {
@@ -2418,7 +2533,7 @@ fn counts_a_different_failure_as_progress_each_reviewers_reviews_apart_one_hando
             ]
         };
         cycle(&u, &"1".repeat(40), &reviews(&["r1", "r2", "r3"])).await;
-        cycle(&u, &"1".repeat(40), &reviews(&["r4", "r5", "r6"])).await;
+        cycle(&u, &"2".repeat(40), &reviews(&["r4", "r5", "r6"])).await;
         assert_eq!(
             u.env
                 .storage
@@ -2428,10 +2543,10 @@ fn counts_a_different_failure_as_progress_each_reviewers_reviews_apart_one_hando
             6
         );
         assert!(breakers(&u).is_empty());
-        cycle(&u, &"1".repeat(40), &reviews(&["r10"])).await;
-        cycle(&u, &"1".repeat(40), &reviews(&["r11"])).await;
+        cycle(&u, &"3".repeat(40), &reviews(&["r10"])).await;
+        cycle(&u, &"4".repeat(40), &reviews(&["r11"])).await;
         // The fifth handoff takes both reviews: the second joins it for free.
-        cycle(&u, &"1".repeat(40), &reviews(&["r12", "r12b"])).await;
+        cycle(&u, &"5".repeat(40), &reviews(&["r12", "r12b"])).await;
         assert!(
             u.env
                 .storage
@@ -2440,7 +2555,7 @@ fn counts_a_different_failure_as_progress_each_reviewers_reviews_apart_one_hando
                 .is_some()
         );
         assert!(breakers(&u).is_empty());
-        cycle(&u, &"1".repeat(40), &reviews(&["r13"])).await;
+        cycle(&u, &"6".repeat(40), &reviews(&["r13"])).await;
         assert!(
             u.env
                 .storage

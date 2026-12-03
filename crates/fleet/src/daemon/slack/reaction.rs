@@ -149,32 +149,44 @@ impl Slack {
             created_at: iso_string((self.now)()),
         };
         let root = thread.as_deref().unwrap_or(ts);
+        let targets: Vec<&str> = std::iter::once(ts)
+            .chain((root != ts).then_some(root))
+            .collect();
+        // The bot's :eyes: goes on before the owner's comes off and before the
+        // start, so the message never shows no reviewer while it runs.
+        for target in &targets {
+            self.enqueue(Request::React {
+                channel: channel.to_string(),
+                ts: target.to_string(),
+                name: "eyes",
+            });
+        }
         self.enqueue(Request::OwnerUnreact {
             channel: channel.to_string(),
             ts: ts.to_string(),
         });
         match self.start_from("review", &row, root).await {
-            Ok(started) => {
-                self.reply_plain(channel, root, &format!("Started {started}"), None);
-                for target in std::iter::once(ts).chain((root != ts).then_some(root)) {
-                    self.enqueue(Request::React {
+            Ok(started) => self.reply_plain(channel, root, &format!("Started {started}"), None),
+            Err(error) => {
+                for target in &targets {
+                    self.enqueue(Request::Unreact {
                         channel: channel.to_string(),
                         ts: target.to_string(),
                         name: "eyes",
                     });
                 }
+                self.reply_plain(
+                    channel,
+                    root,
+                    &format!("Not started: {error}"),
+                    Some(Ack {
+                        channel: channel.to_string(),
+                        ts: ts.to_string(),
+                        ok: false,
+                        status: false,
+                    }),
+                )
             }
-            Err(error) => self.reply_plain(
-                channel,
-                root,
-                &format!("Not started: {error}"),
-                Some(Ack {
-                    channel: channel.to_string(),
-                    ts: ts.to_string(),
-                    ok: false,
-                    status: false,
-                }),
-            ),
         }
         Ok(())
     }

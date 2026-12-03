@@ -13789,7 +13789,54 @@ esac
                 rig.reacted_in("C9")
                     .contains(&("5.0".to_string(), "eyes".to_string()))
             );
+            let calls = call_urls(&rig);
+            let bot_eyes = calls
+                .iter()
+                .position(|(url, user)| url.ends_with("/reactions.add") && !user)
+                .unwrap();
+            let owner_off = calls
+                .iter()
+                .position(|(url, user)| url.ends_with("/reactions.remove") && *user)
+                .unwrap();
+            assert!(bot_eyes < owner_off, "{calls:?}");
             assert!(!rig.log().contains(USER_TOKEN));
+            rig.slack.stop().await;
+        });
+    }
+
+    fn call_urls(rig: &Rig) -> Vec<(String, bool)> {
+        (1..=rig.calls())
+            .map(|n| rig.fake.read(&format!("call.{n}")))
+            .map(|call| {
+                (
+                    super::config_value(&call, "url")[0].clone(),
+                    call.contains(USER_TOKEN),
+                )
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_refused_review_takes_the_bot_eyes_back_and_marks_the_message() {
+        run(async {
+            let rig = eyes_rig(true);
+            REFUSE_REVIEW.with(|refuse| refuse.set(Some(7)));
+            pr_message(&rig, LINK);
+            rig.send(reaction("U0OWNER", "eyes", "C9", "5.0", FRESH))
+                .await;
+            assert!(starts().is_empty());
+            assert!(
+                rig.reacted_in("C9")
+                    .contains(&("5.0".to_string(), "eyes".to_string()))
+            );
+            assert!(rig.sent("reactions.remove").iter().any(|body| {
+                body["channel"] == "C9" && body["timestamp"] == "5.0" && body["name"] == "eyes"
+            }));
+            assert_eq!(owner_removals(&rig).len(), 1);
+            assert!(
+                rig.reacted_in("C9")
+                    .contains(&("5.0".to_string(), "x".to_string()))
+            );
             rig.slack.stop().await;
         });
     }

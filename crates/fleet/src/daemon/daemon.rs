@@ -2737,6 +2737,16 @@ pub async fn start_daemon(options: DaemonOptions) -> Result<Daemon, StartupError
     }
     {
         let threads = Rc::clone(&threads);
+        methods.insert(
+            "thread-sleep".into(),
+            async_method(Access::Owner, move |params, _| {
+                let threads = Rc::clone(&threads);
+                async move { threads.sleep_owner(params.as_ref()).await }
+            }),
+        );
+    }
+    {
+        let threads = Rc::clone(&threads);
         let storage = Rc::clone(&storage);
         methods.insert(
             "thread-prune".into(),

@@ -629,11 +629,18 @@ test('the window takes the keyboard, closes on Esc and shows the bound shortcut'
   assert.deepEqual(w.closed, []);
   key({ key: 'escape' }, w.cx);
   assert.deepEqual(w.closed, ['o1']);
+  w.timers.find(([ms]) => ms === 600)[1]();
+  assert.equal(w.handle.focused, 2, 'it takes the keyboard again once the window is drawn');
+  find(w.tree(), 'window').attrs.on_mouse_down[1]({}, w.cx);
+  find(w.tree(), 'tab-prs').attrs.on_mouse_down[1]({}, w.cx);
+  assert.equal(w.handle.focused, 4, 'a press anywhere gives the keyboard back to the window');
+  w.press('window-close');
+  assert.deepEqual(w.closed, ['o1', 'o1']);
 });
 
 test('a press on a control of the window does not drag it', async () => {
   const w = await openWindow(asks(question()));
-  for (const id of ['tab-prs', 'option-q1-yes', 'send-q1', 'reply-q1']) {
+  for (const id of ['tab-prs', 'option-q1-yes', 'send-q1', 'reply-q1', 'window-close']) {
     let stopped = 0;
     find(w.tree(), id).attrs.on_mouse_down[1]({}, { stop_propagation: () => stopped++ });
     assert.equal(stopped, 1, id);
@@ -749,6 +756,68 @@ test('the work tab folds projects and focuses a thread that has a live local ter
   w.press('thread-t1');
   assert.deepEqual(w.commands, [['pane.focus', { terminal: '4' }]]);
   assert.deepEqual(w.closed, []);
+});
+
+const workBoard = (...members) => data([{ stage: 'progress', topics: [topic('x', '', members.map(([id, state]) => ({ id, project: 'web', slug: id, stage: 'progress', state, fact: 'Working' })))] }]);
+async function workWindow(board, host) {
+  const w = await openWindow(board, host);
+  w.press('tab-work');
+  w.press('work:web');
+  return w;
+}
+
+test('a click on a sleeping thread wakes it with an owner steer, then focuses its terminal', async () => {
+  const terminals = [];
+  const w = await workWindow(workBoard(['t1', 'sleeping'], ['t2', 'blocked']), { terminals });
+  assert.match(text(find(w.tree(), 'thread-t1')), /en sleep/);
+  assert.equal(find(w.tree(), 'thread-t2').attrs.on_click, undefined, 'neither live nor asleep');
+  w.press('thread-t1');
+  assert.match(text(find(w.tree(), 'thread-t1')), /réveil…/);
+  assert.equal(find(w.tree(), 'thread-t1').attrs.on_click, undefined, 'one wake at a time');
+  terminals.push({ address: '5', state: 'live', labels: { 'fleet.thread': 't1' } });
+  await w.flush();
+  assert.deepEqual(w.verbs(), [['thread', 'steer', 't1', '--request', 'The owner reopened this thread from the Fleet window: give your status in one line, then wait.']]);
+  assert.deepEqual(w.commands, [['pane.focus', { terminal: '5' }]]);
+});
+
+test('a wake that fleet refuses or that brings no terminal says so on the thread', async () => {
+  const w = await workWindow(workBoard(['t1', 'sleeping']));
+  w.state.result = { code: 1, stdout: '', stderr: 'only active threads receive steering' };
+  w.press('thread-t1');
+  await w.flush();
+  assert.match(text(find(w.tree(), 'problem-t1')), /only active threads receive steering/);
+  w.state.result = { code: 0, stdout: '', stderr: '' };
+  w.press('thread-t1');
+  const late = w.flush();
+  await turn();
+  w.context.Date.now = () => Infinity;
+  await late;
+  assert.match(text(find(w.tree(), 'problem-t1')), /Pas de terminal après 90 s/);
+  assert.deepEqual(w.commands, []);
+});
+
+test('a hovered thread is put to sleep or closed as done or abandoned after a second click', async () => {
+  const terminals = [{ address: '4', state: 'live', labels: { 'fleet.thread': 't1' } }];
+  const w = await workWindow(workBoard(['t1', 'working'], ['t2', 'sleeping']), { terminals });
+  assert.equal(find(w.tree(), 'resolve-t1'), undefined, 'tools show on hover');
+  const hover = (id, on) => find(w.tree(), `thread-${id}`).attrs.on_hover[0](on, w.cx);
+  hover('t2', true);
+  assert.equal(find(w.tree(), 'sleep-t2'), undefined, 'a sleeping thread has nothing to put to sleep');
+  hover('t2', false);
+  hover('t1', true);
+  let stopped = 0;
+  find(w.tree(), 'sleep-t1').attrs.on_click[0]({}, { ...w.cx, stop_propagation: () => stopped++ });
+  await w.flush();
+  assert.equal(stopped, 1, 'the row under it is not focused');
+  assert.deepEqual(w.commands, []);
+  w.press('resolve-t1');
+  hover('t1', false);
+  assert.equal(find(w.tree(), 'resolve-t1'), undefined);
+  assert.match(text(find(w.tree(), 'thread-t1')), /Terminé.*Abandonné/);
+  w.press('resolve-t1-abandoned');
+  await w.flush();
+  assert.equal(find(w.tree(), 'resolve-t1-done'), undefined, 'the choice goes with the action');
+  assert.deepEqual(w.verbs(), [['thread', 'sleep', 't1'], ['thread', 'resolve', 't1', '--reason', 'abandoned']]);
 });
 
 test('the window says when the board cannot be read or is old', async () => {

@@ -32,7 +32,7 @@ The daemon identifies the caller from its process, never from an argument. Anyth
 | A thread's controllers | `thread follow`, `thread handback`, `job stop` for that thread |
 | Owner, the interlocutor, and the coordinator or specialist that queued the item | `queue remove` |
 | Owner, and the caller that set the follow-up | `followup cancel` |
-| Owner or the interlocutor's exchange pane | `review`, `thread prune`; `thread steer` also takes the chief's one-shot for your own Slack message, and the specialist or coordinator that controls the thread |
+| Owner or the interlocutor's exchange pane | `review`, `thread prune`, `thread sleep`; `thread steer` also takes the chief's one-shot for your own Slack message, and the specialist or coordinator that controls the thread |
 | OS owner outside Fleet panes | `run`, `mode <name>`, `schedule edit`, `automation acknowledge`, `ahead list`, `ahead show`, `ahead cancel`, `ahead retry`, `ahead publish`; the independent `watchdog` process uses owner-only observation methods |
 | Sessions | `ask`, `answer`, `question`, `withdraw-question`, `note`, `answer-worker`, `propose`, `remember`, `ask thread`, `thread done` |
 
@@ -375,6 +375,10 @@ A run inspects at most 50 resolved rows, within a 30-second assessment budget, a
 Ends a thread: closes its session, removes its worktree when nothing would be lost, withdraws its open questions. `--no-report` lets a discussion end without a report, and is ignored on any other thread. `--reason done|superseded|abandoned|moot` records why you ended it (shown as `resolveReason` in `fleet context --thread`); any other value is refused, and without it nothing is recorded. `<thread>` is an id, `<project>/<slug>` or a slug. A thread already resolved with nothing kept answers `"already": true` and changes nothing but a given `--reason`. A thread busy in another step is waited for up to 30 s, as by `thread handover`. You, the interlocutor, the specialist that started the thread or its coordinator run it; any other specialist or coordinator is refused. See [Threads](threads.md#resolve).
 
 ## Owner, the interlocutor's exchange, a specialist or a coordinator thread
+
+### fleet thread sleep \<thread\>
+
+Puts a `working` thread to sleep now, PR or not: closes its session and pane, keeps its worktree, and logs `thread <id> sleeping: the owner put it to sleep`. Its pane must be `idle` or `done`, with no open question, undelivered answer or pending wake; otherwise it answers `thread <id> stays awake: <why>` and changes nothing. A thread already sleeping answers its state; any other state, a thread with no open pane or one on another host is refused. Without a PR nothing wakes it on a schedule: a [`thread steer`](#steer-a-thread-or-stop-a-job), an answer or a wake rule does. See [Sleep and wake](threads.md#sleep-and-wake).
 
 ### fleet thread start
 

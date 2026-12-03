@@ -89,11 +89,11 @@ The window opens from the bar, from **Fleet** in the command palette, or from a 
 { "global": { "cmd-shift-f": "mod.open:fleet" } }
 ```
 
-On Linux `ctrl-shift-f` is the app's terminal search, so pick another key. The window shows the bound key; the same key closes it, and so does Esc while it has the keyboard. Its tabs:
+On Linux `ctrl-shift-f` is the app's terminal search, so pick another key. The window shows the bound key; the same key closes it, and so do Esc and its **✕**. It takes the keyboard when it opens and on every press inside it. Its tabs:
 
 - **À toi**: questions, with their options and a reply field; proposals, with the exact arguments, **Approuver** and **Rejeter** (then a reason); your flagged PRs; the reviews requested from you (the 50 oldest); then everything else that waits, each with its command. A reply carries the `seen` token of the question as it read when you began to type, so Fleet refuses it if the question changed since; edit the reply to send it to the new text. A question or proposal the feed cannot show exactly has no button, only its command.
 - **PR**: the reviews requested from you and your open PRs by next action, a red dot on those that wait on you. A click opens the PR.
-- **Chantiers**: the live threads by project, folded at first. A click on a thread focuses its terminal, when a local one is live.
+- **Chantiers**: the live threads by project, folded at first. A click on a thread focuses its terminal, when a local one is live. A click on a sleeping thread wakes it with a `fleet thread steer` asking for its status, then focuses its terminal once it is live (`réveil…` meanwhile; after 90 s without one, the row says so). On hover, a row shows **Mettre en sleep** (a working thread with a local terminal: `fleet thread sleep`) and **Clore**, which asks **Terminé** or **Abandonné** before it runs `fleet thread resolve --reason done|abandoned`.
 
 Anything the board left out of a list is counted as `autres dans fleet topo`. A refused action shows its error on the item.
 
@@ -101,7 +101,7 @@ The spaces list groups the spaces as Fleet sees them: **Fleet** for agents witho
 
 The grouping is visual: the app's space order is unchanged, so dragging spaces stays in the shipped list. Every copy reads `fleet topo --json` every 5 s, sharing one read between copies, and names unnamed spaces and tabs after their Fleet labels. When a proposal, an unknown effect or a trust need appears, the app toasts it once: the toast says to run `fleet topo` and to act with `fleet approve`, `reject` or `settle`, and gives each trust need its step, `cd <repo> && claude`, accepted once. `pane.go` reaches the list (`"focusable": true`); of the bound keys it answers only `fleet.focus`.
 
-Decisions are taken in the window, on the CLI ([`fleet control`](control.md), [`fleet topo`](cli.md), `fleet answer-question`, `fleet approve`, `fleet reject`, `fleet settle`) or in Slack. The window runs `answer-question`, `approve` and `reject`; unknown effects, trust needs and blocked panes are settled on the CLI. Pause, resume, fresh chief, restart and update are `fleet pause`, `fleet resume`, `fleet fresh`, `fleet restart` and `fleet-service update`.
+Decisions are taken in the window, on the CLI ([`fleet control`](control.md), [`fleet topo`](cli.md), `fleet answer-question`, `fleet approve`, `fleet reject`, `fleet settle`) or in Slack. The window runs `answer-question`, `approve`, `reject`, `thread steer`, `thread sleep` and `thread resolve`; unknown effects, trust needs and blocked panes are settled on the CLI. Pause, resume, fresh chief, restart and update are `fleet pause`, `fleet resume`, `fleet fresh`, `fleet restart` and `fleet-service update`.
 
 The icons come from [Lucide](https://lucide.dev) (ISC, `app/mods/fleet/LICENSE.icons`).
 

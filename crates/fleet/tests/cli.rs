@@ -908,6 +908,8 @@ fn rejects_bad_usage_with_exit_2_before_connecting() {
             vec!["thread", "cost"],
             vec!["thread", "cost", "t1", "extra"],
             vec!["thread", "cost", "t1", "--no-report"],
+            vec!["thread", "sleep"],
+            vec!["thread", "sleep", "t1", "--no-report"],
             vec!["thread", "done", "t1"],
             vec!["thread", "done", "--no-report"],
             vec![
@@ -1736,6 +1738,10 @@ fn parses_follow_handback_steer_stop_and_recall_and_refuses_conflicting_selector
             (
                 vec!["thread", "cost", "t1"],
                 json!({"method":"thread-cost","params":{"id":"t1"}}),
+            ),
+            (
+                vec!["thread", "sleep", "t1"],
+                json!({"method":"thread-sleep","params":{"id":"t1"}}),
             ),
             (
                 vec!["thread", "steer", "t1", "--request", "Change direction"],

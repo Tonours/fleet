@@ -1347,3 +1347,94 @@ fn sleeps_a_started_thread_once_idle_with_its_open_pr_at_its_branch_head_closes_
         daemon.stop().await.expect("stop");
     });
 }
+
+#[test]
+fn the_owner_puts_a_resting_thread_without_a_pr_to_sleep_and_its_pane_closes() {
+    run(async {
+        let t = setup();
+        t.thread("t1", None, true);
+        let slept = t
+            .env
+            .threads
+            .sleep_owner(Some(&json!({ "id": "t1" })))
+            .await
+            .expect("sleep");
+        assert_eq!(slept, json!({ "id": "t1", "state": "sleeping" }));
+        assert_eq!(t.state(), ThreadState::Sleeping);
+        assert_eq!(t.panes.ended(), vec!["s-t1"]);
+        assert_eq!(
+            t.log(),
+            vec!["thread t1 sleeping: the owner put it to sleep"]
+        );
+        let again = t
+            .env
+            .threads
+            .sleep_owner(Some(&json!({ "id": "t1" })))
+            .await
+            .expect("sleep again");
+        assert_eq!(again, json!({ "id": "t1", "state": "sleeping" }));
+        assert_eq!(t.panes.ended(), vec!["s-t1"]);
+    });
+}
+
+#[test]
+fn the_owner_cannot_put_a_working_asking_or_woken_thread_to_sleep() {
+    run(async {
+        let refused = |t: &T| {
+            let threads = Rc::clone(&t.env.threads);
+            async move {
+                threads
+                    .sleep_owner(Some(&json!({ "id": "t1" })))
+                    .await
+                    .expect_err("refused")
+                    .message()
+                    .to_string()
+            }
+        };
+        let t = setup();
+        t.t1();
+        t.panes.set_status(WORKING);
+        assert_eq!(
+            refused(&t).await,
+            "thread t1 stays awake: its agent is working"
+        );
+        t.panes.set_status(IDLE);
+        t.ask(false);
+        assert_eq!(
+            refused(&t).await,
+            "thread t1 stays awake: a question waits on it"
+        );
+        let u = setup();
+        u.t1();
+        u.env
+            .storage
+            .record_wakes(
+                "t1",
+                &[NewWake {
+                    key: "t1:asked:a1".into(),
+                    rule: WakeRuleName::Asked,
+                    event: "look".into(),
+                    cause: None,
+                    question_id: None,
+                    session_id: None,
+                }],
+            )
+            .expect("wake");
+        assert_eq!(
+            refused(&u).await,
+            "thread t1 stays awake: a wake is pending"
+        );
+        let v = setup();
+        v.thread("t1", None, false);
+        assert_eq!(refused(&v).await, "thread t1 has no open pane");
+        v.set_state("t1", ThreadState::Blocked, None);
+        assert_eq!(
+            refused(&v).await,
+            "thread t1 is blocked: only a working thread sleeps"
+        );
+        for t in [&t, &u, &v] {
+            assert!(t.panes.ended().is_empty());
+            assert_ne!(t.state(), ThreadState::Sleeping);
+        }
+    });
+}

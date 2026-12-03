@@ -2471,6 +2471,14 @@ fn keeps_unknown_ignored_data_and_accepts_normal_monorepo_caches() {
         );
         assert!(Path::new(&secret).is_file());
         fs::remove_file(&secret).unwrap();
+        let env = Path::new(&t.dir).join(".husky/_/.env");
+        fs::write(&env, "TOKEN=local").unwrap();
+        assert_eq!(
+            t.resolve(json!({"id":"t1"})).await.unwrap()["kept"],
+            "worktree kept: local environment file"
+        );
+        assert!(env.is_file());
+        fs::remove_file(&env).unwrap();
         assert_eq!(
             t.resolve(json!({"id":"t1"})).await.unwrap()["kept"],
             Value::Null

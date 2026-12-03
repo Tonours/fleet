@@ -467,7 +467,20 @@ impl Threads {
                     })
                 })
             };
-            if let Some(cache) = cache.filter(|cache| !found.contains(cache) && !unsaved(cache)) {
+            // An env file inside a cache keeps it, as it keeps the worktree.
+            let holds_env = |cache: &&str| {
+                ignored_paths(status).any(|other| {
+                    other.strip_prefix(*cache).is_some_and(|tail| {
+                        tail.starts_with('/')
+                            && tail
+                                .split('/')
+                                .any(|name| env_name(&name.to_ascii_lowercase()))
+                    })
+                })
+            };
+            if let Some(cache) =
+                cache.filter(|cache| !found.contains(cache) && !unsaved(cache) && !holds_env(cache))
+            {
                 found.push(cache);
             }
         }

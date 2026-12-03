@@ -34,9 +34,12 @@ Outside the DM, mention `@fleet` in any channel: the chief reads the conversatio
          - groups:history
          - im:history
          - im:write
+         - reactions:read
          - reactions:write
          - users:read
          - users:read.email
+       user:
+         - reactions:write
    settings:
      event_subscriptions:
        bot_events:
@@ -44,6 +47,7 @@ Outside the DM, mention `@fleet` in any channel: the chief reads the conversatio
          - app_mention
          - message.groups
          - message.im
+         - reaction_added
      interactivity:
        is_enabled: true
      org_deploy_enabled: false
@@ -75,7 +79,7 @@ Outside the DM, mention `@fleet` in any channel: the chief reads the conversatio
    channel = "C0123WXYZ"
    ```
 
-   An app already installed needs its manifest updated and **Reinstall to Workspace** for each of these: `groups:history` with `message.groups`, `reactions:write` with the `app_home_opened` event and the Home tab, `app_mentions:read` and `channels:history` with the `app_mention` event, and `users:read` with `users:read.email` for the [fixed notice](#review-fixed-notice) DM. A workspace that restricts apps may need an admin to approve the new scopes. Without `reactions:write`, fleet logs `slack: reactions need the reactions:write scope; reinstall the app` once and stops reacting until the next restart; everything else works.
+   An app already installed needs its manifest updated and **Reinstall to Workspace** for each of these: `groups:history` with `message.groups`, `reactions:write` with the `app_home_opened` event and the Home tab, `app_mentions:read` and `channels:history` with the `app_mention` event, `users:read` with `users:read.email` for the [fixed notice](#review-fixed-notice) DM, and `reactions:read` with the `reaction_added` event and the `reactions:write` user scope for the [eyes trigger](#review-from-your-eyes-reaction). A workspace that restricts apps may need an admin to approve the new scopes. Without `reactions:write`, fleet logs `slack: reactions need the reactions:write scope; reinstall the app` once and stops reacting until the next restart; everything else works.
 
 6. `fleet status` shows `slack: connected`. Send `topo` to check in the app's **Messages** tab, or `@fleet topo` in the channel.
 
@@ -114,6 +118,26 @@ tech_pr_channel = "C01TECHPR"
 Fleet reads recent human messages in that channel, including colleagues' announcements and Slack-formatted GitHub links. Fleet only reads there, with one exception: the [fixed notice](#review-fixed-notice) reply in an announcement's thread. It never posts a reaction, a top-level message or a GitHub approval there. The links it finds feed the board's *To announce* group ([Pull requests](board.md#pull-requests)) and the [PR recap](#pr-recap). Only a review you ask for (`fleet:review`, a mention or `fleet review`) marks a message, with 👀 then its verdict.
 
 Discovery starts with the last 30 days (with a one-hour safety margin before source retention), saves its page cursor across restarts, then reads only new messages every two minutes. Backfill processes one page per minute and yields on Slack rate limits. Mappings for older announcements remain while a linked PR is still open. Editing an older announcement is not tracked. Missing `channels:history` (public channels), `groups:history` (private channels), or channel membership leaves discovery pending and logs the cause.
+
+## Review from your eyes reaction
+
+Adding :eyes: yourself to a message with GitHub PR links starts its reviews, exactly as an `@fleet review` mention on that message would (one review per PR, at most five, same refusals). It works in `tech_pr_channel` and in the channels of `review_reaction_channels`, e.g. a test channel the bot has joined:
+
+```toml
+[slack]
+tech_pr_channel = "C01TECHPR"
+review_reaction_channels = ["C02TEST"]
+```
+
+- **Owner only**: another person's :eyes:, or any other emoji, is ignored.
+- **Live events only**: Fleet reacts to the `reaction_added` event of the socket connection (bot scope `reactions:read`). It never reads reactions from history, and the announcement channel scan never starts anything from a reaction. An event older than 10 minutes (a replay after an outage) or older than the moment the trigger was first enabled is ignored, and one reaction event triggers once even when Slack redelivers it.
+- **Your :eyes: is swapped for Fleet's**: Fleet removes your :eyes: with an optional user token, then puts its own while the review is pending. Without that token it still starts the review, leaves your :eyes: and logs `slack: no valid user token in the Keychain (fleet-slack-user)` once.
+
+To remove your :eyes:, install the `reactions:write` user scope (in the manifest above), **Reinstall to Workspace**, copy the **User OAuth Token** (`xoxp-…`) and store it in the Keychain next to the others (`slack.user_keychain` renames the service). Fleet never logs it:
+
+```sh
+security add-generic-password -s fleet-slack-user -a fleet -T /usr/bin/security -w
+```
 
 ## PR recap
 

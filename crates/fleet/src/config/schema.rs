@@ -283,6 +283,10 @@ pub struct SlackConfig {
     pub review_project: Option<String>,
     /// The project of an investigation asked from Slack that cites no listed repo or mapped ticket.
     pub investigate_project: Option<String>,
+    /// Extra channels, besides `tech_pr_channel`, where the owner's :eyes: reaction starts a review.
+    pub review_reaction_channels: Vec<String>,
+    /// The Keychain service holding the optional user token that removes the owner's :eyes:.
+    pub user_keychain: String,
 }
 
 pub const DIGEST_AT: u16 = 9 * 60;
@@ -307,6 +311,8 @@ impl Default for SlackConfig {
             agent: false,
             review_project: None,
             investigate_project: None,
+            review_reaction_channels: Vec::new(),
+            user_keychain: "fleet-slack-user".to_string(),
         }
     }
 }
@@ -2227,6 +2233,17 @@ fn slack_config(ctx: &mut Ctx, value: Option<&Value>) -> Option<SlackConfig> {
     let fixed_notice = optional(ctx, map, "fixed_notice", boolean);
     let bot_keychain = keychain_service(ctx, map, "bot_keychain", "fleet-slack-bot");
     let app_keychain = keychain_service(ctx, map, "app_keychain", "fleet-slack-app");
+    let user_keychain = keychain_service(ctx, map, "user_keychain", "fleet-slack-user");
+    let review_reaction_channels =
+        string_list(ctx, map, "review_reaction_channels", |ctx, value| {
+            let text = string(ctx, value)?;
+            if is_slack_channel(text) {
+                Some(text.to_string())
+            } else {
+                ctx.issue("must match [CG][A-Z0-9]{2,20}");
+                None
+            }
+        });
     let quiet = optional(ctx, map, "quiet", quiet_window);
     let mute = slack_classes(ctx, map, "mute");
     let digest = string_list(ctx, map, "digest", digest_class);
@@ -2301,6 +2318,8 @@ fn slack_config(ctx: &mut Ctx, value: Option<&Value>) -> Option<SlackConfig> {
             "agent",
             "review_project",
             "investigate_project",
+            "review_reaction_channels",
+            "user_keychain",
         ],
     );
     Some(SlackConfig {
@@ -2319,6 +2338,8 @@ fn slack_config(ctx: &mut Ctx, value: Option<&Value>) -> Option<SlackConfig> {
         fixed_notice: fixed_notice.unwrap_or(true),
         bot_keychain: bot_keychain?,
         app_keychain: app_keychain?,
+        user_keychain: user_keychain?,
+        review_reaction_channels: review_reaction_channels?,
         quiet: if map.contains_key("quiet") {
             Some(quiet?)
         } else {

@@ -1411,6 +1411,10 @@ impl Slack {
             Request::Unreact { channel, ts, name } => {
                 self.remove_reaction(channel, ts, name).await.map(|_| ())
             }
+            Request::OwnerUnreact { channel, ts } => {
+                self.remove_owner_eyes(channel, ts).await;
+                Ok(())
+            }
             Request::Review { thread } => self.finish_review(thread).await,
             Request::Digest => self.digest().await,
             Request::Home => self.home().await,

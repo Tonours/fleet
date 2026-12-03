@@ -25,6 +25,7 @@ mod series;
 pub use series::SERIES_QUERIES;
 mod fixed_notice;
 pub use fixed_notice::{FixedNotice, ReviewerSlack};
+mod reaction_trigger;
 mod tech_pr;
 mod thread_prune;
 mod thread_steps;
@@ -1504,7 +1505,7 @@ const REVIEW_SELECT: &str = "SELECT id, repo, number, head, url, title, author, 
 
 /// The migrations, 1 to 23 verbatim from `src/storage/db.ts`; migration `n` takes the
 /// database from `user_version` `n - 1` to `n`.
-pub const MIGRATIONS: [&str; 76] = [
+pub const MIGRATIONS: [&str; 77] = [
     r##"CREATE TABLE daemon_runs (
 		id INTEGER PRIMARY KEY AUTOINCREMENT,
 		pid INTEGER NOT NULL,
@@ -2603,6 +2604,7 @@ CREATE INDEX ticks_ended ON ticks (ended_at);"##,
     CREATE INDEX slack_review_sources_thread ON slack_review_sources(thread, id);
     CREATE INDEX slack_review_sources_message ON slack_review_sources(channel, ts);"##,
     "ALTER TABLE wakes ADD COLUMN head TEXT;",
+    "CREATE TABLE reaction_gate (id INTEGER PRIMARY KEY CHECK (id = 1), enabled_at INTEGER NOT NULL);\nCREATE TABLE reaction_triggers (channel TEXT NOT NULL, ts TEXT NOT NULL, event_ts TEXT NOT NULL, PRIMARY KEY (channel, ts, event_ts));",
 ];
 
 /// A stored published verdict can be compared with the exact GitHub review it links.

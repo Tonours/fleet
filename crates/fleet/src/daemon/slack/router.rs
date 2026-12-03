@@ -175,7 +175,7 @@ fn settled<T>(result: CallResult<T>) -> Result<(), String> {
     result.map(|_| ()).map_err(|e| e.message().to_string())
 }
 
-fn field<'a>(value: Option<&'a Value>, pointer: &str) -> Option<&'a str> {
+pub(super) fn field<'a>(value: Option<&'a Value>, pointer: &str) -> Option<&'a str> {
     value
         .and_then(|value| value.pointer(pointer))
         .and_then(Value::as_str)
@@ -304,6 +304,9 @@ impl Slack {
     fn accept_message(&self, payload: Option<&Value>) -> Option<Accepted> {
         let event = payload.and_then(|payload| payload.get("event"))?;
         let plain = |name: &str| field(Some(event), &format!("/{name}"));
+        if plain("type") == Some("reaction_added") {
+            return Some(self.accept_reaction(event));
+        }
         if plain("type") == Some("app_home_opened") {
             return (plain("user") == Some(&self.config.owner) && plain("tab") == Some("home"))
                 .then_some(Accepted::Home);
@@ -569,6 +572,7 @@ impl Slack {
                 self.enqueue(Request::Home);
                 Ok(())
             }
+            Accepted::Reaction { channel, ts } => self.follow_reaction(&channel, &ts).await,
             Accepted::Submit {
                 channel,
                 ts,
@@ -645,7 +649,7 @@ impl Slack {
         Ok(())
     }
 
-    fn reply_plain(&self, channel: &str, thread: &str, text: &str, ack: Option<Ack>) {
+    pub(super) fn reply_plain(&self, channel: &str, thread: &str, text: &str, ack: Option<Ack>) {
         self.enqueue(Request::Reply {
             channel: channel.to_string(),
             thread_ts: thread.to_string(),
@@ -823,7 +827,7 @@ impl Slack {
         Ok(started.label)
     }
 
-    async fn start_from(
+    pub(super) async fn start_from(
         &self,
         name: &str,
         row: &SlackInboxRow,

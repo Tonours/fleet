@@ -7,6 +7,7 @@ mod fixed;
 pub use chief::CHANNEL_CONTEXT_REPLY;
 pub mod intent;
 pub mod quiet;
+mod reaction;
 pub mod redact;
 mod reviews;
 mod router;
@@ -110,6 +111,10 @@ pub enum Accepted {
         trigger_id: String,
     },
     Home,
+    Reaction {
+        channel: String,
+        ts: String,
+    },
     Submit {
         channel: String,
         ts: String,
@@ -210,6 +215,10 @@ pub enum Request {
         ts: String,
         name: &'static str,
     },
+    OwnerUnreact {
+        channel: String,
+        ts: String,
+    },
     Digest,
     Home,
     Watch,
@@ -274,6 +283,7 @@ impl Request {
             | Request::Blocks { .. }
             | Request::React { .. }
             | Request::Unreact { .. }
+            | Request::OwnerUnreact { .. }
             | Request::Session { .. } => None,
         }
     }
@@ -724,6 +734,7 @@ impl Slack {
             self.fatal(&error);
             return;
         }
+        self.arm_reactions();
         let this = Rc::clone(self);
         *self.writer.borrow_mut() = Some(tokio::task::spawn_local(async move {
             this.run_writer().await;

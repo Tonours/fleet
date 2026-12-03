@@ -25,6 +25,8 @@ static BOT_TOKEN: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^xoxb-[A-Za-z0-9-]{10,250}$").expect("valid pattern"));
 static APP_TOKEN: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^xapp-[A-Za-z0-9-]{10,250}$").expect("valid pattern"));
+static USER_TOKEN: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^xoxp-[A-Za-z0-9-]{10,250}$").expect("valid pattern"));
 static METHOD: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^[a-z]+(\.[a-zA-Z]+)+$").expect("valid pattern"));
 
@@ -56,6 +58,7 @@ impl ResponseUrl {
 pub enum TokenKind {
     Bot,
     App,
+    User,
 }
 
 impl TokenKind {
@@ -63,6 +66,7 @@ impl TokenKind {
         match self {
             TokenKind::Bot => "bot",
             TokenKind::App => "app",
+            TokenKind::User => "user",
         }
     }
 
@@ -70,6 +74,7 @@ impl TokenKind {
         match self {
             TokenKind::Bot => &BOT_TOKEN,
             TokenKind::App => &APP_TOKEN,
+            TokenKind::User => &USER_TOKEN,
         }
     }
 }

@@ -81,14 +81,6 @@ fn pr_event_has_its_thread(rule: &AutomationSpec, event: &OwnerEvent) -> bool {
     ) && event.thread.is_some()
 }
 
-pub fn feedback_has_trusted_wake(event: &OwnerEvent) -> bool {
-    event.body["wakes"].as_array().is_some_and(|wakes| {
-        wakes
-            .iter()
-            .any(|wake| wake["trusted"].as_bool() == Some(true))
-    })
-}
-
 fn matches(rule: &AutomationSpec, event: &OwnerEvent, since: &str) -> bool {
     event.kind.as_str() == rule.on.as_str()
         && event.created_at.as_str() >= since
@@ -99,6 +91,16 @@ fn matches(rule: &AutomationSpec, event: &OwnerEvent, since: &str) -> bool {
 impl Automations {
     fn storage(&self) -> &Storage {
         &self.deps.storage
+    }
+
+    /// A specialist tick already took this PR event, or a live tick holds
+    /// its sibling. An event on a specialist's repo that no tick took is the
+    /// rule's: the specialist only gets what no live start rule covers.
+    fn ticked(&self, event: &OwnerEvent) -> Result<bool, StorageError> {
+        Ok(self
+            .storage()
+            .specialist_pr_owner(event)?
+            .is_some_and(|owner| owner.tick.is_some() || owner.covered_by_live_sibling()))
     }
 
     pub async fn pass(&self) -> Result<(), StorageError> {
@@ -143,13 +145,10 @@ impl Automations {
                     && !self.storage().automation_ran(&rule.name, &event.id)?
                     && match event.kind {
                         crate::storage::db::EventKind::Feedback => {
-                            self.storage().specialist_pr_owner(&event)?.is_none()
-                                && feedback_has_trusted_wake(&event)
+                            !self.ticked(&event)? && event.has_trusted_wake()
                         }
                         crate::storage::db::EventKind::Red
-                        | crate::storage::db::EventKind::Conflict => {
-                            self.storage().specialist_pr_owner(&event)?.is_none()
-                        }
+                        | crate::storage::db::EventKind::Conflict => !self.ticked(&event)?,
                         _ => self.storage().event_specialist(&event)?.is_none(),
                     }
                 {

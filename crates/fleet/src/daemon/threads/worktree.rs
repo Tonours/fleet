@@ -8,7 +8,15 @@ use std::path::PathBuf;
 
 const ENV_BYTES: u64 = 1024 * 1024;
 const REMOTE_TIMEOUT_MS: u64 = 10_000;
-const BUILTIN_CACHES: &[&str] = &["node_modules", "packages/*/node_modules", "target"];
+const BUILTIN_CACHES: &[&str] = &[
+    "node_modules",
+    "packages/*/node_modules",
+    "apps/*/node_modules",
+    "packages/*/dist",
+    "target",
+    ".nx",
+    ".husky/_",
+];
 const TRASH_SUFFIX: &str = ".fleet-cache-trash";
 
 pub(super) const STATUS_ARGS: &[&str] = &[
@@ -442,13 +450,42 @@ impl Threads {
     ) -> Result<Vec<Cache>, String> {
         let root = Path::new(dir);
         let patterns = patterns.into_iter().collect::<Vec<_>>();
-        let found = ignored_paths(status)
-            .map(|path| path.trim_end_matches('/'))
-            .filter(|path| patterns.iter().any(|pattern| path_matches(pattern, path)))
-            .filter_map(|path| Cache::new(root, path))
-            .collect::<Vec<_>>();
+        let mut found = Vec::new();
+        for path in ignored_paths(status).map(|path| path.trim_end_matches('/')) {
+            // Git lists each file of a directory ignored from within, such as `.husky/_`.
+            let cache = path
+                .match_indices('/')
+                .map(|(end, _)| &path[..end])
+                .chain([path])
+                .find(|prefix| patterns.iter().any(|pattern| path_matches(pattern, prefix)));
+            let unsaved = |cache: &&str| {
+                dirty_status(status).any(|row| {
+                    row.get(3..).is_some_and(|dirty| {
+                        dirty
+                            .strip_prefix(*cache)
+                            .is_some_and(|tail| tail.is_empty() || tail.starts_with('/'))
+                    })
+                })
+            };
+            // An env file inside a cache keeps it, as it keeps the worktree.
+            let holds_env = |cache: &&str| {
+                ignored_paths(status).any(|other| {
+                    other.strip_prefix(*cache).is_some_and(|tail| {
+                        tail.starts_with('/')
+                            && tail
+                                .split('/')
+                                .any(|name| env_name(&name.to_ascii_lowercase()))
+                    })
+                })
+            };
+            if let Some(cache) =
+                cache.filter(|cache| !found.contains(cache) && !unsaved(cache) && !holds_env(cache))
+            {
+                found.push(cache);
+            }
+        }
         let mut caches = Vec::new();
-        for cache in found {
+        for cache in found.into_iter().filter_map(|path| Cache::new(root, path)) {
             let tracked = self
                 .git_at(
                     dir,

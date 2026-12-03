@@ -41,7 +41,7 @@ A schedule trigger admits ticks, and each tick runs as a one-shot session of the
 
 Setup writes two agents when none exists: `chief-of-staff`, the interlocutor, and `pr-shepherd`, which answers questions about PR reviews.
 
-A specialist is an agent that knows some repos. It is a consultant: `fleet context` lists it under `consultants` as advice, and the chief starts threads on any repo itself ([ADR 0028](adr/0028-specialists-are-consultants.md)). A specialist still takes the events of its repos that no thread follows, and starts and follows its own threads. See [Agents](agents.md).
+A specialist is an agent that knows some repos. It is a consultant: `fleet context` lists it under `consultants` as advice, and the chief starts threads on any repo itself ([ADR 0028](adr/0028-specialists-are-consultants.md)). A specialist still takes the events of its repos that no thread follows and no live automation rule takes, and starts and follows its own threads. See [Agents](agents.md).
 
 ## The interlocutor
 

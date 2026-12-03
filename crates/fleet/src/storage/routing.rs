@@ -337,6 +337,7 @@ impl Storage {
             health: RefCell::default(),
             conn: RefCell::new(Some(conn)),
             specialists: RefCell::default(),
+            live_starts: RefCell::default(),
             reads: RefCell::default(),
             mode: RefCell::default(),
             mode_hold: RefCell::default(),

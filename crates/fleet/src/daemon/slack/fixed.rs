@@ -1,13 +1,11 @@
 //! Tells a reviewer that the owner's PR fixed their review: a reply under the PR's
-//! #tech-pr announcement, else a DM.
+//! announcement in `tech_pr_channel`, else a DM. The text is `slack.fixed_notice_text`.
 use super::Slack;
 use super::api::SlackError;
 use super::writer::{Built, Delivery};
 use crate::storage::db::{FixedNotice, ReviewerSlack, StorageError};
 use crate::time::iso_string;
 use serde_json::{Value, json};
-
-pub(super) const FIXED_REPLY: &str = "C'est fixé :white_check_mark:";
 
 enum Outcome {
     Sent(&'static str),
@@ -82,11 +80,12 @@ impl Slack {
                 return Ok(Outcome::Sent("replied in tech-pr"));
             }
             // A message announcing several PRs gets one reply per PR, its link first.
+            let reply = &self.config.fixed_notice_text;
             let text = if linked > 1 {
                 let shown = notice.url.trim_start_matches("https://");
-                format!("<{}|{shown}> {FIXED_REPLY}", notice.url)
+                format!("<{}|{shown}> {reply}", notice.url)
             } else {
-                FIXED_REPLY.to_string()
+                reply.clone()
             };
             let body = json!({ "channel": channel, "thread_ts": ts, "text": text });
             match self.call_once("chat.postMessage", body).await? {
@@ -110,7 +109,7 @@ impl Slack {
             },
             Err(outcome) => return Ok(outcome),
         };
-        let text = format!("C'est fixé sur {}", pr_link(notice));
+        let text = format!("{} {}", pr_link(notice), self.config.fixed_notice_text);
         Ok(
             match self
                 .call_once(

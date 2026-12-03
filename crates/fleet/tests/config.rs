@@ -2822,11 +2822,12 @@ fn tech_pr_reaction_channel_is_optional_and_validated_separately() {
     }
 }
 
-// it: takes [slack.users] logins lowercased and fixed_notice, on by default
+// it: takes [slack.users] logins lowercased and fixed_notice, on by default, in English by default
 #[test]
 fn takes_the_slack_users_and_the_fixed_notice_switch() {
     let config = slack_loaded("[slack]\nowner=\"U01ABC\"\n").slack.unwrap();
     assert!(config.fixed_notice);
+    assert_eq!(config.fixed_notice_text, "Fixed :white_check_mark:");
     assert!(config.users.is_empty());
     let config = slack_loaded(
         "[slack]\nowner=\"U01ABC\"\nfixed_notice=false\n[slack.users]\nAlice-B=\"U0ALICE\"\n",
@@ -3155,4 +3156,25 @@ fn refuses_unknown_modes_missing_homes_and_bad_mode_tables() {
             "fleet.toml: modes.rel.homes.claude:",
         ],
     );
+}
+
+// it: takes fixed_notice_text as one line of 1 to 200 characters
+#[test]
+fn takes_the_fixed_notice_text() {
+    let config =
+        slack_loaded("[slack]\nowner=\"U01ABC\"\nfixed_notice_text=\"C'est fixé :ok_hand:\"\n")
+            .slack
+            .unwrap();
+    assert_eq!(config.fixed_notice_text, "C'est fixé :ok_hand:");
+    for bad in [
+        "\"\"",
+        "\" \"",
+        "\"a\\nb\"",
+        &format!("\"{}\"", "x".repeat(201)),
+    ] {
+        slack_refused(
+            &format!("[slack]\nowner=\"U01ABC\"\nfixed_notice_text={bad}\n"),
+            &["fleet.toml: slack.fixed_notice_text: must be one line of 1 to 200 characters"],
+        );
+    }
 }

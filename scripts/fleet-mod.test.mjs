@@ -40,7 +40,8 @@ function fixture(props = {}, sharedState = new Map(), host = {}) {
     notify: n => notices.push(n), run: (...args) => commands.push(structuredClone(args)), theme: () => host.theme ?? {},
     Input: { new: state => Object.assign(element(), { state }) },
     InputState: { new: options => {
-      const state = { options, text: '', handlers: {}, released: 0, value: () => state.text, release: () => state.released++,
+      const state = { options, text: '', handlers: {}, released: 0, focused: 0, value: () => state.text, release: () => state.released++,
+        focus: () => state.focused++, set_value: value => { state.text = value; },
         on: (event, handler) => { state.handlers[event] = handler; }, type: value => { state.text = value; state.handlers.change({}, cx); } };
       inputs.push(state);
       return state;
@@ -616,12 +617,14 @@ async function openWindow(board, host = {}) {
   copy.app.refresh = copy.refresh;
   const verbs = () => copy.executions.map(([, args]) => [...args].slice(args.findIndex(arg => arg.endsWith('/fleet')) + 1)).filter(([verb]) => verb !== 'topo');
   const reread = async next => { state.board = next; clock.now += 5_000; await poll(copy); };
-  return { ...copy, state, verbs, reread, tree: () => copy.app.render(copy.cx), press: id => click(copy.app.render(copy.cx), id, copy.cx) };
+  // The search field is the window's first input; reply fields follow.
+  return { ...copy, state, verbs, reread, search: copy.inputs[0], replies: () => copy.inputs.slice(1), tree: () => copy.app.render(copy.cx), press: id => click(copy.app.render(copy.cx), id, copy.cx) };
 }
 
-test('the window takes the keyboard, closes on Esc and shows the bound shortcut', async () => {
+test('the window gives the keyboard to its search field, closes on Esc and shows the bound shortcut', async () => {
   const w = await openWindow(data(), { keys: [{ section: 'global', keys: 'cmd-shift-f', action: 'mod.open:fleet' }] });
-  assert.equal(w.handle.focused, 1);
+  assert.equal(w.search.focused, 1);
+  assert.equal(w.handle.focused, 0);
   assert.match(text(w.tree()), /cmd-shift-f/);
   assert.match(text(w.tree()), /Rien ne t'attend\. 0 thread avance seul\./);
   const key = find(w.tree(), 'window').attrs.on_key_down[0];
@@ -630,17 +633,21 @@ test('the window takes the keyboard, closes on Esc and shows the bound shortcut'
   key({ key: 'escape' }, w.cx);
   assert.deepEqual(w.closed, ['o1']);
   w.timers.find(([ms]) => ms === 600)[1]();
-  assert.equal(w.handle.focused, 2, 'it takes the keyboard again once the window is drawn');
+  assert.equal(w.search.focused, 2, 'it takes the keyboard again once the window is drawn');
   find(w.tree(), 'window').attrs.on_mouse_down[1]({}, w.cx);
   find(w.tree(), 'tab-prs').attrs.on_mouse_down[1]({}, w.cx);
-  assert.equal(w.handle.focused, 4, 'a press anywhere gives the keyboard back to the window');
+  find(w.tree(), 'window-close').attrs.on_mouse_down[1]({}, w.cx);
+  assert.equal(w.search.focused, 5, 'a press anywhere gives the keyboard back to the search field');
+  find(w.tree(), 'search').attrs.on_mouse_down[1]({}, w.cx);
+  assert.equal(w.search.focused, 6, 'a press around the field gives it the keyboard');
+  assert.equal(w.handle.focused, 0);
   w.press('window-close');
   assert.deepEqual(w.closed, ['o1', 'o1']);
 });
 
 test('a press on a control of the window does not drag it', async () => {
   const w = await openWindow(asks(question()));
-  for (const id of ['tab-prs', 'option-q1-yes', 'send-q1', 'reply-q1', 'window-close']) {
+  for (const id of ['tab-prs', 'option-q1-yes', 'send-q1', 'reply-q1', 'search', 'window-close']) {
     let stopped = 0;
     find(w.tree(), id).attrs.on_mouse_down[1]({}, { stop_propagation: () => stopped++ });
     assert.equal(stopped, 1, id);
@@ -660,10 +667,10 @@ test('a question is answered by an option with the token it was drawn with, and 
 
 test('a reply keeps the token of the question it was begun on, then the one shown when it is edited after a refusal', async () => {
   const w = await openWindow(asks(question()));
-  const [input] = w.inputs;
+  const [input] = w.replies();
   input.type('--no');
   await w.reread(asks(question({ text: 'Ship tomorrow?', seen: 'tok2' })));
-  assert.equal(w.inputs.length, 1, 'the input survives a read');
+  assert.equal(w.replies().length, 1, 'the input survives a read');
   w.state.result = { code: 1, stdout: '', stderr: 'the question changed' };
   w.press('send-q1');
   await w.flush();
@@ -690,12 +697,15 @@ test('a reply keeps the token of the question it was begun on, then the one show
 test('closing the window releases its inputs', async () => {
   const w = await openWindow(asks(question()));
   w.app.close();
-  assert.equal(w.inputs[0].released, 1);
+  assert.deepEqual(w.inputs.map(input => input.released), [1, 1], 'the search field and the reply');
+  const focused = w.search.focused;
+  w.timers.find(([ms]) => ms === 600)[1]();
+  assert.equal(w.search.focused, focused, 'a closed window leaves its released field alone');
 });
 
 test('a question the feed cannot show faithfully is answered from the CLI', async () => {
   const w = await openWindow(asks(question({ seen: null })));
-  assert.equal(w.inputs.length, 0);
+  assert.equal(w.replies().length, 0);
   assert.equal(find(w.tree(), 'option-q1-yes'), undefined);
   assert.match(text(w.tree()), /fleet context --question q1/);
 });
@@ -818,6 +828,145 @@ test('a hovered thread is put to sleep or closed as done or abandoned after a se
   await w.flush();
   assert.equal(find(w.tree(), 'resolve-t1-done'), undefined, 'the choice goes with the action');
   assert.deepEqual(w.verbs(), [['thread', 'sleep', 't1'], ['thread', 'resolve', 't1', '--reason', 'abandoned']]);
+});
+
+const searchMember = (id, project, extra = {}) => ({ id, project, slug: id, stage: 'progress', fact: 'Working', ...extra });
+const prItem = (number, title, forYou = false) => ({ repo: 'acme/web', number, title, fact: 'fact', forYou });
+/** Fifteen live threads in two projects (the question's own thread among them), PRs, a review request and one hidden need. */
+function searchBoard(...extra) {
+  const web = Array.from({ length: 12 }, (_, at) => searchMember(`web-${at}`, 'web', at === 4 ? { slug: 'pay-card', pr: { number: 1234, waiting: 'checks failed' } } : at === 5 ? { pr: { number: 77 } } : {}));
+  const api = [searchMember('api-0', 'api', { note: 'writing tests' }), searchMember('api-1', 'api', { state: 'sleeping' }), ...extra];
+  const prs = { forYou: 2, notes: ['one repo unread'], requests: [REQUEST], groups: [
+    { key: 'merge', title: 'merge', count: 1, forYou: 1, items: [prItem(1234, 'pay with card', true)] },
+    { key: 'progress', title: 'progress', count: 4, forYou: 0, items: [prItem(88, 'docs')] },
+  ] };
+  return { ...data([{ stage: 'needs', topics: [question()] }, { stage: 'progress', topics: [topic('x', '', [...web, ...api])] }]), moreLive: 2, hidden: 1, prs };
+}
+const rowIds = tree => nodes(tree).map(n => n.attrs.id?.[0]).filter(id => /^(thread-|work:|pr-|yours-|question-|other-|more-|no-match)/.test(id ?? ''));
+const bodyKids = w => find(w.tree(), 'window-body').kids;
+
+test('typing filters the work tab to the matching threads under their project header, unfolded, with whole-project counts', async () => {
+  const w = await openWindow(searchBoard());
+  w.press('tab-work');
+  assert.equal(find(w.tree(), 'thread-web-4'), undefined, 'folded at first');
+  w.search.type('1234');
+  assert.deepEqual(rowIds(w.tree()), ['work:web', 'thread-web-4']);
+  assert.match(text(find(w.tree(), 'work:web')), /web 13 threads · 2 PR · 1 CI rouge/);
+  for (const [query, ids] of [['WRITING', ['work:api', 'thread-api-0']], ['en sleep', ['work:api', 'thread-api-1']], ['api', ['work:api', 'thread-api-0', 'thread-api-1']], ['#77', ['work:web', 'thread-web-5']], ['pay-c', ['work:web', 'thread-web-4']]]) {
+    w.search.type(query);
+    assert.deepEqual(rowIds(w.tree()), ids, query);
+  }
+});
+
+test('the query stays across tabs and filters PRs by number, repo and title, and what waits by title and subject', async () => {
+  const w = await openWindow(searchBoard());
+  w.search.type('1234');
+  w.press('tab-work');
+  w.press('tab-prs');
+  assert.deepEqual(rowIds(w.tree()), ['pr-acme/web-1234']);
+  assert.match(text(w.tree()), /Prêt à merger/);
+  assert.doesNotMatch(text(w.tree()), /À reviewer|En attente|autres dans fleet topo|one repo unread/);
+  w.press('tab-yours');
+  assert.deepEqual(rowIds(w.tree()), ['yours-acme/web-1234']);
+  assert.equal(text(find(w.tree(), 'tab-yours')), 'À toi (5)', 'the tab counts everything that waits');
+  w.search.type('checkout');
+  assert.deepEqual(rowIds(w.tree()), ['question-q1', 'yours-acme/web-1290'], 'a question by its title, a review by its title');
+  w.search.type('SHIP');
+  assert.deepEqual(rowIds(w.tree()), ['question-q1'], 'a question by its subject');
+  w.press('tab-prs');
+  assert.deepEqual(rowIds(w.tree()), ['no-match']);
+  w.search.type('acme/web');
+  assert.deepEqual(rowIds(w.tree()), ['pr-acme/web-1290', 'pr-acme/web-1234', 'pr-acme/web-88'], 'by repo, without the cut line');
+});
+
+test('Esc clears a query and keeps the window, then a second Esc closes it', async () => {
+  const w = await openWindow(searchBoard());
+  const key = event => find(w.tree(), 'window').attrs.on_key_down[0](event, w.cx);
+  w.search.type('1234');
+  key({ key: 'a' });
+  assert.equal(w.search.value(), '1234');
+  key({ key: 'escape' });
+  assert.equal(w.search.value(), '');
+  assert.deepEqual(w.closed, []);
+  assert.ok(find(w.tree(), 'question-q1'), 'every row is back');
+  key({ key: 'escape' });
+  assert.deepEqual(w.closed, ['o1']);
+});
+
+test('a query that matches nothing leaves one line in every tab', async () => {
+  const w = await openWindow(searchBoard());
+  w.search.type('zzz');
+  for (const tab of ['tab-yours', 'tab-prs', 'tab-work']) {
+    w.press(tab);
+    assert.equal(bodyKids(w).length, 1, tab);
+    assert.equal(text(bodyKids(w)), 'Aucun résultat.', tab);
+  }
+  const empty = await openWindow(data());
+  empty.search.type('zzz');
+  for (const tab of ['tab-yours', 'tab-prs', 'tab-work']) {
+    empty.press(tab);
+    assert.equal(text(bodyKids(empty)), 'Aucun résultat.', `${tab} with nothing to show`);
+  }
+});
+
+test('an empty or blank query renders every tab as without a search', async () => {
+  const w = await openWindow(searchBoard());
+  const tabs = {};
+  for (const tab of ['tab-yours', 'tab-prs', 'tab-work']) { w.press(tab); tabs[tab] = text(bodyKids(w)); }
+  assert.match(tabs['tab-prs'], /3 autres dans fleet topo.*one repo unread/);
+  w.search.type('web');
+  for (const query of ['  ', '']) {
+    w.search.type(query);
+    for (const tab of ['tab-yours', 'tab-prs', 'tab-work']) {
+      w.press(tab);
+      assert.equal(text(bodyKids(w)), tabs[tab], `${tab} with ${JSON.stringify(query)}`);
+    }
+    assert.equal(find(w.tree(), 'thread-web-0'), undefined, 'the project folds again');
+  }
+});
+
+test('the reply field and the search field keep their own text', async () => {
+  const w = await openWindow(searchBoard());
+  const [reply] = w.replies();
+  reply.type('ship it');
+  assert.equal(w.search.value(), '');
+  assert.ok(find(w.tree(), 'yours-acme/web-1234'), 'a reply filters nothing');
+  w.search.type('checkout');
+  find(w.tree(), 'window').attrs.on_key_down[0]({ key: 'escape' }, w.cx);
+  assert.equal(reply.value(), 'ship it');
+  assert.equal(w.search.value(), '');
+});
+
+test('a read while a query is set keeps the query and filters the new rows', async () => {
+  const w = await openWindow(searchBoard());
+  w.press('tab-work');
+  w.search.type('pay');
+  await w.reread(searchBoard(searchMember('pay-later', 'api'), searchMember('later', 'api')));
+  assert.equal(w.search.value(), 'pay');
+  assert.deepEqual(rowIds(w.tree()), ['work:web', 'thread-web-4', 'work:api', 'thread-pay-later']);
+});
+
+test('a thread the query hides closes its done or abandoned choice', async () => {
+  const terminals = [{ address: '4', state: 'live', labels: { 'fleet.thread': 't1' } }];
+  const w = await workWindow(workBoard(['t1', 'working'], ['t2', 'working']), { terminals });
+  find(w.tree(), 'thread-t1').attrs.on_hover[0](true, w.cx);
+  w.press('resolve-t1');
+  w.search.type('t1');
+  assert.ok(find(w.tree(), 'resolve-t1-done'), 'a query that keeps the thread keeps the choice');
+  w.search.type('t2');
+  assert.equal(find(w.tree(), 'thread-t1'), undefined);
+  w.search.type('');
+  assert.ok(find(w.tree(), 'thread-t1'));
+  assert.equal(find(w.tree(), 'resolve-t1-done'), undefined);
+  assert.deepEqual(w.verbs(), []);
+});
+
+test('the focus command gives the keyboard to the search field', async () => {
+  const { loops, inputs, handle, cx } = fixture({ overlay: 'o1' }, new Map(), { next: ['board', 'focus'] });
+  loops[0](cx);
+  await turn();
+  assert.equal(inputs[0].focused, 2);
+  assert.equal(handle.focused, 0);
 });
 
 test('the window says when the board cannot be read or is old', async () => {

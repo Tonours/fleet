@@ -35,6 +35,8 @@ const TEXT = {
   red: "CI rouge",
   noThread: "Aucun thread actif.",
   noPr: "Aucune PR ouverte.",
+  search: "Filtrer…",
+  noMatch: "Aucun résultat.",
   close: "Fermer",
   sleep: "Mettre en sleep",
   resolve: "Clore",
@@ -48,6 +50,9 @@ const icon = (name) => `mods/fleet/${name}.svg`;
 const boardKey = (config) => `fleet-feed:${JSON.stringify([config.bin, Object.entries(config.env ?? {}).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)])}`;
 const liveTerminal = (id) => terminals().find((item) => item.state === "live" && !String(item.address ?? "").includes("/") && item.labels?.["fleet.thread"] === id);
 const prUrl = (row) => `https://github.com/${row.repo}/pull/${row.number}`;
+/** An empty query, or one found in the text a row shows, any case. */
+const matches = (query, ...texts) => !query || texts.filter(Boolean).join(" · ").toLowerCase().includes(query);
+const prMatches = (query, row) => matches(query, `#${row.number}`, row.repo, row.title);
 
 /** PR rows the board flags for the owner. */
 function flaggedPrs(data) {
@@ -219,6 +224,19 @@ function fleetSpaces(spaceList, terminalList, members, flagged = new Set()) {
   return [fleet, ...projects.values(), others].filter((group) => group.rows.length);
 }
 
+/** The title and subject a need's card shows. */
+function needText({ topic, item }) {
+  if (item.kind === "question") {
+    const thread = topic.members?.[0];
+    return [thread ? `${thread.project} · ${thread.slug}` : topic.name, item.text ?? item.label];
+  }
+  if (item.kind === "proposal") {
+    const proposal = topic.proposal;
+    return [TEXT.proposal([proposal?.agent, proposal?.project].filter(Boolean).join(" · ") || topic.name), proposal?.summary ?? topic.excerpt ?? item.label];
+  }
+  return [topic.name, [...new Set([item.label, topic.excerpt])].filter(Boolean).join(" · ")];
+}
+
 function decisionsOf(topic) {
   if (topic.decisions.length) return topic.decisions;
   return [{ kind: topic.kind, id: topic.id, label: topic.excerpt ?? topic.fact }];
@@ -245,15 +263,22 @@ export default class Fleet extends View {
     this.waking = new Set();
     this.acting = null;
     if (this.overlay) {
-      this.handle.focus();
-      cx.timer.after(600, () => this.handle.focus());
+      this.search = InputState.new({ placeholder: TEXT.search });
+      this.search.on("change", (_event, cx) => cx.notify());
+      this.takeKeyboard();
+      cx.timer.after(600, () => this.takeKeyboard());
     }
     this.refresh(cx);
     cx.spawn(async () => {
       for (;;) {
-        if ((await nextCommand()) === "focus") this.handle.focus();
+        if ((await nextCommand()) === "focus") this.takeKeyboard();
       }
     });
+  }
+
+  /** The window gives the keyboard to its search field, so typing filters. */
+  takeKeyboard() {
+    if (!this.closed) (this.search ?? this.handle).focus();
   }
 
   program(name, args) {
@@ -480,6 +505,7 @@ export default class Fleet extends View {
   close() {
     this.closed = true;
     for (const reply of this.replies.values()) reply.input.release();
+    this.search?.release();
     this.pollTimer?.cancel();
     if (this.fetching && shared(this.fetching.key)?.token === this.fetching.token) setShared(this.fetching.key, null);
   }
@@ -660,7 +686,7 @@ export default class Fleet extends View {
     return this.press(el, t, label, onClick)
       .cursor_pointer()
       .on_mouse_down("left", (_event, cx) => {
-        this.handle.focus();
+        this.takeKeyboard();
         cx.stop_propagation();
       })
       .on_click((_event, cx) => onClick(cx));
@@ -672,7 +698,7 @@ export default class Fleet extends View {
       cx.stop_propagation();
       onClick(cx);
     }).on_mouse_down("left", (_event, cx) => {
-      this.handle.focus();
+      this.takeKeyboard();
       cx.stop_propagation();
     });
   }
@@ -733,11 +759,11 @@ export default class Fleet extends View {
   questionCard(t, need) {
     const { topic, item } = need;
     const reply = this.replies.get(item.id);
-    const thread = topic.members?.[0];
+    const [title, subject] = needText(need);
     const advice = item.recommendedText ?? item.options?.find((option) => option.key === item.recommended)?.label;
     return this.card(t, `question-${item.id}`)
-      .child(this.source(t, thread ? `${thread.project} · ${thread.slug}` : topic.name, topic.age))
-      .child(div().child(item.text ?? item.label))
+      .child(this.source(t, title, topic.age))
+      .child(div().child(subject))
       .when(Boolean(advice), (el) => el.child(div().text_color(t.muted).child(TEXT.recommended(advice))))
       .when(Boolean(reply), (el) => el
         .when(item.options.length > 0, (box) => box.child(h_flex().flex_wrap().gap(6).children(item.options.map((option) => this.button(t, `option-${item.id}-${option.key}`, option.label, option.key === item.recommended,
@@ -755,9 +781,10 @@ export default class Fleet extends View {
     const { id } = item;
     const proposal = topic.proposal;
     const ready = typeof proposal?.args === "string";
+    const [title, subject] = needText(need);
     return this.card(t, `proposal-${id}`)
-      .child(this.source(t, TEXT.proposal([proposal?.agent, proposal?.project].filter(Boolean).join(" · ") || topic.name), topic.age))
-      .child(div().child(proposal?.summary ?? topic.excerpt ?? item.label))
+      .child(this.source(t, title, topic.age))
+      .child(div().child(subject))
       .when(Boolean(proposal), (el) => el.child(div().text_color(t.muted).child(proposal.tool)))
       .when(ready, (el) => el
         .child(v_flex().id(`args-${id}`).max_h(140).overflow_y_scrollbar().text_size(11.5).text_color(t.muted).children(proposal.args.split("\n").map((line) => div().child(line))))
@@ -772,9 +799,10 @@ export default class Fleet extends View {
   }
 
   otherCard(t, need) {
+    const [title, subject] = needText(need);
     return this.card(t, `other-${need.item.id}`)
-      .child(this.source(t, need.topic.name, need.topic.age))
-      .child(div().child([...new Set([need.item.label, need.topic.excerpt])].filter(Boolean).join(" · ")))
+      .child(this.source(t, title, need.topic.age))
+      .child(div().child(subject))
       .child(this.commands(t, need));
   }
 
@@ -797,15 +825,16 @@ export default class Fleet extends View {
     return count > 0 ? [div().id(`more-${id}`).px(8).text_color(t.muted).child(TEXT.hidden(count))] : [];
   }
 
-  yoursTab(t, data) {
-    const needs = needsOf(data);
+  yoursTab(t, data, query) {
+    const needs = needsOf(data).filter((need) => matches(query, ...needText(need)));
     const asked = needs.filter(({ item }) => item.kind === "question" || item.kind === "proposal");
-    const prs = flaggedPrs(data);
-    const reviews = data.prs?.requests ?? [];
+    const flagged = flaggedPrs(data);
+    const prs = flagged.filter((row) => prMatches(query, row));
+    const reviews = (data.prs?.requests ?? []).filter((row) => prMatches(query, row));
     const others = needs.filter((need) => !asked.includes(need));
-    const hidden = data.hidden ?? 0;
-    const morePrs = (data.prs?.forYou ?? 0) - prs.length;
-    if (!barText(data).hot) {
+    const hidden = query ? 0 : data.hidden ?? 0;
+    const morePrs = query ? 0 : (data.prs?.forYou ?? 0) - flagged.length;
+    if (!query && !barText(data).hot) {
       return [v_flex().items_center().pt(60).gap(4).text_color(t.muted).child(TEXT.empty).child(div().text_size(11.5).child(TEXT.alone(activeThreads(data))))];
     }
     return [
@@ -822,7 +851,7 @@ export default class Fleet extends View {
     ];
   }
 
-  prsTab(t, data) {
+  prsTab(t, data, query) {
     const of = (...keys) => (data.prs?.groups ?? []).filter((group) => keys.includes(group.key)).flatMap((group) => group.items ?? []);
     const groups = [
       ["review", (data.prs?.requests ?? []).map((row) => ({ ...row, fact: row.author }))],
@@ -830,11 +859,19 @@ export default class Fleet extends View {
       ["feedback", of("feedback")],
       ["merge", of("merge")],
       ["waiting", of("announce", "waiting", "progress")],
-    ].filter(([, rows]) => rows.length);
+    ].map(([key, rows]) => [key, rows.filter((row) => prMatches(query, row))]).filter(([, rows]) => rows.length);
+    const shown = groups.flatMap(([key, rows]) => [this.group(t, TEXT.prGroups[key]), ...rows.map((row) => this.prRow(t, `pr-${row.repo}-${row.number}`, row, row.fact, key === "review" || row.forYou === true))]);
+    if (query) return shown;
     const cut = (data.prs?.groups ?? []).reduce((sum, group) => sum + Math.max(0, group.count - (group.items ?? []).length), 0);
     const notes = (data.prs?.notes ?? []).map((note) => div().text_size(11.5).text_color(t.muted).child(note));
     if (!groups.length && !cut) return [div().pt(60).text_color(t.muted).child(TEXT.noPr), ...notes];
-    return [...groups.flatMap(([key, rows]) => [this.group(t, TEXT.prGroups[key]), ...rows.map((row) => this.prRow(t, `pr-${row.repo}-${row.number}`, row, row.fact, key === "review" || row.forYou === true))]), ...this.more(t, "groups", cut), ...notes];
+    return [...shown, ...this.more(t, "groups", cut), ...notes];
+  }
+
+  /** What a thread row shows after its slug. */
+  threadFacts(member) {
+    const state = this.waking.has(member.id) ? TEXT.waking : member.state === "sleeping" ? TEXT.asleep : null;
+    return [member.pr && `#${member.pr.number}`, state, member.note ?? member.fact].filter(Boolean).join(" · ");
   }
 
   threadRow(t, member) {
@@ -850,7 +887,6 @@ export default class Fleet extends View {
       else if (this.hovered === id) this.hovered = null;
       cx.notify();
     });
-    const state = waking ? TEXT.waking : asleep ? TEXT.asleep : null;
     return [
       (open ? this.control(row, t, member.slug, open).hover((s) => s.bg(t.hover)) : row)
         .flex_none()
@@ -861,7 +897,7 @@ export default class Fleet extends View {
         .items_center()
         .rounded(6)
         .child(div().flex_none().max_w(220).truncate().child(member.slug))
-        .child(div().flex_1().min_w(0).truncate().text_size(11.5).text_color(t.muted).child([member.pr && `#${member.pr.number}`, state, member.note ?? member.fact].filter(Boolean).join(" · ")))
+        .child(div().flex_1().min_w(0).truncate().text_size(11.5).text_color(t.muted).child(this.threadFacts(member)))
         .when(tools && !closing && member.state === "working" && Boolean(terminal), (el) => el.child(this.windowIcon(t, `sleep-${id}`, "moon", TEXT.sleep, (cx) => this.act(id, ["thread", "sleep", id], cx))))
         .when(tools && !closing, (el) => el.child(this.windowIcon(t, `resolve-${id}`, "circle-check", TEXT.resolve, (cx) => { this.closing = id; cx.notify(); })))
         .when(closing, (el) => el.child(h_flex().flex_none().gap(6).children(Object.entries(TEXT.outcomes).map(([reason, label]) => this.button(t, `resolve-${id}-${reason}`, label, false, (cx) => {
@@ -872,17 +908,21 @@ export default class Fleet extends View {
     ];
   }
 
-  workTab(t, data) {
+  workTab(t, data, query) {
     const projects = new Map();
     for (const member of membersOf(data).filter((item) => !over(item))) projects.set(member.project, [...(projects.get(member.project) ?? []), member]);
-    const more = this.more(t, "threads", data.moreLive ?? 0);
-    if (!projects.size && !more.length) return [div().pt(60).text_color(t.muted).child(TEXT.noThread)];
-    return [...projects].flatMap(([project, members]) => {
+    const more = query ? [] : this.more(t, "threads", data.moreLive ?? 0);
+    if (!projects.size && !more.length) return query ? [] : [div().pt(60).text_color(t.muted).child(TEXT.noThread)];
+    const shown = new Map([...projects].map(([project, members]) => [project, members.filter((member) => matches(query, project, member.slug, this.threadFacts(member)))]));
+    // A thread the query hides closes its Terminé / Abandonné choice.
+    if (query && ![...shown.values()].flat().some((member) => member.id === this.closing)) this.closing = null;
+    return [...projects].filter(([project]) => shown.get(project).length).flatMap(([project, members]) => {
       const waiting = (word) => members.filter((member) => member.pr?.waiting === word).length;
       const [merge, red] = [waiting("approved, waiting for a merge"), waiting("checks failed")];
       const prs = members.filter((member) => member.pr).length;
       const facts = [plural(members.length, "thread"), prs && `${prs} PR`, merge && `${merge} ${TEXT.merge}`, red && `${red} ${TEXT.red}`].filter(Boolean).join(" · ");
       const key = `work:${project}`;
+      const folded = !query && this.fold(key);
       return [
         this.control(h_flex().id(key), t, `${project}, ${facts}`, (cx) => this.toggle(key, cx))
           .flex_none()
@@ -892,10 +932,10 @@ export default class Fleet extends View {
           .items_center()
           .rounded(6)
           .hover((s) => s.bg(t.hover))
-          .child(svg(icon(this.fold(key) ? "chevron-right" : "chevron-down")).size(11).flex_none().text_color(t.dim))
+          .child(svg(icon(folded ? "chevron-right" : "chevron-down")).size(11).flex_none().text_color(t.dim))
           .child(div().flex_1().min_w(0).truncate().font_semibold().child(project))
           .child(div().flex_none().text_size(11.5).text_color(t.muted).child(facts)),
-        ...(this.fold(key) ? [] : members.flatMap((member) => this.threadRow(t, member))),
+        ...(folded ? [] : shown.get(project).flatMap((member) => this.threadRow(t, member))),
       ];
     }).concat(more);
   }
@@ -904,15 +944,19 @@ export default class Fleet extends View {
     const data = this.data?.ok ? this.data : null;
     const tabs = { yours: this.yoursTab, prs: this.prsTab, work: this.workTab };
     const waiting = data ? countsOf(data).reduce((sum, [, count]) => sum + count, 0) : 0;
-    const body = data ? tabs[this.tab].call(this, t, data) : this.loaded ? [div().pt(60).text_color(t.blocked).child(TEXT.unread)] : [];
+    const query = this.search.value().trim().toLowerCase();
+    const rows = data ? tabs[this.tab].call(this, t, data, query) : this.loaded ? [div().pt(60).text_color(t.blocked).child(TEXT.unread)] : [];
+    const body = query && data && !rows.length ? [div().id("no-match").pt(60).text_color(t.muted).child(TEXT.noMatch)] : rows;
     return v_flex()
       .id("window")
       .track_focus(this.handle)
-      .on_mouse_down("left", () => this.handle.focus())
+      .on_mouse_down("left", () => this.takeKeyboard())
       .on_key_down((event, cx) => {
         if (event.key !== "escape") return;
         cx.stop_propagation();
-        closeOverlay(this.overlay);
+        if (!this.search.value()) return closeOverlay(this.overlay);
+        this.search.set_value("");
+        cx.notify();
       })
       .size_full()
       .min_h(0)
@@ -928,7 +972,8 @@ export default class Fleet extends View {
           .when(this.tab === key, (el) => el.bg(t.selected))
           .text_color(this.tab === key ? t.foreground : t.muted)
           .child(key === "yours" && waiting ? `${label} (${waiting})` : label)))
-        .child(div().flex_1())
+        .child(div().id("search").flex_1().min_w(0).px(8).on_mouse_down("left", (_event, cx) => { this.takeKeyboard(); cx.stop_propagation(); })
+          .child(Input.new(this.search).h(28).px(8).rounded(6).border_1().border_color(t.input).bg(t.background).text_size(12).text_color(t.foreground)))
         .child(div().text_size(11.5).text_color(t.dim).child(keys().find((binding) => binding.action === "mod.open:fleet")?.keys ?? ""))
         .when(this.stale(), (el) => el.child(div().id("window-stale").text_size(11.5).text_color(t.blocked).child(TEXT.stale)))
         .child(this.windowIcon(t, "window-close", "x", TEXT.close, () => closeOverlay(this.overlay))))

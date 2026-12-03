@@ -4819,6 +4819,7 @@ impl Threads {
         project: &ProjectSpec,
         branch: Option<&str>,
         placed: &mut Option<(String, String)>,
+        created: &mut bool,
     ) -> CallResult<()> {
         let fs_error = |error: &std::io::Error, path: &str| {
             CallError::Other(errno::fs_message(error, "mkdir", path))
@@ -4868,6 +4869,7 @@ impl Threads {
                 Ok(None) => {}
             }
         }
+        let named = branch.is_some();
         let branch = branch.map_or_else(
             || format!("fleet/{}-{}", thread.id, thread.slug),
             str::to_string,
@@ -4895,8 +4897,17 @@ impl Threads {
                 short(&error)
             ));
         }
-        if let Err(error) = self
-            .git(&[
+        let resumed = named && self.local_branch(repo, &branch).await;
+        let added = if resumed {
+            self.log(&format!(
+                "thread {}: resuming the existing branch {branch}",
+                thread.id
+            ));
+            self.git(&["-C", repo, "worktree", "add", &thread.dir, &branch])
+                .await
+        } else {
+            *created = true;
+            self.git(&[
                 "-C",
                 repo,
                 "worktree",
@@ -4908,7 +4919,8 @@ impl Threads {
                 &base,
             ])
             .await
-        {
+        };
+        if let Err(error) = added {
             return Err(CallError::Other(format!(
                 "cannot create the worktree: {}",
                 short(&error)
@@ -5276,10 +5288,15 @@ impl Threads {
             .find(|live| live.state != ThreadState::Resolved && same(&live.dir, &at));
         let busy = || match &holder {
             Some(live) => CallError::Other(format!(
-                "branch {branch} is checked out by thread {}/{} ({}) at {at}",
+                "branch {branch} is checked out by thread {}/{} ({}) at {at}: resolve that thread first",
                 live.project, live.slug, live.id
             )),
-            None => CallError::Other(format!("branch {branch} is checked out at {at}")),
+            None if same(&at, repo) => CallError::Other(format!(
+                "branch {branch} is checked out at {at} (the repo's own checkout): switch it to another branch first"
+            )),
+            None => CallError::Other(format!(
+                "branch {branch} is checked out at {at} (not a fleet thread): finish or remove that worktree first"
+            )),
         };
         if same(&at, repo) {
             return Err(busy());
@@ -5312,6 +5329,85 @@ impl Threads {
         Ok(())
     }
 
+    async fn local_branch(&self, repo: &str, branch: &str) -> bool {
+        self.git(&[
+            "-C",
+            repo,
+            "rev-parse",
+            "--verify",
+            "--quiet",
+            &format!("refs/heads/{branch}"),
+        ])
+        .await
+        .is_ok()
+    }
+
+    /// Frees an existing local `--branch` before its thread is recorded: a
+    /// resolved thread's worktree on it is reclaimed, any other checkout of
+    /// it refuses the start.
+    async fn free_named_branch(&self, repo: &str, branch: &str) -> CallResult<()> {
+        if !self.local_branch(repo, branch).await {
+            return Ok(());
+        }
+        self.free_branch(repo, branch)
+            .await
+            .map_err(|error| match error {
+                CallError::Other(message) => {
+                    CallError::Other(format!("{message}, or start with another --branch"))
+                }
+                error => error,
+            })
+    }
+
+    /// Undoes what a start that failed before its folder was ready made: the
+    /// worktree in its new folder, and the branch it created with `-b` when
+    /// that branch holds no commit beyond its base. Git refuses to remove a
+    /// dirty worktree or delete a checked-out branch, so nothing older goes.
+    async fn roll_back(
+        &self,
+        thread: &ThreadRecord,
+        placed: Option<&(String, String)>,
+        created: bool,
+    ) {
+        let Some(repo) = &thread.repo else {
+            return;
+        };
+        if fs::symlink_metadata(format!("{}/.git", thread.dir)).is_ok_and(|meta| meta.is_file())
+            && let Err(error) = self
+                .git(&["-C", repo, "worktree", "remove", &thread.dir])
+                .await
+        {
+            self.log(&format!(
+                "thread {}: cannot remove the worktree of a failed start: {}",
+                thread.id,
+                short(&error)
+            ));
+        }
+        let Some((branch, base)) = placed.filter(|_| created) else {
+            return;
+        };
+        let local = format!("refs/heads/{branch}");
+        if !self.local_branch(repo, branch).await
+            || self
+                .git(&["-C", repo, "merge-base", "--is-ancestor", &local, base])
+                .await
+                .is_err()
+        {
+            return;
+        }
+        match self.git(&["-C", repo, "branch", "-D", branch]).await {
+            Ok(_) => self.log(&format!(
+                "thread {}: deleted the branch {branch} of a failed start",
+                thread.id
+            )),
+            Err(error) => self.log(&format!(
+                "thread {}: cannot delete the branch {branch} of a failed start: {}",
+                thread.id,
+                short(&error)
+            )),
+        }
+    }
+
     async fn prepare(
         &self,
         thread: &ThreadRecord,
@@ -5322,12 +5418,16 @@ impl Threads {
         pinned: Option<(&str, &str)>,
     ) -> TResult<ThreadRecord> {
         let mut placed: Option<(String, String)> = None;
+        let mut created = false;
         let result = match (branch, pr) {
             (Some(branch), Some(_)) => {
                 self.place_on_pr(thread, project, branch, pinned, &mut placed)
                     .await
             }
-            _ => self.place(thread, project, branch, &mut placed).await,
+            _ => {
+                self.place(thread, project, branch, &mut placed, &mut created)
+                    .await
+            }
         };
         let result = match (result, review) {
             (Ok(()), Some(review)) => self.checkout_review(thread, review).await,
@@ -5337,6 +5437,7 @@ impl Threads {
             if is_storage(&error) {
                 return Err(error.into());
             }
+            self.roll_back(thread, placed.as_ref(), created).await;
             return Err(self.fail(&thread.id, &short(error.message())));
         }
         if placed.is_some() {
@@ -5467,6 +5568,41 @@ impl Threads {
             )));
         }
         Ok((session.id, Some(parent)))
+    }
+
+    /// Reclaims the kept worktree of a resolved thread on this slug when it
+    /// holds no commit beyond its base (it never worked, as after a failed
+    /// start), with the checks of `free_branch`; real work stays kept.
+    async fn reclaim_slug(&self, slug: &str, name: &str) -> CallResult<()> {
+        for old in self.storage.thread_by_ref(&format!("{slug}/{name}"))? {
+            let (Some(repo), Some(kept), Some(base)) = (&old.repo, &old.kept, &old.base) else {
+                continue;
+            };
+            if old.state != ThreadState::Resolved
+                || old.kind != ThreadKind::Thread
+                || !kept.starts_with("worktree kept: ")
+                || kept.contains("; ")
+                || self.inflight.borrow().contains(&old.id)
+            {
+                continue;
+            }
+            if !folder_gone(&old.dir)
+                && self
+                    .git(&["-C", &old.dir, "merge-base", "--is-ancestor", "HEAD", base])
+                    .await
+                    .is_err()
+            {
+                continue;
+            }
+            if self.remove_worktree(repo, &old, true).await.is_none() {
+                self.storage.set_thread_kept(&old.id, None)?;
+                self.log(&format!(
+                    "thread {}: its worktree held no work, {slug}/{name} is free again",
+                    old.id
+                ));
+            }
+        }
+        Ok(())
     }
 
     /// Refuses a slug a live thread has, or a resolved thread whose worktree
@@ -5912,6 +6048,7 @@ impl Threads {
             (false, Some(dir), true) => self.checkout_upstream(dir).await,
             _ => None,
         };
+        self.reclaim_slug(&slug, &name).await?;
         self.slug_free(&slug, &name)?;
         if let StartMode::PrEvent(guard) = &mode
             && (upstream
@@ -6089,6 +6226,13 @@ impl Threads {
                     .pr_worker_conflict(dir, upstream.as_deref(), branch)?
         {
             return Err(CallError::refused(reason).into());
+        }
+        if let (false, None, Some(dir), Some(named)) =
+            (discussion, pr, repo.as_deref(), branch.as_deref())
+        {
+            self.free_named_branch(dir, named).await?;
+            self.slug_free(&slug, &name)?;
+            self.ticket_free(&tickets)?;
         }
         if mode == StartMode::Check {
             return Ok(None);

@@ -5360,9 +5360,9 @@ impl Threads {
     }
 
     /// Undoes what a start that failed before its folder was ready made: the
-    /// worktree in its new folder, and the branch it created with `-b` when
-    /// that branch holds no commit beyond its base. Git refuses to remove a
-    /// dirty worktree or delete a checked-out branch, so nothing older goes.
+    /// worktree in its new folder, and the branch it created with `-b` while
+    /// that branch still points at its base. Git refuses to remove a dirty
+    /// worktree or delete a checked-out branch, so nothing older goes.
     async fn roll_back(
         &self,
         thread: &ThreadRecord,
@@ -5386,13 +5386,14 @@ impl Threads {
         let Some((branch, base)) = placed.filter(|_| created) else {
             return;
         };
-        let local = format!("refs/heads/{branch}");
-        if !self.local_branch(repo, branch).await
-            || self
-                .git(&["-C", repo, "merge-base", "--is-ancestor", &local, base])
+        let tip = |name: String| async move {
+            self.git(&["-C", repo, "rev-parse", "--verify", "--quiet", &name])
                 .await
-                .is_err()
-        {
+                .ok()
+                .map(|sha| sha.trim().to_string())
+        };
+        let head = tip(format!("refs/heads/{branch}^{{commit}}")).await;
+        if head.is_none() || head != tip(format!("{base}^{{commit}}")).await {
             return;
         }
         match self.git(&["-C", repo, "branch", "-D", branch]).await {
@@ -5586,8 +5587,8 @@ impl Threads {
             {
                 continue;
             }
-            if !folder_gone(&old.dir)
-                && self
+            if folder_gone(&old.dir)
+                || self
                     .git(&["-C", &old.dir, "merge-base", "--is-ancestor", "HEAD", base])
                     .await
                     .is_err()
@@ -6048,7 +6049,9 @@ impl Threads {
             (false, Some(dir), true) => self.checkout_upstream(dir).await,
             _ => None,
         };
-        self.reclaim_slug(&slug, &name).await?;
+        if mode != StartMode::Check {
+            self.reclaim_slug(&slug, &name).await?;
+        }
         self.slug_free(&slug, &name)?;
         if let StartMode::PrEvent(guard) = &mode
             && (upstream
@@ -6229,6 +6232,7 @@ impl Threads {
         }
         if let (false, None, Some(dir), Some(named)) =
             (discussion, pr, repo.as_deref(), branch.as_deref())
+            && mode != StartMode::Check
         {
             self.free_named_branch(dir, named).await?;
             self.slug_free(&slug, &name)?;

@@ -945,6 +945,10 @@ pub fn council_task(
             "posting the council's review on this PR and approving it under the rule below"
         }
     };
+    let authorized = match skills.verify_fixes {
+        Some(_) => format!("{authorized}, and resolving the review threads the step below names"),
+        None => authorized.to_string(),
+    };
     let mut steps = vec![
         format!("In this folder only, make a clone named `repo`: {clone}. Change no other folder."),
         format!(
@@ -958,7 +962,9 @@ pub fn council_task(
     ];
     if let Some(skill) = &skills.verify_fixes {
         steps.push(format!(
-            "If the PR had a validator review before this run (`gh api repos/{repo}/pulls/{number}/reviews`: a review whose body starts with `Passed /validator run` or `**Spec (`, on an earlier commit), then run `{skill} {url}` from `repo`."
+            "If the PR had a validator review before this run (`gh api repos/{repo}/pulls/{number}/reviews`: a review whose body starts with `Passed /validator run` or `**Spec (`, on an earlier commit), then run `{skill} {url}` from `repo`. When it ran, resolve on GitHub each review thread it reported closed at {head} that is still unresolved and whose first comment was written by the account `gh api user -q .login` names: list them with `gh api graphql -f query='query{{repository(owner:\"{owner}\",name:\"{name}\"){{pullRequest(number:{number}){{reviewThreads(first:100){{nodes{{id isResolved comments(first:1){{nodes{{author{{login}} path body}}}}}}}}}}}}}}'`, then run `gh api graphql -f query='mutation($id:ID!){{resolveReviewThread(input:{{threadId:$id}}){{thread{{isResolved}}}}}}' -f id=<thread id>` for each. Leave every other thread open: another account's, one {skill} reopened, accepted or declined, and any you are unsure of. Say in your report how many threads you resolved.",
+            owner = repo.split_once('/').map_or(repo, |(owner, _)| owner),
+            name = repo.split_once('/').map_or(repo, |(_, name)| name),
         ));
     }
     steps.push(decision);

@@ -1195,6 +1195,21 @@ pub async fn start_daemon(options: DaemonOptions) -> Result<Daemon, StartupError
         let specialist = agent.specialist.as_ref()?;
         Some((agent.name.clone(), specialist.repos.clone()))
     }));
+    storage.set_live_starts(config.automations.iter().filter_map(|rule| {
+        use crate::config::schema::{AutomationMode, AutomationOn};
+        use crate::storage::db::{EventKind, LiveStart};
+        let kind = match rule.on {
+            AutomationOn::Feedback => EventKind::Feedback,
+            AutomationOn::Red => EventKind::Red,
+            AutomationOn::Conflict => EventKind::Conflict,
+            AutomationOn::Thread | AutomationOn::Ticket => return None,
+        };
+        (rule.mode == AutomationMode::Live).then(|| LiveStart {
+            name: rule.name.clone(),
+            kind,
+            repos: rule.repos.clone(),
+        })
+    }));
     let (run, previous) = match storage.begin_run(i64::from(std::process::id())) {
         Ok(started) => started,
         Err(error) => {

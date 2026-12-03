@@ -5,7 +5,7 @@ use fleet::config::schema::{AutomationMode, AutomationOn, AutomationSpec};
 use fleet::daemon::automations::{
     Automations, AutomationsDeps, DispatchError, DispatchEvent, create_automations,
 };
-use fleet::storage::db::{EventChanges, EventKind, NewEvent, OwnerEvent, Storage};
+use fleet::storage::db::{EventChanges, EventKind, LiveStart, NewEvent, OwnerEvent, Storage};
 use fleet::time::iso_string;
 use serde_json::json;
 use std::cell::{Cell, RefCell};
@@ -431,7 +431,7 @@ fn holds_an_event_interrupted_after_dispatch_across_restart() {
 }
 
 #[test]
-fn leaves_the_events_a_specialist_owns_to_it() {
+fn acts_before_the_specialist_and_leaves_it_the_events_its_ticks_took() {
     let rig = Rig::new();
     rig.storage
         .set_specialists([("acmeco".to_string(), vec!["o/r".to_string()])]);
@@ -441,22 +441,83 @@ fn leaves_the_events_a_specialist_owns_to_it() {
     let owned = rig.event(EventKind::Red, "O/R#1");
     let other = rig.event(EventKind::Red, "x/y#2");
     pass(&engine);
-    assert_eq!(rig.acted(), vec![(other, "start".to_string())]);
-    assert!(!rig.storage.automation_ran("fix", &owned).expect("ran"));
+    let mut acted = rig.acted();
+    acted.sort();
+    let mut expected = vec![(owned, "start".to_string()), (other, "start".to_string())];
+    expected.sort();
+    assert_eq!(
+        acted, expected,
+        "a specialist's repo does not stop a live rule"
+    );
+    rig.later(1);
+    let ticked = rig.event(EventKind::Red, "o/r#3");
     let raw = rusqlite::Connection::open(rig._dir.path().join("fleet.sqlite")).unwrap();
     raw.execute(
         "UPDATE owner_events SET tick='legacy-missing' WHERE id=?",
-        [&owned],
+        [&ticked],
     )
     .unwrap();
     rig.storage.set_specialists([]);
     pass(&engine);
-    assert!(!rig.storage.automation_ran("fix", &owned).unwrap());
+    assert!(!rig.storage.automation_ran("fix", &ticked).unwrap());
     assert_eq!(
         rig.acted().len(),
-        1,
-        "the orphaned event must not start another worker"
+        2,
+        "an event a specialist tick took must not start another worker"
     );
+}
+
+#[test]
+fn a_specialist_gets_a_pr_event_only_when_no_live_start_takes_it() {
+    let rig = Rig::new();
+    rig.storage
+        .set_specialists([("acmeco".to_string(), vec!["o/r".to_string()])]);
+    rig.storage.set_live_starts([
+        LiveStart {
+            name: "fix".into(),
+            kind: EventKind::Red,
+            repos: Vec::new(),
+        },
+        LiveStart {
+            name: "reply".into(),
+            kind: EventKind::Feedback,
+            repos: vec!["o/r".into()],
+        },
+    ]);
+    let owner = |id: &str| {
+        rig.storage
+            .event_specialist(&rig.storage.event(id).unwrap().unwrap())
+            .unwrap()
+    };
+    let acmeco = Some("acmeco".to_string());
+    let early = rig.event(EventKind::Red, "o/r#1");
+    assert_eq!(owner(&early), acmeco, "a rule that never ran takes nothing");
+    let engine = rig.engine(vec![
+        rule("fix", AutomationOn::Red, AutomationMode::Live),
+        rule("reply", AutomationOn::Feedback, AutomationMode::Live),
+    ]);
+    rig.later(1);
+    pass(&engine);
+    assert_eq!(owner(&early), acmeco, "an event older than the rule stays");
+    rig.later(1);
+    let red = rig.event(EventKind::Red, "o/r#2");
+    let trusted = rig.event(EventKind::Feedback, "o/r#3");
+    let untrusted = rig.untrusted_feedback("o/r#4");
+    assert_eq!(owner(&red), None);
+    assert_eq!(owner(&trusted), None);
+    assert_eq!(
+        owner(&untrusted),
+        acmeco,
+        "no rule acts on untrusted feedback"
+    );
+    *rig.failure.borrow_mut() = Some("branch is gone".into());
+    pass(&engine);
+    assert_eq!(
+        owner(&red),
+        acmeco,
+        "a refused start goes back to the specialist"
+    );
+    assert_eq!(owner(&trusted), acmeco);
 }
 
 #[test]

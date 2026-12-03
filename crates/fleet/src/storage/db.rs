@@ -928,6 +928,15 @@ pub struct OwnerPr {
     pub seen: Vec<String>,
 }
 
+/// A live automation rule that starts a worker on a PR event.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LiveStart {
+    pub name: String,
+    pub kind: EventKind,
+    /// Lowercased; empty means every repo.
+    pub repos: Vec<String>,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct OwnerEvent {
     pub id: String,
@@ -944,6 +953,15 @@ pub struct OwnerEvent {
 impl OwnerEvent {
     pub fn text(&self, key: &str) -> &str {
         self.body[key].as_str().unwrap_or_default()
+    }
+
+    /// A feedback event that a trusted reviewer raised.
+    pub fn has_trusted_wake(&self) -> bool {
+        self.body["wakes"].as_array().is_some_and(|wakes| {
+            wakes
+                .iter()
+                .any(|wake| wake["trusted"].as_bool() == Some(true))
+        })
     }
 
     pub fn checks(&self) -> Vec<&str> {
@@ -3576,6 +3594,10 @@ pub struct Storage {
     /// lists. The daemon sets it once at start (a config change restarts
     /// it); until then no session is one.
     specialists: RefCell<BTreeMap<String, Vec<String>>>,
+    /// The live automation rules that start a worker on a PR event. Set by
+    /// the daemon at start: an event one of them covers goes to it, not to
+    /// the repo's specialist.
+    live_starts: RefCell<Vec<LiveStart>>,
     /// Per polled source (`github`, `linear`, `watcher`): when the daemon
     /// began expecting it and when it was last read (ms). Memory only: a
     /// restart starts the clocks again.
@@ -3608,6 +3630,7 @@ impl Storage {
             health: RefCell::default(),
             conn: RefCell::new(Some(conn)),
             specialists: RefCell::default(),
+            live_starts: RefCell::default(),
             reads: RefCell::default(),
             mode: RefCell::default(),
             mode_hold: RefCell::default(),
@@ -6719,6 +6742,48 @@ impl Storage {
         *self.specialists.borrow_mut() = roster.into_iter().collect();
     }
 
+    /// The live rules that start a worker on a PR event.
+    pub fn set_live_starts(&self, rules: impl IntoIterator<Item = LiveStart>) {
+        *self.live_starts.borrow_mut() = rules.into_iter().collect();
+    }
+
+    /// A live start rule takes this PR event: same kind and repo, a trusted
+    /// wake for feedback, raised after the rule began, and the rule has not
+    /// failed on it. A failed start leaves the event to the specialist.
+    fn live_start_covers(&self, event: &OwnerEvent) -> Result<bool, StorageError> {
+        let repo = event.text("repo").to_lowercase();
+        let rules: Vec<String> = self
+            .live_starts
+            .borrow()
+            .iter()
+            .filter(|rule| {
+                rule.kind == event.kind
+                    && (rule.repos.is_empty() || rule.repos.contains(&repo))
+                    && (event.kind != EventKind::Feedback || event.has_trusted_wake())
+            })
+            .map(|rule| rule.name.clone())
+            .collect();
+        for name in rules {
+            let covered = self.with("read live start rule", |conn| {
+                let since: Option<String> = query_value(
+                    conn,
+                    "SELECT since FROM automation_rules WHERE name = ?",
+                    params![name],
+                )?;
+                Ok(since.is_some_and(|since| event.created_at >= since)
+                    && !exists(
+                        conn,
+                        "SELECT 1 FROM automation_runs WHERE automation = ? AND event = ? AND outcome = 'failed'",
+                        params![name, event.id],
+                    )?)
+            })?;
+            if covered {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
     /// A source the daemon polls, expected from `since` (ms).
     pub fn expect_source(&self, name: &str, since: i64) {
         self.reads
@@ -6764,22 +6829,25 @@ impl Storage {
     }
 
     /// The specialist an open event wakes: a PR event with no thread on a
-    /// repo it lists (the first by name), or a failed thread one of its
-    /// sessions started.
+    /// repo it lists (the first by name) that no live start rule takes, or a
+    /// failed thread one of its sessions started.
     pub fn event_specialist(&self, event: &OwnerEvent) -> Result<Option<String>, StorageError> {
         match event.kind {
             EventKind::Feedback | EventKind::Red | EventKind::Conflict
                 if event.thread.is_none() =>
             {
-                Ok(self.specialist_pr_owner(event)?.and_then(|owner| {
-                    if owner.covered_by_live_sibling() {
-                        None
-                    } else if owner.tick.is_some() {
-                        owner.agent
-                    } else {
-                        self.repo_specialist(event.text("repo"))
-                    }
-                }))
+                let Some(owner) = self.specialist_pr_owner(event)? else {
+                    return Ok(None);
+                };
+                if owner.covered_by_live_sibling() {
+                    Ok(None)
+                } else if owner.tick.is_some() {
+                    Ok(owner.agent)
+                } else if self.live_start_covers(event)? {
+                    Ok(None)
+                } else {
+                    Ok(self.repo_specialist(event.text("repo")))
+                }
             }
             EventKind::Thread => match self.thread(&event.subject)? {
                 Some(thread) => self.specialist_of(&thread),

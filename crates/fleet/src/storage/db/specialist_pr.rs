@@ -56,7 +56,7 @@ pub(crate) struct SpecialistOwner {
 }
 
 impl SpecialistOwner {
-    pub(super) fn covered_by_live_sibling(&self) -> bool {
+    pub(crate) fn covered_by_live_sibling(&self) -> bool {
         self.tick.is_none() && self.active
     }
 }

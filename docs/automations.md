@@ -28,7 +28,7 @@ The body says what the rule is for. It is shown by `fleet automation list` and n
 Every 30 s, for each open owner event of its kind, a rule:
 
 1. skips an event created before the rule was first seen, so a new rule never acts on the backlog. Turning a rule `off` forgets it; turning it on again starts from that moment. Switching `shadow` to `live` keeps the date, and an event already shadowed is never acted on;
-2. skips a `feedback`, `red` or `conflict` event that already has its thread, an event a [specialist](agents.md#event-wakes) owns, and an event it already handled;
+2. skips a `feedback`, `red` or `conflict` event that already has its thread, an event a [specialist](agents.md#event-wakes) tick took, and an event it already handled. On a specialist's repo, a live rule acts before the specialist, which gets the event only when the rule leaves it or its start fails;
 3. in `shadow`, records `shadowed`;
 4. in `live`, checks the limits and the pause, takes the event as a Slack click does, and runs the action: `start` starts the fix thread on the PR's branch with the same task as the button (or links the live thread that already has that branch), `retry` relaunches the thread or the ticket and closes the event `Relaunched`.
 

@@ -162,18 +162,18 @@ A tick of the specialist, from its schedule or its events, goes to the exchange 
 
 An owner event on a specialist's domain wakes that specialist:
 
-- a `feedback`, `red` or `conflict` PR event with no thread on it yet, on a repo it lists. A `red` or `feedback` tick at the same head does not cover a `conflict` event, which waits for a tick of its own;
+- a `feedback`, `red` or `conflict` PR event with no thread on it yet, on a repo it lists, that no live `start` rule takes (below). A `red` or `feedback` tick at the same head does not cover a `conflict` event, which waits for a tick of its own;
 - a failed-thread event on a thread one of its sessions started.
 
 Every minute, a specialist with such events and no open event tick gets one: a tick `tick:<agent>:events:<admitted at>`, trigger `events`, that takes up to 20 of them, oldest first. The rest wait for the next tick. Its prompt adds each event as one JSON line (`id`, `kind`, `subject`, `body`, `createdAt`) cut at 2000 characters, marked as untrusted data. Each event reaches one tick once: a tick run again after a crash or a pause lists the same events, and the events of a failed tick are not offered again. The log names `tick <id> admitted for <n> events, <m> questions and <k> tickets`.
 
-You still see each event in Slack, with its buttons. No [automation](configuration.md#automations) runs on an event a specialist owns. Nothing is admitted while paused, and an event tick has no breaker.
+You still see each event in Slack, with its buttons. A live `start` [automation](automations.md) on `feedback`, `red` or `conflict` acts first: the specialist gets such an event only when no live rule covers its kind and repo, the event predates the rule, a `feedback` event has no trusted wake, or the rule's start failed. No automation runs on an event a specialist tick took. Nothing is admitted while paused, and an event tick has no breaker.
 
 ### Delegation from the chief
 
 Specialists are consultants ([ADR 0028](adr/0028-specialists-are-consultants.md)). The chief starts a thread on any repo, including one a specialist lists. `fleet context` names the specialist that knows each repo in `consultants` (`agent`, `repos`, `routing` and an `advice` line) as advice, never a refusal. When the chief wants the specialist's view, `fleet ask <specialist>` carries the source text (the ticket, comment or message) as written, not a summary; the chief may ask any specialist without a `canAsk` entry.
 
-The specialist still owns the events on its repos (above), and the other guardrails stand: a worker never acts as the owner, merge is the owner's or `generalist`'s, the plan question is the owner's, asks have no cycle and at most 3 levels, and the wake breaker stops repeated causes.
+The specialist still takes the events on its repos that no live rule takes (above), and the other guardrails stand: a worker never acts as the owner, merge is the owner's or `generalist`'s, the plan question is the owner's, asks have no cycle and at most 3 levels, and the wake breaker stops repeated causes.
 
 ### Its threads' questions
 

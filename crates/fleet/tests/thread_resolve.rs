@@ -2447,16 +2447,22 @@ fn keeps_a_hidden_untracked_file_and_requires_a_saved_handoff() {
 fn keeps_unknown_ignored_data_and_accepts_normal_monorepo_caches() {
     run(async {
         let t = setup(None, true);
-        exclude(&t, "node_modules/\ntarget/\n.secret\n");
+        exclude(&t, "node_modules/\ntarget/\n.nx/\ndist/\n.secret\n");
         for path in [
             "packages/app/node_modules/pkg",
+            "apps/web/node_modules/pkg",
+            "packages/app/dist",
             "node_modules/pkg",
             "target/debug",
+            ".nx/cache",
+            ".husky/_",
         ] {
             let dir = Path::new(&t.dir).join(path);
             fs::create_dir_all(&dir).unwrap();
             fs::write(dir.join("cache"), "generated").unwrap();
         }
+        // Husky ignores its generated hooks from inside, so Git lists each file.
+        fs::write(Path::new(&t.dir).join(".husky/_/.gitignore"), "*").unwrap();
         let secret = format!("{}/.secret", t.dir);
         fs::write(&secret, "local file").unwrap();
         assert_eq!(

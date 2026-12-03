@@ -61,6 +61,9 @@ pub const FIXED_GRACE_MS: i64 = 15 * 60_000;
 pub const FIXED_EXPIRE_MS: i64 = 3 * 24 * 60 * 60_000;
 /// Failed reads of a reviewer's email before their notice is dropped.
 const EMAIL_TRIES: u32 = 3;
+/// The least time between two reads of an email that failed, so a short GitHub outage does not
+/// use up every try.
+pub const EMAIL_RETRY_MS: i64 = 30 * 60_000;
 /// How long a reviewer known to have no verified email or Slack user stays so.
 pub const REVIEWER_MISSING_MS: i64 = 24 * 60 * 60_000;
 
@@ -1733,7 +1736,7 @@ impl Prs {
                 .collect();
             if expired {
                 let reason = if open.is_empty() {
-                    "email not read"
+                    "expired"
                 } else {
                     "threads still open"
                 };
@@ -1765,18 +1768,24 @@ impl Prs {
                 let email = if known.contains(&row.reviewer.to_lowercase()) {
                     None
                 } else {
+                    let (failed, last_failed_at) = row
+                        .detail
+                        .as_deref()
+                        .and_then(|detail| detail.strip_prefix("email read failed "))
+                        .and_then(|rest| rest.split_once(' '))
+                        .and_then(|(tries, at)| {
+                            Some((tries.parse::<u32>().ok()?, at.parse::<i64>().ok()?))
+                        })
+                        .unwrap_or((0, 0));
+                    if failed > 0 && now - last_failed_at < EMAIL_RETRY_MS {
+                        continue;
+                    }
                     match self.reviewer_email(&row.reviewer, &row.repo).await? {
                         Some(email) => email,
                         None => {
-                            let tries = row
-                                .detail
-                                .as_deref()
-                                .and_then(|detail| detail.strip_prefix("email read failed "))
-                                .and_then(|count| count.parse::<u32>().ok())
-                                .unwrap_or(0)
-                                + 1;
+                            let tries = failed + 1;
                             if tries < EMAIL_TRIES {
-                                let detail = format!("email read failed {tries}");
+                                let detail = format!("email read failed {tries} {now}");
                                 self.storage().set_fixed_notice(
                                     row,
                                     &row.state,

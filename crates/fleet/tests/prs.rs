@@ -5072,7 +5072,7 @@ mod fixed_notice {
     #[test]
     fn an_unreadable_email_drops_the_notice_after_three_reads() {
         run(async {
-            let Notice { rig, .. } = notice_rig(Some(&[]));
+            let Notice { rig, clock, .. } = notice_rig(Some(&[]));
             rig.pass(&[]).await;
             let mut seen = pr(7, 'a').by(OWNER);
             seen.reviews
@@ -5080,20 +5080,25 @@ mod fixed_notice {
             rig.pass(&[&seen]).await;
             seen.head = "b".repeat(40);
             let refused = email_route("alice", "", 1);
-            for _ in 0..4 {
+            let reads = || {
+                rig.gh
+                    .calls()
+                    .iter()
+                    .filter(|call| call["argv"].to_string().contains("login=alice"))
+                    .count()
+            };
+            let mut at = T0;
+            for round in 0..4 {
                 pass_with(&rig, refused.clone(), &seen).await;
+                pass_with(&rig, refused.clone(), &seen).await;
+                assert_eq!(reads(), (round + 1).min(3), "one read per retry window");
+                at += fleet::daemon::prs::EMAIL_RETRY_MS;
+                clock.set(at);
             }
             assert_eq!(
                 rows(&rig, "skipped"),
                 [("alice".to_string(), Some("email not read".to_string()))]
             );
-            let reads = rig
-                .gh
-                .calls()
-                .iter()
-                .filter(|call| call["argv"].to_string().contains("login=alice"))
-                .count();
-            assert_eq!(reads, 3);
         });
     }
 

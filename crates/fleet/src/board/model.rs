@@ -331,7 +331,7 @@ pub struct ReviewPr {
     pub seen_sha: Option<String>,
     #[serde(default)]
     pub seen_at: Option<String>,
-    /// `watcher` (or legacy `forest`, `etabli`); absent from a snapshot that predates the field.
+    /// `watcher` (or legacy `etabli`); absent from a snapshot that predates the field.
     #[serde(default)]
     pub source: Option<String>,
     /// The reason of a `skipped` state.

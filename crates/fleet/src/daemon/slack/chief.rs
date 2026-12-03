@@ -726,7 +726,7 @@ impl Slack {
             .collect())
     }
 
-    async fn reader(&self) -> Result<(String, String), SlackError> {
+    pub(super) async fn reader(&self) -> Result<(String, String), SlackError> {
         let token = self
             .bot_token()
             .await

@@ -13710,6 +13710,187 @@ fi
         });
     }
 
+    const USER_TOKEN: &str = "xoxp-abcdefghij0123456789";
+
+    const USER_SECURITY: &str = r#"#!/bin/sh
+dir="$(dirname "$0")"
+case "$*" in
+  *fleet-slack-user*) if [ -f "$dir/userkey" ]; then cat "$dir/userkey"; else echo "not found" >&2; exit 44; fi ;;
+  *) cat "$dir/key" ;;
+esac
+"#;
+
+    fn eyes_rig(user_token: bool) -> Rig {
+        let rig = rig_conf(
+            crate::common::temp_dir(),
+            |_| super::idle_chief(),
+            SlackConfig {
+                owner: "U0OWNER".to_string(),
+                tech_pr_channel: Some("C9".to_string()),
+                review_reaction_channels: vec!["C8".to_string()],
+                ..SlackConfig::default()
+            },
+        );
+        write_script(&rig.fake.path("security"), USER_SECURITY);
+        if user_token {
+            fs::write(rig.fake.path("userkey"), format!("{USER_TOKEN}\n")).unwrap();
+        }
+        rig.slack.start();
+        rig
+    }
+
+    fn reaction(user: &str, name: &str, channel: &str, ts: &str, event_ts: &str) -> Value {
+        json!({"envelope_id": "E", "type": "events_api", "payload": {"event": {
+            "type": "reaction_added", "user": user, "reaction": name, "event_ts": event_ts,
+            "item": {"type": "message", "channel": channel, "ts": ts},
+        }}})
+    }
+
+    fn pr_message(rig: &Rig, text: &str) {
+        rig.queue(
+            "conversations.replies",
+            &json!({"ok": true, "messages": [{"user": "U0A", "ts": "5.0", "text": text}]})
+                .to_string(),
+            "200 ",
+        );
+    }
+
+    fn owner_removals(rig: &Rig) -> Vec<String> {
+        (1..=rig.calls())
+            .map(|n| rig.fake.read(&format!("call.{n}")))
+            .filter(|call| {
+                super::config_value(call, "url")[0].ends_with("/reactions.remove")
+                    && call.contains(USER_TOKEN)
+            })
+            .map(|call| super::config_value(&call, "data-binary")[0].clone())
+            .collect()
+    }
+
+    const FRESH: &str = "1792000001.000100";
+    const LINK: &str = "please look https://github.com/o/r/pull/7";
+
+    #[test]
+    fn the_owner_eyes_on_a_pr_message_starts_the_review_and_removes_the_owner_eyes() {
+        run(async {
+            let rig = eyes_rig(true);
+            pr_message(&rig, LINK);
+            rig.send(reaction("U0OWNER", "eyes", "C9", "5.0", FRESH))
+                .await;
+            assert_eq!(starts(), [("review", json!({"repo": "o/r", "number": 7}))]);
+            let removed = owner_removals(&rig);
+            assert_eq!(removed.len(), 1);
+            let body: Value = serde_json::from_str(&removed[0]).unwrap();
+            assert_eq!(
+                body,
+                json!({"channel": "C9", "timestamp": "5.0", "name": "eyes"})
+            );
+            assert!(
+                rig.reacted_in("C9")
+                    .contains(&("5.0".to_string(), "eyes".to_string()))
+            );
+            assert!(!rig.log().contains(USER_TOKEN));
+            rig.slack.stop().await;
+        });
+    }
+
+    #[test]
+    fn a_listed_extra_channel_triggers_and_an_unlisted_one_does_not() {
+        run(async {
+            let rig = eyes_rig(true);
+            pr_message(&rig, LINK);
+            rig.send(reaction("U0OWNER", "eyes", "C8", "5.0", FRESH))
+                .await;
+            assert_eq!(starts().len(), 1);
+            rig.send(reaction(
+                "U0OWNER",
+                "eyes",
+                "C7",
+                "5.0",
+                "1792000002.000100",
+            ))
+            .await;
+            assert_eq!(starts().len(), 1);
+            assert_eq!(rig.sent("conversations.replies").len(), 1);
+            rig.slack.stop().await;
+        });
+    }
+
+    #[test]
+    fn another_users_eyes_and_other_emojis_are_ignored() {
+        run(async {
+            let rig = eyes_rig(true);
+            pr_message(&rig, LINK);
+            rig.send(reaction("U0OTHER", "eyes", "C9", "5.0", FRESH))
+                .await;
+            rig.send(reaction("U0OWNER", "white_check_mark", "C9", "5.0", FRESH))
+                .await;
+            assert!(starts().is_empty());
+            assert!(rig.sent("conversations.replies").is_empty());
+            assert!(owner_removals(&rig).is_empty());
+            rig.slack.stop().await;
+        });
+    }
+
+    #[test]
+    fn a_stale_or_pre_enabling_event_is_ignored() {
+        run(async {
+            let rig = eyes_rig(true);
+            pr_message(&rig, LINK);
+            rig.send(reaction(
+                "U0OWNER",
+                "eyes",
+                "C9",
+                "5.0",
+                "1791999999.000100",
+            ))
+            .await;
+            ROUTER_NOW.with(|clock| clock.set(T0 + 11 * 60_000));
+            rig.send(reaction("U0OWNER", "eyes", "C9", "5.0", FRESH))
+                .await;
+            assert!(starts().is_empty());
+            assert!(rig.sent("conversations.replies").is_empty());
+            rig.slack.stop().await;
+        });
+    }
+
+    #[test]
+    fn a_redelivered_event_triggers_once() {
+        run(async {
+            let rig = eyes_rig(true);
+            pr_message(&rig, LINK);
+            rig.send(reaction("U0OWNER", "eyes", "C9", "5.0", FRESH))
+                .await;
+            rig.send(reaction("U0OWNER", "eyes", "C9", "5.0", FRESH))
+                .await;
+            assert_eq!(starts().len(), 1);
+            assert_eq!(owner_removals(&rig).len(), 1);
+            rig.slack.stop().await;
+        });
+    }
+
+    #[test]
+    fn without_a_user_token_the_review_starts_and_the_owner_eyes_stay() {
+        run(async {
+            let rig = eyes_rig(false);
+            pr_message(&rig, LINK);
+            rig.send(reaction("U0OWNER", "eyes", "C9", "5.0", FRESH))
+                .await;
+            pr_message(&rig, "again https://github.com/o/r/pull/8");
+            rig.send(reaction(
+                "U0OWNER",
+                "eyes",
+                "C9",
+                "5.0",
+                "1792000002.000100",
+            ))
+            .await;
+            assert_eq!(starts().len(), 2);
+            assert!(rig.sent("reactions.remove").is_empty());
+            assert_eq!(rig.log().matches("no valid user token").count(), 1);
+            rig.slack.stop().await;
+        });
+    }
+
     // it: a PR joined to a review already pending still counts for the request, so the new review's verdict leads with its link
     #[test]
     fn a_request_joining_a_pending_review_leads_the_verdict_with_the_pr_link() {

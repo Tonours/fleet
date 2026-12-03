@@ -1502,7 +1502,7 @@ const REVIEW_SELECT: &str = "SELECT id, repo, number, head, url, title, author, 
 
 /// The migrations, 1 to 23 verbatim from `src/storage/db.ts`; migration `n` takes the
 /// database from `user_version` `n - 1` to `n`.
-pub const MIGRATIONS: [&str; 74] = [
+pub const MIGRATIONS: [&str; 75] = [
     r##"CREATE TABLE daemon_runs (
 		id INTEGER PRIMARY KEY AUTOINCREMENT,
 		pid INTEGER NOT NULL,
@@ -2557,6 +2557,49 @@ CREATE INDEX ticks_ended ON ticks (ended_at);"##,
     "ALTER TABLE threads ADD COLUMN done_when TEXT;\nALTER TABLE threads ADD COLUMN done_evidence TEXT;\nALTER TABLE threads ADD COLUMN resolve_reason TEXT;",
     "CREATE TABLE followups (id TEXT PRIMARY KEY, created_by TEXT NOT NULL, thread TEXT REFERENCES threads(id), text TEXT NOT NULL, due_at TEXT, on_event TEXT CHECK (on_event IN ('checks','resolved')), created_at TEXT NOT NULL, closed_at TEXT, outcome TEXT, CHECK ((due_at IS NULL) <> (on_event IS NULL)), CHECK (on_event IS NULL OR thread IS NOT NULL));",
     "CREATE TABLE fixed_notices (repo TEXT NOT NULL, number INTEGER NOT NULL, reviewer TEXT NOT NULL, event TEXT NOT NULL, url TEXT NOT NULL, branch TEXT NOT NULL, thread TEXT, pushed_at INTEGER NOT NULL, state TEXT NOT NULL CHECK (state IN ('waiting','woken','due','sent','skipped')), email TEXT, detail TEXT, updated_at TEXT NOT NULL, PRIMARY KEY (repo, number, reviewer, event));\nCREATE TABLE reviewer_slack (login TEXT PRIMARY KEY, email TEXT, slack TEXT, missing TEXT, checked_at TEXT NOT NULL);",
+    r##"CREATE TABLE slack_reviews_old AS SELECT * FROM slack_reviews;
+    CREATE TABLE slack_review_sources_old AS SELECT * FROM slack_review_sources;
+    DROP TABLE slack_review_sources;
+    DROP TABLE slack_reviews;
+    CREATE TABLE slack_reviews (
+        thread TEXT PRIMARY KEY,
+        channel TEXT NOT NULL,
+        root_ts TEXT NOT NULL,
+        request_ts TEXT NOT NULL,
+        repo TEXT NOT NULL,
+        number INTEGER NOT NULL,
+        head TEXT NOT NULL,
+        reviewer TEXT NOT NULL,
+        own INTEGER NOT NULL,
+        baseline_review INTEGER NOT NULL,
+        created_at TEXT NOT NULL,
+        verify_started_at TEXT,
+        result TEXT,
+        reaction TEXT NOT NULL DEFAULT 'pending' CHECK (reaction IN ('pending','done','unavailable')),
+        reacted_at TEXT,
+        executor TEXT NOT NULL DEFAULT 'thread' CHECK (executor IN ('thread','watcher')),
+        receipt TEXT,
+        evidence_key TEXT,
+        evidence_at TEXT,
+        UNIQUE (channel, request_ts, repo, number)
+    );
+    CREATE TABLE slack_review_sources (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        thread TEXT NOT NULL REFERENCES slack_reviews(thread) ON DELETE CASCADE,
+        channel TEXT NOT NULL,
+        ts TEXT NOT NULL,
+        eyes_done INTEGER NOT NULL DEFAULT 0 CHECK (eyes_done IN (0, 1)),
+        reset_status INTEGER NOT NULL DEFAULT 0 CHECK (reset_status IN (0, 1)),
+        UNIQUE (thread, channel, ts)
+    );
+    INSERT INTO slack_reviews (thread,channel,root_ts,request_ts,repo,number,head,reviewer,own,baseline_review,created_at,verify_started_at,result,reaction,reacted_at,executor,receipt,evidence_key,evidence_at)
+        SELECT thread,channel,root_ts,request_ts,repo,number,head,reviewer,own,baseline_review,created_at,verify_started_at,result,reaction,reacted_at,executor,receipt,evidence_key,evidence_at FROM slack_reviews_old ORDER BY rowid;
+    INSERT INTO slack_review_sources (id,thread,channel,ts,eyes_done,reset_status)
+        SELECT id,thread,channel,ts,eyes_done,reset_status FROM slack_review_sources_old ORDER BY id;
+    DROP TABLE slack_review_sources_old;
+    DROP TABLE slack_reviews_old;
+    CREATE INDEX slack_review_sources_thread ON slack_review_sources(thread, id);
+    CREATE INDEX slack_review_sources_message ON slack_review_sources(channel, ts);"##,
 ];
 
 /// A stored published verdict can be compared with the exact GitHub review it links.
@@ -3169,6 +3212,12 @@ fn insert_slack_review_on(conn: &Connection, row: &SlackReview) -> Res<()> {
                  SELECT channel, request_ts AS ts FROM slack_reviews WHERE thread <> ?1 AND channel = ?2 AND request_ts IN (?3, ?4)
              )",
             params![row.thread, row.channel, row.request_ts, row.root_ts],
+        )?;
+        execute(
+            conn,
+            "DELETE FROM slack_review_sources WHERE thread <> ?1 AND channel = ?2 AND ts IN (?3, ?4)
+             AND thread IN (SELECT thread FROM slack_reviews WHERE lower(repo) = lower(?5) AND number = ?6)",
+            params![row.thread, row.channel, row.request_ts, row.root_ts, row.repo, row.number],
         )?;
     }
     Ok(())
@@ -8067,7 +8116,13 @@ impl Storage {
         ts: &str,
     ) -> Result<bool, StorageError> {
         self.with("attach slack review source", |conn| {
-            Ok(execute(conn, "INSERT OR REPLACE INTO slack_review_sources(thread,channel,ts,reset_status) SELECT ?1,?2,?3,1 FROM slack_reviews WHERE thread=?1 AND reaction='pending' AND (SELECT count(*) FROM slack_review_sources WHERE thread=?1)<64 AND NOT EXISTS(SELECT 1 FROM slack_review_sources WHERE thread=?1 AND channel=?2 AND ts=?3)", params![thread,channel,ts])? == 1)
+            transaction(conn, false, || {
+                let added = execute(conn, "INSERT OR REPLACE INTO slack_review_sources(thread,channel,ts,reset_status) SELECT ?1,?2,?3,1 FROM slack_reviews WHERE thread=?1 AND reaction='pending' AND (SELECT count(*) FROM slack_review_sources WHERE thread=?1)<64 AND NOT EXISTS(SELECT 1 FROM slack_review_sources WHERE thread=?1 AND channel=?2 AND ts=?3)", params![thread,channel,ts])? == 1;
+                if added {
+                    execute(conn, "DELETE FROM slack_review_sources WHERE thread<>?1 AND channel=?2 AND ts=?3 AND thread IN (SELECT o.thread FROM slack_reviews o JOIN slack_reviews r ON lower(o.repo)=lower(r.repo) AND o.number=r.number WHERE r.thread=?1)", params![thread,channel,ts])?;
+                }
+                Ok(added)
+            })
         })
     }
 
@@ -8078,18 +8133,28 @@ impl Storage {
         self.with("read slack review sources", |conn| query_all(conn, "SELECT id,channel,ts,eyes_done,reset_status FROM slack_review_sources WHERE thread=? ORDER BY id", [thread], |r| Ok(SlackReviewSource { id: r.get(0)?, channel: r.get(1)?, ts: r.get(2)?, eyes_done: r.get(3)?, reset_status: r.get(4)? })))
     }
 
-    pub fn slack_review_source_owner(
+    /// The reviews a message currently carries, oldest first: the latest review of
+    /// each PR among those it anchors (request or root) or follows as a source.
+    pub fn slack_message_reviews(
         &self,
         channel: &str,
         ts: &str,
-    ) -> Result<Option<(String, i64)>, StorageError> {
-        self.with("read slack source owner", |conn| {
-            query_one(
+    ) -> Result<Vec<SlackReview>, StorageError> {
+        self.with("read slack message reviews", |conn| {
+            let all = query_all(
                 conn,
-                "SELECT thread,id FROM slack_review_sources WHERE channel=? AND ts=?",
+                "SELECT r.* FROM slack_reviews r WHERE (r.channel=?1 AND ?2 IN (r.request_ts, r.root_ts)) OR EXISTS (SELECT 1 FROM slack_review_sources s WHERE s.thread=r.thread AND s.channel=?1 AND s.ts=?2) ORDER BY r.created_at, r.rowid",
                 params![channel, ts],
-                |r| Ok((r.get(0)?, r.get(1)?)),
-            )
+                slack_review_row,
+            )?;
+            let mut latest: Vec<SlackReview> = Vec::new();
+            for review in all {
+                latest.retain(|kept| {
+                    kept.number != review.number || !kept.repo.eq_ignore_ascii_case(&review.repo)
+                });
+                latest.push(review);
+            }
+            Ok(latest)
         })
     }
 

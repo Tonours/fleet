@@ -101,15 +101,6 @@ impl Result {
             review_url: None,
         }
     }
-
-    fn reaction(&self) -> &'static str {
-        match self.verdict {
-            Verdict::Approved => APPROVED_REACTION,
-            Verdict::ChangesRequested | Verdict::Commented => FEEDBACK_REACTION,
-            Verdict::Inconclusive => INCONCLUSIVE_REACTION,
-            Verdict::Failed => FAILED_REACTION,
-        }
-    }
 }
 
 fn review_link(link: &str, run: &SlackReview) -> bool {
@@ -391,10 +382,21 @@ impl Slack {
             if !run.channel.starts_with('D') {
                 return Ok(None);
             }
-            return Ok(Some(json!({"text": PUBLIC_ERROR, "blocks": [
-                {"type":"section","text":plain(PUBLIC_ERROR)}
+            let Some((lead, label)) = self.pr_lead(&run, PUBLIC_ERROR)? else {
+                return Ok(Some(json!({"text": PUBLIC_ERROR, "blocks": [
+                    {"type":"section","text":plain(PUBLIC_ERROR)}
+                ]})));
+            };
+            return Ok(Some(json!({"text": escaped(&label), "blocks": [
+                {"type":"section","text":{"type":"mrkdwn","text":lead}}
             ]})));
         }
+        let lead = match result.verdict {
+            Verdict::Approved => "approved",
+            Verdict::ChangesRequested => "à corriger",
+            Verdict::Commented if run.own => "ta PR",
+            _ => "commenté",
+        };
         let status = match result.verdict {
             Verdict::Approved => "approved",
             Verdict::ChangesRequested => "à corriger",
@@ -412,11 +414,80 @@ impl Slack {
             "{status} · commit {} · {reference}",
             &run.head[..run.head.len().min(7)],
         );
-        let text = format!("{}\n{context}", result.summary);
+        let Some((link, label)) = self.pr_lead(&run, &format!("C'est {lead}"))? else {
+            let text = format!("{}\n{context}", result.summary);
+            return Ok(Some(json!({"text": escaped(&text), "blocks": [
+                {"type":"section","text":plain(&result.summary)},
+                {"type":"context","elements":[plain(&context)]}
+            ]})));
+        };
+        let text = format!("{label}\n{}\n{context}", result.summary);
         Ok(Some(json!({"text": escaped(&text), "blocks": [
+            {"type":"section","text":{"type":"mrkdwn","text":link}},
             {"type":"section","text":plain(&result.summary)},
             {"type":"context","elements":[plain(&context)]}
         ]})))
+    }
+
+    /// The line that opens a reply when its request covered several PRs: the PR
+    /// link as Slack markup, and the same line as plain text.
+    fn pr_lead(
+        &self,
+        run: &SlackReview,
+        phrase: &str,
+    ) -> std::result::Result<Option<(String, String)>, StorageError> {
+        if self
+            .storage
+            .slack_message_reviews(&run.channel, &run.request_ts)?
+            .len()
+            < 2
+        {
+            return Ok(None);
+        }
+        let short = format!("github.com/{}/pull/{}", run.repo, run.number);
+        Ok(Some((
+            format!("<https://{short}|{short}> {phrase}"),
+            format!("{short} {phrase}"),
+        )))
+    }
+
+    /// The reaction a message shows for the reviews it carries: `None` when it
+    /// is not carrying `item` any more, `Some(None)` while one is pending.
+    fn message_reaction(
+        &self,
+        item: &str,
+        channel: &str,
+        ts: &str,
+    ) -> std::result::Result<Option<Option<&'static str>>, StorageError> {
+        let reviews = self.storage.slack_message_reviews(channel, ts)?;
+        if !reviews.iter().any(|review| review.thread == item) {
+            return Ok(None);
+        }
+        let results: Vec<Option<Result>> = reviews
+            .iter()
+            .map(|review| {
+                review
+                    .result
+                    .as_deref()
+                    .and_then(|text| serde_json::from_str(text).ok())
+            })
+            .collect();
+        if results.iter().any(Option::is_none) {
+            return Ok(Some(None));
+        }
+        let verdicts: Vec<Verdict> = results.iter().flatten().map(|r| r.verdict).collect();
+        let has = |wanted: &[Verdict]| verdicts.iter().any(|v| wanted.contains(v));
+        Ok(Some(Some(
+            if has(&[Verdict::ChangesRequested, Verdict::Commented]) {
+                FEEDBACK_REACTION
+            } else if has(&[Verdict::Failed]) {
+                FAILED_REACTION
+            } else if has(&[Verdict::Inconclusive]) {
+                INCONCLUSIVE_REACTION
+            } else {
+                APPROVED_REACTION
+            },
+        )))
     }
 
     fn review_target_current(
@@ -424,12 +495,8 @@ impl Slack {
         item: &str,
         channel: &str,
         ts: &str,
-        source_id: Option<i64>,
     ) -> std::result::Result<bool, StorageError> {
-        Ok(match self.storage.slack_review_source_owner(channel, ts)? {
-            Some((owner, id)) => owner == item && source_id == Some(id),
-            None => source_id.is_none(),
-        })
+        Ok(self.message_reaction(item, channel, ts)?.is_some())
     }
 
     async fn reset_review_source(
@@ -442,7 +509,7 @@ impl Slack {
         }
         let mut unavailable = false;
         for name in VERDICT_REACTIONS {
-            if !self.review_target_current(item, &source.channel, &source.ts, Some(source.id))? {
+            if !self.review_target_current(item, &source.channel, &source.ts)? {
                 return Ok(Reaction::Done);
             }
             match self
@@ -479,12 +546,7 @@ impl Slack {
                         if self.reset_review_source(item, source).await? == Reaction::Pending {
                             continue;
                         }
-                        if !self.review_target_current(
-                            item,
-                            &source.channel,
-                            &source.ts,
-                            Some(source.id),
-                        )? {
+                        if !self.review_target_current(item, &source.channel, &source.ts)? {
                             continue;
                         }
                         if self.react(&source.channel, &source.ts, "eyes").await?
@@ -562,28 +624,27 @@ impl Slack {
             }
         }
         for (channel, ts) in targets {
-            let source_id = sources
-                .iter()
-                .find(|s| s.channel == channel && s.ts == ts)
-                .map(|s| s.id);
-            if !self.review_target_current(item, channel, ts, source_id)? {
+            let Some(shown) = self.message_reaction(item, channel, ts)? else {
                 continue;
+            };
+            if let Some(name) = shown {
+                let reaction = self.react(channel, ts, name).await?;
+                if reaction == Reaction::Pending {
+                    return Ok(());
+                }
+                if !self.review_target_current(item, channel, ts)? {
+                    continue;
+                }
+                let removed = self.remove_reaction(channel, ts, "eyes").await?;
+                if removed == Reaction::Pending {
+                    return Ok(());
+                }
+                unavailable |=
+                    reaction == Reaction::Unavailable || removed == Reaction::Unavailable;
             }
-            let reaction = self.react(channel, ts, result.reaction()).await?;
-            if reaction == Reaction::Pending {
-                return Ok(());
-            }
-            if !self.review_target_current(item, channel, ts, source_id)? {
-                continue;
-            }
-            let removed = self.remove_reaction(channel, ts, "eyes").await?;
-            if removed == Reaction::Pending {
-                return Ok(());
-            }
-            unavailable |= reaction == Reaction::Unavailable || removed == Reaction::Unavailable;
             // A message adopted from a `Review` button may still carry the
             // chief's ✅: only an approval keeps one on the anchor.
-            if result.reaction() != APPROVED_REACTION
+            if shown != Some(APPROVED_REACTION)
                 && channel == run.channel
                 && ts == run.request_ts
                 && self

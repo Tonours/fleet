@@ -3,6 +3,7 @@
 pub mod api;
 pub mod blocks;
 mod chief;
+mod fixed;
 pub use chief::CHANNEL_CONTEXT_REPLY;
 pub mod intent;
 pub mod quiet;
@@ -213,6 +214,12 @@ pub enum Request {
     Home,
     Watch,
     TechPr,
+    FixedNotice {
+        repo: String,
+        number: i64,
+        reviewer: String,
+        event: String,
+    },
     Review {
         thread: String,
     },
@@ -256,6 +263,12 @@ impl Request {
             Request::Home => Some("home".to_string()),
             Request::Watch => Some("watch".to_string()),
             Request::TechPr => Some("tech-pr".to_string()),
+            Request::FixedNotice {
+                repo,
+                number,
+                reviewer,
+                event,
+            } => Some(format!("fixed:{repo}:{number}:{reviewer}:{event}")),
             Request::Review { thread } => Some(format!("review-result:{thread}")),
             Request::Reply { .. }
             | Request::Blocks { .. }
@@ -675,6 +688,16 @@ impl Slack {
         }
         if self.config.tech_pr_channel.is_some() {
             self.enqueue(Request::TechPr);
+        }
+        if self.config.fixed_notice && !held {
+            for notice in self.storage.fixed_notices(&["due"])? {
+                self.enqueue(Request::FixedNotice {
+                    repo: notice.repo,
+                    number: notice.number,
+                    reviewer: notice.reviewer,
+                    event: notice.event,
+                });
+            }
         }
         Ok(())
     }

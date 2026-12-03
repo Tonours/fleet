@@ -3371,6 +3371,11 @@ pub async fn start_daemon(options: DaemonOptions) -> Result<Daemon, StartupError
             }),
             orgs: config.github.orgs.clone(),
             council: config.council.clone(),
+            notice: config
+                .slack
+                .as_ref()
+                .filter(|slack| slack.fixed_notice)
+                .map(|slack| slack.users.keys().cloned().collect()),
         };
         super::prs::prs_with_projects(prs_deps, Some(fleet.projects.clone()))
     });

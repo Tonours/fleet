@@ -490,7 +490,10 @@ impl Slack {
             let sent_at = iso_string((self.now)());
             let result = if matches!(
                 built.method,
-                "conversations.history" | "conversations.replies" | "chat.scheduledMessages.list"
+                "conversations.history"
+                    | "conversations.replies"
+                    | "chat.scheduledMessages.list"
+                    | "users.lookupByEmail"
             ) {
                 self.api.call_form(&token, built.method, &built.body).await
             } else {
@@ -1413,6 +1416,12 @@ impl Slack {
             Request::Home => self.home().await,
             Request::Watch => self.watch().await,
             Request::TechPr => self.sync_tech_pr().await,
+            Request::FixedNotice {
+                repo,
+                number,
+                reviewer,
+                event,
+            } => self.fixed_notice(repo, *number, reviewer, event).await,
             Request::Session { channel, thread_ts } => {
                 self.session_status(channel, thread_ts, "active");
                 Ok(())

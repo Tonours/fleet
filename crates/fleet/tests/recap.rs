@@ -479,6 +479,7 @@ fn watching_in(
         }),
         orgs: orgs.iter().map(ToString::to_string).collect(),
         council: fleet::config::schema::CouncilSkills::default(),
+        notice: None,
     })
 }
 

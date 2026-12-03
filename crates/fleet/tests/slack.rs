@@ -8897,9 +8897,9 @@ fi
             assert!(rig.storage.slack_review(&old.thread).unwrap().is_none());
             assert!(
                 rig.storage
-                    .slack_review_source_owner(&source.channel, &source.ts)
+                    .slack_message_reviews(&source.channel, &source.ts)
                     .unwrap()
-                    .is_none()
+                    .is_empty()
             );
             // Slack still has its old checkmark; attach through the same SQL used by the shortcut.
             let mut new = old.clone();
@@ -9149,10 +9149,11 @@ fi
                         );
                         assert_eq!(
                             rig.storage
-                                .slack_review_source_owner(&channel, &ts)
+                                .slack_message_reviews(&channel, &ts)
                                 .unwrap()
+                                .pop()
                                 .unwrap()
-                                .0,
+                                .thread,
                             new.thread
                         );
                         rig.slack.stop().await;
@@ -9221,10 +9222,11 @@ fi
                 }
                 assert_eq!(
                     rig.storage
-                        .slack_review_source_owner(&source.channel, &source.ts)
+                        .slack_message_reviews(&source.channel, &source.ts)
                         .unwrap()
+                        .pop()
                         .unwrap()
-                        .0,
+                        .thread,
                     new.thread
                 );
                 if unavailable {
@@ -13134,11 +13136,18 @@ fi
                 .skip(1)
                 .map(|(_, params)| params)
                 .collect();
-            assert_eq!(targets, [json!({"repo": "o/reply", "number": 4})]);
+            assert_eq!(
+                targets,
+                [
+                    json!({"repo": "o/root", "number": 3}),
+                    json!({"repo": "o/reply", "number": 4}),
+                    json!({"repo": "o/reply", "number": 4}),
+                ]
+            );
             let posted = rig.private_in("C9");
             assert!(posted.contains(&(
                 "5.0".to_string(),
-                "Not started: Choisis exactement une PR GitHub".to_string()
+                "Started p1/r-7-council (th-2-2)\np1/r-7-council (th-2-3)".to_string()
             )));
             assert!(posted.contains(&(
                 "5.0".to_string(),
@@ -13201,6 +13210,98 @@ fi
                     "stale eyes at {ts}"
                 );
             }
+            rig.slack.stop().await;
+        });
+    }
+
+    // it: one mention linking several PRs starts one review each, caps at five, and the shared messages show one aggregate reaction
+    #[test]
+    fn a_multi_pr_mention_starts_one_review_per_pr_with_an_aggregate_reaction() {
+        run(async {
+            let rig = rig();
+            let many: String = (1..=6)
+                .map(|n| format!("https://github.com/o/r/pull/{n} "))
+                .collect();
+            ask_in_thread(&rig, "5.9", &format!("review {many}")).await;
+            assert!(starts().is_empty());
+            assert!(rig.private_in("C9").iter().any(|(_, text)| {
+                text.starts_with("Not started:") && text.contains("5 reviews")
+            }));
+            ask_in_thread(
+                &rig,
+                "5.1",
+                "review https://github.com/o/r/pull/7 https://github.com/o/r/pull/8 https://github.com/o/r/pull/7",
+            )
+            .await;
+            assert_eq!(
+                starts(),
+                [
+                    ("review", json!({"repo": "o/r", "number": 7})),
+                    ("review", json!({"repo": "o/r", "number": 8})),
+                ]
+            );
+            let report = |verdict: &str| {
+                format!(
+                    "fleet-review-result: {}",
+                    json!({"verdict": verdict, "summary": "fine", "review_url": null})
+                )
+            };
+            let reactions = |rig: &Rig, name: &str| {
+                rig.sent("reactions.add")
+                    .iter()
+                    .filter(|body| body["name"] == name)
+                    .count()
+            };
+            let posted = |ts: &str| {
+                rig.queue(
+                    "chat.postMessage",
+                    &json!({"ok":true,"channel":"C9","ts":ts}).to_string(),
+                    "200 ",
+                );
+            };
+            APPROVALS.with(|answers| {
+                answers
+                    .borrow_mut()
+                    .push_back(Ok(fleet::daemon::prs::Approval::Confirmed(
+                        "https://github.com/o/r/pull/7#pullrequestreview-9".into(),
+                    )))
+            });
+            posted("6.1");
+            finish_thread_report(&rig, "th-2", &report("approved"), true);
+            sweep_review(&rig).await;
+            assert_eq!(reactions(&rig, "white_check_mark"), 0, "th-2-2 is pending");
+            assert!(
+                rig.sent("reactions.remove")
+                    .iter()
+                    .all(|body| body["name"] != "eyes"),
+                "th-2-2 is pending: the eyes stay"
+            );
+            let lead = |rig: &Rig, at: usize| {
+                review_results(rig)[at]["blocks"][0]["text"]["text"]
+                    .as_str()
+                    .unwrap()
+                    .to_string()
+            };
+            assert_eq!(
+                lead(&rig, 0),
+                "<https://github.com/o/r/pull/7|github.com/o/r/pull/7> C'est approved"
+            );
+            posted("6.2");
+            finish_thread_report(&rig, "th-2-2", &report("changes-requested"), true);
+            sweep_review(&rig).await;
+            assert_eq!(reactions(&rig, "white_check_mark"), 0);
+            for ts in ["5.1", "5.0"] {
+                assert!(
+                    rig.reacted_in("C9")
+                        .contains(&(ts.into(), "table_tennis_paddle_and_ball".into()))
+                );
+                assert!(
+                    rig.sent("reactions.remove")
+                        .iter()
+                        .any(|body| body["timestamp"] == ts && body["name"] == "eyes")
+                );
+            }
+            assert!(lead(&rig, 1).ends_with("github.com/o/r/pull/8> C'est à corriger"));
             rig.slack.stop().await;
         });
     }
@@ -13445,8 +13546,12 @@ fi
     }
 
     fn finish_review_report(rig: &Rig, text: &str, done: bool) {
+        finish_thread_report(rig, "th-2", text, done);
+    }
+
+    fn finish_thread_report(rig: &Rig, id: &str, text: &str, done: bool) {
         use fleet::storage::db::{Resolved, ThreadFields, ThreadResolution, ThreadState};
-        let thread = rig.storage.thread("th-2").unwrap().unwrap();
+        let thread = rig.storage.thread(id).unwrap().unwrap();
         let project = std::path::Path::new(&thread.dir)
             .parent()
             .unwrap()
@@ -13460,16 +13565,14 @@ fi
         fs::create_dir_all(std::path::Path::new(&report).parent().unwrap()).unwrap();
         fs::write(report, text).unwrap();
         rig.storage
-            .set_thread_state("th-2", ThreadState::Working, &ThreadFields::default())
+            .set_thread_state(id, ThreadState::Working, &ThreadFields::default())
             .unwrap();
         if done {
-            rig.storage
-                .mark_thread_done("th-2", &iso_string(T0))
-                .unwrap();
+            rig.storage.mark_thread_done(id, &iso_string(T0)).unwrap();
         }
         rig.storage
             .resolve_thread(
-                "th-2",
+                id,
                 &Resolved {
                     resolution: ThreadResolution::Owner,
                     head: None,

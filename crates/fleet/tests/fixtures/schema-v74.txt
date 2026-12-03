@@ -1,4 +1,4 @@
-73
+74
 index|ahead_jobs_state|ahead_jobs|CREATE INDEX ahead_jobs_state ON ahead_jobs (state, created_at)
 index|ahead_runs_started|ahead_runs|CREATE INDEX ahead_runs_started ON ahead_runs (started_at)
 index|asks_from|asks|CREATE INDEX asks_from ON asks (from_agent, created_at)
@@ -36,6 +36,7 @@ index|sessions_thread|sessions|CREATE INDEX sessions_thread ON sessions (thread)
 index|slack_inbox_state|slack_inbox|CREATE INDEX slack_inbox_state ON slack_inbox (state, ts)
 index|slack_notification_subject|slack_notification_routes|CREATE INDEX slack_notification_subject ON slack_notification_routes (channel, subject, created_at)
 index|slack_posts_to_check|slack_posts|CREATE INDEX slack_posts_to_check ON slack_posts (posted_at, ts) WHERE closed_at IS NULL OR rendered_rev < rev OR unsure_at IS NOT NULL
+index|slack_review_sources_message|slack_review_sources|CREATE INDEX slack_review_sources_message ON slack_review_sources(channel, ts)
 index|slack_review_sources_thread|slack_review_sources|CREATE INDEX slack_review_sources_thread ON slack_review_sources(thread, id)
 index|source_events_state|source_events|CREATE INDEX source_events_state ON source_events (state, created_at)
 index|sqlite_autoindex_ahead_jobs_1|ahead_jobs|
@@ -476,7 +477,7 @@ table|slack_review_sources|slack_review_sources|CREATE TABLE slack_review_source
         ts TEXT NOT NULL,
         eyes_done INTEGER NOT NULL DEFAULT 0 CHECK (eyes_done IN (0, 1)),
         reset_status INTEGER NOT NULL DEFAULT 0 CHECK (reset_status IN (0, 1)),
-        UNIQUE (channel, ts)
+        UNIQUE (thread, channel, ts)
     )
 table|slack_reviews|slack_reviews|CREATE TABLE slack_reviews (
         thread TEXT PRIMARY KEY,
@@ -493,8 +494,12 @@ table|slack_reviews|slack_reviews|CREATE TABLE slack_reviews (
         verify_started_at TEXT,
         result TEXT,
         reaction TEXT NOT NULL DEFAULT 'pending' CHECK (reaction IN ('pending','done','unavailable')),
-        reacted_at TEXT, executor TEXT NOT NULL DEFAULT 'thread' CHECK (executor IN ('thread','watcher')), receipt TEXT, evidence_key TEXT, evidence_at TEXT,
-        UNIQUE (channel, request_ts)
+        reacted_at TEXT,
+        executor TEXT NOT NULL DEFAULT 'thread' CHECK (executor IN ('thread','watcher')),
+        receipt TEXT,
+        evidence_key TEXT,
+        evidence_at TEXT,
+        UNIQUE (channel, request_ts, repo, number)
     )
 table|slack_sending|slack_sending|CREATE TABLE slack_sending (
 		kind TEXT NOT NULL,

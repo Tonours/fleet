@@ -133,7 +133,7 @@ review_reaction_channels = ["C02TEST"]
 
 - **Owner only**: another person's :eyes:, or any other emoji, is ignored.
 - **Live events only**: Fleet reacts to the `reaction_added` event of the socket connection (bot scope `reactions:read`). It never reads reactions from history, and the announcement channel scan never starts anything from a reaction. An event older than 10 minutes (a replay after an outage) or older than the moment the trigger was first enabled is ignored, and one reaction event triggers once even when Slack redelivers it.
-- **Your :eyes: is swapped for Fleet's**: Fleet removes your :eyes: with an optional user token, then puts its own while the review is pending. Without that token it still starts the review, leaves your :eyes: and logs `slack: no valid user token in the Keychain (fleet-slack-user)` once.
+- **Your :eyes: is swapped for Fleet's**: Fleet puts its own :eyes: first, then removes yours with an optional user token, so the message never shows no reviewer while the review starts. When the review is refused, Fleet takes its :eyes: back and marks the message :x:. Without that token it still starts the review, leaves your :eyes: and logs `slack: no valid user token in the Keychain (fleet-slack-user)` once.
 
 To remove your :eyes:, install the `reactions:write` user scope (in the manifest above), **Reinstall to Workspace**, copy the **User OAuth Token** (`xoxp-…`) and store it in the Keychain next to the others (`slack.user_keychain` renames the service). Fleet never logs it:
 

@@ -72,7 +72,9 @@ idle = [["/usr/sbin/ioreg", "-c", "IOHIDSystem", "-d", "4"]]
 | `linear.keychain` | no | The Keychain service of the Linear key. Defaults to `fleet-linear`. |
 | `slack.owner` | with `[slack]` | Your Slack member ID (`U…`). Turns on [Slack](slack.md). |
 | `slack.channel` | no | A channel ID (`C…`) the bot posts to and listens in, instead of your DM. Your DM still works. |
-| `slack.tech_pr_channel` | no | Channel Fleet reads, without posting there, to know which of your PRs are announced. Defaults to disabled; see [PR announcement channel](slack.md#pr-announcement-channel). |
+| `slack.tech_pr_channel` | no | Channel Fleet reads to know which of your PRs are announced; it posts there only the [fixed notice](slack.md#review-fixed-notice) reply. Defaults to disabled; see [PR announcement channel](slack.md#pr-announcement-channel). |
+| `slack.fixed_notice` | no | `false` stops telling a reviewer their feedback is fixed ([Review fixed notice](slack.md#review-fixed-notice)). Defaults to `true`. |
+| `slack.users` | no | A table of GitHub login to Slack member ID (`U…`), e.g. `[slack.users]` `alice = "U0ALICE"`: who the fixed notice DMs, before any email lookup. Logins are case-insensitive. |
 | `slack.bot_keychain`, `.app_keychain` | no | The Keychain services of the bot and app tokens. Default to `fleet-slack-bot` and `fleet-slack-app`. |
 | `slack.quiet` | no | `"HH:MM-HH:MM"` in `timezone`, may wrap midnight, two different times. Holds new event and progress notices during the window, except `blocked`; questions, owner proposals, unknown effects and review failures post immediately, and Slack-requested review verdicts stay in their thread ([Slack](slack.md#quiet-mute-and-digest)). |
 | `slack.mute`, `.digest` | no | Lists of notice classes: `pr-ready`, `feedback`, `red`, `conflict`, `ended`, `approved`, `idle`, `thread`, `ticket`, `budget`, `report`, `progress`. `mute` never posts them, `digest` gathers them into one message, except `progress`, which can only be muted. `question`, `proposal`, `unknown`, `blocked`, `review-failed` and `autofix-stopped` are refused: they need the owner. |

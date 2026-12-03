@@ -2822,6 +2822,30 @@ fn tech_pr_reaction_channel_is_optional_and_validated_separately() {
     }
 }
 
+// it: takes [slack.users] logins lowercased and fixed_notice, on by default
+#[test]
+fn takes_the_slack_users_and_the_fixed_notice_switch() {
+    let config = slack_loaded("[slack]\nowner=\"U01ABC\"\n").slack.unwrap();
+    assert!(config.fixed_notice);
+    assert!(config.users.is_empty());
+    let config = slack_loaded(
+        "[slack]\nowner=\"U01ABC\"\nfixed_notice=false\n[slack.users]\nAlice-B=\"U0ALICE\"\n",
+    )
+    .slack
+    .unwrap();
+    assert!(!config.fixed_notice);
+    assert_eq!(
+        config.users.get("alice-b").map(String::as_str),
+        Some("U0ALICE")
+    );
+    for users in ["\"a_b\"=\"U0ALICE\"", "alice=\"C0CHAN\""] {
+        slack_refused(
+            &format!("[slack]\nowner=\"U01ABC\"\n[slack.users]\n{users}\n"),
+            &["users"],
+        );
+    }
+}
+
 const RECAP_HEAD: &str =
     "[slack]\nowner = \"U01ABC\"\ntech_pr_channel = \"CTECHPR\"\nchannel = \"CFLEET\"\n";
 

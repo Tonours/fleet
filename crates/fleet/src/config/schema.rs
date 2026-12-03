@@ -255,8 +255,13 @@ pub struct SlackConfig {
     /// The owner's Slack user id.
     pub owner: String,
     pub channel: Option<String>,
-    /// Channel whose human PR announcements Fleet reads, never posting there.
+    /// Channel whose human PR announcements Fleet reads; it posts there only the reply
+    /// telling a reviewer their feedback is fixed.
     pub tech_pr_channel: Option<String>,
+    /// `[slack.users]`: GitHub login, lowercased, to Slack user id.
+    pub users: BTreeMap<String, String>,
+    /// Tell a reviewer on Slack once the fix of their feedback is pushed and resolved.
+    pub fixed_notice: bool,
     /// The Keychain service holding the bot token.
     pub bot_keychain: String,
     /// The Keychain service holding the app-level token.
@@ -288,6 +293,8 @@ impl Default for SlackConfig {
             owner: String::new(),
             channel: None,
             tech_pr_channel: None,
+            users: BTreeMap::new(),
+            fixed_notice: true,
             bot_keychain: "fleet-slack-bot".to_string(),
             app_keychain: "fleet-slack-app".to_string(),
             quiet: None,
@@ -2155,6 +2162,35 @@ fn keychain_service(
     }
 }
 
+/// `[slack.users]`: `github-login = "U…"`.
+fn slack_users(ctx: &mut Ctx, value: Option<&Value>) -> Option<BTreeMap<String, String>> {
+    let map = object(ctx, value)?;
+    let before = ctx.count();
+    let mut users = BTreeMap::new();
+    for (login, id) in map {
+        ctx.at(login.as_str(), |ctx| {
+            let valid_login = !login.is_empty()
+                && login.len() <= 39
+                && login
+                    .bytes()
+                    .all(|c| c.is_ascii_alphanumeric() || c == b'-');
+            if !valid_login {
+                ctx.issue("is not a GitHub login");
+                return;
+            }
+            let Some(id) = string(ctx, Some(id)) else {
+                return;
+            };
+            if is_slack_user(id) {
+                users.insert(login.to_lowercase(), id.to_string());
+            } else {
+                ctx.issue("must match [UW][A-Z0-9]{2,20}");
+            }
+        });
+    }
+    (ctx.count() == before).then_some(users)
+}
+
 fn slack_config(ctx: &mut Ctx, value: Option<&Value>) -> Option<SlackConfig> {
     let map = object(ctx, value)?;
     let owner = required(ctx, map, "owner", |ctx, value| {
@@ -2187,6 +2223,8 @@ fn slack_config(ctx: &mut Ctx, value: Option<&Value>) -> Option<SlackConfig> {
             None
         }
     });
+    let users = optional(ctx, map, "users", slack_users);
+    let fixed_notice = optional(ctx, map, "fixed_notice", boolean);
     let bot_keychain = keychain_service(ctx, map, "bot_keychain", "fleet-slack-bot");
     let app_keychain = keychain_service(ctx, map, "app_keychain", "fleet-slack-app");
     let quiet = optional(ctx, map, "quiet", quiet_window);
@@ -2249,6 +2287,8 @@ fn slack_config(ctx: &mut Ctx, value: Option<&Value>) -> Option<SlackConfig> {
             "owner",
             "channel",
             "tech_pr_channel",
+            "users",
+            "fixed_notice",
             "bot_keychain",
             "app_keychain",
             "quiet",
@@ -2271,6 +2311,12 @@ fn slack_config(ctx: &mut Ctx, value: Option<&Value>) -> Option<SlackConfig> {
         } else {
             None
         },
+        users: if map.contains_key("users") {
+            users?
+        } else {
+            BTreeMap::new()
+        },
+        fixed_notice: fixed_notice.unwrap_or(true),
         bot_keychain: bot_keychain?,
         app_keychain: app_keychain?,
         quiet: if map.contains_key("quiet") {

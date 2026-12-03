@@ -3142,6 +3142,7 @@ fn prs_search_feedback_admits_worker_wake_via_admit_pr_feedback() {
             recap: None,
             orgs: Vec::new(),
             council: fleet::config::schema::CouncilSkills::default(),
+            notice: None,
         });
         let search_body = |reviews: Value| {
             json!({

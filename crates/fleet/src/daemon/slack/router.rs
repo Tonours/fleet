@@ -35,6 +35,8 @@ const START_USAGE: &str =
 const START_FLAGS: [&str; 5] = ["--repo", "--slug", "--pr", "--plan", "--no-plan"];
 const OFFER: &str = "offer";
 const NO_PR: &str = "No PR found in this thread.";
+/// The most PRs one review mention starts reviews for.
+const REVIEW_MAX: usize = 5;
 const SHARED: &str = "fleet does not answer in channels shared with other organizations.";
 
 static TOPO_POLITENESS: LazyLock<Regex> = LazyLock::new(|| {
@@ -761,6 +763,66 @@ impl Slack {
         self.readable(self.thread_messages(row, root, true).await)
     }
 
+    /// Starts one review for a PR of the message and attaches the messages that
+    /// asked for it.
+    async fn review_pr(
+        &self,
+        row: &SlackInboxRow,
+        root: &str,
+        repo: String,
+        number: i64,
+    ) -> Result<String, String> {
+        let started = (self.actions.review)(
+            json!({ "repo": repo, "number": number }),
+            super::ReviewOrigin {
+                channel: row.channel.clone(),
+                root_ts: root.to_string(),
+                request_ts: row.ts.clone(),
+                created_at: iso_string((self.now)()),
+            },
+        )
+        .await?;
+        if !started.thread.is_empty()
+            && let Some(run) = self
+                .storage
+                .slack_review(&started.thread)
+                .map_err(|error| error.message().to_string())?
+        {
+            let sources = self
+                .storage
+                .slack_review_sources(&started.thread)
+                .map_err(|error| error.message().to_string())?;
+            let mut targets = vec![row.ts.as_str()];
+            if root != row.ts {
+                targets.push(root);
+            }
+            let mut attached = false;
+            for ts in targets {
+                if (run.channel == row.channel && (run.request_ts == ts || run.root_ts == ts))
+                    || sources
+                        .iter()
+                        .any(|source| source.channel == row.channel && source.ts == ts)
+                {
+                    continue;
+                }
+                let added = self
+                    .storage
+                    .attach_slack_review_source(&started.thread, &row.channel, ts)
+                    .map_err(|error| error.message().to_string())?;
+                if !added {
+                    return Err("La review existe déjà, mais son suivi n'a pas pu être rattaché à tous les messages".into());
+                }
+                attached = true;
+            }
+            if attached {
+                self.enqueue(Request::Review {
+                    thread: started.thread,
+                });
+            }
+        }
+        Ok(started.label)
+    }
+
     async fn start_from(
         &self,
         name: &str,
@@ -786,65 +848,37 @@ impl Slack {
                     let messages = self.thread_read(row, root).await?;
                     links.extend(texts(&messages).flat_map(pr_links));
                 }
-                for (repo, _) in &mut links {
-                    *repo = repo.to_ascii_lowercase();
-                }
-                links.sort();
-                links.dedup();
-                if links.len() > 1 {
-                    return Err("Choisis exactement une PR GitHub".into());
-                }
-                let (repo, number) = links.pop().ok_or(NO_PR)?;
-                let started = (self.actions.review)(
-                    json!({ "repo": repo, "number": number }),
-                    super::ReviewOrigin {
-                        channel: row.channel.clone(),
-                        root_ts: root.to_string(),
-                        request_ts: row.ts.clone(),
-                        created_at: iso_string((self.now)()),
-                    },
-                )
-                .await?;
-                if !started.thread.is_empty()
-                    && let Some(run) = self
-                        .storage
-                        .slack_review(&started.thread)
-                        .map_err(|error| error.message().to_string())?
-                {
-                    let sources = self
-                        .storage
-                        .slack_review_sources(&started.thread)
-                        .map_err(|error| error.message().to_string())?;
-                    let mut targets = vec![row.ts.as_str()];
-                    if root != row.ts {
-                        targets.push(root);
+                let mut prs: Vec<(String, i64)> = Vec::new();
+                for (repo, number) in links {
+                    let pr = (repo.to_ascii_lowercase(), number);
+                    if !prs.contains(&pr) {
+                        prs.push(pr);
                     }
-                    let mut attached = false;
-                    for ts in targets {
-                        if (run.channel == row.channel
-                            && (run.request_ts == ts || run.root_ts == ts))
-                            || sources
-                                .iter()
-                                .any(|source| source.channel == row.channel && source.ts == ts)
-                        {
-                            continue;
+                }
+                if prs.len() > REVIEW_MAX {
+                    return Err(format!(
+                        "Je ne lance pas plus de {REVIEW_MAX} reviews à la fois, et j'ai trouvé {} PR",
+                        prs.len()
+                    ));
+                }
+                if prs.len() < 2 {
+                    let (repo, number) = prs.pop().ok_or(NO_PR)?;
+                    return self.review_pr(row, root, repo, number).await;
+                }
+                let mut started = Vec::new();
+                let mut refused = Vec::new();
+                for (repo, number) in prs {
+                    match self.review_pr(row, root, repo.clone(), number).await {
+                        Ok(label) => started.push(label),
+                        Err(error) => {
+                            refused.push(format!("Pas lancée : {repo}#{number} ({error})"))
                         }
-                        let added = self
-                            .storage
-                            .attach_slack_review_source(&started.thread, &row.channel, ts)
-                            .map_err(|error| error.message().to_string())?;
-                        if !added {
-                            return Err("La review existe déjà, mais son suivi n'a pas pu être rattaché à tous les messages".into());
-                        }
-                        attached = true;
-                    }
-                    if attached {
-                        self.enqueue(Request::Review {
-                            thread: started.thread,
-                        });
                     }
                 }
-                Ok(started.label)
+                let ok = !started.is_empty();
+                started.extend(refused);
+                let reply = started.join("\n");
+                if ok { Ok(reply) } else { Err(reply) }
             }
             _ => {
                 let messages = self

@@ -1,5 +1,6 @@
 //! Discovery of human PR announcements, read by the board and the recap.
-//! It only reads the channel: no reaction, text or review is ever posted there.
+//! It only reads the channel; the one post is the fixed notice (see `fixed`), a reply in
+//! the thread of an announced PR whose review the owner fixed.
 use super::Slack;
 use super::api::SlackError;
 use super::writer::{Built, Delivery};

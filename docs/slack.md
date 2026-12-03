@@ -2,7 +2,7 @@
 
 With `[slack]` set, the daemon reaches you in a Slack DM, or in a channel you pick. It posts what needs you, your own PRs included, and takes your answers, approvals and rejections from its buttons. You start, pause, resolve and relaunch threads from there, read `topo`, and send anything else to the chief of staff.
 
-Outside the DM, mention `@fleet` in any channel: the chief reads the conversation and answers in its thread, and a mention can start a PR review or an investigation. The daemon connects out to Slack over Socket Mode, so the Mac needs no public URL. The reasons and limits are in [ADR 0020](adr/0020-the-owner-acts-from-a-slack-dm.md).
+Outside the DM, mention `@fleet` in any channel: the chief reads the conversation and answers in its thread, and a mention can start a PR review or an investigation. Your :eyes: on a PR announcement starts its reviews too, and a colleague whose feedback a thread fixed is told `C'est fixé`. The daemon connects out to Slack over Socket Mode, so the Mac needs no public URL. The reasons and limits are in [ADR 0020](adr/0020-the-owner-acts-from-a-slack-dm.md).
 
 ## Set it up
 
@@ -103,7 +103,7 @@ whichever entry asked first. A request made with `fleet review` has no Slack cha
 Slack's [shortcut guide](https://docs.slack.dev/interactivity/implementing-shortcuts/) and [interaction responses](https://docs.slack.dev/interactivity/handling-user-interaction/) describe the mechanism.
 
 > [!WARNING]
-> Anyone who holds your Slack account, or the two tokens, acts as you for what Slack can do: answer, approve and reject. Run `[slack]` on one Mac only: a second daemon with the same app would split the events between them. In a channel, every member reads what the bot posts, args included, though only you can act.
+> Anyone who holds your Slack account, or its tokens, acts as you for what Slack can do: answer, approve and reject. Run `[slack]` on one Mac only: a second daemon with the same app would split the events between them. In a channel, every member reads what the bot posts, args included, though only you can act.
 
 ## PR announcement channel
 
@@ -115,11 +115,13 @@ owner = "U01ABC"
 tech_pr_channel = "C01TECHPR"
 ```
 
-Fleet reads recent human messages in that channel, including colleagues' announcements and Slack-formatted GitHub links. Fleet only reads there, with one exception: the [fixed notice](#review-fixed-notice) reply in an announcement's thread. It never posts a reaction, a top-level message or a GitHub approval there. The links it finds feed the board's *To announce* group ([Pull requests](board.md#pull-requests)) and the [PR recap](#pr-recap). Only a review you ask for (`fleet:review`, a mention or `fleet review`) marks a message, with 👀 then its verdict.
+Fleet reads recent human messages in that channel, including colleagues' announcements and Slack-formatted GitHub links. The links it finds feed the board's *To announce* group ([Pull requests](board.md#pull-requests)) and the [PR recap](#pr-recap). Fleet posts there only for you, in an announcement's thread: the [fixed notice](#review-fixed-notice), and for a review you ask for (`fleet:review`, a mention, `fleet review` or [your :eyes:](#review-from-your-eyes-reaction)) its 👀 then verdict reactions and its verdict reply. `Started` and `Not started` go to your DM. Never a top-level message or a GitHub approval.
 
 Discovery starts with the last 30 days (with a one-hour safety margin before source retention), saves its page cursor across restarts, then reads only new messages every two minutes. Backfill processes one page per minute and yields on Slack rate limits. Mappings for older announcements remain while a linked PR is still open. Editing an older announcement is not tracked. Missing `channels:history` (public channels), `groups:history` (private channels), or channel membership leaves discovery pending and logs the cause.
 
 ## Review from your eyes reaction
+
+![Animated diagram: a #tech-pr message links two PRs; you react with eyes; fleet swaps your eyes for its own and starts one review per PR; one passes, one has feedback; the message shows the ping-pong reaction, since feedback wins over a pass.](../assets/docs/eyes-review.gif)
 
 Adding :eyes: yourself to a message with GitHub PR links starts its reviews, exactly as an `@fleet review` mention on that message would (one review per PR, at most five, same refusals). It works in `tech_pr_channel` and in the channels of `review_reaction_channels`, e.g. a test channel the bot has joined:
 
@@ -222,6 +224,8 @@ What each button does:
 - `Answer in my words`, under a question, opens a form with a 3000-character field. It answers only when you submit it, the question is still open and it has not been asked again meanwhile; otherwise the message's thread says `This question is no longer open.`
 
 ### Review fixed notice
+
+![Animated diagram: a colleague reviews your PR; fleet wakes its sleeping thread, which fixes, pushes and resolves each review thread; fleet checks that every thread is resolved and replies C'est fixé in the #tech-pr announcement's thread; you wrote nothing.](../assets/docs/fixed-notice.gif)
 
 When a fleet thread pushes after a colleague's feedback on your PR (the message closes `Thread pushed <sha>`), each human reviewer of that round is told once, as soon as all their review threads are resolved, or at once when they left only a top-level review. Bots are never told. In #tech-pr (`tech_pr_channel`), the PR's newest announcement gets the reply `C'est fixé :white_check_mark:` in its thread, once per PR and round whatever the number of reviewers; when that message announces several PRs, each fixed PR gets its own reply, its link first: `<PR url|github.com/<owner>/<repo>/pull/<N>> C'est fixé :white_check_mark:`; otherwise, or when Slack refuses that thread (archived, gone, bot not a member), the reviewer gets the DM `C'est fixé sur <PR|repo#N>`. Quiet hours hold it.
 
@@ -439,7 +443,7 @@ With `[slack] silent_after = <minutes>` (30 to 1440), the daemon keeps one sched
 - A post can still arrive twice when the daemon stops right after Slack took it and the metadata cannot be found in the history. The copy that was not recorded answers its buttons with `This message is no longer tracked.`
 - A report is created right after its tick's outcome is recorded: the daemon dying between the two loses that report.
 - Slack only. Restart, settle, `config put` and `project add` have no buttons. The chief can still run what [the interlocutor](interlocutor.md) may run.
-- One owner, in their DM and at most one channel; elsewhere, only the owner's mentions. A mention run acts with your rights; `start`, a review and an investigation are the commands a mention accepts. No slash command; a group DM, mention included, is ignored. In the channel, the bot acts only on your messages.
+- One owner, in their DM and at most one channel; elsewhere, only the owner's mentions, and the owner's :eyes: in the review channels. A mention run acts with your rights; `start`, a review and an investigation are the commands a mention accepts. No slash command; a group DM, mention included, is ignored. In the channel, the bot acts only on your messages.
 - `agent = true` was checked against Slack's documentation and the fake API only. Slack's container (status, viewed channel, suggested prompts) needs the probe on a throwaway app before it goes on the real one.
 - fleet cannot tell whether a viewed channel is shared with another organization: its messages are read like any other, as untrusted data in a run that holds your rights, and the reply stays in your DM.
 

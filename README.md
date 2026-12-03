@@ -96,7 +96,7 @@ All off by default.
 | Feature | What it adds |
 | --- | --- |
 | [Linear intake](docs/linear.md) | Takes the tickets assigned to you to a ready PR. Shadow mode first; in live mode each start waits for your approval. |
-| [Slack](docs/slack.md) | What needs you lands in a DM. Answer, approve and start threads from your phone, or mention `@fleet` in a channel. |
+| [Slack](docs/slack.md) | What needs you lands in a DM. Answer, approve and start threads from your phone, or mention `@fleet` in a channel. React :eyes: to a PR announcement to review it; a colleague whose feedback is fixed is told. |
 | [PR reviews](docs/agents.md) | Reviews the PRs awaiting yours and saves a local report. |
 | [Automations](docs/automations.md) | Rules that press a Slack DM button for you. |
 | [Source routing](docs/superagent.md) | Sends Slack, GitHub or Linear events to the threads that follow them. |
@@ -136,7 +136,7 @@ The configuration lives in `~/.config/fleet/`: `fleet.toml`, one file per agent,
 | [Threads and discussions](docs/threads.md) | Workers, PRs, sleep, wakes, rotation, resolution. |
 | [Agents](docs/agents.md) | Ticks, asks, effects, PR reviews. |
 | [Linear intake](docs/linear.md) | Assigned tickets to ready PRs. |
-| [Slack](docs/slack.md) | What needs you in a Slack DM, mentions, reviews and investigations. |
+| [Slack](docs/slack.md) | What needs you in a Slack DM, mentions, reviews from :eyes:, fixed notices and investigations. |
 | [Automations](docs/automations.md) | Rules that press a Slack DM button for you: fix threads on PR feedback or red checks, relaunches. |
 | [Source routing, watchdog and Acting Ahead](docs/superagent.md) | Follow conversations, steer work, choose source policies, observe progress and inspect private correction candidates. |
 | [Daily improvement](docs/daily-improvement.md) | The daily improvement job and its weekly decision audit. |

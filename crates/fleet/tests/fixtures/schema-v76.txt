@@ -66,7 +66,6 @@ index|sqlite_autoindex_questions_2|questions|
 index|sqlite_autoindex_questions_3|questions|
 index|sqlite_autoindex_queue_caps_1|queue_caps|
 index|sqlite_autoindex_queued_starts_1|queued_starts|
-index|sqlite_autoindex_reaction_triggers_1|reaction_triggers|
 index|sqlite_autoindex_relays_1|relays|
 index|sqlite_autoindex_reviewer_slack_1|reviewer_slack|
 index|sqlite_autoindex_reviews_1|reviews|
@@ -370,8 +369,6 @@ table|queued_starts|queued_starts|CREATE TABLE queued_starts (
         updated_at TEXT NOT NULL,
         CHECK ((state = 'started') = (thread IS NOT NULL))
     )
-table|reaction_gate|reaction_gate|CREATE TABLE reaction_gate (id INTEGER PRIMARY KEY CHECK (id = 1), enabled_at INTEGER NOT NULL)
-table|reaction_triggers|reaction_triggers|CREATE TABLE reaction_triggers (channel TEXT NOT NULL, ts TEXT NOT NULL, event_ts TEXT NOT NULL, PRIMARY KEY (channel, ts, event_ts))
 table|relays|relays|CREATE TABLE relays (
         thread TEXT PRIMARY KEY,
         plan_profile TEXT NOT NULL,
@@ -658,7 +655,7 @@ table|wakes|wakes|CREATE TABLE "wakes" (
 		session_id TEXT REFERENCES sessions(id),
 		started_at TEXT,
 		cause TEXT
-	)
+	, head TEXT)
 table|watchdog_reports|watchdog_reports|CREATE TABLE watchdog_reports (
         id TEXT PRIMARY KEY,
         thread TEXT NOT NULL REFERENCES threads(id),

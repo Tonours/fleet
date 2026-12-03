@@ -1,4 +1,4 @@
-//! Reviews started by the owner's :eyes: reaction (migration 76): the moment the feature was
+//! Reviews started by the owner's :eyes: reaction (migration 77): the moment the feature was
 //! first enabled, and one row per reaction event already acted on.
 use super::*;
 

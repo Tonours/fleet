@@ -464,6 +464,7 @@ Breakers stop loops and ask you before going on. Each asks a question with the o
 | --- | --- | --- |
 | Rotation | 3 rotations in 30 minutes. | `thread <id> rotated 3 times in 30 min (last <n>k), keep rotating?` |
 | PR wakes | The five newest handoffs of one rule have the same cause as a sixth wake: the same failed checks, or the same reviewer. Wakes typed in one handoff count once, and a wake joining a pending handoff counts nothing. | `5 attempts on checks <names> without progress (thread <id>), continue?` (or `reviews by <reviewer>`) |
+| PR review relaunch | A `review-commented` wake by a reviewer whose newest delivered handoff started at the same PR head: the thread pushed nothing since. It asks at once, without waiting for the fifth handoff, unless the thread is still working on that answer. A new push re-arms it. Checks wakes are not concerned. | `<reviewer> relaunched on PR #<n> with no new commit since the last answer (thread <id>), continue?` |
 
 - `continue` allows 3 more rotations, or counts only the wakes after your answer.
 - `stop`, or an answer with only a text, holds that rotation or that cause for good. Nothing is asked about it again.

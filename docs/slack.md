@@ -121,7 +121,7 @@ Discovery starts with the last 30 days (with a one-hour safety margin before sou
 
 ## Review from your eyes reaction
 
-![Animated diagram: a #your-channel message links two PRs; you react with eyes; fleet swaps your eyes for its own and starts one review per PR; one passes, one has feedback; the message shows the ping-pong reaction, since feedback wins over a pass.](../assets/docs/eyes-review.gif)
+![Animated diagram: a message links two PRs and you react with eyes; fleet adds its own eyes before removing yours, so the message never shows no eyes; one review passes, one has feedback, and the message shows the ping-pong reaction.](../assets/docs/eyes-review.gif)
 
 Adding :eyes: yourself to a message with GitHub PR links starts its reviews, exactly as an `@fleet review` mention on that message would (one review per PR, at most five, same refusals). It works in `tech_pr_channel` and in the channels of `review_reaction_channels`, e.g. a test channel the bot has joined:
 
@@ -345,6 +345,8 @@ Three mentions are commands, not chief text, checked in this order. Each replies
   - It starts a discussion in the project that lists the first GitHub repo or PR cited in your message or the thread (its task names that repo's folder, to read only), else the project whose `linear` team matches the first ticket id cited (`ENG-1881`), else `[slack] investigate_project`, then `review_project`. Otherwise: `Not started: no project, use @fleet start <project> …`.
   - With `[linear]` set (an agent and an intake project that exist) and the cited ticket whose team matches a project's `linear` team, even when a repo or PR picked the project, fleet first reads it in Linear when your message names it (a ticket named only in an older message of the thread is not checked): a ticket Linear does not know is refused with `ticket <ID> is not in Linear`, and a canceled one with `ticket <ID> is canceled (<state>)`, with no discussion started. Any other Linear failure is logged and the investigation starts as usual. Without a working `[linear]`, the ticket is not checked and the daemon logs it.
   - Its slug is the ticket id (`eng-1881-investigate`), else derived from your message, with `-investigate`. A thread fleet cannot read refuses it: `Not started: cannot read this thread: <reason>`.
+
+![Animated diagram: a PR carries three review threads, two yours and one a colleague's; after the author pushes a fix, fleet reviews again and verifies each finding; your two fixed threads get a check and are resolved, the colleague's thread stays open.](../assets/docs/verify-fixes.gif)
 
 ### Review verdicts in the thread
 

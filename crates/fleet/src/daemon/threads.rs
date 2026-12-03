@@ -7983,8 +7983,13 @@ impl Threads {
                 &project,
                 &trusted_reviews,
             ) {
-                if self.admit(&current, &next)? {
-                    self.storage.record_wakes(&thread.id, &[next])?;
+                let head = &found.head_ref_oid;
+                if self.admit(&current, &next, Some(head))? {
+                    self.storage
+                        .record_wakes(&thread.id, std::slice::from_ref(&next))?;
+                    if next.rule == WakeRuleName::ReviewCommented {
+                        self.storage.stamp_wake_head(&next.key, head)?;
+                    }
                 }
             }
         }
@@ -8063,8 +8068,13 @@ impl Threads {
                 question_id: None,
                 session_id: session_id.clone(),
             };
-            if self.admit(&thread, &wake)? {
-                self.storage.record_wakes(id, &[wake])?;
+            let head = event.text("head");
+            let head = Some(head).filter(|head| !head.is_empty());
+            if self.admit(&thread, &wake, head)? {
+                self.storage.record_wakes(id, std::slice::from_ref(&wake))?;
+                if let Some(head) = head {
+                    self.storage.stamp_wake_head(&wake.key, head)?;
+                }
             } else {
                 complete = false;
             }
@@ -8088,7 +8098,7 @@ impl Threads {
         Ok(false)
     }
 
-    fn admit(&self, thread: &ThreadRecord, wake: &NewWake) -> CallResult<bool> {
+    fn admit(&self, thread: &ThreadRecord, wake: &NewWake, head: Option<&str>) -> CallResult<bool> {
         let Some(cause) = &wake.cause else {
             return Ok(true);
         };
@@ -8142,11 +8152,40 @@ impl Threads {
             && recent
                 .iter()
                 .all(|entry| entry.cause.as_deref() == Some(cause.as_str()));
-        let Some(newest) = recent.first().filter(|_| tripped) else {
+        let relaunched = wake.rule == WakeRuleName::ReviewCommented
+            && head.is_some()
+            && recent.first().is_some_and(|newest| {
+                newest.started_at.is_some()
+                    && newest.cause.as_deref() == Some(cause.as_str())
+                    && newest.head.as_deref() == head
+            });
+        let Some(newest) = recent.first().filter(|_| tripped || relaunched) else {
             if let Some(logged) = self.breaker_logs.borrow_mut().get_mut(&thread.id) {
                 logged.remove(&label);
             }
             return Ok(true);
+        };
+        let pr = thread
+            .pr
+            .as_ref()
+            .map_or_else(|| "its PR".to_string(), |pr| format!("PR #{}", pr.number));
+        let (text, reason) = if tripped {
+            (
+                format!(
+                    "{BREAKER_LIMIT} attempts on {label} without progress (thread {}), continue?",
+                    thread.id
+                ),
+                format!("after {BREAKER_LIMIT} handoffs"),
+            )
+        } else {
+            (
+                format!(
+                    "{} relaunched on {pr} with no new commit since the last answer (thread {}), continue?",
+                    cause.strip_prefix("by ").unwrap_or(cause),
+                    thread.id
+                ),
+                "on a relaunch with no new commit".to_string(),
+            )
         };
         let (question, _) = self.storage.record_question(&NewQuestion {
             id: ulid(now_ms()),
@@ -8155,10 +8194,7 @@ impl Threads {
             chain,
             digest: newest.key.clone(),
             session_id: None,
-            text: format!(
-                "{BREAKER_LIMIT} attempts on {label} without progress (thread {}), continue?",
-                thread.id
-            ),
+            text,
             options: vec![
                 QuestionOption {
                     key: "continue".into(),
@@ -8172,7 +8208,7 @@ impl Threads {
             created_at: iso_string(now_ms()),
         })?;
         self.log(&format!(
-            "breaker thread {} tripped after {BREAKER_LIMIT} handoffs on {label}: question {}",
+            "breaker thread {} tripped {reason} on {label}: question {}",
             thread.id, question.id
         ));
         self.hold_wake(thread, &label)

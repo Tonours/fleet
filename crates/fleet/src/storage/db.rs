@@ -1472,6 +1472,8 @@ pub struct WakeDelivery {
     pub key: String,
     pub cause: Option<String>,
     pub started_at: Option<String>,
+    /// The PR head the handoff's newest wake was recorded at, when known.
+    pub head: Option<String>,
 }
 
 /// The `{ sessionId?, error? }` argument of `setThreadState`.
@@ -1500,7 +1502,7 @@ const REVIEW_SELECT: &str = "SELECT id, repo, number, head, url, title, author, 
 
 /// The migrations, 1 to 23 verbatim from `src/storage/db.ts`; migration `n` takes the
 /// database from `user_version` `n - 1` to `n`.
-pub const MIGRATIONS: [&str; 73] = [
+pub const MIGRATIONS: [&str; 74] = [
     r##"CREATE TABLE daemon_runs (
 		id INTEGER PRIMARY KEY AUTOINCREMENT,
 		pid INTEGER NOT NULL,
@@ -2554,6 +2556,7 @@ CREATE INDEX ticks_ended ON ticks (ended_at);"##,
     "CREATE TABLE ladder (thread TEXT PRIMARY KEY REFERENCES threads(id), since TEXT, step INTEGER NOT NULL DEFAULT 0, step_at TEXT, updated_at TEXT NOT NULL);",
     "ALTER TABLE threads ADD COLUMN done_when TEXT;\nALTER TABLE threads ADD COLUMN done_evidence TEXT;\nALTER TABLE threads ADD COLUMN resolve_reason TEXT;",
     "CREATE TABLE followups (id TEXT PRIMARY KEY, created_by TEXT NOT NULL, thread TEXT REFERENCES threads(id), text TEXT NOT NULL, due_at TEXT, on_event TEXT CHECK (on_event IN ('checks','resolved')), created_at TEXT NOT NULL, closed_at TEXT, outcome TEXT, CHECK ((due_at IS NULL) <> (on_event IS NULL)), CHECK (on_event IS NULL OR thread IS NOT NULL));",
+    "ALTER TABLE wakes ADD COLUMN head TEXT;",
 ];
 
 /// A stored published verdict can be compared with the exact GitHub review it links.
@@ -8501,6 +8504,18 @@ impl Storage {
         })
     }
 
+    /// Records the PR head a wake was raised at; a wake without one stays unknown.
+    pub fn stamp_wake_head(&self, key: &str, head: &str) -> Result<(), StorageError> {
+        self.with("stamp wake head", |conn| {
+            execute(
+                conn,
+                "UPDATE wakes SET head = ?1 WHERE key = ?2 AND head IS NULL",
+                params![head, key],
+            )?;
+            Ok(())
+        })
+    }
+
     pub fn pending_wakes(&self, thread: &str) -> Result<Vec<WakeRecord>, StorageError> {
         self.with("read pending wakes", |conn| {
             query_all(
@@ -8558,7 +8573,7 @@ impl Storage {
                  CASE WHEN COUNT(DISTINCT IFNULL(cause, '')) = 1 THEN MAX(cause) END AS cause \
                  FROM wakes WHERE thread = ?1 AND rule = ?2 GROUP BY started_at \
                  HAVING MAX(created_at) > ?3) \
-                 SELECT w.key, d.cause, d.started_at FROM d JOIN wakes w ON w.id = d.newest \
+                 SELECT w.key, d.cause, d.started_at, w.head FROM d JOIN wakes w ON w.id = d.newest \
                  ORDER BY d.newest DESC LIMIT ?4",
                 params![thread, rule, since.unwrap_or(""), limit],
                 |row| {
@@ -8566,6 +8581,7 @@ impl Storage {
                         key: row.get(0)?,
                         cause: row.get(1)?,
                         started_at: row.get(2)?,
+                        head: row.get(3)?,
                     })
                 },
             )

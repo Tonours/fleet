@@ -2921,7 +2921,7 @@ fn skips_the_follow_up_profile_for_another_kind_or_a_fallback() {
         assert_eq!(started(&t).0.as_deref(), Some(OPUS));
         assert_eq!(
             t.panes.starts.borrow().last().map(|start| start.timeout_ms),
-            Some(None)
+            Some(Some(90_000))
         );
     });
 }

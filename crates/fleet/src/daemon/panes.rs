@@ -213,14 +213,14 @@ fn agent_args(profile: &HarnessProfile) -> Vec<String> {
 
 const UPDATE_CHECK_KEY: &str = "check_for_update_on_startup";
 
-/// How long a Codex agent start may take: its first launch can run slower
-/// than the runtime's 30 s default.
-pub const CODEX_START_TIMEOUT_MS: i64 = 90_000;
+/// How long a thread's agent start may take. A loaded host takes 15-37 s to
+/// show a Claude Code status report, and a Codex first launch is slower still,
+/// so every harness gets more than the runtime's 30 s default.
+pub const THREAD_START_TIMEOUT_MS: i64 = 90_000;
 
-/// The agent start timeout a thread pane of `harness` asks for; `None` keeps
-/// the runtime default.
-pub fn start_timeout_ms(harness: &HarnessProfile) -> Option<i64> {
-    (harness.kind == HarnessKind::Codex).then_some(CODEX_START_TIMEOUT_MS)
+/// The agent start timeout a thread pane asks for, whatever its harness.
+pub fn start_timeout_ms(_harness: &HarnessProfile) -> Option<i64> {
+    Some(THREAD_START_TIMEOUT_MS)
 }
 
 /// Whether an arg before any `--` sets the Codex config `key`: `-c key=v`,

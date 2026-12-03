@@ -262,6 +262,8 @@ pub struct SlackConfig {
     pub users: BTreeMap<String, String>,
     /// Tell a reviewer on Slack once the fix of their feedback is pushed and resolved.
     pub fixed_notice: bool,
+    /// The fixed notice's text, after the PR link when one leads it.
+    pub fixed_notice_text: String,
     /// The Keychain service holding the bot token.
     pub bot_keychain: String,
     /// The Keychain service holding the app-level token.
@@ -290,6 +292,7 @@ pub struct SlackConfig {
 }
 
 pub const DIGEST_AT: u16 = 9 * 60;
+pub const FIXED_NOTICE_TEXT: &str = "Fixed :white_check_mark:";
 
 impl Default for SlackConfig {
     fn default() -> Self {
@@ -299,6 +302,7 @@ impl Default for SlackConfig {
             tech_pr_channel: None,
             users: BTreeMap::new(),
             fixed_notice: true,
+            fixed_notice_text: FIXED_NOTICE_TEXT.to_string(),
             bot_keychain: "fleet-slack-bot".to_string(),
             app_keychain: "fleet-slack-app".to_string(),
             quiet: None,
@@ -2231,6 +2235,18 @@ fn slack_config(ctx: &mut Ctx, value: Option<&Value>) -> Option<SlackConfig> {
     });
     let users = optional(ctx, map, "users", slack_users);
     let fixed_notice = optional(ctx, map, "fixed_notice", boolean);
+    let fixed_notice_text = match map.get("fixed_notice_text") {
+        None => Some(FIXED_NOTICE_TEXT.to_string()),
+        Some(value) => ctx.at("fixed_notice_text", |ctx| {
+            let text = string(ctx, Some(value))?;
+            if text.trim().is_empty() || text.chars().count() > 200 || text.contains('\n') {
+                ctx.issue("must be one line of 1 to 200 characters");
+                None
+            } else {
+                Some(text.to_string())
+            }
+        }),
+    };
     let bot_keychain = keychain_service(ctx, map, "bot_keychain", "fleet-slack-bot");
     let app_keychain = keychain_service(ctx, map, "app_keychain", "fleet-slack-app");
     let user_keychain = keychain_service(ctx, map, "user_keychain", "fleet-slack-user");
@@ -2306,6 +2322,7 @@ fn slack_config(ctx: &mut Ctx, value: Option<&Value>) -> Option<SlackConfig> {
             "tech_pr_channel",
             "users",
             "fixed_notice",
+            "fixed_notice_text",
             "bot_keychain",
             "app_keychain",
             "quiet",
@@ -2336,6 +2353,7 @@ fn slack_config(ctx: &mut Ctx, value: Option<&Value>) -> Option<SlackConfig> {
             BTreeMap::new()
         },
         fixed_notice: fixed_notice.unwrap_or(true),
+        fixed_notice_text: fixed_notice_text?,
         bot_keychain: bot_keychain?,
         app_keychain: app_keychain?,
         user_keychain: user_keychain?,

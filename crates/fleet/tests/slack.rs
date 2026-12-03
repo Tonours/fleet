@@ -6482,12 +6482,13 @@ fi
             });
         }
 
-        // it: under a message announcing several PRs, each fixed PR gets its own named reply
+        // it: under a message announcing several PRs, each fixed PR gets its own named reply, in fixed_notice_text
         #[test]
         fn names_the_pr_under_a_multi_pr_announcement() {
             run(async {
                 let rig = rig_with(SlackConfig {
                     tech_pr_channel: Some(CHANNEL.into()),
+                    fixed_notice_text: "C'est fixé :white_check_mark:".into(),
                     ..base_config()
                 });
                 let ts = format!("{}.000001", T0 / 1000 - 10);
@@ -6566,13 +6567,13 @@ fi
                 );
                 due(&rig, None);
                 rig.sweep().await;
-                assert_eq!(dms(&rig), [format!("C'est fixé sur <{URL}|r#7>")]);
+                assert_eq!(dms(&rig), [format!("<{URL}|r#7> Fixed :white_check_mark:")]);
                 assert_eq!(state(&rig), ("sent".to_string(), Some("dm".to_string())));
                 rig.slack.stop().await;
             });
         }
 
-        // it: replies "C'est fixé" once in the thread of the PR's #tech-pr announcement
+        // it: replies "Fixed" once in the thread of the PR's tech_pr_channel announcement
         #[test]
         fn replies_once_in_the_tech_pr_thread() {
             run(async {
@@ -6608,7 +6609,7 @@ fi
                 assert_eq!(replies.len(), 1, "{replies:?}");
                 assert_eq!(replies[0]["channel"], CHANNEL);
                 assert_eq!(replies[0]["thread_ts"], ts.as_str());
-                assert_eq!(replies[0]["text"], "C'est fixé :white_check_mark:");
+                assert_eq!(replies[0]["text"], "Fixed :white_check_mark:");
                 assert!(rig.sent("conversations.open").is_empty());
                 assert_eq!(state(&rig).0, "sent");
                 assert!(
@@ -6634,7 +6635,7 @@ fi
                 let opened = rig.sent("conversations.open");
                 assert_eq!(opened.len(), 1);
                 assert_eq!(opened[0]["users"], "U0ALICE");
-                assert_eq!(dms(&rig), [format!("C'est fixé sur <{URL}|r#7>")]);
+                assert_eq!(dms(&rig), [format!("<{URL}|r#7> Fixed :white_check_mark:")]);
                 assert!(rig.sent("users.lookupByEmail").is_empty());
                 assert!(
                     rig.log()

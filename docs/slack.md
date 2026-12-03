@@ -2,7 +2,7 @@
 
 With `[slack]` set, the daemon reaches you in a Slack DM, or in a channel you pick. It posts what needs you, your own PRs included, and takes your answers, approvals and rejections from its buttons. You start, pause, resolve and relaunch threads from there, read `topo`, and send anything else to the chief of staff.
 
-Outside the DM, mention `@fleet` in any channel: the chief reads the conversation and answers in its thread, and a mention can start a PR review or an investigation. Your :eyes: on a PR announcement starts its reviews too, and a colleague whose feedback a thread fixed is told `C'est fixé`. The daemon connects out to Slack over Socket Mode, so the Mac needs no public URL. The reasons and limits are in [ADR 0020](adr/0020-the-owner-acts-from-a-slack-dm.md).
+Outside the DM, mention `@fleet` in any channel: the chief reads the conversation and answers in its thread, and a mention can start a PR review or an investigation. Your :eyes: on a PR announcement starts its reviews too, and a colleague whose feedback a thread fixed is told `Fixed`. The daemon connects out to Slack over Socket Mode, so the Mac needs no public URL. The reasons and limits are in [ADR 0020](adr/0020-the-owner-acts-from-a-slack-dm.md).
 
 ## Set it up
 
@@ -121,7 +121,7 @@ Discovery starts with the last 30 days (with a one-hour safety margin before sou
 
 ## Review from your eyes reaction
 
-![Animated diagram: a #tech-pr message links two PRs; you react with eyes; fleet swaps your eyes for its own and starts one review per PR; one passes, one has feedback; the message shows the ping-pong reaction, since feedback wins over a pass.](../assets/docs/eyes-review.gif)
+![Animated diagram: a #your-channel message links two PRs; you react with eyes; fleet swaps your eyes for its own and starts one review per PR; one passes, one has feedback; the message shows the ping-pong reaction, since feedback wins over a pass.](../assets/docs/eyes-review.gif)
 
 Adding :eyes: yourself to a message with GitHub PR links starts its reviews, exactly as an `@fleet review` mention on that message would (one review per PR, at most five, same refusals). It works in `tech_pr_channel` and in the channels of `review_reaction_channels`, e.g. a test channel the bot has joined:
 
@@ -225,12 +225,19 @@ What each button does:
 
 ### Review fixed notice
 
-![Animated diagram: a colleague reviews your PR; fleet wakes its sleeping thread, which fixes, pushes and resolves each review thread; fleet checks that every thread is resolved and replies C'est fixé in the #tech-pr announcement's thread; you wrote nothing.](../assets/docs/fixed-notice.gif)
+![Animated diagram: a colleague reviews your PR; fleet wakes its sleeping thread, which fixes, pushes and resolves each review thread; fleet checks that every thread is resolved and replies Fixed in the #your-channel announcement's thread; you wrote nothing.](../assets/docs/fixed-notice.gif)
 
-When a fleet thread pushes after a colleague's feedback on your PR (the message closes `Thread pushed <sha>`), each human reviewer of that round is told once, as soon as all their review threads are resolved, or at once when they left only a top-level review. Bots are never told. In #tech-pr (`tech_pr_channel`), the PR's newest announcement gets the reply `C'est fixé :white_check_mark:` in its thread, once per PR and round whatever the number of reviewers; when that message announces several PRs, each fixed PR gets its own reply, its link first: `<PR url|github.com/<owner>/<repo>/pull/<N>> C'est fixé :white_check_mark:`; otherwise, or when Slack refuses that thread (archived, gone, bot not a member), the reviewer gets the DM `C'est fixé sur <PR|repo#N>`. Quiet hours hold it.
+When a fleet thread pushes after a colleague's feedback on your PR (the message closes `Thread pushed <sha>`), each human reviewer of that round is told once, as soon as all their review threads are resolved, or at once when they left only a top-level review. Bots are never told. In your announcement channel (`tech_pr_channel`), the PR's newest announcement gets the reply `Fixed :white_check_mark:` in its thread, once per PR and round whatever the number of reviewers; when that message announces several PRs, each fixed PR gets its own reply, its link first: `<PR url|github.com/<owner>/<repo>/pull/<N>> Fixed :white_check_mark:`; otherwise, or when Slack refuses that thread (archived, gone, bot not a member), the reviewer gets the DM `<PR|repo#N> Fixed :white_check_mark:`. Quiet hours hold it.
+
+The text is yours to set, in your team's language:
+
+```toml
+[slack]
+fixed_notice_text = "C'est fixé :ok_hand:"
+```
 
 - Threads of that reviewer still unresolved 15 minutes after the push wake the fix thread once, with their links; it is never woken again for that round. After 3 days they drop the notice.
-- The DM goes to the Slack ID in `[slack.users]` (`github-login = "U…"`); without one, fleet reads the reviewer's verified email in the PR owner's organization on GitHub, then `users.lookupByEmail` (scopes `users:read` and `users:read.email`), and caches the answer; a reviewer found without one is looked up again after 24 hours. A missing scope, no match, or an email GitHub fails to return three times, 30 minutes apart, skips the DM; the #tech-pr reply never needs them.
+- The DM goes to the Slack ID in `[slack.users]` (`github-login = "U…"`); without one, fleet reads the reviewer's verified email in the PR owner's organization on GitHub, then `users.lookupByEmail` (scopes `users:read` and `users:read.email`), and caches the answer; a reviewer found without one is looked up again after 24 hours. A missing scope, no match, or an email GitHub fails to return three times, 30 minutes apart, skips the DM; the channel reply never needs them.
 - One line per notice: `slack: fixed notice for <repo>#<n> to <login>: replied in tech-pr`, `dm` or `skipped (<reason>)`.
 - `[slack] fixed_notice = false`, or no `[slack]`, turns it off: no round is recorded and no thread is woken.
 

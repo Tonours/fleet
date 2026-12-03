@@ -27,7 +27,7 @@ Elsewhere, only the owner's mentions run, and the owner's :eyes: reaction in the
 
 ### Review fixed notice
 
-After a thread pushes a fix for a colleague's feedback on the owner's PR, fleet tells each human reviewer once their review threads are resolved: `C'est fixé :white_check_mark:` in the thread of the PR's #tech-pr announcement (its link first when that message announces several PRs), else a DM. Threads left open after 15 minutes wake the fix thread once. `[slack] fixed_notice = false` turns it off.
+After a thread pushes a fix for a colleague's feedback on the owner's PR, fleet tells each human reviewer once their review threads are resolved: `[slack] fixed_notice_text` (default `Fixed :white_check_mark:`) in the thread of the PR's announcement in `tech_pr_channel` (its link first when that message announces several PRs), else a DM with the PR link first. Threads left open after 15 minutes wake the fix thread once. `[slack] fixed_notice = false` turns it off.
 
 ### Notifications
 

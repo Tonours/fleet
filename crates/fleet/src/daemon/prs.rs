@@ -59,6 +59,10 @@ pub const EMAIL_QUERY: &str = "query($login: String!, $org: String!) { user(logi
 pub const FIXED_GRACE_MS: i64 = 15 * 60_000;
 /// How long a reviewer's threads may stay open after the push before the notice is dropped.
 pub const FIXED_EXPIRE_MS: i64 = 3 * 24 * 60 * 60_000;
+/// Failed reads of a reviewer's email before their notice is dropped.
+const EMAIL_TRIES: u32 = 3;
+/// How long a reviewer known to have no verified email or Slack user stays so.
+pub const REVIEWER_MISSING_MS: i64 = 24 * 60 * 60_000;
 
 const REQUESTED: &str =
     "r=is:pr is:open draft:false archived:false user-review-requested:@me sort:created-asc";
@@ -1640,7 +1644,11 @@ impl Prs {
             self.ends(&known, &search, &slugs, resolved, &open, &mut changes)
                 .await;
         }
-        let rounds = fixed_rounds(&changes, &open, &search, observed_at);
+        let rounds = if self.deps.notice.is_some() {
+            fixed_rounds(&changes, &open, &search, observed_at)
+        } else {
+            Vec::new()
+        };
         let added = self.storage().apply_events(&changes, &at)?;
         if !added.is_empty() {
             self.log(&format!("prs: {} owner events", added.len()));
@@ -1691,6 +1699,9 @@ impl Prs {
     /// Moves each reviewer waiting for a fix: all their review threads resolved makes the
     /// notice due; still open past the grace wakes the fix thread once about them.
     async fn fixed(&self, search: &Search) -> Result<(), StorageError> {
+        let Some(known) = &self.deps.notice else {
+            return Ok(());
+        };
         let rows = self.storage().fixed_notices(&["waiting", "woken"])?;
         let now = (self.now)();
         let at = iso_string(now);
@@ -1720,6 +1731,20 @@ impl Prs {
                     !thread.resolved && thread.author.eq_ignore_ascii_case(&row.reviewer)
                 })
                 .collect();
+            if expired {
+                let reason = if open.is_empty() {
+                    "email not read"
+                } else {
+                    "threads still open"
+                };
+                self.storage()
+                    .set_fixed_notice(row, "skipped", None, Some(reason), &at)?;
+                self.log(&format!(
+                    "slack: fixed notice for {name} to {}: skipped ({reason})",
+                    row.reviewer
+                ));
+                continue;
+            }
             if open.is_empty() {
                 let newer = rows.iter().any(|other| {
                     other.repo == row.repo
@@ -1727,11 +1752,6 @@ impl Prs {
                         && other.reviewer.eq_ignore_ascii_case(&row.reviewer)
                         && other.event > row.event
                 });
-                let Some(known) = &self.deps.notice else {
-                    self.storage()
-                        .set_fixed_notice(row, "skipped", None, Some("off"), &at)?;
-                    continue;
-                };
                 if newer {
                     self.storage().set_fixed_notice(
                         row,
@@ -1747,25 +1767,42 @@ impl Prs {
                 } else {
                     match self.reviewer_email(&row.reviewer, &row.repo).await? {
                         Some(email) => email,
-                        None => continue,
+                        None => {
+                            let tries = row
+                                .detail
+                                .as_deref()
+                                .and_then(|detail| detail.strip_prefix("email read failed "))
+                                .and_then(|count| count.parse::<u32>().ok())
+                                .unwrap_or(0)
+                                + 1;
+                            if tries < EMAIL_TRIES {
+                                let detail = format!("email read failed {tries}");
+                                self.storage().set_fixed_notice(
+                                    row,
+                                    &row.state,
+                                    None,
+                                    Some(&detail),
+                                    &at,
+                                )?;
+                            } else {
+                                self.storage().set_fixed_notice(
+                                    row,
+                                    "skipped",
+                                    None,
+                                    Some("email not read"),
+                                    &at,
+                                )?;
+                                self.log(&format!(
+                                    "slack: fixed notice for {name} to {}: skipped (email not read)",
+                                    row.reviewer
+                                ));
+                            }
+                            continue;
+                        }
                     }
                 };
                 self.storage()
                     .set_fixed_notice(row, "due", email.as_deref(), None, &at)?;
-                continue;
-            }
-            if expired {
-                self.storage().set_fixed_notice(
-                    row,
-                    "skipped",
-                    None,
-                    Some("threads still open"),
-                    &at,
-                )?;
-                self.log(&format!(
-                    "slack: fixed notice for {name} to {}: skipped (threads still open)",
-                    row.reviewer
-                ));
                 continue;
             }
             if row.state != "waiting" || now - row.pushed_at < FIXED_GRACE_MS {
@@ -1821,7 +1858,8 @@ impl Prs {
         login: &str,
         repo: &str,
     ) -> Result<Option<Option<String>>, StorageError> {
-        if let Some(found) = self.storage().reviewer_slack(login)? {
+        let fresh = iso_string((self.now)() - REVIEWER_MISSING_MS);
+        if let Some(found) = self.storage().reviewer_slack(login, &fresh)? {
             return Ok(Some(found.email));
         }
         let org = repo.split('/').next().unwrap_or_default();
@@ -2874,7 +2912,10 @@ fn fixed_rounds(
     observed_at: i64,
 ) -> Vec<crate::storage::db::FixedNotice> {
     let mut rounds = Vec::new();
-    for (id, _) in &changes.closes {
+    for (id, outcome) in &changes.closes {
+        if !outcome.starts_with("Thread pushed ") {
+            continue;
+        }
         let Some(event) = open
             .iter()
             .find(|event| &event.id == id && event.kind == EventKind::Feedback)

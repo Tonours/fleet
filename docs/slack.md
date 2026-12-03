@@ -199,12 +199,12 @@ What each button does:
 
 ### Review fixed notice
 
-When a fleet thread pushes after a colleague's feedback on your PR (the message closes `Thread pushed <sha>`), each human reviewer of that round is told once, as soon as all their review threads are resolved, or at once when they left only a top-level review. Bots are never told. In #tech-pr (`tech_pr_channel`), the PR's newest announcement gets the reply `C'est fixé :white_check_mark:` in its thread; otherwise the reviewer gets the DM `C'est fixé sur <PR|repo#N>`. Quiet hours hold it.
+When a fleet thread pushes after a colleague's feedback on your PR (the message closes `Thread pushed <sha>`), each human reviewer of that round is told once, as soon as all their review threads are resolved, or at once when they left only a top-level review. Bots are never told. In #tech-pr (`tech_pr_channel`), the PR's newest announcement gets the reply `C'est fixé :white_check_mark:` in its thread, once per PR and round whatever the number of reviewers; when that message announces several PRs, each fixed PR gets its own reply, its link first: `<PR url|github.com/<owner>/<repo>/pull/<N>> C'est fixé :white_check_mark:`; otherwise, or when Slack refuses that thread (archived, gone, bot not a member), the reviewer gets the DM `C'est fixé sur <PR|repo#N>`. Quiet hours hold it.
 
 - Threads of that reviewer still unresolved 15 minutes after the push wake the fix thread once, with their links; it is never woken again for that round. After 3 days they drop the notice.
-- The DM goes to the Slack ID in `[slack.users]` (`github-login = "U…"`); without one, fleet reads the reviewer's verified email in the PR owner's organization on GitHub, then `users.lookupByEmail` (scopes `users:read` and `users:read.email`), and caches the answer. A missing scope or no match skips the DM; the #tech-pr reply never needs them.
+- The DM goes to the Slack ID in `[slack.users]` (`github-login = "U…"`); without one, fleet reads the reviewer's verified email in the PR owner's organization on GitHub, then `users.lookupByEmail` (scopes `users:read` and `users:read.email`), and caches the answer; a reviewer found without one is looked up again after 24 hours. A missing scope, no match, or an email GitHub fails to return three times skips the DM; the #tech-pr reply never needs them.
 - One line per notice: `slack: fixed notice for <repo>#<n> to <login>: replied in tech-pr`, `dm` or `skipped (<reason>)`.
-- `[slack] fixed_notice = false` turns it off.
+- `[slack] fixed_notice = false`, or no `[slack]`, turns it off: no round is recorded and no thread is woken.
 
 ### Progress
 

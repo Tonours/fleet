@@ -6391,10 +6391,14 @@ fi
         }
 
         fn due(rig: &Rig, email: Option<&str>) {
+            due_for(rig, "alice", email);
+        }
+
+        fn due_for(rig: &Rig, reviewer: &str, email: Option<&str>) {
             let notice = FixedNotice {
                 repo: "o/r".into(),
                 number: 7,
-                reviewer: "alice".into(),
+                reviewer: reviewer.into(),
                 event: "E1".into(),
                 url: URL.into(),
                 branch: "fix-7".into(),
@@ -6428,6 +6432,144 @@ fi
                 .filter(|body| body.get("thread_ts").is_none())
                 .map(|body| body["text"].as_str().unwrap_or_default().to_string())
                 .collect()
+        }
+
+        fn announced(rig: &Rig) -> String {
+            let ts = format!("{}.000001", T0 / 1000 - 10);
+            let stamp = fleet::storage::db::TechPrScan {
+                channel: CHANNEL.into(),
+                oldest: ts.clone(),
+                latest: ts.clone(),
+                cursor: String::new(),
+                next_at: i64::MAX,
+            };
+            let message = fleet::storage::db::TechPrMessage {
+                channel: CHANNEL.into(),
+                ts: ts.clone(),
+                prs: vec![("o/r".to_string(), 7)],
+            };
+            rig.storage
+                .save_tech_pr_page(&stamp, &[message])
+                .expect("announcement");
+            ts
+        }
+
+        fn thread_replies(rig: &Rig) -> usize {
+            rig.sent("chat.postMessage")
+                .iter()
+                .filter(|body| body.get("thread_ts").is_some())
+                .count()
+        }
+
+        // it: the reviewers of one round share one #tech-pr reply
+        #[test]
+        fn one_reply_per_round_under_the_announcement() {
+            run(async {
+                let rig = rig_with(SlackConfig {
+                    tech_pr_channel: Some(CHANNEL.into()),
+                    ..base_config()
+                });
+                announced(&rig);
+                due_for(&rig, "alice", None);
+                due_for(&rig, "bob", None);
+                rig.sweep().await;
+                rig.sweep().await;
+                assert_eq!(thread_replies(&rig), 1);
+                let sent = rig.storage.fixed_notices(&["sent"]).expect("sent");
+                assert_eq!(sent.len(), 2, "{sent:?}");
+                assert!(rig.sent("conversations.open").is_empty());
+                rig.slack.stop().await;
+            });
+        }
+
+        // it: under a message announcing several PRs, each fixed PR gets its own named reply
+        #[test]
+        fn names_the_pr_under_a_multi_pr_announcement() {
+            run(async {
+                let rig = rig_with(SlackConfig {
+                    tech_pr_channel: Some(CHANNEL.into()),
+                    ..base_config()
+                });
+                let ts = format!("{}.000001", T0 / 1000 - 10);
+                let stamp = fleet::storage::db::TechPrScan {
+                    channel: CHANNEL.into(),
+                    oldest: ts.clone(),
+                    latest: ts.clone(),
+                    cursor: String::new(),
+                    next_at: i64::MAX,
+                };
+                let message = fleet::storage::db::TechPrMessage {
+                    channel: CHANNEL.into(),
+                    ts: ts.clone(),
+                    prs: vec![("o/r".to_string(), 7), ("o/s".to_string(), 9)],
+                };
+                rig.storage
+                    .save_tech_pr_page(&stamp, &[message])
+                    .expect("announcement");
+                due_for(&rig, "alice", None);
+                due_for(&rig, "bob", None);
+                let other = FixedNotice {
+                    repo: "o/s".into(),
+                    number: 9,
+                    reviewer: "alice".into(),
+                    event: "E1".into(),
+                    url: "https://github.com/o/s/pull/9".into(),
+                    branch: "fix-9".into(),
+                    thread: Some("T2".into()),
+                    pushed_at: T0,
+                    state: "waiting".into(),
+                    email: None,
+                    detail: None,
+                };
+                let at = iso_string(T0);
+                rig.storage
+                    .record_fixed_notices(std::slice::from_ref(&other), &at)
+                    .expect("record");
+                rig.storage
+                    .set_fixed_notice(&other, "due", None, None, &at)
+                    .expect("due");
+                rig.sweep().await;
+                rig.sweep().await;
+                let mut texts: Vec<String> = rig
+                    .sent("chat.postMessage")
+                    .iter()
+                    .filter(|body| body["thread_ts"] == ts.as_str())
+                    .map(|body| body["text"].as_str().unwrap_or_default().to_string())
+                    .collect();
+                texts.sort();
+                assert_eq!(
+                    texts,
+                    [
+                        format!("<{URL}|github.com/o/r/pull/7> C'est fixé :white_check_mark:"),
+                        "<https://github.com/o/s/pull/9|github.com/o/s/pull/9> C'est fixé :white_check_mark:"
+                            .to_string(),
+                    ]
+                );
+                rig.slack.stop().await;
+            });
+        }
+
+        // it: a #tech-pr thread Slack refuses falls back to the DM
+        #[test]
+        fn a_refused_tech_pr_reply_falls_back_to_the_dm() {
+            run(async {
+                let rig = rig_with(SlackConfig {
+                    tech_pr_channel: Some(CHANNEL.into()),
+                    users: users(&[("alice", "U0ALICE")]),
+                    ..base_config()
+                });
+                announced(&rig);
+                rig.queue(
+                    "chat.postMessage",
+                    r#"{"ok":false,"error":"thread_not_found"}"#,
+                    "200",
+                );
+                due(&rig, None);
+                rig.sweep().await;
+                assert_eq!(dms(&rig), [format!("C'est fixé sur <{URL}|r#7>")]);
+                assert_eq!(state(&rig), ("sent".to_string(), Some("dm".to_string())));
+                rig.slack.stop().await;
+            });
         }
 
         // it: replies "C'est fixé" once in the thread of the PR's #tech-pr announcement
@@ -6520,7 +6662,7 @@ fi
                 assert_eq!(dms(&rig).len(), 1);
                 let cached = rig
                     .storage
-                    .reviewer_slack("alice")
+                    .reviewer_slack("alice", "")
                     .expect("read")
                     .expect("row");
                 assert_eq!(cached.slack.as_deref(), Some("U0ALICE"));

@@ -95,6 +95,24 @@ impl Storage {
         })
     }
 
+    /// Whether another reviewer of the same feedback round already got the #tech-pr reply.
+    pub fn fixed_replied(
+        &self,
+        repo: &str,
+        number: i64,
+        event: &str,
+    ) -> Result<bool, StorageError> {
+        self.with("read fixed reply", |conn| {
+            Ok(query_one(
+                conn,
+                "SELECT 1 FROM fixed_notices WHERE repo=? AND number=? AND event=? AND state='sent' AND detail='replied in tech-pr'",
+                params![repo, number, event],
+                |r| r.get::<_, i64>(0),
+            )?
+            .is_some())
+        })
+    }
+
     pub fn set_fixed_notice(
         &self,
         notice: &FixedNotice,
@@ -110,12 +128,18 @@ impl Storage {
         })
     }
 
-    pub fn reviewer_slack(&self, login: &str) -> Result<Option<ReviewerSlack>, StorageError> {
+    /// The reviewer's cached lookup; one that found nothing counts only when checked at
+    /// `missing_since` or later.
+    pub fn reviewer_slack(
+        &self,
+        login: &str,
+        missing_since: &str,
+    ) -> Result<Option<ReviewerSlack>, StorageError> {
         self.with("read reviewer slack", |conn| {
             query_one(
                 conn,
-                "SELECT * FROM reviewer_slack WHERE login=?",
-                [login.to_lowercase()],
+                "SELECT * FROM reviewer_slack WHERE login=? AND (missing IS NULL OR checked_at>=?)",
+                params![login.to_lowercase(), missing_since],
                 |r| {
                     Ok(ReviewerSlack {
                         email: r.get("email")?,

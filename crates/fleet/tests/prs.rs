@@ -5005,22 +5005,123 @@ mod fixed_notice {
         });
     }
 
-    // it: with notices off, a resolved reviewer's notice ends unsent
+    fn all_rows(rig: &Rig) -> usize {
+        rig.storage
+            .fixed_notices(&["waiting", "woken", "due", "sent", "skipped"])
+            .expect("notices")
+            .len()
+    }
+
+    fn email_route(login: &str, stdout: &str, exit: i32) -> Value {
+        json!({
+            "argv": ["api", "graphql", "-f", format!("query={}", fleet::daemon::prs::EMAIL_QUERY), "-f", format!("login={login}"), "-f", "org=o"],
+            "stdout": stdout,
+            "exit": exit,
+        })
+    }
+
+    async fn pass_with(rig: &Rig, first: Value, seen: &Pr) {
+        rig.gh.set(&json!({ "routes": [first, { "argv": ["api", "graphql"], "stdout": search(&[seen], None) }] }));
+        rig.prs.pass().await.expect("pass");
+    }
+
+    // it: with notices off, records no round and never wakes the fix thread about open threads
     #[test]
-    fn notices_off_end_the_round_unsent() {
+    fn notices_off_record_and_wake_nothing() {
         run(async {
-            let Notice { rig, .. } = notice_rig(None);
+            let Notice {
+                rig,
+                clock,
+                admitted,
+            } = notice_rig(None);
+            rig.pass(&[]).await;
+            let mut seen = pr(7, 'a').by(OWNER);
+            seen.threads.push(review_thread("alice", "C1", false));
+            seen.reviews
+                .push(review("RV2", "bob", "COMMENTED", "rename"));
+            rig.pass(&[&seen]).await;
+            seen.head = "b".repeat(40);
+            rig.pass(&[&seen]).await;
+            clock.set(T0 + fleet::daemon::prs::FIXED_GRACE_MS);
+            rig.pass(&[&seen]).await;
+            assert_eq!(all_rows(&rig), 0);
+            assert!(notes(&admitted).is_empty());
+        });
+    }
+
+    // it: a feedback event closed because its thread stopped records no round, even at a new head
+    #[test]
+    fn a_thread_that_stopped_records_no_round() {
+        run(async {
+            let Notice { rig, .. } = notice_rig(Some(&["alice"]));
+            rig.pass(&[]).await;
+            let mut seen = pr(7, 'a').by(OWNER);
+            seen.reviews
+                .push(review("RV2", "alice", "COMMENTED", "rename"));
+            rig.pass(&[&seen]).await;
+            rig.storage
+                .set_thread_state("T1", ThreadState::Failed, &ThreadFields::default())
+                .expect("fail");
+            seen.head = "b".repeat(40);
+            rig.pass(&[&seen]).await;
+            assert_eq!(all_rows(&rig), 0);
+        });
+    }
+
+    // it: an email GitHub keeps refusing drops the notice after three reads, not one read per pass forever
+    #[test]
+    fn an_unreadable_email_drops_the_notice_after_three_reads() {
+        run(async {
+            let Notice { rig, .. } = notice_rig(Some(&[]));
             rig.pass(&[]).await;
             let mut seen = pr(7, 'a').by(OWNER);
             seen.reviews
                 .push(review("RV2", "alice", "COMMENTED", "rename"));
             rig.pass(&[&seen]).await;
             seen.head = "b".repeat(40);
-            rig.pass(&[&seen]).await;
+            let refused = email_route("alice", "", 1);
+            for _ in 0..4 {
+                pass_with(&rig, refused.clone(), &seen).await;
+            }
             assert_eq!(
                 rows(&rig, "skipped"),
-                [("alice".to_string(), Some("off".to_string()))]
+                [("alice".to_string(), Some("email not read".to_string()))]
             );
+            let reads = rig
+                .gh
+                .calls()
+                .iter()
+                .filter(|call| call["argv"].to_string().contains("login=alice"))
+                .count();
+            assert_eq!(reads, 3);
+        });
+    }
+
+    // it: a reviewer found without a verified email is read again after a day
+    #[test]
+    fn a_missing_email_is_read_again_after_a_day() {
+        run(async {
+            let Notice { rig, clock, .. } = notice_rig(Some(&[]));
+            rig.pass(&[]).await;
+            let mut seen = pr(7, 'a').by(OWNER);
+            seen.reviews
+                .push(review("RV2", "alice", "COMMENTED", "rename"));
+            rig.pass(&[&seen]).await;
+            seen.head = "b".repeat(40);
+            let none = r#"{"data":{"user":{"organizationVerifiedDomainEmails":[]}}}"#;
+            pass_with(&rig, email_route("alice", none, 0), &seen).await;
+            let due = rig.storage.fixed_notices(&["due"]).expect("due");
+            assert_eq!(due[0].email, None);
+            clock.set(T0 + fleet::daemon::prs::REVIEWER_MISSING_MS + 60_000);
+            seen.reviews
+                .push(review("RV3", "alice", "COMMENTED", "and this"));
+            pass_with(&rig, email_route("alice", none, 0), &seen).await;
+            seen.head = "c".repeat(40);
+            let found = r#"{"data":{"user":{"organizationVerifiedDomainEmails":["alice@o.com"]}}}"#;
+            pass_with(&rig, email_route("alice", found, 0), &seen).await;
+            let due = rig.storage.fixed_notices(&["due"]).expect("due");
+            assert_eq!(due.len(), 2, "{due:?}");
+            assert_eq!(due[1].email.as_deref(), Some("alice@o.com"));
         });
     }
 
@@ -5046,7 +5147,7 @@ mod fixed_notice {
             assert_eq!(due[0].email.as_deref(), Some("alice@o.com"));
             let cached = rig
                 .storage
-                .reviewer_slack("Alice")
+                .reviewer_slack("Alice", "")
                 .expect("read")
                 .expect("row");
             assert_eq!(cached.email.as_deref(), Some("alice@o.com"));

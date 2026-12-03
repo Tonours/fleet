@@ -26,6 +26,12 @@ fn failed(error: &SlackError) -> Outcome {
     }
 }
 
+/// `<url|repo#N>`, the short repo name.
+fn pr_link(notice: &FixedNotice) -> String {
+    let name = notice.repo.rsplit('/').next().unwrap_or(&notice.repo);
+    format!("<{}|{name}#{}>", notice.url, notice.number)
+}
+
 impl Slack {
     pub(super) async fn fixed_notice(
         &self,
@@ -64,15 +70,31 @@ impl Slack {
 
     async fn send_fixed(&self, notice: &FixedNotice) -> Result<Outcome, StorageError> {
         if let Some(channel) = &self.config.tech_pr_channel
-            && let Some(ts) =
+            && let Some((ts, linked)) =
                 self.storage
                     .tech_pr_message_for(channel, &notice.repo, notice.number)?
         {
-            let body = json!({ "channel": channel, "thread_ts": ts, "text": FIXED_REPLY });
-            return Ok(match self.call_once("chat.postMessage", body).await? {
-                Ok(_) => Outcome::Sent("replied in tech-pr"),
-                Err(outcome) => outcome,
-            });
+            // One reply per announcement and round: the round's other reviewers share it.
+            if self
+                .storage
+                .fixed_replied(&notice.repo, notice.number, &notice.event)?
+            {
+                return Ok(Outcome::Sent("replied in tech-pr"));
+            }
+            // A message announcing several PRs gets one reply per PR, its link first.
+            let text = if linked > 1 {
+                let shown = notice.url.trim_start_matches("https://");
+                format!("<{}|{shown}> {FIXED_REPLY}", notice.url)
+            } else {
+                FIXED_REPLY.to_string()
+            };
+            let body = json!({ "channel": channel, "thread_ts": ts, "text": text });
+            match self.call_once("chat.postMessage", body).await? {
+                Ok(_) => return Ok(Outcome::Sent("replied in tech-pr")),
+                // A thread Slack refuses (archived, gone, not a member) falls back to the DM.
+                Err(Outcome::Skipped(_)) => {}
+                Err(outcome) => return Ok(outcome),
+            }
         }
         let user = match self.reviewer_user(notice).await? {
             Ok(user) => user,
@@ -88,8 +110,7 @@ impl Slack {
             },
             Err(outcome) => return Ok(outcome),
         };
-        let name = notice.repo.rsplit('/').next().unwrap_or(&notice.repo);
-        let text = format!("C'est fixé sur <{}|{name}#{}>", notice.url, notice.number);
+        let text = format!("C'est fixé sur {}", pr_link(notice));
         Ok(
             match self
                 .call_once(
@@ -114,7 +135,11 @@ impl Slack {
         if let Some(user) = self.config.users.get(&login) {
             return Ok(Ok(user.clone()));
         }
-        let cached = self.storage.reviewer_slack(&login)?.unwrap_or_default();
+        let fresh = iso_string((self.now)() - crate::daemon::prs::REVIEWER_MISSING_MS);
+        let cached = self
+            .storage
+            .reviewer_slack(&login, &fresh)?
+            .unwrap_or_default();
         if let Some(user) = &cached.slack {
             return Ok(Ok(user.clone()));
         }

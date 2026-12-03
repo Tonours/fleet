@@ -438,7 +438,8 @@ impl Slack {
     ) -> std::result::Result<Option<(String, String)>, StorageError> {
         if self
             .storage
-            .slack_request_prs(&run.channel, &run.request_ts)?
+            .slack_message_reviews(&run.channel, &run.request_ts)?
+            .len()
             < 2
         {
             return Ok(None);
@@ -626,7 +627,6 @@ impl Slack {
             let Some(shown) = self.message_reaction(item, channel, ts)? else {
                 continue;
             };
-            // Another review of this message is still pending: it keeps the eyes.
             if let Some(name) = shown {
                 let reaction = self.react(channel, ts, name).await?;
                 if reaction == Reaction::Pending {

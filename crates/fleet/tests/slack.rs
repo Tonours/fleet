@@ -6374,6 +6374,368 @@ fi
             });
         }
     }
+
+    mod fixed_notice {
+        use super::*;
+        use fleet::storage::db::FixedNotice;
+        use std::collections::BTreeMap;
+
+        const CHANNEL: &str = "CTECHPR";
+        const URL: &str = "https://github.com/o/r/pull/7";
+
+        fn users(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
+            pairs
+                .iter()
+                .map(|(login, id)| (login.to_string(), id.to_string()))
+                .collect()
+        }
+
+        fn due(rig: &Rig, email: Option<&str>) {
+            due_for(rig, "alice", email);
+        }
+
+        fn due_for(rig: &Rig, reviewer: &str, email: Option<&str>) {
+            let notice = FixedNotice {
+                repo: "o/r".into(),
+                number: 7,
+                reviewer: reviewer.into(),
+                event: "E1".into(),
+                url: URL.into(),
+                branch: "fix-7".into(),
+                thread: Some("T1".into()),
+                pushed_at: T0,
+                state: "waiting".into(),
+                email: None,
+                detail: None,
+            };
+            let at = iso_string(T0);
+            rig.storage
+                .record_fixed_notices(std::slice::from_ref(&notice), &at)
+                .expect("record");
+            rig.storage
+                .set_fixed_notice(&notice, "due", email, None, &at)
+                .expect("due");
+        }
+
+        fn state(rig: &Rig) -> (String, Option<String>) {
+            let row = rig
+                .storage
+                .fixed_notice("o/r", 7, "alice", "E1")
+                .expect("read")
+                .expect("row");
+            (row.state, row.detail)
+        }
+
+        fn dms(rig: &Rig) -> Vec<String> {
+            rig.sent("chat.postMessage")
+                .iter()
+                .filter(|body| body.get("thread_ts").is_none())
+                .map(|body| body["text"].as_str().unwrap_or_default().to_string())
+                .collect()
+        }
+
+        fn announced(rig: &Rig) -> String {
+            let ts = format!("{}.000001", T0 / 1000 - 10);
+            let stamp = fleet::storage::db::TechPrScan {
+                channel: CHANNEL.into(),
+                oldest: ts.clone(),
+                latest: ts.clone(),
+                cursor: String::new(),
+                next_at: i64::MAX,
+            };
+            let message = fleet::storage::db::TechPrMessage {
+                channel: CHANNEL.into(),
+                ts: ts.clone(),
+                prs: vec![("o/r".to_string(), 7)],
+            };
+            rig.storage
+                .save_tech_pr_page(&stamp, &[message])
+                .expect("announcement");
+            ts
+        }
+
+        fn thread_replies(rig: &Rig) -> usize {
+            rig.sent("chat.postMessage")
+                .iter()
+                .filter(|body| body.get("thread_ts").is_some())
+                .count()
+        }
+
+        // it: the reviewers of one round share one #tech-pr reply
+        #[test]
+        fn one_reply_per_round_under_the_announcement() {
+            run(async {
+                let rig = rig_with(SlackConfig {
+                    tech_pr_channel: Some(CHANNEL.into()),
+                    ..base_config()
+                });
+                announced(&rig);
+                due_for(&rig, "alice", None);
+                due_for(&rig, "bob", None);
+                rig.sweep().await;
+                rig.sweep().await;
+                assert_eq!(thread_replies(&rig), 1);
+                let sent = rig.storage.fixed_notices(&["sent"]).expect("sent");
+                assert_eq!(sent.len(), 2, "{sent:?}");
+                assert!(rig.sent("conversations.open").is_empty());
+                rig.slack.stop().await;
+            });
+        }
+
+        // it: under a message announcing several PRs, each fixed PR gets its own named reply
+        #[test]
+        fn names_the_pr_under_a_multi_pr_announcement() {
+            run(async {
+                let rig = rig_with(SlackConfig {
+                    tech_pr_channel: Some(CHANNEL.into()),
+                    ..base_config()
+                });
+                let ts = format!("{}.000001", T0 / 1000 - 10);
+                let stamp = fleet::storage::db::TechPrScan {
+                    channel: CHANNEL.into(),
+                    oldest: ts.clone(),
+                    latest: ts.clone(),
+                    cursor: String::new(),
+                    next_at: i64::MAX,
+                };
+                let message = fleet::storage::db::TechPrMessage {
+                    channel: CHANNEL.into(),
+                    ts: ts.clone(),
+                    prs: vec![("o/r".to_string(), 7), ("o/s".to_string(), 9)],
+                };
+                rig.storage
+                    .save_tech_pr_page(&stamp, &[message])
+                    .expect("announcement");
+                due_for(&rig, "alice", None);
+                due_for(&rig, "bob", None);
+                let other = FixedNotice {
+                    repo: "o/s".into(),
+                    number: 9,
+                    reviewer: "alice".into(),
+                    event: "E1".into(),
+                    url: "https://github.com/o/s/pull/9".into(),
+                    branch: "fix-9".into(),
+                    thread: Some("T2".into()),
+                    pushed_at: T0,
+                    state: "waiting".into(),
+                    email: None,
+                    detail: None,
+                };
+                let at = iso_string(T0);
+                rig.storage
+                    .record_fixed_notices(std::slice::from_ref(&other), &at)
+                    .expect("record");
+                rig.storage
+                    .set_fixed_notice(&other, "due", None, None, &at)
+                    .expect("due");
+                rig.sweep().await;
+                rig.sweep().await;
+                let mut texts: Vec<String> = rig
+                    .sent("chat.postMessage")
+                    .iter()
+                    .filter(|body| body["thread_ts"] == ts.as_str())
+                    .map(|body| body["text"].as_str().unwrap_or_default().to_string())
+                    .collect();
+                texts.sort();
+                assert_eq!(
+                    texts,
+                    [
+                        format!("<{URL}|github.com/o/r/pull/7> C'est fixé :white_check_mark:"),
+                        "<https://github.com/o/s/pull/9|github.com/o/s/pull/9> C'est fixé :white_check_mark:"
+                            .to_string(),
+                    ]
+                );
+                rig.slack.stop().await;
+            });
+        }
+
+        // it: a #tech-pr thread Slack refuses falls back to the DM
+        #[test]
+        fn a_refused_tech_pr_reply_falls_back_to_the_dm() {
+            run(async {
+                let rig = rig_with(SlackConfig {
+                    tech_pr_channel: Some(CHANNEL.into()),
+                    users: users(&[("alice", "U0ALICE")]),
+                    ..base_config()
+                });
+                announced(&rig);
+                rig.queue(
+                    "chat.postMessage",
+                    r#"{"ok":false,"error":"thread_not_found"}"#,
+                    "200",
+                );
+                due(&rig, None);
+                rig.sweep().await;
+                assert_eq!(dms(&rig), [format!("C'est fixé sur <{URL}|r#7>")]);
+                assert_eq!(state(&rig), ("sent".to_string(), Some("dm".to_string())));
+                rig.slack.stop().await;
+            });
+        }
+
+        // it: replies "C'est fixé" once in the thread of the PR's #tech-pr announcement
+        #[test]
+        fn replies_once_in_the_tech_pr_thread() {
+            run(async {
+                let rig = rig_with(SlackConfig {
+                    tech_pr_channel: Some(CHANNEL.into()),
+                    users: users(&[("alice", "U0ALICE")]),
+                    ..base_config()
+                });
+                let ts = format!("{}.000001", T0 / 1000 - 10);
+                let stamp = fleet::storage::db::TechPrScan {
+                    channel: CHANNEL.into(),
+                    oldest: ts.clone(),
+                    latest: ts.clone(),
+                    cursor: String::new(),
+                    next_at: i64::MAX,
+                };
+                let message = fleet::storage::db::TechPrMessage {
+                    channel: CHANNEL.into(),
+                    ts: ts.clone(),
+                    prs: vec![("o/r".to_string(), 7)],
+                };
+                rig.storage
+                    .save_tech_pr_page(&stamp, &[message])
+                    .expect("announcement");
+                due(&rig, None);
+                rig.sweep().await;
+                rig.sweep().await;
+                let replies: Vec<Value> = rig
+                    .sent("chat.postMessage")
+                    .into_iter()
+                    .filter(|body| body.get("thread_ts").is_some())
+                    .collect();
+                assert_eq!(replies.len(), 1, "{replies:?}");
+                assert_eq!(replies[0]["channel"], CHANNEL);
+                assert_eq!(replies[0]["thread_ts"], ts.as_str());
+                assert_eq!(replies[0]["text"], "C'est fixé :white_check_mark:");
+                assert!(rig.sent("conversations.open").is_empty());
+                assert_eq!(state(&rig).0, "sent");
+                assert!(
+                    rig.log()
+                        .contains("slack: fixed notice for o/r#7 to alice: replied in tech-pr"),
+                    "{}",
+                    rig.log()
+                );
+                rig.slack.stop().await;
+            });
+        }
+
+        // it: DMs the reviewer the [slack.users] override names when the PR was not announced
+        #[test]
+        fn dms_the_reviewer_named_by_the_override_map() {
+            run(async {
+                let rig = rig_with(SlackConfig {
+                    users: users(&[("alice", "U0ALICE")]),
+                    ..base_config()
+                });
+                due(&rig, Some("alice@o.com"));
+                rig.sweep().await;
+                let opened = rig.sent("conversations.open");
+                assert_eq!(opened.len(), 1);
+                assert_eq!(opened[0]["users"], "U0ALICE");
+                assert_eq!(dms(&rig), [format!("C'est fixé sur <{URL}|r#7>")]);
+                assert!(rig.sent("users.lookupByEmail").is_empty());
+                assert!(
+                    rig.log()
+                        .contains("slack: fixed notice for o/r#7 to alice: dm"),
+                    "{}",
+                    rig.log()
+                );
+                rig.slack.stop().await;
+            });
+        }
+
+        // it: finds an unmapped reviewer by their verified email and caches the Slack id
+        #[test]
+        fn finds_the_reviewer_by_email() {
+            run(async {
+                let rig = rig_with(base_config());
+                rig.queue(
+                    "users.lookupByEmail",
+                    r#"{"ok":true,"user":{"id":"U0ALICE"}}"#,
+                    "200",
+                );
+                due(&rig, Some("alice@o.com"));
+                rig.sweep().await;
+                assert_eq!(rig.sent("conversations.open")[0]["users"], "U0ALICE");
+                assert_eq!(dms(&rig).len(), 1);
+                let cached = rig
+                    .storage
+                    .reviewer_slack("alice", "")
+                    .expect("read")
+                    .expect("row");
+                assert_eq!(cached.slack.as_deref(), Some("U0ALICE"));
+                rig.slack.stop().await;
+            });
+        }
+
+        // it: skips the DM, logged, when the app lacks users:read.email
+        #[test]
+        fn skips_the_dm_without_the_email_scope() {
+            run(async {
+                let rig = rig_with(base_config());
+                rig.queue(
+                    "users.lookupByEmail",
+                    r#"{"ok":false,"error":"missing_scope","needed":"users:read.email","provided":"chat:write"}"#,
+                    "200",
+                );
+                due(&rig, Some("alice@o.com"));
+                rig.sweep().await;
+                rig.sweep().await;
+                assert!(dms(&rig).is_empty());
+                assert_eq!(
+                    state(&rig),
+                    ("skipped".to_string(), Some("missing_scope".to_string()))
+                );
+                assert_eq!(
+                    rig.log()
+                        .matches("slack: fixed notice for o/r#7 to alice: skipped (missing_scope)")
+                        .count(),
+                    1,
+                    "{}",
+                    rig.log()
+                );
+                rig.slack.stop().await;
+            });
+        }
+
+        // it: holds a due notice through the quiet window and sends it after
+        #[test]
+        fn holds_the_notice_in_quiet_hours() {
+            run(async {
+                let rig = rig_with(SlackConfig {
+                    quiet: Some((60, 120)),
+                    users: users(&[("alice", "U0ALICE")]),
+                    ..base_config()
+                });
+                due(&rig, None);
+                sweep_at(&rig, day_at(1, 30)).await;
+                assert!(dms(&rig).is_empty());
+                assert_eq!(state(&rig).0, "due");
+                sweep_at(&rig, day_at(2, 0)).await;
+                assert_eq!(dms(&rig).len(), 1);
+                rig.slack.stop().await;
+            });
+        }
+
+        // it: sends nothing when fixed_notice is off
+        #[test]
+        fn sends_nothing_when_off() {
+            run(async {
+                let rig = rig_with(SlackConfig {
+                    fixed_notice: false,
+                    users: users(&[("alice", "U0ALICE")]),
+                    ..base_config()
+                });
+                due(&rig, None);
+                rig.sweep().await;
+                assert!(dms(&rig).is_empty());
+                assert_eq!(state(&rig).0, "due");
+                rig.slack.stop().await;
+            });
+        }
+    }
 }
 
 mod socket {
@@ -7570,6 +7932,11 @@ fi
             move |params: Value, origin: fleet::daemon::slack::ReviewOrigin| {
                 let repo = params["repo"].as_str().unwrap().to_string();
                 let number = params["number"].as_i64().unwrap();
+                if REFUSE_REVIEW.with(Cell::get) == Some(number) {
+                    return Box::pin(async {
+                        Err::<fleet::daemon::slack::ReviewStarted, String>("PR fermée".into())
+                    });
+                }
                 if JOIN_REVIEWS.with(Cell::get)
                     && let Some(existing) = storage
                         .pending_slack_review_for(
@@ -7675,6 +8042,7 @@ fi
         });
         STARTS.with(|starts| starts.borrow_mut().clear());
         JOIN_REVIEWS.with(|join| join.set(false));
+        REFUSE_REVIEW.with(|refuse| refuse.set(None));
         actions
     }
 
@@ -7683,6 +8051,7 @@ fi
         static ROUTER_MONO: Cell<i64> = const { Cell::new(0) };
         static STARTS: RefCell<Vec<(&'static str, Value)>> = const { RefCell::new(Vec::new()) };
         static JOIN_REVIEWS: Cell<bool> = const { Cell::new(false) };
+        static REFUSE_REVIEW: Cell<Option<i64>> = const { Cell::new(None) };
         static APPROVAL_HANDLER: RefCell<Option<fleet::daemon::slack::ReviewApprovalFn>> = const { RefCell::new(None) };
         static POSTED_HANDLER: RefCell<Option<fleet::daemon::slack::ReviewPostedFn>> = const { RefCell::new(None) };
         static POSTED_REVIEW: RefCell<Result<Option<String>, String>> = const { RefCell::new(Ok(None)) };
@@ -9469,6 +9838,7 @@ fi
             recap: None,
             orgs: Vec::new(),
             council: fleet::config::schema::CouncilSkills::default(),
+            notice: None,
         })
     }
 
@@ -13306,6 +13676,85 @@ fi
         });
     }
 
+    // it: a refused PR does not block the others, and the reply says which started and which did not
+    #[test]
+    fn a_refused_pr_of_a_multi_pr_mention_does_not_block_the_others() {
+        run(async {
+            let rig = rig();
+            REFUSE_REVIEW.with(|refuse| refuse.set(Some(7)));
+            ask_in_thread(
+                &rig,
+                "5.1",
+                "review https://github.com/o/r/pull/7 https://github.com/o/r/pull/8 https://github.com/o/r/pull/9",
+            )
+            .await;
+            assert_eq!(
+                starts(),
+                [
+                    ("review", json!({"repo": "o/r", "number": 8})),
+                    ("review", json!({"repo": "o/r", "number": 9})),
+                ]
+            );
+            assert!(rig.private_in("C9").contains(&(
+                "5.0".to_string(),
+                "Started p1/r-7-council (th-2)\np1/r-7-council (th-2-2)\nPas lancée : o/r#7 (PR fermée)"
+                    .to_string()
+            )));
+            assert!(
+                rig.sent("reactions.add")
+                    .iter()
+                    .all(|body| body["name"] != "x"),
+                "a started review leaves no error ack on the request"
+            );
+            rig.slack.stop().await;
+        });
+    }
+
+    // it: a PR joined to a review already pending still counts for the request, so the new review's verdict leads with its link
+    #[test]
+    fn a_request_joining_a_pending_review_leads_the_verdict_with_the_pr_link() {
+        run(async {
+            let rig = rig();
+            JOIN_REVIEWS.with(|join| join.set(true));
+            ask_in_thread(&rig, "5.1", "review https://github.com/o/r/pull/8").await;
+            ask_in_thread(
+                &rig,
+                "5.2",
+                "review https://github.com/o/r/pull/7 https://github.com/o/r/pull/8",
+            )
+            .await;
+            assert_eq!(starts().len(), 2);
+            assert_eq!(rig.storage.slack_review_sources("th-2").unwrap().len(), 1);
+            APPROVALS.with(|answers| {
+                answers
+                    .borrow_mut()
+                    .push_back(Ok(fleet::daemon::prs::Approval::Confirmed(
+                        "https://github.com/o/r/pull/7#pullrequestreview-9".into(),
+                    )))
+            });
+            rig.queue(
+                "chat.postMessage",
+                &json!({"ok":true,"channel":"C9","ts":"6.1"}).to_string(),
+                "200 ",
+            );
+            finish_thread_report(
+                &rig,
+                "th-2-2",
+                &format!(
+                    "fleet-review-result: {}",
+                    json!({"verdict": "approved", "summary": "fine", "review_url": null})
+                ),
+                true,
+            );
+            sweep_review(&rig).await;
+            assert_eq!(
+                review_results(&rig)[0]["blocks"][0]["text"]["text"],
+                "<https://github.com/o/r/pull/7|github.com/o/r/pull/7> C'est approved"
+            );
+            rig.slack.stop().await;
+        });
+    }
+
     // it: a review asked in the DM or the configured channel starts it instead of asking the chief
     #[test]
     fn a_review_asked_in_the_dm_or_the_fleet_channel_starts_it() {
@@ -14689,6 +15138,7 @@ fi
                 recap: None,
                 orgs: Vec::new(),
                 council: fleet::config::schema::CouncilSkills::default(),
+                notice: None,
             });
             APPROVAL_HANDLER.with(|handler| {
                 *handler.borrow_mut() = Some(Rc::new(move |run| {

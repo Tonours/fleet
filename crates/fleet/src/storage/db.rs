@@ -23,6 +23,8 @@ mod relays;
 mod schedules;
 mod series;
 pub use series::SERIES_QUERIES;
+mod fixed_notice;
+pub use fixed_notice::{FixedNotice, ReviewerSlack};
 mod tech_pr;
 mod thread_prune;
 mod thread_steps;
@@ -1500,7 +1502,7 @@ const REVIEW_SELECT: &str = "SELECT id, repo, number, head, url, title, author, 
 
 /// The migrations, 1 to 23 verbatim from `src/storage/db.ts`; migration `n` takes the
 /// database from `user_version` `n - 1` to `n`.
-pub const MIGRATIONS: [&str; 74] = [
+pub const MIGRATIONS: [&str; 75] = [
     r##"CREATE TABLE daemon_runs (
 		id INTEGER PRIMARY KEY AUTOINCREMENT,
 		pid INTEGER NOT NULL,
@@ -2554,8 +2556,7 @@ CREATE INDEX ticks_ended ON ticks (ended_at);"##,
     "CREATE TABLE ladder (thread TEXT PRIMARY KEY REFERENCES threads(id), since TEXT, step INTEGER NOT NULL DEFAULT 0, step_at TEXT, updated_at TEXT NOT NULL);",
     "ALTER TABLE threads ADD COLUMN done_when TEXT;\nALTER TABLE threads ADD COLUMN done_evidence TEXT;\nALTER TABLE threads ADD COLUMN resolve_reason TEXT;",
     "CREATE TABLE followups (id TEXT PRIMARY KEY, created_by TEXT NOT NULL, thread TEXT REFERENCES threads(id), text TEXT NOT NULL, due_at TEXT, on_event TEXT CHECK (on_event IN ('checks','resolved')), created_at TEXT NOT NULL, closed_at TEXT, outcome TEXT, CHECK ((due_at IS NULL) <> (on_event IS NULL)), CHECK (on_event IS NULL OR thread IS NOT NULL));",
-    // A message can carry several reviews (one per PR): neither the request nor a
-    // source message identifies a single review any more.
+    "CREATE TABLE fixed_notices (repo TEXT NOT NULL, number INTEGER NOT NULL, reviewer TEXT NOT NULL, event TEXT NOT NULL, url TEXT NOT NULL, branch TEXT NOT NULL, thread TEXT, pushed_at INTEGER NOT NULL, state TEXT NOT NULL CHECK (state IN ('waiting','woken','due','sent','skipped')), email TEXT, detail TEXT, updated_at TEXT NOT NULL, PRIMARY KEY (repo, number, reviewer, event));\nCREATE TABLE reviewer_slack (login TEXT PRIMARY KEY, email TEXT, slack TEXT, missing TEXT, checked_at TEXT NOT NULL);",
     r##"CREATE TABLE slack_reviews_old AS SELECT * FROM slack_reviews;
     CREATE TABLE slack_review_sources_old AS SELECT * FROM slack_review_sources;
     DROP TABLE slack_review_sources;
@@ -3212,7 +3213,6 @@ fn insert_slack_review_on(conn: &Connection, row: &SlackReview) -> Res<()> {
              )",
             params![row.thread, row.channel, row.request_ts, row.root_ts],
         )?;
-        // A newer review of a PR takes over the messages an older one followed.
         execute(
             conn,
             "DELETE FROM slack_review_sources WHERE thread <> ?1 AND channel = ?2 AND ts IN (?3, ?4)
@@ -8119,7 +8119,6 @@ impl Storage {
             transaction(conn, false, || {
                 let added = execute(conn, "INSERT OR REPLACE INTO slack_review_sources(thread,channel,ts,reset_status) SELECT ?1,?2,?3,1 FROM slack_reviews WHERE thread=?1 AND reaction='pending' AND (SELECT count(*) FROM slack_review_sources WHERE thread=?1)<64 AND NOT EXISTS(SELECT 1 FROM slack_review_sources WHERE thread=?1 AND channel=?2 AND ts=?3)", params![thread,channel,ts])? == 1;
                 if added {
-                    // A newer review of a PR takes over the message an older one followed.
                     execute(conn, "DELETE FROM slack_review_sources WHERE thread<>?1 AND channel=?2 AND ts=?3 AND thread IN (SELECT o.thread FROM slack_reviews o JOIN slack_reviews r ON lower(o.repo)=lower(r.repo) AND o.number=r.number WHERE r.thread=?1)", params![thread,channel,ts])?;
                 }
                 Ok(added)
@@ -8156,18 +8155,6 @@ impl Storage {
                 latest.push(review);
             }
             Ok(latest)
-        })
-    }
-
-    /// How many distinct PRs one Slack request asked to review.
-    pub fn slack_request_prs(&self, channel: &str, request_ts: &str) -> Result<i64, StorageError> {
-        self.with("count slack request reviews", |conn| {
-            Ok(query_value(
-                conn,
-                "SELECT count(DISTINCT lower(repo) || '#' || number) FROM slack_reviews WHERE channel=? AND request_ts=?",
-                params![channel, request_ts],
-            )?
-            .unwrap_or(0))
         })
     }
 

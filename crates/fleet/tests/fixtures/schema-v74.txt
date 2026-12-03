@@ -36,7 +36,6 @@ index|sessions_thread|sessions|CREATE INDEX sessions_thread ON sessions (thread)
 index|slack_inbox_state|slack_inbox|CREATE INDEX slack_inbox_state ON slack_inbox (state, ts)
 index|slack_notification_subject|slack_notification_routes|CREATE INDEX slack_notification_subject ON slack_notification_routes (channel, subject, created_at)
 index|slack_posts_to_check|slack_posts|CREATE INDEX slack_posts_to_check ON slack_posts (posted_at, ts) WHERE closed_at IS NULL OR rendered_rev < rev OR unsure_at IS NOT NULL
-index|slack_review_sources_message|slack_review_sources|CREATE INDEX slack_review_sources_message ON slack_review_sources(channel, ts)
 index|slack_review_sources_thread|slack_review_sources|CREATE INDEX slack_review_sources_thread ON slack_review_sources(thread, id)
 index|source_events_state|source_events|CREATE INDEX source_events_state ON source_events (state, created_at)
 index|sqlite_autoindex_ahead_jobs_1|ahead_jobs|
@@ -50,6 +49,7 @@ index|sqlite_autoindex_briefs_1|briefs|
 index|sqlite_autoindex_ci_incidents_1|ci_incidents|
 index|sqlite_autoindex_ci_reads_1|ci_reads|
 index|sqlite_autoindex_deferred_handovers_1|deferred_handovers|
+index|sqlite_autoindex_fixed_notices_1|fixed_notices|
 index|sqlite_autoindex_followups_1|followups|
 index|sqlite_autoindex_health_buckets_1|health_buckets|
 index|sqlite_autoindex_interruptions_1|interruptions|
@@ -66,6 +66,7 @@ index|sqlite_autoindex_questions_3|questions|
 index|sqlite_autoindex_queue_caps_1|queue_caps|
 index|sqlite_autoindex_queued_starts_1|queued_starts|
 index|sqlite_autoindex_relays_1|relays|
+index|sqlite_autoindex_reviewer_slack_1|reviewer_slack|
 index|sqlite_autoindex_reviews_1|reviews|
 index|sqlite_autoindex_schedule_cursors_1|schedule_cursors|
 index|sqlite_autoindex_sessions_1|sessions|
@@ -223,6 +224,7 @@ table|deferred_handovers|deferred_handovers|CREATE TABLE deferred_handovers (
         updated_at TEXT NOT NULL,
         CHECK ((author_kind IN ('specialist','coordinator')) = (author_name IS NOT NULL))
     )
+table|fixed_notices|fixed_notices|CREATE TABLE fixed_notices (repo TEXT NOT NULL, number INTEGER NOT NULL, reviewer TEXT NOT NULL, event TEXT NOT NULL, url TEXT NOT NULL, branch TEXT NOT NULL, thread TEXT, pushed_at INTEGER NOT NULL, state TEXT NOT NULL CHECK (state IN ('waiting','woken','due','sent','skipped')), email TEXT, detail TEXT, updated_at TEXT NOT NULL, PRIMARY KEY (repo, number, reviewer, event))
 table|fleet_state|fleet_state|CREATE TABLE fleet_state (
 		id INTEGER PRIMARY KEY CHECK (id = 1),
 		paused INTEGER NOT NULL DEFAULT 0,
@@ -386,6 +388,7 @@ table|relays|relays|CREATE TABLE relays (
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL
     )
+table|reviewer_slack|reviewer_slack|CREATE TABLE reviewer_slack (login TEXT PRIMARY KEY, email TEXT, slack TEXT, missing TEXT, checked_at TEXT NOT NULL)
 table|reviews|reviews|CREATE TABLE reviews (
 		id TEXT PRIMARY KEY,
 		repo TEXT NOT NULL,
@@ -477,7 +480,7 @@ table|slack_review_sources|slack_review_sources|CREATE TABLE slack_review_source
         ts TEXT NOT NULL,
         eyes_done INTEGER NOT NULL DEFAULT 0 CHECK (eyes_done IN (0, 1)),
         reset_status INTEGER NOT NULL DEFAULT 0 CHECK (reset_status IN (0, 1)),
-        UNIQUE (thread, channel, ts)
+        UNIQUE (channel, ts)
     )
 table|slack_reviews|slack_reviews|CREATE TABLE slack_reviews (
         thread TEXT PRIMARY KEY,
@@ -494,12 +497,8 @@ table|slack_reviews|slack_reviews|CREATE TABLE slack_reviews (
         verify_started_at TEXT,
         result TEXT,
         reaction TEXT NOT NULL DEFAULT 'pending' CHECK (reaction IN ('pending','done','unavailable')),
-        reacted_at TEXT,
-        executor TEXT NOT NULL DEFAULT 'thread' CHECK (executor IN ('thread','watcher')),
-        receipt TEXT,
-        evidence_key TEXT,
-        evidence_at TEXT,
-        UNIQUE (channel, request_ts, repo, number)
+        reacted_at TEXT, executor TEXT NOT NULL DEFAULT 'thread' CHECK (executor IN ('thread','watcher')), receipt TEXT, evidence_key TEXT, evidence_at TEXT,
+        UNIQUE (channel, request_ts)
     )
 table|slack_sending|slack_sending|CREATE TABLE slack_sending (
 		kind TEXT NOT NULL,

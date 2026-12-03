@@ -35,6 +35,8 @@ Outside the DM, mention `@fleet` in any channel: the chief reads the conversatio
          - im:history
          - im:write
          - reactions:write
+         - users:read
+         - users:read.email
    settings:
      event_subscriptions:
        bot_events:
@@ -73,7 +75,7 @@ Outside the DM, mention `@fleet` in any channel: the chief reads the conversatio
    channel = "C0123WXYZ"
    ```
 
-   An app already installed needs its manifest updated and **Reinstall to Workspace** for each of these: `groups:history` with `message.groups`, `reactions:write` with the `app_home_opened` event and the Home tab, and `app_mentions:read` and `channels:history` with the `app_mention` event. A workspace that restricts apps may need an admin to approve the new scopes. Without `reactions:write`, fleet logs `slack: reactions need the reactions:write scope; reinstall the app` once and stops reacting until the next restart; everything else works.
+   An app already installed needs its manifest updated and **Reinstall to Workspace** for each of these: `groups:history` with `message.groups`, `reactions:write` with the `app_home_opened` event and the Home tab, `app_mentions:read` and `channels:history` with the `app_mention` event, and `users:read` with `users:read.email` for the [fixed notice](#review-fixed-notice) DM. A workspace that restricts apps may need an admin to approve the new scopes. Without `reactions:write`, fleet logs `slack: reactions need the reactions:write scope; reinstall the app` once and stops reacting until the next restart; everything else works.
 
 6. `fleet status` shows `slack: connected`. Send `topo` to check in the app's **Messages** tab, or `@fleet topo` in the channel.
 
@@ -109,7 +111,7 @@ owner = "U01ABC"
 tech_pr_channel = "C01TECHPR"
 ```
 
-Fleet reads recent human messages in that channel, including colleagues' announcements and Slack-formatted GitHub links. Fleet only reads there: it never posts a reaction, a message or a GitHub approval there. The links it finds feed the board's *To announce* group ([Pull requests](board.md#pull-requests)) and the [PR recap](#pr-recap). Only a review you ask for (`fleet:review`, a mention or `fleet review`) marks a message, with 👀 then its verdict.
+Fleet reads recent human messages in that channel, including colleagues' announcements and Slack-formatted GitHub links. Fleet only reads there, with one exception: the [fixed notice](#review-fixed-notice) reply in an announcement's thread. It never posts a reaction, a top-level message or a GitHub approval there. The links it finds feed the board's *To announce* group ([Pull requests](board.md#pull-requests)) and the [PR recap](#pr-recap). Only a review you ask for (`fleet:review`, a mention or `fleet review`) marks a message, with 👀 then its verdict.
 
 Discovery starts with the last 30 days (with a one-hour safety margin before source retention), saves its page cursor across restarts, then reads only new messages every two minutes. Backfill processes one page per minute and yields on Slack rate limits. Mappings for older announcements remain while a linked PR is still open. Editing an older announcement is not tracked. Missing `channels:history` (public channels), `groups:history` (private channels), or channel membership leaves discovery pending and logs the cause.
 
@@ -194,6 +196,15 @@ What each button does:
 - `Reject` shows the four reasons (`wrong`, `unneeded`, `style`, `other`); one rejects with it.
 - A button of a message that changed since does nothing, and the message is redrawn as it stands.
 - `Answer in my words`, under a question, opens a form with a 3000-character field. It answers only when you submit it, the question is still open and it has not been asked again meanwhile; otherwise the message's thread says `This question is no longer open.`
+
+### Review fixed notice
+
+When a fleet thread pushes after a colleague's feedback on your PR (the message closes `Thread pushed <sha>`), each human reviewer of that round is told once, as soon as all their review threads are resolved, or at once when they left only a top-level review. Bots are never told. In #tech-pr (`tech_pr_channel`), the PR's newest announcement gets the reply `C'est fixé :white_check_mark:` in its thread, once per PR and round whatever the number of reviewers; when that message announces several PRs, each fixed PR gets its own reply, its link first: `<PR url|github.com/<owner>/<repo>/pull/<N>> C'est fixé :white_check_mark:`; otherwise, or when Slack refuses that thread (archived, gone, bot not a member), the reviewer gets the DM `C'est fixé sur <PR|repo#N>`. Quiet hours hold it.
+
+- Threads of that reviewer still unresolved 15 minutes after the push wake the fix thread once, with their links; it is never woken again for that round. After 3 days they drop the notice.
+- The DM goes to the Slack ID in `[slack.users]` (`github-login = "U…"`); without one, fleet reads the reviewer's verified email in the PR owner's organization on GitHub, then `users.lookupByEmail` (scopes `users:read` and `users:read.email`), and caches the answer; a reviewer found without one is looked up again after 24 hours. A missing scope, no match, or an email GitHub fails to return three times, 30 minutes apart, skips the DM; the #tech-pr reply never needs them.
+- One line per notice: `slack: fixed notice for <repo>#<n> to <login>: replied in tech-pr`, `dm` or `skipped (<reason>)`.
+- `[slack] fixed_notice = false`, or no `[slack]`, turns it off: no round is recorded and no thread is woken.
 
 ### Progress
 

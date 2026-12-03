@@ -104,6 +104,24 @@ impl Storage {
         })
     }
 
+    /// The newest stored message of the channel that links `repo#number`.
+    /// The newest message of `channel` linking the PR, with how many PRs it links.
+    pub fn tech_pr_message_for(
+        &self,
+        channel: &str,
+        repo: &str,
+        number: i64,
+    ) -> Result<Option<(String, i64)>, StorageError> {
+        self.with("read tech pr message", |conn| {
+            query_one(
+                conn,
+                "SELECT m.ts, json_array_length(m.prs) FROM tech_pr_messages m WHERE m.channel=? AND EXISTS (SELECT 1 FROM json_each(m.prs) ref WHERE json_extract(ref.value,'$[0]')=? AND json_extract(ref.value,'$[1]')=?) ORDER BY CAST(m.ts AS REAL) DESC LIMIT 1",
+                params![channel, repo.to_lowercase(), number],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+        })
+    }
+
     pub fn prune_tech_pr_messages(&self, before_seconds: i64) -> Result<(), StorageError> {
         self.with("prune tech pr messages", |conn| {
             execute(conn,"DELETE FROM tech_pr_messages AS m WHERE CAST(ts AS REAL) < ? AND NOT EXISTS (

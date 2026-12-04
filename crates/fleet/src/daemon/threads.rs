@@ -152,6 +152,10 @@ const RESET_TIMEOUT_MS: i64 = 15_000;
 const BREAKER_LIMIT: i64 = 5;
 const SUMMARY_CHARS: usize = 80;
 const ROTATE_LIMIT: i64 = 3;
+/// Claude auto-compactions a session may go through before its next idle
+/// moment rotates it, whatever its size: past that, each compaction keeps a
+/// lossy summary of the last and the thread pays to re-read it every turn.
+const COMPACTION_LIMIT: u64 = 3;
 const FAILED_AGE_MS: i64 = 5 * 60_000;
 const FAILED_WINDOW_MS: i64 = 60 * 60_000;
 const FAILED_LIMIT: i64 = 3;
@@ -4471,7 +4475,7 @@ impl Threads {
             return Ok(());
         };
         let limit_tokens = self.thread_limit(&thread);
-        if size.tokens <= limit_tokens {
+        if size.tokens <= limit_tokens && size.compactions < COMPACTION_LIMIT {
             return Ok(());
         }
         if self.relay_holds_rotation(id)? {
@@ -4499,7 +4503,11 @@ impl Threads {
         if self.typing(id, &session).await? {
             return Ok(());
         }
-        let over = format_token_limit_exceeded(size.tokens, limit_tokens);
+        let over = if size.tokens > limit_tokens {
+            format_token_limit_exceeded(size.tokens, limit_tokens)
+        } else {
+            format!("compacted {} times", size.compactions)
+        };
         let asked_at = now_ms();
         let wrote = parse_ms(&size.at).map_or(f64::NAN, |ms| ms as f64);
         if Self::note_time(&thread)
@@ -4639,7 +4647,11 @@ impl Threads {
             .thread(id)?
             .map_or(DEFAULT_LIMIT_TOKENS, |thread| self.thread_limit(&thread));
         let size = format!("{}k", tokens.div_ceil(1000));
-        let over = format_token_limit_exceeded(tokens, limit_tokens);
+        let over = if tokens > limit_tokens {
+            format_token_limit_exceeded(tokens, limit_tokens)
+        } else {
+            format!("{size} after repeated compactions")
+        };
         let key = format!("{id}:rotated:{session}:{asked_at}");
         let mut event = format!(
             "your context passed its limit ({over}); this is a fresh context, and your handoff note follows if you wrote one"

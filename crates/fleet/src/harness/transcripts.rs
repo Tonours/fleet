@@ -78,6 +78,9 @@ pub struct ContextSize {
     pub tokens: u64,
     pub transcript: String,
     pub at: String,
+    /// Claude Code's auto-compactions in the transcript's last 16 MiB; zero
+    /// for the other kinds, which leave no marker.
+    pub compactions: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -393,6 +396,9 @@ fn pi_folder(form: &str) -> String {
     format!("--{trimmed}--")
 }
 
+/// The system entry Claude Code writes each time it compacts a conversation.
+const COMPACT_BOUNDARY: &str = "\"subtype\":\"compact_boundary\"";
+
 fn marker(kind: TranscriptKind) -> &'static str {
     match kind {
         TranscriptKind::Claude | TranscriptKind::Pi => "\"usage\"",
@@ -560,20 +566,25 @@ fn read_candidate(
         return Ok(None);
     }
     let mut lines = LinesFromEnd::open(&candidate.path)?;
+    let mut found = None;
+    let mut compactions = 0;
     while let Some(line) = lines.next_line() {
-        if !line.contains(marker(kind)) {
-            continue;
+        if kind == TranscriptKind::Claude && line.contains(COMPACT_BOUNDARY) {
+            compactions += 1;
         }
-        let tokens = parse(&line).and_then(|entry| size(kind, &entry, known));
-        if let Some(tokens) = tokens {
-            return Ok(Some(ContextSize {
-                tokens,
-                transcript: candidate.path.clone(),
-                at: iso_string(candidate.mtime_ms as i64),
-            }));
+        if found.is_none() && line.contains(marker(kind)) {
+            found = parse(&line).and_then(|entry| size(kind, &entry, known));
+        }
+        if found.is_some() && kind != TranscriptKind::Claude {
+            break;
         }
     }
-    Ok(None)
+    Ok(found.map(|tokens| ContextSize {
+        tokens,
+        transcript: candidate.path.clone(),
+        at: iso_string(candidate.mtime_ms as i64),
+        compactions,
+    }))
 }
 
 /// The latest context size in the newest transcript of `kind` for `cwd`

@@ -186,6 +186,30 @@ fn read(
     read_context_size(kind, cwd, since_ms, homes, None)
 }
 
+// it: counts Claude Code's compactions in the transcript, before and after its last usage
+#[test]
+fn counts_claude_codes_compactions() {
+    let h = homes();
+    let (_keep, cwd) = work_dir();
+    let none = json!({});
+    let boundary = json!({"type": "system", "subtype": "compact_boundary", "content": "Conversation compacted"});
+    let dir = claude_dir(&h.homes.claude, &cwd);
+    write(
+        &join(&[&dir, "s1.jsonl"]),
+        &jsonl(&[
+            boundary.clone(),
+            claude_turn(&cwd, claude_usage(1, 1, 1, 1), none.clone()),
+            boundary.clone(),
+            claude_turn(&cwd, claude_usage(2, 2, 2, 2), none),
+            boundary,
+            json!({"type": "user", "message": {"content": "compact_boundary"}}),
+        ]),
+        now_ms(),
+    );
+    let size = read("claude", &cwd, since(), &h.homes).expect("size");
+    assert_eq!((size.tokens, size.compactions), (8, 3));
+}
+
 // it: reads Claude Code's last main-thread usage in the session's folder, skipping sidechains, other folders, zero usages and malformed lines
 #[test]
 fn reads_claude_codes_last_main_thread_usage() {

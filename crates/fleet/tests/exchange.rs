@@ -668,6 +668,7 @@ fn size_of(tokens: u64, at: i64) -> ContextSize {
         tokens,
         transcript: "/home/t.jsonl".to_string(),
         at: iso_string(at),
+        compactions: 0,
     }
 }
 

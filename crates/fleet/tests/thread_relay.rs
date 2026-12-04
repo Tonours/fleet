@@ -144,6 +144,7 @@ fn setup_project(adversaries: &[&str], edit: impl FnOnce(&mut ProjectSpec)) -> T
                         tokens,
                         transcript: "/x.jsonl".into(),
                         at: "2026-01-01T00:00:00.000Z".into(),
+                        compactions: 0,
                     }))
                 })
             }));

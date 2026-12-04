@@ -3623,6 +3623,15 @@ pub async fn start_daemon(options: DaemonOptions) -> Result<Daemon, StartupError
                         .council_params_with(&target, fallback.as_deref(), watcher_dir.as_deref())
                         .await?;
                     on_claude(&mut params);
+                    threads
+                        .supersede_settled_review(
+                            params["project"].as_str().unwrap_or_default(),
+                            params["slug"].as_str().unwrap_or_default(),
+                            &repo,
+                            number,
+                        )
+                        .await
+                        .map_err(|e| e.message().to_string())?;
                     let started = threads
                         .start_with_slack_review(&Caller::Owner, Some(&params), Some(row))
                         .await

@@ -736,12 +736,14 @@ impl Slack {
                 Delivery::Sent { response, .. } => response,
                 Delivery::Failed(error) => {
                     self.dropped(&format!("reconcile {kind} {item}"), &error);
-                    if kind == SlackKind::Event
+                    if matches!(kind, SlackKind::Event | SlackKind::Review)
                         && missing_root(&error)
                         && let Some(root) = &reply_root
                     {
-                        self.storage
-                            .retire_slack_notification_root(&sending.channel, root)?;
+                        if kind == SlackKind::Event {
+                            self.storage
+                                .retire_slack_notification_root(&sending.channel, root)?;
+                        }
                         self.checks.borrow_mut().remove(&key);
                         return Ok(Reconciled::Absent);
                     }
@@ -1047,6 +1049,9 @@ impl Slack {
                 {
                     self.storage
                         .retire_slack_notification_root(&route.channel, &root)?;
+                }
+                if kind == SlackKind::Review && generation.is_empty() && missing_root(&error) {
+                    self.orphaned.borrow_mut().insert(item.to_string());
                 }
                 if ambiguous(&error) {
                     self.note_attempt(kind, item, generation, floor)?;

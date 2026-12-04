@@ -27,7 +27,8 @@ use fleet::runtime::AgentStatus;
 use fleet::storage::db::{
     NewQuestion, NewSlackPost, NewThread, NewTicket, PaneFields, QuestionAnswer, QuestionFrom,
     Resolved, SessionOutcome, SlackInboxKind, SlackInboxRow, SlackInboxState, SlackKind,
-    ThreadFields, ThreadKind, ThreadResolution, ThreadState, TicketPatch, TicketState,
+    SlackReview, SlackReviewExecutor, ThreadFields, ThreadKind, ThreadResolution, ThreadState,
+    TicketPatch, TicketState,
 };
 use platform::{fake_herdr, install_fake_harness, node_path, wait_for};
 use regex::Regex;
@@ -1371,6 +1372,192 @@ fn refuses_a_slug_a_live_thread_of_the_project_has_counting_a_kept_one_and_reuse
             .expect("unkeep");
         let again = started(&env, &params(&[])).await;
         assert_ne!(again.thread, first.thread);
+    });
+}
+
+const FAILED_VERDICT: &str =
+    r#"{"verdict":"failed","summary":"La review a planté","review_url":null}"#;
+
+#[test]
+fn supersede_settled_review_frees_the_slug_of_a_round_with_a_verdict_only() {
+    run(async {
+        let env = setup(vec![project()]);
+        let council = || params(&[("slug", json!("r-7-council")), ("discussion", json!(true))]);
+        let first = started(&env, &council()).await;
+        let review = |thread: &str, ts: &str| SlackReview {
+            thread: thread.to_string(),
+            channel: "D0DMCHAN".into(),
+            root_ts: ts.into(),
+            request_ts: ts.into(),
+            repo: "o/r".into(),
+            number: 7,
+            head: "a".repeat(40),
+            reviewer: "me".into(),
+            own: false,
+            baseline_review: 0,
+            executor: SlackReviewExecutor::Thread,
+            receipt: None,
+            created_at: "2026-12-04T08:00:00.000Z".into(),
+            verify_started_at: None,
+            result: None,
+            reaction: "pending".into(),
+            reacted_at: None,
+        };
+        env.storage
+            .insert_slack_review(&review(&first.thread, "1.0"))
+            .expect("review row");
+        env.storage
+            .set_thread_state(
+                &first.thread,
+                ThreadState::Failed,
+                &ThreadFields {
+                    session_id: None,
+                    error: Some("cannot start the thread's session".into()),
+                },
+            )
+            .expect("failed");
+        let live = format!(
+            "RefusedError: thread start refused: p1/r-7-council is already a live thread ({})",
+            first.thread
+        );
+        let supersede = |repo: &'static str, number: i64| {
+            let threads = env.threads.clone();
+            async move {
+                threads
+                    .supersede_settled_review("p1", "r-7-council", repo, number)
+                    .await
+                    .expect("supersede");
+            }
+        };
+        supersede("o/r", 7).await;
+        assert_eq!(env.thread(&first.thread).state, ThreadState::Failed);
+        assert_eq!(refused(&env, &owner(), &council()).await, live);
+
+        env.storage
+            .set_slack_review_result(&first.thread, FAILED_VERDICT)
+            .expect("verdict");
+        supersede("o/r", 7).await;
+        assert_eq!(refused(&env, &owner(), &council()).await, live);
+        assert!(
+            env.storage
+                .finish_slack_review_reaction(
+                    &first.thread,
+                    true,
+                    "2026-12-04T08:05:00.000Z",
+                    i64::MAX
+                )
+                .expect("delivered")
+        );
+        supersede("x/r", 7).await;
+        supersede("o/r", 8).await;
+        assert_eq!(refused(&env, &owner(), &council()).await, live);
+        let set_state = |state| {
+            env.storage
+                .set_thread_state(&first.thread, state, &ThreadFields::default())
+                .expect("state");
+        };
+        set_state(ThreadState::Working);
+        supersede("o/r", 7).await;
+        assert_eq!(refused(&env, &owner(), &council()).await, live);
+        set_state(ThreadState::Failed);
+        env.storage.set_paused(true).expect("pause");
+        supersede("o/r", 7).await;
+        assert_eq!(env.thread(&first.thread).state, ThreadState::Failed);
+        env.storage.set_paused(false).expect("resume");
+        supersede("O/R", 7).await;
+        let old = env.thread(&first.thread);
+        assert_eq!(
+            (old.state, old.resolve_reason.as_deref()),
+            (ThreadState::Resolved, Some("superseded"))
+        );
+        let next = started(&env, &council()).await;
+        assert_ne!(next.thread, first.thread);
+
+        env.storage
+            .insert_slack_review(&review(&next.thread, "2.0"))
+            .expect("next review row");
+        env.storage
+            .set_slack_review_result(&next.thread, FAILED_VERDICT)
+            .expect("next verdict");
+        env.storage
+            .set_thread_state(&next.thread, ThreadState::Failed, &ThreadFields::default())
+            .expect("next failed");
+        supersede("o/r", 7).await;
+        assert_eq!(env.thread(&next.thread).state, ThreadState::Failed);
+        env.storage
+            .insert_slack_post(&NewSlackPost {
+                channel: "D0DMCHAN".into(),
+                ts: "3.0".into(),
+                kind: SlackKind::Review,
+                item: next.thread.clone(),
+                thread: Some(next.thread.clone()),
+                generation: "diagnostic".into(),
+                posted_at: "2026-12-04T08:10:00.000Z".into(),
+            })
+            .expect("diagnostic post");
+        supersede("o/r", 7).await;
+        assert_eq!(env.thread(&next.thread).state, ThreadState::Failed);
+        let closed = "2026-12-04T08:10:01.000Z";
+        env.storage
+            .slack_mark_rendered("D0DMCHAN", "3.0", 0, closed, Some(closed))
+            .expect("closed");
+        supersede("o/r", 7).await;
+        assert_eq!(env.thread(&next.thread).state, ThreadState::Resolved);
+    });
+}
+
+#[test]
+fn prune_keeps_the_review_row_of_a_round_still_holding_its_slug() {
+    run(async {
+        let env = setup(vec![project()]);
+        let round = started(
+            &env,
+            &params(&[("slug", json!("r-7-council")), ("discussion", json!(true))]),
+        )
+        .await;
+        env.storage
+            .insert_slack_review(&SlackReview {
+                thread: round.thread.clone(),
+                channel: "D0DMCHAN".into(),
+                root_ts: "1.0".into(),
+                request_ts: "1.0".into(),
+                repo: "o/r".into(),
+                number: 7,
+                head: "a".repeat(40),
+                reviewer: "me".into(),
+                own: false,
+                baseline_review: 0,
+                executor: SlackReviewExecutor::Thread,
+                receipt: None,
+                created_at: "2020-01-01T00:00:00.000Z".into(),
+                verify_started_at: None,
+                result: Some(FAILED_VERDICT.into()),
+                reaction: "pending".into(),
+                reacted_at: None,
+            })
+            .expect("review row");
+        assert!(
+            env.storage
+                .finish_slack_review_reaction(
+                    &round.thread,
+                    false,
+                    "2020-01-01T00:00:00.000Z",
+                    i64::MAX
+                )
+                .expect("delivered")
+        );
+        env.storage
+            .set_thread_state(&round.thread, ThreadState::Failed, &ThreadFields::default())
+            .expect("failed");
+        env.storage
+            .prune("2030-01-01T00:00:00.000Z")
+            .expect("prune");
+        assert!(
+            env.storage
+                .slack_review(&round.thread)
+                .expect("read")
+                .is_some()
+        );
     });
 }
 

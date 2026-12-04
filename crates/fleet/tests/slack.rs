@@ -14580,6 +14580,83 @@ esac
     }
 
     #[test]
+    fn a_dm_review_whose_request_was_deleted_settles_without_its_reply() {
+        run(async {
+            let rig = rig();
+            ask_in_thread(&rig, "5.1", "review https://github.com/o/r/pull/7").await;
+            let db = rusqlite::Connection::open(rig._db.path().join("fleet.sqlite")).unwrap();
+            db.execute(
+                "UPDATE slack_reviews SET channel='D9' WHERE thread='th-2'",
+                [],
+            )
+            .unwrap();
+            fail_review_thread(&rig);
+            rig.queue(
+                "chat.postMessage",
+                r#"{"ok":false,"error":"thread_not_found"}"#,
+                "200 ",
+            );
+            rig.queue(
+                "chat.postMessage",
+                r#"{"ok":true,"channel":"D0DMCHAN","ts":"7.1"}"#,
+                "200 ",
+            );
+            sweep_review(&rig).await;
+            sweep_review(&rig).await;
+            assert_eq!(review_results(&rig).len(), 1);
+            assert_eq!(review_diagnostics(&rig).len(), 1);
+            assert_eq!(
+                rig.storage.slack_review("th-2").unwrap().unwrap().reaction,
+                "unavailable"
+            );
+            rig.slack.stop().await;
+        });
+    }
+
+    #[test]
+    fn a_dm_review_reply_in_doubt_whose_request_was_deleted_settles() {
+        run(async {
+            let rig = rig();
+            ask_in_thread(&rig, "5.1", "review https://github.com/o/r/pull/7").await;
+            let db = rusqlite::Connection::open(rig._db.path().join("fleet.sqlite")).unwrap();
+            db.execute(
+                "UPDATE slack_reviews SET channel='D9' WHERE thread='th-2'",
+                [],
+            )
+            .unwrap();
+            fail_review_thread(&rig);
+            rig.storage
+                .begin_slack_sending(SlackKind::Review, "th-2", "", "D9", &iso_string(T0))
+                .unwrap();
+            wait_check();
+            rig.queue("auth.test", r#"{"ok":true,"bot_id":"B0FLEET"}"#, "200 ");
+            rig.queue(
+                "conversations.replies",
+                r#"{"ok":false,"error":"thread_not_found"}"#,
+                "200 ",
+            );
+            rig.queue(
+                "chat.postMessage",
+                r#"{"ok":false,"error":"thread_not_found"}"#,
+                "200 ",
+            );
+            rig.queue(
+                "chat.postMessage",
+                r#"{"ok":true,"channel":"D0DMCHAN","ts":"7.1"}"#,
+                "200 ",
+            );
+            sweep_review(&rig).await;
+            sweep_review(&rig).await;
+            assert_eq!(review_diagnostics(&rig).len(), 1);
+            assert_eq!(
+                rig.storage.slack_review("th-2").unwrap().unwrap().reaction,
+                "unavailable"
+            );
+            rig.slack.stop().await;
+        });
+    }
+
+    #[test]
     fn review_owner_diagnostic_retries_after_restart_without_reposting_publicly() {
         run(async {
             let rig = rig();

@@ -120,7 +120,7 @@ Ends the worker's session and starts a fresh one in the same folder and branch, 
 - `--step` (1 byte to 128 KiB) is typed in full into the new session's handoff, after the task: `Your current step, handed to you by your coordinator (it replaces any earlier step):`. It stays the thread's step for every later wake or rotation, until the next handover.
 - `--harness` defaults to the thread's harness. `--profile` moves the thread to a profile with its model and args; `--harness` alone moves it to that bare kind and drops its profile; with neither, the thread keeps its profile. `--model` and `--effort` replace the thread's (a Pi model names its provider, as for `start`). Left out, the thread keeps its own when neither `--harness` nor `--profile` is given; with one of them, the project's apply on the project's harness, else the harness's own default.
 - The new session starts from the handoff note and the git state, so the worker keeps its note current. Its handoff says so.
-- A `failed` thread whose folder was ready is restarted: it goes back to `sleeping` without its error, and the handover starts its next session. Use it after a session that could not start, with another harness or model. One that failed before (`thread <id> failed before its folder was ready`) is refused.
+- A `failed` thread whose folder was ready is restarted: it goes back to `sleeping` without its error, and the handover starts its next session. Use it after a session that could not start, with another harness or model; a handover with neither `--harness`, `--profile` nor `--model` retries the stored model. One that failed before (`thread <id> failed before its folder was ready`) is refused.
 
 It is refused, and changes nothing, when:
 

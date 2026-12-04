@@ -37,6 +37,8 @@ use tokio::task::JoinHandle;
 pub const POLL_MS: u64 = 2 * 60_000;
 const COMMAND_TIMEOUT_MS: u64 = 60_000;
 const SEARCH_PAGES: usize = 4;
+/// The pause before a search page that met a transient GitHub error is asked again.
+const RETRY_MS: u64 = 1_000;
 const RATE_LIMIT_FLOOR: i64 = 1000;
 const ITEM_CHARS: usize = 300;
 const TASK_CHARS: usize = 2000;
@@ -1448,10 +1450,18 @@ impl Prs {
                 args.push("-f");
                 args.push(after_arg);
             }
-            let page = self
-                .gh(&args)
-                .await
-                .and_then(|output| parse_search(&output))?;
+            let page = match self.gh(&args).await {
+                Err(error) if super::gh::transient(&error) => {
+                    tokio::time::sleep(Duration::from_millis(RETRY_MS)).await;
+                    if super::gh::paused() {
+                        Err(error)
+                    } else {
+                        self.gh(&args).await
+                    }
+                }
+                read => read,
+            }
+            .and_then(|output| parse_search(&output))?;
 
             let has_next = page.has_next_page;
             let next_cursor = page.end_cursor.clone();

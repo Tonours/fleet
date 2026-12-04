@@ -18,6 +18,28 @@ pub fn in_orgs(orgs: &[String], repo: &str) -> bool {
             .is_some_and(|(owner, _)| orgs.iter().any(|org| org.eq_ignore_ascii_case(owner)))
 }
 
+/// A GitHub hiccup that one more try usually clears: a server error or a
+/// dropped connection, read from gh's stderr, the lines after the one-line
+/// command. A command timeout has no stderr and is excluded: retrying it
+/// doubles the wait.
+pub fn transient(error: &str) -> bool {
+    let Some((_, stderr)) = error.split_once('\n') else {
+        return false;
+    };
+    let lower = stderr.to_lowercase();
+    [
+        "http 500",
+        "http 502",
+        "http 503",
+        "http 504",
+        "i/o timeout",
+        "connection reset",
+        "stream error",
+    ]
+    .iter()
+    .any(|marker| lower.contains(marker))
+}
+
 pub fn checked(read: Result<String, String>, log: impl Fn(&str)) -> Result<String, String> {
     if let Err(error) = &read {
         let lower = error.to_lowercase();
@@ -38,7 +60,31 @@ pub fn checked(read: Result<String, String>, log: impl Fn(&str)) -> Result<Strin
 
 #[cfg(test)]
 mod tests {
-    use super::in_orgs;
+    use super::{in_orgs, transient};
+
+    #[test]
+    fn transient_reads_only_the_stderr_of_gh() {
+        let failed = |binary: &str, stderr: &str| {
+            format!("{binary} failed: Command failed: {binary} api graphql -f q=x\n{stderr}")
+        };
+        for stderr in [
+            "gh: HTTP 502 \n",
+            "gh: HTTP 504",
+            "gh: HTTP 500: Something went wrong",
+            "Post \"https://api.github.com/graphql\": read tcp: i/o timeout",
+            "read: connection reset by peer",
+            "stream error: stream ID 1; CANCEL",
+        ] {
+            assert!(
+                transient(&failed("/opt/homebrew/bin/gh", stderr)),
+                "{stderr}"
+            );
+        }
+        let odd = "/opt/stream error/bin/gh";
+        assert!(!transient(&failed(odd, "gh: Bad credentials (HTTP 401)")));
+        assert!(!transient(&format!("{odd} timed out after 60000 ms")));
+        assert!(!transient("/opt/homebrew/bin/gh timed out after 60000 ms"));
+    }
 
     #[test]
     fn in_orgs_matches_the_repo_owner_without_case() {

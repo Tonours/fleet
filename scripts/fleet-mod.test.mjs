@@ -36,6 +36,7 @@ function fixture(props = {}, sharedState = new Map(), host = {}) {
   const storage = new Map(host.storage ?? []);
   const context = {
     View: class {}, div: element, svg: element, v_flex: element, h_flex: element,
+    image: element, herdr: { layoutOptions: () => host.options ?? {}, window: () => host.window ?? null },
     ownProps: () => props, props: () => props, localStorage: { getItem: k => storage.get(k), setItem: (k, v) => storage.set(k, v) },
     notify: n => notices.push(n), run: (...args) => commands.push(structuredClone(args)), theme: () => host.theme ?? {},
     Input: { new: state => Object.assign(element(), { state }) },
@@ -494,8 +495,8 @@ test('T9: the spaces view groups Fleet agents, then each project with its thread
   assert.equal(text(find(tree, 'space-name-gone')), 'gone');
   assert.equal(text(find(tree, 'space-name-mixed')), 'old');
   assert.equal(text(find(tree, 'space-name-remote')), 'canopy/remote');
-  assert.match(text(find(tree, 'space-explore')), /↳/);
-  assert.doesNotMatch(text(find(tree, 'space-canopy')), /↳/);
+  assert.ok(find(tree, 'space-branch-explore'), 'a thread shows its branch');
+  assert.equal(find(tree, 'space-branch-canopy'), undefined);
   assert.match(text(find(tree, 'heading-space-group:project:canopy')), /canopy 2/);
   assert.match(text(tree), /Spaces/);
 });
@@ -742,6 +743,8 @@ test('the PR tab groups by next action and opens a PR', async () => {
   const row = (number, forYou = false) => ({ repo: 'acme/web', number, title: `pr ${number}`, fact: 'fact', forYou });
   const group = (key, items, count = items.length) => ({ key, title: key, count, forYou: 0, items });
   const w = await openWindow({ ...data(), prs: { forYou: 1, notes: ['one repo unread'], requests: [REQUEST], groups: [group('merge', [row(1, true)]), group('feedback', [row(2)]), group('blocked', [row(3)]), group('progress', [row(4)], 6)] } });
+  assert.equal(text(find(w.tree(), 'tab-prs')), 'PR (10)', 'the tab counts every PR it lists');
+  assert.equal(text(find(w.tree(), 'tab-work')), 'Chantiers', 'an empty tab has no count');
   w.press('tab-prs');
   assert.match(text(w.tree()), /À reviewer.*#1290.*CI rouge · conflit.*#3.*Retours.*#2.*Prêt à merger.*#1.*En attente.*#4.*5 autres dans fleet topo.*one repo unread/);
   w.press('pr-acme/web-3');
@@ -992,6 +995,8 @@ test('space PR tooltips and flagged marks join board members by thread id, survi
   await poll(copy);
   assert.equal(tip(), 'canopy/explore · #12 open');
   assert.equal(mark(), 'needs you');
+  assert.equal(text(find(copy.app.render(copy.cx), 'space-pr-explore')), '#12', 'the row tail names the PR');
+  assert.equal(find(copy.app.render(copy.cx), 'space-pr-custom'), undefined);
   assert.equal(find(copy.app.render(copy.cx), 'space-name-custom').attrs.tooltip[0], 'canopy/My notes');
   broken = true; clock.now += 10_000;
   await poll(copy);
@@ -1000,6 +1005,7 @@ test('space PR tooltips and flagged marks join board members by thread id, survi
   await poll(copy);
   assert.equal(copy.app.stale(), true);
   assert.equal(tip(), 'canopy/explore');
+  assert.equal(find(copy.app.render(copy.cx), 'space-pr-explore'), undefined, 'a stale board shows no PR');
   assert.notEqual(mark(), 'needs you', 'a stale board no longer flags the thread');
   broken = false; clock.now += 5_000;
   await poll(copy);
@@ -1131,15 +1137,57 @@ test('shellWord leaves safe paths bare, quotes the rest and escapes control and 
   }
 });
 
-test('space initials stay legible on their fill', () => {
-  const ink = (colors) => {
-    const host = spacesHost();
+test('space marks follow the layout choice: a color dot, or a letter that stays legible on its fill', () => {
+  const theme = { ansi6: '#teal', ansi3: '#orange', accent: '#accent' };
+  const mark = (colors, options, layout = SIDEBAR) => {
+    const host = spacesHost({ theme, options, layout });
     const { app, cx } = fixture({ view: 'spaces' }, new Map(colors ? [['space.colors', colors]] : []), host);
-    const tree = app.render(cx);
-    assert.equal(find(tree, 'heading-space-group:fleet').attrs.text_size[0], 11.5);
-    const avatar = nodes(find(tree, 'space-chief')).find((node) => node.attrs.font_bold);
-    return [avatar.attrs.text_color[0], avatar.attrs.text_size[0]];
+    return nodes(find(app.render(cx), 'space-chief')).find((node) => node.attrs.bg && node.attrs.size);
   };
-  assert.deepEqual(ink(), ['#111318', 11], 'dark initials on the default teal');
-  assert.deepEqual(ink({ chief: '#1f2430' }), ['#ffffff', 11], 'white initials on a dark custom fill');
+  assert.equal(mark().attrs.bg[0], '#teal', 'the default color is the theme teal');
+  assert.deepEqual(mark().attrs.size, [9]);
+  assert.equal(mark({ chief: 'ansi3' }).attrs.bg[0], '#orange');
+  assert.equal(mark({ chief: '#123456' }).attrs.bg[0], '#123456');
+  const rail = mark({ chief: 'ansi3' }, {}, RAIL);
+  assert.deepEqual([rail.attrs.size[0], rail.attrs.opacity[0]], [12, 1], 'the rail draws a larger dot, full for the active space');
+  const letter = (colors) => {
+    const node = mark(colors, { space_marks: 'letter' });
+    return [node.attrs.bg[0], node.attrs.text_color[0], text(node)];
+  };
+  assert.deepEqual(letter(), ['#1b8a7e', '#ffffff', 'C'], 'white on the strong teal');
+  assert.deepEqual(letter({ chief: 'ansi3' }), ['#c8653a', '#ffffff', 'C']);
+  assert.deepEqual(letter({ chief: '#f0e6c8' }), ['#f0e6c8', '#1b1b1b', 'C'], 'dark initials on a light custom fill');
+  assert.deepEqual(letter({ chief: '#1f2430' }), ['#1f2430', '#ffffff', 'C'], 'white initials on a dark custom fill');
+});
+
+test('the Spaces heading counts what waits on you and opens the window', () => {
+  const host = spacesHost({ theme: { blocked: '#blocked' } });
+  const { app, cx, commands } = fixture({ view: 'spaces' }, new Map(), host);
+  assert.equal(find(app.render(cx), 'spaces-waiting'), undefined, 'no board, no count');
+  ready(app, { ...data(), prs: { forYou: 2, notes: [], groups: [], requests: [REQUEST] } });
+  const tree = app.render(cx);
+  const waiting = find(tree, 'spaces-waiting');
+  assert.equal(text(waiting), '3 à toi');
+  assert.equal(waiting.attrs.text_color[0], '#blocked');
+  assert.match(waiting.attrs.tooltip[0], /PR/);
+  click(tree, 'spaces-waiting', cx);
+  assert.deepEqual(commands, [['mod.open', { name: 'fleet' }]]);
+  const rail = fixture({ view: 'spaces' }, new Map(), { ...host, layout: RAIL });
+  ready(rail.app, app.data);
+  assert.equal(find(rail.app.render(rail.cx), 'spaces-waiting'), undefined, 'the rail has no heading');
+});
+
+test('on macOS the sidebar keeps Herdr search field above the spaces, unless the window is full screen or a rail', () => {
+  const search = (window, layout = SIDEBAR) => {
+    const { app, cx, commands } = fixture({ view: 'spaces' }, new Map(), spacesHost({ window, layout }));
+    const tree = app.render(cx);
+    const field = find(tree, 'space-search');
+    if (field) click(tree, 'space-search', cx);
+    return field ? [text(field).trim(), commands] : null;
+  };
+  assert.deepEqual(search({ platform: 'macos', fullscreen: false }), ['Search or run', [['app.palette']]]);
+  assert.equal(search({ platform: 'macos', fullscreen: true }), null);
+  assert.equal(search({ platform: 'macos', fullscreen: false }, RAIL), null);
+  assert.equal(search({ platform: 'linux', fullscreen: false }), null);
+  assert.equal(search(null), null, 'an older app without window() keeps the plain list');
 });

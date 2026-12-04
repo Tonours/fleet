@@ -4536,6 +4536,68 @@ fn pagination_reads_two_pages_passes_cursor_and_ends_merged_prs() {
 }
 
 #[test]
+fn search_retries_a_transient_page_failure_once_and_not_a_lasting_one() {
+    run(async {
+        let graphql = |rig: &Rig| -> Vec<Value> {
+            rig.gh
+                .calls()
+                .into_iter()
+                .filter(|call| call["argv"][0] == "api" && call["argv"][1] == "graphql")
+                .collect()
+        };
+        let flaky = rig(&["o/r"]);
+        let page1: Vec<Pr> = (1..=30).map(|n| pr(n, 'a')).collect();
+        let page2: Vec<Pr> = (31..=33).map(|n| pr(n, 'b')).collect();
+        flaky.gh.set(&json!({
+            "routes": [
+                {
+                    "argv": ["api", "graphql"],
+                    "once": true,
+                    "stdout": search_page(&page1.iter().collect::<Vec<_>>(), Some(33), true, Some("CUR-1"), Some(4200)),
+                },
+                { "argv": ["api", "graphql"], "once": true, "exit": 1, "stderr": "gh: HTTP 502 \n" },
+                {
+                    "argv": ["api", "graphql"],
+                    "once": true,
+                    "stdout": search_page(&page2.iter().collect::<Vec<_>>(), Some(33), false, None, Some(4183)),
+                },
+            ],
+        }));
+        flaky.prs.pass().await.expect("pass");
+        assert_eq!(flaky.storage.owner_prs().expect("rows").len(), 33);
+        let calls = graphql(&flaky);
+        assert_eq!(calls.len(), 3, "page 2 was asked again");
+        assert!(
+            calls[1..].iter().all(|call| call["argv"]
+                .as_array()
+                .unwrap()
+                .contains(&json!("after=CUR-1"))),
+            "the retry keeps the cursor: {calls:?}"
+        );
+
+        let lasting = rig(&["o/r"]);
+        lasting.gh.set(&json!({
+            "routes": [{ "argv": ["api", "graphql"], "exit": 1, "stderr": "gh: Bad credentials (HTTP 401)\n" }],
+        }));
+        lasting.prs.pass().await.expect("pass");
+        assert_eq!(
+            graphql(&lasting).len(),
+            1,
+            "a lasting failure is not retried"
+        );
+        assert!(
+            lasting
+                .lines
+                .borrow()
+                .iter()
+                .any(|line| line.contains("cannot read the open PRs")),
+            "{:?}",
+            lasting.lines.borrow()
+        );
+    });
+}
+
+#[test]
 fn pagination_stops_at_four_pages_and_logs_actual_count_once() {
     run(async {
         let rig = rig(&["o/r"]);

@@ -16,7 +16,7 @@ use std::rc::Rc;
 
 const PREFIX: &str = "fleet-review-result: ";
 const VERIFY_MS: i64 = 10 * 60_000;
-pub(super) const DIAGNOSTIC: &str = "diagnostic";
+pub(crate) const DIAGNOSTIC: &str = "diagnostic";
 const PUBLIC_ERROR: &str = "Une erreur est survenue pendant la review";
 const POSTED: &str = "Des retours sont postés sur la PR";
 
@@ -579,6 +579,7 @@ impl Slack {
         } else {
             self.post(SlackKind::Review, item, Some(item), "").await?;
         }
+        let orphaned = self.orphaned.borrow().contains(item);
         let Some(result) = self
             .storage
             .slack_review(item)?
@@ -594,6 +595,7 @@ impl Slack {
             }
             let public = !result.is_error() || run.channel.starts_with('D');
             if public
+                && !orphaned
                 && self
                     .storage
                     .slack_post_of(SlackKind::Review, item, "")?
@@ -615,7 +617,7 @@ impl Slack {
                 targets.push(target);
             }
         }
-        let mut unavailable = false;
+        let mut unavailable = orphaned;
         for source in &sources {
             match self.reset_review_source(item, source).await? {
                 Reaction::Pending => return Ok(()),
@@ -674,6 +676,7 @@ impl Slack {
             &iso_string((self.now)()),
             max_id,
         )?;
+        self.orphaned.borrow_mut().remove(item);
         Ok(())
     }
 }

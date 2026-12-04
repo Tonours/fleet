@@ -48,8 +48,8 @@ use crate::runtime::{AgentStatus, code as runtime_code};
 use crate::storage::db::{
     AskRecord, DeferredHandover, DeferredHandoverState, Handover, MemoryScope, NewDeferredHandover,
     NewQuestion, NewQueuedStart, NewWake, PrState, QuestionFrom, QuestionOption, QuestionRecord,
-    QueuedStart, QueuedStartState, RelayPhase, Resolved, SessionRecord, Storage, StorageError,
-    THREAD_ASK, THREAD_RESOLVED, ThreadFields, ThreadKind, ThreadPr, ThreadRecord,
+    QueuedStart, QueuedStartState, RelayPhase, Resolved, SessionRecord, SlackKind, Storage,
+    StorageError, THREAD_ASK, THREAD_RESOLVED, ThreadFields, ThreadKind, ThreadPr, ThreadRecord,
     ThreadResolution, ThreadState, TicketPatch, TicketRecord, TicketState, WakeRecord,
     WakeRuleName,
 };
@@ -5602,6 +5602,60 @@ impl Threads {
                     old.id
                 ));
             }
+        }
+        Ok(())
+    }
+
+    /// Frees `project/slug` from a failed review round of `repo#number`
+    /// whose verdict is delivered: its thread stays live and would refuse the
+    /// next round on that PR. Delivered means its diagnostic, the one post that
+    /// reads the thread's error (which resolve clears), is posted and closed,
+    /// so no render rebuilds it; without one, the round's Slack delivery is
+    /// over. The slug drops the repo's owner, so a round of another PR is
+    /// kept, and so is a round still running, relaunched by hand, or still to
+    /// diagnose: the start then refuses as before. A paused fleet keeps it
+    /// too, since the start will refuse.
+    pub async fn supersede_settled_review(
+        self: &Rc<Self>,
+        project: &str,
+        slug: &str,
+        repo: &str,
+        number: i64,
+    ) -> CallResult<()> {
+        if self.storage.paused()? {
+            return Ok(());
+        }
+        for holder in self.storage.thread_by_ref(&format!("{project}/{slug}"))? {
+            let Some(run) = self.storage.slack_review(&holder.id)? else {
+                continue;
+            };
+            if holder.state != ThreadState::Failed
+                || !run.repo.eq_ignore_ascii_case(repo)
+                || run.number != number
+            {
+                continue;
+            }
+            let delivered = match self.storage.slack_post_of(
+                SlackKind::Review,
+                &holder.id,
+                super::slack::DIAGNOSTIC,
+            )? {
+                Some(diagnostic) => diagnostic.closed_at.is_some(),
+                None => run.reaction != "pending",
+            };
+            if !delivered {
+                continue;
+            }
+            self.resolve(Some(&json!({
+                "id": holder.id,
+                "noReport": true,
+                "reason": "superseded",
+            })))
+            .await?;
+            self.log(&format!(
+                "thread {}: its review round has a verdict, {project}/{slug} is free for the next round",
+                holder.id
+            ));
         }
         Ok(())
     }

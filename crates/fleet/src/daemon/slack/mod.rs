@@ -10,6 +10,7 @@ pub mod quiet;
 mod reaction;
 pub mod redact;
 mod reviews;
+pub(crate) use reviews::DIAGNOSTIC;
 mod router;
 mod shortcut;
 mod socket;
@@ -342,6 +343,9 @@ pub struct Slack {
     said: RefCell<HashMap<String, String>>,
     source_returns: RefCell<HashMap<String, Vec<shortcut::SourceReturn>>>,
     rendered: RefCell<HashMap<(String, String), u64>>,
+    /// Reviews whose verdict reply has no thread to go to: the request's root
+    /// message is gone. A restart forgets them and tries the reply once more.
+    orphaned: RefCell<HashSet<String>>,
     queue: RefCell<VecDeque<Request>>,
     pending: RefCell<HashSet<String>>,
     in_flight: Cell<bool>,
@@ -397,6 +401,7 @@ pub fn create_slack(options: SlackOptions) -> Rc<Slack> {
         said: RefCell::new(HashMap::new()),
         source_returns: RefCell::new(HashMap::new()),
         rendered: RefCell::new(HashMap::new()),
+        orphaned: RefCell::new(HashSet::new()),
         queue: RefCell::new(VecDeque::new()),
         pending: RefCell::new(HashSet::new()),
         in_flight: Cell::new(false),

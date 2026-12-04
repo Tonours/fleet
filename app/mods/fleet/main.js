@@ -1,6 +1,8 @@
-import { View, div, svg } from "gpui-kit";
+import { View, div, image, svg } from "gpui-kit";
 import { v_flex, h_flex, Input, InputState } from "gpui-base";
 import { appHome, closeOverlay, exec, keys, layout, nextCommand, notify, openOverlay, props, readTextFile, run, shared, setShared, spaces, terminals, theme } from "herdr";
+// Newer app functions, read only when the running app has them.
+import * as herdr from "herdr";
 
 const POLL_MS = 5000;
 const READ_MS = 2500;
@@ -36,6 +38,8 @@ const TEXT = {
   noThread: "Aucun thread actif.",
   noPr: "Aucune PR ouverte.",
   search: "Filtrer…",
+  palette: "Search or run",
+  waiting: (count) => `${count} à toi`,
   noMatch: "Aucun résultat.",
   close: "Fermer",
   sleep: "Mettre en sleep",
@@ -154,18 +158,33 @@ function fleetRenames(spaceList, terminalList) {
   return renames;
 }
 
-/** Herdr's rail rule (its `spaces` mod): a sidebar narrower than this draws compact cells. */
+/** Herdr's rail rule (its `sheet-side` mod): a sidebar narrower than this draws compact cells. */
 const RAIL_PX = 160;
+const RAIL_CELL = 32;
+/** A name never shrinks below this next to its tail, as in Herdr's list. */
+const NAME_MIN = 48;
 
-const MARK = { ansi6: "#22a99a", ansi3: "#e3814f", ansi4: "#5b8def", ansi5: "#8b7cf6", ansi2: "#3fae6a", ansi1: "#d9649a" };
+/** Herdr's letter marks: one strong color per hue, light and dark alike (its `sheet-side` mod). */
+const STRONG = { ansi6: "#1b8a7e", ansi3: "#c8653a", ansi4: "#3f74d9", ansi5: "#7461e0", ansi2: "#2f8f55", ansi1: "#c24f84" };
+const DEFAULT_COLOR = "ansi6";
 const NEW_SPACE_ICON = "mods/workspace-chrome/plus.svg";
 
-/** Dark initials on a light or mid fill, white on a dark one (WCAG relative luminance, 0.18 split). */
+/** The layout's Space marks choice (Settings > Look): `letter` or a color dot. */
+const lettersOn = () => herdr.layoutOptions?.()?.space_marks === "letter";
+
+/** The fill a space's mark shows, as Herdr picks it from `space.colors`. */
+function markFill(t, color) {
+  const token = typeof color === "string" ? color : DEFAULT_COLOR;
+  if (lettersOn() && STRONG[token]) return STRONG[token];
+  return /^#[0-9a-f]{6}$/i.test(token) ? token : t[token] ?? t[DEFAULT_COLOR] ?? t.accent;
+}
+
+/** White on Herdr's strong colors; on a custom one, dark initials on a light or mid fill (WCAG relative luminance, 0.18 split). */
 function inkOn(fill) {
   const hex = /^#([0-9a-f]{6})$/i.exec(fill)?.[1];
-  if (!hex) return "#ffffff";
+  if (!hex || Object.values(STRONG).includes(fill)) return "#ffffff";
   const [r, g, b] = [0, 2, 4].map((at) => parseInt(hex.slice(at, at + 2), 16) / 255).map((c) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
-  return 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.18 ? "#111318" : "#ffffff";
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.18 ? "#1b1b1b" : "#ffffff";
 }
 
 function layoutNode(node, id) {
@@ -474,8 +493,8 @@ export default class Fleet extends View {
       .flex_none()
       .items_center()
       .justify_center()
-      .rounded(6)
-      .text_color(t.muted)
+      .rounded(7)
+      .text_color(t.dim)
       .cursor_pointer()
       .hover((s) => s.bg(t.hover).text_color(t.foreground))
       .on_click((_event, cx) => onClick(cx))
@@ -485,21 +504,24 @@ export default class Fleet extends View {
   }
 
 
-  heading(t, key, title, count, color, foldable) {
-    const folded = foldable && this.fold(key);
-    return h_flex()
-      .id(`heading-${key}`)
-      .h(22)
-      .gap(6)
+  /** A foldable group head, drawn like Herdr's machine groups: title, count, then the chevron. */
+  heading(t, key, title, count, color) {
+    const folded = this.fold(key);
+    return this.press(h_flex().id(`heading-${key}`), t, `${title}, ${folded ? "folded" : "open"}`, (cx) => this.toggle(key, cx))
+      .h(26)
+      .flex_none()
+      .px(8)
+      .gap(7)
       .items_center()
-      .text_size(11.5)
-      .font_semibold()
+      .rounded(6)
+      .text_size(11)
       .text_color(color)
-      .when(foldable, (el) => this.press(el, t, `${title}, ${folded ? "folded" : "open"}`, (cx) => this.toggle(key, cx)).cursor_pointer().on_click((_event, cx) => this.toggle(key, cx)))
-      .when(foldable, (el) => el.child(svg(icon(folded ? "chevron-right" : "chevron-down")).size(11).flex_none().text_color(t.dim)))
-      .child(title)
-      .when(count !== null, (el) => el.child(div().text_color(t.dim).child(String(count))))
-      .child(div().flex_1().h(1).bg(t.border));
+      .cursor_pointer()
+      .hover((s) => s.bg(t.hover))
+      .on_click((_event, cx) => this.toggle(key, cx))
+      .child(div().flex_1().min_w(0).truncate().child(title))
+      .when(count !== null, (el) => el.child(div().flex_none().child(String(count))))
+      .child(svg(icon(folded ? "chevron-right" : "chevron-down")).size(11).flex_none().text_color(t.dim));
   }
 
   close() {
@@ -529,11 +551,19 @@ export default class Fleet extends View {
       .when(row.needs, (el) => el.tooltip("needs you").text_color(t.blocked).child("●"));
   }
 
-  spaceAvatar(t, space) {
-    const stored = shared("space.colors")?.[space.id];
-    const color = typeof stored === "string" ? stored : "ansi6";
-    const fill = color.startsWith("#") ? color : MARK[color] ?? t[color] ?? t.accent;
-    return h_flex().size(18).flex_none().rounded(5).bg(fill).items_center().justify_center().text_size(11).font_bold().text_color(inkOn(fill)).child([...space.name][0]?.toUpperCase() ?? "?");
+  /** A thread's branch, else the space's mark as Herdr draws it: a color dot, a size up on
+   *  the rail, or a colored square with the first letter. */
+  spaceMark(t, row, rail) {
+    const { space } = row;
+    if (row.kind === "thread") {
+      return h_flex().id(`space-branch-${space.id}`).w(15).flex_none().justify_center().text_color(t.dim).child(svg(icon("git-branch")).size(13));
+    }
+    const fill = markFill(t, shared("space.colors")?.[space.id]);
+    if (lettersOn()) {
+      return h_flex().size(18).flex_none().rounded(5).bg(fill).items_center().justify_center().text_size(10.5).font_bold().text_color(inkOn(fill)).child([...space.name][0]?.toUpperCase() ?? "?");
+    }
+    if (rail) return div().size(12).flex_none().rounded(4).bg(fill).opacity(space.active ? 1 : 0.75);
+    return h_flex().w(15).flex_none().items_center().justify_center().child(div().size(9).rounded(3).bg(fill));
   }
 
   spaceRow(t, row) {
@@ -544,17 +574,20 @@ export default class Fleet extends View {
       .h(thread ? 28 : 30)
       .flex_none()
       .px(8)
-      .gap(8)
+      .gap(9)
       .items_center()
-      .rounded(8)
+      .rounded(7)
       .cursor_pointer()
       .when(space.active, (el) => el.bg(t.selected))
       .when(!space.active, (el) => el.hover((s) => s.bg(t.hover)))
       .on_click(() => this.selectSpace(space))
       .on_mouse_down("right", () => this.spaceMenu(space))
-      .child(thread ? div().w(18).flex_none().text_color(t.dim).child("↳") : this.spaceAvatar(t, space))
-      .child(div().id(`space-name-${space.id}`).flex_1().min_w(0).truncate().text_color(space.active ? t.foreground : t.muted)
+      .child(this.spaceMark(t, row, false))
+      .child(div().id(`space-name-${space.id}`).flex_initial().min_w(NAME_MIN).truncate().text_color(space.active ? t.foreground : t.muted)
         .tooltip([space.name, pr && `#${pr.number} ${pr.state?.toLowerCase() ?? ""}`.trim()].filter(Boolean).join(" · ")).child(row.title))
+      // The tail Herdr gives a space its git facts: here the thread's PR.
+      .child(h_flex().flex_auto().min_w(0).justify_end().items_center().text_size(11.5).text_color(t.dim)
+        .when(Boolean(pr), (el) => el.child(div().id(`space-pr-${space.id}`).flex_none().child(`#${pr?.number}`))))
       .child(this.spaceStatus(t, row));
   }
 
@@ -562,7 +595,7 @@ export default class Fleet extends View {
     const { space } = row;
     return h_flex().flex_none().justify_center().child(this.press(h_flex().id(`space-${space.id}`), t, `Select ${space.name}`, () => this.selectSpace(space))
       .relative()
-      .w(32)
+      .w(RAIL_CELL)
       .h(26)
       .rounded(6)
       .justify_center()
@@ -572,20 +605,56 @@ export default class Fleet extends View {
       .tooltip(space.name)
       .on_click(() => this.selectSpace(space))
       .on_mouse_down("right", () => this.spaceMenu(space))
-      .child(div().text_color(space.active ? t.foreground : t.muted).child([...space.name][0]?.toUpperCase() ?? "?"))
-      .child(div().absolute().right(0).child(this.spaceStatus(t, row))));
+      .child(this.spaceMark(t, row, true))
+      .child(div().absolute().right(0).text_size(10).child(this.spaceStatus(t, row))));
+  }
+
+  /** Herdr's search field: on macOS the sidebar list carries it, under the window buttons. */
+  paletteField(t) {
+    return this.press(h_flex().id("space-search"), t, TEXT.palette, () => run("app.palette"))
+      .h(28)
+      .flex_1()
+      .min_w(0)
+      .items_center()
+      .px(9)
+      .gap(8)
+      .rounded(7)
+      .bg(t.hover)
+      .text_color(t.dim)
+      .hover((s) => s.bg(t.selected).text_color(t.foreground))
+      .cursor_pointer()
+      .on_click(() => run("app.palette"))
+      .child(image("frame/welcome/herdr.png").size(16).rounded(4).flex_none())
+      .child(div().flex_1().min_w(0).truncate().text_size(12.5).child(TEXT.palette));
+  }
+
+  /** What waits on the owner, in the Spaces heading: the window has no status row. */
+  waiting(t) {
+    if (!this.data?.ok) return null;
+    const count = countsOf(this.data).reduce((sum, [, value]) => sum + value, 0);
+    if (!count) return null;
+    const label = TEXT.waiting(count);
+    return this.press(div().id("spaces-waiting"), t, label, () => run("mod.open", { name: "fleet" }))
+      .text_color(t.blocked)
+      .cursor_pointer()
+      .tooltip(barText(this.data).text)
+      .on_click(() => run("mod.open", { name: "fleet" }))
+      .child(label);
   }
 
   spacesSidebar(t) {
     const groups = fleetSpaces(spaces(), terminals(), this.boardMembers(), new Set(flaggedPrs(this.data).map(prUrl)));
     const rail = (layoutNode(layout(), "sidebar")?.size?.px ?? Infinity) < RAIL_PX;
+    const shown = herdr.window?.();
+    const search = !rail && shown?.platform === "macos" && !shown.fullscreen;
     const body = rail
       ? groups.flatMap((group) => group.rows.map((row) => this.spaceCell(t, row)))
       : groups.flatMap((group) => {
         const key = `space-group:${group.key}`;
         const needs = group.rows.filter((row) => row.needs).length;
-        return [this.heading(t, key, group.title, needs || null, needs ? t.blocked : t.dim, true), ...(this.fold(key) ? [] : group.rows.map((row) => this.spaceRow(t, row)))];
+        return [this.heading(t, key, group.title, needs || null, needs ? t.blocked : t.dim), ...(this.fold(key) ? [] : group.rows.map((row) => this.spaceRow(t, row)))];
       });
+    const waiting = rail ? null : this.waiting(t);
     return v_flex()
       .id("root")
       .track_focus(this.handle)
@@ -594,11 +663,12 @@ export default class Fleet extends View {
       .bg(t.chrome)
       .text_size(13)
       .text_color(t.foreground)
-      .child(h_flex().h(31).flex_none().items_center().text_size(11.5).text_color(t.dim)
+      .when(search, (el) => el.child(h_flex().flex_none().px(8).child(this.paletteField(t))))
+      .child(h_flex().h(30).flex_none().mt(1).items_center().text_size(11.5).font_medium().text_color(t.dim)
         .when(rail, (el) => el.justify_center())
-        .when(!rail, (el) => el.pl(16).pr(10).justify_between().child("Spaces"))
+        .when(!rail, (el) => el.mx(8).px(8).justify_between().child(h_flex().min_w(0).gap(6).items_center().child("Spaces").when(Boolean(waiting), (row) => row.child(waiting))))
         .child(this.iconButton(t, "space-new", NEW_SPACE_ICON, "New space", () => run("space.new"))))
-      .child(v_flex().id("space-list").flex_1().min_h(0).px(rail ? 0 : 8).pb(14).gap(2).overflow_y_scrollbar().children(body));
+      .child(v_flex().id("space-list").flex_1().min_h(0).px(rail ? 0 : 8).overflow_y_scrollbar().children(body));
   }
 
   bar(t) {
@@ -726,7 +796,7 @@ export default class Fleet extends View {
       .px(10)
       .flex_none()
       .items_center()
-      .rounded(6)
+      .rounded(7)
       .border_1()
       .border_color(primary ? t.solid : t.input)
       .bg(primary ? t.solid : t.raised)
@@ -770,7 +840,7 @@ export default class Fleet extends View {
           (cx) => this.act(item.id, ["answer-question", item.id, `--key=${option.key}`, `--seen=${item.seen}`], cx))))))
         .child(h_flex().gap(6).items_center()
           .child(div().id(`reply-${item.id}`).flex_1().min_w(0).on_mouse_down("left", (_event, cx) => cx.stop_propagation())
-            .child(Input.new(reply.input).h(28).px(8).rounded(6).border_1().border_color(t.input).bg(t.background).text_color(t.foreground)))
+            .child(Input.new(reply.input).h(28).px(8).rounded(7).border_1().border_color(t.input).bg(t.background).text_color(t.foreground)))
           .child(this.button(t, `send-${item.id}`, TEXT.send, true, (cx) => this.sendReply(item.id, cx)))))
       .when(!reply, (el) => el.child(this.commands(t, need)))
       .when(this.problems.has(item.id), (el) => el.child(this.problem(t, item.id)));
@@ -813,7 +883,7 @@ export default class Fleet extends View {
       .px(8)
       .gap(8)
       .items_center()
-      .rounded(6)
+      .rounded(7)
       .hover((s) => s.bg(t.hover))
       .child(div().flex_1().min_w(0).truncate().child(`#${row.number} ${row.repo.split("/").at(-1)} · ${row.title}`))
       .child(div().flex_none().max_w(220).truncate().text_size(11.5).text_color(t.muted).child(fact))
@@ -895,7 +965,7 @@ export default class Fleet extends View {
         .pr(4)
         .gap(8)
         .items_center()
-        .rounded(6)
+        .rounded(7)
         .child(div().flex_none().max_w(220).truncate().child(member.slug))
         .child(div().flex_1().min_w(0).truncate().text_size(11.5).text_color(t.muted).child(this.threadFacts(member)))
         .when(tools && !closing && member.state === "working" && Boolean(terminal), (el) => el.child(this.windowIcon(t, `sleep-${id}`, "moon", TEXT.sleep, (cx) => this.act(id, ["thread", "sleep", id], cx))))
@@ -930,7 +1000,7 @@ export default class Fleet extends View {
           .px(8)
           .gap(8)
           .items_center()
-          .rounded(6)
+          .rounded(7)
           .hover((s) => s.bg(t.hover))
           .child(svg(icon(folded ? "chevron-right" : "chevron-down")).size(11).flex_none().text_color(t.dim))
           .child(div().flex_1().min_w(0).truncate().font_semibold().child(project))
@@ -943,7 +1013,11 @@ export default class Fleet extends View {
   window(t) {
     const data = this.data?.ok ? this.data : null;
     const tabs = { yours: this.yoursTab, prs: this.prsTab, work: this.workTab };
-    const waiting = data ? countsOf(data).reduce((sum, [, count]) => sum + count, 0) : 0;
+    const counts = data ? {
+      yours: countsOf(data).reduce((sum, [, count]) => sum + count, 0),
+      prs: (data.prs?.requests?.length ?? 0) + (data.prs?.groups ?? []).reduce((sum, group) => sum + (group.count ?? 0), 0),
+      work: activeThreads(data),
+    } : {};
     const query = this.search.value().trim().toLowerCase();
     const rows = data ? tabs[this.tab].call(this, t, data, query) : this.loaded ? [div().pt(60).text_color(t.blocked).child(TEXT.unread)] : [];
     const body = query && data && !rows.length ? [div().id("no-match").pt(60).text_color(t.muted).child(TEXT.noMatch)] : rows;
@@ -965,15 +1039,17 @@ export default class Fleet extends View {
       .text_color(t.foreground)
       .child(h_flex().h(40).flex_none().px(12).gap(4).items_center().border_b(1).border_color(t.border)
         .children(Object.entries(TEXT.tabs).map(([key, label]) => this.control(h_flex().id(`tab-${key}`), t, label, (cx) => { this.tab = key; cx.notify(); })
-          .h(26)
-          .px(10)
+          .h(28)
+          .px(9)
           .items_center()
-          .rounded(6)
+          .rounded(7)
+          .text_size(12.5)
           .when(this.tab === key, (el) => el.bg(t.selected))
           .text_color(this.tab === key ? t.foreground : t.muted)
-          .child(key === "yours" && waiting ? `${label} (${waiting})` : label)))
+          .hover((s) => s.bg(t.hover))
+          .child(counts[key] ? `${label} (${counts[key]})` : label)))
         .child(div().id("search").flex_1().min_w(0).px(8).on_mouse_down("left", (_event, cx) => { this.takeKeyboard(); cx.stop_propagation(); })
-          .child(Input.new(this.search).h(28).px(8).rounded(6).border_1().border_color(t.input).bg(t.background).text_size(12).text_color(t.foreground)))
+          .child(Input.new(this.search).h(28).px(8).rounded(7).border_1().border_color(t.input).bg(t.background).text_size(12).text_color(t.foreground)))
         .child(div().text_size(11.5).text_color(t.dim).child(keys().find((binding) => binding.action === "mod.open:fleet")?.keys ?? ""))
         .when(this.stale(), (el) => el.child(div().id("window-stale").text_size(11.5).text_color(t.blocked).child(TEXT.stale)))
         .child(this.windowIcon(t, "window-close", "x", TEXT.close, () => closeOverlay(this.overlay))))

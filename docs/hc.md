@@ -67,7 +67,13 @@ The pane proof is the same: the shell must lead its own process group and sessio
 
 `fleet-service setup` (and every activation) copies `app/mods/fleet` into the app's home, `~/.config/herdr-app/mods/fleet` (or `$HERDR_APP_HOME`), when that folder exists. It writes `.fleet.json` beside it, with the `bin` folder of the running fleet and `FLEET_CONFIG_DIR`/`FLEET_DATA_DIR` when they are set. A `mods/fleet` folder without `.fleet.json` is yours, and setup leaves it.
 
-The mod has three views: the spaces list, in place of the app's **Spaces** list, a bar that counts what waits on you, and a window where you answer. Its `mod.json` says `"place": "none"`, so the app docks nothing by itself; put the list in the layout (`~/.config/herdr-app/layouts/<name>.json`) by swapping the `spaces` block for:
+The mod has three views: the spaces list, in place of the app's **Spaces** list, a bar that counts what waits on you, and a window where you answer. Its `mod.json` says `"place": "none"`, so the app docks nothing by itself. The app replaces its shipped layouts at each start, so clone `main` first:
+
+```sh
+herdr-app do layout.clone '{"name":"main","as":"fleet"}'
+```
+
+Then, in `~/.config/herdr-app/layouts/fleet.json`, swap the content of the `spaces` block, `{ "mod": "sheet-side", "props": { "part": "spaces" } }`, for:
 
 ```json
 { "mod": "fleet" }
@@ -75,13 +81,13 @@ The mod has three views: the spaces list, in place of the app's **Spaces** list,
 
 A layout that still says `{ "mod": "fleet", "props": { "view": "spaces" } }` keeps working: the mod draws the spaces list for any `view` but `bar`.
 
-The bar is a block of 28 px, above or below the `workspace-status` block:
+The layout has no status row, so the **Spaces** heading carries the count: `3 à toi` in the blocked color, its tooltip the bar's text, a click opens the window. The bar is optional, a block of 28 px, for example in the `sidebar` column above `sidebar-footer`:
 
 ```json
 { "id": "fleet-bar", "type": "block", "content": { "mod": "fleet", "props": { "view": "bar" } }, "size": { "px": 28 } }
 ```
 
-It reads `2 questions · 1 PR · 1 review`: the questions and proposals, the PRs flagged for you, the reviews requested from you, then `autre` for a trust need, an unknown effect, a blocked pane or a need the board left out. With nothing waiting it says how many threads are active. It says `fleet illisible` when no board could be read, and adds `fleet pas à jour` when the last one is over 30 s old. A click opens the window.
+The bar reads `2 questions · 1 PR · 1 review`: the questions and proposals, the PRs flagged for you, the reviews requested from you, then `autre` for a trust need, an unknown effect, a blocked pane or a need the board left out. With nothing waiting it says how many threads are active. It says `fleet illisible` when no board could be read, and adds `fleet pas à jour` when the last one is over 30 s old. A click opens the window.
 
 The window opens from the bar, from **Fleet** in the command palette, or from a key you bind in `~/.config/herdr-app/keys.json` (setup leaves that file alone):
 
@@ -89,7 +95,7 @@ The window opens from the bar, from **Fleet** in the command palette, or from a 
 { "global": { "cmd-shift-f": "mod.open:fleet" } }
 ```
 
-On Linux `ctrl-shift-f` is the app's terminal search, so pick another key. The window shows the bound key; the same key closes it, and so do Esc and its **✕**. Its search field takes the keyboard when the window opens and on every press inside it, so typing filters the open tab at once: a case-insensitive part of the text a row shows (a thread's slug, `#<number>`, project, state or note; a PR's repo, number or title; the title and subject of what waits on you). The query stays when you switch tabs and goes when the window closes. A project under **Chantiers** shows while one of its threads matches, unfolded, with the counts of the whole project; a tab with no match says `Aucun résultat.`, and the `autres dans fleet topo` lines wait for an empty query. Esc clears a query first, then closes the window. A reply field keeps its own text. Its tabs:
+On Linux `ctrl-shift-f` is the app's terminal search, so pick another key. Each tab counts its rows: `À toi (3)`, `PR (10)`, `Chantiers (4)`. The window shows the bound key; the same key closes it, and so do Esc and its **✕**. Its search field takes the keyboard when the window opens and on every press inside it, so typing filters the open tab at once: a case-insensitive part of the text a row shows (a thread's slug, `#<number>`, project, state or note; a PR's repo, number or title; the title and subject of what waits on you). The query stays when you switch tabs and goes when the window closes. A project under **Chantiers** shows while one of its threads matches, unfolded, with the counts of the whole project; a tab with no match says `Aucun résultat.`, and the `autres dans fleet topo` lines wait for an empty query. Esc clears a query first, then closes the window. A reply field keeps its own text. Its tabs:
 
 - **À toi**: questions, with their options and a reply field; proposals, with the exact arguments, **Approuver** and **Rejeter** (then a reason); your flagged PRs; the reviews requested from you (the 50 oldest); then everything else that waits, each with its command. A reply carries the `seen` token of the question as it read when you began to type, so Fleet refuses it if the question changed since; edit the reply to send it to the new text. A question or proposal the feed cannot show exactly has no button, only its command.
 - **PR**: the reviews requested from you and your open PRs by next action, a red dot on those that wait on you. A click opens the PR.
@@ -99,7 +105,7 @@ On Linux `ctrl-shift-f` is the app's terminal search, so pick another key. The w
 
 Anything the board left out of a list is counted as `autres dans fleet topo`. A refused action shows its error on the item.
 
-The spaces list groups the spaces as Fleet sees them: **Fleet** for agents without a project (the chief of staff), then each project in the order its spaces appear with its threads only (one that failed or resolved is left out unless it needs you), then **Other spaces**, folded by default, for project agents, spaces fleet did not label and spaces on other machines. A thread row shows `↳`, its slug (a custom name stays as is); while the board is fresh, the hover tooltip adds its PR number and state. The oldest live labelled terminal of a space names it (an ended one when none is live). The mark on the right, **●**, shows only on a row that needs you: a live terminal asks, its pane is blocked, or its PR is flagged for you. A group heading counts the rows that need you, folded or not. A click selects the space, a right click opens the app's space menu, and **+** creates one. Groups fold and stay folded. Under 160 px the sidebar draws compact cells, folded groups shown, as the shipped list does.
+The spaces list groups the spaces as Fleet sees them: **Fleet** for agents without a project (the chief of staff), then each project in the order its spaces appear with its threads only (one that failed or resolved is left out unless it needs you), then **Other spaces**, folded by default, for project agents, spaces fleet did not label and spaces on other machines. A space row shows its mark as the app draws it, a color dot or, with **Space marks: Letter** in Settings > Look, its first letter on a colored square. A thread row shows a branch icon and its slug (a custom name stays as is); while the board is fresh, it shows its PR number at the right and the hover tooltip adds the PR state. The oldest live labelled terminal of a space names it (an ended one when none is live). The mark on the right, **●**, shows only on a row that needs you: a live terminal asks, its pane is blocked, or its PR is flagged for you. A group heading counts the rows that need you, folded or not. A click selects the space, a right click opens the app's space menu, and **+** creates one. Groups fold and stay folded. On macOS, outside full screen, the app's **Search or run** field stays above the list, as in the shipped one. Under 160 px (the rail, 76 px on macOS and 44 px elsewhere) the sidebar draws one cell per space with its mark, folded groups shown, as the shipped list does.
 
 The grouping is visual: the app's space order is unchanged, so dragging spaces stays in the shipped list. Every copy reads `fleet topo --json` every 5 s, sharing one read between copies, and names unnamed spaces and tabs after their Fleet labels. When a proposal, an unknown effect or a trust need appears, the app toasts it once: the toast says to run `fleet topo` and to act with `fleet approve`, `reject` or `settle`, and gives each trust need its step, `cd <repo> && claude`, accepted once. `pane.go` reaches the list (`"focusable": true`); of the bound keys it answers only `fleet.focus`.
 

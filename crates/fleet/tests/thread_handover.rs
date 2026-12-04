@@ -211,6 +211,83 @@ fn hands_a_worker_over_to_pi_in_the_same_folder_with_the_whole_step() {
 }
 
 #[test]
+fn keeps_the_model_and_effort_of_a_worker_handed_over_without_a_harness_or_profile() {
+    run(async {
+        let env = setup(vec![claude_project()]);
+        let (_, part) = coordinated(
+            &env,
+            &[
+                ("model", json!("claude-sonnet-5-5")),
+                ("effort", json!("medium")),
+            ],
+        )
+        .await;
+        env.panes.set_screen("s2", "❯");
+        hand(
+            &env,
+            &as_session("s1"),
+            json!({"id": part, "step": "Next step."}),
+        )
+        .await
+        .expect("handover");
+        let thread = env.thread(&part);
+        assert_eq!(thread.model.as_deref(), Some("claude-sonnet-5-5"));
+        assert_eq!(thread.effort.as_deref(), Some("medium"));
+        let launched = env
+            .panes
+            .harnesses
+            .borrow()
+            .last()
+            .cloned()
+            .expect("launch");
+        assert_eq!(launched.model.as_deref(), Some("claude-sonnet-5-5"));
+        assert!(
+            launched
+                .args
+                .unwrap_or_default()
+                .windows(2)
+                .any(|pair| pair == ["--effort", "medium"])
+        );
+        env.panes.set_screen("s3", "❯");
+        hand(
+            &env,
+            &as_session("s1"),
+            json!({"id": part, "step": "Again.", "effort": "high"}),
+        )
+        .await
+        .expect("second handover");
+        let thread = env.thread(&part);
+        assert_eq!(thread.model.as_deref(), Some("claude-sonnet-5-5"));
+        assert_eq!(thread.effort.as_deref(), Some("high"));
+    });
+}
+
+#[test]
+fn drops_the_model_and_effort_of_a_worker_handed_over_to_another_harness() {
+    run(async {
+        let env = setup(vec![claude_project()]);
+        let (_, part) = coordinated(
+            &env,
+            &[
+                ("model", json!("claude-sonnet-5-5")),
+                ("effort", json!("medium")),
+            ],
+        )
+        .await;
+        env.panes.set_screen("s2", "❯");
+        hand(
+            &env,
+            &as_session("s1"),
+            json!({"id": part, "step": "Implement.", "harness": "pi"}),
+        )
+        .await
+        .expect("handover");
+        let thread = env.thread(&part);
+        assert_eq!((thread.model, thread.effort), (None, None));
+    });
+}
+
+#[test]
 fn returns_no_session_when_the_next_pane_does_not_start() {
     run(async {
         let env = setup(vec![claude_project()]);

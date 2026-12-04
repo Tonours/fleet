@@ -9349,6 +9349,15 @@ impl Threads {
             )));
         };
         let (given, profile) = self.harness_and_profile(&fields)?;
+        // Same harness and profile: the model and effort the thread was
+        // started with stay, so a step change never falls back to the project's.
+        let (model, effort) = match given {
+            Some(_) => (model, effort),
+            None => (
+                model.or_else(|| thread.model.clone()),
+                effort.or_else(|| thread.effort.clone()),
+            ),
+        };
         let profile = match given {
             Some(_) => profile,
             None => thread.profile.clone(),

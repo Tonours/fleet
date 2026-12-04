@@ -26,7 +26,7 @@ use platform::{fake_herdr, install_fake_harness, node_path, wait_for};
 use regex::Regex;
 use scripted::{BLOCKED, Gate, IDLE, Scripted, WORKING, scripted};
 use serde_json::{Value, json};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::fs;
 use std::rc::Rc;
 use std::time::{Duration, UNIX_EPOCH};
@@ -49,6 +49,7 @@ struct T {
     panes: Rc<Scripted>,
     size: ContextSizeFn,
     tokens: Rc<RefCell<(u64, String)>>,
+    compactions: Rc<Cell<u64>>,
     size_calls: Rc<RefCell<Vec<SizeCall>>>,
     size_error: Rc<RefCell<Option<CallError>>>,
     dir: String,
@@ -80,6 +81,7 @@ fn setup_with(options: Options) -> T {
     let dir = format!("{root}/threads/t1");
     fs::create_dir_all(&dir).expect("mkdir");
     let tokens = Rc::new(RefCell::new((160_000u64, iso_string(now_ms() - QUIET_MS))));
+    let compactions = Rc::new(Cell::new(0u64));
     let size_calls: Rc<RefCell<Vec<SizeCall>>> = Rc::default();
     let size_error: Rc<RefCell<Option<CallError>>> = Rc::default();
     let projects = if options.no_project {
@@ -91,8 +93,9 @@ fn setup_with(options: Options) -> T {
         })]
     };
     let size: ContextSizeFn = {
-        let (tokens, calls, error) = (
+        let (tokens, compactions, calls, error) = (
             Rc::clone(&tokens),
+            Rc::clone(&compactions),
             Rc::clone(&size_calls),
             Rc::clone(&size_error),
         );
@@ -105,6 +108,7 @@ fn setup_with(options: Options) -> T {
             });
             let failure = error.borrow().clone();
             let (tokens, at) = tokens.borrow().clone();
+            let compactions = compactions.get();
             Box::pin(async move {
                 if let Some(failure) = failure {
                     return Err(failure);
@@ -113,6 +117,7 @@ fn setup_with(options: Options) -> T {
                     tokens,
                     transcript: "/x.jsonl".into(),
                     at,
+                    compactions,
                 }))
             })
         })
@@ -168,6 +173,7 @@ fn setup_with(options: Options) -> T {
         panes,
         size,
         tokens,
+        compactions,
         size_calls,
         size_error,
         note: format!("{root}/threads/t1.handoff.md"),
@@ -573,6 +579,59 @@ fn asks_a_thread_past_its_limit_for_its_note_then_resets_its_pane_and_types_the_
         skew_clock(QUIET_MS);
         t.sweep().await;
         assert!(t.texts().last().expect("prompt").contains(NOTE_ASK));
+    });
+}
+
+// it: rotates a thread that compacted 3 times even under its token limit, once idle and quiet, and not before
+#[test]
+fn rotates_a_thread_that_compacted_3_times_even_under_its_limit() {
+    run(async {
+        let t = setup();
+        t.tokens.borrow_mut().0 = 90_000;
+        t.compactions.set(2);
+        t.sweep().await;
+        assert_eq!(t.panes.prompt_count(), 0);
+        t.compactions.set(3);
+        t.sweep().await;
+        let prompts = t.panes.prompts.borrow().clone();
+        assert_eq!(prompts.len(), 1);
+        assert!(prompts[0].text.starts_with(
+            "Your context is past its limit (compacted 3 times). Write your handoff note to "
+        ));
+        assert_eq!(
+            t.log(),
+            vec![
+                "thread t1 rotates: over the limit (compacted 3 times); its handoff note is asked"
+            ]
+        );
+        t.write_note();
+        t.sweep().await;
+        let texts = t.texts();
+        assert_eq!(texts[1], "/new");
+        assert!(texts[2].contains(
+            "your context passed its limit (90k after repeated compactions); this is a fresh context"
+        ));
+        // The fresh context starts a transcript with no compaction: nothing more to do.
+        t.compactions.set(0);
+        t.sweep().await;
+        assert_eq!(t.panes.prompt_count(), 3);
+    });
+}
+
+// it: waits for the transcript to be quiet before rotating a thread on its compactions
+#[test]
+fn holds_a_compaction_rotation_while_the_transcript_moves() {
+    run(async {
+        let t = setup();
+        t.tokens.borrow_mut().0 = 90_000;
+        t.tokens.borrow_mut().1 = iso_string(now_ms());
+        t.compactions.set(5);
+        t.sweep().await;
+        assert_eq!(t.panes.prompt_count(), 0);
+        assert_eq!(
+            t.log(),
+            vec!["thread t1: rotation waits: its transcript moved in the last 10 min"]
+        );
     });
 }
 

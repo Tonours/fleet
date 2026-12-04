@@ -68,6 +68,7 @@ fn setup(harness: &str, tokens: Option<u64>) -> T {
                     tokens,
                     transcript: "/x.jsonl".into(),
                     at: iso_string(now_ms() - 11 * 60_000),
+                    compactions: 0,
                 }))
             })
         });

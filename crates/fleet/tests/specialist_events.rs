@@ -968,11 +968,12 @@ fn follow_up(storage: &Storage, id: &str) -> fleet::storage::db::Followup {
 }
 
 /// Admits an event tick of `agent` holding a red PR event, runs one
-/// evaluation with a one-shot that never ends, and returns the event's
-/// follow-up with the tick's outcome and the log.
+/// evaluation with a one-shot that leaves the tick open, and returns the
+/// event's follow-up under that tick with the tick's outcome and the log.
 type Evaluated = (fleet::storage::db::Followup, Option<TickOutcome>, String);
 
 fn evaluated_event_tick(agent: &str) -> Evaluated {
+    use fleet::storage::db::SpecialistStart;
     let out = Rc::new(RefCell::new(None));
     let sink = Rc::clone(&out);
     run(async move {
@@ -1008,7 +1009,7 @@ fn evaluated_event_tick(agent: &str) -> Evaluated {
                 data_dir: dir.path().to_path_buf(),
                 log: Rc::new(move |line| lines.borrow_mut().push(line.to_string())),
                 on_fatal: Rc::new(|error| panic!("fatal: {}", error.message())),
-                run_one_shot: Rc::new(|_| Box::pin(std::future::pending())),
+                run_one_shot: Rc::new(|_| Box::pin(async { Ok(DaemonOneShotResult::Paused) })),
                 timeout_ms: None,
                 now: Some(Rc::new(|| T0)),
                 intake: None,
@@ -1017,7 +1018,11 @@ fn evaluated_event_tick(agent: &str) -> Evaluated {
         ticks.evaluate().expect("evaluate");
         let outcome = storage.last_tick(agent).expect("read").expect("tick").outcome;
         let log = lines.borrow().join("\n");
-        *sink.borrow_mut() = Some((follow_up(&storage, &red), outcome, log));
+        let event = storage.event(&red).expect("read").expect("event");
+        let status = SpecialistStart::for_event(&event, Some(&id), agent, &[])
+            .status(&storage, false)
+            .expect("status");
+        *sink.borrow_mut() = Some((status, outcome, log));
         ticks.stop().await;
     });
     out.take().expect("evaluated")
@@ -1032,7 +1037,7 @@ fn ends_the_event_tick_of_a_removed_agent_and_frees_its_pr_event() {
 }
 
 #[test]
-fn keeps_the_event_tick_of_a_roster_agent_unfinished_while_it_runs() {
+fn keeps_the_event_tick_of_a_roster_agent_unfinished_while_it_is_open() {
     use fleet::storage::db::Followup;
     let (status, outcome, log) = evaluated_event_tick(BACKEND);
     assert_eq!(outcome, None, "{log}");

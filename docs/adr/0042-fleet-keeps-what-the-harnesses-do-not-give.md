@@ -7,8 +7,8 @@ Status: accepted
 ## Context
 
 Claude Projects (public beta) now has a coordinating conversation that starts
-threads, each with a session, a branch and a PR, groups them by state and keeps
-a project memory. Claude Code reacts to PR review comments and CI failures
+threads, each with a session and, for repository work, a branch and a PR, groups
+them by state and keeps a project memory. Claude Code reacts to PR review comments and CI failures
 through auto-fix. Codex runs cloud tasks and resumes cloud threads. Each
 harness also lists and steers its own parallel sessions. Part of Fleet's
 coordinator and thread model is now native to one harness at a time, and
@@ -20,10 +20,14 @@ What the native features do not cover, as of 2026-12-09:
   cloud or on the machine through Remote Control.
 - They have no proposal gate: a native session pushes or comments on its own
   authority.
-- They have no decider, no Slack surface and no kill switch over every session.
+- They have no decider and no kill switch over every session. Some have a Slack
+  integration of their own (Codex cloud tasks); none gives one set of Slack
+  controls across harnesses.
 - GitHub sends no webhook when a base branch advances and a PR starts to
-  conflict, so auto-fix cannot react to it. Fleet polls the PR (`CONFLICTING`)
-  and raises a `conflict` event ([Automations](../automations.md#conflicts)).
+  conflict, so personal auto-fix cannot react to it. Fleet polls the PR
+  (`CONFLICTING`) and raises a `conflict` event
+  ([Automations](../automations.md#conflicts)). Claude PR Steward also watches
+  for conflicts and can merge the base into the branch.
 
 ## Decision
 
@@ -32,14 +36,18 @@ Fleet keeps five properties, and the choice to stay on Fleet rests on them:
 1. **Several harnesses.** Claude, Codex and Pi run behind named profiles and
    pane runtime adapters ([ADR 0025](0025-named-profiles-make-every-session-harness-neutral.md),
    [ADR 0034](0034-pane-runtimes-are-adapters.md)).
-2. **Gated effects.** A session writes a proposal, the owner or a delegate
-   approves its exact arguments, and the daemon runs the effect
+2. **Gated effects.** A session writes a proposal. For an effect set to
+   `propose`, the owner or a delegate approves its exact arguments before the
+   daemon runs it. An effect set to `act` is recorded already approved, and a
+   thread still pushes its own branch and replies to reviews directly; those
+   paths are named in ADR 0004 and ADR 0019
    ([ADR 0004](0004-effects-gated-by-proposals-credentials-in-daemon.md)).
 3. **At most once.** An effect is never retried blind and ends `unknown` when
    it cannot be reconciled ([ADR 0005](0005-effects-run-at-most-once.md)).
 4. **Local.** The daemon, its state and the sessions run on the owner's Mac
    ([ADR 0001](0001-daemon-owns-state-sessions-are-disposable.md)).
-5. **A kill switch.** `fleet pause` stops every tick, ask, effect and wake
+5. **A kill switch.** `fleet pause` stops anything new from starting: ticks,
+   asks, effects and wakes. An effect already applying can finish
    ([CLI](../cli.md#fleet-pause-and-fleet-resume)).
 
 Fleet does not build a coordination feature that Claude Projects already
@@ -51,10 +59,12 @@ Fleet keeps its own wake on PR events (checks, review, conflict). It is the only
 one for Codex and Pi threads, and the only one that sees a conflict.
 
 **One repairer per PR.** A PR that a Fleet thread or an automation rule follows
-must not also have native auto-fix, a native PR babysitter or a Projects thread
+must not also have native auto-fix, Claude PR Steward or a Projects thread
 acting on it. Two repairers push competing fixes to one branch. Fleet never
-turns a native auto-fix on, and the owner turns it off on PRs Fleet follows.
-Fleet cannot see the native toggle, so this is a rule of use, not a check.
+turns a native one on. The owner turns auto-fix off on PRs Fleet follows and
+stops PR Steward on them with its per-PR stop control, including for conflicts,
+which Steward also repairs. Fleet cannot see these native toggles, so this is a
+rule of use, not a check.
 
 ## Consequences
 

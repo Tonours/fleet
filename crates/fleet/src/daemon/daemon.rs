@@ -1878,7 +1878,7 @@ pub async fn start_daemon(options: DaemonOptions) -> Result<Daemon, StartupError
             moves: Some(Rc::clone(&moves)),
         }
     };
-    let exchange_dir = options.data_dir.join("exchanges");
+    let exchange_dir = options.data_dir.join("exchange");
     let name_tab = exchange_name_tab(Rc::clone(&storage), Rc::clone(&herdr));
     let chief = create_exchange(exchange_deps(
         config

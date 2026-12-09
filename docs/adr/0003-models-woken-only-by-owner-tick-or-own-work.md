@@ -10,4 +10,4 @@ See [ADR 0021](0021-opt-in-source-routing-and-independent-progress-observation.m
 
 Amended by [ADR 0039](0039-the-daemon-hands-the-chief-what-it-cannot-settle.md): an idle thread the ladder could not restart becomes a question from that thread to the decider, at most once a day per thread.
 
-Amended by [ADR 0019](0019-the-chief-and-coordinators-decide-for-the-owner.md): a one-shot decider run takes the decisions that wait for the owner. The brief also has a model synthesis (`crates/fleet/src/daemon/brief.rs`); the board and `fleet context` are still built without a model.
+Amended by [ADR 0019](0019-the-chief-and-coordinators-decide-for-the-owner.md): a one-shot decider run takes the eligible decisions that wait for the owner (a specialist's definition change waits for the owner directly). The brief also has a model synthesis (`crates/fleet/src/daemon/brief.rs`); the board and `fleet context` are still built without a model.

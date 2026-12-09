@@ -48,6 +48,7 @@ pub fn thread_marker(id: &str, project: &str, slug: &str, kind: ThreadKind) -> S
 
 const RUN_COMMAND: &str = "Run commands through this session's harness so its sandbox and permission policy remain in force. `fleet run` is available only to the owner's terminal outside Fleet panes.";
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn render(
     thread: &Placed,
     instructions: &str,

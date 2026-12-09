@@ -3798,6 +3798,33 @@ fn specialist_event_click_rechecks_the_open_event_after_resolving_its_checkout()
     });
 }
 
+#[test]
+fn a_live_rule_starts_a_worker_on_a_specialists_repo_with_the_event_it_just_claimed() {
+    run(async {
+        let rig = rig(&["o/r"]);
+        rig.storage
+            .set_specialists([("backend".to_string(), vec!["o/r".to_string()])]);
+        rig.pass(&[]).await;
+        let mut red = pr(7, 'a').by(OWNER);
+        red.rollup = Some("FAILURE");
+        rig.pass(&[&red]).await;
+        let id = rig.open()[0].id.clone();
+        // The automation engine reads the event, reserves it (which sets
+        // `acted_at`), then acts with the copy it read before the reservation.
+        let stale = rig.storage.event(&id).unwrap().unwrap();
+        assert_eq!(stale.acted_at, None);
+        let at = iso_string(T0);
+        // Invalid neighbor: nobody claimed it, so the specialist's tick keeps it.
+        let unclaimed = rig.prs.dispatch_event_start(&stale).await.unwrap_err();
+        assert_eq!(unclaimed.message(), "follow-up already handled or claimed");
+        assert!(rig.started.borrow().is_empty());
+        assert!(rig.storage.claim_event(&id, &at, &at).unwrap());
+        let started = rig.prs.dispatch_event_start(&stale).await;
+        assert!(started.is_ok(), "{started:?}");
+        assert_eq!(rig.started.borrow().len(), 1);
+    });
+}
+
 fn in_orgs(
     rig: &Rig,
     orgs: &[&str],

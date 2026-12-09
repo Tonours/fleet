@@ -26,7 +26,7 @@ herdr-app = "/opt/me/.local/bin/herdr-app"
 claude = "/opt/me/.local/bin/claude"
 ```
 
-Then run `fleet restart`. fleet is tested with `hc` 0.1.x and refuses to start a pane on another series.
+Then run `fleet restart`. fleet is tested with `hc` 0.1.0 to 0.1.17. A newer 0.1 patch still runs and logs one warning on stderr, because its output or flags may have changed. Any other series is refused: fleet will not start a pane on it.
 
 ## What changes
 

@@ -28,7 +28,7 @@ The daemon identifies the caller from its process, never from an argument. Anyth
 | Anyone | `hello`, `status`, `mode`, `context`, `ask-result`, `queue` |
 | Owner or the interlocutor | `topo`, `control`, `config show` |
 | Owner, the interlocutor, a specialist or a coordinator thread | `pause`, `resume`, `fresh`, `restart`, `jump`, `answer-question`, `escalate`, `approve`, `reject`, `settle`, `thread start`, `thread handover`, `queue max`, `followup add`, `followup list`, `project add`, `config put`, `config remove`, `automation list`, `schedule list`, `schedule show`, `metrics`, `day`, `logs` |
-| Owner or any open session the owner check below accepts | `thread sleep` |
+| Owner or any open session the owner check below accepts, for any thread | `thread sleep` |
 | Owner or a `generalist` session | `merge` |
 | Owner, the interlocutor, or the controllers of a thread | `thread cost` for that thread |
 | Owner, the interlocutor, the specialist that started the thread or its coordinator | `thread resolve` that thread |

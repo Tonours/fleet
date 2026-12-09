@@ -59,6 +59,14 @@ pub struct StorageError {
     refused: bool,
 }
 
+/// Start of the text of a read-only open that met another schema version.
+pub const SCHEMA_SKEW_PREFIX: &str = "storage: read-only schema";
+
+/// True for the text of such a refusal, which callers flatten to a `String`.
+pub fn is_schema_skew(message: &str) -> bool {
+    message.starts_with(SCHEMA_SKEW_PREFIX)
+}
+
 impl StorageError {
     fn new(message: impl Into<String>) -> Self {
         Self {
@@ -69,6 +77,12 @@ impl StorageError {
 
     pub(crate) fn is_refusal(&self) -> bool {
         self.refused
+    }
+
+    /// True when the database opened but carries another schema version,
+    /// which only a restart on matching binaries can fix.
+    pub fn is_schema_skew(&self) -> bool {
+        is_schema_skew(&self.message)
     }
 
     pub fn message(&self) -> &str {

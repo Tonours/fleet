@@ -220,7 +220,7 @@ fn compiles_on_linux_and_publishes_no_artifacts() {
 }
 
 #[test]
-fn scans_the_full_history_with_a_pinned_gitleaks() {
+fn scans_the_checked_out_history_with_a_pinned_gitleaks() {
     let workflow = workflow();
     let steps = steps(&workflow, "gitleaks");
     assert_eq!(steps[0]["with"]["fetch-depth"].as_u64(), Some(0));

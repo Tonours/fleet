@@ -4606,6 +4606,42 @@ fn editing_the_limit_of_a_named_profile_relaunches_the_surviving_pane_at_rotatio
 }
 
 #[test]
+fn a_relaunch_whose_new_pane_fails_to_start_keeps_the_tail_for_the_next_sweep() {
+    run(async {
+        let named = Some("chief-local".to_string());
+        let mut agent = agent(HarnessKind::Pi);
+        agent.harness.context_limit = Some(150_000);
+        let t = setup_with(Some(agent.clone()), |_| Extra {
+            named_profile: named.clone(),
+            ..Extra::default()
+        });
+        t.exchange.sweep().await;
+        agent.harness.context_limit = Some(40_000);
+        let edited = create_exchange(deps_of(
+            &t,
+            Some(agent),
+            t.cwd.clone(),
+            Rc::new(|_| {}),
+            Extra {
+                named_profile: named,
+                context_size: Some(wrote_size(&t, 60_000)),
+                ..Extra::default()
+            },
+        ));
+        t.stub.start_with.set("failed");
+        assert!(edited.fresh().await.is_err());
+        assert!(t.calls().contains(&"end s1".to_string()), "{:?}", t.calls());
+        assert!(t.storage.open_sessions().unwrap().is_empty());
+
+        t.stub.start_with.set("started");
+        edited.sweep().await;
+        let last = t.prompts().pop().expect("the relaunched pane gets a handoff");
+        assert!(last.text.contains("owner: hello\nchief: hi"), "{}", last.text);
+        assert!(last.text.contains("changed configured profile"), "{}", last.text);
+    });
+}
+
+#[test]
 fn a_changed_named_profile_is_shown_and_logged_once_while_nothing_is_due() {
     run(async {
         let named = Some("chief-local".to_string());

@@ -1163,10 +1163,9 @@ impl Slack {
                 SlackKind::Proposal => self.click_proposal(&post, action, parts.next()),
                 SlackKind::Event => self.click_event(&post, action),
                 SlackKind::Progress => self.click_progress(&post, action),
-                SlackKind::Unknown
-                | SlackKind::Ready
-                | SlackKind::Review
-                | SlackKind::Notice => Ok(()),
+                SlackKind::Unknown | SlackKind::Ready | SlackKind::Review | SlackKind::Notice => {
+                    Ok(())
+                }
             };
             if let Err(message) = result {
                 (self.log)(&format!("slack: {action} failed: {message}"));

@@ -775,7 +775,10 @@ impl Slack {
                 Delivery::Sent { response, .. } => response,
                 Delivery::Failed(error) => {
                     self.dropped(&format!("reconcile {kind} {item}"), &error);
-                    if threaded(kind) && missing_root(&error) && let Some(root) = &reply_root {
+                    if threaded(kind)
+                        && missing_root(&error)
+                        && let Some(root) = &reply_root
+                    {
                         if kind == SlackKind::Event {
                             self.storage
                                 .retire_slack_notification_root(&sending.channel, root)?;

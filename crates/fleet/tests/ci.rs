@@ -104,11 +104,25 @@ process.stdout.write(JSON.stringify(result));
 #[test]
 fn runs_every_job_on_a_hosted_runner_for_every_event() {
     let workflow = workflow();
-    for (name, job) in workflow["jobs"].as_mapping().expect("jobs") {
-        let name = name.as_str().expect("job name");
-        assert_eq!(job["runs-on"].as_str(), Some("ubuntu-latest"), "{name}");
-        assert!(job["if"].is_null(), "{name} runs for every event");
-    }
+    let runners: Vec<(&str, &str)> = workflow["jobs"]
+        .as_mapping()
+        .expect("jobs")
+        .iter()
+        .map(|(name, job)| {
+            let name = name.as_str().expect("job name");
+            assert!(job["if"].is_null(), "{name} runs for every event");
+            (name, job["runs-on"].as_str().expect("runs-on"))
+        })
+        .collect();
+    assert_eq!(
+        runners,
+        [
+            ("node", "ubuntu-latest"),
+            ("format", "ubuntu-latest"),
+            ("linux-library", "ubuntu-latest"),
+            ("macos", "macos-15"),
+        ]
+    );
 }
 
 #[test]
@@ -117,8 +131,8 @@ fn compiles_on_linux_and_publishes_no_artifacts() {
     let jobs = workflow["jobs"].as_mapping().expect("jobs");
     assert_eq!(
         jobs.len(),
-        3,
-        "keep Node tests, Rust formatting and the Linux library check"
+        4,
+        "keep Node tests, Rust formatting, the Linux library check and the macOS suite"
     );
     assert_eq!(
         workflow["jobs"]["node"]["runs-on"].as_str(),
@@ -160,7 +174,8 @@ fn compiles_on_linux_and_publishes_no_artifacts() {
         ]
     );
     let format = steps(&workflow, "format");
-    for step in node.iter().chain(&format).chain(&linux) {
+    let macos = steps(&workflow, "macos");
+    for step in node.iter().chain(&format).chain(&linux).chain(&macos) {
         assert!(
             !step["uses"]
                 .as_str()
@@ -179,6 +194,58 @@ fn compiles_on_linux_and_publishes_no_artifacts() {
         }
     }
     assert_eq!(workflow["on"]["push"]["branches"][0].as_str(), Some("main"));
+}
+
+#[test]
+fn runs_clippy_and_the_full_suite_on_macos() {
+    let workflow = workflow();
+    assert!(workflow["jobs"]["macos"]["continue-on-error"].is_null());
+    let macos = steps(&workflow, "macos");
+    assert_eq!(workflow["defaults"]["run"]["shell"].as_str(), Some("bash"));
+    for step in &macos {
+        for key in ["if", "continue-on-error", "shell"] {
+            assert!(step[key].is_null(), "{key} on {step:?}");
+        }
+    }
+    let position = |prefix: &str| {
+        macos
+            .iter()
+            .position(|step| {
+                step["uses"]
+                    .as_str()
+                    .is_some_and(|action| action.starts_with(prefix))
+            })
+            .unwrap_or_else(|| panic!("{prefix} step in the macOS job"))
+    };
+    let node = position("actions/setup-node@");
+    assert_eq!(macos[node]["with"]["node-version"].as_u64(), Some(24));
+    let rust = position("dtolnay/rust-toolchain@");
+    assert_eq!(macos[rust]["with"]["components"].as_str(), Some("clippy"));
+    let cargo = macos
+        .iter()
+        .position(|step| {
+            step["run"]
+                .as_str()
+                .is_some_and(|command| command.contains("cargo "))
+        })
+        .expect("cargo step in the macOS job");
+    assert!(
+        node < cargo && rust < cargo,
+        "set up Node and Rust before cargo"
+    );
+    let commands: Vec<&str> = macos
+        .iter()
+        .flat_map(|step| step["run"].as_str().unwrap_or_default().lines())
+        .map(str::trim)
+        .filter(|command| command.starts_with("cargo "))
+        .collect();
+    assert_eq!(
+        commands,
+        [
+            "cargo clippy --locked --all-targets -- -D warnings",
+            "cargo test --locked --no-fail-fast"
+        ]
+    );
 }
 
 #[test]

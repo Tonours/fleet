@@ -233,7 +233,7 @@ The daemon reads a pane session's context size from its harness's own transcript
 
 For rotations, a transcript counts only when its opening user message is the session's own handoff. Other agents in the same folder are never read as the session.
 
-No size is found in three cases: a Claude Code folder path long enough for Claude Code to shorten its name, a Pi session folder moved by `PI_CODING_AGENT_SESSION_DIR` or `--session-dir`, and a transcript format that changed. The exchange can still rotate when cold. A thread or discussion has no cold rotation, so its automatic context rotation waits for a readable size.
+No size is found in three cases: a Claude Code folder path long enough for Claude Code to shorten its name, a Pi session folder moved by `PI_CODING_AGENT_SESSION_DIR` or `--session-dir`, and a transcript format that changed. The exchange can still rotate when cold. A thread or discussion has no cold rotation, so its automatic context rotation waits for a readable size. When the size reader itself fails (a harness file reader task, not a missing transcript), the log says `thread <id>: context size unreadable: <error>`. A repeated cause is logged once until another rotation log line for that thread.
 
 Check each harness on the daemon's Mac, from a folder with a recent session:
 

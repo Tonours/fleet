@@ -740,7 +740,8 @@ const REVIEW_SANDBOX_REQUIRED: &str =
     "native review observer requires the macOS sandbox; no unsandboxed fallback";
 
 // Name resolution on macOS reaches mDNSResponder over this Unix socket, so the
-// blanket socket denial would turn every lookup into ENOTFOUND. The rule names
+// blanket socket denial would turn every lookup that /etc/hosts cannot answer
+// into ENOTFOUND. The rule names
 // the resolved path: the sandbox does not match the `/var/run` symlink.
 pub const REVIEW_SANDBOX_PROFILE: &str = concat!(
     "(version 1)(allow default)(deny network-outbound (remote unix-socket))",

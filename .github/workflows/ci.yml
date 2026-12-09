@@ -98,4 +98,4 @@ jobs:
             "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/$archive"
           echo "$GITLEAKS_SHA256  $RUNNER_TEMP/$archive" | sha256sum -c -
           tar -xzf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP" gitleaks
-          "$RUNNER_TEMP/gitleaks" git --no-banner --redact -c .gitleaks.toml --log-opts=--all .
+          "$RUNNER_TEMP/gitleaks" git --no-banner -v --redact -c .gitleaks.toml --log-opts=--all .

@@ -176,7 +176,9 @@ fn compiles_on_linux_and_publishes_no_artifacts() {
     );
     let format = steps(&workflow, "format");
     let macos = steps(&workflow, "macos");
-    for step in node.iter().chain(&format).chain(&linux).chain(&macos) {
+    let gitleaks = steps(&workflow, "gitleaks");
+    let every_step = node.iter().chain(&format).chain(&linux).chain(&macos);
+    for step in every_step.chain(&gitleaks) {
         assert!(
             !step["uses"]
                 .as_str()
@@ -209,8 +211,8 @@ fn scans_the_full_history_with_a_pinned_gitleaks() {
     let run = scan["run"].as_str().expect("scan script");
     assert!(run.contains("sha256sum -c -"), "verify the download");
     assert!(
-        run.contains("git --no-banner --redact -c .gitleaks.toml --log-opts=--all ."),
-        "scan every ref and never print a secret"
+        run.contains("git --no-banner -v --redact -c .gitleaks.toml --log-opts=--all ."),
+        "scan the fetched history, name each finding and never print a secret"
     );
 }
 

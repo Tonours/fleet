@@ -13,6 +13,10 @@ use std::time::UNIX_EPOCH;
 
 const MAX_BYTES: u64 = 16 * 1024 * 1024;
 
+/// The per-project flag in `~/.claude.json` this reader depends on. Claude
+/// Code does not document it; `tests/trust.rs` pins its shape.
+pub const TRUST_FIELD: &str = "hasTrustDialogAccepted";
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Kind {
     Dir,
@@ -159,7 +163,7 @@ impl TrustReader {
             .filter(|(_, project)| {
                 project
                     .as_object()
-                    .and_then(|project| project.get("hasTrustDialogAccepted"))
+                    .and_then(|project| project.get(TRUST_FIELD))
                     == Some(&Value::Bool(true))
             })
             .map(|(path, _)| path.clone())

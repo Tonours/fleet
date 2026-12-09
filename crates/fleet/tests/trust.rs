@@ -3,7 +3,7 @@
 mod common;
 
 use common::{temp_dir, text};
-use fleet::harness::trust::create_trust_reader;
+use fleet::harness::trust::{TRUST_FIELD, create_trust_reader};
 use serde_json::{Map, Value, json};
 use std::fs::{self, File, FileTimes};
 use std::os::unix::fs::symlink;
@@ -232,4 +232,41 @@ fn trust_lists_the_untrusted_paths() {
     let reader = create_trust_reader(&file);
     assert_eq!(reader.trust(&strings(&[&yes])), Some(Vec::new()));
     assert_eq!(reader.trust(&strings(&[&yes, &no])), Some(strings(&[&no])));
+}
+
+// Claude Code does not document `hasTrustDialogAccepted`. If a release drops
+// it, every repository must read as untrusted (the board asks the owner)
+// instead of trusted or silently absent.
+#[test]
+fn a_config_without_the_trust_field_reads_every_repository_as_untrusted() {
+    let tmp = temp_dir();
+    let root = real(tmp.path());
+    let repo = root.join("repo");
+    fs::create_dir(&repo).expect("mkdir");
+    let renamed = json!({ text(&repo): { "trustAccepted": true, "allowedTools": [] } });
+    let (file, _keep) = config(renamed, 0);
+    let reader = create_trust_reader(&file);
+    assert_eq!(reader.trust(&strings(&[&repo])), Some(strings(&[&repo])));
+    assert_eq!(reader.untrusted(&strings(&[&repo])), strings(&[&repo]));
+}
+
+// Canary against the installed Claude Code. Set `FLEET_CLAUDE_JSON_CANARY` to
+// its `~/.claude.json`: the test fails when the file has projects and none
+// carries the flag as a boolean, which means the reader is blind. Unset, it
+// does nothing (CI machines have no Claude config).
+#[test]
+fn the_installed_claude_config_still_carries_the_trust_field() {
+    let Some(path) = std::env::var_os("FLEET_CLAUDE_JSON_CANARY") else {
+        return;
+    };
+    let config: Value =
+        serde_json::from_slice(&fs::read(&path).expect("read the canary config")).expect("json");
+    let projects = config["projects"].as_object().expect("`projects` object");
+    assert!(!projects.is_empty(), "the canary config lists no project");
+    assert!(
+        projects
+            .values()
+            .any(|project| project.get(TRUST_FIELD).is_some_and(Value::is_boolean)),
+        "no project carries a boolean `{TRUST_FIELD}`: Claude Code changed its config and the trust reader is blind"
+    );
 }

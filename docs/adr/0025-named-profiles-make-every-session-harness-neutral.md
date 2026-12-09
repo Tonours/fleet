@@ -1,6 +1,6 @@
 # Named profiles make every session harness-neutral, and a fallback never breaks model-family independence
 
-Status: proposed, 2026-11-03.
+Status: accepted, 2026-12-09 (proposed 2026-11-03). Built: named `[profiles]` in `fleet.toml`, `--profile` on thread start and handover, the load-time check that a profile has the skills a task needs, usage-limit detection from transcripts and per-profile fallback lists that keep the model family independent. Not built: one profile per specialist role (recipe, review).
 
 Fleet runs Pi threads, but in practice it is built around Claude Code:
 

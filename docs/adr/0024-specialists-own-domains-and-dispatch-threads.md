@@ -1,6 +1,6 @@
 # Specialists own a domain and dispatch its threads; the chief stays the only mouth unless the owner names an agent
 
-Status: proposed, 2026-11-03. Partly superseded by [ADR 0028](0028-specialists-are-consultants.md) (2026-11-14): specialists no longer own a domain against the chief, they are consultants. The rest stands.
+Status: accepted, 2026-12-09 (proposed 2026-11-03). Amended by [ADR 0028](0028-specialists-are-consultants.md) (2026-11-14): specialists no longer own a domain against the chief, they are consultants. Built: specialist definitions with repos and routing, mentions, owner events on a specialist's repos, the opt-in exchange pane, owner-only definition changes, and merging through `generalist`. Not built: the domain proof gates (bench PASS cycles).
 
 The owner dispatches about 40 requests a week by hand: PR feedback, red CI, verify-fixes. Each ticket gets a fresh coordinator that knows nothing of its domain. The specialization that does exist (plan on Claude, security steps on Pi, the rest on Claude, an adversary from a third family) is hard-coded in `daemon/linear.rs` strings. Grok Bot's engineering setup shows the other shape: one bot per code domain, launching and following cloud agents, with an ops bot that fixes the playbooks after each mistake.
 

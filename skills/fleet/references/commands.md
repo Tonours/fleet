@@ -106,18 +106,19 @@ Accepted from the owner's shell, any open session of `chief-of-staff` (exchange 
 - `fleet review <pr-url>`: the owner or chief's exchange pane only (never a one-shot, specialist or coordinator). The one review route, shared with Slack; a PR already followed answers `Review déjà suivie`. Never start a thread to review.
 - `fleet react <slack-message> [--remove <emoji>]... [--add <emoji>]...`: the owner or any open fleet session (chief, specialist, coordinator or worker thread), requires `[slack]`. Changes Fleet's own reactions on one Slack message, given as its permalink or its identifier `<channel>:<ts>` (emoji colons optional, up to 10 per flag; removes first, then adds; never touches other people's reactions). Safe to rerun after an error; waits up to 5 min (calls paced 1 s apart).
 - `fleet thread sleep <thread>`: the owner or chief's exchange pane only. Puts an idle `working` thread to sleep now, PR or not (closes session and pane, keeps worktree); `fleet thread steer`, an answer or a wake rule wakes it.
-- `fleet schedule list <after-routine-name>` (next page of registered Mac routines), `fleet schedule show <id>` (recent runs, editable fields, revision), `fleet schedule edit <id> --revision=<sha256> --changes=<json>` (only the fields the owner asked for; reopen after a conflict or an uncertain save).
+- `fleet schedule list <after-routine-name>` (next page of registered Mac routines), `fleet schedule show <id>` (recent runs, editable fields, revision).
 - `fleet thread prune [--older-than 1d] [--dry-run] [--force] [--after <thread-id>]`: you or the chief's exchange pane only (`thread prune refused: only the owner or chief-of-staff prunes threads`); its one-shot, a specialist, a coordinator and a worker are refused. Forget old resolved thread metadata and unreferenced ended sessions; files, worktrees and branches stay. Dry-run first. `--force` forgets metadata only and never overrides age, live sessions, pending work, open tickets or children.
 
 Owner's terminal only, outside every Fleet pane; every model session is refused:
 
 - `fleet run --thread <thread> [--resource <name>] -- <command> [args...]`: run a long command as a daemon child of a working, blocked or sleeping thread; prints `{ job, log }` and wakes the thread with the exit code and the last 10 log lines. The cwd stays inside the thread's folder; a three-hour job is killed. `--resource` serializes jobs that share a bench or a device across threads (`queued` counts the jobs ahead).
+- `fleet schedule edit <id> --revision=<sha256> --changes=<json>`: only the fields the owner asked for; reopen after a conflict or an uncertain save. The daemon refuses any caller but the OS owner (`only the owner can edit schedules`).
 - `fleet automation acknowledge <event>`: release a `verify-needed` hold once the owner checked the outcome; any other caller gets `only the OS owner can acknowledge an automation`.
 - `fleet mode <name> [--force]`: switch the daemon's launch defaults to that mode's profiles and homes, then restart it; open panes move at their next wake or rotation. Refused while one-shots run, unless `--force`.
 
 Also yours, with their own enforcement (`slack-and-sources.md`):
 
-- `fleet ahead …`: the handlers refuse tracked chief, coordinator and worker sessions.
+- `fleet ahead …`: the handlers accept only the OS owner and refuse every fleet session.
 - `fleet watchdog`: it runs before any daemon check, so keeping it to your terminal is your rule, not Fleet's.
 - `fleet thread steer` is not owner-only: the chief's one-shot for your own Slack message and the specialist or coordinator that controls the thread may steer too.
 

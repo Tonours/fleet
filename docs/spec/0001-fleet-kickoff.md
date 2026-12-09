@@ -4,6 +4,7 @@
 **Owner:** Anthony Guimard
 **Status:** Accepted <!-- Draft → In review → Accepted -->
 **Approvers:** Anthony Guimard
+**Note:** Historical kickoff spec. Later ADRs (`docs/adr/`) and the pages in `docs/` describe current behavior and win on conflict.
 **Glossary:** [`CONTEXT.md`](../../CONTEXT.md)
 
 ## Context & problem

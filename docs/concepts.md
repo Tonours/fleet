@@ -12,7 +12,7 @@ fleet is a daemon that runs agents and task threads for you on one Mac. The stat
                      │  fleet-daemon   │──► fleet.sqlite
                      │ (launchd agent) │
                      └────────┬────────┘
-                              │  herdr CLI, git, gh, harness CLIs
+                              │  pane runtime (herdr, hc), git, gh, harness CLIs
                ┌──────────────┴──────────────┐
                ▼                             ▼
          pane sessions                one-shot sessions
@@ -22,7 +22,7 @@ fleet is a daemon that runs agents and task threads for you on one Mac. The stat
 
 ## The daemon
 
-One daemon runs per Mac, as the launchd agent `com.tonours.fleet`. It loads the configuration folder once, at start. It owns `fleet.sqlite` and serves the Unix socket `fleet.sock`. The `fleet` command and every session talk to that socket. herdr is driven only through its CLI.
+One daemon runs per Mac, as the launchd agent `com.tonours.fleet`. It loads the configuration folder at start. A compatible project change (`fleet config put`, `fleet project add`) is reloaded in place; any other change needs `fleet restart`. It owns `fleet.sqlite` and serves the Unix socket `fleet.sock`. The `fleet` command and every session talk to that socket. Panes are driven through the runtime adapter that `fleet.toml` selects (`runtime`: the herdr CLI or `hc`, [herdr-core](hc.md)).
 
 Sessions are disposable, because the state lives in the daemon ([ADR 0001](adr/0001-daemon-owns-state-sessions-are-disposable.md)). Models run for your messages, scheduled ticks and work events ([ADR 0003](adr/0003-models-woken-only-by-owner-tick-or-own-work.md)). Pending decisions, Linear triage, reviews and a brief synthesis can start one-shot runs without your next message. A sleeping thread has no session and uses no tokens.
 
@@ -89,7 +89,7 @@ Nothing waits for you by default. The chief and the coordinators act as you, and
 
 - **Question**: a session asks with `fleet question`. A worker's goes to its coordinator, a top-level thread's or an agent's to the decider. The decider answers from fleet, its memory, Linear, GitHub and the code. When none of them holds the answer, it escalates the question once, rephrased, with a recommendation (`fleet escalate --recommend <key>` or `--recommend-text <text>`; one is required). A discussion's question and the interlocutor's own go straight to you. You answer only an escalated question. Your answer is typed back into the pane, or read from `fleet context`.
 - **Proposal**: anything with an effect is a pending record with its exact arguments. The decider approves or rejects it. A proposal the chief or a coordinator makes is approved at creation. What the decider leaves is yours to approve, reject with a reason, or let expire after 24 hours.
-- **Effect**: an approved proposal runs at most once ([ADR 0005](adr/0005-effects-run-at-most-once.md)). When the daemon cannot tell whether a retry already applied, the effect stays `unknown`. The decider settles it, or leaves it to you.
+- **Effect**: an approved proposal of an effect tool runs at most once ([ADR 0005](adr/0005-effects-run-at-most-once.md)); no effect tool is built in today, and `fleet.remember`, `fleet.project` and `fleet.config` are applied once by the daemon when approved. When the daemon cannot tell whether a retry already applied, the effect stays `unknown`. The decider settles it, or leaves it to you.
 
 The decider also takes the kept worktrees no retry can clean. Every decision records who made it. The decisions of the last 24 hours show in `fleet topo` as `Décidé pour toi`. `fleet pause` stops all of them.
 

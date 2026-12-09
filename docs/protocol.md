@@ -98,7 +98,7 @@ version. Parameters below are required unless marked optional. Use the
 | `config-put` | `any` | `file`, `content` | Configuration change or proposed change | `internal` |
 | `config-remove` | `any` | `file` | Configuration removal or proposed change | `internal` |
 | `config-show` | `owner` | `file` | `file`, `content`; the handler further limits reads to the owner and chief-of-staff | `internal` |
-| `context` | `any` | Optional `project`, `thread`, `event`, `proposal` or `question` selector; give at most one. `index: true` can accompany a project. `memory: true` is a standalone selector. | Context, index, recalled source event, proposal or question, or memory visible to the caller | `internal` |
+| `context` | `any` | Optional `project`, `thread`, `event`, `proposal` or `question` selector; give at most one. `index: true` can accompany a project. `memory: true` is a standalone selector. `ids` (1 to 10 comma-separated record IDs) takes only an optional `project`. | Context, index, recalled source event, proposal or question, or memory visible to the caller | `internal` |
 | `day` | `owner` | Optional `since`, `specialist` | `since`, `specialists` with activity and decisions in the window | `internal` |
 | `escalate` | `owner` | `id`, `text` and one of `recommend` or `recommendText` | Updated question record | `internal` |
 | `followup-add` | `any` | `text`, `at` or `on` (`checks`, `resolved`), optional `thread` | Follow-up record | `internal` |

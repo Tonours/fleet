@@ -9,10 +9,10 @@ use std::rc::Rc;
 use std::time::Duration;
 use tokio::time::Instant;
 
-/// Time the stop steps may take in total. The plist sets no `ExitTimeOut`, so
-/// launchd's default applies; 12 s fits the slowest bounded step (Slack, 8 s)
-/// plus the later ones and leaves room for the clean marker and the close (two
-/// SQLite busy waits of 2 s). Aligning `ExitTimeOut` with it is a follow-up.
+/// Time the stop steps may take in total. 12 s fits the slowest bounded step
+/// (Slack, 8 s) plus the later ones and leaves room, under the plist's 20 s
+/// `ExitTimeOut`, for the clean marker and the close (two SQLite busy waits of
+/// 2 s).
 pub const STOP_DEADLINE: Duration = Duration::from_millis(12000);
 
 /// Steps at least this slow are logged even when they finish in time.

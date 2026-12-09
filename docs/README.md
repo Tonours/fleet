@@ -15,7 +15,7 @@ fleet runs agents and task threads through herdr on your Mac. Start with [How fl
 | [Threads and discussions](threads.md) | Follow a task from start to merge: workers, PRs, sleep, wakes, rotation, end. |
 | [Agents](agents.md) | Schedule ticks, ask agents, run effects at most once, and review PRs. |
 | [Linear intake](linear.md) | Let the daemon take your assigned Linear tickets to ready PRs. |
-| [Slack](slack.md) | Act on what needs you from a Slack DM, and mention fleet in any channel to ask the chief, review a PR or investigate a bug. React :eyes: to a PR announcement to review it. |
+| [Slack](slack.md) | Act on what needs you from a Slack DM, and mention fleet in any channel to ask the chief, review a PR or investigate a bug. React :eyes: to a PR announcement to review it and follow findings until approved. |
 | [Automations](automations.md) | Declare rules that run a Slack DM action for you: a fix thread on PR feedback or red checks, a relaunch of a failed thread or ticket. |
 | [Source routing, watchdog and Acting Ahead](superagent.md) | Follow conversations, steer work, choose source policies, observe progress and inspect private correction candidates. |
 | [Daily improvement](daily-improvement.md) | Install and run the daily improvement job and its weekly decision audit. |

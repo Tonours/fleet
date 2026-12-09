@@ -8,8 +8,8 @@ Read `runtime` in `fleet config show fleet.toml`; the default is Herdr.
 
 With `runtime = "hc"`, herdr-core provides the terminals and the herdr app displays them:
 
-- A session is a terminal named after it (`hc ls`, `hc get <name>`), labelled `fleet.*`. The app shows each fleet workspace as a space and each terminal as a tab; its mod draws the spaces list, a bar that counts what waits on you and a window that answers it.
-- The herdr app mod's window answers questions and decides proposals for the owner, through the same CLI verbs. The owner's whole board is `fleet topo` or the `fleet control` cockpit.
+- A session is a terminal named after it (`hc ls`, `hc get <name>`), labelled `fleet.*`. The app shows each fleet workspace as a space and each terminal as a tab; its mod draws the spaces list (with the count on the **Spaces** heading, matching the sheet layout), an optional bar and a window where you search the open tab, answer decisions, or wake, sleep and close threads.
+- The herdr app mod's window answers questions, decides proposals, and wakes, sleeps or resolves threads for the owner, through the same CLI verbs. The owner's whole board is `fleet topo` or the `fleet control` cockpit.
 - `fleet jump` focuses the terminal in the app and fails with `focus needs the herdr app` without `[binaries] herdr-app`.
 - Pi on hc needs Pi 1.5.0 or later; an older one fails with `no status report (OSC 7501)`.
 - A repository Claude Code has not trusted needs `cd <repo> && claude` once, accepted by the owner. `fleet topo` lists it as `trust <project>: cd <repo> && claude, accept once`; the app's toast announces only the ones not yet recorded in its shared state.

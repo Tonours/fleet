@@ -13,7 +13,7 @@
 fleet is a daemon for your Mac. It runs Claude Code, Codex or Pi through [herdr](https://herdr.dev), on demand or on a schedule.
 
 > [!NOTE]
-> A personal tool, in daily use on its author's Macs. macOS only. Agents can propose memory, project and configuration changes, nothing outside fleet.
+> A personal tool, in daily use on its author's Macs. macOS only. No external effect tool is built in: agents propose memory, project and configuration changes inside fleet.
 
 <p align="center">
   <img src="assets/fleet-loop.gif" alt="Animated diagram: you ask the chief, which starts a coordinator; the coordinator can ask a specialist and starts two workers; each worker opens a PR and sleeps; a check fails, fleet wakes that worker and it fixes the PR; both PRs are ready, and you merge." width="100%">
@@ -30,11 +30,10 @@ The chief and the coordinators answer what fleet, its memory, Linear, GitHub and
 ## Prerequisites
 
 - A Mac, Apple silicon or Intel.
-- herdr 0.9.0 or later, and git (`xcode-select --install`).
+- [herdr](https://herdr.dev) 0.9.0 or later (or `herdr-core` with the herdr desktop app), and git (`xcode-select --install`).
 - At least one harness, logged in: Claude Code, Codex or Pi.
 - `gh`, logged in, for threads to follow their PRs.
-
-A stable Rust toolchain ([rustup](https://rustup.rs)): each Mac builds `main` from source, unless a prebuilt `dist` binary matches your checkout ([Operations](docs/operations.md#prebuilt-from-the-dist-branch)).
+- A stable Rust toolchain ([rustup](https://rustup.rs)): each Mac builds `main` from source, unless a prebuilt `dist` binary matches your checkout ([Operations](docs/operations.md#prebuilt-from-the-dist-branch)).
 
 ## Quick start
 
@@ -59,7 +58,7 @@ A stable Rust toolchain ([rustup](https://rustup.rs)): each Mac builds `main` fr
 
 5. Check: `fleet status` answers. With `agents/chief-of-staff.md` configured, the chief of staff waits in `fleet:chief-of-staff`: tell it what you need. For a Codex-only or Pi-only setup, create that agent yourself ([Configuration](docs/configuration.md#agents)).
 
-[Install](docs/install.md) has every step, including how to work on a linked checkout.
+[Install](docs/install.md) has every step, including [installing with `herdr-core` only](docs/install.md#install-without-herdr) and working on a linked checkout.
 
 ## Every day
 
@@ -78,11 +77,11 @@ A stable Rust toolchain ([rustup](https://rustup.rs)): each Mac builds `main` fr
 
 ### By hand
 
-You can also look and decide without the chief. Run these from a terminal outside fleet panes:
+You can also look and decide without the chief (run CLI commands from a terminal outside fleet panes):
 
 | I want to | Open |
 | --- | --- |
-| Decide from the herdr app | [The bar and its window](docs/hc.md#the-herdr-app-mod) |
+| Decide from the herdr desktop app | [The Spaces list and Fleet window](docs/hc.md#the-herdr-app-mod) |
 | Decide from a live cockpit | `fleet control` |
 | See what needs me, with the command for each item | `fleet topo` |
 | Follow what happens | `fleet logs` |
@@ -96,7 +95,7 @@ All off by default.
 | Feature | What it adds |
 | --- | --- |
 | [Linear intake](docs/linear.md) | Takes the tickets assigned to you to a ready PR. Shadow mode first; in live mode each start waits for your approval. |
-| [Slack](docs/slack.md) | What needs you lands in a DM. Answer, approve and start threads from your phone, or mention `@fleet` in a channel. React :eyes: to a PR announcement to review it; a colleague whose feedback is fixed is told. |
+| [Slack](docs/slack.md) | What needs you lands in a DM. Answer, approve and start threads from your phone, or mention `@fleet` in a channel. React :eyes: to a PR announcement to review it and follow findings until approved; a colleague whose feedback is fixed is told. |
 | [PR reviews](docs/agents.md) | Reviews the PRs awaiting yours and saves a local report. |
 | [Automations](docs/automations.md) | Rules that press a Slack DM button for you. |
 | [Source routing](docs/superagent.md) | Sends Slack, GitHub or Linear events to the threads that follow them. |
@@ -136,14 +135,14 @@ The configuration lives in `~/.config/fleet/`: `fleet.toml`, one file per agent,
 | [Threads and discussions](docs/threads.md) | Workers, PRs, sleep, wakes, rotation, resolution. |
 | [Agents](docs/agents.md) | Ticks, asks, effects, PR reviews. |
 | [Linear intake](docs/linear.md) | Assigned tickets to ready PRs. |
-| [Slack](docs/slack.md) | What needs you in a Slack DM, mentions, reviews from :eyes:, fixed notices and investigations. |
+| [Slack](docs/slack.md) | What needs you in a Slack DM, mentions, reviews from :eyes: with follow-up, fixed notices and investigations. |
 | [Automations](docs/automations.md) | Rules that press a Slack DM button for you: fix threads on PR feedback or red checks, relaunches. |
 | [Source routing, watchdog and Acting Ahead](docs/superagent.md) | Follow conversations, steer work, choose source policies, observe progress and inspect private correction candidates. |
 | [Daily improvement](docs/daily-improvement.md) | The daily improvement job and its weekly decision audit. |
 | [Operations](docs/operations.md) | Service, plugin, binaries, housekeeping. |
 | [CLI reference](docs/cli.md) | Every command. |
 | [Socket protocol](docs/protocol.md) | The daemon's versioned local JSON interface. |
-| [herdr-core](docs/hc.md) | Run panes on herdr-core instead of herdr. |
+| [herdr-core](docs/hc.md) | Run panes on herdr-core (`hc`) instead of herdr, and decide from the herdr desktop app. |
 | [Development](docs/development.md) | Build, test, release. |
 
 The glossary is [`CONTEXT.md`](CONTEXT.md), and the decisions are in [`docs/adr/`](docs/adr/). LLM sessions use the [`fleet` skill](skills/fleet/SKILL.md).

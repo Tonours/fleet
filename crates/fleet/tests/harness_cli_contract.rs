@@ -4,11 +4,12 @@
 use fleet::config::schema::{HarnessKind, HarnessProfile};
 use fleet::daemon::event_router::inspection_profile;
 use fleet::daemon::panes::pane_args;
-use fleet::daemon::threads::{SessionThread, ThreadKind, session_harness};
+use fleet::daemon::threads::{SessionThread, session_harness};
 use fleet::harness::kinds::{
     chief_pane_profile, harness_args, pi_oneshot_hygiene, plan_adversary, read_only,
     review_observer, with_allow, with_effort, with_model, with_pi_guard,
 };
+use fleet::storage::db::ThreadKind;
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::Path;

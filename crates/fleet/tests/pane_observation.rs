@@ -546,6 +546,16 @@ fn actual_board_wiring_batches_eight_existing_sessions() {
         let rig = Rig::new(8).await;
         rig.panes.stop().await;
         rig.herdr.shutdown().await;
+        let owner = std::process::id() as i32;
+        rig.table.0.borrow_mut().insert(
+            owner,
+            ProcessInfo {
+                ppid: 1,
+                pgid: owner,
+                sid: owner,
+                started_at_ms: 0.,
+            },
+        );
         let binary = rig.dir.path().join("hc");
         let config = write_fleet(FleetFixture {
             toml: Some(format!(

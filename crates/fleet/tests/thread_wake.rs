@@ -43,6 +43,9 @@ const PR_FIELDS: &str =
     "number,url,state,headRefOid,isCrossRepository,reviewDecision,statusCheckRollup";
 const WAKE_FIELDS: &str = "number,url,state,headRefOid,isCrossRepository,reviewDecision,statusCheckRollup,author,reviews,isDraft";
 const GONE: PaneStatus = PaneStatus::Gone;
+/// Reviewer trust is read from the PR's GitHub repository, so a PR whose
+/// reviews must wake a thread needs a GitHub URL.
+const GITHUB_PR_URL: &str = "https://github.com/o/r/pull/7";
 
 fn lint_json() -> Value {
     json!({ "status": "COMPLETED", "conclusion": "FAILURE", "name": "lint" })
@@ -1236,10 +1239,12 @@ fn wakes_a_sleeping_thread_on_a_review_by_someone_else_and_writes_the_branch_rea
             .storage
             .prepare_thread("t1", Some((BRANCH, "origin/nope")))
             .expect("prepare");
-        t.gh.set(&json!({ "prs": [pr(&[("reviews", json!([
+        t.gh.set(
+            &json!({ "prs": [pr(&[("url", json!(GITHUB_PR_URL)), ("reviews", json!([
             review_json("r1", &[]),
             review_json("r2", &[("author", json!({ "login": "owner" }))]),
-        ]))])] }));
+        ]))])] }),
+        );
         t.pr_sweep().await;
         let text = t.text(0);
         assert!(
@@ -1383,6 +1388,7 @@ fn joins_every_pending_event_into_one_handoff_names_the_rules_in_key_order_and_b
             .expect("question");
         t.reply_start(Ok(PaneStartResult::Paused));
         t.gh.set(&json!({ "prs": [pr(&[
+            ("url", json!(GITHUB_PR_URL)),
             ("statusCheckRollup", json!([lint_json()])),
             ("reviews", json!([review_json("r1", &[])])),
         ])] }));
@@ -1670,6 +1676,7 @@ fn reads_the_wake_fields_of_a_working_thread_whose_session_ended_and_of_a_thread
         assert_eq!(t.state(), ThreadState::Working);
         assert_eq!(t.session_of().as_deref(), Some("w1"));
         t.gh.set(&json!({ "prs": [pr(&[
+            ("url", json!(GITHUB_PR_URL)),
             ("statusCheckRollup", json!([lint_json()])),
             ("reviews", json!([review_json("r1", &[])])),
         ])] }));

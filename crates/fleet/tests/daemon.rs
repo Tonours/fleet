@@ -4,7 +4,7 @@ mod common;
 #[path = "common/platform.rs"]
 mod platform;
 
-use common::support::{Setup, call, raw_exchange, run, sqlite_read, try_call};
+use common::support::{Setup, call, fake_gh, raw_exchange, run, sqlite_read, try_call};
 use common::{
     Fleet, FleetFixture, agent_file_default, fake_binary, files, project_file_default, temp_dir,
     write_fleet,
@@ -216,21 +216,43 @@ fn daemon_recovers_interrupted_automations_before_serving_and_acknowledges_by_so
 #[test]
 fn refuses_fleet_review_without_slack() {
     run(async {
-        let setup = Setup::new();
-        let daemon = start_daemon(setup.options()).await.expect("start");
-        let response = call(
-            &daemon.socket_path,
-            json!({"method": "review", "params": {"url": "https://github.com/o/r/pull/7"}}),
-        )
-        .await;
-        assert_eq!(response["ok"], json!(false), "{response}");
-        assert!(
-            response["error"]
-                .as_str()
-                .is_some_and(|text| text.contains("needs [slack]")),
-            "{response}"
+        let review =
+            json!({"method": "review", "params": {"url": "https://github.com/o/r/pull/7"}});
+        let refusal = |setup: Setup| {
+            let review = review.clone();
+            async move {
+                let daemon = start_daemon(setup.options()).await.expect("start");
+                let response = call(&daemon.socket_path, review).await;
+                daemon.stop().await.expect("stop");
+                assert_eq!(response["ok"], json!(false), "{response}");
+                response["error"].as_str().unwrap_or_default().to_string()
+            }
+        };
+        let without_gh = refusal(Setup::new()).await;
+        assert!(without_gh.contains("gh is not set up"), "{without_gh}");
+
+        let gh = fake_gh();
+        let pr = json!({"state": "OPEN", "author": {"login": "carol"}, "headRefName": "feat/x",
+            "headRefOid": "a".repeat(40), "url": "https://github.com/o/r/pull/7"});
+        gh.set(&json!({"routes": [
+            {"argv": ["pr", "view", "7", "--repo", "o/r"], "stdout": pr.to_string()},
+            {"argv": ["api", "user"], "stdout": "me\n"},
+            {"argv": ["api", "repos/o/r/pulls/7/reviews?per_page=100"], "stdout": "[[]]"},
+        ]}));
+        let bins = temp_dir();
+        let toml = format!(
+            "timezone = \"Europe/Paris\"\n[binaries]\nnode = \"{}\"\nherdr = \"{}\"\nclaude = \"{}\"\ngh = \"{}\"\n",
+            fake_binary(bins.path(), "node").display(),
+            fake_binary(bins.path(), "herdr").display(),
+            fake_binary(bins.path(), "claude").display(),
+            gh.binary.display()
         );
-        daemon.stop().await.expect("stop");
+        let with_gh = refusal(Setup::with_fleet(write_fleet(FleetFixture {
+            toml: Some(toml),
+            ..FleetFixture::default()
+        })))
+        .await;
+        assert!(with_gh.contains("needs [slack]"), "{with_gh}");
     });
 }
 

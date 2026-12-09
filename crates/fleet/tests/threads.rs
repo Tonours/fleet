@@ -4952,7 +4952,8 @@ fn resumes_an_existing_branch_and_refuses_one_another_checkout_holds() {
         assert_eq!(
             refused(&env, &owner(), &on("a")).await,
             format!(
-                "Error: branch {branch} is checked out at {mine} (not a fleet thread): finish or remove that worktree first, or start with another --branch"
+                "Error: branch {branch} is checked out at {} (not a fleet thread): finish or remove that worktree first, or start with another --branch",
+                fs::canonicalize(&mine).expect("realpath").display()
             )
         );
         assert_eq!(
@@ -4965,7 +4966,7 @@ fn resumes_an_existing_branch_and_refuses_one_another_checkout_holds() {
             refused(&env, &owner(), &on("a")).await,
             format!(
                 "Error: branch {branch} is checked out at {} (the repo's own checkout): switch it to another branch first, or start with another --branch",
-                repo.clone
+                fs::canonicalize(&repo.clone).expect("realpath").display()
             )
         );
         git(&repo.clone, &["checkout", "--quiet", "main"]);
@@ -4980,8 +4981,9 @@ fn resumes_an_existing_branch_and_refuses_one_another_checkout_holds() {
         assert_eq!(
             refused(&env, &owner(), &on("b")).await,
             format!(
-                "Error: branch {branch} is checked out by thread p1/a ({}) at {dir}: resolve that thread first, or start with another --branch",
-                first.thread
+                "Error: branch {branch} is checked out by thread p1/a ({}) at {}: resolve that thread first, or start with another --branch",
+                first.thread,
+                fs::canonicalize(&dir).expect("realpath").display()
             )
         );
     });

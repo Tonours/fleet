@@ -1627,9 +1627,11 @@ mod health_tests {
             assert_eq!(reply["code"], "unavailable", "{line}: {reply}");
             assert!(reply["error"].as_str().unwrap().ends_with("retry shortly"));
         }
-        // A failed scan is final, not retryable.
+        // A failed scan is final, not retryable: a claim is forbidden and a
+        // bare request reaches the handler.
         let failed = context_server(Some(PrepareError::Failed("scan failed".into())));
         assert_eq!(ask(&failed, claimed).await["code"], "forbidden");
+        assert_eq!(ask(&failed, bare).await["ok"], true);
         // A fresh scan that finds no session: the reduced view, as before.
         let fresh = context_server(None);
         let reply = ask(&fresh, bare).await;

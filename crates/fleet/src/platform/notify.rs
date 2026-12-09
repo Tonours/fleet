@@ -23,21 +23,30 @@ pub(crate) async fn show(
         .chain(link)
         .map(str::to_string)
         .collect();
-    let span = health
-        .as_ref()
-        .map(|health| health.command(&binary.to_string_lossy()));
     let options = ExecOptions {
         timeout_ms: 10_000,
         max_buffer: 16 * 1024,
         ..ExecOptions::default()
     };
-    let result = exec_file(&binary.to_string_lossy(), &args, &options).await;
-    if let Some(span) = span {
-        span.finish(match &result {
-            Ok(_) | Err(ExecError::Exited { code: Some(3), .. }) => crate::health::Outcome::Ok,
-            Err(ExecError::Killed) => crate::health::Outcome::Timeout,
-            Err(_) => crate::health::Outcome::Failed,
-        });
+    let (health, options) = (&health, &options);
+    let run = |args: Vec<String>| async move {
+        let span = health
+            .as_ref()
+            .map(|health| health.command(&binary.to_string_lossy()));
+        let result = exec_file(&binary.to_string_lossy(), &args, options).await;
+        if let Some(span) = span {
+            span.finish(match &result {
+                Ok(_) | Err(ExecError::Exited { code: Some(3), .. }) => crate::health::Outcome::Ok,
+                Err(ExecError::Killed) => crate::health::Outcome::Timeout,
+                Err(_) => crate::health::Outcome::Failed,
+            });
+        }
+        result
+    };
+    let mut result = run(args.clone()).await;
+    // Exit 2 is emitted before anything is posted, so a refused link is retried without it.
+    if link.is_some() && matches!(result, Err(ExecError::Exited { code: Some(2), .. })) {
+        result = run(args[..4].to_vec()).await;
     }
     match result {
         Ok(_) => Ok(true),

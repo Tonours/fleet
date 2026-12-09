@@ -1,0 +1,261 @@
+use fleet::config::schema::{
+    HarnessKind, HarnessProfile, LinearMode, ProjectLinear, ProjectSpec, Rules,
+};
+use fleet::daemon::slack::intent::{
+    Intent, intent, investigation, pr_links, repo_links, ticket_ids,
+};
+
+const PR: &str = "<https://github.com/o/r/pull/7>";
+
+// it: a review needs the word review and an action verb, or only review, polite words and a link
+#[test]
+fn a_review_is_asked_with_a_verb_or_bare_with_a_link() {
+    for text in [
+        "peux tu lancer une review stp",
+        "Fais une review <https://github.com/o/r/pull/7|the PR> stp",
+        &format!("review {PR}"),
+        &format!("review, please {PR}"),
+        "run a re-review",
+        &format!("&gt; une citation\nlance une review {PR}"),
+        &format!("lance une review, elle ne compile pas {PR}"),
+    ] {
+        assert_eq!(intent(text, true), Some(Intent::Review), "{text}");
+    }
+    for text in [
+        "tu peux regarder la review ?",
+        "review",
+        &format!("ne lance pas de review {PR}"),
+        &format!("don't run a review {PR}"),
+        &format!("explique la commande \"lance une review\" {PR}"),
+        &format!("explique `lance une review` {PR}"),
+        &format!("&gt; lance une review\nqu'en penses-tu {PR}"),
+        "<https://github.com/o/r/pull/7|lance une review>",
+        &format!("lance les tests {PR}"),
+        &format!("lance pas de review {PR}"),
+        "Explique \"<https://github.com/o/r/pull/7|x\" lance une review>",
+        "review <@U2>",
+        "review <#C1|general>",
+    ] {
+        assert_eq!(intent(text, true), None, "{text}");
+    }
+}
+
+// it: an investigation needs a keyword, in a thread, and a review wins over it
+#[test]
+fn an_investigation_is_asked_in_a_thread_with_a_keyword() {
+    for text in [
+        "peux tu investiguer stp",
+        "tu peux creuser ?",
+        "Enquête sur ce bug",
+        "dig into this",
+        "Débugger ça stp",
+        "investigue pourquoi le webhook ne part pas",
+        "peux tu creuser, ça marche pas",
+    ] {
+        assert_eq!(intent(text, true), Some(Intent::Investigate), "{text}");
+        assert_eq!(intent(text, false), None, "{text}");
+    }
+    for text in ["peux tu checker", "tu peux regarder ?", "ne creuse pas"] {
+        assert_eq!(intent(text, true), None, "{text}");
+    }
+    assert_eq!(
+        intent(&format!("investigue puis lance une review {PR}"), true),
+        Some(Intent::Review)
+    );
+}
+
+#[test]
+fn natural_phrasings_start_a_review_or_an_investigation() {
+    for text in [
+        "tu peux review stp",
+        "tu peux reviewer cette PR ?",
+        "review cette PR stp",
+        "peux-tu faire la review de cette PR",
+        "fais-moi une review stp",
+        &format!("une review stp {PR}"),
+        "can you review this PR?",
+        &format!("please review {PR}"),
+        "review this pls",
+        "lance le council sur cette PR",
+        &format!("council stp {PR}"),
+        "fais une code review stp",
+        "tu peux refaire une passe de review ?",
+        "relance la review stp",
+        &format!("could you do a review of {PR}"),
+        "kick off a review",
+        "tu peux faire la review de la PR mais ne l'approuve pas",
+    ] {
+        assert_eq!(intent(text, true), Some(Intent::Review), "{text}");
+    }
+    for text in [
+        "analyse ce ticket stp",
+        "tu peux analyser ce ticket ?",
+        "fais une analyse stp",
+        "une analyse stp",
+        "analyze this",
+        "tu peux enquêter ?",
+        "enquete sur ce bug stp",
+        "tu investigues ?",
+        "creusez ce bug",
+        "débogue ça stp",
+        "diagnostique ce bug stp",
+        "look into this please",
+        "can you root cause this?",
+        "tu peux regarder pourquoi ça plante ?",
+        "regarde d'où ça vient stp",
+        "check why the export fails",
+        "trouve la cause stp",
+        "peux-tu investiguer ce ticket",
+        "vérifie la cause du bug stp",
+        "ça ne passe pas, peux tu investiguer",
+        "investigue pourquoi le webhook ne part pas",
+        "je n'arrive pas à faire marcher l'export, analyse stp",
+    ] {
+        assert_eq!(intent(text, true), Some(Intent::Investigate), "{text}");
+        assert_eq!(intent(text, false), None, "{text}");
+    }
+    for text in [
+        "tu peux regarder la review ?",
+        "qu'est-ce que dit la review ?",
+        "la review est passée ?",
+        "elle a été review hier",
+        "j'ai reçu une review, qu'en penses-tu ?",
+        "did you see the review?",
+        "le council a dit quoi ?",
+        &format!("ne lance pas de review {PR}"),
+        "je ne veux pas de review",
+        "voici mon analyse, qu'en penses-tu ?",
+        "l'investigation avance ?",
+        "j'ai analysé le bug, c'est le cache",
+        "ne creuse pas",
+        "tu peux regarder ?",
+        "peux tu checker",
+        "regarde ce message",
+        "résume ce thread stp",
+        "review",
+        "tu peux résumer la discussion sur la review de Jean ?",
+        "le debug log montre quoi ?",
+        "j'ai lancé une review hier",
+        "qui a fait la review ?",
+        "fais un résumé de la review",
+        "fais un point sur l'analyse",
+        "c'est quoi la cause ?",
+        "trouve-moi le lien de la PR",
+        "ouvre le debugger",
+        "check analytics",
+        "regarde les analytics",
+        "I left a review",
+        "les reviews sont ok ?",
+        "re-run CI",
+        "please do not review",
+        "I don't think we need a review",
+        "c'est quoi le statut de l'investigation ?",
+        "l'analyse est finie ?",
+    ] {
+        assert_eq!(intent(text, true), None, "{text}");
+    }
+}
+
+// it: reads PR links from hrefs and bare urls only, on github.com, with a positive number
+#[test]
+fn reads_strict_pr_links() {
+    assert_eq!(
+        pr_links(
+            "<https://github.com/o/r/pull/7/files|https://github.com/x/y/pull/9> and https://github.com/a/b.c/pull/8."
+        ),
+        [("o/r".to_string(), 7), ("a/b.c".to_string(), 8)]
+    );
+    for text in [
+        "https://github.com.evil.io/o/r/pull/7",
+        "https://evil.io/github.com/o/r/pull/7",
+        "https://github.com/o/r/pull/7abc",
+        "https://github.com/o/r/pull/0",
+        "https://github.com/o/r/pull/99999999999999999999",
+        "http://github.com/o/r/pull/7",
+        "github.com/o/r/pull/7",
+        "https://github.com/../../pull/7",
+        "https://github.com/o/../pull/7",
+        "https://github.com/-o/r/pull/7",
+    ] {
+        assert!(pr_links(text).is_empty(), "{text}");
+    }
+    assert_eq!(
+        pr_links("https://github.com/o/.github/pull/3"),
+        [("o/.github".to_string(), 3)]
+    );
+    assert_eq!(
+        repo_links("<https://github.com/o/r.git> https://github.com/o/r/pull/7"),
+        ["o/r", "o/r"]
+    );
+    assert_eq!(
+        ticket_ids("eng-1881 and ENG-1881, see GPT-5 <https://linear.app/x/issue/ENG-3/x>"),
+        ["ENG-1881", "GPT-5", "ENG-3"]
+    );
+}
+
+fn project(slug: &str, team: Option<&str>) -> ProjectSpec {
+    ProjectSpec {
+        slug: slug.into(),
+        goal: "g".into(),
+        dir: "/d".into(),
+        repos: Vec::new(),
+        instructions: String::new(),
+        thread_harness: HarnessProfile {
+            kind: HarnessKind::Claude,
+            model: None,
+            args: None,
+            context_limit: None,
+        },
+        follow_up_profile: None,
+        relay: None,
+        rules: Rules::default(),
+        can_ask: Vec::new(),
+        linear: team.map(|team| ProjectLinear {
+            team: team.into(),
+            mode: LinearMode::Live,
+            ask: false,
+        }),
+        setup: None,
+        worktree: Default::default(),
+    }
+}
+
+// it: a cited repo wins, then a mapped ticket, then the configured projects
+#[test]
+fn picks_the_investigation_project() {
+    let projects = [project("ops", None), project("product", Some("ENG"))];
+    let tickets = ["GPT-5".to_string(), "ENG-1881".to_string()];
+    let located = || Some(("ops".to_string(), "o/r".to_string(), "/w/r".to_string()));
+    let chosen = investigation(&projects, &[None], located(), &tickets, "x").unwrap();
+    assert_eq!(
+        (chosen.project, chosen.slug, chosen.repo),
+        (
+            "ops".to_string(),
+            "eng-1881-investigate".to_string(),
+            Some(("o/r".to_string(), "/w/r".to_string()))
+        )
+    );
+    let chosen = investigation(&projects, &[None], None, &tickets, "x").unwrap();
+    assert_eq!((chosen.project.as_str(), chosen.repo), ("product", None));
+    let chosen = investigation(
+        &projects,
+        &[None, Some("ops")],
+        None,
+        &["GPT-5".to_string()],
+        "Peux tu creuser le crash du checkout des invités stp",
+    )
+    .unwrap();
+    assert_eq!(chosen.project, "ops");
+    assert_eq!(chosen.slug, "peux-tu-creuser-le-investigate");
+    assert!(chosen.slug.len() <= 30);
+    assert_eq!(
+        investigation(&projects, &[None, None], None, &[], "stp").map(|chosen| chosen.slug),
+        Err("no project, use @fleet start <project> …".to_string())
+    );
+    assert_eq!(
+        investigation(&projects, &[Some("ops")], None, &[], "stp")
+            .unwrap()
+            .slug,
+        "investigate"
+    );
+}

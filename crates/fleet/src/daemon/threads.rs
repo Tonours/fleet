@@ -4473,7 +4473,21 @@ impl Threads {
         {
             Ok(size) => size,
             Err(error) if is_storage(&error) => return Err(error),
-            Err(_) => return Ok(()),
+            Err(error) => {
+                if !self.halted() {
+                    // Task ids in a reader failure change per read: key on
+                    // the message without digits so one cause logs once.
+                    let message = short(error.message());
+                    let cause: String = message.chars().filter(|c| !c.is_ascii_digit()).collect();
+                    self.once(
+                        &self.rotate_logs,
+                        id,
+                        &format!("size unreadable: {cause}"),
+                        &format!("thread {id}: context size unreadable: {message}"),
+                    );
+                }
+                return Ok(());
+            }
         };
         let Some(size) = size else {
             return Ok(());
@@ -5715,6 +5729,54 @@ impl Threads {
         found
     }
 
+    /// A specialist starting its worker in the intake project, on the repo it
+    /// owns, for a ticket fleet handed it: the one start that may name a repo
+    /// outside the project. A start that names no PR then goes through
+    /// `linear_starts_approved`, which checks the ticket again.
+    async fn specialist_handoff(
+        &self,
+        created_by: &str,
+        project: &str,
+        repo: &str,
+        branch: Option<&str>,
+        slug: &str,
+        plain: bool,
+    ) -> CallResult<bool> {
+        if !plain || created_by == "owner" || self.intake.as_deref() != Some(project) {
+            return Ok(false);
+        }
+        let Some(agent) = self
+            .storage
+            .session(created_by)?
+            .and_then(|session| session.agent)
+        else {
+            return Ok(false);
+        };
+        let tickets = self.tickets(branch, slug);
+        if tickets.is_empty()
+            || super::linear::repo_specialist_now(&self.storage, &self.git, repo)
+                .await
+                .as_deref()
+                != Some(agent.as_str())
+        {
+            return Ok(false);
+        }
+        for identifier in &tickets {
+            let handed = self
+                .storage
+                .ticket_by_identifier(identifier)?
+                .is_some_and(|record| {
+                    // The ticket keeps its team's project; only the worker is in the intake.
+                    record.state == TicketState::Starting
+                        && record.specialist.as_deref() == Some(agent.as_str())
+                });
+            if !handed {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
     async fn linear_starts_approved(
         &self,
         tickets: &[String],
@@ -5841,10 +5903,23 @@ impl Threads {
         Ok(())
     }
 
-    fn ticket_free(&self, tickets: &[String]) -> CallResult<()> {
+    fn ticket_free(&self, tickets: &[String], starter: &str) -> CallResult<()> {
         if tickets.is_empty() {
             return Ok(());
         }
+        let starter = if starter == "owner" {
+            Some(Actor::Owner)
+        } else {
+            actor(
+                &self.storage,
+                &Caller::Session {
+                    session_id: starter.to_string(),
+                },
+                "thread start",
+                "starts a thread",
+            )
+            .ok()
+        };
         for live in self.storage.live_threads(None, i64::MAX)?.items {
             if matches!(live.state, ThreadState::Resolved | ThreadState::Failed)
                 || live.parent.is_some()
@@ -5857,8 +5932,19 @@ impl Threads {
                 held.extend(starting.iter().cloned());
             }
             if let Some(ticket) = tickets.iter().find(|ticket| held.contains(ticket)) {
+                // Only the actions the starter may take on the holder (the
+                // checks of handover, resolve and steer); others ask upward.
+                let controls = match &starter {
+                    Some(actor) => super::routing::actor_controls(&self.storage, actor, &live)?,
+                    None => false,
+                };
+                let advice = if controls {
+                    "ask it, hand it over or resolve it"
+                } else {
+                    "ask chief-of-staff or the owner with `fleet question`"
+                };
                 return Err(CallError::Refused(format!(
-                    "thread start refused: ticket {ticket} is already on thread {}/{} ({}): ask it, hand it over or resolve it first",
+                    "thread start refused: ticket {ticket} is already on thread {}/{} ({}): {advice} first",
                     live.project, live.slug, live.id
                 )));
             }
@@ -6012,8 +6098,19 @@ impl Threads {
             )
             .into());
         }
+        let no_pr = fields.get("pr").is_none_or(Value::is_null);
         if let Some(asked) = &asked
             && !project.repos.contains(asked)
+            && !self
+                .specialist_handoff(
+                    &created_by,
+                    &slug,
+                    asked,
+                    optional_text(&fields, "branch")?.as_deref(),
+                    &name,
+                    parent.is_none() && !discussion && no_pr,
+                )
+                .await?
         {
             return Err(
                 CallError::Range(format!("{asked} is not a repo of project {slug}")).into(),
@@ -6167,7 +6264,7 @@ impl Threads {
         } else {
             Vec::new()
         };
-        self.ticket_free(&tickets)?;
+        self.ticket_free(&tickets, &created_by)?;
         let caller = if created_by == "owner" {
             None
         } else {
@@ -6195,7 +6292,7 @@ impl Threads {
                 )
                 .await?;
             self.slug_free(&slug, &name)?;
-            self.ticket_free(&tickets)?;
+            self.ticket_free(&tickets, &created_by)?;
         }
         let parent = match &mode {
             StartMode::Check | StartMode::Now => parent,
@@ -6262,7 +6359,7 @@ impl Threads {
                 )
                 .await?;
                 self.slug_free(&slug, &name)?;
-                self.ticket_free(&tickets)?;
+                self.ticket_free(&tickets, &created_by)?;
                 if gated {
                     approved = self
                         .linear_starts_approved(
@@ -6274,7 +6371,7 @@ impl Threads {
                         )
                         .await?;
                     self.slug_free(&slug, &name)?;
-                    self.ticket_free(&tickets)?;
+                    self.ticket_free(&tickets, &created_by)?;
                 }
                 parent
             }
@@ -6306,7 +6403,7 @@ impl Threads {
         {
             self.free_named_branch(dir, named).await?;
             self.slug_free(&slug, &name)?;
-            self.ticket_free(&tickets)?;
+            self.ticket_free(&tickets, &created_by)?;
         }
         if mode == StartMode::Check {
             return Ok(None);

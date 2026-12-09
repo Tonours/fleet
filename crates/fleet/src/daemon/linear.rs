@@ -709,18 +709,20 @@ pub fn ticket_request(ticket: &TicketRecord, intake: &str) -> Option<String> {
     )
 }
 
-/// The newest thread of `ticket`'s slug in the intake project since its
-/// start: its worker, or its coordinator.
+/// The newest thread of `ticket`'s slug since its start: its worker, or its
+/// coordinator. One in the intake project wins; else a top-level worker
+/// started in another project counts.
 pub fn ticket_thread(
     storage: &Storage,
     intake: &str,
     ticket: &TicketRecord,
 ) -> Result<Option<ThreadRecord>, StorageError> {
-    storage.newest_thread(
-        intake,
-        &thread_slug(&ticket.identifier),
-        ticket.starting_at.as_deref().unwrap_or(""),
-    )
+    let slug = thread_slug(&ticket.identifier);
+    let since = ticket.starting_at.as_deref().unwrap_or("");
+    match storage.newest_thread(intake, &slug, since)? {
+        Some(thread) => Ok(Some(thread)),
+        None => storage.newest_thread_anywhere(&slug, since),
+    }
 }
 
 /// The Linear ticket `thread` works: its own, else its live parent's (the

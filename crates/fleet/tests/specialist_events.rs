@@ -551,6 +551,28 @@ fn handed(storage: &Storage, id: &str, identifier: &str) {
         .expect("hand");
 }
 
+/// A worker thread of `project` named `slug`, started after the tickets.
+fn worker_in(storage: &Storage, id: &str, project: &str, slug: &str) {
+    storage
+        .record_thread(&NewThread {
+            id: id.into(),
+            project: project.into(),
+            slug: slug.into(),
+            repo: Some("/work/app".into()),
+            dir: format!("/tmp/{id}"),
+            task: "Do it.".into(),
+            created_by: "owner".into(),
+            kind: None,
+            parent: None,
+            model: None,
+            effort: None,
+            harness: None,
+            profile: None,
+            done_when: None,
+        })
+        .expect("thread");
+}
+
 #[test]
 fn hands_a_ticket_to_its_specialist_and_fails_it_when_the_tick_starts_no_worker() {
     run(async {
@@ -559,24 +581,9 @@ fn hands_a_ticket_to_its_specialist_and_fails_it_when_the_tick_starts_no_worker(
         let storage = storage_in(&dir);
         handed(&storage, "i-1", "ENG-1");
         handed(&storage, "i-2", "ENG-2");
-        storage
-            .record_thread(&NewThread {
-                id: "worker".into(),
-                project: "intake".into(),
-                slug: "eng-2".into(),
-                repo: Some("/work/app".into()),
-                dir: "/tmp/worker".into(),
-                task: "Do it.".into(),
-                created_by: "owner".into(),
-                kind: None,
-                parent: None,
-                model: None,
-                effort: None,
-                harness: None,
-                profile: None,
-                done_when: None,
-            })
-            .expect("thread");
+        handed(&storage, "i-3", "ENG-3");
+        worker_in(&storage, "worker", "intake", "eng-2");
+        worker_in(&storage, "elsewhere", "app", "eng-3");
         let prompts: Rc<RefCell<Vec<String>>> = Rc::new(RefCell::new(Vec::new()));
         let lines: Rc<RefCell<Vec<String>>> = Rc::new(RefCell::new(Vec::new()));
         let ticks = {
@@ -602,7 +609,7 @@ fn hands_a_ticket_to_its_specialist_and_fails_it_when_the_tick_starts_no_worker(
         let logged = || lines.borrow().join("\n");
         assert!(
             logged().contains(&format!(
-                "tick {tick} admitted for 0 events, 0 questions and 2 tickets"
+                "tick {tick} admitted for 0 events, 0 questions and 3 tickets"
             )),
             "{}",
             logged()
@@ -634,6 +641,16 @@ fn hands_a_ticket_to_its_specialist_and_fails_it_when_the_tick_starts_no_worker(
             !prompt.contains("--slug eng-2"),
             "a ticket whose worker started is not offered again: {prompt}"
         );
+        assert_eq!(
+            ticket("i-3").state,
+            TicketState::Starting,
+            "a worker started outside the intake still counts"
+        );
+        assert!(
+            !prompt.contains("--slug eng-3"),
+            "a ticket whose worker started elsewhere is not offered again: {prompt}"
+        );
+        assert!(!logged().contains("ENG-3 to the owner"), "{}", logged());
         ticks.stop().await;
     });
 }
@@ -965,6 +982,87 @@ fn follow_up(storage: &Storage, id: &str) -> fleet::storage::db::Followup {
     )
     .status(storage, false)
     .expect("status")
+}
+
+/// Admits an event tick of `agent` holding a red PR event, runs one
+/// evaluation with a one-shot that leaves the tick open, and returns the
+/// event's follow-up under that tick with the tick's outcome and the log.
+type Evaluated = (fleet::storage::db::Followup, Option<TickOutcome>, String);
+
+fn evaluated_event_tick(agent: &str) -> Evaluated {
+    use fleet::storage::db::SpecialistStart;
+    let out = Rc::new(RefCell::new(None));
+    let sink = Rc::clone(&out);
+    run(async move {
+        let config = specialists();
+        let dir = temp_dir();
+        let storage = storage_in(&dir);
+        let red = pr_event(&storage, EventKind::Red, None, T0);
+        let id = format!("tick:{agent}:events:{}", iso_string(T0));
+        assert!(
+            storage
+                .admit_event_tick(
+                    &NewTick {
+                        id: id.clone(),
+                        agent: agent.into(),
+                        trigger: "events".into(),
+                        slot: iso_string(T0),
+                        admitted_at: iso_string(T0),
+                    },
+                    &TickItems {
+                        events: vec![red.clone()],
+                        ..TickItems::default()
+                    },
+                )
+                .expect("admit")
+        );
+        let lines: Rc<RefCell<Vec<String>>> = Rc::new(RefCell::new(Vec::new()));
+        let ticks = {
+            let lines = Rc::clone(&lines);
+            create_ticks(TicksOptions {
+                run_in_exchange: None,
+                storage: Rc::clone(&storage),
+                fleet: spec_of(&config.config_dir()),
+                data_dir: dir.path().to_path_buf(),
+                log: Rc::new(move |line| lines.borrow_mut().push(line.to_string())),
+                on_fatal: Rc::new(|error| panic!("fatal: {}", error.message())),
+                run_one_shot: Rc::new(|_| Box::pin(async { Ok(DaemonOneShotResult::Paused) })),
+                timeout_ms: None,
+                now: Some(Rc::new(|| T0)),
+                intake: None,
+            })
+        };
+        ticks.evaluate().expect("evaluate");
+        let outcome = storage
+            .last_tick(agent)
+            .expect("read")
+            .expect("tick")
+            .outcome;
+        let log = lines.borrow().join("\n");
+        let event = storage.event(&red).expect("read").expect("event");
+        let status = SpecialistStart::for_event(&event, Some(&id), agent, &[])
+            .status(&storage, false)
+            .expect("status");
+        *sink.borrow_mut() = Some((status, outcome, log));
+        ticks.stop().await;
+    });
+    out.take().expect("evaluated")
+}
+
+#[test]
+fn ends_the_event_tick_of_a_removed_agent_and_frees_its_pr_event() {
+    use fleet::storage::db::Followup;
+    let (status, outcome, log) = evaluated_event_tick("gone");
+    assert_eq!(outcome, Some(TickOutcome::Error), "{log}");
+    assert_ne!(status, Followup::InTick, "{log}");
+}
+
+#[test]
+fn keeps_the_event_tick_of_a_roster_agent_unfinished_while_it_is_open() {
+    use fleet::storage::db::Followup;
+    let (status, outcome, log) = evaluated_event_tick(BACKEND);
+    assert_eq!(outcome, None, "{log}");
+    assert_eq!(status, Followup::InTick, "{log}");
 }
 
 #[test]

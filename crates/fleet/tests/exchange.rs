@@ -4561,7 +4561,7 @@ fn an_exchange_with_an_unwritable_launch_receipt_does_not_start() {
 }
 
 #[test]
-fn editing_the_limit_of_a_named_profile_does_not_rotate_the_surviving_pane() {
+fn editing_the_limit_of_a_named_profile_relaunches_the_surviving_pane_at_rotation() {
     run(async {
         let named = Some("chief-local".to_string());
         let mut agent = agent(HarnessKind::Pi);
@@ -4595,22 +4595,65 @@ fn editing_the_limit_of_a_named_profile_does_not_rotate_the_surviving_pane() {
 
         agent.harness.context_limit = Some(40_000);
         let edited = restart(agent);
-        let prompts = t.prompts().len();
-        edited.sweep().await;
-        assert_eq!(t.prompts().len(), prompts);
-        assert!(
-            edited
-                .fresh()
-                .await
-                .unwrap_err()
-                .message()
-                .contains("relaunch")
-        );
+        edited
+            .fresh()
+            .await
+            .expect("a changed profile relaunches at rotation");
+        assert!(t.calls().contains(&"end s1".to_string()), "{:?}", t.calls());
+        let session = t.storage.open_sessions().unwrap();
+        assert!(session.iter().any(|open| open.id != "s1"));
     });
 }
 
 #[test]
-fn editing_merged_claude_settings_requires_a_relaunch_with_the_same_profile_name() {
+fn a_changed_named_profile_is_shown_and_logged_once_while_nothing_is_due() {
+    run(async {
+        let named = Some("chief-local".to_string());
+        let mut agent = agent(HarnessKind::Pi);
+        agent.harness.context_limit = Some(150_000);
+        let t = setup_with(Some(agent.clone()), |_| Extra {
+            named_profile: named.clone(),
+            ..Extra::default()
+        });
+        t.exchange.sweep().await;
+        let log = Rc::new(RefCell::new(Vec::<String>::new()));
+        let restart = |agent| {
+            let sink = Rc::clone(&log);
+            create_exchange(deps_of(
+                &t,
+                Some(agent),
+                t.cwd.clone(),
+                Rc::new(move |line| sink.borrow_mut().push(line.into())),
+                Extra {
+                    named_profile: named.clone(),
+                    context_size: Some(wrote_size(&t, 20_000)),
+                    ..Extra::default()
+                },
+            ))
+        };
+        let same = restart(agent.clone());
+        same.sweep().await;
+        assert!(same.pending("s1").is_none(), "no divergence, no marker");
+        assert!(log.borrow().is_empty());
+
+        agent.harness.context_limit = Some(40_000);
+        let edited = restart(agent);
+        edited.sweep().await;
+        edited.sweep().await;
+        let pending = edited.pending("s1").expect("the divergence is shown");
+        assert!(pending.contains("configured profile changed"), "{pending}");
+        let noted = log
+            .borrow()
+            .iter()
+            .filter(|line| line.contains("configured profile changed"))
+            .count();
+        assert_eq!(noted, 1, "{:?}", log.borrow());
+        assert!(!t.calls().iter().any(|call| call.starts_with("end ")));
+    });
+}
+
+#[test]
+fn editing_merged_claude_settings_relaunches_the_pane_at_rotation() {
     run(async {
         let settings_dir = temp_dir();
         let settings = settings_dir.path().join("exchange.settings.json");
@@ -4642,19 +4685,16 @@ fn editing_merged_claude_settings_requires_a_relaunch_with_the_same_profile_name
         };
         restart().fresh().await.unwrap();
         std::fs::write(&settings, r#"{"permissions":{"allow":[]}}"#).unwrap();
-        assert!(
-            restart()
-                .fresh()
-                .await
-                .unwrap_err()
-                .message()
-                .contains("relaunch")
-        );
+        restart()
+            .fresh()
+            .await
+            .expect("changed settings relaunch at rotation");
+        assert!(t.calls().contains(&"end s1".to_string()), "{:?}", t.calls());
     });
 }
 
 #[test]
-fn a_surviving_exchange_waits_for_relaunch_before_using_the_new_profile() {
+fn a_surviving_exchange_is_relaunched_with_the_new_profile_when_rotation_is_due() {
     run(async {
         let mut agent = agent(HarnessKind::Pi);
         agent.harness.context_limit = Some(40_000);
@@ -4680,21 +4720,11 @@ fn a_surviving_exchange_waits_for_relaunch_before_using_the_new_profile() {
             .unwrap();
         t.use_(20 * MIN).await;
         t.exchange.sweep().await;
-        assert!(t.prompts().is_empty(), "the surviving pane was rotated");
-        let fresh = t.exchange.fresh().await.unwrap_err();
-        assert!(fresh.message().contains("relaunch the exchange pane"));
-
-        t.storage
-            .end_session(
-                "survivor",
-                &SessionEnd {
-                    outcome: SessionOutcome::Ok,
-                    exit_code: None,
-                    tokens: None,
-                },
-            )
-            .unwrap();
-        t.exchange.sweep().await;
+        assert!(
+            t.calls().contains(&"end survivor".to_string()),
+            "{:?}",
+            t.calls()
+        );
         let session = t.storage.session("s1").unwrap().unwrap();
         assert_eq!(session.harness, "pi");
         assert_eq!(session.profile.as_deref(), Some("chief-local"));

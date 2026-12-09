@@ -7082,6 +7082,22 @@ impl Storage {
         })
     }
 
+    /// The newest thread of `slug` in any project since `since`.
+    pub fn newest_thread_anywhere(
+        &self,
+        slug: &str,
+        since: &str,
+    ) -> Result<Option<ThreadRecord>, StorageError> {
+        self.with("read newest thread", |conn| {
+            query_one(
+                conn,
+                "SELECT * FROM threads WHERE slug = ? AND created_at >= ? ORDER BY created_at DESC, rowid DESC LIMIT 1",
+                params![slug, since],
+                thread_row,
+            )
+        })
+    }
+
     /// Whether `thread` has a coordinator that is neither resolved nor failed.
     pub fn has_open_coordinator(&self, thread: &ThreadRecord) -> Result<bool, StorageError> {
         Ok(match thread.parent.as_deref() {

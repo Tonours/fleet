@@ -105,7 +105,7 @@ Selectors, one at a time and without a positional project:
 
 - `--thread <thread>`: a thread's source links, recipient asks and recent session references.
 - `--event <id>`: a source receipt and its links, including an Acting Ahead job when present.
-- `--proposal <id>` and `--question <id>`: one record, private to its author and controllers (`proposal recall is private to its author and controllers`, `question recall is private to its author and controllers`).
+- `--proposal <id>`: one proposal, private to its author and controllers (`proposal recall is private to its author and controllers`). `--question <id>`: one question; any open session reads an open question, a closed one stays private to its author and controllers (`question recall is private to its author and controllers`).
 
 `--index` prints up to 24 KiB of compact JSON. It keeps the IDs of listed threads and open questions. `indexReads.byId` reads up to ten of those IDs in the same project scope, with the same rows and permissions as full context. Use `indexReads.full` for other omitted sections. The index defaults to compact output on a terminal and uses it when `--pretty` would exceed 24 KiB. See [Reading Fleet context](../skills/fleet/references/state.md#compact-index).
 
@@ -576,7 +576,7 @@ and needs manual reconciliation before any further remote action.
 - `fleet watchdog [--once | --print-plist]`: run an explicitly configured independent observer. `--print-plist` prints a launchd definition and installs nothing. Recovery and daemon restart are disabled by default.
 - `fleet context --thread <thread>`: inspect a thread's source links, recipient asks and recent session references.
 - `fleet context --event <id>`: inspect a source receipt and its links, including an Acting Ahead job when present.
-- `fleet context --proposal <id>` and `fleet context --question <id>`: read one proposal or question record. Both are private to its author and controllers (`proposal recall is private to its author and controllers`, `question recall is private to its author and controllers`).
+- `fleet context --proposal <id>` and `fleet context --question <id>`: read one proposal or question record. A proposal is private to its author and controllers (`proposal recall is private to its author and controllers`). An open question is readable by any open session, the same rows `fleet context` and `--ids` list; a closed one is private to its author and controllers (`question recall is private to its author and controllers`).
 
 Use one selector at a time, without a positional project.
 

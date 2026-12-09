@@ -107,7 +107,7 @@ Selectors, one at a time and without a positional project:
 
 `--index` prints up to 24 KiB of compact JSON. It keeps the IDs of listed threads and open questions. `indexReads.byId` reads up to ten of those IDs in the same project scope, with the same rows and permissions as full context. Use `indexReads.full` for other omitted sections. The index defaults to compact output on a terminal and uses it when `--pretty` would exceed 24 KiB. See [Reading Fleet context](../skills/fleet/references/state.md#compact-index).
 
-`--ids` accepts only an optional project. Private recall with `--thread`, `--event`, `--proposal` or `--question` keeps its own permissions. Use `fleet ask-result <id>` for an exact stored ask before forwarding or relaying. Update the CLI and the daemon together.
+`--ids` accepts only an optional project. It leaves out an open question you could not read with `--question`, as for an unknown id. Private recall with `--thread`, `--event`, `--proposal` or `--question` keeps its own permissions. Use `fleet ask-result <id>` for an exact stored ask before forwarding or relaying. Update the CLI and the daemon together.
 
 `--memory` prints only the caller's memory, whole: a specialist's `{ agent, project, shared }`, and for a thread or discussion session `{ project }`, its project's entries newest first (100 at most). A thread's first message carries only the newest entries that fit 8 KiB and says how many are left out; `--memory` reads the rest. It prints `null` for the owner. It takes no project and cannot be combined with `--index`, `--thread`, `--event`, `--proposal` or `--question`.
 

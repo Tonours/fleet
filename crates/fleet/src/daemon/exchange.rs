@@ -1720,7 +1720,28 @@ impl Exchange {
                     self.marker(session),
                 )
                 .await?;
-                if current.as_ref() != Some(expected) {
+                // The transcript mtime (`at`) moves on benign end-of-turn
+                // writes; only new model output or a switched transcript is
+                // new activity.
+                let same = current.as_ref().is_some_and(|now| {
+                    now.tokens == expected.tokens
+                        && now.transcript == expected.transcript
+                        && now.compactions <= expected.compactions
+                });
+                if !same {
+                    let cause = match current.as_ref() {
+                        None => "context size unreadable".to_string(),
+                        Some(now) if now.transcript != expected.transcript => {
+                            "transcript changed".to_string()
+                        }
+                        Some(now) => format!(
+                            "tokens {} to {}, compactions {} to {}",
+                            expected.tokens, now.tokens, expected.compactions, now.compactions
+                        ),
+                    };
+                    self.log(&format!(
+                        "{label} {session}: new activity after continuation preparation ({cause})"
+                    ));
                     return Ok(Rotation::Pending("new activity after continuation preparation; guarded fallback remains available".into()));
                 }
             }

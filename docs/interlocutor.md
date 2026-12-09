@@ -164,7 +164,8 @@ Only a fresh regular UTF-8 note within 16 KiB, whose marker and modification tim
 match the attempt, permits the early reset. The handoff contains the note as
 data, the current Fleet state/memory, and the usual terminal tail read after the
 preparation. That tail retains a message the owner queued during preparation;
-the note is not a certified complete summary. New activity after preparation,
+the note is not a certified complete summary. New activity after preparation
+(more context tokens, a compaction or another transcript; a mere transcript touch does not count),
 a draft, a dialog, an open request or a pause defers the reset. A validated note
 is retained in memory if replacing a missing agent opens a new trust dialog;
 after answering it, `fleet fresh` carries that note and the prior terminal tail.

@@ -414,6 +414,7 @@ fn tells_a_repo_thread_its_id_for_per_thread_resources_and_a_folder_thread_or_a_
         "i",
         &json!({}),
         &json!({}),
+        0,
         "",
         Some(Setup {
             command: "npm ci",

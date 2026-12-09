@@ -896,6 +896,9 @@ fn rejects_bad_usage_with_exit_2_before_connecting() {
             vec!["settle", "id", "done", "extra"],
             vec!["review"],
             vec!["review", "a", "b"],
+            vec!["react"],
+            vec!["react", "u"],
+            vec!["react", "a", "b", "--add", "x"],
             vec!["jump", "a", "b"],
             vec!["thread"],
             vec!["thread", "start"],
@@ -1754,6 +1757,25 @@ fn parses_follow_handback_steer_stop_and_recall_and_refuses_conflicting_selector
             (
                 vec!["review", "https://github.com/o/r/pull/7"],
                 json!({"method":"review","params":{"url":"https://github.com/o/r/pull/7"}}),
+            ),
+            (
+                vec![
+                    "react",
+                    "https://acme.slack.com/archives/C01/p1796749589800259",
+                    "--remove",
+                    "a",
+                    "--add",
+                    "b",
+                    "--add",
+                    "c",
+                ],
+                json!({"method":"react","params":{
+                    "url":"https://acme.slack.com/archives/C01/p1796749589800259",
+                    "add":["b","c"],"remove":["a"]}}),
+            ),
+            (
+                vec!["react", "u", "--add", "b"],
+                json!({"method":"react","params":{"url":"u","add":["b"],"remove":[]}}),
             ),
             (
                 vec!["note", "--text", "review round 1"],

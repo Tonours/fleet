@@ -109,6 +109,7 @@ pub const USAGE: &str = "usage: fleet <command>
   reject <proposal-id> --reason <reason> [--note <text>]
   settle <proposal-id> <done|failed>
   review <pr-url>
+  react <slack-message-url> [--remove <emoji>]... [--add <emoji>]...
   hook
 options: [--compact | --pretty] (daemon commands; not watchdog or hook)";
 
@@ -430,6 +431,7 @@ fn command(name: &str) -> Option<Command> {
         "reject" => ((1, 1), &[("reason", Kind::Text), ("note", Kind::Text)]),
         "settle" => ((2, 2), NO_OPTIONS),
         "review" => ((1, 1), NO_OPTIONS),
+        "react" => ((1, 1), &[("add", Kind::Many), ("remove", Kind::Many)]),
         _ => return None,
     };
     Some(Command {
@@ -1211,6 +1213,21 @@ fn build(name: &str, positionals: &[String], values: &Values) -> Result<Call, Re
         "review" => {
             Ok(Call::new("review", Some(json!({ "url": positionals[0] })))
                 .within(THREAD_TIMEOUT_MS))
+        }
+        "react" => {
+            let (add, remove) = (values.many("add"), values.many("remove"));
+            if add.is_none() && remove.is_none() {
+                return usage_error("react needs --add or --remove");
+            }
+            Ok(Call::new(
+                "react",
+                Some(json!({
+                    "url": positionals[0],
+                    "add": add.unwrap_or_default(),
+                    "remove": remove.unwrap_or_default(),
+                })),
+            )
+            .within(THREAD_TIMEOUT_MS))
         }
         _ => usage_error(format!("unknown command {name}")),
     }

@@ -293,3 +293,47 @@ pub fn investigation(
         ticket: ticket.map(|(ticket, _)| ticket.clone()),
     })
 }
+
+static MESSAGE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r"^https://[a-z0-9-]+(?:\.enterprise)?\.slack\.com/archives/([CGD][A-Z0-9]{2,20})/p([0-9]{10})([0-9]{6})/?(?:[?#].*)?$",
+    )
+    .expect("valid pattern")
+});
+
+/// The channel and message ts of one Slack message permalink, matched as the
+/// whole text: `.../archives/C123/p1796749589800259` is `C123`,
+/// `1796749589.800259`.
+pub fn message_link(url: &str) -> Option<(String, String)> {
+    let found = MESSAGE.captures(url)?;
+    Some((found[1].to_string(), format!("{}.{}", &found[2], &found[3])))
+}
+
+#[cfg(test)]
+mod message_link_tests {
+    use super::message_link;
+
+    #[test]
+    fn message_link_reads_channel_and_ts() {
+        let ts = |url: &str| message_link(url).map(|(c, t)| format!("{c} {t}"));
+        assert_eq!(
+            ts("https://acme.slack.com/archives/C0C4S34GD7H/p1796749589800259").as_deref(),
+            Some("C0C4S34GD7H 1796749589.800259")
+        );
+        assert_eq!(
+            ts("https://acme.slack.com/archives/C01/p1796749589800259?thread_ts=1796749000.000100&cid=C01")
+                .as_deref(),
+            Some("C01 1796749589.800259")
+        );
+        for bad in [
+            "https://acme.slack.com/archives/x01/p1796749589800259",
+            "https://acme.slack.com/archives/C01/p179674958980025",
+            "https://evil.example.com/archives/C01/p1796749589800259",
+            "https://acme.slack.com.evil.io/archives/C01/p1796749589800259",
+            "https://acme.slack.com/archives/C01/p1796749589800259/../x",
+            "C01 1796749589.800259",
+        ] {
+            assert_eq!(message_link(bad), None, "{bad}");
+        }
+    }
+}

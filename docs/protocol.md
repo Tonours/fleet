@@ -126,6 +126,7 @@ version. Parameters below are required unless marked optional. Use the
 | `restart` | `owner` | None | `restarting: true` | `internal` |
 | `resume` | `owner` | None | `paused: false` | `internal` |
 | `review` | `owner` | GitHub pull request `url` | Review `thread`, `label` | `internal` |
+| `react` | `owner` | Slack message `url`, emoji `add`, `remove` | `channel`, `ts`, per-emoji `results` | `internal` |
 | `run` | `owner-terminal` | `thread` (id, `project/slug` or slug), argument array `command`, `cwd`, string map `env`, optional `resource` | `job`, `log` path, and optional `queued` count | `internal` |
 | `schedule-edit` | `owner` | `id`, `revision`, `changes` | Edit outcome and revision or a routine producer reply | `internal` |
 | `schedule-list` | `owner` | Cursor `after` | `tasks`, next `after` cursor, `more` | `internal` |

@@ -1665,6 +1665,40 @@ fn refuses_the_answer_of_a_failed_coordinator_with_an_open_session() {
     });
 }
 
+// it: leaves a worker's open question out of `context --ids` for an unrelated session, as `--question` refuses it
+#[test]
+fn context_ids_omits_a_question_the_caller_may_not_read() {
+    run(async {
+        let t = rig();
+        thread(&t, "t1", Some("s1"));
+        thread(&t, "t3", Some("s3"));
+        worker(&t, "t4", "t3", "s4");
+        let id = id_of(&hand(&t, "s4", "Which size?").expect("hand"));
+        let rows = vec![json!({ "id": id, "text": "Which size?" })];
+        let ids = [id.as_str()];
+        let read = |caller: &Caller| {
+            fleet::daemon::routing::readable_questions(&t.env.storage, caller, &ids, &rows)
+                .expect("readable")
+        };
+        let session = |id: &str| Caller::Session {
+            session_id: id.into(),
+        };
+        assert_eq!(read(&Caller::Owner), rows);
+        assert_eq!(read(&session("s4")), rows);
+        assert_eq!(read(&session("s3")), rows);
+        assert!(read(&session("s1")).is_empty());
+        let unknown = ["q-missing"];
+        let none = fleet::daemon::routing::readable_questions(
+            &t.env.storage,
+            &Caller::Owner,
+            &unknown,
+            &[json!({ "id": "q-missing" })],
+        )
+        .expect("readable");
+        assert!(none.is_empty());
+    });
+}
+
 // it: shows an orphan worker without its dead coordinator in the thread recall, and keeps the parent of a worker of an open coordinator
 #[test]
 fn recalls_an_orphan_worker_as_top_level() {

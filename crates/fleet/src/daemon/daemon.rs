@@ -2490,9 +2490,15 @@ pub async fn start_daemon(options: DaemonOptions) -> Result<Daemon, StartupError
                         threads.push(thread);
                     }
                     if let Some(ids) = ids {
-                        let questions = context.get("questions").and_then(Value::as_array)
-                            .into_iter().flatten().filter(|row| super::coordination_context::matches_id(row, &ids))
-                            .collect::<Vec<_>>();
+                        let questions = super::routing::readable_questions(
+                            &storage,
+                            &(ctx.caller)(),
+                            &ids,
+                            context
+                                .get("questions")
+                                .and_then(Value::as_array)
+                                .map_or(&[], Vec::as_slice),
+                        )?;
                         return Ok(json!({"threads":threads,"questions":questions}));
                     }
                     context.insert("threads".into(), Value::Array(threads));

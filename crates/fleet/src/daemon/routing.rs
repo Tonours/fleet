@@ -339,6 +339,30 @@ pub fn can_read_question(
     }
 }
 
+/// The open-question rows of `fleet context --ids` the caller may read: the
+/// same check as `fleet context --question`, with an unreadable or vanished
+/// question left out like an unknown id.
+pub fn readable_questions(
+    storage: &Storage,
+    caller: &Caller,
+    ids: &[&str],
+    rows: &[Value],
+) -> CallResult<Vec<Value>> {
+    let mut readable = Vec::new();
+    for row in rows {
+        let Some(id) = row["id"].as_str().filter(|id| ids.contains(id)) else {
+            continue;
+        };
+        let Some(record) = storage.question(id)? else {
+            continue;
+        };
+        if can_read_question(storage, caller, &record)? {
+            readable.push(row.clone());
+        }
+    }
+    Ok(readable)
+}
+
 pub fn recall(
     storage: &Storage,
     caller: &Caller,

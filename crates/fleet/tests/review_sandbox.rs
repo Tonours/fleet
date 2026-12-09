@@ -60,7 +60,9 @@ fn review_sandbox_lets_name_resolution_through_and_denies_other_unix_sockets() {
     let root = common::temp_dir();
     let dir = fs::canonicalize(root.path()).expect("root");
     let binary = connect_probe(&dir);
-    let socket = dir.join("fleet.sock");
+    // Short path: a canonicalized custom temp root can exceed the sun_path limit.
+    let short = tempfile::tempdir_in("/private/tmp").expect("short dir");
+    let socket = short.path().join("fleet.sock");
     let _listener = UnixListener::bind(&socket).expect("fixture socket");
     let code = |path: &Path| {
         Command::new(&binary)

@@ -324,6 +324,9 @@ const TAIL_CHARS: usize = 16_000;
 const RESUME_TAIL_CHARS: usize = 3_000;
 const SECTION_BYTES: usize = 64 * 1024;
 const MEMORY_BYTES: usize = 8 * 1024;
+/// The key of the memory document that counts, per document, the entries older
+/// than the newest ones `fleet context` serves.
+pub const OLDER_NOT_SERVED: &str = "olderNotServed";
 const RESET_TIMEOUT_MS: i64 = 15_000;
 const SUBMIT_TIMEOUT_MS: i64 = 30_000;
 const PAUSED: &str = "the fleet paused during the rotation; fleet fresh after resume";
@@ -767,6 +770,20 @@ fn memory_notice(left: usize) -> String {
     )
 }
 
+fn not_served_notice(older: &Value) -> Option<String> {
+    let documents: Vec<String> = older
+        .as_object()?
+        .iter()
+        .filter_map(|(name, count)| Some(format!("{name} {}", count.as_u64().filter(|n| *n > 0)?)))
+        .collect();
+    (!documents.is_empty()).then(|| {
+        format!(
+            "Older memory entries beyond the newest ones `fleet context` serves, which no command reads: {}.",
+            documents.join(", ")
+        )
+    })
+}
+
 fn compose(
     role: &str,
     contract: Vec<String>,
@@ -796,6 +813,10 @@ fn compose(
         .as_object_mut()
         .and_then(|memory| memory.shift_remove("shared"));
     let mut memory_left = 0usize;
+    let not_served = memory
+        .as_object_mut()
+        .and_then(|memory| memory.shift_remove(OLDER_NOT_SERVED))
+        .and_then(|older| not_served_notice(&older));
     if let Some(map) = memory.as_object_mut() {
         for key in ["agent", "project"] {
             if let Some(slot) = map.get_mut(key) {
@@ -888,6 +909,7 @@ fn compose(
     if memory_left > 0 {
         lines.push(memory_notice(memory_left));
     }
+    lines.extend(not_served);
     if let Some((shared, shared_left)) = shared {
         lines.push(format!("The shared memory, as JSON: {}", section(&shared)));
         if shared_left > 0 {

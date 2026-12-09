@@ -1307,6 +1307,10 @@ fn applies_a_memory_change_with_its_approval_in_one_step() {
     let memory = storage
         .memory(MemoryScope::Agent, "alpha", 100)
         .expect("memory");
+    let counted = |scope, owner| storage.memory_count(scope, owner).expect("count");
+    assert_eq!(counted(MemoryScope::Agent, "alpha"), 1);
+    assert_eq!(counted(MemoryScope::Agent, "beta"), 0);
+    assert_eq!(counted(MemoryScope::Shared, "alpha"), 0);
     assert_eq!(memory.len(), 1);
     assert_eq!(
         (

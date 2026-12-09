@@ -189,7 +189,7 @@ The worker is a thread the specialist started, so its questions, its failure and
 
 ### Shared memory
 
-The shared memory is one memory document every agent reads: `fleet context` gives each agent `memory.shared`, newest first, up to 100 lines, beside its own `agent` and `project` memory, and the chief's prompt carries it in its own section, so a large shared memory never hides the chief's own. It holds durable facts that cross domains.
+The shared memory is one memory document every agent reads: `fleet context` gives each agent `memory.shared`, newest first, up to 100 lines (`olderNotServed` counts the older ones), beside its own `agent` and `project` memory, and the chief's prompt carries it in its own section, so a large shared memory never hides the chief's own. It holds durable facts that cross domains.
 
 Only the agent `ops` writes it, with `fleet remember --shared`: any other agent, and any thread, is refused (`remember refused: only ops writes the shared memory`). Its line is a `fleet.remember` proposal for scope `shared`, owner `shared`, and it is not approved at creation, though `ops` is a specialist: the [decider](interlocutor.md#the-decider) approves or rejects it first, and what it leaves is yours. A specialist, `ops` included, or a coordinator that tries `fleet approve` or `fleet reject` on it is refused: `approve refused: only the decider or the owner decides a shared memory line`. A specialist proposes a fact to `ops` with `fleet ask ops`, which needs no `canAsk` entry.
 

@@ -376,6 +376,29 @@ fn gives_a_thread_session_its_projects_whole_memory_and_the_owner_none() {
     });
 }
 
+#[test]
+fn names_how_many_memory_entries_the_served_window_leaves_out() {
+    run(async {
+        let t = rig();
+        thread(&t, "t1", Some("s1"));
+        let caller = Caller::Session {
+            session_id: "s1".into(),
+        };
+        for n in 0..100 {
+            remember(&t, &format!("m{n:03}"), "s1", &format!("entry {n}"));
+        }
+        let full = t.asks.memory(&caller).expect("full window");
+        assert_eq!(full["project"].as_array().map(Vec::len), Some(100));
+        assert_eq!(full.get("olderNotServed"), None);
+        remember(&t, "m100", "s1", "entry 100");
+        remember(&t, "m101", "s1", "entry 101");
+        let over = t.asks.memory(&caller).expect("over the window");
+        assert_eq!(over["project"].as_array().map(Vec::len), Some(100));
+        assert_eq!(over["project"][0]["id"], json!("m101"));
+        assert_eq!(over["olderNotServed"], json!({ "project": 2 }));
+    });
+}
+
 // it: withdraws the open questions an earlier session of the thread left once a new session asks, keeping a session's own and other threads'
 #[test]
 fn withdraws_the_open_questions_an_earlier_session_of_the_thread_left_once_a_new_session_asks_but_not_those_it_asked_again()

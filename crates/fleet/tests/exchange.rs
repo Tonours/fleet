@@ -4392,6 +4392,25 @@ fn bootstrap_memory_cap_bounds_agent_project_and_shared_arrays() {
     );
 }
 
+#[test]
+fn names_the_memory_entries_no_command_serves_and_keeps_the_marker_out_of_the_json() {
+    let state = context_with(
+        "s1",
+        json!({
+            "agent": [{ "id": "m1", "text": "kept" }],
+            "shared": [],
+            "olderNotServed": { "agent": 3, "shared": 1 },
+        }),
+    );
+    let (text, _) = handoff("ROLE", "s1", &state, None);
+    assert!(text.contains(
+        "Older memory entries beyond the newest ones `fleet context` serves, which no command reads: agent 3, shared 1."
+    ));
+    assert!(!text.contains("olderNotServed"));
+    let (text, _) = handoff("ROLE", "s1", &context("s1"), None);
+    assert!(!text.contains("Older memory entries"));
+}
+
 /// The move rule over a config dir whose chief runs claude: mode `perso`
 /// moves the Claude home (affected), mode `away` the Codex home only.
 fn chief_moves(active: Option<&str>) -> Rc<fleet::daemon::modes::Moves> {

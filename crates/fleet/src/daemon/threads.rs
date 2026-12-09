@@ -10,7 +10,8 @@ pub(crate) use relay::RUN_CAP;
 pub(crate) use relay::relay_view;
 
 use super::asks::{
-    MAX_ASK_BYTES, Params, bytes_between, optional_text, record, text, thread_of_ref, to_json,
+    MAX_ASK_BYTES, Params, bytes_between, optional_text, record, served_memory, text,
+    thread_of_ref, to_json,
 };
 use super::automations::DispatchError;
 use super::daemon::shell_quote;
@@ -141,7 +142,6 @@ const PLAN_BYTES: usize = 1024 * 1024;
 const REMEMBER_ITEMS: usize = 20;
 const GIT_BYTES: usize = 4 * 1024;
 const TRUNCATED_SUFFIX: &str = "\n...(truncated)";
-const MEMORY_LIMIT: i64 = 100;
 const ERROR_CHARS: usize = 4096;
 const SIZE_MS: i64 = 60_000;
 const NOTE_SETTLE_MS: i64 = 30_000;
@@ -1230,7 +1230,7 @@ pub fn thread_handoff(
     memory: &Value,
     coordinator: &str,
 ) -> String {
-    thread_handoff_with(thread, instructions, state, memory, coordinator, None)
+    thread_handoff_with(thread, instructions, state, memory, 0, coordinator, None)
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -1283,6 +1283,7 @@ pub fn thread_handoff_with(
     instructions: &str,
     state: &Value,
     memory: &Value,
+    older_not_served: usize,
     coordinator: &str,
     setup: Option<Setup<'_>>,
 ) -> String {
@@ -1292,6 +1293,7 @@ pub fn thread_handoff_with(
         instructions,
         state,
         memory,
+        older_not_served,
         coordinator,
         setup,
         review,
@@ -2696,16 +2698,13 @@ impl Threads {
         project: &ProjectSpec,
         setup: Option<Setup<'_>>,
     ) -> CallResult<String> {
-        let memory = to_json(&self.storage.memory(
-            MemoryScope::Project,
-            &project.slug,
-            MEMORY_LIMIT,
-        )?);
+        let (memory, older) = served_memory(&self.storage, MemoryScope::Project, &project.slug)?;
         let text = thread_handoff_with(
             &self.gated(thread)?,
             &project.instructions,
             &self.handoff_state(thread)?,
             &memory,
+            older,
             &self.coordinator_label(&thread.id, thread.parent.as_deref())?,
             setup,
         );
@@ -3365,17 +3364,15 @@ impl Threads {
         project: &ProjectSpec,
         lines: &[String],
     ) -> CallResult<String> {
-        let memory = to_json(&self.storage.memory(
-            MemoryScope::Project,
-            &project.slug,
-            MEMORY_LIMIT,
-        )?);
-        let handoff = thread_handoff(
+        let (memory, older) = served_memory(&self.storage, MemoryScope::Project, &project.slug)?;
+        let handoff = thread_handoff_with(
             &self.gated(&Placed::from(thread))?,
             &project.instructions,
             &self.handoff_state(&Placed::from(thread))?,
             &memory,
+            older,
             &self.coordinator_label(&thread.id, thread.parent.as_deref())?,
+            None,
         );
         let head = handoff::wake_head(handoff, lines);
         let path = note_path(&thread.dir);

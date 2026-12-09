@@ -5551,6 +5551,18 @@ impl Storage {
         })
     }
 
+    /// How many memory entries `owner` holds in `scope`, whatever a read serves.
+    pub fn memory_count(&self, scope: MemoryScope, owner: &str) -> Result<i64, StorageError> {
+        self.with("count memory", |conn| {
+            Ok(query_value::<i64>(
+                conn,
+                "SELECT COUNT(*) FROM memory WHERE scope = ? AND owner = ?",
+                params![scope, owner],
+            )?
+            .unwrap_or(0))
+        })
+    }
+
     pub fn schedule_cursor(
         &self,
         agent: &str,

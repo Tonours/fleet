@@ -19,7 +19,7 @@ use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
 #[test]
-fn native_metrics_guards_bind_authority_to_the_connected_process() {
+fn native_metrics_refuse_a_forged_caller_and_let_open_sessions_read() {
     run(async {
         let setup = Setup::new();
         let daemon = start_daemon(setup.options()).await.unwrap();

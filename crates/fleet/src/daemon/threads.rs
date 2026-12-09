@@ -7232,7 +7232,7 @@ impl Threads {
                 )
                 .await?;
             let head = head.trim();
-            if reclaim {
+            if reclaim || discard {
                 let branch = self
                     .git_at(dir, &["symbolic-ref", "HEAD"], true, GIT_TIMEOUT_MS)
                     .await?;
@@ -7245,7 +7245,7 @@ impl Threads {
                         "worktree kept: checked-out branch changed".to_string(),
                     ));
                 }
-            } else if !discard {
+            } else {
                 if !self.published(repo, thread, head).await? {
                     return Ok(Some(
                         "worktree kept: HEAD is not verified on origin".to_string(),
@@ -7307,7 +7307,7 @@ impl Threads {
                     GIT_TIMEOUT_MS,
                 )
                 .await?;
-            let branch_head_file = if reclaim {
+            let branch_head_file = if reclaim || discard {
                 Some(self.git_at(
                     dir,
                     &["rev-parse", "--path-format=absolute", "--git-path", "HEAD"],

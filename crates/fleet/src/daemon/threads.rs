@@ -100,7 +100,7 @@ const MAX_CHILDREN: i64 = 8;
 /// The queued starts fleet holds at once, all queues together: the listing
 /// shows every one of them.
 const MAX_QUEUED: usize = 100;
-pub const RESOLVE_PARAMS: [&str; 3] = ["id", "noReport", "reason"];
+pub const RESOLVE_PARAMS: [&str; 4] = ["id", "noReport", "reason", "discard"];
 /// The reasons `fleet thread resolve --reason` takes.
 pub const RESOLVE_REASONS: [&str; 4] = ["done", "superseded", "abandoned", "moot"];
 /// Most bytes of a done condition or of the evidence of a done claim.
@@ -991,6 +991,8 @@ fn read_plan(file: fs::File) -> Result<Vec<u8>, String> {
 const REVIEW_CHECKED_OUT: &str = "is checked out, detached at";
 const REVIEW_KEPT: &str = "review checkout kept: ";
 const CLEANUP_FAILED: &str = "cleanup failed: ";
+const DISCARD_OWNER_ONLY: &str =
+    "thread resolve --discard refused: only the owner or the interlocutor can discard";
 const INDEX_HIDES: &str = "worktree kept: Git index hides local files";
 
 fn file_stamp(path: &str) -> Option<(u64, u64, u64, i64, i64, i64, i64)> {
@@ -1013,15 +1015,15 @@ pub(super) fn owner_worktree_keep(kept: &str) -> bool {
         kept,
         "worktree kept: HEAD is not verified on origin"
             | "worktree kept: handoff note missing or unreadable"
-            | "worktree kept: local environment file"
-            | "worktree kept: ignored local files"
             | "worktree kept: cannot confirm the pane stopped"
             | "worktree kept: a job still uses the worktree"
             | "worktree kept: worktree changed during cleanup"
             | "worktree kept: checked-out branch changed"
             | INDEX_HIDES
             | "worktree kept: contains a mount point"
-    ) || kept.starts_with("cleanup failed: origin")
+    ) || kept.starts_with("worktree kept: local environment file")
+        || kept.starts_with("worktree kept: ignored local files")
+        || kept.starts_with("cleanup failed: origin")
         || kept.starts_with("cleanup failed: cannot verify origin")
 }
 
@@ -4473,7 +4475,21 @@ impl Threads {
         {
             Ok(size) => size,
             Err(error) if is_storage(&error) => return Err(error),
-            Err(_) => return Ok(()),
+            Err(error) => {
+                if !self.halted() {
+                    // Task ids in a reader failure change per read: key on
+                    // the message without digits so one cause logs once.
+                    let message = short(error.message());
+                    let cause: String = message.chars().filter(|c| !c.is_ascii_digit()).collect();
+                    self.once(
+                        &self.rotate_logs,
+                        id,
+                        &format!("size unreadable: {cause}"),
+                        &format!("thread {id}: context size unreadable: {message}"),
+                    );
+                }
+                return Ok(());
+            }
         };
         let Some(size) = size else {
             return Ok(());
@@ -5329,7 +5345,7 @@ impl Threads {
         else {
             return Err(busy());
         };
-        if let Some(kept) = self.remove_worktree(repo, &old, true).await {
+        if let Some(kept) = self.remove_worktree(repo, &old, true, false).await {
             if old.kept.is_some() {
                 self.storage.set_thread_kept(&old.id, Some(&kept))?;
             }
@@ -5611,7 +5627,11 @@ impl Threads {
             {
                 continue;
             }
-            if self.remove_worktree(repo, &old, true).await.is_none() {
+            if self
+                .remove_worktree(repo, &old, true, false)
+                .await
+                .is_none()
+            {
                 self.storage.set_thread_kept(&old.id, None)?;
                 self.log(&format!(
                     "thread {}: its worktree held no work, {slug}/{name} is free again",
@@ -5713,6 +5733,54 @@ impl Threads {
             .collect();
         found.dedup();
         found
+    }
+
+    /// A specialist starting its worker in the intake project, on the repo it
+    /// owns, for a ticket fleet handed it: the one start that may name a repo
+    /// outside the project. A start that names no PR then goes through
+    /// `linear_starts_approved`, which checks the ticket again.
+    async fn specialist_handoff(
+        &self,
+        created_by: &str,
+        project: &str,
+        repo: &str,
+        branch: Option<&str>,
+        slug: &str,
+        plain: bool,
+    ) -> CallResult<bool> {
+        if !plain || created_by == "owner" || self.intake.as_deref() != Some(project) {
+            return Ok(false);
+        }
+        let Some(agent) = self
+            .storage
+            .session(created_by)?
+            .and_then(|session| session.agent)
+        else {
+            return Ok(false);
+        };
+        let tickets = self.tickets(branch, slug);
+        if tickets.is_empty()
+            || super::linear::repo_specialist_now(&self.storage, &self.git, repo)
+                .await
+                .as_deref()
+                != Some(agent.as_str())
+        {
+            return Ok(false);
+        }
+        for identifier in &tickets {
+            let handed = self
+                .storage
+                .ticket_by_identifier(identifier)?
+                .is_some_and(|record| {
+                    // The ticket keeps its team's project; only the worker is in the intake.
+                    record.state == TicketState::Starting
+                        && record.specialist.as_deref() == Some(agent.as_str())
+                });
+            if !handed {
+                return Ok(false);
+            }
+        }
+        Ok(true)
     }
 
     async fn linear_starts_approved(
@@ -5841,10 +5909,23 @@ impl Threads {
         Ok(())
     }
 
-    fn ticket_free(&self, tickets: &[String]) -> CallResult<()> {
+    fn ticket_free(&self, tickets: &[String], starter: &str) -> CallResult<()> {
         if tickets.is_empty() {
             return Ok(());
         }
+        let starter = if starter == "owner" {
+            Some(Actor::Owner)
+        } else {
+            actor(
+                &self.storage,
+                &Caller::Session {
+                    session_id: starter.to_string(),
+                },
+                "thread start",
+                "starts a thread",
+            )
+            .ok()
+        };
         for live in self.storage.live_threads(None, i64::MAX)?.items {
             if matches!(live.state, ThreadState::Resolved | ThreadState::Failed)
                 || live.parent.is_some()
@@ -5857,8 +5938,19 @@ impl Threads {
                 held.extend(starting.iter().cloned());
             }
             if let Some(ticket) = tickets.iter().find(|ticket| held.contains(ticket)) {
+                // Only the actions the starter may take on the holder (the
+                // checks of handover, resolve and steer); others ask upward.
+                let controls = match &starter {
+                    Some(actor) => super::routing::actor_controls(&self.storage, actor, &live)?,
+                    None => false,
+                };
+                let advice = if controls {
+                    "ask it, hand it over or resolve it"
+                } else {
+                    "ask chief-of-staff or the owner with `fleet question`"
+                };
                 return Err(CallError::Refused(format!(
-                    "thread start refused: ticket {ticket} is already on thread {}/{} ({}): ask it, hand it over or resolve it first",
+                    "thread start refused: ticket {ticket} is already on thread {}/{} ({}): {advice} first",
                     live.project, live.slug, live.id
                 )));
             }
@@ -6012,8 +6104,19 @@ impl Threads {
             )
             .into());
         }
+        let no_pr = fields.get("pr").is_none_or(Value::is_null);
         if let Some(asked) = &asked
             && !project.repos.contains(asked)
+            && !self
+                .specialist_handoff(
+                    &created_by,
+                    &slug,
+                    asked,
+                    optional_text(&fields, "branch")?.as_deref(),
+                    &name,
+                    parent.is_none() && !discussion && no_pr,
+                )
+                .await?
         {
             return Err(
                 CallError::Range(format!("{asked} is not a repo of project {slug}")).into(),
@@ -6167,7 +6270,7 @@ impl Threads {
         } else {
             Vec::new()
         };
-        self.ticket_free(&tickets)?;
+        self.ticket_free(&tickets, &created_by)?;
         let caller = if created_by == "owner" {
             None
         } else {
@@ -6195,7 +6298,7 @@ impl Threads {
                 )
                 .await?;
             self.slug_free(&slug, &name)?;
-            self.ticket_free(&tickets)?;
+            self.ticket_free(&tickets, &created_by)?;
         }
         let parent = match &mode {
             StartMode::Check | StartMode::Now => parent,
@@ -6262,7 +6365,7 @@ impl Threads {
                 )
                 .await?;
                 self.slug_free(&slug, &name)?;
-                self.ticket_free(&tickets)?;
+                self.ticket_free(&tickets, &created_by)?;
                 if gated {
                     approved = self
                         .linear_starts_approved(
@@ -6274,7 +6377,7 @@ impl Threads {
                         )
                         .await?;
                     self.slug_free(&slug, &name)?;
-                    self.ticket_free(&tickets)?;
+                    self.ticket_free(&tickets, &created_by)?;
                 }
                 parent
             }
@@ -6306,7 +6409,7 @@ impl Threads {
         {
             self.free_named_branch(dir, named).await?;
             self.slug_free(&slug, &name)?;
-            self.ticket_free(&tickets)?;
+            self.ticket_free(&tickets, &created_by)?;
         }
         if mode == StartMode::Check {
             return Ok(None);
@@ -7113,6 +7216,7 @@ impl Threads {
         repo: &str,
         thread: &ThreadRecord,
         reclaim: bool,
+        discard: bool,
     ) -> Option<String> {
         let dir = &thread.dir;
         let run = async {
@@ -7146,7 +7250,7 @@ impl Threads {
                 )
                 .await?;
             let head = head.trim();
-            if reclaim {
+            if reclaim || discard {
                 let branch = self
                     .git_at(dir, &["symbolic-ref", "HEAD"], true, GIT_TIMEOUT_MS)
                     .await?;
@@ -7196,6 +7300,7 @@ impl Threads {
             }
             let disposable = match self.saved_ignored(repo, dir, &status, &policy).await? {
                 Ok(disposable) => disposable,
+                Err(_) if discard => worktree::IgnoredDisposal::default(),
                 Err(reason) => return Ok(Some(format!("worktree kept: {reason}"))),
             };
             let index_file = self
@@ -7220,7 +7325,7 @@ impl Threads {
                     GIT_TIMEOUT_MS,
                 )
                 .await?;
-            let branch_head_file = if reclaim {
+            let branch_head_file = if reclaim || discard {
                 Some(self.git_at(
                     dir,
                     &["rev-parse", "--path-format=absolute", "--git-path", "HEAD"],
@@ -7245,7 +7350,7 @@ impl Threads {
                     )
                 })
                 || worktree::contains_mount(&root)
-                || (!reclaim && !worktree::valid_note(dir))
+                || (!reclaim && !discard && !worktree::valid_note(dir))
             {
                 return Ok(Some(
                     "worktree kept: worktree changed during cleanup".to_string(),
@@ -7364,7 +7469,7 @@ impl Threads {
             let step = self
                 .held(
                     &thread.id,
-                    self.resolve_step(&thread.id, ThreadResolution::Owner, None, true),
+                    self.resolve_step(&thread.id, ThreadResolution::Owner, None, true, false),
                 )
                 .await;
             if let Err(error) = step {
@@ -7689,6 +7794,7 @@ impl Threads {
         resolution: ThreadResolution,
         head: Option<&str>,
         no_report: bool,
+        discard: bool,
     ) -> CallResult<Option<(ThreadRecord, Option<String>)>> {
         if self.halted() {
             return Err(CallError::Other("daemon stopped".into()));
@@ -7770,7 +7876,7 @@ impl Threads {
             }
             Some(repo) => {
                 let left = if pane_stopped {
-                    self.remove_worktree(repo, &thread, false).await
+                    self.remove_worktree(repo, &thread, false, discard).await
                 } else {
                     Some("worktree kept: cannot confirm the pane stopped".into())
                 };
@@ -8032,7 +8138,7 @@ impl Threads {
                 ThreadResolution::Closed
             };
             if let Err(error) = self
-                .resolve_step(&thread.id, cause, Some(&found.head_ref_oid), false)
+                .resolve_step(&thread.id, cause, Some(&found.head_ref_oid), false, false)
                 .await
                 && is_storage(&error)
             {
@@ -8543,7 +8649,7 @@ impl Threads {
             }
         }
         match self
-            .resolve_step(&thread.id, ThreadResolution::Done, None, false)
+            .resolve_step(&thread.id, ThreadResolution::Done, None, false, false)
             .await
         {
             Ok(_) => Ok(()),
@@ -9877,7 +9983,10 @@ impl Threads {
     ) -> CallResult<ThreadResolveResult> {
         let caller_role = || actor(&self.storage, caller, "thread resolve", "resolves a thread");
         let role = caller_role()?;
-        let (mut thread, no_report, reason) = self.resolve_target(params)?;
+        let (mut thread, no_report, reason, discard) = self.resolve_target(params)?;
+        if discard && !matches!(role, Actor::Owner | Actor::Exchange(_)) {
+            return Err(CallError::Refused(DISCARD_OWNER_ONLY.into()));
+        }
         super::routing::check_resolve_target(&self.storage, &role, &thread)?;
         if self.inflight.borrow().contains(&thread.id) {
             self.free(&thread.id).await;
@@ -9887,26 +9996,28 @@ impl Threads {
                 .ok_or_else(|| CallError::range(format!("unknown thread {}", thread.id)))?;
             super::routing::check_resolve_target(&self.storage, &caller_role()?, &thread)?;
         }
-        self.resolve_record(thread, no_report, reason).await
+        self.resolve_record(thread, no_report, reason, discard)
+            .await
     }
 
     pub async fn resolve(
         self: &Rc<Self>,
         params: Option<&Value>,
     ) -> CallResult<ThreadResolveResult> {
-        let (thread, no_report, reason) = self.resolve_target(params)?;
-        self.resolve_record(thread, no_report, reason).await
+        let (thread, no_report, reason, discard) = self.resolve_target(params)?;
+        self.resolve_record(thread, no_report, reason, discard)
+            .await
     }
 
     fn resolve_target(
         &self,
         params: Option<&Value>,
-    ) -> CallResult<(ThreadRecord, bool, Option<String>)> {
+    ) -> CallResult<(ThreadRecord, bool, Option<String>, bool)> {
         let fields = record(params)?;
         for key in fields.keys() {
             if !RESOLVE_PARAMS.contains(&key.as_str()) {
                 return Err(CallError::Other(
-                    "thread-resolve takes only id, noReport and reason".into(),
+                    "thread-resolve takes only id, noReport, reason and discard".into(),
                 ));
             }
         }
@@ -9915,6 +10026,11 @@ impl Threads {
             None | Some(Value::Null) => false,
             Some(Value::Bool(flag)) => *flag,
             Some(_) => return Err(CallError::Other("noReport must be a boolean".into())),
+        };
+        let discard = match fields.get("discard") {
+            None | Some(Value::Null) => false,
+            Some(Value::Bool(flag)) => *flag,
+            Some(_) => return Err(CallError::Other("discard must be a boolean".into())),
         };
         let reason = optional_text(&fields, "reason")?;
         if let Some(reason) = &reason
@@ -9944,13 +10060,14 @@ impl Threads {
                             .join(", ")
                     )));
                 }
-                return Ok((resolved.remove(0), no_report, reason));
+                return Ok((resolved.remove(0), no_report, reason, discard));
             }
         }
         Ok((
             super::asks::unique_thread(&reference, found)?,
             no_report,
             reason,
+            discard,
         ))
     }
 
@@ -9959,6 +10076,7 @@ impl Threads {
         thread: ThreadRecord,
         no_report: bool,
         reason: Option<String>,
+        discard: bool,
     ) -> CallResult<ThreadResolveResult> {
         let id = thread.id.clone();
         let no_report = no_report && thread.kind == ThreadKind::Discussion;
@@ -9972,13 +10090,19 @@ impl Threads {
             }
             return Ok(ThreadResolveResult::already(&thread));
         }
+        if discard && thread.state != ThreadState::Resolved {
+            return Err(CallError::Refused(format!(
+                "thread resolve --discard refused: thread {id} is {}, not resolved",
+                thread.state
+            )));
+        }
         if self.inflight.borrow().contains(&id) {
             return Err(CallError::Other(format!("thread {id} is busy; try again")));
         }
         let step = self
             .held(
                 &id,
-                self.resolve_step(&id, ThreadResolution::Owner, None, no_report),
+                self.resolve_step(&id, ThreadResolution::Owner, None, no_report, discard),
             )
             .await?;
         let Some((done, report)) = step else {

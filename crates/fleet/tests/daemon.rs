@@ -243,6 +243,107 @@ fn stop_traces_its_total_and_records_a_clean_run() {
     });
 }
 
+#[test]
+fn a_failed_prune_is_logged_and_the_next_period_prunes() {
+    run(async {
+        let setup = Setup::new();
+        fs::create_dir_all(setup.data_dir()).unwrap();
+        let path = setup.data_dir().join("fleet.sqlite");
+        Storage::open(&path).unwrap().close().unwrap();
+        let raw = rusqlite::Connection::open(&path).unwrap();
+        raw.execute_batch(
+            "INSERT INTO journal(at,kind,subject,text) VALUES ('2000-01-01T00:00:00.000Z','k','s','t');
+             CREATE TRIGGER block_prune BEFORE DELETE ON journal BEGIN SELECT RAISE(ABORT, 'blocked'); END;",
+        )
+        .unwrap();
+        let lines = Rc::new(RefCell::new(Vec::<String>::new()));
+        let sink = Rc::clone(&lines);
+        let mut options = setup.options();
+        options.prune_ms = Some(100);
+        options.log = Some(Rc::new(move |line| {
+            sink.borrow_mut().push(line.to_string())
+        }));
+        let daemon = start_daemon(options).await.expect("start");
+        let failed = || {
+            lines
+                .borrow()
+                .iter()
+                .any(|line| line.starts_with("storage: prune failed, retry next period: "))
+        };
+        platform::wait_for(failed, 10_000).await;
+        raw.execute_batch("DROP TRIGGER block_prune").unwrap();
+        let pruned = || {
+            let left: i64 = raw
+                .query_row("SELECT count(*) FROM journal WHERE kind = 'k'", [], |row| {
+                    row.get(0)
+                })
+                .unwrap();
+            left == 0
+        };
+        platform::wait_for(pruned, 10_000).await;
+        daemon.stop().await.expect("stop");
+    });
+}
+
+// it: abandons a stop step that never finishes at the deadline, names it, and records a clean run
+#[test]
+fn stop_abandons_a_stuck_step_by_name_and_still_records_a_clean_run() {
+    run(async {
+        let bins = temp_dir();
+        let node = fake_binary(bins.path(), "node");
+        let fake_dir = temp_dir();
+        let fake = install_fake_harness(fake_dir.path());
+        let setup = Setup::with_fleet(fleet_with(&node, &fake));
+        let lines = Rc::new(RefCell::new(Vec::<String>::new()));
+        let sink = Rc::clone(&lines);
+        let mut options = setup.options();
+        // The stop deadline is far shorter than the run's kill grace below.
+        options.stop_deadline_ms = Some(300);
+        options.log = Some(Rc::new(move |line| {
+            sink.borrow_mut().push(line.to_string())
+        }));
+        let daemon = start_daemon(options).await.expect("start");
+        let cwd = temp_dir();
+        let log = cwd.path().join("fake-harness.log");
+        // A harness that traps SIGTERM outlives the abort until the kill grace.
+        let mut request = hang_request(cwd.path(), 60_000);
+        request.prompt = "trap-ready go".into();
+        let one_shot = daemon.run_one_shot(request);
+        let stop = async {
+            let ready = || {
+                read_fake_log(&log)
+                    .iter()
+                    .any(|entry| entry["ready"] == true)
+            };
+            platform::wait_for(ready, 10_000).await;
+            let began = std::time::Instant::now();
+            daemon.stop().await.expect("stop");
+            began.elapsed()
+        };
+        let (_, took) = tokio::join!(one_shot, stop);
+        assert!(took < std::time::Duration::from_millis(1_500), "{took:?}");
+        let lines = lines.borrow();
+        assert!(
+            lines
+                .iter()
+                .any(|line| line.starts_with("stop: step running runs still running")),
+            "{lines:?}"
+        );
+        let done = |line: &String| line.starts_with("stop: done in ");
+        assert!(
+            lines
+                .iter()
+                .any(|line| done(line) && line.ends_with(", abandoned running runs")),
+            "{lines:?}"
+        );
+        let reason: String =
+            sqlite_read(&setup.data_dir(), "SELECT reason FROM daemon_runs", |row| {
+                row.get(0)
+            });
+        assert_eq!(reason, "clean");
+    });
+}
+
 // it: refuses fleet review without Slack, which alone settles a review
 #[test]
 fn refuses_fleet_review_without_slack() {

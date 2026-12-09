@@ -675,14 +675,45 @@ fn truncated_old_proposal_and_question_recall_past_100_item_context_cap() {
         assert_eq!(q_recalled["question"]["id"], "q000");
         assert_eq!(q_recalled["question"]["text"], big_question);
 
-        let q_refused = recall(
-            &rig.storage,
-            &Caller::Session {
-                session_id: "beta-sess".into(),
-            },
-            Some(&json!({ "question": "q000" })),
-        )
-        .expect_err("unrelated agent question recall must fail");
+        // Any open session reads an open question; a closed one stays private.
+        let beta = Caller::Session {
+            session_id: "beta-sess".into(),
+        };
+        let q_open = recall(&rig.storage, &beta, Some(&json!({ "question": "q000" })))
+            .expect("open question recall")
+            .expect("some");
+        assert_eq!(q_open["question"]["text"], big_question);
+        rig.storage
+            .begin_session(
+                "gone-sess",
+                run_rec.id,
+                "claude",
+                None,
+                Some("gamma"),
+                None,
+                None,
+            )
+            .expect("gone session");
+        rig.storage
+            .end_session(
+                "gone-sess",
+                &fleet::storage::db::SessionEnd {
+                    outcome: fleet::storage::db::SessionOutcome::Ok,
+                    exit_code: Some(0),
+                    tokens: None,
+                },
+            )
+            .expect("end");
+        let gone = Caller::Session {
+            session_id: "gone-sess".into(),
+        };
+        assert!(matches!(
+            recall(&rig.storage, &gone, Some(&json!({ "question": "q000" }))),
+            Err(CallError::Refused(_))
+        ));
+        assert!(rig.storage.withdraw_question("q000").expect("withdraw"));
+        let q_refused = recall(&rig.storage, &beta, Some(&json!({ "question": "q000" })))
+            .expect_err("closed question recall must fail for an unrelated agent");
         assert!(
             matches!(q_refused, CallError::Refused(_)),
             "got {q_refused:?}"
@@ -690,9 +721,6 @@ fn truncated_old_proposal_and_question_recall_past_100_item_context_cap() {
 
         // Non-trusted callers must receive the exact same refusal for nonexistent
         // and private records so direct recall cannot be used to enumerate IDs.
-        let beta = Caller::Session {
-            session_id: "beta-sess".into(),
-        };
         let p_private = recall(&rig.storage, &beta, Some(&json!({ "proposal": "p000" })))
             .expect_err("private proposal");
         let p_missing = recall(

@@ -70,7 +70,7 @@ Read its entry in `fleet context` first.
 - `state: "blocked"`: an open question from it in `questions`. Look at `coordinator` and `escalated`: a worker's question waits for its coordinator, another for the decider, and only an escalated one waits for the owner.
 - `state: "failed"`: `error` says why; whatever git made stays in place.
 - A question saying a breaker tripped: the same wake failed repeatedly without progress. The owner answers `continue` or `stop`; `stop` holds that cause for good.
-- `state: "resolved"` with `kept` set: the worktree or branch stayed. Git or disk errors get up to 3 retries, every 10 minutes. Saved changes or commits go straight to the decider. Read `kept`, fix the cause, then `fleet thread resolve <project>/<slug>` runs cleanup again.
+- `state: "resolved"` with `kept` set: the worktree or branch stayed. Git or disk errors get up to 3 retries, every 10 minutes. Saved changes or commits go straight to the decider. Read `kept`, fix the cause, then `fleet thread resolve <project>/<slug>` runs cleanup again; `--discard` drops a worktree you do not want to save.
 
 ## A Linear ticket does not move
 

@@ -29,7 +29,7 @@ When this version runs again, each routine repeats at most one message: an incid
 
 The daemon logs to `~/Library/Logs/fleet/daemon.log`. Start there. It says why a configuration does not load, why a thread stays awake, why a wake failed. A failure that repeats is logged once in a row, not at every sweep.
 
-Each refusal also leaves one line `friction <source> rule=<rule> [method=<m> | tool=<t>] caller=<kind> [session=<id>]` in `daemon.log`, so you can count refusals by rule and caller kind (`grep -E '^[^ ]+ fleet: friction (socket|hook) rule=' ~/Library/Logs/fleet/daemon.log`; `fleet logs daemon` shows only the last 50 lines). `source` is `socket` (a method refused: `rule` is `owner`, `owner-terminal`, `session`, `claim`, `bad-claim` or `handler`) or `hook` (`fleet hook` denied a tool: `rule` is `anti-poll` or `allow`). `caller` is `session`, `owner`, `unknown` or `unclassified` (the refusal came before the caller was classified). A line never holds a command, a path or a caller's text. A hook's report is self-reported: a hook that cannot reach the daemon within half a second is not counted, and a local process can send one no hook denied. A `tool` outside Claude's built-in tool names is counted as `other`. Handler errors that are not refusals (`invalid`, `error`, such as `ask` and `answer` authorization) are not counted yet.
+Each refusal also leaves one line `friction <source> rule=<rule> [method=<m> | tool=<t>] caller=<kind> [session=<id>]` in `daemon.log`, so you can count refusals by rule and caller kind (`grep -E '^[^ ]+ fleet: friction (socket|hook) rule=' ~/Library/Logs/fleet/daemon.log`; `fleet logs daemon` shows only the last 50 lines). `source` is `socket` (a method refused: `rule` is `owner`, `owner-terminal`, `session`, `claim`, `bad-claim` or `handler`) or `hook` (`fleet hook` denied a tool: `rule` is `anti-poll` or `allow`). `caller` is `session`, `owner`, `unknown` or `unclassified` (the refusal came before the caller was classified). A line never holds a command, a path or a caller's text. A hook's report is self-reported: a hook that cannot reach the daemon within half a second is not counted, and a local process can send one no hook denied. A `tool` outside Claude's built-in tool names is counted as `other`. `ask` and `answer` authorization refusals (an agent that may not ask the callee, a session that is not the callee) are `refused` and counted; bad input stays `invalid` (or `error` for a missing or mistyped field) and is not counted.
 
 Each entry fits on one line: a newline shows as ` ⏎ `, and an entry past 2000 characters is cut with `… (<n> more chars)`. A pane that fails to start names its subject: `pane session <id> for thread <thread> failed to start: <error>`, or `for agent <name>`.
 
@@ -89,7 +89,7 @@ periods when the daemon was stopped. It is not proof of uninterrupted uptime.
 
 The daemon runs as the launchd agent `com.tonours.fleet`. `fleet: setup` (or `bin/fleet-service setup`) installs it.
 
-On SIGTERM the daemon stops its parts one after another within 12 s in total. A part still running at the deadline is logged and abandoned (`stop: step <name> still running after <n> ms, abandoned at the 12000 ms deadline`), the run is closed `clean`, and the last line names what was abandoned (`stop: done in <n> ms, abandoned <names>`). Steps over 0.5 s are logged too, so a slow stop can be traced to its step. The clean marker and the storage close follow the steps, within the plist's 20 s `ExitTimeOut`.
+On SIGTERM the daemon stops its parts one after another within 12 s in total. A part still running at the deadline is logged and abandoned (`stop: step <name> still running after <n> ms, abandoned at the 12000 ms deadline`), the run is closed `clean`, and the last line names what was abandoned (`stop: done in <n> ms, abandoned <names>`). Each part gets at least 50 ms even past the deadline, so only parts that are really stuck are named. Steps over 0.5 s are logged too, so a slow stop can be traced to its step. The clean marker and the storage close follow the steps, within the plist's 20 s `ExitTimeOut`.
 
 ### What setup does
 
@@ -233,7 +233,7 @@ The daemon reads a pane session's context size from its harness's own transcript
 
 For rotations, a transcript counts only when its opening user message is the session's own handoff. Other agents in the same folder are never read as the session.
 
-No size is found in three cases: a Claude Code folder path long enough for Claude Code to shorten its name, a Pi session folder moved by `PI_CODING_AGENT_SESSION_DIR` or `--session-dir`, and a transcript format that changed. The exchange can still rotate when cold. A thread or discussion has no cold rotation, so its automatic context rotation waits for a readable size.
+No size is found in three cases: a Claude Code folder path long enough for Claude Code to shorten its name, a Pi session folder moved by `PI_CODING_AGENT_SESSION_DIR` or `--session-dir`, and a transcript format that changed. The exchange can still rotate when cold. A thread or discussion has no cold rotation, so its automatic context rotation waits for a readable size. When the size reader itself fails (a harness file reader task, not a missing transcript), the log says `thread <id>: context size unreadable: <error>`. A repeated cause is logged once until another rotation log line for that thread.
 
 Check each harness on the daemon's Mac, from a folder with a recent session:
 
@@ -257,4 +257,4 @@ A session's processes that outlive that close, such as a script cleaning up on S
 
 ### Database
 
-At start and every 24 hours, the daemon deletes what ended over 30 days ago: resolved threads not kept and their wakes, answered or expired questions and asks, settled proposals, old ticks (the last 10 per trigger stay), old reviews and briefs (the latest stay), ended sessions nothing names, and old daemon runs. It logs `storage: pruned <table> <n>, …`.
+At start and every 24 hours, the daemon deletes what ended over 30 days ago: resolved threads not kept and their wakes, answered or expired questions and asks, settled proposals, old ticks (the last 10 per trigger stay), old reviews and briefs (the latest stay), ended sessions nothing names, and old daemon runs. It logs `storage: pruned <table> <n>, …`. A prune that fails, such as on a busy database, is logged as `storage: prune failed, retry next period: <cause>` and the daemon keeps running; the next period prunes again. Every other storage call still stops the daemon on a failure.

@@ -66,7 +66,7 @@ pub const USAGE: &str = "usage: fleet <command>
   ask-result <ask-id>
   thread start <project> --slug <slug> (--task <text> | --task-file <path>) [--repo <path> | --discussion] [--branch <type>/<ticket>-<slug> | --pr <number|url>] [--model <model>] [--effort <level>] [--harness <claude|codex|pi> | --profile <name> [--implement-profile <name>]] [--plan] [--queue <name>] [--done <condition>]
   thread handover <thread> (--step <text> | --step-file <path>) [--harness <claude|codex|pi> | --profile <name>] [--model <model>] [--effort <level>] | --cancel
-  thread resolve <thread> [--no-report] [--reason <done|superseded|abandoned|moot>]
+  thread resolve <thread> [--no-report] [--reason <done|superseded|abandoned|moot>] [--discard]
   thread cost <thread>
   thread sleep <thread>
   thread prune [--older-than 1d] [--dry-run] [--force] [--after <thread-id>]
@@ -352,6 +352,7 @@ fn command(name: &str) -> Option<Command> {
                 ("step", Kind::Text),
                 ("step-file", Kind::Text),
                 ("no-report", Kind::Flag),
+                ("discard", Kind::Flag),
                 ("done", Kind::Text),
                 ("evidence", Kind::Text),
                 ("reason", Kind::Text),
@@ -686,15 +687,18 @@ fn thread_call(positionals: &[String], values: &Values) -> Result<Call, Refusal>
         if values
             .0
             .keys()
-            .any(|key| key != "no-report" && key != "reason")
+            .any(|key| !["no-report", "reason", "discard"].contains(&key.as_str()))
         {
-            return usage_error("thread resolve takes only --no-report and --reason");
+            return usage_error("thread resolve takes only --no-report, --reason and --discard");
         }
         let mut params = Map::new();
         params.insert("id".to_string(), json!(project));
         insert_text(&mut params, values, "reason");
         if values.flag("no-report") {
             params.insert("noReport".to_string(), json!(true));
+        }
+        if values.flag("discard") {
+            params.insert("discard".to_string(), json!(true));
         }
         return Ok(
             Call::new("thread-resolve", Some(Value::Object(params))).within(THREAD_TIMEOUT_MS)
@@ -743,6 +747,9 @@ fn thread_call(positionals: &[String], values: &Values) -> Result<Call, Refusal>
     }
     if values.has("no-report") {
         return usage_error("--no-report is for thread resolve");
+    }
+    if values.has("discard") {
+        return usage_error("--discard is for thread resolve");
     }
     if values.has("cancel") {
         return usage_error("--cancel is for thread handover");

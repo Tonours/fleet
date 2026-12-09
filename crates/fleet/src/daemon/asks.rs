@@ -888,7 +888,7 @@ impl Asks {
                     .agent(&from)
                     .is_some_and(|agent| agent.can_ask.contains(&to))
             {
-                return Err(CallError::range(format!("{from} may not ask {to}")));
+                return Err(CallError::refused(format!("{from} may not ask {to}")));
             }
         }
         if session.stack.contains(&to) {
@@ -1053,7 +1053,10 @@ impl Asks {
             session_agent_of(&self.storage, session_id, "")?.1
         };
         if ask.to != by {
-            return Err(CallError::other(format!("only {} may answer {id}", ask.to)));
+            return Err(CallError::refused(format!(
+                "only {} may answer {id}",
+                ask.to
+            )));
         }
         if ask.to.starts_with(THREAD_ASK) {
             self.thread_caller(session_id, &[ThreadState::Working, ThreadState::Blocked])?;

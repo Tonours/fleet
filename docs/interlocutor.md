@@ -151,6 +151,8 @@ A due exchange rotates only when all of these hold:
 
 Otherwise the pane's row in `fleet topo` ends with `↻ pending (<reason>; <guard>)`, for example `the input box is not empty`, and you rotate it yourself with `fleet fresh`. A failed rotation shows `rotation failed: <error>` there and retries at the next check.
 
+When the Chief runs under a named profile and its configured profile (or merged Claude settings) no longer matches the one the pane launched with, `fleet topo` shows `↻ pending (its configured profile changed; the next rotation relaunches it with that profile)` and the log says so once. The pane keeps running until a rotation is due, whether over the limit, cold or `fleet fresh`. That rotation ends the pane and starts a new one with the configured profile, carrying the terminal tail. The same holds for a mode switch. If the new pane cannot start (a pause, a refused launch, an unwritable launch receipt), the daemon keeps the tail and the resume note in memory and the next sweep starts the pane with them; a daemon stop or restart in between loses them.
+
 An oversized Claude Chief can prepare its continuation after 60 seconds of quiet,
 with every guard above still required. The daemon asks it to write
 `<exchange>/.fleet-resume.md` with a unique session/attempt marker and current
@@ -206,7 +208,7 @@ On Slack, the chief's replies stay within 100 words, with links to the source fo
 
 The chief's pane handoff removes only bulky thread errors, ticket notes, review notes and ask request/answer bodies, replacing them with explicit lookups when smaller. Memory and decision records are not summarized. The index preserves each ask present in the caller's full response: top-level `asks` contains only open requests, while `self.asks` also includes the session's outgoing history within its existing limits. Answered or expired asks no longer listed remain recoverable by their known id with `fleet ask-result <id>` while retained; a stored answer does not mark a relay. The chief must recover exact bodies before forwarding or relay. Specialists and one-shots keep their existing handoffs. Coordinator threads retain their existing related-work scoping.
 
-`fleet context --index` uses a separate read view with a 24 KiB budget. Use its `indexReads.byId` command for exact listed question and thread rows and `indexReads.full` for omitted sections.
+`fleet context --index` uses a separate read view with a 24 KiB budget. Use its `indexReads.byId` command for exact listed question and thread rows and `indexReads.full` for omitted sections. Every open session reads the same open questions, in the full context, the index, `--ids` and `--question`.
 
 When a Chief state exceeds its existing 64 KiB section limit, routing/obligations and self are rendered separately from observations. Their aggregate inline budget remains 64 KiB; observations become a named recovery pointer first, then self, then obligations. If the complete handoff still exceeds 256 KiB, these state sections collapse to a compact recovery pointer before the normal bounds check and before any rotation reset. A pointer requires reading the named full section before acting. The existing startup failure behavior for an intrinsically oversized role/memory/review payload remains; no size guarantee or lossless inline history is claimed.
 

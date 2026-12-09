@@ -330,6 +330,9 @@ const PAUSED: &str = "the fleet paused during the rotation; fleet fresh after re
 const SWEEP_MS: u64 = 60_000;
 /// The rotation reason of an exchange the mode switch moves.
 const MODE_SWITCH: &str = "mode switch";
+const PROFILE_DIVERGED: &str =
+    "its configured profile changed; the next rotation relaunches it with that profile";
+const PROFILE_RESUME: &str = "Fleet relaunched this exchange with its changed configured profile; carry on from the previous terminal tail.";
 /// The resume line of an exchange relaunched by the mode switch.
 const MODE_RESUME: &str = "Fleet switched modes and relaunched this exchange on its new harness or account; carry on from the previous terminal tail.";
 const COLD_MS: i64 = 30 * 60_000;
@@ -1317,6 +1320,10 @@ pub struct Exchange {
     watch: RefCell<Option<Rc<RefCell<Watch>>>>,
     mark: RefCell<Option<(String, String)>>,
     last_failure: RefCell<Option<String>>,
+    diverged_noted: RefCell<Option<String>>,
+    /// Terminal tail and resume note of a relaunch whose old pane has ended
+    /// but whose new pane has not started yet, kept for the next `begin`.
+    pending_relaunch: RefCell<Option<PendingRelaunch>>,
     inflight: RefCell<Option<Done>>,
     background: RefCell<Vec<Done>>,
     timer: RefCell<Option<JoinHandle<()>>>,
@@ -1325,6 +1332,13 @@ pub struct Exchange {
     turning: Cell<bool>,
     /// Finished by `stop`, which ends the wait of a running turn.
     halt: Done,
+}
+
+/// What a relaunch carries into the pane that replaces the ended one.
+#[derive(Clone)]
+struct PendingRelaunch {
+    tail: String,
+    resume: String,
 }
 
 /// The turn flag, cleared when the turn ends or is dropped.
@@ -1385,6 +1399,8 @@ pub fn create_exchange(deps: ExchangeDeps) -> Rc<Exchange> {
         watch: RefCell::new(None),
         mark: RefCell::new(None),
         last_failure: RefCell::new(None),
+        diverged_noted: RefCell::new(None),
+        pending_relaunch: RefCell::new(None),
         inflight: RefCell::new(None),
         background: RefCell::new(Vec::new()),
         timer: RefCell::new(None),
@@ -1576,12 +1592,30 @@ impl Exchange {
                 }))
     }
 
+    fn profile_diverged(&self, session: &str, agent: &AgentSpec) -> Result<bool, StorageError> {
+        Ok(self.current()?.is_some_and(|current| {
+            current.id == session && !self.matches_running_profile(&current, agent)
+        }))
+    }
+
+    /// Shows the divergence in `fleet topo` and logs it once per session.
+    fn note_divergence(&self, session: &str) {
+        if self.diverged_noted.borrow().as_deref() != Some(session) {
+            self.log(&format!("{}: {session} {PROFILE_DIVERGED}", self.label));
+            *self.diverged_noted.borrow_mut() = Some(session.to_string());
+        }
+        *self.mark.borrow_mut() = Some((session.to_string(), PROFILE_DIVERGED.to_string()));
+    }
+
     async fn begin(
         &self,
         agent: &AgentSpec,
         tail: Option<&str>,
         resume: Option<&str>,
     ) -> CallResult<FreshResult> {
+        let pending = self.pending_relaunch.borrow().clone();
+        let tail = tail.or(pending.as_ref().map(|relaunch| relaunch.tail.as_str()));
+        let resume = resume.or(pending.as_ref().map(|relaunch| relaunch.resume.as_str()));
         for session in self.open_exchange_sessions()? {
             if self.panes.owns_runtime(session.runtime.as_deref()) {
                 return Err(CallError::other("the exchange is already open"));
@@ -1641,6 +1675,7 @@ impl Exchange {
             PaneStartResult::Started { session_id } => (session_id, false),
             PaneStartResult::Blocked { session_id } => (session_id, true),
         };
+        self.pending_relaunch.borrow_mut().take();
         self.track(&session, Some(self.clock()));
         self.rename_tab(&session).await?;
         if blocked {
@@ -1755,13 +1790,22 @@ impl Exchange {
             }
             self.log(&format!("{label} {session} rotates: {reason}"));
         }
-        if self.moved(session)? {
+        let relaunch = if self.moved(session)? {
+            Some(("the mode switch changes its launch", MODE_RESUME))
+        } else if self.profile_diverged(session, agent)? {
+            Some(("its configured profile changed", PROFILE_RESUME))
+        } else {
+            None
+        };
+        if let Some((why, note)) = relaunch {
+            *self.pending_relaunch.borrow_mut() = Some(PendingRelaunch {
+                tail: tail.clone(),
+                resume: resume.unwrap_or(note).to_string(),
+            });
             self.panes.end(session.to_string()).await?;
-            self.log(&format!(
-                "{label} {session} ends: the mode switch changes its launch"
-            ));
+            self.log(&format!("{label} {session} ends: {why}"));
             return self
-                .begin(agent, Some(&tail), resume.or(Some(MODE_RESUME)))
+                .begin(agent, Some(&tail), resume.or(Some(note)))
                 .await
                 .map(Rotation::Done);
         }
@@ -1828,11 +1872,6 @@ impl Exchange {
         if state == PaneStatus::Gone {
             self.panes.end(session.id.clone()).await?;
             return self.begin(agent, None, None).await;
-        }
-        if !self.matches_running_profile(&session, agent) {
-            return Err(CallError::other(
-                "relaunch the exchange pane to apply its configured profile",
-            ));
         }
         if state == PaneStatus::Agent(AgentStatus::Working) || self.turning.get() {
             self.request_rotation(&session.id, "asked by fleet fresh");
@@ -2107,6 +2146,10 @@ impl Exchange {
         if seen.borrow().requested.is_none() && moved {
             self.request_rotation(&session.id, MODE_SWITCH);
         }
+        let diverged = !moved && !self.matches_running_profile(&session, agent);
+        if diverged {
+            self.note_divergence(&session.id);
+        }
         if matches!(
             state,
             PaneStatus::Agent(AgentStatus::Working | AgentStatus::Blocked)
@@ -2119,17 +2162,16 @@ impl Exchange {
                     seen.used = true;
                 }
             }
-            self.settle();
-            return Ok(());
-        }
-        // A restart can keep the old process. Its reset cannot switch profiles.
-        if !moved && !self.matches_running_profile(&session, agent) {
-            self.settle();
+            if !diverged {
+                self.settle();
+            }
             return Ok(());
         }
         let limit_tokens = effective_context_limit(&agent.harness);
         let note_path = resume_note_path(&self.cwd);
+        // A diverged pane is relaunched, so a note prompt would only delay it.
         let can_prepare = self.name == INTERLOCUTOR
+            && !diverged
             && reads_input(&session.harness)
             && can_prepare_rotation_at(&agent.harness, &note_path);
         let requested = seen.borrow().requested.clone();
@@ -2143,7 +2185,9 @@ impl Exchange {
                 .await?
         };
         let Some((reason, idle, needed)) = due else {
-            self.settle();
+            if !diverged {
+                self.settle();
+            }
             return Ok(());
         };
         if let Some(guard) = self

@@ -10,7 +10,7 @@ Your whole configuration lives in one folder, `~/.config/fleet/` (or `FLEET_CONF
 └── automations/<name>.md   one file per automation, optional
 ```
 
-The daemon loads it once, at start. It refuses unknown keys, and every path must be absolute. A configuration that does not load keeps the daemon down, and the log says why.
+The daemon loads it once, at start. It refuses unknown keys, and every path must be absolute. In `agents/`, `projects/` and `automations/`, a hidden entry is skipped silently, and a file that does not end in `.md`, or a folder, is skipped with one `skipping <file>` line in the log per process (a name ending in `.MD` is refused); a `.md` file that does not parse still refuses the load. A configuration that does not load keeps the daemon down, and the log says why.
 
 ## fleet.toml
 
@@ -110,6 +110,7 @@ args = ["--no-extensions"]
 
 - The name matches `[a-z][a-z0-9-]*`. Its `kind` needs its `[binaries]` entry.
 - `effort` matches `^[a-z]{1,16}$`. It becomes `--effort` for Claude, `--thinking` for Pi and `-c model_reasoning_effort=` for Codex, after `args`.
+- Codex deprecates `-c`/`--config` and limits it to legacy configuration keys. The two keys fleet sets (`model_reasoning_effort` and `check_for_update_on_startup`) are on that list today. A `-c` key of your own in a Codex profile's `args` outside the list is rejected by Codex.
 - A Pi `model` names its provider: `zai/glm-5.3`.
 - `contextLimit` is optional, a whole number of tokens from 4000 to 2000000: the context size at which an exchange or thread on this profile rotates ([Threads](threads.md#rotation)). It is also accepted in an inline `harness` or `threadHarness`. An exchange uses the limit of its `paneProfile` if set. Without it the limit is 150000 tokens, or 40000 for a Pi profile on a local provider (`ollama`, `lmstudio`, `llamacpp`, `llama-cpp`, `llama.cpp`, `mlx`, `vllm` or `local`).
 - An agent's `harness` and a project's `threadHarness` take a profile name instead of the inline form: `threadHarness: pi-glm`. An unknown name is a load error.
@@ -187,7 +188,7 @@ You are the morning reviewer. Read the fleet state with `fleet context` and ask 
 | `specialist` | Optional. Makes the agent a [specialist](agents.md#specialists): `repos`, the GitHub repos it owns (`owner/name`, none for a generalist), `routing`, its one-line routing description (at most 200 characters), and `exchange`, `true` to keep an [exchange](agents.md#its-exchange) pane open for it (default `false`: only the chief has a pane). A specialist needs `allow`, so it cannot run on Codex. `chief-of-staff` cannot be one, a repo has at most one specialist, and a specialist's name has at most 32 characters, since it names its [exchange](agents.md#its-exchange) pane. |
 | `name` | Optional. When given, it must match the file name. |
 
-After changing `paneProfile` or the profile it names, restart Fleet and relaunch the affected exchange pane once it is idle. Fleet waits for the relaunch before rotating the exchange with the new profile.
+After changing `paneProfile` or the profile it names, restart Fleet. A running exchange pane keeps its launch profile until its next rotation, then Fleet relaunches it with the new profile. `fleet topo` shows the pending relaunch.
 
 ### The interlocutor's harness
 

@@ -28,13 +28,14 @@ The daemon identifies the caller from its process, never from an argument. Anyth
 | Anyone | `hello`, `status`, `mode`, `context`, `ask-result`, `queue` |
 | Owner or the interlocutor | `topo`, `control`, `config show` |
 | Owner, the interlocutor, a specialist or a coordinator thread | `pause`, `resume`, `fresh`, `restart`, `jump`, `answer-question`, `escalate`, `approve`, `reject`, `settle`, `thread start`, `thread handover`, `queue max`, `followup add`, `followup list`, `project add`, `config put`, `config remove`, `automation list`, `schedule list`, `schedule show`, `metrics`, `day`, `logs` |
+| Owner or any open session the owner check below accepts, for any thread | `thread sleep` |
 | Owner or a `generalist` session | `merge` |
 | Owner, the interlocutor, or the controllers of a thread | `thread cost` for that thread |
 | Owner, the interlocutor, the specialist that started the thread or its coordinator | `thread resolve` that thread |
 | A thread's controllers | `thread follow`, `thread handback`, `job stop` for that thread |
 | Owner, the interlocutor, and the coordinator or specialist that queued the item | `queue remove` |
 | Owner, and the caller that set the follow-up | `followup cancel` |
-| Owner or the interlocutor's exchange pane | `review`, `thread prune`, `thread sleep`; `thread steer` also takes the chief's one-shot for your own Slack message, and the specialist or coordinator that controls the thread |
+| Owner or the interlocutor's exchange pane | `review`, `thread prune`; `thread steer` also takes the chief's one-shot for your own Slack message, and the specialist or coordinator that controls the thread |
 | Owner or any open session | `react` |
 | OS owner outside Fleet panes | `run`, `mode <name>`, `schedule edit`, `automation acknowledge`, `ahead list`, `ahead show`, `ahead cancel`, `ahead retry`, `ahead publish`; the independent `watchdog` process uses owner-only observation methods |
 | Sessions | `ask`, `answer`, `question`, `withdraw-question`, `note`, `answer-worker`, `propose`, `remember`, `ask thread`, `thread done` |
@@ -105,7 +106,7 @@ Selectors, one at a time and without a positional project:
 
 - `--thread <thread>`: a thread's source links, recipient asks and recent session references.
 - `--event <id>`: a source receipt and its links, including an Acting Ahead job when present.
-- `--proposal <id>` and `--question <id>`: one record, private to its author and controllers (`proposal recall is private to its author and controllers`, `question recall is private to its author and controllers`).
+- `--proposal <id>`: one proposal, private to its author and controllers (`proposal recall is private to its author and controllers`). `--question <id>`: one question; any open session reads an open question, a closed one stays private to its author and controllers (`question recall is private to its author and controllers`).
 
 `--index` prints up to 24 KiB of compact JSON. It keeps the IDs of listed threads and open questions. `indexReads.byId` reads up to ten of those IDs in the same project scope, with the same rows and permissions as full context. Use `indexReads.full` for other omitted sections. The index defaults to compact output on a terminal and uses it when `--pretty` would exceed 24 KiB. See [Reading Fleet context](../skills/fleet/references/state.md#compact-index).
 
@@ -150,7 +151,7 @@ Your full-screen cockpit, read from the same `board` snapshot as `fleet topo`. O
 
 It needs a terminal: without one it prints `fleet control needs a terminal; use --once` and exits 1 (over ssh, use `ssh -t`). `--once` prints one picture as plain text at `COLUMNS` (80 by default, at most 1000), every row of every panel, timed at the snapshot, and exits 0, or 1 with the reason when there is no snapshot. It never sends `FLEET_SESSION_ID`: the daemon knows its caller by process, so from a thread or specialist pane the read is refused (`board refused: ...`), as for `fleet topo`.
 
-**Header.** The title, the daemon's uptime, the clock with seconds, `live`, `loading`, `stale` (no good snapshot for 10 s) or `down` (no socket), `paused`, and how many items need you. On a narrow screen it drops the uptime first, then the title, then the clock, so the state shows from 40 columns (a narrower `--once` can clip it).
+**Header.** The title, the daemon's uptime, the clock with seconds, `live`, `loading`, `stale` (no good snapshot for 10 s) or `down` (no socket), `paused`, and how many items need you. On a narrow screen it drops the uptime first, then the title, then the clock, so the state shows from 40 columns (a narrower `--once` can clip it). When the daemon answers `unavailable` (its process scan is late), the cockpit keeps the last snapshot, the header turns `stale` after 10 s, and the trouble line reads `fleet control: the daemon could not identify the caller yet (process scan late), retrying`. The herdr app keeps its last good snapshot the same way.
 
 **Panels.**
 
@@ -381,9 +382,9 @@ Kept: uncommitted changes, ignored plan recovery files, unpushed commits, commit
 
 A run inspects at most 50 resolved rows, within a 30-second assessment budget, and keeps unassessed rows. Pass the returned `next` id as `--after` to continue past a batch, including rows kept for saved work. The CLI waits 75 seconds; a client timeout is not a rollback, and re-running is safe. The command runs no broad historical retention.
 
-### fleet thread resolve \<thread\> [--no-report] [--reason \<reason\>]
+### fleet thread resolve \<thread\> [--no-report] [--reason \<reason\>] [--discard]
 
-Ends a thread: closes its session, removes its worktree when nothing would be lost, withdraws its open questions. `--no-report` lets a discussion end without a report, and is ignored on any other thread. `--reason done|superseded|abandoned|moot` records why you ended it (shown as `resolveReason` in `fleet context --thread`); any other value is refused, and without it nothing is recorded. `<thread>` is an id, `<project>/<slug>` or a slug. A thread already resolved with nothing kept answers `"already": true` and changes nothing but a given `--reason`. A thread busy in another step is waited for up to 30 s, as by `thread handover`. You, the interlocutor, the specialist that started the thread or its coordinator run it; any other specialist or coordinator is refused. See [Threads](threads.md#resolve).
+Ends a thread: closes its session, removes its worktree when nothing would be lost, withdraws its open questions. `--no-report` lets a discussion end without a report, and is ignored on any other thread. `--reason done|superseded|abandoned|moot` records why you ended it (shown as `resolveReason` in `fleet context --thread`); any other value is refused, and without it nothing is recorded. `--discard` drops a worktree kept for an unverified HEAD, a missing handoff note or ignored local files; it needs a resolved thread, is refused for a specialist or a coordinator, and still keeps uncommitted changes (see [Threads](threads.md#resolve)). `<thread>` is an id, `<project>/<slug>` or a slug. A thread already resolved with nothing kept answers `"already": true` and changes nothing but a given `--reason`. A thread busy in another step is waited for up to 30 s, as by `thread handover`. You, the interlocutor, the specialist that started the thread or its coordinator run it; any other specialist or coordinator is refused. See [Threads](threads.md#resolve).
 
 ## Owner, the interlocutor's exchange, a specialist or a coordinator thread
 
@@ -576,7 +577,7 @@ and needs manual reconciliation before any further remote action.
 - `fleet watchdog [--once | --print-plist]`: run an explicitly configured independent observer. `--print-plist` prints a launchd definition and installs nothing. Recovery and daemon restart are disabled by default.
 - `fleet context --thread <thread>`: inspect a thread's source links, recipient asks and recent session references.
 - `fleet context --event <id>`: inspect a source receipt and its links, including an Acting Ahead job when present.
-- `fleet context --proposal <id>` and `fleet context --question <id>`: read one proposal or question record. Both are private to its author and controllers (`proposal recall is private to its author and controllers`, `question recall is private to its author and controllers`).
+- `fleet context --proposal <id>` and `fleet context --question <id>`: read one proposal or question record. A proposal is private to its author and controllers (`proposal recall is private to its author and controllers`). An open question is readable by any open session, the open questions `fleet context` and `--ids` list, and more; a closed one is private to its author and controllers (`question recall is private to its author and controllers`).
 
 Use one selector at a time, without a positional project.
 

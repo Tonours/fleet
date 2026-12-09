@@ -461,7 +461,7 @@ fn copies_private_env_files_then_preserves_overrides_and_links() {
             .unwrap();
         assert_eq!(
             kept.kept.as_deref(),
-            Some("worktree kept: local environment file")
+            Some("worktree kept: local environment file: .env")
         );
         assert_eq!(fs::read_to_string(&a).unwrap(), "FIXTURE=override\n");
         let removed = env

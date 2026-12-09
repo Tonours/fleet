@@ -129,6 +129,10 @@ It prints one `PASS` or `FAIL` line per scenario and exits 0 only when all pass.
 
 `FAIL start: … the agent does not run inside the pane shell` means the harness stays in the pane shell's process group, which fleet refuses, or that a shell startup file replaced the shell with a wrapper ([herdr-core caveats](hc.md#caveats)). That harness is not supported in panes yet. It is not a fleet bug.
 
+## Claude trust canary
+
+The trust reader depends on `hasTrustDialogAccepted`, a per-project flag in `~/.claude.json` that Claude Code does not document. If a release drops it while `projects` stays readable, every repository reads as untrusted and the board asks for trust. If a release renames `projects`, trust reads as unknown and the board shows no prompt, which only the canary catches. `cargo test --locked --test trust` pins that behavior. With `FLEET_CLAUDE_JSON_CANARY=$HOME/.claude.json` set (or the `.claude.json` in the directory `homes.claude` names, when set), it also fails when the file lists projects and none carries the flag as a boolean. Run it after each Claude Code update; unset, the test does nothing.
+
 ## hc suites
 
 `scripts/hc-e2e.sh` downloads the pinned herdr-core release into `../.hc/<version>/` (or `$HC_CACHE`), checks its SHA-256, and runs three suites against a real `hc`:

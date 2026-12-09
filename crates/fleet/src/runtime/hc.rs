@@ -45,6 +45,7 @@ const HC_NAME_MAX_CHARS: usize = 32;
 const NAME_TRIES: usize = 9;
 const HC_OLDEST_TESTED: &str = "0.1.0";
 const HC_NEWEST_TESTED_PATCH: u64 = 17;
+const RESET: &str = "hc_reset";
 static HC_TESTED: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^0\.1\.(\d+)$").expect("valid pattern"));
 
@@ -545,7 +546,22 @@ impl Hc {
             }))
         };
         let shown = command_line(&self.options.binary, &["connect".to_string()]);
-        connection.call(method, params, deadline_ms, &shown).await
+        let deadline = Instant::now() + Duration::from_millis(deadline_ms);
+        let mut result = connection
+            .call_until(deadline, method, params.clone(), deadline_ms, &shown)
+            .await;
+        if !mutation && matches!(&result, Err(error) if error.code == RESET) {
+            result = connection
+                .call_until(deadline, method, params, deadline_ms, &shown)
+                .await;
+        }
+        result.map_err(|error| {
+            if error.code == RESET {
+                failure("hc_failed", error.message)
+            } else {
+                error
+            }
+        })
     }
 
     async fn get(&self, terminal: &str) -> Result<Terminal, RuntimeError> {
@@ -1483,8 +1499,21 @@ impl HcConnection {
         }
     }
 
+    #[cfg(test)]
     async fn call(&self, method: &str, params: Value, deadline_ms: u64, shown: &str) -> RpcReply {
         let deadline = Instant::now() + Duration::from_millis(deadline_ms);
+        self.call_until(deadline, method, params, deadline_ms, shown)
+            .await
+    }
+
+    async fn call_until(
+        &self,
+        deadline: Instant,
+        method: &str,
+        params: Value,
+        deadline_ms: u64,
+        shown: &str,
+    ) -> RpcReply {
         let slot = tokio::time::timeout_at(deadline, Arc::clone(&self.slots).acquire_owned())
             .await
             .map_err(|_| read_timeout(shown, deadline_ms))?
@@ -1900,7 +1929,7 @@ async fn connection_supervisor(
                 read_timeout(&shown, request.deadline_ms)
             } else {
                 failure(
-                    "hc_failed",
+                    RESET,
                     format!(
                         "{shown}: connection reset before {} replied",
                         request.method
@@ -2092,6 +2121,61 @@ done
         assert_eq!(requests.matches("uncertain").count(), 1);
         assert_eq!(requests.matches("cancelled").count(), 1);
         assert_eq!(requests.lines().count(), 8);
+        hc.shutdown().await;
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_read_timeout_does_not_fail_a_concurrent_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let binary = dir.path().join("hc");
+        let requests = dir.path().join("requests");
+        let runs = dir.path().join("runs");
+        let script = format!(
+            r#"#!/bin/sh
+printf 'spawn\n' >> '{runs}'
+while read -r request; do
+  printf '%s\n' "$request" >> '{requests}'
+  id=${{request#*\"id\":}}
+  id=${{id%%,*}}
+  case "$request" in
+    *'"terminal":"stall"'*) exec sleep 10 ;;
+  esac
+  printf '{{"jsonrpc":"2.0","id":%s,"result":{{}}}}\n' "$id"
+done
+"#,
+            runs = runs.display(),
+            requests = requests.display(),
+        );
+        std::fs::write(&binary, script).unwrap();
+        std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let hc = create_hc(HcOptions {
+            binary: binary.to_string_lossy().into_owned(),
+            ..Default::default()
+        });
+        let (stalled, concurrent) = tokio::join!(
+            hc.call("terminal.get", json!({"terminal":"stall"}), 300),
+            async {
+                tokio::time::timeout(Duration::from_secs(1), async {
+                    loop {
+                        if std::fs::read_to_string(&requests)
+                            .is_ok_and(|text| text.contains("stall"))
+                        {
+                            break;
+                        }
+                        tokio::time::sleep(Duration::from_millis(5)).await;
+                    }
+                })
+                .await
+                .expect("request reached its connection");
+                hc.call("terminal.get", json!({"terminal":"other"}), 5_000)
+                    .await
+            },
+        );
+        assert_eq!(stalled.unwrap_err().code, "timeout");
+        concurrent.expect("a read reset by another read's timeout is sent again");
+        let requests = std::fs::read_to_string(&requests).unwrap();
+        assert_eq!(requests.matches("stall").count(), 1);
+        assert_eq!(std::fs::read_to_string(&runs).unwrap().lines().count(), 2);
         hc.shutdown().await;
     }
 

@@ -5,6 +5,8 @@ fleet runs its panes on herdr-core (`hc`) when `runtime = "hc"`, and on herdr by
 The daemon runs two lazy `hc connect` children. Reads (`terminal.get`,
 `terminal.list`, `terminal.read`, `server.status`, `server.info`) share one.
 Mutations share a second, serially, and a timed-out write is never replayed. A
+read reset by another read's timeout is sent once more on the next connection,
+within its own deadline. A
 `terminal.send` that waits keeps its own one-shot process.
 Reads have a 10 s deadline including admission and transport, with at most 64
 pending callers. Cancelling a caller leaves the other reads and partial reply

@@ -3559,18 +3559,20 @@ const MIGRATION_BACKUPS_KEPT: usize = 5;
 
 /// Before an upgrade of an existing database, writes a durable, consistent
 /// copy (`VACUUM INTO`, safe under WAL) to
-/// `<dir>/backups/<file>.pre-<ms>-v<from>`. A newer copy replaces an older one
-/// taken at the same `from` version, so a restart loop after a failed
-/// migration cannot push the first copy out; at most
-/// `MIGRATION_BACKUPS_KEPT` remain. A fresh, current or newer database needs
-/// none. A failed copy refuses the migration: the file is then untouched.
+/// `<dir>/backups/<file>.pre-<ms>-v<from>`, where `from` is the schema
+/// version the copy itself holds. A newer copy replaces an older one of the
+/// same `from`, so a restart loop after a failed migration cannot push the
+/// first copy out; at most `MIGRATION_BACKUPS_KEPT` remain and the copy just
+/// made is never evicted. A lock file serializes concurrent starts. A fresh,
+/// current or newer database needs none. A failed copy or an unreadable
+/// version refuses the migration: the file is then untouched.
 fn back_up_before_migration(conn: &Connection, path: &Path) -> Res<()> {
-    // An unreadable file is not an upgrade: `configure` reports it as before.
-    let Ok(version) = conn.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))
-    else {
-        return Ok(());
+    conn.busy_timeout(Duration::from_millis(2000))?;
+    let probe = |conn: &Connection| -> Res<i64> {
+        Ok(conn.pragma_query_value(None, "user_version", |row| row.get(0))?)
     };
-    if version <= 0 || version >= SCHEMA_VERSION {
+    let upgrades = |version: i64| version > 0 && version < SCHEMA_VERSION;
+    if !upgrades(probe(conn)?) {
         return Ok(());
     }
     let (Some(dir), Some(name)) = (path.parent(), path.file_name()) else {
@@ -3580,10 +3582,21 @@ fn back_up_before_migration(conn: &Connection, path: &Path) -> Res<()> {
     let backups = dir.join("backups");
     let io = |error: std::io::Error| Failure::Message(format!("{}: {error}", backups.display()));
     std::fs::create_dir_all(&backups).map_err(io)?;
+    std::fs::File::open(dir)
+        .and_then(|parent| parent.sync_all())
+        .map_err(io)?;
+    let lock = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(backups.join(".lock"))
+        .map_err(io)?;
+    lock.lock().map_err(io)?;
+    // Another start may have migrated while this one waited.
+    if !upgrades(probe(conn)?) {
+        return Ok(());
+    }
     let prefix = format!("{name}.pre-");
-    let suffix = format!("-v{version}");
-    let target = backups.join(format!("{prefix}{:013}{suffix}", now_ms()));
-    let partial = backups.join(format!("{prefix}partial-{}", std::process::id()));
+    let partial = backups.join(format!("{prefix}partial"));
     let _ = std::fs::remove_file(&partial);
     let copied = partial
         .to_str()
@@ -3594,38 +3607,54 @@ fn back_up_before_migration(conn: &Connection, path: &Path) -> Res<()> {
                 .map_err(Failure::Sql)
         })
         .and_then(|()| {
+            // The snapshot's own version names the copy, whatever the probe saw.
+            let copy = Connection::open(&partial)?;
+            probe(&copy)
+        })
+        .and_then(|held| {
+            if !upgrades(held) {
+                return Ok(None);
+            }
             std::fs::File::open(&partial)
                 .and_then(|file| file.sync_all())
-                .map_err(io)
-        })
-        .and_then(|()| std::fs::rename(&partial, &target).map_err(io))
-        .and_then(|()| {
+                .map_err(io)?;
+            let target = backups.join(format!("{prefix}{:013}-v{held}", now_ms()));
+            std::fs::rename(&partial, &target).map_err(io)?;
             std::fs::File::open(&backups)
                 .and_then(|dir| dir.sync_all())
-                .map_err(io)
+                .map_err(io)?;
+            Ok(Some((held, target)))
         });
-    if let Err(error) = copied {
-        let _ = std::fs::remove_file(&partial);
-        return Err(error);
-    }
+    let (held, target) = match copied {
+        Ok(Some(made)) => made,
+        Ok(None) => {
+            let _ = std::fs::remove_file(&partial);
+            return Ok(());
+        }
+        Err(error) => {
+            let _ = std::fs::remove_file(&partial);
+            return Err(error);
+        }
+    };
     // The copy is durable: pruning is best effort and never blocks the upgrade.
+    let suffix = format!("-v{held}");
+    let made = target
+        .file_name()
+        .map(|made| made.to_string_lossy().into_owned());
     let mut found: Vec<String> = std::fs::read_dir(&backups)
         .into_iter()
         .flatten()
         .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
-        .filter(|entry| is_pre_migration_backup(entry, &prefix))
+        .filter(|entry| Some(entry) != made.as_ref() && is_pre_migration_backup(entry, &prefix))
         .collect();
     found.sort();
-    let made = target
-        .file_name()
-        .map(|made| made.to_string_lossy().into_owned());
     let (same, kept): (Vec<String>, Vec<String>) = found
         .into_iter()
-        .partition(|entry| entry.ends_with(&suffix) && Some(entry) != made.as_ref());
+        .partition(|entry| entry.ends_with(&suffix));
     for old in same {
         let _ = std::fs::remove_file(backups.join(old));
     }
-    let stale = kept.len().saturating_sub(MIGRATION_BACKUPS_KEPT);
+    let stale = kept.len().saturating_sub(MIGRATION_BACKUPS_KEPT - 1);
     for old in &kept[..stale] {
         let _ = std::fs::remove_file(backups.join(old));
     }
@@ -3634,15 +3663,13 @@ fn back_up_before_migration(conn: &Connection, path: &Path) -> Res<()> {
 
 /// `<prefix><13 digits>-v<n>`: the names this module wrote, nothing else.
 fn is_pre_migration_backup(entry: &str, prefix: &str) -> bool {
-    let Some(rest) = entry.strip_prefix(prefix) else {
+    let Some(rest) = entry.strip_prefix(prefix).map(str::as_bytes) else {
         return false;
     };
-    let (stamp, version) = rest.split_at(rest.len().min(13));
-    stamp.len() == 13
-        && stamp.bytes().all(|byte| byte.is_ascii_digit())
-        && version
-            .strip_prefix("-v")
-            .is_some_and(|n| !n.is_empty() && n.bytes().all(|byte| byte.is_ascii_digit()))
+    rest.len() > 15
+        && rest[..13].iter().all(u8::is_ascii_digit)
+        && rest[13..15] == *b"-v"
+        && rest[15..].iter().all(u8::is_ascii_digit)
 }
 
 fn migrate(conn: &Connection) -> Res<()> {
@@ -3738,7 +3765,7 @@ impl Storage {
         let conn = Connection::open(path.as_ref())
             .map_err(|error| Failure::Sql(error).into_error("open"))?;
         back_up_before_migration(&conn, path.as_ref())
-            .map_err(|failure| failure.into_error("back up before migration"))?;
+            .map_err(|failure| failure.into_error("open"))?;
         // On failure the connection drops (closes) here, like `db.close()`.
         configure(&conn).map_err(|failure| failure.into_error("open"))?;
         Ok(Storage {

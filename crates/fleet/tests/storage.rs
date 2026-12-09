@@ -9686,7 +9686,12 @@ fn review_followups_open_save_close_and_prune() {
 
 fn pre_migration_backups(dir: &tempfile::TempDir) -> Vec<PathBuf> {
     let mut found: Vec<PathBuf> = std::fs::read_dir(dir.path().join("backups"))
-        .map(|entries| entries.filter_map(|e| Some(e.ok()?.path())).collect())
+        .map(|entries| {
+            entries
+                .filter_map(|e| Some(e.ok()?.path()))
+                .filter(|path| path.file_name().is_some_and(|name| name != ".lock"))
+                .collect()
+        })
         .unwrap_or_default();
     found.sort();
     found
@@ -9822,6 +9827,50 @@ fn prunes_pre_migration_backups_to_a_bounded_number() {
     assert_eq!(names.len(), 5, "{names:?}");
     assert!(
         names[0].ends_with("-v63") && names[4].ends_with("-v67"),
+        "{names:?}"
+    );
+}
+
+// it: ignores unrelated and non-ASCII names in the backups directory and keeps the new copy
+#[test]
+fn backup_retention_ignores_foreign_names_and_never_evicts_the_new_copy() {
+    let dir = temp_dir();
+    let path = db_path(&dir);
+    let backups = dir.path().join("backups");
+    std::fs::create_dir_all(&backups).expect("dir");
+    for (index, name) in [
+        "fleet.sqlite.pre-123456789012集-v77".to_string(),
+        "fleet.sqlite.pre-notes".to_string(),
+        "manual-copy.sqlite".to_string(),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        std::fs::write(backups.join(name), [index as u8]).expect("foreign file");
+    }
+    // Five newer-stamped copies of other versions, as after a clock set back.
+    for version in 50..55 {
+        std::fs::write(
+            backups.join(format!("fleet.sqlite.pre-9999999999999-v{version}")),
+            b"x",
+        )
+        .expect("future copy");
+    }
+    drop(seed_at(&path, 70));
+    open(&path).close().expect("upgrade");
+    let names: Vec<String> = pre_migration_backups(&dir)
+        .iter()
+        .map(|path| path.file_name().unwrap().to_string_lossy().into_owned())
+        .collect();
+    assert!(names.iter().any(|name| name.ends_with("-v70")), "{names:?}");
+    assert!(names.iter().any(|name| name.contains('集')), "{names:?}");
+    assert!(
+        names.iter().any(|name| name == "manual-copy.sqlite"),
+        "{names:?}"
+    );
+    assert_eq!(
+        names.iter().filter(|name| name.contains("-v5")).count(),
+        4,
         "{names:?}"
     );
 }

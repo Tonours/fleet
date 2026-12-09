@@ -190,6 +190,7 @@ Then enable banners and sounds under **System Settings > Notifications > Fleet**
 | Notification | When | Sound |
 | --- | --- | --- |
 | `fleet: question for you · <topic>` | A question is escalated to you, or open for 15 min without an answer. The body is the escalation text. | request |
+| `fleet: still waiting for you · <topic>` | A plan question is still open 2 h after its escalation. Sent once. The body is the escalation text. | request |
 | `fleet: PR #<n> · <repo> ready for review` | One of your PRs becomes ready. | done |
 | `fleet: PR #<n> · <repo> approved` | A trusted reviewer approved a PR attached to a live Fleet code thread (an approval survives later pushes until GitHub dismisses or replaces it). Includes reviewer, commit and URL; does not imply green CI or merge. | done |
 | `fleet: review feedback on PR #<n> · <repo>` | New feedback on one of your PRs. | request |

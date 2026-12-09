@@ -150,7 +150,7 @@ function topic(id, fact = 'Working', members = []) {
 }
 
 function data(stages = []) {
-  return { ok: true, stages, need: 0, hidden: 0, moreWork: 0, decided: 0, decidedItems: [], others: [], agents: [], reviews: 0, brief: null, clock: '12:00', daemonMb: 12 };
+  return { ok: true, version: 1, stages, need: 0, hidden: 0, moreWork: 0, decided: 0, decidedItems: [], others: [], agents: [], reviews: 0, brief: null, clock: '12:00', daemonMb: 12 };
 }
 
 const turn = () => new Promise(resolve => setImmediate(resolve));
@@ -1190,4 +1190,33 @@ test('on macOS the sidebar keeps Herdr search field above the spaces, unless the
   assert.equal(search({ platform: 'macos', fullscreen: false }, RAIL), null);
   assert.equal(search({ platform: 'linux', fullscreen: false }), null);
   assert.equal(search(null), null, 'an older app without window() keeps the plain list');
+});
+
+const feed = () => JSON.parse(readFileSync(new URL('../crates/fleet/tests/fixtures/board-feed.json', import.meta.url), 'utf8'));
+
+test('the board feed the daemon side pins in a fixture reads as a supported board', async () => {
+  const board = feed();
+  assert.equal(board.version, 1);
+  const w = await openWindow(board);
+  assert.equal(w.app.data.ok, true);
+  assert.equal(w.app.data.version, 1);
+  assert.doesNotMatch(text(w.tree()), /fleet illisible|pas le même format/);
+  assert.ok(find(w.tree(), 'question-Q1'));
+});
+
+test('a board of another format says so, cold and after a good read', async () => {
+  for (const version of [undefined, 2]) {
+    const other = { ...feed(), version };
+    const cold = await openWindow(other);
+    assert.equal(cold.app.data.ok, false);
+    assert.equal(cold.app.data.error, 'format');
+    assert.match(text(cold.tree()), /pas le même format de board/);
+    const warm = await openWindow(feed());
+    assert.equal(warm.app.data.ok, true);
+    await warm.reread(other);
+    assert.equal(warm.app.data.error, 'format');
+    assert.match(text(warm.tree()), /pas le même format de board/);
+    await warm.reread(feed());
+    assert.equal(warm.app.data.ok, true);
+  }
 });

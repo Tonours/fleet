@@ -39,6 +39,7 @@ use fleet::time::{iso_string, now_ms, parse_ms};
 use platform::{install_fake_harness, node_path};
 use serde_json::{Value, json};
 use std::cell::{Cell, RefCell};
+use std::collections::BTreeSet;
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
@@ -5051,4 +5052,41 @@ fn thread_rows_carry_the_live_relay() {
         assert_eq!(in_list(&result["recent"]["items"], "t5"), amending);
         daemon.stop().await.expect("stop");
     });
+}
+
+// it: keeps the keys of the board feed the herdr mod reads, pinned by a fixture the mod's own test loads too
+#[test]
+fn board_feed_keeps_the_shape_pinned_by_the_shared_fixture() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/board-feed.json");
+    let text = std::fs::read_to_string(path).expect("fixture");
+    let pinned: Value = serde_json::from_str(&text).expect("fixture json");
+    let keys = |value: &Value| -> Vec<String> {
+        let mut keys: Vec<String> = value.as_object().expect("object").keys().cloned().collect();
+        keys.sort();
+        keys
+    };
+    let skeleton = |board: &Value| {
+        let mut top = keys(board);
+        top.retain(|key| !["scheduledTasks", "routines", "prs"].contains(&key.as_str()));
+        let mut topics = BTreeSet::new();
+        let mut members = BTreeSet::new();
+        let mut questions = BTreeSet::new();
+        for stage in board["stages"].as_array().expect("stages") {
+            for topic in stage["topics"].as_array().expect("topics") {
+                topics.insert(keys(topic));
+                for member in topic["members"].as_array().expect("members") {
+                    members.insert(keys(member));
+                }
+                for decision in topic["decisions"].as_array().expect("decisions") {
+                    if decision["kind"] == "question" {
+                        questions.insert(keys(decision));
+                    }
+                }
+            }
+        }
+        (top, topics, members, questions)
+    };
+    let board = board_json(&snap(&panel_snapshot()), None).expect("json");
+    assert_eq!(pinned["version"], board["version"]);
+    assert_eq!(skeleton(&board), skeleton(&pinned));
 }

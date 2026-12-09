@@ -1,0 +1,92 @@
+{
+  "ok": true,
+  "version": 1,
+  "clock": "12:00",
+  "at": "2026-10-17T10:00:00.000Z",
+  "paused": false,
+  "need": 1,
+  "hidden": 0,
+  "moreWork": 0,
+  "moreLive": 0,
+  "daemonMb": 48,
+  "stages": [
+    {
+      "stage": "needs",
+      "title": "Needs you",
+      "count": 1,
+      "topics": [
+        {
+          "kind": "question",
+          "id": "Q1",
+          "workId": "thread:t1",
+          "nextActor": "you",
+          "name": "login",
+          "fact": "asks: Merge now, or wait for the freeze?",
+          "age": "3m",
+          "excerpt": null,
+          "sessions": [],
+          "decisions": [
+            {
+              "kind": "question",
+              "id": "Q1",
+              "label": "Merge now, or wait for the freeze?",
+              "text": "Merge now,\nor wait for the freeze?",
+              "seen": "token",
+              "options": [
+                { "key": "a", "label": "Merge now" },
+                { "key": "b", "label": "Wait" }
+              ],
+              "recommended": "b",
+              "recommendedText": null
+            }
+          ],
+          "proposal": null,
+          "members": [
+            {
+              "id": "t1",
+              "project": "p1",
+              "slug": "login",
+              "state": "working",
+              "stage": "needs",
+              "fact": "working",
+              "branch": "feat/login",
+              "limitedUntil": null,
+              "activity": null,
+              "wake": null,
+              "checks": null,
+              "review": null,
+              "note": null,
+              "noteAt": null,
+              "kept": false,
+              "session": null,
+              "pane": null,
+              "pr": { "number": 87, "state": "open", "waiting": null, "url": "https://github.com/o/r/pull/87" },
+              "ticket": { "identifier": "ENG-12", "title": "Log in", "url": null }
+            }
+          ],
+          "ciHistory": [],
+          "ticketState": null,
+          "project": null,
+          "ticket": { "identifier": "ENG-12", "title": "Log in", "url": null }
+        }
+      ]
+    }
+  ],
+  "decided": 0,
+  "decidedItems": [],
+  "sources": [],
+  "reviews": 0,
+  "reviewDetails": {
+    "off": null,
+    "more": 0,
+    "error": null,
+    "watched": [],
+    "watchers": [],
+    "requestsMore": 0,
+    "requests": null,
+    "records": []
+  },
+  "others": [],
+  "agents": [],
+  "brief": null
+}

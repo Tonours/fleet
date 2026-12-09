@@ -4,6 +4,7 @@ import { appHome, closeOverlay, exec, keys, layout, nextCommand, notify, openOve
 // Newer app functions, read only when the running app has them.
 import * as herdr from "herdr";
 
+const BOARD_VERSION = 1;
 const POLL_MS = 5000;
 const READ_MS = 2500;
 const RESERVATION_MS = 3000;
@@ -19,6 +20,8 @@ const TEXT = {
   others: (count) => plural(count, "autre"),
   calm: (count) => plural(count, "thread actif", "threads actifs"),
   unread: "fleet illisible",
+  format: "fleet et le mod ne lisent pas le même format de board : mets l'un des deux à jour",
+  formatBar: "fleet ≠ mod : format",
   stale: "fleet pas à jour",
   tabs: { yours: "À toi", prs: "PR", work: "Chantiers" },
   empty: "Rien ne t'attend.",
@@ -371,8 +374,12 @@ export default class Fleet extends View {
         const result = await this.readBoard(cx);
         if (!result) return;
         nextPoll = result.startedAt + POLL_MS;
-        const { raw } = result;
-        const data = JSON.parse(raw);
+        let { raw } = result;
+        let data = JSON.parse(raw);
+        if (data.ok === true && data.version !== BOARD_VERSION) {
+          data = { ok: false, error: "format", detail: `board version ${data.version ?? "absent"}, the mod reads ${BOARD_VERSION}` };
+          raw = JSON.stringify(data);
+        }
         good = data.ok === true;
         if (!good) {
           changed = this.failed(raw, data) || changed;
@@ -420,9 +427,9 @@ export default class Fleet extends View {
     }
   }
 
-  /** Keep the last successful fetch; a failure shows only before one. */
+  /** Keep the last successful fetch; a failure shows only before one, a format mismatch always. */
   failed(raw, data) {
-    if (this.data?.ok || raw === this.raw) return false;
+    if ((this.data?.ok && data.error !== "format") || raw === this.raw) return false;
     this.raw = raw;
     this.data = data;
     return true;
@@ -673,7 +680,7 @@ export default class Fleet extends View {
 
   bar(t) {
     const unread = this.loaded && !this.data?.ok;
-    const { hot, text } = unread ? { hot: false, text: TEXT.unread } : this.data ? barText(this.data) : { hot: false, text: "fleet" };
+    const { hot, text } = unread ? { hot: false, text: this.data?.error === "format" ? TEXT.formatBar : TEXT.unread } : this.data ? barText(this.data) : { hot: false, text: "fleet" };
     return this.press(h_flex().id("bar"), t, text, () => run("mod.open", { name: "fleet" }))
       .track_focus(this.handle)
       .size_full()
@@ -1019,7 +1026,7 @@ export default class Fleet extends View {
       work: activeThreads(data),
     } : {};
     const query = this.search.value().trim().toLowerCase();
-    const rows = data ? tabs[this.tab].call(this, t, data, query) : this.loaded ? [div().pt(60).text_color(t.blocked).child(TEXT.unread)] : [];
+    const rows = data ? tabs[this.tab].call(this, t, data, query) : this.loaded ? [div().pt(60).text_color(t.blocked).child(this.data?.error === "format" ? TEXT.format : TEXT.unread)] : [];
     const body = query && data && !rows.length ? [div().id("no-match").pt(60).text_color(t.muted).child(TEXT.noMatch)] : rows;
     return v_flex()
       .id("window")

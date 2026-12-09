@@ -66,7 +66,7 @@ Anything with an effect is a proposal: a pending record with its exact arguments
 | `fleet.project` | `fleet project add` from the interlocutor, a specialist or a coordinator | Writes a project file and restarts. |
 | `fleet.config` | `fleet config put` or `remove` from the interlocutor, a specialist or a coordinator | Changes a configuration file and restarts. |
 
-The three tools above are applied by the daemon at approval: it writes, then records the proposal `done` (`fleet settle` refuses them; a crash in between leaves it pending). They do not go through the effect executor below. No other effect tool ships: `fleet propose` refuses a `fleet.*` name (`tool <tool> is reserved`) and any other tool (`<agent> has no effect tool <tool>`). Credentials stay in the daemon ([ADR 0004](adr/0004-effects-gated-by-proposals-credentials-in-daemon.md)).
+The three tools above are applied by the daemon at approval: a memory line commits with its approval in one transaction; `fleet.project` and `fleet.config` write the file, then record the proposal `done` (a crash in between leaves it pending). `fleet settle` refuses all three. They do not go through the effect executor below. No other effect tool ships: `fleet propose` refuses a `fleet.*` name (`tool <tool> is reserved`) and any other tool (`<agent> has no effect tool <tool>`). Credentials stay in the daemon ([ADR 0004](adr/0004-effects-gated-by-proposals-credentials-in-daemon.md)).
 
 ### At most once
 

@@ -22,7 +22,7 @@ fleet is a daemon that runs agents and task threads for you on one Mac. The stat
 
 ## The daemon
 
-One daemon runs per Mac, as the launchd agent `com.tonours.fleet`. It loads the configuration folder at start. A compatible project change (`fleet config put`, `fleet project add`) is reloaded in place; any other change made by `fleet config put` restarts it, and a hand edit needs `fleet restart`. It owns `fleet.sqlite` and serves the Unix socket `fleet.sock`. The `fleet` command and every session talk to that socket. Panes are driven through the runtime adapter that `fleet.toml` selects (`runtime`: the herdr CLI or `hc`, [herdr-core](hc.md)).
+One daemon runs per Mac, as the launchd agent `com.tonours.fleet`. It loads the configuration folder at start. A compatible project change (`fleet config put`, `fleet project add`) is reloaded in place; any other change made by `fleet config put` asks for a restart, and a hand edit needs `fleet restart`. A write reports `reloaded`, `unchanged`, `restarting` or the reason it could not take effect. It owns `fleet.sqlite` and serves the Unix socket `fleet.sock`. The `fleet` command and every session talk to that socket. Panes are driven through the runtime adapter that `fleet.toml` selects (`runtime`: the herdr CLI or `hc`, [herdr-core](hc.md)).
 
 Sessions are disposable, because the state lives in the daemon ([ADR 0001](adr/0001-daemon-owns-state-sessions-are-disposable.md)). Models run for your messages, scheduled ticks and work events ([ADR 0003](adr/0003-models-woken-only-by-owner-tick-or-own-work.md)). Pending decisions, Linear triage, reviews and a brief synthesis can start one-shot runs without your next message. A sleeping thread has no session and uses no tokens.
 

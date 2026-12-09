@@ -25,7 +25,7 @@ Every command, grouped by who may run it, with its flags and rules. `docs/cli.md
   - `--thread <thread>`, `--event <id>`: source receipts, recipient asks and session references within your scope;
   - `--memory`: your memory, whole (a thread's first message carries only the newest 8 KiB).
 - `fleet ask-result <ask-id>`: an ask's status and answer. Read it before relaying an answer; a stored answer is not a relayed one.
-- `fleet thread cost <thread>`: tokens a thread used (by id), per session, stage and profile, from the harness transcripts, with a `complete`, `partial` or `missing` status.
+- `fleet thread cost <thread>` (the owner, the interlocutor or a controller of the thread; any other caller is refused): tokens a thread used (by id), per session, stage and profile, from the harness transcripts, with a `complete`, `partial` or `missing` status.
 - `fleet queue`: queued starts, one line each (id, queue, state, `<project>/<slug>`, the thread holding the slot or the error). No task text.
 
 ## Owner and interlocutor: owner-wide state
@@ -112,7 +112,7 @@ Accepted from the owner's shell, any open session of `chief-of-staff` (exchange 
 Owner's terminal only, outside every Fleet pane; every model session is refused:
 
 - `fleet run --thread <thread> [--resource <name>] -- <command> [args...]`: run a long command as a daemon child of a working, blocked or sleeping thread; prints `{ job, log }` and wakes the thread with the exit code and the last 10 log lines. The cwd stays inside the thread's folder; a three-hour job is killed. `--resource` serializes jobs that share a bench or a device across threads (`queued` counts the jobs ahead).
-- `fleet schedule edit <id> --revision=<sha256> --changes=<json>`: only the fields the owner asked for; reopen after a conflict or an uncertain save. The daemon refuses any caller but the OS owner (`only the owner can edit schedules`).
+- `fleet schedule edit <id> --revision=<sha256> --changes=<json>`: only the fields the owner asked for; reopen after a conflict or an uncertain save. The daemon refuses any caller but the OS owner (`owner action refused: ...` from the socket, `only the owner can edit schedules` from the handler).
 - `fleet automation acknowledge <event>`: release a `verify-needed` hold once the owner checked the outcome; any other caller gets `only the OS owner can acknowledge an automation`.
 - `fleet mode <name> [--force]`: switch the daemon's launch defaults to that mode's profiles and homes, then restart it; open panes move at their next wake or rotation. Refused while one-shots run, unless `--force`.
 

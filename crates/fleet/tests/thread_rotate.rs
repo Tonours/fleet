@@ -1100,7 +1100,10 @@ fn logs_an_unreadable_context_size_once_per_cause_and_changes_nothing_else() {
         t.sweep().await;
         *t.size_error.borrow_mut() = Some(CallError::other("reader: task 9 panicked"));
         t.sweep().await;
-        assert_eq!(t.log(), vec!["thread t1: context size unreadable: reader: task 7 panicked"]);
+        assert_eq!(
+            t.log(),
+            vec!["thread t1: context size unreadable: reader: task 7 panicked"]
+        );
         assert!(t.texts().is_empty());
         *t.size_error.borrow_mut() = Some(CallError::other("disk full"));
         t.sweep().await;

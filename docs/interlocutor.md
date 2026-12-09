@@ -151,6 +151,8 @@ A due exchange rotates only when all of these hold:
 
 Otherwise the pane's row in `fleet topo` ends with `↻ pending (<reason>; <guard>)`, for example `the input box is not empty`, and you rotate it yourself with `fleet fresh`. A failed rotation shows `rotation failed: <error>` there and retries at the next check.
 
+When the Chief runs under a named profile and its configured profile (or merged Claude settings) no longer matches the one the pane launched with, `fleet topo` shows `↻ pending (its configured profile changed; the next rotation relaunches it with that profile)` and the log says so once. The pane keeps running until a rotation is due, whether over the limit, cold or `fleet fresh`. That rotation ends the pane and starts a new one with the configured profile, carrying the terminal tail.
+
 An oversized Claude Chief can prepare its continuation after 60 seconds of quiet,
 with every guard above still required. The daemon asks it to write
 `<exchange>/.fleet-resume.md` with a unique session/attempt marker and current

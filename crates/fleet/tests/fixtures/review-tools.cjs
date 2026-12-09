@@ -46,6 +46,15 @@ function sessionRefused() {
 	});
 }
 
+// Name resolution needs the system resolver socket: the sandbox must leave it open.
+function resolverReachable() {
+	return new Promise((resolve) => {
+		const socket = connect("/private/var/run/mDNSResponder");
+		socket.on("error", () => resolve(false));
+		socket.on("connect", () => { socket.destroy(); resolve(true); });
+	});
+}
+
 async function main() {
 	const enabled = tools();
 	let read = "denied";
@@ -64,6 +73,7 @@ async function main() {
 		placed: prompt.includes("a detached checkout of exactly that head"),
 		sawDiff: prompt.includes("diff-only marker") || prompt.includes("checkout diff marker"),
 		socketRefused: await sessionRefused(),
+		resolverReachable: await resolverReachable(),
 		githubEnv: Boolean(process.env.GH_TOKEN || process.env.GITHUB_TOKEN),
 		fleetEnv: Boolean(process.env.FLEET_SOCKET || process.env.FLEET_SESSION_ID),
 		extension: argv.includes("-e") || argv.includes("--extension"),

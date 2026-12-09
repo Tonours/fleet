@@ -242,7 +242,7 @@ fn a_config_without_the_trust_field_reads_every_repository_as_untrusted() {
     let tmp = temp_dir();
     let root = real(tmp.path());
     let repo = root.join("repo");
-    fs::create_dir(&repo).expect("mkdir");
+    fs::create_dir_all(repo.join(".git")).expect("mkdir");
     let renamed = json!({ text(&repo): { "trustAccepted": true, "allowedTools": [] } });
     let (file, _keep) = config(renamed, 0);
     let reader = create_trust_reader(&file);
@@ -259,6 +259,11 @@ fn the_installed_claude_config_still_carries_the_trust_field() {
     let Some(path) = std::env::var_os("FLEET_CLAUDE_JSON_CANARY") else {
         return;
     };
+    let info = fs::metadata(&path).expect("stat the canary config");
+    assert!(
+        info.is_file() && info.len() <= 16 * 1024 * 1024,
+        "the canary config is not a regular file under the reader's 16 MiB limit"
+    );
     let config: Value =
         serde_json::from_slice(&fs::read(&path).expect("read the canary config")).expect("json");
     let projects = config["projects"].as_object().expect("`projects` object");

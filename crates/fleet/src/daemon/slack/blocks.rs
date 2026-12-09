@@ -19,6 +19,16 @@ pub const BUTTON_MAX: usize = 75;
 pub const FALLBACK_MAX: usize = 150;
 /// Sections a question or a proposal may use before it is cut or too large.
 const SECTIONS_MAX: usize = 4;
+/// Characters of a question's text shown in Slack. Slack answers
+/// `msg_blocks_too_long` once a message holds too much text in total, well
+/// below the 50-block and 3000-char limits (reported near 12k characters, not
+/// documented), so each field of a question is capped to keep the sum under
+/// 10k.
+pub const QUESTION_TEXT_MAX: usize = 4000;
+/// Characters of a question's escalation or recommended text shown in Slack.
+pub const QUESTION_NOTE_MAX: usize = 1000;
+/// Characters of one option label shown in the list (the input allows 200).
+const OPTION_LABEL_MAX: usize = 200;
 /// Buttons an `actions` block may hold.
 const ACTIONS_MAX: usize = 25;
 
@@ -31,36 +41,77 @@ pub const WORDS_CALLBACK: &str = "answer_words";
 pub const WORDS_BLOCK: &str = "answer";
 pub const WORDS_INPUT: &str = "text";
 
+/// `text` redacted until another pass changes nothing: a cut can expose a new
+/// word boundary, and every section redacts its text once more.
+fn settled(text: &str) -> String {
+    let mut out = redact(text).into_owned();
+    for _ in 0..3 {
+        let again = redact(&out);
+        if again == out {
+            break;
+        }
+        out = again.into_owned();
+    }
+    out
+}
+
 /// Splits `text` into parts of at most `max` chars, on char boundaries and
 /// after a newline when the part holds one.
 pub fn split_text(text: &str, max: usize) -> Vec<String> {
-    let text = redact(text);
+    let text = settled(text);
     let mut parts = Vec::new();
     let mut rest = &*text;
     while !rest.is_empty() {
-        let Some((end, _)) = rest.char_indices().nth(max) else {
-            parts.push(rest.to_string());
-            break;
+        let mut cut = match rest.char_indices().nth(max) {
+            Some((end, _)) => rest[..end].rfind('\n').map_or(end, |newline| newline + 1),
+            None => rest.len(),
         };
-        let cut = match rest[..end].rfind('\n') {
-            Some(newline) => newline + 1,
-            None => end,
-        };
+        // Sections redact their text again: a part must not grow past `max`.
+        while cut > 0 && settled(&rest[..cut]).chars().count() > max {
+            cut = rest[..cut]
+                .char_indices()
+                .next_back()
+                .map_or(0, |(at, _)| at);
+        }
+        if cut == 0 {
+            cut = rest.chars().next().map_or(0, char::len_utf8);
+        }
         parts.push(rest[..cut].to_string());
         rest = &rest[cut..];
     }
     parts
 }
 
-/// `text` on one line, at most `max` chars, ending in `…` when cut.
+/// `text` (already redacted) cut to at most `max` chars, ending in `marker`.
+/// The cut backs off until redacting it again changes nothing, so a cut inside
+/// a secret's value drops the whole `key=` rather than leaving `key=` and the
+/// marker for the next pass to mask.
+fn stable_cut(text: &str, max: usize, marker: &str) -> String {
+    let room = max.saturating_sub(marker.chars().count());
+    let mut end = text
+        .char_indices()
+        .nth(room)
+        .map_or(text.len(), |(at, _)| at);
+    loop {
+        let cut = format!("{}{marker}", &text[..end]);
+        if end == 0 || (cut.chars().count() <= max && redact(&cut) == cut.as_str()) {
+            return cut;
+        }
+        end = text[..end]
+            .char_indices()
+            .next_back()
+            .map_or(0, |(at, _)| at);
+    }
+}
+
+/// `text` on one line, at most `max` chars, ending in `…` when cut, and
+/// unchanged by the redaction a sent text goes through.
 pub(super) fn flat(text: &str, max: usize) -> String {
-    let line = clean(&redact(text));
+    let line = clean(&settled(text));
     if line.chars().count() <= max {
         return line;
     }
-    let mut cut: String = line.chars().take(max.saturating_sub(1)).collect();
-    cut.push('…');
-    cut
+    stable_cut(&line, max, "…")
 }
 
 pub(super) fn plain(text: &str) -> Value {
@@ -187,19 +238,26 @@ fn option_label<'a>(options: &'a [QuestionOption], key: &'a str) -> &'a str {
         .map_or(key, |option| option.label.as_str())
 }
 
-fn question_body(question: &QuestionRecord) -> Vec<Value> {
-    let mut blocks = vec![header("Question for you")];
-    let mut body = sections(&question.text);
-    if body.len() > SECTIONS_MAX {
-        body.truncate(SECTIONS_MAX);
-        body.extend(sections(&format!(
-            "Cut here: read the full question in `fleet control` or with `fleet context --question {}`.",
-            question.id
-        )));
+/// `text` redacted, and cut to `max` chars ending in `…` when longer, with
+/// whether it was cut. Redacting the cut again changes nothing.
+fn clipped(text: &str, max: usize) -> (String, bool) {
+    let text = settled(text);
+    if text.chars().count() <= max {
+        return (text, false);
     }
-    blocks.extend(body);
+    (stable_cut(&text, max, "…"), true)
+}
+
+fn question_body(question: &QuestionRecord) -> Vec<Value> {
+    let mut cut = false;
+    let mut blocks = vec![header("Question for you")];
+    let (body, text_cut) = clipped(&question.text, QUESTION_TEXT_MAX);
+    cut |= text_cut;
+    blocks.extend(sections(&body));
     if let Some(escalation) = question.escalation.as_deref().filter(|e| !e.is_empty()) {
-        blocks.extend(labeled("Why you:", escalation));
+        let (note, note_cut) = clipped(escalation, QUESTION_NOTE_MAX);
+        cut |= note_cut;
+        blocks.extend(labeled("Why you:", &note));
     }
     if let Some(key) = &question.recommended {
         let number = question
@@ -207,16 +265,23 @@ fn question_body(question: &QuestionRecord) -> Vec<Value> {
             .iter()
             .position(|option| &option.key == key)
             .map_or(String::new(), |index| format!("{}. ", index + 1));
-        let label = option_label(&question.options, key);
+        let (label, label_cut) = clipped(option_label(&question.options, key), OPTION_LABEL_MAX);
+        cut |= label_cut;
         blocks.extend(labeled("Recommended:", &format!("{number}{label}")));
     }
     if let Some(advice) = &question.recommended_text {
-        blocks.extend(labeled("Recommended:", advice));
+        let (note, note_cut) = clipped(advice, QUESTION_NOTE_MAX);
+        cut |= note_cut;
+        blocks.extend(labeled("Recommended:", &note));
     }
     let labels: Vec<String> = question
         .options
         .iter()
-        .map(|option| option.label.clone())
+        .map(|option| {
+            let (label, label_cut) = clipped(&option.label, OPTION_LABEL_MAX);
+            cut |= label_cut;
+            label
+        })
         .filter(|label| !label.is_empty())
         .collect();
     if !labels.is_empty() {
@@ -224,6 +289,12 @@ fn question_body(question: &QuestionRecord) -> Vec<Value> {
             "ordered",
             labels.iter().map(|label| vec![text(label)]).collect(),
         ));
+    }
+    if cut {
+        blocks.extend(sections(&format!(
+            "Cut here: read the full question with `fleet context --question {}`.",
+            question.id
+        )));
     }
     blocks
 }
@@ -855,6 +926,7 @@ pub fn closed_question_message(question: &QuestionRecord) -> Value {
                 (None, None) => "",
             };
             let who = question.answered_by.as_deref().unwrap_or("unknown");
+            let (what, _) = clipped(what, QUESTION_NOTE_MAX);
             format!("Answered: {what} · by {who}")
         }
         _ => "Withdrawn".to_string(),

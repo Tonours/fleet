@@ -474,7 +474,10 @@ pub fn hook_refusal(input: &str, allow: Option<&[String]>) -> Option<HookRefusal
     let polls = match tool {
         "CronCreate" => {
             let text = input["tool_input"].to_string();
-            let text = text.replace("\\n", " ").replace("\\t", " ").replace("\\r", " ");
+            let text = text
+                .replace("\\n", " ")
+                .replace("\\t", " ")
+                .replace("\\r", " ");
             SCHEDULED_PR.is_match(&text)
         }
         "Monitor" => PR_POLL.is_match(command) || WATCH.is_match(command),

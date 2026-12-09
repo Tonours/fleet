@@ -4355,7 +4355,8 @@ fn a_pi_thread_loads_the_fleet_guard_that_blocks_ci_polls() {
             );
             String::from_utf8_lossy(&output.stdout).trim().to_string()
         };
-        let blocked: Value = serde_json::from_str(&decide("gh pr checks 12 --watch")).expect("json");
+        let blocked: Value =
+            serde_json::from_str(&decide("gh pr checks 12 --watch")).expect("json");
         assert_eq!(blocked["block"], json!(true), "{blocked}");
         assert!(
             blocked["reason"]

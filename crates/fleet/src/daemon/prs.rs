@@ -2736,6 +2736,11 @@ impl Prs {
                 let guard =
                     SpecialistStart::for_event(&current, owner.tick.as_deref(), &agent, &checkouts);
                 let status = guard.status(self.storage(), true).map_err(refused)?;
+                if status == Followup::Busy {
+                    // A worker took the branch while the conflict was being read:
+                    // wait for it, as for a branch held before the read.
+                    return Err(DispatchError::Deferred(status.fact().into()));
+                }
                 if status != Followup::Missing {
                     return Err(DispatchError::Refused(status.fact().into()));
                 }
@@ -2821,6 +2826,12 @@ impl Prs {
             _ => (self.deps.start_thread)(params, guard).await,
         };
         let thread = match started {
+            // Admission found a worker on the branch after the preflight above.
+            Err(DispatchError::Refused(why))
+                if event.kind == EventKind::Conflict && why == Followup::Busy.fact() =>
+            {
+                return Err(DispatchError::Deferred(why));
+            }
             // A thread that took the branch during the start is waited on, as above.
             Err(DispatchError::Refused(why))
                 if event.kind == EventKind::Conflict

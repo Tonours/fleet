@@ -1037,24 +1037,50 @@ fn refuses_malformed_markdown_files() {
     );
 }
 
-// it: refuses non-Markdown entries and agents/ as a file
+// it: skips stray non-Markdown entries on disk and still refuses a malformed Markdown file
 #[test]
-fn refuses_non_markdown_entries_and_agents_as_a_file() {
+fn skips_stray_non_markdown_entries_and_refuses_a_malformed_markdown_file() {
     let fleet = write_fleet(FleetFixture {
-        agents: files(&[("calc.txt", "x")]),
+        agents: files(&[("calc.md", &calc()), ("calc.md~", "x"), ("calc.txt", "x")]),
         ..FleetFixture::default()
     });
     let config_dir = fleet.config_dir();
     fs::create_dir(config_dir.join("agents").join("nested")).unwrap();
-    fs::write(config_dir.join("projects"), "not a directory").unwrap();
+    fs::create_dir(config_dir.join("agents").join("old.md")).unwrap();
+    let config = loaded(load_config_dir(&config_dir));
+    assert_eq!(config.agents.len(), 1);
+    std::os::unix::fs::symlink("gone", config_dir.join("agents").join("dangling.txt")).unwrap();
+    assert_eq!(loaded(load_config_dir(&config_dir)).agents.len(), 1);
+    fs::write(config_dir.join("agents").join("review.MD"), "x").unwrap();
+    expect_refused(&config_dir, &["agents/review.MD: only Markdown files"]);
+    fs::remove_file(config_dir.join("agents").join("review.MD")).unwrap();
+    fs::write(
+        config_dir.join("agents").join("broken.md"),
+        "no frontmatter",
+    )
+    .unwrap();
     expect_refused(
         &config_dir,
-        &[
-            "agents/calc.txt: only Markdown files",
-            "agents/nested: only Markdown files",
-            "projects: must be a directory",
-        ],
+        &["agents/broken.md: must start with a --- line"],
     );
+}
+
+// it: refuses a staged non-Markdown file and projects/ as a file
+#[test]
+fn refuses_a_staged_non_markdown_file_and_projects_as_a_file() {
+    let fleet = write_fleet(FleetFixture::default());
+    let config_dir = fleet.config_dir();
+    let mut overlay = Overlay::new();
+    overlay.insert("agents/calc.txt".to_string(), Some("x".to_string()));
+    let errors = load_config_in(&config_dir, &overlay, None).unwrap_err();
+    assert!(
+        errors
+            .iter()
+            .any(|error| error.contains("agents/calc.txt: only Markdown files")),
+        "{errors:?}"
+    );
+    fs::write(config_dir.join("projects"), "not a directory").unwrap();
+    expect_refused(&config_dir, &["projects: must be a directory"]);
 }
 
 // it: reports an unreadable file by name

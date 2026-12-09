@@ -57,8 +57,11 @@ pub fn hc_tested_range() -> String {
 pub fn hc_newer_than_tested(version: &str) -> bool {
     HC_TESTED
         .captures(version)
-        .and_then(|found| found[1].parse::<u64>().ok())
-        .is_some_and(|patch| patch > HC_NEWEST_TESTED_PATCH)
+        .is_some_and(|found| {
+            found[1]
+                .parse::<u64>()
+                .map_or(true, |patch| patch > HC_NEWEST_TESTED_PATCH)
+        })
 }
 
 #[derive(Debug, Clone, Default)]

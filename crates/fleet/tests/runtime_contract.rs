@@ -886,7 +886,7 @@ async fn lists_an_older_workspace_by_its_oldest_terminal_on_hc() {
 
 // it: an hc client takes the tested range, warns on a newer 0.1 patch and refuses the rest
 #[test]
-fn an_hc_client_takes_only_the_tested_hc_series() {
+fn an_hc_client_takes_the_tested_range_and_refuses_other_series() {
     let herdr: Rc<dyn PaneRuntime> = Rc::new(create_hc(HcOptions::default()));
     assert_eq!(herdr.untested_version("0.1.0"), None);
     assert_eq!(herdr.untested_version("0.1.17"), None);
@@ -894,6 +894,7 @@ fn an_hc_client_takes_only_the_tested_hc_series() {
     assert_eq!(herdr.untested_version("0.1.18"), None);
     assert!(hc_newer_than_tested("0.1.18"));
     assert!(hc_newer_than_tested("0.1.200"));
+    assert!(hc_newer_than_tested("0.1.99999999999999999999999"));
     assert_eq!(
         herdr.untested_version("0.2.0").as_deref(),
         Some("hc 0.2.0 is outside the tested range 0.1.0 to 0.1.17")

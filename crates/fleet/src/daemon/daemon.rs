@@ -4260,7 +4260,9 @@ pub async fn start_daemon(options: DaemonOptions) -> Result<Daemon, StartupError
                         log(&format!("storage: pruned {}", counts.join(", ")));
                     }
                 }
-                Err(error) => log(&format!("storage: prune failed, retry next period: {error}")),
+                Err(error) => log(&format!(
+                    "storage: prune failed, retry next period: {error}"
+                )),
             },
         )
     };

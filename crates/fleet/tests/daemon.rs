@@ -274,7 +274,9 @@ fn a_failed_prune_is_logged_and_the_next_period_prunes() {
         raw.execute_batch("DROP TRIGGER block_prune").unwrap();
         let pruned = || {
             let left: i64 = raw
-                .query_row("SELECT count(*) FROM journal WHERE kind = 'k'", [], |row| row.get(0))
+                .query_row("SELECT count(*) FROM journal WHERE kind = 'k'", [], |row| {
+                    row.get(0)
+                })
                 .unwrap();
             left == 0
         };

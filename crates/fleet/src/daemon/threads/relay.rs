@@ -31,6 +31,9 @@ const MAX_GOAL_BYTES: usize = 4 * 1024;
 const ADVERSARY_MS: i64 = 20 * 60 * 1000;
 /// Adversary runs per relay before the owner is asked to pass or stop.
 pub(crate) const RUN_CAP: i64 = 6;
+/// Consecutive failed adversary runs (crash, timeout, spawn error) before the
+/// owner is asked to retry, pass or stop. A failure spends no run.
+const FAIL_CAP: i64 = 3;
 /// Contests per owner decision before the owner is asked to pass.
 const CONTEST_CAP: i64 = 2;
 /// Hand-backs before the owner is asked to continue or stop.
@@ -45,6 +48,9 @@ enum Ask {
     Contested,
     /// The run cap is reached: `pass` or `stop`.
     Runs,
+    /// The adversary failed [`FAIL_CAP`] times in a row: `retry`, `pass` or
+    /// `stop`.
+    Failed,
     /// The implementer challenged the plan past the return cap: `continue`
     /// or `stop`.
     Returns,
@@ -266,6 +272,11 @@ impl Threads {
         if relay.print.as_deref() == Some(print.as_str()) {
             return Ok(());
         }
+        if self.adversary_failures(&thread.id).0 >= FAIL_CAP {
+            let mut next = relay.clone();
+            next.print = Some(print);
+            return self.relay_ask(thread, next, RelayPhase::Planning, Ask::Failed);
+        }
         if relay.runs >= RUN_CAP {
             let mut next = relay.clone();
             next.print = Some(print);
@@ -293,7 +304,6 @@ impl Threads {
         next.adversary_family = Some(own);
         next.verdict = None;
         next.findings = None;
-        next.runs += 1;
         if !self.storage.put_relay(&next, RelayPhase::Planning)? {
             return Ok(());
         }
@@ -301,7 +311,7 @@ impl Threads {
         self.log(&format!(
             "thread {id} relay: plan adversary {adversary} judges plan {} (run {} of {RUN_CAP})",
             &print[..12],
-            next.runs
+            next.runs + 1
         ));
         let request = OneShotRequest {
             label: SessionLabel {
@@ -341,7 +351,11 @@ impl Threads {
                         .error
                         .unwrap_or_else(|| outcome_name(result.outcome).to_string()),
                 ),
-                Ok(DaemonOneShotResult::Paused) => ("failed", "the fleet paused".to_string()),
+                // No process ran: nothing to store, no failure to count.
+                Ok(DaemonOneShotResult::Paused) => {
+                    this.relay_runs.borrow_mut().remove(&attempt);
+                    return;
+                }
                 Err(error) => ("failed", error.message().to_string()),
             };
             let (verdict, findings) = this.keep_whole(&id, &dir, &attempt, verdict, findings);
@@ -394,9 +408,10 @@ impl Threads {
     async fn relay_judge(
         self: &Rc<Self>,
         thread: &ThreadRecord,
-        relay: &RelayRecord,
+        stored: &RelayRecord,
     ) -> CallResult<()> {
-        let Some(verdict) = relay.verdict.as_deref() else {
+        let Some(verdict) = stored.verdict.as_deref() else {
+            let relay = stored;
             let running = relay
                 .attempt
                 .as_ref()
@@ -406,6 +421,31 @@ impl Threads {
             }
             return Ok(());
         };
+        let findings = stored.findings.clone().unwrap_or_default();
+        // Only a verdict spends a run, whether or not its plan is still the
+        // READY one: a failed run (crash, timeout, spawn error, a contest
+        // with no findings) is no verdict and ends the failure streak only
+        // when a verdict follows.
+        let judged = match verdict {
+            "approve" => true,
+            "contest" => Kept::of(&thread.dir, stored.attempt.as_deref(), &findings).is_some(),
+            _ => false,
+        };
+        let mut charged = stored.clone();
+        if judged {
+            charged.runs += 1;
+            self.relay_failures.borrow_mut().remove(&thread.id);
+        }
+        let relay = &charged;
+        // A failure replans whatever the plan became meanwhile.
+        if verdict != "approve" && !judged {
+            let cause = if verdict == "contest" {
+                "it contested with no findings".to_string()
+            } else {
+                short(&findings)
+            };
+            return self.relay_failed(&thread.id, relay, &cause);
+        }
         let print = ready_plan(&thread.dir).map(|(_, print)| print);
         if print != relay.print {
             return self.relay_replan(relay, "the plan changed under review");
@@ -413,7 +453,6 @@ impl Threads {
         if !independent(relay, &relay.authors) {
             return self.relay_replan(relay, "an author joined the plan adversary's family");
         }
-        let findings = relay.findings.clone().unwrap_or_default();
         let auto = self.auto_go(&thread.project);
         if verdict == "approve" {
             if !auto {
@@ -422,19 +461,6 @@ impl Threads {
             return self
                 .relay_implement(thread, relay, Gate::Passed, RelayPhase::Judging)
                 .await;
-        }
-        if verdict != "contest" {
-            return self.relay_replan(
-                relay,
-                &format!("the plan adversary failed: {}", short(&findings)),
-            );
-        }
-        // A contest with nothing to weigh, also one an older daemon stored.
-        if Kept::of(&thread.dir, relay.attempt.as_deref(), &findings).is_none() {
-            return self.relay_replan(
-                relay,
-                "the plan adversary failed: it contested with no findings",
-            );
         }
         let mut next = relay.clone();
         next.contests += 1;
@@ -455,6 +481,37 @@ impl Threads {
             ));
         }
         Ok(())
+    }
+
+    /// The consecutive failed adversary runs of `thread` and the last cause.
+    fn adversary_failures(&self, thread: &str) -> (i64, String) {
+        self.relay_failures
+            .borrow()
+            .get(thread)
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    /// A failed adversary run is no verdict and spent no run: the cause is
+    /// kept for the owner's question, and the plan is judged again until
+    /// [`FAIL_CAP`] failures in a row ask the owner.
+    fn relay_failed(&self, thread: &str, relay: &RelayRecord, cause: &str) -> CallResult<()> {
+        let cause = if cause.is_empty() {
+            "the adversary gave no error text"
+        } else {
+            cause
+        };
+        let failures = {
+            let mut failures = self.relay_failures.borrow_mut();
+            let entry = failures.entry(thread.to_string()).or_default();
+            entry.0 += 1;
+            entry.1 = cause.to_string();
+            entry.0
+        };
+        self.relay_replan(
+            relay,
+            &format!("the plan adversary failed ({failures} of {FAIL_CAP}): {cause}"),
+        )
     }
 
     /// Whether `project`'s `relay.go` hands an approved plan over without
@@ -526,6 +583,16 @@ impl Threads {
                 ),
                 &["pass", "stop"][..],
             ),
+            Ask::Failed => {
+                let (failures, cause) = self.adversary_failures(id);
+                (
+                    format!("{CHAIN}failed:{failures}"),
+                    format!(
+                        "Relay of thread {label}: the plan adversary failed {failures} times in a row, with no verdict. Last error: {cause}. Fix its cause, then answer retry to judge the READY plan again. Answer pass to hand it over to profile {implement} without an adversary, or stop to end the relay."
+                    ),
+                    &["retry", "pass", "stop"][..],
+                )
+            }
             Ask::Returns => (
                 format!("{CHAIN}returns:{}", next.returns),
                 format!(
@@ -677,6 +744,7 @@ impl Threads {
             .unwrap_or_default();
         let go = chain.starts_with(&format!("{CHAIN}go:"));
         let returns = chain.starts_with(&format!("{CHAIN}returns:"));
+        let failed = chain.starts_with(&format!("{CHAIN}failed:"));
         let print = ready_plan(&thread.dir).map(|(_, print)| print);
         let outgrown = if returns {
             None
@@ -697,7 +765,9 @@ impl Threads {
             }
             return Ok(());
         };
+        self.relay_failures.borrow_mut().remove(&thread.id);
         match answer.key.as_deref() {
+            Some("retry") if failed => self.relay_replan(relay, "the owner asked to retry"),
             Some("continue") if returns => self.relay_hand_back(thread, relay, false).await,
             Some("go" | "pass") if !returns => {
                 if let Some(why) = outgrown {
@@ -732,6 +802,7 @@ impl Threads {
                 next.phase = RelayPhase::Amending;
                 next.question = None;
                 next.contests = 0;
+                next.runs = 0;
                 next.message = Some(message(
                     answer.text.as_deref().unwrap_or_default(),
                     CHANGE_CLOSING,
@@ -925,6 +996,7 @@ impl Threads {
             row.question = None;
             row.message = None;
             row.contests = 0;
+            row.runs = 0;
             match self
                 .storage
                 .relay_hand_over(next, &row, RelayPhase::Implementing)?

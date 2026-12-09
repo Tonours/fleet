@@ -5,7 +5,7 @@ mod support;
 use common::support::run;
 use fleet::config::schema::{HarnessKind, HarnessProfile, ProjectRelay, ProjectSpec, RelayGo};
 use fleet::daemon::daemon::{DaemonOneShotResult, OneShotRequest};
-use fleet::daemon::socket::{CallResult, LocalFuture};
+use fleet::daemon::socket::{CallError, CallResult, LocalFuture};
 use fleet::harness::run::{OneShotOutcome, OneShotResult};
 use fleet::harness::transcripts::ContextSize;
 use fleet::storage::db::{
@@ -514,9 +514,10 @@ fn relays_a_ready_plan_through_the_adversary_and_the_owners_go() {
         assert_eq!(judged.phase, RelayPhase::Judging);
         assert_eq!(judged.adversary.as_deref(), Some("glm"));
         assert_eq!(judged.adversary_family.as_deref(), Some("zai"));
-        assert_eq!(judged.runs, 1);
+        assert_eq!(judged.runs, 0);
         assert_eq!(judged.verdict.as_deref(), Some("approve"));
         t.sweep().await;
+        assert_eq!(t.relay(&id).runs, 1);
         assert_eq!(t.requests.borrow().len(), 1);
         let question = t.question(&id);
         assert_eq!(question.status, QuestionStatus::Open);
@@ -736,15 +737,111 @@ fn types_the_findings_then_asks_the_owner_after_two_contests() {
                 .collect::<Vec<_>>(),
             ["pass", "change", "stop"]
         );
+        assert_eq!(t.relay(&id).runs, 2);
         t.answer(&id, None, Some("Keep the old login too."));
         t.sweep().await;
         assert_eq!(t.relay(&id).phase, RelayPhase::Amending);
         assert_eq!(t.relay(&id).contests, 0);
+        assert_eq!(t.relay(&id).runs, 0);
         t.sweep().await;
         let typed = t.last_typed();
         assert!(typed.starts_with("Keep the old login too."), "{typed}");
         assert!(typed.contains("The owner's change"), "{typed}");
         assert_eq!(t.relay(&id).phase, RelayPhase::Planning);
+    });
+}
+
+/// Fails every adversary run with `error`.
+fn fails_with(t: &T, error: &'static str) {
+    *t.reply.borrow_mut() = Rc::new(move |_: &OneShotRequest| Err(CallError::Other(error.into())));
+}
+
+#[test]
+fn spends_no_run_on_a_failed_adversary_and_asks_the_owner_with_the_cause() {
+    run(async {
+        let t = setup();
+        fails_with(&t, "auth token expired");
+        let id = t.relay_thread().await;
+        t.write_plan(&id, "READY", "Login works.");
+        for _ in 0..6 {
+            t.sweep().await;
+        }
+        assert_eq!(t.requests.borrow().len(), 3);
+        let relay = t.relay(&id);
+        assert_eq!(relay.runs, 0);
+        assert_eq!(relay.phase, RelayPhase::Planning);
+        assert_eq!(relay.question, None);
+        t.sweep().await;
+        let relay = t.relay(&id);
+        assert_eq!(relay.phase, RelayPhase::Asking);
+        assert_eq!(relay.runs, 0);
+        assert_eq!(t.requests.borrow().len(), 3);
+        let question = t.question(&id);
+        assert!(
+            question.text.contains("failed 3 times"),
+            "{}",
+            question.text
+        );
+        assert!(
+            question.text.contains("auth token expired"),
+            "{}",
+            question.text
+        );
+        assert_eq!(
+            question
+                .options
+                .iter()
+                .map(|o| o.key.as_str())
+                .collect::<Vec<_>>(),
+            ["retry", "pass", "stop"]
+        );
+        t.answers("No gap.\n\nverdict: approve");
+        t.answer(&id, Some("retry"), None);
+        t.sweep().await;
+        assert_eq!(t.relay(&id).phase, RelayPhase::Planning);
+        t.sweep().await;
+        t.sweep().await;
+        let relay = t.relay(&id);
+        assert_eq!(relay.phase, RelayPhase::Asking);
+        assert_eq!(relay.runs, 1);
+        assert!(t.question(&id).text.contains("approved"));
+    });
+}
+
+#[test]
+fn counts_only_consecutive_adversary_failures() {
+    run(async {
+        let t = setup();
+        let id = t.relay_thread().await;
+        t.write_plan(&id, "READY", "Login works.");
+        fails_with(&t, "timeout");
+        for _ in 0..4 {
+            t.sweep().await;
+        }
+        assert_eq!(t.requests.borrow().len(), 2);
+        t.answers("No gap.\n\nverdict: approve");
+        t.sweep().await;
+        t.sweep().await;
+        let relay = t.relay(&id);
+        assert_eq!(relay.phase, RelayPhase::Asking);
+        assert_eq!(relay.runs, 1);
+        assert!(t.question(&id).text.contains("approved"));
+        // The approval ended the streak: two more failures ask nothing.
+        t.write_plan(&id, "READY", "Login works, again.");
+        fails_with(&t, "timeout");
+        for _ in 0..12 {
+            if t.requests.borrow().len() >= 5 {
+                break;
+            }
+            t.sweep().await;
+        }
+        for _ in 0..3 {
+            t.sweep().await;
+        }
+        let relay = t.relay(&id);
+        assert_ne!(relay.phase, RelayPhase::Asking);
+        assert_eq!(relay.runs, 1);
+        assert_eq!(relay.question, None);
     });
 }
 
@@ -1586,11 +1683,8 @@ fn fails_a_contest_with_no_findings() {
         assert_ne!(relay.phase, RelayPhase::Implementing);
         assert_eq!(relay.contests, 0);
         assert!(
-            t.env
-                .log()
-                .iter()
-                .any(|line| line
-                    .contains("the plan adversary failed: it contested with no findings")),
+            t.env.log().iter().any(|line| line
+                .contains("the plan adversary failed (1 of 3): it contested with no findings")),
             "{:?}",
             t.env.log()
         );
@@ -1612,11 +1706,8 @@ fn fails_a_contest_with_no_findings_past_the_store_cap() {
         assert_ne!(relay.phase, RelayPhase::Implementing);
         assert_eq!(relay.contests, 0);
         assert!(
-            t.env
-                .log()
-                .iter()
-                .any(|line| line
-                    .contains("the plan adversary failed: it contested with no findings")),
+            t.env.log().iter().any(|line| line
+                .contains("the plan adversary failed (1 of 3): it contested with no findings")),
             "{:?}",
             t.env.log()
         );

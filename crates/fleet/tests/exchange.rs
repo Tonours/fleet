@@ -4635,9 +4635,20 @@ fn a_relaunch_whose_new_pane_fails_to_start_keeps_the_tail_for_the_next_sweep() 
 
         t.stub.start_with.set("started");
         edited.sweep().await;
-        let last = t.prompts().pop().expect("the relaunched pane gets a handoff");
-        assert!(last.text.contains("owner: hello\nchief: hi"), "{}", last.text);
-        assert!(last.text.contains("changed configured profile"), "{}", last.text);
+        let last = t
+            .prompts()
+            .pop()
+            .expect("the relaunched pane gets a handoff");
+        assert!(
+            last.text.contains("owner: hello\nchief: hi"),
+            "{}",
+            last.text
+        );
+        assert!(
+            last.text.contains("changed configured profile"),
+            "{}",
+            last.text
+        );
     });
 }
 

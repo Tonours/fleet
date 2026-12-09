@@ -1,7 +1,9 @@
 # Extends the default gitleaks rules. Allowlists only the redaction test
 # fixtures that the first commit added to crates/fleet/tests/slack.rs: both the
 # commit and the path must match, so a new secret anywhere else, or in a later
-# commit of the same file, is still reported.
+# commit of the same file, is still reported. The split of that file into
+# crates/fleet/tests/slack/ moved the same fixtures, so that directory is
+# allowlisted by path,.
 title = "fleet gitleaks config"
 
 [extend]
@@ -12,3 +14,15 @@ description = "Fictitious tokens in the Slack redaction tests of the first commi
 condition = "AND"
 commits = ["6a319300b0997c8aa3d3b095d29ac71cdda43add"]
 paths = ['''^crates/fleet/tests/slack\.rs$''']
+
+[[allowlists]]
+description = "Fictitious tokens in the Slack test modules split out of slack.rs"
+condition = "AND"
+paths = ['''^crates/fleet/tests/slack/''']
+regexes = [
+  '''^xapp-1-A0123-4567890123-abcdef$''', '''^xapp-1-A0SOCKET-0123456789-abcdef$''',
+  '''^xoxb-123456789012-abcdefghij$''', '''^glpat-abcdefghij0123456789$''',
+  '''^AKIAABCDEFGHIJKLMNOP$''', '''^ASIAABCDEFGHIJKLMNOP$''',
+  '''^sk_live_abcdefghij0123456789$''', '''^rk_test_abcdefghij0123456789$''',
+  '''^-----BEGIN RSA PRIVATE KEY-----";'''
+]

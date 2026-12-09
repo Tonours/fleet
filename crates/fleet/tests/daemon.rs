@@ -268,7 +268,11 @@ fn stop_abandons_a_stuck_step_by_name_and_still_records_a_clean_run() {
         request.prompt = "trap-ready go".into();
         let one_shot = daemon.run_one_shot(request);
         let stop = async {
-            let ready = || read_fake_log(&log).iter().any(|entry| entry["ready"] == true);
+            let ready = || {
+                read_fake_log(&log)
+                    .iter()
+                    .any(|entry| entry["ready"] == true)
+            };
             platform::wait_for(ready, 10_000).await;
             let began = std::time::Instant::now();
             daemon.stop().await.expect("stop");

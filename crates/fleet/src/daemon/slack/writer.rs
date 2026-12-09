@@ -79,6 +79,16 @@ enum Reconciled {
     Unknown,
 }
 
+/// What a recorded send of [`Slack::deliver_recorded`] came to.
+pub(super) enum Recorded {
+    Sent,
+    /// The message is already in Slack, from this send or an earlier one.
+    Adopted,
+    /// An earlier attempt of the same send is still unresolved: nothing was sent.
+    Pending,
+    Failed(SlackError),
+}
+
 pub(super) enum Delivery {
     Sent {
         built: Built,
@@ -99,6 +109,32 @@ pub(super) enum Reaction {
 }
 
 pub(super) type Build<'a> = &'a dyn Fn() -> Result<Option<Built>, StorageError>;
+
+/// Item of a notice: `<root ts>/<tag>`, the thread root first (empty outside a thread) so
+/// the check of an unresolved send reads that thread's replies.
+pub(super) fn notice_item(root: Option<&str>, tag: &str) -> String {
+    format!("{}/{tag}", root.unwrap_or_default())
+}
+
+/// A reply has no sender to come back to it: the sweep settles its line. The line of any
+/// other notice is settled by the next attempt of its sender.
+fn is_reply(item: &str) -> bool {
+    item.split_once('/')
+        .is_some_and(|(_, tag)| tag.starts_with("reply:"))
+}
+
+fn threaded(kind: SlackKind) -> bool {
+    matches!(
+        kind,
+        SlackKind::Event | SlackKind::Review | SlackKind::Notice
+    )
+}
+
+fn notice_root(item: &str) -> Option<&str> {
+    item.split_once('/')
+        .map(|(root, _)| root)
+        .filter(|root| !root.is_empty())
+}
 
 fn gone() -> Loaded {
     Loaded::ended(gone_message())
@@ -156,6 +192,7 @@ impl Slack {
         mode: SlackMode,
     ) -> Result<Loaded, StorageError> {
         Ok(match kind {
+            SlackKind::Notice => gone(),
             SlackKind::Review => match self.review_message(item, generation)? {
                 Some(message) => Loaded {
                     message,
@@ -676,6 +713,8 @@ impl Slack {
                 .slack_notification_route(item)?
                 .filter(|route| route.channel == sending.channel)
                 .and_then(|route| route.root_ts)
+        } else if kind == SlackKind::Notice {
+            notice_root(item).map(str::to_string)
         } else {
             None
         };
@@ -736,7 +775,7 @@ impl Slack {
                 Delivery::Sent { response, .. } => response,
                 Delivery::Failed(error) => {
                     self.dropped(&format!("reconcile {kind} {item}"), &error);
-                    if matches!(kind, SlackKind::Event | SlackKind::Review)
+                    if threaded(kind)
                         && missing_root(&error)
                         && let Some(root) = &reply_root
                     {
@@ -775,6 +814,11 @@ impl Slack {
                             .is_none_or(|root| message["thread_ts"] == root.as_str())
                 })
             });
+            if kind == SlackKind::Notice && found.is_some() {
+                self.storage.end_slack_sending(kind, item, generation)?;
+                self.checks.borrow_mut().remove(&key);
+                return Ok(Reconciled::Adopted);
+            }
             if let Some(ts) = found.and_then(|message| message["ts"].as_str()) {
                 self.storage.insert_slack_post(&NewSlackPost {
                     channel: sending.channel.clone(),
@@ -806,6 +850,7 @@ impl Slack {
             {
                 Some(next) => cursor = Some(next.to_string()),
                 None if (kind == SlackKind::Event
+                    || kind == SlackKind::Notice
                     || reply_root.is_some()
                     || (kind == SlackKind::Review && generation == super::reviews::DIAGNOSTIC))
                     && response["has_more"] == true =>
@@ -897,6 +942,9 @@ impl Slack {
         item: &str,
         generation: &str,
     ) -> Result<(), StorageError> {
+        if kind == SlackKind::Notice && !is_reply(item) {
+            return Ok(());
+        }
         let Some(sending) = self.storage.slack_sending(kind, item, generation)? else {
             return Ok(());
         };
@@ -1074,6 +1122,68 @@ impl Slack {
         Ok(())
     }
 
+    /// Posts `body` to `channel` as the notice `item`: a `slack_sending` line first, the
+    /// message tagged for the check, no retry inside the call. An attempt whose outcome is
+    /// unknown keeps its line and is checked against Slack before anything is sent again.
+    pub(super) async fn deliver_recorded(
+        &self,
+        item: &str,
+        channel: &str,
+        mut body: Value,
+    ) -> Result<Recorded, StorageError> {
+        let kind = SlackKind::Notice;
+        if let Some(sending) = self.storage.slack_sending(kind, item, "")? {
+            match self.reconcile(kind, item, None, "", &sending).await? {
+                Reconciled::Adopted => {
+                    self.storage.end_slack_sending(kind, item, "")?;
+                    return Ok(Recorded::Adopted);
+                }
+                Reconciled::Unknown => return Ok(Recorded::Pending),
+                Reconciled::Absent => {
+                    self.storage.end_slack_sending(kind, item, "")?;
+                    self.drop_check(kind, item, "");
+                }
+            }
+        }
+        body["channel"] = json!(channel);
+        body["metadata"] = json!({
+            "event_type": EVENT_TYPE,
+            "event_payload": { "kind": kind.to_string(), "item": item, "generation": "" },
+        });
+        let build = || {
+            self.storage
+                .begin_slack_sending(kind, item, "", channel, &iso_string((self.now)()))?;
+            Ok(Some(Built {
+                method: "chat.postMessage",
+                body: body.clone(),
+                rev: 0,
+                closed: false,
+            }))
+        };
+        let floor = self.storage.last_slack_post_ts(channel)?;
+        Ok(match self.deliver_with(&build, false).await? {
+            Delivery::Sent { .. } => {
+                self.storage.end_slack_sending(kind, item, "")?;
+                self.drop_check(kind, item, "");
+                Recorded::Sent
+            }
+            Delivery::Failed(error) => {
+                if ambiguous(&error) {
+                    self.note_attempt(kind, item, "", floor)?;
+                } else {
+                    self.storage.end_slack_sending(kind, item, "")?;
+                    self.drop_check(kind, item, "");
+                }
+                Recorded::Failed(error)
+            }
+            Delivery::Skipped => {
+                self.storage.end_slack_sending(kind, item, "")?;
+                self.drop_check(kind, item, "");
+                Recorded::Pending
+            }
+        })
+    }
+
     /// Whether the event `item` may be posted to `channel` now. A PR recap is a report whose
     /// subject starts with `pr-recap:`; it is only true until its `expires`, and it never
     /// goes to the announcement channel of its time (`avoid`) or the current one.
@@ -1166,46 +1276,48 @@ impl Slack {
         };
         let ephemeral = elsewhere && dm.is_none();
         let mut delivered = true;
-        for (text, blocks) in messages {
-            let sent = self
-                .deliver(&|| {
-                    let mut body = json!({
-                        "channel": channel,
-                        "thread_ts": thread_ts,
-                        "text": text,
-                        "mrkdwn": false,
-                        "unfurl_links": false,
-                        "unfurl_media": false,
-                        "blocks": blocks,
-                    });
-                    if let (Some(dm), Some(about)) = (&dm, &about) {
-                        let mut blocks = blocks.as_array().cloned().unwrap_or_default();
-                        blocks.insert(0, about.clone());
-                        body = json!({
-                            "channel": dm,
-                            "text": text,
-                            "mrkdwn": false,
-                            "unfurl_links": false,
-                            "unfurl_media": false,
-                            "blocks": blocks,
-                        });
-                    }
-                    if ephemeral {
-                        body["user"] = json!(self.config.owner);
-                    }
+        let now = (self.now)();
+        for (index, (text, blocks)) in messages.iter().enumerate() {
+            let mut body = json!({
+                "text": text,
+                "mrkdwn": false,
+                "unfurl_links": false,
+                "unfurl_media": false,
+                "blocks": blocks,
+            });
+            if let (Some(dm), Some(about)) = (&dm, &about) {
+                let mut blocks = blocks.as_array().cloned().unwrap_or_default();
+                blocks.insert(0, about.clone());
+                body["blocks"] = json!(blocks);
+                body["channel"] = json!(dm);
+            } else {
+                body["channel"] = json!(channel);
+                body["thread_ts"] = json!(thread_ts);
+            }
+            let sent = if ephemeral {
+                body["user"] = json!(self.config.owner);
+                let build = || {
                     Ok(Some(Built {
-                        method: if ephemeral {
-                            "chat.postEphemeral"
-                        } else {
-                            "chat.postMessage"
-                        },
-                        body,
+                        method: "chat.postEphemeral",
+                        body: body.clone(),
                         rev: 0,
                         closed: false,
                     }))
-                })
-                .await?;
-            if !matches!(sent, Delivery::Sent { .. }) {
+                };
+                matches!(self.deliver(&build).await?, Delivery::Sent { .. })
+            } else {
+                let (target, root) = match &dm {
+                    Some(dm) => (dm.as_str(), None),
+                    None => (channel, Some(thread_ts)),
+                };
+                let tag = format!("reply:{now}:{:x}:{index}", content_hash(&body));
+                let item = notice_item(root, &tag);
+                matches!(
+                    self.deliver_recorded(&item, target, body).await?,
+                    Recorded::Sent | Recorded::Adopted
+                )
+            };
+            if !sent {
                 (self.log)(&format!("slack: reply lost for {thread_ts}"));
                 delivered = false;
                 break;
@@ -1498,7 +1610,7 @@ impl Slack {
     }
 }
 
-fn ambiguous(error: &SlackError) -> bool {
+pub(super) fn ambiguous(error: &SlackError) -> bool {
     match error {
         SlackError::Transient(_) => true,
         SlackError::Other(code) => code == "internal_error" || code == "fatal_error",

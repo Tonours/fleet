@@ -2,7 +2,7 @@
 //! announcement in `tech_pr_channel`, else a DM. The text is `slack.fixed_notice_text`.
 use super::Slack;
 use super::api::SlackError;
-use super::writer::{Built, Delivery};
+use super::writer::{Built, Delivery, Recorded, ambiguous, notice_item};
 use crate::storage::db::{FixedNotice, ReviewerSlack, StorageError};
 use crate::time::iso_string;
 use serde_json::{Value, json};
@@ -21,6 +21,15 @@ fn failed(error: &SlackError) -> Outcome {
         }
         SlackError::Auth(_) => Outcome::Retry,
         SlackError::Gone(code) | SlackError::Other(code) => Outcome::Skipped(code.clone()),
+    }
+}
+
+fn recorded(route: &'static str, sent: Recorded) -> Outcome {
+    match sent {
+        Recorded::Sent | Recorded::Adopted => Outcome::Sent(route),
+        Recorded::Pending => Outcome::Retry,
+        Recorded::Failed(error) if ambiguous(&error) => Outcome::Retry,
+        Recorded::Failed(error) => failed(&error),
     }
 }
 
@@ -87,12 +96,17 @@ impl Slack {
             } else {
                 reply.clone()
             };
-            let body = json!({ "channel": channel, "thread_ts": ts, "text": text });
-            match self.call_once("chat.postMessage", body).await? {
-                Ok(_) => return Ok(Outcome::Sent("replied in tech-pr")),
+            let body = json!({ "thread_ts": ts, "text": text });
+            let tag = format!(
+                "fixed:{}#{}:{}:thread",
+                notice.repo, notice.number, notice.event
+            );
+            let item = notice_item(Some(ts.as_str()), &tag);
+            let sent = self.deliver_recorded(&item, channel, body).await?;
+            match recorded("replied in tech-pr", sent) {
                 // A thread Slack refuses (archived, gone, not a member) falls back to the DM.
-                Err(Outcome::Skipped(_)) => {}
-                Err(outcome) => return Ok(outcome),
+                Outcome::Skipped(_) => {}
+                outcome => return Ok(outcome),
             }
         }
         let user = match self.reviewer_user(notice).await? {
@@ -110,18 +124,14 @@ impl Slack {
             Err(outcome) => return Ok(outcome),
         };
         let text = format!("{} {}", pr_link(notice), self.config.fixed_notice_text);
-        Ok(
-            match self
-                .call_once(
-                    "chat.postMessage",
-                    json!({ "channel": channel, "text": text }),
-                )
-                .await?
-            {
-                Ok(_) => Outcome::Sent("dm"),
-                Err(outcome) => outcome,
-            },
-        )
+        let tag = format!(
+            "fixed:{}#{}:{}:{}:dm",
+            notice.repo, notice.number, notice.event, notice.reviewer
+        );
+        let sent = self
+            .deliver_recorded(&notice_item(None, &tag), &channel, json!({ "text": text }))
+            .await?;
+        Ok(recorded("dm", sent))
     }
 
     /// The reviewer's Slack user: the `[slack.users]` override, else the one cached, else

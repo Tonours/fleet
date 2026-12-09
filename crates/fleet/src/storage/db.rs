@@ -390,6 +390,7 @@ string_enum!(SlackKind {
     Event => "event",
     Progress => "progress",
     Review => "review",
+    Notice => "notice",
 });
 
 string_enum!(EventKind {

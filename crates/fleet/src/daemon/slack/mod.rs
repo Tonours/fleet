@@ -533,7 +533,7 @@ impl Slack {
                 .storage
                 .thread(&post.item)?
                 .is_some_and(|thread| thread.state != ThreadState::Resolved),
-            SlackKind::Review => false,
+            SlackKind::Review | SlackKind::Notice => false,
         })
     }
 

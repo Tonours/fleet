@@ -45,6 +45,8 @@ if [ ! -d "$src/.git" ]; then
 fi
 git -C "$src" fetch --quiet origin main
 commit=$(git -C "$src" rev-parse --verify "${1:-origin/main}^{commit}")
+ci_green=$(cd "$(dirname "$0")" && pwd)/main-ci-green.sh
+sh "$ci_green" "$commit"
 git -C "$src" checkout --quiet --detach "$commit"
 git -C "$src" clean --quiet -fdx
 (cd "$src" && CARGO_TARGET_DIR=$target RUSTFLAGS="--remap-path-prefix=$HOME=/build" cargo build --release --locked --bins)
@@ -111,5 +113,6 @@ dist=$(
 		GIT_COMMITTER_NAME=$(author %cn) GIT_COMMITTER_EMAIL=$(author %ce) \
 		git -C "$src" commit-tree "$tree" -m "dist $commit"
 )
+sh "$ci_green" "$commit"
 git -C "$src" push --force origin "$dist:refs/heads/dist"
 echo "publish-dist: dist $dist holds $commit"

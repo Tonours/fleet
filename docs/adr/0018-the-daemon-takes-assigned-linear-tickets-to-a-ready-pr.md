@@ -11,7 +11,8 @@ The owner started each ticket's thread and drove its four steps (plan, Pi securi
 
 ## Consequences
 
-- The daemon writes Linear without a proposal, an exception to ADR 0004: only the ticket's state, to the team's first `started` state, once per ticket (ADR 0005: the attempt is recorded before it is sent and never retried). It posts no comment and changes nothing else.
+- The daemon writes Linear without a proposal, an exception to ADR 0004: only the ticket's state, to the team's first `started` state, once per ticket (ADR 0005: the attempt is recorded before it is sent). It posts no comment and changes nothing else.
+- Amended 2026-12-09: a failed move is retried at later polls, up to three attempts in all, and only while the issue is still unstarted.
 - ADR 0004's push exception grows: a worker may open its own branch's PR as a draft, edit its body and mark it ready. It never merges, approves, requests reviewers or posts a review. Only instructions and branch protection hold it there, since sessions still reach GitHub with the owner's `gh` login.
 - The triage one-shot runs with no tool and no MCP server: the ticket text is untrusted data. The coordinator and the worker are ordinary threads that read it too, under the threat model of ADR 0004.
 - The key lives in the Keychain and in one poll's memory; curl reads it from stdin with `.curlrc` off and a bare environment. Any process of the owner's user can still read the Keychain item.

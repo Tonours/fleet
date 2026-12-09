@@ -1424,6 +1424,8 @@ pub struct TicketRecord {
     pub thread: Option<String>,
     pub starting_at: Option<String>,
     pub move_tried_at: Option<String>,
+    /// How many times the In Progress move was attempted (migration 81).
+    pub move_attempts: i64,
     pub moved: bool,
     pub starts: i64,
     pub note: Option<String>,
@@ -1472,6 +1474,7 @@ pub struct TicketPatch {
     pub thread: Option<Option<String>>,
     pub starting_at: Option<Option<String>>,
     pub move_tried_at: Option<Option<String>>,
+    pub move_attempts: Option<i64>,
     pub moved: Option<bool>,
     pub starts: Option<i64>,
     pub note: Option<Option<String>>,
@@ -1540,7 +1543,7 @@ const REVIEW_SELECT: &str = "SELECT id, repo, number, head, url, title, author, 
 
 /// The migrations, 1 to 23 verbatim from `src/storage/db.ts`; migration `n` takes the
 /// database from `user_version` `n - 1` to `n`.
-pub const MIGRATIONS: [&str; 80] = [
+pub const MIGRATIONS: [&str; 81] = [
     r##"CREATE TABLE daemon_runs (
 		id INTEGER PRIMARY KEY AUTOINCREMENT,
 		pid INTEGER NOT NULL,
@@ -2680,6 +2683,8 @@ CREATE INDEX ticks_ended ON ticks (ended_at);"##,
     CREATE INDEX owner_events_open ON owner_events (subject) WHERE closed_at IS NULL;
     CREATE INDEX owner_events_created ON owner_events (created_at);"##,
     r##"ALTER TABLE questions ADD COLUMN reminded_at TEXT;"##,
+    r##"ALTER TABLE tickets ADD COLUMN move_attempts INTEGER NOT NULL DEFAULT 0;
+    UPDATE tickets SET move_attempts = 1 WHERE move_tried_at IS NOT NULL;"##,
 ];
 
 /// A stored published verdict can be compared with the exact GitHub review it links.
@@ -3453,6 +3458,7 @@ fn ticket_row(row: &Row<'_>) -> rusqlite::Result<TicketRecord> {
         thread: row.get("thread")?,
         starting_at: row.get("starting_at")?,
         move_tried_at: row.get("move_tried_at")?,
+        move_attempts: row.get("move_attempts")?,
         moved: row.get("moved")?,
         starts: row.get("starts")?,
         note: row.get("note")?,
@@ -3502,6 +3508,7 @@ fn update_ticket(
         thread,
         starting_at,
         move_tried_at,
+        move_attempts,
         moved,
         starts,
         note,

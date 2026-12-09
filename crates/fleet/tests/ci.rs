@@ -231,8 +231,8 @@ fn scans_the_full_history_with_a_pinned_gitleaks() {
     let run = scan["run"].as_str().expect("scan script");
     assert!(run.contains("sha256sum -c -"), "verify the download");
     assert!(
-        run.contains("git --no-banner -v --redact -c .gitleaks.toml --log-opts=--all ."),
-        "scan the fetched history, name each finding and never print a secret"
+        run.contains("git --no-banner -v --redact -c .gitleaks.toml --log-opts=HEAD ."),
+        "scan only the checked-out history, name each finding and never print a secret"
     );
 }
 

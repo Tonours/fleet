@@ -3,7 +3,9 @@ mod common;
 use common::temp_dir;
 use fleet::config::schema::FleetSpec;
 use fleet::daemon::asks::{Asks, AsksOptions, create_asks};
-use fleet::daemon::exchange::{Actor, INTERLOCUTOR, actor, owner_or_exchange, owner_or_pane};
+use fleet::daemon::exchange::{
+    Actor, INTERLOCUTOR, actor, owner_or_exchange, owner_or_pane, owner_or_session,
+};
 use fleet::daemon::routing::trusted_reader;
 use fleet::peer::caller::Caller;
 use fleet::storage::db::{
@@ -244,6 +246,44 @@ fn gives_the_owner_verbs_to_the_owner_and_the_chief_pane_only() {
     };
     t.storage.end_session("exchange", &ended).expect("end");
     assert!(!gives("exchange"));
+}
+
+#[test]
+fn lets_the_owner_and_any_open_session_react() {
+    let t = setup();
+    let reacts = |session: &str| {
+        let caller = Caller::Session {
+            session_id: session.into(),
+        };
+        owner_or_session(&t.storage, &caller, "react").is_ok()
+    };
+    assert!(owner_or_session(&t.storage, &Caller::Owner, "react").is_ok());
+    let unknown = owner_or_session(&t.storage, &Caller::Unknown { reason: "t".into() }, "react");
+    assert!(unknown.is_err_and(|error| error.message().contains("cannot verify")));
+    t.session("exchange", true, Some(INTERLOCUTOR), None);
+    t.session("decider", false, Some(INTERLOCUTOR), None);
+    t.session("alpha-pane", true, Some("alpha"), None);
+    t.session("mention", false, None, None);
+    t.thread("t1", None, "s-t1", ThreadState::Working);
+    t.thread("w1", Some("t1"), "s-w1", ThreadState::Working);
+    for session in [
+        "exchange",
+        "decider",
+        "alpha-pane",
+        "mention",
+        "s-t1",
+        "s-w1",
+    ] {
+        assert!(reacts(session), "{session}");
+    }
+    assert!(!reacts("nobody"));
+    let ended = SessionEnd {
+        outcome: SessionOutcome::Ok,
+        exit_code: Some(0),
+        tokens: None,
+    };
+    t.storage.end_session("s-w1", &ended).expect("end");
+    assert!(!reacts("s-w1"), "an ended session");
 }
 
 fn asks_of(t: &T) -> Rc<Asks> {

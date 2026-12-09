@@ -109,7 +109,7 @@ pub const USAGE: &str = "usage: fleet <command>
   reject <proposal-id> --reason <reason> [--note <text>]
   settle <proposal-id> <done|failed>
   review <pr-url>
-  react <slack-message-url> [--remove <emoji>]... [--add <emoji>]...
+  react <slack-message> [--remove <emoji>]... [--add <emoji>]...
   hook
 options: [--compact | --pretty] (daemon commands; not watchdog or hook)";
 

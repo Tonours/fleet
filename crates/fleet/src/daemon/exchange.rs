@@ -145,6 +145,24 @@ pub fn owner_or_pane(storage: &Storage, caller: &Caller, action: &str) -> CallRe
     }
 }
 
+/// The owner, or any open fleet session: a thread (coordinator or worker), an
+/// agent's pane or one-shot. For low-stakes verbs every agent may use, such
+/// as `react`; an unverified caller or an ended session is refused.
+pub fn owner_or_session(storage: &Storage, caller: &Caller, action: &str) -> CallResult<()> {
+    match caller {
+        Caller::Owner => Ok(()),
+        Caller::Unknown { .. } => Err(CallError::refused(format!(
+            "{action} refused: cannot verify the caller"
+        ))),
+        Caller::Session { session_id } => match storage.session(session_id)? {
+            Some(session) if session.ended_at.is_none() => Ok(()),
+            _ => Err(CallError::refused(format!(
+                "{action} refused: only the owner or an open fleet session may call it"
+            ))),
+        },
+    }
+}
+
 const INTERLOCUTOR_LABEL: &str = "interlocutor";
 
 /// Who acts as the owner: the owner, the chief-of-staff, a specialist or a

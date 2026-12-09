@@ -246,6 +246,7 @@ fn refuses_fleet_react_without_slack_or_link() {
                 json!(["white_check_mark"]),
                 "needs [slack]",
             ),
+            ("C01:1796749589.800259", json!(["eyes"]), "needs [slack]"),
             (
                 "https://github.com/o/r/pull/7",
                 json!(["x"]),

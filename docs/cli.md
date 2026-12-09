@@ -358,13 +358,13 @@ Asks for a review of one GitHub pull request, by its full URL (`https://github.c
 
 Fleet also refuses a text that is not exactly one pull request URL, a paused fleet (`fleet est en pause`) and a missing `gh`. Only you and the chief's pane may ask: the request runs as you, so a coordinator or a specialist is refused. Two entries asking at once share one request: the second waits for the first admission and gets its link. A request made here has no Slack channel, so Fleet posts nothing to Slack for it; its verdict shows in the `Reviews` group of `fleet topo`.
 
-### fleet react \<slack-message-url\> [--remove \<emoji\>]... [--add \<emoji\>]...
+### fleet react \<slack-message\> [--remove \<emoji\>]... [--add \<emoji\>]...
 
-Changes Fleet's own reactions on one Slack message, with the bot token Fleet reads from the Keychain (`[slack] bot_keychain`). The link is a message permalink (`https://<workspace>.slack.com/archives/<channel>/p<ts>`, a `?thread_ts=` query allowed). Emoji names take or omit their colons (`white_check_mark` or `:white_check_mark:`); each option repeats, at most 10 times.
+Changes Fleet's own reactions on one Slack message, with the bot token Fleet reads from the Keychain (`[slack] bot_keychain`). The message is its permalink (`https://<workspace>.slack.com/archives/<channel>/p<ts>`, a `?thread_ts=` query allowed) or its identifier `<channel>:<ts>`, such as `C0123ABCD:1796749589.800259` (`slack:<channel>:<ts>` also works). Emoji names take or omit their colons (`white_check_mark` or `:white_check_mark:`); each option repeats, at most 10 times.
 
 Fleet removes first, then adds, whatever the order on the command line, so `fleet react <url> --remove table_tennis_paddle_and_ball --add white_check_mark` swaps one for the other. It prints `{"channel": ..., "ts": ..., "results": [{"name": ..., "result": ...}]}`, where `result` is `removed`, `absent` (Fleet had not reacted with it), `added` or `present` (already there). Other people's reactions are never touched. The first other Slack error stops the command and names the emoji and the Slack code, such as `missing_scope` without `reactions:write`; the changes made before it stay, and running the same command again is safe. Fleet paces Slack calls one second apart, so the command waits up to five minutes. The token never appears in the output or the log.
 
-It requires `[slack]`. Only you and the chief's pane may run it, like `fleet review`.
+It requires `[slack]`. You and any open fleet session may run it: the chief (pane or one-shot), a specialist, a coordinator or worker thread. A caller Fleet cannot verify, or an ended session, is refused.
 
 ### fleet thread prune [--older-than 1d] [--dry-run] [--force] [--after <thread-id>]
 

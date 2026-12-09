@@ -783,7 +783,8 @@ fn write_bin(bin_dir: &Path, name: &str, script: &str) -> Result<(), String> {
 const REACT_MAX: usize = 10;
 
 /// The message and the emoji lists of a `react` call: `url` is one Slack
-/// message permalink; `remove` and `add` hold emoji names, colons allowed.
+/// message permalink or identifier `<channel>:<ts>`; `remove` and `add` hold
+/// emoji names, colons allowed.
 fn react_params(params: Option<&Value>) -> CallResult<(String, String, Vec<String>, Vec<String>)> {
     let params = record(params)?;
     if let Some(key) = params
@@ -792,9 +793,9 @@ fn react_params(params: Option<&Value>) -> CallResult<(String, String, Vec<Strin
     {
         return Err(CallError::other(format!("react does not take {key}")));
     }
-    let Some((channel, ts)) = super::slack::intent::message_link(&text(&params, "url")?) else {
+    let Some((channel, ts)) = super::slack::intent::message_ref(&text(&params, "url")?) else {
         return Err(CallError::refused(
-            "react refused: give one Slack message link (https://<workspace>.slack.com/archives/<channel>/p<ts>)",
+            "react refused: give one Slack message link (https://<workspace>.slack.com/archives/<channel>/p<ts>) or identifier <channel>:<ts>",
         ));
     };
     let emoji = |name: &str| -> CallResult<Vec<String>> {
@@ -2184,13 +2185,8 @@ pub async fn start_daemon(options: DaemonOptions) -> Result<Daemon, StartupError
         let storage = Rc::clone(&storage);
         methods.insert(
             "react".into(),
-            async_method(Access::Owner, move |params, ctx| {
-                let allowed = owner_or_exchange(
-                    &storage,
-                    &(ctx.caller)(),
-                    "react",
-                    "changes a Slack reaction",
-                );
+            async_method(Access::Any, move |params, ctx| {
+                let allowed = super::exchange::owner_or_session(&storage, &(ctx.caller)(), "react");
                 let slack = slot.get();
                 async move {
                     allowed?;

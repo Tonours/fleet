@@ -309,9 +309,52 @@ pub fn message_link(url: &str) -> Option<(String, String)> {
     Some((found[1].to_string(), format!("{}.{}", &found[2], &found[3])))
 }
 
+static MESSAGE_ID: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"^(?:slack:)?([CGD][A-Z0-9]{2,20}):([0-9]{10}\.[0-9]{6})$").expect("valid pattern")
+});
+
+/// The channel and ts of one Slack message, given as its permalink or as its
+/// identifier `<channel>:<ts>` (also `slack:<channel>:<ts>`, the chain form a
+/// session sees): `C123:1796749589.800259`.
+pub fn message_ref(text: &str) -> Option<(String, String)> {
+    let text = text.trim();
+    message_link(text).or_else(|| {
+        let found = MESSAGE_ID.captures(text)?;
+        Some((found[1].to_string(), found[2].to_string()))
+    })
+}
+
 #[cfg(test)]
 mod message_link_tests {
-    use super::message_link;
+    use super::{message_link, message_ref};
+
+    #[test]
+    fn message_ref_reads_a_link_or_a_message_identifier() {
+        let at = |text: &str| message_ref(text).map(|(c, t)| format!("{c} {t}"));
+        for text in [
+            "https://acme.slack.com/archives/C0C4S34GD7H/p1796749589800259",
+            "C0C4S34GD7H:1796749589.800259",
+            "slack:C0C4S34GD7H:1796749589.800259",
+            " C0C4S34GD7H:1796749589.800259\n",
+        ] {
+            assert_eq!(
+                at(text).as_deref(),
+                Some("C0C4S34GD7H 1796749589.800259"),
+                "{text}"
+            );
+        }
+        for bad in [
+            "C01 1796749589.800259",
+            "c01:1796749589.800259",
+            "C01:1796749589800259",
+            "C01:1796749589.80025",
+            "C01:1796749589.800259:x",
+            "slack:C01:1796749589.800259:1796749589.800259",
+            "x01:1796749589.800259",
+        ] {
+            assert_eq!(message_ref(bad), None, "{bad}");
+        }
+    }
 
     #[test]
     fn message_link_reads_channel_and_ts() {

@@ -24,7 +24,7 @@ Elsewhere, only the owner's mentions run, and the owner's :eyes: reaction in the
 - A council task specifies a structured final report line: preserve it before `fleet thread done`. Free-text approval claims do not count.
 - A completed review with PR feedback sends its summary to Slack in write-direct: one short French sentence with the outcome or the remaining action, everyday engineering English. Say `C'est approved` only after actual approval; a pending security check reads `all good, il faut runner le security check pour approve`.
 - An inconclusive or failed run sends only a generic error to the source thread. The diagnostic and the daemon error go to the configured owner channel (keep it private, such as #fleet) or the owner DM; auth, login and recovery details stay out of the source thread. Keep the full execution details in the report.
-- To adjust Fleet's own reactions on a Slack message by hand (for example swapping 🏓 to ✅), the owner or the chief's exchange pane runs `fleet react <slack-message-url> --remove <emoji> --add <emoji>`.
+- To adjust Fleet's own reactions on a Slack message by hand (for example swapping 🏓 to ✅), the owner or any open fleet session runs `fleet react <slack-message> --remove <emoji> --add <emoji>`, where `<slack-message>` is the permalink or `<channel>:<ts>`.
 
 ### Review follow-up
 

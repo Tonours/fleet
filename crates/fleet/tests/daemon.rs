@@ -1333,11 +1333,16 @@ fn timeline_serves_the_journal_pages_and_refuses_bad_params() {
             json!({"limit": 501}),
             json!({"limit": "5"}),
             json!({"epoch": 1}),
-            json!({"since": "1h"}),
+            json!({"since": "0h"}),
+            json!({"since": "1x"}),
+            json!({"since": 1}),
         ] {
             let answer = ask(bad.clone()).await;
             assert_eq!(answer["ok"], false, "{bad} {answer}");
         }
+        let recent = ask(json!({"since": "1h"})).await;
+        assert_eq!(recent["ok"], true, "{recent}");
+        assert_eq!(recent["result"]["events"].as_array().unwrap().len(), 3);
         daemon.stop().await.expect("stop");
     });
 }

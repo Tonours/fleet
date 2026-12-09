@@ -924,9 +924,8 @@ fn refuses_unknown_callers_other_sessions_bad_params_a_pause_and_a_stopping_daem
     });
 }
 
-// it: asks for a 90 s agent start on a Codex thread pane and keeps the runtime default on a Claude one
 #[test]
-fn asks_for_a_90_s_agent_start_on_a_codex_thread_pane_and_keeps_the_default_on_a_claude_one() {
+fn asks_for_a_90_s_agent_start_on_a_codex_thread_pane_and_on_a_claude_one() {
     run(async {
         let env = setup(vec![project()]);
         started(&env, &params(&[])).await;
@@ -939,7 +938,7 @@ fn asks_for_a_90_s_agent_start_on_a_codex_thread_pane_and_keeps_the_default_on_a
         value["project"] = json!("p2");
         started(&other, &value).await;
         assert_eq!(*env.panes.timeouts.borrow(), [Some(90_000)]);
-        assert_eq!(*other.panes.timeouts.borrow(), [None]);
+        assert_eq!(*other.panes.timeouts.borrow(), [Some(90_000)]);
     });
 }
 
@@ -3615,35 +3614,18 @@ fn context_lists_a_threads_activity_and_running_jobs() {
         assert_eq!(first["ok"], true, "{first}");
         rig.wait_for_handoff(first["result"]["thread"].as_str().expect("thread"))
             .await;
-        let session = first["result"]["session"]
-            .as_str()
-            .expect("session")
-            .to_string();
-        let fleet_bin = rig
-            .setup
-            .data_dir()
-            .join("bin")
-            .join("fleet")
-            .to_string_lossy()
-            .into_owned();
-        let argv = [fleet_bin.as_str(), "run", "--", "sh", "-c", "sleep 30"];
-        daemon
-            .prompt_pane_session(
-                &session,
-                &format!("exec 0 {}", serde_json::to_string(&argv).expect("json")),
-                60_000,
-                true,
-            )
-            .await
-            .expect("prompt");
-        let ran: Value = serde_json::from_str(
-            &daemon
-                .read_pane_session(&session, "recent", 1)
-                .await
-                .expect("read"),
-        )
-        .expect("output json");
-        assert_eq!(ran["status"], json!(0), "{ran}");
+        let ran = rig
+            .owner(json!({
+                "method": "run",
+                "params": {
+                    "thread": first["result"]["thread"],
+                    "command": ["sh", "-c", "sleep 30"],
+                    "cwd": first["result"]["dir"],
+                    "env": {},
+                }
+            }))
+            .await;
+        assert_eq!(ran["ok"], true, "{ran}");
         let context = rig
             .owner(json!({ "method": "context", "params": { "project": "p1" } }))
             .await;

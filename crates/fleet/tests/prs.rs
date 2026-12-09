@@ -3825,6 +3825,38 @@ fn a_live_rule_starts_a_worker_on_a_specialists_repo_with_the_event_it_just_clai
     });
 }
 
+#[test]
+fn a_live_conflict_rule_waits_for_a_worker_only_the_specialist_guard_sees() {
+    run(async {
+        let rig = rig(&["o/r"]);
+        rig.storage
+            .set_specialists([("backend".to_string(), vec!["o/r".to_string()])]);
+        rig.pass(&[]).await;
+        rig.pass(&[&pr(7, 'a').by(OWNER).conflicting()]).await;
+        let id = rig.open()[0].id.clone();
+        assert_eq!(stored(&rig, &id).kind, EventKind::Conflict);
+        answer_view(&rig, pr_view());
+        // A worker on the PR in a checkout the poller does not watch: the early
+        // branch check misses it, the specialist guard sees it.
+        record_thread_on(
+            &rig.storage,
+            "/elsewhere",
+            "p1",
+            "th-late",
+            "fix-7",
+            ThreadState::Working,
+        );
+        rig.follow("th-late", 7);
+        let at = iso_string(T0);
+        assert!(rig.storage.claim_event(&id, &at, &at).unwrap());
+        let mut stale = stored(&rig, &id);
+        stale.acted_at = None;
+        let held = rig.prs.dispatch_event_start(&stale).await.unwrap_err();
+        assert!(matches!(held, DispatchError::Deferred(_)), "{held:?}");
+        assert!(rig.started.borrow().is_empty());
+    });
+}
+
 fn in_orgs(
     rig: &Rig,
     orgs: &[&str],

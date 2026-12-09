@@ -6132,6 +6132,10 @@ impl Storage {
         self.with("record thread", |conn| transaction(conn, guard.is_some(), || {
             if let Some(guard) = guard {
                 let status = guard.status_on(conn, true)?;
+                if status == Followup::Busy {
+                    // Not a storage fault: the start waits for the branch holder.
+                    return Err(Failure::Refused(status.fact().into()));
+                }
                 if status != Followup::Missing {
                     return Err(Failure::Message(status.fact().into()));
                 }

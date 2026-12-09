@@ -1162,6 +1162,33 @@ fn conflict_start_on_a_busy_branch_is_refused_not_handled() {
 }
 
 #[test]
+fn conflict_start_waits_for_a_worker_on_its_branch_that_tracks_another_pr() {
+    use fleet::storage::db::{Followup, PrState, ThreadPr};
+    let dir = temp_dir();
+    let storage = storage_in(&dir);
+    let conflict = pr_event(&storage, EventKind::Conflict, None, T0);
+    let red = pr_event(&storage, EventKind::Red, None, T0 + 1);
+    busy_thread(&storage);
+    storage
+        .set_thread_pr(
+            "busy",
+            Some(&ThreadPr {
+                number: 8,
+                url: "https://github.com/acme/server/pull/8".into(),
+                state: PrState::Open,
+                waiting: None,
+            }),
+        )
+        .expect("pr");
+    assert_eq!(follow_up(&storage, &conflict), Followup::Busy);
+    assert_eq!(
+        follow_up(&storage, &red),
+        Followup::Unknown,
+        "only a conflict waits for it"
+    );
+}
+
+#[test]
 fn pr_followup_keeps_an_open_conflict_behind_a_handled_red() {
     use fleet::storage::db::Followup;
     let dir = temp_dir();

@@ -62,7 +62,7 @@ cargo clippy --all-targets -- -D warnings
 cargo test
 ```
 
-Each CI run, on a push to `main` or a pull request, has four jobs. Three run on GitHub-hosted Ubuntu: `node --test scripts/*.test.mjs scripts/daily-improvement/*.test.mjs`, which covers the helper scripts; `cargo fmt --check`; and `cargo check --locked -p fleet --lib` with the architecture and CI policy tests. The `macos` job runs `cargo clippy --locked --all-targets -- -D warnings` and `cargo test --locked --no-fail-fast` on GitHub-hosted macOS. Deliver a commit whose CI run passed, `macos` job included. A published GitHub release builds the macOS binaries and attaches them only once that CI run has passed for the tagged commit (see [Release](#release)). Superseded PR runs are cancelled. Each main commit has its own concurrency group, so newer commits do not replace its running or queued checks. `cargo run --bin fleet-daemon` runs the daemon in the foreground.
+Each CI run, on a push to `main` or a pull request, has five jobs. Four run on GitHub-hosted Ubuntu: `node --test scripts/*.test.mjs scripts/daily-improvement/*.test.mjs`, which covers the helper scripts; `cargo fmt --check`; `cargo check --locked -p fleet --lib` with the architecture and CI policy tests; and a pinned `gitleaks` scan of the full history. The `macos` job runs `cargo clippy --locked --all-targets -- -D warnings` and `cargo test --locked --no-fail-fast` on GitHub-hosted macOS. Deliver a commit whose CI run passed, `macos` job included. A published GitHub release builds the macOS binaries and attaches them only once that CI run has passed for the tagged commit (see [Release](#release)). Superseded PR runs are cancelled. Each main commit has its own concurrency group, so newer commits do not replace its running or queued checks. `cargo run --bin fleet-daemon` runs the daemon in the foreground.
 
 Cargo's macOS build script compiles the small UserNotifications helper in `app/notifications`, converts the selected `assets/brand/fleet-logo.png` to ICNS and signs its Fleet bundle ad hoc. Glass/Hero are copied from the build Mac's system sounds into the bundle because UserNotifications resolves bundled sound files. The signed bundle is embedded in the Rust binaries, so the existing source and dist build paths need no separate install step. Builds target the Cargo architecture explicitly. Non-macOS targets skip helper generation; the rest of Fleet still requires macOS.
 
@@ -191,7 +191,7 @@ The manual `sh scripts/publish-dist.sh <commit>` command supplies the plugin's e
 
 ### Runners
 
-Every CI job runs on a GitHub-hosted runner, `ubuntu-latest` or `macos-15` for the `macos` job, for every event, forks included. The workflow has read-only `contents` permission, keeps no checkout credentials and pins every action to a commit SHA, so a fork's pull request runs with no secret and no write access.
+Every CI job runs on a GitHub-hosted runner, `ubuntu-latest` or `macos-15` for the `macos` job, for every event, forks included. The workflow has read-only `contents` permission, keeps no checkout credentials and pins every action to a commit SHA, so a fork's pull request runs with no secret and no write access. The `gitleaks` job downloads a pinned gitleaks release, checks its SHA-256, and scans the full history with `.gitleaks.toml` and `--redact`, so a leaked token fails the check without being printed.
 
 ## Design records
 

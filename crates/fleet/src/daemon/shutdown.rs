@@ -15,10 +15,10 @@ use tokio::time::Instant;
 /// 2 s).
 pub const STOP_DEADLINE: Duration = Duration::from_millis(12000);
 
-/// Time every step keeps after the shared deadline has passed, so a step that
+/// Minimum time every step gets, even past the shared deadline, so a step that
 /// would finish in a few milliseconds is not blamed for an earlier stuck one.
-/// About 25 steps follow the first, so even if all of them stall the stop adds
-/// roughly 1.3 s, inside the room left under the plist's `ExitTimeOut`.
+/// At most 23 steps follow the first, so even if all of them stall the stop adds
+/// about 1.2 s, inside the room left under the plist's `ExitTimeOut`.
 const STEP_FLOOR: Duration = Duration::from_millis(50);
 
 /// Steps at least this slow are logged even when they finish in time.

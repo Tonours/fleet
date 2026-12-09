@@ -1081,13 +1081,17 @@ fn ends_a_session_started_while_a_pause_landed() {
 #[test]
 fn refuses_thread_steer_from_a_worker_pane_at_the_owner_gate_and_lets_a_coordinator_reach_the_handler()
  {
-    run(worker_refused_and_coordinator_reaches_handler("owner thread-steer"));
+    run(worker_refused_and_coordinator_reaches_handler(
+        "owner thread-steer",
+    ));
 }
 
 #[test]
 fn refuses_thread_sleep_from_a_worker_pane_and_lets_a_coordinator_that_is_not_the_exchange_reach_the_handler()
  {
-    run(worker_refused_and_coordinator_reaches_handler("owner thread-sleep"));
+    run(worker_refused_and_coordinator_reaches_handler(
+        "owner thread-sleep",
+    ));
 }
 
 async fn worker_refused_and_coordinator_reaches_handler(prompt: &'static str) {

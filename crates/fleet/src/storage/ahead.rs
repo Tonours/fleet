@@ -217,6 +217,23 @@ impl Storage {
     ) -> Result<(), StorageError> {
         self.with("settle shadow publication", |conn| { execute(conn,"UPDATE ahead_jobs SET state=?, phase=?, url=?, note=?, updated_at=? WHERE id=? AND state='publishing'",params![if url.is_some(){"published"}else{"unknown"},if url.is_some(){"published"}else{"unknown"},url,note,at,id])?; Ok(()) })
     }
+    /// Owner settlement of an `unknown` publication from GitHub: `published` with a URL, else `failed`.
+    pub fn settle_ahead_unknown(
+        &self,
+        id: &str,
+        url: Option<&str>,
+        note: &str,
+        at: &str,
+    ) -> Result<bool, StorageError> {
+        let state = if url.is_some() { "published" } else { "failed" };
+        self.with("settle unknown shadow publication", |conn| {
+            Ok(execute(
+                conn,
+                "UPDATE ahead_jobs SET state=?, phase=?, url=?, note=?, updated_at=? WHERE id=? AND state='unknown'",
+                params![state, state, url, note, at, id],
+            )? == 1)
+        })
+    }
     pub fn interrupt_ahead(&self, at: &str) -> Result<(), StorageError> {
         self.with("recover shadow runs", |conn| transaction(conn, true, || {
             execute(conn,"UPDATE ahead_jobs SET state=CASE state WHEN 'publishing' THEN 'unknown' ELSE 'interrupted' END, note='daemon restarted; inspect before retry', updated_at=? WHERE state IN ('running','publishing')",params![at])?;

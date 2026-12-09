@@ -104,6 +104,7 @@ pub const USAGE: &str = "usage: fleet <command>
   ahead show <shadow-id>
   ahead cancel <shadow-id>
   ahead retry <shadow-id>
+  ahead settle <shadow-id>
   ahead publish <shadow-id> --head <candidate-sha>
   approve <proposal-id> [--shows <line>]
   reject <proposal-id> --reason <reason> [--note <text>]
@@ -1049,11 +1050,11 @@ fn build(name: &str, positionals: &[String], values: &Values) -> Result<Call, Re
                 return Ok(Call::new("ahead-list", None));
             }
             if positionals.len() != 2
-                || !["show", "cancel", "retry", "publish"].contains(&action)
+                || !["show", "cancel", "retry", "settle", "publish"].contains(&action)
                 || (action != "publish" && values.has("head"))
             {
                 return usage_error(
-                    "ahead expects list, show/cancel/retry <id>, or publish <id> --head <sha>",
+                    "ahead expects list, show/cancel/retry/settle <id>, or publish <id> --head <sha>",
                 );
             }
             let params = if action == "publish" {

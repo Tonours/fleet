@@ -105,6 +105,16 @@ fn tree_path(path: &str) -> bool {
         })
 }
 
+/// Whether `url` is a pull request URL of `repo`.
+fn pull_url(url: &str, repo: &str) -> bool {
+    url.strip_prefix("https://github.com/")
+        .and_then(|path| path.split_once("/pull/"))
+        .is_some_and(|(found, number)| {
+            found.eq_ignore_ascii_case(repo)
+                && !number.is_empty()
+                && number.bytes().all(|b| b.is_ascii_digit())
+        })
+}
 fn owner(caller: &Caller) -> CallResult<()> {
     if matches!(caller, Caller::Owner) {
         Ok(())
@@ -301,6 +311,37 @@ impl Ahead {
                     .collect::<String>()
             )))
         }
+    }
+    /// Whether the shadow branch exists on the remote; an unprovable answer is an error.
+    async fn remote_branch(
+        &self,
+        repo: &str,
+        branch: &str,
+        signal: Rc<AbortSignal>,
+        tag: &str,
+    ) -> CallResult<bool> {
+        let preflight = self
+            .gh_exit(
+                vec![
+                    "api".into(),
+                    "--method".into(),
+                    "GET".into(),
+                    format!("repos/{repo}/git/ref/heads/{branch}"),
+                ],
+                signal,
+                tag,
+            )
+            .await?;
+        if preflight.success() {
+            return Ok(true);
+        }
+        if preflight.outcome != Outcome::Complete
+            || preflight.code != Some(1)
+            || !preflight.text().contains("HTTP 404")
+        {
+            return Err(CallError::other("cannot establish remote branch absence"));
+        }
+        Ok(false)
     }
     async fn gh_exit(
         &self,
@@ -1617,6 +1658,84 @@ impl Ahead {
         }
         Ok(json!({"queued":id}))
     }
+    pub async fn settle(&self, caller: &Caller, params: Option<&Value>) -> CallResult<Value> {
+        owner(caller)?;
+        let params = input(params, &["id"])?;
+        let id = super::asks::text(&params, "id")?;
+        let job = self
+            .deps
+            .storage
+            .ahead_job(&id)?
+            .ok_or_else(|| CallError::range("unknown shadow job"))?;
+        if job.state != "unknown" {
+            return Err(CallError::refused(
+                "only an unknown publication can be settled",
+            ));
+        }
+        let signal = Rc::new(AbortSignal::default());
+        let branch = format!("fleet-ahead/{}", job.id);
+        let listed = Self::checked(
+            self.gh_exit(
+                vec![
+                    "pr".into(),
+                    "list".into(),
+                    "--repo".into(),
+                    job.repo.clone(),
+                    "--head".into(),
+                    branch.clone(),
+                    "--state".into(),
+                    "all".into(),
+                    "--json".into(),
+                    "url".into(),
+                    "--limit".into(),
+                    "2".into(),
+                ],
+                Rc::clone(&signal),
+                &id,
+            )
+            .await?,
+            "pull request lookup",
+        )?;
+        let found: Vec<Value> = serde_json::from_slice(&listed)
+            .map_err(|_| CallError::other("ambiguous pull request lookup"))?;
+        if found.len() > 1 {
+            return Err(CallError::other("ambiguous pull request lookup"));
+        }
+        if let Some(entry) = found.first() {
+            let url = entry
+                .get("url")
+                .and_then(Value::as_str)
+                .filter(|url| pull_url(url, &job.repo))
+                .ok_or_else(|| CallError::other("ambiguous pull request lookup"))?;
+            if !self.deps.storage.settle_ahead_unknown(
+                &id,
+                Some(url),
+                "settled by owner from GitHub: draft found",
+                &self.at(),
+            )? {
+                return Err(CallError::refused(
+                    "only an unknown publication can be settled",
+                ));
+            }
+            return Ok(json!({"url":url,"state":"published"}));
+        }
+        if self.remote_branch(&job.repo, &branch, signal, &id).await? {
+            return Err(CallError::refused(format!(
+                "remote branch {branch} exists without a pull request; delete it before settling again"
+            )));
+        }
+        if !self.deps.storage.settle_ahead_unknown(
+            &id,
+            None,
+            "settled by owner from GitHub: nothing was published",
+            &self.at(),
+        )? {
+            return Err(CallError::refused(
+                "only an unknown publication can be settled",
+            ));
+        }
+        Ok(json!({"state":"failed"}))
+    }
     pub async fn publish(&self, caller: &Caller, params: Option<&Value>) -> CallResult<Value> {
         owner(caller)?;
         let params = input(params, &["id", "head"])?;
@@ -1667,26 +1786,11 @@ impl Ahead {
         if std::str::from_utf8(&actual).unwrap_or_default().trim() != head {
             return Err(CallError::refused("candidate branch changed"));
         }
-        let preflight = self
-            .gh_exit(
-                vec![
-                    "api".into(),
-                    "--method".into(),
-                    "GET".into(),
-                    format!("repos/{}/git/ref/heads/{branch}", job.repo),
-                ],
-                Rc::clone(&signal),
-                &id,
-            )
-            .await?;
-        if preflight.success() {
-            return Err(CallError::refused("remote shadow branch already exists"));
-        }
-        if preflight.outcome != Outcome::Complete
-            || preflight.code != Some(1)
-            || !preflight.text().contains("HTTP 404")
+        if self
+            .remote_branch(&job.repo, &branch, Rc::clone(&signal), &id)
+            .await?
         {
-            return Err(CallError::other("cannot establish remote branch absence"));
+            return Err(CallError::refused("remote shadow branch already exists"));
         }
         self.basic_guard()?;
         if !self
@@ -1702,7 +1806,7 @@ impl Ahead {
             let body=format!("Shadow candidate for {}.\n\nBase: {}\nCandidate: {}\n\nThe configured reproduction failed with its expected marker; the fixed command passed on this immutable candidate in an isolated working tree. This draft still requires human review. Fleet never merges.",job.key,job.base,head);
             let bytes=Self::checked(self.gh_exit(vec!["pr".into(),"create".into(),"--draft".into(),"--repo".into(),job.repo.clone(),"--base".into(),job.base_branch.clone(),"--head".into(),branch,"--title".into(),format!("Shadow correction: {} #{}",job.kind,job.number),"--body".into(),body],signal,&id).await?,"draft pull request")?;
             let url=std::str::from_utf8(&bytes).unwrap_or_default().trim().to_string();
-            let valid=url.strip_prefix("https://github.com/").and_then(|path|path.split_once("/pull/")).is_some_and(|(repo,number)|repo.eq_ignore_ascii_case(&job.repo) && !number.is_empty() && number.bytes().all(|b|b.is_ascii_digit()));
+            let valid=pull_url(&url,&job.repo);
             if !valid {return Err(CallError::other("ambiguous draft response"));}
             Ok::<String,CallError>(url)
         }.await;

@@ -85,6 +85,7 @@ version. Parameters below are required unless marked optional. Use the
 | `ahead-list` | `owner` | None | `enabled`, `publish`, `jobs` | `internal` |
 | `ahead-publish` | `owner` | `id`, exact candidate commit `head` | Pull request `url` and optional `replayed` | `internal` |
 | `ahead-retry` | `owner` | `id` | `queued` job ID | `internal` |
+| `ahead-settle` | `owner` | `id` | `state` (`published` or `failed`) and the PR `url` when published | `internal` |
 | `ahead-show` | `owner` | `id` | `job`, `runs`, `preview` | `internal` |
 | `answer` | `session` | `id`, `answer` | `recorded` and updated `ask` | `internal` |
 | `answer-question` | `owner` | `id`, at least one of `key` and `text`, optional `shows`, optional `seen` (the hash `item` or `board` returned; refused when the question changed since) | Updated question record | `internal` |

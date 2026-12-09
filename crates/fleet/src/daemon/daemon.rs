@@ -2320,7 +2320,7 @@ pub async fn start_daemon(options: DaemonOptions) -> Result<Daemon, StartupError
             }),
         );
     }
-    for name in ["ahead-show", "ahead-retry", "ahead-publish"] {
+    for name in ["ahead-show", "ahead-retry", "ahead-settle", "ahead-publish"] {
         let slot = Rc::clone(&ahead_slot);
         methods.insert(
             name.into(),
@@ -2332,6 +2332,7 @@ pub async fn start_daemon(options: DaemonOptions) -> Result<Daemon, StartupError
                     match name {
                         "ahead-show" => ahead.show(&caller, params.as_ref()).await,
                         "ahead-retry" => ahead.retry(&caller, params.as_ref()).await,
+                        "ahead-settle" => ahead.settle(&caller, params.as_ref()).await,
                         _ => ahead.publish(&caller, params.as_ref()).await,
                     }
                 }

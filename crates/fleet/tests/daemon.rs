@@ -1629,3 +1629,52 @@ fn mode_set_validates_refuses_running_one_shots_and_restarts() {
         daemon.stop().await.expect("stop");
     });
 }
+
+// it: logs one friction line per hook refusal and rejects what no hook sends
+#[cfg(target_os = "macos")]
+#[test]
+fn logs_one_friction_line_per_hook_refusal_and_rejects_what_no_hook_sends() {
+    run(async {
+        let setup = Setup::with_fleet(write_fleet(FleetFixture::default()));
+        let mut options = setup.options();
+        let lines: Rc<RefCell<Vec<String>>> = Rc::default();
+        let sink = Rc::clone(&lines);
+        options.log = Some(Rc::new(move |line: &str| {
+            sink.borrow_mut().push(line.to_string());
+        }));
+        let daemon = start_daemon(options).await.expect("start");
+        let send = |params: Value| {
+            call(
+                &daemon.socket_path,
+                json!({"method": "friction", "params": params}),
+            )
+        };
+        assert_eq!(
+            send(json!({"source": "hook", "rule": "allow", "tool": "Bash"})).await["ok"],
+            true
+        );
+        assert_eq!(
+            send(json!({"source": "hook", "rule": "anti-poll", "tool": "sample-secret_123"})).await
+                ["ok"],
+            true
+        );
+        for bad in [
+            json!({"source": "hook", "rule": "made-up", "tool": "Bash"}),
+            json!({"source": "socket", "rule": "allow", "tool": "Bash"}),
+            json!({"source": "hook", "rule": "allow"}),
+        ] {
+            assert_eq!(send(bad).await["ok"], false);
+        }
+        let friction: Vec<String> = lines
+            .borrow()
+            .iter()
+            .filter(|line| line.starts_with("friction "))
+            .cloned()
+            .collect();
+        assert_eq!(friction.len(), 2, "{friction:?}");
+        assert!(friction[0].starts_with("friction hook rule=allow tool=Bash caller="));
+        assert!(friction[1].starts_with("friction hook rule=anti-poll tool=other caller="));
+        assert!(friction.iter().all(|line| !line.contains("secret")));
+        daemon.stop().await.expect("stop");
+    });
+}

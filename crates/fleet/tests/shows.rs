@@ -1,5 +1,5 @@
 use fleet::daemon::shows::{
-    hook_refusal, hook_reply, hook_settings, option_shows, pi_guard, proposal_shows,
+    friction_tool, hook_refusal, hook_reply, hook_settings, option_shows, pi_guard, proposal_shows,
     question_shows, shown, with_settings,
 };
 use fleet::storage::db::{
@@ -1051,4 +1051,13 @@ fn a_hook_refusal_names_its_rule_and_tool_but_not_the_command() {
     assert!(!denied.tool.contains("secret"));
     assert!(hook_refusal(&input("Bash", "fleet status"), Some(&allow)).is_none());
     assert!(hook_refusal(&input("Bash", "ls"), None).is_none());
+}
+
+#[test]
+fn a_friction_tool_label_is_a_known_tool_name_or_other() {
+    assert_eq!(friction_tool("Bash"), "Bash");
+    assert_eq!(friction_tool("Write"), "Write");
+    for text in ["sample-secret_123", "", "bash", "mcp__x__y"] {
+        assert_eq!(friction_tool(text), "other", "{text}");
+    }
 }

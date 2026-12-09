@@ -404,6 +404,32 @@ pub const RULE_ANTI_POLL: &str = "anti-poll";
 /// The friction rule of an `allow` deny.
 pub const RULE_ALLOW: &str = "allow";
 
+/// The tool names a friction line may carry. Any other name, which could
+/// be a caller's own text, is counted as `other`.
+const FRICTION_TOOLS: &[&str] = &[
+    "Bash",
+    "CronCreate",
+    "Edit",
+    "Glob",
+    "Grep",
+    "Monitor",
+    "MultiEdit",
+    "NotebookEdit",
+    "Read",
+    "WebFetch",
+    "WebSearch",
+    "Write",
+];
+
+/// The label of `tool` in a friction line.
+pub fn friction_tool(tool: &str) -> &'static str {
+    FRICTION_TOOLS
+        .iter()
+        .find(|known| **known == tool)
+        .copied()
+        .unwrap_or("other")
+}
+
 pub fn hook_refusal(input: &str, allow: Option<&[String]>) -> Option<HookRefusal> {
     let input: Value = serde_json::from_str(input).unwrap_or(Value::Null);
     let tool = match input.get("tool_name").and_then(Value::as_str) {

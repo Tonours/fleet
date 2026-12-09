@@ -58,9 +58,13 @@ fn report_refusal(refusal: &fleet::daemon::shows::HookRefusal) {
     let env = |name: &str| std::env::var_os(name).map(|v| v.to_string_lossy().into_owned());
     let body = serde_json::json!({
         "method": "friction",
-        "params": { "source": "hook", "rule": refusal.rule, "tool": refusal.tool },
+        "params": {
+            "source": "hook",
+            "rule": refusal.rule,
+            "tool": fleet::daemon::shows::friction_tool(&refusal.tool),
+        },
     });
-    let _ = fleet::client::request(&fleet::paths::socket_path(&env), &body, 1000);
+    let _ = fleet::client::request(&fleet::paths::socket_path(&env), &body, 500);
 }
 
 fn run_hook_write() -> i32 {
@@ -92,6 +96,13 @@ fn run_hook_write() -> i32 {
         Ok(()) => 0,
         Err(err) => {
             Terminal.stderr(&format!("{err}\n"));
+            if err.ends_with("is outside this agent's allow list") {
+                report_refusal(&fleet::daemon::shows::HookRefusal {
+                    reply: String::new(),
+                    rule: fleet::daemon::shows::RULE_ALLOW,
+                    tool: "Write".to_string(),
+                });
+            }
             1
         }
     }

@@ -3247,7 +3247,9 @@ pub async fn start_daemon(options: DaemonOptions) -> Result<Daemon, StartupError
 
     // A hook runs in its own process, so it reports each deny here and the
     // daemon log counts it with the socket's refusals. Any caller may write
-    // one line, so every field is checked against a fixed shape first.
+    // one line, so each field is checked against a fixed list first. The
+    // report is self-reported telemetry: a local process can send one that no
+    // hook denied, so the count is a friction signal, not an audit trail.
     methods.insert("friction".into(), {
         let log = Rc::clone(&log);
         sync_method(Access::Any, move |params, ctx| {
@@ -3258,16 +3260,10 @@ pub async fn start_daemon(options: DaemonOptions) -> Result<Daemon, StartupError
             {
                 return Err(CallError::range("friction takes a hook source and rule"));
             }
-            let tool = text("tool");
-            let tool = if (1..=64).contains(&tool.len())
-                && tool
-                    .chars()
-                    .all(|c| c.is_ascii_alphanumeric() || "_.:-".contains(c))
-            {
-                tool
-            } else {
-                "other"
-            };
+            if fields.get("tool").and_then(Value::as_str).is_none() {
+                return Err(CallError::range("friction needs a tool"));
+            }
+            let tool = super::shows::friction_tool(text("tool"));
             log(&super::socket::friction_line(
                 "hook",
                 text("rule"),

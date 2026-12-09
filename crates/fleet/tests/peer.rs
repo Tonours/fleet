@@ -1075,11 +1075,24 @@ fn checks_a_session_claim_on_every_access_class() {
         let looked = other.call(json!({"method": "look", "session": "s1"})).await;
         assert_eq!(looked["ok"], json!(true));
         assert_eq!(looked["result"], json!("looked"));
-        assert_eq!(owner.lines.borrow().len(), 12);
+        let counted = |lines: &[String]| {
+            lines
+                .iter()
+                .filter(|line| line.starts_with("friction "))
+                .cloned()
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(owner.lines.borrow().len(), 24);
+        assert_eq!(counted(&owner.lines.borrow()).len(), 12);
         assert_eq!(
-            *other.lines.borrow(),
-            vec!["caller claims session s9 but runs in session s1".to_string(); 3]
+            counted(&other.lines.borrow()),
+            ["look", "act", "ask"]
+                .map(|method| format!(
+                    "friction socket rule=claim method={method} caller=session session=s1"
+                ))
+                .to_vec()
         );
+        assert_eq!(other.lines.borrow().len(), 6);
         owner.close();
         other.close();
         unknown.close();

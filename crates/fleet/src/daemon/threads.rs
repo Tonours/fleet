@@ -5872,13 +5872,14 @@ impl Threads {
             if let Some(ticket) = tickets.iter().find(|ticket| held.contains(ticket)) {
                 // Only the actions the starter may take on the holder (the
                 // checks of handover, resolve and steer); others ask upward.
-                let advice = match &starter {
-                    Some(actor)
-                        if !super::routing::actor_controls(&self.storage, actor, &live)? =>
-                    {
-                        "ask chief-of-staff or the owner with `fleet question`"
-                    }
-                    _ => "ask it, hand it over or resolve it",
+                let controls = match &starter {
+                    Some(actor) => super::routing::actor_controls(&self.storage, actor, &live)?,
+                    None => false,
+                };
+                let advice = if controls {
+                    "ask it, hand it over or resolve it"
+                } else {
+                    "ask chief-of-staff or the owner with `fleet question`"
                 };
                 return Err(CallError::Refused(format!(
                     "thread start refused: ticket {ticket} is already on thread {}/{} ({}): {advice} first",

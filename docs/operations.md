@@ -123,6 +123,8 @@ Startup rereads the effective values and logs `open files limit: soft=<n> hard=<
 
 ### Database upgrades and rollback
 
+When it opens an existing database whose `user_version` is older than its schema, the daemon first writes a consistent copy (`VACUUM INTO`) to `backups/fleet.sqlite.pre-<ms>-v<from>` in the data directory and keeps the newest copy for each source version, at most five, never removing the copy it just wrote. If the copy fails, the migration does not run. A fresh or current database gets no copy. This is a safety net, not the rollback: the rollback below still needs the matching previous binaries.
+
 Before installing a version with a new database schema, keep an SQLite online backup and the matching previous binaries. To roll back, stop the service and restore that database together with its matching binaries: an older daemon or watchdog refuses a database newer than its supported schema, so the daemon, CLI, watchdog and plugin move together. Do not lower `user_version` by hand.
 
 The watchdog is also a database reader: `watchdog.rs::sweep_with_launchctl` opens through `storage/routing.rs::Storage::open_read_only`, which rejects any version other than its compiled schema. Updating only the daemon can strand an enabled older watchdog: on a schema mismatch the continuous watchdog logs the refusal and exits with code 3, so launchd's `KeepAlive` relaunches it on whatever binary is installed (launchd throttles the relaunches, 10 s by default, until that binary matches), while a transient open failure is retried in place. Restoring only a database main file can lose committed WAL rows even when `user_version` matches.

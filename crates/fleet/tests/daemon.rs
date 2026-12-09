@@ -243,6 +243,46 @@ fn stop_traces_its_total_and_records_a_clean_run() {
     });
 }
 
+#[test]
+fn a_failed_prune_is_logged_and_the_next_period_prunes() {
+    run(async {
+        let setup = Setup::new();
+        fs::create_dir_all(setup.data_dir()).unwrap();
+        let path = setup.data_dir().join("fleet.sqlite");
+        Storage::open(&path).unwrap().close().unwrap();
+        let raw = rusqlite::Connection::open(&path).unwrap();
+        raw.execute_batch(
+            "INSERT INTO journal(at,kind,subject,text) VALUES ('2000-01-01T00:00:00.000Z','k','s','t');
+             CREATE TRIGGER block_prune BEFORE DELETE ON journal BEGIN SELECT RAISE(ABORT, 'blocked'); END;",
+        )
+        .unwrap();
+        let lines = Rc::new(RefCell::new(Vec::<String>::new()));
+        let sink = Rc::clone(&lines);
+        let mut options = setup.options();
+        options.prune_ms = Some(100);
+        options.log = Some(Rc::new(move |line| {
+            sink.borrow_mut().push(line.to_string())
+        }));
+        let daemon = start_daemon(options).await.expect("start");
+        let failed = || {
+            lines
+                .borrow()
+                .iter()
+                .any(|line| line.starts_with("storage: prune failed, retry next period: "))
+        };
+        platform::wait_for(failed, 10_000).await;
+        raw.execute_batch("DROP TRIGGER block_prune").unwrap();
+        let pruned = || {
+            let left: i64 = raw
+                .query_row("SELECT count(*) FROM journal WHERE kind = 'k'", [], |row| row.get(0))
+                .unwrap();
+            left == 0
+        };
+        platform::wait_for(pruned, 10_000).await;
+        daemon.stop().await.expect("stop");
+    });
+}
+
 // it: abandons a stop step that never finishes at the deadline, names it, and records a clean run
 #[test]
 fn stop_abandons_a_stuck_step_by_name_and_still_records_a_clean_run() {

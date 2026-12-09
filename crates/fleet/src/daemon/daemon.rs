@@ -4245,7 +4245,6 @@ pub async fn start_daemon(options: DaemonOptions) -> Result<Daemon, StartupError
     let prune = {
         let storage = Rc::clone(&storage);
         let log = Rc::clone(&log);
-        let on_fatal = Rc::clone(&on_fatal);
         Rc::new(
             move || match storage.prune(&iso_string(now_ms() - PRUNE_AGE_MS)) {
                 Ok(counts) => {
@@ -4261,7 +4260,7 @@ pub async fn start_daemon(options: DaemonOptions) -> Result<Daemon, StartupError
                         log(&format!("storage: pruned {}", counts.join(", ")));
                     }
                 }
-                Err(error) => on_fatal(&error),
+                Err(error) => log(&format!("storage: prune failed, retry next period: {error}")),
             },
         )
     };

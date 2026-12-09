@@ -2576,7 +2576,7 @@ impl Threads {
 
     /// Fail the thread and close the session it opened, so a failed start
     /// leaves no pane or open session row behind. A close that fails is logged;
-    /// the thread is failed either way.
+    /// the thread is failed either way, except on a storage error.
     async fn fail_closing(&self, id: &str, session: &str, error: &str) -> ThreadError {
         match self.panes.end(session.to_string()).await {
             Ok(_) => {}

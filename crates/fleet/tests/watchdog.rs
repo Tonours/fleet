@@ -178,8 +178,14 @@ fn launchd_definition_is_optional_escaped_and_restart_uses_only_fixed_arguments(
             std::path::Path::new("/tmp/a&b/fleet-watchdog"),
             std::path::Path::new("/tmp/config"),
             std::path::Path::new("/tmp/data"),
+            std::path::Path::new("/tmp/l&gs/watchdog.log"),
         );
         assert!(xml.contains("a&amp;b"));
+        for key in ["StandardOutPath", "StandardErrorPath"] {
+            assert!(xml.contains(&format!(
+                "<key>{key}</key><string>/tmp/l&amp;gs/watchdog.log</string>"
+            )));
+        }
         assert!(xml.contains("com.tonours.fleet.watchdog"));
         assert!(xml.contains("<key>KeepAlive</key><true/>"));
         assert!(xml.contains("<key>ProcessType</key><string>Interactive</string>"));

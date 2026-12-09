@@ -127,6 +127,14 @@ struct Where {
     target: String,
 }
 
+/// The watchdog's log under `home`, the one its printed launchd plist writes.
+pub fn watchdog_log(home: &Path) -> PathBuf {
+    home.join("Library")
+        .join("Logs")
+        .join("fleet")
+        .join("watchdog.log")
+}
+
 /// The daemon's log under `home`, the one the launchd plist writes.
 pub fn daemon_log(home: &Path) -> PathBuf {
     home.join("Library")

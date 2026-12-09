@@ -467,7 +467,7 @@ fn upgrades_a_slice_1_database_in_place_and_keeps_its_runs() {
         .expect("version");
     drop(v1);
     let storage = open(&path);
-    assert_eq!(SCHEMA_VERSION, 79);
+    assert_eq!(SCHEMA_VERSION, 80);
     assert_eq!(
         storage.settings().expect("settings").schema_version,
         SCHEMA_VERSION
@@ -4878,7 +4878,7 @@ fn schema_parity() {
             sql.unwrap_or_default()
         ));
     }
-    let expected = fs::read_to_string(fixture("schema-v79.txt")).expect("schema fixture");
+    let expected = fs::read_to_string(fixture("schema-v80.txt")).expect("schema fixture");
     assert_eq!(text, expected);
 }
 
@@ -6408,7 +6408,7 @@ fn upgrades_a_populated_v30_database_to_slack_storage() {
         storage.settings().expect("settings").schema_version,
         SCHEMA_VERSION
     );
-    assert_eq!(SCHEMA_VERSION, 79);
+    assert_eq!(SCHEMA_VERSION, 80);
     let q1 = storage.question("q1").expect("question").expect("row");
     assert_eq!((q1.text.as_str(), q1.opened), ("Which?", 0));
     assert!(storage.slack_posts_to_check().expect("posts").is_empty());
@@ -6509,7 +6509,7 @@ fn upgrades_a_populated_v32_database_keeping_rows_and_indexes() {
     .expect("seed v32");
     drop(v32);
     let storage = open(&path);
-    assert_eq!(SCHEMA_VERSION, 79);
+    assert_eq!(SCHEMA_VERSION, 80);
     let post = storage
         .slack_post("D1", "1.1")
         .expect("read")
@@ -9178,8 +9178,8 @@ fn v64_upgrade_preserves_sessions_and_records_runtime_on_new_panes() {
     drop(db);
 
     let upgraded = open(&path);
-    assert_eq!(SCHEMA_VERSION, 79);
-    assert_eq!(upgraded.settings().unwrap().schema_version, 79);
+    assert_eq!(SCHEMA_VERSION, 80);
+    assert_eq!(upgraded.settings().unwrap().schema_version, 80);
     let legacy = upgraded.session("s-legacy").unwrap().expect("legacy row");
     assert_eq!(legacy.workspace_id.as_deref(), Some("w-old"));
     assert_eq!(legacy.pane_id.as_deref(), Some("p-old"));
@@ -9340,7 +9340,7 @@ fn upgrades_a_schema_65_database_and_keeps_its_events_and_prs() {
     .expect("rows");
     drop(old);
     let storage = open(&path);
-    assert_eq!(SCHEMA_VERSION, 79);
+    assert_eq!(SCHEMA_VERSION, 80);
     assert_eq!(
         storage.event("e-red").expect("read").expect("event").kind,
         EventKind::Red
@@ -9426,7 +9426,7 @@ fn upgrades_a_schema_78_database_and_lets_a_spend_event_in() {
     );
     drop(old);
     let storage = open(&path);
-    assert_eq!(storage.settings().expect("settings").schema_version, 79);
+    assert_eq!(storage.settings().expect("settings").schema_version, 80);
     let kept = storage.event("e-budget").expect("read").expect("event");
     assert_eq!(kept.kind, EventKind::Budget);
     assert!(storage.event("e-red").expect("read").is_some());
@@ -9489,6 +9489,63 @@ fn upgrades_a_schema_78_database_and_lets_a_spend_event_in() {
             "schedule_reports"
         ]
     );
+}
+
+#[test]
+fn a_plan_question_is_reminded_once_across_a_restart() {
+    let dir = temp_dir();
+    let path = db_path(&dir);
+    let storage = open(&path);
+    let asked = |id: &str| NewQuestion {
+        id: id.to_string(),
+        from: QuestionFrom::Agent("alpha".to_string()),
+        project: None,
+        chain: id.to_string(),
+        digest: id.to_string(),
+        session_id: None,
+        text: "Approve?".to_string(),
+        options: vec![],
+        created_at: "2026-11-01T00:00:00.000Z".to_string(),
+    };
+    storage
+        .ask_question(&asked("q-plan"), false, true)
+        .expect("plan");
+    storage
+        .ask_question(&asked("q-plain"), false, false)
+        .expect("plain");
+    for id in ["q-plan", "q-plain"] {
+        assert!(
+            storage
+                .escalate_question(id, "Approve?", None, "2026-11-01T00:00:00.000Z")
+                .expect("escalate")
+        );
+    }
+    let early = "2026-11-01T01:59:59.999Z";
+    assert!(
+        storage
+            .remind_plan_questions("2026-10-31T00:00:00.000Z", early)
+            .expect("early")
+            .is_empty()
+    );
+    assert_eq!(
+        storage
+            .remind_plan_questions("2026-11-01T00:00:00.000Z", "2026-11-01T02:00:00.000Z")
+            .expect("due"),
+        ["q-plan"]
+    );
+    storage.close().expect("close");
+    let storage = open(&path);
+    assert!(
+        storage
+            .remind_plan_questions("2026-11-02T00:00:00.000Z", "2026-11-02T00:00:00.000Z")
+            .expect("restart")
+            .is_empty()
+    );
+    let reminded = storage
+        .reminded_questions("2026-11-01T00:00:00.000Z")
+        .expect("reminded");
+    assert_eq!(reminded.len(), 1);
+    assert_eq!(reminded[0].id, "q-plan");
 }
 
 #[test]
@@ -9589,7 +9646,7 @@ fn v69_upgrade_keeps_open_sessions_on_base_and_records_the_mode_on_new_ones() {
     drop(db);
 
     let upgraded = open(&path);
-    assert_eq!(upgraded.settings().unwrap().schema_version, 79);
+    assert_eq!(upgraded.settings().unwrap().schema_version, 80);
     let legacy = upgraded.session("s-open").unwrap().expect("legacy row");
     assert_eq!(legacy.mode, None);
     assert_eq!(legacy.launch, None);
@@ -9639,7 +9696,7 @@ fn v69_upgrade_keeps_open_sessions_on_base_and_records_the_mode_on_new_ones() {
     for sql in v69.iter().filter(|sql| sql.starts_with("owner_events")) {
         back.execute_batch(sql.split_once(':').unwrap().1).unwrap();
     }
-    back.execute_batch("DROP TABLE review_followups; DROP TABLE reaction_triggers; DROP TABLE reaction_gate; DROP TABLE reviewer_slack; DROP TABLE fixed_notices; DROP TABLE followups; ALTER TABLE threads DROP COLUMN resolve_reason; ALTER TABLE threads DROP COLUMN done_evidence; ALTER TABLE threads DROP COLUMN done_when; DROP TABLE ladder; ALTER TABLE sessions DROP COLUMN launch; ALTER TABLE sessions DROP COLUMN follow_up; ALTER TABLE sessions DROP COLUMN mode; PRAGMA user_version = 69;")
+    back.execute_batch("ALTER TABLE questions DROP COLUMN reminded_at; DROP TABLE review_followups; DROP TABLE reaction_triggers; DROP TABLE reaction_gate; DROP TABLE reviewer_slack; DROP TABLE fixed_notices; DROP TABLE followups; ALTER TABLE threads DROP COLUMN resolve_reason; ALTER TABLE threads DROP COLUMN done_evidence; ALTER TABLE threads DROP COLUMN done_when; DROP TABLE ladder; ALTER TABLE sessions DROP COLUMN launch; ALTER TABLE sessions DROP COLUMN follow_up; ALTER TABLE sessions DROP COLUMN mode; PRAGMA user_version = 69;")
         .unwrap();
     // Every v69 object comes back as it was (open also adds its own
     // runtime indexes, which a v69 daemon recreates anyway).
@@ -9835,14 +9892,14 @@ fn a_failed_migration_leaves_a_restorable_backup() {
     let dir = temp_dir();
     let path = db_path(&dir);
     let db = seed_at(&path, SCHEMA_VERSION as usize - 1);
-    // The last migration creates this table: pre-creating another shape makes it fail.
-    db.execute_batch("CREATE TABLE owner_events_v79 (x INTEGER)")
+    // The last migration adds this column: adding it first makes the migration fail.
+    db.execute_batch("ALTER TABLE questions ADD COLUMN reminded_at TEXT")
         .expect("conflict");
     drop(db);
     // A restart loop after the failure must not push the first copy out.
     for _ in 0..3 {
         let message = err_text(Storage::open(&path));
-        assert!(message.contains("owner_events_v79"), "{message}");
+        assert!(message.contains("reminded_at"), "{message}");
         std::thread::sleep(std::time::Duration::from_millis(2));
     }
     assert_eq!(user_version(&raw(&path)), SCHEMA_VERSION - 1);
@@ -9866,7 +9923,7 @@ fn a_failed_migration_leaves_a_restorable_backup() {
     std::fs::copy(&backups[0], &restored).expect("restore");
     let fixed = raw(&restored);
     fixed
-        .execute_batch("DROP TABLE owner_events_v79")
+        .execute_batch("ALTER TABLE questions DROP COLUMN reminded_at")
         .expect("drop conflict");
     drop(fixed);
     let upgraded = open(&restored);

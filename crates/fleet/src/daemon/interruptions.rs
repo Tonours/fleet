@@ -421,6 +421,19 @@ impl Interruptions {
                 link: None,
             });
         }
+        for question in self.storage.reminded_questions(&iso_string(now - WINDOW_MS))? {
+            let topic = self.asker_topic(&question.from)?;
+            found.push(Item {
+                key: format!("reminder:{}", question.id),
+                subject: question_subject(&self.storage, &question.from)?,
+                title: one_line(&format!("fleet: still waiting for you · {}", topic)),
+                native_title: "⏰ Still waiting for you".to_string(),
+                native_subtitle: one_line(&topic),
+                body: one_line(question.escalation.as_deref().unwrap_or(&question.text)),
+                sound: Sound::Request,
+                link: None,
+            });
+        }
         for event in &selection.events {
             if let Some(item) = event_item(event, event_subject(&self.storage, event)?) {
                 found.push(item);

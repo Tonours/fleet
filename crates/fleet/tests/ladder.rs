@@ -574,3 +574,64 @@ fn skips_a_thread_while_its_done_claim_is_with_the_chief_then_climbs_again() {
         assert_eq!(rig.typed.borrow().len(), 1);
     });
 }
+
+fn plan_question(rig: &Rig, id: &str, plan: bool) {
+    rig.storage
+        .ask_question(&question("t1", "agent", id), false, plan)
+        .expect("ask");
+    assert!(
+        rig.storage
+            .escalate_question(id, "Approve the plan?", None, &iso_string(start()))
+            .expect("escalate")
+    );
+}
+
+fn reminded(rig: &Rig) -> Vec<String> {
+    rig.storage
+        .reminded_questions("2000-01-01T00:00:00.000Z")
+        .expect("reminded")
+        .into_iter()
+        .map(|question| question.id)
+        .collect()
+}
+
+#[test]
+fn reminds_a_plan_question_once_after_two_hours_and_not_before() {
+    run(async {
+        let rig = rig(&["t1"]);
+        plan_question(&rig, "qp", true);
+        rig.at(119, 59).await;
+        assert!(reminded(&rig).is_empty());
+        rig.at(120, 0).await;
+        assert_eq!(reminded(&rig), ["qp"]);
+        assert!(
+            rig.storage
+                .remind_plan_questions(&iso_string(start() + 400 * MINUTE), "2026-12-03")
+                .expect("again")
+                .is_empty()
+        );
+        rig.at(600, 0).await;
+        assert_eq!(reminded(&rig), ["qp"]);
+    });
+}
+
+#[test]
+fn reminds_neither_a_plain_question_nor_an_answered_plan() {
+    run(async {
+        let rig = rig(&["t1"]);
+        plan_question(&rig, "qa", false);
+        plan_question(&rig, "qb", true);
+        rig.storage
+            .answer_question(
+                "qb",
+                &QuestionAnswer {
+                    key: None,
+                    text: Some("approved".into()),
+                    at: iso_string(start() + MINUTE),
+                },
+            )
+            .expect("answer");
+        rig.at(180, 0).await;
+        assert!(reminded(&rig).is_empty());
+    });
+}

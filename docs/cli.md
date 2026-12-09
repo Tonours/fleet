@@ -26,8 +26,8 @@ The daemon identifies the caller from its process, never from an argument. Anyth
 | Caller | Commands |
 | --- | --- |
 | Anyone | `hello`, `status`, `mode`, `context`, `ask-result`, `queue` |
-| Owner or the interlocutor | `topo`, `control`, `config show` |
-| Owner, the interlocutor, a specialist or a coordinator thread | `pause`, `resume`, `fresh`, `restart`, `jump`, `answer-question`, `escalate`, `approve`, `reject`, `settle`, `thread start`, `thread handover`, `queue max`, `followup add`, `followup list`, `project add`, `config put`, `config remove`, `automation list`, `schedule list`, `schedule show`, `metrics`, `day`, `logs` |
+| Owner or the interlocutor | `control`, `config show` |
+| Owner, the interlocutor, a specialist or a coordinator thread | `pause`, `resume`, `fresh`, `restart`, `jump`, `answer-question`, `escalate`, `approve`, `reject`, `settle`, `thread start`, `thread handover`, `queue max`, `followup add`, `followup list`, `project add`, `config put`, `config remove`, `automation list`, `schedule show` |
 | Owner or any open session the owner check below accepts, for any thread | `thread sleep` |
 | Owner or a `generalist` session | `merge` |
 | Owner, the interlocutor, or the controllers of a thread | `thread cost` for that thread |
@@ -36,7 +36,7 @@ The daemon identifies the caller from its process, never from an argument. Anyth
 | Owner, the interlocutor, and the coordinator or specialist that queued the item | `queue remove` |
 | Owner, and the caller that set the follow-up | `followup cancel` |
 | Owner or the interlocutor's exchange pane | `review`, `thread prune`; `thread steer` also takes the chief's one-shot for your own Slack message, and the specialist or coordinator that controls the thread |
-| Owner or any open session | `react` |
+| Owner or any open session | `react`, `topo`, `logs`, `metrics`, `day`, `schedule list`; the `board`, `series` and `timeline` methods behind them. An ended session or an unverified caller is refused |
 | OS owner outside Fleet panes | `run`, `mode <name>`, `schedule edit`, `automation acknowledge`, `ahead list`, `ahead show`, `ahead cancel`, `ahead retry`, `ahead settle`, `ahead publish`; the independent `watchdog` process uses owner-only observation methods |
 | Sessions | `ask`, `answer`, `question`, `withdraw-question`, `note`, `answer-worker`, `propose`, `remember`, `ask thread`, `thread done` |
 
@@ -192,15 +192,15 @@ It needs a terminal: without one it prints `fleet control needs a terminal; use 
 
 A blank cell is an hour with no row; a recorded 0 still draws `▁`. A peak prints counts as integers, tokens as is below 10 000 then `12k` or `1.2M`, and socket ms to one decimal; a line with no row at all shows `-`.
 
-The data comes from stored rows through the owner-only `series` method, asked every 60 s (never while one is pending, 5 s to arrive, apart from the 2 s board fetch; `r` asks for both). The daemon stores socket timings once a minute, so the current hour's latency can trail by up to two minutes. The title adds `· stale` once the last good reply is older than 125 s. A daemon without `series` shows `series is not served by this daemon; run fleet-service update` and is asked again. `--once` draws no Activity panel.
+The data comes from stored rows through the `series` method, asked every 60 s (never while one is pending, 5 s to arrive, apart from the 2 s board fetch; `r` asks for both). The daemon stores socket timings once a minute, so the current hour's latency can trail by up to two minutes. The title adds `· stale` once the last good reply is older than 125 s. A daemon without `series` shows `series is not served by this daemon; run fleet-service update` and is asked again. `--once` draws no Activity panel.
 
-**Journal.** The Journal sits below the series on the Activity tab and shows as the newest events on Overview: the daemon's journal events, oldest first and newest last, as `HH:MM:SS kind thread text` (sessions, ticks, wakes, questions, CI recovery steps, relay phases, source events). It polls the owner-only `timeline` method every second, one call in flight, and draws each event once. When more than 500 events arrive between two good polls, it draws the newest 500 and one line `... N earlier events not shown` (they stay in the daemon's journal); a panel too short for its events counts the ones left out the same way in its first row. A failed call keeps the list and marks the panel `stale`. Loops also lists each live relay as `relay <thread> <phase>`, with ` <runs>/<runCap>` added in the `planning`, `judging`, `amending` and `asking` phases while the relay plans. `--once` draws no Journal.
+**Journal.** The Journal sits below the series on the Activity tab and shows as the newest events on Overview: the daemon's journal events, oldest first and newest last, as `HH:MM:SS kind thread text` (sessions, ticks, wakes, questions, CI recovery steps, relay phases, source events). It polls the `timeline` method every second, one call in flight, and draws each event once. When more than 500 events arrive between two good polls, it draws the newest 500 and one line `... N earlier events not shown` (they stay in the daemon's journal); a panel too short for its events counts the ones left out the same way in its first row. A failed call keeps the list and marks the panel `stale`. Loops also lists each live relay as `relay <thread> <phase>`, with ` <runs>/<runCap>` added in the `planning`, `judging`, `amending` and `asking` phases while the relay plans. `--once` draws no Journal.
 
 **Log.** The Log tab shows the tail of the daemon log (`~/Library/Logs/fleet/daemon.log`). `l` opens it from any tab; `l` or Esc returns to Overview.
 
 ### fleet logs [--thread \<id\>] [--project \<slug\>] [--since \<window\>] [--no-follow]
 
-The daemon journal as lines, `HH:MM:SS kind name text` in local time, oldest first: sessions, ticks, wakes, questions, CI recovery steps, relay phases and source events. The name is the thread's slug, its id when the thread row is gone, and is left out for a daemon event. It prints the newest 500 matching events, then follows: it asks the owner-only `timeline` method every second (10 s to answer) and prints each new event once, until Ctrl-C. `--no-follow` exits 0 after the first page.
+The daemon journal as lines, `HH:MM:SS kind name text` in local time, oldest first: sessions, ticks, wakes, questions, CI recovery steps, relay phases and source events. The name is the thread's slug, its id when the thread row is gone, and is left out for a daemon event. It prints the newest 500 matching events, then follows: it asks the `timeline` method every second (10 s to answer) and prints each new event once, until Ctrl-C. `--no-follow` exits 0 after the first page.
 
 - `--thread <id>` keeps one thread's events, `--project <slug>` the events of that project's threads, `--since <window>` (a positive integer of `s`, `m`, `h` or `d`, at most `36500d`) the events of that recent window. They combine; an empty or invalid value is a usage error before any connection.
 - More than 500 events between two reads print as the newest 500 after one line `... N earlier events not shown` (they stay in the journal). A journal reset or a restarted daemon with a new journal prints `--- journal reset ---`, then the newest page.

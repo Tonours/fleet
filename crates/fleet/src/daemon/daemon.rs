@@ -2257,7 +2257,8 @@ pub async fn start_daemon(options: DaemonOptions) -> Result<Daemon, StartupError
         let storage = Rc::clone(&storage);
         methods.insert(
             "series".into(),
-            sync_method(Access::Owner, move |params, _ctx| {
+            sync_method(Access::Any, move |params, ctx| {
+                super::exchange::owner_or_session(&storage, &(ctx.caller)(), "series")?;
                 no_params(&params, "series")?;
                 storage
                     .series(now_ms())
@@ -2268,10 +2269,12 @@ pub async fn start_daemon(options: DaemonOptions) -> Result<Daemon, StartupError
     {
         let storage = Rc::clone(&storage);
         let gh = config.binaries.gh.clone();
-        methods.insert("metrics".into(), async_method(Access::Owner, move |params, _| {
+        methods.insert("metrics".into(), async_method(Access::Any, move |params, ctx| {
             let storage = Rc::clone(&storage);
             let gh = gh.clone();
+            let allowed = super::exchange::owner_or_session(&storage, &(ctx.caller)(), "metrics");
             async move {
+                allowed?;
                 let input = record(params.as_ref())?;
                 if input.keys().any(|key| key != "since") {
                     return Err(CallError::range("metrics takes only since"));
@@ -2292,16 +2295,21 @@ pub async fn start_daemon(options: DaemonOptions) -> Result<Daemon, StartupError
         let storage = Rc::clone(&storage);
         methods.insert(
             "timeline".into(),
-            sync_method(Access::Owner, move |params, _ctx| {
+            sync_method(Access::Any, move |params, ctx| {
+                super::exchange::owner_or_session(&storage, &(ctx.caller)(), "timeline")?;
                 timeline(&storage, params.as_ref())
             }),
         );
     }
     {
         let asks = Rc::clone(&asks);
+        let storage = Rc::clone(&storage);
         methods.insert(
             "day".into(),
-            sync_method(Access::Owner, move |params, _ctx| asks.day(params.as_ref())),
+            sync_method(Access::Any, move |params, ctx| {
+                super::exchange::owner_or_session(&storage, &(ctx.caller)(), "day")?;
+                asks.day(params.as_ref())
+            }),
         );
     }
     for (name, action) in [("ahead-list", "list"), ("ahead-cancel", "cancel")] {
@@ -2367,7 +2375,8 @@ pub async fn start_daemon(options: DaemonOptions) -> Result<Daemon, StartupError
         let dir = config.sources.routines.clone();
         methods.insert(
             "schedule-list".into(),
-            sync_method(Access::Owner, move |params, _| {
+            sync_method(Access::Any, move |params, ctx| {
+                super::exchange::owner_or_session(&deps.storage, &(ctx.caller)(), "schedule-list")?;
                 super::schedules::page(&deps, dir.as_deref(), params.as_ref())
             }),
         );
@@ -2418,14 +2427,10 @@ pub async fn start_daemon(options: DaemonOptions) -> Result<Daemon, StartupError
         let deps = Rc::clone(&board_deps);
         methods.insert(
             "board".into(),
-            async_method(Access::Owner, move |params, ctx| {
+            async_method(Access::Any, move |params, ctx| {
                 let deps = Rc::clone(&deps);
                 async move {
-                    if !super::routing::trusted_reader(&deps.storage, &(ctx.caller)())? {
-                        return Err(CallError::refused(format!(
-                            "board refused: only the owner or {INTERLOCUTOR} reads the full dashboard"
-                        )));
-                    }
+                    super::exchange::owner_or_session(&deps.storage, &(ctx.caller)(), "board")?;
                     no_params(&params, "board")?;
                     board_snapshot(&deps).await
                 }

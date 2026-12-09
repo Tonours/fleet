@@ -45,7 +45,7 @@ Every command, grouped by who may run it, with its flags and rules. `docs/cli.md
 - `fleet withdraw-question <question-id>`: take back your thread's own open question (never a breaker question).
 - `fleet note (--text <text> | --clear)`: your thread's one-line progress note (200 characters at most), at each phase change; `fleet topo` shows it with its age.
 - `fleet remember (--text <text> | --text-file <path>) [--project | --shared]`: propose a memory line for your agent, its project, or with `--shared` (from `ops` only) the shared memory. From a thread it is always for the thread's project. The decider or the owner approves it.
-- `fleet day [<specialist>] [--since <time>]`: each specialist's ticks, started threads and decisions since 24 hours ago, for `ops`'s morning 1:1. From the owner, the chief, a specialist or a coordinator.
+- `fleet day [<specialist>] [--since <time>]`: each specialist's ticks, started threads and decisions since 24 hours ago, for `ops`'s morning 1:1. From the owner or any open session.
 - `fleet merge <pr-url>`: squash-merge a PR on one of `generalist`'s repos once it is open, unheld, under 400 lines, free of ADR, hook and guard paths, green and GO'd by `tonours-reviewer` on its head. From the owner or `generalist` only.
 - `fleet propose <tool> --args-file <path> --summary <text> [--preconditions-file <path>]`: propose an effect. No effect tool is built in, so it is refused.
 - `fleet job stop <job-id>`: stop a job (running or waiting) of a thread you control; it emits one completion wake.

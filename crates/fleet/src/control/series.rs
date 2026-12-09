@@ -119,6 +119,9 @@ pub fn fetch_series(socket: &Path, timeout_ms: Option<u64>) -> SeriesFuture {
                     SeriesError::Unsupported
                 } else {
                     SeriesError::Failed(match reply.get("error") {
+                        _ if reply.get("code").and_then(Value::as_str) == Some("unavailable") => {
+                            crate::board::run::refusal_text(&reply)
+                        }
                         Some(Value::String(text)) => text.clone(),
                         Some(other) => other.to_string(),
                         None => "undefined".to_string(),

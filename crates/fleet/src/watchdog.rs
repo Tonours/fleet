@@ -982,7 +982,7 @@ fn exit_on_schema_skew(error: &str, exit: &std::cell::Cell<i32>, stopping: &Abor
     }
 }
 
-pub fn plist(binary: &Path, config_dir: &Path, data_dir: &Path) -> String {
+pub fn plist(binary: &Path, config_dir: &Path, data_dir: &Path, log: &Path) -> String {
     fn xml(value: &Path) -> String {
         value
             .to_string_lossy()
@@ -1000,10 +1000,11 @@ pub fn plist(binary: &Path, config_dir: &Path, data_dir: &Path) -> String {
         "<string>watchdog</string>"
     };
     format!(
-        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\"><dict>\n<key>Label</key><string>{LABEL}.watchdog</string>\n<key>ProgramArguments</key><array><string>{}</string>{subcommand}</array>\n<key>EnvironmentVariables</key><dict><key>FLEET_CONFIG_DIR</key><string>{}</string><key>FLEET_DATA_DIR</key><string>{}</string></dict>\n<key>ProcessType</key><string>Interactive</string>\n<key>RunAtLoad</key><true/><key>KeepAlive</key><true/>\n</dict></plist>\n",
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\"><dict>\n<key>Label</key><string>{LABEL}.watchdog</string>\n<key>ProgramArguments</key><array><string>{}</string>{subcommand}</array>\n<key>EnvironmentVariables</key><dict><key>FLEET_CONFIG_DIR</key><string>{}</string><key>FLEET_DATA_DIR</key><string>{}</string></dict>\n<key>ProcessType</key><string>Interactive</string>\n<key>RunAtLoad</key><true/><key>KeepAlive</key><true/>\n<key>StandardOutPath</key><string>{log}</string>\n<key>StandardErrorPath</key><string>{log}</string>\n</dict></plist>\n",
         xml(binary),
         xml(config_dir),
-        xml(data_dir)
+        xml(data_dir),
+        log = xml(log)
     )
 }
 
@@ -1085,7 +1086,11 @@ pub fn main_entry(args: &[String]) -> i32 {
     let data = std::env::var_os("FLEET_DATA_DIR").map_or_else(default_data_dir, PathBuf::from);
     if args == ["--print-plist"] {
         match std::env::current_exe() {
-            Ok(exe) => println!("{}", plist(&exe, &config_dir, &data)),
+            Ok(exe) => {
+                let home = std::env::home_dir().unwrap_or_default();
+                let log = crate::service::watchdog_log(&home);
+                println!("{}", plist(&exe, &config_dir, &data, &log));
+            }
             Err(error) => {
                 eprintln!("{error}");
                 return 1;

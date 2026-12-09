@@ -166,6 +166,10 @@ command prints an optional launchd definition for the executable that was invoke
 (`fleet watchdog` or the standalone binary); it installs nothing. Enable the watchdog
 before loading that definition, since launchd keeps the job running. Keep it
 separate from the daemon's job and use the same config/data directory variables.
+The definition writes stdout and stderr to `~/Library/Logs/fleet/watchdog.log`
+(the daemon's `daemon.log` folder), where a schema-skew exit or an open error is
+visible. Create that folder first if the daemon has not. A job installed from an
+older definition has no log keys: print the definition again and reload the job.
 
 The observer opens Fleet's SQLite database read-only with `query_only`, exact
 schema-version equality and live WAL visibility. It never migrates Fleet state.

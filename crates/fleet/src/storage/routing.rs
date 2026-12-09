@@ -330,7 +330,7 @@ impl Storage {
             .map_err(|error| Failure::Sql(error).into_error("read schema version"))?;
         if version != SCHEMA_VERSION {
             return Err(StorageError::new(format!(
-                "storage: read-only schema {version}, expected {SCHEMA_VERSION}; upgrade the daemon and watchdog together; preserve WAL sidecars when recovering an unclean database"
+                "{SCHEMA_SKEW_PREFIX} {version}, expected {SCHEMA_VERSION}; upgrade the daemon and watchdog together; preserve WAL sidecars when recovering an unclean database"
             )));
         }
         Ok(Self {

@@ -170,7 +170,11 @@ separate from the daemon's job and use the same config/data directory variables.
 The observer opens Fleet's SQLite database read-only with `query_only`, exact
 schema-version equality and live WAL visibility. It never migrates Fleet state.
 Its observations and claimed reports go to its private `watchdog.sqlite` file.
-Missing files or version skew produce an explicit error. Cleanly checkpointed
+A missing or unopenable database (a WAL without its `-shm` file right after a
+daemon stop, for instance) is retried at the next pass of a running continuous watchdog (`--once` and a missing data directory at startup exit with code 1). A database on another
+schema version than the watchdog's build makes the continuous watchdog exit with
+code 3 after a graceful stop, so a launchd job with `KeepAlive` restarts it on
+the binary now installed. Cleanly checkpointed
 databases are readable without sidecars. Lost WAL frames are detectable only when
 their absence changes the schema version; a main-file-only copy may pass that
 check while missing recent committed rows. Preserve sidecars or use a backup

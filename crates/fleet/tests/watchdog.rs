@@ -521,6 +521,110 @@ fn missing_uncheckpointed_wal_is_refused_while_the_original_wal_is_visible() {
     assert!(Storage::open_read_only(&missing).is_err());
 }
 
+/// A migrated database at `version` in a data directory, as a daemon leaves it.
+fn database_at(data: &std::path::Path, version: i64) {
+    fs::create_dir_all(data).expect("data dir");
+    let conn = rusqlite::Connection::open(data.join("fleet.sqlite")).expect("db");
+    for sql in fleet::storage::db::MIGRATIONS {
+        conn.execute_batch(sql).expect("migration");
+    }
+    conn.pragma_update(None, "user_version", version)
+        .expect("version");
+}
+
+/// Runs the continuous watchdog on `data` and returns its exit code, or `None`
+/// when it is still running after `wait` (it is then killed).
+fn run_watchdog_for(data: &std::path::Path, wait: std::time::Duration) -> Option<i32> {
+    let fixture = write_fleet(FleetFixture {
+        agents: files(&[(
+            "chief-of-staff.md",
+            &agent_file_default("harness: { kind: claude }"),
+        )]),
+        ..Default::default()
+    });
+    let toml = fixture.config_dir().join("fleet.toml");
+    let mut config = fs::read_to_string(&toml).expect("fleet.toml");
+    config.push_str("[superagent.watchdog]\nenabled = true\n");
+    fs::write(&toml, config).expect("enable the watchdog");
+    let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_fleet-watchdog"))
+        .env("FLEET_CONFIG_DIR", fixture.config_dir())
+        .env("FLEET_DATA_DIR", data)
+        .stdout(std::process::Stdio::null())
+        .stderr(std::fs::File::create(data.with_extension("stderr")).expect("stderr file"))
+        .spawn()
+        .expect("spawn watchdog");
+    let started = std::time::Instant::now();
+    while started.elapsed() < wait {
+        if let Some(status) = child.try_wait().expect("poll") {
+            let code = status.code();
+            if code != Some(3) {
+                eprintln!(
+                    "watchdog stderr: {}",
+                    fs::read_to_string(data.with_extension("stderr")).unwrap_or_default()
+                );
+            }
+            return code;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    child.kill().expect("kill");
+    child.wait().expect("reap");
+    None
+}
+
+#[test]
+fn only_a_schema_version_mismatch_is_a_skew() {
+    let dir = common::temp_dir();
+    let version = fleet::storage::db::SCHEMA_VERSION;
+    for skewed in [version - 1, version + 1] {
+        let data = dir.path().join(format!("v{skewed}"));
+        database_at(&data, skewed);
+        let error = Storage::open_read_only(data.join("fleet.sqlite")).expect_err("skew");
+        assert!(error.is_schema_skew(), "{error}");
+    }
+    assert!(!fleet::storage::db::is_schema_skew(
+        "watchdog policy changed while it was read"
+    ));
+    let missing = Storage::open_read_only(dir.path().join("absent.sqlite")).expect_err("absent");
+    assert!(!missing.is_schema_skew(), "{missing}");
+    let data = dir.path().join("current");
+    database_at(&data, version);
+    Storage::open_read_only(data.join("fleet.sqlite")).expect("matching version");
+}
+
+#[test]
+fn the_watchdog_exits_non_zero_on_a_schema_skew_and_retries_a_transient_open_failure() {
+    let wait = std::time::Duration::from_secs(20);
+    let skewed = common::temp_dir();
+    database_at(
+        &skewed.path().join("data"),
+        fleet::storage::db::SCHEMA_VERSION - 1,
+    );
+    assert_eq!(run_watchdog_for(&skewed.path().join("data"), wait), Some(3));
+    let newer = common::temp_dir();
+    database_at(
+        &newer.path().join("data"),
+        fleet::storage::db::SCHEMA_VERSION + 1,
+    );
+    assert_eq!(run_watchdog_for(&newer.path().join("data"), wait), Some(3));
+    let transient = std::time::Duration::from_secs(4);
+    let absent = common::temp_dir();
+    fs::create_dir(absent.path().join("data")).expect("data dir without a database");
+    assert_eq!(
+        run_watchdog_for(&absent.path().join("data"), transient),
+        None
+    );
+    let matching = common::temp_dir();
+    database_at(
+        &matching.path().join("data"),
+        fleet::storage::db::SCHEMA_VERSION,
+    );
+    assert_eq!(
+        run_watchdog_for(&matching.path().join("data"), transient),
+        None
+    );
+}
+
 #[test]
 fn progress_unknown_and_transient_model_results_cause_no_report_or_recovery() {
     run(async {

@@ -5613,7 +5613,11 @@ impl Threads {
             {
                 continue;
             }
-            if self.remove_worktree(repo, &old, true, false).await.is_none() {
+            if self
+                .remove_worktree(repo, &old, true, false)
+                .await
+                .is_none()
+            {
                 self.storage.set_thread_kept(&old.id, None)?;
                 self.log(&format!(
                     "thread {}: its worktree held no work, {slug}/{name} is free again",
@@ -9978,7 +9982,8 @@ impl Threads {
                 .ok_or_else(|| CallError::range(format!("unknown thread {}", thread.id)))?;
             super::routing::check_resolve_target(&self.storage, &caller_role()?, &thread)?;
         }
-        self.resolve_record(thread, no_report, reason, discard).await
+        self.resolve_record(thread, no_report, reason, discard)
+            .await
     }
 
     pub async fn resolve(
@@ -9986,7 +9991,8 @@ impl Threads {
         params: Option<&Value>,
     ) -> CallResult<ThreadResolveResult> {
         let (thread, no_report, reason, discard) = self.resolve_target(params)?;
-        self.resolve_record(thread, no_report, reason, discard).await
+        self.resolve_record(thread, no_report, reason, discard)
+            .await
     }
 
     fn resolve_target(

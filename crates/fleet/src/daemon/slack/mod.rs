@@ -4,6 +4,7 @@ pub mod api;
 pub mod blocks;
 mod chief;
 mod fixed;
+mod followup;
 pub use chief::CHANNEL_CONTEXT_REPLY;
 pub mod intent;
 pub mod quiet;
@@ -34,7 +35,9 @@ use api::{SlackApi, TokenKind};
 pub use chief::{
     CONTEXT_BUDGET_CHARS, ChiefDeps, HISTORY_BUDGET_CHARS, bounded_quoted, channel_reply, quoted,
 };
-pub use reviews::{ReviewApprovalFn, ReviewOrigin, ReviewPostedFn, ReviewStartFn, ReviewStarted};
+pub use reviews::{
+    ReviewActivityFn, ReviewApprovalFn, ReviewOrigin, ReviewPostedFn, ReviewStartFn, ReviewStarted,
+};
 use serde_json::Value;
 pub use shortcut::ReviewShortcut;
 use std::cell::{Cell, RefCell};
@@ -147,6 +150,7 @@ pub struct SlackActions {
     pub review: ReviewStartFn,
     pub review_approval: ReviewApprovalFn,
     pub review_posted: ReviewPostedFn,
+    pub review_activity: ReviewActivityFn,
     pub investigate: StartFn,
     pub pause: ControlFn,
     pub resume: ControlFn,
@@ -223,6 +227,7 @@ pub enum Request {
     Digest,
     Home,
     Watch,
+    FollowReviews,
     TechPr,
     FixedNotice {
         repo: String,
@@ -272,6 +277,7 @@ impl Request {
             Request::Digest => Some("digest".to_string()),
             Request::Home => Some("home".to_string()),
             Request::Watch => Some("watch".to_string()),
+            Request::FollowReviews => Some("follow-reviews".to_string()),
             Request::TechPr => Some("tech-pr".to_string()),
             Request::FixedNotice {
                 repo,
@@ -585,6 +591,7 @@ impl Slack {
         if self.config.silent_after.is_some() {
             self.enqueue(Request::Watch);
         }
+        self.enqueue(Request::FollowReviews);
         let now = (self.now)();
         let selection = select(&self.storage, now)?;
         let known = self.storage.slack_post_keys()?;

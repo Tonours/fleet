@@ -782,14 +782,22 @@ fn resolve_takes_precedence_over_an_explicit_job_stop() {
         let job = t.start(&["/bin/sleep", "120"]);
         let id = job["job"].as_str().expect("id").to_string();
         let jobs = Rc::clone(&t.jobs);
-        let stop = tokio::task::spawn_local(async move {
+        let mut stop = Box::pin(async move {
             jobs.stop_job(&fleet::peer::caller::Caller::Owner, &id)
                 .await
         });
-        tokio::task::yield_now().await;
-        t.state(ThreadState::Resolved, Some("s1"));
+        // Poll the stop once by hand: it marks the job killed and parks on
+        // its end, and no other task runs before the thread resolves.
+        let parked = std::future::poll_fn(|cx| {
+            std::task::Poll::Ready(std::future::Future::poll(stop.as_mut(), cx))
+        })
+        .await;
+        assert!(parked.is_pending(), "the stop waits for the job to end");
+        // The thread is still working while the job settles, so a stop that
+        // won the cut would record "stopped by request"; resolve records none.
         t.jobs.kill_thread("t1").await;
-        let _ = stop.await.expect("join");
+        t.state(ThreadState::Resolved, Some("s1"));
+        let _ = stop.await;
         assert!(t.pending().is_empty());
         assert!(t.woken.borrow().is_empty());
     });

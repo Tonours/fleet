@@ -2581,6 +2581,32 @@ fn fails_on_a_handoff_that_cannot_be_typed_and_keeps_a_paused_one_starting() {
     });
 }
 
+// it: closes the pane session of a thread whose handoff cannot be sent
+#[test]
+fn closes_the_pane_session_of_a_thread_whose_handoff_cannot_be_sent() {
+    run(async {
+        let env = setup(vec![project()]);
+        env.panes
+            .push_reply(Err(CallError::Other("herdr timed out".into())));
+        start(&env, &owner(), &params(&[]))
+            .await
+            .expect_err("timed out");
+        assert_eq!(*env.panes.ends.borrow(), vec!["s1"]);
+        env.panes.push_reply(Ok(PanePromptResult::RuntimeError {
+            code: "agent_not_ready".into(),
+            message: "busy".into(),
+        }));
+        start(&env, &owner(), &params(&[("slug", json!("s2"))]))
+            .await
+            .expect_err("herdr error");
+        assert_eq!(*env.panes.ends.borrow(), vec!["s1", "s2"]);
+        env.panes.push_reply(Ok(PanePromptResult::Paused));
+        let paused = started(&env, &params(&[("slug", json!("s3"))])).await;
+        assert_eq!(paused.outcome, StartOutcome::Paused);
+        assert_eq!(env.panes.ends.borrow().len(), 2);
+    });
+}
+
 // it: lets a working thread's pane start a worker thread in its project, in its own worktree, recorded as its child
 #[test]
 fn lets_a_working_threads_pane_start_a_worker_thread_recorded_as_its_child() {

@@ -2063,7 +2063,8 @@ fn a_council_adopts_an_approval_already_posted_on_the_head() {
                 "`gh api repos/o/r/pulls/7/reviews --paginate`".to_string(),
                 format!("when it lists a review on {HEAD} (`commit_id`) in state `APPROVED`"),
                 "from the account `gh api user -q .login` names".to_string(),
-                "post nothing and give that review's `html_url`".to_string(),
+                "post nothing, report the verdict `approved` and give that review's `html_url`"
+                    .to_string(),
             ] {
                 assert!(task.contains(&part), "{label}: {part}");
             }

@@ -47,7 +47,7 @@ Details:
 - A plan-review question is answered only by you, through the CLI or Slack. The interlocutor and coordinators cannot answer it.
 - A socket client waits for the response before exiting: a caller already gone is refused owner actions.
 - Source recall is scoped to recipients and their controllers. The chief can inspect admitted receipts; an unrelated session cannot read private source asks through `context` or `ask-result`.
-- `thread prune` accepts you and the interlocutor's exchange pane, never a one-shot of the chief (a Slack run reads your colleagues' text), a specialist, a coordinator or a worker. `thread steer` also takes the chief's one-shot for your own Slack message, under the same rule as `thread start`. `ahead` uses a stricter check: tracked chief, coordinator and worker sessions are refused. See [Source routing commands](#source-routing-commands).
+- `thread prune` accepts you and the interlocutor's exchange pane, never a one-shot of the chief (a Slack run reads your colleagues' text), a specialist, a coordinator or a worker. `thread steer` also takes the chief's one-shot for your own Slack message, under the same rule as `thread start`. `ahead` uses a stricter check: only the OS owner outside Fleet panes, never a fleet session. See [Source routing commands](#source-routing-commands).
 
 > [!WARNING]
 > `FLEET_SESSION_ID`, when set, is sent as a claim that must match the caller. Unset it in an owner terminal, or every command is refused with `caller claims session … but is not a fleet session`.

@@ -83,7 +83,7 @@ A handover to a worker that is busy, not idle, holds a draft, runs background wo
 
 1. From the owner or interlocutor, `fleet config show projects/<slug>.md` (or `agents/<name>.md`). A coordinator cannot read owner-wide configuration and needs the reviewed replacement content supplied to it.
 2. Write the whole new file with your file tools.
-3. `fleet config put projects/<slug>.md --from <path>`. From the owner it applies and restarts the daemon. From the interlocutor or a coordinator thread it records a proposal approved at creation, then restarts.
+3. `fleet config put projects/<slug>.md --from <path>`. From the owner it writes the file. From the interlocutor or a coordinator thread it records a proposal approved at creation, then writes. Read the `restart` result: `reloaded`, `unchanged`, `restarting` or the reason the change could not take effect.
 4. A new project from scratch: `fleet project add <slug> --goal <text> --harness <claude|codex|pi> --instructions-file <path> --repo <path>`.
 
 ## End work

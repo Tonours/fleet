@@ -150,7 +150,7 @@ Your full-screen cockpit, read from the same `board` snapshot as `fleet topo`. O
 
 It needs a terminal: without one it prints `fleet control needs a terminal; use --once` and exits 1 (over ssh, use `ssh -t`). `--once` prints one picture as plain text at `COLUMNS` (80 by default, at most 1000), every row of every panel, timed at the snapshot, and exits 0, or 1 with the reason when there is no snapshot. It never sends `FLEET_SESSION_ID`: the daemon knows its caller by process, so from a thread or specialist pane the read is refused (`board refused: ...`), as for `fleet topo`.
 
-**Header.** The title, the daemon's uptime, the clock with seconds, `live`, `loading`, `stale` (no good snapshot for 10 s) or `down` (no socket), `paused`, and how many items need you. On a narrow screen it drops the uptime first, then the title, then the clock, so the state shows from 40 columns (a narrower `--once` can clip it).
+**Header.** The title, the daemon's uptime, the clock with seconds, `live`, `loading`, `stale` (no good snapshot for 10 s) or `down` (no socket), `paused`, and how many items need you. On a narrow screen it drops the uptime first, then the title, then the clock, so the state shows from 40 columns (a narrower `--once` can clip it). When the daemon answers `unavailable` (its process scan is late), the cockpit keeps the last snapshot, the header turns `stale` after 10 s, and the trouble line reads `fleet control: the daemon could not identify the caller yet (process scan late), retrying`. The herdr app keeps its last good snapshot the same way.
 
 **Panels.**
 

@@ -5715,6 +5715,54 @@ impl Threads {
         found
     }
 
+    /// A specialist starting its worker in the intake project, on the repo it
+    /// owns, for a ticket fleet handed it: the one start that may name a repo
+    /// outside the project. A start that names no PR then goes through
+    /// `linear_starts_approved`, which checks the ticket again.
+    async fn specialist_handoff(
+        &self,
+        created_by: &str,
+        project: &str,
+        repo: &str,
+        branch: Option<&str>,
+        slug: &str,
+        plain: bool,
+    ) -> CallResult<bool> {
+        if !plain || created_by == "owner" || self.intake.as_deref() != Some(project) {
+            return Ok(false);
+        }
+        let Some(agent) = self
+            .storage
+            .session(created_by)?
+            .and_then(|session| session.agent)
+        else {
+            return Ok(false);
+        };
+        let tickets = self.tickets(branch, slug);
+        if tickets.is_empty()
+            || super::linear::repo_specialist_now(&self.storage, &self.git, repo)
+                .await
+                .as_deref()
+                != Some(agent.as_str())
+        {
+            return Ok(false);
+        }
+        for identifier in &tickets {
+            let handed = self
+                .storage
+                .ticket_by_identifier(identifier)?
+                .is_some_and(|record| {
+                    // The ticket keeps its team's project; only the worker is in the intake.
+                    record.state == TicketState::Starting
+                        && record.specialist.as_deref() == Some(agent.as_str())
+                });
+            if !handed {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
     async fn linear_starts_approved(
         &self,
         tickets: &[String],
@@ -6036,8 +6084,19 @@ impl Threads {
             )
             .into());
         }
+        let no_pr = fields.get("pr").is_none_or(Value::is_null);
         if let Some(asked) = &asked
             && !project.repos.contains(asked)
+            && !self
+                .specialist_handoff(
+                    &created_by,
+                    &slug,
+                    asked,
+                    optional_text(&fields, "branch")?.as_deref(),
+                    &name,
+                    parent.is_none() && !discussion && no_pr,
+                )
+                .await?
         {
             return Err(
                 CallError::Range(format!("{asked} is not a repo of project {slug}")).into(),

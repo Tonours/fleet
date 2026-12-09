@@ -2127,7 +2127,8 @@ fn lets_the_specialist_a_linear_ticket_goes_to_start_its_worker_on_the_approval_
                 }),
                 project_with(|spec| {
                     spec.slug = "intake".into();
-                    spec.repos = vec![repo.clone.clone()];
+                    // The loader refuses an intake project with a repo.
+                    spec.repos = Vec::new();
                 }),
             ],
             |deps| {
@@ -2172,18 +2173,36 @@ fn lets_the_specialist_a_linear_ticket_goes_to_start_its_worker_on_the_approval_
             .await,
             "RefusedError: thread start refused: ticket ENG-1760 goes to specialist backend, whose own session starts its worker in the intake project: ask the owner"
         );
-        let started = start(
-            &env,
-            &as_session("s-backend"),
-            &params(&[
-                ("project", json!("intake")),
-                ("slug", json!("eng-1760-login")),
-                ("repo", json!(repo.clone)),
-                ("branch", json!("fix/eng-1760-login")),
-            ]),
-        )
-        .await
-        .expect("the specialist's own start, in the intake project");
+        let handoff = params(&[
+            ("project", json!("intake")),
+            ("slug", json!("eng-1760-login")),
+            ("repo", json!(repo.clone)),
+            ("branch", json!("fix/eng-1760-login")),
+        ]);
+        let foreign = format!("RangeError: {} is not a repo of project intake", repo.clone);
+        assert_eq!(
+            refused(&env, &owner(), &handoff).await,
+            foreign,
+            "only the specialist's handoff names a repo outside the intake project"
+        );
+        assert_eq!(
+            refused(
+                &env,
+                &as_session("s-backend"),
+                &params(&[
+                    ("project", json!("intake")),
+                    ("slug", json!("scratch")),
+                    ("repo", json!(repo.clone)),
+                    ("branch", json!("scratch")),
+                ]),
+            )
+            .await,
+            foreign,
+            "a specialist start that names no handed ticket is no handoff"
+        );
+        let started = start(&env, &as_session("s-backend"), &handoff)
+            .await
+            .expect("the specialist's own start, in the intake project");
         assert_eq!(
             started.thread,
             env.storage.live_threads(None, 2).expect("live").items[0].id

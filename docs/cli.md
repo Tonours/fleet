@@ -576,7 +576,7 @@ and needs manual reconciliation before any further remote action.
 - `fleet watchdog [--once | --print-plist]`: run an explicitly configured independent observer. `--print-plist` prints a launchd definition and installs nothing. Recovery and daemon restart are disabled by default.
 - `fleet context --thread <thread>`: inspect a thread's source links, recipient asks and recent session references.
 - `fleet context --event <id>`: inspect a source receipt and its links, including an Acting Ahead job when present.
-- `fleet context --proposal <id>` and `fleet context --question <id>`: read one proposal or question record. A proposal is private to its author and controllers (`proposal recall is private to its author and controllers`). An open question is readable by any open session, the same rows `fleet context` and `--ids` list; a closed one is private to its author and controllers (`question recall is private to its author and controllers`).
+- `fleet context --proposal <id>` and `fleet context --question <id>`: read one proposal or question record. A proposal is private to its author and controllers (`proposal recall is private to its author and controllers`). An open question is readable by any open session, the open questions `fleet context` and `--ids` list, and more; a closed one is private to its author and controllers (`question recall is private to its author and controllers`).
 
 Use one selector at a time, without a positional project.
 

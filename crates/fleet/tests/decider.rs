@@ -683,6 +683,34 @@ fn truncated_old_proposal_and_question_recall_past_100_item_context_cap() {
             .expect("open question recall")
             .expect("some");
         assert_eq!(q_open["question"]["text"], big_question);
+        rig.storage
+            .begin_session(
+                "gone-sess",
+                run_rec.id,
+                "claude",
+                None,
+                Some("gamma"),
+                None,
+                None,
+            )
+            .expect("gone session");
+        rig.storage
+            .end_session(
+                "gone-sess",
+                &fleet::storage::db::SessionEnd {
+                    outcome: fleet::storage::db::SessionOutcome::Ok,
+                    exit_code: Some(0),
+                    tokens: None,
+                },
+            )
+            .expect("end");
+        let gone = Caller::Session {
+            session_id: "gone-sess".into(),
+        };
+        assert!(matches!(
+            recall(&rig.storage, &gone, Some(&json!({ "question": "q000" }))),
+            Err(CallError::Refused(_))
+        ));
         assert!(rig.storage.withdraw_question("q000").expect("withdraw"));
         let q_refused = recall(&rig.storage, &beta, Some(&json!({ "question": "q000" })))
             .expect_err("closed question recall must fail for an unrelated agent");

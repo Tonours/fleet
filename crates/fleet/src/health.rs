@@ -244,6 +244,11 @@ impl Recorder {
         self.record(&key, outcome, duration);
     }
 
+    /// The wait for a process scan that started after a socket request.
+    pub fn caller_scan(&self) -> Span {
+        self.start(self.key("runtime", "caller_scan", true))
+    }
+
     pub(crate) fn loop_delay(&self, delay: Duration) {
         let outcome = if delay >= SLOW {
             Outcome::Timeout

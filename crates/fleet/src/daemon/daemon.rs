@@ -34,7 +34,7 @@ use super::proposals::{
 use super::shows::{hook_settings, pi_guard, with_settings_fingerprint};
 use super::socket::{
     Access, CallContext, CallError, CallResult, Connection, LocalFuture, Method, Methods,
-    SocketServer, SocketServerOptions, create_socket_server,
+    SocketServer, SocketServerOptions, create_socket_server, scan_preparer,
 };
 use super::tasks::{Done, Slot, spawn_eager};
 use super::threads::cost::Cost;
@@ -88,6 +88,10 @@ use tokio::task::JoinHandle;
 
 const MAX_SOCKET_PATH_BYTES: usize = 103;
 const PROBE_TIMEOUT_MS: u64 = 1000;
+/// Longest wait for the fresh process scan a caller's identity needs. It sits
+/// below the CLI's 8 s soft retry and 10 s deadline, so its retry never fires on a late scan;
+/// the cockpit's 5 s deadline fires first and keeps its snapshot.
+const CALLER_SCAN_TOTAL: Duration = Duration::from_secs(7);
 const CONTEXT_PANE_MS: u64 = 2000;
 const MAX_PROMPT_BYTES: usize = 1024 * 1024;
 const MAX_TIMEOUT_MS: i64 = 2_147_483_647;
@@ -3268,19 +3272,11 @@ pub async fn start_daemon(options: DaemonOptions) -> Result<Daemon, StartupError
         .expect("hello manifest initialized once");
 
     let mut socket_options = SocketServerOptions::new(classify_connection, Rc::clone(&on_fatal));
-    socket_options.prepare_caller = Some({
-        let scanner = Rc::clone(&scanner);
-        Rc::new(move || {
-            let scanner = Rc::clone(&scanner);
-            let requested = tokio::time::Instant::now();
-            Box::pin(async move {
-                tokio::time::timeout(Duration::from_secs(2), scanner.refresh(Some(requested)))
-                    .await
-                    .map_err(|_| "process scan did not answer in time".to_string())?
-                    .map_err(|error| error.to_string())
-            })
-        })
-    });
+    socket_options.prepare_caller = Some(scan_preparer(
+        Rc::clone(&scanner),
+        Some(health.clone()),
+        CALLER_SCAN_TOTAL,
+    ));
     socket_options.acts_as_owner = {
         let storage = Rc::clone(&storage);
         let on_fatal = Rc::clone(&on_fatal);

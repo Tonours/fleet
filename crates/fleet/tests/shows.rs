@@ -670,6 +670,15 @@ fn denies_ci_and_pr_polling_and_lets_every_other_command_run() {
         ("Bash", "sleep 60; gh pr view 12 --json state"),
         ("Bash", "sleep 300\ngh pr checks 12"),
         ("Bash", "sleep 300 || true; gh pr checks 12"),
+        ("Bash", "while sleep 30; do gh pr checks 12 && break; done"),
+        (
+            "Bash",
+            "for i in $(seq 40); do gh pr checks 12 && break; sleep 30; done",
+        ),
+        ("Bash", "(sleep 300; gh pr checks 12)"),
+        ("Bash", "{ sleep 300; gh pr checks 12; }"),
+        ("Bash", "bash -c \"sleep 300 && gh pr checks 12\""),
+        ("Bash", "sleep 300 && \\\ngh pr checks 12"),
         ("Bash", "sleep 300 && command gh pr checks 12"),
         ("Bash", "sleep 300 && GH_PAGER= gh pr checks 12"),
         ("Bash", "sleep 300 && /usr/bin/gh pr checks 12"),
@@ -711,18 +720,25 @@ fn denies_a_scheduled_pr_check_and_lets_any_other_schedule_run() {
     };
     for prompt in [
         "check CI on the PR every 5 minutes",
-        "check ci on pr 12 every 5 min",
+        "check CI on pr 12 every 5 min",
         "check my PRs every 5 minutes",
         "run gh pr checks 12 and report",
     ] {
         let reply = hook_reply(&cron(prompt), None).unwrap_or_else(|| panic!("{prompt}"));
         assert!(reply.contains("fleet wakes this session"), "{prompt}");
     }
-    for prompt in ["remind me to stand up", "tail the deploy log every minute"] {
+    for prompt in [
+        "remind me to stand up",
+        "tail the deploy log every minute",
+        "celle-ci est finie",
+        "ci-dessous le rapport",
+    ] {
         assert_eq!(hook_reply(&cron(prompt), None), None, "{prompt}");
     }
-    let multiline = json!({ "tool_name": "CronCreate", "tool_input": { "prompt": "a\nci" } });
+    let multiline = json!({ "tool_name": "CronCreate", "tool_input": { "prompt": "a\nCI" } });
     assert!(hook_reply(&multiline.to_string(), None).is_some());
+    let tabbed = json!({ "tool_name": "CronCreate", "tool_input": { "prompt": "a\tCI" } });
+    assert!(hook_reply(&tabbed.to_string(), None).is_some());
     assert_eq!(
         hook_reply(&json!({ "tool_name": "CronCreate" }).to_string(), None),
         None

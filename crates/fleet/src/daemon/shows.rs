@@ -51,7 +51,8 @@ pub const CHIEF_LINEAR_READS: [&str; 5] = [
 ];
 
 const GH_BIN: &str = r"(?:\S+=\S*\s+|command\s+)*(?:\S*/)?\bgh";
-const SLEEP_CMD: &str = r"(?m)(?:^|[;&|]|\bdo|\bthen)\s*sleep\s+\d";
+const SLEEP_CMD: &str = r#"(?m)(?:^|[;&|(\{"']|\b(?:do|then|while|until))\s*sleep\s+\d"#;
+const GAP: &str = r"[\s\\]*";
 const PR_READ: &str = r"\s+pr\s+(checks|view|status)\b";
 
 static WATCH: LazyLock<Regex> = LazyLock::new(|| {
@@ -59,13 +60,13 @@ static WATCH: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(&pattern).expect("valid pattern")
 });
 static LOOP: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"\b(until|while)\b").expect("valid pattern"));
+    LazyLock::new(|| Regex::new(r"\b(until|while|for)\b").expect("valid pattern"));
 static PR_POLL: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(&format!("{GH_BIN}{PR_READ}")).expect("valid pattern"));
 static SLEEP: LazyLock<Regex> = LazyLock::new(|| Regex::new(SLEEP_CMD).expect("valid pattern"));
 static SLEEP_THEN_POLL: LazyLock<Regex> = LazyLock::new(|| {
     let pattern =
-        format!(r"{SLEEP_CMD}[^;&|\n]*(?:(?:&&|\|\||;|\n)\s*(?:true|:)?\s*)+{GH_BIN}{PR_READ}");
+        format!(r"{SLEEP_CMD}[^;&|\n]*(?:(?:&&|\|\||;|\n){GAP}(?:true|:)?{GAP})+{GH_BIN}{PR_READ}");
     Regex::new(&pattern).expect("valid pattern")
 });
 static WATCH_POLL: LazyLock<Regex> = LazyLock::new(|| {
@@ -73,7 +74,7 @@ static WATCH_POLL: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(&pattern).expect("valid pattern")
 });
 static SCHEDULED_PR: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)\bgh\s+pr\b|\b(prs?|ci)\b|pull requests?").expect("valid pattern")
+    Regex::new(r"\bgh\s+pr\b|(?i:\bprs?\b)|\bCI\b|(?i:pull requests?)").expect("valid pattern")
 });
 
 pub fn shown(line: String) -> Option<String> {
@@ -471,7 +472,8 @@ pub fn hook_refusal(input: &str, allow: Option<&[String]>) -> Option<HookRefusal
     };
     let polls = match tool {
         "CronCreate" => {
-            let text = input["tool_input"].to_string().replace("\\n", " ");
+            let text = input["tool_input"].to_string();
+            let text = text.replace("\\n", " ").replace("\\t", " ").replace("\\r", " ");
             SCHEDULED_PR.is_match(&text)
         }
         "Monitor" => PR_POLL.is_match(command) || WATCH.is_match(command),

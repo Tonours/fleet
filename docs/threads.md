@@ -228,7 +228,7 @@ A thread started with `--plan` (or `start --plan` in [Slack](slack.md#talk-to-fl
 - The gate is not repeated once the thread has an answered plan question, whatever the answer: later handoffs and wakes omit the `Plan gate:` line.
 - `--plan` is accepted only from a thread started with `--plan`, from its live session: `question refused: --plan is for a thread started with --plan` otherwise.
 - The question is escalated to you at creation, skipping the decider and the coordinator. It shows as `Plan review: ` followed by the plan, and reaches [Slack](slack.md#what-you-get) like any escalated question. Answer `go`, another option or a text, as for any question.
-- A plan question still open two hours after its escalation gets one reminder, sent once through the same owner notification as the escalation (title `fleet: still waiting for you`). The idle ladder's sweep records the reminder, so a daemon restart does not repeat it, and no second one follows.
+- A plan question still open two hours after its escalation gets one reminder, sent once through the same owner notification as the escalation (title `fleet: still waiting for you`). The idle ladder's sweep records the reminder, so a daemon restart does not repeat it, and no second one follows. A paused fleet records none until it resumes.
 - The gate is a rule in the prompt and a question only you can answer. Nothing blocks a file edit.
 
 ### The relay

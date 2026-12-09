@@ -3826,7 +3826,7 @@ fn a_live_rule_starts_a_worker_on_a_specialists_repo_with_the_event_it_just_clai
 }
 
 #[test]
-fn a_live_conflict_rule_waits_when_a_worker_holds_the_branch_after_the_early_check() {
+fn a_live_conflict_rule_waits_for_a_worker_only_the_specialist_guard_sees() {
     run(async {
         let rig = rig(&["o/r"]);
         rig.storage

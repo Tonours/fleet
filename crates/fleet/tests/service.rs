@@ -57,6 +57,9 @@ bootstrap)
 		echo "bootstrap failed after registration" >&2
 		exit 5
 	fi
+	if [ -f "$d/silent-for" ]; then
+		if grep -Fq "$(cat "$d/silent-for")" "$3"; then : > "$d/no-socket"; else rm -f "$d/no-socket"; fi
+	fi
 	if [ -f "$d/fail-bootstrap-for" ] && grep -Fq "$(cat "$d/fail-bootstrap-for")" "$3"; then
 		echo "bootstrap failed for the previous agent" >&2
 		exit 5
@@ -1383,8 +1386,44 @@ fn a_daemon_that_never_answers_restores_the_previous_plist_and_fails() {
             calls.last().expect("call"),
             &format!("bootstrap gui/501 {}", m.plist.display())
         );
+        assert!(
+            message.contains("did not answer status within 600 ms"),
+            "{message}"
+        );
+        assert!(
+            message.contains(&format!("{}", m.options.data_dir.join("backups").display())),
+            "{message}"
+        );
         let code = run_service(Some("setup"), &m.options, &|_| {}).await;
         assert_eq!(code, 1);
+    });
+}
+
+#[test]
+fn a_rollback_reports_that_the_previous_daemon_answers_status() {
+    run(async {
+        let mut m = default_machine();
+        let installed = temp_dir();
+        fs::create_dir_all(installed.path().join("bin")).expect("mkdir");
+        fs::write(installed.path().join("bin/fleet-daemon"), "").expect("daemon");
+        m.options.root = installed.path().to_path_buf();
+        setup(&m.options).await.expect("first setup");
+        let previous = read(&m.plist);
+        m.options.root = PathBuf::from("/opt/other");
+        m.options.health_ms = 600;
+        m.flag("silent-for", &daemon_of(&m.options.root));
+        std::thread::sleep(Duration::from_millis(200));
+        let message = err_of(setup(&m.options).await);
+        assert!(
+            message.starts_with("fleet setup: the daemon did not answer status on "),
+            "{message}"
+        );
+        assert!(
+            message.contains("restored the previous plist and started it again; it answers status"),
+            "{message}"
+        );
+        assert!(!message.contains("backups"), "{message}");
+        assert_eq!(read(&m.plist), previous);
     });
 }
 

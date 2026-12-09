@@ -2444,6 +2444,81 @@ fn keeps_a_hidden_untracked_file_and_requires_a_saved_handoff() {
 }
 
 #[test]
+fn discard_removes_a_worktree_kept_for_ignored_local_files() {
+    run(async {
+        let t = setup(None, true);
+        exclude(&t, ".secret\n");
+        let secret = format!("{}/.secret", t.dir);
+        fs::write(&secret, "local file").unwrap();
+        assert_eq!(
+            t.resolve(json!({"id":"t1"})).await.unwrap()["kept"],
+            "worktree kept: ignored local files: .secret"
+        );
+        assert!(Path::new(&secret).is_file());
+        let discarded = t.resolve(json!({"id":"t1","discard":true})).await.unwrap();
+        assert_eq!(discarded["kept"], Value::Null);
+        assert!(!Path::new(&t.dir).exists());
+        assert_eq!(t.t.thread("t1").kept, None);
+        assert_eq!(git(&t.repo, &["rev-parse", BRANCH]), t.head);
+    });
+}
+
+#[test]
+fn discard_removes_a_worktree_whose_head_or_note_is_not_verified() {
+    run(async {
+        let t = setup(None, true);
+        git(
+            &t.remote,
+            &["update-ref", "-d", &format!("refs/heads/{BRANCH}")],
+        );
+        assert_eq!(
+            t.resolve(json!({"id":"t1"})).await.unwrap()["kept"],
+            "worktree kept: HEAD is not verified on origin"
+        );
+        fs::remove_file(format!("{}.handoff.md", t.dir)).unwrap();
+        let discarded = t.resolve(json!({"id":"t1","discard":true})).await.unwrap();
+        assert_eq!(discarded["kept"], Value::Null);
+        assert!(!Path::new(&t.dir).exists());
+        assert_eq!(git(&t.repo, &["rev-parse", BRANCH]), t.head);
+    });
+}
+
+#[test]
+fn discard_still_keeps_uncommitted_changes() {
+    run(async {
+        let t = setup(None, true);
+        exclude(&t, ".secret\n");
+        fs::write(format!("{}/.secret", t.dir), "local file").unwrap();
+        assert_eq!(
+            t.resolve(json!({"id":"t1"})).await.unwrap()["kept"],
+            "worktree kept: ignored local files: .secret"
+        );
+        let draft = format!("{}/draft", t.dir);
+        fs::write(&draft, "draft").unwrap();
+        let discarded = t.resolve(json!({"id":"t1","discard":true})).await.unwrap();
+        assert_eq!(discarded["kept"], "worktree kept: uncommitted changes");
+        assert_eq!(fs::read_to_string(&draft).unwrap(), "draft");
+    });
+}
+
+#[test]
+fn discard_is_refused_on_a_thread_that_is_not_resolved() {
+    run(async {
+        let t = setup(None, true);
+        let error = t.refused(json!({"id":"t1","discard":true})).await;
+        let message = error.message().to_string();
+        assert!(
+            message.starts_with("thread resolve --discard refused: thread"),
+            "{message}"
+        );
+        assert!(Path::new(&t.dir).is_dir());
+        assert_ne!(t.state("t1"), ThreadState::Resolved);
+        let error = t.refused(json!({"id":"t1","discard":"yes"})).await;
+        assert_eq!(error.message(), "discard must be a boolean");
+    });
+}
+
+#[test]
 fn keeps_unknown_ignored_data_and_accepts_normal_monorepo_caches() {
     run(async {
         let t = setup(None, true);
@@ -2467,15 +2542,17 @@ fn keeps_unknown_ignored_data_and_accepts_normal_monorepo_caches() {
         fs::write(&secret, "local file").unwrap();
         assert_eq!(
             t.resolve(json!({"id":"t1"})).await.unwrap()["kept"],
-            "worktree kept: ignored local files"
+            "worktree kept: ignored local files: .secret"
         );
         assert!(Path::new(&secret).is_file());
         fs::remove_file(&secret).unwrap();
         let env = Path::new(&t.dir).join(".husky/_/.env");
         fs::write(&env, "TOKEN=local").unwrap();
-        assert_eq!(
-            t.resolve(json!({"id":"t1"})).await.unwrap()["kept"],
-            "worktree kept: local environment file"
+        let kept = t.resolve(json!({"id":"t1"})).await.unwrap()["kept"].clone();
+        let kept = kept.as_str().unwrap();
+        assert!(
+            kept.starts_with("worktree kept: local environment file: ") && kept.ends_with(".env"),
+            "{kept}"
         );
         assert!(env.is_file());
         fs::remove_file(&env).unwrap();

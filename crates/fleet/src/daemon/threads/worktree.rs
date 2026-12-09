@@ -232,6 +232,7 @@ impl Cache {
     }
 }
 
+#[derive(Default)]
 pub(super) struct IgnoredDisposal {
     caches: Vec<Cache>,
     env_files: Vec<String>,
@@ -507,7 +508,7 @@ impl Threads {
         dir: &str,
         status: &str,
         policy: &WorktreePolicy,
-    ) -> Result<Result<IgnoredDisposal, &'static str>, String> {
+    ) -> Result<Result<IgnoredDisposal, String>, String> {
         let entries = ignored_paths(status).collect::<Vec<_>>();
         let mut env_files = Vec::new();
         if entries.is_empty() {
@@ -553,7 +554,8 @@ impl Threads {
             } else {
                 "ignored local files"
             };
-            return Ok(Err(purpose));
+            let name = short(&path.replace(char::is_control, " "));
+            return Ok(Err(format!("{purpose}: {name}")));
         }
         Ok(Ok(IgnoredDisposal { caches, env_files }))
     }

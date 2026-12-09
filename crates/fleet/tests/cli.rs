@@ -911,6 +911,8 @@ fn rejects_bad_usage_with_exit_2_before_connecting() {
             vec!["thread", "cost"],
             vec!["thread", "cost", "t1", "extra"],
             vec!["thread", "cost", "t1", "--no-report"],
+            vec!["thread", "cost", "t1", "--discard"],
+            vec!["thread", "start", "p1", "--slug", "s", "--discard"],
             vec!["thread", "sleep"],
             vec!["thread", "sleep", "t1", "--no-report"],
             vec!["thread", "done", "t1"],

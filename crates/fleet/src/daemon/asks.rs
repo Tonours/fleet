@@ -639,9 +639,15 @@ impl Asks {
             Some(project) => served_memory(&self.storage, MemoryScope::Project, &project)?,
         };
         Ok(memory_document(vec![
-            ("agent", served_memory(&self.storage, MemoryScope::Agent, agent)?),
+            (
+                "agent",
+                served_memory(&self.storage, MemoryScope::Agent, agent)?,
+            ),
             ("project", project_memory),
-            ("shared", served_memory(&self.storage, MemoryScope::Shared, SHARED)?),
+            (
+                "shared",
+                served_memory(&self.storage, MemoryScope::Shared, SHARED)?,
+            ),
         ]))
     }
 

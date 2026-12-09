@@ -2366,7 +2366,11 @@ fn gives_up_after_one_retry_of_an_unavailable_reply() {
         let server = scripted_server(vec![unavailable()]);
         let out = fleet(&["hello"], &[("FLEET_SOCKET", text(&server.path))]).await;
         assert_eq!(out.status, 1);
-        assert!(out.stderr.contains("the process scan is late"), "{}", out.stderr);
+        assert!(
+            out.stderr.contains("the process scan is late"),
+            "{}",
+            out.stderr
+        );
         assert_eq!(server.requests.lock().expect("lock").len(), 2);
     });
 }

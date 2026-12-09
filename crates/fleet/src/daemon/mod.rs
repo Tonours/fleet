@@ -36,6 +36,7 @@ pub mod routines;
 pub mod routing;
 pub mod schedules;
 pub mod shows;
+pub mod shutdown;
 pub mod slack;
 pub mod socket;
 pub mod tasks;

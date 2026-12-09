@@ -87,6 +87,8 @@ periods when the daemon was stopped. It is not proof of uninterrupted uptime.
 
 The daemon runs as the launchd agent `com.tonours.fleet`. `fleet: setup` (or `bin/fleet-service setup`) installs it.
 
+On SIGTERM the daemon stops its parts one after another within 3 s in total. A part still running at the deadline is logged and abandoned (`stop: step <name> still running after <n> ms, abandoned at the 3000 ms deadline`), the run is closed `clean`, and the last line names what was abandoned (`stop: done in <n> ms, abandoned <names>`). Steps over 0.5 s are logged too, so a slow stop can be traced to its step. The 2 s left under launchd's 5 s limit cover the clean marker and the storage close.
+
 ### What setup does
 
 1. When `fleet.toml` is missing, it writes a starter one:

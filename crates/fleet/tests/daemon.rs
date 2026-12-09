@@ -212,6 +212,37 @@ fn daemon_recovers_interrupted_automations_before_serving_and_acknowledges_by_so
     });
 }
 
+#[test]
+fn stop_traces_its_total_and_records_a_clean_run() {
+    run(async {
+        let setup = Setup::new();
+        let lines = Rc::new(RefCell::new(Vec::<String>::new()));
+        let sink = Rc::clone(&lines);
+        let mut options = setup.options();
+        options.stop_deadline_ms = Some(30_000);
+        options.log = Some(Rc::new(move |line| {
+            sink.borrow_mut().push(line.to_string())
+        }));
+        let daemon = start_daemon(options).await.expect("start");
+        daemon.stop().await.expect("stop");
+        let lines = lines.borrow();
+        let done = lines
+            .iter()
+            .filter(|line| line.starts_with("stop: done in "))
+            .count();
+        assert_eq!(done, 1, "{lines:?}");
+        assert!(
+            !lines.iter().any(|line| line.contains("abandoned")),
+            "{lines:?}"
+        );
+        let reason: String =
+            sqlite_read(&setup.data_dir(), "SELECT reason FROM daemon_runs", |row| {
+                row.get(0)
+            });
+        assert_eq!(reason, "clean");
+    });
+}
+
 // it: refuses fleet review without Slack, which alone settles a review
 #[test]
 fn refuses_fleet_review_without_slack() {

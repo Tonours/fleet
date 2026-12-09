@@ -36,7 +36,7 @@ use super::socket::{
     Access, CallContext, CallError, CallResult, Connection, LocalFuture, Method, Methods,
     SocketServer, SocketServerOptions, create_socket_server,
 };
-use super::tasks::{Done, Slot, spawn_eager};
+use super::tasks::{Done, Slot};
 use super::threads::cost::Cost;
 use super::ticks::{TicksOptions, create_ticks, session_cwd};
 use super::tokens::{TokensOptions, create_tokens};
@@ -232,6 +232,8 @@ pub struct DaemonOptions {
     /// The environment sessions inherit (and whose `PATH` gets the wrapper
     /// directory first); the process environment when `None`.
     pub environment: Option<Vec<(String, String)>>,
+    /// Total time `Daemon::stop` may take before abandoning stuck steps.
+    pub stop_deadline_ms: Option<u64>,
 }
 
 impl DaemonOptions {
@@ -272,6 +274,7 @@ impl DaemonOptions {
             restart: None,
             cli: None,
             environment: None,
+            stop_deadline_ms: None,
         }
     }
 }
@@ -1100,6 +1103,8 @@ pub struct Daemon {
     health_timer: RefCell<Option<JoinHandle<()>>>,
     review_watch_timer: RefCell<Option<JoinHandle<()>>>,
     stopped: Cell<bool>,
+    log: Rc<dyn Fn(&str)>,
+    stop_deadline: Duration,
 }
 
 fn startup_failure(storage: &Storage, run_id: i64) -> Result<(), StorageError> {
@@ -1873,7 +1878,7 @@ pub async fn start_daemon(options: DaemonOptions) -> Result<Daemon, StartupError
             moves: Some(Rc::clone(&moves)),
         }
     };
-    let exchange_dir = options.data_dir.join("exchange");
+    let exchange_dir = options.data_dir.join("exchanges");
     let name_tab = exchange_name_tab(Rc::clone(&storage), Rc::clone(&herdr));
     let chief = create_exchange(exchange_deps(
         config
@@ -4330,6 +4335,10 @@ pub async fn start_daemon(options: DaemonOptions) -> Result<Daemon, StartupError
         health_timer: RefCell::new(Some(health_timer)),
         review_watch_timer: RefCell::new(review_watch_timer),
         stopped: Cell::new(false),
+        log,
+        stop_deadline: options
+            .stop_deadline_ms
+            .map_or(super::shutdown::STOP_DEADLINE, Duration::from_millis),
     })
 }
 
@@ -4391,67 +4400,77 @@ impl Daemon {
             return Ok(());
         }
         self.core.stopping.set(true);
+        let trace = super::shutdown::StopTrace::new(self.stop_deadline, Rc::clone(&self.log));
         let timers = [
             self.health_timer.borrow_mut().take(),
             self.review_watch_timer.borrow_mut().take(),
             self.prune_timer.borrow_mut().take(),
         ];
-        for timer in timers.into_iter().flatten() {
+        let timers: Vec<_> = timers.into_iter().flatten().collect();
+        for timer in &timers {
             timer.abort();
-            let _ = timer.await;
         }
+        trace
+            .step("timers", async {
+                for timer in timers {
+                    let _ = timer.await;
+                }
+            })
+            .await;
         let ticks = Rc::clone(&self.ticks);
-        let ticks_stopped = spawn_eager(async move { ticks.stop().await });
+        let ticks_stopped = trace.spawn("ticks", async move { ticks.stop().await });
         let callees = Rc::clone(&self.callees);
-        let callees_stopped = spawn_eager(async move { callees.stop().await });
+        let callees_stopped = trace.spawn("callees", async move { callees.stop().await });
         let effects = Rc::clone(&self.effects);
-        let effects_stopped = spawn_eager(async move { effects.stop().await });
+        let effects_stopped = trace.spawn("effects", async move { effects.stop().await });
         let interruptions = Rc::clone(&self.interruptions);
-        let interruptions_stopped = spawn_eager(async move { interruptions.stop().await });
+        let interruptions_stopped =
+            trace.spawn("interruptions", async move { interruptions.stop().await });
         let ladder = Rc::clone(&self.ladder);
-        let ladder_stopped = spawn_eager(async move { ladder.stop().await });
+        let ladder_stopped = trace.spawn("ladder", async move { ladder.stop().await });
         let routine_watch_stopped = self
             .routine_watch
             .clone()
-            .map(|watch| spawn_eager(async move { watch.stop().await }));
+            .map(|watch| trace.spawn("routine watch", async move { watch.stop().await }));
         let tokens = Rc::clone(&self.tokens);
-        let tokens_stopped = spawn_eager(async move { tokens.stop().await });
+        let tokens_stopped = trace.spawn("tokens", async move { tokens.stop().await });
         let exchanges = Rc::clone(&self.exchanges);
-        let exchange_stopped = spawn_eager(async move {
+        let exchange_stopped = trace.spawn("exchanges", async move {
             for exchange in exchanges.iter() {
                 exchange.stop().await;
             }
         });
         let briefs = Rc::clone(&self.briefs);
-        let briefs_stopped = spawn_eager(async move { briefs.stop().await });
+        let briefs_stopped = trace.spawn("briefs", async move { briefs.stop().await });
         let reviews_stopped = self
             .review_loop
             .clone()
-            .map(|reviews| spawn_eager(async move { reviews.stop().await }));
+            .map(|reviews| trace.spawn("reviews", async move { reviews.stop().await }));
         let linear_stopped = self
             .linear
             .clone()
-            .map(|linear| spawn_eager(async move { linear.stop().await }));
+            .map(|linear| trace.spawn("linear", async move { linear.stop().await }));
         let prs_stopped = self
             .prs
             .clone()
-            .map(|prs| spawn_eager(async move { prs.stop().await }));
+            .map(|prs| trace.spawn("prs", async move { prs.stop().await }));
         let slack_stopped = self
             .slack
             .clone()
-            .map(|slack| spawn_eager(async move { slack.stop().await }));
+            .map(|slack| trace.spawn("slack", async move { slack.stop().await }));
         let automations = Rc::clone(&self.automations);
-        let automations_stopped = spawn_eager(async move { automations.stop().await });
+        let automations_stopped =
+            trace.spawn("automations", async move { automations.stop().await });
         let event_router = Rc::clone(&self.event_router);
-        let router_stopped = spawn_eager(async move { event_router.stop().await });
+        let router_stopped = trace.spawn("event router", async move { event_router.stop().await });
         let ahead = Rc::clone(&self.ahead);
-        let ahead_stopped = spawn_eager(async move { ahead.stop().await });
+        let ahead_stopped = trace.spawn("ahead", async move { ahead.stop().await });
         let decider = Rc::clone(&self.decider);
-        let decider_stopped = spawn_eager(async move { decider.stop().await });
+        let decider_stopped = trace.spawn("decider", async move { decider.stop().await });
         let threads = Rc::clone(&self.threads);
-        let threads_stopped = spawn_eager(async move { threads.stop().await });
+        let threads_stopped = trace.spawn("threads", async move { threads.stop().await });
         let jobs = Rc::clone(&self.jobs);
-        let jobs_stopped = spawn_eager(async move { jobs.stop().await });
+        let jobs_stopped = trace.spawn("jobs", async move { jobs.stop().await });
         let entries: Vec<Rc<Running>> = self
             .core
             .running
@@ -4466,42 +4485,49 @@ impl Daemon {
             entry.signal.abort();
         }
         self.asks.release();
-        self.socket.stop().await;
-        for entry in &entries {
-            entry.done.wait().await;
+        let socket = self.socket.clone();
+        let socket_stopped = trace.spawn("socket", async move { socket.stop().await });
+        trace.step("socket", socket_stopped.wait()).await;
+        trace
+            .step("running runs", async {
+                for entry in &entries {
+                    entry.done.wait().await;
+                }
+            })
+            .await;
+        let steps = [
+            ("ticks", Some(ticks_stopped)),
+            ("callees", Some(callees_stopped)),
+            ("effects", Some(effects_stopped)),
+            ("interruptions", Some(interruptions_stopped)),
+            ("ladder", Some(ladder_stopped)),
+            ("tokens", Some(tokens_stopped)),
+            ("exchanges", Some(exchange_stopped)),
+            ("briefs", Some(briefs_stopped)),
+            ("decider", Some(decider_stopped)),
+            ("event router", Some(router_stopped)),
+            ("automations", Some(automations_stopped)),
+            ("ahead", Some(ahead_stopped)),
+            ("reviews", reviews_stopped),
+            ("linear", linear_stopped),
+            ("prs", prs_stopped),
+            ("slack", slack_stopped),
+            ("routine watch", routine_watch_stopped),
+            ("threads", Some(threads_stopped)),
+            ("jobs", Some(jobs_stopped)),
+        ];
+        for (name, stopped) in steps {
+            if let Some(stopped) = stopped {
+                trace.step(name, stopped.wait()).await;
+            }
         }
-        for stopped in [
-            ticks_stopped,
-            callees_stopped,
-            effects_stopped,
-            interruptions_stopped,
-            ladder_stopped,
-            tokens_stopped,
-            exchange_stopped,
-            briefs_stopped,
-            decider_stopped,
-            router_stopped,
-            automations_stopped,
-            ahead_stopped,
-        ] {
-            stopped.wait().await;
-        }
-        for stopped in [
-            reviews_stopped,
-            linear_stopped,
-            prs_stopped,
-            slack_stopped,
-            routine_watch_stopped,
-        ]
-        .into_iter()
-        .flatten()
-        {
-            stopped.wait().await;
-        }
-        threads_stopped.wait().await;
-        jobs_stopped.wait().await;
-        self.panes.stop().await;
-        self.herdr.shutdown().await;
+        let panes = Rc::clone(&self.panes);
+        let panes_stopped = trace.spawn("panes", async move { panes.stop().await });
+        trace.step("panes", panes_stopped.wait()).await;
+        let herdr = Rc::clone(&self.herdr);
+        let runtime_stopped = trace.spawn("runtime", async move { herdr.shutdown().await });
+        trace.step("runtime", runtime_stopped.wait()).await;
+        trace.finish();
         let ended = self.core.storage.end_run(self.run.id, RunEnd::Clean);
         let closed = self.core.storage.close();
         ended.and(closed)

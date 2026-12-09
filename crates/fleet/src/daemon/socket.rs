@@ -150,6 +150,21 @@ pub struct CallContext {
     /// Classified lazily, once per request.
     pub caller: Rc<dyn Fn() -> Caller>,
     pub signal: Rc<AbortSignal>,
+    /// The process scan was late, so an unknown caller may be a known one
+    /// that could not be identified yet.
+    pub late: bool,
+}
+
+impl CallContext {
+    /// Refuse an unknown caller when the scan was late. The socket answers
+    /// the retryable `unavailable`; a failed scan or a fresh scan that finds
+    /// no session leaves the caller unknown and the handler decides.
+    pub fn refuse_if_late_and_unknown(&self) -> CallResult<()> {
+        if self.late && matches!((self.caller)(), Caller::Unknown { .. }) {
+            return Err(CallError::refused("caller not identified"));
+        }
+        Ok(())
+    }
 }
 
 pub type Handler =
@@ -638,7 +653,11 @@ impl Inner {
             return unverified(refused, entry.access.as_str(), classified.borrow().clone());
         }
         asked.set(false);
-        let context = CallContext { caller, signal };
+        let context = CallContext {
+            caller,
+            signal,
+            late,
+        };
         match (entry.handler)(params, context).await {
             Ok(result) => response(id, Ok(result)),
             Err(error) => {
@@ -1564,6 +1583,60 @@ mod health_tests {
             );
         }
         create_socket_server(methods, options)
+    }
+
+    /// A server whose `context` method refuses a late unknown caller and
+    /// otherwise answers a reduced view for an unknown one.
+    fn context_server(prepare: Option<PrepareError>) -> SocketServer {
+        let mut options = SocketServerOptions::new(
+            Rc::new(|_| {
+                Ok(Caller::Unknown {
+                    reason: "no session".into(),
+                })
+            }),
+            Rc::new(|_| panic!("unexpected storage error")),
+        );
+        options.prepare_caller = Some(Rc::new(move || {
+            let result = prepare.clone().map_or(Ok(()), Err);
+            Box::pin(async move { result })
+        }));
+        let mut methods = Methods::new();
+        methods.insert(
+            "context".into(),
+            Method {
+                access: Access::Any,
+                handler: Rc::new(|_, ctx| {
+                    Box::pin(async move {
+                        ctx.refuse_if_late_and_unknown()?;
+                        Ok(json!({"reduced": true}))
+                    })
+                }),
+            },
+        );
+        create_socket_server(methods, options)
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn context_is_retryable_on_a_late_scan_and_unchanged_otherwise() {
+        let bare = r#"{"method":"context"}"#;
+        let claimed = r#"{"method":"context","session":"example"}"#;
+        // A late scan and an unknown caller: retry rather than a reduced view.
+        let late = context_server(Some(PrepareError::Late("scan did not answer".into())));
+        for line in [bare, claimed] {
+            let reply = ask(&late, line).await;
+            assert_eq!(reply["code"], "unavailable", "{line}: {reply}");
+            assert!(reply["error"].as_str().unwrap().ends_with("retry shortly"));
+        }
+        // A failed scan is final, not retryable: a claim is forbidden and a
+        // bare request reaches the handler.
+        let failed = context_server(Some(PrepareError::Failed("scan failed".into())));
+        assert_eq!(ask(&failed, claimed).await["code"], "forbidden");
+        assert_eq!(ask(&failed, bare).await["ok"], true);
+        // A fresh scan that finds no session: the reduced view, as before.
+        let fresh = context_server(None);
+        let reply = ask(&fresh, bare).await;
+        assert_eq!(reply["ok"], true, "{reply}");
+        assert_eq!(reply["result"]["reduced"], true, "{reply}");
     }
 
     async fn ask(server: &SocketServer, line: &str) -> Value {

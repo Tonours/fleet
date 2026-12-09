@@ -421,7 +421,10 @@ impl Interruptions {
                 link: None,
             });
         }
-        for question in self.storage.reminded_questions(&iso_string(now - WINDOW_MS))? {
+        for question in self
+            .storage
+            .reminded_questions(&iso_string(now - WINDOW_MS))?
+        {
             let topic = self.asker_topic(&question.from)?;
             found.push(Item {
                 key: format!("reminder:{}", question.id),

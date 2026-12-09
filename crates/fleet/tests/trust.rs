@@ -181,11 +181,17 @@ fn reports_nothing_from_a_file_it_cannot_read() {
     fs::write(&broken, "{ not json").expect("write");
     let array = dir.path().join("array.json");
     fs::write(&array, "[]").expect("write");
+    for unreadable_shape in [&array_projects, &string_projects] {
+        assert_eq!(
+            create_trust_reader(unreadable_shape).untrusted(&strings(&[&repo])),
+            strings(&[&repo]),
+            "{}",
+            unreadable_shape.display()
+        );
+    }
     let files = [
         dir.path().join("missing.json"),
         dir.path().to_path_buf(),
-        array_projects,
-        string_projects,
         broken,
         array,
     ];

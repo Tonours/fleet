@@ -60,3 +60,22 @@ jobs:
         run: |
           cargo check --locked -p fleet --lib
           cargo test --locked --test architecture --test ci
+
+  macos:
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+        with:
+          toolchain: stable
+          components: clippy
+      - name: Lint and test on macOS
+        run: |
+          cargo clippy --locked --all-targets -- -D warnings
+          cargo test --locked --no-fail-fast

@@ -96,7 +96,9 @@ fn run_hook_write() -> i32 {
         Ok(()) => 0,
         Err(err) => {
             Terminal.stderr(&format!("{err}\n"));
-            if err.ends_with("is outside this agent's allow list") {
+            if err.ends_with("is outside this agent's allow list")
+                || err.starts_with("fleet: refusing ")
+            {
                 report_refusal(&fleet::daemon::shows::HookRefusal {
                     reply: String::new(),
                     rule: fleet::daemon::shows::RULE_ALLOW,

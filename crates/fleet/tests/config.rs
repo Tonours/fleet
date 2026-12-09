@@ -1054,8 +1054,15 @@ fn skips_stray_non_markdown_entries_and_refuses_a_malformed_markdown_file() {
     fs::write(config_dir.join("agents").join("calc.MD"), "x").unwrap();
     expect_refused(&config_dir, &["agents/calc.MD: only Markdown files"]);
     fs::remove_file(config_dir.join("agents").join("calc.MD")).unwrap();
-    fs::write(config_dir.join("agents").join("broken.md"), "no frontmatter").unwrap();
-    expect_refused(&config_dir, &["agents/broken.md: must start with a --- line"]);
+    fs::write(
+        config_dir.join("agents").join("broken.md"),
+        "no frontmatter",
+    )
+    .unwrap();
+    expect_refused(
+        &config_dir,
+        &["agents/broken.md: must start with a --- line"],
+    );
 }
 
 // it: refuses a staged non-Markdown file and projects/ as a file

@@ -186,7 +186,9 @@ fn read_markdown_dir(
         let path = dir.join(&entry);
         let staged = overlay.contains_key(&file);
         let refuse = |errors: &mut Vec<String>| {
-            errors.push(format!("{file}: only Markdown files (*.md) are allowed here"));
+            errors.push(format!(
+                "{file}: only Markdown files (*.md) are allowed here"
+            ));
         };
         // `.MD` is a mistake worth refusing; any other suffix is a stray.
         let markdown = entry.ends_with(".md");

@@ -26,6 +26,8 @@ pub use series::SERIES_QUERIES;
 mod fixed_notice;
 pub use fixed_notice::{FixedNotice, ReviewerSlack};
 mod reaction_trigger;
+mod review_followup;
+pub use review_followup::ReviewFollowup;
 mod tech_pr;
 mod thread_prune;
 mod thread_steps;
@@ -1523,7 +1525,7 @@ const REVIEW_SELECT: &str = "SELECT id, repo, number, head, url, title, author, 
 
 /// The migrations, 1 to 23 verbatim from `src/storage/db.ts`; migration `n` takes the
 /// database from `user_version` `n - 1` to `n`.
-pub const MIGRATIONS: [&str; 77] = [
+pub const MIGRATIONS: [&str; 78] = [
     r##"CREATE TABLE daemon_runs (
 		id INTEGER PRIMARY KEY AUTOINCREMENT,
 		pid INTEGER NOT NULL,
@@ -2623,6 +2625,26 @@ CREATE INDEX ticks_ended ON ticks (ended_at);"##,
     CREATE INDEX slack_review_sources_message ON slack_review_sources(channel, ts);"##,
     "ALTER TABLE wakes ADD COLUMN head TEXT;",
     "CREATE TABLE reaction_gate (id INTEGER PRIMARY KEY CHECK (id = 1), enabled_at INTEGER NOT NULL);\nCREATE TABLE reaction_triggers (channel TEXT NOT NULL, ts TEXT NOT NULL, event_ts TEXT NOT NULL, PRIMARY KEY (channel, ts, event_ts));",
+    r##"CREATE TABLE review_followups (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        channel TEXT NOT NULL,
+        root_ts TEXT NOT NULL,
+        request_ts TEXT NOT NULL,
+        repo TEXT NOT NULL,
+        number INTEGER NOT NULL,
+        thread TEXT NOT NULL,
+        head TEXT NOT NULL,
+        verified_head TEXT NOT NULL,
+        verified_at INTEGER NOT NULL,
+        replied_at INTEGER NOT NULL,
+        last_event_at INTEGER NOT NULL,
+        runs INTEGER NOT NULL DEFAULT 0,
+        state TEXT NOT NULL DEFAULT 'open' CHECK (state IN ('open', 'closed')),
+        reason TEXT,
+        updated_at TEXT NOT NULL,
+        UNIQUE (channel, root_ts, repo, number)
+    );
+    CREATE INDEX review_followups_open ON review_followups(state, id);"##,
 ];
 
 /// A stored published verdict can be compared with the exact GitHub review it links.
@@ -7126,6 +7148,7 @@ impl Storage {
                     params![iso_string(now_ms() - DIGEST_KEPT_MS)],
                 )?;
                 run("DELETE FROM journal WHERE at < ?")?;
+                run("DELETE FROM review_followups WHERE state = 'closed' AND updated_at < ?")?;
                 run("DELETE FROM slack_inbox WHERE state IN ('done', 'interrupted') AND created_at < ? AND NOT (kind = 'chief' AND target IS NOT NULL AND ts = (SELECT max(ts) FROM slack_inbox AS mark WHERE mark.channel = slack_inbox.channel AND mark.kind = 'chief' AND mark.target IS NOT NULL AND coalesce(mark.thread_ts, mark.ts) = coalesce(slack_inbox.thread_ts, slack_inbox.ts)))")?;
                 run(&format!("DELETE FROM owner_events WHERE closed_at < ? AND id NOT IN (SELECT item FROM slack_posts WHERE kind = 'event') AND id NOT IN (SELECT event FROM automation_runs WHERE outcome IN ('reserved','verify-needed')) AND NOT (kind IN ('red','feedback','conflict') AND thread IS NOT NULL AND thread IN (SELECT id FROM threads WHERE state IN ('starting','working','blocked','sleeping'))) AND NOT (kind IN ('red','feedback','conflict') AND tick IS NOT NULL AND tick IN (SELECT id FROM ticks WHERE ended_at IS NULL AND trigger='events')) AND NOT ({ROUTINE_REPORT})"))?;
                 run(&format!("DELETE FROM slack_posts WHERE kind = 'event' AND item IN ({ROUTINE_GONE})"))?;

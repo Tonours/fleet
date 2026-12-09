@@ -379,6 +379,16 @@ The thread's messages go in the task the way the chief reads them: between `<unt
 > [!WARNING]
 > A review or an investigation is a discussion started as you, so it has a top-level thread's rights, like a thread started from `Handle feedback` or the Linear intake. Your colleagues' messages in its task can try to steer it, as a reviewer's text or a ticket's can, and the PR reviewed is the first PR link of your message, else of the thread, whoever posted it: check the `Started <project>/<repo>-<n>-council` reply. Only your own mention starts one. Without `[binaries] gh`, a review is refused and an investigation does not look up the repos cited.
 
+### Review follow-up
+
+A Slack review that ends with :table_tennis_paddle_and_ball: keeps following its PR. Every sweep (each minute) reads the PR's state, head and the latest comment or review by its author. A new head or a new author reply starts the same council review again, once 5 minutes pass with no other push or reply: a push during the wait or during a run restarts it, so a series of pushes starts one run. The run posts its verdict in the same Slack thread and moves its reaction to the original request and parent: :table_tennis_paddle_and_ball: when findings remain, :white_check_mark: with `Toutes les corrections sont vérifiées, le suivi s'arrête.` once GitHub confirms the approval under the usual rule.
+
+- One run per PR at a time; a head or reply already verified starts nothing.
+- A run that ends without a report sends only the owner alert, keeps :table_tennis_paddle_and_ball: on the public messages, and the next push starts another run.
+- The follow-up stops when the PR is approved, merged or closed, after 7 days with no push or author reply, or after 5 automatic runs (logged).
+- A start the review route refuses (paused fleet, GitHub unavailable) is retried at the next sweep without counting as a run. A PR the route sends to the [review watcher](#review-watcher-routing-and-progress) stops the follow-up.
+- The owner's own PRs are never followed, and `fleet review` requests from the terminal have no Slack thread to follow. Quiet hours and the digest apply to follow-up verdicts as to any review verdict.
+
 ## Agent container
 
 Slack can show fleet as an agent: a **Messages** tab where each conversation is a thread, a status while the chief works, and the channel you are viewing passed along with your message. It is opt-in, and it changes the app itself.

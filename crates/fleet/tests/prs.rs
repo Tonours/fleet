@@ -5233,3 +5233,54 @@ mod fixed_notice {
         });
     }
 }
+
+#[test]
+fn review_activity_reads_the_head_and_the_latest_reply_of_the_pr_author_only() {
+    use fleet::daemon::prs::ReviewActivity;
+    use fleet::time::parse_ms;
+    run(async {
+        let rig = rig(&[]);
+        let fields = "state,headRefOid,author,comments,reviews";
+        let answer = |pr: Value| {
+            rig.gh.set(&json!({"routes":[
+                {"argv":["pr","view","7","--repo","o/r","--json",fields],"stdout":pr.to_string()},
+            ]}));
+        };
+        answer(json!({
+            "state": "OPEN",
+            "headRefOid": HEAD,
+            "author": {"login": "Author"},
+            "comments": [
+                {"author": {"login": "author"}, "createdAt": "2026-12-01T10:00:00Z"},
+                {"author": {"login": "someone"}, "createdAt": "2026-12-03T10:00:00Z"}
+            ],
+            "reviews": [
+                {"author": {"login": "Author"}, "submittedAt": "2026-12-02T10:00:00Z"},
+                {"author": {"login": "me"}, "submittedAt": "2026-12-04T10:00:00Z"}
+            ]
+        }));
+        assert_eq!(
+            rig.prs.review_activity("o/r", 7).await.unwrap(),
+            ReviewActivity {
+                open: true,
+                head: HEAD.to_string(),
+                replied_at: parse_ms("2026-12-02T10:00:00Z"),
+            }
+        );
+        answer(json!({
+            "state": "OPEN", "headRefOid": HEAD, "author": {"login": "author"},
+            "comments": [], "reviews": []
+        }));
+        assert_eq!(
+            rig.prs.review_activity("o/r", 7).await.unwrap().replied_at,
+            None
+        );
+        answer(json!({
+            "state": "MERGED", "headRefOid": HEAD, "author": {"login": "author"},
+            "comments": [], "reviews": []
+        }));
+        assert!(!rig.prs.review_activity("o/r", 7).await.unwrap().open);
+        answer(json!({"state": "OPEN", "headRefOid": "nope", "author": {"login": "author"}}));
+        assert!(rig.prs.review_activity("o/r", 7).await.is_err());
+    });
+}

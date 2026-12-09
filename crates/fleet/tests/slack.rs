@@ -474,6 +474,9 @@ fn slack_actions(
             Box::pin(async { Ok(fleet::daemon::prs::Approval::Pending) })
         }),
         review_posted: std::rc::Rc::new(|_| Box::pin(async { Ok(None) })),
+        review_activity: std::rc::Rc::new(|_, _| {
+            Box::pin(async { Err("no review activity".to_string()) })
+        }),
         investigate: std::rc::Rc::new(|_| Box::pin(async { Err("no investigate".to_string()) })),
         pause: std::rc::Rc::new(|| Box::pin(async { Ok("fleet is paused.".to_string()) })),
         resume: std::rc::Rc::new(|| Box::pin(async { Ok("fleet resumed.".to_string()) })),
@@ -8024,14 +8027,10 @@ fi
                         Err::<fleet::daemon::slack::ReviewStarted, String>("PR fermée".into())
                     });
                 }
+                let head = REVIEW_HEAD.with(|head| head.borrow().clone());
                 if JOIN_REVIEWS.with(Cell::get)
                     && let Some(existing) = storage
-                        .pending_slack_review_for(
-                            &repo,
-                            number,
-                            "0123456789abcdef0123456789abcdef01234567",
-                            "me",
-                        )
+                        .pending_slack_review_for(&repo, number, &head, "me")
                         .unwrap()
                 {
                     return Box::pin(async move {
@@ -8080,9 +8079,9 @@ fi
                             request_ts: origin.request_ts,
                             repo,
                             number,
-                            head: "0123456789abcdef0123456789abcdef01234567".into(),
+                            head,
                             reviewer: "me".into(),
-                            own: false,
+                            own: REVIEW_OWN.with(Cell::get),
                             baseline_review: 5,
                             executor: fleet::storage::db::SlackReviewExecutor::Thread,
                             receipt: None,
@@ -8123,6 +8122,13 @@ fi
         });
         POSTED_REVIEW.with(|answer| *answer.borrow_mut() = Ok(None));
         POSTED_HANDLER.with(|handler| *handler.borrow_mut() = None);
+        actions.review_activity = Rc::new(|_, _| {
+            let answer = PR_ACTIVITY.with(|answer| answer.borrow().clone());
+            Box::pin(async move { answer })
+        });
+        PR_ACTIVITY.with(|answer| *answer.borrow_mut() = Ok(pr_activity(FIRST_HEAD, None)));
+        REVIEW_HEAD.with(|head| *head.borrow_mut() = FIRST_HEAD.to_string());
+        REVIEW_OWN.with(|own| own.set(false));
         actions.investigate = Rc::new(|params| {
             STARTS.with(|starts| starts.borrow_mut().push(("investigate", params)));
             Box::pin(async { Ok("p1/eng-1881-investigate (th-3)".to_string()) })
@@ -8143,6 +8149,20 @@ fi
         static POSTED_HANDLER: RefCell<Option<fleet::daemon::slack::ReviewPostedFn>> = const { RefCell::new(None) };
         static POSTED_REVIEW: RefCell<Result<Option<String>, String>> = const { RefCell::new(Ok(None)) };
         static APPROVALS: RefCell<std::collections::VecDeque<Result<fleet::daemon::prs::Approval, String>>> = const { RefCell::new(std::collections::VecDeque::new()) };
+        static PR_ACTIVITY: RefCell<Result<fleet::daemon::prs::ReviewActivity, String>> = const { RefCell::new(Err(String::new())) };
+        static REVIEW_HEAD: RefCell<String> = const { RefCell::new(String::new()) };
+        static REVIEW_OWN: Cell<bool> = const { Cell::new(false) };
+    }
+
+    /// The head every faked review starts on until a test pushes another one.
+    const FIRST_HEAD: &str = "0123456789abcdef0123456789abcdef01234567";
+
+    fn pr_activity(head: &str, replied_at: Option<i64>) -> fleet::daemon::prs::ReviewActivity {
+        fleet::daemon::prs::ReviewActivity {
+            open: true,
+            head: head.to_string(),
+            replied_at,
+        }
     }
 
     fn starts() -> Vec<(&'static str, Value)> {
@@ -16470,6 +16490,306 @@ esac
                 rig.storage.slack_inbox(DM, "8.3").unwrap().unwrap().kind,
                 SlackInboxKind::Untracked
             );
+            rig.slack.stop().await;
+        });
+    }
+
+    const SECOND_HEAD: &str = "1111111111111111111111111111111111111111";
+    const THIRD_HEAD: &str = "2222222222222222222222222222222222222222";
+    const FOURTH_HEAD: &str = "3333333333333333333333333333333333333333";
+
+    /// The PR author pushes `head`: GitHub reports it and the next faked review starts on it.
+    fn push(head: &str) {
+        PR_ACTIVITY.with(|answer| *answer.borrow_mut() = Ok(pr_activity(head, None)));
+        REVIEW_HEAD.with(|current| *current.borrow_mut() = head.to_string());
+    }
+
+    fn at_minute(minute: i64) {
+        ROUTER_NOW.with(|clock| clock.set(T0 + minute * 60_000));
+    }
+
+    fn review_report(verdict: &str) -> String {
+        format!(
+            "fleet-review-result: {}",
+            json!({"verdict": verdict, "summary": format!("{verdict} summary"), "review_url": null})
+        )
+    }
+
+    fn confirm_approval() {
+        APPROVALS.with(|answers| {
+            answers
+                .borrow_mut()
+                .push_back(Ok(fleet::daemon::prs::Approval::Confirmed(
+                    "https://github.com/o/r/pull/7#pullrequestreview-9".into(),
+                )))
+        });
+    }
+
+    /// The latest reaction the bot added on the request message `5.1`.
+    fn request_reaction(rig: &Rig) -> String {
+        rig.reacted_in("C9")
+            .into_iter()
+            .rev()
+            .find(|(ts, _)| ts == "5.1")
+            .map(|(_, name)| name)
+            .unwrap_or_default()
+    }
+
+    async fn reviewed_with_findings(rig: &Rig) {
+        ask_in_thread(rig, "5.1", "review https://github.com/o/r/pull/7").await;
+        finish_review_report(rig, &review_report("changes-requested"), true);
+        sweep_review(rig).await;
+    }
+
+    fn followup_runs(rig: &Rig) -> Option<i64> {
+        rig.storage
+            .open_review_followups()
+            .unwrap()
+            .first()
+            .map(|followup| followup.runs)
+    }
+
+    // it: a review with findings re-runs after 5 quiet minutes on a push, in the same thread, until approved
+    #[test]
+    fn followup_reruns_the_review_after_a_quiet_push_until_it_approves() {
+        run(async {
+            let rig = self::rig();
+            reviewed_with_findings(&rig).await;
+            assert_eq!(followup_runs(&rig), Some(0));
+            assert_eq!(request_reaction(&rig), "table_tennis_paddle_and_ball");
+
+            push(SECOND_HEAD);
+            at_minute(1);
+            sweep_review(&rig).await;
+            push(THIRD_HEAD);
+            at_minute(4);
+            sweep_review(&rig).await;
+            at_minute(8);
+            sweep_review(&rig).await;
+            assert_eq!(starts().len(), 1, "a push during the cool-down restarts it");
+
+            at_minute(9);
+            sweep_review(&rig).await;
+            assert_eq!(starts().len(), 2);
+            assert_eq!(starts()[1].1, json!({"repo": "o/r", "number": 7}));
+            let run = rig.storage.slack_review("th-2-2").unwrap().unwrap();
+            assert!(run.request_ts.starts_with("followup-"), "{run:?}");
+            assert_eq!((run.channel.as_str(), run.root_ts.as_str()), ("C9", "5.0"));
+            assert_eq!(run.head, THIRD_HEAD);
+            at_minute(10);
+            sweep_review(&rig).await;
+            assert_eq!(starts().len(), 2, "one run per PR at a time");
+
+            finish_thread_report(&rig, "th-2-2", &review_report("changes-requested"), true);
+            sweep_review(&rig).await;
+            let results = review_results(&rig);
+            assert_eq!(results.len(), 2);
+            assert_eq!(results[1]["channel"], "C9");
+            assert_eq!(results[1]["thread_ts"], "5.0");
+            assert_eq!(request_reaction(&rig), "table_tennis_paddle_and_ball");
+            assert!(
+                !rig.sent("chat.postMessage")
+                    .iter()
+                    .any(|body| body.to_string().contains("followup-")),
+                "the synthetic request is never a Slack target"
+            );
+            at_minute(30);
+            sweep_review(&rig).await;
+            assert_eq!(starts().len(), 2, "a verified head starts no second run");
+            assert_eq!(followup_runs(&rig), Some(1));
+
+            push(FOURTH_HEAD);
+            at_minute(31);
+            sweep_review(&rig).await;
+            at_minute(36);
+            sweep_review(&rig).await;
+            assert_eq!(starts().len(), 3);
+            confirm_approval();
+            finish_thread_report(&rig, "th-2-3", &review_report("approved"), true);
+            sweep_review(&rig).await;
+            let results = review_results(&rig);
+            assert_eq!(results.len(), 3);
+            assert_eq!(results[2]["thread_ts"], "5.0");
+            let text = results[2]["text"].as_str().unwrap();
+            assert!(
+                text.contains("Toutes les corrections sont vérifiées"),
+                "{text}"
+            );
+            assert_eq!(request_reaction(&rig), "white_check_mark");
+            assert_eq!(followup_runs(&rig), None);
+
+            push(SECOND_HEAD);
+            at_minute(60);
+            sweep_review(&rig).await;
+            assert_eq!(starts().len(), 3, "an approved PR is no longer followed");
+            rig.slack.stop().await;
+        });
+    }
+
+    // it: a follow-up run that ends without a report alerts the owner only and keeps following
+    #[test]
+    fn followup_run_without_report_keeps_ping_pong_and_the_followup() {
+        run(async {
+            let rig = self::rig();
+            reviewed_with_findings(&rig).await;
+            push(SECOND_HEAD);
+            at_minute(1);
+            sweep_review(&rig).await;
+            at_minute(6);
+            sweep_review(&rig).await;
+            assert_eq!(starts().len(), 2);
+            rig.storage
+                .set_thread_state(
+                    "th-2-2",
+                    fleet::storage::db::ThreadState::Failed,
+                    &fleet::storage::db::ThreadFields {
+                        error: Some("worker launch failed".to_string()),
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+            sweep_review(&rig).await;
+            assert_eq!(review_results(&rig).len(), 1);
+            assert_eq!(review_diagnostics(&rig).len(), 1);
+            assert_eq!(request_reaction(&rig), "table_tennis_paddle_and_ball");
+            assert!(!rig.reacted_in("C9").iter().any(|(_, name)| name == "x"));
+            assert_eq!(followup_runs(&rig), Some(1));
+
+            at_minute(20);
+            sweep_review(&rig).await;
+            assert_eq!(starts().len(), 2, "the failed run consumed its push");
+            push(THIRD_HEAD);
+            at_minute(21);
+            sweep_review(&rig).await;
+            at_minute(26);
+            sweep_review(&rig).await;
+            assert_eq!(starts().len(), 3);
+            rig.slack.stop().await;
+        });
+    }
+
+    // it: an author reply on the verified head starts one run after 5 quiet minutes
+    #[test]
+    fn followup_reruns_after_an_author_reply() {
+        run(async {
+            let rig = self::rig();
+            reviewed_with_findings(&rig).await;
+            PR_ACTIVITY.with(|answer| {
+                *answer.borrow_mut() = Ok(pr_activity(FIRST_HEAD, Some(T0 + 60_000)))
+            });
+            at_minute(1);
+            sweep_review(&rig).await;
+            at_minute(5);
+            sweep_review(&rig).await;
+            assert_eq!(starts().len(), 1);
+            at_minute(6);
+            sweep_review(&rig).await;
+            assert_eq!(starts().len(), 2);
+            finish_thread_report(&rig, "th-2-2", &review_report("changes-requested"), true);
+            sweep_review(&rig).await;
+            at_minute(30);
+            sweep_review(&rig).await;
+            assert_eq!(starts().len(), 2, "the same reply starts no second run");
+            rig.slack.stop().await;
+        });
+    }
+
+    // it: a merged PR, 7 quiet days or 5 runs end the follow-up without a run
+    #[test]
+    fn followup_ends_on_merge_expiry_and_cap() {
+        run(async {
+            let rig = self::rig();
+            reviewed_with_findings(&rig).await;
+            PR_ACTIVITY.with(|answer| {
+                *answer.borrow_mut() = Ok(fleet::daemon::prs::ReviewActivity {
+                    open: false,
+                    ..pr_activity(SECOND_HEAD, None)
+                })
+            });
+            at_minute(10);
+            sweep_review(&rig).await;
+            assert_eq!(followup_runs(&rig), None, "merged");
+            rig.slack.stop().await;
+
+            let rig = self::rig();
+            reviewed_with_findings(&rig).await;
+            at_minute(7 * 24 * 60);
+            sweep_review(&rig).await;
+            assert_eq!(followup_runs(&rig), Some(0));
+            at_minute(7 * 24 * 60 + 1);
+            sweep_review(&rig).await;
+            assert_eq!(followup_runs(&rig), None, "expired");
+            rig.slack.stop().await;
+
+            let rig = self::rig();
+            reviewed_with_findings(&rig).await;
+            let mut followup = rig.storage.open_review_followups().unwrap().remove(0);
+            followup.runs = 5;
+            rig.storage.save_review_followup(&followup).unwrap();
+            push(SECOND_HEAD);
+            at_minute(1);
+            sweep_review(&rig).await;
+            at_minute(6);
+            sweep_review(&rig).await;
+            assert_eq!(starts().len(), 1);
+            assert_eq!(followup_runs(&rig), None, "cap");
+            assert!(rig.log().contains("stopped after 5 runs"));
+            rig.slack.stop().await;
+        });
+    }
+
+    #[test]
+    fn followup_retries_a_refused_start_without_a_run_and_expires_an_unreadable_pr() {
+        run(async {
+            let rig = self::rig();
+            reviewed_with_findings(&rig).await;
+            push(SECOND_HEAD);
+            at_minute(1);
+            sweep_review(&rig).await;
+            REFUSE_REVIEW.with(|refuse| refuse.set(Some(7)));
+            at_minute(6);
+            sweep_review(&rig).await;
+            assert_eq!(starts().len(), 1);
+            assert_eq!(followup_runs(&rig), Some(0));
+            assert!(rig.log().contains("did not start"));
+            REFUSE_REVIEW.with(|refuse| refuse.set(None));
+            at_minute(7);
+            sweep_review(&rig).await;
+            assert_eq!(starts().len(), 2);
+            assert_eq!(followup_runs(&rig), Some(1));
+            rig.slack.stop().await;
+
+            let rig = self::rig();
+            reviewed_with_findings(&rig).await;
+            PR_ACTIVITY.with(|answer| *answer.borrow_mut() = Err("HTTP 404".into()));
+            at_minute(10);
+            sweep_review(&rig).await;
+            assert_eq!(followup_runs(&rig), Some(0));
+            assert!(rig.log().contains("cannot read the PR"));
+            at_minute(7 * 24 * 60 + 1);
+            sweep_review(&rig).await;
+            assert_eq!(followup_runs(&rig), None, "expired while unreadable");
+            rig.slack.stop().await;
+        });
+    }
+
+    // it: an approved first verdict or the owner's own PR opens no follow-up
+    #[test]
+    fn followup_never_opens_on_an_approved_review_or_an_own_pr() {
+        run(async {
+            let rig = self::rig();
+            ask_in_thread(&rig, "5.1", "review https://github.com/o/r/pull/7").await;
+            confirm_approval();
+            finish_review_report(&rig, &review_report("approved"), true);
+            sweep_review(&rig).await;
+            assert_eq!(request_reaction(&rig), "white_check_mark");
+            assert_eq!(followup_runs(&rig), None);
+            rig.slack.stop().await;
+
+            let rig = self::rig();
+            REVIEW_OWN.with(|own| own.set(true));
+            reviewed_with_findings(&rig).await;
+            assert_eq!(followup_runs(&rig), None);
             rig.slack.stop().await;
         });
     }

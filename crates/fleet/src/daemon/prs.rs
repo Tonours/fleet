@@ -197,6 +197,16 @@ pub struct ReviewTarget {
     pub reviewed_at_head: bool,
 }
 
+/// What a Slack review follow-up watches on a PR.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReviewActivity {
+    /// `false` once the PR is merged or closed; the other fields are then empty.
+    pub open: bool,
+    pub head: String,
+    /// The latest comment or review by the PR author, in milliseconds.
+    pub replied_at: Option<i64>,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Council {
     pub params: Value,
@@ -2368,6 +2378,45 @@ impl Prs {
             own,
             baseline_review,
             reviewed_at_head,
+        })
+    }
+
+    /// The state, head and latest author reply a review follow-up compares between sweeps.
+    pub async fn review_activity(&self, repo: &str, number: i64) -> Result<ReviewActivity, String> {
+        let value = self
+            .view(repo, number, "state,headRefOid,author,comments,reviews")
+            .await?;
+        let state = text_at(&value, "/state").ok_or("gh answered no PR state")?;
+        if state != "OPEN" {
+            return Ok(ReviewActivity {
+                open: false,
+                head: String::new(),
+                replied_at: None,
+            });
+        }
+        let head = text_at(&value, "/headRefOid")
+            .filter(|head| head.len() == 40 && head.bytes().all(|byte| byte.is_ascii_hexdigit()))
+            .ok_or("gh answered no head commit")?;
+        let author = text_at(&value, "/author/login").ok_or("gh answered no PR author")?;
+        let replied_at = [("/comments", "createdAt"), ("/reviews", "submittedAt")]
+            .into_iter()
+            .flat_map(|(list, field)| {
+                value
+                    .pointer(list)
+                    .and_then(Value::as_array)
+                    .into_iter()
+                    .flatten()
+                    .filter(|item| {
+                        text_at(item, "/author/login")
+                            .is_some_and(|login| login.eq_ignore_ascii_case(author))
+                    })
+                    .filter_map(move |item| item[field].as_str().and_then(parse_ms))
+            })
+            .max();
+        Ok(ReviewActivity {
+            open: true,
+            head: head.to_string(),
+            replied_at,
         })
     }
 

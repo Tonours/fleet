@@ -3861,6 +3861,17 @@ pub async fn start_daemon(options: DaemonOptions) -> Result<Daemon, StartupError
                         })
                     })
                 },
+                review_activity: {
+                    let prs = prs.clone();
+                    Rc::new(move |repo, number| {
+                        let prs = prs.clone();
+                        Box::pin(async move {
+                            prs.ok_or("gh is not set up.")?
+                                .review_activity(&repo, number)
+                                .await
+                        })
+                    })
+                },
                 investigate: slack_investigate,
                 pause: slack_control(&pause_fn, "fleet is paused."),
                 resume: slack_control(&resume_fn, "fleet resumed."),

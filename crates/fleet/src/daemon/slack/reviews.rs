@@ -1,7 +1,8 @@
 use super::Slack;
 use super::blocks::{escaped, plain};
+use super::followup;
 use super::writer::Reaction;
-use crate::daemon::prs::Approval;
+use crate::daemon::prs::{Approval, ReviewActivity};
 use crate::daemon::threads::{read_report, report_path};
 use crate::storage::db::{
     SlackInboxKind, SlackKind, SlackReview, SlackReviewExecutor, StorageError, ThreadState,
@@ -19,6 +20,7 @@ const VERIFY_MS: i64 = 10 * 60_000;
 pub(crate) const DIAGNOSTIC: &str = "diagnostic";
 const PUBLIC_ERROR: &str = "Une erreur est survenue pendant la review";
 const POSTED: &str = "Des retours sont postés sur la PR";
+const FOLLOWUP_DONE: &str = "\nToutes les corrections sont vérifiées, le suivi s'arrête.";
 
 pub struct ReviewOrigin {
     pub channel: String,
@@ -58,6 +60,13 @@ pub type ReviewPostedFn = Rc<
     dyn Fn(
         SlackReview,
     ) -> Pin<Box<dyn Future<Output = std::result::Result<Option<String>, String>>>>,
+>;
+
+pub type ReviewActivityFn = Rc<
+    dyn Fn(
+        String,
+        i64,
+    ) -> Pin<Box<dyn Future<Output = std::result::Result<ReviewActivity, String>>>>,
 >;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
@@ -346,7 +355,7 @@ impl Slack {
         let Some(run) = self.storage.slack_review(item)? else {
             return Ok(None);
         };
-        let Some(result) = run
+        let Some(mut result) = run
             .result
             .as_deref()
             .and_then(|text| serde_json::from_str::<Result>(text).ok())
@@ -390,6 +399,9 @@ impl Slack {
             return Ok(Some(json!({"text": escaped(&label), "blocks": [
                 {"type":"section","text":{"type":"mrkdwn","text":lead}}
             ]})));
+        }
+        if result.verdict == Verdict::Approved && followup::is_run(&run.request_ts) {
+            result.summary.push_str(FOLLOWUP_DONE);
         }
         let lead = match result.verdict {
             Verdict::Approved => "approved",
@@ -436,9 +448,14 @@ impl Slack {
         run: &SlackReview,
         phrase: &str,
     ) -> std::result::Result<Option<(String, String)>, StorageError> {
+        let request = if followup::is_run(&run.request_ts) {
+            &run.root_ts
+        } else {
+            &run.request_ts
+        };
         if self
             .storage
-            .slack_message_reviews(&run.channel, &run.request_ts)?
+            .slack_message_reviews(&run.channel, request)?
             .len()
             < 2
         {
@@ -475,7 +492,17 @@ impl Slack {
         if results.iter().any(Option::is_none) {
             return Ok(Some(None));
         }
-        let verdicts: Vec<Verdict> = results.iter().flatten().map(|r| r.verdict).collect();
+        let verdicts: Vec<Verdict> = reviews
+            .iter()
+            .zip(results.iter().flatten())
+            .map(|(review, result)| {
+                if result.is_error() && followup::is_run(&review.request_ts) {
+                    Verdict::ChangesRequested
+                } else {
+                    result.verdict
+                }
+            })
+            .collect();
         let has = |wanted: &[Verdict]| verdicts.iter().any(|v| wanted.contains(v));
         Ok(Some(Some(
             if has(&[Verdict::ChangesRequested, Verdict::Commented]) {
@@ -606,7 +633,9 @@ impl Slack {
         }
         let mut targets = Vec::new();
         if !local {
-            targets.push((run.channel.as_str(), run.request_ts.as_str()));
+            if !followup::is_run(&run.request_ts) {
+                targets.push((run.channel.as_str(), run.request_ts.as_str()));
+            }
             if run.root_ts != run.request_ts {
                 targets.push((run.channel.as_str(), run.root_ts.as_str()));
             }
@@ -670,6 +699,7 @@ impl Slack {
         {
             return Ok(());
         }
+        self.settle_followup(&run, &result)?;
         self.storage.finish_slack_review_reaction(
             item,
             unavailable,
@@ -677,6 +707,37 @@ impl Slack {
             max_id,
         )?;
         self.orphaned.borrow_mut().remove(item);
+        Ok(())
+    }
+    /// A Slack review with findings opens the follow-up of its Slack thread and PR; an approval
+    /// closes it. Follow-up runs with findings leave it running, local and own reviews skip it.
+    fn settle_followup(
+        &self,
+        run: &SlackReview,
+        result: &Result,
+    ) -> std::result::Result<(), StorageError> {
+        if run.channel.is_empty() || run.own || run.executor != SlackReviewExecutor::Thread {
+            return Ok(());
+        }
+        match result.verdict {
+            Verdict::Approved => {
+                self.storage.close_review_followup(
+                    &run.channel,
+                    &run.root_ts,
+                    &run.repo,
+                    run.number,
+                    "approved",
+                )?;
+            }
+            Verdict::ChangesRequested | Verdict::Commented
+                if !followup::is_run(&run.request_ts) =>
+            {
+                let now = (self.now)();
+                let started_at = parse_ms(&run.created_at).unwrap_or(now);
+                self.storage.open_review_followup(run, started_at, now)?;
+            }
+            _ => {}
+        }
         Ok(())
     }
 }

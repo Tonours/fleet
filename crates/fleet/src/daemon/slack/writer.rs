@@ -1461,6 +1461,7 @@ impl Slack {
             Request::Digest => self.digest().await,
             Request::Home => self.home().await,
             Request::Watch => self.watch().await,
+            Request::FollowReviews => self.follow_reviews().await,
             Request::TechPr => self.sync_tech_pr().await,
             Request::FixedNotice {
                 repo,

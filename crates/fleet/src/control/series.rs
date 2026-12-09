@@ -94,7 +94,7 @@ impl Series {
 pub type SeriesFuture = Pin<Box<dyn Future<Output = Result<Series, SeriesError>>>>;
 pub type SeriesFn = Rc<dyn Fn(&Path, Option<u64>) -> SeriesFuture>;
 
-/// The owner-only `series` method of the daemon behind `socket`. It reads the
+/// The `series` method of the daemon behind `socket`. It reads the
 /// reply's `code` itself, so `unknown_method` is `Unsupported`.
 pub fn fetch_series(socket: &Path, timeout_ms: Option<u64>) -> SeriesFuture {
     let socket = socket.to_path_buf();

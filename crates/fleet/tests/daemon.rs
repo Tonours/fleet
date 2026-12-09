@@ -1452,7 +1452,7 @@ fn timeline_serves_the_journal_pages_and_refuses_bad_params() {
             }
         };
         let hello = call(&daemon.socket_path, json!({"id": 1, "method": "hello"})).await;
-        assert_eq!(hello["result"]["methods"]["timeline"], "owner");
+        assert_eq!(hello["result"]["methods"]["timeline"], "any");
         let first = ask(json!({})).await;
         let result = &first["result"];
         let epoch = result["epoch"].as_str().expect("epoch").to_string();

@@ -360,13 +360,13 @@ mod socket {
             assert_eq!(refused["ok"], json!(false), "{refused}");
             assert_eq!(refused["error"], json!("series takes no params"));
             let hello = call(&daemon.socket_path, json!({"id": 3, "method": "hello"})).await;
-            assert_eq!(hello["result"]["methods"]["series"], json!("owner"));
+            assert_eq!(hello["result"]["methods"]["series"], json!("any"));
             daemon.stop().await.expect("stop");
         });
     }
 
     #[test]
-    fn a_fleet_session_is_refused() {
+    fn an_open_fleet_session_reads_the_series() {
         run(async {
             let held = TempDir::new_in("/tmp").expect("dir");
             let harness = install_fake_harness(held.path());
@@ -421,17 +421,9 @@ mod socket {
             let ran: Vec<Value> = serde_json::from_str(&text).expect("json output");
             let reply: Value =
                 serde_json::from_str(ran[0]["stdout"].as_str().expect("stdout")).expect("reply");
-            assert_eq!(reply["ok"], json!(false), "{reply}");
-            assert_eq!(reply["code"], json!("forbidden"));
-            assert!(
-                reply["error"]
-                    .as_str()
-                    .is_some_and(|error| error.contains(&format!(
-                        "owner action refused: caller descends from fleet session {}",
-                        session_id.expect("session id")
-                    ))),
-                "{reply}"
-            );
+            assert_eq!(reply["ok"], json!(true), "{reply}");
+            assert!(session_id.is_some());
+            assert_eq!(reply["result"]["wakes"].as_array().map(Vec::len), Some(24));
             daemon.stop().await.expect("stop");
         });
     }

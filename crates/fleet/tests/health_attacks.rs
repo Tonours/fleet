@@ -326,7 +326,7 @@ async fn cancelled_child_is_reaped_and_failed_sql_retries_once_without_session_c
     let since = now_ms() - 1;
     let mut pending = Box::pin(read_command("/bin/sh", &args, 60_000, Some(&options)));
     tokio::time::timeout(Duration::from_secs(5), async {
-        loop { tokio::select! { result = &mut pending => panic!("early completion: {result:?}"), () = tokio::time::sleep(Duration::from_millis(10)) => {if pid_file.exists() {break;}} } }
+        loop { tokio::select! { result = &mut pending => panic!("early completion: {result:?}"), () = tokio::time::sleep(Duration::from_millis(10)) => {if fs::read_to_string(&pid_file).is_ok_and(|text| text.ends_with('\n')) {break;}} } }
     }).await.unwrap();
     let pid: i32 = fs::read_to_string(pid_file)
         .unwrap()

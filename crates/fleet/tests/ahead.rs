@@ -1128,6 +1128,7 @@ os.execv('/usr/bin/git',['/usr/bin/git']+args)
                         if let Some(root) = value["exportRoot"].as_str()
                             && let Ok(pid) =
                                 fs::read_to_string(Path::new(root).join("reproduce/child.pid"))
+                            && pid.ends_with('\n')
                         {
                             break (job.id.clone(), pid.trim().parse::<i32>().expect("pid"));
                         }

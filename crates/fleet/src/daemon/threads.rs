@@ -4473,7 +4473,21 @@ impl Threads {
         {
             Ok(size) => size,
             Err(error) if is_storage(&error) => return Err(error),
-            Err(_) => return Ok(()),
+            Err(error) => {
+                if !self.halted() {
+                    // Task ids in a reader failure change per read: key on
+                    // the message without digits so one cause logs once.
+                    let message = short(error.message());
+                    let cause: String = message.chars().filter(|c| !c.is_ascii_digit()).collect();
+                    self.once(
+                        &self.rotate_logs,
+                        id,
+                        &format!("size unreadable: {cause}"),
+                        &format!("thread {id}: context size unreadable: {message}"),
+                    );
+                }
+                return Ok(());
+            }
         };
         let Some(size) = size else {
             return Ok(());

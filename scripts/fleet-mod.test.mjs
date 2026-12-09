@@ -1216,6 +1216,9 @@ test('a board of another format says so, cold and after a good read', async () =
     await warm.reread(other);
     assert.equal(warm.app.data.error, 'format');
     assert.match(text(warm.tree()), /pas le même format de board/);
+    warm.state.board = { ok: false, error: 'down' };
+    await warm.reread({ ok: false, error: 'down' });
+    assert.equal(warm.app.data.error, 'format', 'a read error keeps the format message');
     await warm.reread(feed());
     assert.equal(warm.app.data.ok, true);
   }

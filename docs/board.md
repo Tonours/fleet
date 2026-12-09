@@ -131,7 +131,7 @@ identifies the `fleet topo --json` feed independently of the daemon's
 [socket protocol](protocol.md) and SQLite schema. Ignore additional fields, and
 treat an absent version on a successful reply as the older, unversioned feed.
 Check `ok` before reading the version, since error objects have no feed version.
-The herdr mod reads only version 1 and shows a format mismatch, not a board, for any other version or none. `crates/fleet/tests/fixtures/board-feed.json` pins the feed's keys: a Rust test checks it against `board_json` and the mod's test loads it, so a shape change fails one of the two.
+The herdr mod reads only version 1 and shows a format mismatch, not a board, for any other version or none, including the older unversioned feed. `crates/fleet/tests/fixtures/board-feed.json` pins the feed's keys: a Rust test checks it against `board_json` and the mod's test loads it, so a shape change fails one of the two.
 
 ## What the snapshot carries
 

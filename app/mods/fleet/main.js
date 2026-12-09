@@ -429,7 +429,8 @@ export default class Fleet extends View {
 
   /** Keep the last successful fetch; a failure shows only before one, a format mismatch always. */
   failed(raw, data) {
-    if ((this.data?.ok && data.error !== "format") || raw === this.raw) return false;
+    const held = this.data?.ok || this.data?.error === "format";
+    if ((held && data.error !== "format") || raw === this.raw) return false;
     this.raw = raw;
     this.data = data;
     return true;

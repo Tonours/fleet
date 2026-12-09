@@ -68,7 +68,10 @@ pub fn split_text(text: &str, max: usize) -> Vec<String> {
         };
         // Sections redact their text again: a part must not grow past `max`.
         while cut > 0 && settled(&rest[..cut]).chars().count() > max {
-            cut = rest[..cut].char_indices().next_back().map_or(0, |(at, _)| at);
+            cut = rest[..cut]
+                .char_indices()
+                .next_back()
+                .map_or(0, |(at, _)| at);
         }
         if cut == 0 {
             cut = rest.chars().next().map_or(0, char::len_utf8);
@@ -238,7 +241,10 @@ fn clipped(text: &str, max: usize) -> (String, bool) {
         if shown.chars().count() <= max || end == 0 {
             return (shown, true);
         }
-        end = text[..end].char_indices().next_back().map_or(0, |(at, _)| at);
+        end = text[..end]
+            .char_indices()
+            .next_back()
+            .map_or(0, |(at, _)| at);
     }
 }
 
@@ -259,8 +265,7 @@ fn question_body(question: &QuestionRecord) -> Vec<Value> {
             .iter()
             .position(|option| &option.key == key)
             .map_or(String::new(), |index| format!("{}. ", index + 1));
-        let (label, label_cut) =
-            clipped(option_label(&question.options, key), OPTION_LABEL_MAX);
+        let (label, label_cut) = clipped(option_label(&question.options, key), OPTION_LABEL_MAX);
         cut |= label_cut;
         blocks.extend(labeled("Recommended:", &format!("{number}{label}")));
     }

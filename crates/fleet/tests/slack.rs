@@ -779,9 +779,8 @@ mod redact {
 mod render {
     use fleet::daemon::slack::blocks::{
         BUTTON_MAX, EventCard, FALLBACK_MAX, QUESTION_NOTE_MAX, QUESTION_TEXT_MAX, ReadyCard,
-        SECTION_MAX, closed_proposal_message,
-        closed_question_message, event_message, gone_message, proposal_message, question_message,
-        ready_message, split_text, unknown_message,
+        SECTION_MAX, closed_proposal_message, closed_question_message, event_message, gone_message,
+        proposal_message, question_message, ready_message, split_text, unknown_message,
     };
     use fleet::storage::db::{
         EventKind, OwnerEvent, ProposalDecision, ProposalRecord, ProposalStatus, QuestionAnswer,

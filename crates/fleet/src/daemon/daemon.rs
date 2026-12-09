@@ -3245,6 +3245,39 @@ pub async fn start_daemon(options: DaemonOptions) -> Result<Daemon, StartupError
         );
     }
 
+    // A hook runs in its own process, so it reports each deny here and the
+    // daemon log counts it with the socket's refusals. Any caller may write
+    // one line, so every field is checked against a fixed shape first.
+    methods.insert("friction".into(), {
+        let log = Rc::clone(&log);
+        sync_method(Access::Any, move |params, ctx| {
+            let fields = record(params.as_ref())?;
+            let text = |name: &str| fields.get(name).and_then(Value::as_str).unwrap_or_default();
+            if text("source") != "hook"
+                || ![super::shows::RULE_ANTI_POLL, super::shows::RULE_ALLOW].contains(&text("rule"))
+            {
+                return Err(CallError::range("friction takes a hook source and rule"));
+            }
+            let tool = text("tool");
+            let tool = if (1..=64).contains(&tool.len())
+                && tool
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || "_.:-".contains(c))
+            {
+                tool
+            } else {
+                "other"
+            };
+            log(&super::socket::friction_line(
+                "hook",
+                text("rule"),
+                &[("tool", tool)],
+                Some(&(ctx.caller)()),
+            ));
+            Ok(Value::Null)
+        })
+    });
+
     let hello = Rc::new(OnceCell::<Value>::new());
     methods.insert("hello".into(), {
         let hello = Rc::clone(&hello);

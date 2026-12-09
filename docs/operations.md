@@ -29,6 +29,8 @@ When this version runs again, each routine repeats at most one message: an incid
 
 The daemon logs to `~/Library/Logs/fleet/daemon.log`. Start there. It says why a configuration does not load, why a thread stays awake, why a wake failed. A failure that repeats is logged once in a row, not at every sweep.
 
+Each refusal also leaves one line `friction <source> rule=<rule> [method=<m> | tool=<t>] caller=<kind> [session=<id>]` in `daemon.log`, so you can count refusals by rule and caller kind (`fleet logs daemon --no-follow | grep ' friction '`). `source` is `socket` (a method refused: `rule` is `owner`, `owner-terminal`, `session`, `claim`, `bad-claim` or `handler`) or `hook` (`fleet hook` denied a tool: `rule` is `anti-poll` or `allow`). `caller` is `session`, `owner`, `unknown` or `unclassified` (the refusal came before the caller was classified). A line never holds a command, a path or a caller's text. A hook that cannot reach the daemon within one second is not counted.
+
 Each entry fits on one line: a newline shows as ` ⏎ `, and an entry past 2000 characters is cut with `… (<n> more chars)`. A pane that fails to start names its subject: `pane session <id> for thread <thread> failed to start: <error>`, or `for agent <name>`.
 
 When `gh` answers with the GitHub API rate limit, the log says once `gh: GitHub API rate limit reached; background reads pause until <time>`. For 15 minutes, the thread PR reads, your own PRs' pass and the PR reviews make no `gh` call. Commands you run still call `gh`.

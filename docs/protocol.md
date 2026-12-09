@@ -105,6 +105,7 @@ version. Parameters below are required unless marked optional. Use the
 | `followup-cancel` | `any` | `id` | `id`, `outcome` | `internal` |
 | `followup-list` | `any` | None | Open `followups`, oldest first | `internal` |
 | `fresh` | `owner` | Optional `agent` | Exchange rotation or start result | `internal` |
+| `friction` | `any` | `source` (`hook`), `rule` (`anti-poll` or `allow`), `tool` | `null`; the daemon logs one `friction` line | `internal` |
 | `hello` | `any` | None | Protocol, Fleet and SQLite versions, runtime capabilities and method access map described above | `stable` |
 | `item` | `owner` | `id` | `kind` and either `question` (with `seen`, the hash of what it draws and of its opening) or `proposal`; the handler further limits reads to the owner and chief-of-staff | `internal` |
 | `job-stop` | `any` | `id` | `job`, `stopped` | `internal` |

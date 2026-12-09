@@ -938,13 +938,18 @@ fn refuses_session_commands_from_the_owner_and_from_an_unverifiable_caller_loggi
         assert_eq!(looked["result"], json!("looked"));
         assert_eq!(
             *owner.lines.borrow(),
-            vec!["session command refused: the caller is not a fleet session".to_string()]
+            vec![
+                "session command refused: the caller is not a fleet session".to_string(),
+                "friction socket rule=session method=ask caller=owner".to_string(),
+            ]
         );
         assert_eq!(
             *unknown.lines.borrow(),
             vec![
                 "session command refused: cannot verify the caller (test)".to_string(),
+                "friction socket rule=session method=ask caller=unknown".to_string(),
                 "owner action refused: test".to_string(),
+                "friction socket rule=owner method=act caller=unknown".to_string(),
             ]
         );
         owner.close();
@@ -967,7 +972,10 @@ fn hands_the_classified_session_to_a_session_method_and_refuses_it_owner_methods
         );
         assert_eq!(
             *served.lines.borrow(),
-            vec!["owner action refused: caller descends from session s1".to_string()]
+            vec![
+                "owner action refused: caller descends from session s1".to_string(),
+                "friction socket rule=owner method=act caller=session session=s1".to_string(),
+            ]
         );
         served.close();
     });
@@ -1008,15 +1016,25 @@ fn logs_a_handler_refusal_with_the_refused_session_once() {
         assert_eq!(
             *served.lines.borrow(),
             vec![
+                "friction socket rule=handler method=deny caller=session session=s1".to_string(),
                 "deny refused [session s1]".to_string(),
+                "friction socket rule=handler method=deny-named caller=session session=s1"
+                    .to_string(),
                 "session s1 may not deny".to_string(),
+                "friction socket rule=handler method=deny-unasked caller=unclassified".to_string(),
                 "deny unasked".to_string(),
             ]
         );
         served.close();
         let owner = serve(owner_caller(), methods(), None);
         owner.call(json!({"method": "deny"})).await;
-        assert_eq!(*owner.lines.borrow(), vec!["deny refused".to_string()]);
+        assert_eq!(
+            *owner.lines.borrow(),
+            vec![
+                "friction socket rule=handler method=deny caller=owner".to_string(),
+                "deny refused".to_string(),
+            ]
+        );
         owner.close();
     });
 }

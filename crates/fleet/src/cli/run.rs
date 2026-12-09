@@ -1561,6 +1561,15 @@ fn job_env(
     Ok(env)
 }
 
+/// The pause before the one retry of an `unavailable` reply.
+pub(super) const UNAVAILABLE_BACKOFF: Duration = Duration::from_secs(1);
+
+/// The daemon's retryable refusal: the caller's identity was not ready.
+pub(super) fn is_unavailable(reply: &Value) -> bool {
+    reply.get("ok") == Some(&Value::Bool(false))
+        && reply.get("code").and_then(Value::as_str) == Some("unavailable")
+}
+
 /// Run `fleet` with `argv` (without the program name); `env` looks a
 /// variable up. Returns the exit code.
 fn repeatable_read(method: &str, timeout_ms: u64) -> bool {
@@ -1697,6 +1706,7 @@ pub fn run(argv: &[String], env: &dyn Fn(&str) -> Option<String>, output: &mut d
     let budget = call.timeout_ms.unwrap_or(TIMEOUT_MS);
     let destination = socket.clone();
     let request = move |attempt| request(&destination, &body, attempt);
+    let again = request.clone();
     let reply = if repeatable_read(&call.method, budget) {
         request_read(
             Duration::from_millis(budget),
@@ -1705,6 +1715,15 @@ pub fn run(argv: &[String], env: &dyn Fn(&str) -> Option<String>, output: &mut d
         )
     } else {
         request(budget)
+    };
+    // The daemon could not classify the caller yet and decided nothing: ask
+    // once more after a short pause. The board feed keeps its own deadline.
+    let reply = match reply {
+        Ok(first) if !call.feed && is_unavailable(&first) => {
+            std::thread::sleep(UNAVAILABLE_BACKOFF);
+            again(budget)
+        }
+        other => other,
     };
     if call.feed {
         let fetched = match reply {

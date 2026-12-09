@@ -1,7 +1,7 @@
 //! `fleet logs`: the daemon journal or the daemon log, printed, then followed
 //! until interrupted unless `--no-follow`.
 
-use super::run::Output;
+use super::run::{Output, UNAVAILABLE_BACKOFF, is_unavailable};
 use crate::board::render::clean;
 use crate::client::{ClientError, request};
 use crate::control::log::{printable, tail_of};
@@ -15,7 +15,8 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 const JOURNAL_EVERY: Duration = Duration::from_secs(1);
-const JOURNAL_DEADLINE_MS: u64 = 5_000;
+/// Above the daemon's 7 s wait for the caller scan, so `unavailable` can arrive.
+const JOURNAL_DEADLINE_MS: u64 = 10_000;
 const LOG_EVERY: Duration = Duration::from_millis(500);
 /// Daemon log lines printed before following.
 const LOG_ROWS: usize = 50;
@@ -37,7 +38,9 @@ pub struct Cursor {
 }
 
 /// Prints the journal through `timeline` calls, one a second while
-/// following. An unreachable daemon is told once, then retried.
+/// following. An unreachable daemon is told once, then retried. An
+/// `unavailable` reply (the caller is not identified yet) is retried the same
+/// way; without `follow` it is asked once more after a short pause.
 pub fn journal(
     socket: &Path,
     filter: &Map<String, Value>,
@@ -48,6 +51,7 @@ pub fn journal(
     let zone = TimeZone::system();
     let mut cursor = Cursor::default();
     let mut told = false;
+    let mut retried = false;
     loop {
         let body = json!({ "method": "timeline", "params": params(filter, &cursor) });
         match request(socket, &body, JOURNAL_DEADLINE_MS) {
@@ -63,6 +67,19 @@ pub fn journal(
                     }
                 }
                 told = false;
+            }
+            Ok(reply) if is_unavailable(&reply) && (follow || !retried) => {
+                if follow {
+                    if !told {
+                        let error = reply.get("error").and_then(Value::as_str).unwrap_or("");
+                        output.stderr(&format!("fleet: {error}, retrying\n"));
+                        told = true;
+                    }
+                } else {
+                    retried = true;
+                    std::thread::sleep(UNAVAILABLE_BACKOFF);
+                    continue;
+                }
             }
             Ok(reply) => {
                 let error = reply.get("error").and_then(Value::as_str).unwrap_or("");

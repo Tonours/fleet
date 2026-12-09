@@ -2140,6 +2140,9 @@ pub struct Threads {
     moves: Option<Rc<super::modes::Moves>>,
     /// The relay attempts whose adversary still runs.
     relay_runs: RefCell<HashSet<String>>,
+    /// Per relay thread, the plan adversary's consecutive failed runs and
+    /// the last cause. A failure is not a verdict: it spends no run.
+    relay_failures: RefCell<HashMap<String, (i64, String)>>,
     relay_logs: Seen,
     size_ms: i64,
     sweep_ms: u64,
@@ -2341,6 +2344,7 @@ pub fn create_threads(deps: ThreadDeps) -> Rc<Threads> {
         moves: deps.moves,
         one_shot: deps.one_shot,
         relay_runs: RefCell::new(HashSet::new()),
+        relay_failures: RefCell::new(HashMap::new()),
         relay_logs: RefCell::new(HashMap::new()),
         size_ms: deps.size_ms.map_or(SIZE_MS, |ms| ms as i64),
         sweep_ms: deps.sweep_ms.unwrap_or(SWEEP_MS),
@@ -7556,6 +7560,7 @@ impl Threads {
         self.sized.borrow_mut().remove(id);
         self.turned.borrow_mut().remove(id);
         self.failed_logs.borrow_mut().remove(id);
+        self.relay_failures.borrow_mut().remove(id);
         for seen in [
             &self.awake,
             &self.rotate_logs,

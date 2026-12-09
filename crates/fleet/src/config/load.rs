@@ -170,7 +170,8 @@ fn read_markdown_dir(
         }
         let file = format!("{subdir}/{entry}");
         let path = dir.join(&entry);
-        let is_file = if overlay.contains_key(&file) {
+        let staged = overlay.contains_key(&file);
+        let is_file = if staged {
             true
         } else {
             match fs::metadata(&path) {
@@ -185,9 +186,14 @@ fn read_markdown_dir(
             }
         };
         let Some(name) = entry.strip_suffix(".md").filter(|_| is_file) else {
-            errors.push(format!(
-                "{file}: only Markdown files (*.md) are allowed here"
-            ));
+            if staged {
+                errors.push(format!(
+                    "{file}: only Markdown files (*.md) are allowed here"
+                ));
+            } else {
+                // A stray on disk (editor backup, `Thumbs.db`, a folder) is not config.
+                eprintln!("fleet: config: skipping {file}: not a Markdown file");
+            }
             continue;
         };
         if !is_name(name) {

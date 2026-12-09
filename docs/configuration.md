@@ -10,7 +10,7 @@ Your whole configuration lives in one folder, `~/.config/fleet/` (or `FLEET_CONF
 └── automations/<name>.md   one file per automation, optional
 ```
 
-The daemon loads it once, at start. It refuses unknown keys, and every path must be absolute. A configuration that does not load keeps the daemon down, and the log says why.
+The daemon loads it once, at start. It refuses unknown keys, and every path must be absolute. In `agents/`, `projects/` and `automations/`, a hidden entry, a file that does not end in `.md` and a folder are skipped, with one `skipping <file>` line in the log; a `.md` file that does not parse still refuses the load. A configuration that does not load keeps the daemon down, and the log says why.
 
 ## fleet.toml
 

@@ -2,10 +2,10 @@
 //! and a step that overruns is logged by name and abandoned, so a stuck step
 //! cannot hold the process until launchd kills it and the run reads `crashed`.
 
+use super::tasks::{Done, spawn_eager};
 use std::cell::RefCell;
 use std::future::Future;
 use std::rc::Rc;
-use super::tasks::{Done, spawn_eager};
 use std::time::Duration;
 use tokio::time::Instant;
 

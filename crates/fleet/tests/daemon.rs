@@ -1654,7 +1654,8 @@ fn logs_one_friction_line_per_hook_refusal_and_rejects_what_no_hook_sends() {
             true
         );
         assert_eq!(
-            send(json!({"source": "hook", "rule": "anti-poll", "tool": "sample-secret_123"})).await["ok"],
+            send(json!({"source": "hook", "rule": "anti-poll", "tool": "sample-secret_123"})).await
+                ["ok"],
             true
         );
         for bad in [

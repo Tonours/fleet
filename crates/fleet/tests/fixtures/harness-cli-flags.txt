@@ -1,0 +1,47 @@
+# Every flag and subcommand fleet puts on a harness command line, one per line
+# as "<cli> <token>". The daily cli-contract workflow checks each against the
+# latest public release of that CLI, and tests/harness_cli_contract.rs fails
+# when fleet passes one that is missing here.
+# "--fleet-allow" is left out: fleet's own guard extension reads it, not Pi.
+claude -p
+claude --output-format
+claude --verbose
+claude --no-session-persistence
+claude --model
+claude --name
+claude --settings
+claude --tools
+claude --allowedTools
+claude --disallowedTools
+claude --effort
+claude --strict-mcp-config
+claude --mcp-config
+claude --setting-sources
+claude --restricted
+claude --safe-mode
+codex exec
+codex --json
+codex --skip-git-repo-check
+codex --ephemeral
+codex -m
+codex -c
+codex --sandbox
+codex --dangerously-bypass-approvals-and-sandbox
+pi -p
+pi --mode
+pi --no-session
+pi --model
+pi -e
+pi --thinking
+pi --provider
+pi --tools
+pi --no-tools
+pi --no-extensions
+pi --no-mcp
+pi --no-skills
+pi --no-prompt-templates
+pi --no-context-files
+pi --no-themes
+pi --no-approve
+pi --system-prompt
+pi --append-system-prompt

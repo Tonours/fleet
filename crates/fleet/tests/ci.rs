@@ -478,3 +478,41 @@ fn cancels_superseded_prs_without_dropping_other_main_commits() {
     assert_eq!(evaluate(group, &first), evaluate(group, &second));
     assert_eq!(evaluate(cancel, &second), json!(true));
 }
+
+#[test]
+fn checks_the_harness_cli_contract_daily_without_a_secret() {
+    let text = fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.github/workflows/cli-contract.yml"),
+    )
+    .expect("cli-contract.yml");
+    assert!(!text.contains("secrets."), "no secret reaches the job");
+    let contract = workflow_file("cli-contract.yml");
+    let triggers: Vec<&str> = contract["on"]
+        .as_mapping()
+        .expect("on")
+        .keys()
+        .map(|key| key.as_str().expect("key"))
+        .collect();
+    assert_eq!(triggers, ["schedule", "workflow_dispatch"]);
+    assert_eq!(pairs(&contract["permissions"]), [("contents", "read")]);
+    assert_eq!(
+        contract["jobs"]["contract"]["runs-on"].as_str(),
+        Some("ubuntu-latest")
+    );
+    for step in steps(&contract, "contract") {
+        if let Some(uses) = step["uses"].as_str() {
+            let (_, version) = uses.split_once('@').expect("pinned action");
+            assert!(
+                version.len() == 40 && version.bytes().all(|byte| byte.is_ascii_hexdigit()),
+                "{uses} is pinned to a commit SHA"
+            );
+        }
+        if step["uses"]
+            .as_str()
+            .is_some_and(|uses| uses.starts_with("actions/checkout@"))
+        {
+            assert_eq!(step["with"]["persist-credentials"].as_bool(), Some(false));
+        }
+    }
+    assert!(text.contains("harness-cli-flags.txt"));
+}

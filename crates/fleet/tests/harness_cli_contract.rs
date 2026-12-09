@@ -85,7 +85,10 @@ fn passed(kind: HarnessKind) -> BTreeSet<String> {
             if kind == HarnessKind::Codex {
                 tokens.extend(args.first().filter(|arg| !arg.starts_with('-')).cloned());
             }
-            for arg in args.iter().filter(|arg| arg.starts_with('-') && arg.len() > 1) {
+            for arg in args
+                .iter()
+                .filter(|arg| arg.starts_with('-') && arg.len() > 1)
+            {
                 let flag = arg.split('=').next().expect("flag");
                 if !FLEET_EXTENSION_FLAGS.contains(&flag) {
                     tokens.insert(flag.to_string());

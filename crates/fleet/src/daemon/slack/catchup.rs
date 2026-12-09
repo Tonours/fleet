@@ -68,7 +68,10 @@ impl Slack {
             Ok((token, _)) => match self.dm_for_catch_up(&token).await {
                 Ok(channel) => {
                     let body = json!({"channel": channel, "oldest": oldest, "limit": PAGE});
-                    self.api.history(&token, &body).await.map(|page| (channel, page))
+                    self.api
+                        .history(&token, &body)
+                        .await
+                        .map(|page| (channel, page))
                 }
                 Err(error) => Err(error),
             },

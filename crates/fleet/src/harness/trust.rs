@@ -134,7 +134,9 @@ pub fn shape_problem(config: &Value) -> Option<String> {
         .values()
         .any(|project| project.get(TRUST_FIELD).is_some_and(Value::is_boolean));
     if !projects.is_empty() && !flagged {
-        return Some(format!("lists projects but none has a boolean `{TRUST_FIELD}` field"));
+        return Some(format!(
+            "lists projects but none has a boolean `{TRUST_FIELD}` field"
+        ));
     }
     None
 }

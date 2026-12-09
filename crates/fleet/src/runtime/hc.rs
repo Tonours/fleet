@@ -43,8 +43,24 @@ const START_POLL_MS: u64 = 100;
 const FOREGROUND_SAMPLE_WAIT_MS: i64 = 3_000;
 const HC_NAME_MAX_CHARS: usize = 32;
 const NAME_TRIES: usize = 9;
+const HC_OLDEST_TESTED: &str = "0.1.0";
+const HC_NEWEST_TESTED_PATCH: u64 = 17;
 static HC_TESTED: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^0\.1\.\d+$").expect("valid pattern"));
+    LazyLock::new(|| Regex::new(r"^0\.1\.(\d+)$").expect("valid pattern"));
+
+/// Names the hc range fleet has tested: 0.1.0 up to the newest 0.1 patch it pins.
+pub fn hc_tested_range() -> String {
+    format!("{HC_OLDEST_TESTED} to 0.1.{HC_NEWEST_TESTED_PATCH}")
+}
+
+/// A version inside the accepted 0.1 series but newer than the newest tested one.
+pub fn hc_newer_than_tested(version: &str) -> bool {
+    HC_TESTED.captures(version).is_some_and(|found| {
+        found[1]
+            .parse::<u64>()
+            .map_or(true, |patch| patch > HC_NEWEST_TESTED_PATCH)
+    })
+}
 
 #[derive(Debug, Clone, Default)]
 pub struct HcOptions {
@@ -64,6 +80,7 @@ pub struct Hc {
     reads: RefCell<Option<Rc<HcConnection>>>,
     writes: RefCell<Option<Rc<HcConnection>>>,
     stopped: Cell<bool>,
+    warned_newer: Cell<bool>,
 }
 
 type Json = Map<String, Value>;
@@ -275,6 +292,7 @@ pub fn create_hc(options: HcOptions) -> Hc {
         reads: RefCell::new(None),
         writes: RefCell::new(None),
         stopped: Cell::new(false),
+        warned_newer: Cell::new(false),
     }
 }
 
@@ -285,8 +303,18 @@ impl Hc {
     }
 
     pub fn untested_version(&self, version: &str) -> Option<String> {
-        (!HC_TESTED.is_match(version))
-            .then(|| format!("hc {version} is outside the tested 0.1 series"))
+        if !HC_TESTED.is_match(version) {
+            return Some(format!(
+                "hc {version} is outside the tested range {}",
+                hc_tested_range()
+            ));
+        }
+        if hc_newer_than_tested(version) && !self.warned_newer.replace(true) {
+            eprintln!(
+                "fleet: hc {version} is newer than the newest tested version (0.1.{HC_NEWEST_TESTED_PATCH}); running anyway, its output or flags may have changed"
+            );
+        }
+        None
     }
 
     pub fn observation_generation(&self) -> u64 {

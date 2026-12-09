@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 const FRESH_MS: i64 = 10 * 60_000;
 
 /// A Slack timestamp (`seconds.fraction`) in milliseconds.
-fn slack_ms(ts: &str) -> Option<i64> {
+pub(super) fn slack_ms(ts: &str) -> Option<i64> {
     let (seconds, fraction) = ts.split_once('.')?;
     if seconds.is_empty()
         || seconds.len() > 12

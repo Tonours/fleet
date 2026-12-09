@@ -3782,6 +3782,124 @@ fn a_restart_never_replays_a_command() {
     });
 }
 
+fn ago(seconds: i64) -> String {
+    format!("{}.000100", T0 / 1000 - seconds)
+}
+
+/// Queues one history page of owner messages, given oldest first, as Slack serves it.
+fn history(rig: &Rig, messages: &[(&str, &str)]) {
+    let page: Vec<Value> = messages
+        .iter()
+        .rev()
+        .map(|(ts, text)| json!({"type": "message", "user": "U0OWNER", "text": text, "ts": ts}))
+        .collect();
+    rig.queue(
+        "conversations.history",
+        &json!({"ok": true, "messages": page}).to_string(),
+        "200 ",
+    );
+}
+
+const LATE: &str = "fleet was offline when you sent this, so it did not run. Send it again.";
+
+// it: runs a fresh missed command once and answers a stale one without running it
+#[test]
+fn a_catch_up_runs_a_fresh_command_and_answers_a_stale_one() {
+    run(async {
+        let rig = rig();
+        let (stale, fresh) = (ago(1800), ago(60));
+        history(
+            &rig,
+            &[
+                (&stale, "start alpha stale task"),
+                (&fresh, "start alpha fresh task"),
+            ],
+        );
+        rig.slack.catch_up().await;
+        wait_for(|| !rig.slack.busy()).await;
+        let tasks: Vec<Value> = rig
+            .started
+            .borrow()
+            .iter()
+            .map(|params| params["task"].clone())
+            .collect();
+        assert_eq!(tasks, [json!("fresh task")]);
+        let late = rig.replies().iter().filter(|text| *text == LATE).count();
+        assert_eq!(late, 1);
+        let row = rig.storage.slack_inbox(DM, &stale).unwrap().unwrap();
+        assert_eq!(row.state, SlackInboxState::Done);
+        assert!(rig.storage.slack_inbox(DM, &fresh).unwrap().is_some());
+        assert_eq!(rig.sent("conversations.history").len(), 1);
+        rig.slack.stop().await;
+    });
+}
+
+// it: never replays a message already stored and reads history from its timestamp
+#[test]
+fn a_catch_up_skips_a_message_already_stored() {
+    run(async {
+        let rig = rig();
+        let seen = ago(120);
+        rig.storage
+            .insert_slack_inbox(&SlackInboxRow {
+                channel: DM.to_string(),
+                ts: seen.clone(),
+                thread_ts: None,
+                kind: SlackInboxKind::Command,
+                target: Some("start".to_string()),
+                text: "start alpha seen task".to_string(),
+                state: SlackInboxState::Done,
+                created_at: iso_string(T0),
+            })
+            .unwrap();
+        history(&rig, &[(&seen, "start alpha seen task")]);
+        rig.slack.catch_up().await;
+        wait_for(|| !rig.slack.busy()).await;
+        assert!(rig.started.borrow().is_empty());
+        assert!(!rig.replies().iter().any(|text| text == LATE));
+        let asked = rig.sent("conversations.history");
+        let body = asked[0].as_str().unwrap();
+        assert!(body.contains(&format!("oldest={seen}")), "{body}");
+        rig.slack.stop().await;
+    });
+}
+
+// it: a repeated catch-up never runs a message twice
+#[test]
+fn a_repeated_catch_up_never_runs_a_message_twice() {
+    run(async {
+        let db = crate::common::temp_dir();
+        let rig = rig_on(db, |_| crate::support::idle_chief());
+        rig.slack.start();
+        let fresh = ago(30);
+        history(&rig, &[(&fresh, "start alpha fresh task")]);
+        history(&rig, &[(&fresh, "start alpha fresh task")]);
+        rig.slack.catch_up().await;
+        rig.slack.catch_up().await;
+        wait_for(|| !rig.slack.busy()).await;
+        assert_eq!(rig.started.borrow().len(), 1);
+        rig.slack.stop().await;
+    });
+}
+
+// it: a failed history call changes nothing
+#[test]
+fn a_failed_catch_up_is_left_to_the_next_reconnect() {
+    run(async {
+        let rig = rig();
+        rig.queue(
+            "conversations.history",
+            r#"{"ok":false,"error":"internal_error"}"#,
+            "200 ",
+        );
+        rig.slack.catch_up().await;
+        wait_for(|| !rig.slack.busy()).await;
+        assert!(rig.started.borrow().is_empty());
+        assert!(rig.replies().is_empty());
+        rig.slack.stop().await;
+    });
+}
+
 // it: does nothing for a click on a closed event or an event without a button
 #[test]
 fn a_click_on_a_closed_or_buttonless_event_does_nothing() {

@@ -8468,6 +8468,18 @@ impl Storage {
         })
     }
 
+    /// The timestamp of the newest owner DM message stored, in any state.
+    pub fn slack_inbox_latest_dm(&self) -> Result<Option<String>, StorageError> {
+        self.with("read slack inbox latest", |conn| {
+            query_one(
+                conn,
+                "SELECT ts FROM slack_inbox WHERE channel LIKE 'D%' ORDER BY CAST(ts AS REAL) DESC LIMIT 1",
+                [],
+                |row| row.get(0),
+            )
+        })
+    }
+
     /// Whether the owner wrote the chief a message in this thread: its root or
     /// a reply, queued as `chief` or `mention`.
     pub fn slack_owner_thread(&self, channel: &str, root: &str) -> Result<bool, StorageError> {

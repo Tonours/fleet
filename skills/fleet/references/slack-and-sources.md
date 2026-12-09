@@ -11,10 +11,10 @@ Elsewhere, only the owner's mentions run, and the owner's :eyes: reaction in the
 ### Review mentions
 
 - On another author's PR with `[sources] review-watch`: the mention requests the owner as GitHub reviewer, and the review watcher handles it (no discussion, no Slack verdict).
-- Without `review-watch`: it starts a discussion that posts the council's review to GitHub and may approve a clean PR.
+- Without `review-watch`: it starts a discussion that posts the council's review to GitHub and may approve a clean PR. With `[council] verify-fixes`, it also verifies earlier findings and resolves on GitHub the review threads its own account opened that the skill reported closed at the head (other accounts' threads stay open). A failed round whose verdict is delivered is superseded automatically when a new round starts on the same PR.
 - An own-PR review request is refused.
 - A mention that names several PRs (its links, else the thread's) starts one review per PR, at most five.
-- The owner's :eyes: on a message with PR links, in `tech_pr_channel` or `review_reaction_channels`, starts its reviews as a mention would. Live `reaction_added` events only, never from history, and none older than 10 minutes. Fleet swaps the owner's :eyes: for its own when the `fleet-slack-user` token is in the Keychain.
+- The owner's :eyes: on a message with PR links, in `tech_pr_channel` or `review_reaction_channels`, starts its reviews as a mention would. Live `reaction_added` events only, never from history, and none older than 10 minutes. Fleet adds its own :eyes: before removing the owner's when the `fleet-slack-user` token is in the Keychain, so the message never shows no eyes.
 
 ### Review verdicts in the thread
 
@@ -24,6 +24,13 @@ Elsewhere, only the owner's mentions run, and the owner's :eyes: reaction in the
 - A council task specifies a structured final report line: preserve it before `fleet thread done`. Free-text approval claims do not count.
 - A completed review with PR feedback sends its summary to Slack in write-direct: one short French sentence with the outcome or the remaining action, everyday engineering English. Say `C'est approved` only after actual approval; a pending security check reads `all good, il faut runner le security check pour approve`.
 - An inconclusive or failed run sends only a generic error to the source thread. The diagnostic and the daemon error go to the configured owner channel (keep it private, such as #fleet) or the owner DM; auth, login and recovery details stay out of the source thread. Keep the full execution details in the report.
+- To adjust Fleet's own reactions on a Slack message by hand (for example swapping 🏓 to ✅), the owner or the chief's exchange pane runs `fleet react <slack-message-url> --remove <emoji> --add <emoji>`.
+
+### Review follow-up
+
+- A Slack review that ends with 🏓 keeps following its PR every minute: a new head or a new author comment/review restarts a 5-minute quiet wait, then runs the same council review again in the same Slack thread (one run per PR at a time).
+- The follow-up updates the reaction on the original request and parent: 🏓 while findings remain, or ✅ with `Toutes les corrections sont vérifiées, le suivi s'arrête.` once GitHub confirms approval. A run without a report alerts only the owner and keeps 🏓 until the next push.
+- It stops when the PR is approved, merged or closed, after 7 quiet days, after 5 automatic runs, or if the route hands the PR to `review-watch`. The owner's own PRs and terminal `fleet review` requests are not followed.
 
 ### Review fixed notice
 

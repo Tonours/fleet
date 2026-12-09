@@ -2,7 +2,7 @@
 
 With `[slack]` set, the daemon reaches you in a Slack DM, or in a channel you pick. It posts what needs you, your own PRs included, and takes your answers, approvals and rejections from its buttons. You start, pause, resolve and relaunch threads from there, read `topo`, and send anything else to the chief of staff.
 
-Outside the DM, mention `@fleet` in any channel: the chief reads the conversation and answers in its thread, and a mention can start a PR review or an investigation. Your :eyes: on a PR announcement starts its reviews too, and a colleague whose feedback a thread fixed is told `Fixed`. The daemon connects out to Slack over Socket Mode, so the Mac needs no public URL. The reasons and limits are in [ADR 0020](adr/0020-the-owner-acts-from-a-slack-dm.md).
+Outside the DM, mention `@fleet` in any channel: the chief reads the conversation and answers in its thread, and a mention can start a PR review or an investigation. Your :eyes: on a PR announcement starts its reviews too, reviews with findings follow the PR until it is approved, and a colleague whose feedback a thread fixed is told `Fixed`. The daemon connects out to Slack over Socket Mode, so the Mac needs no public URL. The reasons and limits are in [ADR 0020](adr/0020-the-owner-acts-from-a-slack-dm.md).
 
 ## Set it up
 
@@ -368,7 +368,7 @@ A message carrying several reviews (the shared parent, or a request that started
 
 Any remaining review feedback gets ping-pong, however minor. A requested check is actionable feedback; warning is reserved for a run that could not produce a reliable result.
 
-Fleet adds the final reaction to **both your review request and the parent PR message**, then removes its eyes from each. When they are the same message, it reacts once. Other people's reactions stay in place. A temporary failure on either message retries without posting another verdict; a deleted request does not prevent the parent reaction. When the request's root message is gone, the verdict reply is skipped: a failed DM round still gets its diagnostic, and the round settles. Without `reactions:write`, the reply still works and the daemon logs the missing scope.
+Fleet adds the final reaction to **both your review request and the parent PR message**, then removes its eyes from each. When they are the same message, it reacts once. Other people's reactions stay in place. A temporary failure on either message retries without posting another verdict; a deleted request does not prevent the parent reaction. When the request's root message is gone, the verdict reply is skipped: a failed DM round still gets its diagnostic, and the round settles. Without `reactions:write`, the reply still works and the daemon logs the missing scope. To swap or adjust Fleet's own reactions on a message by hand, use [`fleet react`](cli.md#fleet-react-slack-message-url---remove-emoji---add-emoji).
 
 Approval verification retries for up to ten minutes from its first check after the discussion finishes if GitHub is unavailable or the approval is not yet visible. Until it is confirmed, fleet posts no approval checkmark. A free-text report saying "approved", a successful council process or a conforming validator is not approval proof. The council's task asks for a structured result at the end of its report; an old or malformed report yields an inconclusive reply.
 
@@ -380,6 +380,8 @@ The thread's messages go in the task the way the chief reads them: between `<unt
 > A review or an investigation is a discussion started as you, so it has a top-level thread's rights, like a thread started from `Handle feedback` or the Linear intake. Your colleagues' messages in its task can try to steer it, as a reviewer's text or a ticket's can, and the PR reviewed is the first PR link of your message, else of the thread, whoever posted it: check the `Started <project>/<repo>-<n>-council` reply. Only your own mention starts one. Without `[binaries] gh`, a review is refused and an investigation does not look up the repos cited.
 
 ### Review follow-up
+
+![Animated diagram: a Slack review with findings puts a ping-pong reaction on the message and follows the PR; the author pushes twice and the second push resets the 5-minute quiet timer; once quiet, fleet runs the council review again in the same thread with eyes; once GitHub confirms approval, the reaction becomes a check and the follow-up stops.](../assets/docs/review-followup.gif)
 
 A Slack review that ends with :table_tennis_paddle_and_ball: keeps following its PR. Every sweep (each minute) reads the PR's state, head and the latest comment or review by its author. A new head or a new author reply starts the same council review again, once 5 minutes pass with no other push or reply: a push during the wait or during a run restarts it, so a series of pushes starts one run. The run posts its verdict in the same Slack thread and moves its reaction to the original request and parent: :table_tennis_paddle_and_ball: when findings remain, :white_check_mark: with `Toutes les corrections sont vérifiées, le suivi s'arrête.` once GitHub confirms the approval under the usual rule.
 

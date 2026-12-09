@@ -2697,7 +2697,10 @@ impl Prs {
         let number = event.body["number"].as_i64().unwrap_or_default();
         let (watched, _, repos) = self.watched().await;
         let refused = |error| DispatchError::Refused(storage_message(error));
-        self.storage()
+        // The caller may hold a copy read before it claimed the event; the
+        // specialist guard compares against the claim as stored now.
+        let current = self
+            .storage()
             .event(id)
             .map_err(refused)?
             .filter(|e| {
@@ -2731,7 +2734,7 @@ impl Prs {
                     })
                     .collect::<Vec<_>>();
                 let guard =
-                    SpecialistStart::for_event(event, owner.tick.as_deref(), &agent, &checkouts);
+                    SpecialistStart::for_event(&current, owner.tick.as_deref(), &agent, &checkouts);
                 let status = guard.status(self.storage(), true).map_err(refused)?;
                 if status != Followup::Missing {
                     return Err(DispatchError::Refused(status.fact().into()));

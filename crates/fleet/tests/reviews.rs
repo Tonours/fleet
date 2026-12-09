@@ -1415,6 +1415,7 @@ fn native_observer_uses_only_read_tools_at_spawn_and_workers_can_write() {
                 assert_eq!(probe["placed"], from_checkout, "{probe}");
                 assert_eq!(probe["sawDiff"], true, "{probe}");
                 assert_eq!(probe["socketRefused"], true, "{probe}");
+                assert_eq!(probe["resolverReachable"], true, "{probe}");
                 let flags = probe["argv"].as_array().unwrap();
                 let expected = match kind {
                     HarnessKind::Claude => vec![

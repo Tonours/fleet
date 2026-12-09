@@ -331,6 +331,39 @@ fn access_refusal(
     }
 }
 
+/// The caller kind of a friction line: a refusal that never classified the
+/// caller says so rather than classifying it for the log.
+fn caller_kind(caller: Option<&Caller>) -> (&'static str, Option<&str>) {
+    match caller {
+        Some(Caller::Session { session_id }) => ("session", Some(session_id)),
+        Some(Caller::Owner) => ("owner", None),
+        Some(Caller::Unknown { .. }) => ("unknown", None),
+        None => ("unclassified", None),
+    }
+}
+
+/// One greppable line per refusal, `friction <source> rule=<rule> ...`, so
+/// `fleet logs daemon` can count refusals by rule and caller kind. It carries
+/// names the daemon or a fixed list chose, never a command, a path or a
+/// message a caller wrote.
+pub fn friction_line(
+    source: &str,
+    rule: &str,
+    detail: &[(&str, &str)],
+    caller: Option<&Caller>,
+) -> String {
+    let (kind, session) = caller_kind(caller);
+    let mut line = format!("friction {source} rule={rule}");
+    for (key, value) in detail {
+        line.push_str(&format!(" {key}={value}"));
+    }
+    line.push_str(&format!(" caller={kind}"));
+    if let Some(session) = session {
+        line.push_str(&format!(" session={session}"));
+    }
+    line
+}
+
 /// `String(value)` for the `unknown method` text.
 fn js_string(value: Option<&Value>) -> String {
     match value {
@@ -422,11 +455,23 @@ pub fn create_socket_server(methods: Methods, options: SocketServerOptions) -> S
 impl Inner {
     /// A refusal is logged with the session the handler classified, if any;
     /// a handler that never asked who called is not classified for its log.
-    fn failure(&self, id: Option<&Value>, error: &CallError, caller: Option<Caller>) -> Value {
+    fn failure(
+        &self,
+        id: Option<&Value>,
+        method: &str,
+        error: &CallError,
+        caller: Option<Caller>,
+    ) -> Value {
         if let CallError::Storage(error) = error {
             (self.options.on_fatal)(error);
         }
         if let CallError::Refused(message) = error {
+            (self.options.log)(&friction_line(
+                "socket",
+                "handler",
+                &[("method", method)],
+                caller.as_ref(),
+            ));
             match caller {
                 Some(Caller::Session { session_id }) if !message.contains(&session_id) => {
                     (self.options.log)(&format!("{message} [session {session_id}]"));
@@ -510,13 +555,27 @@ impl Inner {
         if (self.options.stopping)() {
             return response(id, Err(("error", "fleet is stopping".to_string())));
         }
-        let refuse = |code, refusal: Refusal| {
+        let method_name = method.and_then(Value::as_str).unwrap_or_default();
+        let refuse = |code, refusal: Refusal, rule: &str, caller: Option<Caller>| {
             (self.options.log)(&refusal.log);
+            (self.options.log)(&friction_line(
+                "socket",
+                rule,
+                &[("method", method_name)],
+                caller.as_ref(),
+            ));
             response(id, Err((code, refusal.error)))
         };
         let claim = match object.and_then(|map| map.get("session")) {
             Some(Value::String(claim)) if !claim.is_empty() => Some(claim.as_str()),
-            Some(_) => return refuse("bad_request", same("invalid session claim".to_string())),
+            Some(_) => {
+                return refuse(
+                    "bad_request",
+                    same("invalid session claim".to_string()),
+                    "bad-claim",
+                    None,
+                );
+            }
             None => None,
         };
         let mut late = false;
@@ -533,14 +592,14 @@ impl Inner {
         };
         // A late scan leaves the caller unclassified, not forbidden: tell the
         // client it may retry.
-        let unverified = |mut refusal: Refusal| {
+        let unverified = |mut refusal: Refusal, rule: &str, caller: Option<Caller>| {
             if late {
                 refusal
                     .error
                     .push_str("; the process scan is late, retry shortly");
-                refuse("unavailable", refusal)
+                refuse("unavailable", refusal, rule, caller)
             } else {
-                refuse("forbidden", refusal)
+                refuse("forbidden", refusal, rule, caller)
             }
         };
         if (self.options.stopping)() {
@@ -569,21 +628,21 @@ impl Inner {
         if let Some(claim) = claim
             && let Some(refused) = claim_refusal(claim, &caller())
         {
-            return unverified(refused);
+            return unverified(refused, "claim", Some(caller()));
         }
         if let Some(refused) = access_refusal(
             entry.access,
             caller.as_ref(),
             self.options.acts_as_owner.as_ref(),
         ) {
-            return unverified(refused);
+            return unverified(refused, entry.access.as_str(), classified.borrow().clone());
         }
         asked.set(false);
         let context = CallContext { caller, signal };
         match (entry.handler)(params, context).await {
             Ok(result) => response(id, Ok(result)),
             Err(error) => {
-                let mut reply = self.failure(id, &error, classified.borrow().clone());
+                let mut reply = self.failure(id, method_name, &error, classified.borrow().clone());
                 // The handler asked who called and refused an unverified
                 // caller because the scan was late: the same retryable case.
                 if late
@@ -1236,7 +1295,9 @@ mod health_tests {
                 Some("conflict"),
             ),
         ] {
-            let reply = server.inner.failure(Some(&json!(9)), &error, None);
+            let reply = server
+                .inner
+                .failure(Some(&json!(9)), "fixture", &error, None);
             assert_eq!(reply["id"], 9);
             assert_eq!(reply["ok"], false);
             assert_eq!(reply["code"], code);

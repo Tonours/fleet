@@ -1,7 +1,7 @@
 //! The `fleet` command.
 
 use fleet::cli::run::{Output, run};
-use fleet::daemon::shows::hook_reply;
+use fleet::daemon::shows::hook_refusal;
 use std::io::{IsTerminal, Read, Write};
 
 struct Terminal;
@@ -37,9 +37,10 @@ fn main() {
     if argv == ["hook"] {
         let mut input = String::new();
         if std::io::stdin().read_to_string(&mut input).is_ok()
-            && let Some(reply) = hook_reply(&input, allow_env().as_deref())
+            && let Some(refusal) = hook_refusal(&input, allow_env().as_deref())
         {
-            Terminal.stdout(&format!("{reply}\n"));
+            Terminal.stdout(&format!("{}\n", refusal.reply));
+            report_refusal(&refusal);
         }
         return;
     }
@@ -48,6 +49,22 @@ fn main() {
     }
     let env = |name: &str| std::env::var_os(name).map(|v| v.to_string_lossy().into_owned());
     std::process::exit(run(&argv, &env, &mut Terminal));
+}
+
+/// Tells the daemon a hook denied a tool, so the denial is counted in its log.
+/// Best effort and short: the deny is already printed, and a daemon that is
+/// down or slow must not hold the session's tool call.
+fn report_refusal(refusal: &fleet::daemon::shows::HookRefusal) {
+    let env = |name: &str| std::env::var_os(name).map(|v| v.to_string_lossy().into_owned());
+    let body = serde_json::json!({
+        "method": "friction",
+        "params": {
+            "source": "hook",
+            "rule": refusal.rule,
+            "tool": fleet::daemon::shows::friction_tool(&refusal.tool),
+        },
+    });
+    let _ = fleet::client::request(&fleet::paths::socket_path(&env), &body, 500);
 }
 
 fn run_hook_write() -> i32 {
@@ -79,6 +96,15 @@ fn run_hook_write() -> i32 {
         Ok(()) => 0,
         Err(err) => {
             Terminal.stderr(&format!("{err}\n"));
+            if err.ends_with("is outside this agent's allow list")
+                || err.starts_with("fleet: refusing ")
+            {
+                report_refusal(&fleet::daemon::shows::HookRefusal {
+                    reply: String::new(),
+                    rule: fleet::daemon::shows::RULE_ALLOW,
+                    tool: "Write".to_string(),
+                });
+            }
             1
         }
     }

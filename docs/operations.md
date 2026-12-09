@@ -29,6 +29,8 @@ When this version runs again, each routine repeats at most one message: an incid
 
 The daemon logs to `~/Library/Logs/fleet/daemon.log`. Start there. It says why a configuration does not load, why a thread stays awake, why a wake failed. A failure that repeats is logged once in a row, not at every sweep.
 
+Each refusal also leaves one line `friction <source> rule=<rule> [method=<m> | tool=<t>] caller=<kind> [session=<id>]` in `daemon.log`, so you can count refusals by rule and caller kind (`grep -E '^[^ ]+ fleet: friction (socket|hook) rule=' ~/Library/Logs/fleet/daemon.log`; `fleet logs daemon` shows only the last 50 lines). `source` is `socket` (a method refused: `rule` is `owner`, `owner-terminal`, `session`, `claim`, `bad-claim` or `handler`) or `hook` (`fleet hook` denied a tool: `rule` is `anti-poll` or `allow`). `caller` is `session`, `owner`, `unknown` or `unclassified` (the refusal came before the caller was classified). A line never holds a command, a path or a caller's text. A hook's report is self-reported: a hook that cannot reach the daemon within half a second is not counted, and a local process can send one no hook denied. A `tool` outside Claude's built-in tool names is counted as `other`. Handler errors that are not refusals (`invalid`, `error`, such as `ask` and `answer` authorization) are not counted yet.
+
 Each entry fits on one line: a newline shows as ` ⏎ `, and an entry past 2000 characters is cut with `… (<n> more chars)`. A pane that fails to start names its subject: `pane session <id> for thread <thread> failed to start: <error>`, or `for agent <name>`.
 
 When `gh` answers with the GitHub API rate limit, the log says once `gh: GitHub API rate limit reached; background reads pause until <time>`. For 15 minutes, the thread PR reads, your own PRs' pass and the PR reviews make no `gh` call. Commands you run still call `gh`.
@@ -123,7 +125,7 @@ Startup rereads the effective values and logs `open files limit: soft=<n> hard=<
 
 Before installing a version with a new database schema, keep an SQLite online backup and the matching previous binaries. To roll back, stop the service and restore that database together with its matching binaries: an older daemon or watchdog refuses a database newer than its supported schema, so the daemon, CLI, watchdog and plugin move together. Do not lower `user_version` by hand.
 
-The watchdog is also a database reader: `watchdog.rs::sweep_with_launchctl` opens through `storage/routing.rs::Storage::open_read_only`, which rejects any version other than its compiled schema. Updating only the daemon can strand an enabled older watchdog. Restoring only a database main file can lose committed WAL rows even when `user_version` matches.
+The watchdog is also a database reader: `watchdog.rs::sweep_with_launchctl` opens through `storage/routing.rs::Storage::open_read_only`, which rejects any version other than its compiled schema. Updating only the daemon can strand an enabled older watchdog: on a schema mismatch the continuous watchdog logs the refusal and exits with code 3, so launchd's `KeepAlive` relaunches it on whatever binary is installed (launchd throttles the relaunches, 10 s by default, until that binary matches), while a transient open failure is retried in place. Restoring only a database main file can lose committed WAL rows even when `user_version` matches.
 
 Inventory and retain these as one rollback generation, recording the resolved paths, hashes or commit and which jobs were enabled:
 

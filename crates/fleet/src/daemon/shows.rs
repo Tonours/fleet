@@ -388,6 +388,49 @@ pub fn chief_rules() -> Vec<String> {
 /// would poll CI or a PR, or, under an `allow` list, for a tool the list does
 /// not allow; none lets the tool run.
 pub fn hook_reply(input: &str, allow: Option<&[String]>) -> Option<String> {
+    hook_refusal(input, allow).map(|refusal| refusal.reply)
+}
+
+/// A `fleet hook` deny: the reply to print and what a friction count needs,
+/// the rule that denied and the tool's name (never its command).
+pub struct HookRefusal {
+    pub reply: String,
+    pub rule: &'static str,
+    pub tool: String,
+}
+
+/// The friction rule of a poll deny.
+pub const RULE_ANTI_POLL: &str = "anti-poll";
+/// The friction rule of an `allow` deny.
+pub const RULE_ALLOW: &str = "allow";
+
+/// The tool names a friction line may carry. Any other name, which could
+/// be a caller's own text, is counted as `other`.
+const FRICTION_TOOLS: &[&str] = &[
+    "Bash",
+    "CronCreate",
+    "Edit",
+    "Glob",
+    "Grep",
+    "Monitor",
+    "MultiEdit",
+    "NotebookEdit",
+    "Read",
+    "WebFetch",
+    "WebSearch",
+    "Write",
+];
+
+/// The label of `tool` in a friction line.
+pub fn friction_tool(tool: &str) -> &'static str {
+    FRICTION_TOOLS
+        .iter()
+        .find(|known| **known == tool)
+        .copied()
+        .unwrap_or("other")
+}
+
+pub fn hook_refusal(input: &str, allow: Option<&[String]>) -> Option<HookRefusal> {
     let input: Value = serde_json::from_str(input).unwrap_or(Value::Null);
     let tool = match input.get("tool_name").and_then(Value::as_str) {
         Some(tool) => tool,
@@ -417,30 +460,36 @@ pub fn hook_reply(input: &str, allow: Option<&[String]>) -> Option<String> {
         }
         _ => false,
     };
-    let reason = if polls {
-        "fleet: do not poll CI or the PR; end your turn: fleet wakes this session when checks finish, a review lands or the PR changes".to_string()
+    let (rule, reason) = if polls {
+        (RULE_ANTI_POLL, "fleet: do not poll CI or the PR; end your turn: fleet wakes this session when checks finish, a review lands or the PR changes".to_string())
     } else {
         match allow {
-            Some(allow) if !allowed(allow, tool, command, &paths) => match paths.as_slice() {
-                [] => format!("fleet: {tool} is not in this agent's allow list"),
-                paths => format!(
-                    "fleet: {tool} on {} is outside this agent's allow list",
-                    paths.join(", ")
-                ),
-            },
+            Some(allow) if !allowed(allow, tool, command, &paths) => (
+                RULE_ALLOW,
+                match paths.as_slice() {
+                    [] => format!("fleet: {tool} is not in this agent's allow list"),
+                    paths => format!(
+                        "fleet: {tool} on {} is outside this agent's allow list",
+                        paths.join(", ")
+                    ),
+                },
+            ),
             _ => return None,
         }
     };
-    Some(
-        json!({
-            "hookSpecificOutput": {
-                "hookEventName": "PreToolUse",
-                "permissionDecision": "deny",
-                "permissionDecisionReason": reason,
-            },
-        })
-        .to_string(),
-    )
+    let reply = json!({
+        "hookSpecificOutput": {
+            "hookEventName": "PreToolUse",
+            "permissionDecision": "deny",
+            "permissionDecisionReason": reason,
+        },
+    })
+    .to_string();
+    Some(HookRefusal {
+        reply,
+        rule,
+        tool: tool.to_string(),
+    })
 }
 
 #[cfg(test)]

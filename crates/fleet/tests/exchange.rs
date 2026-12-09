@@ -696,6 +696,17 @@ fn wrote_size(base: &Base, tokens: u64) -> ContextSizeFn {
     })
 }
 
+/// Like `wrote_size`, but each later write adds a token: new model output.
+fn grown_size(base: &Base, tokens: u64) -> ContextSizeFn {
+    let wrote = Rc::clone(&base.wrote);
+    let origin = wrote.get();
+    Rc::new(move |_, _, _, _| {
+        let at = wrote.get();
+        let grown = tokens + u64::try_from((at - origin).max(0)).unwrap_or(0);
+        Box::pin(async move { Ok(Some(size_of(grown, at))) })
+    })
+}
+
 fn prepare_note(t: &Rig, action: &'static str) {
     let cwd = t.cwd.clone();
     let now = t.clock();
@@ -870,7 +881,11 @@ fn continuation_preparation_respects_new_activity_drafts_and_blocked_results() {
     run(async {
         for action in ["new-activity", "draft", "blocked", "timeout"] {
             let t = setup_with(Some(agent(HarnessKind::Claude)), |base| Extra {
-                context_size: Some(wrote_size(base, 180_000)),
+                context_size: Some(if action == "new-activity" {
+                    grown_size(base, 180_000)
+                } else {
+                    wrote_size(base, 180_000)
+                }),
                 ..Extra::default()
             });
             t.exchange.fresh().await.expect("fresh");
@@ -903,6 +918,33 @@ fn continuation_preparation_respects_new_activity_drafts_and_blocked_results() {
             t.exchange.sweep().await;
             assert_eq!(t.prompts().len(), 2, "no retry for {action}");
         }
+    });
+}
+
+#[test]
+fn a_transcript_touch_without_new_tokens_keeps_the_prepared_continuation() {
+    run(async {
+        let t = setup_with(Some(agent(HarnessKind::Claude)), |base| Extra {
+            context_size: Some(wrote_size(base, 180_000)),
+            ..Extra::default()
+        });
+        t.exchange.fresh().await.expect("fresh");
+        t.use_(MIN).await;
+        prepare_note(&t, "valid");
+        let wrote = Rc::clone(&t.wrote);
+        *t.stub.read_hook.borrow_mut() = Some(Rc::new(move |source| {
+            if source == "recent-unwrapped" {
+                wrote.set(wrote.get() + 1);
+            }
+            Box::pin(async {})
+        }));
+        t.exchange.sweep().await;
+        assert_eq!(
+            t.prompts().len(),
+            4,
+            "the note rotates despite a mtime-only touch"
+        );
+        assert!(t.pending("s1").is_none());
     });
 }
 

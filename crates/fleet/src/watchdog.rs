@@ -965,6 +965,23 @@ async fn managed_daemon_check(
     .map(|result| (result, period))
 }
 
+/// Exit code of a watchdog that found the database on another schema version
+/// than its own build: launchd's `KeepAlive` then starts it on the binary now
+/// installed, where a retry in place would stay blind forever.
+const EXIT_SCHEMA_SKEW: i32 = 3;
+
+/// Records a skew after a failed pass and stops both loops gracefully, so a
+/// claimed launchd request settles before the process exits. Any other error
+/// (a WAL without its `-shm` right after a daemon stop, a missing file, a
+/// policy reload) is transient and keeps the in-place retry.
+fn exit_on_schema_skew(error: &str, exit: &std::cell::Cell<i32>, stopping: &AbortSignal) {
+    if crate::storage::db::is_schema_skew(error) {
+        eprintln!("watchdog: exiting {EXIT_SCHEMA_SKEW} so launchd restarts it");
+        exit.set(EXIT_SCHEMA_SKEW);
+        stopping.abort();
+    }
+}
+
 pub fn plist(binary: &Path, config_dir: &Path, data_dir: &Path) -> String {
     fn xml(value: &Path) -> String {
         value
@@ -1134,6 +1151,7 @@ pub fn main_entry(args: &[String]) -> i32 {
             };
         }
         let period = Duration::from_secs(config.superagent.watchdog.interval_seconds);
+        let exit = std::cell::Cell::new(0);
         let (ready, mut healthy) = tokio::sync::watch::channel(false);
         let observations = async {
             while !stopping.is_aborted() {
@@ -1146,7 +1164,10 @@ pub fn main_entry(args: &[String]) -> i32 {
                 }
                 match judge_threads(Some(&config_dir), &config, &data, &socket, &state, Some(Rc::clone(&stopping))).await {
                     Ok(results) => for result in results { println!("{result}"); },
-                    Err(error) => eprintln!("watchdog: {error}"),
+                    Err(error) => {
+                        eprintln!("watchdog: {error}");
+                        exit_on_schema_skew(&error, &exit, &stopping);
+                    }
                 }
                 tokio::select! { _ = tokio::time::sleep(period) => {}, _ = stopping.wait_aborted() => break }
             }
@@ -1167,6 +1188,7 @@ pub fn main_entry(args: &[String]) -> i32 {
                     }
                     Err(error) => {
                         eprintln!("watchdog liveness: {error}");
+                        exit_on_schema_skew(&error, &exit, &stopping);
                         period
                     }
                 };
@@ -1174,7 +1196,7 @@ pub fn main_entry(args: &[String]) -> i32 {
             }
         };
         tokio::join!(observations, liveness);
-        0
+        exit.get()
     })
 }
 

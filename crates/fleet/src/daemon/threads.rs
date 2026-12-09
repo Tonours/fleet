@@ -5717,7 +5717,8 @@ impl Threads {
 
     /// A specialist starting its worker in the intake project, on the repo it
     /// owns, for a ticket fleet handed it: the one start that may name a repo
-    /// outside the project. `linear_starts_approved` checks the ticket again.
+    /// outside the project. A start that names no PR then goes through
+    /// `linear_starts_approved`, which checks the ticket again.
     async fn specialist_handoff(
         &self,
         created_by: &str,
@@ -5751,8 +5752,8 @@ impl Threads {
                 .storage
                 .ticket_by_identifier(identifier)?
                 .is_some_and(|record| {
-                    record.project == project
-                        && record.state == TicketState::Starting
+                    // The ticket keeps its team's project; only the worker is in the intake.
+                    record.state == TicketState::Starting
                         && record.specialist.as_deref() == Some(agent.as_str())
                 });
             if !handed {
@@ -6059,6 +6060,7 @@ impl Threads {
             )
             .into());
         }
+        let no_pr = fields.get("pr").is_none_or(Value::is_null);
         if let Some(asked) = &asked
             && !project.repos.contains(asked)
             && !self
@@ -6068,7 +6070,7 @@ impl Threads {
                     asked,
                     optional_text(&fields, "branch")?.as_deref(),
                     &name,
-                    parent.is_none() && !discussion,
+                    parent.is_none() && !discussion && no_pr,
                 )
                 .await?
         {

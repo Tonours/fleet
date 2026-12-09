@@ -59,6 +59,12 @@ fn daemon_bin(root: &Path) -> String {
         .into_owned()
 }
 
+/// Seconds launchd waits after SIGTERM before SIGKILL. The daemon's stop gives
+/// its steps 12 s, then writes the clean marker and closes storage (two SQLite
+/// busy waits of 2 s at most); 20 s leaves margin so a slow stop is not killed
+/// and recorded as a crash.
+const EXIT_TIMEOUT_SECS: u32 = 20;
+
 pub fn render_plist(input: &PlistInput<'_>) -> String {
     let log = input.log.to_string_lossy();
     let root = input.root.to_string_lossy();
@@ -87,6 +93,7 @@ pub fn render_plist(input: &PlistInput<'_>) -> String {
         "  <key>ProcessType</key><string>Interactive</string>".to_string(),
         "  <key>RunAtLoad</key><true/>".to_string(),
         "  <key>KeepAlive</key><true/>".to_string(),
+        format!("  <key>ExitTimeOut</key><integer>{EXIT_TIMEOUT_SECS}</integer>"),
         format!("  <key>StandardOutPath</key>{}", string(&log)),
         format!("  <key>StandardErrorPath</key>{}", string(&log)),
         "</dict>".to_string(),

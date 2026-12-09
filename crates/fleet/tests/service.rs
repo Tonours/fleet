@@ -482,6 +482,7 @@ fn writes_a_starter_config_and_agents_on_a_fresh_machine_then_the_plist_and_boot
             "<key>ProcessType</key><string>Interactive</string>".to_string(),
             "<key>RunAtLoad</key><true/>".to_string(),
             "<key>KeepAlive</key><true/>".to_string(),
+            "<key>ExitTimeOut</key><integer>20</integer>".to_string(),
             format!("<key>StandardOutPath</key><string>{log}</string>"),
             format!("<key>StandardErrorPath</key><string>{log}</string>"),
         ] {

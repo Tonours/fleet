@@ -99,7 +99,7 @@ The daemon runs as the launchd agent `com.tonours.fleet`. `fleet: setup` (or `bi
    - a commented `[host] idle` example.
 2. When no agent exists and `claude` is configured, it writes `chief-of-staff` and `pr-shepherd` on Claude Code (`model: sonnet`, `--effort medium`, `--permission-mode default`). `pr-shepherd` gets `allow: ["Bash(fleet:*)"]`, and `chief-of-staff` the list in [Configuration](configuration.md#the-interlocutors-harness).
 3. It loads the configuration, and stops on its errors.
-4. It writes the plist: `<checkout>/bin/fleet-daemon`, `RunAtLoad`, `KeepAlive`, the log as stdout and stderr, a `PATH` made of the configured binaries' folders then the system ones, and `FLEET_CONFIG_DIR` and `FLEET_DATA_DIR`.
+4. It writes the plist: `<checkout>/bin/fleet-daemon`, `RunAtLoad`, `KeepAlive`, `ExitTimeOut` of 20 s, the log as stdout and stderr, a `PATH` made of the configured binaries' folders then the system ones, and `FLEET_CONFIG_DIR` and `FLEET_DATA_DIR`.
 5. It unloads the old agent if loaded, and bootstraps the new one (`launchctl bootstrap gui/$UID`).
 6. It waits up to 15 s for the daemon to answer `status`. Otherwise it puts the previous plist back and fails with `fleet setup: the daemon did not answer status on <socket> within 15000 ms; <outcome>; see <log>`.
 

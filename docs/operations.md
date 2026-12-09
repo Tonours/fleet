@@ -89,7 +89,7 @@ periods when the daemon was stopped. It is not proof of uninterrupted uptime.
 
 The daemon runs as the launchd agent `com.tonours.fleet`. `fleet: setup` (or `bin/fleet-service setup`) installs it.
 
-On SIGTERM the daemon stops its parts one after another within 12 s in total. A part still running at the deadline is logged and abandoned (`stop: step <name> still running after <n> ms, abandoned at the 12000 ms deadline`), the run is closed `clean`, and the last line names what was abandoned (`stop: done in <n> ms, abandoned <names>`). Steps over 0.5 s are logged too, so a slow stop can be traced to its step. The clean marker and the storage close follow the steps, within the plist's 20 s `ExitTimeOut`.
+On SIGTERM the daemon stops its parts one after another within 12 s in total. A part still running at the deadline is logged and abandoned (`stop: step <name> still running after <n> ms, abandoned at the 12000 ms deadline`), the run is closed `clean`, and the last line names what was abandoned (`stop: done in <n> ms, abandoned <names>`). Each part gets at least 50 ms even past the deadline, so only parts that are really stuck are named. Steps over 0.5 s are logged too, so a slow stop can be traced to its step. The clean marker and the storage close follow the steps, within the plist's 20 s `ExitTimeOut`.
 
 ### What setup does
 

@@ -15,6 +15,12 @@ use tokio::time::Instant;
 /// 2 s).
 pub const STOP_DEADLINE: Duration = Duration::from_millis(12000);
 
+/// Minimum time every step gets, even past the shared deadline, so a step that
+/// would finish in a few milliseconds is not blamed for an earlier stuck one.
+/// At most 23 steps follow the first, so even if all of them stall the stop adds
+/// about 1.2 s, inside the room left under the plist's `ExitTimeOut`.
+const STEP_FLOOR: Duration = Duration::from_millis(50);
+
 /// Steps at least this slow are logged even when they finish in time.
 const SLOW_STEP: Duration = Duration::from_millis(500);
 
@@ -51,10 +57,11 @@ impl StopTrace {
     }
 
     /// Wait for `step`, giving up when the shared deadline passes. Returns
-    /// whether it finished. A step reached after the deadline gets one poll.
+    /// whether it finished. A step reached after the deadline still gets `STEP_FLOOR`.
     pub async fn step(&self, name: &'static str, step: impl Future<Output = ()>) -> bool {
         let begun = Instant::now();
-        let finished = tokio::time::timeout_at(self.deadline, step).await.is_ok();
+        let limit = self.deadline.max(begun + STEP_FLOOR);
+        let finished = tokio::time::timeout_at(limit, step).await.is_ok();
         if !finished {
             self.overran.borrow_mut().push(name);
             (self.log)(&format!(
@@ -110,8 +117,13 @@ mod tests {
                 .await
         );
         assert!(late.elapsed() < Duration::from_millis(200));
-        // A later step that is already done still counts as finished.
         assert!(trace.step("after", async {}).await);
+        // A later step that needs a few milliseconds is not blamed either.
+        assert!(
+            trace
+                .step("brief", tokio::time::sleep(Duration::from_millis(10)))
+                .await
+        );
         trace.finish();
         let lines = lines.borrow();
         assert!(lines[0].starts_with("stop: step stuck still running"));

@@ -42,7 +42,7 @@ use crate::json::js_stringify;
 use crate::time::{iso_string, now_ms, parse_ms};
 use rusqlite::backup::Backup;
 use rusqlite::types::{FromSql, FromSqlError, FromSqlResult, ToSqlOutput, Type, ValueRef};
-use rusqlite::{Connection, OptionalExtension, Params, Row, ToSql, params};
+use rusqlite::{Connection, OpenFlags, OptionalExtension, Params, Row, ToSql, params};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize, Serializer};
 use serde_json::Value;
@@ -3563,20 +3563,26 @@ const MIGRATION_BACKUPS_KEPT: usize = 5;
 /// version the copy itself holds. A newer copy replaces an older one of the
 /// same `from`, so a restart loop after a failed migration cannot push the
 /// first copy out; at most `MIGRATION_BACKUPS_KEPT` remain and the copy just
-/// made is never evicted. A lock file serializes concurrent starts. A fresh,
+/// made is never evicted. A lock file, held by the caller until the
+/// migration ends, serializes concurrent starts. A fresh,
 /// current or newer database needs none. A failed copy or an unreadable
 /// version refuses the migration: the file is then untouched.
-fn back_up_before_migration(conn: &Connection, path: &Path) -> Res<()> {
+fn back_up_before_migration(conn: &Connection, path: &Path) -> Res<Option<std::fs::File>> {
     conn.busy_timeout(Duration::from_millis(2000))?;
     let probe = |conn: &Connection| -> Res<i64> {
         Ok(conn.pragma_query_value(None, "user_version", |row| row.get(0))?)
     };
     let upgrades = |version: i64| version > 0 && version < SCHEMA_VERSION;
     if !upgrades(probe(conn)?) {
-        return Ok(());
+        return Ok(None);
     }
     let (Some(dir), Some(name)) = (path.parent(), path.file_name()) else {
-        return Ok(());
+        return Ok(None);
+    };
+    let dir = if dir.as_os_str().is_empty() {
+        Path::new(".")
+    } else {
+        dir
     };
     let name = name.to_string_lossy();
     let backups = dir.join("backups");
@@ -3593,7 +3599,7 @@ fn back_up_before_migration(conn: &Connection, path: &Path) -> Res<()> {
     lock.lock().map_err(io)?;
     // Another start may have migrated while this one waited.
     if !upgrades(probe(conn)?) {
-        return Ok(());
+        return Ok(None);
     }
     let prefix = format!("{name}.pre-");
     let partial = backups.join(format!("{prefix}partial"));
@@ -3608,10 +3614,13 @@ fn back_up_before_migration(conn: &Connection, path: &Path) -> Res<()> {
         })
         .and_then(|()| {
             // The snapshot's own version names the copy, whatever the probe saw.
-            let copy = Connection::open(&partial)?;
+            let copy = Connection::open_with_flags(&partial, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
             probe(&copy)
         })
         .and_then(|held| {
+            if held <= 0 {
+                return Err(Failure::Message("the backup holds no schema".to_string()));
+            }
             if !upgrades(held) {
                 return Ok(None);
             }
@@ -3629,7 +3638,7 @@ fn back_up_before_migration(conn: &Connection, path: &Path) -> Res<()> {
         Ok(Some(made)) => made,
         Ok(None) => {
             let _ = std::fs::remove_file(&partial);
-            return Ok(());
+            return Ok(Some(lock));
         }
         Err(error) => {
             let _ = std::fs::remove_file(&partial);
@@ -3644,7 +3653,11 @@ fn back_up_before_migration(conn: &Connection, path: &Path) -> Res<()> {
     let mut found: Vec<String> = std::fs::read_dir(&backups)
         .into_iter()
         .flatten()
-        .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
+        .filter_map(|entry| {
+            let entry = entry.ok()?;
+            entry.file_type().ok()?.is_file().then_some(())?;
+            entry.file_name().into_string().ok()
+        })
         .filter(|entry| Some(entry) != made.as_ref() && is_pre_migration_backup(entry, &prefix))
         .collect();
     found.sort();
@@ -3658,7 +3671,7 @@ fn back_up_before_migration(conn: &Connection, path: &Path) -> Res<()> {
     for old in &kept[..stale] {
         let _ = std::fs::remove_file(backups.join(old));
     }
-    Ok(())
+    Ok(Some(lock))
 }
 
 /// `<prefix><13 digits>-v<n>`: the names this module wrote, nothing else.
@@ -3764,7 +3777,8 @@ impl Storage {
     pub fn open(path: impl AsRef<Path>) -> Result<Storage, StorageError> {
         let conn = Connection::open(path.as_ref())
             .map_err(|error| Failure::Sql(error).into_error("open"))?;
-        back_up_before_migration(&conn, path.as_ref())
+        // The lock, if any, is held until the migration ends.
+        let _upgrade_lock = back_up_before_migration(&conn, path.as_ref())
             .map_err(|failure| failure.into_error("open"))?;
         // On failure the connection drops (closes) here, like `db.close()`.
         configure(&conn).map_err(|failure| failure.into_error("open"))?;

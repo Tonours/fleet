@@ -24,9 +24,9 @@ const SECTIONS_MAX: usize = 4;
 /// below the 50-block and 3000-char limits (reported near 12k characters, not
 /// documented), so each field of a question is capped to keep the sum under
 /// 10k.
-pub const QUESTION_TEXT_MAX: usize = 5000;
+pub const QUESTION_TEXT_MAX: usize = 4000;
 /// Characters of a question's escalation or recommended text shown in Slack.
-pub const QUESTION_NOTE_MAX: usize = 1500;
+pub const QUESTION_NOTE_MAX: usize = 1000;
 /// Characters of one option label shown in the list (the input allows 200).
 const OPTION_LABEL_MAX: usize = 200;
 /// Buttons an `actions` block may hold.
@@ -82,27 +82,36 @@ pub fn split_text(text: &str, max: usize) -> Vec<String> {
     parts
 }
 
-fn cut_line(line: &str, max: usize) -> String {
-    if line.chars().count() <= max {
-        return line.to_string();
+/// `text` (already redacted) cut to at most `max` chars, ending in `marker`.
+/// The cut backs off until redacting it again changes nothing, so a cut inside
+/// a secret's value drops the whole `key=` rather than leaving `key=` and the
+/// marker for the next pass to mask.
+fn stable_cut(text: &str, max: usize, marker: &str) -> String {
+    let room = max.saturating_sub(marker.chars().count());
+    let mut end = text
+        .char_indices()
+        .nth(room)
+        .map_or(text.len(), |(at, _)| at);
+    loop {
+        let cut = format!("{}{marker}", &text[..end]);
+        if end == 0 || (cut.chars().count() <= max && redact(&cut) == cut.as_str()) {
+            return cut;
+        }
+        end = text[..end]
+            .char_indices()
+            .next_back()
+            .map_or(0, |(at, _)| at);
     }
-    let mut cut: String = line.chars().take(max.saturating_sub(1)).collect();
-    cut.push('…');
-    cut
 }
 
-/// `text` on one line, at most `max` chars, ending in `…` when cut, and still
-/// at most `max` after the redaction a sent text goes through.
+/// `text` on one line, at most `max` chars, ending in `…` when cut, and
+/// unchanged by the redaction a sent text goes through.
 pub(super) fn flat(text: &str, max: usize) -> String {
-    let mut out = cut_line(&clean(&redact(text)), max);
-    for _ in 0..3 {
-        let again = redact(&out);
-        if again == out {
-            break;
-        }
-        out = cut_line(&clean(&again), max);
+    let line = clean(&settled(text));
+    if line.chars().count() <= max {
+        return line;
     }
-    out
+    stable_cut(&line, max, "…")
 }
 
 pub(super) fn plain(text: &str) -> Value {
@@ -229,23 +238,14 @@ fn option_label<'a>(options: &'a [QuestionOption], key: &'a str) -> &'a str {
         .map_or(key, |option| option.label.as_str())
 }
 
-/// `text` redacted, and cut to `max` chars when longer, with whether it was
-/// cut. Redacting the cut again never lengthens it past `max`.
+/// `text` redacted, and cut to `max` chars ending in `…` when longer, with
+/// whether it was cut. Redacting the cut again changes nothing.
 fn clipped(text: &str, max: usize) -> (String, bool) {
     let text = settled(text);
-    let Some((mut end, _)) = text.char_indices().nth(max) else {
+    if text.chars().count() <= max {
         return (text, false);
-    };
-    loop {
-        let shown = settled(&text[..end]);
-        if shown.chars().count() <= max || end == 0 {
-            return (shown, true);
-        }
-        end = text[..end]
-            .char_indices()
-            .next_back()
-            .map_or(0, |(at, _)| at);
     }
+    (stable_cut(&text, max, "…"), true)
 }
 
 fn question_body(question: &QuestionRecord) -> Vec<Value> {
@@ -926,8 +926,7 @@ pub fn closed_question_message(question: &QuestionRecord) -> Value {
                 (None, None) => "",
             };
             let who = question.answered_by.as_deref().unwrap_or("unknown");
-            let (what, what_cut) = clipped(what, QUESTION_NOTE_MAX);
-            let what = if what_cut { format!("{what}…") } else { what };
+            let (what, _) = clipped(what, QUESTION_NOTE_MAX);
             format!("Answered: {what} · by {who}")
         }
         _ => "Withdrawn".to_string(),

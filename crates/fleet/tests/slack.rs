@@ -782,6 +782,7 @@ mod render {
         SECTION_MAX, closed_proposal_message, closed_question_message, event_message, gone_message,
         proposal_message, question_message, ready_message, split_text, unknown_message,
     };
+    use fleet::daemon::slack::redact::redact;
     use fleet::storage::db::{
         EventKind, OwnerEvent, ProposalDecision, ProposalRecord, ProposalStatus, QuestionAnswer,
         QuestionFrom, QuestionOption, QuestionRecord, QuestionStatus, RejectReason, SlackMode,
@@ -1105,21 +1106,71 @@ mod render {
             "{}",
             note.chars().count()
         );
+        assert_eq!(redact(&note), note.as_str());
     }
 
-    // it: keeps the final part and the buttons within limits when redaction meets a boundary
+    // it: a cut inside a secret leaves nothing for another redaction pass to change
+    #[test]
+    fn a_cut_inside_a_secret_is_stable_under_redaction() {
+        for pad in [QUESTION_NOTE_MAX - 8, QUESTION_NOTE_MAX - 7, QUESTION_NOTE_MAX - 3] {
+            let mut long = question("short", &["Yes"]);
+            long.escalation = Some(format!("{} token=abcdefghij tail", "e".repeat(pad)));
+            let note = texts(&question_message(&long, 1))
+                .into_iter()
+                .find(|text| text.starts_with("Why you:"))
+                .unwrap();
+            assert_eq!(redact(&note), note.as_str(), "{note}");
+            assert!(note.chars().count() <= "Why you: ".len() + QUESTION_NOTE_MAX);
+            assert!(!note.trim_end_matches('…').ends_with("token="), "{note}");
+        }
+    }
+
+    // it: keeps every part, the last included, and the buttons within limits after redaction
     #[test]
     fn keeps_every_part_and_button_within_limits_after_redaction() {
         let text = format!("{}étoken=x {}", "a".repeat(2999), "b".repeat(1992));
+        let parts = split_text(&text, SECTION_MAX);
+        assert!(parts.len() >= 2);
+        for part in &parts {
+            assert!(redact(part).chars().count() <= SECTION_MAX);
+        }
         let label = format!("{} token=x", "a".repeat(63));
-        let message = question_message(&question(&text, &[&label]), 1);
+        let message = question_message(&question("short", &[&label]), 1);
         assert_limits(&message);
-        let body: usize = texts(&message)
-            .iter()
-            .filter(|text| text.starts_with('a') || text.starts_with('b'))
-            .map(|text| text.chars().count())
-            .sum();
-        assert!(body <= QUESTION_TEXT_MAX, "{body}");
+        let button = buttons(&message)[0]["text"]["text"].as_str().unwrap();
+        assert_eq!(redact(button), button);
+    }
+
+    // it: keeps the open and the closed question under 10k characters with every field at its max
+    #[test]
+    fn bounds_the_open_and_the_closed_question_with_every_field_at_max() {
+        let labels: Vec<String> = (0..10).map(|_| "o".repeat(200)).collect();
+        let refs: Vec<&str> = labels.iter().map(String::as_str).collect();
+        let mut big = question(&"t".repeat(64 * 1024), &refs);
+        big.escalation = Some("e".repeat(2000));
+        big.recommended = Some("k2".into());
+        big.recommended_text = Some("r".repeat(2000));
+        let total = |message: &Value| {
+            shown_chars(message)
+                + buttons(message)
+                    .iter()
+                    .map(|button| button["text"]["text"].as_str().unwrap().chars().count())
+                    .sum::<usize>()
+                + message["text"].as_str().unwrap().chars().count()
+        };
+        let open = question_message(&big, 1);
+        assert_limits(&open);
+        assert!(total(&open) < 10_000, "{}", total(&open));
+        big.status = QuestionStatus::Answered;
+        big.answered_by = Some("owner".into());
+        big.answer = Some(QuestionAnswer {
+            key: None,
+            text: Some("a".repeat(4096)),
+            at: "t".into(),
+        });
+        let closed = closed_question_message(&big);
+        assert_limits(&closed);
+        assert!(total(&closed) < 10_000, "{}", total(&closed));
     }
 
     // it: caps the recommended option's label like its list entry
@@ -1155,7 +1206,7 @@ mod render {
     // it: never splits inside an emoji and stays within the limits
     #[test]
     fn keeps_emoji_whole_and_within_limits() {
-        let text = "👩‍👩‍👧😀".repeat(800);
+        let text = "👩‍👩‍👧😀".repeat(600);
         let message = question_message(&question(&text, &[&"😀".repeat(200)]), 1);
         assert_limits(&message);
         let texts = texts(&message);

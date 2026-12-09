@@ -187,7 +187,7 @@ The manual `sh scripts/publish-dist.sh <commit>` command supplies the plugin's e
 
 ### Runners
 
-Every CI job runs on a GitHub-hosted runner, `ubuntu-latest` or `macos-15` for the `macos` job, for every event, forks included. The workflow has read-only `contents` permission, keeps no checkout credentials and pins every action to a commit SHA, so a fork's pull request runs with no secret and no write access.
+Every CI job runs on a GitHub-hosted runner, `ubuntu-latest` or `macos-15` for the `macos` job, for every event, forks included. The workflow has read-only `contents` permission, keeps no checkout credentials and pins every action to a commit SHA, so a fork's pull request runs with no secret and no write access. The `gitleaks` job downloads a pinned gitleaks release, checks its SHA-256, and scans the full history with `.gitleaks.toml` and `--redact`, so a leaked token fails the check without being printed.
 
 ## Design records
 

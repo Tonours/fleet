@@ -121,6 +121,7 @@ fn runs_every_job_on_a_hosted_runner_for_every_event() {
             ("format", "ubuntu-latest"),
             ("linux-library", "ubuntu-latest"),
             ("macos", "macos-15"),
+            ("gitleaks", "ubuntu-latest"),
         ]
     );
 }
@@ -131,8 +132,8 @@ fn compiles_on_linux_and_publishes_no_artifacts() {
     let jobs = workflow["jobs"].as_mapping().expect("jobs");
     assert_eq!(
         jobs.len(),
-        4,
-        "keep Node tests, Rust formatting, the Linux library check and the macOS suite"
+        5,
+        "keep Node tests, Rust formatting, the Linux library check, the macOS suite and gitleaks"
     );
     assert_eq!(
         workflow["jobs"]["node"]["runs-on"].as_str(),
@@ -194,6 +195,23 @@ fn compiles_on_linux_and_publishes_no_artifacts() {
         }
     }
     assert_eq!(workflow["on"]["push"]["branches"][0].as_str(), Some("main"));
+}
+
+#[test]
+fn scans_the_full_history_with_a_pinned_gitleaks() {
+    let workflow = workflow();
+    let steps = steps(&workflow, "gitleaks");
+    assert_eq!(steps[0]["with"]["fetch-depth"].as_u64(), Some(0));
+    let scan = &steps[1];
+    let env = &scan["env"];
+    assert_eq!(env["GITLEAKS_VERSION"].as_str(), Some("8.30.1"));
+    assert_eq!(env["GITLEAKS_SHA256"].as_str().map(str::len), Some(64));
+    let run = scan["run"].as_str().expect("scan script");
+    assert!(run.contains("sha256sum -c -"), "verify the download");
+    assert!(
+        run.contains("git --no-banner --redact -c .gitleaks.toml --log-opts=--all ."),
+        "scan every ref and never print a secret"
+    );
 }
 
 #[test]

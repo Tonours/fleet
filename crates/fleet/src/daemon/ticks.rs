@@ -770,6 +770,13 @@ impl Ticks {
                 continue;
             }
             let Some(agent) = self.agent(&tick.tick.agent).cloned() else {
+                // An event tick of a removed agent has no one to wait for: end
+                // it so its PR events stop reading as a specialist tick in
+                // flight. A scheduled tick stays open for the agent's return.
+                if tick.tick.trigger == "events" {
+                    self.record(&tick, TickOutcome::Error, None, "agent is not configured")?;
+                    continue;
+                }
                 if self.reported.borrow_mut().insert(id.clone()) {
                     self.log(&format!(
                         "tick {id} left open: agent {} is not configured",

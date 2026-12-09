@@ -967,6 +967,78 @@ fn follow_up(storage: &Storage, id: &str) -> fleet::storage::db::Followup {
     .expect("status")
 }
 
+/// Admits an event tick of `agent` holding a red PR event, runs one
+/// evaluation with a one-shot that never ends, and returns the event's
+/// follow-up with the tick's outcome and the log.
+type Evaluated = (fleet::storage::db::Followup, Option<TickOutcome>, String);
+
+fn evaluated_event_tick(agent: &str) -> Evaluated {
+    let out = Rc::new(RefCell::new(None));
+    let sink = Rc::clone(&out);
+    run(async move {
+        let config = specialists();
+        let dir = temp_dir();
+        let storage = storage_in(&dir);
+        let red = pr_event(&storage, EventKind::Red, None, T0);
+        let id = format!("tick:{agent}:events:{}", iso_string(T0));
+        assert!(
+            storage
+                .admit_event_tick(
+                    &NewTick {
+                        id: id.clone(),
+                        agent: agent.into(),
+                        trigger: "events".into(),
+                        slot: iso_string(T0),
+                        admitted_at: iso_string(T0),
+                    },
+                    &TickItems {
+                        events: vec![red.clone()],
+                        ..TickItems::default()
+                    },
+                )
+                .expect("admit")
+        );
+        let lines: Rc<RefCell<Vec<String>>> = Rc::new(RefCell::new(Vec::new()));
+        let ticks = {
+            let lines = Rc::clone(&lines);
+            create_ticks(TicksOptions {
+                run_in_exchange: None,
+                storage: Rc::clone(&storage),
+                fleet: spec_of(&config.config_dir()),
+                data_dir: dir.path().to_path_buf(),
+                log: Rc::new(move |line| lines.borrow_mut().push(line.to_string())),
+                on_fatal: Rc::new(|error| panic!("fatal: {}", error.message())),
+                run_one_shot: Rc::new(|_| Box::pin(std::future::pending())),
+                timeout_ms: None,
+                now: Some(Rc::new(|| T0)),
+                intake: None,
+            })
+        };
+        ticks.evaluate().expect("evaluate");
+        let outcome = storage.last_tick(agent).expect("read").expect("tick").outcome;
+        let log = lines.borrow().join("\n");
+        *sink.borrow_mut() = Some((follow_up(&storage, &red), outcome, log));
+        ticks.stop().await;
+    });
+    out.take().expect("evaluated")
+}
+
+#[test]
+fn ends_the_event_tick_of_a_removed_agent_and_frees_its_pr_event() {
+    use fleet::storage::db::Followup;
+    let (status, outcome, log) = evaluated_event_tick("gone");
+    assert_eq!(outcome, Some(TickOutcome::Error), "{log}");
+    assert_ne!(status, Followup::InTick, "{log}");
+}
+
+#[test]
+fn keeps_the_event_tick_of_a_roster_agent_unfinished_while_it_runs() {
+    use fleet::storage::db::Followup;
+    let (status, outcome, log) = evaluated_event_tick(BACKEND);
+    assert_eq!(outcome, None, "{log}");
+    assert_eq!(status, Followup::InTick, "{log}");
+}
+
 #[test]
 fn conflict_is_not_claimed_by_a_red_tick_or_worker() {
     use fleet::storage::db::Followup;

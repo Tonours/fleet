@@ -2576,6 +2576,21 @@ impl Threads {
         ThreadError::Failed(format!("thread {id} failed: {error}"))
     }
 
+    /// Fail the thread and close the session it opened, so a failed start
+    /// leaves no pane or open session row behind. A close that fails is logged;
+    /// the thread is failed either way, except on a storage error.
+    async fn fail_closing(&self, id: &str, session: &str, error: &str) -> ThreadError {
+        match self.panes.end(session.to_string()).await {
+            Ok(_) => {}
+            Err(close) if is_storage(&close) => return close.into(),
+            Err(close) => self.log(&format!(
+                "thread {id}: cannot close session {session}: {}",
+                short(close.message())
+            )),
+        }
+        self.fail(id, error)
+    }
+
     fn result(
         thread: &ThreadRecord,
         outcome: StartOutcome,
@@ -3113,10 +3128,13 @@ impl Threads {
             Ok(typed) => typed,
             Err(error) if is_storage(&error) => return Err(error.into()),
             Err(error) => {
-                return Err(self.fail(
-                    &thread.id,
-                    &format!("cannot send the handoff: {}", short(error.message())),
-                ));
+                return Err(self
+                    .fail_closing(
+                        &thread.id,
+                        session,
+                        &format!("cannot send the handoff: {}", short(error.message())),
+                    )
+                    .await);
             }
         };
         match typed {
@@ -3125,10 +3143,13 @@ impl Threads {
                 StartOutcome::Paused,
                 Some(session.to_string()),
             )),
-            PanePromptResult::RuntimeError { code, message } => Err(self.fail(
-                &thread.id,
-                &format!("cannot send the handoff: {code}: {message}"),
-            )),
+            PanePromptResult::RuntimeError { code, message } => Err(self
+                .fail_closing(
+                    &thread.id,
+                    session,
+                    &format!("cannot send the handoff: {code}: {message}"),
+                )
+                .await),
             PanePromptResult::Settled { .. } => {
                 self.promote(&thread.id, session)?;
                 self.last_errors.borrow_mut().remove(&thread.id);

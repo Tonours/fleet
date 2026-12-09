@@ -60,6 +60,16 @@ fn js_string(value: Option<&Value>) -> String {
     }
 }
 
+/// The text of a refused reply. The daemon's `unavailable` (its process scan
+/// is late, so it could not identify the caller) is a pause, not a refusal:
+/// a viewer keeps its last snapshot and shows this line while it retries.
+pub fn refusal_text(reply: &Value) -> String {
+    if reply.get("code").and_then(Value::as_str) == Some("unavailable") {
+        return "the daemon could not identify the caller yet (process scan late)".to_string();
+    }
+    js_string(reply.get("error"))
+}
+
 async fn ask(socket: &Path, body: Value, timeout_ms: u64) -> Result<Value, ClientError> {
     ask_gated(socket, body, timeout_ms, Arc::new(|| true)).await
 }
@@ -109,7 +119,7 @@ pub fn fetch_board(socket: &Path, timeout_ms: Option<u64>) -> FetchFuture {
             ClientError::Failed(message) => FetchError::Failed(message),
         })?;
         if reply.get("ok") != Some(&Value::Bool(true)) {
-            return Err(FetchError::Failed(js_string(reply.get("error"))));
+            return Err(FetchError::Failed(refusal_text(&reply)));
         }
         Ok(reply.get("result").cloned().unwrap_or(Value::Null))
     })
@@ -266,5 +276,19 @@ pub fn columns_of(env: &dyn Fn(&str) -> Option<String>) -> usize {
         wanted as usize
     } else {
         80
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_unavailable_reply_reads_as_a_pause_and_other_refusals_keep_their_text() {
+        let late = json!({"ok": false, "code": "unavailable", "error": "owner action refused"});
+        assert!(refusal_text(&late).contains("process scan late"));
+        let refused = json!({"ok": false, "code": "forbidden", "error": "owner action refused"});
+        assert_eq!(refusal_text(&refused), "owner action refused");
+        assert_eq!(refusal_text(&json!({"ok": false})), "undefined");
     }
 }

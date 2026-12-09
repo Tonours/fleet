@@ -2311,6 +2311,114 @@ fn feed_server(reply: Option<Value>) -> Recording {
     }
 }
 
+/// A socket that answers its n-th connection with `replies[n]`, repeating
+/// the last one, and keeps every request.
+fn scripted_server(replies: Vec<Value>) -> Recording {
+    let dir = temp_dir();
+    let path = dir.path().join("script.sock");
+    let listener = UnixListener::bind(&path).expect("bind");
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let seen = Arc::clone(&requests);
+    std::thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            let mut line = String::new();
+            if BufReader::new(&stream).read_line(&mut line).is_err() {
+                continue;
+            }
+            let Ok(parsed) = serde_json::from_str::<Value>(&line) else {
+                continue;
+            };
+            let mut seen = seen.lock().expect("lock");
+            let reply = replies[seen.len().min(replies.len() - 1)].clone();
+            seen.push(parsed);
+            let mut stream = &stream;
+            let _ = writeln!(stream, "{reply}");
+        }
+    });
+    Recording {
+        path,
+        requests,
+        _dir: dir,
+    }
+}
+
+fn unavailable() -> Value {
+    json!({"ok": false, "code": "unavailable", "error": "owner action refused: cannot verify the caller; the process scan is late, retry shortly"})
+}
+
+// it: asks once more when the daemon answers unavailable, and prints the second answer
+#[test]
+fn asks_once_more_when_the_daemon_answers_unavailable() {
+    run(async {
+        let answer = json!({"ok": true, "result": {"fleet": "x"}});
+        let server = scripted_server(vec![unavailable(), answer]);
+        let out = fleet(&["hello"], &[("FLEET_SOCKET", text(&server.path))]).await;
+        assert_eq!(out.status, 0, "{}", out.stderr);
+        assert!(out.stdout.contains("\"fleet\""), "{}", out.stdout);
+        assert_eq!(server.requests.lock().expect("lock").len(), 2);
+    });
+}
+
+// it: gives up after one retry and prints the refusal
+#[test]
+fn gives_up_after_one_retry_of_an_unavailable_reply() {
+    run(async {
+        let server = scripted_server(vec![unavailable()]);
+        let out = fleet(&["hello"], &[("FLEET_SOCKET", text(&server.path))]).await;
+        assert_eq!(out.status, 1);
+        assert!(
+            out.stderr.contains("the process scan is late"),
+            "{}",
+            out.stderr
+        );
+        assert_eq!(server.requests.lock().expect("lock").len(), 2);
+    });
+}
+
+// it: never retries a forbidden refusal
+#[test]
+fn does_not_retry_a_forbidden_refusal() {
+    run(async {
+        let server = scripted_server(vec![
+            json!({"ok": false, "code": "forbidden", "error": "owner action refused: cannot verify the caller"}),
+        ]);
+        let out = fleet(&["hello"], &[("FLEET_SOCKET", text(&server.path))]).await;
+        assert_eq!(out.status, 1);
+        assert_eq!(server.requests.lock().expect("lock").len(), 1);
+    });
+}
+
+// it: fleet logs asks again on unavailable and exits 0 once the page comes
+#[test]
+fn logs_no_follow_asks_again_on_unavailable() {
+    run(async {
+        let page = json!({"ok": true, "result": {"epoch": "e1", "events": [], "next": 0}});
+        let server = scripted_server(vec![unavailable(), page]);
+        let out = fleet(
+            &["logs", "--no-follow"],
+            &[("FLEET_SOCKET", text(&server.path))],
+        )
+        .await;
+        assert_eq!((out.status, out.stderr.as_str()), (0, ""));
+        assert_eq!(server.requests.lock().expect("lock").len(), 2);
+    });
+}
+
+// it: fleet logs exits 1 when unavailable lasts through the retry
+#[test]
+fn logs_no_follow_exits_1_when_unavailable_persists() {
+    run(async {
+        let server = scripted_server(vec![unavailable()]);
+        let out = fleet(
+            &["logs", "--no-follow"],
+            &[("FLEET_SOCKET", text(&server.path))],
+        )
+        .await;
+        assert_eq!(out.status, 1);
+        assert_eq!(server.requests.lock().expect("lock").len(), 2);
+    });
+}
+
 /// A board snapshot whose only needs are trust items for `repos` of `p1`.
 fn trust_board(repos: &[&str]) -> Value {
     let items: Vec<Value> = repos

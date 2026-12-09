@@ -63,8 +63,8 @@ Anything with an effect is a proposal: a pending record with its exact arguments
 | Proposal | From | Effect |
 | --- | --- | --- |
 | `fleet.remember` | `fleet remember`, or a discussion's report | Adds a memory line for an agent or a project. |
-| `fleet.project` | `fleet project add` from the interlocutor, a specialist or a coordinator | Writes a project file and restarts. |
-| `fleet.config` | `fleet config put` or `remove` from the interlocutor, a specialist or a coordinator | Changes a configuration file and restarts. |
+| `fleet.project` | `fleet project add` from the interlocutor, a specialist or a coordinator | Writes a project file; a compatible change reloads in place, any other restarts the daemon. |
+| `fleet.config` | `fleet config put` or `remove` from the interlocutor, a specialist or a coordinator | Changes a configuration file; a compatible change reloads in place, any other restarts the daemon. |
 
 The three tools above are applied by the daemon at approval: a memory line commits with its approval in one transaction; `fleet.project` and `fleet.config` write the file, then record the proposal `done` (a crash in between leaves it pending). `fleet settle` refuses all three. They do not go through the effect executor below. No other effect tool ships: `fleet propose` refuses a `fleet.*` name (`tool <tool> is reserved`) and any other tool (`<agent> has no effect tool <tool>`). Credentials stay in the daemon ([ADR 0004](adr/0004-effects-gated-by-proposals-credentials-in-daemon.md)).
 
@@ -185,7 +185,7 @@ A question still open when that tick ends, whatever its outcome, is escalated to
 
 [Linear intake](linear.md) hands a specialist the tickets on its repos: a queued, non-security ticket whose triage repo has a GitHub origin the specialist lists goes `starting` with no coordinator (`linear: <ID> handed to specialist <name>`). The specialist's next event tick takes it, up to 20 at a time, and its prompt gives each ticket's start command, `fleet thread start <intake> --slug <ticket slug> --repo <repo> --branch <branch> --harness claude --task-file <file>`, with the worker's task between `---` lines. The tick's session needs `fleet thread start` in the specialist's `allow` list.
 
-The worker is a thread the specialist started, so its questions, its failure and its PR's events reach the specialist. The intake links the ticket to it on its next poll and closes the ticket on the worker's PR, as for a coordinator's worker. A tick run again after a crash or a pause skips a ticket whose worker started. A ticket still without a worker when its tick ends fails, `specialist <name> started no thread` (`tick <id> left ticket <ID> to the owner`), and you can relaunch it; before that, a relaunch is refused. A security ticket keeps its coordinator.
+The worker is a thread the specialist started, so its questions, its failure and its PR's events reach the specialist. The intake links the ticket to it on its next poll and closes the ticket on the worker's PR, as for a coordinator's worker. A tick run again after a crash or a pause skips a ticket whose worker started, in the intake or in another project. A ticket still without a worker when its tick ends fails, `specialist <name> started no thread` (`tick <id> left ticket <ID> to the owner`), and you can relaunch it; before that, a relaunch is refused. A security ticket keeps its coordinator.
 
 ### Shared memory
 

@@ -6,7 +6,7 @@
 
 `fleet context [<project>] --index` keeps open question IDs and live thread IDs within 24 KiB of compact JSON. `threads` carries details for working or blocked threads as space permits. `threadStubs` groups the remaining IDs by project and state. Long project labels carry a suffix to distinguish them within the index. The same label appears on detailed rows and in groups. A question may carry previews or only its ID and escalation flag.
 
-Use `indexReads.byId` to read up to ten IDs with `fleet context [<project>] --ids id1,id2`. Keep the project scope from the index. The response contains the matching `threads` and `questions` rows from your full context, including pane, activity and jobs. Read the full row before using `--shows` or relying on a shortened field. This reads the current view. An ID can move beyond its first 100 rows between reads. If it has no match, refresh the index or read the project's index.
+Use `indexReads.byId` to read up to ten IDs with `fleet context [<project>] --ids id1,id2`. Keep the project scope from the index. The response contains the matching `threads` and `questions` rows from your full context, including pane, activity and jobs. Read the full row before using `--shows` or relying on a shortened field. This reads the current view. An ID can move beyond its first 100 rows between reads. If it has no match, refresh the index or read the project's index. Open questions are visible to every open session, in the full context, the index, `--ids` and `--question`.
 
 `unlisted` gives the total when a list has more than 100 items. Read `fleet context <project> --index` to see the first 100 in a project. Read the command in `indexReads.full` for other sections listed in `indexReads.omittedSections`.
 

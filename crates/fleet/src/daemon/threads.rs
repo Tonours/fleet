@@ -5862,10 +5862,23 @@ impl Threads {
         Ok(())
     }
 
-    fn ticket_free(&self, tickets: &[String]) -> CallResult<()> {
+    fn ticket_free(&self, tickets: &[String], starter: &str) -> CallResult<()> {
         if tickets.is_empty() {
             return Ok(());
         }
+        let starter = if starter == "owner" {
+            Some(Actor::Owner)
+        } else {
+            actor(
+                &self.storage,
+                &Caller::Session {
+                    session_id: starter.to_string(),
+                },
+                "thread start",
+                "starts a thread",
+            )
+            .ok()
+        };
         for live in self.storage.live_threads(None, i64::MAX)?.items {
             if matches!(live.state, ThreadState::Resolved | ThreadState::Failed)
                 || live.parent.is_some()
@@ -5878,8 +5891,19 @@ impl Threads {
                 held.extend(starting.iter().cloned());
             }
             if let Some(ticket) = tickets.iter().find(|ticket| held.contains(ticket)) {
+                // Only the actions the starter may take on the holder (the
+                // checks of handover, resolve and steer); others ask upward.
+                let controls = match &starter {
+                    Some(actor) => super::routing::actor_controls(&self.storage, actor, &live)?,
+                    None => false,
+                };
+                let advice = if controls {
+                    "ask it, hand it over or resolve it"
+                } else {
+                    "ask chief-of-staff or the owner with `fleet question`"
+                };
                 return Err(CallError::Refused(format!(
-                    "thread start refused: ticket {ticket} is already on thread {}/{} ({}): ask it, hand it over or resolve it first",
+                    "thread start refused: ticket {ticket} is already on thread {}/{} ({}): {advice} first",
                     live.project, live.slug, live.id
                 )));
             }
@@ -6188,7 +6212,7 @@ impl Threads {
         } else {
             Vec::new()
         };
-        self.ticket_free(&tickets)?;
+        self.ticket_free(&tickets, &created_by)?;
         let caller = if created_by == "owner" {
             None
         } else {
@@ -6216,7 +6240,7 @@ impl Threads {
                 )
                 .await?;
             self.slug_free(&slug, &name)?;
-            self.ticket_free(&tickets)?;
+            self.ticket_free(&tickets, &created_by)?;
         }
         let parent = match &mode {
             StartMode::Check | StartMode::Now => parent,
@@ -6283,7 +6307,7 @@ impl Threads {
                 )
                 .await?;
                 self.slug_free(&slug, &name)?;
-                self.ticket_free(&tickets)?;
+                self.ticket_free(&tickets, &created_by)?;
                 if gated {
                     approved = self
                         .linear_starts_approved(
@@ -6295,7 +6319,7 @@ impl Threads {
                         )
                         .await?;
                     self.slug_free(&slug, &name)?;
-                    self.ticket_free(&tickets)?;
+                    self.ticket_free(&tickets, &created_by)?;
                 }
                 parent
             }
@@ -6327,7 +6351,7 @@ impl Threads {
         {
             self.free_named_branch(dir, named).await?;
             self.slug_free(&slug, &name)?;
-            self.ticket_free(&tickets)?;
+            self.ticket_free(&tickets, &created_by)?;
         }
         if mode == StartMode::Check {
             return Ok(None);

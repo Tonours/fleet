@@ -15,3 +15,14 @@ We chose a whole file over per-field flags because agents carry triggers, tools,
 - Supersedes the "stay by hand" consequence of ADR 0009; `fleet project add` stays for the common case of a new project.
 - An agent is removed only once nothing of it is open (sessions, ticks, asks, proposals); its history and memory stay in the database, and the interlocutor may propose removing any agent but itself. `fleet.toml` cannot be removed: the daemon needs it.
 - Every change restarts the daemon, like `fleet project add`.
+
+## Amendment: only an incompatible change restarts the daemon (2026-12-09)
+
+The consequence "Every change restarts the daemon" no longer holds. After the overlay check, the daemon's `reload` closure (`crates/fleet/src/daemon/daemon.rs`) compares the candidate configuration with the active one and reports the outcome to `fleet config put` and `fleet config remove`, and to the owner's approval of a `fleet.config` proposal:
+
+- `reloaded`: only projects changed. The project catalog is replaced in place (`ProjectCatalog::replace`, `crates/fleet/src/config/schema.rs`).
+- `unchanged`: nothing differs from the active configuration.
+- `restarting`: a change to `fleet.toml` or an agent, or to the directory of a project an agent uses, still restarts the daemon as before.
+- an error string: the configuration would not start, or removing a project that still has live threads. Nothing is applied.
+
+The startup checks, the overlay and the whole-file rule are unchanged. See [concepts](../concepts.md).

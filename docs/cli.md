@@ -17,6 +17,8 @@ The socket is `FLEET_SOCKET`, else `$FLEET_DATA_DIR/fleet.sock`, else `~/Library
 
 `fleet --help`, `fleet help` and `fleet <command> --help` print the usage on stdout and exit 0.
 
+When the daemon answers `unavailable` (its process scan was late, so it could not identify the caller and decided nothing), the CLI asks once more after one second. If the second answer is also `unavailable`, it prints the refusal and exits 1. The board feed (`topo --json`) does not retry. A call that meets a late scan twice can therefore take about 18 s (7 s, the pause, then a second full wait); a script around `fleet` should allow for it.
+
 ## Who may call what
 
 The daemon identifies the caller from its process, never from an argument. Anything running in a fleet pane is that session, including a command you type there after attaching. Run owner commands from a terminal outside fleet panes.
@@ -103,7 +105,7 @@ Selectors, one at a time and without a positional project:
 
 - `--thread <thread>`: a thread's source links, recipient asks and recent session references.
 - `--event <id>`: a source receipt and its links, including an Acting Ahead job when present.
-- `--proposal <id>` and `--question <id>`: one record, private to its author and controllers (`proposal recall is private to its author and controllers`, `question recall is private to its author and controllers`).
+- `--proposal <id>`: one proposal, private to its author and controllers (`proposal recall is private to its author and controllers`). `--question <id>`: one question; any open session reads an open question, a closed one stays private to its author and controllers (`question recall is private to its author and controllers`).
 
 `--index` prints up to 24 KiB of compact JSON. It keeps the IDs of listed threads and open questions. `indexReads.byId` reads up to ten of those IDs in the same project scope, with the same rows and permissions as full context. Use `indexReads.full` for other omitted sections. The index defaults to compact output on a terminal and uses it when `--pretty` would exceed 24 KiB. See [Reading Fleet context](../skills/fleet/references/state.md#compact-index).
 
@@ -148,7 +150,7 @@ Your full-screen cockpit, read from the same `board` snapshot as `fleet topo`. O
 
 It needs a terminal: without one it prints `fleet control needs a terminal; use --once` and exits 1 (over ssh, use `ssh -t`). `--once` prints one picture as plain text at `COLUMNS` (80 by default, at most 1000), every row of every panel, timed at the snapshot, and exits 0, or 1 with the reason when there is no snapshot. It never sends `FLEET_SESSION_ID`: the daemon knows its caller by process, so from a thread or specialist pane the read is refused (`board refused: ...`), as for `fleet topo`.
 
-**Header.** The title, the daemon's uptime, the clock with seconds, `live`, `loading`, `stale` (no good snapshot for 10 s) or `down` (no socket), `paused`, and how many items need you. On a narrow screen it drops the uptime first, then the title, then the clock, so the state shows from 40 columns (a narrower `--once` can clip it).
+**Header.** The title, the daemon's uptime, the clock with seconds, `live`, `loading`, `stale` (no good snapshot for 10 s) or `down` (no socket), `paused`, and how many items need you. On a narrow screen it drops the uptime first, then the title, then the clock, so the state shows from 40 columns (a narrower `--once` can clip it). When the daemon answers `unavailable` (its process scan is late), the cockpit keeps the last snapshot, the header turns `stale` after 10 s, and the trouble line reads `fleet control: the daemon could not identify the caller yet (process scan late), retrying`. The herdr app keeps its last good snapshot the same way.
 
 **Panels.**
 
@@ -197,11 +199,11 @@ The data comes from stored rows through the owner-only `series` method, asked ev
 
 ### fleet logs [--thread \<id\>] [--project \<slug\>] [--since \<window\>] [--no-follow]
 
-The daemon journal as lines, `HH:MM:SS kind name text` in local time, oldest first: sessions, ticks, wakes, questions, CI recovery steps, relay phases and source events. The name is the thread's slug, its id when the thread row is gone, and is left out for a daemon event. It prints the newest 500 matching events, then follows: it asks the owner-only `timeline` method every second (5 s to answer) and prints each new event once, until Ctrl-C. `--no-follow` exits 0 after the first page.
+The daemon journal as lines, `HH:MM:SS kind name text` in local time, oldest first: sessions, ticks, wakes, questions, CI recovery steps, relay phases and source events. The name is the thread's slug, its id when the thread row is gone, and is left out for a daemon event. It prints the newest 500 matching events, then follows: it asks the owner-only `timeline` method every second (10 s to answer) and prints each new event once, until Ctrl-C. `--no-follow` exits 0 after the first page.
 
 - `--thread <id>` keeps one thread's events, `--project <slug>` the events of that project's threads, `--since <window>` (a positive integer of `s`, `m`, `h` or `d`, at most `36500d`) the events of that recent window. They combine; an empty or invalid value is a usage error before any connection.
 - More than 500 events between two reads print as the newest 500 after one line `... N earlier events not shown` (they stay in the journal). A journal reset or a restarted daemon with a new journal prints `--- journal reset ---`, then the newest page.
-- An unreachable daemon prints `fleet: daemon unreachable: <reason>, retrying` once and keeps asking; with `--no-follow` it prints `fleet: daemon unreachable: <reason>` and exits 1. A refusal from the daemon prints `fleet: <error>` and exits 1.
+- An unreachable daemon prints `fleet: daemon unreachable: <reason>, retrying` once and keeps asking; with `--no-follow` it prints `fleet: daemon unreachable: <reason>` and exits 1. A refusal from the daemon prints `fleet: <error>` and exits 1, except `unavailable` (the daemon could not identify the caller yet): following prints `fleet: <error>, retrying` once and keeps asking; with `--no-follow` it asks once more after one second before it prints the refusal and exits 1.
 - The time is dimmed on a terminal, unless `NO_COLOR` is set or `TERM=dumb`. Kinds, names and texts print without control characters.
 
 ### fleet logs daemon [--no-follow]
@@ -574,7 +576,7 @@ and needs manual reconciliation before any further remote action.
 - `fleet watchdog [--once | --print-plist]`: run an explicitly configured independent observer. `--print-plist` prints a launchd definition and installs nothing. Recovery and daemon restart are disabled by default.
 - `fleet context --thread <thread>`: inspect a thread's source links, recipient asks and recent session references.
 - `fleet context --event <id>`: inspect a source receipt and its links, including an Acting Ahead job when present.
-- `fleet context --proposal <id>` and `fleet context --question <id>`: read one proposal or question record. Both are private to its author and controllers (`proposal recall is private to its author and controllers`, `question recall is private to its author and controllers`).
+- `fleet context --proposal <id>` and `fleet context --question <id>`: read one proposal or question record. A proposal is private to its author and controllers (`proposal recall is private to its author and controllers`). An open question is readable by any open session, the open questions `fleet context` and `--ids` list, and more; a closed one is private to its author and controllers (`question recall is private to its author and controllers`).
 
 Use one selector at a time, without a positional project.
 

@@ -14,3 +14,14 @@ We chose it because a project sets the harness, its arguments and the folders ev
 
 - Adding a project restarts the daemon: a running one-shot session is stopped, pane sessions survive.
 - Editing or removing a project, and editing agents or `fleet.toml`, stay by hand; `fleet restart` applies them and refuses a configuration that would not start. Superseded by ADR 0010: `fleet config` does them through the daemon.
+
+## Amendment: a compatible project change reloads in place (2026-12-09)
+
+The "Adding a project restarts the daemon" consequence and the "Reload projects without a restart" option no longer hold. The project catalog is now a shared, replaceable snapshot (`ProjectCatalog::snapshot` and `replace`, `crates/fleet/src/config/schema.rs`), and the daemon's `reload` closure (`crates/fleet/src/daemon/daemon.rs`) swaps it in place. After a write, `reload` checks the whole configuration with `check_start_in`, then returns one of:
+
+- `reloaded`: only the project list changed, and the new catalog is live without a restart. A running one-shot session is not stopped.
+- `unchanged`: the configuration already matches the active one.
+- `restarting`: anything else differs from the active configuration, or an agent's project now points at another directory. The restart path is the one this ADR describes.
+- an error string: the configuration does not start, or a removed project still has live threads (`project <slug> has live threads; resolve them first`). Nothing is applied.
+
+Editing or removing a project by hand still needs `fleet restart`. See [concepts](../concepts.md).

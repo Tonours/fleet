@@ -6,6 +6,7 @@ use common::support::run;
 use fleet::config::schema::{FleetSpec, ProjectSpec};
 use fleet::daemon::asks::{Asks, AsksOptions, create_asks};
 use fleet::daemon::panes::PaneStatus;
+use fleet::daemon::socket::CallError;
 use fleet::daemon::threads::ask_prompt;
 use fleet::harness::run::AbortSignal;
 use fleet::peer::caller::Caller;
@@ -489,6 +490,12 @@ fn lets_a_coordinator_ask_its_own_worker_and_lists_the_answer_in_its_context() {
             .answer("s1", Some(&json!({ "id": id, "answer": "me" })))
             .expect_err("only the worker");
         assert!(error.message().contains("only thread:w1 may answer"));
+        assert!(matches!(error, CallError::Refused(_)), "{error:?}");
+        let malformed = t
+            .asks
+            .answer("sw1", Some(&json!({ "id": id, "answer": "" })))
+            .expect_err("empty answer");
+        assert!(matches!(malformed, CallError::Range(_)), "{malformed:?}");
         t.asks
             .answer("sw1", Some(&json!({ "id": id, "answer": "Half done." })))
             .expect("answer");

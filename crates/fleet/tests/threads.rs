@@ -2225,6 +2225,54 @@ fn lets_the_specialist_a_linear_ticket_goes_to_start_its_worker_on_the_approval_
 }
 
 #[test]
+fn advises_a_refused_starter_only_the_actions_it_may_take_on_the_ticket_holder() {
+    run(async {
+        let repo = repos();
+        git(
+            &repo.clone,
+            &["remote", "set-url", "origin", "git@github.com:acme/app.git"],
+        );
+        let gh = fake_gh();
+        let env = setup_with(
+            vec![project_with(|spec| {
+                spec.repos = vec![repo.clone.clone()];
+                spec.linear = team("ENG");
+            })],
+            |deps| deps.gh = Some(gh.binary.to_string_lossy().into_owned()),
+        );
+        gated_session(&env, &["acme/app"]);
+        let held = started(
+            &env,
+            &params(&[
+                ("slug", json!("eng-1760-login")),
+                ("branch", json!("fix/eng-1760-login")),
+            ]),
+        )
+        .await;
+        let again = params(&[
+            ("slug", json!("eng-1760-again")),
+            ("branch", json!("fix/eng-1760-login")),
+        ]);
+        assert_eq!(
+            refused(&env, &as_session("gated"), &again).await,
+            format!(
+                "RefusedError: thread start refused: ticket ENG-1760 is already on thread p1/eng-1760-login ({}): ask chief-of-staff or the owner with `fleet question` first",
+                held.thread
+            ),
+            "a specialist cannot hand over, steer or resolve the owner's thread"
+        );
+        assert_eq!(
+            refused(&env, &owner(), &again).await,
+            format!(
+                "RefusedError: thread start refused: ticket ENG-1760 is already on thread p1/eng-1760-login ({}): ask it, hand it over or resolve it first",
+                held.thread
+            ),
+            "the owner keeps the full advice"
+        );
+    });
+}
+
+#[test]
 fn leaves_a_shadow_linear_ticket_alone_when_a_session_starts_a_thread_that_names_it() {
     run(async {
         let env = setup(vec![project_with(|spec| {

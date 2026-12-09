@@ -1112,7 +1112,11 @@ mod render {
     // it: a cut inside a secret leaves nothing for another redaction pass to change
     #[test]
     fn a_cut_inside_a_secret_is_stable_under_redaction() {
-        for pad in [QUESTION_NOTE_MAX - 8, QUESTION_NOTE_MAX - 7, QUESTION_NOTE_MAX - 3] {
+        for pad in [
+            QUESTION_NOTE_MAX - 8,
+            QUESTION_NOTE_MAX - 7,
+            QUESTION_NOTE_MAX - 3,
+        ] {
             let mut long = question("short", &["Yes"]);
             long.escalation = Some(format!("{} token=abcdefghij tail", "e".repeat(pad)));
             let note = texts(&question_message(&long, 1))

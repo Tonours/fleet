@@ -405,7 +405,21 @@ async fn restore(
     )
     .await
     {
-        Ok(_) => Ok("restored the previous plist and started it again".to_string()),
+        Ok(_) => {
+            let socket = options.data_dir.join("fleet.sock");
+            if answers(options, &socket).await {
+                Ok(
+                    "restored the previous plist and started it again; it answers status"
+                        .to_string(),
+                )
+            } else {
+                Ok(format!(
+                    "restored the previous plist and started it again, but it did not answer status within {} ms; if this version migrated the database, the previous one refuses it, and the copies from before each migration are in {} (see docs/operations.md)",
+                    options.health_ms,
+                    options.data_dir.join("backups").display()
+                ))
+            }
+        }
         Err(error) => Err(ServiceError::Other(format!(
             "restored the previous plist; cannot start it again: {error}"
         ))),

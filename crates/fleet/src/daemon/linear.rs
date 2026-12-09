@@ -710,8 +710,8 @@ pub fn ticket_request(ticket: &TicketRecord, intake: &str) -> Option<String> {
 }
 
 /// The newest thread of `ticket`'s slug since its start: its worker, or its
-/// coordinator. One in the intake project wins; else a worker its specialist
-/// started in the repo's project counts.
+/// coordinator. One in the intake project wins; else a top-level worker
+/// started in another project counts.
 pub fn ticket_thread(
     storage: &Storage,
     intake: &str,

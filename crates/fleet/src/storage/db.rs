@@ -7082,7 +7082,8 @@ impl Storage {
         })
     }
 
-    /// The newest thread of `slug` in any project since `since`.
+    /// The newest top-level, non-discussion thread of `slug` in any project
+    /// since `since`.
     pub fn newest_thread_anywhere(
         &self,
         slug: &str,
@@ -7091,7 +7092,7 @@ impl Storage {
         self.with("read newest thread", |conn| {
             query_one(
                 conn,
-                "SELECT * FROM threads WHERE slug = ? AND created_at >= ? ORDER BY created_at DESC, rowid DESC LIMIT 1",
+                "SELECT * FROM threads WHERE slug = ? AND parent IS NULL AND COALESCE(kind, '') <> 'discussion' AND created_at >= ? ORDER BY created_at DESC, rowid DESC LIMIT 1",
                 params![slug, since],
                 thread_row,
             )

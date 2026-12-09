@@ -3,6 +3,7 @@
 # `fleet: update` installs them instead of compiling from source (ADR 0013).
 # Usage: sh scripts/publish-dist.sh [commit]   (default: origin/main)
 set -eu
+unset GREP_OPTIONS
 : "${HOME:?publish-dist: HOME is not set}"
 
 remote=${FLEET_DIST_REMOTE:-https://github.com/Tonours/fleet.git}
@@ -12,6 +13,7 @@ target=$cache/dist-target
 names="fleet fleet-daemon fleet-service fleet-context-size fleet-smoke-herdr"
 deny=${FLEET_DIST_DENY:-$cache/deny}
 allow=${FLEET_DIST_ALLOW:-$cache/allow}
+email=${FLEET_DIST_EMAIL:-$cache/email}
 
 stage=$(mktemp -d "${TMPDIR:-/tmp}/fleet-dist.XXXXXX")
 trap 'rm -rf "$stage"' EXIT
@@ -27,6 +29,15 @@ if [ -e "$allow" ]; then
 else
 	: >"$stage/allow"
 fi
+
+# Addresses the binaries may hold: one extended regular expression per line,
+# matched without case. Any other address stops the release.
+if [ -r "$email" ]; then
+	awk '{ sub(/\r$/, "") } NF' <"$email" >"$stage/email"
+else
+	: >"$stage/email"
+fi
+printf '%s\n' '@example\.(invalid|com|org)$' '^git@github\.com$' >>"$stage/email"
 
 # A fixed clone keeps cargo's cache warm from one release to the next.
 if [ ! -d "$src/.git" ]; then
@@ -77,6 +88,8 @@ scan() {
 	grep -F -o -e "$HOME" -e "/$(id -un)/" -e /Users/ "$stage/raw" || [ $? = 1 ]
 	drop_allowed <"$stage/raw" >"$stage/strings"
 	grep -i -o -E -f "$stage/deny" "$stage/strings" || [ $? = 1 ]
+	grep -o -E '[^[:space:]]+@[^[:space:]]+' "$stage/raw" >"$stage/addr" || [ $? = 1 ]
+	grep -v -i -E -f "$stage/email" "$stage/addr" || [ $? = 1 ]
 }
 for name in $names; do
 	scan "$stage/bin/$name" >"$stage/found"

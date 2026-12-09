@@ -3554,6 +3554,97 @@ fn thread_by_id(conn: &Connection, id: &str) -> Res<ThreadRecord> {
     .ok_or_else(|| Failure::Message(format!("unknown thread {id}")))
 }
 
+/// How many pre-migration backups stay in `<data>/backups/`.
+const MIGRATION_BACKUPS_KEPT: usize = 5;
+
+/// Before an upgrade of an existing database, writes a durable, consistent
+/// copy (`VACUUM INTO`, safe under WAL) to
+/// `<dir>/backups/<file>.pre-<ms>-v<from>`. A newer copy replaces an older one
+/// taken at the same `from` version, so a restart loop after a failed
+/// migration cannot push the first copy out; at most
+/// `MIGRATION_BACKUPS_KEPT` remain. A fresh, current or newer database needs
+/// none. A failed copy refuses the migration: the file is then untouched.
+fn back_up_before_migration(conn: &Connection, path: &Path) -> Res<()> {
+    // An unreadable file is not an upgrade: `configure` reports it as before.
+    let Ok(version) = conn.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))
+    else {
+        return Ok(());
+    };
+    if version <= 0 || version >= SCHEMA_VERSION {
+        return Ok(());
+    }
+    let (Some(dir), Some(name)) = (path.parent(), path.file_name()) else {
+        return Ok(());
+    };
+    let name = name.to_string_lossy();
+    let backups = dir.join("backups");
+    let io = |error: std::io::Error| Failure::Message(format!("{}: {error}", backups.display()));
+    std::fs::create_dir_all(&backups).map_err(io)?;
+    let prefix = format!("{name}.pre-");
+    let suffix = format!("-v{version}");
+    let target = backups.join(format!("{prefix}{:013}{suffix}", now_ms()));
+    let partial = backups.join(format!("{prefix}partial-{}", std::process::id()));
+    let _ = std::fs::remove_file(&partial);
+    let copied = partial
+        .to_str()
+        .ok_or_else(|| Failure::Message("backup path is not UTF-8".to_string()))
+        .and_then(|text| {
+            conn.execute("VACUUM INTO ?", params![text])
+                .map(|_| ())
+                .map_err(Failure::Sql)
+        })
+        .and_then(|()| {
+            std::fs::File::open(&partial)
+                .and_then(|file| file.sync_all())
+                .map_err(io)
+        })
+        .and_then(|()| std::fs::rename(&partial, &target).map_err(io))
+        .and_then(|()| {
+            std::fs::File::open(&backups)
+                .and_then(|dir| dir.sync_all())
+                .map_err(io)
+        });
+    if let Err(error) = copied {
+        let _ = std::fs::remove_file(&partial);
+        return Err(error);
+    }
+    // The copy is durable: pruning is best effort and never blocks the upgrade.
+    let mut found: Vec<String> = std::fs::read_dir(&backups)
+        .into_iter()
+        .flatten()
+        .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
+        .filter(|entry| is_pre_migration_backup(entry, &prefix))
+        .collect();
+    found.sort();
+    let made = target
+        .file_name()
+        .map(|made| made.to_string_lossy().into_owned());
+    let (same, kept): (Vec<String>, Vec<String>) = found
+        .into_iter()
+        .partition(|entry| entry.ends_with(&suffix) && Some(entry) != made.as_ref());
+    for old in same {
+        let _ = std::fs::remove_file(backups.join(old));
+    }
+    let stale = kept.len().saturating_sub(MIGRATION_BACKUPS_KEPT);
+    for old in &kept[..stale] {
+        let _ = std::fs::remove_file(backups.join(old));
+    }
+    Ok(())
+}
+
+/// `<prefix><13 digits>-v<n>`: the names this module wrote, nothing else.
+fn is_pre_migration_backup(entry: &str, prefix: &str) -> bool {
+    let Some(rest) = entry.strip_prefix(prefix) else {
+        return false;
+    };
+    let (stamp, version) = rest.split_at(rest.len().min(13));
+    stamp.len() == 13
+        && stamp.bytes().all(|byte| byte.is_ascii_digit())
+        && version
+            .strip_prefix("-v")
+            .is_some_and(|n| !n.is_empty() && n.bytes().all(|byte| byte.is_ascii_digit()))
+}
+
 fn migrate(conn: &Connection) -> Res<()> {
     let version: i64 = conn.pragma_query_value(None, "user_version", |row| row.get(0))?;
     if version > SCHEMA_VERSION {
@@ -3646,6 +3737,8 @@ impl Storage {
     pub fn open(path: impl AsRef<Path>) -> Result<Storage, StorageError> {
         let conn = Connection::open(path.as_ref())
             .map_err(|error| Failure::Sql(error).into_error("open"))?;
+        back_up_before_migration(&conn, path.as_ref())
+            .map_err(|failure| failure.into_error("back up before migration"))?;
         // On failure the connection drops (closes) here, like `db.close()`.
         configure(&conn).map_err(|failure| failure.into_error("open"))?;
         Ok(Storage {

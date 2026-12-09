@@ -9683,3 +9683,145 @@ fn review_followups_open_save_close_and_prune() {
         "the pruned closed row no longer blocks a new one"
     );
 }
+
+fn pre_migration_backups(dir: &tempfile::TempDir) -> Vec<PathBuf> {
+    let mut found: Vec<PathBuf> = std::fs::read_dir(dir.path().join("backups"))
+        .map(|entries| entries.filter_map(|e| Some(e.ok()?.path())).collect())
+        .unwrap_or_default();
+    found.sort();
+    found
+}
+
+fn seed_at(path: &Path, version: usize) -> Connection {
+    let db = raw(path);
+    for migration in &MIGRATIONS[..version] {
+        db.execute_batch(migration).expect("migration");
+    }
+    db.execute_batch(&format!(
+        "INSERT INTO daemon_runs (pid, started_at) VALUES (4242, '2026-10-23T00:00:00.000Z');
+        PRAGMA user_version = {version};"
+    ))
+    .expect("seed");
+    db
+}
+
+// it: backs up an existing database before upgrading it and keeps none for a fresh or current one
+#[test]
+fn backs_up_before_an_upgrade_and_skips_fresh_and_current_databases() {
+    let dir = temp_dir();
+    let path = db_path(&dir);
+    open(&path).close().expect("close");
+    open(&path).close().expect("reopen");
+    assert!(pre_migration_backups(&dir).is_empty());
+    drop(seed_at(&dir.path().join("old.sqlite"), 70));
+    Storage::open(dir.path().join("old.sqlite"))
+        .expect("upgrade")
+        .close()
+        .expect("close");
+    let backups = pre_migration_backups(&dir);
+    assert_eq!(backups.len(), 1);
+    assert!(
+        backups[0]
+            .file_name()
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .ends_with("-v70")
+    );
+    let copy = raw(&backups[0]);
+    assert_eq!(user_version(&copy), 70);
+}
+
+// it: leaves a restorable backup when a migration fails, and the failed database untouched
+#[test]
+fn a_failed_migration_leaves_a_restorable_backup() {
+    let dir = temp_dir();
+    let path = db_path(&dir);
+    let db = seed_at(&path, SCHEMA_VERSION as usize - 1);
+    // The last migration creates this table: pre-creating another shape makes it fail.
+    db.execute_batch("CREATE TABLE review_followups (x INTEGER)")
+        .expect("conflict");
+    drop(db);
+    // A restart loop after the failure must not push the first copy out.
+    for _ in 0..3 {
+        let message = err_text(Storage::open(&path));
+        assert!(message.contains("review_followups"), "{message}");
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    assert_eq!(user_version(&raw(&path)), SCHEMA_VERSION - 1);
+    let backups = pre_migration_backups(&dir);
+    assert_eq!(backups.len(), 1, "{backups:?}");
+    let backup = raw(&backups[0]);
+    let check: String = backup
+        .query_row("PRAGMA integrity_check", [], |row| row.get(0))
+        .expect("check");
+    assert_eq!(check, "ok");
+    assert_eq!(user_version(&backup), SCHEMA_VERSION - 1);
+    let pid: i64 = backup
+        .query_row("SELECT pid FROM daemon_runs", [], |row| row.get(0))
+        .expect("row");
+    assert_eq!(pid, 4242);
+    // Restore beside the failed file: it opens as the old database and upgrades
+    // once the injected conflict is gone.
+    drop(backup);
+    let restored = dir.path().join("restored").join("fleet.sqlite");
+    std::fs::create_dir_all(restored.parent().unwrap()).expect("dir");
+    std::fs::copy(&backups[0], &restored).expect("restore");
+    let fixed = raw(&restored);
+    fixed
+        .execute_batch("DROP TABLE review_followups")
+        .expect("drop conflict");
+    drop(fixed);
+    let upgraded = open(&restored);
+    assert_eq!(
+        upgraded.settings().expect("settings").schema_version,
+        SCHEMA_VERSION
+    );
+}
+
+// it: the backup holds committed rows that only the WAL has, not just the main file
+#[test]
+fn the_backup_contains_committed_wal_rows() {
+    let dir = temp_dir();
+    let path = db_path(&dir);
+    let db = seed_at(&path, 70);
+    db.execute_batch(
+        "PRAGMA journal_mode = WAL; PRAGMA wal_autocheckpoint = 0;
+        INSERT INTO daemon_runs (pid, started_at) VALUES (777, '2026-10-23T00:00:01.000Z');",
+    )
+    .expect("wal row");
+    open(&path).close().expect("upgrade");
+    let backups = pre_migration_backups(&dir);
+    assert_eq!(backups.len(), 1);
+    let pid: i64 = raw(&backups[0])
+        .query_row("SELECT pid FROM daemon_runs WHERE pid = 777", [], |row| {
+            row.get(0)
+        })
+        .expect("wal-only row in backup");
+    assert_eq!(pid, 777);
+    drop(db);
+}
+
+// it: keeps only the newest pre-migration backups, one per source version
+#[test]
+fn prunes_pre_migration_backups_to_a_bounded_number() {
+    let dir = temp_dir();
+    let path = db_path(&dir);
+    for version in 60..68 {
+        drop(seed_at(&path, version));
+        open(&path).close().expect("upgrade");
+        for file in ["fleet.sqlite", "fleet.sqlite-wal", "fleet.sqlite-shm"] {
+            let _ = std::fs::remove_file(dir.path().join(file));
+        }
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    let names: Vec<String> = pre_migration_backups(&dir)
+        .iter()
+        .map(|path| path.file_name().unwrap().to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(names.len(), 5, "{names:?}");
+    assert!(
+        names[0].ends_with("-v63") && names[4].ends_with("-v67"),
+        "{names:?}"
+    );
+}

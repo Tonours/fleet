@@ -257,4 +257,4 @@ A session's processes that outlive that close, such as a script cleaning up on S
 
 ### Database
 
-At start and every 24 hours, the daemon deletes what ended over 30 days ago: resolved threads not kept and their wakes, answered or expired questions and asks, settled proposals, old ticks (the last 10 per trigger stay), old reviews and briefs (the latest stay), ended sessions nothing names, and old daemon runs. It logs `storage: pruned <table> <n>, …`.
+At start and every 24 hours, the daemon deletes what ended over 30 days ago: resolved threads not kept and their wakes, answered or expired questions and asks, settled proposals, old ticks (the last 10 per trigger stay), old reviews and briefs (the latest stay), ended sessions nothing names, and old daemon runs. It logs `storage: pruned <table> <n>, …`. A prune that fails, such as on a busy database, is logged as `storage: prune failed, retry next period: <cause>` and the daemon keeps running; the next period prunes again. Every other storage call still stops the daemon on a failure.

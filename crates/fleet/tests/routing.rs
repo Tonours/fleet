@@ -1212,11 +1212,24 @@ fn prune_removes_superagent_dependents_without_exposing_asks_and_daemon_can_rest
         drop(asks);
         drop(raw);
         db.close().expect("close");
-        let daemon = start_daemon(setup.options())
+        let lines = std::rc::Rc::new(std::cell::RefCell::new(Vec::<String>::new()));
+        let sink = std::rc::Rc::clone(&lines);
+        let mut options = setup.options();
+        options.log = Some(std::rc::Rc::new(move |line| {
+            sink.borrow_mut().push(line.to_string())
+        }));
+        let daemon = start_daemon(options)
             .await
             .expect("restart without fatal prune");
         let reply = call(&daemon.socket_path, json!({"id":1,"method":"status"})).await;
         assert_eq!(reply["ok"], true, "{reply}");
         daemon.stop().await.expect("stop");
+        let lines = lines.borrow();
+        assert!(
+            !lines
+                .iter()
+                .any(|line| line.starts_with("storage: prune failed")),
+            "{lines:?}"
+        );
     });
 }

@@ -1,6 +1,6 @@
 # Development
 
-fleet is one Rust workspace, `crates/fleet`, with five installed binaries (`fleet`, `fleet-daemon`, `fleet-service`, `fleet-context-size`, `fleet-smoke-herdr`; [ADR 0012](adr/0012-fleet-is-one-rust-build.md)) and `fleet-watchdog`, the independent observer ([superagent.md](superagent.md)), which is built but not installed. Work on a linked checkout ([Install](install.md#1-install-the-plugin)), so the daemon runs what you build.
+fleet is one Rust workspace, `crates/fleet`, with five installed binaries (`fleet`, `fleet-daemon`, `fleet-service`, `fleet-context-size`, `fleet-smoke-herdr`; [ADR 0012](adr/0012-fleet-is-one-rust-build.md)) and `fleet-watchdog`, the independent observer ([superagent.md](superagent.md)): `fleet-service setup` runs it as `fleet watchdog` from `bin/fleet` when it is enabled. Work on a linked checkout ([Install](install.md#1-install-the-plugin)), so the daemon runs what you build.
 
 ## Requirements
 

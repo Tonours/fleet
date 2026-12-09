@@ -128,7 +128,7 @@ See [The board](board.md).
 | Configuration | `~/.config/fleet/` (or `FLEET_CONFIG_DIR`) |
 | Data folder: database, socket | `~/Library/Application Support/fleet/` (or `FLEET_DATA_DIR`) |
 | Daemon log | `~/Library/Logs/fleet/daemon.log` |
-| launchd agent | `~/Library/LaunchAgents/com.tonours.fleet.plist` |
+| launchd agent | `~/Library/LaunchAgents/com.tonours.fleet.plist`, and `com.tonours.fleet.watchdog.plist` while the watchdog is enabled |
 | The `fleet` command | `<data dir>/bin/fleet`, rewritten at each daemon start |
 | Installed copy of the plugin | `<data dir>/app/<commit>` |
 | Thread worktree | `<project dir>/threads/<id>`, or `~/.local/share/fleet/threads/<project>/<id>` when the project dir holds whitespace ([Threads](threads.md#what-happens)) |

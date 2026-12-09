@@ -43,7 +43,7 @@ Without the plugin, run `bin/fleet-service setup` from the checkout, or see [Ins
 2. writes a starter `~/.config/fleet/fleet.toml` from what it finds on the Mac, when the file is missing;
 3. writes the agents `chief-of-staff` and `pr-shepherd`, when no agent exists and Claude Code is found;
 4. checks the configuration;
-5. writes `~/Library/LaunchAgents/com.tonours.fleet.plist` and loads it, so the daemon starts now and at each login.
+5. writes `~/Library/LaunchAgents/com.tonours.fleet.plist` and loads it, so the daemon starts now and at each login. When `[superagent.watchdog] enabled` is true it also installs the watchdog job `com.tonours.fleet.watchdog`.
 
 It keeps your existing configuration and agent files. It refreshes the skill links and launchd plist. Each refusal is one line, shown as a herdr notification. [Operations](operations.md#the-service) has the details.
 

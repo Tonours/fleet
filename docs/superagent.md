@@ -163,9 +163,12 @@ fleet watchdog --print-plist
 
 The standalone `fleet-watchdog` binary accepts the same options. The last
 command prints an optional launchd definition for the executable that was invoked
-(`fleet watchdog` or the standalone binary); it installs nothing. Enable the watchdog
-before loading that definition, since launchd keeps the job running. Keep it
-separate from the daemon's job and use the same config/data directory variables.
+(`fleet watchdog` or the standalone binary); it installs nothing. `fleet-service
+setup` and `activate` install the job themselves while `enabled = true` (see
+[the service](operations.md#the-service)); print the definition only for a manual
+install. Enable the watchdog before loading a definition, since launchd keeps the
+job running. Keep it separate from the daemon's job and use the same config/data
+directory variables.
 The definition writes stdout and stderr to `~/Library/Logs/fleet/watchdog.log`
 (the daemon's `daemon.log` folder), where a schema-skew exit or an open error is
 visible. Create that folder first if the daemon has not. A job installed from an
@@ -216,7 +219,8 @@ dead. `restart_stalled_daemon = true` separately enables a managed restart for
 a daemon that stays alive through repeated status timeouts. The continuous
 watchdog verifies the socket peer, process birth, current database run, launchd
 PID, and the config and data paths recorded in the launchd job. Run `fleet-service setup`
-to refresh older daemon plists before enabling this option. The watchdog rechecks
+to refresh older daemon plists before enabling this option; it also installs the
+watchdog job. The watchdog rechecks
 liveness and authorization before asking launchd to replace the fixed Fleet job.
 
 A healthy response clears the pending observations. The watchdog applies the configured

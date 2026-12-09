@@ -420,7 +420,8 @@ Its source policy and rule must both be Auto to execute. Publication still
 requires `publish = true` and an explicit owner command with the confirmed SHA.
 
 Reload configuration through the [checked change workflow](#change-the-configuration).
-Run the watchdog separately after enabling it; setting `enabled = true` does
-not install a launchd service. Recovery and daemon restart remain separate
-opt-ins. Use the [source routing guide](superagent.md) for complete policy,
+Setting `enabled = true` does not start anything by itself: run `fleet-service
+setup` (or the next `activate`), which installs the watchdog's launchd job beside
+the daemon's, and removes it again once `enabled` is false. Recovery and daemon
+restart remain separate opt-ins. Use the [source routing guide](superagent.md) for complete policy,
 watchdog and Acting Ahead examples.

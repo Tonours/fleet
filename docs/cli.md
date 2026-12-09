@@ -32,7 +32,8 @@ The daemon identifies the caller from its process, never from an argument. Anyth
 | A thread's controllers | `thread follow`, `thread handback`, `job stop` for that thread |
 | Owner, the interlocutor, and the coordinator or specialist that queued the item | `queue remove` |
 | Owner, and the caller that set the follow-up | `followup cancel` |
-| Owner or the interlocutor's exchange pane | `review`, `react`, `thread prune`, `thread sleep`; `thread steer` also takes the chief's one-shot for your own Slack message, and the specialist or coordinator that controls the thread |
+| Owner or the interlocutor's exchange pane | `review`, `thread prune`, `thread sleep`; `thread steer` also takes the chief's one-shot for your own Slack message, and the specialist or coordinator that controls the thread |
+| Owner or any open session | `react` |
 | OS owner outside Fleet panes | `run`, `mode <name>`, `schedule edit`, `automation acknowledge`, `ahead list`, `ahead show`, `ahead cancel`, `ahead retry`, `ahead publish`; the independent `watchdog` process uses owner-only observation methods |
 | Sessions | `ask`, `answer`, `question`, `withdraw-question`, `note`, `answer-worker`, `propose`, `remember`, `ask thread`, `thread done` |
 

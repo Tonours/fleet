@@ -59,7 +59,8 @@ Full syntax and rules per caller: `references/commands.md`.
 - Anyone: `fleet hello`, `fleet status`, `fleet mode`, `fleet context`, `fleet ask-result`, `fleet queue`.
 - Owner, interlocutor or a thread's controllers: `fleet thread cost`.
 - Owner and interlocutor: `fleet topo`, `fleet control`, `fleet logs`, `fleet logs daemon`, `fleet config show`, `fleet metrics`, `fleet thread prune`, `fleet thread sleep`, `fleet review` (the last three take the chief's exchange pane, never its one-shot, a specialist or a coordinator).
-- Owner and any open session: `fleet react`. - Session: `fleet ask`, `fleet answer`, `fleet question`, `fleet withdraw-question`, `fleet note`, `fleet remember`, `fleet day`, `fleet merge`, `fleet propose`, `fleet job stop`, `fleet thread done` (a thread's own session: a discussion with its report, another thread with `--evidence` once its `--done` condition holds).
+- Owner and any open session: `fleet react`.
+- Session: `fleet ask`, `fleet answer`, `fleet question`, `fleet withdraw-question`, `fleet note`, `fleet remember`, `fleet day`, `fleet merge`, `fleet propose`, `fleet job stop`, `fleet thread done` (a thread's own session: a discussion with its report, another thread with `--evidence` once its `--done` condition holds).
 - Coordinator: `fleet answer-worker`, `fleet escalate`, `fleet ask thread`.
 - Owner, interlocutor, specialist or coordinator: `fleet thread start`, `fleet thread handover`, `fleet queue remove`, `fleet queue max`, `fleet project add`, `fleet config put`, `fleet config remove`, `fleet automation list`, `fleet followup add`, `fleet followup list`, `fleet followup cancel`.
 - Owner-only actions (the owner, the chief, a specialist, a coordinator's open pane): `fleet pause`, `fleet resume`, `fleet fresh`, `fleet restart`, `fleet jump`, `fleet thread resolve`, `fleet schedule list`, `fleet schedule show`.

@@ -1981,7 +1981,7 @@ fn a_private_reply_outside_the_dm_goes_to_the_owner_dm() {
     });
 }
 
-// it: sends reply parts in order, retries a failed part, and drops the rest after a lost one
+// it: sends reply parts in order and drops the rest after a lost one, without retrying it
 #[test]
 fn replies_part_by_part_and_stops_at_a_lost_part() {
     run(async {
@@ -1995,16 +1995,16 @@ fn replies_part_by_part_and_stops_at_a_lost_part() {
         rig.slack.enqueue(reply(&["one", "two"]));
         wait_for(|| !rig.slack.busy()).await;
         let sent = rig.sent("chat.postMessage");
-        assert_eq!(sent.len(), 3);
+        assert_eq!(sent.len(), 2);
         assert_eq!(sent[0]["text"], "one");
-        assert_eq!(sent[2]["text"], "two");
+        assert_eq!(sent[1]["text"], "two");
         assert_eq!(sent[0]["thread_ts"], "5.5");
         assert_eq!(sent[0]["mrkdwn"], false);
         assert_eq!(
             sent[0]["blocks"],
             json!([{"type": "markdown", "text": "one"}])
         );
-        assert!(!rig.log().contains("reply lost"));
+        assert!(rig.log().contains("slack: reply lost for 5.5"));
         rig.queue(
             "chat.postMessage",
             r#"{"ok":true,"channel":"D0DMCHAN","ts":"9.2"}"#,
@@ -2017,8 +2017,71 @@ fn replies_part_by_part_and_stops_at_a_lost_part() {
         );
         rig.slack.enqueue(reply(&["a", "b", "c"]));
         wait_for(|| !rig.slack.busy()).await;
-        assert_eq!(rig.sent("chat.postMessage").len(), 5);
+        assert_eq!(rig.sent("chat.postMessage").len(), 4);
         assert!(rig.log().contains("slack: reply lost for 5.5"));
+    });
+}
+
+fn notice_marker(item: &str, ts: &str, root: Option<&str>) -> Value {
+    let mut message = marked("notice", item, "B0BOT", ts);
+    message["metadata"]["event_payload"]["generation"] = json!("");
+    if let Some(root) = root {
+        message["thread_ts"] = json!(root);
+    }
+    message
+}
+
+fn pending_notice(rig: &Rig) -> String {
+    let keys = rig.storage.slack_sending_keys().expect("keys");
+    assert_eq!(keys.len(), 1, "{keys:?}");
+    assert_eq!(keys[0].0, SlackKind::Notice);
+    keys[0].1.clone()
+}
+
+// it: checks an ambiguous reply in its thread and adopts it instead of posting it again
+#[test]
+fn an_ambiguous_reply_is_adopted_from_its_thread_and_not_reposted() {
+    run(async {
+        let rig = rig();
+        rig.queue("chat.postMessage", "{}", "500 ");
+        rig.slack.enqueue(reply(&["one"]));
+        wait_for(|| !rig.slack.busy()).await;
+        assert_eq!(rig.sent("chat.postMessage").len(), 1);
+        let item = pending_notice(&rig);
+        assert!(item.starts_with("5.5/reply:"), "{item}");
+        rig.queue(
+            "conversations.replies",
+            &history(&[notice_marker(&item, "6.1", Some("5.5"))], ""),
+            "200 ",
+        );
+        rig.wait_check();
+        rig.sweep().await;
+        assert_eq!(rig.sent("chat.postMessage").len(), 1);
+        let post = rig
+            .storage
+            .slack_post_of(SlackKind::Notice, &item, "")
+            .expect("read")
+            .expect("adopted");
+        assert_eq!(post.ts, "6.1");
+        assert!(rig.storage.slack_sending_keys().unwrap().is_empty());
+    });
+}
+
+// it: an ambiguous reply the thread does not show is dropped, never reposted
+#[test]
+fn an_ambiguous_reply_the_thread_lacks_is_dropped_without_a_repost() {
+    run(async {
+        let rig = rig();
+        rig.queue("chat.postMessage", "{}", "500 ");
+        rig.slack.enqueue(reply(&["one"]));
+        wait_for(|| !rig.slack.busy()).await;
+        rig.sweep().await;
+        assert_eq!(rig.slack.checks_pending(), 1);
+        rig.queue("conversations.replies", &history(&[], ""), "200 ");
+        rig.wait_check();
+        rig.sweep().await;
+        assert_eq!(rig.sent("chat.postMessage").len(), 1);
+        assert!(rig.storage.slack_sending_keys().unwrap().is_empty());
     });
 }
 
@@ -5221,6 +5284,95 @@ mod fixed_notice {
             assert_eq!(state(&rig).0, "due");
             sweep_at(&rig, day_at(2, 0)).await;
             assert_eq!(dms(&rig).len(), 1);
+            rig.slack.stop().await;
+        });
+    }
+
+    fn pending_dm(rig: &Rig) -> String {
+        let keys = rig.storage.slack_sending_keys().expect("keys");
+        assert_eq!(keys.len(), 1, "{keys:?}");
+        assert_eq!(keys[0].0, SlackKind::Notice);
+        keys[0].1.clone()
+    }
+
+    fn ambiguous_dm(rig: &Rig) {
+        due(rig, None);
+        rig.queue("chat.postMessage", "{}", "500 ");
+    }
+
+    fn overridden() -> SlackConfig {
+        SlackConfig {
+            users: users(&[("alice", "U0ALICE")]),
+            ..base_config()
+        }
+    }
+
+    // it: an ambiguous DM is held until the check, then adopted without a second message
+    #[test]
+    fn an_ambiguous_dm_is_adopted_by_the_check_and_not_sent_again() {
+        run(async {
+            let rig = rig_with(overridden());
+            ambiguous_dm(&rig);
+            rig.sweep().await;
+            assert_eq!(dms(&rig).len(), 1);
+            assert_eq!(state(&rig).0, "due");
+            let item = pending_dm(&rig);
+            rig.sweep().await;
+            assert_eq!(dms(&rig).len(), 1);
+            rig.queue(
+                "conversations.history",
+                &history(&[notice_marker(&item, "9.9", None)], ""),
+                "200 ",
+            );
+            rig.wait_check();
+            rig.sweep().await;
+            assert_eq!(dms(&rig).len(), 1);
+            assert_eq!(state(&rig).0, "sent");
+            assert!(rig.storage.slack_sending_keys().unwrap().is_empty());
+            rig.slack.stop().await;
+        });
+    }
+
+    // it: an ambiguous DM the history lacks is sent again, once
+    #[test]
+    fn an_ambiguous_dm_absent_from_the_history_is_sent_again() {
+        run(async {
+            let rig = rig_with(overridden());
+            ambiguous_dm(&rig);
+            rig.sweep().await;
+            assert_eq!(dms(&rig).len(), 1);
+            rig.queue("conversations.history", &history(&[], ""), "200 ");
+            rig.wait_check();
+            rig.sweep().await;
+            assert_eq!(dms(&rig).len(), 2);
+            assert_eq!(state(&rig).0, "sent");
+            rig.slack.stop().await;
+        });
+    }
+
+    // it: an ambiguous reply under the announcement is adopted from the thread, not repeated
+    #[test]
+    fn an_ambiguous_thread_reply_is_adopted_by_the_check_and_not_repeated() {
+        run(async {
+            let rig = rig_with(SlackConfig {
+                tech_pr_channel: Some(CHANNEL.into()),
+                ..base_config()
+            });
+            let ts = announced(&rig);
+            ambiguous_dm(&rig);
+            rig.sweep().await;
+            assert_eq!(thread_replies(&rig), 1);
+            assert_eq!(state(&rig).0, "due");
+            let item = pending_dm(&rig);
+            rig.queue(
+                "conversations.replies",
+                &history(&[notice_marker(&item, "9.9", Some(&ts))], ""),
+                "200 ",
+            );
+            rig.wait_check();
+            rig.sweep().await;
+            assert_eq!(thread_replies(&rig), 1);
+            assert_eq!(state(&rig).0, "sent");
             rig.slack.stop().await;
         });
     }

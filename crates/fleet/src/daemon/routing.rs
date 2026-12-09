@@ -323,12 +323,22 @@ pub fn can_read_proposal(
     is_active_agent(storage, caller, &proposal.agent)
 }
 
+/// An open question is readable by the owner and by any open session; a
+/// closed one only by its author and controllers.
 pub fn can_read_question(
     storage: &Storage,
     caller: &Caller,
     question: &crate::storage::db::QuestionRecord,
 ) -> CallResult<bool> {
     if trusted_reader(storage, caller)? {
+        return Ok(true);
+    }
+    if question.status == crate::storage::db::QuestionStatus::Open
+        && let Caller::Session { session_id } = caller
+        && storage
+            .session(session_id)?
+            .is_some_and(|session| session.ended_at.is_none())
+    {
         return Ok(true);
     }
     match &question.from {

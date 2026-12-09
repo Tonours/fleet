@@ -984,7 +984,7 @@ pub fn service_options(env: HashMap<String, String>, out: Rc<dyn Fn(&str)>) -> S
             "/opt/homebrew/bin".to_string(),
             "/usr/local/bin".to_string(),
         ],
-        settle_ms: 5000,
+        settle_ms: 30_000,
         label: set("FLEET_SERVICE_LABEL").unwrap_or_else(|| LABEL.to_string()),
         health_ms: 15_000,
         env,

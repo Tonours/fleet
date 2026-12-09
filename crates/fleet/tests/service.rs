@@ -1302,7 +1302,7 @@ fn builds_its_options_from_the_environment_and_this_checkout() {
     assert_eq!(options.data_dir, Path::new("/d"));
     assert_eq!(options.launchctl, "/bin/launchctl");
     assert_eq!(options.system_dirs, ["/opt/homebrew/bin", "/usr/local/bin"]);
-    assert_eq!(options.settle_ms, 5000);
+    assert_eq!(options.settle_ms, 30_000);
     assert_eq!(options.label, LABEL);
     assert_eq!(options.health_ms, 15_000);
     assert!(matches(

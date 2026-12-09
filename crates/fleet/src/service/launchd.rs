@@ -61,9 +61,13 @@ fn daemon_bin(root: &Path) -> String {
 
 /// Seconds launchd waits after SIGTERM before SIGKILL. The daemon's stop gives
 /// its steps 12 s, then writes the clean marker and closes storage (two SQLite
-/// busy waits of 2 s at most); 20 s leaves margin so a slow stop is not killed
-/// and recorded as a crash.
+/// busy waits of 2 s at most); 20 s leaves margin so a stop that stays within
+/// its steps is not killed and recorded as a crash.
 const EXIT_TIMEOUT_SECS: u32 = 20;
+
+/// `bootout` returns once the job is gone, which can take the whole
+/// `ExitTimeOut`; it gets that plus a margin.
+const BOOTOUT_TIMEOUT_MS: u64 = (EXIT_TIMEOUT_SECS as u64 + 10) * 1000;
 
 pub fn render_plist(input: &PlistInput<'_>) -> String {
     let log = input.log.to_string_lossy();
@@ -155,7 +159,12 @@ fn paths(options: &ServiceOptions) -> Where {
 }
 
 async fn launchctl(options: &ServiceOptions, call: &[&str]) -> Outcome<String> {
-    read_command(&options.launchctl, &args(call), COMMAND_TIMEOUT_MS, None)
+    let timeout_ms = if call[0] == "bootout" {
+        BOOTOUT_TIMEOUT_MS
+    } else {
+        COMMAND_TIMEOUT_MS
+    };
+    read_command(&options.launchctl, &args(call), timeout_ms, None)
         .await
         .map_err(|error| {
             ServiceError::Setup(format!("fleet setup: launchctl {}: {error}", call[0]))

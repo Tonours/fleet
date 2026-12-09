@@ -50,10 +50,11 @@ pub const CHIEF_LINEAR_READS: [&str; 5] = [
     "get_document",
 ];
 
-const GH_BIN: &str = r"(?:\S+=\S*\s+|command\s+)*(?:\S*/)?\bgh";
-const SLEEP_CMD: &str = r#"(?m)(?:^|[;&|(\{"']|\b(?:do|then|while|until))\s*sleep\s+\d"#;
+const GH_BIN: &str = r"(?:\S+=\S*\s+|command\s+)*(?:\S*/)?\bgh(?:\s+(?:-R|--repo)[\s=]+\S+)?";
+const SLEEP_CMD: &str = r#"(?m)(?:^|[;&|(\{"']|\b(?:do|then|while|until))\s*sleep\s+["']?[\d$]"#;
 const GAP: &str = r"[\s\\]*";
-const PR_READ: &str = r"\s+pr\s+(checks|view|status)\b";
+const PR_READ: &str =
+    r"\s+(?:pr\s+(?:checks|view|status)|run\s+view|api\s+\S*/(?:check-runs|statuses|status))\b";
 
 static WATCH: LazyLock<Regex> = LazyLock::new(|| {
     let pattern = format!(r"{GH_BIN}\s+(pr\s+checks\b[^|;&\n]*--watch|run\s+watch)\b");

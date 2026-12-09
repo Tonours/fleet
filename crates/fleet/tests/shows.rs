@@ -670,6 +670,18 @@ fn denies_ci_and_pr_polling_and_lets_every_other_command_run() {
         ("Bash", "sleep 60; gh pr view 12 --json state"),
         ("Bash", "sleep 300\ngh pr checks 12"),
         ("Bash", "sleep 300 || true; gh pr checks 12"),
+        ("Bash", "sleep $INTERVAL && gh pr checks 12"),
+        ("Bash", "sleep \"$DELAY\" && gh pr checks 12"),
+        ("Bash", "sleep ${D} && gh pr checks 12"),
+        ("Bash", "while true; do gh run view 123; sleep 30; done"),
+        (
+            "Bash",
+            "until gh api repos/o/r/commits/abc/check-runs | grep done; do sleep 30; done",
+        ),
+        ("Bash", "sleep 60 && gh api repos/o/r/commits/abc/status"),
+        ("Bash", "sleep 60 && gh -R o/r pr checks 12"),
+        ("Bash", "sleep 60 && gh --repo o/r pr view 12"),
+        ("Bash", "sleep 60 && gh -R o/r run view 123"),
         ("Bash", "while sleep 30; do gh pr checks 12 && break; done"),
         (
             "Bash",

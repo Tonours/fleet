@@ -739,6 +739,14 @@ const SANDBOX_EXEC: &str = "/usr/bin/sandbox-exec";
 const REVIEW_SANDBOX_REQUIRED: &str =
     "native review observer requires the macOS sandbox; no unsandboxed fallback";
 
+// Name resolution on macOS reaches mDNSResponder over this Unix socket, so the
+// blanket socket denial would turn every lookup into ENOTFOUND. The rule names
+// the resolved path: the sandbox does not match the `/var/run` symlink.
+pub const REVIEW_SANDBOX_PROFILE: &str = concat!(
+    "(version 1)(allow default)(deny network-outbound (remote unix-socket))",
+    "(allow network-outbound (remote unix-socket (path-literal \"/private/var/run/mDNSResponder\")))",
+);
+
 pub fn macos_sandbox_available() -> bool {
     cfg!(target_os = "macos") && Path::new(SANDBOX_EXEC).is_file()
 }
@@ -759,11 +767,7 @@ pub(crate) async fn run_review_observer(options: OneShotOptions) -> Result<OneSh
         ));
     }
     let mut command = Command::new(SANDBOX_EXEC);
-    command.args([
-        "-p",
-        "(version 1)(allow default)(deny network-outbound (remote unix-socket))",
-        &options.binary,
-    ]);
+    command.args(["-p", REVIEW_SANDBOX_PROFILE, &options.binary]);
     run_command(options, command).await
 }
 

@@ -1243,6 +1243,43 @@ impl Slack {
         self.change_reaction(channel, ts, name, true).await
     }
 
+    /// The owner's explicit `fleet react`: removes, then adds, the bot's
+    /// reactions on one message. Unlike `change_reaction`, it ignores
+    /// `reactions_off` and reports the first Slack error instead of hiding it.
+    pub async fn change_reactions(
+        &self,
+        channel: &str,
+        ts: &str,
+        remove: &[String],
+        add: &[String],
+    ) -> Result<Vec<Value>, String> {
+        let mut results = Vec::new();
+        let steps = remove.iter().map(|name| (name, true));
+        for (name, removing) in steps.chain(add.iter().map(|name| (name, false))) {
+            let (method, done, noop, already) = if removing {
+                ("reactions.remove", "removed", "absent", "no_reaction")
+            } else {
+                ("reactions.add", "added", "present", "already_reacted")
+            };
+            let build = || {
+                Ok(Some(Built {
+                    method,
+                    body: json!({ "channel": channel, "timestamp": ts, "name": name }),
+                    rev: 0,
+                    closed: false,
+                }))
+            };
+            let outcome = match self.deliver(&build).await.map_err(|e| e.to_string())? {
+                Delivery::Sent { .. } => done,
+                Delivery::Failed(SlackError::Other(code)) if code == already => noop,
+                Delivery::Failed(error) => return Err(format!("react {name}: {error}")),
+                Delivery::Skipped => return Err("react: slack is stopping".to_string()),
+            };
+            results.push(json!({ "name": name, "result": outcome }));
+        }
+        Ok(results)
+    }
+
     async fn change_reaction(
         &self,
         channel: &str,

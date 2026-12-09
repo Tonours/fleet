@@ -234,6 +234,51 @@ fn refuses_fleet_review_without_slack() {
     });
 }
 
+// it: refuses fleet react without Slack, and a text that is no Slack message link
+#[test]
+fn refuses_fleet_react_without_slack_or_link() {
+    run(async {
+        let setup = Setup::new();
+        let daemon = start_daemon(setup.options()).await.expect("start");
+        for (url, add, expected) in [
+            (
+                "https://acme.slack.com/archives/C01/p1796749589800259",
+                json!(["white_check_mark"]),
+                "needs [slack]",
+            ),
+            (
+                "https://github.com/o/r/pull/7",
+                json!(["x"]),
+                "Slack message link",
+            ),
+            (
+                "https://acme.slack.com/archives/C01/p1796749589800259",
+                json!(["not ok"]),
+                "not an emoji name",
+            ),
+            (
+                "https://acme.slack.com/archives/C01/p1796749589800259",
+                json!([]),
+                "at least one add or remove",
+            ),
+        ] {
+            let response = call(
+                &daemon.socket_path,
+                json!({"method": "react", "params": {"url": url, "add": add}}),
+            )
+            .await;
+            assert_eq!(response["ok"], json!(false), "{response}");
+            assert!(
+                response["error"]
+                    .as_str()
+                    .is_some_and(|text| text.contains(expected)),
+                "{expected}: {response}"
+            );
+        }
+        daemon.stop().await.expect("stop");
+    });
+}
+
 // it: tightens a pre-existing lax data directory to 0700
 #[test]
 fn tightens_a_pre_existing_lax_data_directory_to_0700() {

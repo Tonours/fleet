@@ -5428,6 +5428,92 @@ fi
         });
     }
 
+    // it: fleet react removes then adds, reporting what was already so
+    #[test]
+    fn react_removes_then_adds_and_reports_each_emoji() {
+        run(async {
+            let rig = rig();
+            rig.queue(
+                "reactions.remove",
+                r#"{"ok":false,"error":"no_reaction"}"#,
+                "200",
+            );
+            rig.queue("reactions.add", r#"{"ok":true}"#, "200");
+            rig.queue(
+                "reactions.add",
+                r#"{"ok":false,"error":"already_reacted"}"#,
+                "200",
+            );
+            let results = rig
+                .slack
+                .change_reactions(
+                    "C01",
+                    "1796749589.800259",
+                    &["ping".to_string()],
+                    &["ok".to_string(), "eyes".to_string()],
+                )
+                .await
+                .expect("react");
+            assert_eq!(
+                Value::Array(results),
+                json!([
+                    {"name": "ping", "result": "absent"},
+                    {"name": "ok", "result": "added"},
+                    {"name": "eyes", "result": "present"},
+                ])
+            );
+            assert_eq!(
+                rig.sent("reactions.remove"),
+                vec![json!({"channel": "C01", "timestamp": "1796749589.800259", "name": "ping"})]
+            );
+            let added: Vec<Value> = rig
+                .sent("reactions.add")
+                .iter()
+                .map(|body| body["name"].clone())
+                .collect();
+            assert_eq!(added, vec![json!("ok"), json!("eyes")]);
+            let count: usize = fs::read_to_string(rig.fake.path("n"))
+                .expect("n")
+                .trim()
+                .parse()
+                .expect("count");
+            let reactions: Vec<String> = (1..=count)
+                .map(|n| rig.fake.read(&format!("call.{n}")))
+                .filter(|call| call.contains("/reactions."))
+                .collect();
+            assert!(reactions[0].contains("/reactions.remove"), "remove first");
+            assert!(!rig.log().contains(TOKEN));
+            rig.slack.stop().await;
+        });
+    }
+
+    // it: fleet react stops at the first Slack error and names it
+    #[test]
+    fn react_stops_at_the_first_slack_error() {
+        run(async {
+            let rig = rig();
+            rig.queue(
+                "reactions.remove",
+                r#"{"ok":false,"error":"channel_not_found"}"#,
+                "200",
+            );
+            let error = rig
+                .slack
+                .change_reactions(
+                    "C01",
+                    "1796749589.800259",
+                    &["ping".to_string()],
+                    &["ok".to_string()],
+                )
+                .await
+                .expect_err("gone");
+            assert_eq!(error, "react ping: slack: channel_not_found");
+            assert!(!error.contains(TOKEN));
+            assert!(rig.sent("reactions.add").is_empty());
+            rig.slack.stop().await;
+        });
+    }
+
     mod routines {
         use super::*;
 

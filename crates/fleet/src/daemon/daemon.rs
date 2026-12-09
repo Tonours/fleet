@@ -779,6 +779,66 @@ fn write_bin(bin_dir: &Path, name: &str, script: &str) -> Result<(), String> {
     fs::rename(&temp, &target).map_err(|error| fs_text(&error, "rename", &target))
 }
 
+/// Emoji names a `react` call may list, per list.
+const REACT_MAX: usize = 10;
+
+/// The message and the emoji lists of a `react` call: `url` is one Slack
+/// message permalink; `remove` and `add` hold emoji names, colons allowed.
+fn react_params(params: Option<&Value>) -> CallResult<(String, String, Vec<String>, Vec<String>)> {
+    let params = record(params)?;
+    if let Some(key) = params
+        .keys()
+        .find(|key| !matches!(key.as_str(), "url" | "add" | "remove"))
+    {
+        return Err(CallError::other(format!("react does not take {key}")));
+    }
+    let Some((channel, ts)) = super::slack::intent::message_link(&text(&params, "url")?) else {
+        return Err(CallError::refused(
+            "react refused: give one Slack message link (https://<workspace>.slack.com/archives/<channel>/p<ts>)",
+        ));
+    };
+    let emoji = |name: &str| -> CallResult<Vec<String>> {
+        let Some(value) = params.get(name) else {
+            return Ok(Vec::new());
+        };
+        let Some(entries) = value.as_array() else {
+            return Err(CallError::other(format!(
+                "{name} must be an array of strings"
+            )));
+        };
+        if entries.len() > REACT_MAX {
+            return Err(CallError::range(format!(
+                "{name} has at most {REACT_MAX} entries"
+            )));
+        }
+        entries
+            .iter()
+            .map(|entry| {
+                let raw = entry.as_str().ok_or_else(|| {
+                    CallError::other(format!("{name} must be an array of strings"))
+                })?;
+                let bare = raw.trim_matches(':');
+                let valid = (1..=100).contains(&bare.len())
+                    && bare.bytes().all(|b| {
+                        b.is_ascii_lowercase() || b.is_ascii_digit() || b"_+-'".contains(&b)
+                    });
+                if valid {
+                    Ok(bare.to_string())
+                } else {
+                    Err(CallError::other(format!(
+                        "{name}: not an emoji name: {raw}"
+                    )))
+                }
+            })
+            .collect()
+    };
+    let (remove, add) = (emoji("remove")?, emoji("add")?);
+    if remove.is_empty() && add.is_empty() {
+        return Err(CallError::other("react needs at least one add or remove"));
+    }
+    Ok((channel, ts, remove, add))
+}
+
 fn sync_method(
     access: Access,
     handler: impl Fn(Option<Value>, CallContext) -> CallResult<Value> + 'static,
@@ -2115,6 +2175,33 @@ pub async fn start_daemon(options: DaemonOptions) -> Result<Daemon, StartupError
                     .await
                     .map_err(|reason| CallError::refused(format!("review refused: {reason}")))?;
                     Ok(json!({ "thread": started.thread, "label": started.label }))
+                }
+            }),
+        );
+    }
+    {
+        let slot = Rc::clone(&slack_slot);
+        let storage = Rc::clone(&storage);
+        methods.insert(
+            "react".into(),
+            async_method(Access::Owner, move |params, ctx| {
+                let allowed = owner_or_exchange(
+                    &storage,
+                    &(ctx.caller)(),
+                    "react",
+                    "changes a Slack reaction",
+                );
+                let slack = slot.get();
+                async move {
+                    allowed?;
+                    let (channel, ts, remove, add) = react_params(params.as_ref())?;
+                    let slack = slack
+                        .ok_or_else(|| CallError::refused("react needs [slack] configured"))?;
+                    let results = slack
+                        .change_reactions(&channel, &ts, &remove, &add)
+                        .await
+                        .map_err(CallError::other)?;
+                    Ok(json!({ "channel": channel, "ts": ts, "results": results }))
                 }
             }),
         );

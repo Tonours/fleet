@@ -116,6 +116,13 @@ pub(super) fn notice_item(root: Option<&str>, tag: &str) -> String {
     format!("{}/{tag}", root.unwrap_or_default())
 }
 
+fn threaded(kind: SlackKind) -> bool {
+    matches!(
+        kind,
+        SlackKind::Event | SlackKind::Review | SlackKind::Notice
+    )
+}
+
 fn notice_root(item: &str) -> Option<&str> {
     item.split_once('/')
         .map(|(root, _)| root)
@@ -761,12 +768,7 @@ impl Slack {
                 Delivery::Sent { response, .. } => response,
                 Delivery::Failed(error) => {
                     self.dropped(&format!("reconcile {kind} {item}"), &error);
-                    if matches!(
-                        kind,
-                        SlackKind::Event | SlackKind::Review | SlackKind::Notice
-                    ) && missing_root(&error)
-                        && let Some(root) = &reply_root
-                    {
+                    if threaded(kind) && missing_root(&error) && let Some(root) = &reply_root {
                         if kind == SlackKind::Event {
                             self.storage
                                 .retire_slack_notification_root(&sending.channel, root)?;

@@ -467,6 +467,32 @@ fn notifies_an_escalated_question_once_with_its_escalation_text() {
 }
 
 #[test]
+fn notifies_a_reminded_plan_question_once_more_and_never_again() {
+    run(async {
+        let seeded = seeded();
+        let storage = &seeded.storage;
+        storage
+            .ask_question(&asked("Q1", Some("ex"), now() - 5 * MINUTE), false, true)
+            .expect("plan question");
+        escalate(storage, "Q1", "Approve the plan?");
+        let rig = rig(storage);
+        rig.interruptions.sweep().await;
+        assert_eq!(rig.notifier.shown().len(), 1);
+        storage
+            .remind_plan_questions(&iso(now()), &iso(now()))
+            .expect("remind");
+        rig.interruptions.sweep().await;
+        rig.interruptions.sweep().await;
+        assert_eq!(
+            rig.notifier.shown()[1],
+            entry("fleet: still waiting for you · chief", "Approve the plan?")
+        );
+        assert_eq!(rig.notifier.shown().len(), 2);
+        assert!(interrupted(storage, "reminder:Q1"));
+    });
+}
+
+#[test]
 fn names_the_topic_of_an_escalated_question_from_its_ticket_its_root_thread_or_its_agent() {
     run(async {
         let seeded = seeded();

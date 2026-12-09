@@ -5,9 +5,29 @@ use std::fs;
 use std::path::Path;
 use std::process::Command;
 
+fn workflow_file(name: &str) -> Value {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../.github/workflows")
+        .join(name);
+    serde_yaml_ng::from_str(&fs::read_to_string(path).expect(name)).expect(name)
+}
+
 fn workflow() -> Value {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.github/workflows/ci.yml");
-    serde_yaml_ng::from_str(&fs::read_to_string(path).expect("ci.yml")).expect("parse ci.yml")
+    workflow_file("ci.yml")
+}
+
+fn pairs(mapping: &Value) -> Vec<(&str, &str)> {
+    mapping
+        .as_mapping()
+        .expect("mapping")
+        .iter()
+        .map(|(key, value)| {
+            (
+                key.as_str().expect("key"),
+                value.as_str().expect("string value"),
+            )
+        })
+        .collect()
 }
 
 fn steps(workflow: &Value, job: &str) -> Vec<Value> {
@@ -219,11 +239,20 @@ fn scans_the_full_history_with_a_pinned_gitleaks() {
 #[test]
 fn runs_clippy_and_the_full_suite_on_macos() {
     let workflow = workflow();
-    assert!(workflow["jobs"]["macos"]["continue-on-error"].is_null());
+    assert!(workflow["env"].is_null());
+    for key in ["continue-on-error", "env"] {
+        assert!(workflow["jobs"]["macos"][key].is_null(), "{key} on the job");
+    }
     let macos = steps(&workflow, "macos");
     assert_eq!(workflow["defaults"]["run"]["shell"].as_str(), Some("bash"));
     for step in &macos {
-        for key in ["if", "continue-on-error", "shell"] {
+        for key in [
+            "if",
+            "continue-on-error",
+            "shell",
+            "env",
+            "working-directory",
+        ] {
             assert!(step[key].is_null(), "{key} on {step:?}");
         }
     }
@@ -257,7 +286,7 @@ fn runs_clippy_and_the_full_suite_on_macos() {
         .iter()
         .flat_map(|step| step["run"].as_str().unwrap_or_default().lines())
         .map(str::trim)
-        .filter(|command| command.starts_with("cargo "))
+        .filter(|command| !command.is_empty())
         .collect();
     assert_eq!(
         commands,
@@ -265,6 +294,169 @@ fn runs_clippy_and_the_full_suite_on_macos() {
             "cargo clippy --locked --all-targets -- -D warnings",
             "cargo test --locked --no-fail-fast"
         ]
+    );
+}
+
+#[test]
+fn releases_only_a_commit_whose_main_ci_run_passed() {
+    let release = workflow_file("release.yml");
+    let triggers: Vec<&str> = release["on"]
+        .as_mapping()
+        .expect("on")
+        .keys()
+        .map(|key| key.as_str().expect("trigger"))
+        .collect();
+    assert_eq!(triggers, ["release"]);
+    assert_eq!(
+        release["on"]["release"]["types"],
+        serde_yaml_ng::to_value(["published"]).expect("types")
+    );
+    assert_eq!(pairs(&release["permissions"]), [("contents", "read")]);
+    assert!(release["env"].is_null());
+    assert_eq!(release["defaults"]["run"]["shell"].as_str(), Some("bash"));
+    let jobs: Vec<&str> = release["jobs"]
+        .as_mapping()
+        .expect("jobs")
+        .keys()
+        .map(|name| name.as_str().expect("job name"))
+        .collect();
+    assert_eq!(jobs, ["macos", "publish"]);
+    let build = &release["jobs"]["macos"];
+    let publish = &release["jobs"]["publish"];
+    assert!(
+        build["permissions"].is_null(),
+        "build with read-only contents"
+    );
+    assert_eq!(publish["needs"].as_str(), Some("macos"));
+    assert_eq!(publish["runs-on"].as_str(), Some("ubuntu-latest"));
+    assert_eq!(
+        pairs(&publish["permissions"]),
+        [
+            ("contents", "write"),
+            ("actions", "read"),
+            ("checks", "read")
+        ]
+    );
+    let build_steps = steps(&release, "macos");
+    let publish_steps = steps(&release, "publish");
+    for (name, job) in [("macos", build), ("publish", publish)] {
+        for key in ["if", "continue-on-error", "env"] {
+            assert!(job[key].is_null(), "{key} on {name}");
+        }
+    }
+    for step in build_steps.iter().chain(&publish_steps) {
+        for key in ["if", "continue-on-error", "shell", "working-directory"] {
+            assert!(step[key].is_null(), "{key} on {step:?}");
+        }
+        if let Some(action) = step["uses"].as_str() {
+            let (_, sha) = action.split_once('@').expect("pinned action");
+            assert!(
+                sha.len() == 40 && sha.chars().all(|c| c.is_ascii_hexdigit()),
+                "{action}"
+            );
+        }
+    }
+    let checkout = &build_steps[0];
+    assert!(
+        checkout["uses"]
+            .as_str()
+            .is_some_and(|action| action.starts_with("actions/checkout@"))
+    );
+    assert_eq!(checkout["with"]["ref"].as_str(), Some("${{ github.sha }}"));
+    assert!(
+        build_steps
+            .iter()
+            .all(|step| !step["run"].as_str().unwrap_or_default().contains("gh ")),
+        "the build job runs the tagged commit's code, so it never touches the release"
+    );
+    let stored = build_steps.last().expect("artifact upload");
+    assert!(
+        stored["uses"]
+            .as_str()
+            .is_some_and(|action| action.starts_with("actions/upload-artifact@"))
+    );
+    assert_eq!(stored["with"]["name"].as_str(), Some("fleet-macos-arm64"));
+    assert_eq!(
+        stored["with"]["path"].as_str(),
+        Some("${{ runner.temp }}/fleet-macos-arm64.tar.gz")
+    );
+    assert_eq!(stored["with"]["if-no-files-found"].as_str(), Some("error"));
+
+    let kinds: Vec<&str> = publish_steps
+        .iter()
+        .map(|step| {
+            step["uses"]
+                .as_str()
+                .map(|action| action.split('@').next().expect("action"))
+                .or(step["name"].as_str())
+                .expect("step kind")
+        })
+        .collect();
+    assert_eq!(
+        kinds,
+        [
+            "actions/download-artifact",
+            "Wait for the main CI run of the tagged commit",
+            "Attach archive to the release"
+        ],
+        "publish runs no code from the tagged commit and checks CI right before the upload"
+    );
+    assert_eq!(
+        publish_steps[0]["with"]["name"].as_str(),
+        Some("fleet-macos-arm64")
+    );
+    assert_eq!(
+        publish_steps[0]["with"]["path"].as_str(),
+        Some("${{ runner.temp }}/release")
+    );
+    let gate = &publish_steps[1];
+    assert_eq!(pairs(&gate["env"]), [("GH_TOKEN", "${{ github.token }}")]);
+    let lines: Vec<&str> = gate["run"]
+        .as_str()
+        .expect("gate script")
+        .lines()
+        .map(str::trim)
+        .collect();
+    assert_eq!(
+        lines,
+        [
+            "find_run() {",
+            r#"gh run list --repo "$GITHUB_REPOSITORY" --workflow ci.yml --branch main --event push --commit "$GITHUB_SHA" --limit 1 --json databaseId --jq '.[0].databaseId // empty'"#,
+            "}",
+            "for _ in $(seq 10); do",
+            r#"run="$(find_run)""#,
+            r#"[ -n "$run" ] && break"#,
+            "sleep 30",
+            "done",
+            r#"if [ -z "$run" ]; then"#,
+            r#"echo "No CI run on main for $GITHUB_SHA. Release a commit that was the tip of a push to main, once its CI run has started." >&2"#,
+            "exit 1",
+            "fi",
+            r#"gh run watch --repo "$GITHUB_REPOSITORY" "$run" --exit-status --interval 30"#,
+            r#"attempt="$(gh run view --repo "$GITHUB_REPOSITORY" "$run" --json attempt --jq .attempt)""#,
+            r#"verdict="$(gh run view --repo "$GITHUB_REPOSITORY" "$run" --attempt "$attempt" --json conclusion,jobs --jq '"\(.conclusion) \([.jobs[] | select(.name == "macos")][0].conclusion // "missing")"')""#,
+            r#"latest="$(gh run view --repo "$GITHUB_REPOSITORY" "$run" --json attempt --jq .attempt)""#,
+            r#"newest="$(find_run)""#,
+            r#"if [ "$verdict" != "success success" ] || [ "$latest" != "$attempt" ] || [ "$newest" != "$run" ]; then"#,
+            r#"echo "CI run $run attempt $attempt: run and macos job $verdict, latest attempt $latest, newest run $newest. Re-run all jobs of the newest CI run, then of this workflow." >&2"#,
+            "exit 1",
+            "fi",
+        ],
+        "the release gate, line by line"
+    );
+    let upload = &publish_steps[2];
+    assert_eq!(
+        pairs(&upload["env"]),
+        [
+            ("GH_TOKEN", "${{ github.token }}"),
+            ("RELEASE_TAG", "${{ github.event.release.tag_name }}")
+        ]
+    );
+    assert_eq!(
+        upload["run"].as_str(),
+        Some(
+            r#"gh release upload --repo "$GITHUB_REPOSITORY" -- "$RELEASE_TAG" "$RUNNER_TEMP/release/fleet-macos-arm64.tar.gz""#
+        )
     );
 }
 

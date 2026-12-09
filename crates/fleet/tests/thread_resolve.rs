@@ -1032,7 +1032,7 @@ fn refuses_the_owners_call_for_a_bad_param_an_unknown_starting_busy_or_stopping_
         assert!(matches!(error, CallError::Other(_)), "{error:?}");
         assert_eq!(
             error.message(),
-            "thread-resolve takes only id, noReport and reason"
+            "thread-resolve takes only id, noReport, reason and discard"
         );
         let error = t.refused(json!({ "id": "t1", "noReport": "yes" })).await;
         assert!(matches!(error, CallError::Other(_)), "{error:?}");

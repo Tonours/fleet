@@ -778,7 +778,8 @@ mod redact {
 
 mod render {
     use fleet::daemon::slack::blocks::{
-        BUTTON_MAX, EventCard, FALLBACK_MAX, ReadyCard, SECTION_MAX, closed_proposal_message,
+        BUTTON_MAX, EventCard, FALLBACK_MAX, QUESTION_NOTE_MAX, QUESTION_TEXT_MAX, ReadyCard,
+        SECTION_MAX, closed_proposal_message,
         closed_question_message, event_message, gone_message, proposal_message, question_message,
         ready_message, split_text, unknown_message,
     };
@@ -1028,7 +1029,7 @@ mod render {
         assert_eq!((count(&one), count(&two)), (1, 2));
     }
 
-    // it: cuts a 64 KiB question to four sections and points to the CLI
+    // it: cuts a 64 KiB question to the text cap and points to the CLI
     #[test]
     fn cuts_a_huge_question_and_points_to_the_cli() {
         let message = question_message(&question(&"a".repeat(64 * 1024), &["Yes"]), 1);
@@ -1036,16 +1037,126 @@ mod render {
         let blocks = message["blocks"].as_array().unwrap();
         assert!(blocks.len() <= 50);
         let texts = texts(&message);
-        assert_eq!(texts.iter().filter(|text| text.starts_with('a')).count(), 4);
+        let shown: usize = texts
+            .iter()
+            .filter(|text| text.starts_with('a'))
+            .map(|text| text.chars().count())
+            .sum();
+        assert_eq!(shown, QUESTION_TEXT_MAX);
         assert!(texts.iter().any(|text| {
-            text.contains("Cut here: read the full question in `fleet control` or with `fleet context --question q1`.")
+            text.contains("Cut here: read the full question with `fleet context --question q1`.")
         }));
+    }
+
+    fn shown_chars(message: &Value) -> usize {
+        texts(message).iter().map(|text| text.chars().count()).sum()
+    }
+
+    // it: shows a question at the text cap whole and cuts one char above it
+    #[test]
+    fn cuts_a_question_text_one_char_above_the_cap() {
+        let at = question_message(&question(&"a".repeat(QUESTION_TEXT_MAX), &["Yes"]), 1);
+        let above = question_message(&question(&"a".repeat(QUESTION_TEXT_MAX + 1), &["Yes"]), 1);
+        assert!(!all_text(&at).contains("Cut here"));
+        assert!(all_text(&above).contains("Cut here"));
+    }
+
+    // it: keeps a question with every field over its cap under Slack's total text limit
+    #[test]
+    fn bounds_the_whole_question_not_only_its_text() {
+        let mut long = question(&"t".repeat(7000), &["Yes", &"o".repeat(200)]);
+        long.escalation = Some("e".repeat(7000));
+        long.recommended_text = Some("r".repeat(7000));
+        let message = question_message(&long, 1);
+        assert_limits(&message);
+        assert!(shown_chars(&message) < 10_500, "{}", shown_chars(&message));
+        let all = all_text(&message);
+        assert!(all.contains("fleet context --question q1"));
+        assert!(
+            !closed_question_message(&long)
+                .to_string()
+                .contains(&"e".repeat(QUESTION_NOTE_MAX + 1))
+        );
+    }
+
+    // it: shows a note at its cap whole and an invalid one above it with the marker
+    #[test]
+    fn cuts_an_escalation_one_char_above_the_cap() {
+        let mut at = question("short", &["Yes"]);
+        at.escalation = Some("e".repeat(QUESTION_NOTE_MAX));
+        let mut above = at.clone();
+        above.escalation = Some("e".repeat(QUESTION_NOTE_MAX + 1));
+        assert!(!all_text(&question_message(&at, 1)).contains("Cut here"));
+        assert!(all_text(&question_message(&above, 1)).contains("Cut here"));
+    }
+
+    // it: keeps the limits when a cut lands inside a redaction mask
+    #[test]
+    fn keeps_the_limits_when_redaction_meets_a_cut() {
+        let mut long = question(&format!("{} token=x end", "a".repeat(2990)), &["Yes"]);
+        long.escalation = Some(format!("{} token=x", "e".repeat(QUESTION_NOTE_MAX - 6)));
+        let message = question_message(&long, 1);
+        assert_limits(&message);
+        let note = texts(&message)
+            .into_iter()
+            .find(|text| text.starts_with("Why you:"))
+            .unwrap();
+        assert!(
+            note.chars().count() <= "Why you: ".len() + QUESTION_NOTE_MAX,
+            "{}",
+            note.chars().count()
+        );
+    }
+
+    // it: keeps the final part and the buttons within limits when redaction meets a boundary
+    #[test]
+    fn keeps_every_part_and_button_within_limits_after_redaction() {
+        let text = format!("{}étoken=x {}", "a".repeat(2999), "b".repeat(1992));
+        let label = format!("{} token=x", "a".repeat(63));
+        let message = question_message(&question(&text, &[&label]), 1);
+        assert_limits(&message);
+        let body: usize = texts(&message)
+            .iter()
+            .filter(|text| text.starts_with('a') || text.starts_with('b'))
+            .map(|text| text.chars().count())
+            .sum();
+        assert!(body <= QUESTION_TEXT_MAX, "{body}");
+    }
+
+    // it: caps the recommended option's label like its list entry
+    #[test]
+    fn caps_the_recommended_option_label() {
+        let label = "token=x ".repeat(25);
+        let message = question_message(&question("short", &["Yes", label.trim()]), 1);
+        let recommended = texts(&message)
+            .into_iter()
+            .find(|text| text.starts_with("Recommended:"))
+            .unwrap();
+        assert!(
+            recommended.chars().count() <= "Recommended: 2. ".len() + 200,
+            "{}",
+            recommended.chars().count()
+        );
+    }
+
+    // it: cuts a long answer on the closed card
+    #[test]
+    fn cuts_a_long_answer_on_the_closed_card() {
+        let mut closed = question("short", &["Yes"]);
+        closed.status = QuestionStatus::Answered;
+        closed.answer = Some(QuestionAnswer {
+            key: None,
+            text: Some("z".repeat(4096)),
+            at: "t".into(),
+        });
+        let message = closed_question_message(&closed);
+        assert!(!all_text(&message).contains(&"z".repeat(QUESTION_NOTE_MAX + 1)));
     }
 
     // it: never splits inside an emoji and stays within the limits
     #[test]
     fn keeps_emoji_whole_and_within_limits() {
-        let text = "👩‍👩‍👧😀".repeat(1500);
+        let text = "👩‍👩‍👧😀".repeat(800);
         let message = question_message(&question(&text, &[&"😀".repeat(200)]), 1);
         assert_limits(&message);
         let texts = texts(&message);

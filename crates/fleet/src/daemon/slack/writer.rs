@@ -81,7 +81,7 @@ enum Reconciled {
 
 /// What a recorded send of [`Slack::deliver_recorded`] came to.
 pub(super) enum Recorded {
-    Sent(Value),
+    Sent,
     /// The message is already in Slack, from this send or an earlier one.
     Adopted,
     /// An earlier attempt of the same send is still unresolved: nothing was sent.
@@ -114,6 +114,13 @@ pub(super) type Build<'a> = &'a dyn Fn() -> Result<Option<Built>, StorageError>;
 /// the check of an unresolved send reads that thread's replies.
 pub(super) fn notice_item(root: Option<&str>, tag: &str) -> String {
     format!("{}/{tag}", root.unwrap_or_default())
+}
+
+/// A reply has no sender to come back to it: the sweep settles its line. The line of any
+/// other notice is settled by the next attempt of its sender.
+fn is_reply(item: &str) -> bool {
+    item.split_once('/')
+        .is_some_and(|(_, tag)| tag.starts_with("reply:"))
 }
 
 fn threaded(kind: SlackKind) -> bool {
@@ -804,6 +811,11 @@ impl Slack {
                             .is_none_or(|root| message["thread_ts"] == root.as_str())
                 })
             });
+            if kind == SlackKind::Notice && found.is_some() {
+                self.storage.end_slack_sending(kind, item, generation)?;
+                self.checks.borrow_mut().remove(&key);
+                return Ok(Reconciled::Adopted);
+            }
             if let Some(ts) = found.and_then(|message| message["ts"].as_str()) {
                 self.storage.insert_slack_post(&NewSlackPost {
                     channel: sending.channel.clone(),
@@ -814,7 +826,7 @@ impl Slack {
                     generation: generation.to_string(),
                     posted_at: iso_string((self.now)()),
                 })?;
-                if matches!(kind, SlackKind::Review | SlackKind::Notice) {
+                if kind == SlackKind::Review {
                     let at = iso_string((self.now)());
                     self.storage
                         .slack_mark_rendered(&sending.channel, ts, 0, &at, Some(&at))?;
@@ -927,6 +939,9 @@ impl Slack {
         item: &str,
         generation: &str,
     ) -> Result<(), StorageError> {
+        if kind == SlackKind::Notice && !is_reply(item) {
+            return Ok(());
+        }
         let Some(sending) = self.storage.slack_sending(kind, item, generation)? else {
             return Ok(());
         };
@@ -1114,10 +1129,6 @@ impl Slack {
         mut body: Value,
     ) -> Result<Recorded, StorageError> {
         let kind = SlackKind::Notice;
-        if self.storage.slack_post_of(kind, item, "")?.is_some() {
-            self.storage.end_slack_sending(kind, item, "")?;
-            return Ok(Recorded::Adopted);
-        }
         if let Some(sending) = self.storage.slack_sending(kind, item, "")? {
             match self.reconcile(kind, item, None, "", &sending).await? {
                 Reconciled::Adopted => {
@@ -1148,10 +1159,10 @@ impl Slack {
         };
         let floor = self.storage.last_slack_post_ts(channel)?;
         Ok(match self.deliver_with(&build, false).await? {
-            Delivery::Sent { response, .. } => {
+            Delivery::Sent { .. } => {
                 self.storage.end_slack_sending(kind, item, "")?;
                 self.drop_check(kind, item, "");
-                Recorded::Sent(response)
+                Recorded::Sent
             }
             Delivery::Failed(error) => {
                 if ambiguous(&error) {
@@ -1300,7 +1311,7 @@ impl Slack {
                 let item = notice_item(root, &tag);
                 matches!(
                     self.deliver_recorded(&item, target, body).await?,
-                    Recorded::Sent(_) | Recorded::Adopted
+                    Recorded::Sent | Recorded::Adopted
                 )
             };
             if !sent {
@@ -1596,7 +1607,7 @@ impl Slack {
     }
 }
 
-fn ambiguous(error: &SlackError) -> bool {
+pub(super) fn ambiguous(error: &SlackError) -> bool {
     match error {
         SlackError::Transient(_) => true,
         SlackError::Other(code) => code == "internal_error" || code == "fatal_error",

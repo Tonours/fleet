@@ -2057,13 +2057,8 @@ fn an_ambiguous_reply_is_adopted_from_its_thread_and_not_reposted() {
         rig.wait_check();
         rig.sweep().await;
         assert_eq!(rig.sent("chat.postMessage").len(), 1);
-        let post = rig
-            .storage
-            .slack_post_of(SlackKind::Notice, &item, "")
-            .expect("read")
-            .expect("adopted");
-        assert_eq!(post.ts, "6.1");
         assert!(rig.storage.slack_sending_keys().unwrap().is_empty());
+        assert!(rig.log().contains("reply lost for 5.5"));
     });
 }
 
@@ -5373,6 +5368,32 @@ mod fixed_notice {
             rig.sweep().await;
             assert_eq!(thread_replies(&rig), 1);
             assert_eq!(state(&rig).0, "sent");
+            rig.slack.stop().await;
+        });
+    }
+
+    // it: an ambiguous refusal in the announcement thread is held, never turned into a DM
+    #[test]
+    fn an_ambiguous_thread_error_does_not_fall_back_to_the_dm() {
+        run(async {
+            let rig = rig_with(SlackConfig {
+                tech_pr_channel: Some(CHANNEL.into()),
+                users: users(&[("alice", "U0ALICE")]),
+                ..base_config()
+            });
+            announced(&rig);
+            due(&rig, None);
+            rig.queue(
+                "chat.postMessage",
+                r#"{"ok":false,"error":"internal_error"}"#,
+                "200 ",
+            );
+            rig.sweep().await;
+            assert_eq!(thread_replies(&rig), 1);
+            assert!(dms(&rig).is_empty());
+            assert!(rig.sent("conversations.open").is_empty());
+            assert_eq!(state(&rig).0, "due");
+            pending_dm(&rig);
             rig.slack.stop().await;
         });
     }

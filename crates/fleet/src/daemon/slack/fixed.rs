@@ -2,7 +2,7 @@
 //! announcement in `tech_pr_channel`, else a DM. The text is `slack.fixed_notice_text`.
 use super::Slack;
 use super::api::SlackError;
-use super::writer::{Built, Delivery, Recorded, notice_item};
+use super::writer::{Built, Delivery, Recorded, ambiguous, notice_item};
 use crate::storage::db::{FixedNotice, ReviewerSlack, StorageError};
 use crate::time::iso_string;
 use serde_json::{Value, json};
@@ -26,8 +26,9 @@ fn failed(error: &SlackError) -> Outcome {
 
 fn recorded(route: &'static str, sent: Recorded) -> Outcome {
     match sent {
-        Recorded::Sent(_) | Recorded::Adopted => Outcome::Sent(route),
+        Recorded::Sent | Recorded::Adopted => Outcome::Sent(route),
         Recorded::Pending => Outcome::Retry,
+        Recorded::Failed(error) if ambiguous(&error) => Outcome::Retry,
         Recorded::Failed(error) => failed(&error),
     }
 }

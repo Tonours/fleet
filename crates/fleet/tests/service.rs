@@ -38,20 +38,22 @@ use tempfile::TempDir;
 const LAUNCHCTL: &str = r#"#!/bin/sh
 d=$(dirname "$0")
 printf '%s\n' "$*" >> "$d/launchctl.calls"
+case "$1" in print|bootout) t=$2 ;; bootstrap) t=$3 ;; *) t= ;; esac
+case "$t" in *.watchdog|*.watchdog.plist) l="$d/loaded-watchdog" ;; *) l="$d/loaded" ;; esac
 case "$1" in
 print)
 	if [ -f "$d/fail-print" ]; then echo 'Bad request.' >&2; exit 1; fi
-	[ -f "$d/loaded" ] || { echo 'Could not find service' >&2; exit 113; }
-	printf 'gui/501/x = {\n\tstate = running\n\tpid = %s\n\t\tpid = 1\n}\n' "$(cat "$d/loaded")"
+	[ -f "$l" ] || { echo 'Could not find service' >&2; exit 113; }
+	printf 'gui/501/x = {\n\tstate = running\n\tpid = %s\n\t\tpid = 1\n}\n' "$(cat "$l")"
 	;;
 bootout)
-	[ -f "$d/sticky" ] || rm -f "$d/loaded"
+	[ -f "$d/sticky" ] || rm -f "$l"
 	if [ -f "$d/fail-bootout" ]; then echo 'Boot-out failed: 5: Input/output error' >&2; exit 5; fi
 	;;
 bootstrap)
 	if [ -f "$d/fail-bootstrap" ]; then echo "bootstrap failed: 5: Input/output error" >&2; exit 5; fi
 	if [ -f "$d/fail-bootstrap-after-load-for" ] && grep -Fq "$(cat "$d/fail-bootstrap-after-load-for")" "$3"; then
-		printf 1 > "$d/loaded"
+		printf 1 > "$l"
 		: > "$d/sticky"
 		: > "$d/fail-bootout"
 		echo "bootstrap failed after registration" >&2
@@ -64,7 +66,7 @@ bootstrap)
 		echo "bootstrap failed for the previous agent" >&2
 		exit 5
 	fi
-	if [ -f "$d/bootstrap-pid" ]; then cat "$d/bootstrap-pid" > "$d/loaded"; else printf 1 > "$d/loaded"; fi
+	if [ -f "$d/bootstrap-pid" ]; then cat "$d/bootstrap-pid" > "$l"; else printf 1 > "$l"; fi
 	if [ -f "$d/fail-bootout-after-bootstrap" ]; then
 		: > "$d/sticky"
 		: > "$d/fail-bootout"
@@ -2967,5 +2969,163 @@ fn sets_up_fresh_machine_with_hc_alone_and_no_node() {
         assert_eq!(config.binaries.node, None);
         assert_eq!(config.binaries.herdr, None);
         assert_eq!(config.binaries.hc, Some(text(&m.bin.join("hc"))));
+    });
+}
+
+fn watchdog_label() -> String {
+    format!("{LABEL}.watchdog")
+}
+
+fn watchdog_plist(m: &Machine) -> PathBuf {
+    m.home
+        .join("Library")
+        .join("LaunchAgents")
+        .join(format!("{}.plist", watchdog_label()))
+}
+
+/// A linked root whose `bin/` holds the executables the jobs run.
+fn root_with_binaries(m: &Machine, name: &str) -> PathBuf {
+    let root = m.root.path().join(name);
+    executable(&root.join("bin"), "fleet", "");
+    executable(&root.join("bin"), "fleet-daemon", "");
+    root
+}
+
+/// Sets `[superagent.watchdog] enabled` in the config `setup` wrote.
+fn set_watchdog(m: &Machine, enabled: bool) {
+    let toml = m.options.config_dir.join("fleet.toml");
+    let current = read(&toml);
+    let kept = current
+        .split("[superagent.watchdog]")
+        .next()
+        .expect("config before the watchdog table");
+    let body = format!("{kept}\n[superagent.watchdog]\nenabled = {enabled}\n");
+    fs::write(&toml, body).expect("write config");
+}
+
+fn watchdog_calls(m: &Machine) -> Vec<String> {
+    m.calls()
+        .into_iter()
+        .filter(|call| call.contains(".watchdog") && !call.starts_with("print"))
+        .collect()
+}
+
+#[test]
+fn activate_installs_the_watchdog_job_when_it_is_enabled_and_not_when_it_is_not() {
+    run(async {
+        let mut m = default_machine();
+        m.options.root = root_with_binaries(&m, "root-a");
+        activate(&m.options, true).await.expect("activate");
+        assert!(!watchdog_plist(&m).exists());
+        assert!(watchdog_calls(&m).is_empty());
+        set_watchdog(&m, true);
+        activate(&m.options, false).await.expect("activate");
+        let plist = read(&watchdog_plist(&m));
+        let binary = m.options.root.join("bin").join("fleet");
+        let program = format!(
+            "<string>{}</string><string>watchdog</string>",
+            text(&binary)
+        );
+        assert!(plist.contains(&program));
+        let label = format!("<key>Label</key><string>{}</string>", watchdog_label());
+        assert!(plist.contains(&label));
+        assert!(plist.contains("watchdog.log</string>"));
+        let bootstrap = format!("bootstrap gui/501 {}", text(&watchdog_plist(&m)));
+        assert_eq!(watchdog_calls(&m), [bootstrap]);
+        assert!(m.tools.join("loaded-watchdog").exists());
+    });
+}
+
+#[test]
+fn activate_restarts_the_watchdog_only_when_its_definition_changed_or_on_setup() {
+    run(async {
+        let mut m = default_machine();
+        m.options.root = root_with_binaries(&m, "root-a");
+        activate(&m.options, true).await.expect("activate");
+        set_watchdog(&m, true);
+        activate(&m.options, false).await.expect("install");
+        let installed = watchdog_calls(&m).len();
+        activate(&m.options, false).await.expect("unchanged");
+        assert_eq!(watchdog_calls(&m).len(), installed);
+        activate(&m.options, true).await.expect("setup restarts it");
+        let calls = watchdog_calls(&m);
+        assert_eq!(calls.len(), installed + 2);
+        assert!(calls[installed].starts_with("bootout "));
+        assert!(calls[installed + 1].starts_with("bootstrap "));
+        m.options.root = root_with_binaries(&m, "root-b");
+        activate(&m.options, false).await.expect("new root");
+        let moved = watchdog_calls(&m);
+        assert_eq!(moved.len(), installed + 4);
+        assert!(read(&watchdog_plist(&m)).contains("root-b/bin/fleet</string>"));
+    });
+}
+
+#[test]
+fn activate_removes_the_watchdog_job_once_it_is_disabled() {
+    run(async {
+        let mut m = default_machine();
+        m.options.root = root_with_binaries(&m, "root-a");
+        activate(&m.options, true).await.expect("activate");
+        set_watchdog(&m, true);
+        activate(&m.options, false).await.expect("install");
+        set_watchdog(&m, false);
+        activate(&m.options, false).await.expect("disable");
+        assert!(!watchdog_plist(&m).exists());
+        assert!(!m.tools.join("loaded-watchdog").exists());
+        assert!(m.tools.join("loaded").exists(), "the daemon stays loaded");
+        let last = watchdog_calls(&m).pop().expect("a watchdog call");
+        assert!(last.starts_with("bootout "), "{last}");
+    });
+}
+
+#[test]
+fn a_watchdog_that_cannot_start_leaves_the_daemon_running_and_no_new_plist() {
+    run(async {
+        let mut m = default_machine();
+        m.options.root = root_with_binaries(&m, "root-a");
+        activate(&m.options, true).await.expect("activate");
+        set_watchdog(&m, true);
+        m.flag("fail-bootstrap-for", "<string>watchdog</string>");
+        let failure = err_of(activate(&m.options, false).await);
+        let started = failure.contains("the watchdog job did not start");
+        assert!(started, "{failure}");
+        assert!(!watchdog_plist(&m).exists());
+        assert!(m.tools.join("loaded").exists());
+        m.unflag("fail-bootstrap-for");
+        let retry = activate(&m.options, false).await;
+        retry.expect("retry installs it");
+        assert!(watchdog_plist(&m).exists());
+    });
+}
+
+#[test]
+fn an_enabled_watchdog_without_its_binary_is_refused_before_any_write() {
+    run(async {
+        let mut m = default_machine();
+        m.options.root = root_with_binaries(&m, "root-a");
+        activate(&m.options, true).await.expect("activate");
+        set_watchdog(&m, true);
+        fs::remove_file(m.options.root.join("bin").join("fleet")).expect("remove");
+        let failure = err_of(activate(&m.options, false).await);
+        assert!(failure.contains("is not executable"), "{failure}");
+        assert!(!watchdog_plist(&m).exists());
+        assert!(watchdog_calls(&m).is_empty());
+    });
+}
+
+#[test]
+fn remove_also_removes_the_watchdog_job() {
+    run(async {
+        let mut m = default_machine();
+        m.options.root = root_with_binaries(&m, "root-a");
+        activate(&m.options, true).await.expect("activate");
+        set_watchdog(&m, true);
+        activate(&m.options, false).await.expect("install");
+        remove(&m.options).await.expect("remove");
+        assert!(!m.plist.exists());
+        assert!(!watchdog_plist(&m).exists());
+        assert!(!m.tools.join("loaded-watchdog").exists());
+        activate(&m.options, false).await.expect("activate again");
+        assert!(!watchdog_plist(&m).exists(), "no daemon, so no watchdog");
     });
 }

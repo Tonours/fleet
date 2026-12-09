@@ -18,7 +18,8 @@ use super::herdr_pack::{ModBackup, install_mod, installed};
 pub use super::herdr_pack::{detect, update};
 pub(crate) use super::launchd::printed_pid;
 use super::launchd::{
-    ActivationRollback, RollbackStatus, due, installed_plist, setup_agent, uses_daemon,
+    ActivationRollback, RollbackStatus, due, installed_plist, setup_agent, sync_watchdog,
+    uses_daemon,
 };
 pub use super::launchd::{PlistInput, remove, render_plist, setup};
 use crate::client::{ClientError, request};
@@ -910,7 +911,7 @@ pub async fn activate(options: &ServiceOptions, force: bool) -> Outcome<()> {
     }
     if setup_due {
         let mut next = options.clone();
-        next.root = real;
+        next.root = real.clone();
         if let Err(failure) = setup_agent(&next, Some(&mut rollback)).await {
             if failure.rollback != RollbackStatus::StopPending {
                 rollback_activation_files(
@@ -926,7 +927,7 @@ pub async fn activate(options: &ServiceOptions, force: bool) -> Outcome<()> {
     if apps.exists() {
         prune(options, &apps, &keep)?;
     }
-    Ok(())
+    sync_watchdog(options, &real, force).await
 }
 
 /// Whether this root is the clone `scripts/install` manages: `<data dir>/source`.

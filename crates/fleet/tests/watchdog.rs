@@ -175,11 +175,14 @@ fn launchd_definition_is_optional_escaped_and_restart_uses_only_fixed_arguments(
         assert!(received.ends_with("/com.tonours.fleet\n"));
         assert!(!received.contains("-k"));
         let xml = plist(
+            "com.tonours.fleet.watchdog",
             std::path::Path::new("/tmp/a&b/fleet-watchdog"),
             std::path::Path::new("/tmp/config"),
             std::path::Path::new("/tmp/data"),
             std::path::Path::new("/tmp/l&gs/watchdog.log"),
+            Some("/opt/a&b/bin:/usr/bin"),
         );
+        assert!(xml.contains("<key>PATH</key><string>/opt/a&amp;b/bin:/usr/bin</string>"));
         assert!(xml.contains("a&amp;b"));
         for key in ["StandardOutPath", "StandardErrorPath"] {
             assert!(xml.contains(&format!(

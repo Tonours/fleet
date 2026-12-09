@@ -2462,6 +2462,9 @@ pub async fn start_daemon(options: DaemonOptions) -> Result<Daemon, StartupError
                 let jobs = Rc::clone(&jobs);
                 let starts = Rc::clone(&starts);
                 async move {
+                    // A late scan may hide a session: refuse (retryable)
+                    // rather than answer it with the reduced view.
+                    ctx.refuse_if_late_and_unknown()?;
                     if super::coordination_context::memory_requested(params.as_ref())? {
                         return asks.memory(&(ctx.caller)());
                     }

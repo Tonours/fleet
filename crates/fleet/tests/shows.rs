@@ -641,6 +641,17 @@ fn denies_ci_and_pr_polling_and_lets_every_other_command_run() {
         ("Bash", "fleet approve p1"),
         ("Monitor", "tail -f /tmp/build.log"),
         ("Read", "gh run watch"),
+        ("Bash", "gh run watch 123 --exit-status"),
+        ("Bash", "gh run list -L 1"),
+        ("Bash", "gh pr checks 12 --json bucket"),
+        ("Bash", "sleep 300 && curl https://example.test/health"),
+        ("Bash", "gh pr view 12; sleep 2; cargo test"),
+        ("Bash", "while true; do gh run list -L 1; sleep 60; done"),
+        (
+            "Bash",
+            "until curl -sf https://example.test; do sleep 5; done",
+        ),
+        ("Monitor", "gh run watch 123"),
     ] {
         assert_eq!(
             hook_reply(&tool(name, command), None),
@@ -651,14 +662,18 @@ fn denies_ci_and_pr_polling_and_lets_every_other_command_run() {
     for (name, command) in [
         ("Bash", "gh pr checks 12 --watch"),
         ("Bash", "gh pr checks --watch --interval 30"),
-        ("Bash", "gh run watch 123 --exit-status"),
+        ("Bash", "sleep 300 && gh pr checks 12"),
+        ("Bash", "sleep 60; gh pr view 12 --json state"),
+        ("Bash", "watch -n 30 gh pr checks 12"),
         (
             "Bash",
             "until gh pr checks 12 | grep -q pass; do sleep 30; done",
         ),
-        ("Bash", "while true; do gh run list -L 1; sleep 60; done"),
+        (
+            "Bash",
+            "while true; do gh pr view 12 --json state; sleep 60; done",
+        ),
         ("Monitor", "gh pr checks 12 --json bucket"),
-        ("CronCreate", ""),
     ] {
         let reply =
             hook_reply(&tool(name, command), None).unwrap_or_else(|| panic!("{name}: {command}"));
@@ -676,6 +691,27 @@ fn denies_ci_and_pr_polling_and_lets_every_other_command_run() {
     }
     assert_eq!(hook_reply("not json", None), None);
     assert_eq!(hook_reply("{}", None), None);
+}
+
+#[test]
+fn denies_a_scheduled_pr_check_and_lets_any_other_schedule_run() {
+    let cron = |prompt: &str| {
+        json!({ "tool_name": "CronCreate", "tool_input": { "prompt": prompt } }).to_string()
+    };
+    for prompt in [
+        "check CI on the PR every 5 minutes",
+        "run gh pr checks 12 and report",
+    ] {
+        let reply = hook_reply(&cron(prompt), None).unwrap_or_else(|| panic!("{prompt}"));
+        assert!(reply.contains("fleet wakes this session"), "{prompt}");
+    }
+    for prompt in ["remind me to stand up", "tail the deploy log every minute"] {
+        assert_eq!(hook_reply(&cron(prompt), None), None, "{prompt}");
+    }
+    assert_eq!(
+        hook_reply(&json!({ "tool_name": "CronCreate" }).to_string(), None),
+        None
+    );
 }
 
 // it: the fleet-guard Pi extension blocks a call when its `fleet hook` cannot run, and looks at bash calls only, or every call under an allow list

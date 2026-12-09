@@ -50,13 +50,23 @@ pub const CHIEF_LINEAR_READS: [&str; 5] = [
     "get_document",
 ];
 
-static WATCH: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"\bgh\s+(pr\s+checks\b[^|;&\n]*--watch|run\s+watch)\b").expect("valid pattern")
-});
+static WATCH: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"\bgh\s+pr\s+checks\b[^|;&\n]*--watch\b").expect("valid pattern"));
 static LOOP: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"\b(until|while)\b").expect("valid pattern"));
-static GH: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\bgh\b").expect("valid pattern"));
+static PR_POLL: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"\bgh\s+pr\s+(checks|view|status)\b").expect("valid pattern"));
 static SLEEP: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\bsleep\b").expect("valid pattern"));
+static SLEEP_THEN_POLL: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"\bsleep\b[^|\n]*?(&&|;)\s*gh\s+pr\s+(checks|view|status)\b")
+        .expect("valid pattern")
+});
+static WATCH_POLL: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"\bwatch\b[^|;&\n]*\bgh\s+pr\s+(checks|view|status)\b").expect("valid pattern")
+});
+static SCHEDULED_PR: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"\bgh\s+pr\b|\b(PR|CI)\b|(?i:pull request)").expect("valid pattern")
+});
 
 pub fn shown(line: String) -> Option<String> {
     (line.chars().count() <= MAX_SHOWN
@@ -385,7 +395,7 @@ pub fn chief_rules() -> Vec<String> {
 }
 
 /// The `fleet hook` reply to a `PreToolUse` input: a deny for a session that
-/// would poll CI or a PR, or, under an `allow` list, for a tool the list does
+/// would poll the PR or its checks, which fleet wakes it for, or, under an `allow` list, for a tool the list does
 /// not allow; none lets the tool run.
 pub fn hook_reply(input: &str, allow: Option<&[String]>) -> Option<String> {
     hook_refusal(input, allow).map(|refusal| refusal.reply)
@@ -452,16 +462,18 @@ pub fn hook_refusal(input: &str, allow: Option<&[String]>) -> Option<HookRefusal
         _ => Vec::new(),
     };
     let polls = match tool {
-        "CronCreate" => true,
-        "Monitor" => GH.is_match(command),
+        "CronCreate" => SCHEDULED_PR.is_match(&input["tool_input"].to_string()),
+        "Monitor" => PR_POLL.is_match(command) || WATCH.is_match(command),
         "Bash" => {
             WATCH.is_match(command)
-                || (LOOP.is_match(command) && GH.is_match(command) && SLEEP.is_match(command))
+                || WATCH_POLL.is_match(command)
+                || SLEEP_THEN_POLL.is_match(command)
+                || (LOOP.is_match(command) && PR_POLL.is_match(command) && SLEEP.is_match(command))
         }
         _ => false,
     };
     let (rule, reason) = if polls {
-        (RULE_ANTI_POLL, "fleet: do not poll CI or the PR; end your turn: fleet wakes this session when checks finish, a review lands or the PR changes".to_string())
+        (RULE_ANTI_POLL, "fleet: do not poll CI or the PR; end your turn: fleet wakes this session when checks finish, a review lands or the PR changes. Waits on anything else (a deploy, a run unrelated to this PR) are not refused".to_string())
     } else {
         match allow {
             Some(allow) if !allowed(allow, tool, command, &paths) => (

@@ -1016,7 +1016,11 @@ fn evaluated_event_tick(agent: &str) -> Evaluated {
             })
         };
         ticks.evaluate().expect("evaluate");
-        let outcome = storage.last_tick(agent).expect("read").expect("tick").outcome;
+        let outcome = storage
+            .last_tick(agent)
+            .expect("read")
+            .expect("tick")
+            .outcome;
         let log = lines.borrow().join("\n");
         let event = storage.event(&red).expect("read").expect("event");
         let status = SpecialistStart::for_event(&event, Some(&id), agent, &[])

@@ -20,6 +20,7 @@ use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
 use std::path::Path;
+use std::sync::Mutex;
 
 /// Staged file contents keyed by `agents/x.md`-style names; `None` deletes.
 pub type Overlay = HashMap<String, Option<String>>;
@@ -144,6 +145,19 @@ fn list_dir(dir: &Path, subdir: &str, errors: &mut Vec<String>) -> Vec<String> {
     }
 }
 
+/// Logs a stray entry (editor backup, `Thumbs.db`, a folder) once per process:
+/// the watchdog reloads the configuration every interval.
+fn skip_stray(path: &Path, file: &str) {
+    static SEEN: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
+    let first = SEEN
+        .lock()
+        .map(|mut seen| seen.insert(path.to_string_lossy().into_owned()))
+        .unwrap_or(false);
+    if first {
+        eprintln!("fleet: config: skipping {file}: not a Markdown file");
+    }
+}
+
 fn read_markdown_dir(
     config_dir: &Path,
     subdir: &str,
@@ -171,10 +185,23 @@ fn read_markdown_dir(
         let file = format!("{subdir}/{entry}");
         let path = dir.join(&entry);
         let staged = overlay.contains_key(&file);
-        let is_file = if staged {
-            true
-        } else {
-            match fs::metadata(&path) {
+        let refuse = |errors: &mut Vec<String>| {
+            errors.push(format!(
+                "{file}: only Markdown files (*.md) are allowed here"
+            ));
+        };
+        // `.MD` is a mistake worth refusing; any other suffix is a stray.
+        let markdown = entry.ends_with(".md");
+        if !markdown && entry.to_ascii_lowercase().ends_with(".md") {
+            refuse(errors);
+            continue;
+        }
+        if !markdown && !staged {
+            skip_stray(&path, &file);
+            continue;
+        }
+        let is_file = staged
+            || match fs::metadata(&path) {
                 Ok(metadata) => metadata.is_file(),
                 Err(error) => {
                     errors.push(format!(
@@ -183,16 +210,12 @@ fn read_markdown_dir(
                     ));
                     continue;
                 }
-            }
-        };
+            };
         let Some(name) = entry.strip_suffix(".md").filter(|_| is_file) else {
             if staged {
-                errors.push(format!(
-                    "{file}: only Markdown files (*.md) are allowed here"
-                ));
+                refuse(errors);
             } else {
-                // A stray on disk (editor backup, `Thumbs.db`, a folder) is not config.
-                eprintln!("fleet: config: skipping {file}: not a Markdown file");
+                skip_stray(&path, &file);
             }
             continue;
         };

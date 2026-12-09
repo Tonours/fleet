@@ -1049,6 +1049,11 @@ fn skips_stray_non_markdown_entries_and_refuses_a_malformed_markdown_file() {
     fs::create_dir(config_dir.join("agents").join("old.md")).unwrap();
     let config = loaded(load_config_dir(&config_dir));
     assert_eq!(config.agents.len(), 1);
+    std::os::unix::fs::symlink("gone", config_dir.join("agents").join("dangling.txt")).unwrap();
+    assert_eq!(loaded(load_config_dir(&config_dir)).agents.len(), 1);
+    fs::write(config_dir.join("agents").join("calc.MD"), "x").unwrap();
+    expect_refused(&config_dir, &["agents/calc.MD: only Markdown files"]);
+    fs::remove_file(config_dir.join("agents").join("calc.MD")).unwrap();
     fs::write(config_dir.join("agents").join("broken.md"), "no frontmatter").unwrap();
     expect_refused(&config_dir, &["agents/broken.md: must start with a --- line"]);
 }

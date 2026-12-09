@@ -53,7 +53,7 @@ The chief acts as you. It reads `fleet context`, asks agents, starts threads, re
 
 A project is a file, `projects/<slug>.md`: a goal, a folder, its repositories, the harness its threads run on and their wake rules. The body is the instructions every thread gets. Two optional keys pick profiles: `relay` makes its code threads plan on one profile and implement on another ([a project relay](threads.md#a-project-relay)), and `followUpProfile` runs PR follow-up sessions on a named profile ([a PR follow-up profile](threads.md#a-pr-follow-up-profile)).
 
-A thread carries one task in its own git worktree, on a branch `fleet/<id>-<slug>` (or a name you pick), in its own pane. It commits, pushes its own branch without asking, and opens its PR. It never merges. It never polls its PR or CI either: a `fleet hook` denies `gh pr checks --watch`, `gh run watch` and the like in Claude panes, and its `fleet-guard` extension does the same in Pi panes; fleet wakes the thread instead.
+A thread carries one task in its own git worktree, on a branch `fleet/<id>-<slug>` (or a name you pick), in its own pane. It commits, pushes its own branch without asking, and opens its PR. It never merges. It never polls its PR or CI either: a `fleet hook` denies `gh pr checks --watch` and the like in Claude panes, and its `fleet-guard` extension does the same in Pi panes; fleet wakes the thread instead.
 
 With `gh` configured, the daemon follows the thread's PR:
 

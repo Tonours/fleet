@@ -58,14 +58,14 @@ static PR_POLL: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"\bgh\s+pr\s+(checks|view|status)\b").expect("valid pattern"));
 static SLEEP: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\bsleep\b").expect("valid pattern"));
 static SLEEP_THEN_POLL: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"\bsleep\b[^|\n]*?(&&|;)\s*gh\s+pr\s+(checks|view|status)\b")
+    Regex::new(r"\bsleep\b[^|]*?(&&|\|\||;|\n)\s*gh\s+pr\s+(checks|view|status)\b")
         .expect("valid pattern")
 });
 static WATCH_POLL: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"\bwatch\b[^|;&\n]*\bgh\s+pr\s+(checks|view|status)\b").expect("valid pattern")
 });
 static SCHEDULED_PR: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"\bgh\s+pr\b|\b(PR|CI)\b|(?i:pull request)").expect("valid pattern")
+    Regex::new(r"(?i)\bgh\s+pr\b|\b(pr|ci)\b|pull request").expect("valid pattern")
 });
 
 pub fn shown(line: String) -> Option<String> {

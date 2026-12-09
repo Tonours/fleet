@@ -664,6 +664,7 @@ fn denies_ci_and_pr_polling_and_lets_every_other_command_run() {
         ("Bash", "gh pr checks --watch --interval 30"),
         ("Bash", "sleep 300 && gh pr checks 12"),
         ("Bash", "sleep 60; gh pr view 12 --json state"),
+        ("Bash", "sleep 300\ngh pr checks 12"),
         ("Bash", "watch -n 30 gh pr checks 12"),
         (
             "Bash",
@@ -700,6 +701,7 @@ fn denies_a_scheduled_pr_check_and_lets_any_other_schedule_run() {
     };
     for prompt in [
         "check CI on the PR every 5 minutes",
+        "check ci on pr 12 every 5 min",
         "run gh pr checks 12 and report",
     ] {
         let reply = hook_reply(&cron(prompt), None).unwrap_or_else(|| panic!("{prompt}"));

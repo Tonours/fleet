@@ -84,7 +84,7 @@ pub(super) fn render(
         lines.push("The fleet daemon started this session for one task only.".into());
         if thread.branch.is_some() {
             lines.push("Commit on this branch and push it without asking. Open its PR when the work is ready for review. Never merge the PR. To bring an open PR up to date, merge its base branch into this branch; never rebase it, since the force-push drops the PR's approvals. Ask with `fleet question` before a push to another branch, or before a force-push, saying it drops the PR's approvals; a force-push the owner asked for in this pane needs no question: use `git push --force-with-lease` on this branch only.".into());
-            lines.push("Do not watch the PR or its CI (`gh pr checks --watch`, `gh run watch`, `sleep` or `until` loops, Monitor, a background command you wait on): end your turn after you push. Fleet wakes you here on failed checks, on green checks of a draft PR and on reviews.".into());
+            lines.push("Do not watch the PR or its CI (`gh pr checks --watch`, `sleep` or `until` loops on them, Monitor, a background command you wait on): end your turn after you push. Fleet wakes you here on failed checks, on green checks of a draft PR and on reviews.".into());
             lines.push("`$FLEET_THREAD` is this thread's id: suffix with it a test database or any resource two threads must not share.".into());
         }
         if let Some(setup) = setup {

@@ -1321,6 +1321,9 @@ pub struct Exchange {
     mark: RefCell<Option<(String, String)>>,
     last_failure: RefCell<Option<String>>,
     diverged_noted: RefCell<Option<String>>,
+    /// Terminal tail and resume note of a relaunch whose old pane has ended
+    /// but whose new pane has not started yet, kept for the next `begin`.
+    pending_relaunch: RefCell<Option<PendingRelaunch>>,
     inflight: RefCell<Option<Done>>,
     background: RefCell<Vec<Done>>,
     timer: RefCell<Option<JoinHandle<()>>>,
@@ -1329,6 +1332,13 @@ pub struct Exchange {
     turning: Cell<bool>,
     /// Finished by `stop`, which ends the wait of a running turn.
     halt: Done,
+}
+
+/// What a relaunch carries into the pane that replaces the ended one.
+#[derive(Clone)]
+struct PendingRelaunch {
+    tail: String,
+    resume: String,
 }
 
 /// The turn flag, cleared when the turn ends or is dropped.
@@ -1390,6 +1400,7 @@ pub fn create_exchange(deps: ExchangeDeps) -> Rc<Exchange> {
         mark: RefCell::new(None),
         last_failure: RefCell::new(None),
         diverged_noted: RefCell::new(None),
+        pending_relaunch: RefCell::new(None),
         inflight: RefCell::new(None),
         background: RefCell::new(Vec::new()),
         timer: RefCell::new(None),
@@ -1602,6 +1613,9 @@ impl Exchange {
         tail: Option<&str>,
         resume: Option<&str>,
     ) -> CallResult<FreshResult> {
+        let pending = self.pending_relaunch.borrow().clone();
+        let tail = tail.or(pending.as_ref().map(|relaunch| relaunch.tail.as_str()));
+        let resume = resume.or(pending.as_ref().map(|relaunch| relaunch.resume.as_str()));
         for session in self.open_exchange_sessions()? {
             if self.panes.owns_runtime(session.runtime.as_deref()) {
                 return Err(CallError::other("the exchange is already open"));
@@ -1661,6 +1675,7 @@ impl Exchange {
             PaneStartResult::Started { session_id } => (session_id, false),
             PaneStartResult::Blocked { session_id } => (session_id, true),
         };
+        self.pending_relaunch.borrow_mut().take();
         self.track(&session, Some(self.clock()));
         self.rename_tab(&session).await?;
         if blocked {
@@ -1783,6 +1798,10 @@ impl Exchange {
             None
         };
         if let Some((why, note)) = relaunch {
+            *self.pending_relaunch.borrow_mut() = Some(PendingRelaunch {
+                tail: tail.clone(),
+                resume: resume.unwrap_or(note).to_string(),
+            });
             self.panes.end(session.to_string()).await?;
             self.log(&format!("{label} {session} ends: {why}"));
             return self

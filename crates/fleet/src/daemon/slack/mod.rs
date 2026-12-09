@@ -2,6 +2,7 @@
 
 pub mod api;
 pub mod blocks;
+mod catchup;
 mod chief;
 mod fixed;
 mod followup;

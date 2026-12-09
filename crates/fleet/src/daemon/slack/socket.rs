@@ -165,6 +165,13 @@ impl Slack {
                 Some("hello") => {
                     backoff.set(FIRST_BACKOFF_S);
                     self.set_status(SlackStatus::Connected);
+                    let this = Rc::clone(self);
+                    let mark = self.catch_up_mark();
+                    self.incoming
+                        .borrow_mut()
+                        .push(tokio::task::spawn_local(async move {
+                            this.catch_up_from(mark).await
+                        }));
                 }
                 Some("disconnect") => break SlackReason::SlackAsked,
                 _ => {}

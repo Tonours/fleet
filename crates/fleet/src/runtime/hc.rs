@@ -55,13 +55,11 @@ pub fn hc_tested_range() -> String {
 
 /// A version inside the accepted 0.1 series but newer than the newest tested one.
 pub fn hc_newer_than_tested(version: &str) -> bool {
-    HC_TESTED
-        .captures(version)
-        .is_some_and(|found| {
-            found[1]
-                .parse::<u64>()
-                .map_or(true, |patch| patch > HC_NEWEST_TESTED_PATCH)
-        })
+    HC_TESTED.captures(version).is_some_and(|found| {
+        found[1]
+            .parse::<u64>()
+            .map_or(true, |patch| patch > HC_NEWEST_TESTED_PATCH)
+    })
 }
 
 #[derive(Debug, Clone, Default)]

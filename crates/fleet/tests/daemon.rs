@@ -291,7 +291,7 @@ fn stop_abandons_a_stuck_step_by_name_and_still_records_a_clean_run() {
         assert!(
             lines
                 .iter()
-                .any(|line| done(line) && line.contains(", abandoned running runs")),
+                .any(|line| done(line) && line.ends_with(", abandoned running runs")),
             "{lines:?}"
         );
         let reason: String =

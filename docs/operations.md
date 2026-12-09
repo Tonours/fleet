@@ -113,6 +113,8 @@ The launch agent runs with launchd's `Interactive` process type. `fleet metrics`
 reports event-loop scheduling delays under `health.runtime.loop_delay` and the daemon
 logs delays of at least one second.
 
+A request that needs the caller's identity waits about 7 s (a scan that finishes at the deadline still counts) for a process scan that started after it arrived. A scan still running when the request arrived cannot answer it. When the wait runs out, the daemon answers `unavailable` (retryable, not `forbidden`) to the calls the socket gate would have refused and to handlers that refuse the unverified caller, and writes the refusal to the log. It decides nothing about the caller. A handler that answers an unknown caller a reduced view instead of a refusal (`context`) still does. `fleet metrics` reports every wait under `health.runtime.caller_scan`; its `timeouts` count the waits that ran out.
+
 A configuration that breaks later makes launchd restart the daemon every 10 s. The log says why.
 
 ### Open-file limit

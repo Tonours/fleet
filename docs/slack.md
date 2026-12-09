@@ -218,7 +218,7 @@ Once the item is decided anywhere, from the CLI, by the decider or from Slack, i
 What each button does:
 
 - An option answers the question as you.
-- `Approve` on a `fleet.remember` proposal approves it at once. On any other tool, including `fleet.config` and `fleet.project`, the message first asks `Confirm: <tool> · <summary>`, and only `Confirm` approves. `Cancel` goes back. A `fleet.config` or `fleet.project` approval restarts the daemon, and when the restart is refused the message's thread says `Not restarted: <reason>`.
+- `Approve` on a `fleet.remember` proposal approves it at once. On any other tool, including `fleet.config` and `fleet.project`, the message first asks `Confirm: <tool> · <summary>`, and only `Confirm` approves. `Cancel` goes back. A `fleet.config` or `fleet.project` approval writes the file and the daemon reloads a compatible change in place (`reloaded`, or `unchanged` when nothing differs) or restarts for any other; when the change cannot take effect, the message's thread says `Not restarted: <reason>`.
 - `Reject` shows the four reasons (`wrong`, `unneeded`, `style`, `other`); one rejects with it.
 - A button of a message that changed since does nothing, and the message is redrawn as it stands.
 - `Answer in my words`, under a question, opens a form with a 3000-character field. It answers only when you submit it, the question is still open and it has not been asked again meanwhile; otherwise the message's thread says `This question is no longer open.`

@@ -110,6 +110,7 @@ args = ["--no-extensions"]
 
 - The name matches `[a-z][a-z0-9-]*`. Its `kind` needs its `[binaries]` entry.
 - `effort` matches `^[a-z]{1,16}$`. It becomes `--effort` for Claude, `--thinking` for Pi and `-c model_reasoning_effort=` for Codex, after `args`.
+- Codex deprecates `-c`/`--config` and limits it to legacy configuration keys. The two keys fleet sets (`model_reasoning_effort` and `check_for_update_on_startup`) are on that list today. A `-c` key of your own in a Codex profile's `args` outside the list is rejected by Codex.
 - A Pi `model` names its provider: `zai/glm-5.3`.
 - `contextLimit` is optional, a whole number of tokens from 4000 to 2000000: the context size at which an exchange or thread on this profile rotates ([Threads](threads.md#rotation)). It is also accepted in an inline `harness` or `threadHarness`. An exchange uses the limit of its `paneProfile` if set. Without it the limit is 150000 tokens, or 40000 for a Pi profile on a local provider (`ollama`, `lmstudio`, `llamacpp`, `llama-cpp`, `llama.cpp`, `mlx`, `vllm` or `local`).
 - An agent's `harness` and a project's `threadHarness` take a profile name instead of the inline form: `threadHarness: pi-glm`. An unknown name is a load error.

@@ -20,6 +20,17 @@ fn recorder(root: &Path, name: &str, exit: i32) -> PathBuf {
     binary
 }
 
+fn refuses_links(root: &Path, name: &str) -> PathBuf {
+    let binary = root.join(name);
+    fs::write(
+        &binary,
+        "#!/bin/sh\nprintf '%s\\n' \"$#\" >> \"$0.attempts\"\n[ \"$#\" -eq 5 ] && exit 2\nprintf '%s\\0' \"$@\" > \"$0.log\"\nexit 0\n",
+    )
+    .expect("write link-refusing helper");
+    fs::set_permissions(&binary, fs::Permissions::from_mode(0o755)).expect("chmod");
+    binary
+}
+
 fn calls(binary: &Path) -> Vec<String> {
     let bytes = fs::read(binary.with_extension("log")).unwrap_or_default();
     bytes
@@ -136,6 +147,50 @@ async fn failures_and_missing_helpers_are_reported_without_a_second_sender() {
             .is_err()
     );
     assert!(calls(&legacy).is_empty());
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_link_the_helper_refuses_is_dropped_and_the_banner_still_shows() {
+    for hc in [false, true] {
+        let root = temp_dir();
+        let native = refuses_links(root.path(), "native");
+        let legacy = recorder(root.path(), "legacy", 0);
+        let herdr = adapter(hc, &legacy, native.clone());
+        herdr
+            .notification_show_with_heading(
+                "fleet: update",
+                "body",
+                Sound::Done,
+                Some(("Review", "subject")),
+                Some("https://exa mple/pull/1"),
+            )
+            .await
+            .expect("banner without the refused link");
+        assert_eq!(
+            fs::read_to_string(native.with_extension("attempts")).expect("attempts"),
+            "5\n4\n"
+        );
+        assert_eq!(calls(&native), ["Review", "subject", "body", "done"]);
+        assert!(calls(&legacy).is_empty());
+
+        let refusing = recorder(root.path(), "refusing", 2);
+        let herdr = adapter(hc, &legacy, refusing);
+        assert_eq!(
+            herdr
+                .notification_show_with_heading(
+                    "fleet: update",
+                    "body",
+                    Sound::Done,
+                    Some(("Review", "subject")),
+                    Some("https://example.com/pull/1"),
+                )
+                .await
+                .expect_err("refused twice")
+                .code,
+            "notification_failed"
+        );
+        assert!(calls(&legacy).is_empty());
+    }
 }
 
 #[tokio::test(flavor = "current_thread")]

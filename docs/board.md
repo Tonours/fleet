@@ -173,7 +173,7 @@ The daemon checks at start, then every minute. On macOS it uses native Fleet not
 
 Native banners show Fleet's apricot `f_` icon, a short action with a status emoji such as **👀 Ready for review**, **✅ PR approved**, **❓ Question for you** or **❌ CI failed**, then the PR or topic as a subtitle. Their body, grouping and request/done sound classes stay the same. macOS controls their appearance, previews, Focus behavior and sound settings.
 
-Clicking a native banner about one PR opens that PR in your default browser. A grouped banner opens it only when all its updates are about that one PR; a question, a mix of PRs or a non-`https` link opens nothing. macOS relaunches `Fleet.app` for the click, which opens the link and quits. The Herdr and osascript senders cannot open links.
+Clicking a native banner about one PR opens that PR in your default browser. A grouped banner opens it only when all its updates are about that one PR; a question, a mix of PRs or a non-`https` link opens nothing. macOS relaunches `Fleet.app` for the click, which opens the link and quits. The Herdr and osascript senders cannot open links. A link the helper refuses is dropped and the banner shows without it.
 
 The daemon installs `Fleet.app` in its data folder from its embedded signed bundle. Open it once to authorize the Fleet sender:
 

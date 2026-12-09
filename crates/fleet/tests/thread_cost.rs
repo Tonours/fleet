@@ -164,7 +164,7 @@ impl T {
         Cost {
             storage: Rc::clone(&self.storage),
             homes: self.homes.clone(),
-            lock: Mutex::new(()),
+            lock: std::rc::Rc::new(Mutex::new(())),
             budget,
         }
     }

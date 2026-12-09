@@ -467,7 +467,7 @@ fn upgrades_a_slice_1_database_in_place_and_keeps_its_runs() {
         .expect("version");
     drop(v1);
     let storage = open(&path);
-    assert_eq!(SCHEMA_VERSION, 78);
+    assert_eq!(SCHEMA_VERSION, 79);
     assert_eq!(
         storage.settings().expect("settings").schema_version,
         SCHEMA_VERSION
@@ -4878,7 +4878,7 @@ fn schema_parity() {
             sql.unwrap_or_default()
         ));
     }
-    let expected = fs::read_to_string(fixture("schema-v78.txt")).expect("schema fixture");
+    let expected = fs::read_to_string(fixture("schema-v79.txt")).expect("schema fixture");
     assert_eq!(text, expected);
 }
 
@@ -6408,7 +6408,7 @@ fn upgrades_a_populated_v30_database_to_slack_storage() {
         storage.settings().expect("settings").schema_version,
         SCHEMA_VERSION
     );
-    assert_eq!(SCHEMA_VERSION, 78);
+    assert_eq!(SCHEMA_VERSION, 79);
     let q1 = storage.question("q1").expect("question").expect("row");
     assert_eq!((q1.text.as_str(), q1.opened), ("Which?", 0));
     assert!(storage.slack_posts_to_check().expect("posts").is_empty());
@@ -6509,7 +6509,7 @@ fn upgrades_a_populated_v32_database_keeping_rows_and_indexes() {
     .expect("seed v32");
     drop(v32);
     let storage = open(&path);
-    assert_eq!(SCHEMA_VERSION, 78);
+    assert_eq!(SCHEMA_VERSION, 79);
     let post = storage
         .slack_post("D1", "1.1")
         .expect("read")
@@ -9178,8 +9178,8 @@ fn v64_upgrade_preserves_sessions_and_records_runtime_on_new_panes() {
     drop(db);
 
     let upgraded = open(&path);
-    assert_eq!(SCHEMA_VERSION, 78);
-    assert_eq!(upgraded.settings().unwrap().schema_version, 78);
+    assert_eq!(SCHEMA_VERSION, 79);
+    assert_eq!(upgraded.settings().unwrap().schema_version, 79);
     let legacy = upgraded.session("s-legacy").unwrap().expect("legacy row");
     assert_eq!(legacy.workspace_id.as_deref(), Some("w-old"));
     assert_eq!(legacy.pane_id.as_deref(), Some("p-old"));
@@ -9340,7 +9340,7 @@ fn upgrades_a_schema_65_database_and_keeps_its_events_and_prs() {
     .expect("rows");
     drop(old);
     let storage = open(&path);
-    assert_eq!(SCHEMA_VERSION, 78);
+    assert_eq!(SCHEMA_VERSION, 79);
     assert_eq!(
         storage.event("e-red").expect("read").expect("event").kind,
         EventKind::Red
@@ -9401,6 +9401,94 @@ fn upgrades_a_schema_65_database_and_keeps_its_events_and_prs() {
         )
         .expect("schema");
     assert!(table.contains("'conflict'"), "{table}");
+}
+
+#[test]
+fn upgrades_a_schema_78_database_and_lets_a_spend_event_in() {
+    use fleet::storage::db::{EventChanges, NewEvent};
+    let dir = temp_dir();
+    let path = db_path(&dir);
+    let old = raw(&path);
+    for migration in &MIGRATIONS[..78] {
+        old.execute_batch(migration).expect("migration");
+    }
+    old.pragma_update(None, "user_version", 78)
+        .expect("version");
+    old.execute_batch(
+        "INSERT INTO owner_events (id,kind,subject,body,created_at) VALUES
+            ('e-budget','budget','t1','{}','2026-11-01T00:00:00.000Z'),
+            ('e-red','red','o/r#7','{}','2026-11-01T00:00:00.000Z');",
+    )
+    .expect("rows");
+    assert!(
+        old.execute("INSERT INTO owner_events (id,kind,subject,body,created_at) VALUES ('x','spend','t1:2026-11-01','{}','2026-11-01T00:00:00.000Z')", [])
+            .is_err()
+    );
+    drop(old);
+    let storage = open(&path);
+    assert_eq!(storage.settings().expect("settings").schema_version, 79);
+    let kept = storage.event("e-budget").expect("read").expect("event");
+    assert_eq!(kept.kind, EventKind::Budget);
+    assert!(storage.event("e-red").expect("read").is_some());
+    let spend = |subject: &str| EventChanges {
+        events: vec![NewEvent {
+            kind: EventKind::Spend,
+            subject: subject.into(),
+            body: serde_json::json!({}),
+            thread: Some("t1".into()),
+        }],
+        ..EventChanges::default()
+    };
+    let at = "2026-11-02T00:00:00.000Z";
+    assert!(
+        !storage
+            .has_event(EventKind::Spend, "t1:2026-11-02")
+            .expect("has")
+    );
+    assert_eq!(
+        storage
+            .apply_events(&spend("t1:2026-11-02"), at)
+            .expect("add")
+            .len(),
+        1
+    );
+    assert!(
+        storage
+            .has_event(EventKind::Spend, "t1:2026-11-02")
+            .expect("has")
+    );
+    assert!(
+        storage
+            .apply_events(&spend("t1:2026-11-02"), at)
+            .expect("again")
+            .is_empty()
+    );
+    storage.close().expect("close");
+    let db = raw(&path);
+    let index: String = db
+        .query_row(
+            "SELECT sql FROM sqlite_master WHERE name='owner_events_one_open'",
+            [],
+            |row| row.get(0),
+        )
+        .expect("index");
+    assert!(index.contains("'budget', 'spend'"), "{index}");
+    let indexes: Vec<String> = db
+        .prepare("SELECT name FROM sqlite_master WHERE type='index' AND tbl_name='owner_events' AND name NOT LIKE 'sqlite_%' ORDER BY name")
+        .expect("prepare")
+        .query_map([], |row| row.get(0))
+        .expect("rows")
+        .map(|name| name.expect("name"))
+        .collect();
+    assert_eq!(
+        indexes,
+        [
+            "owner_events_created",
+            "owner_events_one_open",
+            "owner_events_open",
+            "schedule_reports"
+        ]
+    );
 }
 
 #[test]
@@ -9501,7 +9589,7 @@ fn v69_upgrade_keeps_open_sessions_on_base_and_records_the_mode_on_new_ones() {
     drop(db);
 
     let upgraded = open(&path);
-    assert_eq!(upgraded.settings().unwrap().schema_version, 78);
+    assert_eq!(upgraded.settings().unwrap().schema_version, 79);
     let legacy = upgraded.session("s-open").unwrap().expect("legacy row");
     assert_eq!(legacy.mode, None);
     assert_eq!(legacy.launch, None);
@@ -9545,6 +9633,10 @@ fn v69_upgrade_keeps_open_sessions_on_base_and_records_the_mode_on_new_ones() {
     back.execute_batch("ALTER TABLE wakes DROP COLUMN head; DROP TABLE slack_review_sources; DROP TABLE slack_reviews;")
         .unwrap();
     for sql in v69.iter().filter(|sql| sql.starts_with("slack_review")) {
+        back.execute_batch(sql.split_once(':').unwrap().1).unwrap();
+    }
+    back.execute_batch("DROP TABLE owner_events;").unwrap();
+    for sql in v69.iter().filter(|sql| sql.starts_with("owner_events")) {
         back.execute_batch(sql.split_once(':').unwrap().1).unwrap();
     }
     back.execute_batch("DROP TABLE review_followups; DROP TABLE reaction_triggers; DROP TABLE reaction_gate; DROP TABLE reviewer_slack; DROP TABLE fixed_notices; DROP TABLE followups; ALTER TABLE threads DROP COLUMN resolve_reason; ALTER TABLE threads DROP COLUMN done_evidence; ALTER TABLE threads DROP COLUMN done_when; DROP TABLE ladder; ALTER TABLE sessions DROP COLUMN launch; ALTER TABLE sessions DROP COLUMN follow_up; ALTER TABLE sessions DROP COLUMN mode; PRAGMA user_version = 69;")
@@ -9744,13 +9836,13 @@ fn a_failed_migration_leaves_a_restorable_backup() {
     let path = db_path(&dir);
     let db = seed_at(&path, SCHEMA_VERSION as usize - 1);
     // The last migration creates this table: pre-creating another shape makes it fail.
-    db.execute_batch("CREATE TABLE review_followups (x INTEGER)")
+    db.execute_batch("CREATE TABLE owner_events_v79 (x INTEGER)")
         .expect("conflict");
     drop(db);
     // A restart loop after the failure must not push the first copy out.
     for _ in 0..3 {
         let message = err_text(Storage::open(&path));
-        assert!(message.contains("review_followups"), "{message}");
+        assert!(message.contains("owner_events_v79"), "{message}");
         std::thread::sleep(std::time::Duration::from_millis(2));
     }
     assert_eq!(user_version(&raw(&path)), SCHEMA_VERSION - 1);
@@ -9774,7 +9866,7 @@ fn a_failed_migration_leaves_a_restorable_backup() {
     std::fs::copy(&backups[0], &restored).expect("restore");
     let fixed = raw(&restored);
     fixed
-        .execute_batch("DROP TABLE review_followups")
+        .execute_batch("DROP TABLE owner_events_v79")
         .expect("drop conflict");
     drop(fixed);
     let upgraded = open(&restored);

@@ -20,7 +20,7 @@ use super::effects::{EffectsOptions, create_effects};
 use super::exchange::{
     ContextSizeFn, ExchangeDeps, INTERLOCUTOR, TurnFn, actor, create_exchange, owner_or_exchange,
 };
-use super::interruptions::{InterruptionsOptions, create_interruptions};
+use super::interruptions::{InterruptionsOptions, SpendOptions, create_interruptions};
 use super::jobs::{Jobs, JobsOptions, create_jobs};
 use super::jump::{JumpDeps, create_jump};
 use super::panes::{
@@ -123,6 +123,7 @@ pub enum EventStep {
     Resolve,
     Handover,
     Extend,
+    Dismiss,
 }
 
 pub fn event_step(kind: EventKind, action: &str) -> Option<EventStep> {
@@ -133,6 +134,8 @@ pub fn event_step(kind: EventKind, action: &str) -> Option<EventStep> {
         (EventKind::Ready, "ready") => Some(EventStep::MarkReady),
         (EventKind::Thread, "retry") => Some(EventStep::Relaunch),
         (EventKind::Ticket, "retry") => Some(EventStep::RetryTicket),
+        (EventKind::Spend, "dismiss") => Some(EventStep::Dismiss),
+        (EventKind::Spend, _) => None,
         (_, "resolve") => Some(EventStep::Resolve),
         (EventKind::Pane, "handover") => Some(EventStep::Handover),
         (EventKind::Budget, "extend") => Some(EventStep::Extend),
@@ -2010,6 +2013,7 @@ pub async fn start_daemon(options: DaemonOptions) -> Result<Daemon, StartupError
     threads.set_jobs(Rc::clone(&jobs));
     threads.set_setup_env(pane_env);
     let pane_state = pane_state_of(&panes);
+    let spend_lock = Rc::new(tokio::sync::Mutex::new(()));
     let interruptions = create_interruptions(InterruptionsOptions {
         storage: Rc::clone(&storage),
         herdr: herdr.clone(),
@@ -2018,6 +2022,13 @@ pub async fn start_daemon(options: DaemonOptions) -> Result<Daemon, StartupError
         on_fatal: Rc::clone(&on_fatal),
         sweep_ms: options.interrupt_sweep_ms,
         now: None,
+        spend: Some(SpendOptions {
+            homes: core.homes.clone(),
+            timezone: config.timezone.clone(),
+            threshold: config.alerts.thread_tokens_per_day,
+            budget: Budget::default(),
+            lock: Rc::clone(&spend_lock),
+        }),
     });
     let ladder = super::ladder::create_ladder(super::ladder::LadderDeps {
         storage: Rc::clone(&storage),
@@ -2871,7 +2882,7 @@ pub async fn start_daemon(options: DaemonOptions) -> Result<Daemon, StartupError
         let cost = Rc::new(Cost {
             storage: Rc::clone(&storage),
             homes: core.homes.clone(),
-            lock: tokio::sync::Mutex::new(()),
+            lock: Rc::clone(&spend_lock),
             budget: Budget::default(),
         });
         methods.insert(
@@ -3575,7 +3586,7 @@ pub async fn start_daemon(options: DaemonOptions) -> Result<Daemon, StartupError
                             .map(|_| ())
                             .map_err(message)
                     }
-                    EventStep::Extend => Ok(()),
+                    EventStep::Extend | EventStep::Dismiss => Ok(()),
                 }
             })
         })

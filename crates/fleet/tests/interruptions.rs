@@ -18,9 +18,12 @@ use common::{FleetFixture, agent_file, files, temp_dir, write_fleet};
 use fixtures::{bound_herdr, raw_rows, storage_error};
 use fleet::config::schema::{HarnessKind, HarnessProfile};
 use fleet::daemon::daemon::{DaemonOneShotResult, OneShotRequest, start_daemon};
-use fleet::daemon::interruptions::{Interruptions, InterruptionsOptions, create_interruptions};
+use fleet::daemon::interruptions::{
+    Interruptions, InterruptionsOptions, SpendOptions, create_interruptions,
+};
 use fleet::daemon::panes::{PanePromptResult, PaneRequest, PaneStartResult, PaneStatus};
 use fleet::daemon::socket::CallError;
+use fleet::harness::transcripts::{Budget, Homes};
 use fleet::runtime::AgentStatus;
 use fleet::runtime::herdr::{HerdrOptions, create_herdr};
 use fleet::storage::db::{
@@ -274,6 +277,15 @@ fn rig_with(storage: &Rc<Storage>, sweep_ms: Option<u64>) -> Rig {
 }
 
 fn rig_configured(storage: &Rc<Storage>, sweep_ms: Option<u64>, native: Option<PathBuf>) -> Rig {
+    rig_full(storage, sweep_ms, native, None)
+}
+
+fn rig_full(
+    storage: &Rc<Storage>,
+    sweep_ms: Option<u64>,
+    native: Option<PathBuf>,
+    spend: Option<SpendOptions>,
+) -> Rig {
     let notifier = notifier();
     let lines = Rc::new(RefCell::new(Vec::<String>::new()));
     let fatal = Rc::new(RefCell::new(Vec::<String>::new()));
@@ -325,6 +337,7 @@ fn rig_configured(storage: &Rc<Storage>, sweep_ms: Option<u64>, native: Option<P
                 clock.get()
             }))
         },
+        spend,
     });
     Rig {
         notifier,
@@ -1871,5 +1884,495 @@ fn native_links_need_one_https_pr_for_the_whole_banner() {
             assert_eq!(args.get(4).copied(), expected, "{urls:?}: {args:?}");
             assert!(args.len() <= 5);
         }
+    });
+}
+
+const DAY: i64 = 24 * HOUR;
+
+struct Spending {
+    seeded: Seeded,
+    home: TempDir,
+    work: TempDir,
+}
+
+fn at_iso(text: &str) -> i64 {
+    fleet::time::parse_ms(text).expect("time")
+}
+
+fn spending() -> Spending {
+    Spending {
+        seeded: seeded(),
+        home: temp_dir(),
+        work: temp_dir(),
+    }
+}
+
+impl Spending {
+    fn homes(&self) -> Homes {
+        let at = |name: &str| self.home.path().join(name).to_string_lossy().into_owned();
+        Homes {
+            claude: at("claude"),
+            codex: at("codex"),
+            pi: at("pi"),
+        }
+    }
+
+    fn rig(&self, timezone: &str, threshold: u64) -> Rig {
+        self.rig_with_budget(timezone, threshold, Budget::default())
+    }
+
+    fn rig_with_budget(&self, timezone: &str, threshold: u64, budget: Budget) -> Rig {
+        let lock = Rc::new(tokio::sync::Mutex::new(()));
+        rig_full(
+            &self.seeded.storage,
+            None,
+            None,
+            Some(SpendOptions {
+                homes: self.homes(),
+                timezone: timezone.to_string(),
+                threshold,
+                budget,
+                lock,
+            }),
+        )
+    }
+
+    fn cwd(&self, name: &str) -> String {
+        let path = fs::canonicalize(self.work.path()).expect("real").join(name);
+        fs::create_dir_all(&path).expect("cwd");
+        path.to_string_lossy().into_owned()
+    }
+
+    fn pane(&self, thread: &str, id: &str, harness: &str, cwd: &str, start: i64) {
+        let run_id = self
+            .seeded
+            .storage
+            .session("ex")
+            .expect("read")
+            .expect("ex")
+            .run_id;
+        self.seeded
+            .storage
+            .begin_session(
+                id,
+                run_id,
+                harness,
+                Some(&PaneFields {
+                    agent_name: id.to_string(),
+                    cwd: cwd.to_string(),
+                    thread: Some(thread.to_string()),
+                }),
+                None,
+                None,
+                None,
+            )
+            .expect("session");
+        sql(
+            &self.seeded.path,
+            &format!(
+                "UPDATE sessions SET started_at = '{}' WHERE id = '{id}'",
+                iso(start)
+            ),
+        );
+    }
+
+    fn write(&self, path: PathBuf, lines: &[Value]) {
+        fs::create_dir_all(path.parent().expect("parent")).expect("mkdir");
+        let body: String = lines.iter().map(|line| format!("{line}\n")).collect();
+        fs::write(&path, body).expect("write");
+        let file = fs::File::options().write(true).open(&path).expect("open");
+        file.set_modified(
+            std::time::UNIX_EPOCH
+                + Duration::from_millis(at_iso("2027-01-01T00:00:00.000Z") as u64),
+        )
+        .expect("mtime");
+    }
+
+    fn claude(&self, cwd: &str, name: &str, calls: &[(&str, &str, [u64; 4])]) {
+        let folder: String = cwd
+            .chars()
+            .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+            .collect();
+        let lines: Vec<Value> = calls
+            .iter()
+            .map(|(id, at, [input, created, read, output])| {
+                json!({
+                    "type": "assistant", "cwd": cwd, "timestamp": at,
+                    "message": {"id": id, "role": "assistant", "usage": {
+                        "input_tokens": input, "cache_creation_input_tokens": created,
+                        "cache_read_input_tokens": read, "output_tokens": output}},
+                })
+            })
+            .collect();
+        self.write(
+            PathBuf::from(self.homes().claude)
+                .join("projects")
+                .join(folder)
+                .join(format!("{name}.jsonl")),
+            &lines,
+        );
+    }
+}
+
+fn spend_events(storage: &Storage) -> Vec<fleet::storage::db::OwnerEvent> {
+    storage
+        .open_events()
+        .expect("events")
+        .into_iter()
+        .filter(|event| event.kind == EventKind::Spend)
+        .collect()
+}
+
+fn spend_rows(seeded: &Seeded) -> i64 {
+    rusqlite::Connection::open(&seeded.path)
+        .expect("open")
+        .query_row(
+            "SELECT count(*) FROM owner_events WHERE kind = 'spend'",
+            [],
+            |row| row.get(0),
+        )
+        .expect("count")
+}
+
+#[test]
+fn raises_one_spend_event_per_thread_and_day_over_a_threshold_without_cache_reads() {
+    run(async {
+        let spending = spending();
+        let seeded = &spending.seeded;
+        let storage = &seeded.storage;
+        let cwd = spending.cwd("a");
+        budget_thread(seeded, "t1", ThreadState::Working);
+        spending.pane("t1", "p1", "claude", &cwd, now() - 3 * HOUR);
+        let calls = [
+            ("m1", "2026-10-17T08:00:00.000Z", [50, 20, 10_000, 10]),
+            ("m2", "2026-10-17T08:30:00.000Z", [10, 0, 20_000, 10]),
+        ];
+        spending.claude(&cwd, "s1", &calls);
+        let rig = spending.rig("UTC", 100);
+        rig.interruptions.sweep().await;
+        assert_eq!(spend_rows(seeded), 0);
+        spending.claude(
+            &cwd,
+            "s1",
+            &[
+                calls[0],
+                calls[1],
+                ("m3", "2026-10-17T09:00:00.000Z", [0, 0, 5, 1]),
+            ],
+        );
+        rig.clock.set(now() + 9 * MINUTE);
+        rig.interruptions.sweep().await;
+        assert_eq!(spend_rows(seeded), 0);
+        rig.clock.set(now() + 10 * MINUTE);
+        rig.interruptions.sweep().await;
+        let open = spend_events(storage);
+        assert_eq!(open.len(), 1);
+        assert_eq!(open[0].subject, "t1:2026-10-17");
+        assert_eq!(open[0].thread.as_deref(), Some("t1"));
+        assert_eq!(open[0].body["tokens"], json!(101));
+        assert_eq!(open[0].body["threshold"], json!(100));
+        assert_eq!(open[0].body["slug"], json!("s-t1"));
+        assert!(rig.notifier.shown().contains(&entry(
+            "fleet: thread over its daily tokens · s-t1",
+            "101 fresh tokens today, threshold 100"
+        )));
+        rig.clock.set(now() + 25 * MINUTE);
+        rig.interruptions.sweep().await;
+        assert_eq!(spend_rows(seeded), 1);
+        storage
+            .close_event(&open[0].id, "Dismissed", &iso(now() + 25 * MINUTE))
+            .expect("dismiss");
+        rig.clock.set(now() + 40 * MINUTE);
+        rig.interruptions.sweep().await;
+        assert_eq!(spend_rows(seeded), 1);
+        let restarted = spending.rig("UTC", 100);
+        restarted.clock.set(now() + 60 * MINUTE);
+        restarted.interruptions.sweep().await;
+        assert_eq!(spend_rows(seeded), 1);
+        spending.claude(
+            &cwd,
+            "s1",
+            &[("n1", "2026-10-18T01:00:00.000Z", [101, 0, 7, 0])],
+        );
+        restarted.clock.set(now() + DAY);
+        restarted.interruptions.sweep().await;
+        let next = spend_events(storage);
+        assert_eq!(next.len(), 1);
+        assert_eq!(next[0].subject, "t1:2026-10-18");
+        assert_eq!(spend_rows(seeded), 2);
+    });
+}
+
+#[test]
+fn closes_a_spend_event_when_the_thread_resolves_or_the_day_ends_and_off_raises_none() {
+    run(async {
+        let spending = spending();
+        let seeded = &spending.seeded;
+        let storage = &seeded.storage;
+        let cwd = spending.cwd("a");
+        for id in ["t1", "t2"] {
+            budget_thread(seeded, id, ThreadState::Working);
+        }
+        spending.pane("t1", "p1", "claude", &cwd, now() - 3 * HOUR);
+        let other = spending.cwd("b");
+        spending.pane("t2", "p2", "claude", &other, now() - 3 * HOUR);
+        let big = [("m1", "2026-10-17T08:00:00.000Z", [500, 0, 0, 0])];
+        spending.claude(&cwd, "s1", &big);
+        spending.claude(&other, "s2", &big);
+        let off = spending.rig("UTC", 0);
+        off.interruptions.sweep().await;
+        assert_eq!(spend_rows(seeded), 0);
+        let rig = spending.rig("UTC", 100);
+        rig.interruptions.sweep().await;
+        assert_eq!(spend_events(storage).len(), 2);
+        storage
+            .set_thread_state("t1", ThreadState::Resolved, &ThreadFields::default())
+            .expect("resolve");
+        rig.clock.set(now() + MINUTE);
+        rig.interruptions.sweep().await;
+        let left = spend_events(storage);
+        assert_eq!(left.len(), 1);
+        assert_eq!(left[0].thread.as_deref(), Some("t2"));
+        rig.clock.set(now() + DAY);
+        rig.interruptions.sweep().await;
+        assert!(spend_events(storage).is_empty());
+        let closed = storage.event(&left[0].id).expect("event").expect("row");
+        assert_eq!(closed.outcome.as_deref(), Some("Day ended"));
+    });
+}
+
+#[test]
+fn counts_fresh_tokens_per_harness_and_only_since_local_midnight() {
+    run(async {
+        let spending = spending();
+        let seeded = &spending.seeded;
+        let storage = &seeded.storage;
+        let (claude, codex, pi) = (spending.cwd("c"), spending.cwd("x"), spending.cwd("p"));
+        for (id, cwd, harness) in [
+            ("tc", &claude, "claude"),
+            ("tx", &codex, "codex"),
+            ("tp", &pi, "pi"),
+        ] {
+            budget_thread(seeded, id, ThreadState::Working);
+            spending.pane(
+                id,
+                &format!("p-{id}"),
+                harness,
+                cwd,
+                at_iso("2026-10-16T22:00:00.000Z"),
+            );
+        }
+        spending.claude(
+            &claude,
+            "s1",
+            &[
+                ("m0", "2026-10-16T23:00:00.000Z", [900, 0, 0, 0]),
+                ("m1", "2026-10-17T08:00:00.000Z", [10, 5, 500, 20]),
+            ],
+        );
+        let meta = |cwd: &str| json!({"type": "session_meta", "timestamp": "2026-10-16T22:00:01.000Z", "payload": {"id": "r1", "cwd": cwd, "source": "cli"}});
+        let total = |at: &str, input: u64, cached: u64, output: u64| json!({"timestamp": at, "type": "event_msg", "payload": {"type": "token_count", "info": {"total_token_usage": {"input_tokens": input, "cached_input_tokens": cached, "output_tokens": output}}}});
+        spending.write(
+            PathBuf::from(spending.homes().codex).join("sessions/2026/10/16/rollout-a.jsonl"),
+            &[
+                meta(&codex),
+                total("2026-10-16T23:00:00.000Z", 1000, 400, 100),
+                total("2026-10-17T00:30:00.000Z", 1300, 500, 150),
+            ],
+        );
+        let folder = format!(
+            "--{}--",
+            pi.trim_start_matches('/').replace(['/', ':'], "-")
+        );
+        let message = |id: &str, at: &str, input: u64, output: u64| json!({"type": "message", "id": id, "timestamp": at, "message": {"role": "assistant", "usage": {"input": input, "output": output, "cacheRead": 200, "cacheWrite": 20}}});
+        spending.write(
+            PathBuf::from(spending.homes().pi)
+                .join("sessions")
+                .join(folder)
+                .join("a.jsonl"),
+            &[
+                json!({"type": "session", "cwd": pi, "timestamp": "2026-10-16T22:00:01.000Z"}),
+                message("a0", "2026-10-16T23:00:00.000Z", 900, 0),
+                message("a1", "2026-10-17T08:00:00.000Z", 10, 5),
+            ],
+        );
+        let rig = spending.rig("UTC", 30);
+        rig.interruptions.sweep().await;
+        let tokens: std::collections::BTreeMap<String, u64> = spend_events(storage)
+            .into_iter()
+            .map(|event| (event.subject, event.body["tokens"].as_u64().unwrap_or(0)))
+            .collect();
+        assert_eq!(
+            tokens,
+            [
+                ("tc:2026-10-17".to_string(), 35),
+                ("tp:2026-10-17".to_string(), 35),
+                ("tx:2026-10-17".to_string(), 250),
+            ]
+            .into_iter()
+            .collect()
+        );
+    });
+}
+
+#[test]
+fn gives_a_shared_cwd_entry_to_the_latest_started_session_before_counting() {
+    run(async {
+        let spending = spending();
+        let seeded = &spending.seeded;
+        let cwd = spending.cwd("a");
+        for id in ["t1", "t2"] {
+            budget_thread(seeded, id, ThreadState::Working);
+        }
+        spending.pane("t1", "p1", "claude", &cwd, now() - 4 * HOUR);
+        spending.pane("t2", "p2", "claude", &cwd, now() - 2 * HOUR);
+        spending.claude(
+            &cwd,
+            "s1",
+            &[
+                ("m1", "2026-10-17T06:30:00.000Z", [20, 0, 0, 0]),
+                ("m2", "2026-10-17T08:30:00.000Z", [5, 0, 0, 0]),
+            ],
+        );
+        let rig = spending.rig("UTC", 22);
+        rig.interruptions.sweep().await;
+        assert_eq!(spend_rows(seeded), 0);
+        let low = spending.rig("UTC", 19);
+        low.interruptions.sweep().await;
+        let open = spend_events(&seeded.storage);
+        assert_eq!(open.len(), 1);
+        assert_eq!(open[0].subject, "t1:2026-10-17");
+        assert_eq!(open[0].body["tokens"], json!(20));
+    });
+}
+
+#[test]
+fn starts_the_day_at_local_midnight_on_a_day_with_a_time_change() {
+    run(async {
+        let spending = spending();
+        let seeded = &spending.seeded;
+        let cwd = spending.cwd("a");
+        budget_thread(seeded, "t1", ThreadState::Working);
+        spending.pane(
+            "t1",
+            "p1",
+            "claude",
+            &cwd,
+            at_iso("2026-10-24T20:00:00.000Z"),
+        );
+        spending.claude(
+            &cwd,
+            "s1",
+            &[
+                ("m0", "2026-10-24T21:30:00.000Z", [500, 0, 0, 0]),
+                ("m1", "2026-10-24T22:15:00.000Z", [60, 0, 0, 0]),
+            ],
+        );
+        let rig = spending.rig("Europe/Paris", 50);
+        rig.clock.set(at_iso("2026-10-25T22:30:00.000Z"));
+        rig.interruptions.sweep().await;
+        let open = spend_events(&seeded.storage);
+        assert_eq!(open.len(), 1);
+        assert_eq!(open[0].subject, "t1:2026-10-25");
+        assert_eq!(open[0].body["tokens"], json!(60));
+    });
+}
+
+#[test]
+fn alerts_the_second_thread_of_a_shared_cwd_once_the_first_was_alerted() {
+    run(async {
+        let spending = spending();
+        let seeded = &spending.seeded;
+        let cwd = spending.cwd("a");
+        for id in ["t1", "t2"] {
+            budget_thread(seeded, id, ThreadState::Working);
+        }
+        spending.pane("t1", "p1", "claude", &cwd, now() - 4 * HOUR);
+        spending.pane("t2", "p2", "claude", &cwd, now() - 2 * HOUR);
+        let first = ("m1", "2026-10-17T06:30:00.000Z", [20, 0, 0, 0]);
+        spending.claude(
+            &cwd,
+            "s1",
+            &[first, ("m2", "2026-10-17T08:30:00.000Z", [5, 0, 0, 0])],
+        );
+        let rig = spending.rig("UTC", 10);
+        rig.interruptions.sweep().await;
+        let open = spend_events(&seeded.storage);
+        assert_eq!(open.len(), 1);
+        assert_eq!(open[0].subject, "t1:2026-10-17");
+        seeded
+            .storage
+            .close_event(&open[0].id, "Dismissed", &iso(now()))
+            .expect("dismiss");
+        spending.claude(
+            &cwd,
+            "s1",
+            &[first, ("m2", "2026-10-17T08:30:00.000Z", [15, 0, 0, 0])],
+        );
+        rig.clock.set(now() + 10 * MINUTE);
+        rig.interruptions.sweep().await;
+        let open = spend_events(&seeded.storage);
+        assert_eq!(open.len(), 1);
+        assert_eq!(open[0].subject, "t2:2026-10-17");
+        assert_eq!(open[0].body["tokens"], json!(15));
+        assert_eq!(spend_rows(seeded), 2);
+        rig.clock.set(now() + 20 * MINUTE);
+        rig.interruptions.sweep().await;
+        assert_eq!(spend_rows(seeded), 2);
+    });
+}
+
+#[test]
+fn says_a_read_past_the_file_cap_is_partial_and_logs_it_once_under_the_threshold() {
+    run(async {
+        let spending = spending();
+        let seeded = &spending.seeded;
+        let cwd = spending.cwd("a");
+        budget_thread(seeded, "t1", ThreadState::Working);
+        spending.pane("t1", "p1", "claude", &cwd, now() - 3 * HOUR);
+        let calls = [
+            ("m1", "2026-10-17T08:00:00.000Z", [150, 0, 0, 0]),
+            ("m2", "2026-10-17T08:30:00.000Z", [50, 0, 0, 0]),
+        ];
+        spending.claude(&cwd, "s1", &calls);
+        let folder: String = cwd
+            .chars()
+            .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+            .collect();
+        let file = PathBuf::from(spending.homes().claude)
+            .join("projects")
+            .join(folder)
+            .join("s1.jsonl");
+        let first_line = fs::read_to_string(&file)
+            .expect("read")
+            .lines()
+            .next()
+            .expect("line")
+            .len();
+        let capped = || Budget {
+            file_bytes: first_line as u64 + 1,
+            ..Budget::default()
+        };
+        let low = spending.rig_with_budget("UTC", 300, capped());
+        low.interruptions.sweep().await;
+        low.clock.set(now() + 10 * MINUTE);
+        low.interruptions.sweep().await;
+        assert_eq!(spend_rows(seeded), 0);
+        let logged: Vec<_> = low
+            .lines()
+            .into_iter()
+            .filter(|line| line.contains("not fully read, 150 fresh tokens seen"))
+            .collect();
+        assert_eq!(logged.len(), 1, "{:?}", low.lines());
+        let high = spending.rig_with_budget("UTC", 100, capped());
+        high.interruptions.sweep().await;
+        let open = spend_events(&seeded.storage);
+        assert_eq!(open.len(), 1);
+        assert_eq!(open[0].body["partial"], json!(true));
+        assert_eq!(open[0].body["tokens"], json!(150));
+        assert!(high.notifier.shown().contains(&entry(
+            "fleet: thread over its daily tokens · s-t1",
+            "150 fresh tokens today, threshold 100 (partial read)"
+        )));
     });
 }

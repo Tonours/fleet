@@ -3552,6 +3552,66 @@ fn extending_a_budget_sets_budget_from_and_closes() {
     });
 }
 
+// it: a spend event offers only dismiss, which closes it and leaves its thread alone
+#[test]
+fn dismissing_a_spend_event_closes_it_and_never_resolves_the_thread() {
+    use fleet::daemon::daemon::{EventStep, event_step};
+    use fleet::daemon::slack::blocks::{EventCard, event_actions, event_message};
+    use fleet::daemon::slack::quiet::class_of_event;
+    use fleet::storage::db::EventKind;
+    run(async {
+        let rig = rig();
+        thread_row(&rig, "th-5", "burner");
+        let before = rig.storage.thread("th-5").unwrap().unwrap().state;
+        let id = event_on(
+            &rig,
+            EventKind::Spend,
+            Some("th-5"),
+            json!({"slug": "burner", "project": "alpha", "tokens": 1234, "threshold": 1000, "day": "2026-10-28", "partial": false}),
+            "314.1",
+        );
+        let event = rig.storage.event(&id).unwrap().unwrap();
+        let offered: Vec<_> = event_actions(&event, None)
+            .into_iter()
+            .map(|(action, _, _)| action)
+            .collect();
+        assert_eq!(offered, ["dismiss"]);
+        assert_eq!(class_of_event(&event), "spend");
+        assert_eq!(
+            event_step(EventKind::Spend, "dismiss"),
+            Some(EventStep::Dismiss)
+        );
+        assert_eq!(event_step(EventKind::Spend, "resolve"), None);
+        let card = event_message(
+            &EventCard {
+                verify_automation: false,
+                event: &event,
+                draft: false,
+                thread: None,
+                mode: SlackMode::Buttons,
+            },
+            1,
+        )
+        .to_string();
+        for wanted in [
+            "Thread over its daily token threshold",
+            "burner",
+            "1234 fresh tokens today, threshold 1000",
+        ] {
+            assert!(card.contains(wanted), "{wanted} in {card}");
+        }
+        rig.send(click("U0OWNER", "314.1", "resolve:0")).await;
+        settle_acts(&rig).await;
+        assert!(rig.acted_with.borrow().is_empty());
+        rig.send(click("U0OWNER", "314.1", "dismiss:0")).await;
+        settle_acts(&rig).await;
+        assert_eq!(*rig.acted_with.borrow(), ["dismiss"]);
+        let closed = rig.storage.event(&id).unwrap().unwrap();
+        assert_eq!(closed.outcome.as_deref(), Some("Dismissed"));
+        assert_eq!(rig.storage.thread("th-5").unwrap().unwrap().state, before);
+    });
+}
+
 fn command(rig: &Rig, ts: &str, text: &str) -> impl std::future::Future<Output = Accepted> {
     rig.send(message("U0OWNER", ts, text, json!({})))
 }

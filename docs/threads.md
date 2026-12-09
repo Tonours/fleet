@@ -483,6 +483,15 @@ A thread that is not a discussion, resolved or failed has a budget of 4 hours of
 - The event closes when the thread resolves.
 - Pane sessions record no token usage, so time is the measure.
 
+## Token alert
+
+Once per local day, a thread that is not a discussion, resolved or failed, and whose pane sessions overlap the current local day, is measured: the fresh tokens its pane sessions spent since local midnight, read from the harness transcripts (input without cache reads, plus output; plan adversary sessions are not counted). When the measure passes `[alerts] thread_tokens_per_day` ([Configuration](configuration.md#fleettoml)), the daemon raises one owner event `Thread over its daily token threshold` (a herdr notification `fleet: thread over its daily tokens · <slug>`, and a [Slack](slack.md#what-you-get) message) with `Dismiss`. Nothing stops or throttles the thread. `0` turns the alert off. See [ADR 0043](adr/0043-thread-spend-alert.md).
+
+- The check runs at most every 10 minutes. A transcript read that hits its size cap is marked `partial` in the event.
+- A sweep waits for one transcript read per folder that still has a thread not yet alerted today. A transcript past the per-file read cap is read only up to the cap, so the tail of today can be missed; the daemon log names such partial reads once per thread and day.
+- A thread raises at most one such event per local day, also after a dismissal and after a restart.
+- The event closes when the thread resolves, fails or is gone, and when the local day ends.
+
 ## Ask a thread
 
 The interlocutor asks a live thread from its exchange, and a coordinator asks one of its own workers from its pane:

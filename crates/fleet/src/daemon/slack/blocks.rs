@@ -519,6 +519,7 @@ pub fn event_actions(
         }
         EventKind::Pane => vec![resolve],
         EventKind::Budget => vec![("extend", "Extend", true), resolve],
+        EventKind::Spend => vec![("dismiss", "Dismiss", false)],
         EventKind::Ended | EventKind::Report | EventKind::Approved => Vec::new(),
     }
 }
@@ -599,6 +600,7 @@ fn event_title(event: &OwnerEvent) -> String {
         }
         EventKind::Ticket => "Ticket failed".to_string(),
         EventKind::Budget => "Thread over budget".to_string(),
+        EventKind::Spend => "Thread over its daily token threshold".to_string(),
         EventKind::Report => format!(
             "Report · {} · {}",
             event.text("agent"),
@@ -666,6 +668,23 @@ fn event_body(event: &OwnerEvent) -> (Vec<Value>, String) {
             blocks.push(rich(vec![text(
                 "Its panes have run for over 4 h since it started or since its last Extend.",
             )]));
+            said("slug")
+        }
+        EventKind::Spend => {
+            blocks.push(rich(vec![
+                bold(&said("slug")),
+                text(&format!(" · {}", said("project"))),
+            ]));
+            blocks.push(rich(vec![text(&format!(
+                "{} fresh tokens today, threshold {}{}",
+                body["tokens"].as_u64().unwrap_or(0),
+                body["threshold"].as_u64().unwrap_or(0),
+                if body["partial"].as_bool() == Some(true) {
+                    " (partial read)"
+                } else {
+                    ""
+                }
+            ))]));
             said("slug")
         }
         EventKind::Report => {

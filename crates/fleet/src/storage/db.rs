@@ -403,6 +403,7 @@ string_enum!(EventKind {
     Thread => "thread",
     Ticket => "ticket",
     Budget => "budget",
+    Spend => "spend",
     Report => "report",
 });
 
@@ -1539,7 +1540,7 @@ const REVIEW_SELECT: &str = "SELECT id, repo, number, head, url, title, author, 
 
 /// The migrations, 1 to 23 verbatim from `src/storage/db.ts`; migration `n` takes the
 /// database from `user_version` `n - 1` to `n`.
-pub const MIGRATIONS: [&str; 78] = [
+pub const MIGRATIONS: [&str; 79] = [
     r##"CREATE TABLE daemon_runs (
 		id INTEGER PRIMARY KEY AUTOINCREMENT,
 		pid INTEGER NOT NULL,
@@ -2659,6 +2660,25 @@ CREATE INDEX ticks_ended ON ticks (ended_at);"##,
         UNIQUE (channel, root_ts, repo, number)
     );
     CREATE INDEX review_followups_open ON review_followups(state, id);"##,
+    r##"CREATE TABLE owner_events_v79 (
+        id TEXT PRIMARY KEY,
+        kind TEXT NOT NULL CHECK (kind IN ('ready', 'feedback', 'red', 'ended', 'pane', 'thread', 'ticket', 'budget', 'report', 'approved', 'conflict', 'spend')),
+        subject TEXT NOT NULL,
+        body TEXT NOT NULL,
+        thread TEXT,
+        outcome TEXT,
+        acted_at TEXT,
+        created_at TEXT NOT NULL,
+        closed_at TEXT,
+        tick TEXT
+    );
+    INSERT INTO owner_events_v79 (id,kind,subject,body,thread,outcome,acted_at,created_at,closed_at,tick)
+        SELECT id,kind,subject,body,thread,outcome,acted_at,created_at,closed_at,tick FROM owner_events;
+    DROP TABLE owner_events;
+    ALTER TABLE owner_events_v79 RENAME TO owner_events;
+    CREATE UNIQUE INDEX owner_events_one_open ON owner_events (kind, subject) WHERE closed_at IS NULL AND kind IN ('ready', 'pane', 'thread', 'ticket', 'budget', 'spend');
+    CREATE INDEX owner_events_open ON owner_events (subject) WHERE closed_at IS NULL;
+    CREATE INDEX owner_events_created ON owner_events (created_at);"##,
 ];
 
 /// A stored published verdict can be compared with the exact GitHub review it links.
@@ -7827,6 +7847,17 @@ impl Storage {
         })
     }
 
+    /// Whether an event of `kind` with `subject` was ever raised, open or closed.
+    pub fn has_event(&self, kind: EventKind, subject: &str) -> Result<bool, StorageError> {
+        self.with("read owner event by subject", |conn| {
+            Ok(conn.query_row(
+                "SELECT EXISTS (SELECT 1 FROM owner_events WHERE kind = ?1 AND subject = ?2)",
+                params![kind, subject],
+                |row| row.get::<_, bool>(0),
+            )?)
+        })
+    }
+
     pub fn open_events(&self) -> Result<Vec<OwnerEvent>, StorageError> {
         self.with("read open owner events", |conn| {
             query_all(
@@ -9179,6 +9210,18 @@ impl Storage {
                 conn,
                 "SELECT * FROM sessions WHERE thread = ? ORDER BY started_at, rowid",
                 params![id],
+                session_row,
+            )
+        })
+    }
+
+    /// The pane sessions that ran at or after `since`, oldest first.
+    pub fn pane_sessions_since(&self, since: &str) -> Result<Vec<SessionRecord>, StorageError> {
+        self.with("read pane sessions since", |conn| {
+            query_all(
+                conn,
+                "SELECT * FROM sessions WHERE kind = 'pane' AND (ended_at IS NULL OR ended_at >= ?) ORDER BY started_at, rowid",
+                params![since],
                 session_row,
             )
         })

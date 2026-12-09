@@ -319,6 +319,7 @@ issues=s.get('issues',[issue])
 if args[:2]==['pr','create']:
  if s['ambiguous']: print('request outcome unknown',file=sys.stderr);sys.exit(1)
  print(s.get('pr_url','https://github.com/o/r/pull/99'));sys.exit(0)
+if args[:2]==['pr','list']: print(json.dumps(s.get('prs',[])));sys.exit(0)
 if args[0]!='api': sys.exit(2)
 endpoint=args[3]
 if '/git/ref/heads/' in endpoint:
@@ -1103,6 +1104,195 @@ os.execv('/usr/bin/git',['/usr/bin/git']+args)
             );
             assert_eq!(fixture.models.get(), 1);
             restarted.stop().await;
+        });
+    }
+
+    async fn unknown(fixture: &Fixture) -> (Rc<fleet::daemon::ahead::Ahead>, String) {
+        let ahead = fixture.engine(|_| {}, corrected());
+        ahead.start().expect("start");
+        ahead.poll().await;
+        let job = fixture.completed().await;
+        assert_eq!(job.state, "confirmed");
+        fixture.remote(|state| state["ambiguous"] = json!(true));
+        let params = json!({"id":job.id,"head":job.candidate});
+        assert!(ahead.publish(&Caller::Owner, Some(&params)).await.is_err());
+        assert_eq!(state_of(fixture, &job.id), "unknown");
+        (ahead, job.id)
+    }
+    fn state_of(fixture: &Fixture, id: &str) -> String {
+        fixture
+            .storage
+            .ahead_job(id)
+            .expect("job")
+            .expect("row")
+            .state
+    }
+    fn only_the_publish_wrote(fixture: &Fixture) {
+        assert_eq!(fixture.pushes().len(), 1);
+        assert_eq!(
+            fixture
+                .gh_calls()
+                .iter()
+                .filter(|call| call[0] == "pr" && call[1] == "create")
+                .count(),
+            1
+        );
+    }
+
+    #[test]
+    fn settle_marks_an_unknown_publication_published_from_the_single_pull_request() {
+        run(async {
+            let fixture = Fixture::new();
+            let (ahead, id) = unknown(&fixture).await;
+            fixture.remote(|state| state["prs"] = json!([{"url":"https://github.com/o/r/pull/7"}]));
+            let params = json!({"id":id});
+            let reply = ahead
+                .settle(&Caller::Owner, Some(&params))
+                .await
+                .expect("settled");
+            assert_eq!(reply["url"], "https://github.com/o/r/pull/7");
+            let job = fixture.storage.ahead_job(&id).expect("job").expect("row");
+            assert_eq!(job.state, "published");
+            assert_eq!(job.url.as_deref(), Some("https://github.com/o/r/pull/7"));
+            assert!(
+                job.note
+                    .as_deref()
+                    .is_some_and(|note| note.contains("settled by owner from GitHub: draft found"))
+            );
+            assert!(
+                fixture
+                    .gh_calls()
+                    .iter()
+                    .any(|call| call[0] == "pr" && call[1] == "list")
+            );
+            only_the_publish_wrote(&fixture);
+            ahead.stop().await;
+        });
+    }
+
+    #[test]
+    fn settle_fails_an_unknown_publication_when_nothing_exists_and_retry_is_then_accepted() {
+        run(async {
+            let fixture = Fixture::new();
+            let (ahead, id) = unknown(&fixture).await;
+            fixture.remote(|state| state["exists"] = json!(false));
+            let params = json!({"id":id});
+            ahead
+                .settle(&Caller::Owner, Some(&params))
+                .await
+                .expect("settled");
+            let job = fixture.storage.ahead_job(&id).expect("job").expect("row");
+            assert_eq!(job.state, "failed");
+            assert!(job.url.is_none());
+            assert!(job.note.as_deref().is_some_and(|note| {
+                note.contains("settled by owner from GitHub: nothing was published")
+            }));
+            only_the_publish_wrote(&fixture);
+            ahead
+                .retry(&Caller::Owner, Some(&params))
+                .await
+                .expect("retry accepted");
+            assert_eq!(state_of(&fixture, &id), "queued");
+            ahead.stop().await;
+        });
+    }
+
+    #[test]
+    fn settle_keeps_unknown_and_names_the_branch_when_it_exists_without_a_pull_request() {
+        run(async {
+            let fixture = Fixture::new();
+            let (ahead, id) = unknown(&fixture).await;
+            fixture.remote(|state| state["exists"] = json!(true));
+            let params = json!({"id":id});
+            let error = ahead
+                .settle(&Caller::Owner, Some(&params))
+                .await
+                .expect_err("refused");
+            assert!(error.message().contains(&format!("fleet-ahead/{id}")));
+            assert_eq!(state_of(&fixture, &id), "unknown");
+            only_the_publish_wrote(&fixture);
+            ahead.stop().await;
+        });
+    }
+
+    #[test]
+    fn settle_keeps_unknown_when_the_lookup_is_ambiguous_or_the_url_is_foreign() {
+        run(async {
+            let fixture = Fixture::new();
+            let (ahead, id) = unknown(&fixture).await;
+            let params = json!({"id":id});
+            for prs in [
+                json!([
+                    {"url":"https://github.com/o/r/pull/7"},
+                    {"url":"https://github.com/o/r/pull/8"}
+                ]),
+                json!([{"url":"https://github.com/other/r/pull/7"}]),
+                json!([{"url":"https://github.com/o/r/pull/x"}]),
+                json!("not a list"),
+            ] {
+                fixture.remote(|state| state["prs"] = prs);
+                assert!(ahead.settle(&Caller::Owner, Some(&params)).await.is_err());
+                assert_eq!(state_of(&fixture, &id), "unknown");
+            }
+            only_the_publish_wrote(&fixture);
+            ahead.stop().await;
+        });
+    }
+
+    #[test]
+    fn settle_refuses_a_job_that_is_not_unknown() {
+        run(async {
+            let fixture = Fixture::new();
+            let ahead = fixture.engine(|_| {}, corrected());
+            ahead.start().expect("start");
+            ahead.poll().await;
+            let job = fixture.completed().await;
+            assert_eq!(job.state, "confirmed");
+            let error = ahead
+                .settle(&Caller::Owner, Some(&json!({"id":job.id})))
+                .await
+                .expect_err("refused");
+            assert!(error.message().contains("only an unknown publication"));
+            assert_eq!(state_of(&fixture, &job.id), "confirmed");
+            assert!(
+                !fixture
+                    .gh_calls()
+                    .iter()
+                    .any(|call| call[0] == "pr" && call[1] == "list")
+            );
+            ahead.stop().await;
+        });
+    }
+
+    #[test]
+    fn settle_refuses_every_non_owner_caller_without_reading_github() {
+        run(async {
+            let fixture = Fixture::new();
+            let (ahead, id) = unknown(&fixture).await;
+            fixture.remote(|state| state["prs"] = json!([{"url":"https://github.com/o/r/pull/7"}]));
+            for caller in [
+                Caller::Session {
+                    session_id: "chief".into(),
+                },
+                Caller::Unknown {
+                    reason: "synthetic untrusted child".into(),
+                },
+            ] {
+                assert!(
+                    ahead
+                        .settle(&caller, Some(&json!({"id":id})))
+                        .await
+                        .is_err()
+                );
+            }
+            assert_eq!(state_of(&fixture, &id), "unknown");
+            assert!(
+                !fixture
+                    .gh_calls()
+                    .iter()
+                    .any(|call| call[0] == "pr" && call[1] == "list")
+            );
+            ahead.stop().await;
         });
     }
 

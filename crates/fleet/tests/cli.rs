@@ -1824,6 +1824,10 @@ fn parses_follow_handback_steer_stop_and_recall_and_refuses_conflicting_selector
                 json!({"method":"ahead-retry","params":{"id":"a1"}}),
             ),
             (
+                vec!["ahead", "settle", "a1"],
+                json!({"method":"ahead-settle","params":{"id":"a1"}}),
+            ),
+            (
                 vec!["ahead", "publish", "a1", "--head", "abc"],
                 json!({"method":"ahead-publish","params":{"id":"a1","head":"abc"}}),
             ),

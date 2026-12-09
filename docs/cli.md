@@ -36,7 +36,7 @@ The daemon identifies the caller from its process, never from an argument. Anyth
 | Owner, and the caller that set the follow-up | `followup cancel` |
 | Owner or the interlocutor's exchange pane | `review`, `thread prune`, `thread sleep`; `thread steer` also takes the chief's one-shot for your own Slack message, and the specialist or coordinator that controls the thread |
 | Owner or any open session | `react` |
-| OS owner outside Fleet panes | `run`, `mode <name>`, `schedule edit`, `automation acknowledge`, `ahead list`, `ahead show`, `ahead cancel`, `ahead retry`, `ahead publish`; the independent `watchdog` process uses owner-only observation methods |
+| OS owner outside Fleet panes | `run`, `mode <name>`, `schedule edit`, `automation acknowledge`, `ahead list`, `ahead show`, `ahead cancel`, `ahead retry`, `ahead settle`, `ahead publish`; the independent `watchdog` process uses owner-only observation methods |
 | Sessions | `ask`, `answer`, `question`, `withdraw-question`, `note`, `answer-worker`, `propose`, `remember`, `ask thread`, `thread done` |
 
 Details:
@@ -559,17 +559,22 @@ fleet ahead list
 fleet ahead show <shadow-id>
 fleet ahead cancel <shadow-id>
 fleet ahead retry <shadow-id>
+fleet ahead settle <shadow-id>
 fleet ahead publish <shadow-id> --head <candidate-sha>
 ```
 
 All `ahead` commands require your owner terminal. `show` includes the exact SHA,
 a bounded diff/stat and a truncation flag. `cancel` stops unpublished candidate
 work before the publication claim. `retry` rechecks current source and policy
-without resetting the daily counter.
+without resetting the daily counter. `settle` resolves an `unknown`
+publication from GitHub. It reads only and never pushes or creates anything.
+One matching PR settles it as `published` with its URL. No PR and no remote
+branch settle it as `failed`, so `retry` and `cancel` accept it. A remote branch
+without a PR, or any lookup that fails or is ambiguous, leaves it `unknown`.
 
 Publication requires `publish = true`, a confirmed candidate and its exact SHA.
 It requests a draft PR, never a merge. An ambiguous publication stays `unknown`
-and needs manual reconciliation before any further remote action.
+and needs `fleet ahead settle` before any further remote action.
 
 ### Observe progress and inspect source history
 

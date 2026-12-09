@@ -306,6 +306,7 @@ model-authored code, so inspect the candidate before publishing.
 | --- | --- |
 | `fleet ahead cancel <shadow-id>` | Discard or interrupt unpublished candidate work before the publication claim. |
 | `fleet ahead retry <shadow-id>` | Re-admit an observed, not-reproduced, failed, interrupted or cancelled job under current policy and source state. The daily counter stays. |
+| `fleet ahead settle <shadow-id>` | Settle an `unknown` publication from GitHub (read only): `published` when exactly one PR exists, `failed` when neither PR nor branch exists. A branch without a PR or an ambiguous lookup stays `unknown`. |
 | `fleet ahead publish <shadow-id> --head <confirmed-candidate-sha>` | Publish a confirmed candidate after inspection, with `publish = true` and the exact candidate SHA. |
 
 Run all `ahead` commands from your owner terminal outside Fleet panes. The
@@ -336,7 +337,8 @@ first records its publication claim, then uses a create-only Git ref lease to
 push that exact candidate to its fixed `fleet-ahead/…` branch and requests one
 draft PR with fixed repository/base/head. A preexisting branch is refused.
 Repeated successful publication returns its receipt; an ambiguous failure is
-`unknown`, requires manual reconciliation and cannot be retried blindly. A
+`unknown`; the owner settles it with `fleet ahead settle`, which only reads
+GitHub, and it is never retried blindly. A
 renamed or transferred repository also settles as unknown when its returned PR
 URL no longer matches the configured repository. There is no merge command or
 automatic publication path. The ordinary event router's

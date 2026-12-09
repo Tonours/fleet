@@ -60,7 +60,8 @@ Run these from the owner's terminal, outside Fleet panes. The `fleet ahead` hand
 - `fleet ahead list`, `fleet ahead show <shadow-id>`: inspect shadow jobs; `show` gives the candidate SHA and a bounded diff/stat (check its truncation flag).
 - `fleet ahead cancel <shadow-id>`: discard or interrupt candidate work before its publication claim; it cannot undo a push or a draft request after it.
 - `fleet ahead retry <shadow-id>`: re-admit observed, not-reproduced, failed, interrupted or cancelled work under the current policy. It does not reset the daily counter.
-- `fleet ahead publish <shadow-id> --head <candidate-sha>`: publish the exact confirmed candidate (`publish = true`) as a branch and a draft PR, never a merge. An unknown publication outcome needs manual reconciliation, not a blind retry.
+- `fleet ahead settle <shadow-id>`: settle an unknown publication from GitHub (read only): published if one PR exists, failed if neither PR nor branch exists, otherwise it stays unknown.
+- `fleet ahead publish <shadow-id> --head <candidate-sha>`: publish the exact confirmed candidate (`publish = true`) as a branch and a draft PR, never a merge. An unknown publication outcome needs `fleet ahead settle`, not a blind retry.
 - `fleet watchdog [--once | --print-plist]`: run the configured observer as a separate owner process. Recovery and daemon restart need their own opt-ins; `--print-plist` prints a definition and installs nothing.
 
 Router, watchdog and Acting Ahead are off by default. Observe records events without router evaluations or shadow tests; Auto can deliver context; Acting Ahead needs both its source and its rule in Auto. These evaluations use a tool-less copy of the chief's profile, and their JSON never grants command authority. The owner-UID trust boundary stays: a process that escapes session tracking may reach the owner fallback.

@@ -28,13 +28,14 @@ The daemon identifies the caller from its process, never from an argument. Anyth
 | Anyone | `hello`, `status`, `mode`, `context`, `ask-result`, `queue` |
 | Owner or the interlocutor | `topo`, `control`, `config show` |
 | Owner, the interlocutor, a specialist or a coordinator thread | `pause`, `resume`, `fresh`, `restart`, `jump`, `answer-question`, `escalate`, `approve`, `reject`, `settle`, `thread start`, `thread handover`, `queue max`, `followup add`, `followup list`, `project add`, `config put`, `config remove`, `automation list`, `schedule list`, `schedule show`, `metrics`, `day`, `logs` |
+| Owner or any open session the owner check below accepts | `thread sleep` |
 | Owner or a `generalist` session | `merge` |
 | Owner, the interlocutor, or the controllers of a thread | `thread cost` for that thread |
 | Owner, the interlocutor, the specialist that started the thread or its coordinator | `thread resolve` that thread |
 | A thread's controllers | `thread follow`, `thread handback`, `job stop` for that thread |
 | Owner, the interlocutor, and the coordinator or specialist that queued the item | `queue remove` |
 | Owner, and the caller that set the follow-up | `followup cancel` |
-| Owner or the interlocutor's exchange pane | `review`, `thread prune`, `thread sleep`; `thread steer` also takes the chief's one-shot for your own Slack message, and the specialist or coordinator that controls the thread |
+| Owner or the interlocutor's exchange pane | `review`, `thread prune`; `thread steer` also takes the chief's one-shot for your own Slack message, and the specialist or coordinator that controls the thread |
 | Owner or any open session | `react` |
 | OS owner outside Fleet panes | `run`, `mode <name>`, `schedule edit`, `automation acknowledge`, `ahead list`, `ahead show`, `ahead cancel`, `ahead retry`, `ahead publish`; the independent `watchdog` process uses owner-only observation methods |
 | Sessions | `ask`, `answer`, `question`, `withdraw-question`, `note`, `answer-worker`, `propose`, `remember`, `ask thread`, `thread done` |

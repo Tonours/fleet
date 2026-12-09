@@ -1081,7 +1081,17 @@ fn ends_a_session_started_while_a_pause_landed() {
 #[test]
 fn refuses_thread_steer_from_a_worker_pane_at_the_owner_gate_and_lets_a_coordinator_reach_the_handler()
  {
-    run(async {
+    run(worker_refused_and_coordinator_reaches_handler("owner thread-steer"));
+}
+
+#[test]
+fn refuses_thread_sleep_from_a_worker_pane_and_lets_a_coordinator_that_is_not_the_exchange_reach_the_handler()
+ {
+    run(worker_refused_and_coordinator_reaches_handler("owner thread-sleep"));
+}
+
+async fn worker_refused_and_coordinator_reaches_handler(prompt: &'static str) {
+    {
         let rig = rig();
         std::fs::create_dir_all(rig.data()).expect("data dir");
         let storage = Storage::open(rig.data().join("fleet.sqlite")).expect("open");
@@ -1134,7 +1144,7 @@ fn refuses_thread_steer_from_a_worker_pane_at_the_owner_gate_and_lets_a_coordina
             let daemon = &daemon;
             async move {
                 daemon
-                    .prompt_pane_session(&id, "owner thread-steer", 10_000, true)
+                    .prompt_pane_session(&id, prompt, 10_000, true)
                     .await
                     .expect("prompt");
                 read1(daemon, &id).await
@@ -1144,7 +1154,7 @@ fn refuses_thread_steer_from_a_worker_pane_at_the_owner_gate_and_lets_a_coordina
         assert_eq!(steer(worker.clone()).await, refusal(&worker));
         assert!(!steer(coordinator).await.contains("owner action refused"));
         daemon.stop().await.expect("stop");
-    });
+    }
 }
 
 // it: refuses owner actions from the agent, its child and its orphan, not status

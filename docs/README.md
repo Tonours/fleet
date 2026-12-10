@@ -12,7 +12,7 @@ fleet runs agents and task threads through herdr on your Mac. Start with [How fl
 | [The board](board.md) | Read what needs you, decide from the CLI, and know what interrupts you and what the brief holds. |
 | [The control cockpit](control.md) | Decide questions, proposals and unknown effects from `fleet control`, and know what it refuses. |
 | [The interlocutor](interlocutor.md) | Know how the exchange starts, what it may do and when it rotates. |
-| [Threads and discussions](threads.md) | Follow a task from start to merge: workers, PRs, sleep, wakes, rotation, token alerts, end. |
+| [Threads and discussions](threads.md) | Follow a task from start to merge: workers, queues, PRs, sleep, wakes, rotation, token alerts, end. |
 | [Agents](agents.md) | Schedule ticks, ask agents, run effects at most once, and review PRs. |
 | [Linear intake](linear.md) | Let the daemon take your assigned Linear tickets to ready PRs. |
 | [Slack](slack.md) | Act on what needs you from a Slack DM, and mention fleet in any channel to ask the chief, review a PR or investigate a bug. React :eyes: to a PR announcement to review it and follow findings until approved. |

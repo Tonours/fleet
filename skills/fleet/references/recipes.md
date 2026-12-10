@@ -23,9 +23,9 @@ Caller: the owner (when they asked for it), the interlocutor's exchange, or a co
    - `--model <model>` and `--effort <level>` only when asked;
    - `--profile <name>` to run it on a `fleet.toml` profile (its kind, model and args), or `--harness <claude|codex|pi>` for a bare harness, never both;
    - `--plan` (owner or interlocutor only) when the owner wants to approve the plan first: the thread asks `fleet question --plan` before any edit;
-   - `--queue <name>` to start it once a slot of that queue frees.
+   - `--queue <name>` to start it once a slot of that queue frees (`fleet queue max <name> <n>` sets its cap; `fleet queue hold <name> on|off` keeps a sleeping thread's slot until it resolves or fails).
 
-   A project with a `relay` key runs a plain start (none of `--harness`, `--profile`, `--model`, `--implement-profile`, `--pr`, `--discussion`, `--plan`) as a relay on its two profiles. A project with `followUpProfile` runs a PR follow-up wake on that profile only when the thread is eligible (the PR follow-up rules in `commands.md`); `--pr` starts take `--profile` instead.
+   A project with a `queue` key queues every plain start (no `--queue` or `--pr`) in that queue automatically. A project with a `relay` key runs a plain start (none of `--harness`, `--profile`, `--model`, `--implement-profile`, `--pr`, `--discussion`, `--plan`) as a relay on its two profiles. A project with `followUpProfile` runs a PR follow-up wake on that profile only when the thread is eligible (the PR follow-up rules in `commands.md`); `--pr` starts take `--profile` instead.
 4. The JSON says `outcome`: `started`, `blocked` (a harness dialog to answer in the pane), or `paused`. A topic gets one herdr workspace, `fleet:<project>/<slug>` of its top-level thread. A worker opens as a tab in its coordinator's workspace.
 
 ## Split a ticket into PRs (coordinator thread)

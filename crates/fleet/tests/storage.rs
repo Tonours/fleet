@@ -25,7 +25,7 @@ use serde_json::json;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-const UNDO_V69: &str = "ALTER TABLE questions DROP COLUMN reminded_at; DROP TABLE review_followups; DROP TABLE reaction_triggers; DROP TABLE reaction_gate; ALTER TABLE wakes DROP COLUMN head; DROP TABLE reviewer_slack; DROP TABLE fixed_notices; DROP TABLE followups; ALTER TABLE threads DROP COLUMN resolve_reason; ALTER TABLE threads DROP COLUMN done_evidence; ALTER TABLE threads DROP COLUMN done_when; DROP TABLE ladder; ALTER TABLE sessions DROP COLUMN launch; ALTER TABLE sessions DROP COLUMN follow_up; ALTER TABLE sessions DROP COLUMN mode; DROP TRIGGER thread_steps_question_delete; DROP TRIGGER thread_steps_question_update; DROP TRIGGER thread_steps_question_insert; DROP TRIGGER thread_steps_thread_delete; DROP TRIGGER thread_steps_thread_update; DROP TRIGGER thread_steps_thread_insert; DROP TABLE thread_steps;";
+const UNDO_V69: &str = "ALTER TABLE tickets DROP COLUMN move_attempts; ALTER TABLE questions DROP COLUMN reminded_at; DROP TABLE review_followups; DROP TABLE reaction_triggers; DROP TABLE reaction_gate; ALTER TABLE wakes DROP COLUMN head; DROP TABLE reviewer_slack; DROP TABLE fixed_notices; DROP TABLE followups; ALTER TABLE threads DROP COLUMN resolve_reason; ALTER TABLE threads DROP COLUMN done_evidence; ALTER TABLE threads DROP COLUMN done_when; DROP TABLE ladder; ALTER TABLE sessions DROP COLUMN launch; ALTER TABLE sessions DROP COLUMN follow_up; ALTER TABLE sessions DROP COLUMN mode; DROP TRIGGER thread_steps_question_delete; DROP TRIGGER thread_steps_question_update; DROP TRIGGER thread_steps_question_insert; DROP TRIGGER thread_steps_thread_delete; DROP TRIGGER thread_steps_thread_update; DROP TRIGGER thread_steps_thread_insert; DROP TABLE thread_steps;";
 
 const UNDO_V68: &str = "DROP INDEX wakes_started; DROP INDEX ticks_ended;";
 
@@ -467,7 +467,7 @@ fn upgrades_a_slice_1_database_in_place_and_keeps_its_runs() {
         .expect("version");
     drop(v1);
     let storage = open(&path);
-    assert_eq!(SCHEMA_VERSION, 80);
+    assert_eq!(SCHEMA_VERSION, 81);
     assert_eq!(
         storage.settings().expect("settings").schema_version,
         SCHEMA_VERSION
@@ -2277,7 +2277,7 @@ fn upgrades_a_v9_database_in_place_no_owner_input_seen_yet_no_brief() {
     open(&path).close().expect("close");
     let db = raw(&path);
     db.execute_batch(
-        "ALTER TABLE questions DROP COLUMN reminded_at; DROP TABLE review_followups; DROP TABLE reaction_triggers; DROP TABLE reaction_gate; ALTER TABLE wakes DROP COLUMN head; DROP TABLE reviewer_slack; DROP TABLE fixed_notices; DROP TABLE followups; ALTER TABLE threads DROP COLUMN resolve_reason; ALTER TABLE threads DROP COLUMN done_evidence; ALTER TABLE threads DROP COLUMN done_when; DROP TABLE ladder; ALTER TABLE sessions DROP COLUMN launch; ALTER TABLE sessions DROP COLUMN follow_up; ALTER TABLE sessions DROP COLUMN mode; DROP TRIGGER thread_steps_question_delete; DROP TRIGGER thread_steps_question_update; DROP TRIGGER thread_steps_question_insert; DROP TRIGGER thread_steps_thread_delete; DROP TRIGGER thread_steps_thread_update; DROP TRIGGER thread_steps_thread_insert; DROP TABLE thread_steps; DROP INDEX wakes_started; DROP INDEX ticks_ended; DROP TABLE journal_meta; DROP TABLE journal; ALTER TABLE sessions DROP COLUMN runtime; DROP TABLE thread_pr_targets; DROP TABLE ci_steps; DROP TABLE ci_reads; DROP TABLE ci_incidents; DROP TABLE deferred_handovers; DROP TABLE queued_starts; DROP TABLE queue_caps; DROP TABLE health_buckets; ALTER TABLE owner_prs DROP COLUMN review; DROP TABLE tech_pr_messages; DROP TABLE tech_pr_scans; ALTER TABLE questions DROP COLUMN recommended_text; DROP TABLE pr_autofix; ALTER TABLE sessions DROP COLUMN stage; ALTER TABLE sessions DROP COLUMN profile; DROP TABLE relays; ALTER TABLE slack_reviews DROP COLUMN evidence_at; ALTER TABLE slack_reviews DROP COLUMN evidence_key; ALTER TABLE threads DROP COLUMN note; ALTER TABLE threads DROP COLUMN note_at; DROP INDEX sessions_one_shot; ALTER TABLE sessions DROP COLUMN ask_id; DROP TABLE slack_notification_routes; DROP TABLE automation_runs; DROP TABLE automation_rules; DROP TABLE slack_review_sources; DROP TABLE slack_reviews; DROP TABLE ahead_processes; DROP TABLE ahead_runs; DROP TABLE ahead_jobs; DROP TABLE source_deliveries; DROP TABLE source_events; DROP TABLE subscriptions; DROP TABLE watchdog_reports; DROP TABLE owner_events; DROP TABLE owner_prs; DROP TABLE watched_repos; DROP TABLE slack_watch; DROP TABLE slack_sending; DROP TABLE slack_digest; DROP TABLE slack_inbox; DROP TABLE slack_posts; ALTER TABLE questions DROP COLUMN tick; ALTER TABLE questions DROP COLUMN opened; ALTER TABLE questions DROP COLUMN escalated_at; ALTER TABLE questions DROP COLUMN escalation; ALTER TABLE questions DROP COLUMN recommended; ALTER TABLE questions DROP COLUMN answered_by; ALTER TABLE questions DROP COLUMN decider_at; ALTER TABLE proposals DROP COLUMN decider_at; ALTER TABLE proposals DROP COLUMN settled_via; DROP TABLE tickets; ALTER TABLE sessions DROP COLUMN handoff_asked_at; ALTER TABLE sessions DROP COLUMN handoff_tokens; ALTER TABLE sessions DROP COLUMN args; DROP TABLE reviews; ALTER TABLE asks DROP COLUMN typed_at; DROP TABLE wakes; DROP TABLE threads; DROP INDEX sessions_thread; ALTER TABLE sessions DROP COLUMN thread; DROP TABLE briefs; ALTER TABLE fleet_state DROP COLUMN seen_at; PRAGMA user_version = 9",
+        "ALTER TABLE tickets DROP COLUMN move_attempts; ALTER TABLE questions DROP COLUMN reminded_at; DROP TABLE review_followups; DROP TABLE reaction_triggers; DROP TABLE reaction_gate; ALTER TABLE wakes DROP COLUMN head; DROP TABLE reviewer_slack; DROP TABLE fixed_notices; DROP TABLE followups; ALTER TABLE threads DROP COLUMN resolve_reason; ALTER TABLE threads DROP COLUMN done_evidence; ALTER TABLE threads DROP COLUMN done_when; DROP TABLE ladder; ALTER TABLE sessions DROP COLUMN launch; ALTER TABLE sessions DROP COLUMN follow_up; ALTER TABLE sessions DROP COLUMN mode; DROP TRIGGER thread_steps_question_delete; DROP TRIGGER thread_steps_question_update; DROP TRIGGER thread_steps_question_insert; DROP TRIGGER thread_steps_thread_delete; DROP TRIGGER thread_steps_thread_update; DROP TRIGGER thread_steps_thread_insert; DROP TABLE thread_steps; DROP INDEX wakes_started; DROP INDEX ticks_ended; DROP TABLE journal_meta; DROP TABLE journal; ALTER TABLE sessions DROP COLUMN runtime; DROP TABLE thread_pr_targets; DROP TABLE ci_steps; DROP TABLE ci_reads; DROP TABLE ci_incidents; DROP TABLE deferred_handovers; DROP TABLE queued_starts; DROP TABLE queue_caps; DROP TABLE health_buckets; ALTER TABLE owner_prs DROP COLUMN review; DROP TABLE tech_pr_messages; DROP TABLE tech_pr_scans; ALTER TABLE questions DROP COLUMN recommended_text; DROP TABLE pr_autofix; ALTER TABLE sessions DROP COLUMN stage; ALTER TABLE sessions DROP COLUMN profile; DROP TABLE relays; ALTER TABLE slack_reviews DROP COLUMN evidence_at; ALTER TABLE slack_reviews DROP COLUMN evidence_key; ALTER TABLE threads DROP COLUMN note; ALTER TABLE threads DROP COLUMN note_at; DROP INDEX sessions_one_shot; ALTER TABLE sessions DROP COLUMN ask_id; DROP TABLE slack_notification_routes; DROP TABLE automation_runs; DROP TABLE automation_rules; DROP TABLE slack_review_sources; DROP TABLE slack_reviews; DROP TABLE ahead_processes; DROP TABLE ahead_runs; DROP TABLE ahead_jobs; DROP TABLE source_deliveries; DROP TABLE source_events; DROP TABLE subscriptions; DROP TABLE watchdog_reports; DROP TABLE owner_events; DROP TABLE owner_prs; DROP TABLE watched_repos; DROP TABLE slack_watch; DROP TABLE slack_sending; DROP TABLE slack_digest; DROP TABLE slack_inbox; DROP TABLE slack_posts; ALTER TABLE questions DROP COLUMN tick; ALTER TABLE questions DROP COLUMN opened; ALTER TABLE questions DROP COLUMN escalated_at; ALTER TABLE questions DROP COLUMN escalation; ALTER TABLE questions DROP COLUMN recommended; ALTER TABLE questions DROP COLUMN answered_by; ALTER TABLE questions DROP COLUMN decider_at; ALTER TABLE proposals DROP COLUMN decider_at; ALTER TABLE proposals DROP COLUMN settled_via; DROP TABLE tickets; ALTER TABLE sessions DROP COLUMN handoff_asked_at; ALTER TABLE sessions DROP COLUMN handoff_tokens; ALTER TABLE sessions DROP COLUMN args; DROP TABLE reviews; ALTER TABLE asks DROP COLUMN typed_at; DROP TABLE wakes; DROP TABLE threads; DROP INDEX sessions_thread; ALTER TABLE sessions DROP COLUMN thread; DROP TABLE briefs; ALTER TABLE fleet_state DROP COLUMN seen_at; PRAGMA user_version = 9",
     )
     .expect("downgrade");
     drop(db);
@@ -2668,7 +2668,7 @@ const UNDO_V25: &str = "ALTER TABLE questions DROP COLUMN coordinator";
 
 const UNDO_V26: &str = "ALTER TABLE sessions DROP COLUMN handoff_asked_at; ALTER TABLE sessions DROP COLUMN handoff_tokens";
 
-const UNDO_V30: &str = "ALTER TABLE questions DROP COLUMN reminded_at; DROP TABLE review_followups; DROP TABLE reaction_triggers; DROP TABLE reaction_gate; ALTER TABLE wakes DROP COLUMN head; DROP TABLE reviewer_slack; DROP TABLE fixed_notices; DROP TABLE followups; ALTER TABLE threads DROP COLUMN resolve_reason; ALTER TABLE threads DROP COLUMN done_evidence; ALTER TABLE threads DROP COLUMN done_when; DROP TABLE ladder; ALTER TABLE sessions DROP COLUMN launch; ALTER TABLE sessions DROP COLUMN follow_up; ALTER TABLE sessions DROP COLUMN mode; DROP TRIGGER thread_steps_question_delete; DROP TRIGGER thread_steps_question_update; DROP TRIGGER thread_steps_question_insert; DROP TRIGGER thread_steps_thread_delete; DROP TRIGGER thread_steps_thread_update; DROP TRIGGER thread_steps_thread_insert; DROP TABLE thread_steps; DROP INDEX wakes_started; DROP INDEX ticks_ended; DROP TABLE journal_meta; DROP TABLE journal; ALTER TABLE sessions DROP COLUMN runtime; DROP TABLE thread_pr_targets; DROP TABLE ci_steps; DROP TABLE ci_reads; DROP TABLE ci_incidents; DROP TABLE deferred_handovers; DROP TABLE queued_starts; DROP TABLE queue_caps; DROP TABLE health_buckets; ALTER TABLE owner_prs DROP COLUMN review; DROP TABLE tech_pr_messages; DROP TABLE tech_pr_scans; ALTER TABLE questions DROP COLUMN recommended_text; DROP TABLE pr_autofix; ALTER TABLE sessions DROP COLUMN stage; ALTER TABLE sessions DROP COLUMN profile; DROP TABLE relays; ALTER TABLE slack_reviews DROP COLUMN evidence_at; ALTER TABLE slack_reviews DROP COLUMN evidence_key; ALTER TABLE threads DROP COLUMN note; ALTER TABLE threads DROP COLUMN note_at; DROP INDEX sessions_one_shot; ALTER TABLE sessions DROP COLUMN ask_id; DROP TABLE slack_notification_routes; ALTER TABLE threads DROP COLUMN primary_profile; ALTER TABLE threads DROP COLUMN primary_until; DROP TABLE automation_runs; DROP TABLE automation_rules; DROP TABLE slack_review_sources; DROP TABLE slack_reviews; DROP TABLE ahead_processes; DROP TABLE ahead_runs; DROP TABLE ahead_jobs; DROP TABLE source_deliveries; DROP TABLE source_events; DROP TABLE subscriptions; DROP TABLE watchdog_reports; DROP TABLE owner_events; DROP TABLE owner_prs; DROP TABLE watched_repos; DROP TABLE slack_watch; DROP TABLE slack_sending; DROP TABLE slack_digest; DROP TABLE slack_inbox; DROP TABLE slack_posts; ALTER TABLE questions DROP COLUMN plan; ALTER TABLE questions DROP COLUMN opened; ALTER TABLE questions DROP COLUMN escalated_at; ALTER TABLE questions DROP COLUMN escalation; ALTER TABLE questions DROP COLUMN recommended; ALTER TABLE questions DROP COLUMN answered_by; ALTER TABLE questions DROP COLUMN decider_at; ALTER TABLE proposals DROP COLUMN decider_at; ALTER TABLE proposals DROP COLUMN settled_via; ALTER TABLE threads DROP COLUMN kept_attempts; ALTER TABLE threads DROP COLUMN kept_retry_at; ALTER TABLE threads DROP COLUMN decider_at; ALTER TABLE threads DROP COLUMN plan; ALTER TABLE threads DROP COLUMN budget_from; ALTER TABLE tickets DROP COLUMN tick; ALTER TABLE tickets DROP COLUMN specialist; ALTER TABLE questions DROP COLUMN tick; ALTER TABLE threads DROP COLUMN limited_until; ALTER TABLE threads DROP COLUMN profile";
+const UNDO_V30: &str = "ALTER TABLE tickets DROP COLUMN move_attempts; ALTER TABLE questions DROP COLUMN reminded_at; DROP TABLE review_followups; DROP TABLE reaction_triggers; DROP TABLE reaction_gate; ALTER TABLE wakes DROP COLUMN head; DROP TABLE reviewer_slack; DROP TABLE fixed_notices; DROP TABLE followups; ALTER TABLE threads DROP COLUMN resolve_reason; ALTER TABLE threads DROP COLUMN done_evidence; ALTER TABLE threads DROP COLUMN done_when; DROP TABLE ladder; ALTER TABLE sessions DROP COLUMN launch; ALTER TABLE sessions DROP COLUMN follow_up; ALTER TABLE sessions DROP COLUMN mode; DROP TRIGGER thread_steps_question_delete; DROP TRIGGER thread_steps_question_update; DROP TRIGGER thread_steps_question_insert; DROP TRIGGER thread_steps_thread_delete; DROP TRIGGER thread_steps_thread_update; DROP TRIGGER thread_steps_thread_insert; DROP TABLE thread_steps; DROP INDEX wakes_started; DROP INDEX ticks_ended; DROP TABLE journal_meta; DROP TABLE journal; ALTER TABLE sessions DROP COLUMN runtime; DROP TABLE thread_pr_targets; DROP TABLE ci_steps; DROP TABLE ci_reads; DROP TABLE ci_incidents; DROP TABLE deferred_handovers; DROP TABLE queued_starts; DROP TABLE queue_caps; DROP TABLE health_buckets; ALTER TABLE owner_prs DROP COLUMN review; DROP TABLE tech_pr_messages; DROP TABLE tech_pr_scans; ALTER TABLE questions DROP COLUMN recommended_text; DROP TABLE pr_autofix; ALTER TABLE sessions DROP COLUMN stage; ALTER TABLE sessions DROP COLUMN profile; DROP TABLE relays; ALTER TABLE slack_reviews DROP COLUMN evidence_at; ALTER TABLE slack_reviews DROP COLUMN evidence_key; ALTER TABLE threads DROP COLUMN note; ALTER TABLE threads DROP COLUMN note_at; DROP INDEX sessions_one_shot; ALTER TABLE sessions DROP COLUMN ask_id; DROP TABLE slack_notification_routes; ALTER TABLE threads DROP COLUMN primary_profile; ALTER TABLE threads DROP COLUMN primary_until; DROP TABLE automation_runs; DROP TABLE automation_rules; DROP TABLE slack_review_sources; DROP TABLE slack_reviews; DROP TABLE ahead_processes; DROP TABLE ahead_runs; DROP TABLE ahead_jobs; DROP TABLE source_deliveries; DROP TABLE source_events; DROP TABLE subscriptions; DROP TABLE watchdog_reports; DROP TABLE owner_events; DROP TABLE owner_prs; DROP TABLE watched_repos; DROP TABLE slack_watch; DROP TABLE slack_sending; DROP TABLE slack_digest; DROP TABLE slack_inbox; DROP TABLE slack_posts; ALTER TABLE questions DROP COLUMN plan; ALTER TABLE questions DROP COLUMN opened; ALTER TABLE questions DROP COLUMN escalated_at; ALTER TABLE questions DROP COLUMN escalation; ALTER TABLE questions DROP COLUMN recommended; ALTER TABLE questions DROP COLUMN answered_by; ALTER TABLE questions DROP COLUMN decider_at; ALTER TABLE proposals DROP COLUMN decider_at; ALTER TABLE proposals DROP COLUMN settled_via; ALTER TABLE threads DROP COLUMN kept_attempts; ALTER TABLE threads DROP COLUMN kept_retry_at; ALTER TABLE threads DROP COLUMN decider_at; ALTER TABLE threads DROP COLUMN plan; ALTER TABLE threads DROP COLUMN budget_from; ALTER TABLE tickets DROP COLUMN tick; ALTER TABLE tickets DROP COLUMN specialist; ALTER TABLE questions DROP COLUMN tick; ALTER TABLE threads DROP COLUMN limited_until; ALTER TABLE threads DROP COLUMN profile";
 
 const UNDO_V28: &str = "DROP TABLE tickets";
 
@@ -4882,7 +4882,7 @@ fn schema_parity() {
             sql.unwrap_or_default()
         ));
     }
-    let expected = fs::read_to_string(fixture("schema-v80.txt")).expect("schema fixture");
+    let expected = fs::read_to_string(fixture("schema-v81.txt")).expect("schema fixture");
     assert_eq!(text, expected);
 }
 
@@ -6412,7 +6412,7 @@ fn upgrades_a_populated_v30_database_to_slack_storage() {
         storage.settings().expect("settings").schema_version,
         SCHEMA_VERSION
     );
-    assert_eq!(SCHEMA_VERSION, 80);
+    assert_eq!(SCHEMA_VERSION, 81);
     let q1 = storage.question("q1").expect("question").expect("row");
     assert_eq!((q1.text.as_str(), q1.opened), ("Which?", 0));
     assert!(storage.slack_posts_to_check().expect("posts").is_empty());
@@ -6513,7 +6513,7 @@ fn upgrades_a_populated_v32_database_keeping_rows_and_indexes() {
     .expect("seed v32");
     drop(v32);
     let storage = open(&path);
-    assert_eq!(SCHEMA_VERSION, 80);
+    assert_eq!(SCHEMA_VERSION, 81);
     let post = storage
         .slack_post("D1", "1.1")
         .expect("read")
@@ -9182,8 +9182,8 @@ fn v64_upgrade_preserves_sessions_and_records_runtime_on_new_panes() {
     drop(db);
 
     let upgraded = open(&path);
-    assert_eq!(SCHEMA_VERSION, 80);
-    assert_eq!(upgraded.settings().unwrap().schema_version, 80);
+    assert_eq!(SCHEMA_VERSION, 81);
+    assert_eq!(upgraded.settings().unwrap().schema_version, 81);
     let legacy = upgraded.session("s-legacy").unwrap().expect("legacy row");
     assert_eq!(legacy.workspace_id.as_deref(), Some("w-old"));
     assert_eq!(legacy.pane_id.as_deref(), Some("p-old"));
@@ -9344,7 +9344,7 @@ fn upgrades_a_schema_65_database_and_keeps_its_events_and_prs() {
     .expect("rows");
     drop(old);
     let storage = open(&path);
-    assert_eq!(SCHEMA_VERSION, 80);
+    assert_eq!(SCHEMA_VERSION, 81);
     assert_eq!(
         storage.event("e-red").expect("read").expect("event").kind,
         EventKind::Red
@@ -9430,7 +9430,7 @@ fn upgrades_a_schema_78_database_and_lets_a_spend_event_in() {
     );
     drop(old);
     let storage = open(&path);
-    assert_eq!(storage.settings().expect("settings").schema_version, 80);
+    assert_eq!(storage.settings().expect("settings").schema_version, 81);
     let kept = storage.event("e-budget").expect("read").expect("event");
     assert_eq!(kept.kind, EventKind::Budget);
     assert!(storage.event("e-red").expect("read").is_some());
@@ -9650,7 +9650,7 @@ fn v69_upgrade_keeps_open_sessions_on_base_and_records_the_mode_on_new_ones() {
     drop(db);
 
     let upgraded = open(&path);
-    assert_eq!(upgraded.settings().unwrap().schema_version, 80);
+    assert_eq!(upgraded.settings().unwrap().schema_version, 81);
     let legacy = upgraded.session("s-open").unwrap().expect("legacy row");
     assert_eq!(legacy.mode, None);
     assert_eq!(legacy.launch, None);
@@ -9700,7 +9700,7 @@ fn v69_upgrade_keeps_open_sessions_on_base_and_records_the_mode_on_new_ones() {
     for sql in v69.iter().filter(|sql| sql.starts_with("owner_events")) {
         back.execute_batch(sql.split_once(':').unwrap().1).unwrap();
     }
-    back.execute_batch("ALTER TABLE questions DROP COLUMN reminded_at; DROP TABLE review_followups; DROP TABLE reaction_triggers; DROP TABLE reaction_gate; DROP TABLE reviewer_slack; DROP TABLE fixed_notices; DROP TABLE followups; ALTER TABLE threads DROP COLUMN resolve_reason; ALTER TABLE threads DROP COLUMN done_evidence; ALTER TABLE threads DROP COLUMN done_when; DROP TABLE ladder; ALTER TABLE sessions DROP COLUMN launch; ALTER TABLE sessions DROP COLUMN follow_up; ALTER TABLE sessions DROP COLUMN mode; PRAGMA user_version = 69;")
+    back.execute_batch("ALTER TABLE tickets DROP COLUMN move_attempts; ALTER TABLE questions DROP COLUMN reminded_at; DROP TABLE review_followups; DROP TABLE reaction_triggers; DROP TABLE reaction_gate; DROP TABLE reviewer_slack; DROP TABLE fixed_notices; DROP TABLE followups; ALTER TABLE threads DROP COLUMN resolve_reason; ALTER TABLE threads DROP COLUMN done_evidence; ALTER TABLE threads DROP COLUMN done_when; DROP TABLE ladder; ALTER TABLE sessions DROP COLUMN launch; ALTER TABLE sessions DROP COLUMN follow_up; ALTER TABLE sessions DROP COLUMN mode; PRAGMA user_version = 69;")
         .unwrap();
     // Every v69 object comes back as it was (open also adds its own
     // runtime indexes, which a v69 daemon recreates anyway).
@@ -9850,6 +9850,28 @@ fn pre_migration_backups(dir: &tempfile::TempDir) -> Vec<PathBuf> {
     found
 }
 
+// it: counts one In Progress attempt for a ticket whose move was already tried
+#[test]
+fn upgrades_a_schema_80_database_and_counts_the_move_already_tried() {
+    let dir = temp_dir();
+    let path = db_path(&dir);
+    let old = seed_at(&path, 80);
+    old.execute_batch(
+        "INSERT INTO tickets (id, identifier, team, team_id, project, title, url, state, seen_updated_at, move_tried_at, created_at, updated_at)
+            VALUES ('t-tried', 'ENG-1', 'ENG', 'team-ENG', 'app', 'One', 'u', 'started', 'x', '2026-11-01T00:00:00.000Z', 'x', 'x');
+        INSERT INTO tickets (id, identifier, team, team_id, project, title, url, state, seen_updated_at, created_at, updated_at)
+            VALUES ('t-fresh', 'ENG-2', 'ENG', 'team-ENG', 'app', 'Two', 'u', 'started', 'x', 'x', 'x');",
+    )
+    .expect("seed tickets");
+    drop(old);
+    let storage = open(&path);
+    assert_eq!(storage.settings().expect("settings").schema_version, 81);
+    let tried = storage.ticket("t-tried").expect("read").expect("ticket");
+    let fresh = storage.ticket("t-fresh").expect("read").expect("ticket");
+    assert_eq!(tried.move_attempts, 1);
+    assert_eq!(fresh.move_attempts, 0);
+}
+
 fn seed_at(path: &Path, version: usize) -> Connection {
     let db = raw(path);
     for migration in &MIGRATIONS[..version] {
@@ -9897,13 +9919,13 @@ fn a_failed_migration_leaves_a_restorable_backup() {
     let path = db_path(&dir);
     let db = seed_at(&path, SCHEMA_VERSION as usize - 1);
     // The last migration adds this column: adding it first makes the migration fail.
-    db.execute_batch("ALTER TABLE questions ADD COLUMN reminded_at TEXT")
+    db.execute_batch("ALTER TABLE tickets ADD COLUMN move_attempts INTEGER NOT NULL DEFAULT 0")
         .expect("conflict");
     drop(db);
     // A restart loop after the failure must not push the first copy out.
     for _ in 0..3 {
         let message = err_text(Storage::open(&path));
-        assert!(message.contains("reminded_at"), "{message}");
+        assert!(message.contains("move_attempts"), "{message}");
         std::thread::sleep(std::time::Duration::from_millis(2));
     }
     assert_eq!(user_version(&raw(&path)), SCHEMA_VERSION - 1);
@@ -9927,7 +9949,7 @@ fn a_failed_migration_leaves_a_restorable_backup() {
     std::fs::copy(&backups[0], &restored).expect("restore");
     let fixed = raw(&restored);
     fixed
-        .execute_batch("ALTER TABLE questions DROP COLUMN reminded_at")
+        .execute_batch("ALTER TABLE tickets DROP COLUMN move_attempts")
         .expect("drop conflict");
     drop(fixed);
     let upgraded = open(&restored);

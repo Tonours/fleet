@@ -41,6 +41,7 @@ const PAGE: usize = 50;
 const PAGES: usize = 100;
 const TRIAGE_CONCURRENT: usize = 2;
 const TRIAGE_ATTEMPTS: i64 = 3;
+const MOVE_ATTEMPTS: i64 = 3;
 const LIVE_TICKETS: usize = 4;
 const AXIS_MIN: f64 = 0.7;
 const SNAPSHOT_BYTES: usize = 64 * 1024;
@@ -1178,6 +1179,7 @@ impl Linear {
                 thread: Some(None),
                 starting_at: Some(None),
                 move_tried_at: Some(None),
+                move_attempts: Some(0),
                 moved: Some(false),
                 note: Some(Some(format!(
                     "back in Todo after {}: triaged again",
@@ -1388,7 +1390,7 @@ impl Linear {
             };
             let Some(reason) = stop else {
                 if !ticket.moved
-                    && ticket.move_tried_at.is_none()
+                    && ticket.move_attempts < MOVE_ATTEMPTS
                     && light.is_some_and(|light| light.state.kind == "unstarted")
                     && !self.storage().paused()?
                 {
@@ -1571,10 +1573,12 @@ impl Linear {
     }
 
     async fn move_issue(&self, key: &str, ticket: &TicketRecord) -> Result<(), StorageError> {
+        let attempts = ticket.move_attempts + 1;
         self.set(
             &ticket.id,
             &TicketPatch {
                 move_tried_at: Some(Some(self.iso())),
+                move_attempts: Some(attempts),
                 ..TicketPatch::default()
             },
         )?;
@@ -1605,13 +1609,22 @@ impl Linear {
                     &ticket.id,
                     &TicketPatch {
                         moved: Some(true),
+                        note: ticket
+                            .note
+                            .as_deref()
+                            .is_some_and(|note| note.starts_with("In Progress not set"))
+                            .then_some(None),
                         ..TicketPatch::default()
                     },
                 )?;
                 self.log(&format!("linear: {} moved to {name}", ticket.identifier));
             }
             Err(error) => {
-                let note = format!("In Progress not set: {error}");
+                let note = if attempts >= MOVE_ATTEMPTS {
+                    format!("In Progress not set after {attempts} attempts, not retried: {error}")
+                } else {
+                    format!("In Progress not set: {error}")
+                };
                 self.set(
                     &ticket.id,
                     &TicketPatch {

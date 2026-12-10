@@ -582,6 +582,7 @@ fn ticket(title: &str, url: &str) -> TicketRecord {
         thread: None,
         starting_at: None,
         move_tried_at: None,
+        move_attempts: 0,
         moved: false,
         starts: 0,
         note: None,

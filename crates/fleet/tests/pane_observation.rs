@@ -11,7 +11,7 @@ use fleet::runtime::hc::{HcOptions, create_hc};
 use fleet::runtime::{AgentStatus, PaneRuntime};
 use fleet::storage::db::{PaneFields, Storage};
 use serde_json::{Value, json};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::os::unix::fs::PermissionsExt;
 use std::rc::Rc;
@@ -41,6 +41,7 @@ struct Rig {
     table: Rc<Table>,
     herdr: Rc<dyn PaneRuntime>,
     panes: Rc<Panes>,
+    paused: Rc<Cell<bool>>,
     run_id: i64,
 }
 impl Rig {
@@ -75,6 +76,7 @@ require('node:readline').createInterface({input:process.stdin}).on('line', line 
             env: vec![("OBS_ROOT".into(), dir.path().to_string_lossy().into_owned())],
             ..Default::default()
         }));
+        let paused = Rc::new(Cell::new(false));
         let panes = create_panes(PaneDeps {
             storage: storage.clone(),
             herdr: herdr.clone(),
@@ -85,7 +87,10 @@ require('node:readline').createInterface({input:process.stdin}).on('line', line 
             env: vec![],
             log: Rc::new(|_| {}),
             on_fatal: Rc::new(|e| panic!("fatal: {e}")),
-            paused: Rc::new(|| false),
+            paused: {
+                let paused = paused.clone();
+                Rc::new(move || paused.get())
+            },
             stopping: Rc::new(|| false),
             kill_grace_ms: 0,
         });
@@ -95,6 +100,7 @@ require('node:readline').createInterface({input:process.stdin}).on('line', line 
             table,
             herdr,
             panes,
+            paused,
             run_id: run.id,
         };
         rig.set(json!({"terminals":(0..n).map(terminal).collect::<Vec<_>>()}));
@@ -194,6 +200,22 @@ fn eight_sessions_share_one_list_and_no_get() {
         assert_eq!(rig.calls(), ["terminal.list"]);
         assert_eq!(rig.read(0).await, BoardPaneState::Agent(AgentStatus::Idle));
         assert_eq!(rig.calls(), ["terminal.list"]);
+        rig.stop().await;
+    });
+}
+
+#[test]
+fn a_resume_before_the_walk_leaves_a_working_agent_uninterrupted() {
+    run(async {
+        let rig = Rig::new(1).await;
+        let mut state = rig.state();
+        state["terminals"][0]["status"]["state"] = json!("working");
+        rig.set(state);
+        assert!(rig.panes.interrupt().await.is_empty());
+        assert!(!rig.calls().contains(&"terminal.keys".to_string()));
+        rig.paused.set(true);
+        assert_eq!(rig.panes.interrupt().await, ["s0"]);
+        assert!(rig.calls().contains(&"terminal.keys".to_string()));
         rig.stop().await;
     });
 }

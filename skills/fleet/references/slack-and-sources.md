@@ -6,7 +6,7 @@ Slack routing, source subscriptions, owner steering, Acting Ahead and the watchd
 
 With `[slack]` configured, the owner uses `start <project> [--repo r] [--slug s] [--pr <number|url>] [--plan | --no-plan] <task>`, `topo [<topic>]`, `pause` or `resume` in the DM or the configured channel. The chief's one-shot answering the owner's own message there, or a reply under a fleet post, may call `fleet thread start`, `fleet ask thread` and `fleet thread steer`, as may a mention run and a run that read a viewed channel: they hold the owner's rights, since the owner wrote the message.
 
-Elsewhere, only the owner's mentions run, and the owner's :eyes: reaction in the review channels. Plain mention runs act as the chief with the owner's rights; only their final text is public. Explicit `start`, review and investigation mentions start threads as the owner. An investigation needs a Slack thread.
+Elsewhere, only the owner's mentions run, and the owner's :eyes: reaction in the review channels. Plain mention runs act as the chief with the owner's rights; only their final text is public. Explicit `start`, review and investigation mentions start threads as the owner. An investigation needs a Slack thread. On startup or socket reconnect, Fleet catches up on missed top-level owner DMs from the last hour: messages under 10 minutes run normally; older ones get `fleet was offline when you sent this, so it did not run. Send it again.` and never replay.
 
 ### Review mentions
 
@@ -38,7 +38,7 @@ After a thread pushes a fix for a colleague's feedback on the owner's PR, fleet 
 
 ### Notifications
 
-Questions, proposals left to the owner, unknown effects and blocked panes post at once. Other classes can be muted or digested once or twice a day (`digest_at`).
+Questions (with one reminder if a plan question waits 2 h), proposals left to the owner, unknown effects and blocked panes post at once. Other classes, including `spend` (daily fresh-token alert, dismiss-only, never stops the thread), can be muted or digested once or twice a day (`digest_at`).
 
 ## Source routing
 
@@ -62,6 +62,6 @@ Run these from the owner's terminal, outside Fleet panes. The `fleet ahead` hand
 - `fleet ahead retry <shadow-id>`: re-admit observed, not-reproduced, failed, interrupted or cancelled work under the current policy. It does not reset the daily counter.
 - `fleet ahead settle <shadow-id>`: settle an unknown publication from GitHub (read only): published if one PR exists, failed if neither PR nor branch exists, otherwise it stays unknown.
 - `fleet ahead publish <shadow-id> --head <candidate-sha>`: publish the exact confirmed candidate (`publish = true`) as a branch and a draft PR, never a merge. An unknown publication outcome needs `fleet ahead settle`, not a blind retry.
-- `fleet watchdog [--once | --print-plist]`: run the configured observer as a separate owner process. Recovery and daemon restart need their own opt-ins; `--print-plist` prints a definition and installs nothing.
+- `fleet watchdog [--once | --print-plist]`: run the configured observer as a separate owner process. `fleet-service setup` and `activate` install its launchd job (`com.tonours.fleet.watchdog`) automatically when `[superagent.watchdog] enabled = true`; `--print-plist` prints a definition for manual installs only. Recovery and daemon restart need their own opt-ins.
 
 Router, watchdog and Acting Ahead are off by default. Observe records events without router evaluations or shadow tests; Auto can deliver context; Acting Ahead needs both its source and its rule in Auto. These evaluations use a tool-less copy of the chief's profile, and their JSON never grants command authority. The owner-UID trust boundary stays: a process that escapes session tracking may reach the owner fallback.

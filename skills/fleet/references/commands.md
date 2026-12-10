@@ -75,7 +75,7 @@ A top-level thread or discussion is a coordinator. It acts as the owner for its 
 
 ## Owner, interlocutor, specialist or coordinator
 
-From the owner these apply at once. From the interlocutor or a coordinator, `thread start` and `thread handover` apply at once, while `project add`, `config put` and `config remove` record a proposal approved at creation, then the daemon restarts. `thread start` takes the interlocutor's exchange pane, a specialist (top-level threads, no cap) and the chief's one-shot answering the owner's own Slack message; the chief's other one-shots are refused. `thread handover` accepts any one-shot of the chief; a coordinator hands over only its own workers.
+From the owner these apply at once. From the interlocutor or a coordinator, `thread start` and `thread handover` apply at once, while `project add`, `config put` and `config remove` record a proposal approved at creation (compatible project changes reload in place; agent and service changes restart the daemon). `thread start` takes the interlocutor's exchange pane, a specialist (top-level threads, no cap) and the chief's one-shot answering the owner's own Slack message; the chief's other one-shots are refused. `thread handover` accepts any one-shot of the chief; a coordinator hands over only its own workers.
 
 - `fleet thread start <project> --slug <slug> (--task <text> | --task-file <path>) [--repo <path> | --discussion] [--branch <type>/<ticket>-<slug> | --pr <number|url>] [--model <model>] [--effort <level>] [--harness <claude|codex|pi> | --profile <name> [--implement-profile <name>]] [--plan] [--queue <name>] [--done <condition>]`
   - Slug `[a-z0-9][a-z0-9-]{0,29}`, unique among the project's live threads.

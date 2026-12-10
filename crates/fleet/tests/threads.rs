@@ -20,7 +20,7 @@ use fleet::daemon::socket::CallError;
 use fleet::daemon::tasks::{Done, spawn_eager};
 use fleet::daemon::threads::{
     Placed, SessionThread, StartOutcome, ThreadError, ThreadStartResult, session_harness,
-    thread_handoff, ticket_of, valid_branch,
+    thread_handoff, thread_handoff_with, ticket_of, valid_branch,
 };
 use fleet::peer::caller::Caller;
 use fleet::runtime::AgentStatus;
@@ -177,6 +177,24 @@ fn handoff_keeps_the_newest_memory_entries_that_fit_and_points_to_the_rest() {
         "3 memory entries are left out: read them with `fleet context --memory` when your task touches an earlier decision."
     );
     assert_eq!(lines[at + 2], "");
+}
+
+#[test]
+fn handoff_names_the_memory_entries_no_command_serves() {
+    let text = thread_handoff_with(
+        &base_placed(),
+        "i",
+        &json!({}),
+        &memory_entries(2),
+        4,
+        "",
+        None,
+    );
+    assert!(text.contains(
+        "4 older memory entries are beyond the newest ones `fleet context --memory` serves: no command reads them."
+    ));
+    let text = thread_handoff(&base_placed(), "i", &json!({}), &memory_entries(2), "");
+    assert!(!text.contains("no command reads them"));
 }
 
 // it: skips an entry too large for the budget and keeps the newer and older ones that fit

@@ -48,11 +48,13 @@ pub fn thread_marker(id: &str, project: &str, slug: &str, kind: ThreadKind) -> S
 
 const RUN_COMMAND: &str = "Run commands through this session's harness so its sandbox and permission policy remain in force. `fleet run` is available only to the owner's terminal outside Fleet panes.";
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn render(
     thread: &Placed,
     instructions: &str,
     state: &Value,
     memory: &Value,
+    older_not_served: usize,
     coordinator: &str,
     setup: Option<Setup<'_>>,
     review: bool,
@@ -160,6 +162,11 @@ pub(super) fn render(
     if older > 0 {
         lines.push(format!(
             "{older} memory entries are left out: read them with `fleet context --memory` when your task touches an earlier decision."
+        ));
+    }
+    if older_not_served > 0 {
+        lines.push(format!(
+            "{older_not_served} older memory entries are beyond the newest ones `fleet context --memory` serves: no command reads them."
         ));
     }
     lines.push(String::new());

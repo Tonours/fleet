@@ -5,7 +5,7 @@
 //! fake `Date` of the TS tests; params are `Option<&Value>` (`None` is
 //! `undefined`).
 
-use super::exchange::{INTERLOCUTOR, actor, actor_label, owner_triggered_chief};
+use super::exchange::{INTERLOCUTOR, OLDER_NOT_SERVED, actor, actor_label, owner_triggered_chief};
 use super::proposals::PROPOSER;
 use super::shows::{
     check_shows, option_shows, proposal_shows, question_seen, question_shows, shown,
@@ -56,6 +56,34 @@ const DEADLINE_SLACK_MS: i64 = 5;
 const SENT_ASKS_MS: i64 = 24 * 60 * 60 * 1000;
 /// How long a handover that ended stays in `fleet context`.
 const ENDED_HANDOVERS_MS: i64 = 24 * 60 * 60 * 1000;
+
+/// The newest `LIST_LIMIT` entries of one memory document, and how many older
+/// entries that window leaves out.
+pub(super) fn served_memory(
+    storage: &Storage,
+    scope: MemoryScope,
+    owner: &str,
+) -> CallResult<(Value, usize)> {
+    let entries = storage.memory(scope, owner, LIST_LIMIT)?;
+    let older = storage.memory_count(scope, owner)? - entries.len() as i64;
+    Ok((to_json(&entries), older.max(0) as usize))
+}
+
+/// Memory documents by name, plus `OLDER_NOT_SERVED` when a window left entries out.
+fn memory_document(documents: Vec<(&str, (Value, usize))>) -> Value {
+    let mut memory = Map::new();
+    let mut older = Map::new();
+    for (name, (entries, left)) in documents {
+        memory.insert(name.to_string(), entries);
+        if left > 0 {
+            older.insert(name.to_string(), json!(left));
+        }
+    }
+    if !older.is_empty() {
+        memory.insert(OLDER_NOT_SERVED.to_string(), Value::Object(older));
+    }
+    Value::Object(memory)
+}
 
 pub type Params = Map<String, Value>;
 
@@ -607,18 +635,20 @@ impl Asks {
     fn memory_of(&self, agent: &str) -> CallResult<Value> {
         let project = self.agent(agent).and_then(|spec| spec.project.clone());
         let project_memory = match project {
-            None => Value::Null,
-            Some(project) => to_json(&self.storage.memory(
-                MemoryScope::Project,
-                &project,
-                LIST_LIMIT,
-            )?),
+            None => (Value::Null, 0),
+            Some(project) => served_memory(&self.storage, MemoryScope::Project, &project)?,
         };
-        Ok(json!({
-            "agent": to_json(&self.storage.memory(MemoryScope::Agent, agent, LIST_LIMIT)?),
-            "project": project_memory,
-            "shared": to_json(&self.storage.memory(MemoryScope::Shared, SHARED, LIST_LIMIT)?),
-        }))
+        Ok(memory_document(vec![
+            (
+                "agent",
+                served_memory(&self.storage, MemoryScope::Agent, agent)?,
+            ),
+            ("project", project_memory),
+            (
+                "shared",
+                served_memory(&self.storage, MemoryScope::Shared, SHARED)?,
+            ),
+        ]))
     }
 
     pub fn memory(&self, caller: &Caller) -> CallResult<Value> {
@@ -636,16 +666,11 @@ impl Asks {
             Some(id) => self.storage.thread(id)?,
             None => None,
         };
-        Ok(match thread {
-            Some(thread) => json!({
-                "project": to_json(&self.storage.memory(
-                    MemoryScope::Project,
-                    &thread.project,
-                    LIST_LIMIT,
-                )?),
-            }),
-            None => Value::Null,
-        })
+        let Some(thread) = thread else {
+            return Ok(Value::Null);
+        };
+        let project = served_memory(&self.storage, MemoryScope::Project, &thread.project)?;
+        Ok(memory_document(vec![("project", project)]))
     }
 
     fn thread_of(&self, id: Option<&str>) -> CallResult<Option<Value>> {

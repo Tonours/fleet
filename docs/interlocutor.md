@@ -47,7 +47,7 @@ Right after the start, the daemon types a handoff into the pane and does not wai
 2. the agent's role;
 3. the interlocutor contract;
 4. the projects and their repositories, so it names the right `--repo`;
-5. the fleet state, the PR reviews, the routines that need attention and its memory, as JSON (each replaced by a pointer to `fleet context` past 64 KiB);
+5. the fleet state, the PR reviews, the routines that need attention and its memory, as JSON (each replaced by a pointer to `fleet context` past 64 KiB). Each memory document keeps its newest entries that fit 8 KiB (skipping any too large for what is left) and a line says how many are left out, to read with `fleet context --memory`, which serves the newest 100 entries per document; a further line names the older entries that window leaves out;
 6. `Reply with one line: ready.`
 
 The contract tells it:

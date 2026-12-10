@@ -112,7 +112,7 @@ Selectors, one at a time and without a positional project:
 
 `--ids` accepts only an optional project. Private recall with `--thread`, `--event`, `--proposal` or `--question` keeps its own permissions. Use `fleet ask-result <id>` for an exact stored ask before forwarding or relaying. Update the CLI and the daemon together.
 
-`--memory` prints only the caller's memory, whole: a specialist's `{ agent, project, shared }`, and for a thread or discussion session `{ project }`, its project's entries newest first (100 at most). A thread's first message carries only the newest entries that fit 8 KiB and says how many are left out; `--memory` reads the rest. It prints `null` for the owner. It takes no project and cannot be combined with `--index`, `--thread`, `--event`, `--proposal` or `--question`.
+`--memory` prints only the caller's memory: a specialist's `{ agent, project, shared }`, and for a thread or discussion session `{ project }`, its project's entries newest first (100 at most). When a document holds more, the output adds `olderNotServed`, the number of older entries each document leaves out, and no command reads those. A thread's first message carries only the newest entries that fit 8 KiB and says how many are left out; `--memory` reads the rest, up to those 100, and the message also says how many entries lie beyond them. It prints `null` for the owner. It takes no project and cannot be combined with `--index`, `--thread`, `--event`, `--proposal` or `--question`.
 
 ### fleet day [\<specialist\>] [--since \<time\>]
 

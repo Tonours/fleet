@@ -195,7 +195,8 @@ pub struct ReviewTarget {
     pub baseline_review: i64,
     /// The reviewer already submitted a review at this head.
     pub reviewed_at_head: bool,
-    /// The reviewer already has an approval on this head.
+    /// The reviewer's effective review on this head is an approval: the latest of its
+    /// approvals, change requests and dismissals there. A comment review does not change it.
     pub approved_at_head: bool,
 }
 
@@ -2369,13 +2370,20 @@ impl Prs {
                     .as_str()
                     .is_some_and(|who| who.eq_ignore_ascii_case(reviewer))
         });
-        let approved_at_head = reviews.iter().any(|review| {
-            review["commit_id"].as_str() == Some(head)
-                && review["state"].as_str() == Some("APPROVED")
-                && review["user"]["login"]
-                    .as_str()
-                    .is_some_and(|who| who.eq_ignore_ascii_case(reviewer))
-        });
+        let approved_at_head = reviews
+            .iter()
+            .filter(|review| {
+                review["commit_id"].as_str() == Some(head)
+                    && matches!(
+                        review["state"].as_str(),
+                        Some("APPROVED" | "CHANGES_REQUESTED" | "DISMISSED")
+                    )
+                    && review["user"]["login"]
+                        .as_str()
+                        .is_some_and(|who| who.eq_ignore_ascii_case(reviewer))
+            })
+            .max_by_key(|review| review["id"].as_i64().unwrap_or(0))
+            .is_some_and(|review| review["state"].as_str() == Some("APPROVED"));
         Ok(ReviewTarget {
             repo: repo.to_string(),
             number,

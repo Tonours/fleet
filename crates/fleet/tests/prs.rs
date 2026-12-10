@@ -1893,23 +1893,66 @@ fn a_council_refuses_admission_without_its_review_snapshot() {
 }
 
 #[test]
-fn a_council_refuses_a_head_the_account_already_approved() {
+fn a_council_refuses_a_head_only_while_the_accounts_latest_review_there_is_an_approval() {
+    const OTHER_HEAD: &str = "0000000000000000000000000000000000000000";
     run(async {
         let rig = rig(&["o/r"]);
-        for (reviewer, commit, state, refused) in [
-            ("Me", HEAD, "APPROVED", true),
-            ("me", HEAD, "COMMENTED", false),
-            ("other", HEAD, "APPROVED", false),
+        type Review = (i64, &'static str, &'static str, &'static str);
+        let cases: [(&str, Vec<Review>, bool); 10] = [
+            ("approved", vec![(9, "Me", HEAD, "APPROVED")], true),
+            ("comment only", vec![(9, "me", HEAD, "COMMENTED")], false),
+            ("other account", vec![(9, "other", HEAD, "APPROVED")], false),
+            ("other head", vec![(9, "me", OTHER_HEAD, "APPROVED")], false),
             (
-                "me",
-                "0000000000000000000000000000000000000000",
-                "APPROVED",
+                "approved then changes requested",
+                vec![
+                    (9, "me", HEAD, "APPROVED"),
+                    (10, "me", HEAD, "CHANGES_REQUESTED"),
+                ],
                 false,
             ),
-        ] {
-            let reviews = json!([[{
-                "id": 9, "state": state, "commit_id": commit, "user": {"login": reviewer},
-            }]]);
+            (
+                "approved then dismissed",
+                vec![(9, "me", HEAD, "APPROVED"), (10, "me", HEAD, "DISMISSED")],
+                false,
+            ),
+            (
+                "changes requested then approved",
+                vec![
+                    (9, "me", HEAD, "CHANGES_REQUESTED"),
+                    (10, "me", HEAD, "APPROVED"),
+                ],
+                true,
+            ),
+            (
+                "approved then commented",
+                vec![(9, "me", HEAD, "APPROVED"), (10, "me", HEAD, "COMMENTED")],
+                true,
+            ),
+            (
+                "latest listed first",
+                vec![
+                    (10, "me", HEAD, "CHANGES_REQUESTED"),
+                    (9, "me", HEAD, "APPROVED"),
+                ],
+                false,
+            ),
+            (
+                "another account's later change request",
+                vec![
+                    (9, "me", HEAD, "APPROVED"),
+                    (10, "other", HEAD, "CHANGES_REQUESTED"),
+                ],
+                true,
+            ),
+        ];
+        for (name, history, refused) in cases {
+            let reviews = json!([history
+                .iter()
+                .map(|(id, who, commit, state)| json!({
+                    "id": id, "state": state, "commit_id": commit, "user": {"login": who},
+                }))
+                .collect::<Vec<_>>()]);
             rig.gh.set(&json!({ "routes": [
                 {
                     "argv": ["pr", "view", "7", "--repo", "o/r", "--json", COUNCIL],
@@ -1931,7 +1974,7 @@ fn a_council_refuses_a_head_the_account_already_approved() {
                     Some("You already approved this PR at this head".to_string())
                 );
             } else {
-                assert!(result.is_ok(), "{reviewer} {state}");
+                assert!(result.is_ok(), "{name}");
             }
         }
     });

@@ -657,6 +657,15 @@ pub(super) fn socket_methods(deps: MethodDeps<'_>) -> Methods {
         );
     }
     {
+        let threads = Rc::clone(&threads);
+        methods.insert(
+            "queue-hold".into(),
+            sync_method(Access::Any, move |params, ctx| {
+                threads.queue_hold(&(ctx.caller)(), params.as_ref())
+            }),
+        );
+    }
+    {
         let slot = Rc::clone(&projects_slot);
         methods.insert(
             "project-add".into(),

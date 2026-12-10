@@ -127,6 +127,7 @@ version. Parameters below are required unless marked optional. Use the
 | `question` | `session` | `text`, optional `options` and booleans `coordinator` and `plan` | Open question result | `internal` |
 | `queue` | `any` | None | Queued `items` | `internal` |
 | `queue-max` | `any` | `queue`, integer `max` | `queue`, updated `max` | `internal` |
+| `queue-hold` | `any` | `queue`, boolean `hold` | `queue`, updated `hold` | `internal` |
 | `queue-remove` | `any` | `id` | Removed queued start | `internal` |
 | `reject` | `owner` | `id`, `reason`, optional `note` and owner-only `via` (`cli` or `board`) | Updated proposal record | `internal` |
 | `remember` | `session` | `text`, optional `scope` | Memory proposal creation result | `internal` |

@@ -95,6 +95,7 @@ pub const USAGE: &str = "usage: fleet <command>
   followup list
   followup cancel <id>
   queue max <name> <n>
+  queue hold <name> on|off
   automation list
   automation acknowledge <event>
   schedule list <after-routine-name>
@@ -1001,7 +1002,16 @@ fn build(name: &str, positionals: &[String], values: &Values) -> Result<Call, Re
                 )),
                 Err(_) => usage_error("queue max takes an integer from 1 to 8"),
             },
-            _ => usage_error("queue expects no argument, remove <item-id> or max <name> <n>"),
+            [action, queue, hold] if action == "hold" => match hold.as_str() {
+                "on" | "off" => Ok(Call::new(
+                    "queue-hold",
+                    Some(json!({ "queue": queue, "hold": hold == "on" })),
+                )),
+                _ => usage_error("queue hold takes on or off"),
+            },
+            _ => usage_error(
+                "queue expects no argument, remove <item-id>, max <name> <n> or hold <name> on|off",
+            ),
         },
         "followup" => followup_call(positionals, values),
         "schedule" => {

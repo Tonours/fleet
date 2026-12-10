@@ -2205,6 +2205,14 @@ fn parses_queued_starts_and_the_queue_commands_and_lists_one_line_per_item() {
                 vec!["queue", "max", "nightly", "2"],
                 json!({"method":"queue-max","params":{"queue":"nightly","max":2}}),
             ),
+            (
+                vec!["queue", "hold", "boxes", "on"],
+                json!({"method":"queue-hold","params":{"queue":"boxes","hold":true}}),
+            ),
+            (
+                vec!["queue", "hold", "boxes", "off"],
+                json!({"method":"queue-hold","params":{"queue":"boxes","hold":false}}),
+            ),
         ];
         for (args, _) in &cases {
             assert_eq!(fleet(args, &env).await.status, 0, "{args:?}");
@@ -2229,6 +2237,8 @@ fn parses_queued_starts_and_the_queue_commands_and_lists_one_line_per_item() {
             vec!["queue", "remove"],
             vec!["queue", "max", "nightly"],
             vec!["queue", "max", "nightly", "two"],
+            vec!["queue", "hold", "boxes"],
+            vec!["queue", "hold", "boxes", "yes"],
             vec!["queue", "remove", "q1", "q2", "q3"],
         ] {
             assert_eq!(fleet(&args, &count.env()).await.status, 2, "{args:?}");

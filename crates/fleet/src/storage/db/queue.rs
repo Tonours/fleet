@@ -1,6 +1,8 @@
 //! The queued thread starts and deferred handovers.
 use super::*;
 
+const SLOT_HELD: &str = "(t.state IN ('starting', 'working', 'blocked') OR (t.state = 'sleeping' AND EXISTS (SELECT 1 FROM queue_caps c WHERE c.queue = q.queue AND c.hold = 1)))";
+
 impl Storage {
     /// Records a queued start; the count of `queued` items ahead of it in its
     /// queue.
@@ -52,7 +54,7 @@ impl Storage {
         self.with("list queued starts", |conn| {
             query_all(
                 conn,
-                "SELECT q.* FROM queued_starts q LEFT JOIN threads t ON t.id = q.thread WHERE q.state = 'queued' OR (q.state = 'started' AND t.state IN ('starting', 'working', 'blocked')) OR (q.state IN ('failed', 'cancelled') AND q.updated_at >= ?) ORDER BY q.state IN ('failed', 'cancelled'), q.queue, q.created_at, q.rowid LIMIT 200",
+                &format!("SELECT q.* FROM queued_starts q LEFT JOIN threads t ON t.id = q.thread WHERE q.state = 'queued' OR (q.state = 'started' AND {SLOT_HELD}) OR (q.state IN ('failed', 'cancelled') AND q.updated_at >= ?) ORDER BY q.state IN ('failed', 'cancelled'), q.queue, q.created_at, q.rowid LIMIT 200"),
                 params![iso_string(now_ms() - 24 * 60 * 60 * 1000)],
                 queued_start_row,
             )
@@ -84,12 +86,12 @@ impl Storage {
     }
 
     /// The slots of `queue` in use: its `started` items whose thread is
-    /// `starting`, `working` or `blocked`.
+    /// `starting`, `working` or `blocked`, or `sleeping` in a held queue.
     pub fn queue_busy(&self, queue: &str) -> Result<i64, StorageError> {
         self.with("count busy queue slots", |conn| {
             Ok(query_value(
                 conn,
-                "SELECT count(*) FROM queued_starts q JOIN threads t ON t.id = q.thread WHERE q.queue = ? AND q.state = 'started' AND t.state IN ('starting', 'working', 'blocked')",
+                &format!("SELECT count(*) FROM queued_starts q JOIN threads t ON t.id = q.thread WHERE q.queue = ? AND q.state = 'started' AND {SLOT_HELD}"),
                 params![queue],
             )?
             .unwrap_or(0))
@@ -313,6 +315,33 @@ impl Storage {
                 conn,
                 "INSERT INTO queue_caps (queue, max, set_by, updated_at) VALUES (?, ?, ?, ?) ON CONFLICT(queue) DO UPDATE SET max = excluded.max, set_by = excluded.set_by, updated_at = excluded.updated_at",
                 params![queue, max, set_by, now()],
+            )?;
+            Ok(())
+        })
+    }
+
+    pub fn queue_hold(&self, queue: &str) -> Result<bool, StorageError> {
+        self.with("read queue hold", |conn| {
+            Ok(query_value::<i64>(
+                conn,
+                "SELECT hold FROM queue_caps WHERE queue = ?",
+                params![queue],
+            )?
+            .is_some_and(|hold| hold == 1))
+        })
+    }
+
+    pub fn set_queue_hold(
+        &self,
+        queue: &str,
+        hold: bool,
+        set_by: &str,
+    ) -> Result<(), StorageError> {
+        self.with("set queue hold", |conn| {
+            execute(
+                conn,
+                "INSERT INTO queue_caps (queue, max, hold, set_by, updated_at) VALUES (?, 1, ?, ?, ?) ON CONFLICT(queue) DO UPDATE SET hold = excluded.hold, set_by = excluded.set_by, updated_at = excluded.updated_at",
+                params![queue, hold, set_by, now()],
             )?;
             Ok(())
         })

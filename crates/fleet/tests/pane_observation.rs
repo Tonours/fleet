@@ -221,6 +221,27 @@ fn a_resume_before_the_walk_leaves_a_working_agent_uninterrupted() {
 }
 
 #[test]
+fn a_resume_during_the_walk_sends_no_esc_to_a_working_agent() {
+    run(async {
+        let rig = Rig::new(1).await;
+        let mut state = rig.state();
+        state["delay"] = json!(400);
+        state["terminals"][0]["status"]["state"] = json!("working");
+        rig.set(state);
+        rig.paused.set(true);
+        let paused = rig.paused.clone();
+        let resume = tokio::task::spawn_local(async move {
+            tokio::time::sleep(Duration::from_millis(150)).await;
+            paused.set(false);
+        });
+        assert!(rig.panes.interrupt().await.is_empty());
+        resume.await.unwrap();
+        assert!(!rig.calls().contains(&"terminal.keys".to_string()));
+        rig.stop().await;
+    });
+}
+
+#[test]
 fn board_deadline_keeps_shared_observation_and_fresh_reader_alive() {
     run(async {
         let rig = Rig::new(1).await;

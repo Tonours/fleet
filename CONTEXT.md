@@ -188,7 +188,7 @@ The owner's full-screen terminal view of the board (`fleet control`), where the 
 _Avoid_: dashboard, TUI, board pane
 
 **Interruption**:
-A notification for a question escalated or unanswered for 15 minutes, a ready PR, new feedback, failed CI, a PR ending, or stuck work (a blocked or idle pane, a failed thread, a stuck ticket or a thread over its time budget).
+A notification for a question escalated or unanswered for 15 minutes (and one reminder for a plan question still open after 2 hours), a ready PR, new feedback, failed CI, a merge conflict, a PR ending, or stuck/high-spend work (a blocked or idle pane, a failed thread, a stuck ticket, a thread over its time budget or a thread over its daily token threshold).
 _Avoid_: alert, ping, notification
 
 **Slack bot**:

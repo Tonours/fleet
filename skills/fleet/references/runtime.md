@@ -19,7 +19,7 @@ With `runtime = "hc"`, herdr-core provides the terminals and the herdr app displ
 - With the herdr TUI: `herdr plugin install Tonours/fleet --ref main --yes`, then the action `fleet: setup` (`herdr plugin action invoke fleet-setup --plugin fleet`).
 - Without the herdr TUI (herdr app and herdr-core only): clone into `~/Library/Application Support/fleet/source`, then `sh <clone>/scripts/install`. Setup writes `runtime = "hc"` and installs the app mod. The script refuses while herdr lists the fleet plugin: one Mac runs one fleet.
 - Installs and updates take the `dist` binaries when they match your clean `HEAD`; otherwise they build from source, so keep a stable Rust toolchain (`FLEET_BUILD=source` forces the build).
-- Setup links the `fleet` skill into the Claude Code and Pi homes, writes a starter `fleet.toml` and agents when missing, checks the configuration and loads the launchd agent `com.tonours.fleet`.
+- Setup links the `fleet` skill into the Claude Code and Pi homes, writes a starter `fleet.toml` and agents when missing, checks the configuration, loads the launchd agent `com.tonours.fleet` and installs `com.tonours.fleet.watchdog` when `[watchdog] enabled = true`.
 
 ## Update (owner)
 
@@ -30,11 +30,12 @@ With `runtime = "hc"`, herdr-core provides the terminals and the herdr app displ
 
 ## Configuration
 
-`~/.config/fleet/` (`FLEET_CONFIG_DIR`) holds `fleet.toml`, `agents/<name>.md`, `projects/<slug>.md` and the owner's `automations/<name>.md` (rules that run a Slack DM button on an owner event; only the owner writes them). The `projects/` folder accepts only `*.md`: a stray backup there fails `fleet restart`.
+`~/.config/fleet/` (`FLEET_CONFIG_DIR`) holds `fleet.toml`, `agents/<name>.md`, `projects/<slug>.md` and the owner's `automations/<name>.md` (rules that run a Slack DM button on an owner event; only the owner writes them). Hidden entries, folders and non-`.md` files inside `agents/`, `projects/` and `automations/` are skipped (non-hidden ones logged once); an unparseable `.md` file or a `.MD` name still refuses the load.
 
 - `[profiles]`: named harness kind, model, effort and args, used by `--profile`, relays and `followUpProfile`.
 - `[relay] adversaries`: the profiles a relay may run as its plan adversary, in order.
 - `[reviews] agent = "<name>"`: fleet's own local reviews of the PRs awaiting the owner's.
+- `[alerts] thread_tokens_per_day`: daily fresh-token threshold per active thread (default 5 000 000; `0` turns it off). Alerts once per local day and never throttles the thread.
 - `[slack] owner = "U…"`: turns on Slack; `agent = true` also needs the app changes in `docs/slack.md`.
 - Project keys worth knowing: `canAsk`, `setup`, `threadHarness` (never put a model there: it would reach the workers too), `relay: { planProfile, implementProfile, go: auto|owner }` (relay by default), `followUpProfile` (cheaper profile for PR follow-up wakes and fix threads started from a PR event).
 

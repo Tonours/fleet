@@ -487,6 +487,8 @@ A thread that is not a discussion, resolved or failed has a budget of 4 hours of
 
 ## Token alert
 
+![Animated diagram: fresh tokens from a working thread fill a daily meter while cache reads do not count; crossing 5M sends you one alert with Dismiss while the thread keeps working unthrottled; the daily counter resets at local midnight without repeating after dismiss or restart.](../assets/docs/spend-alert.gif)
+
 Once per local day, a thread that is not a discussion, resolved or failed, and whose pane sessions overlap the current local day, is measured: the fresh tokens its pane sessions spent since local midnight, read from the harness transcripts (input without cache reads, plus output; plan adversary sessions are not counted). When the measure passes `[alerts] thread_tokens_per_day` ([Configuration](configuration.md#fleettoml)), the daemon raises one owner event `Thread over its daily token threshold` (a herdr notification `fleet: thread over its daily tokens · <slug>`, and a [Slack](slack.md#what-you-get) message) with `Dismiss`. Nothing stops or throttles the thread. `0` turns the alert off. See [ADR 0043](adr/0043-thread-spend-alert.md).
 
 - The check runs at most every 10 minutes. A transcript read that hits its size cap is marked `partial` in the event.

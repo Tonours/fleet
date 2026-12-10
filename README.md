@@ -86,7 +86,7 @@ You can also look and decide without the chief (run CLI commands from a terminal
 | See what needs me, with the command for each item | `fleet topo` |
 | Follow what happens | `fleet logs` |
 
-Some answers stay yours alone, such as the go on a [plan](docs/threads.md#the-plan-gate). The [CLI reference](docs/cli.md) lists every command and who may call it.
+Some answers stay yours alone, such as the go on a [plan](docs/threads.md#the-plan-gate) (reminded once after 2 h), and a [daily token alert](docs/threads.md#token-alert) flags runaway threads without stopping them. The [CLI reference](docs/cli.md) lists every command and who may call it.
 
 ## Turn on more
 
@@ -99,8 +99,8 @@ All off by default.
 | [PR reviews](docs/agents.md) | Reviews the PRs awaiting yours and saves a local report. |
 | [Automations](docs/automations.md) | Rules that press a Slack DM button for you. |
 | [Source routing](docs/superagent.md) | Sends Slack, GitHub or Linear events to the threads that follow them. |
-| [Watchdog](docs/superagent.md) | Flags work that appears stuck. |
-| [Acting Ahead](docs/superagent.md) | Prepares a private fix for a failed workflow or a labelled issue. You publish it as a draft PR. |
+| [Watchdog](docs/superagent.md) | Flags work that appears stuck; `setup` installs its launchd job when enabled. |
+| [Acting Ahead](docs/superagent.md) | Prepares a private fix for a failed workflow or a labelled issue. You inspect it, publish a draft PR, or settle an unknown publication from GitHub. |
 | [Daily improvement](docs/daily-improvement.md) | Proposes at most three improvements a day. |
 
 ## How it is built
@@ -132,7 +132,7 @@ The configuration lives in `~/.config/fleet/`: `fleet.toml`, one file per agent,
 | [The board](docs/board.md) | What needs you, deciding from the CLI, interruptions, the brief. |
 | [The control cockpit](docs/control.md) | `fleet control`: read and decide in one terminal view. |
 | [The interlocutor](docs/interlocutor.md) | The exchange and its rotation. |
-| [Threads and discussions](docs/threads.md) | Workers, PRs, sleep, wakes, rotation, resolution. |
+| [Threads and discussions](docs/threads.md) | Workers, PRs, sleep, wakes, rotation, token alerts, resolution. |
 | [Agents](docs/agents.md) | Ticks, asks, effects, PR reviews. |
 | [Linear intake](docs/linear.md) | Assigned tickets to ready PRs. |
 | [Slack](docs/slack.md) | What needs you in a Slack DM, mentions, reviews from :eyes: with follow-up, fixed notices and investigations. |
@@ -145,7 +145,7 @@ The configuration lives in `~/.config/fleet/`: `fleet.toml`, one file per agent,
 | [herdr-core](docs/hc.md) | Run panes on herdr-core (`hc`) instead of herdr, and decide from the herdr desktop app. |
 | [Development](docs/development.md) | Build, test, release. |
 
-The glossary is [`CONTEXT.md`](CONTEXT.md), and the decisions are in [`docs/adr/`](docs/adr/). LLM sessions use the [`fleet` skill](skills/fleet/SKILL.md).
+The glossary is [`CONTEXT.md`](CONTEXT.md), and the decisions are in [`docs/adr/`](docs/adr/) (see [ADR 0042](docs/adr/0042-fleet-keeps-what-the-harnesses-do-not-give.md) for what fleet keeps alongside harness-native features). LLM sessions use the [`fleet` skill](skills/fleet/SKILL.md).
 
 ## Development
 

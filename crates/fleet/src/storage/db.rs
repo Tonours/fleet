@@ -8112,6 +8112,18 @@ impl Storage {
         })
     }
 
+    /// Detaches the open, unclaimed events a tick took so the next event
+    /// tick of their specialist can admit them again.
+    pub fn release_tick_events(&self, tick: &str) -> Result<usize, StorageError> {
+        self.with("release tick events", |conn| {
+            execute(
+                conn,
+                "UPDATE owner_events SET tick = NULL WHERE tick = ? AND closed_at IS NULL AND acted_at IS NULL AND thread IS NULL",
+                params![tick],
+            )
+        })
+    }
+
     pub fn events_to_show(&self, since: &str) -> Result<Vec<OwnerEvent>, StorageError> {
         self.with("read owner events to show", |conn| {
             query_all(

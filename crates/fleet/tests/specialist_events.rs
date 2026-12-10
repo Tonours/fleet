@@ -990,7 +990,7 @@ fn follow_up(storage: &Storage, id: &str) -> fleet::storage::db::Followup {
 type Evaluated = (fleet::storage::db::Followup, Option<TickOutcome>, String);
 
 fn evaluated_event_tick(agent: &str) -> Evaluated {
-    use fleet::storage::db::SpecialistStart;
+    use fleet::storage::db::{Checkout, SpecialistStart};
     let out = Rc::new(RefCell::new(None));
     let sink = Rc::clone(&out);
     run(async move {
@@ -1040,7 +1040,14 @@ fn evaluated_event_tick(agent: &str) -> Evaluated {
             .outcome;
         let log = lines.borrow().join("\n");
         let event = storage.event(&red).expect("read").expect("event");
-        let status = SpecialistStart::for_event(&event, Some(&id), agent, &[])
+        let checkouts = [Checkout {
+            project: "p1".into(),
+            dir: "/repo".into(),
+            upstream: Some("acme/server".into()),
+        }];
+        let taken = !storage.tick_events(&id).expect("tick events").is_empty();
+        assert_eq!(taken, agent == BACKEND, "events kept by the tick: {log}");
+        let status = SpecialistStart::for_event(&event, taken.then_some(&id), agent, &checkouts)
             .status(&storage, false)
             .expect("status");
         *sink.borrow_mut() = Some((status, outcome, log));
@@ -1054,7 +1061,30 @@ fn ends_the_event_tick_of_a_removed_agent_and_frees_its_pr_event() {
     use fleet::storage::db::Followup;
     let (status, outcome, log) = evaluated_event_tick("gone");
     assert_eq!(outcome, Some(TickOutcome::Error), "{log}");
-    assert_ne!(status, Followup::InTick, "{log}");
+    assert_eq!(status, Followup::Missing, "{log}");
+}
+
+#[test]
+fn released_events_are_admitted_by_the_next_event_tick() {
+    let dir = temp_dir();
+    let storage = storage_in(&dir);
+    let red = pr_event(&storage, EventKind::Red, None, T0);
+    let tick = |id: &str| NewTick {
+        id: id.into(),
+        agent: BACKEND.into(),
+        trigger: "events".into(),
+        slot: iso_string(T0),
+        admitted_at: iso_string(T0),
+    };
+    let items = TickItems {
+        events: vec![red.clone()],
+        ..TickItems::default()
+    };
+    assert!(storage.admit_event_tick(&tick("first"), &items).unwrap());
+    assert!(!storage.admit_event_tick(&tick("early"), &items).unwrap());
+    assert_eq!(storage.release_tick_events("first").unwrap(), 1);
+    assert!(storage.admit_event_tick(&tick("second"), &items).unwrap());
+    assert_eq!(storage.tick_events("second").unwrap().len(), 1);
 }
 
 #[test]

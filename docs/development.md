@@ -19,7 +19,7 @@ You work in one crate, `crates/fleet`. The entrypoints are in `src/bin/`; the da
 | `peer/` | Native peer credentials, process ancestry and caller classification. |
 | `storage/db.rs` | SQLite migrations and durable records, including sessions, decisions and Slack delivery state. |
 | `config/` | TOML and Markdown loading, schema validation and startup checks. |
-| `daemon/threads.rs` | Worktrees, worker starts, handovers, PR sleep and wakes, rotation and cleanup. |
+| `daemon/threads.rs`, `daemon/threads/` | The thread types, constants and parsers (`threads.rs`); the `Threads` methods by responsibility: worktrees and placement, worker starts and the queue, launch and wakes, PR sleep and sweeps, rotation, handovers, resolve and done, cleanup. |
 | `daemon/exchange.rs`, `daemon/decider.rs`, `daemon/asks.rs` | The chief's pane, one-shot decisions, asks and questions. |
 | `daemon/ticks.rs`, `daemon/callees.rs`, `daemon/effects.rs` | Scheduled runs, asked agents and proposal execution. |
 | `daemon/jobs.rs` | Long commands and project setup outside pane turns, logs, completion wakes and cleanup. |

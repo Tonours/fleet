@@ -1,0 +1,616 @@
+use super::*;
+
+impl Threads {
+    async fn pr_sweep_with(self: &Rc<Self>, gh: &str) -> CallResult<()> {
+        let threads = self.storage.pr_threads()?;
+        self.pr_reads
+            .borrow_mut()
+            .retain(|id, _| threads.iter().any(|thread| &thread.id == id));
+        for thread in threads {
+            if self.halted() || self.storage.paused()? || super::super::gh::paused() {
+                return Ok(());
+            }
+            if self.inflight.borrow().contains(&thread.id) {
+                continue;
+            }
+            let Some(recorded) = thread.branch.clone() else {
+                continue;
+            };
+            if self.quiet(&thread)? {
+                continue;
+            }
+            self.held(&thread.id, async {
+                let branch = self.follow_branch(&thread, &recorded, gh).await?;
+                if super::super::gh::paused() {
+                    return Ok(());
+                }
+                self.read_pr(&thread, &branch, gh).await?;
+                if !self.pr_errors.borrow().contains_key(&thread.id) {
+                    self.pr_reads
+                        .borrow_mut()
+                        .insert(thread.id.clone(), now_ms());
+                }
+                Ok::<(), CallError>(())
+            })
+            .await?;
+        }
+        Ok(())
+    }
+
+    fn quiet(&self, thread: &ThreadRecord) -> CallResult<bool> {
+        let now = now_ms();
+        Ok(thread.state == ThreadState::Sleeping
+            && thread
+                .pr
+                .as_ref()
+                .is_some_and(|pr| pr.waiting.as_deref() != Some("checks running"))
+            && self.storage.pending_wakes(&thread.id)?.is_empty()
+            && self
+                .pr_reads
+                .borrow()
+                .get(&thread.id)
+                .is_some_and(|read| now - read < self.quiet_pr_ms))
+    }
+
+    async fn follow_branch(
+        &self,
+        thread: &ThreadRecord,
+        recorded: &str,
+        gh: &str,
+    ) -> CallResult<String> {
+        let kept = Ok(recorded.to_string());
+        if self.storage.thread_pr_target(&thread.id)?.is_some()
+            || thread.repo.is_none()
+            || thread
+                .pr
+                .as_ref()
+                .is_some_and(|pr| pr.state == PrState::Open)
+            || !std::path::Path::new(&thread.dir).is_dir()
+        {
+            return kept;
+        }
+        let Some(head) = self.head_branch(&thread.dir).await else {
+            return kept;
+        };
+        if head == recorded || !super::super::prs::safe_branch(&head) {
+            return kept;
+        }
+        let open = self
+            .gh_read(
+                gh,
+                &[
+                    "pr", "list", "--head", &head, "--state", "open", "--json", PR_FIELDS,
+                    "--limit", "100",
+                ],
+                &thread.dir,
+            )
+            .await
+            .and_then(|output| thread_pr(&output));
+        if !matches!(open, Ok(Some(pr)) if pr.state == PrState::Open) {
+            return kept;
+        }
+        if self.head_branch(&thread.dir).await.as_deref() != Some(head.as_str()) {
+            return kept;
+        }
+        if self.storage.threads_on_branch(&head)?.iter().any(|other| {
+            other.id != thread.id
+                && other.state != ThreadState::Resolved
+                && other.repo == thread.repo
+        }) {
+            return kept;
+        }
+        self.storage.set_thread_branch(&thread.id, &head)?;
+        self.log(&format!("thread {} follows branch {head}", thread.id));
+        Ok(head)
+    }
+
+    async fn head_branch(&self, dir: &str) -> Option<String> {
+        let head = self
+            .git(&["-C", dir, "symbolic-ref", "--quiet", "--short", "HEAD"])
+            .await
+            .ok()?;
+        Some(js_trim(&head).to_string())
+    }
+
+    pub async fn pr_sweep(self: &Rc<Self>) -> CallResult<()> {
+        match self.gh.clone() {
+            None => Ok(()),
+            Some(gh) => self.pr_sweep_with(&gh).await,
+        }
+    }
+
+    pub async fn sweep(self: &Rc<Self>) -> CallResult<()> {
+        self.expire_handovers()?;
+        let paused = self.storage.paused()?;
+        if !self.cache_trash_recovered.get() {
+            self.recover_cache_trash()?;
+            self.cache_trash_recovered.set(true);
+        }
+        if paused {
+            self.idle.borrow_mut().clear();
+            return Ok(());
+        }
+        for thread in self.storage.starting_threads()? {
+            if self.halted() || self.storage.paused()? {
+                return Ok(());
+            }
+            if self.inflight.borrow().contains(&thread.id) {
+                continue;
+            }
+            let Some(current) = self
+                .storage
+                .thread(&thread.id)?
+                .filter(|current| current.state == ThreadState::Starting)
+            else {
+                continue;
+            };
+            match self.held(&thread.id, self.tend(&current)).await {
+                Ok(()) => {}
+                Err(error) if error.is_storage() => return Err(error.into()),
+                Err(ThreadError::Failed(_)) => continue,
+                Err(error) => {
+                    let text = short(error.message());
+                    self.once(
+                        &self.last_errors,
+                        &thread.id,
+                        &text,
+                        &format!("thread {}: {text}", thread.id),
+                    );
+                }
+            }
+        }
+        for thread in self.storage.handing_over()? {
+            if self.halted() || self.storage.paused()? {
+                return Ok(());
+            }
+            if self.inflight.borrow().contains(&thread.id) {
+                continue;
+            }
+            let finished = self
+                .held(&thread.id, async {
+                    self.finish_handover(&thread.id).await?;
+                    self.wake(&thread.id).await
+                })
+                .await;
+            match finished {
+                Ok(()) => {}
+                Err(error) if is_storage(&error) => return Err(error),
+                Err(error) => self.wake_log(
+                    &thread.id,
+                    &format!(
+                        "thread {}: cannot end its session for the handover: {}",
+                        thread.id,
+                        short(error.message())
+                    ),
+                ),
+            }
+        }
+        self.asleep_panes().await?;
+        for (thread, question) in self.storage.undelivered_answers()? {
+            if self.halted() || self.storage.paused()? {
+                return Ok(());
+            }
+            if self.inflight.borrow().contains(&thread) {
+                continue;
+            }
+            self.held(&thread, self.type_answer(&question, &thread))
+                .await?;
+        }
+        let mut asked_threads = HashSet::new();
+        for ask in self.storage.thread_asks(&iso_string(now_ms()))? {
+            if self.halted() || self.storage.paused()? {
+                return Ok(());
+            }
+            let id = ask.to[THREAD_ASK.len()..].to_string();
+            if self.inflight.borrow().contains(&id) {
+                continue;
+            }
+            if self.held(&id, self.type_ask(&ask, &id)).await? {
+                asked_threads.insert(id);
+            }
+        }
+        self.wake_limited_sleepers()?;
+        self.apply_handovers(&asked_threads).await?;
+        self.return_primaries().await?;
+        self.relay_pass().await?;
+        for thread in self.storage.waking_threads()? {
+            if self.halted() || self.storage.paused()? {
+                return Ok(());
+            }
+            if self.inflight.borrow().contains(&thread.id) {
+                continue;
+            }
+            self.held(&thread.id, self.wake(&thread.id)).await?;
+        }
+        self.lose_sessions().await?;
+        if self.context_size.is_some() || self.turn.is_some() {
+            for thread in self.storage.rotating_threads()? {
+                if self.halted() || self.storage.paused()? {
+                    return Ok(());
+                }
+                if self.inflight.borrow().contains(&thread.id) {
+                    continue;
+                }
+                if let Some(turn) = self.turn.clone() {
+                    self.held(&thread.id, self.failed_turn(&thread.id, &turn))
+                        .await?;
+                }
+                if let Some(context_size) = self.context_size.clone() {
+                    self.held(&thread.id, self.rotation(&thread.id, &context_size))
+                        .await?;
+                }
+            }
+        }
+        for thread in self.storage.done_threads()? {
+            if self.halted() || self.storage.paused()? {
+                return Ok(());
+            }
+            if self.inflight.borrow().contains(&thread.id) {
+                continue;
+            }
+            self.held(&thread.id, self.finish(&thread)).await?;
+        }
+        if self.gh.is_some() {
+            self.watch().await?;
+        }
+        self.clean_kept().await?;
+        self.workers().await?;
+        self.coordinators().await?;
+        self.queue_tick();
+        Ok(())
+    }
+
+    /// A `working` thread with no open session on 2 sweeps in a row is
+    /// relaunched, up to `LOST_RELAUNCHES` times a day, then fails with
+    /// `session lost`. A step in flight, a handover or a pending wake other
+    /// than a relaunch holds it; a handover restarts it.
+    async fn lose_sessions(self: &Rc<Self>) -> CallResult<()> {
+        if self.halted() || self.storage.paused()? {
+            return Ok(());
+        }
+        let mut seen = HashSet::new();
+        for thread in self.storage.working_threads()? {
+            if self.halted() || self.storage.paused()? {
+                return Ok(());
+            }
+            seen.insert(thread.id.clone());
+            if self.inflight.borrow().contains(&thread.id)
+                || thread.done_at.is_some()
+                || thread.handover_from.is_some()
+                || self.holding_wake(&thread.id)?
+                || self.open_session(&thread)?.is_some()
+            {
+                self.lost.borrow_mut().remove(&thread.id);
+                continue;
+            }
+            let count = {
+                let mut lost = self.lost.borrow_mut();
+                let count = lost.entry(thread.id.clone()).or_insert(0);
+                *count += 1;
+                *count
+            };
+            if count < 2 {
+                continue;
+            }
+            self.lost.borrow_mut().remove(&thread.id);
+            let relaunch: CallResult<bool> = self
+                .held(&thread.id, async {
+                    match self.storage.thread(&thread.id)? {
+                        Some(now) if now.state == ThreadState::Working => {
+                            if self.open_session(&now)?.is_some() {
+                                return Ok(false);
+                            }
+                            // No pane starts outside a configured project.
+                            if self.projects.get(&now.project).is_some()
+                                && self.relaunch_lost(&thread.id)?
+                            {
+                                return Ok(true);
+                            }
+                            match self.fail(&thread.id, "session lost") {
+                                ThreadError::Failed(_) => Ok(false),
+                                other => Err(other.into()),
+                            }
+                        }
+                        _ => Ok(false),
+                    }
+                })
+                .await;
+            if relaunch? {
+                self.held(&thread.id, self.wake(&thread.id)).await?;
+            }
+        }
+        self.lost.borrow_mut().retain(|id, _| seen.contains(id));
+        Ok(())
+    }
+
+    /// A pending relaunch does not hold the thread, so a relaunch whose new
+    /// session dies before its handoff still counts toward the cap.
+    fn holding_wake(&self, id: &str) -> CallResult<bool> {
+        let relaunch = format!("{id}:lost:");
+        Ok(self
+            .storage
+            .pending_wakes(id)?
+            .iter()
+            .any(|wake| !wake.key.starts_with(&relaunch)))
+    }
+
+    /// Records a wake that gives a lost session's thread a new session, unless
+    /// it already had `LOST_RELAUNCHES` of them in the window.
+    pub(super) fn relaunch_lost(&self, id: &str) -> CallResult<bool> {
+        let since = iso_string(now_ms() - LIMIT_WINDOW_MS);
+        let prefix = format!("{id}:lost:");
+        // A relaunch no pane started for yet (the runtime is down, a start
+        // failed) still stands: it is woken again, not charged twice.
+        if self
+            .storage
+            .pending_wakes(id)?
+            .iter()
+            .any(|wake| wake.key.starts_with(&prefix) && wake.session_id.is_none())
+        {
+            return Ok(true);
+        }
+        let recent = self
+            .storage
+            .cause_wakes(id, WakeRuleName::Resumed, Some(&since), 50)?
+            .iter()
+            .filter(|wake| wake.key.starts_with(&prefix))
+            .count();
+        if recent >= LOST_RELAUNCHES {
+            return Ok(false);
+        }
+        self.storage.record_wakes(
+            id,
+            &[NewWake {
+                key: format!("{prefix}{}", ulid(now_ms())),
+                rule: WakeRuleName::Resumed,
+                event: LOST_EVENT.to_string(),
+                cause: None,
+                question_id: None,
+                session_id: None,
+            }],
+        )?;
+        self.log(&format!(
+            "thread {id}: its session was lost; relaunching it ({} of {LOST_RELAUNCHES} in a day)",
+            recent + 1
+        ));
+        Ok(true)
+    }
+
+    pub(super) fn tick(self: &Rc<Self>) {
+        if self.sweeping.borrow().is_some() || self.stopped.get() {
+            return;
+        }
+        let this = Rc::clone(self);
+        let done = spawn_eager(async move {
+            if let Err(error) = this.sweep().await {
+                this.report(&error);
+            }
+            *this.sweeping.borrow_mut() = None;
+        });
+        if !done.is_done() {
+            *self.sweeping.borrow_mut() = Some(done);
+        }
+    }
+
+    pub(super) fn pr_tick(self: &Rc<Self>, gh: &str) {
+        if self.pr_sweeping.borrow().is_some() || self.stopped.get() {
+            return;
+        }
+        let this = Rc::clone(self);
+        let gh = gh.to_string();
+        let done = spawn_eager(async move {
+            if let Err(error) = this.pr_sweep_with(&gh).await {
+                this.report(&error);
+            }
+            *this.pr_sweeping.borrow_mut() = None;
+        });
+        if !done.is_done() {
+            *self.pr_sweeping.borrow_mut() = Some(done);
+        }
+    }
+
+    async fn sleep_paused(self: &Rc<Self>, id: &str, session_id: &str) -> CallResult<()> {
+        let thread = self.storage.thread(id)?;
+        let Some(thread) = thread
+            .filter(|thread| matches!(thread.state, ThreadState::Working | ThreadState::Blocked))
+        else {
+            return Ok(());
+        };
+        if self
+            .open_session(&thread)?
+            .map(|session| session.id)
+            .as_deref()
+            != Some(session_id)
+        {
+            return Ok(());
+        }
+        if let Err(error) = self.panes.end(session_id.to_string()).await {
+            if is_storage(&error) {
+                return Err(error);
+            }
+            if self
+                .storage
+                .session(session_id)?
+                .is_some_and(|session| session.ended_at.is_none())
+            {
+                self.stay_awake(
+                    id,
+                    &format!(
+                        "thread {id}: cannot close its session after the pause: {}",
+                        short(error.message())
+                    ),
+                );
+                return Ok(());
+            }
+        }
+        self.awake.borrow_mut().remove(id);
+        self.idle.borrow_mut().remove(id);
+        let slept = self.storage.sleep_interrupted(
+            id,
+            &NewWake {
+                key: format!("{id}:resumed:{session_id}"),
+                rule: WakeRuleName::Resumed,
+                event: RESUMED_EVENT.to_string(),
+                cause: None,
+                question_id: None,
+                session_id: None,
+            },
+        )?;
+        if slept {
+            self.log(&format!("thread {id} sleeping: interrupted by the pause"));
+        }
+        Ok(())
+    }
+
+    async fn interrupted_run(
+        self: &Rc<Self>,
+        ids: impl std::future::Future<Output = Vec<String>>,
+    ) -> CallResult<()> {
+        for session_id in ids.await {
+            let Some(id) = self
+                .storage
+                .session(&session_id)?
+                .and_then(|session| session.thread)
+            else {
+                continue;
+            };
+            if self.inflight.borrow().contains(&id) {
+                if !self.pausing.borrow().contains(&id) {
+                    self.stay_awake(
+                        &id,
+                        &format!(
+                            "thread {id} stays awake: busy with another step when the fleet paused"
+                        ),
+                    );
+                }
+                continue;
+            }
+            self.pausing.borrow_mut().insert(id.clone());
+            let slept = self.held(&id, self.sleep_paused(&id, &session_id)).await;
+            self.pausing.borrow_mut().remove(&id);
+            slept?;
+        }
+        Ok(())
+    }
+
+    pub fn interrupted(
+        self: &Rc<Self>,
+        ids: impl std::future::Future<Output = Vec<String>> + 'static,
+    ) -> Done {
+        let this = Rc::clone(self);
+        let done = spawn_eager(async move {
+            if let Err(error) = this.interrupted_run(ids).await {
+                this.report(&error);
+            }
+        });
+        self.track(&done);
+        done
+    }
+
+    pub fn set_jobs(&self, jobs: Rc<Jobs>) {
+        *self.jobs.borrow_mut() = Some(jobs);
+    }
+
+    pub fn set_setup_env(&self, env: Vec<(String, String)>) {
+        *self.setup_env.borrow_mut() = env;
+    }
+
+    pub fn woken(self: &Rc<Self>, id: &str) {
+        if self.halted() || self.inflight.borrow().contains(id) {
+            return;
+        }
+        let this = Rc::clone(self);
+        let id = id.to_string();
+        let done = spawn_eager(async move {
+            if let Err(error) = this.held(&id, this.wake(&id)).await {
+                this.report(&error);
+            }
+        });
+        self.track(&done);
+    }
+
+    pub fn questioned(&self, thread: &str, question: &str) -> CallResult<()> {
+        self.question_changed(thread);
+        self.settle(thread, Some(question))
+    }
+
+    pub fn answered(self: &Rc<Self>, id: &str, question: &QuestionRecord) -> CallResult<()> {
+        self.question_changed(id);
+        if self
+            .storage
+            .question_chain(&question.id)?
+            .is_some_and(|chain| chain.starts_with(BREAKER) || chain.starts_with(relay::CHAIN))
+        {
+            return Ok(());
+        }
+        self.settle(id, Some(&question.id))?;
+        if self.halted() || self.inflight.borrow().contains(id) {
+            return Ok(());
+        }
+        let this = Rc::clone(self);
+        let id = id.to_string();
+        let question = question.clone();
+        let done = spawn_eager(async move {
+            let typed = this.held(&id, this.type_answer(&question, &id)).await;
+            if let Err(error) = typed {
+                this.report(&error);
+            }
+        });
+        self.track(&done);
+        Ok(())
+    }
+
+    /// Ends a thread's session and starts the next one, in the same folder and
+    /// branch, with another harness, model or effort and a new step.
+    pub async fn relaunch(self: &Rc<Self>, id: &str, step: &str) -> Result<(), String> {
+        self.dispatch_relaunch(id, step, None)
+            .await
+            .map_err(|error| error.message().into())
+    }
+
+    pub async fn dispatch_relaunch(
+        self: &Rc<Self>,
+        id: &str,
+        step: &str,
+        own: Option<&str>,
+    ) -> Result<(), DispatchError> {
+        let check_hold = || {
+            if let Some(event) = self.storage.retry_hold(id, "retry-thread", own)? {
+                return Err(CallError::refused(format!(
+                    "Verify automation event {event} before relaunching."
+                )));
+            }
+            Ok(())
+        };
+        check_hold().map_err(|e| DispatchError::Refused(e.message().into()))?;
+        let state = self
+            .storage
+            .thread(id)
+            .map_err(|error| DispatchError::Refused(error.message().into()))?
+            .map(|thread| thread.state)
+            .ok_or_else(|| DispatchError::Refused("This thread is gone.".into()))?;
+        if state != ThreadState::Failed {
+            return Err(DispatchError::Refused(format!(
+                "Thread {id} is {} now.",
+                state.as_str()
+            )));
+        }
+        let params = json!({ "id": id, "step": step });
+        let refused = |error: CallError| DispatchError::Refused(error.message().into());
+        let dispatched = Cell::new(false);
+        self.handover_now_with(&Caller::Owner, Some(&params), |id, next| {
+            self.storage.hand_over_for_retry(id, next, own)?;
+            dispatched.set(true);
+            Ok(())
+        })
+        .await
+        .map(|_| ())
+        .map_err(|error| {
+            if dispatched.get() {
+                DispatchError::Uncertain(error.message().into())
+            } else {
+                refused(error)
+            }
+        })
+    }
+}

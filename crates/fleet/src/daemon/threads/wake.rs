@@ -1,0 +1,453 @@
+use super::*;
+
+impl Threads {
+    pub(super) fn wake_log(&self, id: &str, line: &str) {
+        self.once(&self.wake_logs, id, line, line);
+    }
+
+    async fn git_section(&self, thread: &ThreadRecord, args: &[&str]) -> Vec<String> {
+        let mut full: Vec<&str> = vec!["-C", &thread.dir];
+        full.extend_from_slice(args);
+        let output = match self.git(&full).await {
+            Ok(output) => truncate_git_output(&output),
+            Err(error) => format!("(cannot read: {})", clean(&short(&error))),
+        };
+        vec![
+            format!("$ git {}", args.join(" ")),
+            if output.is_empty() {
+                "(nothing)".to_string()
+            } else {
+                output
+            },
+        ]
+    }
+
+    async fn wake_handoff(
+        &self,
+        thread: &ThreadRecord,
+        project: &ProjectSpec,
+        lines: &[String],
+    ) -> CallResult<String> {
+        let (memory, older) = served_memory(&self.storage, MemoryScope::Project, &project.slug)?;
+        let handoff = thread_handoff_with(
+            &self.gated(&Placed::from(thread))?,
+            &project.instructions,
+            &self.handoff_state(&Placed::from(thread))?,
+            &memory,
+            older,
+            &self.coordinator_label(&thread.id, thread.parent.as_deref())?,
+            None,
+        );
+        let head = handoff::wake_head(handoff, lines);
+        let path = note_path(&thread.dir);
+        let base = thread.base.as_deref();
+        let note = read_note(&path);
+        let branch = if let Some(base) = base {
+            let mut git = self
+                .git_section(thread, &["log", "--oneline", &format!("{base}..HEAD")])
+                .await;
+            git.extend(
+                self.git_section(thread, &["diff", "--stat", &format!("{base}...HEAD")])
+                    .await,
+            );
+            git.extend(self.git_section(thread, &["status", "--short"]).await);
+            Some((base, git))
+        } else {
+            None
+        };
+        let full = handoff::with_note(&head, &path, note, branch);
+        if full.len() <= MAX_PANE_PROMPT_BYTES {
+            return Ok(full);
+        }
+        let small = handoff::with_pointer(head, &path, base);
+        bounded(&small)?;
+        Ok(small)
+    }
+
+    async fn wake_step(self: &Rc<Self>, id: &str) -> CallResult<()> {
+        if self.halted() || self.storage.paused()? {
+            return Ok(());
+        }
+        self.finish_handover(id).await?;
+        let thread = self.storage.thread(id)?;
+        let mut wakes = Vec::new();
+        for wake in self.storage.pending_wakes(id)? {
+            // Drop any pending dry-run autofix wakes left over from retired pr-review-watch.
+            if wake.key.contains(":autofix:") {
+                self.storage.drop_wake(&wake.key)?;
+                continue;
+            }
+            wakes.push(wake);
+        }
+        let project = thread
+            .as_ref()
+            .and_then(|thread| self.projects.get(&thread.project));
+        let (Some(thread), Some(project)) = (thread, project) else {
+            return Ok(());
+        };
+        if wakes.is_empty() {
+            return Ok(());
+        }
+        if thread.state == ThreadState::Sleeping {
+            for session in self.storage.thread_sessions(id)? {
+                if session.ended_at.is_none()
+                    && !self.is_foreign_session(&session)
+                    && !claimed(&wakes, &session.id)
+                {
+                    self.panes.end(session.id).await?;
+                }
+            }
+        }
+        let open = self.open_session(&thread)?;
+        let named = match &open {
+            None => true,
+            Some(open) => wakes
+                .iter()
+                .any(|wake| wake.session_id.as_deref() == Some(open.id.as_str())),
+        };
+        let wakes: Vec<_> = if named || thread.state == ThreadState::Sleeping {
+            wakes
+        } else {
+            wakes
+                .into_iter()
+                .filter(|wake| {
+                    matches!(wake.rule, WakeRuleName::JobDone | WakeRuleName::TurnFailed)
+                })
+                .collect()
+        };
+        let ours = named || !wakes.is_empty();
+        if thread.state != ThreadState::Sleeping
+            && !(matches!(thread.state, ThreadState::Working | ThreadState::Blocked) && ours)
+        {
+            return Ok(());
+        }
+        let dialog = format!(
+            "thread {id}: the agent shows a dialog; answer it, then the daemon types the wake"
+        );
+        let existing_record: Option<SessionRecord> = match &open {
+            Some(open) => Some(open.clone()),
+            None => self
+                .storage
+                .thread_sessions(id)?
+                .into_iter()
+                .find(|entry| entry.ended_at.is_none()),
+        };
+        if let Some(foreign) = existing_record
+            .as_ref()
+            .filter(|entry| self.is_foreign_session(entry))
+        {
+            let owner = foreign.runtime.as_deref().unwrap_or("unknown");
+            self.wake_log(
+                id,
+                &format!(
+                    "thread {id}: wake waits while foreign runtime {owner} session {} is still open",
+                    foreign.id
+                ),
+            );
+            return Ok(());
+        }
+        // Every relaunch whose session already started and died before its
+        // handoff spent its attempt: a new pane takes a new one, under the cap,
+        // whatever wake (a sweep, a job result) asks for it.
+        let relaunch = format!("{id}:lost:");
+        let mut relaunches = wakes
+            .iter()
+            .filter(|wake| wake.key.starts_with(&relaunch))
+            .peekable();
+        if existing_record.is_none()
+            && thread.state == ThreadState::Working
+            && relaunches.peek().is_some()
+            && relaunches.all(|wake| wake.session_id.is_some())
+        {
+            if self.relaunch_lost(id)? {
+                return Ok(());
+            }
+            return match self.fail(id, "session lost") {
+                ThreadError::Failed(_) => Ok(()),
+                other => Err(other.into()),
+            };
+        }
+        if existing_record.is_none() && thread.state == ThreadState::Working {
+            // A relaunch held through an outage counts from its pane start.
+            for wake in wakes
+                .iter()
+                .filter(|wake| wake.key.starts_with(&relaunch) && wake.session_id.is_none())
+            {
+                self.storage.touch_wake(&wake.key)?;
+            }
+        }
+        let existing_record = match existing_record {
+            Some(entry) if self.moved(&project.slug, &thread, &entry) => {
+                self.move_idle(id, entry).await?
+            }
+            other => other,
+        };
+        let existing: Option<String> = existing_record.map(|entry| entry.id);
+        if let (Some(session), None) = (&existing, &open) {
+            self.storage.wake_session(id, session)?;
+        }
+        let reused = existing.is_some();
+        let mut follow_up = None;
+        let session = match existing {
+            Some(session) => session,
+            None => {
+                self.note_author(&thread)?;
+                follow_up = self.follow_up(&project, &thread, &wakes);
+                let session_thread = match &follow_up {
+                    Some(name) => SessionThread {
+                        profile: Some(name.clone()),
+                        model: None,
+                        effort: None,
+                        ..SessionThread::from(&thread)
+                    },
+                    None => SessionThread::from(&thread),
+                };
+                let mut label = self.session_label(&thread)?;
+                if follow_up.is_some() {
+                    label.profile.clone_from(&follow_up);
+                    label.follow_up = true;
+                }
+                self.record_launch(&project.slug, &thread, &mut label);
+                let harness = self.harness(&project, &session_thread);
+                let started = self
+                    .panes
+                    .start(PaneRequest {
+                        label,
+                        name: id.to_string(),
+                        timeout_ms: start_timeout_ms(&harness),
+                        harness,
+                        cwd: thread.dir.clone(),
+                        agent: None,
+                        thread: Some(id.to_string()),
+                    })
+                    .await?;
+                let (started, blocked) = match started {
+                    PaneStartResult::Paused => return Ok(()),
+                    PaneStartResult::Failed { error } => {
+                        if self.halted() {
+                            return Ok(());
+                        }
+                        let counted = error != RUNTIME_DOWN;
+                        let Some(attempts) = counted.then(|| self.start_failed(id)).flatten()
+                        else {
+                            self.wake_log(id, &format!("thread {id}: cannot wake: {error}"));
+                            return Ok(());
+                        };
+                        let live = self.storage.thread(id)?.is_some_and(|thread| {
+                            matches!(
+                                thread.state,
+                                ThreadState::Sleeping | ThreadState::Working | ThreadState::Blocked
+                            )
+                        });
+                        if live
+                            && let ThreadError::Call(error) = self.fail(
+                                id,
+                                &format!(
+                                    "cannot start its session after {attempts} attempts: {error}"
+                                ),
+                            )
+                        {
+                            return Err(error);
+                        }
+                        return Ok(());
+                    }
+                    PaneStartResult::Started { session_id } => (session_id, false),
+                    PaneStartResult::Blocked { session_id } => (session_id, true),
+                };
+                self.storage.wake_session(id, &started)?;
+                if blocked {
+                    self.wake_log(id, &dialog);
+                    return Ok(());
+                }
+                started
+            }
+        };
+        let state = self.panes.state(session.clone()).await?;
+        if state == PaneStatus::Agent(AgentStatus::Blocked) {
+            self.wake_log(id, &dialog);
+            return Ok(());
+        }
+        if state == PaneStatus::Gone {
+            self.wake_logs.borrow_mut().remove(id);
+            self.panes.end(session).await?;
+            return Ok(());
+        }
+        if !restful(state) {
+            return Ok(());
+        }
+        let harness = self
+            .storage
+            .session(&session)?
+            .map_or(String::new(), |session| session.harness);
+        if reused && reads_input(&harness) {
+            let busy = input_guard(&*self.panes, &harness, &session, "thread").await?;
+            if let Some(busy) = busy {
+                self.wake_log(id, &format!("thread {id}: the wake waits: {busy}"));
+                return Ok(());
+            }
+        }
+        let events: Vec<String> = wakes.iter().map(|wake| wake.event.clone()).collect();
+        let (mut lines, shown) = wake_lines(&events);
+        let purged = self
+            .jobs
+            .borrow()
+            .as_ref()
+            .is_some_and(|jobs| jobs.needs_cache_setup(id) && !jobs.cache_setup_running(id));
+        let setup = setup_of(&project, &thread).filter(|_| purged);
+        if setup.is_some() {
+            self.seed_env(&thread, &project.worktree).await;
+            lines.insert(0, "Fleet removed regenerable caches while this thread slept. Fleet runs the project setup now. Wait for its job result before using the dependencies.".into());
+        } else if purged {
+            lines.insert(0, "Fleet removed regenerable caches while this thread slept, and the project no longer has a setup to rebuild them. Reinstall the dependencies before using them.".into());
+        }
+        let text = self.wake_handoff(&thread, &project, &lines).await?;
+        let typed = self
+            .panes
+            .prompt(session.clone(), text, HANDOFF_TIMEOUT_MS, Some(false))
+            .await?;
+        match typed {
+            PanePromptResult::Paused => return Ok(()),
+            PanePromptResult::RuntimeError { code, message } => {
+                self.wake_log(id, &format!("thread {id}: cannot wake: {code}: {message}"));
+                return Ok(());
+            }
+            PanePromptResult::Settled { .. } => {}
+        }
+        let ids: Vec<i64> = wakes.iter().map(|wake| wake.id).collect();
+        let delivered: Vec<i64> = wakes.iter().take(shown).map(|wake| wake.id).collect();
+        let next = if self.storage.open_thread_question(id)?.is_none() {
+            ThreadState::Working
+        } else {
+            ThreadState::Blocked
+        };
+        if let Some(setup) = setup {
+            self.start_setup(&thread, setup);
+        } else if purged && let Some(jobs) = self.jobs.borrow().as_ref() {
+            jobs.clear_cache_purge(id);
+        }
+        self.storage
+            .finish_wake(id, &ids, &delivered, &session, next)?;
+        self.wake_logs.borrow_mut().remove(id);
+        self.start_failures.borrow_mut().remove(id);
+        self.idle.borrow_mut().remove(id);
+        for wake in &wakes {
+            if let Some(question) = &wake.question_id {
+                self.not_typed.borrow_mut().remove(question);
+            }
+        }
+        let rules: BTreeSet<&str> = wakes.iter().map(|wake| wake.rule.as_str()).collect();
+        let on = follow_up.map_or(String::new(), |name| format!(" on profile {name}"));
+        self.log(&format!(
+            "thread {id} woken: {}{on}",
+            rules.into_iter().collect::<Vec<_>>().join(", ")
+        ));
+        Ok(())
+    }
+
+    /// Whether the mode switch changes the launch of `session` of `thread`.
+    fn moved(&self, project: &str, thread: &ThreadRecord, session: &SessionRecord) -> bool {
+        self.moves
+            .as_ref()
+            .is_some_and(|moves| moves.thread(session, project, &SessionThread::from(thread)))
+    }
+
+    /// Ends the affected `session` when its pane is idle, so the wake starts
+    /// a fresh one under the active mode; a busy pane, or one with typed
+    /// input or background work, is kept for now.
+    async fn move_idle(
+        &self,
+        id: &str,
+        session: SessionRecord,
+    ) -> CallResult<Option<SessionRecord>> {
+        match self.panes.state(session.id.clone()).await? {
+            PaneStatus::Agent(AgentStatus::Idle | AgentStatus::Done) => {
+                if reads_input(&session.harness)
+                    && let Some(block) =
+                        reset_block(&*self.panes, &session.harness, &session.id, "thread").await?
+                {
+                    let why = match block {
+                        ScreenBlock::Unreadable(why) => why,
+                        ScreenBlock::InputNotEmpty => "its input is not empty".to_string(),
+                        ScreenBlock::Background(work) => format!("it runs {work}"),
+                    };
+                    self.log(&format!(
+                        "thread {id}: session {} kept until the next wake: {why}",
+                        session.id
+                    ));
+                    return Ok(Some(session));
+                }
+                self.panes.end(session.id.clone()).await?;
+                self.log(&format!(
+                    "thread {id}: session {} ends: the mode switch changes its launch",
+                    session.id
+                ));
+                Ok(None)
+            }
+            _ => Ok(Some(session)),
+        }
+    }
+
+    /// The project's follow-up profile, for a new session whose wakes all
+    /// come from its PR, on a thread that runs that profile's kind and
+    /// usage-limit family (a named one, not `pi`) and is not on a
+    /// usage-limit fallback: a limit hit on the follow-up then marks the
+    /// family the thread runs.
+    fn follow_up(
+        &self,
+        project: &ProjectSpec,
+        thread: &ThreadRecord,
+        wakes: &[WakeRecord],
+    ) -> Option<String> {
+        let name = project.follow_up_profile.as_ref()?;
+        let base = thread
+            .profile
+            .as_ref()
+            .and_then(|name| self.profiles.get(name))
+            .unwrap_or(&project.thread_harness);
+        let from_pr = wakes.iter().all(|wake| {
+            matches!(
+                wake.rule,
+                WakeRuleName::ReviewCommented
+                    | WakeRuleName::ChecksFailed
+                    | WakeRuleName::ChecksPassed
+            )
+        });
+        let follow = self.profiles.get(name)?;
+        let own = self.thread_family(thread)?;
+        (from_pr
+            && thread.primary_profile.is_none()
+            && follow.kind == thread.harness.unwrap_or(base.kind)
+            && own != "pi"
+            && family(follow.kind, effective_model(follow)) == own)
+            .then(|| name.clone())
+    }
+
+    pub(super) async fn wake(self: &Rc<Self>, id: &str) -> CallResult<()> {
+        match self.wake_step(id).await {
+            Ok(()) => Ok(()),
+            Err(error) if is_storage(&error) => Err(error),
+            Err(error) => {
+                if self.halted() {
+                    return Ok(());
+                }
+                self.wake_log(
+                    id,
+                    &format!("thread {id}: cannot wake: {}", short(error.message())),
+                );
+                Ok(())
+            }
+        }
+    }
+
+    /// A successful size read ends an unreadable-size streak, so the same
+    /// cause logs again if it returns. Other rotation lines keep their dedup.
+    pub(super) fn forget_unreadable_size(&self, id: &str) {
+        let mut logs = self.rotate_logs.borrow_mut();
+        if logs
+            .get(id)
+            .is_some_and(|seen| seen.starts_with(UNREADABLE_SIZE_KEY))
+        {
+            logs.remove(id);
+        }
+    }
+}

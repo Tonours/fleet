@@ -19,7 +19,7 @@ With `runtime = "hc"`, herdr-core provides the terminals and the herdr app displ
 - With the herdr TUI: `herdr plugin install Tonours/fleet --ref main --yes`, then the action `fleet: setup` (`herdr plugin action invoke fleet-setup --plugin fleet`).
 - Without the herdr TUI (herdr app and herdr-core only): clone into `~/Library/Application Support/fleet/source`, then `sh <clone>/scripts/install`. Setup writes `runtime = "hc"` and installs the app mod. The script refuses while herdr lists the fleet plugin: one Mac runs one fleet.
 - Installs and updates take the `dist` binaries when they match your clean `HEAD`; otherwise they build from source, so keep a stable Rust toolchain (`FLEET_BUILD=source` forces the build).
-- Setup links the `fleet` skill into the Claude Code and Pi homes, writes a starter `fleet.toml` and agents when missing, checks the configuration, loads the launchd agent `com.tonours.fleet` and installs `com.tonours.fleet.watchdog` when `[watchdog] enabled = true`.
+- Setup links the `fleet` skill into the Claude Code and Pi homes, writes a starter `fleet.toml` and agents when missing, checks the configuration, loads the launchd agent `com.tonours.fleet` and installs `com.tonours.fleet.watchdog` when `[superagent.watchdog] enabled = true`.
 
 ## Update (owner)
 

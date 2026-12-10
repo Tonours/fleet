@@ -10,6 +10,7 @@
 use super::socket::{CallContext, CallError, CallResult, Handler, LocalFuture};
 use crate::health::SLOW;
 use serde_json::Value;
+use std::any::Any;
 use std::cell::RefCell;
 use std::future::Future;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -71,6 +72,36 @@ pub fn active_call() -> Option<Rc<str>> {
         .try_with(|active| active.try_borrow().ok().and_then(|method| method.clone()))
         .ok()
         .flatten()
+}
+
+/// What the daemon's panic hook does with one panic.
+#[derive(Debug, PartialEq, Eq)]
+pub enum PanicAction {
+    /// A socket call panicked: log this line and keep running.
+    Contain(String),
+    /// Anywhere else: log `fatal: <message>` and exit 1.
+    Fatal(String),
+}
+
+/// The message a panic payload carries: a `&str` or a `String`, else `panic`.
+pub fn panic_message(payload: &(dyn Any + Send)) -> String {
+    payload
+        .downcast_ref::<&str>()
+        .map(|text| (*text).to_string())
+        .or_else(|| payload.downcast_ref::<String>().cloned())
+        .unwrap_or_else(|| "panic".to_string())
+}
+
+/// Decides one panic: contained while a socket call is polled, fatal otherwise.
+pub fn panic_action(payload: &(dyn Any + Send), location: Option<&str>) -> PanicAction {
+    let message = panic_message(payload);
+    match active_call() {
+        Some(method) => {
+            let at = location.map_or_else(String::new, |at| format!(" at {at}"));
+            PanicAction::Contain(format!("panic in socket call {method}: {message}{at}"))
+        }
+        None => PanicAction::Fatal(message),
+    }
 }
 
 fn mark(method: Option<Rc<str>>) -> Option<Rc<str>> {
@@ -188,6 +219,48 @@ mod tests {
         assert_eq!(
             *seen.borrow(),
             vec![Some(Rc::from("probe")), Some(Rc::from("probe"))]
+        );
+    }
+
+    #[test]
+    fn a_panic_while_a_call_is_polled_is_contained_with_its_method_and_place() {
+        let previous = mark(Some(Rc::from("probe")));
+        let text: Box<dyn Any + Send> = Box::new("boom");
+        let owned: Box<dyn Any + Send> = Box::new(String::from("bang"));
+        let other: Box<dyn Any + Send> = Box::new(7_u8);
+        let seen = [
+            panic_action(&*text, Some("a.rs:1:2")),
+            panic_action(&*owned, None),
+            panic_action(&*other, None),
+        ];
+        mark(previous);
+        assert_eq!(
+            seen,
+            [
+                PanicAction::Contain("panic in socket call probe: boom at a.rs:1:2".into()),
+                PanicAction::Contain("panic in socket call probe: bang".into()),
+                PanicAction::Contain("panic in socket call probe: panic".into()),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_panic_outside_a_call_is_fatal_with_the_payload_message() {
+        assert!(active_call().is_none());
+        let text: Box<dyn Any + Send> = Box::new("boom");
+        let owned: Box<dyn Any + Send> = Box::new(String::from("bang"));
+        let other: Box<dyn Any + Send> = Box::new(7_u8);
+        assert_eq!(
+            panic_action(&*text, Some("a.rs:1:2")),
+            PanicAction::Fatal("boom".into())
+        );
+        assert_eq!(
+            panic_action(&*owned, None),
+            PanicAction::Fatal("bang".into())
+        );
+        assert_eq!(
+            panic_action(&*other, None),
+            PanicAction::Fatal("panic".into())
         );
     }
 

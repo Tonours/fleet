@@ -1307,7 +1307,7 @@ fn applies_a_memory_change_with_its_approval_in_one_step() {
     let memory = storage
         .memory(MemoryScope::Agent, "alpha", 100)
         .expect("memory");
-    let counted = |scope, owner| storage.memory_count(scope, owner).expect("count");
+    let counted = |scope, owner| storage.memory_window(scope, owner, 100).expect("window").1;
     assert_eq!(counted(MemoryScope::Agent, "alpha"), 1);
     assert_eq!(counted(MemoryScope::Agent, "beta"), 0);
     assert_eq!(counted(MemoryScope::Shared, "alpha"), 0);
@@ -1338,6 +1338,43 @@ fn applies_a_memory_change_with_its_approval_in_one_step() {
             .expect("memory")
             .is_empty()
     );
+    storage.close().expect("close");
+}
+
+// it: reads a memory window with the total held, not the window size
+#[test]
+fn reads_a_memory_window_with_the_total_held() {
+    let dir = temp_dir();
+    let storage = opened_proposals(&db_path(&dir));
+    for (n, id) in ["m1", "m2", "m3"].into_iter().enumerate() {
+        storage
+            .record_proposal(&NewProposal {
+                tool: "fleet.remember".to_string(),
+                digest: format!("d-{id}"),
+                ..new_proposal(id)
+            })
+            .expect("record");
+        let change = MemoryChange {
+            scope: MemoryScope::Agent,
+            owner: "alpha".to_string(),
+            text: id.to_string(),
+        };
+        let at = format!("2026-10-16T02:00:0{n}.000Z");
+        assert!(
+            storage
+                .approve_memory(id, &decision(&at, "cli"), &change)
+                .expect("approve")
+        );
+    }
+    let (entries, total) = storage
+        .memory_window(MemoryScope::Agent, "alpha", 2)
+        .expect("window");
+    let texts: Vec<&str> = entries.iter().map(|entry| entry.text.as_str()).collect();
+    assert_eq!((texts, total), (vec!["m3", "m2"], 3));
+    let (none, zero) = storage
+        .memory_window(MemoryScope::Agent, "beta", 2)
+        .expect("window");
+    assert_eq!((none.len(), zero), (0, 0));
     storage.close().expect("close");
 }
 

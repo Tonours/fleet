@@ -3587,6 +3587,26 @@ fn transaction<T>(conn: &Connection, immediate: bool, body: impl FnOnce() -> Res
     }
 }
 
+fn memory_entries(
+    conn: &Connection,
+    scope: MemoryScope,
+    owner: &str,
+    limit: i64,
+) -> Res<Vec<MemoryEntry>> {
+    query_all(
+        conn,
+        "SELECT id, text, created_at AS createdAt FROM memory WHERE scope = ? AND owner = ? ORDER BY created_at DESC, rowid DESC LIMIT ?",
+        params![scope, owner, limit],
+        |row| {
+            Ok(MemoryEntry {
+                id: row.get("id")?,
+                text: row.get("text")?,
+                created_at: row.get("createdAt")?,
+            })
+        },
+    )
+}
+
 fn thread_by_id(conn: &Connection, id: &str) -> Res<ThreadRecord> {
     query_one(
         conn,
@@ -5604,30 +5624,30 @@ impl Storage {
         limit: i64,
     ) -> Result<Vec<MemoryEntry>, StorageError> {
         self.with("read memory", |conn| {
-            query_all(
-                conn,
-                "SELECT id, text, created_at AS createdAt FROM memory WHERE scope = ? AND owner = ? ORDER BY created_at DESC, rowid DESC LIMIT ?",
-                params![scope, owner, limit],
-                |row| {
-                    Ok(MemoryEntry {
-                        id: row.get("id")?,
-                        text: row.get("text")?,
-                        created_at: row.get("createdAt")?,
-                    })
-                },
-            )
+            memory_entries(conn, scope, owner, limit)
         })
     }
 
-    /// How many memory entries `owner` holds in `scope`, whatever a read serves.
-    pub fn memory_count(&self, scope: MemoryScope, owner: &str) -> Result<i64, StorageError> {
-        self.with("count memory", |conn| {
-            Ok(query_value::<i64>(
-                conn,
-                "SELECT COUNT(*) FROM memory WHERE scope = ? AND owner = ?",
-                params![scope, owner],
-            )?
-            .unwrap_or(0))
+    /// The newest `limit` memory entries of `owner` in `scope` and how many entries
+    /// `owner` holds in all, read in one transaction so an approval between the two
+    /// reads cannot skew the count.
+    pub fn memory_window(
+        &self,
+        scope: MemoryScope,
+        owner: &str,
+        limit: i64,
+    ) -> Result<(Vec<MemoryEntry>, i64), StorageError> {
+        self.with("read memory window", |conn| {
+            transaction(conn, false, || {
+                let entries = memory_entries(conn, scope, owner, limit)?;
+                let total = query_value::<i64>(
+                    conn,
+                    "SELECT COUNT(*) FROM memory WHERE scope = ? AND owner = ?",
+                    params![scope, owner],
+                )?
+                .unwrap_or(0);
+                Ok((entries, total))
+            })
         })
     }
 

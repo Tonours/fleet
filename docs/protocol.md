@@ -96,12 +96,12 @@ version. Parameters below are required unless marked optional. Use the
 | `ask-thread` | `session` | `thread`, `request`, optional boolean `wait` | Ask record with its current status | `internal` |
 | `automation-acknowledge` | `owner` | `event` | `event`, `outcome` | `internal` |
 | `automation-list` | `owner` | None | `automations`, `orphanRuns` | `internal` |
-| `board` | `owner` | None | Daemon board snapshot read by `fleet topo`, `fleet topo --json` and the herdr app mod; the handler further limits reads to the owner and chief-of-staff | `internal` |
+| `board` | `any` | None | Daemon board snapshot read by `fleet topo`, `fleet topo --json` and the herdr app mod; the handler refuses an ended session and an unverified caller | `internal` |
 | `config-put` | `any` | `file`, `content` | Configuration change or proposed change | `internal` |
 | `config-remove` | `any` | `file` | Configuration removal or proposed change | `internal` |
 | `config-show` | `owner` | `file` | `file`, `content`; the handler further limits reads to the owner and chief-of-staff | `internal` |
 | `context` | `any` | Optional `project`, `thread`, `event`, `proposal` or `question` selector; give at most one. `index: true` can accompany a project. `memory: true` is a standalone selector. A `question` selector reads an open question from any open session; a closed one only for its author and controllers. `ids` (1 to 10 comma-separated record IDs) takes only an optional `project`; it filters the context's listed threads and open questions and returns `{threads, questions}`. | Context, index, recalled source event, proposal or question, or memory visible to the caller | `internal` |
-| `day` | `owner` | Optional `since`, `specialist` | `since`, `specialists` with activity and decisions in the window | `internal` |
+| `day` | `any` | Optional `since`, `specialist` | `since`, `specialists` with activity and decisions in the window | `internal` |
 | `escalate` | `owner` | `id`, `text` and one of `recommend` or `recommendText` | Updated question record | `internal` |
 | `followup-add` | `any` | `text`, `at` or `on` (`checks`, `resolved`), optional `thread` | Follow-up record | `internal` |
 | `followup-cancel` | `any` | `id` | `id`, `outcome` | `internal` |
@@ -113,7 +113,7 @@ version. Parameters below are required unless marked optional. Use the
 | `job-stop` | `any` | `id` | `job`, `stopped` | `internal` |
 | `jump` | `owner` | Optional `session` inside `params` selects the destination | Focused `session`, `name` | `internal` |
 | `merge` | `owner` | `pr`, a GitHub pull request URL | `repo`, `number`, source commit `head` from the pull request | `internal` |
-| `metrics` | `owner` | Optional duration string `since` (default `7d`) | Metrics for the time window | `internal` |
+| `metrics` | `any` | Optional duration string `since` (default `7d`) | Metrics for the time window | `internal` |
 | `mode` | `public` | None | `mode` running (`null` = base), `pending`, `modes`, `modeError`, `stale` (open sessions still to move onto the running mode), `moves` (per other mode, the open sessions a switch to it would move). The `board` snapshot carries the same object as `mode`. | `internal` |
 | `mode-set` | `owner-terminal` | `name`, optional boolean `force`, optional `from` (the mode the caller saw running, `null` for the base config; refused when another runs) | `mode`, `status`: `restarting`, `restart-pending` or `unchanged` | `internal` |
 | `note` | `session` | `text` or `clear: true` | `thread`, `note`, and `at` for a saved note | `internal` |
@@ -132,9 +132,9 @@ version. Parameters below are required unless marked optional. Use the
 | `react` | `any` | Slack message `url` (permalink or `<channel>:<ts>`), emoji `add`, `remove` | `channel`, `ts`, per-emoji `results`; the handler further limits it to the owner and open sessions | `internal` |
 | `run` | `owner-terminal` | `thread` (id, `project/slug` or slug), argument array `command`, `cwd`, string map `env`, optional `resource` | `job`, `log` path, and optional `queued` count | `internal` |
 | `schedule-edit` | `owner` | `id`, `revision`, `changes` | Edit outcome and revision or a routine producer reply | `internal` |
-| `schedule-list` | `owner` | Cursor `after` | `tasks`, next `after` cursor, `more` | `internal` |
+| `schedule-list` | `any` | Cursor `after` | `tasks`, next `after` cursor, `more` | `internal` |
 | `schedule-show` | `owner` | `id` | `task`, `instructions`, `history`, `editor` | `internal` |
-| `series` | `owner` | None | `from` and 24 hourly entries (number or null) in `wakes`, `ticksOk`, `ticksFailed`, `tokens` (one-shot sessions), `socketMs` (mean, except `ask`, `ask-thread`) | `internal` |
+| `series` | `any` | None | `from` and 24 hourly entries (number or null) in `wakes`, `ticksOk`, `ticksFailed`, `tokens` (one-shot sessions), `socketMs` (mean, except `ask`, `ask-thread`) | `internal` |
 | `settle` | `owner` | `id`, `outcome` of `done` or `failed`, optional owner-only `via` (`cli` or `board`) | Updated proposal record | `internal` |
 | `status` | `public` | None | Stable fields are integer `pid` and boolean `paused`. Diagnostics such as `run`, `previousRun`, `storage`, `mode`, `modeError` and `slack` are internal. | `stable` |
 | `thread-cost` | `any` | `id` | Cost breakdown for a thread | `internal` |
@@ -147,7 +147,7 @@ version. Parameters below are required unless marked optional. Use the
 | `thread-start` | `any` | `project`, `slug`, `task` for a new thread. Optional `repo`, `discussion`, `branch`, `pr`, `prRepo`, `model`, `effort`, `harness`, `profile`, `plan`, `implementProfile`, `queue` and `done`. A queued start excludes `pr` and `prRepo`. | Started thread with `outcome` or queue receipt with `queued`, `queue`, `ahead` | `internal` |
 | `thread-sleep` | `owner` | `id` | `id` and the thread `state` (`sleeping`, or `resolved` when it resolved meanwhile) | `internal` |
 | `thread-steer` | `owner` | `id`, `request` | Recorded `event` and `queued: true` | `internal` |
-| `timeline` | `owner` | Optional `epoch`, `after` (with `epoch` only), `limit` (1 to 500, default 500), and the filters `thread`, `project` (a thread's project slug) and `since` (a window like `2h`, from 1 s to 36500 d); `skipped` counts only matching events | `epoch`, `events` (`seq`, `at`, `kind`, `thread`, `subject`, `text`, and the thread's `slug` and `project`, null when its row is gone), `next`, `skipped`, `reset` | `internal` |
+| `timeline` | `any` | Optional `epoch`, `after` (with `epoch` only), `limit` (1 to 500, default 500), and the filters `thread`, `project` (a thread's project slug) and `since` (a window like `2h`, from 1 s to 36500 d); `skipped` counts only matching events | `epoch`, `events` (`seq`, `at`, `kind`, `thread`, `subject`, `text`, and the thread's `slug` and `project`, null when its row is gone), `next`, `skipped`, `reset` | `internal` |
 | `watchdog-report` | `owner` | `snapshot`, `judgment`, `observations` | Watchdog decision or recovery status | `internal` |
 | `watchdog-snapshot` | `owner` | `id` | Thread identity, pane and activity evidence with `launch` (the daemon's mode, homes and chief-of-staff `inspection` harness and binary), or `paused: true` | `internal` |
 | `withdraw-question` | `session` | `id` | Updated question record | `internal` |

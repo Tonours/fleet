@@ -286,6 +286,43 @@ fn lets_the_owner_and_any_open_session_react() {
     assert!(!reacts("s-w1"), "an ended session");
 }
 
+#[test]
+fn opens_the_read_views_to_open_sessions_and_keeps_config_show_trusted() {
+    let t = setup();
+    t.session("alpha-pane", true, Some("alpha"), None);
+    t.session("exchange", true, Some(INTERLOCUTOR), None);
+    let open = Caller::Session {
+        session_id: "alpha-pane".into(),
+    };
+    let unknown = Caller::Unknown { reason: "t".into() };
+    let ended = SessionEnd {
+        outcome: SessionOutcome::Ok,
+        exit_code: Some(0),
+        tokens: None,
+    };
+    for view in [
+        "board",
+        "series",
+        "metrics",
+        "timeline",
+        "day",
+        "schedule-list",
+    ] {
+        assert!(owner_or_session(&t.storage, &Caller::Owner, view).is_ok());
+        assert!(owner_or_session(&t.storage, &open, view).is_ok(), "{view}");
+        let refused = owner_or_session(&t.storage, &unknown, view);
+        assert!(refused.is_err_and(|error| error.message().contains(view)));
+    }
+    assert!(!trusted_reader(&t.storage, &open).expect("open session"));
+    let chief = Caller::Session {
+        session_id: "exchange".into(),
+    };
+    assert!(trusted_reader(&t.storage, &chief).expect("chief"));
+    t.storage.end_session("alpha-pane", &ended).expect("end");
+    let gone = owner_or_session(&t.storage, &open, "series");
+    assert!(gone.is_err_and(|error| error.message().contains("open fleet session")));
+}
+
 fn asks_of(t: &T) -> Rc<Asks> {
     let fleet = FleetSpec {
         timezone: "Europe/Paris".into(),

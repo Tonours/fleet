@@ -115,7 +115,16 @@ fn protocol_document_has_a_method_table() {
     let methods = protocol_methods();
     assert_eq!(methods.get("hello").map(String::as_str), Some("any"));
     assert_eq!(methods.get("status").map(String::as_str), Some("public"));
-    assert_eq!(methods.get("board").map(String::as_str), Some("owner"));
+    for view in [
+        "board",
+        "series",
+        "metrics",
+        "timeline",
+        "day",
+        "schedule-list",
+    ] {
+        assert_eq!(methods.get(view).map(String::as_str), Some("any"), "{view}");
+    }
     assert_eq!(
         methods.get("config-show").map(String::as_str),
         Some("owner")

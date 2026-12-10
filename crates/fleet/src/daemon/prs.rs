@@ -195,7 +195,8 @@ pub struct ReviewTarget {
     pub baseline_review: i64,
     /// The reviewer already submitted a review at this head.
     pub reviewed_at_head: bool,
-    /// The reviewer already has an approval on this head.
+    /// The reviewer's effective review on this head is an approval: the latest of its
+    /// approvals, change requests and dismissals there. A comment review does not change it.
     pub approved_at_head: bool,
 }
 
@@ -915,7 +916,7 @@ impl Verdict<'_> {
             })
             .unwrap_or_default();
         format!(
-            "Approve only when all of these hold: `gh pr view {number} --repo {repo} --json headRefOid` still gives {head}; every `----- <pass> (exit N) -----` line of the council's output says `exit 0` and no line says a pass failed or was skipped; the latest review on {head} that starts with `Passed /validator run` or `**Spec (` says it conforms (`Passed /validator run`, or `**Spec (…)**: conforms`){alternative};{phase_a} neither the council's output nor its review on {head} reports a finding, whatever its severity{verified}. First run `gh api repos/{repo}/pulls/{number}/reviews --paginate`: when it lists a review on {head} (`commit_id`) in state `APPROVED` from the account `gh api user -q .login` names, an earlier run of yours already posted the approval and was interrupted: post nothing, report the verdict `approved` and give that review's `html_url` as the review URL. Otherwise run `gh api repos/{repo}/pulls/{number}/reviews -f event=APPROVE -f commit_id={head}`{record}. On any failure, missing output or doubt, do not approve, and say why in your report."
+            "Approve only when all of these hold: `gh pr view {number} --repo {repo} --json headRefOid` still gives {head}; every `----- <pass> (exit N) -----` line of the council's output says `exit 0` and no line says a pass failed or was skipped; the latest review on {head} that starts with `Passed /validator run` or `**Spec (` says it conforms (`Passed /validator run`, or `**Spec (…)**: conforms`){alternative};{phase_a} neither the council's output nor its review on {head} reports a finding, whatever its severity{verified}. First run `gh api repos/{repo}/pulls/{number}/reviews --paginate`: when the highest-`id` review on {head} (`commit_id`) from the account `gh api user -q .login` names in state `APPROVED`, `CHANGES_REQUESTED` or `DISMISSED` is `APPROVED` (a later change request, or the approval's dismissal, cancels it), an earlier run of yours already posted the approval and was interrupted: post nothing, report the verdict `approved` and give that review's `html_url` as the review URL. Otherwise run `gh api repos/{repo}/pulls/{number}/reviews -f event=APPROVE -f commit_id={head}`{record}. On any failure, missing output or doubt, do not approve, and say why in your report."
         )
     }
 }
@@ -2369,13 +2370,20 @@ impl Prs {
                     .as_str()
                     .is_some_and(|who| who.eq_ignore_ascii_case(reviewer))
         });
-        let approved_at_head = reviews.iter().any(|review| {
-            review["commit_id"].as_str() == Some(head)
-                && review["state"].as_str() == Some("APPROVED")
-                && review["user"]["login"]
-                    .as_str()
-                    .is_some_and(|who| who.eq_ignore_ascii_case(reviewer))
-        });
+        let approved_at_head = reviews
+            .iter()
+            .filter(|review| {
+                review["commit_id"].as_str() == Some(head)
+                    && matches!(
+                        review["state"].as_str(),
+                        Some("APPROVED" | "CHANGES_REQUESTED" | "DISMISSED")
+                    )
+                    && review["user"]["login"]
+                        .as_str()
+                        .is_some_and(|who| who.eq_ignore_ascii_case(reviewer))
+            })
+            .max_by_key(|review| review["id"].as_i64().unwrap_or(0))
+            .is_some_and(|review| review["state"].as_str() == Some("APPROVED"));
         Ok(ReviewTarget {
             repo: repo.to_string(),
             number,

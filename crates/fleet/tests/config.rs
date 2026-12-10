@@ -195,6 +195,7 @@ fn loads_every_field_of_the_spec_types_with_defaults_applied() {
             linear: None,
             setup: None,
             worktree: Default::default(),
+            queue: None,
         }]
     );
     assert_eq!(autonomy_of(agent, "github.comment"), AutonomyLevel::Prepare);
@@ -986,6 +987,21 @@ fn takes_a_projects_setup_command_and_refuses_an_empty_one_and_unknown_keys() {
         &["projects/ops.md: setup: Too small"],
     );
     expect_refused(&project("setpu: npm ci").config_dir(), &["projects/ops.md"]);
+}
+
+#[test]
+fn loads_a_project_queue_from_its_file() {
+    let fixture = write_fleet(FleetFixture {
+        projects: files(&[(
+            "ops.md",
+            &project_file_default(
+                "goal: Ops\ndir: /w\nthreadHarness:\n  kind: claude\nqueue: boxes\n",
+            ),
+        )]),
+        ..FleetFixture::default()
+    });
+    let config = loaded(load_config_dir(&fixture.config_dir()));
+    assert_eq!(config.projects[0].queue.as_deref(), Some("boxes"));
 }
 
 // it: refuses the resume and rotation wakes as project rules
@@ -2963,6 +2979,31 @@ fn validates_project_worktree_cache_and_environment_paths() {
     }
     valid["worktree"] = json!({"envFiles":["sub/.env"]});
     assert!(parse_project_frontmatter(&valid).is_err());
+}
+
+#[test]
+fn reads_a_project_queue_named_like_a_queue() {
+    use fleet::config::schema::parse_project_frontmatter;
+    use serde_json::json;
+
+    let mut project = json!({
+        "goal": "Build", "dir": "/projects/alpha", "threadHarness": {"kind":"claude"},
+        "queue": "boxes"
+    });
+    let parsed = parse_project_frontmatter(&project).unwrap();
+    assert_eq!(parsed.queue.as_deref(), Some("boxes"));
+    project.as_object_mut().unwrap().remove("queue");
+    assert_eq!(parse_project_frontmatter(&project).unwrap().queue, None);
+    for bad in [
+        json!(""),
+        json!("-boxes"),
+        json!("a b"),
+        json!("x".repeat(65)),
+        json!(4),
+    ] {
+        project["queue"] = bad.clone();
+        assert!(parse_project_frontmatter(&project).is_err(), "{bad}");
+    }
 }
 
 #[test]

@@ -303,6 +303,7 @@ fn writes_the_project_file_for_the_owner_which_the_loader_reads_back_then_restar
             linear: None,
             setup: None,
             worktree: Default::default(),
+            queue: None,
         })
     );
 }

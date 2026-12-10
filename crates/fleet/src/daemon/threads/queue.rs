@@ -1,6 +1,35 @@
 use super::*;
 
 impl Threads {
+    pub async fn start_routed(
+        self: &Rc<Self>,
+        caller: &Caller,
+        params: Option<&Value>,
+    ) -> CallResult<Value> {
+        if let Some(routed) = self.with_project_queue(params) {
+            return self.enqueue(caller, Some(&routed)).await;
+        }
+        if params.is_some_and(|params| params.get("queue").is_some()) {
+            return self.enqueue(caller, params).await;
+        }
+        Ok(self.start(caller, params).await?.to_value())
+    }
+
+    fn with_project_queue(&self, params: Option<&Value>) -> Option<Value> {
+        let fields = params?.as_object()?;
+        let on_pr = ["queue", "pr", "prRepo"]
+            .iter()
+            .any(|key| fields.get(*key).is_some_and(|value| !value.is_null()));
+        if on_pr {
+            return None;
+        }
+        let project = fields.get("project")?.as_str()?;
+        let queue = self.projects.get(project)?.queue?;
+        let mut routed = fields.clone();
+        routed.insert("queue".into(), Value::from(queue));
+        Some(Value::Object(routed))
+    }
+
     /// Records a queued start (`queue` param) for whoever may start it, after
     /// every check of a direct start but the coordinator's open-worker cap.
     /// Replies `{ queued, queue, ahead }`.

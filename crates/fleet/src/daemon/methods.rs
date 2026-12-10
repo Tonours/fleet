@@ -586,17 +586,7 @@ pub(super) fn socket_methods(deps: MethodDeps<'_>) -> Methods {
             "thread-start".into(),
             async_method(Access::Any, move |params, ctx| {
                 let threads = Rc::clone(&threads);
-                async move {
-                    let caller = (ctx.caller)();
-                    if params
-                        .as_ref()
-                        .is_some_and(|params| params.get("queue").is_some())
-                    {
-                        return threads.enqueue(&caller, params.as_ref()).await;
-                    }
-                    let started = threads.start(&caller, params.as_ref()).await?;
-                    Ok(started.to_value())
-                }
+                async move { threads.start_routed(&(ctx.caller)(), params.as_ref()).await }
             }),
         );
     }

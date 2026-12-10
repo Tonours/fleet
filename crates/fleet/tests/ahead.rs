@@ -457,6 +457,7 @@ os.execv('/usr/bin/git',['/usr/bin/git']+args)
                 worktree: Default::default(),
                 follow_up_profile: None,
                 relay: None,
+                queue: None,
             };
             let processes = ShadowProcesses::new(
                 Rc::clone(&self.storage),

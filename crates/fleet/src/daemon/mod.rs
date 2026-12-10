@@ -6,6 +6,7 @@ pub mod asks;
 pub mod automations;
 pub mod board;
 pub mod brief;
+pub mod call_guard;
 pub mod callees;
 pub mod config_files;
 pub mod coordination_context;

@@ -64,8 +64,8 @@ pub(super) fn served_memory(
     scope: MemoryScope,
     owner: &str,
 ) -> CallResult<(Value, usize)> {
-    let entries = storage.memory(scope, owner, LIST_LIMIT)?;
-    let older = storage.memory_count(scope, owner)? - entries.len() as i64;
+    let (entries, total) = storage.memory_window(scope, owner, LIST_LIMIT)?;
+    let older = total - entries.len() as i64;
     Ok((to_json(&entries), older.max(0) as usize))
 }
 

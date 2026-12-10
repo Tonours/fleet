@@ -1,6 +1,7 @@
 //! The brief of what changed while the owner was away, and its synthesis by the
 //! interlocutor.
 
+use super::call_guard::named_loop;
 use super::daemon::{DaemonOneShotResult, OneShotRequest, outcome_name};
 use super::exchange::INTERLOCUTOR;
 use super::socket::{CallError, LocalFuture};
@@ -488,7 +489,7 @@ impl Briefs {
         // `start` returns.
         let mut context = Context::from_waker(Waker::noop());
         if task.as_mut().poll(&mut context).is_pending() {
-            *self.timer.borrow_mut() = Some(tokio::task::spawn_local(task));
+            *self.timer.borrow_mut() = Some(tokio::task::spawn_local(named_loop("briefs", task)));
         }
     }
 

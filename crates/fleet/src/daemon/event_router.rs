@@ -1,3 +1,4 @@
+use super::call_guard::named_loop;
 use super::daemon::{DaemonOneShotResult, OneShotRequest};
 use super::routing::source_id;
 use super::socket::{CallError, CallResult};
@@ -482,15 +483,18 @@ impl EventRouter {
             return Ok(());
         }
         let this = Rc::clone(self);
-        *self.timer.borrow_mut() = Some(tokio::task::spawn_local(async move {
-            loop {
-                this.sweep().await;
-                if this.stopped.get() {
-                    return;
+        *self.timer.borrow_mut() = Some(tokio::task::spawn_local(named_loop(
+            "event_router",
+            async move {
+                loop {
+                    this.sweep().await;
+                    if this.stopped.get() {
+                        return;
+                    }
+                    tokio::time::sleep(Duration::from_secs(30)).await;
                 }
-                tokio::time::sleep(Duration::from_secs(30)).await;
-            }
-        }));
+            },
+        )));
         Ok(())
     }
 

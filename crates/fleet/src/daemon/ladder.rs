@@ -5,6 +5,7 @@
 //! An idle discussion with a report gets no nudge: after the same 30 minutes
 //! the chief gets one question to resolve it.
 
+use super::call_guard::named_loop;
 use super::followups;
 use super::panes::{PanePromptResult, PaneStateFn, PaneStatus};
 use super::socket::{CallError, CallResult};
@@ -340,15 +341,16 @@ impl Ladder {
 
     pub fn start(self: &Rc<Self>) {
         let this = Rc::clone(self);
-        *self.timer.borrow_mut() = Some(tokio::task::spawn_local(async move {
-            loop {
-                this.sweep().await;
-                if this.stopped.get() {
-                    return;
+        *self.timer.borrow_mut() =
+            Some(tokio::task::spawn_local(named_loop("ladder", async move {
+                loop {
+                    this.sweep().await;
+                    if this.stopped.get() {
+                        return;
+                    }
+                    tokio::time::sleep(Duration::from_millis(this.sweep_ms)).await;
                 }
-                tokio::time::sleep(Duration::from_millis(this.sweep_ms)).await;
-            }
-        }));
+            })));
     }
 
     pub async fn stop(&self) {

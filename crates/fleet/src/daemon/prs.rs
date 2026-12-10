@@ -1,5 +1,6 @@
 use super::asks::{record, text};
 use super::automations::DispatchError;
+use super::call_guard::named_loop;
 use super::exchange::{Actor, actor};
 
 use super::pr_overview::{PrRead, PrSlot};
@@ -2979,7 +2980,7 @@ impl Prs {
         });
         let mut context = Context::from_waker(Waker::noop());
         if task.as_mut().poll(&mut context).is_pending() {
-            *self.timer.borrow_mut() = Some(tokio::task::spawn_local(task));
+            *self.timer.borrow_mut() = Some(tokio::task::spawn_local(named_loop("prs", task)));
         }
     }
 

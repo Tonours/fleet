@@ -1,4 +1,5 @@
 use super::automations::DispatchError;
+use super::call_guard::named_loop;
 use super::daemon::OneShotRequest;
 use super::event_router::{EmptyDir, inspection_profile};
 use super::reviews::Ended;
@@ -2687,7 +2688,7 @@ impl Linear {
         });
         let mut context = Context::from_waker(Waker::noop());
         if task.as_mut().poll(&mut context).is_pending() {
-            *self.timer.borrow_mut() = Some(tokio::task::spawn_local(task));
+            *self.timer.borrow_mut() = Some(tokio::task::spawn_local(named_loop("linear", task)));
         }
         Ok(())
     }

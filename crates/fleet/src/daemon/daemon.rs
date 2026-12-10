@@ -12,7 +12,7 @@
 use super::asks::{AsksOptions, create_asks, optional_text, record, to_json};
 use super::board::{BoardDeps, BoardWorker, board_snapshot, read_pane_state};
 use super::brief::{BriefDeps, HidIdle, create_briefs};
-use super::call_guard::{stall_line, take_slowest_poll};
+use super::call_guard::{named_loop, stall_line, take_slowest_poll};
 use super::callees::{CalleesOptions, create_callees};
 use super::config_files::{ConfigFilesOptions, create_config_files};
 use super::effects::{EffectsOptions, create_effects};
@@ -3068,12 +3068,12 @@ pub async fn start_daemon(options: DaemonOptions) -> Result<Daemon, StartupError
     };
     prune();
     let prune_every = options.prune_ms.unwrap_or(PRUNE_MS);
-    let prune_timer = tokio::task::spawn_local(async move {
+    let prune_timer = tokio::task::spawn_local(named_loop("prune", async move {
         loop {
             tokio::time::sleep(Duration::from_millis(prune_every)).await;
             prune();
         }
-    });
+    }));
     let health_timer = {
         let storage = Rc::clone(&storage);
         let log = Rc::clone(&log);
@@ -3117,7 +3117,7 @@ pub async fn start_daemon(options: DaemonOptions) -> Result<Daemon, StartupError
     let review_watch_timer = watcher_dir.is_some().then(|| {
         let storage = Rc::clone(&storage);
         let log = Rc::clone(&log);
-        tokio::task::spawn_local(async move {
+        tokio::task::spawn_local(named_loop("review_watch", async move {
             loop {
                 let dir = watcher_dir.clone();
                 let at = now_ms();
@@ -3134,7 +3134,7 @@ pub async fn start_daemon(options: DaemonOptions) -> Result<Daemon, StartupError
                 }
                 tokio::time::sleep(Duration::from_secs(5)).await;
             }
-        })
+        }))
     });
 
     Ok(Daemon {

@@ -8,6 +8,7 @@
 //! move it. The rule compares run identities (`<run>:<state>`), never times.
 //! Only the ten-minute confirmation of `late` lives in memory.
 
+use super::call_guard::named_loop;
 use super::slack::redact::redact;
 use super::tasks::{Done, spawn_eager};
 use crate::sources::routines::{RoutineRow, Routines};
@@ -277,15 +278,18 @@ impl RoutineWatch {
     pub fn start(self: &Rc<Self>) {
         let this = Rc::clone(self);
         (self.log)("routines: incident rule started");
-        *self.timer.borrow_mut() = Some(tokio::task::spawn_local(async move {
-            loop {
-                this.sweep().await;
-                if this.stopped.get() {
-                    return;
+        *self.timer.borrow_mut() = Some(tokio::task::spawn_local(named_loop(
+            "routines",
+            async move {
+                loop {
+                    this.sweep().await;
+                    if this.stopped.get() {
+                        return;
+                    }
+                    tokio::time::sleep(Duration::from_millis(this.sweep_ms)).await;
                 }
-                tokio::time::sleep(Duration::from_millis(this.sweep_ms)).await;
-            }
-        }));
+            },
+        )));
     }
 
     pub async fn stop(&self) {

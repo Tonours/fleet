@@ -10,6 +10,7 @@
 //! `on_fatal` instead of throwing out of `startDaemon`.
 
 use super::asks::RUN_ALONE;
+use super::call_guard::named_loop;
 use super::panes::{
     BeforePaneLaunch, MAX_PANE_PROMPT_BYTES, PanePromptResult, PaneRequest, PaneStartResult,
     PaneStatus, Panes,
@@ -2512,7 +2513,7 @@ impl Exchange {
 
     pub fn start(self: &Rc<Self>) {
         let this = Rc::clone(self);
-        let handle = tokio::task::spawn_local(async move {
+        let handle = tokio::task::spawn_local(named_loop("exchange", async move {
             loop {
                 this.sweep().await;
                 if this.stopped.get() {
@@ -2520,7 +2521,7 @@ impl Exchange {
                 }
                 tokio::time::sleep(Duration::from_millis(this.sweep_ms)).await;
             }
-        });
+        }));
         *self.timer.borrow_mut() = Some(handle);
     }
 

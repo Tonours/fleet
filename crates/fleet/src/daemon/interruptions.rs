@@ -1,6 +1,7 @@
 //! Notifies the owner once of what needs them, a question escalated to them and
 //! a ready PR, and tracks since when each pane is blocked for the board.
 
+use super::call_guard::named_loop;
 use super::notification_groups::{event_subject, question_subject};
 use super::panes::{PaneStateFn, PaneStatus};
 use super::slack::quiet::zone_of;
@@ -940,7 +941,8 @@ impl Interruptions {
         // `start` returns.
         let mut context = Context::from_waker(Waker::noop());
         if task.as_mut().poll(&mut context).is_pending() {
-            *self.timer.borrow_mut() = Some(tokio::task::spawn_local(task));
+            *self.timer.borrow_mut() =
+                Some(tokio::task::spawn_local(named_loop("interruptions", task)));
         }
     }
 

@@ -1,5 +1,6 @@
 use super::ahead_processes::ShadowProcesses;
 use super::ahead_sandbox::{Sandbox, credential_paths, entry_bytes};
+use super::call_guard::named_loop;
 use super::daemon::{DaemonOneShotResult, OneShotRequest};
 use super::event_router::inspection_profile;
 use super::routing::source_id;
@@ -1479,16 +1480,19 @@ impl Ahead {
         self.deps.storage.interrupt_ahead(&self.at())?;
         if self.deps.config.ahead.enabled {
             let ahead = Rc::clone(self);
-            *self.timer.borrow_mut() = Some(tokio::task::spawn_local(async move {
-                loop {
-                    ahead.poll().await;
-                    if ahead.stopped.get() {
-                        return;
-                    }
-                    tokio::time::sleep(Duration::from_millis(ahead.deps.poll_ms.unwrap_or(300000)))
+            *self.timer.borrow_mut() =
+                Some(tokio::task::spawn_local(named_loop("ahead", async move {
+                    loop {
+                        ahead.poll().await;
+                        if ahead.stopped.get() {
+                            return;
+                        }
+                        tokio::time::sleep(Duration::from_millis(
+                            ahead.deps.poll_ms.unwrap_or(300000),
+                        ))
                         .await;
-                }
-            }));
+                    }
+                })));
         }
         Ok(())
     }

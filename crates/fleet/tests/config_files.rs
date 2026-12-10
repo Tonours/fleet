@@ -607,6 +607,50 @@ fn turns_the_interlocutors_changes_into_proposals_with_an_exact_diff() {
     assert!(fs::read_to_string(unit.dir().join("projects/p2.md")).is_err());
 }
 
+// it: settles a proposal whose file was written before a crash
+#[test]
+fn settles_a_proposal_whose_file_was_written_before_a_crash() {
+    let unit = unit();
+    let changed = unit
+        .put(
+            &exchange(),
+            "projects/p1.md",
+            &p1().replace("First", "Mine"),
+        )
+        .expect("propose");
+    let proposal = unit
+        .storage
+        .proposal(&id_of(&changed))
+        .expect("read")
+        .expect("proposal");
+    unit.files.apply(&proposal.args).expect("apply");
+    assert_eq!(
+        unit.storage
+            .proposal(&id_of(&changed))
+            .expect("read")
+            .expect("proposal")
+            .status,
+        ProposalStatus::Pending
+    );
+
+    let approved = unit.approve(&id_of(&changed)).expect("approve");
+    assert_eq!(approved.status, ProposalStatus::Done);
+    assert!(approved.external_ref.is_some());
+    assert_eq!(unit.read("projects/p1.md"), p1().replace("First", "Mine"));
+
+    let removal = unit.remove(&exchange(), "projects/p2.md").expect("propose");
+    let args = unit
+        .storage
+        .proposal(&id_of(&removal))
+        .expect("read")
+        .expect("proposal")
+        .args;
+    unit.files.apply(&args).expect("apply");
+    let removed = unit.approve(&id_of(&removal)).expect("approve");
+    assert_eq!(removed.status, ProposalStatus::Done);
+    assert!(fs::read_to_string(unit.dir().join("projects/p2.md")).is_err());
+}
+
 // it: re-checks a proposal against the files when the owner approves it
 #[test]
 fn re_checks_a_proposal_against_the_files_when_the_owner_approves_it() {
@@ -639,7 +683,11 @@ fn re_checks_a_proposal_against_the_files_when_the_owner_approves_it() {
     let created = unit
         .put(&exchange(), "agents/beta.md", &beta_file())
         .expect("propose");
-    fs::write(unit.dir().join("agents").join("beta.md"), beta_file()).expect("write");
+    fs::write(
+        unit.dir().join("agents").join("beta.md"),
+        agent_file("harness:\n  kind: claude", "You review by hand."),
+    )
+    .expect("write");
     throws(
         unit.approve(&id_of(&created)),
         "agents/beta.md changed since the proposal; propose it again",

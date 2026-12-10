@@ -146,15 +146,16 @@ fn list_dir(dir: &Path, subdir: &str, errors: &mut Vec<String>) -> Vec<String> {
 }
 
 /// Logs a stray entry (editor backup, `Thumbs.db`, a folder) once per process:
-/// the watchdog reloads the configuration every interval.
-fn skip_stray(path: &Path, file: &str) {
+/// the watchdog reloads the configuration every interval. `kind` completes
+/// "not a ..." in the log line.
+fn skip_stray(path: &Path, file: &str, kind: &str) {
     static SEEN: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
     let first = SEEN
         .lock()
         .map(|mut seen| seen.insert(path.to_string_lossy().into_owned()))
         .unwrap_or(false);
     if first {
-        eprintln!("fleet: config: skipping {file}: not a Markdown file");
+        eprintln!("fleet: config: skipping {file}: not a {kind}");
     }
 }
 
@@ -197,7 +198,7 @@ fn read_markdown_dir(
             continue;
         }
         if !markdown && !staged {
-            skip_stray(&path, &file);
+            skip_stray(&path, &file, "Markdown file");
             continue;
         }
         let is_file = staged
@@ -215,7 +216,7 @@ fn read_markdown_dir(
             if staged {
                 refuse(errors);
             } else {
-                skip_stray(&path, &file);
+                skip_stray(&path, &file, "file");
             }
             continue;
         };

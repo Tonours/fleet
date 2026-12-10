@@ -300,9 +300,12 @@ pub(super) fn load(config_dir: &Path) -> Outcome<FleetConfig> {
 
 pub(super) fn has_agents(config_dir: &Path) -> bool {
     fs::read_dir(config_dir.join("agents")).is_ok_and(|entries| {
-        entries
-            .flatten()
-            .any(|entry| entry.file_name().to_string_lossy().ends_with(".md"))
+        entries.flatten().any(|entry| {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            name.ends_with(".md")
+                && !name.starts_with('.')
+                && fs::metadata(entry.path()).is_ok_and(|metadata| metadata.is_file())
+        })
     })
 }
 

@@ -14,7 +14,8 @@ You work in one crate, `crates/fleet`. The entrypoints are in `src/bin/`; the da
 
 | Source under `crates/fleet/src/` | Owns |
 | --- | --- |
-| `daemon/daemon.rs`, `daemon/socket.rs` | Startup, service wiring and socket methods. |
+| `daemon/daemon.rs`, `daemon/socket.rs` | Startup, service wiring, the socket server and the stop. |
+| `daemon/methods.rs` | The socket methods: name, access and handler of each. |
 | `peer/` | Native peer credentials, process ancestry and caller classification. |
 | `storage/db.rs` | SQLite migrations and durable records, including sessions, decisions and Slack delivery state. |
 | `config/` | TOML and Markdown loading, schema validation and startup checks. |

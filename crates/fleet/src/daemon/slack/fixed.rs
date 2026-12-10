@@ -3,7 +3,7 @@
 use super::Slack;
 use super::api::SlackError;
 use super::writer::{Built, Delivery, Recorded, ambiguous, notice_item};
-use crate::storage::db::{FixedNotice, ReviewerSlack, StorageError};
+use crate::storage::db::{FixedNotice, ReviewerSlack, SlackKind, StorageError};
 use crate::time::iso_string;
 use serde_json::{Value, json};
 
@@ -75,19 +75,54 @@ impl Slack {
         Ok(())
     }
 
+    /// An earlier attempt of this notice left on either route, whatever the route is now:
+    /// it is checked first, so a route change never sends the notice a second time.
+    async fn settle_held_fixed(
+        &self,
+        notice: &FixedNotice,
+    ) -> Result<Option<Outcome>, StorageError> {
+        let prefix = format!("fixed:{}#{}:{}:", notice.repo, notice.number, notice.event);
+        let thread_tag = format!("{prefix}thread");
+        let dm_tag = format!("{prefix}{}:dm", notice.reviewer);
+        let held = self.storage.slack_sending_keys()?;
+        for (kind, item, _) in held {
+            let Some((_, tag)) = item.split_once('/') else {
+                continue;
+            };
+            if kind != SlackKind::Notice || (tag != thread_tag && tag != dm_tag) {
+                continue;
+            }
+            let route = if tag == thread_tag {
+                "replied in tech-pr"
+            } else {
+                "dm"
+            };
+            match self.settle_held_notice(&item).await? {
+                Some(Recorded::Pending) => return Ok(Some(Outcome::Retry)),
+                Some(settled) => return Ok(Some(recorded(route, settled))),
+                None => {}
+            }
+        }
+        Ok(None)
+    }
+
     async fn send_fixed(&self, notice: &FixedNotice) -> Result<Outcome, StorageError> {
+        if let Some(outcome) = self.settle_held_fixed(notice).await? {
+            return Ok(outcome);
+        }
+        // One reply per round, even if its announcement is gone since: the round's other
+        // reviewers share it.
+        if self
+            .storage
+            .fixed_replied(&notice.repo, notice.number, &notice.event)?
+        {
+            return Ok(Outcome::Sent("replied in tech-pr"));
+        }
         if let Some(channel) = &self.config.tech_pr_channel
             && let Some((ts, linked)) =
                 self.storage
                     .tech_pr_message_for(channel, &notice.repo, notice.number)?
         {
-            // One reply per announcement and round: the round's other reviewers share it.
-            if self
-                .storage
-                .fixed_replied(&notice.repo, notice.number, &notice.event)?
-            {
-                return Ok(Outcome::Sent("replied in tech-pr"));
-            }
             // A message announcing several PRs gets one reply per PR, its link first.
             let reply = &self.config.fixed_notice_text;
             let text = if linked > 1 {

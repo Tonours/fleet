@@ -5398,6 +5398,117 @@ mod fixed_notice {
         });
     }
 
+    // it: a thread reply held by the check is not sent as a DM once the announcement is gone
+    #[test]
+    fn a_route_change_waits_for_the_held_thread_reply() {
+        run(async {
+            let rig = rig_with(SlackConfig {
+                tech_pr_channel: Some(CHANNEL.into()),
+                ..overridden()
+            });
+            announced(&rig);
+            due(&rig, None);
+            rig.queue("chat.postMessage", "{}", "500 ");
+            rig.sweep().await;
+            assert_eq!(thread_replies(&rig), 1);
+            pending_dm(&rig);
+            rig.storage
+                .prune_tech_pr_messages(i64::MAX)
+                .expect("announcement gone");
+            rig.sweep().await;
+            assert!(dms(&rig).is_empty());
+            assert_eq!(state(&rig).0, "due");
+            rig.slack.stop().await;
+        });
+    }
+
+    // it: after a route change, the check adopts the held thread reply and no DM follows
+    #[test]
+    fn a_route_change_adopts_the_held_thread_reply_without_a_dm() {
+        run(async {
+            let rig = rig_with(SlackConfig {
+                tech_pr_channel: Some(CHANNEL.into()),
+                ..overridden()
+            });
+            let ts = announced(&rig);
+            due(&rig, None);
+            rig.queue("chat.postMessage", "{}", "500 ");
+            rig.sweep().await;
+            let item = pending_dm(&rig);
+            rig.storage
+                .prune_tech_pr_messages(i64::MAX)
+                .expect("announcement gone");
+            rig.queue(
+                "conversations.replies",
+                &history(&[notice_marker(&item, "9.9", Some(&ts))], ""),
+                "200 ",
+            );
+            rig.wait_check();
+            rig.sweep().await;
+            assert!(dms(&rig).is_empty());
+            assert_eq!(state(&rig).0, "sent");
+            assert!(rig.storage.slack_sending_keys().unwrap().is_empty());
+            rig.slack.stop().await;
+        });
+    }
+
+    // it: after a route change, a thread reply the check does not find lets the DM go, once
+    #[test]
+    fn a_route_change_sends_the_dm_once_the_thread_reply_is_absent() {
+        run(async {
+            let rig = rig_with(SlackConfig {
+                tech_pr_channel: Some(CHANNEL.into()),
+                ..overridden()
+            });
+            announced(&rig);
+            due(&rig, None);
+            rig.queue("chat.postMessage", "{}", "500 ");
+            rig.sweep().await;
+            rig.storage
+                .prune_tech_pr_messages(i64::MAX)
+                .expect("announcement gone");
+            rig.queue("conversations.replies", &history(&[], ""), "200 ");
+            rig.wait_check();
+            rig.sweep().await;
+            assert_eq!(dms(&rig).len(), 1);
+            assert_eq!(state(&rig).0, "sent");
+            rig.slack.stop().await;
+        });
+    }
+
+    // it: the round's other reviewer is not sent a DM once the shared reply is adopted after a route change
+    #[test]
+    fn a_route_change_leaves_every_reviewer_of_the_round_without_a_dm() {
+        run(async {
+            let rig = rig_with(SlackConfig {
+                tech_pr_channel: Some(CHANNEL.into()),
+                users: users(&[("alice", "U0ALICE"), ("bob", "U0BOB")]),
+                ..base_config()
+            });
+            let ts = announced(&rig);
+            due_for(&rig, "alice", None);
+            due_for(&rig, "bob", None);
+            rig.queue("chat.postMessage", "{}", "500 ");
+            rig.sweep().await;
+            let item = pending_dm(&rig);
+            rig.storage
+                .prune_tech_pr_messages(i64::MAX)
+                .expect("announcement gone");
+            rig.queue(
+                "conversations.replies",
+                &history(&[notice_marker(&item, "9.9", Some(&ts))], ""),
+                "200 ",
+            );
+            rig.wait_check();
+            rig.sweep().await;
+            rig.sweep().await;
+            assert!(dms(&rig).is_empty());
+            let sent = rig.storage.fixed_notices(&["sent"]).expect("sent");
+            assert_eq!(sent.len(), 2, "{sent:?}");
+            rig.slack.stop().await;
+        });
+    }
+
     // it: sends nothing when fixed_notice is off
     #[test]
     fn sends_nothing_when_off() {

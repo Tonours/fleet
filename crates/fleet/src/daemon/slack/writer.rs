@@ -1122,6 +1122,33 @@ impl Slack {
         Ok(())
     }
 
+    /// Checks the unresolved attempt of the notice `item` against Slack. `Some` when the
+    /// notice is already in Slack or must wait for the check; `None` when nothing is held
+    /// or the check found no message, so the notice may be sent.
+    pub(super) async fn settle_held_notice(
+        &self,
+        item: &str,
+    ) -> Result<Option<Recorded>, StorageError> {
+        let kind = SlackKind::Notice;
+        let Some(sending) = self.storage.slack_sending(kind, item, "")? else {
+            return Ok(None);
+        };
+        Ok(
+            match self.reconcile(kind, item, None, "", &sending).await? {
+                Reconciled::Adopted => {
+                    self.storage.end_slack_sending(kind, item, "")?;
+                    Some(Recorded::Adopted)
+                }
+                Reconciled::Unknown => Some(Recorded::Pending),
+                Reconciled::Absent => {
+                    self.storage.end_slack_sending(kind, item, "")?;
+                    self.drop_check(kind, item, "");
+                    None
+                }
+            },
+        )
+    }
+
     /// Posts `body` to `channel` as the notice `item`: a `slack_sending` line first, the
     /// message tagged for the check, no retry inside the call. An attempt whose outcome is
     /// unknown keeps its line and is checked against Slack before anything is sent again.
@@ -1132,18 +1159,8 @@ impl Slack {
         mut body: Value,
     ) -> Result<Recorded, StorageError> {
         let kind = SlackKind::Notice;
-        if let Some(sending) = self.storage.slack_sending(kind, item, "")? {
-            match self.reconcile(kind, item, None, "", &sending).await? {
-                Reconciled::Adopted => {
-                    self.storage.end_slack_sending(kind, item, "")?;
-                    return Ok(Recorded::Adopted);
-                }
-                Reconciled::Unknown => return Ok(Recorded::Pending),
-                Reconciled::Absent => {
-                    self.storage.end_slack_sending(kind, item, "")?;
-                    self.drop_check(kind, item, "");
-                }
-            }
+        if let Some(settled) = self.settle_held_notice(item).await? {
+            return Ok(settled);
         }
         body["channel"] = json!(channel);
         body["metadata"] = json!({

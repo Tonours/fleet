@@ -1,4 +1,4 @@
-//! Wiring of every loop, the methods table and the daemon handle.
+//! Wiring of every loop, the `hello` manifest and the daemon handle; the methods are in `methods.rs`.
 //!
 //! Differences from the TS, all forced by the runtime:
 //! - the daemon runs on a `current_thread` runtime inside a `LocalSet`;
@@ -9,17 +9,13 @@
 //!
 //! Steps 5 to 7 (exchange, threads, reviews) are marked `// step N: ...`.
 
-use super::asks::{
-    AsksOptions, create_asks, optional_text, record, text, thread_activity, to_json,
-};
-use super::board::{BoardDeps, BoardWorker, board_item, board_snapshot, read_pane_state};
+use super::asks::{AsksOptions, create_asks, optional_text, record, to_json};
+use super::board::{BoardDeps, BoardWorker, board_snapshot, read_pane_state};
 use super::brief::{BriefDeps, HidIdle, create_briefs};
 use super::callees::{CalleesOptions, create_callees};
 use super::config_files::{ConfigFilesOptions, create_config_files};
 use super::effects::{EffectsOptions, create_effects};
-use super::exchange::{
-    ContextSizeFn, ExchangeDeps, INTERLOCUTOR, TurnFn, actor, create_exchange, owner_or_exchange,
-};
+use super::exchange::{ContextSizeFn, ExchangeDeps, INTERLOCUTOR, TurnFn, actor, create_exchange};
 use super::interruptions::{InterruptionsOptions, SpendOptions, create_interruptions};
 use super::jobs::{Jobs, JobsOptions, create_jobs};
 use super::jump::{JumpDeps, create_jump};
@@ -33,11 +29,10 @@ use super::proposals::{
 };
 use super::shows::{hook_settings, pi_guard, with_settings_fingerprint};
 use super::socket::{
-    Access, CallContext, CallError, CallResult, Connection, LocalFuture, Method, Methods,
-    SocketServer, SocketServerOptions, create_socket_server, scan_preparer,
+    Access, CallContext, CallError, CallResult, Connection, LocalFuture, Method, SocketServer,
+    SocketServerOptions, create_socket_server, scan_preparer,
 };
 use super::tasks::{Done, Slot};
-use super::threads::cost::Cost;
 use super::ticks::{TicksOptions, create_ticks, session_cwd};
 use super::tokens::{TokensOptions, create_tokens};
 use crate::board::model::Snapshot;
@@ -354,7 +349,7 @@ enum OneShotAccess {
     },
 }
 
-struct Running {
+pub(super) struct Running {
     access: OneShotAccess,
     tracker: RefCell<Option<Rc<Tracker>>>,
     signal: Rc<AbortSignal>,
@@ -362,16 +357,16 @@ struct Running {
     done: Done,
 }
 
-struct Core {
+pub(super) struct Core {
     storage: Rc<Storage>,
     config: FleetConfig,
     run_id: i64,
     /// In start order, like the TS `Map`: the caller classifier takes the first match.
-    running: RefCell<Vec<(String, Rc<Running>)>>,
+    pub(super) running: RefCell<Vec<(String, Rc<Running>)>>,
     scanner: Rc<ProcessScanner>,
-    stopping: Cell<bool>,
+    pub(super) stopping: Cell<bool>,
     homes_env: Vec<(String, String)>,
-    homes: Homes,
+    pub(super) homes: Homes,
     bin_dir: PathBuf,
     socket_path: PathBuf,
     base_env: Vec<(String, String)>,
@@ -789,68 +784,7 @@ fn write_bin(bin_dir: &Path, name: &str, script: &str) -> Result<(), String> {
     fs::rename(&temp, &target).map_err(|error| fs_text(&error, "rename", &target))
 }
 
-/// Emoji names a `react` call may list, per list.
-const REACT_MAX: usize = 10;
-
-/// The message and the emoji lists of a `react` call: `url` is one Slack
-/// message permalink or identifier `<channel>:<ts>`; `remove` and `add` hold
-/// emoji names, colons allowed.
-fn react_params(params: Option<&Value>) -> CallResult<(String, String, Vec<String>, Vec<String>)> {
-    let params = record(params)?;
-    if let Some(key) = params
-        .keys()
-        .find(|key| !matches!(key.as_str(), "url" | "add" | "remove"))
-    {
-        return Err(CallError::other(format!("react does not take {key}")));
-    }
-    let Some((channel, ts)) = super::slack::intent::message_ref(&text(&params, "url")?) else {
-        return Err(CallError::refused(
-            "react refused: give one Slack message link (https://<workspace>.slack.com/archives/<channel>/p<ts>) or identifier <channel>:<ts>",
-        ));
-    };
-    let emoji = |name: &str| -> CallResult<Vec<String>> {
-        let Some(value) = params.get(name) else {
-            return Ok(Vec::new());
-        };
-        let Some(entries) = value.as_array() else {
-            return Err(CallError::other(format!(
-                "{name} must be an array of strings"
-            )));
-        };
-        if entries.len() > REACT_MAX {
-            return Err(CallError::range(format!(
-                "{name} has at most {REACT_MAX} entries"
-            )));
-        }
-        entries
-            .iter()
-            .map(|entry| {
-                let raw = entry.as_str().ok_or_else(|| {
-                    CallError::other(format!("{name} must be an array of strings"))
-                })?;
-                let bare = raw.trim_matches(':');
-                let valid = (1..=100).contains(&bare.len())
-                    && bare.bytes().all(|b| {
-                        b.is_ascii_lowercase() || b.is_ascii_digit() || b"_+-'".contains(&b)
-                    });
-                if valid {
-                    Ok(bare.to_string())
-                } else {
-                    Err(CallError::other(format!(
-                        "{name}: not an emoji name: {raw}"
-                    )))
-                }
-            })
-            .collect()
-    };
-    let (remove, add) = (emoji("remove")?, emoji("add")?);
-    if remove.is_empty() && add.is_empty() {
-        return Err(CallError::other("react needs at least one add or remove"));
-    }
-    Ok((channel, ts, remove, add))
-}
-
-fn sync_method(
+pub(super) fn sync_method(
     access: Access,
     handler: impl Fn(Option<Value>, CallContext) -> CallResult<Value> + 'static,
 ) -> Method {
@@ -859,7 +793,7 @@ fn sync_method(
     })
 }
 
-fn async_method<F, Fut>(access: Access, handler: F) -> Method
+pub(super) fn async_method<F, Fut>(access: Access, handler: F) -> Method
 where
     F: Fn(Option<Value>, CallContext) -> Fut + 'static,
     Fut: Future<Output = CallResult<Value>> + 'static,
@@ -874,96 +808,10 @@ where
     }
 }
 
-/// One bounded `gh` read in its own process group. Output stops at 1 MiB and
-/// the read at `timeout`; the whole group is then killed before the leader is
-/// reaped, so its pid still names this group and a descendant that keeps the
-/// pipes open never outlives the read.
-async fn metrics_gh_read(gh: &str, args: &[String], timeout: Duration) -> Option<String> {
-    use tokio::io::AsyncReadExt;
-    const LIMIT: usize = 1 << 20;
-    let mut command = tokio::process::Command::new(gh);
-    command
-        .args(args)
-        .env_clear()
-        .envs(super::threads::env_with_gh())
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::null())
-        .kill_on_drop(true)
-        .process_group(0);
-    let mut child = command.spawn().ok()?;
-    let group = child.id().and_then(|pid| i32::try_from(pid).ok());
-    let mut stdout = child.stdout.take()?;
-    let mut out = Vec::new();
-    let read = tokio::time::timeout(timeout, async {
-        let mut chunk = [0u8; 8192];
-        loop {
-            let count = stdout.read(&mut chunk).await.ok()?;
-            if count == 0 {
-                return Some(());
-            }
-            if out.len() + count > LIMIT {
-                return None;
-            }
-            out.extend_from_slice(&chunk[..count]);
-        }
-    })
-    .await;
-    if let Some(group) = group {
-        let _ = crate::peer::native::kill(-group, libc::SIGKILL);
-    }
-    let status = child.wait().await.ok()?;
-    (read.ok()?.is_some() && status.success()).then(|| String::from_utf8_lossy(&out).into_owned())
-}
-
-async fn metrics_github(
-    metrics: &mut Value,
-    reviews: &[crate::storage::db::SlackReview],
-    gh: Option<&str>,
-) {
-    use crate::storage::db::{metrics_review_endpoint, metrics_review_matches};
-    let Some(gh) = gh else {
-        return;
-    };
-    // Keep the complete command below the CLI's ten-second socket timeout.
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(7);
-    for review in reviews {
-        let timeout = deadline
-            .saturating_duration_since(tokio::time::Instant::now())
-            .as_millis()
-            .min(2000) as u64;
-        if timeout == 0 {
-            break;
-        }
-        let Some(endpoint) = metrics_review_endpoint(review) else {
-            continue;
-        };
-        let args = vec!["api".into(), "--method".into(), "GET".into(), endpoint];
-        let read = metrics_gh_read(gh, &args, Duration::from_millis(timeout)).await;
-        let Some(actual) = read
-            .and_then(|s| serde_json::from_str::<Value>(&s).ok())
-            .filter(|v| {
-                v["state"].is_string()
-                    && v["commit_id"].is_string()
-                    && v["user"]["login"].is_string()
-                    && v["html_url"].is_string()
-                    && v["submitted_at"].as_str().and_then(parse_ms).is_some()
-            })
-        else {
-            continue;
-        };
-        let key = if metrics_review_matches(review, &actual) {
-            "matched"
-        } else {
-            "mismatched"
-        };
-        let counts = &mut metrics["githubVerdicts"];
-        counts[key] = json!(counts[key].as_u64().unwrap_or(0) + 1);
-        counts["unavailable"] = json!(counts["unavailable"].as_u64().unwrap_or(0) - 1);
-    }
-}
-
-async fn context_pane_states(listed: &[Value], pane_state: &PaneStateFn) -> CallResult<Vec<Value>> {
+pub(super) async fn context_pane_states(
+    listed: &[Value],
+    pane_state: &PaneStateFn,
+) -> CallResult<Vec<Value>> {
     let reads = listed
         .iter()
         .map(|thread| async move {
@@ -978,19 +826,10 @@ async fn context_pane_states(listed: &[Value], pane_state: &PaneStateFn) -> Call
     crate::exec::join_all(reads).await.into_iter().collect()
 }
 
-fn session_of(caller: &Caller) -> CallResult<String> {
-    match caller {
-        Caller::Session { session_id } => Ok(session_id.clone()),
-        _ => Err(CallError::other(
-            "session command refused: the caller is not a fleet session",
-        )),
-    }
-}
-
 /// `timeline {epoch, after, limit, thread, project, since}`: the journal page
 /// above a cursor, kept to one thread, one project or a recent window. A
 /// cursor of another database, or above its newest `seq`, reads as none.
-fn timeline(storage: &Storage, params: Option<&Value>) -> CallResult<Value> {
+pub(super) fn timeline(storage: &Storage, params: Option<&Value>) -> CallResult<Value> {
     let input = record(params)?;
     if input.keys().any(|key| {
         !matches!(
@@ -1062,7 +901,7 @@ fn timeline(storage: &Storage, params: Option<&Value>) -> CallResult<Value> {
     }))
 }
 
-fn no_params(params: &Option<Value>, what: &str) -> CallResult<()> {
+pub(super) fn no_params(params: &Option<Value>, what: &str) -> CallResult<()> {
     if params.is_some() && !record(params.as_ref())?.is_empty() {
         return Err(CallError::other(format!("{what} takes no params")));
     }
@@ -1121,7 +960,7 @@ fn startup_failure(storage: &Storage, run_id: i64) -> Result<(), StorageError> {
 }
 
 /// Report how an approved configuration write took effect.
-fn config_applied(
+pub(super) fn config_applied(
     proposal: &ProposalRecord,
     mut value: Value,
     restart: &Rc<dyn Fn() -> String>,
@@ -2159,939 +1998,10 @@ pub async fn start_daemon(options: DaemonOptions) -> Result<Daemon, StartupError
     }));
 
     let slack_slot: Rc<Slot<super::slack::Slack>> = Rc::new(Slot::default());
-    let mut methods: Methods = HashMap::new();
     let ahead_slot: Rc<Slot<super::ahead::Ahead>> = Rc::new(Slot::default());
     let automations_slot: Rc<Slot<super::automations::Automations>> = Rc::new(Slot::default());
     let prs_slot: Rc<Slot<super::prs::Prs>> = Rc::new(Slot::default());
     let review_slot: Rc<RefCell<Option<super::slack::ReviewStartFn>>> = Rc::default();
-    {
-        // The one review route: the Slack callers and every other entry end here.
-        let slot = Rc::clone(&review_slot);
-        let storage = Rc::clone(&storage);
-        methods.insert(
-            "review".into(),
-            async_method(Access::Owner, move |params, ctx| {
-                let route = slot.borrow().clone();
-                // The route runs as the owner, so only the owner and the chief
-                // may use it: a specialist or a coordinator keeps its own limits.
-                let allowed =
-                    owner_or_exchange(&storage, &(ctx.caller)(), "review", "asks for a review");
-                async move {
-                    allowed?;
-                    let params = record(params.as_ref())?;
-                    if params.keys().any(|key| key != "url") {
-                        return Err(CallError::other("review takes only url"));
-                    }
-                    let url = text(&params, "url")?;
-                    let Some((repo, number)) = super::slack::intent::pr_link(&url) else {
-                        return Err(CallError::refused(
-                            "review refused: give exactly one GitHub pull request URL",
-                        ));
-                    };
-                    let route = route.ok_or_else(|| CallError::other("review is not ready yet"))?;
-                    let started = route(
-                        json!({ "repo": repo, "number": number }),
-                        super::slack::ReviewOrigin::local(iso_string(now_ms())),
-                    )
-                    .await
-                    .map_err(|reason| CallError::refused(format!("review refused: {reason}")))?;
-                    Ok(json!({ "thread": started.thread, "label": started.label }))
-                }
-            }),
-        );
-    }
-    {
-        let slot = Rc::clone(&slack_slot);
-        let storage = Rc::clone(&storage);
-        methods.insert(
-            "react".into(),
-            async_method(Access::Any, move |params, ctx| {
-                let allowed = super::exchange::owner_or_session(&storage, &(ctx.caller)(), "react");
-                let slack = slot.get();
-                async move {
-                    allowed?;
-                    let (channel, ts, remove, add) = react_params(params.as_ref())?;
-                    let slack = slack
-                        .ok_or_else(|| CallError::refused("react needs [slack] configured"))?;
-                    let results = slack
-                        .change_reactions(&channel, &ts, &remove, &add)
-                        .await
-                        .map_err(CallError::other)?;
-                    Ok(json!({ "channel": channel, "ts": ts, "results": results }))
-                }
-            }),
-        );
-    }
-    {
-        let (slot, storage) = (Rc::clone(&prs_slot), Rc::clone(&storage));
-        methods.insert(
-            "merge".into(),
-            async_method(Access::Owner, move |params, ctx| {
-                let target = super::prs::merge_target(&storage, &(ctx.caller)(), params.as_ref());
-                let prs = slot.get();
-                async move {
-                    let (repo, number) = target?;
-                    let prs = prs.ok_or_else(|| CallError::other("gh is not set up"))?;
-                    prs.merge(&repo, number).await
-                }
-            }),
-        );
-    }
-    {
-        let slot = Rc::clone(&automations_slot);
-        methods.insert(
-            "automation-list".into(),
-            sync_method(Access::Owner, move |params, _ctx| {
-                no_params(&params, "automation-list")?;
-                slot.get()
-                    .ok_or_else(|| CallError::other("automations are starting"))?
-                    .list()
-                    .map_err(|error| CallError::other(error.message()))
-            }),
-        );
-    }
-    {
-        let slot = Rc::clone(&automations_slot);
-        methods.insert(
-            "automation-acknowledge".into(),
-            sync_method(Access::Owner, move |params, ctx| {
-                let input = record(params.as_ref())?;
-                super::projects::only(&input, &["event"], "automation-acknowledge")?;
-                let id = text(&input, "event")?;
-                slot.get()
-                    .ok_or_else(|| CallError::other("automations are starting"))?
-                    .acknowledge(&(ctx.caller)(), &id)
-            }),
-        );
-    }
-    {
-        let storage = Rc::clone(&storage);
-        methods.insert(
-            "series".into(),
-            sync_method(Access::Any, move |params, ctx| {
-                super::exchange::owner_or_session(&storage, &(ctx.caller)(), "series")?;
-                no_params(&params, "series")?;
-                storage
-                    .series(now_ms())
-                    .map_err(|error| CallError::other(error.message()))
-            }),
-        );
-    }
-    {
-        let storage = Rc::clone(&storage);
-        let gh = config.binaries.gh.clone();
-        methods.insert("metrics".into(), async_method(Access::Any, move |params, ctx| {
-            let storage = Rc::clone(&storage);
-            let gh = gh.clone();
-            let allowed = super::exchange::owner_or_session(&storage, &(ctx.caller)(), "metrics");
-            async move {
-                allowed?;
-                let input = record(params.as_ref())?;
-                if input.keys().any(|key| key != "since") {
-                    return Err(CallError::range("metrics takes only since"));
-                }
-                let window = optional_text(&input, "since")?.unwrap_or_else(|| "7d".into());
-                let age = super::threads::prune_age_ms(&window).filter(|ms| *ms > 0)
-                    .ok_or_else(|| CallError::range("metrics since needs a positive integer s, m, h or d (at most 36500d)"))?;
-                let until = now_ms();
-                storage.flush_health().map_err(|error| CallError::other(error.message()))?;
-                let (mut metrics, reviews) = storage.metrics(&iso_string(until-age), &iso_string(until))?;
-                crate::health::set_open_files_limit(&mut metrics["health"], crate::peer::native::file_limits::read().map(|limit|limit.soft));
-                metrics_github(&mut metrics, &reviews, gh.as_deref()).await;
-                Ok(metrics)
-            }
-        }));
-    }
-    {
-        let storage = Rc::clone(&storage);
-        methods.insert(
-            "timeline".into(),
-            sync_method(Access::Any, move |params, ctx| {
-                super::exchange::owner_or_session(&storage, &(ctx.caller)(), "timeline")?;
-                timeline(&storage, params.as_ref())
-            }),
-        );
-    }
-    {
-        let asks = Rc::clone(&asks);
-        let storage = Rc::clone(&storage);
-        methods.insert(
-            "day".into(),
-            sync_method(Access::Any, move |params, ctx| {
-                super::exchange::owner_or_session(&storage, &(ctx.caller)(), "day")?;
-                asks.day(params.as_ref())
-            }),
-        );
-    }
-    for (name, action) in [("ahead-list", "list"), ("ahead-cancel", "cancel")] {
-        let slot = Rc::clone(&ahead_slot);
-        methods.insert(
-            name.into(),
-            sync_method(Access::Owner, move |params, ctx| {
-                let ahead = slot
-                    .get()
-                    .ok_or_else(|| CallError::other("ahead is starting"))?;
-                let caller = (ctx.caller)();
-                match action {
-                    "list" => ahead.list(&caller, params.as_ref()),
-                    _ => ahead.cancel(&caller, params.as_ref()),
-                }
-            }),
-        );
-    }
-    for name in ["ahead-show", "ahead-retry", "ahead-settle", "ahead-publish"] {
-        let slot = Rc::clone(&ahead_slot);
-        methods.insert(
-            name.into(),
-            async_method(Access::Owner, move |params, ctx| {
-                let ahead = slot.get();
-                let caller = (ctx.caller)();
-                async move {
-                    let ahead = ahead.ok_or_else(|| CallError::other("ahead is starting"))?;
-                    match name {
-                        "ahead-show" => ahead.show(&caller, params.as_ref()).await,
-                        "ahead-retry" => ahead.retry(&caller, params.as_ref()).await,
-                        "ahead-settle" => ahead.settle(&caller, params.as_ref()).await,
-                        _ => ahead.publish(&caller, params.as_ref()).await,
-                    }
-                }
-            }),
-        );
-    }
-    {
-        let storage = Rc::clone(&storage);
-        let slack = Rc::clone(&slack_slot);
-        let run_id = run.id;
-        let mode = config.mode.clone();
-        methods.insert(
-            "status".into(),
-            sync_method(Access::Public, move |_, _| {
-                Ok(json!({
-                    "pid": std::process::id(),
-                    "run": to_json(&storage.run(run_id)?),
-                    "previousRun": to_json(&storage.previous_run(run_id)?),
-                    "storage": to_json(&storage.settings()?),
-                    "paused": storage.paused()?,
-                    "mode": mode,
-                    "modeError": storage.mode_hold(),
-                    "slack": slack
-                        .get()
-                        .map_or_else(|| super::slack::SlackStatus::Off.to_string(), |slack| slack.status()),
-                }))
-            }),
-        );
-    }
-    {
-        let deps = Rc::clone(&board_deps);
-        let dir = config.sources.routines.clone();
-        methods.insert(
-            "schedule-list".into(),
-            sync_method(Access::Any, move |params, ctx| {
-                super::exchange::owner_or_session(&deps.storage, &(ctx.caller)(), "schedule-list")?;
-                super::schedules::page(&deps, dir.as_deref(), params.as_ref())
-            }),
-        );
-    }
-    {
-        let deps = Rc::clone(&board_deps);
-        let slot = Rc::clone(&config_slot);
-        let dir = config.sources.routines.clone();
-        methods.insert(
-            "schedule-show".into(),
-            async_method(Access::Owner, move |params, ctx| {
-                let deps = Rc::clone(&deps);
-                let files = slot.get();
-                let dir = dir.clone();
-                let caller = (ctx.caller)();
-                async move {
-                    let mut detail = super::schedules::show(&deps, params.as_ref())?;
-                    let task = &detail["task"];
-                    let id = task["id"]
-                        .as_str()
-                        .ok_or_else(|| CallError::range("Missing task identity."))?;
-                    let external = task["source"] == "routine";
-                    let editor = if !matches!(caller, Caller::Owner) {
-                        Err(CallError::refused("Only the owner can edit this schedule."))
-                    } else if external {
-                        match super::schedules::producer_for(
-                            dir.as_deref(),
-                            id,
-                            &deps.fleet.timezone,
-                            Path::new(&homedir()),
-                        ) {
-                            Ok(producer) => producer.invoke(None).await,
-                            Err(error) => Err(error),
-                        }
-                    } else {
-                        files
-                            .ok_or_else(|| CallError::other("config files are not ready"))?
-                            .schedule_editor(id)
-                    };
-                    detail["editor"] =
-                        editor.unwrap_or_else(|error| json!({"error":error.message()}));
-                    Ok(detail)
-                }
-            }),
-        );
-    }
-    {
-        let deps = Rc::clone(&board_deps);
-        methods.insert(
-            "board".into(),
-            async_method(Access::Any, move |params, ctx| {
-                let deps = Rc::clone(&deps);
-                async move {
-                    super::exchange::owner_or_session(&deps.storage, &(ctx.caller)(), "board")?;
-                    no_params(&params, "board")?;
-                    board_snapshot(&deps).await
-                }
-            }),
-        );
-    }
-    {
-        let storage = Rc::clone(&storage);
-        methods.insert(
-            "item".into(),
-            sync_method(Access::Owner, move |params, ctx| {
-                if !super::routing::trusted_reader(&storage, &(ctx.caller)())? {
-                    return Err(CallError::refused(format!(
-                        "item refused: only the owner or {INTERLOCUTOR} reads dashboard details"
-                    )));
-                }
-                board_item(&storage, params.as_ref(), None)
-            }),
-        );
-    }
-    {
-        let asks = Rc::clone(&asks);
-        let pane_state = Rc::clone(&pane_state);
-        let storage = Rc::clone(&storage);
-        let core = Rc::clone(&core);
-        let jobs = Rc::clone(&jobs);
-        let starts = Rc::clone(&threads);
-        methods.insert(
-            "context".into(),
-            async_method(Access::Any, move |params, ctx| {
-                let asks = Rc::clone(&asks);
-                let pane_state = Rc::clone(&pane_state);
-                let storage = Rc::clone(&storage);
-                let core = Rc::clone(&core);
-                let jobs = Rc::clone(&jobs);
-                let starts = Rc::clone(&starts);
-                async move {
-                    // A late scan may hide a session: refuse (retryable)
-                    // rather than answer it with the reduced view.
-                    ctx.refuse_if_late_and_unknown()?;
-                    if super::coordination_context::memory_requested(params.as_ref())? {
-                        return asks.memory(&(ctx.caller)());
-                    }
-                    let index = super::coordination_context::requested(params.as_ref())?;
-                    let ids = super::coordination_context::ids_requested(params.as_ref())?;
-                    if let Some(recalled) = super::routing::recall(&storage, &(ctx.caller)(), params.as_ref())? {
-                        return Ok(recalled);
-                    }
-                    let mut context = match asks.context_view(&(ctx.caller)(), params.as_ref(), index)? {
-                        Value::Object(map) => map,
-                        other => return Ok(other),
-                    };
-                    let listed = match context.get("threads") {
-                        Some(Value::Array(listed)) => listed.iter().filter(|row| {
-                            ids.as_ref().is_none_or(|ids| super::coordination_context::matches_id(row, ids))
-                        }).cloned().collect::<Vec<_>>(),
-                        _ => Vec::new(),
-                    };
-                    let states = context_pane_states(&listed, &pane_state).await?;
-                    let mut threads = Vec::new();
-                    for (thread, pane) in listed.into_iter().zip(states) {
-                        let mut thread = thread;
-                        if let Value::Object(map) = &mut thread {
-                            let id = map
-                                .get("id")
-                                .and_then(Value::as_str)
-                                .unwrap_or_default()
-                                .to_string();
-                            let activity =
-                                thread_activity(&storage, &core.homes, &id, &pane, now_ms()).await?;
-                            map.insert("activity".into(), activity);
-                            map.insert("jobs".into(), Value::Array(jobs.listed(&id)));
-                            map.insert("pane".into(), pane);
-                        }
-                        threads.push(thread);
-                    }
-                    if let Some(ids) = ids {
-                        let questions = context.get("questions").and_then(Value::as_array)
-                            .into_iter().flatten().filter(|row| super::coordination_context::matches_id(row, &ids))
-                            .collect::<Vec<_>>();
-                        return Ok(json!({"threads":threads,"questions":questions}));
-                    }
-                    context.insert("threads".into(), Value::Array(threads));
-                    if super::routing::trusted_reader(&storage,&(ctx.caller)())? {
-                        let recent=storage.recent_source_events(20)?;
-                        if !recent.is_empty() {context.insert("sourceEvents".into(),json!(recent.iter().map(|event|json!({"id":event.id,"source":event.source,"key":event.key,"state":event.state,
-                            "summary":super::slack::redact::redact(&event.text).chars().take(300).collect::<String>(),"context":format!("fleet context --event {}",event.id)})).collect::<Vec<_>>()));}
-                        match starts.queue_list()?.get("items") {
-                            Some(Value::Array(items)) if !items.is_empty() => {
-                                context.insert("queue".into(), Value::Array(items.clone()));
-                            }
-                            _ => {}
-                        }
-                    }
-                    let context = Value::Object(context);
-                    if index { super::coordination_context::index(&context) } else { Ok(context) }
-                }
-            }),
-        );
-    }
-    for method in ["watchdog-snapshot", "watchdog-report"] {
-        let storage = Rc::clone(&storage);
-        let panes = Rc::clone(&panes);
-        let core = Rc::clone(&core);
-        let threads = Rc::clone(&threads);
-        let policy = config.superagent.watchdog.clone();
-        let inspection = config
-            .agents
-            .iter()
-            .find(|agent| agent.name == "chief-of-staff")
-            .map(|agent| {
-                json!({
-                    "harness": crate::config::schema::harness_value(&agent.harness),
-                    "binary": config.binaries.harness(agent.harness.kind),
-                })
-            });
-        let launch = json!({
-            "mode": config.mode,
-            "homes": {
-                "claude": config.homes.claude,
-                "codex": config.homes.codex,
-                "pi": config.homes.pi,
-            },
-            "inspection": inspection,
-        });
-        methods.insert(
-            method.into(),
-            async_method(Access::Owner, move |params, ctx| {
-                let storage = Rc::clone(&storage);
-                let panes = Rc::clone(&panes);
-                let core = Rc::clone(&core);
-                let threads = Rc::clone(&threads);
-                let policy = policy.clone();
-                let launch = launch.clone();
-                async move {
-                    super::watchdog::owner_only(&(ctx.caller)())?;
-                    if method == "watchdog-snapshot" {
-                        let fields = record(params.as_ref())?;
-                        if fields.keys().any(|key| key != "id") {
-                            return Err(CallError::range("watchdog-snapshot takes only id"));
-                        }
-                        let mut snapshot = super::watchdog::snapshot(
-                            &storage,
-                            &panes,
-                            &core.homes,
-                            &text(&fields, "id")?,
-                        )
-                        .await?;
-                        // The mode and homes this daemon runs, so the
-                        // watchdog judges under them.
-                        if let Some(fields) = snapshot.as_object_mut()
-                            && fields.get("paused") != Some(&Value::Bool(true))
-                        {
-                            fields.insert("launch".into(), launch);
-                        }
-                        Ok(snapshot)
-                    } else {
-                        super::watchdog::report(
-                            &storage,
-                            &panes,
-                            &core.homes,
-                            &threads,
-                            &policy,
-                            &(ctx.caller)(),
-                            params.as_ref(),
-                        )
-                        .await
-                    }
-                }
-            }),
-        );
-    }
-    for (method, following) in [("thread-follow", true), ("thread-handback", false)] {
-        let storage = Rc::clone(&storage);
-        methods.insert(
-            method.into(),
-            sync_method(Access::Any, move |params, ctx| {
-                super::routing::subscription(&storage, &(ctx.caller)(), params.as_ref(), following)
-            }),
-        );
-    }
-    {
-        let storage = Rc::clone(&storage);
-        methods.insert(
-            "thread-steer".into(),
-            sync_method(Access::Owner, move |params, ctx| {
-                super::routing::steer(&storage, &(ctx.caller)(), params.as_ref())
-            }),
-        );
-    }
-    {
-        let jobs = Rc::clone(&jobs);
-        methods.insert(
-            "job-stop".into(),
-            async_method(Access::Any, move |params, ctx| {
-                let jobs = Rc::clone(&jobs);
-                async move {
-                    let input = record(params.as_ref())?;
-                    if input.keys().any(|key| key != "id") {
-                        return Err(CallError::range("job-stop takes only id"));
-                    }
-                    jobs.stop_job(&(ctx.caller)(), &text(&input, "id")?).await
-                }
-            }),
-        );
-    }
-    {
-        let threads = Rc::clone(&threads);
-        methods.insert(
-            "thread-start".into(),
-            async_method(Access::Any, move |params, ctx| {
-                let threads = Rc::clone(&threads);
-                async move {
-                    let caller = (ctx.caller)();
-                    if params
-                        .as_ref()
-                        .is_some_and(|params| params.get("queue").is_some())
-                    {
-                        return threads.enqueue(&caller, params.as_ref()).await;
-                    }
-                    let started = threads.start(&caller, params.as_ref()).await?;
-                    Ok(started.to_value())
-                }
-            }),
-        );
-    }
-    {
-        let threads = Rc::clone(&threads);
-        methods.insert(
-            "queue".into(),
-            sync_method(Access::Any, move |params, _| {
-                no_params(&params, "queue")?;
-                threads.queue_list()
-            }),
-        );
-    }
-    {
-        let storage = Rc::clone(&storage);
-        methods.insert(
-            "followup-add".into(),
-            sync_method(Access::Any, move |params, ctx| {
-                super::followups::add(&storage, &(ctx.caller)(), params.as_ref(), now_ms())
-            }),
-        );
-    }
-    {
-        let storage = Rc::clone(&storage);
-        methods.insert(
-            "followup-list".into(),
-            sync_method(Access::Any, move |params, ctx| {
-                no_params(&params, "followup-list")?;
-                super::followups::list(&storage, &(ctx.caller)())
-            }),
-        );
-    }
-    {
-        let storage = Rc::clone(&storage);
-        methods.insert(
-            "followup-cancel".into(),
-            sync_method(Access::Any, move |params, ctx| {
-                super::followups::cancel(&storage, &(ctx.caller)(), params.as_ref(), now_ms())
-            }),
-        );
-    }
-    {
-        let threads = Rc::clone(&threads);
-        methods.insert(
-            "queue-remove".into(),
-            sync_method(Access::Any, move |params, ctx| {
-                threads.queue_remove(&(ctx.caller)(), params.as_ref())
-            }),
-        );
-    }
-    {
-        let threads = Rc::clone(&threads);
-        methods.insert(
-            "queue-max".into(),
-            sync_method(Access::Any, move |params, ctx| {
-                threads.queue_max(&(ctx.caller)(), params.as_ref())
-            }),
-        );
-    }
-    {
-        let slot = Rc::clone(&projects_slot);
-        methods.insert(
-            "project-add".into(),
-            sync_method(Access::Any, move |params, ctx| match slot.get() {
-                Some(projects) => projects.add(&(ctx.caller)(), params.as_ref()),
-                None => Err(CallError::other("projects are not ready")),
-            }),
-        );
-    }
-    {
-        let slot = Rc::clone(&config_slot);
-        let storage = Rc::clone(&storage);
-        methods.insert(
-            "config-show".into(),
-            sync_method(Access::Owner, move |params, ctx| {
-                if !super::routing::trusted_reader(&storage, &(ctx.caller)())? {
-                    return Err(CallError::refused(format!(
-                        "config show refused: only the owner or {INTERLOCUTOR} reads configuration"
-                    )));
-                }
-                match slot.get() {
-                    Some(files) => files.show(params.as_ref()),
-                    None => Err(CallError::other("config files are not ready")),
-                }
-            }),
-        );
-    }
-    {
-        let slot = Rc::clone(&config_slot);
-        let dir = config.sources.routines.clone();
-        let timezone = config.timezone.clone();
-        methods.insert(
-            "schedule-edit".into(),
-            async_method(Access::Owner, move |params, ctx| {
-                let caller = (ctx.caller)();
-                let files = slot.get();
-                let dir = dir.clone();
-                let timezone = timezone.clone();
-                async move {
-                    if !matches!(caller, Caller::Owner) {
-                        return Err(CallError::refused("only the owner can edit schedules"));
-                    }
-                    if params
-                        .as_ref()
-                        .and_then(|p| p["id"].as_str())
-                        .is_some_and(|id| id.starts_with("routine:"))
-                    {
-                        let (id, rev, changes) =
-                            super::schedules::producer::edit_args(params.as_ref())?;
-                        let producer = super::schedules::producer_for(
-                            dir.as_deref(),
-                            &id,
-                            &timezone,
-                            Path::new(&homedir()),
-                        )?;
-                        return producer.invoke(Some((rev, changes))).await;
-                    }
-                    files
-                        .ok_or_else(|| CallError::other("config files are not ready"))?
-                        .edit_schedule(&caller, params.as_ref())
-                }
-            }),
-        );
-    }
-    {
-        let slot = Rc::clone(&config_slot);
-        methods.insert(
-            "config-put".into(),
-            sync_method(Access::Any, move |params, ctx| match slot.get() {
-                Some(files) => files.put(&(ctx.caller)(), params.as_ref()),
-                None => Err(CallError::other("config files are not ready")),
-            }),
-        );
-    }
-    {
-        let slot = Rc::clone(&config_slot);
-        methods.insert(
-            "config-remove".into(),
-            sync_method(Access::Any, move |params, ctx| match slot.get() {
-                Some(files) => files.remove(&(ctx.caller)(), params.as_ref()),
-                None => Err(CallError::other("config files are not ready")),
-            }),
-        );
-    }
-    {
-        let restart = Rc::clone(&restart);
-        methods.insert(
-            "restart".into(),
-            sync_method(Access::Owner, move |params, _| {
-                no_params(&params, "restart")?;
-                let outcome = restart();
-                if outcome != "restarting" {
-                    return Err(CallError::other(outcome));
-                }
-                Ok(json!({ "restarting": true }))
-            }),
-        );
-    }
-    {
-        let threads = Rc::clone(&threads);
-        let storage = Rc::clone(&storage);
-        methods.insert(
-            "thread-handover".into(),
-            async_method(Access::Any, move |params, ctx| {
-                let (threads, storage) = (Rc::clone(&threads), Rc::clone(&storage));
-                async move {
-                    let caller = (ctx.caller)();
-                    actor(&storage, &caller, "thread handover", "hands a thread over")?;
-                    if params
-                        .as_ref()
-                        .is_none_or(|fields| fields.get("cancel").is_none())
-                    {
-                        threads
-                            .when_free(params.as_ref(), &super::threads::HANDOVER_PARAMS)
-                            .await;
-                    }
-                    Ok(threads.handover(&caller, params.as_ref()).await?.to_value())
-                }
-            }),
-        );
-    }
-    {
-        let threads = Rc::clone(&threads);
-        methods.insert(
-            "thread-resolve".into(),
-            async_method(Access::Owner, move |params, ctx| {
-                let threads = Rc::clone(&threads);
-                async move {
-                    let caller = (ctx.caller)();
-                    Ok(threads
-                        .resolve_for(&caller, params.as_ref())
-                        .await?
-                        .to_value())
-                }
-            }),
-        );
-    }
-    {
-        let threads = Rc::clone(&threads);
-        methods.insert(
-            "thread-sleep".into(),
-            async_method(Access::Owner, move |params, _| {
-                let threads = Rc::clone(&threads);
-                async move { threads.sleep_owner(params.as_ref()).await }
-            }),
-        );
-    }
-    {
-        let threads = Rc::clone(&threads);
-        let storage = Rc::clone(&storage);
-        methods.insert(
-            "thread-prune".into(),
-            async_method(Access::Owner, move |params, ctx| {
-                let threads = Rc::clone(&threads);
-                let storage = Rc::clone(&storage);
-                async move {
-                    owner_or_exchange(&storage, &(ctx.caller)(), "thread prune", "prunes threads")?;
-                    threads.prune(params.as_ref()).await
-                }
-            }),
-        );
-    }
-    {
-        let cost = Rc::new(Cost {
-            storage: Rc::clone(&storage),
-            homes: core.homes.clone(),
-            lock: Rc::clone(&spend_lock),
-            budget: Budget::default(),
-        });
-        methods.insert(
-            "thread-cost".into(),
-            async_method(Access::Any, move |params, ctx| {
-                let cost = Rc::clone(&cost);
-                async move { cost.call(&(ctx.caller)(), params.as_ref()).await }
-            }),
-        );
-    }
-    {
-        let threads = Rc::clone(&threads);
-        methods.insert(
-            "thread-done".into(),
-            sync_method(Access::Session, move |params, ctx| {
-                Ok(threads.done(&(ctx.caller)(), params.as_ref())?.to_value())
-            }),
-        );
-    }
-    {
-        let asks = Rc::clone(&asks);
-        methods.insert(
-            "ask-result".into(),
-            sync_method(Access::Any, move |params, ctx| {
-                Ok(to_json(
-                    &asks.ask_result_by(&(ctx.caller)(), params.as_ref())?,
-                ))
-            }),
-        );
-    }
-    {
-        let asks = Rc::clone(&asks);
-        methods.insert(
-            "ask".into(),
-            async_method(Access::Session, move |params, ctx| {
-                let asks = Rc::clone(&asks);
-                async move {
-                    let session = session_of(&(ctx.caller)())?;
-                    asks.ask(&session, params.as_ref(), &ctx.signal).await
-                }
-            }),
-        );
-    }
-    {
-        let asks = Rc::clone(&asks);
-        methods.insert(
-            "ask-thread".into(),
-            async_method(Access::Session, move |params, ctx| {
-                let asks = Rc::clone(&asks);
-                async move {
-                    let session = session_of(&(ctx.caller)())?;
-                    asks.ask_thread(&session, params.as_ref(), &ctx.signal)
-                        .await
-                }
-            }),
-        );
-    }
-    {
-        let asks = Rc::clone(&asks);
-        methods.insert(
-            "answer".into(),
-            sync_method(Access::Session, move |params, ctx| {
-                asks.answer(&session_of(&(ctx.caller)())?, params.as_ref())
-            }),
-        );
-    }
-    {
-        let asks = Rc::clone(&asks);
-        methods.insert(
-            "question".into(),
-            sync_method(Access::Session, move |params, ctx| {
-                asks.question(&session_of(&(ctx.caller)())?, params.as_ref())
-            }),
-        );
-    }
-    {
-        let asks = Rc::clone(&asks);
-        methods.insert(
-            "answer-question".into(),
-            sync_method(Access::Owner, move |params, ctx| {
-                Ok(to_json(&asks.answer_by(&(ctx.caller)(), params.as_ref())?))
-            }),
-        );
-    }
-    {
-        let asks = Rc::clone(&asks);
-        methods.insert(
-            "escalate".into(),
-            sync_method(Access::Owner, move |params, _| {
-                Ok(to_json(&asks.escalate(params.as_ref())?))
-            }),
-        );
-    }
-    {
-        let asks = Rc::clone(&asks);
-        methods.insert(
-            "answer-worker".into(),
-            sync_method(Access::Session, move |params, ctx| {
-                Ok(to_json(&asks.answer_worker(
-                    &session_of(&(ctx.caller)())?,
-                    params.as_ref(),
-                )?))
-            }),
-        );
-    }
-    {
-        let asks = Rc::clone(&asks);
-        methods.insert(
-            "withdraw-question".into(),
-            sync_method(Access::Session, move |params, ctx| {
-                Ok(to_json(&asks.withdraw_question(
-                    &session_of(&(ctx.caller)())?,
-                    params.as_ref(),
-                )?))
-            }),
-        );
-    }
-    {
-        let asks = Rc::clone(&asks);
-        methods.insert(
-            "note".into(),
-            sync_method(Access::Session, move |params, ctx| {
-                asks.note(&session_of(&(ctx.caller)())?, params.as_ref())
-            }),
-        );
-    }
-    {
-        let proposals = Rc::clone(&proposals);
-        methods.insert(
-            "propose".into(),
-            sync_method(Access::Session, move |params, ctx| {
-                Ok(proposals
-                    .propose(&session_of(&(ctx.caller)())?, params.as_ref())?
-                    .to_value())
-            }),
-        );
-    }
-    {
-        let proposals = Rc::clone(&proposals);
-        methods.insert(
-            "remember".into(),
-            sync_method(Access::Session, move |params, ctx| {
-                Ok(proposals
-                    .remember(&session_of(&(ctx.caller)())?, params.as_ref())?
-                    .to_value())
-            }),
-        );
-    }
-    {
-        let jobs = Rc::clone(&jobs);
-        methods.insert(
-            "run".into(),
-            sync_method(Access::OwnerTerminal, move |params, _| {
-                jobs.run(params.as_ref())
-            }),
-        );
-    }
-    {
-        let proposals = Rc::clone(&proposals);
-        let restart = Rc::clone(&reload);
-        methods.insert(
-            "approve".into(),
-            sync_method(Access::Owner, move |params, ctx| {
-                let approved = proposals.approve(&(ctx.caller)(), params.as_ref())?;
-                Ok(config_applied(&approved, to_json(&approved), &restart))
-            }),
-        );
-    }
-    {
-        let proposals = Rc::clone(&proposals);
-        methods.insert(
-            "reject".into(),
-            sync_method(Access::Owner, move |params, ctx| {
-                Ok(to_json(
-                    &proposals.reject(&(ctx.caller)(), params.as_ref())?,
-                ))
-            }),
-        );
-    }
-    {
-        let proposals = Rc::clone(&proposals);
-        methods.insert(
-            "settle".into(),
-            sync_method(Access::Owner, move |params, ctx| {
-                Ok(to_json(
-                    &proposals.settle(&(ctx.caller)(), params.as_ref())?,
-                ))
-            }),
-        );
-    }
-    {
-        let jump = Rc::clone(&jump);
-        methods.insert(
-            "jump".into(),
-            async_method(Access::Owner, move |params, _| {
-                let jump = Rc::clone(&jump);
-                async move { jump.jump(params.as_ref()).await }
-            }),
-        );
-    }
     let pause_fn: Rc<dyn Fn() -> CallResult<Value>> = {
         let core = Rc::clone(&core);
         let panes = Rc::clone(&panes);
@@ -3143,164 +2053,36 @@ pub async fn start_daemon(options: DaemonOptions) -> Result<Daemon, StartupError
             Ok(json!({ "paused": false }))
         })
     };
-    {
-        let pause = Rc::clone(&pause_fn);
-        methods.insert(
-            "pause".into(),
-            sync_method(Access::Owner, move |_, _| pause()),
-        );
-    }
-    {
-        let resume = Rc::clone(&resume_fn);
-        methods.insert(
-            "resume".into(),
-            sync_method(Access::Owner, move |_, _| resume()),
-        );
-    }
-    {
-        let mode = Rc::clone(&mode_fn);
-        methods.insert(
-            "mode".into(),
-            sync_method(Access::Public, move |params, _| {
-                no_params(&params, "mode")?;
-                mode()
-            }),
-        );
-    }
-    {
-        let core = Rc::clone(&core);
-        let restart = Rc::clone(&restart);
-        let launchd = options.restart.is_some();
-        let running = config.mode.clone();
-        let held = storage.mode_hold().is_some();
-        let config_dir = options.config_dir.clone();
-        let data_dir = options.data_dir.clone();
-        let registry = Rc::clone(&registry);
-        let log = Rc::clone(&log);
-        methods.insert(
-            "mode-set".into(),
-            sync_method(Access::OwnerTerminal, move |params, _| {
-                let params = record(params.as_ref())?;
-                if params
-                    .keys()
-                    .any(|key| key != "name" && key != "force" && key != "from")
-                {
-                    return Err(CallError::other("mode-set takes only name, force and from"));
-                }
-                let name = text(&params, "name")?;
-                let force = match params.get("force") {
-                    None => false,
-                    Some(Value::Bool(force)) => *force,
-                    Some(_) => return Err(CallError::other("force must be a boolean")),
-                };
-                // `from` is the mode the caller saw running (null: the base
-                // config); a stale one is refused.
-                let from = match params.get("from") {
-                    None => None,
-                    Some(Value::Null) => Some(None),
-                    Some(Value::String(from)) => Some(Some(from.as_str())),
-                    Some(_) => return Err(CallError::other("from must be a string or null")),
-                };
-                if let Some(from) = from
-                    && from != running.as_deref()
-                {
-                    let said = |mode: Option<&str>| {
-                        mode.map_or("the base config".to_string(), |mode| format!("mode {mode}"))
-                    };
-                    return Err(CallError::refused(format!(
-                        "mode-set refused: the daemon runs {}, not {}",
-                        said(running.as_deref()),
-                        said(from)
-                    )));
-                }
-                check_start_in(&config_dir, &registry, None, Some(&name))
-                    .map_err(|error| CallError::refused(format!("mode-set refused: {error}")))?;
-                if !held && running.as_deref() == Some(name.as_str()) {
-                    super::modes::write_mode(&data_dir, &name).map_err(CallError::other)?;
-                    return Ok(json!({ "mode": name, "status": "unchanged" }));
-                }
-                let one_shots = core.running.borrow().len();
-                if one_shots > 0 && !force {
-                    return Err(CallError::refused(format!(
-                        "mode-set refused: {one_shots} one-shot session(s) running would be stopped; wait for them or pass force"
-                    )));
-                }
-                let previous = super::modes::read_mode(&data_dir);
-                super::modes::write_mode(&data_dir, &name).map_err(CallError::other)?;
-                log(&format!("mode set to {name}"));
-                if !launchd {
-                    return Ok(json!({ "mode": name, "status": "restart-pending" }));
-                }
-                core.stopping.set(true);
-                let outcome = restart();
-                if outcome != "restarting" {
-                    core.stopping.set(false);
-                    let restored = match previous {
-                        Ok(Some(previous)) => super::modes::write_mode(&data_dir, &previous),
-                        Ok(None) => super::modes::clear_mode(&data_dir),
-                        Err(error) => Err(error),
-                    };
-                    if let Err(error) = restored {
-                        log(&format!("mode: could not restore the mode file: {error}"));
-                    }
-                    return Err(CallError::other(outcome));
-                }
-                Ok(json!({ "mode": name, "status": "restarting" }))
-            }),
-        );
-    }
-    {
-        let exchanges = Rc::clone(&exchanges);
-        methods.insert(
-            "fresh".into(),
-            async_method(Access::Owner, move |params, _| {
-                let exchanges = Rc::clone(&exchanges);
-                async move {
-                    let params = record(params.as_ref())?;
-                    if params.keys().any(|key| key != "agent") {
-                        return Err(CallError::other("fresh takes only agent"));
-                    }
-                    let agent = optional_text(&params, "agent")?
-                        .unwrap_or_else(|| INTERLOCUTOR.to_string());
-                    let Some(exchange) = exchanges.iter().find(|exchange| exchange.name() == agent)
-                    else {
-                        return Err(CallError::refused(format!(
-                            "fresh refused: {agent} has no exchange"
-                        )));
-                    };
-                    Ok(exchange.fresh().await?.to_value())
-                }
-            }),
-        );
-    }
-
-    // A hook runs in its own process, so it reports each deny here and the
-    // daemon log counts it with the socket's refusals. Any caller may write
-    // one line, so each field is checked against a fixed list first. The
-    // report is self-reported telemetry: a local process can send one that no
-    // hook denied, so the count is a friction signal, not an audit trail.
-    methods.insert("friction".into(), {
-        let log = Rc::clone(&log);
-        sync_method(Access::Any, move |params, ctx| {
-            let fields = record(params.as_ref())?;
-            let text = |name: &str| fields.get(name).and_then(Value::as_str).unwrap_or_default();
-            if text("source") != "hook"
-                || ![super::shows::RULE_ANTI_POLL, super::shows::RULE_ALLOW].contains(&text("rule"))
-            {
-                return Err(CallError::range("friction takes a hook source and rule"));
-            }
-            if fields.get("tool").and_then(Value::as_str).is_none() {
-                return Err(CallError::range("friction needs a tool"));
-            }
-            let tool = super::shows::friction_tool(text("tool"));
-            log(&super::socket::friction_line(
-                "hook",
-                text("rule"),
-                &[("tool", tool)],
-                Some(&(ctx.caller)()),
-            ));
-            Ok(Value::Null)
-        })
+    let mut methods = super::methods::socket_methods(super::methods::MethodDeps {
+        ahead_slot: Rc::clone(&ahead_slot),
+        asks: Rc::clone(&asks),
+        automations_slot: Rc::clone(&automations_slot),
+        board_deps: Rc::clone(&board_deps),
+        config: &config,
+        config_slot: Rc::clone(&config_slot),
+        core: Rc::clone(&core),
+        exchanges: Rc::clone(&exchanges),
+        jobs: Rc::clone(&jobs),
+        jump: Rc::clone(&jump),
+        log: Rc::clone(&log),
+        mode_fn: Rc::clone(&mode_fn),
+        options: &options,
+        panes: Rc::clone(&panes),
+        pane_state: Rc::clone(&pane_state),
+        pause_fn: Rc::clone(&pause_fn),
+        projects_slot: Rc::clone(&projects_slot),
+        proposals: Rc::clone(&proposals),
+        prs_slot: Rc::clone(&prs_slot),
+        registry: Rc::clone(&registry),
+        reload: Rc::clone(&reload),
+        restart: Rc::clone(&restart),
+        resume_fn: Rc::clone(&resume_fn),
+        review_slot: Rc::clone(&review_slot),
+        run: &run,
+        slack_slot: Rc::clone(&slack_slot),
+        spend_lock: Rc::clone(&spend_lock),
+        storage: Rc::clone(&storage),
+        threads: Rc::clone(&threads),
     });
 
     let hello = Rc::new(OnceCell::<Value>::new());

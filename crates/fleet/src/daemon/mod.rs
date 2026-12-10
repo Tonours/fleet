@@ -22,6 +22,7 @@ pub mod jobs;
 pub mod jump;
 pub mod ladder;
 pub mod linear;
+mod methods;
 pub mod modes;
 pub mod notification_groups;
 pub mod panes;

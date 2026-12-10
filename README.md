@@ -132,7 +132,7 @@ The configuration lives in `~/.config/fleet/`: `fleet.toml`, one file per agent,
 | [The board](docs/board.md) | What needs you, deciding from the CLI, interruptions, the brief. |
 | [The control cockpit](docs/control.md) | `fleet control`: read and decide in one terminal view. |
 | [The interlocutor](docs/interlocutor.md) | The exchange and its rotation. |
-| [Threads and discussions](docs/threads.md) | Workers, PRs, sleep, wakes, rotation, token alerts, resolution. |
+| [Threads and discussions](docs/threads.md) | Workers, queues, PRs, sleep, wakes, rotation, token alerts, resolution. |
 | [Agents](docs/agents.md) | Ticks, asks, effects, PR reviews. |
 | [Linear intake](docs/linear.md) | Assigned tickets to ready PRs. |
 | [Slack](docs/slack.md) | What needs you in a Slack DM, mentions, reviews from :eyes: with follow-up, fixed notices and investigations. |

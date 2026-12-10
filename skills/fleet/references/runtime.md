@@ -37,6 +37,6 @@ With `runtime = "hc"`, herdr-core provides the terminals and the herdr app displ
 - `[reviews] agent = "<name>"`: fleet's own local reviews of the PRs awaiting the owner's.
 - `[alerts] thread_tokens_per_day`: daily fresh-token threshold per active thread (default 5 000 000; `0` turns it off). Alerts once per local day and never throttles the thread.
 - `[slack] owner = "U…"`: turns on Slack; `agent = true` also needs the app changes in `docs/slack.md`.
-- Project keys worth knowing: `canAsk`, `setup`, `threadHarness` (never put a model there: it would reach the workers too), `relay: { planProfile, implementProfile, go: auto|owner }` (relay by default), `followUpProfile` (cheaper profile for PR follow-up wakes and fix threads started from a PR event).
+- Project keys worth knowing: `canAsk`, `setup`, `threadHarness` (never put a model there: it would reach the workers too), `relay: { planProfile, implementProfile, go: auto|owner }` (relay by default), `followUpProfile` (cheaper profile for PR follow-up wakes and fix threads started from a PR event), `queue` (default queue for plain starts without `--queue` or `--pr`).
 
 `fleet config put|remove` validates and reloads compatible project changes in the running daemon; agent and service changes restart it. After a hand edit, `fleet restart` validates and applies it. The daemon log is `~/Library/Logs/fleet/daemon.log`.

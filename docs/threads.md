@@ -196,6 +196,8 @@ A coordinator can also ask one of its own workers something with `fleet ask thre
 
 ## Queue thread starts
 
+![Animated diagram: a queue with cap 1 starts task 1 while task 2 waits; with hold off, task 1 sleeping on its PR frees the slot so task 2 starts at once; with fleet queue hold pool on, task 2 sleeping keeps its slot held while task 3 waits until task 2 resolves.](../assets/docs/queue-hold.gif)
+
 `fleet thread start ... --queue <name>` records the start instead of running it, and replies `{ queued, queue, ahead }`: the item's id (`q` then 9 characters), its queue, and how many items of that queue wait before it. No thread exists yet. The daemon starts the items of each queue first in, first out, at the end of each thread sweep.
 
 - A queue name is 1 to 64 characters, a letter or digit then letters, digits, `.`, `_` or `-`. A queue exists as long as it has items; nothing creates it.
@@ -210,7 +212,7 @@ A coordinator can also ask one of its own workers something with `fleet ask thre
 - `fleet queue remove <item-id>` cancels an item still `queued`: you and the interlocutor any, a coordinator its own workers' items, a specialist the items its sessions queued.
 - A pause holds every queue: nothing starts until `fleet resume`. An item stays `queued` until its thread row is written, whatever stops the daemon; it is then `started` for good and its thread recovers like a direct start's. A queued start is never started twice and never started again.
 - `fleet queue` lists the items (no task text): every `queued` one and the `started` ones whose thread holds a slot, then the `failed` or `cancelled` ones of the last 24 hours. You and the interlocutor also see them under `queue` in `fleet context`.
-- A queue stalls while its slots are held by threads that stay `working`, `blocked`, or `starting` on an unanswered harness dialog: `fleet queue` names those threads. Resolve a `working` or `blocked` one, answer or close the pane of a `starting` one (a closed pane fails it at the next sweep), or raise the cap.
+- A queue stalls while its slots are held by threads that stay `working`, `blocked`, `starting` on an unanswered harness dialog, or `sleeping` in a held queue: `fleet queue` names those threads. Resolve a `working`, `blocked` or `sleeping` one, answer or close the pane of a `starting` one (a closed pane fails it at the next sweep), turn hold off with `fleet queue hold <name> off`, or raise the cap.
 
 ## Questions
 

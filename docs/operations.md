@@ -115,7 +115,7 @@ Run setup again when the plugin moves to a new folder or when you change `[binar
 
 The launch agent runs with launchd's `Interactive` process type. `fleet metrics`
 reports event-loop scheduling delays under `health.runtime.loop_delay` and the daemon
-logs delays of at least one second.
+logs delays of at least one second. Every slow probe (at most one per second, so not rate limited like the first line) also logs `health: loop stalled <ms> ms; socket call <method> held one poll for <ms> ms`, when one socket call's longest poll since the previous probe lasted at least half the delay. Otherwise the line says no socket call poll accounts for it: a loop, timer or background task held the loop.
 
 A request that needs the caller's identity waits about 7 s (a scan that finishes at the deadline still counts) for a process scan that started after it arrived. A scan still running when the request arrived cannot answer it. When the wait runs out, the daemon answers `unavailable` (retryable, not `forbidden`) to the calls the socket gate would have refused and to handlers that refuse the unverified caller, and writes the refusal to the log. It decides nothing about the caller. A handler that answers an unknown caller a reduced view instead of a refusal (`context`) still does. `fleet metrics` reports every wait under `health.runtime.caller_scan`; its `timeouts` count the waits that ran out.
 

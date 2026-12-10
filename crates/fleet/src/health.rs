@@ -14,7 +14,7 @@ pub const FLUSH_MS: u64 = 60_000;
 const MAX_KEYS: usize = 256;
 const MAX_BINARY_KEYS: usize = 32;
 const RETENTION_MS: i64 = 30 * 24 * HOUR_MS;
-const SLOW: Duration = Duration::from_secs(1);
+pub(crate) const SLOW: Duration = Duration::from_secs(1);
 
 type Log = Rc<dyn Fn(&str)>;
 

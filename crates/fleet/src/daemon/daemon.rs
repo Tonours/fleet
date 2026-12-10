@@ -12,6 +12,7 @@
 use super::asks::{AsksOptions, create_asks, optional_text, record, to_json};
 use super::board::{BoardDeps, BoardWorker, board_snapshot, read_pane_state};
 use super::brief::{BriefDeps, HidIdle, create_briefs};
+use super::call_guard::{stall_line, take_slowest_poll};
 use super::callees::{CalleesOptions, create_callees};
 use super::config_files::{ConfigFilesOptions, create_config_files};
 use super::effects::{EffectsOptions, create_effects};
@@ -3087,7 +3088,14 @@ pub async fn start_daemon(options: DaemonOptions) -> Result<Daemon, StartupError
             flush.set_missed_tick_behavior(MissedTickBehavior::Skip);
             loop {
                 tokio::select! {
-                    due = probe.tick() => health.loop_delay(due.elapsed()),
+                    due = probe.tick() => {
+                        let delay = due.elapsed();
+                        let slowest = take_slowest_poll();
+                        health.loop_delay(delay);
+                        if let Some(line) = stall_line(delay, slowest) {
+                            log(&line);
+                        }
+                    }
                     _ = flush.tick() => {
                         if let Err(error) = storage.flush_health() {
                             log(&format!(

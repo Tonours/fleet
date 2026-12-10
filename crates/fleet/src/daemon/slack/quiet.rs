@@ -15,6 +15,7 @@ pub fn class_of_event(event: &OwnerEvent) -> &'static str {
         EventKind::Thread => "thread",
         EventKind::Ticket => "ticket",
         EventKind::Budget => "budget",
+        EventKind::Spend => "spend",
         EventKind::Report => "report",
     }
 }

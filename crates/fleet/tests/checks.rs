@@ -85,6 +85,7 @@ fn fleet(agents: Vec<AgentSpec>, projects: Vec<ProjectSpec>) -> FleetConfig {
         reviews: Reviews::default(),
         github: Default::default(),
         relay: Default::default(),
+        alerts: Default::default(),
         superagent: Default::default(),
         automations: Vec::new(),
         profiles: std::collections::BTreeMap::new(),

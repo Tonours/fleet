@@ -1339,6 +1339,7 @@ impl Slack {
             "retry" | "handover" => "Relaunched",
             "resolve" => "Resolved",
             "extend" => "Extended",
+            "dismiss" => "Dismissed",
             _ => return Ok(()),
         };
         let at = iso_string((self.now)());

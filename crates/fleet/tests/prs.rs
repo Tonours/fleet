@@ -2149,8 +2149,8 @@ fn a_council_adopts_an_approval_already_posted_on_the_head() {
             let task = council_text(council_skills(marker, verify), false).await;
             for part in [
                 "`gh api repos/o/r/pulls/7/reviews --paginate`".to_string(),
-                format!("when it lists a review on {HEAD} (`commit_id`) in state `APPROVED`"),
-                "from the account `gh api user -q .login` names".to_string(),
+                format!("when the highest-`id` review on {HEAD} (`commit_id`)"),
+                "from the account `gh api user -q .login` names in state `APPROVED`, `CHANGES_REQUESTED` or `DISMISSED` is `APPROVED`".to_string(),
                 "post nothing, report the verdict `approved` and give that review's `html_url`"
                     .to_string(),
             ] {

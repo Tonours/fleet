@@ -1,0 +1,675 @@
+//! Questions, their answers and the deciders that escalate them.
+use super::*;
+
+impl Storage {
+    /// `recordQuestion`: the record and whether this call created it.
+    pub fn record_question(
+        &self,
+        question: &NewQuestion,
+    ) -> Result<(QuestionRecord, bool), StorageError> {
+        self.with("record question", |conn| {
+            transaction(conn, false, || record_question_in(conn, question))
+        })
+    }
+
+    /// `askQuestion`: a thread session's question, recorded with what it
+    /// changes in one transaction: handed to the coordinator when asked so,
+    /// and, once created, the open questions earlier sessions of its thread
+    /// left on its chain withdrawn; an open question asked again moves to
+    /// the asking session.
+    pub fn ask_question(
+        &self,
+        question: &NewQuestion,
+        coordinator: bool,
+        plan: bool,
+    ) -> Result<(QuestionRecord, bool), StorageError> {
+        self.with("ask question", |conn| {
+            transaction(conn, false, || {
+                let (mut record, created) = record_question_in(conn, question)?;
+                if created && plan {
+                    execute(
+                        conn,
+                        "UPDATE questions SET plan = 1 WHERE id = ?",
+                        params![record.id],
+                    )?;
+                }
+                let reopened = !created
+                    && record.status == QuestionStatus::Withdrawn
+                    && execute(
+                        conn,
+                        "UPDATE questions SET status = 'open', session_id = ?, coordinator = ?, answer_key = NULL, answer_text = NULL, answered_at = NULL, delivered_at = NULL, escalated_at = NULL, reminded_at = NULL, escalation = NULL, recommended = NULL, recommended_text = NULL, answered_by = NULL, decider_at = NULL, tick = NULL, opened = opened + 1 WHERE id = ? AND status = 'withdrawn'",
+                        params![question.session_id, coordinator, record.id],
+                    )? == 1;
+                if !created && !reopened {
+                    execute(
+                        conn,
+                        "UPDATE questions SET session_id = ? WHERE id = ? AND status = 'open'",
+                        params![question.session_id, record.id],
+                    )?;
+                    return Ok((record, false));
+                }
+                if reopened {
+                    record.status = QuestionStatus::Open;
+                    record.answer = None;
+                    record.coordinator = coordinator;
+                    record.escalated_at = None;
+                    record.escalation = None;
+                    record.recommended = None;
+                    record.recommended_text = None;
+                    record.answered_by = None;
+                    record.decider_at = None;
+                    record.opened += 1;
+                    journal::journal_in(
+                        conn,
+                        "question",
+                        match &question.from {
+                            QuestionFrom::Thread(thread) => Some(thread.as_str()),
+                            QuestionFrom::Agent(_) => None,
+                        },
+                        &record.id,
+                        &format!("asked again {} ({})", question.chain, record.opened),
+                    )?;
+                    // The reopened question is notified again.
+                    execute(
+                        conn,
+                        "DELETE FROM interruptions WHERE key = ?",
+                        params![format!("question:{}", record.id)],
+                    )?;
+                }
+                if coordinator {
+                    execute(
+                        conn,
+                        "UPDATE questions SET coordinator = 1 WHERE id = ?",
+                        params![record.id],
+                    )?;
+                }
+                record.coordinator = coordinator;
+                if let QuestionFrom::Thread(thread) = &question.from {
+                    execute(
+                        conn,
+                        "UPDATE questions SET status = 'withdrawn' WHERE from_thread = ? AND chain = ? AND status = 'open' AND session_id IS NOT ?",
+                        params![thread, question.chain, question.session_id],
+                    )?;
+                }
+                if reopened {
+                    return Ok((record, false));
+                }
+                Ok((record, true))
+            })
+        })
+    }
+
+    pub fn question(&self, id: &str) -> Result<Option<QuestionRecord>, StorageError> {
+        self.with("read question", |conn| {
+            query_one(
+                conn,
+                "SELECT * FROM questions WHERE id = ?",
+                params![id],
+                question_row,
+            )
+        })
+    }
+
+    pub(crate) fn linear_question_approved(
+        &self,
+        project: &str,
+        chain: &str,
+        digest: &str,
+    ) -> Result<bool, StorageError> {
+        self.with("read Linear approval", |conn| {
+            Ok(query_value::<i64>(conn,
+                "SELECT 1 FROM questions WHERE from_agent IS NOT NULL AND project = ? AND chain = ? AND digest = ? AND session_id IS NULL AND status = 'answered' AND answer_key = 'go' AND answered_by = 'owner'",
+                params![project, chain, digest],
+            )?.is_some())
+        })
+    }
+
+    pub fn question_chain(&self, id: &str) -> Result<Option<String>, StorageError> {
+        self.with("read question chain", |conn| {
+            query_value(
+                conn,
+                "SELECT chain FROM questions WHERE id = ?",
+                params![id],
+            )
+        })
+    }
+
+    pub fn answer_question(&self, id: &str, answer: &QuestionAnswer) -> Result<bool, StorageError> {
+        self.with("answer question", |conn| answer_in(conn, id, answer, None))
+    }
+
+    pub fn answer_question_by(
+        &self,
+        id: &str,
+        answer: &QuestionAnswer,
+        by: &str,
+    ) -> Result<bool, StorageError> {
+        self.with("answer question", |conn| {
+            answer_in(conn, id, answer, Some(by))
+        })
+    }
+
+    pub fn withdraw_question(&self, id: &str) -> Result<bool, StorageError> {
+        self.with("withdraw question", |conn| {
+            Ok(execute(
+                conn,
+                "UPDATE questions SET status = 'withdrawn' WHERE id = ? AND status = 'open'",
+                params![id],
+            )? == 1)
+        })
+    }
+
+    pub fn plan_answered(&self, thread: &str) -> Result<bool, StorageError> {
+        self.with("read plan answered", |conn| {
+            exists(
+                conn,
+                "SELECT 1 FROM questions WHERE from_thread = ? AND plan = 1 AND status = 'answered' AND answered_by = 'owner'",
+                params![thread],
+            )
+        })
+    }
+
+    pub fn is_plan_question(&self, id: &str) -> Result<bool, StorageError> {
+        self.with("read plan question", |conn| {
+            Ok(
+                query_value::<i64>(conn, "SELECT plan FROM questions WHERE id = ?", params![id])?
+                    .is_some_and(|plan| plan != 0),
+            )
+        })
+    }
+
+    /// Hands an open question to the owner with its rephrasing and the
+    /// recommended option key; whether it changed.
+    pub fn escalate_question(
+        &self,
+        id: &str,
+        text: &str,
+        recommended: Option<&str>,
+        at: &str,
+    ) -> Result<bool, StorageError> {
+        self.escalate_question_with_recommendation(id, text, recommended, None, at)
+    }
+
+    /// Hands a question to the owner with an option key or a free-text recommendation.
+    pub fn escalate_question_with_recommendation(
+        &self,
+        id: &str,
+        text: &str,
+        recommended: Option<&str>,
+        recommended_text: Option<&str>,
+        at: &str,
+    ) -> Result<bool, StorageError> {
+        self.with("escalate question", |conn| {
+            escalate_in(conn, id, text, recommended, recommended_text, at)
+        })
+    }
+
+    /// The open questions the decider has not seen, oldest first.
+    pub fn decider_questions(&self, limit: i64) -> Result<Vec<QuestionRecord>, StorageError> {
+        self.with("read decider questions", |conn| {
+            query_all(
+                conn,
+                concat!(
+                    "SELECT * FROM questions WHERE status = 'open' AND (coordinator = 0 OR EXISTS (SELECT 1 FROM threads w WHERE w.id = questions.from_thread AND w.parent IS NOT NULL AND NOT ",
+                    open_coordinator!("w"),
+                    ")) AND escalated_at IS NULL AND decider_at IS NULL ORDER BY created_at, rowid LIMIT ?"
+                ),
+                params![limit],
+                question_row,
+            )
+        })
+    }
+
+    /// The pending or unknown proposals the decider has not seen, oldest first.
+    pub fn decider_proposals(&self, limit: i64) -> Result<Vec<ProposalRecord>, StorageError> {
+        self.with("read decider proposals", |conn| {
+            query_all(
+                conn,
+                "SELECT * FROM proposals WHERE status IN ('pending', 'unknown') AND decider_at IS NULL ORDER BY created_at, rowid LIMIT ?",
+                params![limit],
+                proposal_row,
+            )
+        })
+    }
+
+    pub fn mark_decider(
+        &self,
+        question_ids: &[String],
+        proposal_ids: &[String],
+        thread_ids: &[String],
+        at: &str,
+    ) -> Result<(), StorageError> {
+        self.with("mark decider items", |conn| {
+            transaction(conn, false, || {
+                for id in question_ids {
+                    execute(
+                        conn,
+                        "UPDATE questions SET decider_at = ? WHERE id = ?",
+                        params![at, id],
+                    )?;
+                }
+                for id in proposal_ids {
+                    execute(
+                        conn,
+                        "UPDATE proposals SET decider_at = ? WHERE id = ?",
+                        params![at, id],
+                    )?;
+                }
+                for id in thread_ids {
+                    execute(
+                        conn,
+                        "UPDATE threads SET decider_at = ? WHERE id = ?",
+                        params![at, id],
+                    )?;
+                }
+                Ok(())
+            })
+        })
+    }
+
+    pub fn escalated_questions(&self) -> Result<Vec<QuestionRecord>, StorageError> {
+        self.with("read escalated questions", |conn| {
+            query_all(
+                conn,
+                "SELECT * FROM questions WHERE status = 'open' AND escalated_at IS NOT NULL ORDER BY created_at, rowid",
+                [],
+                question_row,
+            )
+        })
+    }
+
+    /// Marks each open plan question escalated at or before `escalated_before` and
+    /// not yet reminded as reminded at `at`; the ids it marked. Once per question.
+    pub fn remind_plan_questions(
+        &self,
+        escalated_before: &str,
+        at: &str,
+    ) -> Result<Vec<String>, StorageError> {
+        self.with("remind plan questions", |conn| {
+            transaction(conn, false, || {
+                let ids: Vec<String> = query_all(
+                    conn,
+                    "SELECT id FROM questions WHERE status = 'open' AND plan = 1 AND escalated_at IS NOT NULL AND escalated_at <= ? AND reminded_at IS NULL ORDER BY created_at, rowid",
+                    params![escalated_before],
+                    |row| row.get(0),
+                )?;
+                for id in &ids {
+                    execute(
+                        conn,
+                        "UPDATE questions SET reminded_at = ? WHERE id = ?",
+                        params![at, id],
+                    )?;
+                }
+                Ok(ids)
+            })
+        })
+    }
+
+    /// The open questions reminded at or after `since`.
+    pub fn reminded_questions(&self, since: &str) -> Result<Vec<QuestionRecord>, StorageError> {
+        self.with("read reminded questions", |conn| {
+            query_all(
+                conn,
+                "SELECT * FROM questions WHERE status = 'open' AND reminded_at >= ? ORDER BY reminded_at, rowid",
+                params![since],
+                question_row,
+            )
+        })
+    }
+
+    pub fn waiting_questions(
+        &self,
+        since: &str,
+        before: &str,
+    ) -> Result<Vec<QuestionRecord>, StorageError> {
+        self.with("read waiting questions", |conn| {
+            query_all(
+                conn,
+                concat!(
+                    "SELECT * FROM questions WHERE status = 'open' AND escalated_at IS NULL AND (coordinator = 0 OR EXISTS (SELECT 1 FROM threads w WHERE w.id = questions.from_thread AND w.parent IS NOT NULL AND NOT ",
+                    open_coordinator!("w"),
+                    ")) AND created_at <= ? AND created_at >= ? ORDER BY created_at, rowid"
+                ),
+                params![before, since],
+                question_row,
+            )
+        })
+    }
+
+    pub fn owner_proposals(&self) -> Result<Vec<ProposalRecord>, StorageError> {
+        self.with("read owner proposals", |conn| {
+            query_all(
+                conn,
+                "SELECT * FROM proposals WHERE status IN ('pending', 'unknown') AND decider_at IS NOT NULL ORDER BY created_at, rowid",
+                [],
+                proposal_row,
+            )
+        })
+    }
+
+    /// The decisions since `since` the owner did not make, oldest first.
+    pub fn decided_since(&self, since: &str) -> Result<Vec<Decided>, StorageError> {
+        self.with("read decided", |conn| {
+            let questions = query_all(
+                conn,
+                "SELECT * FROM questions WHERE status = 'answered' AND answered_at > ? AND answered_by IS NOT NULL AND answered_by != 'owner'",
+                params![since],
+                question_row,
+            )?;
+            let mut decided: Vec<Decided> = questions
+                .into_iter()
+                .filter_map(|question| {
+                    let answer = question.answer?;
+                    let label = answer.key.as_ref().and_then(|key| {
+                        question
+                            .options
+                            .iter()
+                            .find(|option| &option.key == key)
+                            .map(|option| option.label.clone())
+                    });
+                    let note = label.as_ref().and(answer.text.clone());
+                    let from = match &question.from {
+                        QuestionFrom::Agent(name) | QuestionFrom::Thread(name) => name.clone(),
+                    };
+                    Some(Decided {
+                        at: answer.at,
+                        by: question.answered_by?,
+                        what: question.text,
+                        answer: label.or(answer.text).or(answer.key).unwrap_or_default(),
+                        kind: "question".to_string(),
+                        project: question.project,
+                        from: Some(from),
+                        note,
+                    })
+                })
+                .collect();
+            decided.extend(query_all(
+                conn,
+                "SELECT decided_at AS at, decided_via AS by, summary AS what, status AS answer, project, agent, note FROM proposals WHERE decided_at > ? AND decided_via IS NOT NULL AND decided_via NOT IN ('board', 'cli', 'slack') UNION ALL SELECT settled_at, settled_via, summary, status, project, agent, note FROM proposals WHERE settled_at > ? AND settled_via IS NOT NULL AND settled_via NOT IN ('board', 'cli', 'slack')",
+                params![since, since],
+                |row| {
+                    Ok(Decided {
+                        at: row.get("at")?,
+                        by: row.get("by")?,
+                        what: row.get("what")?,
+                        answer: row.get("answer")?,
+                        kind: "proposal".to_string(),
+                        project: row.get("project")?,
+                        from: Some(row.get("agent")?),
+                        note: row.get("note")?,
+                    })
+                },
+            )?);
+            decided.sort_by(|a, b| a.at.cmp(&b.at));
+            Ok(decided)
+        })
+    }
+
+    pub fn open_questions(
+        &self,
+        project: Option<&str>,
+        limit: i64,
+    ) -> Result<Vec<QuestionRecord>, StorageError> {
+        self.with("read open questions", |conn| match project {
+            None => query_all(
+                conn,
+                "SELECT * FROM questions WHERE status = 'open' ORDER BY created_at DESC, rowid DESC LIMIT ?",
+                params![limit],
+                question_row,
+            ),
+            Some(project) => query_all(
+                conn,
+                "SELECT * FROM questions WHERE status = 'open' AND project = ? ORDER BY created_at DESC, rowid DESC LIMIT ?",
+                params![project, limit],
+                question_row,
+            ),
+        })
+    }
+
+    pub fn open_question_count(&self, project: Option<&str>) -> Result<i64, StorageError> {
+        self.with("count open questions", |conn| {
+            Ok(conn.query_row(
+                "SELECT count(*) FROM questions WHERE status = 'open' AND (?1 IS NULL OR project = ?1)",
+                params![project],
+                |row| row.get(0),
+            )?)
+        })
+    }
+
+    pub fn questions_from(
+        &self,
+        agent: &str,
+        limit: i64,
+    ) -> Result<Vec<QuestionRecord>, StorageError> {
+        self.with("read questions from agent", |conn| {
+            query_all(
+                conn,
+                "SELECT * FROM questions WHERE from_agent = ? ORDER BY created_at DESC, rowid DESC LIMIT ?",
+                params![agent, limit],
+                question_row,
+            )
+        })
+    }
+
+    pub fn recent_questions_from(
+        &self,
+        agent: &str,
+        since: &str,
+        limit: i64,
+    ) -> Result<Vec<QuestionRecord>, StorageError> {
+        self.with("read recent questions from agent", |conn| {
+            query_all(
+                conn,
+                "SELECT * FROM questions WHERE from_agent = ?1 \
+                 AND (status = 'open' OR COALESCE(answered_at, created_at) > ?2) \
+                 ORDER BY CASE WHEN status = 'open' THEN 0 ELSE 1 END, \
+                          CASE WHEN status = 'open' THEN created_at \
+                               ELSE COALESCE(answered_at, created_at) END DESC, \
+                          rowid DESC \
+                 LIMIT ?3",
+                params![agent, since, limit],
+                question_row,
+            )
+        })
+    }
+
+    pub fn questions_from_thread(
+        &self,
+        thread: &str,
+        limit: i64,
+    ) -> Result<Vec<QuestionRecord>, StorageError> {
+        self.with("read questions from thread", |conn| {
+            query_all(
+                conn,
+                concat!(
+                    "SELECT * FROM questions WHERE from_thread = ? AND ",
+                    thread_chain!(),
+                    " ORDER BY created_at DESC, rowid DESC LIMIT ?"
+                ),
+                params![thread, limit],
+                question_row,
+            )
+        })
+    }
+
+    /// Thread-scoped `self.questions` reader: open questions always sort ahead
+    /// of recently answered ones so the 20-item cap never evicts an open one.
+    pub fn recent_questions_from_thread(
+        &self,
+        thread: &str,
+        since: &str,
+        limit: i64,
+    ) -> Result<Vec<QuestionRecord>, StorageError> {
+        self.with("read recent questions from thread", |conn| {
+            query_all(
+                conn,
+                concat!(
+                    "SELECT * FROM questions WHERE from_thread = ?1 AND ",
+                    thread_chain!(),
+                    " AND (status = 'open' OR COALESCE(answered_at, created_at) > ?2) ",
+                    "ORDER BY CASE WHEN status = 'open' THEN 0 ELSE 1 END, ",
+                    "CASE WHEN status = 'open' THEN created_at ELSE COALESCE(answered_at, created_at) END DESC, ",
+                    "rowid DESC ",
+                    "LIMIT ?3"
+                ),
+                params![thread, since, limit],
+                question_row,
+            )
+        })
+    }
+
+    /// The owner-facing projection gives an escalated question priority even
+    /// when it falls outside the global questions page.
+    pub fn board_thread_question(
+        &self,
+        thread: &str,
+    ) -> Result<Option<QuestionRecord>, StorageError> {
+        self.with("read recipient of thread question", |conn| {
+            query_one(conn, concat!(
+                "SELECT * FROM questions WHERE from_thread=? AND status='open' AND ",
+                thread_chain!(),
+                " ORDER BY (escalated_at IS NOT NULL) DESC, coordinator DESC, created_at, rowid LIMIT 1"
+            ), params![thread],question_row)
+        })
+    }
+
+    /// The open question a thread raised in one chain, if any.
+    pub fn open_thread_question_in(
+        &self,
+        thread: &str,
+        chain: &str,
+    ) -> Result<Option<String>, StorageError> {
+        self.with("read open thread question", |conn| {
+            query_value(
+                conn,
+                "SELECT id FROM questions WHERE from_thread = ? AND chain = ? AND status = 'open' ORDER BY created_at, rowid LIMIT 1",
+                params![thread, chain],
+            )
+        })
+    }
+
+    pub fn open_thread_question(&self, thread: &str) -> Result<Option<String>, StorageError> {
+        self.with("read open thread question", |conn| {
+            query_value(
+                conn,
+                concat!(
+                    "SELECT id FROM questions WHERE from_thread = ? AND status = 'open' AND ",
+                    thread_chain!(),
+                    " ORDER BY coordinator DESC, created_at, rowid LIMIT 1"
+                ),
+                params![thread],
+            )
+        })
+    }
+
+    /// `undeliveredAnswers`: `(thread, question)` pairs.
+    pub fn undelivered_answers(&self) -> Result<Vec<(String, QuestionRecord)>, StorageError> {
+        self.with("read undelivered answers", |conn| {
+            query_all(
+                conn,
+                concat!(
+                    "SELECT questions.*, from_thread AS thread FROM questions JOIN threads ON threads.id = questions.from_thread WHERE threads.state IN ('working', 'blocked', 'sleeping') AND questions.status = 'answered' AND questions.delivered_at IS NULL AND ",
+                    thread_chain!(questions),
+                    " ORDER BY questions.answered_at, questions.rowid LIMIT 100"
+                ),
+                [],
+                |row| Ok((row.get("thread")?, question_row(row)?)),
+            )
+        })
+    }
+
+    pub fn workers_question(&self, thread: &str) -> Result<bool, StorageError> {
+        self.with("read workers question", |conn| {
+            exists(
+                conn,
+                "SELECT 1 FROM questions JOIN threads ON threads.id = questions.from_thread WHERE threads.parent = ? AND questions.status = 'open' AND questions.coordinator = 1",
+                params![thread],
+            )
+        })
+    }
+
+    pub fn waiting_answer(&self, thread: &str) -> Result<bool, StorageError> {
+        self.with("read waiting answer", |conn| {
+            exists(
+                conn,
+                concat!(
+                    "SELECT 1 FROM questions WHERE from_thread = ? AND status = 'answered' AND delivered_at IS NULL AND ",
+                    thread_chain!()
+                ),
+                params![thread],
+            )
+        })
+    }
+
+    pub fn delivered(&self, id: &str) -> Result<bool, StorageError> {
+        self.with("read answer delivered", |conn| {
+            exists(
+                conn,
+                "SELECT 1 FROM questions WHERE id = ? AND delivered_at IS NOT NULL",
+                params![id],
+            )
+        })
+    }
+
+    pub fn mark_delivered(&self, id: &str) -> Result<(), StorageError> {
+        self.with("mark answer delivered", |conn| {
+            execute(
+                conn,
+                "UPDATE questions SET delivered_at = ? WHERE id = ? AND delivered_at IS NULL",
+                params![now(), id],
+            )?;
+            Ok(())
+        })
+    }
+
+    pub fn latest_question(
+        &self,
+        from: &QuestionFrom,
+        chain: &str,
+    ) -> Result<Option<QuestionRecord>, StorageError> {
+        self.with("read latest question", |conn| match from {
+            QuestionFrom::Agent(agent) => query_one(
+                conn,
+                "SELECT * FROM questions WHERE from_agent = ? AND chain = ? ORDER BY created_at DESC, rowid DESC LIMIT 1",
+                params![agent, chain],
+                question_row,
+            ),
+            QuestionFrom::Thread(thread) => query_one(
+                conn,
+                "SELECT * FROM questions WHERE from_thread = ? AND chain = ? ORDER BY created_at DESC, rowid DESC LIMIT 1",
+                params![thread, chain],
+                question_row,
+            ),
+        })
+    }
+
+    pub fn pane_questions(&self, created_before: &str) -> Result<Vec<PaneQuestion>, StorageError> {
+        self.with("read pane questions", |conn| {
+            query_all(
+                conn,
+                "SELECT q.* FROM questions q JOIN sessions s ON s.id = q.session_id WHERE q.status = 'open' AND s.kind = 'pane' AND q.created_at <= ? ORDER BY q.created_at, q.rowid",
+                params![created_before],
+                |row| {
+                    Ok(PaneQuestion {
+                        question: question_row(row)?,
+                        session_id: row.get("session_id")?,
+                    })
+                },
+            )
+        })
+    }
+
+    pub fn sessionless_questions(
+        &self,
+        created_before: &str,
+    ) -> Result<Vec<QuestionRecord>, StorageError> {
+        self.with("read session-less questions", |conn| {
+            query_all(
+                conn,
+                "SELECT * FROM questions WHERE status = 'open' AND session_id IS NULL AND created_at <= ? ORDER BY created_at, rowid",
+                params![created_before],
+                question_row,
+            )
+        })
+    }
+}

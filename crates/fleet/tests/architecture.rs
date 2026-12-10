@@ -445,7 +445,9 @@ fn journaled_writes(root: &Path, dir: &Path, found: &mut Vec<String>) {
             .unwrap_or_else(|error| panic!("read {}: {error}", path.display()));
         let skipped = source
             .find("pub const SCHEMA_VERSION")
-            .filter(|_| path.ends_with("storage/db.rs"))
+            .filter(|_| {
+                path.ends_with("storage/db.rs") || path.ends_with("storage/db/migrations.rs")
+            })
             .unwrap_or(0);
         let relative = path.strip_prefix(root).expect("under root");
         let relative = relative.to_str().expect("UTF-8 path");
@@ -468,19 +470,19 @@ fn journaled_writes(root: &Path, dir: &Path, found: &mut Vec<String>) {
 /// Writes that carry a `journal_in` hook, in the function named.
 const JOURNAL_HOOKED: &[&str] = &[
     "storage/ahead.rs::record_ahead::source_events",
-    "storage/db.rs::advance_schedule::ticks",
-    "storage/db.rs::admit_event_tick::ticks",
-    "storage/db.rs::begin_labeled_session::sessions",
-    "storage/db.rs::end_session::sessions",
-    "storage/db.rs::end_tick::ticks",
-    "storage/db.rs::finish_wake::ci_steps",
+    "storage/db/ticks.rs::advance_schedule::ticks",
+    "storage/db/events.rs::admit_event_tick::ticks",
+    "storage/db/runs_sessions.rs::begin_labeled_session::sessions",
+    "storage/db/runs_sessions.rs::end_session::sessions",
+    "storage/db/ticks.rs::end_tick::ticks",
+    "storage/db/wakes.rs::finish_wake::ci_steps",
     "storage/db.rs::hand_over_in::wakes",
     "storage/db.rs::record_question_in::questions",
-    "storage/db.rs::ask_question::questions",
+    "storage/db/questions.rs::ask_question::questions",
     "storage/db.rs::answer_in::questions",
-    "storage/db.rs::record_wakes::wakes",
-    "storage/db.rs::sleep_interrupted::wakes",
-    "storage/db.rs::drop_wake::wakes",
+    "storage/db/wakes.rs::record_wakes::wakes",
+    "storage/db/wakes.rs::sleep_interrupted::wakes",
+    "storage/db/wakes.rs::drop_wake::wakes",
     "storage/db/ci_recovery.rs::push_step::ci_steps",
     "storage/db/relays.rs::put_relay_in::relays",
     "storage/db/relays.rs::create_relay::relays",
@@ -491,28 +493,28 @@ const JOURNAL_HOOKED: &[&str] = &[
 /// re-dates, delivery stamps, state or column updates that no event reads, and
 /// the question inserts that `record_question_in` journals itself.
 const JOURNAL_EXEMPT: &[&str] = &[
-    "storage/db.rs::admit_event_tick::questions",
-    "storage/db.rs::claim_session_runtime::sessions",
-    "storage/db.rs::clear_handoff_ask::sessions",
+    "storage/db/events.rs::admit_event_tick::questions",
+    "storage/db/runs_sessions.rs::claim_session_runtime::sessions",
+    "storage/db/runs_sessions.rs::clear_handoff_ask::sessions",
     "storage/db.rs::escalate_in::questions",
-    "storage/db.rs::finish_wake::questions",
-    "storage/db.rs::finish_wake::wakes",
-    "storage/db.rs::mark_decider::questions",
-    "storage/db.rs::mark_delivered::questions",
-    "storage/db.rs::prune::questions",
-    "storage/db.rs::prune::sessions",
-    "storage/db.rs::prune::ticks",
-    "storage/db.rs::remind_plan_questions::questions",
-    "storage/db.rs::resolve_thread::questions",
-    "storage/db.rs::set_handoff_ask::sessions",
-    "storage/db.rs::set_session_args::sessions",
-    "storage/db.rs::set_session_ask::sessions",
-    "storage/db.rs::set_session_pane::sessions",
-    "storage/db.rs::set_session_process::sessions",
-    "storage/db.rs::stamp_wake_head::wakes",
-    "storage/db.rs::touch_wake::wakes",
-    "storage/db.rs::wake_session::wakes",
-    "storage/db.rs::withdraw_question::questions",
+    "storage/db/wakes.rs::finish_wake::questions",
+    "storage/db/wakes.rs::finish_wake::wakes",
+    "storage/db/questions.rs::mark_decider::questions",
+    "storage/db/questions.rs::mark_delivered::questions",
+    "storage/db/threads.rs::prune::questions",
+    "storage/db/threads.rs::prune::sessions",
+    "storage/db/threads.rs::prune::ticks",
+    "storage/db/questions.rs::remind_plan_questions::questions",
+    "storage/db/threads.rs::resolve_thread::questions",
+    "storage/db/runs_sessions.rs::set_handoff_ask::sessions",
+    "storage/db/runs_sessions.rs::set_session_args::sessions",
+    "storage/db/runs_sessions.rs::set_session_ask::sessions",
+    "storage/db/runs_sessions.rs::set_session_pane::sessions",
+    "storage/db/runs_sessions.rs::set_session_process::sessions",
+    "storage/db/wakes.rs::stamp_wake_head::wakes",
+    "storage/db/wakes.rs::touch_wake::wakes",
+    "storage/db/wakes.rs::wake_session::wakes",
+    "storage/db/questions.rs::withdraw_question::questions",
     "storage/db/relays.rs::ask_owner::questions",
     "storage/db/relays.rs::relay_author::relays",
     "storage/db/relays.rs::relay_verdict::relays",

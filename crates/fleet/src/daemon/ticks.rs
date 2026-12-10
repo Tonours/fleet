@@ -770,10 +770,12 @@ impl Ticks {
                 continue;
             }
             let Some(agent) = self.agent(&tick.tick.agent).cloned() else {
-                // An event tick of a removed agent has no one to wait for: end
-                // it so its PR events stop reading as a specialist tick in
-                // flight. A scheduled tick stays open for the agent's return.
-                if tick.tick.trigger == "events" {
+                // An event tick of a removed agent has no one to wait for: free
+                // its unclaimed PR events for the agent's next tick, then end
+                // it so they stop reading as a specialist tick in flight. A
+                // scheduled tick stays open for the agent's return.
+                if tick.tick.trigger == EVENT_TRIGGER {
+                    self.storage.release_tick_events(&id)?;
                     self.record(&tick, TickOutcome::Error, None, "agent is not configured")?;
                     continue;
                 }

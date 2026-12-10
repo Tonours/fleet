@@ -94,6 +94,7 @@ const PARAMS: [&str; 16] = [
     "queue",
     "done",
 ];
+const UNREADABLE_SIZE_KEY: &str = "size unreadable: ";
 const QUEUE_NAME: &str = "queue must be a letter or digit, then up to 63 of [A-Za-z0-9._-]";
 const BRANCH_CHARS: usize = 50;
 /// Most open workers one coordinator thread has. A specialist has no cap.
@@ -701,6 +702,21 @@ fn trim_end_js(text: &str) -> &str {
 
 fn short(error: &str) -> String {
     slice_units(js_trim(error), ERROR_CHARS)
+}
+
+/// Drops the digits after each `task ` (the runtime task id, new on every
+/// read) and keeps every other number, so distinct causes stay distinct.
+fn without_task_ids(message: &str) -> String {
+    const MARK: &str = "task ";
+    let mut out = String::with_capacity(message.len());
+    let mut rest = message;
+    while let Some(at) = rest.find(MARK) {
+        let end = at + MARK.len();
+        out.push_str(&rest[..end]);
+        rest = rest[end..].trim_start_matches(|c: char| c.is_ascii_digit());
+    }
+    out.push_str(rest);
+    out
 }
 
 fn why(error: &str) -> String {
@@ -3798,6 +3814,18 @@ impl Threads {
         }
     }
 
+    /// A successful size read ends an unreadable-size streak, so the same
+    /// cause logs again if it returns. Other rotation lines keep their dedup.
+    fn forget_unreadable_size(&self, id: &str) {
+        let mut logs = self.rotate_logs.borrow_mut();
+        if logs
+            .get(id)
+            .is_some_and(|seen| seen.starts_with(UNREADABLE_SIZE_KEY))
+        {
+            logs.remove(id);
+        }
+    }
+
     fn rotate_log(&self, id: &str, line: &str) {
         self.once(&self.rotate_logs, id, line, line);
     }
@@ -4495,20 +4523,19 @@ impl Threads {
             Err(error) if is_storage(&error) => return Err(error),
             Err(error) => {
                 if !self.halted() {
-                    // Task ids in a reader failure change per read: key on
-                    // the message without digits so one cause logs once.
                     let message = short(error.message());
-                    let cause: String = message.chars().filter(|c| !c.is_ascii_digit()).collect();
+                    let cause = without_task_ids(&message);
                     self.once(
                         &self.rotate_logs,
                         id,
-                        &format!("size unreadable: {cause}"),
+                        &format!("{UNREADABLE_SIZE_KEY}{cause}"),
                         &format!("thread {id}: context size unreadable: {message}"),
                     );
                 }
                 return Ok(());
             }
         };
+        self.forget_unreadable_size(id);
         let Some(size) = size else {
             return Ok(());
         };

@@ -109,6 +109,8 @@ Setup keeps existing configuration and agent files, so an upgrade leaves your `c
 
 When `[superagent.watchdog] enabled` is true, setup and every `activate` (so each `update`) then manage a second job, `com.tonours.fleet.watchdog`, after the daemon answers: its plist runs `<checkout>/bin/fleet watchdog` with `RunAtLoad`, `KeepAlive`, the same `FLEET_CONFIG_DIR` and `FLEET_DATA_DIR`, and its log in `~/Library/Logs/fleet/watchdog.log`. `setup` always restarts it, `activate` only when the plist changed, which a new snapshot does. When `enabled` is false, setup and activate unload the job and delete its plist when it exists, and `fleet: remove service` removes it too (a later `activate` does not bring it back while the daemon's plist is absent). Editing `enabled` in `fleet.toml` takes effect at the next setup or activate; until then a disabled watchdog exits and launchd restarts it about every 10 s. A job that fails to start is rolled back on its own (a job you loaded by hand from another plist is not restarted) and the command fails with `<launchctl error>; the watchdog job did not start; <outcome>`; the daemon keeps running and the next activation retries. A watchdog job you loaded by hand under the same label is replaced while it is enabled; remove its own plist copy so it does not return at login. The job is skipped under a `FLEET_SERVICE_LABEL` override. Its plist carries a `PATH` made of the configured binaries' folders and the system ones. On a linked checkout the plist path never changes, so `activate` leaves a running watchdog on the old build and only `setup` restarts it.
 
+The daily improvement job (`com.tonours.fleet-improvement`) is not managed by `fleet-service`: it is installed and updated by `scripts/daily-improvement/install.mjs` (`stage`, `npm ci --ignore-scripts`, `activate`), and removed with its `rollback` command. See [Daily improvement](daily-improvement.md).
+
 Run setup again when the plugin moves to a new folder or when you change `[binaries]` by hand. The plist pins both.
 
 The launch agent runs with launchd's `Interactive` process type. `fleet metrics`
@@ -147,7 +149,7 @@ Rehearse on a populated scratch copy of the previous schema with the previous ge
 
 ### Remove
 
-`fleet: remove service` (or `bin/fleet-service remove`) unloads the agent and deletes the plist. Configuration and data stay.
+`fleet: remove service` (or `bin/fleet-service remove`) unloads the agent and deletes the plist. Configuration and data stay. It does not touch the daily improvement job; remove that one with `node scripts/daily-improvement/install.mjs rollback --home <home>` ([Daily improvement](daily-improvement.md)).
 
 `FLEET_SERVICE_LABEL` replaces the label `com.tonours.fleet`, for tests and rehearsals only.
 

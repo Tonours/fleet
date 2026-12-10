@@ -578,10 +578,10 @@ impl Threads {
             Ask::Runs => (
                 format!("{CHAIN}runs:{}", next.runs),
                 format!(
-                    "Relay of thread {label}: the plan adversary ran {} times with no go. Answer pass to hand the READY plan over to profile {implement} without one, or stop to end the relay.",
+                    "Relay of thread {label}: the plan adversary ran {} times with no go. Answer pass to hand the READY plan over to profile {implement} without one, change with your text to amend it and give the adversary {RUN_CAP} new runs, or stop to end the relay.",
                     next.runs
                 ),
-                &["pass", "stop"][..],
+                &["pass", "change", "stop"][..],
             ),
             Ask::Failed => {
                 let (failures, cause) = self.adversary_failures(id);
@@ -605,7 +605,7 @@ impl Threads {
         // The planner writes the goal, so it comes last and is capped: it
         // cannot push the adversary's word out of the question.
         let mut text = decision;
-        if matches!(ask, Ask::Go | Ask::Contested) {
+        if matches!(ask, Ask::Go | Ask::Contested | Ask::Runs) {
             text.push_str(&format!("\n\nPlan adversary: profile {adversary}."));
             if let Some(last) = next.findings.as_deref().and_then(summary_of) {
                 text.push_str("\n\n");

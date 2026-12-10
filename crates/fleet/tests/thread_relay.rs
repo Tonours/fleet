@@ -808,6 +808,79 @@ fn spends_no_run_on_a_failed_adversary_and_asks_the_owner_with_the_cause() {
     });
 }
 
+/// Judges `n` distinct plans, each approved with findings, until the run cap
+/// is reached and the relay asks about it.
+async fn reach_the_run_cap(t: &T, id: &str) {
+    t.answers("Rollback missing at plan.rs:3.\n\nverdict: approve");
+    for n in 1..=7 {
+        t.write_plan(id, "READY", &format!("Login works, take {n}."));
+        for _ in 0..12 {
+            t.sweep().await;
+            let relay = t.relay(id);
+            if relay.phase == RelayPhase::Asking && relay.runs == n.min(6) {
+                break;
+            }
+        }
+    }
+}
+
+#[test]
+fn asks_the_last_findings_and_offers_change_at_the_run_cap() {
+    run(async {
+        let t = setup();
+        let id = t.relay_thread().await;
+        reach_the_run_cap(&t, &id).await;
+        assert_eq!(t.requests.borrow().len(), 6);
+        let relay = t.relay(&id);
+        assert_eq!(relay.phase, RelayPhase::Asking);
+        assert_eq!(relay.runs, 6);
+        let question = t.question(&id);
+        assert!(
+            question.text.contains("ran 6 times with no go"),
+            "{}",
+            question.text
+        );
+        assert!(
+            question.text.contains("\n\nRollback missing at plan.rs:3"),
+            "{}",
+            question.text
+        );
+        assert!(!question.text.contains("verdict:"), "{}", question.text);
+        assert_eq!(
+            question
+                .options
+                .iter()
+                .map(|o| o.key.as_str())
+                .collect::<Vec<_>>(),
+            ["pass", "change", "stop"]
+        );
+    });
+}
+
+#[test]
+fn amends_with_a_fresh_budget_on_change_at_the_run_cap() {
+    run(async {
+        let t = setup();
+        let id = t.relay_thread().await;
+        reach_the_run_cap(&t, &id).await;
+        assert_eq!(t.requests.borrow().len(), 6);
+        t.answer(&id, Some("change"), Some("Add the rollback."));
+        t.sweep().await;
+        let relay = t.relay(&id);
+        assert_eq!(relay.phase, RelayPhase::Amending);
+        assert_eq!(relay.runs, 0);
+        t.sweep().await;
+        let typed = t.last_typed();
+        assert!(typed.starts_with("Add the rollback."), "{typed}");
+        assert_eq!(t.relay(&id).phase, RelayPhase::Planning);
+        t.write_plan(&id, "READY", "Login works, with a rollback.");
+        t.sweep().await;
+        t.sweep().await;
+        assert_eq!(t.requests.borrow().len(), 7);
+        assert_eq!(t.relay(&id).runs, 1);
+    });
+}
+
 #[test]
 fn counts_only_consecutive_adversary_failures() {
     run(async {

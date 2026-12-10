@@ -3245,60 +3245,98 @@ impl Daemon {
                 }
             })
             .await;
-        let ticks = Rc::clone(&self.ticks);
-        let ticks_stopped = trace.spawn("ticks", async move { ticks.stop().await });
-        let callees = Rc::clone(&self.callees);
-        let callees_stopped = trace.spawn("callees", async move { callees.stop().await });
-        let effects = Rc::clone(&self.effects);
-        let effects_stopped = trace.spawn("effects", async move { effects.stop().await });
-        let interruptions = Rc::clone(&self.interruptions);
-        let interruptions_stopped =
-            trace.spawn("interruptions", async move { interruptions.stop().await });
-        let ladder = Rc::clone(&self.ladder);
-        let ladder_stopped = trace.spawn("ladder", async move { ladder.stop().await });
-        let routine_watch_stopped = self
-            .routine_watch
-            .clone()
-            .map(|watch| trace.spawn("routine watch", async move { watch.stop().await }));
-        let tokens = Rc::clone(&self.tokens);
-        let tokens_stopped = trace.spawn("tokens", async move { tokens.stop().await });
-        let exchanges = Rc::clone(&self.exchanges);
-        let exchange_stopped = trace.spawn("exchanges", async move {
-            for exchange in exchanges.iter() {
-                exchange.stop().await;
-            }
-        });
-        let briefs = Rc::clone(&self.briefs);
-        let briefs_stopped = trace.spawn("briefs", async move { briefs.stop().await });
-        let reviews_stopped = self
-            .review_loop
-            .clone()
-            .map(|reviews| trace.spawn("reviews", async move { reviews.stop().await }));
-        let linear_stopped = self
-            .linear
-            .clone()
-            .map(|linear| trace.spawn("linear", async move { linear.stop().await }));
-        let prs_stopped = self
-            .prs
-            .clone()
-            .map(|prs| trace.spawn("prs", async move { prs.stop().await }));
-        let slack_stopped = self
-            .slack
-            .clone()
-            .map(|slack| trace.spawn("slack", async move { slack.stop().await }));
-        let automations = Rc::clone(&self.automations);
-        let automations_stopped =
-            trace.spawn("automations", async move { automations.stop().await });
-        let event_router = Rc::clone(&self.event_router);
-        let router_stopped = trace.spawn("event router", async move { event_router.stop().await });
-        let ahead = Rc::clone(&self.ahead);
-        let ahead_stopped = trace.spawn("ahead", async move { ahead.stop().await });
-        let decider = Rc::clone(&self.decider);
-        let decider_stopped = trace.spawn("decider", async move { decider.stop().await });
-        let threads = Rc::clone(&self.threads);
-        let threads_stopped = trace.spawn("threads", async move { threads.stop().await });
-        let jobs = Rc::clone(&self.jobs);
-        let jobs_stopped = trace.spawn("jobs", async move { jobs.stop().await });
+        let steps = [
+            trace.begin(
+                "ticks",
+                Some(Rc::clone(&self.ticks)).map(|part| async move { part.stop().await }),
+            ),
+            trace.begin(
+                "callees",
+                Some(Rc::clone(&self.callees)).map(|part| async move { part.stop().await }),
+            ),
+            trace.begin(
+                "effects",
+                Some(Rc::clone(&self.effects)).map(|part| async move { part.stop().await }),
+            ),
+            trace.begin(
+                "interruptions",
+                Some(Rc::clone(&self.interruptions)).map(|part| async move { part.stop().await }),
+            ),
+            trace.begin(
+                "ladder",
+                Some(Rc::clone(&self.ladder)).map(|part| async move { part.stop().await }),
+            ),
+            trace.begin(
+                "routine watch",
+                self.routine_watch
+                    .clone()
+                    .map(|part| async move { part.stop().await }),
+            ),
+            trace.begin(
+                "tokens",
+                Some(Rc::clone(&self.tokens)).map(|part| async move { part.stop().await }),
+            ),
+            trace.begin(
+                "exchanges",
+                Some(Rc::clone(&self.exchanges)).map(|exchanges| async move {
+                    for exchange in exchanges.iter() {
+                        exchange.stop().await;
+                    }
+                }),
+            ),
+            trace.begin(
+                "briefs",
+                Some(Rc::clone(&self.briefs)).map(|part| async move { part.stop().await }),
+            ),
+            trace.begin(
+                "reviews",
+                self.review_loop
+                    .clone()
+                    .map(|part| async move { part.stop().await }),
+            ),
+            trace.begin(
+                "linear",
+                self.linear
+                    .clone()
+                    .map(|part| async move { part.stop().await }),
+            ),
+            trace.begin(
+                "prs",
+                self.prs
+                    .clone()
+                    .map(|part| async move { part.stop().await }),
+            ),
+            trace.begin(
+                "slack",
+                self.slack
+                    .clone()
+                    .map(|part| async move { part.stop().await }),
+            ),
+            trace.begin(
+                "automations",
+                Some(Rc::clone(&self.automations)).map(|part| async move { part.stop().await }),
+            ),
+            trace.begin(
+                "event router",
+                Some(Rc::clone(&self.event_router)).map(|part| async move { part.stop().await }),
+            ),
+            trace.begin(
+                "ahead",
+                Some(Rc::clone(&self.ahead)).map(|part| async move { part.stop().await }),
+            ),
+            trace.begin(
+                "decider",
+                Some(Rc::clone(&self.decider)).map(|part| async move { part.stop().await }),
+            ),
+            trace.begin(
+                "threads",
+                Some(Rc::clone(&self.threads)).map(|part| async move { part.stop().await }),
+            ),
+            trace.begin(
+                "jobs",
+                Some(Rc::clone(&self.jobs)).map(|part| async move { part.stop().await }),
+            ),
+        ];
         let entries: Vec<Rc<Running>> = self
             .core
             .running
@@ -3323,27 +3361,6 @@ impl Daemon {
                 }
             })
             .await;
-        let steps = [
-            ("ticks", Some(ticks_stopped)),
-            ("callees", Some(callees_stopped)),
-            ("effects", Some(effects_stopped)),
-            ("interruptions", Some(interruptions_stopped)),
-            ("ladder", Some(ladder_stopped)),
-            ("tokens", Some(tokens_stopped)),
-            ("exchanges", Some(exchange_stopped)),
-            ("briefs", Some(briefs_stopped)),
-            ("decider", Some(decider_stopped)),
-            ("event router", Some(router_stopped)),
-            ("automations", Some(automations_stopped)),
-            ("ahead", Some(ahead_stopped)),
-            ("reviews", reviews_stopped),
-            ("linear", linear_stopped),
-            ("prs", prs_stopped),
-            ("slack", slack_stopped),
-            ("routine watch", routine_watch_stopped),
-            ("threads", Some(threads_stopped)),
-            ("jobs", Some(jobs_stopped)),
-        ];
         for (name, stopped) in steps {
             if let Some(stopped) = stopped {
                 trace.step(name, stopped.wait()).await;

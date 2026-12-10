@@ -56,6 +56,16 @@ impl StopTrace {
         })
     }
 
+    /// Start `work` like `spawn` when the part exists, keeping its name for
+    /// the wait, so each stopped part is named once.
+    pub fn begin(
+        &self,
+        name: &'static str,
+        work: Option<impl Future<Output = ()> + 'static>,
+    ) -> (&'static str, Option<Done>) {
+        (name, work.map(|work| self.spawn(name, work)))
+    }
+
     /// Wait for `step`, giving up when the shared deadline passes. Returns
     /// whether it finished. A step reached after the deadline still gets `STEP_FLOOR`.
     pub async fn step(&self, name: &'static str, step: impl Future<Output = ()>) -> bool {
@@ -145,6 +155,29 @@ mod tests {
         assert_eq!(lines.len(), 1);
         assert!(lines[0].starts_with("stop: done in "));
         assert!(!lines[0].contains("abandoned"));
+    }
+
+    #[tokio::test]
+    async fn begin_starts_a_present_part_at_once_and_skips_a_missing_one() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let (trace, _) = trace(5000);
+                let started = Rc::new(std::cell::Cell::new(false));
+                let flag = Rc::clone(&started);
+                let (name, present) = trace.begin(
+                    "present",
+                    Some(async move {
+                        flag.set(true);
+                    }),
+                );
+                assert_eq!(name, "present");
+                assert!(started.get());
+                assert!(trace.step(name, present.expect("started").wait()).await);
+                let (name, missing) = trace.begin("missing", None::<std::future::Ready<()>>);
+                assert_eq!(name, "missing");
+                assert!(missing.is_none());
+            })
+            .await;
     }
 
     #[tokio::test]

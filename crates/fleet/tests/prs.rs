@@ -1893,6 +1893,51 @@ fn a_council_refuses_admission_without_its_review_snapshot() {
 }
 
 #[test]
+fn a_council_refuses_a_head_the_account_already_approved() {
+    run(async {
+        let rig = rig(&["o/r"]);
+        for (reviewer, commit, state, refused) in [
+            ("Me", HEAD, "APPROVED", true),
+            ("me", HEAD, "COMMENTED", false),
+            ("other", HEAD, "APPROVED", false),
+            (
+                "me",
+                "0000000000000000000000000000000000000000",
+                "APPROVED",
+                false,
+            ),
+        ] {
+            let reviews = json!([[{
+                "id": 9, "state": state, "commit_id": commit, "user": {"login": reviewer},
+            }]]);
+            rig.gh.set(&json!({ "routes": [
+                {
+                    "argv": ["pr", "view", "7", "--repo", "o/r", "--json", COUNCIL],
+                    "stdout": json!({
+                        "state": "OPEN", "author": {"login": "someone"}, "headRefName": "fix-7",
+                        "headRefOid": HEAD, "url": "https://github.com/o/r/pull/7",
+                    }).to_string(),
+                },
+                { "argv": ["api", "user", "--jq", ".login"], "stdout": "me\n" },
+                {
+                    "argv": ["api", "repos/o/r/pulls/7/reviews?per_page=100", "--paginate", "--slurp"],
+                    "stdout": reviews.to_string(),
+                },
+            ]}));
+            let result = rig.prs.council("o/r", 7, Some("ops")).await;
+            if refused {
+                assert_eq!(
+                    result.err(),
+                    Some("You already approved this PR at this head".to_string())
+                );
+            } else {
+                assert!(result.is_ok(), "{reviewer} {state}");
+            }
+        }
+    });
+}
+
+#[test]
 fn starts_a_council_review_as_a_discussion_pinned_to_the_head() {
     run(async {
         let rig = rig(&["o/r"]);

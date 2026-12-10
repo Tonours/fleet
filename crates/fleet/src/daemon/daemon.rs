@@ -1,4 +1,4 @@
-//! Wiring of every loop, the methods table and the daemon handle.
+//! Wiring of every loop, the `hello` manifest and the daemon handle; the methods are in `methods.rs`.
 //!
 //! Differences from the TS, all forced by the runtime:
 //! - the daemon runs on a `current_thread` runtime inside a `LocalSet`;

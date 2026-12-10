@@ -3889,6 +3889,13 @@ fn a_catch_up_runs_a_fresh_command_and_answers_a_stale_one() {
         let row = rig.storage.slack_inbox(DM, &stale).unwrap().unwrap();
         assert_eq!(row.state, SlackInboxState::Done);
         assert!(rig.storage.slack_inbox(DM, &fresh).unwrap().is_some());
+        let cleared: Vec<Value> = rig
+            .sent("reactions.remove")
+            .into_iter()
+            .filter(|body| body["name"] == "eyes")
+            .collect();
+        assert_eq!(cleared.len(), 1, "{cleared:?}");
+        assert_eq!(cleared[0]["timestamp"], json!(stale));
         assert_eq!(rig.sent("conversations.history").len(), 1);
         rig.slack.stop().await;
     });

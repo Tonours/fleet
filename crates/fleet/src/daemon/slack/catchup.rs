@@ -5,7 +5,7 @@
 //! already caught up, from running twice.
 use super::api::SlackError;
 use super::reaction::slack_ms;
-use super::{Accepted, Slack};
+use super::{Accepted, Request, Slack};
 use crate::storage::db::SlackInboxState;
 use serde_json::{Value, json};
 use std::rc::Rc;
@@ -116,6 +116,11 @@ impl Slack {
                     self.fatal(&error);
                     return;
                 }
+                self.enqueue(Request::Unreact {
+                    channel: channel.clone(),
+                    ts,
+                    name: "eyes",
+                });
                 self.reply_plain(&channel, &thread, LATE, None);
             }
         }

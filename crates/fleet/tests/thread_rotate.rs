@@ -1091,11 +1091,12 @@ fn abandons_the_rotation_for_a_question_asked_during_the_step_and_ignores_a_fail
     });
 }
 
-// it: logs an unreadable context size once per cause and keeps the thread running
+// it: logs an unreadable context size once per cause, keeps the thread running and logs a returning cause again
 #[test]
 fn logs_an_unreadable_context_size_once_per_cause_and_changes_nothing_else() {
     run(async {
         let t = setup();
+        assert_eq!(t.state(), ThreadState::Working);
         *t.size_error.borrow_mut() = Some(CallError::other("reader: task 7 panicked"));
         t.sweep().await;
         *t.size_error.borrow_mut() = Some(CallError::other("reader: task 9 panicked"));
@@ -1104,17 +1105,33 @@ fn logs_an_unreadable_context_size_once_per_cause_and_changes_nothing_else() {
             t.log(),
             vec!["thread t1: context size unreadable: reader: task 7 panicked"]
         );
-        assert!(t.texts().is_empty());
         *t.size_error.borrow_mut() = Some(CallError::other("disk full"));
+        t.sweep().await;
+        *t.size_error.borrow_mut() = Some(CallError::other("line 12 failed"));
+        t.sweep().await;
+        *t.size_error.borrow_mut() = Some(CallError::other("line 340 failed"));
         t.sweep().await;
         assert_eq!(
             t.log(),
             vec![
                 "thread t1: context size unreadable: reader: task 7 panicked",
                 "thread t1: context size unreadable: disk full",
+                "thread t1: context size unreadable: line 12 failed",
+                "thread t1: context size unreadable: line 340 failed",
             ]
         );
+        *t.size_error.borrow_mut() = None;
+        t.tokens.borrow_mut().0 = 1000;
+        t.sweep().await;
+        *t.size_error.borrow_mut() = Some(CallError::other("line 340 failed"));
+        t.sweep().await;
+        assert_eq!(t.log().len(), 5);
+        assert_eq!(
+            t.log().last().map(String::as_str),
+            Some("thread t1: context size unreadable: line 340 failed")
+        );
         assert!(t.texts().is_empty());
+        assert_eq!(t.state(), ThreadState::Working);
     });
 }
 

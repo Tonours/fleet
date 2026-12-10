@@ -2,6 +2,7 @@ use super::asks::thread_of_ref;
 use super::socket::{CallError, CallResult};
 use super::tasks::{Done, spawn_tracked};
 use super::threads::ID_CHARS;
+pub(crate) use crate::config::schema::valid_resource;
 use crate::ids::random_bytes;
 use crate::peer::native::{ProcessInfo, kill};
 use crate::storage::db::{NewWake, Storage, StorageError, ThreadState, WakeRuleName};
@@ -205,18 +206,6 @@ fn text_list(value: Option<&Value>, what: &str) -> CallResult<Vec<String>> {
             ))),
         })
         .collect()
-}
-
-/// A resource name: a letter or digit, then up to 63 of `[A-Za-z0-9._-]`.
-pub(crate) fn valid_resource(name: &str) -> bool {
-    name.len() <= 64
-        && name
-            .chars()
-            .next()
-            .is_some_and(|c| c.is_ascii_alphanumeric())
-        && name
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
 }
 
 fn open_error(error: &std::io::Error) -> CallError {

@@ -494,6 +494,7 @@ pub struct ProjectSpec {
     pub linear: Option<ProjectLinear>,
     pub setup: Option<String>,
     pub worktree: WorktreePolicy,
+    pub queue: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -742,6 +743,28 @@ fn string<'a>(ctx: &mut Ctx, value: Option<&'a Value>) -> Option<&'a str> {
             mismatch(ctx, "string", other);
             None
         }
+    }
+}
+
+/// A resource name: a letter or digit, then up to 63 of `[A-Za-z0-9._-]`.
+pub fn valid_resource(name: &str) -> bool {
+    name.len() <= 64
+        && name
+            .chars()
+            .next()
+            .is_some_and(|c| c.is_ascii_alphanumeric())
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+}
+
+fn queue_name(ctx: &mut Ctx, value: Option<&Value>) -> Option<String> {
+    let text = string(ctx, value)?;
+    if valid_resource(text) {
+        Some(text.to_string())
+    } else {
+        ctx.issue("must be a letter or digit, then up to 63 of [A-Za-z0-9._-]");
+        None
     }
 }
 
@@ -1421,6 +1444,7 @@ pub struct ProjectFrontmatter {
     pub linear: Option<ProjectLinear>,
     pub setup: Option<String>,
     pub worktree: WorktreePolicy,
+    pub queue: Option<String>,
 }
 
 pub fn parse_project_frontmatter(value: &Value) -> Result<ProjectFrontmatter, Vec<Issue>> {
@@ -1518,6 +1542,7 @@ fn project_frontmatter(ctx: &mut Ctx, value: &Value) -> Option<ProjectFrontmatte
     let can_ask = string_list(ctx, map, "canAsk", name_item);
     let linear = optional(ctx, map, "linear", project_linear);
     let setup = optional(ctx, map, "setup", non_empty);
+    let queue = optional(ctx, map, "queue", queue_name);
     let worktree = match map.get("worktree") {
         Some(value) => ctx.at("worktree", |ctx| worktree_policy(ctx, Some(value)))?,
         None => WorktreePolicy::default(),
@@ -1548,6 +1573,7 @@ fn project_frontmatter(ctx: &mut Ctx, value: &Value) -> Option<ProjectFrontmatte
             "linear",
             "setup",
             "worktree",
+            "queue",
         ],
     );
     Some(ProjectFrontmatter {
@@ -1583,6 +1609,11 @@ fn project_frontmatter(ctx: &mut Ctx, value: &Value) -> Option<ProjectFrontmatte
             None
         },
         worktree,
+        queue: if map.contains_key("queue") {
+            Some(queue?)
+        } else {
+            None
+        },
     })
 }
 

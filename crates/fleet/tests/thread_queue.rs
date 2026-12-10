@@ -59,6 +59,13 @@ async fn direct(env: &Env, caller: &Caller, slug: &str) -> Result<String, String
         .map_err(|error| error.message().to_string())
 }
 
+async fn routed(env: &Env, extra: &[(&str, Value)]) -> Result<Value, String> {
+    env.threads
+        .start_routed(&owner(), Some(&params(extra)))
+        .await
+        .map_err(|error| error.message().to_string())
+}
+
 fn item(env: &Env, id: &str) -> QueuedStart {
     env.storage
         .queue_item(id)
@@ -1098,6 +1105,66 @@ fn starts_a_queued_start_at_the_end_of_a_sweep() {
         assert_eq!(live(&env), 0);
         env.threads.sweep().await.expect("sweep");
         assert_eq!(state(&env, &id), QueuedStartState::Started);
+        assert_eq!(live(&env), 1);
+    });
+}
+
+#[test]
+fn routes_a_plain_start_of_a_project_with_a_queue_to_that_queue() {
+    run(async {
+        let env = setup(vec![project_with(|spec| spec.queue = Some("boxes".into()))]);
+        let reply = routed(&env, &[("slug", json!("a"))]).await.expect("queue");
+        assert_eq!(reply["queue"], json!("boxes"));
+        assert_eq!(
+            state(&env, reply["queued"].as_str().expect("id")),
+            QueuedStartState::Queued
+        );
+        assert_eq!(live(&env), 0);
+        let named = routed(&env, &[("slug", json!("b")), ("queue", json!("night"))])
+            .await
+            .expect("queue");
+        assert_eq!(named["queue"], json!("night"));
+        let on_pr = routed(&env, &[("slug", json!("c")), ("pr", json!(7))])
+            .await
+            .expect_err("a PR start goes straight to start");
+        assert!(!on_pr.contains("--queue"), "{on_pr}");
+        assert_eq!(env.storage.queue_waiting().expect("waiting").len(), 2);
+    });
+}
+
+#[test]
+fn routes_null_fields_as_absent_and_leaves_pr_repo_and_unknown_projects_to_start() {
+    run(async {
+        let env = setup(vec![project_with(|spec| spec.queue = Some("boxes".into()))]);
+        let nulls = routed(
+            &env,
+            &[
+                ("slug", json!("a")),
+                ("queue", Value::Null),
+                ("pr", Value::Null),
+            ],
+        )
+        .await
+        .expect("queue");
+        assert_eq!(nulls["queue"], json!("boxes"));
+        let pr_repo = routed(&env, &[("slug", json!("b")), ("prRepo", json!("o/r"))])
+            .await
+            .expect_err("prRepo goes straight to start");
+        assert!(!pr_repo.contains("--queue"), "{pr_repo}");
+        let unknown = routed(&env, &[("slug", json!("c")), ("project", json!("nope"))])
+            .await
+            .expect_err("unknown project");
+        assert!(unknown.contains("nope"), "{unknown}");
+        assert_eq!(env.storage.queue_waiting().expect("waiting").len(), 1);
+    });
+}
+
+#[test]
+fn starts_a_plain_start_of_a_project_without_a_queue_now() {
+    run(async {
+        let env = setup(vec![project()]);
+        let reply = routed(&env, &[("slug", json!("a"))]).await.expect("start");
+        assert_eq!(reply.get("queued"), None);
         assert_eq!(live(&env), 1);
     });
 }

@@ -396,6 +396,7 @@ fn load_project(
         linear: parsed.linear,
         setup: parsed.setup,
         worktree: parsed.worktree,
+        queue: parsed.queue,
     })
 }
 

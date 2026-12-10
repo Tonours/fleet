@@ -199,6 +199,7 @@ fn setup() -> T {
                 linear: None,
                 setup: None,
                 worktree: Default::default(),
+                queue: None,
             }]
             .into(),
         },

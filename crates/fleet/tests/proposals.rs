@@ -128,6 +128,7 @@ fn spec() -> FleetSpec {
             linear: None,
             setup: None,
             worktree: Default::default(),
+            queue: None,
         }]
         .into(),
     }

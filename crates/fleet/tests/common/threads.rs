@@ -130,6 +130,7 @@ pub fn project() -> ProjectSpec {
         linear: None,
         setup: None,
         worktree: Default::default(),
+        queue: None,
     }
 }
 

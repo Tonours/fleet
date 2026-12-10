@@ -313,6 +313,7 @@ fn spec(slug: &str, dir: &str, repos: Vec<String>, linear: Option<ProjectLinear>
         linear,
         setup: None,
         worktree: Default::default(),
+        queue: None,
     }
 }
 

@@ -570,6 +570,24 @@ fn keeps_an_existing_config_and_agent_file_byte_for_byte_and_writes_no_agent_whi
     });
 }
 
+// it: writes the starter agents when agents/ holds only a folder named like a Markdown file
+#[test]
+fn writes_the_starter_agents_when_agents_holds_only_a_folder_named_like_a_markdown_file() {
+    run(async {
+        let m = default_machine();
+        fs::create_dir_all(m.options.config_dir.join("agents/old.md")).expect("mkdir");
+        fs::write(m.options.config_dir.join("agents/.draft.md"), "x").expect("write");
+        setup(&m.options).await.expect("setup");
+        assert!(
+            m.options
+                .config_dir
+                .join("agents/chief-of-staff.md")
+                .is_file()
+        );
+        assert!(m.options.config_dir.join("agents/pr-shepherd.md").is_file());
+    });
+}
+
 // it: writes no agent without claude and says so
 #[test]
 fn writes_no_agent_without_claude_and_says_so() {

@@ -1541,7 +1541,7 @@ const REVIEW_SELECT: &str = "SELECT id, repo, number, head, url, title, author, 
 
 /// The migrations, 1 to 23 verbatim from `src/storage/db.ts`; migration `n` takes the
 /// database from `user_version` `n - 1` to `n`.
-pub const MIGRATIONS: [&str; 79] = [
+pub const MIGRATIONS: [&str; 80] = [
     r##"CREATE TABLE daemon_runs (
 		id INTEGER PRIMARY KEY AUTOINCREMENT,
 		pid INTEGER NOT NULL,
@@ -2680,6 +2680,7 @@ CREATE INDEX ticks_ended ON ticks (ended_at);"##,
     CREATE UNIQUE INDEX owner_events_one_open ON owner_events (kind, subject) WHERE closed_at IS NULL AND kind IN ('ready', 'pane', 'thread', 'ticket', 'budget', 'spend');
     CREATE INDEX owner_events_open ON owner_events (subject) WHERE closed_at IS NULL;
     CREATE INDEX owner_events_created ON owner_events (created_at);"##,
+    r##"ALTER TABLE questions ADD COLUMN reminded_at TEXT;"##,
 ];
 
 /// A stored published verdict can be compared with the exact GitHub review it links.
@@ -4713,7 +4714,7 @@ impl Storage {
                     && record.status == QuestionStatus::Withdrawn
                     && execute(
                         conn,
-                        "UPDATE questions SET status = 'open', session_id = ?, coordinator = ?, answer_key = NULL, answer_text = NULL, answered_at = NULL, delivered_at = NULL, escalated_at = NULL, escalation = NULL, recommended = NULL, recommended_text = NULL, answered_by = NULL, decider_at = NULL, tick = NULL, opened = opened + 1 WHERE id = ? AND status = 'withdrawn'",
+                        "UPDATE questions SET status = 'open', session_id = ?, coordinator = ?, answer_key = NULL, answer_text = NULL, answered_at = NULL, delivered_at = NULL, escalated_at = NULL, reminded_at = NULL, escalation = NULL, recommended = NULL, recommended_text = NULL, answered_by = NULL, decider_at = NULL, tick = NULL, opened = opened + 1 WHERE id = ? AND status = 'withdrawn'",
                         params![question.session_id, coordinator, record.id],
                     )? == 1;
                 if !created && !reopened {
@@ -4949,6 +4950,45 @@ impl Storage {
                 conn,
                 "SELECT * FROM questions WHERE status = 'open' AND escalated_at IS NOT NULL ORDER BY created_at, rowid",
                 [],
+                question_row,
+            )
+        })
+    }
+
+    /// Marks each open plan question escalated at or before `escalated_before` and
+    /// not yet reminded as reminded at `at`; the ids it marked. Once per question.
+    pub fn remind_plan_questions(
+        &self,
+        escalated_before: &str,
+        at: &str,
+    ) -> Result<Vec<String>, StorageError> {
+        self.with("remind plan questions", |conn| {
+            transaction(conn, false, || {
+                let ids: Vec<String> = query_all(
+                    conn,
+                    "SELECT id FROM questions WHERE status = 'open' AND plan = 1 AND escalated_at IS NOT NULL AND escalated_at <= ? AND reminded_at IS NULL ORDER BY created_at, rowid",
+                    params![escalated_before],
+                    |row| row.get(0),
+                )?;
+                for id in &ids {
+                    execute(
+                        conn,
+                        "UPDATE questions SET reminded_at = ? WHERE id = ?",
+                        params![at, id],
+                    )?;
+                }
+                Ok(ids)
+            })
+        })
+    }
+
+    /// The open questions reminded at or after `since`.
+    pub fn reminded_questions(&self, since: &str) -> Result<Vec<QuestionRecord>, StorageError> {
+        self.with("read reminded questions", |conn| {
+            query_all(
+                conn,
+                "SELECT * FROM questions WHERE status = 'open' AND reminded_at >= ? ORDER BY reminded_at, rowid",
+                params![since],
                 question_row,
             )
         })

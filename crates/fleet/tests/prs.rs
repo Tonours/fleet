@@ -1898,7 +1898,7 @@ fn a_council_refuses_a_head_only_while_the_accounts_latest_review_there_is_an_ap
     run(async {
         let rig = rig(&["o/r"]);
         type Review = (i64, &'static str, &'static str, &'static str);
-        let cases: [(&str, Vec<Review>, bool); 10] = [
+        let cases: [(&str, Vec<Review>, bool); 12] = [
             ("approved", vec![(9, "Me", HEAD, "APPROVED")], true),
             ("comment only", vec![(9, "me", HEAD, "COMMENTED")], false),
             ("other account", vec![(9, "other", HEAD, "APPROVED")], false),
@@ -1915,6 +1915,19 @@ fn a_council_refuses_a_head_only_while_the_accounts_latest_review_there_is_an_ap
                 "approved then dismissed",
                 vec![(9, "me", HEAD, "APPROVED"), (10, "me", HEAD, "DISMISSED")],
                 false,
+            ),
+            (
+                "approval dismissed",
+                vec![(9, "me", HEAD, "DISMISSED")],
+                false,
+            ),
+            (
+                "approved here, newer change request on another head",
+                vec![
+                    (9, "me", HEAD, "APPROVED"),
+                    (10, "me", OTHER_HEAD, "CHANGES_REQUESTED"),
+                ],
+                true,
             ),
             (
                 "changes requested then approved",

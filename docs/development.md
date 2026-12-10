@@ -17,7 +17,7 @@ You work in one crate, `crates/fleet`. The entrypoints are in `src/bin/`; the da
 | `daemon/daemon.rs`, `daemon/socket.rs` | Startup, service wiring, the socket server and the stop. |
 | `daemon/methods.rs` | The socket methods: name, access and handler of each. |
 | `peer/` | Native peer credentials, process ancestry and caller classification. |
-| `storage/db.rs` | SQLite migrations and durable records, including sessions, decisions and Slack delivery state. |
+| `storage/db.rs`, `storage/db/` | SQLite records and the `Storage` handle in `db.rs`; `db/migrations.rs` holds the migration list; the `Storage` methods sit in one `db/` file per area (sessions, asks, questions, proposals, ticks, threads, queue, Slack, events, reviews, wakes) beside the older per-feature files (journal, relays, series, and so on). |
 | `config/` | TOML and Markdown loading, schema validation and startup checks. |
 | `daemon/threads.rs` | Worktrees, worker starts, handovers, PR sleep and wakes, rotation and cleanup. |
 | `daemon/exchange.rs`, `daemon/decider.rs`, `daemon/asks.rs` | The chief's pane, one-shot decisions, asks and questions. |

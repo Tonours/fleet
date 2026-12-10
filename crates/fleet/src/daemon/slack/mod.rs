@@ -23,6 +23,7 @@ mod watch;
 mod writer;
 
 use super::asks::Asks;
+use super::call_guard::named_loop;
 use super::interruptions::{WINDOW_MS, select};
 use super::proposals::Proposals;
 use crate::config::schema::{SLACK_IMMEDIATE_CLASSES, SlackConfig};
@@ -749,38 +750,53 @@ impl Slack {
         }
         self.arm_reactions();
         let this = Rc::clone(self);
-        *self.writer.borrow_mut() = Some(tokio::task::spawn_local(async move {
-            this.run_writer().await;
-        }));
+        *self.writer.borrow_mut() = Some(tokio::task::spawn_local(named_loop(
+            "slack_writer",
+            async move {
+                this.run_writer().await;
+            },
+        )));
         let this = Rc::clone(self);
-        *self.chief_task.borrow_mut() = Some(tokio::task::spawn_local(async move {
-            this.run_chief().await;
-        }));
+        *self.chief_task.borrow_mut() = Some(tokio::task::spawn_local(named_loop(
+            "slack_chief",
+            async move {
+                this.run_chief().await;
+            },
+        )));
         let this = Rc::clone(self);
-        *self.session_task.borrow_mut() = Some(tokio::task::spawn_local(async move {
-            this.run_sessions().await;
-        }));
+        *self.session_task.borrow_mut() = Some(tokio::task::spawn_local(named_loop(
+            "slack_sessions",
+            async move {
+                this.run_sessions().await;
+            },
+        )));
         let this = Rc::clone(self);
         self.incoming
             .borrow_mut()
             .push(tokio::task::spawn_local(async move { this.resume().await }));
         let this = Rc::clone(self);
-        *self.timer.borrow_mut() = Some(tokio::task::spawn_local(async move {
-            loop {
-                this.sweep().await;
-                if this.stopped.get() {
-                    return;
+        *self.timer.borrow_mut() = Some(tokio::task::spawn_local(named_loop(
+            "slack_sweep",
+            async move {
+                loop {
+                    this.sweep().await;
+                    if this.stopped.get() {
+                        return;
+                    }
+                    tokio::time::sleep(Duration::from_millis(this.sweep_ms)).await;
                 }
-                tokio::time::sleep(Duration::from_millis(this.sweep_ms)).await;
-            }
-        }));
+            },
+        )));
     }
 
     pub fn start_reader(self: &Rc<Self>) {
         let this = Rc::clone(self);
-        *self.reader.borrow_mut() = Some(tokio::task::spawn_local(async move {
-            this.run_reader().await;
-        }));
+        *self.reader.borrow_mut() = Some(tokio::task::spawn_local(named_loop(
+            "slack_reader",
+            async move {
+                this.run_reader().await;
+            },
+        )));
     }
 
     pub async fn stop(&self) {

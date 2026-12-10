@@ -5,6 +5,7 @@
 //! is a clock seam; `evaluate` and `start` return the storage error a
 //! throwing TS call would raise.
 
+use super::call_guard::named_loop;
 use super::daemon::{DaemonOneShotResult, OneShotRequest};
 use super::exchange::TurnRun;
 use super::slack::redact::redact;
@@ -883,7 +884,7 @@ impl Ticks {
             return;
         }
         let ticks = Rc::clone(self);
-        let handle = tokio::task::spawn_local(async move {
+        let handle = tokio::task::spawn_local(named_loop("ticks", async move {
             loop {
                 let wait = MINUTE_MS - (ticks.now)().rem_euclid(MINUTE_MS) + TIMER_SLACK_MS;
                 tokio::time::sleep(Duration::from_millis(wait.unsigned_abs())).await;
@@ -892,7 +893,7 @@ impl Ticks {
                 }
                 ticks.guarded(false);
             }
-        });
+        }));
         *self.timer.borrow_mut() = Some(handle);
     }
 

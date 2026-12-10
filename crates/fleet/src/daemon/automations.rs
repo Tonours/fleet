@@ -1,3 +1,4 @@
+use super::call_guard::named_loop;
 use super::socket::{CallError, CallResult};
 use super::tasks::{Done, spawn_eager};
 use crate::config::schema::{AutomationMode, AutomationOn, AutomationSpec};
@@ -385,7 +386,8 @@ impl Automations {
         });
         let mut context = Context::from_waker(Waker::noop());
         if task.as_mut().poll(&mut context).is_pending() {
-            *self.timer.borrow_mut() = Some(tokio::task::spawn_local(task));
+            *self.timer.borrow_mut() =
+                Some(tokio::task::spawn_local(named_loop("automations", task)));
         }
     }
 

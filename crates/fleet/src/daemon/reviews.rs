@@ -6,6 +6,7 @@
 //! hand-checked serde structs (the text of a malformed answer differs), and
 //! `start` returns the storage error instead of throwing it.
 
+use super::call_guard::named_loop;
 use super::daemon::{DaemonOneShotResult, OneShotRequest, outcome_name};
 use super::socket::{CallError, CallResult, LocalFuture};
 use super::tasks::{Done, spawn_eager};
@@ -1301,7 +1302,7 @@ impl Reviews {
         // `start` returns.
         let mut context = Context::from_waker(Waker::noop());
         if task.as_mut().poll(&mut context).is_pending() {
-            *self.timer.borrow_mut() = Some(tokio::task::spawn_local(task));
+            *self.timer.borrow_mut() = Some(tokio::task::spawn_local(named_loop("reviews", task)));
         }
         Ok(())
     }

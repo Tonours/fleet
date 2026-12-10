@@ -1,6 +1,7 @@
 //! Pane sessions, interactive agents run in herdr panes whose shell the daemon
 //! identifies, tracks and reaps.
 
+use super::call_guard::named_loop;
 use super::socket::{CallError, CallResult, LocalFuture};
 use super::tasks::{Done, spawn_eager};
 use crate::config::schema::{HarnessKind, HarnessProfile};
@@ -1962,7 +1963,7 @@ impl Panes {
 
     pub fn start_reaping(self: &Rc<Self>, every_ms: u64) {
         let me = Rc::clone(self);
-        let handle = tokio::task::spawn_local(async move {
+        let handle = tokio::task::spawn_local(named_loop("pane_reaping", async move {
             loop {
                 tokio::time::sleep(Duration::from_millis(every_ms)).await;
                 if me.stopping() {
@@ -1976,7 +1977,7 @@ impl Panes {
                     return;
                 }
             }
-        });
+        }));
         *self.reaping.borrow_mut() = Some(handle);
     }
 

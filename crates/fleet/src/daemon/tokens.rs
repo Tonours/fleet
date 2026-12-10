@@ -1,6 +1,7 @@
 //! Reports each pane session's project, thread and state to herdr as metadata
 //! tokens.
 
+use super::call_guard::named_loop;
 use super::panes::{PaneStateFn, PaneStatus};
 use super::socket::CallError;
 use super::tasks::{Done, spawn_tracked};
@@ -232,7 +233,7 @@ impl Tokens {
             return;
         }
         let tokens = Rc::clone(self);
-        let handle = tokio::task::spawn_local(async move {
+        let handle = tokio::task::spawn_local(named_loop("tokens", async move {
             loop {
                 tokens.sweep().await;
                 if tokens.stopped.get() {
@@ -240,7 +241,7 @@ impl Tokens {
                 }
                 tokio::time::sleep(Duration::from_millis(tokens.sweep_ms)).await;
             }
-        });
+        }));
         *self.timer.borrow_mut() = Some(handle);
     }
 

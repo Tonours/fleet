@@ -1,3 +1,4 @@
+use super::call_guard::named_loop;
 use super::daemon::{DaemonOneShotResult, OneShotRequest, outcome_name};
 use super::socket::CallError;
 use super::tasks::{Done, spawn_eager};
@@ -369,15 +370,18 @@ impl Decider {
     pub fn start(self: &Rc<Self>) {
         let this = Rc::clone(self);
         let sweep_ms = self.deps.sweep_ms.unwrap_or(DEFAULT_SWEEP_MS);
-        *self.timer.borrow_mut() = Some(tokio::task::spawn_local(async move {
-            loop {
-                this.sweep().await;
-                if this.stopped.get() {
-                    return;
+        *self.timer.borrow_mut() = Some(tokio::task::spawn_local(named_loop(
+            "decider",
+            async move {
+                loop {
+                    this.sweep().await;
+                    if this.stopped.get() {
+                        return;
+                    }
+                    tokio::time::sleep(Duration::from_millis(sweep_ms)).await;
                 }
-                tokio::time::sleep(Duration::from_millis(sweep_ms)).await;
-            }
-        }));
+            },
+        )));
     }
 
     pub async fn stop(&self) {

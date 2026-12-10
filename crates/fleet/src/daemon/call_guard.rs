@@ -24,7 +24,7 @@ pub const PANIC_MESSAGE: &str = "internal error: the call panicked";
 
 thread_local! {
     static ACTIVE: RefCell<Option<Rc<str>>> = const { RefCell::new(None) };
-    static SLOWEST: RefCell<Option<(Rc<str>, Duration)>> = const { RefCell::new(None) };
+    static SLOWEST: RefCell<Option<(Holder, Duration)>> = const { RefCell::new(None) };
 }
 
 /// A stall is named only when the longest single call poll lasted at least
@@ -32,36 +32,78 @@ thread_local! {
 /// blocked it, so a much shorter poll did not cause it.
 const ACCOUNTS_FOR: u32 = 2;
 
-fn note_poll(method: &Rc<str>, took: Duration) {
+/// What held the thread for one poll: a socket call or a named daemon loop.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Holder {
+    Call(Rc<str>),
+    Loop(&'static str),
+}
+
+impl std::fmt::Display for Holder {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Call(method) => write!(out, "socket call {method}"),
+            Self::Loop(name) => write!(out, "loop {name}"),
+        }
+    }
+}
+
+fn note_poll(holder: &Holder, took: Duration) {
     SLOWEST.with(|slowest| {
         let mut slowest = slowest.borrow_mut();
         if slowest.as_ref().is_none_or(|(_, longest)| took > *longest) {
-            *slowest = Some((Rc::clone(method), took));
+            *slowest = Some((holder.clone(), took));
         }
     });
 }
 
-/// The call whose single poll lasted longest since the last take, then reset.
-pub fn take_slowest_poll() -> Option<(Rc<str>, Duration)> {
+/// A long-lived daemon loop whose polls are timed under a static name.
+/// It sets no panic marker: a panic in a loop stays fatal.
+pub struct NamedLoop {
+    name: &'static str,
+    future: Pin<Box<dyn Future<Output = ()>>>,
+}
+
+/// Name a spawned loop so a stall it causes is attributed to it.
+pub fn named_loop(name: &'static str, future: impl Future<Output = ()> + 'static) -> NamedLoop {
+    NamedLoop {
+        name,
+        future: Box::pin(future),
+    }
+}
+
+impl Future for NamedLoop {
+    type Output = ();
+
+    fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<()> {
+        let started = Instant::now();
+        let result = self.future.as_mut().poll(cx);
+        note_poll(&Holder::Loop(self.name), started.elapsed());
+        result
+    }
+}
+
+/// The call or loop whose single poll lasted longest since the last take, then reset.
+pub fn take_slowest_poll() -> Option<(Holder, Duration)> {
     SLOWEST.with(|slowest| slowest.borrow_mut().take())
 }
 
-/// The log line for a probe that came `delay` late, naming the socket call
-/// that held the loop when one accounts for it. `None` under the slow
+/// The log line for a probe that came `delay` late, naming the socket call or
+/// daemon loop that held the thread when one accounts for it. `None` under the slow
 /// threshold, the same one `runtime.loop_delay` counts as a timeout.
-pub fn stall_line(delay: Duration, slowest: Option<(Rc<str>, Duration)>) -> Option<String> {
+pub fn stall_line(delay: Duration, slowest: Option<(Holder, Duration)>) -> Option<String> {
     if delay < SLOW {
         return None;
     }
     let ms = delay.as_millis();
     Some(match slowest {
-        Some((method, took)) if took * ACCOUNTS_FOR >= delay => format!(
-            "health: loop stalled {ms} ms; socket call {method} held one poll for {} ms",
+        Some((holder, took)) if took * ACCOUNTS_FOR >= delay => format!(
+            "health: loop stalled {ms} ms; {holder} held one poll for {} ms",
             took.as_millis()
         ),
         _ => format!(
-            "health: loop stalled {ms} ms; no socket call poll accounts for it \
-             (a loop, timer or background task held it)"
+            "health: loop stalled {ms} ms; no socket call or named loop poll accounts for it \
+             (an unnamed task or a blocking call outside any poll held it)"
         ),
     })
 }
@@ -144,6 +186,7 @@ impl Future for GuardedCall {
             this.future.as_mut().map(|future| future.as_mut().poll(cx))
         }));
         mark(previous);
+        let holder = Holder::Call(Rc::clone(&this.method));
         let result = match polled {
             Ok(Some(poll)) => poll,
             Ok(None) | Err(_) => {
@@ -154,7 +197,7 @@ impl Future for GuardedCall {
                 Poll::Ready(Err(CallError::other(PANIC_MESSAGE)))
             }
         };
-        note_poll(&this.method, started.elapsed());
+        note_poll(&holder, started.elapsed());
         result
     }
 }
@@ -285,24 +328,48 @@ mod tests {
             .await
             .unwrap();
         guarded("quick", &quick, None, context()).await.unwrap();
-        let (method, took) = take_slowest_poll().unwrap();
-        assert_eq!(&*method, "blocking");
+        let (holder, took) = take_slowest_poll().unwrap();
+        assert_eq!(holder, Holder::Call(Rc::from("blocking")));
         assert!(took >= Duration::from_millis(30));
         assert!(take_slowest_poll().is_none());
     }
 
     #[test]
     fn a_stall_is_named_only_when_a_call_poll_accounts_for_it() {
-        let call = |ms| Some((Rc::from("probe"), Duration::from_millis(ms)));
+        let call = |ms| Some((Holder::Call(Rc::from("probe")), Duration::from_millis(ms)));
         assert_eq!(stall_line(Duration::from_millis(999), call(999)), None);
         let named = stall_line(Duration::from_millis(1_200), call(1_100)).unwrap();
         assert!(named.contains("socket call probe held one poll for 1100 ms"));
         let edge = stall_line(Duration::from_millis(1_200), call(600)).unwrap();
         assert!(edge.contains("socket call probe"));
         let other = stall_line(Duration::from_millis(1_200), call(599)).unwrap();
-        assert!(other.contains("no socket call poll accounts for it"));
+        assert!(other.contains("no socket call or named loop poll accounts for it"));
         assert!(!other.contains("probe"));
         let idle = stall_line(Duration::from_millis(1_200), None).unwrap();
-        assert!(idle.contains("no socket call poll accounts for it"));
+        assert!(idle.contains("no socket call or named loop poll accounts for it"));
+    }
+
+    #[test]
+    fn a_stall_names_the_loop_that_held_the_poll() {
+        let line = stall_line(
+            Duration::from_millis(1_200),
+            Some((Holder::Loop("ticks"), Duration::from_millis(1_100))),
+        )
+        .unwrap();
+        assert!(line.contains("loop ticks held one poll for 1100 ms"));
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_named_loop_records_its_longest_poll_and_stays_unmarked() {
+        take_slowest_poll();
+        named_loop("sweeper", async {
+            std::thread::sleep(Duration::from_millis(30));
+            assert!(active_call().is_none());
+            tokio::task::yield_now().await;
+        })
+        .await;
+        let (holder, took) = take_slowest_poll().unwrap();
+        assert_eq!(holder, Holder::Loop("sweeper"));
+        assert!(took >= Duration::from_millis(30));
     }
 }

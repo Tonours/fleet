@@ -28,6 +28,7 @@ use super::asks::{
     thread_of_ref, to_json,
 };
 use super::automations::DispatchError;
+use super::call_guard::named_loop;
 use super::exchange::{
     Actor, ContextSizeFn, ExchangePanes, INTERLOCUTOR, ScreenBlock, TurnFn, actor, actor_label,
     bounded, input_guard, owner_or_chief, reads_input, rename_after_reset, reset_block,
@@ -2877,12 +2878,15 @@ impl Threads {
         self.tick();
         let this = Rc::clone(self);
         let every = self.sweep_ms;
-        *self.timer.borrow_mut() = Some(tokio::task::spawn_local(async move {
-            loop {
-                tokio::time::sleep(Duration::from_millis(every)).await;
-                this.tick();
-            }
-        }));
+        *self.timer.borrow_mut() = Some(tokio::task::spawn_local(named_loop(
+            "threads",
+            async move {
+                loop {
+                    tokio::time::sleep(Duration::from_millis(every)).await;
+                    this.tick();
+                }
+            },
+        )));
         let Some(gh) = self.gh.clone() else {
             self.log("threads: no [binaries] gh: thread PRs are not read and threads do not sleep");
             return;
@@ -2890,12 +2894,15 @@ impl Threads {
         self.pr_tick(&gh);
         let this = Rc::clone(self);
         let every = self.pr_sweep_ms;
-        *self.pr_timer.borrow_mut() = Some(tokio::task::spawn_local(async move {
-            loop {
-                tokio::time::sleep(Duration::from_millis(every)).await;
-                this.pr_tick(&gh);
-            }
-        }));
+        *self.pr_timer.borrow_mut() = Some(tokio::task::spawn_local(named_loop(
+            "threads_prs",
+            async move {
+                loop {
+                    tokio::time::sleep(Duration::from_millis(every)).await;
+                    this.pr_tick(&gh);
+                }
+            },
+        )));
     }
 
     pub async fn stop(&self) {

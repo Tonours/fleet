@@ -1411,6 +1411,14 @@ fn queues_a_start_through_the_socket_and_shows_the_queue_to_a_trusted_reader_onl
         assert_eq!(
             call(
                 &socket,
+                json!({"method": "queue-hold", "params": {"queue": "nightly", "hold": true}})
+            )
+            .await["result"],
+            json!({"queue": "nightly", "hold": true})
+        );
+        assert_eq!(
+            call(
+                &socket,
                 json!({"method": "queue-remove", "params": {"id": id}})
             )
             .await["result"],

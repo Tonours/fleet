@@ -63,7 +63,7 @@ Full syntax and rules per caller: `references/commands.md`.
 - Session: `fleet ask`, `fleet answer`, `fleet question`, `fleet withdraw-question`, `fleet note`, `fleet remember`, `fleet propose`, `fleet job stop`, `fleet thread done` (a thread's own session: a discussion with its report, another thread with `--evidence` once its `--done` condition holds).
 - Owner or a `generalist` session: `fleet merge`.
 - Coordinator: `fleet answer-worker`, `fleet escalate`, `fleet ask thread`.
-- Owner, interlocutor, specialist or coordinator: `fleet thread start`, `fleet thread handover`, `fleet thread sleep`, `fleet queue remove`, `fleet queue max`, `fleet project add`, `fleet config put`, `fleet config remove`, `fleet automation list`, `fleet followup add`, `fleet followup list`, `fleet followup cancel`.
+- Owner, interlocutor, specialist or coordinator: `fleet thread start`, `fleet thread handover`, `fleet thread sleep`, `fleet queue remove`, `fleet queue max`, `fleet queue hold`, `fleet project add`, `fleet config put`, `fleet config remove`, `fleet automation list`, `fleet followup add`, `fleet followup list`, `fleet followup cancel`.
 - Owner-only actions (the owner, the chief, a specialist, a coordinator's open pane): `fleet pause`, `fleet resume`, `fleet fresh`, `fleet restart`, `fleet jump`, `fleet thread resolve`, `fleet schedule show`.
 - Decisions (owner, or the interlocutor and coordinators for the owner): `fleet answer-question`, `fleet approve`, `fleet reject`, `fleet settle`.
 - Sources and steering: `fleet thread follow`, `fleet thread handback`, `fleet thread steer`.

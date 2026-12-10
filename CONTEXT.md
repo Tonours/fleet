@@ -70,7 +70,7 @@ A thread that a coordinator thread starts for one PR or ticket of a larger topic
 _Avoid_: subagent, child job
 
 **Queue**:
-A named list of thread starts that the daemon runs first in, first out, while fewer than its cap (1 to 8) of the threads it started are starting, working or blocked; each item keeps the starter recorded when it was queued, and is cancelled when that starter can no longer start it.
+A named list of thread starts that the daemon runs first in, first out, while fewer than its cap (1 to 8) of the threads it started are starting, working or blocked (or sleeping, in a held queue); each item keeps the starter recorded when it was queued, and is cancelled when that starter can no longer start it.
 _Avoid_: backlog, scheduler, job queue
 
 **Specialist**:

@@ -305,6 +305,85 @@ fn holds_a_slot_while_its_thread_is_starting_working_or_blocked_only() {
 }
 
 #[test]
+fn a_held_queue_keeps_the_slot_until_its_thread_is_resolved_or_failed() {
+    run(async {
+        for (held, holds) in [
+            (ThreadState::Starting, true),
+            (ThreadState::Working, true),
+            (ThreadState::Blocked, true),
+            (ThreadState::Sleeping, true),
+            (ThreadState::Resolved, false),
+            (ThreadState::Failed, false),
+        ] {
+            let env = setup(vec![project()]);
+            env.threads
+                .queue_hold(&owner(), Some(&json!({ "queue": "q", "hold": true })))
+                .expect("hold");
+            let first = queued(&env, &owner(), "a", "q").await;
+            let second = queued(&env, &owner(), "b", "q").await;
+            pass(&env).await;
+            let label = format!("{held:?}");
+            set(&env, &thread_of(&env, &first), held);
+            assert_eq!(
+                env.storage.queue_busy("q").expect("busy"),
+                i64::from(holds),
+                "{label}"
+            );
+            let listed = env
+                .storage
+                .queue_items()
+                .expect("items")
+                .iter()
+                .any(|item| item.id == first);
+            assert_eq!(listed, holds, "{label}");
+            pass(&env).await;
+            assert_eq!(
+                state(&env, &second),
+                if holds {
+                    QueuedStartState::Queued
+                } else {
+                    QueuedStartState::Started
+                },
+                "{label}"
+            );
+        }
+    });
+}
+
+#[test]
+fn a_held_slot_counts_once_while_its_thread_sleeps_and_wakes_and_frees_when_the_hold_is_off() {
+    run(async {
+        let env = setup(vec![project()]);
+        env.threads
+            .queue_hold(&owner(), Some(&json!({ "queue": "q", "hold": true })))
+            .expect("hold");
+        let first = queued(&env, &owner(), "a", "q").await;
+        let second = queued(&env, &owner(), "b", "q").await;
+        pass(&env).await;
+        let thread = thread_of(&env, &first);
+        for next in [
+            ThreadState::Sleeping,
+            ThreadState::Working,
+            ThreadState::Sleeping,
+        ] {
+            set(&env, &thread, next);
+            assert_eq!(env.storage.queue_busy("q").expect("busy"), 1);
+            pass(&env).await;
+            assert_eq!(state(&env, &second), QueuedStartState::Queued);
+        }
+        assert_eq!(
+            env.threads
+                .queue_hold(&owner(), Some(&json!({ "queue": "q", "hold": false })))
+                .expect("release"),
+            json!({ "queue": "q", "hold": false })
+        );
+        assert_eq!(env.storage.queue_busy("q").expect("busy"), 0);
+        pass(&env).await;
+        assert_eq!(state(&env, &second), QueuedStartState::Started);
+    });
+}
+
+#[test]
 fn queues_for_whoever_may_start_and_lets_a_coordinator_at_eight_queue_a_ninth() {
     run(async {
         let env = setup(vec![project()]);
@@ -865,6 +944,65 @@ fn sets_a_queue_cap_from_one_to_eight_for_exactly_who_may_start_a_thread() {
         }
         assert_eq!(max(owner(), "-x", json!(2)), Err(QUEUE_NAME.to_string()));
         assert_eq!(cap(), 6);
+    });
+}
+
+#[test]
+fn sets_a_queue_hold_on_or_off_for_whoever_may_start_without_touching_its_cap() {
+    run(async {
+        let env = setup(vec![project()]);
+        let lead = direct(&env, &owner(), "lead").await.expect("lead");
+        let worker = direct(&env, &as_session("s1"), "part")
+            .await
+            .expect("worker");
+        let hold = |caller: Caller, fields: Value| {
+            env.threads
+                .queue_hold(&caller, Some(&fields))
+                .map_err(|error| error.message().to_string())
+        };
+        assert!(!env.storage.queue_hold("q").expect("hold"));
+        assert_eq!(
+            hold(owner(), json!({ "queue": "q", "hold": true })),
+            Ok(json!({ "queue": "q", "hold": true }))
+        );
+        assert!(env.storage.queue_hold("q").expect("hold"));
+        assert_eq!(env.storage.queue_cap("q").expect("cap"), 1);
+        env.threads
+            .queue_max(&owner(), Some(&json!({ "queue": "q", "max": 3 })))
+            .expect("max");
+        assert!(env.storage.queue_hold("q").expect("hold"));
+        assert_eq!(
+            hold(as_session("s1"), json!({ "queue": "q", "hold": false })),
+            Ok(json!({ "queue": "q", "hold": false }))
+        );
+        assert!(!env.storage.queue_hold("q").expect("hold"));
+        assert_eq!(env.storage.queue_cap("q").expect("cap"), 3);
+        assert_eq!(
+            hold(as_session("s2"), json!({ "queue": "q", "hold": true })),
+            Err(format!(
+                "thread start refused: thread {worker} was started by thread {lead} and starts no thread"
+            ))
+        );
+        for value in [json!("on"), json!(1), Value::Null] {
+            assert_eq!(
+                hold(owner(), json!({ "queue": "q", "hold": value.clone() })),
+                Err("hold must be true or false".to_string()),
+                "{value}"
+            );
+        }
+        assert_eq!(
+            hold(owner(), json!({ "queue": "q" })),
+            Err("hold must be true or false".to_string())
+        );
+        assert_eq!(
+            hold(owner(), json!({ "queue": "-x", "hold": true })),
+            Err(QUEUE_NAME.to_string())
+        );
+        assert_eq!(
+            hold(owner(), json!({ "queue": "q", "hold": true, "max": 2 })),
+            Err("queue-hold takes only queue and hold".to_string())
+        );
+        assert!(!env.storage.queue_hold("q").expect("hold"));
     });
 }
 

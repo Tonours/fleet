@@ -58,6 +58,7 @@ Use the guides above for current behavior. Specs, plans and research keep the co
 | [0020](adr/0020-the-owner-acts-from-a-slack-dm.md) | Amended by [0021](adr/0021-opt-in-source-routing-and-independent-progress-observation.md) |
 | [0023](adr/0023-herdr-core-is-a-second-pane-runtime.md) | Amended by [0034](adr/0034-pane-runtimes-are-adapters.md) |
 | [0024](adr/0024-specialists-own-domains-and-dispatch-threads.md) | Partly superseded by [0028](adr/0028-specialists-are-consultants.md) |
+| [0029](adr/0029-a-queued-start-keeps-its-starter.md) | Amended by [0044](adr/0044-a-held-queue-keeps-a-sleeping-threads-slot.md) |
 | [0030](adr/0030-a-thread-asks-the-agents-its-project-lists.md) | Amended by [0031](adr/0031-a-threads-controller-steers-it.md) |
 | [0032](adr/0032-fleet-follows-two-review-watchers-and-requests-the-owner-as-reviewer.md) | Amended by [0038](adr/0038-retire-pr-review-watch.md) |
 | [0036](adr/0036-fleet-control-is-the-owners-terminal-surface.md) | Amended by [0041](adr/0041-the-herdr-app-window-takes-decisions.md) |

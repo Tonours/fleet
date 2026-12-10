@@ -27,7 +27,7 @@ The daemon identifies the caller from its process, never from an argument. Anyth
 | --- | --- |
 | Anyone | `hello`, `status`, `mode`, `context`, `ask-result`, `queue` |
 | Owner or the interlocutor | `config show` |
-| Owner, the interlocutor, a specialist or a coordinator thread | `pause`, `resume`, `fresh`, `restart`, `jump`, `answer-question`, `escalate`, `approve`, `reject`, `settle`, `thread start`, `thread handover`, `queue max`, `followup add`, `followup list`, `project add`, `config put`, `config remove`, `automation list`, `schedule show` |
+| Owner, the interlocutor, a specialist or a coordinator thread | `pause`, `resume`, `fresh`, `restart`, `jump`, `answer-question`, `escalate`, `approve`, `reject`, `settle`, `thread start`, `thread handover`, `queue max`, `queue hold`, `followup add`, `followup list`, `project add`, `config put`, `config remove`, `automation list`, `schedule show` |
 | Owner or any open session the owner check below accepts, for any thread | `thread sleep` |
 | Owner or a `generalist` session | `merge` |
 | Owner, the interlocutor, or the controllers of a thread | `thread cost` for that thread |
@@ -423,6 +423,10 @@ Cancels a queued start that is still `queued`. You and the interlocutor remove a
 ### fleet queue max \<name\> \<n\>
 
 Sets how many threads of a queue may hold a slot at once, from 1 to 8 (1 by default). It takes the callers `thread start` takes. Prints `{ queue, max }`.
+
+### fleet queue hold \<name\> on|off
+
+With `on`, a `sleeping` thread of the queue keeps its slot until it is `resolved` or `failed`; `off` (the default) frees it on sleep. It takes the callers `thread start` takes and leaves the cap as it is. Turned on, it counts the threads already asleep, so a queue can hold more slots than its cap until they end. Like the cap, it stays set when the queue has no item. Prints `{ queue, hold }`.
 
 ### fleet followup
 

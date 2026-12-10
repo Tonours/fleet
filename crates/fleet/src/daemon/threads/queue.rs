@@ -299,4 +299,28 @@ impl Threads {
         self.log(&format!("queue {queue}: max {max}, set by {set_by}"));
         Ok(json!({ "queue": queue, "max": max }))
     }
+
+    pub fn queue_hold(&self, caller: &Caller, params: Option<&Value>) -> CallResult<Value> {
+        let (set_by, _) = self.starter(caller, &StartMode::Check)?;
+        let fields = record(params)?;
+        if fields
+            .keys()
+            .any(|key| !["queue", "hold"].contains(&key.as_str()))
+        {
+            return Err(CallError::Other(
+                "queue-hold takes only queue and hold".into(),
+            ));
+        }
+        let queue = match fields.get("queue") {
+            Some(Value::String(queue)) if valid_resource(queue) => queue.clone(),
+            _ => return Err(CallError::Range(QUEUE_NAME.into())),
+        };
+        let Some(hold) = fields.get("hold").and_then(Value::as_bool) else {
+            return Err(CallError::Range("hold must be true or false".into()));
+        };
+        self.storage.set_queue_hold(&queue, hold, &set_by)?;
+        let state = if hold { "on" } else { "off" };
+        self.log(&format!("queue {queue}: hold {state}, set by {set_by}"));
+        Ok(json!({ "queue": queue, "hold": hold }))
+    }
 }

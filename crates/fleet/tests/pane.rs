@@ -72,9 +72,10 @@ impl Rig {
     fn options(&self) -> DaemonOptions {
         let mut options = self.setup.options();
         let sink = Rc::clone(&self.lines);
-        options.log = Some(Rc::new(move |line: &str| {
-            sink.borrow_mut().push(line.to_string())
-        }));
+        options.log = Some(
+            self.setup
+                .log_sink(move |line: &str| sink.borrow_mut().push(line.to_string())),
+        );
         options
     }
 

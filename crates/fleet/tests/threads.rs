@@ -3773,7 +3773,7 @@ fn starts_a_thread_for_the_owner_and_for_chief_of_staff_from_its_exchange_and_le
         let lines: Rc<RefCell<Vec<String>>> = Rc::default();
         {
             let lines = Rc::clone(&lines);
-            options.log = Some(Rc::new(move |line: &str| {
+            options.log = Some(rig.setup.log_sink(move |line: &str| {
                 lines.borrow_mut().push(line.to_string());
             }));
         }

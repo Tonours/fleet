@@ -7,6 +7,7 @@
 //! error". A connection is a reader task feeding a sequential worker, so a
 //! request in flight never blocks the detection of a closed connection.
 
+use super::call_guard::guarded;
 use crate::harness::run::{AbortSignal, ProcessScanner};
 use crate::peer::caller::Caller;
 use crate::runtime::RuntimeError;
@@ -658,7 +659,7 @@ impl Inner {
             signal,
             late,
         };
-        match (entry.handler)(params, context).await {
+        match guarded(method_name, &entry.handler, params, context).await {
             Ok(result) => response(id, Ok(result)),
             Err(error) => {
                 let mut reply = self.failure(id, method_name, &error, classified.borrow().clone());
@@ -1507,7 +1508,7 @@ mod health_tests {
                 "protected".into(),
                 Method {
                     access: Access::Owner,
-                    handler: Rc::new(|_, _| panic!("owner handler should not run")),
+                    handler: Rc::new(|_, _| Box::pin(async { Ok(Value::Null) })),
                 },
             ),
         ]
@@ -1885,5 +1886,59 @@ mod health_tests {
         assert_eq!(m["health"]["socket"]["other"]["failed"], 2);
         assert_eq!(m["health"]["socket"]["slow"]["cancelled"], 1);
         assert!(!m["health"].to_string().contains("private token"));
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_panicking_call_answers_an_error_and_the_next_call_still_works() {
+        let options = SocketServerOptions::new(
+            Rc::new(|_| {
+                Ok(Caller::Unknown {
+                    reason: "test".into(),
+                })
+            }),
+            Rc::new(|e| panic!("unexpected storage failure: {e}")),
+        );
+        let mut methods = Methods::new();
+        methods.insert(
+            "boom".into(),
+            Method {
+                access: Access::Any,
+                handler: Rc::new(|_, _| Box::pin(async { panic!("probe panic") })),
+            },
+        );
+        methods.insert(
+            "ok".into(),
+            Method {
+                access: Access::Any,
+                handler: Rc::new(|_, _| Box::pin(async { Ok(Value::Null) })),
+            },
+        );
+        let server = create_socket_server(methods, options);
+        let connection = Connection {
+            fd: None,
+            connected_at_ms: 0.0,
+        };
+        for _ in 0..2 {
+            let failed = server
+                .inner
+                .handle(
+                    r#"{"id":1,"method":"boom"}"#,
+                    connection,
+                    Rc::new(AbortSignal::default()),
+                )
+                .await;
+            assert_eq!(failed["ok"], false);
+            assert_eq!(failed["code"], "error");
+            assert_eq!(failed["error"], super::super::call_guard::PANIC_MESSAGE);
+            let next = server
+                .inner
+                .handle(
+                    r#"{"id":2,"method":"ok"}"#,
+                    connection,
+                    Rc::new(AbortSignal::default()),
+                )
+                .await;
+            assert_eq!(next["ok"], true);
+        }
     }
 }

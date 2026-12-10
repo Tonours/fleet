@@ -4,6 +4,7 @@
 //! logs `fatal: <message>` (no stack) and exits 1 as the uncaught exception
 //! handler does.
 
+use fleet::daemon::call_guard::active_call;
 use fleet::daemon::daemon::{Daemon, DaemonOptions, one_line, start_daemon};
 use fleet::paths::{LABEL, default_config_dir, default_data_dir};
 use fleet::storage::db::StorageError;
@@ -131,6 +132,13 @@ fn main() {
             .map(|text| (*text).to_string())
             .or_else(|| info.payload().downcast_ref::<String>().cloned())
             .unwrap_or_else(|| "panic".to_string());
+        if let Some(method) = active_call() {
+            let at = info
+                .location()
+                .map_or_else(String::new, |at| format!(" at {at}"));
+            log(&format!("panic in socket call {method}: {message}{at}"));
+            return;
+        }
         fail(&message);
     }));
     let runtime = match tokio::runtime::Builder::new_current_thread()

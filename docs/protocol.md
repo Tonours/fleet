@@ -41,7 +41,11 @@ below.
 | `schedule_layout` | The schedule layout cannot be safely edited. |
 | `schedule_conflict` | The schedule revision changed. |
 | `producer` | A schedule producer reported a failure. |
-| `error` | The daemon is stopping or the handler has another error. |
+| `error` | The daemon is stopping or the handler has another error. A call that panics answers `internal error: the call panicked`. |
+
+A panic inside one call is contained: that call answers `error`, the daemon logs
+`panic in socket call <method>` and keeps serving other calls. A storage error
+stays fatal, and so does a panic outside a call (loops, timers, startup).
 
 Schedule failures may also include the legacy `errorCode` field. For
 `schedule_layout` it is `unsupported-layout`, for `schedule_conflict` it is

@@ -8,6 +8,7 @@ use fleet::client::{ClientError, request};
 use fleet::daemon::daemon::DaemonOptions;
 use fleet::storage::db::StorageError;
 use serde_json::Value;
+use std::cell::RefCell;
 use std::fs;
 use std::future::Future;
 use std::io::Read;
@@ -51,6 +52,27 @@ pub fn panic_on_fatal() -> Rc<dyn Fn(&StorageError)> {
 pub struct Setup {
     pub fleet: Fleet,
     root: TempDir,
+    daemon_log: Rc<RefCell<Vec<String>>>,
+}
+
+/// Prints the daemon log lines captured through [`Setup::options`] when the
+/// test panics, so a failure in CI shows what the daemon did. A test that
+/// replaces `options.log` keeps its own capture and prints nothing here.
+impl Drop for Setup {
+    fn drop(&mut self) {
+        if !std::thread::panicking() {
+            return;
+        }
+        let lines = self.daemon_log.borrow();
+        if lines.is_empty() {
+            return;
+        }
+        eprintln!("---- daemon log ({} lines) ----", lines.len());
+        for line in lines.iter() {
+            eprintln!("{line}");
+        }
+        eprintln!("---- end daemon log ----");
+    }
 }
 
 impl Setup {
@@ -62,6 +84,7 @@ impl Setup {
         Self {
             fleet,
             root: temp_dir(),
+            daemon_log: Rc::default(),
         }
     }
 
@@ -80,7 +103,19 @@ impl Setup {
     pub fn options(&self) -> DaemonOptions {
         let mut options = DaemonOptions::new(self.config_dir(), self.data_dir(), panic_on_fatal());
         options.cli = Some(env!("CARGO_BIN_EXE_fleet").into());
+        options.log = Some(self.log_sink(|_| {}));
         options
+    }
+
+    /// A daemon log sink that keeps every line for the panic print of
+    /// [`Setup`] and passes it on to `also`. A test that reads the daemon log
+    /// builds its `options.log` from this instead of a bare closure.
+    pub fn log_sink(&self, also: impl Fn(&str) + 'static) -> Rc<dyn Fn(&str)> {
+        let log = Rc::clone(&self.daemon_log);
+        Rc::new(move |line: &str| {
+            log.borrow_mut().push(line.to_string());
+            also(line);
+        })
     }
 }
 

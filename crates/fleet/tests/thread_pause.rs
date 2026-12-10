@@ -678,7 +678,7 @@ impl Rig {
     fn options(&self) -> fleet::daemon::daemon::DaemonOptions {
         let mut options = self.setup.options();
         let lines = Rc::clone(&self.lines);
-        options.log = Some(Rc::new(move |line: &str| {
+        options.log = Some(self.setup.log_sink(move |line: &str| {
             lines.borrow_mut().push(line.to_string());
         }));
         options.thread_sweep_ms = Some(50);

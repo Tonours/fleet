@@ -2052,6 +2052,28 @@ fn a_council_without_a_marker_approves_only_on_a_posted_conforming_review() {
     });
 }
 
+// it: the approval is not posted again when the account already approved the head
+#[test]
+fn a_council_adopts_an_approval_already_posted_on_the_head() {
+    run(async {
+        for (marker, verify) in COMBINATIONS {
+            let label = format!("{marker} {verify}");
+            let task = council_text(council_skills(marker, verify), false).await;
+            for part in [
+                "`gh api repos/o/r/pulls/7/reviews --paginate`".to_string(),
+                format!("when it lists a review on {HEAD} (`commit_id`) in state `APPROVED`"),
+                "from the account `gh api user -q .login` names".to_string(),
+                "post nothing, report the verdict `approved` and give that review's `html_url`"
+                    .to_string(),
+            ] {
+                assert!(task.contains(&part), "{label}: {part}");
+            }
+            let own = council_text(council_skills(marker, verify), true).await;
+            assert!(!own.contains("--paginate"), "{label}");
+        }
+    });
+}
+
 // it: an own PR without a marker gets no COMMENT record and is never approved
 #[test]
 fn an_own_pr_without_a_marker_gets_no_record_comment() {

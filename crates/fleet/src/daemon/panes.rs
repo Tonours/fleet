@@ -1518,10 +1518,16 @@ impl Panes {
         open
     }
 
+    /// Escapes the working panes while the fleet stays paused: a resume that
+    /// lands during the walk stops it, so work started after the resume is
+    /// never interrupted by the earlier pause.
     async fn interrupt_inner(&self) -> Vec<String> {
         let mut sent = Vec::new();
         let open = self.in_order();
         for pane in open {
+            if !self.paused() {
+                break;
+            }
             if pane.starting.get() || pane.closing.get() {
                 continue;
             }
@@ -1530,7 +1536,9 @@ impl Panes {
                     return Ok::<bool, RuntimeError>(false);
                 }
                 let agent = self.deps.herdr.agent_get(&pane.pane_id).await?;
-                if agent.map(|agent| agent.status) != Some(AgentStatus::Working) {
+                if agent.map(|agent| agent.status) != Some(AgentStatus::Working)
+                    || !self.paused()
+                {
                     return Ok(false);
                 }
                 self.deps

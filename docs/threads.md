@@ -438,6 +438,8 @@ Once the primary's limit has reset, a working or blocked thread whose pane is at
 
 `fleet pause` sends `esc` to every working pane. A thread whose agent was working at that moment goes to sleep: its session and pane close, logged `thread <id> sleeping: interrupted by the pause`. After `fleet resume`, it wakes with the `resumed` event in a fresh pane.
 
+The walk over the panes stops at a `fleet resume`: while the fleet stays resumed, a pane that works after the resume is never sent `esc` by the earlier pause.
+
 A thread whose pane was idle, done or blocked keeps its session. A daemon started while paused does the same with the working panes it finds. Folder threads sleep the same way.
 
 ## Rotation

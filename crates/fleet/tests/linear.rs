@@ -1211,7 +1211,7 @@ fn starts_a_confident_ticket_and_moves_it_in_progress_once() {
 }
 
 #[test]
-fn never_retries_a_failed_move() {
+fn retries_a_failed_move_at_the_next_poll() {
     run(async {
         let fake = fake();
         let one = issue("i-1", "ENG-1");
@@ -1222,15 +1222,75 @@ fn never_retries_a_failed_move() {
         let ticket = fake.ticket("i-1");
         assert_eq!(ticket.state, TicketState::Started);
         assert!(!ticket.moved);
+        assert_eq!(ticket.move_attempts, 1);
         assert!(
             ticket
                 .note
                 .as_deref()
                 .is_some_and(|note| note.starts_with("In Progress not set:"))
         );
+        fs::remove_file(fake.bin.join("update.fail")).expect("heal");
+        fake.clear_calls();
+        linear.poll().await;
+        let calls = fake.calls();
+        assert_eq!(calls.iter().filter(|call| *call == "update").count(), 1);
+        let ticket = fake.ticket("i-1");
+        assert!(ticket.moved);
+        assert_eq!(ticket.move_attempts, 2);
+        assert_eq!(ticket.note, None);
         fake.clear_calls();
         linear.poll().await;
         assert!(!fake.calls().contains(&"update".to_string()));
+    });
+}
+
+#[test]
+fn stops_retrying_a_move_after_three_attempts() {
+    run(async {
+        let fake = fake();
+        let one = issue("i-1", "ENG-1");
+        fake.linear_sees(&[&one]);
+        fake.fail("update", "curl: (52) empty reply");
+        let linear = fake.linear(LinearMode::Live);
+        for _ in 0..3 {
+            linear.poll().await;
+        }
+        let ticket = fake.ticket("i-1");
+        assert!(!ticket.moved);
+        assert_eq!(ticket.move_attempts, 3);
+        assert!(
+            ticket
+                .note
+                .as_deref()
+                .is_some_and(|note| note.contains("after 3 attempts, not retried"))
+        );
+        fake.clear_calls();
+        linear.poll().await;
+        linear.poll().await;
+        assert!(!fake.calls().contains(&"update".to_string()));
+        assert_eq!(fake.ticket("i-1").move_attempts, 3);
+    });
+}
+
+#[test]
+fn does_not_retry_a_move_once_the_owner_started_the_issue() {
+    run(async {
+        let fake = fake();
+        let mut one = issue("i-1", "ENG-1");
+        fake.linear_sees(&[&one]);
+        fake.fail("update", "curl: (52) empty reply");
+        let linear = fake.linear(LinearMode::Live);
+        linear.poll().await;
+        assert_eq!(fake.ticket("i-1").move_attempts, 1);
+        one.state = "started";
+        one.updated_at = "2026-10-27T12:00:00.000Z".to_string();
+        fake.linear_sees(&[&one]);
+        fake.clear_calls();
+        linear.poll().await;
+        assert!(!fake.calls().contains(&"update".to_string()));
+        let ticket = fake.ticket("i-1");
+        assert_eq!(ticket.state, TicketState::Started);
+        assert_eq!(ticket.move_attempts, 1);
     });
 }
 
@@ -2185,6 +2245,7 @@ fn stored(security: bool) -> (TicketRecord, Triage) {
         thread: None,
         starting_at: None,
         move_tried_at: None,
+        move_attempts: 0,
         moved: false,
         starts: 0,
         note: None,

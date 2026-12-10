@@ -71,7 +71,7 @@ Sessions run one plain `fleet` command per shell call, never chained, piped or w
 
 Claude Code's PreToolUse hook. The daemon wires it through `--settings` into the Claude threads and the interlocutor's Claude exchange it starts. You never run it yourself.
 
-It reads the hook's JSON on stdin and denies a session that would poll CI or a PR: `gh pr checks --watch`, `gh run watch`, a Bash `until` or `while` loop with `gh` and `sleep`, a Monitor that runs `gh`, and CronCreate. The reason is `fleet: do not poll CI or the PR; end your turn: fleet wakes this session when checks finish, a review lands or the PR changes`. For anything else it prints nothing.
+It reads the hook's JSON on stdin and denies a session that would poll what fleet wakes it for, the PR and its checks: `gh pr checks --watch`, `gh run watch`, `watch` or a `sleep` command (also in a subshell, a group or `bash -c`) followed by `gh pr checks`, `gh pr view`, `gh pr status`, `gh run view` or `gh api` on check runs or statuses (also with `-R` or `--repo`, and through `command`, an environment prefix or a path to `gh`), a Bash `until`, `while` or `for` loop around one of them with a `sleep` command, a Monitor that runs one of those `gh` commands or `gh run watch`, and a CronCreate whose input names a PR, CI or `gh pr`. The reason is `fleet: do not poll CI or the PR; end your turn: fleet wakes this session when checks finish, a review lands or the PR changes. Waits on anything else (a deploy, a service) are not refused`. For anything else it prints nothing: a `gh run list`, a `sleep` that waits on something else and a loop over other commands run.
 
 An agent with an [`allow`](configuration.md#agents) list gets it as `--fleet-allow`; `fleet hook` then also denies what the list does not allow: `fleet: <tool> is not in this agent's allow list`.
 
@@ -112,7 +112,7 @@ Selectors, one at a time and without a positional project:
 
 `--ids` accepts only an optional project. Private recall with `--thread`, `--event`, `--proposal` or `--question` keeps its own permissions. Use `fleet ask-result <id>` for an exact stored ask before forwarding or relaying. Update the CLI and the daemon together.
 
-`--memory` prints only the caller's memory, whole: a specialist's `{ agent, project, shared }`, and for a thread or discussion session `{ project }`, its project's entries newest first (100 at most). A thread's first message carries only the newest entries that fit 8 KiB and says how many are left out; `--memory` reads the rest. It prints `null` for the owner. It takes no project and cannot be combined with `--index`, `--thread`, `--event`, `--proposal` or `--question`.
+`--memory` prints only the caller's memory: a specialist's `{ agent, project, shared }`, and for a thread or discussion session `{ project }`, its project's entries newest first (100 at most). When a document holds more, the output adds `olderNotServed`, the number of older entries each document leaves out, and no command reads those. A thread's first message carries only the newest entries that fit 8 KiB and says how many are left out; `--memory` reads the rest, up to those 100, and the message also says how many entries lie beyond them. It prints `null` for the owner. It takes no project and cannot be combined with `--index`, `--thread`, `--event`, `--proposal` or `--question`.
 
 ### fleet day [\<specialist\>] [--since \<time\>]
 
@@ -579,7 +579,7 @@ and needs `fleet ahead settle` before any further remote action.
 
 ### Observe progress and inspect source history
 
-- `fleet watchdog [--once | --print-plist]`: run an explicitly configured independent observer. `--print-plist` prints a launchd definition and installs nothing. Recovery and daemon restart are disabled by default.
+- `fleet watchdog [--once | --print-plist]`: run an explicitly configured independent observer. `--print-plist` prints a launchd definition and installs nothing; `fleet-service setup` installs the job when `superagent.watchdog.enabled` is true. Recovery and daemon restart are disabled by default.
 - `fleet context --thread <thread>`: inspect a thread's source links, recipient asks and recent session references.
 - `fleet context --event <id>`: inspect a source receipt and its links, including an Acting Ahead job when present.
 - `fleet context --proposal <id>` and `fleet context --question <id>`: read one proposal or question record. A proposal is private to its author and controllers (`proposal recall is private to its author and controllers`). An open question is readable by any open session, the open questions `fleet context` and `--ids` list, and more; a closed one is private to its author and controllers (`question recall is private to its author and controllers`).

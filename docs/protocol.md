@@ -34,7 +34,7 @@ below.
 | `bad_request` | The line is too long, the JSON request or method field is malformed, or the session claim is invalid. |
 | `unknown_method` | The daemon does not register the named method. |
 | `forbidden` | The session claim does not match the caller or the socket access check refuses the call. |
-| `unavailable` | The daemon could not classify the caller because its process scan was late. Nothing was decided. Retry after a short delay and keep showing the last result. |
+| `unavailable` | The daemon could not classify the caller because its process scan was late. Nothing was decided. Retry after a short delay and keep showing the last result. `context` answers it too when the scan is late and the caller is unknown, instead of a reduced view. |
 | `refused` | The handler refuses the action. |
 | `invalid` | The handler reports an invalid value or range. |
 | `storage` | A fatal storage error occurred. |

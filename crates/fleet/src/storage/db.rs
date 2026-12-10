@@ -390,6 +390,7 @@ string_enum!(SlackKind {
     Event => "event",
     Progress => "progress",
     Review => "review",
+    Notice => "notice",
 });
 
 string_enum!(EventKind {
@@ -403,6 +404,7 @@ string_enum!(EventKind {
     Thread => "thread",
     Ticket => "ticket",
     Budget => "budget",
+    Spend => "spend",
     Report => "report",
 });
 
@@ -1423,6 +1425,8 @@ pub struct TicketRecord {
     pub thread: Option<String>,
     pub starting_at: Option<String>,
     pub move_tried_at: Option<String>,
+    /// How many times the In Progress move was attempted (migration 81).
+    pub move_attempts: i64,
     pub moved: bool,
     pub starts: i64,
     pub note: Option<String>,
@@ -1471,6 +1475,7 @@ pub struct TicketPatch {
     pub thread: Option<Option<String>>,
     pub starting_at: Option<Option<String>>,
     pub move_tried_at: Option<Option<String>>,
+    pub move_attempts: Option<i64>,
     pub moved: Option<bool>,
     pub starts: Option<i64>,
     pub note: Option<Option<String>>,
@@ -1539,7 +1544,7 @@ const REVIEW_SELECT: &str = "SELECT id, repo, number, head, url, title, author, 
 
 /// The migrations, 1 to 23 verbatim from `src/storage/db.ts`; migration `n` takes the
 /// database from `user_version` `n - 1` to `n`.
-pub const MIGRATIONS: [&str; 78] = [
+pub const MIGRATIONS: [&str; 81] = [
     r##"CREATE TABLE daemon_runs (
 		id INTEGER PRIMARY KEY AUTOINCREMENT,
 		pid INTEGER NOT NULL,
@@ -2659,6 +2664,28 @@ CREATE INDEX ticks_ended ON ticks (ended_at);"##,
         UNIQUE (channel, root_ts, repo, number)
     );
     CREATE INDEX review_followups_open ON review_followups(state, id);"##,
+    r##"CREATE TABLE owner_events_v79 (
+        id TEXT PRIMARY KEY,
+        kind TEXT NOT NULL CHECK (kind IN ('ready', 'feedback', 'red', 'ended', 'pane', 'thread', 'ticket', 'budget', 'report', 'approved', 'conflict', 'spend')),
+        subject TEXT NOT NULL,
+        body TEXT NOT NULL,
+        thread TEXT,
+        outcome TEXT,
+        acted_at TEXT,
+        created_at TEXT NOT NULL,
+        closed_at TEXT,
+        tick TEXT
+    );
+    INSERT INTO owner_events_v79 (id,kind,subject,body,thread,outcome,acted_at,created_at,closed_at,tick)
+        SELECT id,kind,subject,body,thread,outcome,acted_at,created_at,closed_at,tick FROM owner_events;
+    DROP TABLE owner_events;
+    ALTER TABLE owner_events_v79 RENAME TO owner_events;
+    CREATE UNIQUE INDEX owner_events_one_open ON owner_events (kind, subject) WHERE closed_at IS NULL AND kind IN ('ready', 'pane', 'thread', 'ticket', 'budget', 'spend');
+    CREATE INDEX owner_events_open ON owner_events (subject) WHERE closed_at IS NULL;
+    CREATE INDEX owner_events_created ON owner_events (created_at);"##,
+    r##"ALTER TABLE questions ADD COLUMN reminded_at TEXT;"##,
+    r##"ALTER TABLE tickets ADD COLUMN move_attempts INTEGER NOT NULL DEFAULT 0;
+    UPDATE tickets SET move_attempts = 1 WHERE move_tried_at IS NOT NULL;"##,
 ];
 
 /// A stored published verdict can be compared with the exact GitHub review it links.
@@ -3432,6 +3459,7 @@ fn ticket_row(row: &Row<'_>) -> rusqlite::Result<TicketRecord> {
         thread: row.get("thread")?,
         starting_at: row.get("starting_at")?,
         move_tried_at: row.get("move_tried_at")?,
+        move_attempts: row.get("move_attempts")?,
         moved: row.get("moved")?,
         starts: row.get("starts")?,
         note: row.get("note")?,
@@ -3481,6 +3509,7 @@ fn update_ticket(
         thread,
         starting_at,
         move_tried_at,
+        move_attempts,
         moved,
         starts,
         note,
@@ -4692,7 +4721,7 @@ impl Storage {
                     && record.status == QuestionStatus::Withdrawn
                     && execute(
                         conn,
-                        "UPDATE questions SET status = 'open', session_id = ?, coordinator = ?, answer_key = NULL, answer_text = NULL, answered_at = NULL, delivered_at = NULL, escalated_at = NULL, escalation = NULL, recommended = NULL, recommended_text = NULL, answered_by = NULL, decider_at = NULL, tick = NULL, opened = opened + 1 WHERE id = ? AND status = 'withdrawn'",
+                        "UPDATE questions SET status = 'open', session_id = ?, coordinator = ?, answer_key = NULL, answer_text = NULL, answered_at = NULL, delivered_at = NULL, escalated_at = NULL, reminded_at = NULL, escalation = NULL, recommended = NULL, recommended_text = NULL, answered_by = NULL, decider_at = NULL, tick = NULL, opened = opened + 1 WHERE id = ? AND status = 'withdrawn'",
                         params![question.session_id, coordinator, record.id],
                     )? == 1;
                 if !created && !reopened {
@@ -4928,6 +4957,45 @@ impl Storage {
                 conn,
                 "SELECT * FROM questions WHERE status = 'open' AND escalated_at IS NOT NULL ORDER BY created_at, rowid",
                 [],
+                question_row,
+            )
+        })
+    }
+
+    /// Marks each open plan question escalated at or before `escalated_before` and
+    /// not yet reminded as reminded at `at`; the ids it marked. Once per question.
+    pub fn remind_plan_questions(
+        &self,
+        escalated_before: &str,
+        at: &str,
+    ) -> Result<Vec<String>, StorageError> {
+        self.with("remind plan questions", |conn| {
+            transaction(conn, false, || {
+                let ids: Vec<String> = query_all(
+                    conn,
+                    "SELECT id FROM questions WHERE status = 'open' AND plan = 1 AND escalated_at IS NOT NULL AND escalated_at <= ? AND reminded_at IS NULL ORDER BY created_at, rowid",
+                    params![escalated_before],
+                    |row| row.get(0),
+                )?;
+                for id in &ids {
+                    execute(
+                        conn,
+                        "UPDATE questions SET reminded_at = ? WHERE id = ?",
+                        params![at, id],
+                    )?;
+                }
+                Ok(ids)
+            })
+        })
+    }
+
+    /// The open questions reminded at or after `since`.
+    pub fn reminded_questions(&self, since: &str) -> Result<Vec<QuestionRecord>, StorageError> {
+        self.with("read reminded questions", |conn| {
+            query_all(
+                conn,
+                "SELECT * FROM questions WHERE status = 'open' AND reminded_at >= ? ORDER BY reminded_at, rowid",
+                params![since],
                 question_row,
             )
         })
@@ -5551,6 +5619,18 @@ impl Storage {
         })
     }
 
+    /// How many memory entries `owner` holds in `scope`, whatever a read serves.
+    pub fn memory_count(&self, scope: MemoryScope, owner: &str) -> Result<i64, StorageError> {
+        self.with("count memory", |conn| {
+            Ok(query_value::<i64>(
+                conn,
+                "SELECT COUNT(*) FROM memory WHERE scope = ? AND owner = ?",
+                params![scope, owner],
+            )?
+            .unwrap_or(0))
+        })
+    }
+
     pub fn schedule_cursor(
         &self,
         agent: &str,
@@ -6131,6 +6211,10 @@ impl Storage {
         self.with("record thread", |conn| transaction(conn, guard.is_some(), || {
             if let Some(guard) = guard {
                 let status = guard.status_on(conn, true)?;
+                if status == Followup::Busy {
+                    // Not a storage fault: the start waits for the branch holder.
+                    return Err(Failure::Refused(status.fact().into()));
+                }
                 if status != Followup::Missing {
                     return Err(Failure::Message(status.fact().into()));
                 }
@@ -7827,6 +7911,17 @@ impl Storage {
         })
     }
 
+    /// Whether an event of `kind` with `subject` was ever raised, open or closed.
+    pub fn has_event(&self, kind: EventKind, subject: &str) -> Result<bool, StorageError> {
+        self.with("read owner event by subject", |conn| {
+            Ok(conn.query_row(
+                "SELECT EXISTS (SELECT 1 FROM owner_events WHERE kind = ?1 AND subject = ?2)",
+                params![kind, subject],
+                |row| row.get::<_, bool>(0),
+            )?)
+        })
+    }
+
     pub fn open_events(&self) -> Result<Vec<OwnerEvent>, StorageError> {
         self.with("read open owner events", |conn| {
             query_all(
@@ -9191,6 +9286,18 @@ impl Storage {
                 conn,
                 "SELECT * FROM sessions WHERE thread = ? ORDER BY started_at, rowid",
                 params![id],
+                session_row,
+            )
+        })
+    }
+
+    /// The pane sessions that ran at or after `since`, oldest first.
+    pub fn pane_sessions_since(&self, since: &str) -> Result<Vec<SessionRecord>, StorageError> {
+        self.with("read pane sessions since", |conn| {
+            query_all(
+                conn,
+                "SELECT * FROM sessions WHERE kind = 'pane' AND (ended_at IS NULL OR ended_at >= ?) ORDER BY started_at, rowid",
+                params![since],
                 session_row,
             )
         })

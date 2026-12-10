@@ -107,6 +107,10 @@ On SIGTERM the daemon stops its parts one after another within 12 s in total. A 
 
 Setup keeps existing configuration and agent files, so an upgrade leaves your `chief-of-staff.md` as it is ([Configuration](configuration.md#the-interlocutors-harness) shows how to update it). It refreshes the skill links and plist. It refuses before any write when a daemon outside launchd serves the socket (`fleet setup: a fleet daemon outside launchd already serves <socket> (pid <n>); stop it first`), or when it cannot tell what serves it.
 
+When `[superagent.watchdog] enabled` is true, setup and every `activate` (so each `update`) then manage a second job, `com.tonours.fleet.watchdog`, after the daemon answers: its plist runs `<checkout>/bin/fleet watchdog` with `RunAtLoad`, `KeepAlive`, the same `FLEET_CONFIG_DIR` and `FLEET_DATA_DIR`, and its log in `~/Library/Logs/fleet/watchdog.log`. `setup` always restarts it, `activate` only when the plist changed, which a new snapshot does. When `enabled` is false, setup and activate unload the job and delete its plist when it exists, and `fleet: remove service` removes it too (a later `activate` does not bring it back while the daemon's plist is absent). Editing `enabled` in `fleet.toml` takes effect at the next setup or activate; until then a disabled watchdog exits and launchd restarts it about every 10 s. A job that fails to start is rolled back on its own (a job you loaded by hand from another plist is not restarted) and the command fails with `<launchctl error>; the watchdog job did not start; <outcome>`; the daemon keeps running and the next activation retries. A watchdog job you loaded by hand under the same label is replaced while it is enabled; remove its own plist copy so it does not return at login. The job is skipped under a `FLEET_SERVICE_LABEL` override. Its plist carries a `PATH` made of the configured binaries' folders and the system ones. On a linked checkout the plist path never changes, so `activate` leaves a running watchdog on the old build and only `setup` restarts it.
+
+The daily improvement job (`com.tonours.fleet-improvement`) is not managed by `fleet-service`: it is installed and updated by `scripts/daily-improvement/install.mjs` (`stage`, `npm ci --ignore-scripts`, `activate`), and removed with its `rollback` command. See [Daily improvement](daily-improvement.md).
+
 Run setup again when the plugin moves to a new folder or when you change `[binaries]` by hand. The plist pins both.
 
 The launch agent runs with launchd's `Interactive` process type. `fleet metrics`
@@ -138,14 +142,14 @@ Inventory and retain these as one rollback generation, recording the resolved pa
 | Database | The effective `FLEET_DATA_DIR`, `fleet.sqlite`, and any `fleet.sqlite-wal` and `fleet.sqlite-shm`. Take a consistent SQLite online backup that contains the committed WAL frames. |
 | Daemon and service | `~/Library/LaunchAgents/com.tonours.fleet.plist`, its effective `ProgramArguments`, environment and data directory, and its enabled state. Resolve the installed root rather than assuming the source checkout. |
 | CLI | The effective `fleet`, `fleet-daemon`, `fleet-service`, `fleet-context-size` and `fleet-smoke-herdr` under the installed root's `bin/`, plus any other enabled reader. |
-| Watchdog | All enabled launchd watchdog jobs, their plists and the resolved `fleet-watchdog` binary or script. It may be installed separately from the plugin's five-binary build. |
+| Watchdog | The launchd job `com.tonours.fleet.watchdog` and its plist, which `setup` and `activate` install while the watchdog is enabled, plus any manually loaded watchdog job and its binary or script. |
 | Plugin and mod | The resolved `~/.local/state/herdr/plugins/fleet/fleet.sh`, the plugin installation root and commit, `herdr-plugin.toml` and the installed app mod, `main.js` included. Old windows keep old code until reloaded. |
 
 Rehearse on a populated scratch copy of the previous schema with the previous generation's binaries and plugin, its enabled watchdog included. Stop the relevant jobs and readers, make the online backup, activate the new complete generation, and verify `status`, the board, metrics, session and wake continuity and the new watchdog. Then stop the new jobs and restore the backup with its matching previous binaries, plugin and plists before restarting the previously enabled jobs. Move the failed database and its sidecars aside together before restoring, and never replay a failed generation's WAL over the restored main file. Verify the same sessions and wakes with the old readers. Repeat the paired procedure in production only after the rehearsal succeeds, and record the actual backup paths.
 
 ### Remove
 
-`fleet: remove service` (or `bin/fleet-service remove`) unloads the agent and deletes the plist. Configuration and data stay.
+`fleet: remove service` (or `bin/fleet-service remove`) unloads the agent and deletes the plist. Configuration and data stay. It does not touch the daily improvement job; remove that one with `node scripts/daily-improvement/install.mjs rollback --home <home>` ([Daily improvement](daily-improvement.md)).
 
 `FLEET_SERVICE_LABEL` replaces the label `com.tonours.fleet`, for tests and rehearsals only.
 

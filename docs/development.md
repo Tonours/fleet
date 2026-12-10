@@ -1,6 +1,6 @@
 # Development
 
-fleet is one Rust workspace, `crates/fleet`, with five installed binaries (`fleet`, `fleet-daemon`, `fleet-service`, `fleet-context-size`, `fleet-smoke-herdr`; [ADR 0012](adr/0012-fleet-is-one-rust-build.md)) and `fleet-watchdog`, the independent observer ([superagent.md](superagent.md)), which is built but not installed. Work on a linked checkout ([Install](install.md#1-install-the-plugin)), so the daemon runs what you build.
+fleet is one Rust workspace, `crates/fleet`, with five installed binaries (`fleet`, `fleet-daemon`, `fleet-service`, `fleet-context-size`, `fleet-smoke-herdr`; [ADR 0012](adr/0012-fleet-is-one-rust-build.md)) and `fleet-watchdog`, the independent observer ([superagent.md](superagent.md)): `fleet-service setup` runs it as `fleet watchdog` from `bin/fleet` when it is enabled. Work on a linked checkout ([Install](install.md#1-install-the-plugin)), so the daemon runs what you build.
 
 ## Requirements
 
@@ -63,6 +63,8 @@ cargo test
 ```
 
 Each CI run, on a push to `main` or a pull request, has five jobs. Four run on GitHub-hosted Ubuntu: `node --test scripts/*.test.mjs scripts/daily-improvement/*.test.mjs`, which covers the helper scripts; `cargo fmt --check`; `cargo check --locked -p fleet --lib` with the architecture and CI policy tests; and a pinned `gitleaks` scan of the checked-out history. The `macos` job runs `cargo clippy --locked --all-targets -- -D warnings` and `cargo test --locked --no-fail-fast` on GitHub-hosted macOS. Deliver a commit whose CI run passed, `macos` job included. A published GitHub release builds the macOS binaries and attaches them only once that CI run has passed for the tagged commit (see [Release](#release)). Superseded PR runs are cancelled. Each main commit has its own concurrency group, so newer commits do not replace its running or queued checks. `cargo run --bin fleet-daemon` runs the daemon in the foreground.
+
+A separate `cli-contract` workflow runs daily and on demand, never on a push or pull request, so `ci.yml` keeps its job list. It installs the latest public release of `claude`, `codex` and `pi` from npm on an Ubuntu runner, with read-only `contents` permission, no checkout credentials, pinned actions and no secret, and checks that each flag and subcommand fleet passes still appears in that CLI's `--help` output (`codex exec --help` for Codex flags). It makes no API call. The list is `crates/fleet/tests/fixtures/harness-cli-flags.txt`, one `<cli> <token>` per line, and `tests/harness_cli_contract.rs` fails when the argv builders (including thread sessions and tool-less inspections) pass a token missing from it. When fleet passes a new flag, add its line. `hc` is not checked: it is not publicly installable.
 
 Cargo's macOS build script compiles the small UserNotifications helper in `app/notifications`, converts the selected `assets/brand/fleet-logo.png` to ICNS and signs its Fleet bundle ad hoc. Glass/Hero are copied from the build Mac's system sounds into the bundle because UserNotifications resolves bundled sound files. The signed bundle is embedded in the Rust binaries, so the existing source and dist build paths need no separate install step. Builds target the Cargo architecture explicitly. Non-macOS targets skip helper generation; the rest of Fleet still requires macOS.
 
@@ -131,7 +133,7 @@ It prints one `PASS` or `FAIL` line per scenario and exits 0 only when all pass.
 
 ## Claude trust canary
 
-The trust reader depends on `hasTrustDialogAccepted`, a per-project flag in `~/.claude.json` that Claude Code does not document. If a release drops it while `projects` stays readable, every repository reads as untrusted and the board asks for trust. If a release renames `projects`, trust reads as unknown and the board shows no prompt, which only the canary catches. `cargo test --locked --test trust` pins that behavior. With `FLEET_CLAUDE_JSON_CANARY=$HOME/.claude.json` set (or the `.claude.json` in the directory `homes.claude` names, when set), it also fails when the file lists projects and none carries the flag as a boolean. Run it after each Claude Code update; unset, the test does nothing.
+The trust reader depends on `hasTrustDialogAccepted`, a per-project flag in `~/.claude.json` that Claude Code does not document. When the file parses but `projects` is missing, is not an object, or lists projects none of which carries the flag as a boolean, the reader fails closed: every repository reads as untrusted, the board asks for trust, and the daemon writes one line to stderr naming the file and the missing field (once per change of the file for each of the two readers the daemon runs). A missing or unparsable file still reads as unknown trust, with no prompt. `cargo test --locked --test trust` pins that behavior. With `FLEET_CLAUDE_JSON_CANARY=$HOME/.claude.json` set (or the `.claude.json` in the directory `homes.claude` names, when set), it also fails when the file lists projects and none carries the flag as a boolean. Run it after each Claude Code update; unset, the test does nothing.
 
 ## hc suites
 

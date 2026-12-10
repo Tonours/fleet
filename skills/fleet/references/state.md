@@ -1,6 +1,6 @@
 # Reading `fleet context`
 
-`fleet context [<project>]` prints one JSON object. Read it before you act, and quote it rather than guess. The ask, question, proposal, thread and memory queries are capped at 100 items. `prReviews` holds the latest 20 reviews; tickets are selected from up to 10 000 open records. Configured agents, projects and `self.workers` do not share the 100-item cap.
+`fleet context [<project>]` prints one JSON object. Read it before you act, and quote it rather than guess. The ask, question, proposal, thread and memory queries are capped at 100 items; a memory document that holds more adds `self.memory.olderNotServed`, the count of older entries per document that no command reads. `prReviews` holds the latest 20 reviews; tickets are selected from up to 10 000 open records. Configured agents, projects and `self.workers` do not share the 100-item cap.
 
 ## Compact index
 

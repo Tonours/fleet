@@ -911,6 +911,7 @@ pub fn load_config_in(config_dir: &Path, overlay: &Overlay, mode: Option<&str>) 
             reviews: toml.reviews,
             github: toml.github,
             relay: toml.relay,
+            alerts: toml.alerts,
             linear: toml.linear,
             slack: toml.slack,
             host: toml.host,

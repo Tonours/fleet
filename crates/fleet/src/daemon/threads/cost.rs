@@ -42,6 +42,11 @@ impl Tokens {
         self.total += input + output;
     }
 
+    /// The tokens that were not cache reads: input without them, plus output.
+    pub fn fresh(&self) -> u64 {
+        self.total.saturating_sub(self.cached)
+    }
+
     fn plus(&mut self, other: Tokens) {
         self.add(other.input, other.cached, other.output);
     }
@@ -78,7 +83,7 @@ pub struct Cost {
     pub storage: Rc<Storage>,
     pub homes: Homes,
     /// One request reads transcripts at a time.
-    pub lock: Mutex<()>,
+    pub lock: Rc<Mutex<()>>,
     /// The bytes one request may read; `Budget::default()` in the daemon.
     pub budget: Budget,
 }
@@ -110,10 +115,11 @@ impl Cost {
         let since = parse_ms(&thread.created_at).unwrap_or(as_of) - DAY_MS;
         let homes = self.homes.clone();
         let budget = self.budget.clone();
-        let sessions =
-            tokio::task::spawn_blocking(move || pane_costs(&panes, as_of, since, &homes, budget))
-                .await
-                .map_err(|error| CallError::other(format!("thread-cost read failed: {error}")))?;
+        let sessions = tokio::task::spawn_blocking(move || {
+            pane_costs(&panes, as_of, since, i64::MIN, &homes, budget)
+        })
+        .await
+        .map_err(|error| CallError::other(format!("thread-cost read failed: {error}")))?;
         let adversaries = judges.iter().map(adversary_cost).collect();
         Ok(serde_json::to_value(summed(id, as_of, sessions, adversaries)).unwrap_or(Value::Null))
     }
@@ -157,11 +163,13 @@ fn adversary_cost(session: &SessionRecord) -> SessionCost {
 }
 
 /// Each pane session's tokens: one read per `(harness, cwd)` group, every
-/// entry given to the latest-started session whose window holds it.
+/// entry given to the latest-started session whose window holds it. Entries
+/// before `count_from` are given to no one.
 fn pane_costs(
     panes: &[SessionRecord],
     as_of: i64,
     since: i64,
+    count_from: i64,
     homes: &Homes,
     mut budget: Budget,
 ) -> Vec<SessionCost> {
@@ -189,18 +197,23 @@ fn pane_costs(
         }) else {
             continue;
         };
-        assign(&read, &members, &mut costs);
+        assign(&read, &members, count_from, &mut costs);
     }
     costs
 }
 
-fn assign(read: &UsageRead, members: &[(usize, (i64, i64))], costs: &mut [SessionCost]) {
+fn assign(
+    read: &UsageRead,
+    members: &[(usize, (i64, i64))],
+    count_from: i64,
+    costs: &mut [SessionCost],
+) {
     for entry in &read.entries {
         let owner = members
             .iter()
             .filter(|(_, (start, end))| *start <= entry.at_ms && entry.at_ms < *end)
             .max_by_key(|(index, (start, _))| (*start, *index));
-        if let Some((index, _)) = owner {
+        if let Some((index, _)) = owner.filter(|_| entry.at_ms >= count_from) {
             costs[*index]
                 .tokens
                 .add(entry.input, entry.cached, entry.output);
@@ -219,6 +232,53 @@ fn assign(read: &UsageRead, members: &[(usize, (i64, i64))], costs: &mut [Sessio
             CostStatus::Missing
         };
     }
+}
+
+/// What one thread spent in the local day so far.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct DaySpend {
+    /// Fresh tokens at or after local midnight.
+    pub tokens: u64,
+    /// A transcript was unreadable, over its cap or left unread by the budget.
+    pub partial: bool,
+}
+
+/// The fresh tokens each thread of `sessions` spent from `midnight` to `as_of`.
+/// Sessions are read from their real start, one `pane_costs` call per folder with
+/// its own budget, so every session of a folder competes for the entries it holds.
+pub fn day_spend(
+    sessions: &[SessionRecord],
+    as_of: i64,
+    midnight: i64,
+    homes: &Homes,
+    budget: &Budget,
+) -> BTreeMap<String, DaySpend> {
+    let mut folders: BTreeMap<&str, Vec<SessionRecord>> = BTreeMap::new();
+    for session in sessions {
+        if let Some(cwd) = session.cwd.as_deref() {
+            folders.entry(cwd).or_default().push(session.clone());
+        }
+    }
+    let mut spent: BTreeMap<String, DaySpend> = BTreeMap::new();
+    for panes in folders.values() {
+        let costs = pane_costs(
+            panes,
+            as_of,
+            midnight - DAY_MS,
+            midnight,
+            homes,
+            budget.clone(),
+        );
+        for (session, cost) in panes.iter().zip(&costs) {
+            let Some(thread) = &session.thread else {
+                continue;
+            };
+            let day = spent.entry(thread.clone()).or_default();
+            day.tokens += cost.tokens.fresh();
+            day.partial |= cost.status == CostStatus::Partial;
+        }
+    }
+    spent
 }
 
 fn summed(

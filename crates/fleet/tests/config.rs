@@ -3182,3 +3182,35 @@ fn takes_the_fixed_notice_text() {
         );
     }
 }
+
+// it: reads [alerts] thread_tokens_per_day, defaulting to 5_000_000, 0 off, and refuses bad values
+#[test]
+fn takes_the_daily_thread_token_alert() {
+    assert_eq!(slack_loaded("").alerts.thread_tokens_per_day, 5_000_000);
+    for (text, tokens) in [("123", 123), ("0", 0), ("18446744073709551615", u64::MAX)] {
+        let table = format!("[alerts]\nthread_tokens_per_day = {text}\n");
+        assert_eq!(slack_loaded(&table).alerts.thread_tokens_per_day, tokens);
+    }
+    for bad in ["-1", "1.5", "1e3"] {
+        slack_refused(
+            &format!("[alerts]\nthread_tokens_per_day = {bad}\n"),
+            &[
+                "fleet.toml: alerts.thread_tokens_per_day: must be a whole number of tokens, 0 or more",
+            ],
+        );
+    }
+    slack_refused(
+        "[alerts]\nthread_tokens_per_day = \"9\"\n",
+        &[
+            "fleet.toml: alerts.thread_tokens_per_day: Invalid input: expected number, received string",
+        ],
+    );
+    slack_refused(
+        "[alerts]\nextra = 1\n",
+        &["fleet.toml: alerts: Unrecognized key: \"extra\""],
+    );
+    let muted = slack_loaded("[slack]\nowner = \"U01ABC\"\nmute = [\"spend\"]\n")
+        .slack
+        .expect("slack");
+    assert_eq!(muted.mute, ["spend"]);
+}

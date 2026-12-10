@@ -605,6 +605,9 @@ impl ConfigFiles {
         };
         self.writable(&target)?;
         let before = self.current(&target.file)?;
+        if before == content {
+            return Ok(self.path_of(&target.file).to_string_lossy().into_owned());
+        }
         let base = before.as_deref().map(sha256_hex);
         let given = match input.get("base") {
             Some(Value::String(text)) => Some(Some(text.clone())),

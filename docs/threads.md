@@ -57,7 +57,7 @@ The handoff tells the thread:
 - decide itself what is reversible and inside its task (a name, an approach, a test, a refactor the task needs), and write each choice and its reason in its handoff note and PR;
 - ask with `fleet question` only what is irreversible, outside its task, or leaves the machine beyond its branch and PR, with the decision in the question's first 300 characters, then stop and wait;
 - run commands through its harness so that harness's sandbox and permission policy remain in force; `fleet run` is owner-terminal only ([Run a long command](#run-a-long-command));
-- never watch its PR or CI (`gh pr checks --watch`, `gh run watch`, `sleep` or `until` loops, Monitor): end its turn after a push, since fleet wakes it. A Claude thread also has a hook that denies these, and a Pi thread the `fleet-guard` extension that asks the same hook (`fleet hook`, [CLI](cli.md#fleet-hook));
+- never watch its PR or its checks (`gh pr checks --watch`, `gh run watch`, a `sleep` or `until` loop around `gh pr checks` or `gh pr view`, Monitor or a schedule on them): end its turn after a push, since fleet wakes it. A Claude thread also has a hook that denies these, and a Pi thread the `fleet-guard` extension that asks the same hook (`fleet hook`, [CLI](cli.md#fleet-hook));
 - these rules win over a workflow or skill that runs an effect without asking, such as an Etabli contract that merges or deploys directly ([ADR 0004](adr/0004-effects-gated-by-proposals-credentials-in-daemon.md));
 - keep its handoff note at `<thread dir>.handoff.md`, next to its worktree or folder (what's done, tried and dropped, left); with a root `PLAN.md` in its folder, the plan's `## Notes / Handoff` is the full handoff, and the note gives the plan's status and next step and points to it;
 - for a repo thread, that `$FLEET_THREAD` is its id, to suffix a test database or any shared resource with;
@@ -72,7 +72,8 @@ threads; review-watch counters still describe the global watch. Questions,
 proposals, asks and standing instructions stay complete within the existing
 project snapshot. Memory holds the newest entries that fit 8 KiB, skipping any
 too large for what is left, and says how many are left out; `fleet context
---memory` prints them all. Open questions and asks involving its workers are
+--memory` prints the newest 100 entries, and the message names how many older
+ones that window leaves out. Open questions and asks involving its workers are
 also included across projects. Discussions keep the project-wide view.
 Read `fleet context <project>` for other project work, or `fleet context` for
 cross-project details; the command's complete response is unchanged.
@@ -228,6 +229,7 @@ A thread started with `--plan` (or `start --plan` in [Slack](slack.md#talk-to-fl
 - The gate is not repeated once the thread has an answered plan question, whatever the answer: later handoffs and wakes omit the `Plan gate:` line.
 - `--plan` is accepted only from a thread started with `--plan`, from its live session: `question refused: --plan is for a thread started with --plan` otherwise.
 - The question is escalated to you at creation, skipping the decider and the coordinator. It shows as `Plan review: ` followed by the plan, and reaches [Slack](slack.md#what-you-get) like any escalated question. Answer `go`, another option or a text, as for any question.
+- A plan question still open two hours after its escalation gets one reminder, sent once through the same owner notification as the escalation (title `fleet: still waiting for you`). The idle ladder's sweep records the reminder, so a daemon restart does not repeat it, and no second one follows. A paused fleet records none until it resumes.
 - The gate is a rule in the prompt and a question only you can answer. Nothing blocks a file edit.
 
 ### The relay
@@ -248,7 +250,7 @@ The thread plans only: its prompt tells it to write the root `PLAN.md`, grill yo
 6. `go` hands the thread over to the implement profile, with a step saying the plan passed that adversary on that plan's sha256, followed by its minor findings. `pass` hands it over with a step saying you waived the adversary, and the implementer then runs one. Either applies only if `PLAN.md` still has the judged text; the implementer checks that sha256 again before editing. `change`, or a text alone, is typed into the planner's pane. `stop` ends the relay and leaves the thread on its profile.
 7. While it implements, a `PLAN.md` the implementer set to CHALLENGED hands the thread back to the plan profile, and the whole condition applies again. The third hand-back asks you `continue` or `stop`; the thread keeps implementing while the question waits, and an answer that is text alone gets the question asked again.
 
-After 6 adversary runs that gave a verdict with no go, the relay asks you `pass` or `stop` on the READY plan. A run that fails (crash, timeout, spawn error, a contest with no findings) is no verdict and spends no run: the plan is judged again, and after 3 failures in a row the relay asks you `retry`, `pass` or `stop`, with the last error in the question (chain `relay:failed:`); the failure count lives in the daemon and restarts with it. `change` and a hand-back to the planner reset the run count. A question withdrawn because the plan changed restarts the contest count. While the relay judges or asks, a planner past its context limit is not rotated: its log reads `thread <id>: rotation waits: its relay is judging` (or `asking`). A note request typed before then, by an earlier daemon, is dropped; the size check asks again once the relay moves on. A manual handover, a fallback or a primary's return never changes the relay's phase. A paused fleet does nothing; a restart while the adversary runs returns the relay to planning and spends no run, so the plan is judged again. A failed thread has its open relay question withdrawn; once retried, its plan is judged again. Each relay thread in `fleet context` carries a `relay` object: `phase`, `adversary`, `runs` and `runCap`, `contests` and `contestCap`, and the open `question`. The relay's questions show in `fleet context` with chains `relay:go:`, `relay:contested:`, `relay:runs:`, `relay:failed:` and `relay:returns:`.
+After 6 adversary runs that gave a verdict with no go, the relay asks you `pass`, `change` or `stop` on the READY plan, with the adversary's last findings in the question, as for `go` and `contested` (chain `relay:runs:`); `change` with your text amends the plan and gives the adversary 6 new runs. A run that fails (crash, timeout, spawn error, a contest with no findings) is no verdict and spends no run: the plan is judged again, and after 3 failures in a row the relay asks you `retry`, `pass` or `stop`, with the last error in the question (chain `relay:failed:`); the failure count lives in the daemon and restarts with it. `change` and a hand-back to the planner reset the run count. A question withdrawn because the plan changed restarts the contest count. While the relay judges or asks, a planner past its context limit is not rotated: its log reads `thread <id>: rotation waits: its relay is judging` (or `asking`). A note request typed before then, by an earlier daemon, is dropped; the size check asks again once the relay moves on. A manual handover, a fallback or a primary's return never changes the relay's phase. A paused fleet does nothing; a restart while the adversary runs returns the relay to planning and spends no run, so the plan is judged again. A failed thread has its open relay question withdrawn; once retried, its plan is judged again. Each relay thread in `fleet context` carries a `relay` object: `phase`, `adversary`, `runs` and `runCap`, `contests` and `contestCap`, and the open `question`. The relay's questions show in `fleet context` with chains `relay:go:`, `relay:contested:`, `relay:runs:`, `relay:failed:` and `relay:returns:`.
 
 #### A project relay
 
@@ -482,6 +484,15 @@ A thread that is not a discussion, resolved or failed has a budget of 4 hours of
 - `Extend` sets the budget start to now and closes the event with `Extended`; the next event comes after 4 more hours of pane time.
 - The event closes when the thread resolves.
 - Pane sessions record no token usage, so time is the measure.
+
+## Token alert
+
+Once per local day, a thread that is not a discussion, resolved or failed, and whose pane sessions overlap the current local day, is measured: the fresh tokens its pane sessions spent since local midnight, read from the harness transcripts (input without cache reads, plus output; plan adversary sessions are not counted). When the measure passes `[alerts] thread_tokens_per_day` ([Configuration](configuration.md#fleettoml)), the daemon raises one owner event `Thread over its daily token threshold` (a herdr notification `fleet: thread over its daily tokens · <slug>`, and a [Slack](slack.md#what-you-get) message) with `Dismiss`. Nothing stops or throttles the thread. `0` turns the alert off. See [ADR 0043](adr/0043-thread-spend-alert.md).
+
+- The check runs at most every 10 minutes. A transcript read that hits its size cap is marked `partial` in the event.
+- A sweep waits for one transcript read per folder that still has a thread not yet alerted today. A transcript past the per-file read cap is read only up to the cap, so the tail of today can be missed; the daemon log names such partial reads once per thread and day.
+- A thread raises at most one such event per local day, also after a dismissal and after a restart.
+- The event closes when the thread resolves, fails or is gone, and when the local day ends.
 
 ## Ask a thread
 

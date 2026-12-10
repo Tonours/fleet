@@ -238,6 +238,24 @@ pub struct Relay {
     pub adversaries: Vec<String>,
 }
 
+/// The tokens one thread may spend in a local day before the owner is told.
+pub const THREAD_TOKENS_PER_DAY: u64 = 5_000_000;
+
+/// `fleet.toml` `[alerts]`: when the owner is told of a spend; never a stop.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Alerts {
+    /// Fresh tokens one thread spends in a local day before the alert; `0` is off.
+    pub thread_tokens_per_day: u64,
+}
+
+impl Default for Alerts {
+    fn default() -> Self {
+        Self {
+            thread_tokens_per_day: THREAD_TOKENS_PER_DAY,
+        }
+    }
+}
+
 /// `fleet.toml` `[linear]`: the intake of the owner's Linear tickets.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LinearConfig {
@@ -330,9 +348,9 @@ pub const SLACK_IMMEDIATE_CLASSES: [&str; 6] = [
     "autofix-stopped",
 ];
 
-const SLACK_CLASSES: [&str; 12] = [
+const SLACK_CLASSES: [&str; 13] = [
     "pr-ready", "feedback", "red", "conflict", "ended", "idle", "thread", "ticket", "budget",
-    "report", "progress", "approved",
+    "spend", "report", "progress", "approved",
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -627,6 +645,7 @@ pub struct FleetConfig {
     pub reviews: Reviews,
     pub github: Github,
     pub relay: Relay,
+    pub alerts: Alerts,
     pub linear: Option<LinearConfig>,
     pub slack: Option<SlackConfig>,
     pub host: Host,
@@ -1811,6 +1830,7 @@ pub struct FleetToml {
     pub reviews: Reviews,
     pub github: Github,
     pub relay: Relay,
+    pub alerts: Alerts,
     pub linear: Option<LinearConfig>,
     pub slack: Option<SlackConfig>,
     pub host: Host,
@@ -2007,6 +2027,37 @@ fn fleet_toml(ctx: &mut Ctx, value: &Value) -> Option<FleetToml> {
         },
         Relay::default(),
     );
+    let alerts = defaulted_object(
+        ctx,
+        map,
+        "alerts",
+        |ctx, inner| {
+            let before = ctx.count();
+            let thread_tokens_per_day = optional(
+                ctx,
+                inner,
+                "thread_tokens_per_day",
+                |ctx, value| match value {
+                    Some(Value::Number(number)) => {
+                        let tokens = number.as_u64();
+                        if tokens.is_none() {
+                            ctx.issue("must be a whole number of tokens, 0 or more");
+                        }
+                        tokens
+                    }
+                    other => {
+                        mismatch(ctx, "number", other);
+                        None
+                    }
+                },
+            );
+            unrecognized(ctx, inner, &["thread_tokens_per_day"]);
+            (ctx.count() == before).then(|| Alerts {
+                thread_tokens_per_day: thread_tokens_per_day.unwrap_or(THREAD_TOKENS_PER_DAY),
+            })
+        },
+        Alerts::default(),
+    );
     let superagent = match map.get("superagent") {
         None => Some(SuperagentConfig::default()),
         Some(value) => ctx.at("superagent", |ctx| {
@@ -2038,6 +2089,7 @@ fn fleet_toml(ctx: &mut Ctx, value: &Value) -> Option<FleetToml> {
             "reviews",
             "github",
             "relay",
+            "alerts",
             "linear",
             "slack",
             "host",
@@ -2056,6 +2108,7 @@ fn fleet_toml(ctx: &mut Ctx, value: &Value) -> Option<FleetToml> {
         reviews: reviews?,
         github: github?,
         relay: relay?,
+        alerts: alerts?,
         linear: if map.contains_key("linear") {
             Some(linear?)
         } else {

@@ -3,7 +3,7 @@
 mod common;
 
 use common::{temp_dir, text};
-use fleet::harness::trust::{TRUST_FIELD, create_trust_reader};
+use fleet::harness::trust::{TRUST_FIELD, create_trust_reader, shape_problem};
 use serde_json::{Map, Value, json};
 use std::fs::{self, File, FileTimes};
 use std::os::unix::fs::symlink;
@@ -181,13 +181,18 @@ fn reports_nothing_from_a_file_it_cannot_read() {
     fs::write(&broken, "{ not json").expect("write");
     let array = dir.path().join("array.json");
     fs::write(&array, "[]").expect("write");
+    for unreadable_shape in [&array_projects, &string_projects, &array] {
+        assert_eq!(
+            create_trust_reader(unreadable_shape).untrusted(&strings(&[&repo])),
+            strings(&[&repo]),
+            "{}",
+            unreadable_shape.display()
+        );
+    }
     let files = [
         dir.path().join("missing.json"),
         dir.path().to_path_buf(),
-        array_projects,
-        string_projects,
         broken,
-        array,
     ];
     for file in files {
         assert_eq!(
@@ -212,11 +217,40 @@ fn trust_is_none_when_the_config_is_missing_or_invalid() {
     let broken = root.join("broken.json");
     fs::write(&broken, "{not json").expect("write");
     assert_eq!(create_trust_reader(&broken).trust(&repos), None);
-    let no_projects = root.join("empty.json");
-    fs::write(&no_projects, "{}").expect("write");
-    let reader = create_trust_reader(&no_projects);
-    assert_eq!(reader.trust(&repos), None);
-    assert!(reader.untrusted(&repos).is_empty());
+}
+
+#[test]
+fn a_config_without_projects_or_with_the_wrong_type_reads_every_repository_as_untrusted() {
+    let tmp = temp_dir();
+    let root = real(tmp.path());
+    let repos = strings(&[&root.join("repo")]);
+    for (name, body) in [
+        ("empty.json", "{}"),
+        ("array.json", "[]"),
+        ("string.json", r#"{"projects": "x"}"#),
+        ("list.json", r#"{"projects": []}"#),
+    ] {
+        let file = root.join(name);
+        fs::write(&file, body).expect("write");
+        let reader = create_trust_reader(&file);
+        assert_eq!(reader.trust(&repos), Some(repos.clone()), "{name}");
+        assert_eq!(reader.untrusted(&repos), repos, "{name}");
+    }
+}
+
+#[test]
+fn shape_problem_names_the_missing_field_and_stays_silent_when_it_is_present() {
+    let missing = json!({"userID": "x"});
+    assert!(shape_problem(&missing).is_some_and(|text| text.contains("`projects`")));
+    let wrong = json!({"projects": 3});
+    assert!(shape_problem(&wrong).is_some_and(|text| text.contains("not an object")));
+    let renamed = json!({"projects": {"/r": {"trustAccepted": true}}});
+    assert!(shape_problem(&renamed).is_some_and(|text| text.contains(TRUST_FIELD)));
+    let mistyped = json!({"projects": {"/r": {TRUST_FIELD: "yes"}}});
+    assert!(shape_problem(&mistyped).is_some());
+    let present = json!({"projects": {"/r": {TRUST_FIELD: false}, "/s": {}}});
+    assert_eq!(shape_problem(&present), None);
+    assert_eq!(shape_problem(&json!({"projects": {}})), None);
 }
 
 // it: trust lists the paths Claude Code has not trusted
@@ -266,12 +300,11 @@ fn the_installed_claude_config_still_carries_the_trust_field() {
     );
     let config: Value =
         serde_json::from_slice(&fs::read(&path).expect("read the canary config")).expect("json");
+    assert_eq!(
+        shape_problem(&config),
+        None,
+        "Claude Code changed its config and the trust reader is blind"
+    );
     let projects = config["projects"].as_object().expect("`projects` object");
     assert!(!projects.is_empty(), "the canary config lists no project");
-    assert!(
-        projects
-            .values()
-            .any(|project| project.get(TRUST_FIELD).is_some_and(Value::is_boolean)),
-        "no project carries a boolean `{TRUST_FIELD}`: Claude Code changed its config and the trust reader is blind"
-    );
 }

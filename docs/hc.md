@@ -5,6 +5,8 @@ fleet runs its panes on herdr-core (`hc`) when `runtime = "hc"`, and on herdr by
 The daemon runs two lazy `hc connect` children. Reads (`terminal.get`,
 `terminal.list`, `terminal.read`, `server.status`, `server.info`) share one.
 Mutations share a second, serially, and a timed-out write is never replayed. A
+read reset by another read's timeout is sent once more on the next connection,
+within its own deadline. A
 `terminal.send` that waits keeps its own one-shot process.
 Reads have a 10 s deadline including admission and transport, with at most 64
 pending callers. Cancelling a caller leaves the other reads and partial reply
@@ -26,7 +28,7 @@ herdr-app = "/opt/me/.local/bin/herdr-app"
 claude = "/opt/me/.local/bin/claude"
 ```
 
-Then run `fleet restart`. fleet is tested with `hc` 0.1.x and refuses to start a pane on another series.
+Then run `fleet restart`. fleet is tested with `hc` 0.1.0 to 0.1.17. A newer 0.1 patch still runs and logs one warning on stderr, because its output or flags may have changed. Any other series is refused: fleet will not start a pane on it.
 
 ## What changes
 

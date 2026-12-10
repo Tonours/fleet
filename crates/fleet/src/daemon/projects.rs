@@ -3,7 +3,7 @@
 //!
 //! Difference: the frontmatter is written by `serde_yaml_ng`, so its layout
 //! (indentation of lists, quoting) differs from the `yaml` package's while
-//! reading back to the same values, which `rendered` checks.
+//! reading back to the same values, which `content` checks.
 
 use super::asks::{MAX_ASK_BYTES, Params, bytes_between, optional_text, record, text};
 use super::exchange::{actor, actor_session};
@@ -311,6 +311,11 @@ impl Projects {
                 file_of(slug)
             )));
         }
+        self.content(args)
+    }
+
+    fn content(&self, args: &ProjectArgs) -> CallResult<String> {
+        let slug = &args.slug;
         let frontmatter = json!({
             "goal": args.goal,
             "dir": args.dir,
@@ -386,7 +391,12 @@ impl Projects {
     }
 
     pub fn apply(&self, args: &Value) -> CallResult<String> {
-        self.write(&parse(Some(args), &self.options.data_dir)?)
+        let args = parse(Some(args), &self.options.data_dir)?;
+        let target = self.folder().join(format!("{}.md", args.slug));
+        if fs::read_to_string(&target).ok() == Some(self.content(&args)?) {
+            return Ok(target.to_string_lossy().into_owned());
+        }
+        self.write(&args)
     }
 }
 

@@ -502,6 +502,7 @@ const JOURNAL_EXEMPT: &[&str] = &[
     "storage/db.rs::prune::questions",
     "storage/db.rs::prune::sessions",
     "storage/db.rs::prune::ticks",
+    "storage/db.rs::remind_plan_questions::questions",
     "storage/db.rs::resolve_thread::questions",
     "storage/db.rs::set_handoff_ask::sessions",
     "storage/db.rs::set_session_args::sessions",

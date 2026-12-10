@@ -556,6 +556,47 @@ fn turns_the_interlocutors_project_into_a_pending_proposal_that_the_owners_appro
     );
 }
 
+// it: records a project proposal whose file was written before a crash when the owner approves it again
+#[test]
+fn records_a_project_proposal_whose_file_was_written_before_a_crash_when_the_owner_approves_it_again()
+ {
+    let unit = unit();
+    let proposed = unit.add(&exchange(), &params(&[])).expect("propose");
+    let id = string(&proposed, "id");
+    let args = unit
+        .storage
+        .proposal(&id)
+        .expect("read")
+        .expect("proposal")
+        .args;
+    let file = unit.file("gateway");
+    assert_eq!(
+        unit.projects.apply(&args).expect("apply"),
+        file.to_string_lossy()
+    );
+    let written = fs::read_to_string(&file).expect("read");
+    assert_eq!(
+        unit.storage
+            .proposal(&id)
+            .expect("read")
+            .expect("proposal")
+            .status,
+        ProposalStatus::Pending
+    );
+
+    let approved = unit
+        .proposals
+        .approve(&Caller::Owner, Some(&json!({"id": id})))
+        .expect("approve");
+    assert_eq!(approved.status, ProposalStatus::Done);
+    assert_eq!(
+        approved.external_ref.as_deref(),
+        Some(file.to_string_lossy().as_ref())
+    );
+    assert_eq!(unit.files(), vec!["gateway.md".to_string()]);
+    assert_eq!(fs::read_to_string(&file).expect("read"), written);
+}
+
 // it: takes the interlocutor's project while the fleet is paused, like a memory change
 #[test]
 fn takes_the_interlocutors_project_while_the_fleet_is_paused_like_a_memory_change() {

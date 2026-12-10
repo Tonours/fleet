@@ -66,7 +66,7 @@ Anything with an effect is a proposal: a pending record with its exact arguments
 | `fleet.project` | `fleet project add` from the interlocutor, a specialist or a coordinator | Writes a project file; a compatible change reloads in place, any other restarts the daemon. |
 | `fleet.config` | `fleet config put` or `remove` from the interlocutor, a specialist or a coordinator | Changes a configuration file; a compatible change reloads in place, any other restarts the daemon. |
 
-The three tools above are applied by the daemon at approval: a memory line commits with its approval in one transaction; `fleet.project` and `fleet.config` write the file, then record the proposal `done` (a crash in between leaves it pending). `fleet settle` refuses all three. They do not go through the effect executor below. No other effect tool ships: `fleet propose` refuses a `fleet.*` name (`tool <tool> is reserved`) and any other tool (`<agent> has no effect tool <tool>`). Credentials stay in the daemon ([ADR 0004](adr/0004-effects-gated-by-proposals-credentials-in-daemon.md)).
+The three tools above are applied by the daemon at approval: a memory line commits with its approval in one transaction; `fleet.project` and `fleet.config` write the file, then record the proposal `done` (a crash in between leaves it pending; approving it again records it `done` without writing, since the file already holds the proposed content). `fleet settle` refuses all three. They do not go through the effect executor below. No other effect tool ships: `fleet propose` refuses a `fleet.*` name (`tool <tool> is reserved`) and any other tool (`<agent> has no effect tool <tool>`). Credentials stay in the daemon ([ADR 0004](adr/0004-effects-gated-by-proposals-credentials-in-daemon.md)).
 
 ### At most once
 
@@ -189,7 +189,7 @@ The worker is a thread the specialist started, so its questions, its failure and
 
 ### Shared memory
 
-The shared memory is one memory document every agent reads: `fleet context` gives each agent `memory.shared`, newest first, up to 100 lines, beside its own `agent` and `project` memory, and the chief's prompt carries it in its own section, so a large shared memory never hides the chief's own. It holds durable facts that cross domains.
+The shared memory is one memory document every agent reads: `fleet context` gives each agent `memory.shared`, newest first, up to 100 lines (`olderNotServed` counts the older ones), beside its own `agent` and `project` memory, and the chief's prompt carries it in its own section, so a large shared memory never hides the chief's own. It holds durable facts that cross domains.
 
 Only the agent `ops` writes it, with `fleet remember --shared`: any other agent, and any thread, is refused (`remember refused: only ops writes the shared memory`). Its line is a `fleet.remember` proposal for scope `shared`, owner `shared`, and it is not approved at creation, though `ops` is a specialist: the [decider](interlocutor.md#the-decider) approves or rejects it first, and what it leaves is yours. A specialist, `ops` included, or a coordinator that tries `fleet approve` or `fleet reject` on it is refused: `approve refused: only the decider or the owner decides a shared memory line`. A specialist proposes a fact to `ops` with `fleet ask ops`, which needs no `canAsk` entry.
 

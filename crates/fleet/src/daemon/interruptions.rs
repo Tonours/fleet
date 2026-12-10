@@ -3,12 +3,16 @@
 
 use super::notification_groups::{event_subject, question_subject};
 use super::panes::{PaneStateFn, PaneStatus};
+use super::slack::quiet::zone_of;
 use super::socket::CallError;
 use super::tasks::{Done, spawn_eager};
+use super::threads::cost::{DaySpend, day_spend};
+use crate::harness::transcripts::{Budget, Homes};
 use crate::runtime::{AgentStatus, PaneRuntime, Sound};
 use crate::storage::db::{
     EventChanges, EventKind, NewEvent, OwnerEvent, QuestionFrom, QuestionRecord, ROUTINE_SUBJECT,
-    SessionKind, Storage, StorageError, ThreadKind, ThreadRecord, ThreadState, TicketRecord,
+    SessionKind, SessionRecord, Storage, StorageError, ThreadKind, ThreadRecord, ThreadState,
+    TicketRecord,
 };
 use crate::time::{iso_string, now_ms};
 use regex::Regex;
@@ -21,6 +25,7 @@ use std::rc::Rc;
 use std::sync::LazyLock;
 use std::task::{Context, Waker};
 use std::time::Duration;
+use tokio::sync::Mutex;
 use tokio::task::JoinHandle;
 
 const DEFAULT_SWEEP_MS: u64 = 60_000;
@@ -32,11 +37,24 @@ const PANE_MS: i64 = 5 * 60_000;
 const IDLE_MS: i64 = 30 * 60_000;
 const STARTING_MS: i64 = 10 * 60_000;
 const BUDGET_MS: i64 = 4 * 60 * 60_000;
+const SPEND_EVERY_MS: i64 = 10 * 60_000;
 
 static BLANKS: LazyLock<Regex> = LazyLock::new(|| {
     // The pattern is a constant, valid by construction.
     Regex::new(r"[\s\p{Cc}]+").expect("valid pattern")
 });
+
+/// What the daily token alert needs: where the transcripts are, the local day and
+/// the threshold; `0` turns it off.
+pub struct SpendOptions {
+    pub homes: Homes,
+    pub timezone: String,
+    pub threshold: u64,
+    /// The bytes one folder's read may take; `Budget::default()` in the daemon.
+    pub budget: Budget,
+    /// The lock `thread-cost` reads transcripts under.
+    pub lock: Rc<Mutex<()>>,
+}
 
 pub struct InterruptionsOptions {
     pub storage: Rc<Storage>,
@@ -46,6 +64,7 @@ pub struct InterruptionsOptions {
     pub on_fatal: Rc<dyn Fn(&StorageError)>,
     pub sweep_ms: Option<u64>,
     pub now: Option<Rc<dyn Fn() -> i64>>,
+    pub spend: Option<SpendOptions>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -98,6 +117,9 @@ pub struct Interruptions {
     on_fatal: Rc<dyn Fn(&StorageError)>,
     sweep_ms: u64,
     now: Rc<dyn Fn() -> i64>,
+    spend: Option<SpendOptions>,
+    spend_checked: Cell<Option<i64>>,
+    spend_logged: RefCell<HashSet<String>>,
     stuck: RefCell<HashMap<String, (Stuck, i64)>>,
     inflight: RefCell<Option<Done>>,
     timer: RefCell<Option<JoinHandle<()>>>,
@@ -120,6 +142,9 @@ pub fn create_interruptions(options: InterruptionsOptions) -> Rc<Interruptions> 
         on_fatal: options.on_fatal,
         sweep_ms: options.sweep_ms.unwrap_or(DEFAULT_SWEEP_MS),
         now: options.now.unwrap_or_else(|| Rc::new(now_ms)),
+        spend: options.spend,
+        spend_checked: Cell::new(None),
+        spend_logged: RefCell::new(HashSet::new()),
         stuck: RefCell::new(HashMap::new()),
         inflight: RefCell::new(None),
         timer: RefCell::new(None),
@@ -280,6 +305,23 @@ fn event_item(event: &OwnerEvent, subject: String) -> Option<Item> {
             format!("Its panes have run for over {} h", BUDGET_MS / 3_600_000),
             Sound::Request,
         ),
+        EventKind::Spend => (
+            format!(
+                "fleet: thread over its daily tokens · {}",
+                event.text("slug")
+            ),
+            format!(
+                "{} fresh tokens today, threshold {}{}",
+                body["tokens"].as_u64().unwrap_or(0),
+                body["threshold"].as_u64().unwrap_or(0),
+                if body["partial"].as_bool() == Some(true) {
+                    " (partial read)"
+                } else {
+                    ""
+                }
+            ),
+            Sound::Request,
+        ),
         EventKind::Report => return None,
     };
     let (native_title, native_subtitle) = match event.kind {
@@ -316,6 +358,10 @@ fn event_item(event: &OwnerEvent, subject: String) -> Option<Item> {
         ),
         EventKind::Budget => (
             "⏱️ Thread over budget".to_string(),
+            event.text("slug").to_string(),
+        ),
+        EventKind::Spend => (
+            "📈 Thread over its daily tokens".to_string(),
             event.text("slug").to_string(),
         ),
         EventKind::Report => return None,
@@ -358,7 +404,8 @@ impl Interruptions {
 
     async fn items(&self, now: i64) -> Result<Vec<Item>, StorageError> {
         let seen = self.track_blocked(now).await?;
-        self.produce(now, &seen)?;
+        let spent = self.spend_alerts(now).await?;
+        self.produce(now, &seen, spent)?;
         let selection = select(&self.storage, now)?;
         let mut found = Vec::new();
         for question in selection.questions {
@@ -368,6 +415,22 @@ impl Interruptions {
                 subject: question_subject(&self.storage, &question.from)?,
                 title: one_line(&format!("fleet: question for you · {}", topic)),
                 native_title: "❓ Question for you".to_string(),
+                native_subtitle: one_line(&topic),
+                body: one_line(question.escalation.as_deref().unwrap_or(&question.text)),
+                sound: Sound::Request,
+                link: None,
+            });
+        }
+        for question in self
+            .storage
+            .reminded_questions(&iso_string(now - WINDOW_MS))?
+        {
+            let topic = self.asker_topic(&question.from)?;
+            found.push(Item {
+                key: format!("reminder:{}", question.id),
+                subject: question_subject(&self.storage, &question.from)?,
+                title: one_line(&format!("fleet: still waiting for you · {}", topic)),
+                native_title: "⏰ Still waiting for you".to_string(),
                 native_subtitle: one_line(&topic),
                 body: one_line(question.escalation.as_deref().unwrap_or(&question.text)),
                 sound: Sound::Request,
@@ -446,8 +509,145 @@ impl Interruptions {
         }))
     }
 
-    fn produce(&self, now: i64, panes: &HashMap<String, Seen>) -> Result<(), StorageError> {
+    /// The local day of `now`: its midnight in milliseconds and its date.
+    fn local_day(spend: &SpendOptions, now: i64) -> Option<(i64, String)> {
+        let local = jiff::Timestamp::from_millisecond(now)
+            .ok()?
+            .to_zoned(zone_of(&spend.timezone));
+        let midnight = local.start_of_day().ok()?.timestamp().as_millisecond();
+        Some((midnight, local.strftime("%Y-%m-%d").to_string()))
+    }
+
+    /// The `spend` events to raise: a thread whose fresh tokens since local midnight pass the
+    /// threshold, once per local day. Runs at most every `SPEND_EVERY_MS`; the transcripts are
+    /// read off the runtime thread, under the lock `thread-cost` shares.
+    async fn spend_alerts(&self, now: i64) -> Result<Vec<NewEvent>, StorageError> {
+        let Some(spend) = self.spend.as_ref().filter(|spend| spend.threshold > 0) else {
+            return Ok(Vec::new());
+        };
+        if self
+            .spend_checked
+            .get()
+            .is_some_and(|last| now - last < SPEND_EVERY_MS)
+        {
+            return Ok(Vec::new());
+        }
+        self.spend_checked.set(Some(now));
+        let Some((midnight, day)) = Self::local_day(spend, now) else {
+            return Ok(Vec::new());
+        };
+        self.spend_logged
+            .borrow_mut()
+            .retain(|subject| subject.ends_with(&day));
+        let sessions = self.storage.pane_sessions_since(&iso_string(midnight))?;
+        let mut open = HashMap::new();
+        let mut seen = HashSet::new();
+        for id in sessions
+            .iter()
+            .filter_map(|session| session.thread.as_deref())
+        {
+            if !seen.insert(id)
+                || self
+                    .storage
+                    .has_event(EventKind::Spend, &format!("{id}:{day}"))?
+            {
+                continue;
+            }
+            if let Some(thread) = self.storage.thread(id)?.filter(|thread| {
+                !matches!(thread.state, ThreadState::Resolved | ThreadState::Failed)
+                    && thread.kind != ThreadKind::Discussion
+            }) {
+                open.insert(id.to_string(), thread);
+            }
+        }
+        let mut folders: std::collections::BTreeMap<String, Vec<SessionRecord>> =
+            std::collections::BTreeMap::new();
+        for session in sessions {
+            if let Some(cwd) = session.cwd.clone() {
+                folders.entry(cwd).or_default().push(session);
+            }
+        }
+        let mut measured: std::collections::BTreeMap<String, DaySpend> =
+            std::collections::BTreeMap::new();
+        for group in folders.into_values() {
+            let wanted = group.iter().any(|session| {
+                session
+                    .thread
+                    .as_ref()
+                    .is_some_and(|id| open.contains_key(id))
+            });
+            if !wanted {
+                continue;
+            }
+            let covered: Vec<String> = group
+                .iter()
+                .filter_map(|session| session.thread.clone())
+                .collect();
+            let read = {
+                let _held = spend.lock.lock().await;
+                let homes = spend.homes.clone();
+                let budget = spend.budget.clone();
+                tokio::task::spawn_blocking(move || {
+                    day_spend(&group, now, midnight, &homes, &budget)
+                })
+                .await
+            };
+            match read {
+                Ok(read) => {
+                    for (id, spent) in read {
+                        let total = measured.entry(id).or_default();
+                        total.tokens += spent.tokens;
+                        total.partial |= spent.partial;
+                    }
+                }
+                Err(error) => {
+                    (self.log)(&format!("interruptions: spend read failed: {error}"));
+                    for id in covered {
+                        measured.entry(id).or_default().partial = true;
+                    }
+                }
+            }
+        }
+        let mut raised = Vec::new();
+        for (id, spent) in measured {
+            let Some(thread) = open.get(&id) else {
+                continue;
+            };
+            let subject = format!("{id}:{day}");
+            if spent.tokens <= spend.threshold {
+                if spent.partial && self.spend_logged.borrow_mut().insert(subject) {
+                    (self.log)(&format!(
+                        "interruptions: spend of {} not fully read, {} fresh tokens seen",
+                        thread.slug, spent.tokens
+                    ));
+                }
+                continue;
+            }
+            raised.push(NewEvent {
+                kind: EventKind::Spend,
+                subject,
+                body: json!({
+                    "slug": thread.slug,
+                    "project": thread.project,
+                    "tokens": spent.tokens,
+                    "threshold": spend.threshold,
+                    "day": day,
+                    "partial": spent.partial,
+                }),
+                thread: Some(id),
+            });
+        }
+        Ok(raised)
+    }
+
+    fn produce(
+        &self,
+        now: i64,
+        panes: &HashMap<String, Seen>,
+        spent: Vec<NewEvent>,
+    ) -> Result<(), StorageError> {
         let mut changes = EventChanges::default();
+        changes.events.extend(spent);
         let mut kept = HashSet::new();
         for event in self.storage.open_events()? {
             let outcome = match event.kind {
@@ -480,6 +680,30 @@ impl Interruptions {
                         if matches!(thread.state, ThreadState::Resolved | ThreadState::Failed) =>
                     {
                         Some(format!("Thread {}", thread.state))
+                    }
+                    Some(_) => None,
+                },
+                EventKind::Spend => match event
+                    .thread
+                    .as_deref()
+                    .map(|id| self.storage.thread(id))
+                    .transpose()?
+                    .flatten()
+                {
+                    None => Some("Thread gone".to_string()),
+                    Some(thread)
+                        if matches!(thread.state, ThreadState::Resolved | ThreadState::Failed) =>
+                    {
+                        Some(format!("Thread {}", thread.state))
+                    }
+                    Some(_)
+                        if self
+                            .spend
+                            .as_ref()
+                            .and_then(|spend| Self::local_day(spend, now))
+                            .is_some_and(|(_, today)| event.text("day") < today.as_str()) =>
+                    {
+                        Some("Day ended".to_string())
                     }
                     Some(_) => None,
                 },

@@ -27,6 +27,8 @@ const DEFAULT_SWEEP_MS: u64 = 60_000;
 const IDLE_MS: i64 = 30 * 60_000;
 const WINDOW_MS: i64 = 24 * 60 * 60_000;
 const TASK_CHARS: usize = 300;
+/// How long a plan waits for the owner before the one reminder.
+pub const PLAN_REMIND_MS: i64 = 2 * 60 * 60_000;
 
 pub const NUDGE: &str = "Fleet: your pane has been idle for 30 minutes while your thread is still working. Continue your task. If you are waiting on something, ask it with `fleet question`; if your work is finished, say so in your report.";
 
@@ -140,6 +142,12 @@ impl Ladder {
         let now = (self.now)();
         followups::sweep(self.storage(), now, &*self.deps.log)?;
         let at = iso_string(now);
+        for id in self
+            .storage()
+            .remind_plan_questions(&iso_string(now - PLAN_REMIND_MS), &at)?
+        {
+            self.log(&format!("ladder: plan question {id} reminded to the owner"));
+        }
         self.storage().ladder_prune(&iso_string(now - WINDOW_MS))?;
         let (idle, unread) = self.idle_threads(now).await?;
         let rows: HashMap<String, LadderRow> = self

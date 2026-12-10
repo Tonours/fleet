@@ -2052,6 +2052,28 @@ fn a_council_without_a_marker_approves_only_on_a_posted_conforming_review() {
     });
 }
 
+// it: the approval is not posted again when the account already approved the head
+#[test]
+fn a_council_adopts_an_approval_already_posted_on_the_head() {
+    run(async {
+        for (marker, verify) in COMBINATIONS {
+            let label = format!("{marker} {verify}");
+            let task = council_text(council_skills(marker, verify), false).await;
+            for part in [
+                "`gh api repos/o/r/pulls/7/reviews --paginate`".to_string(),
+                format!("when it lists a review on {HEAD} (`commit_id`) in state `APPROVED`"),
+                "from the account `gh api user -q .login` names".to_string(),
+                "post nothing, report the verdict `approved` and give that review's `html_url`"
+                    .to_string(),
+            ] {
+                assert!(task.contains(&part), "{label}: {part}");
+            }
+            let own = council_text(council_skills(marker, verify), true).await;
+            assert!(!own.contains("--paginate"), "{label}");
+        }
+    });
+}
+
 // it: an own PR without a marker gets no COMMENT record and is never approved
 #[test]
 fn an_own_pr_without_a_marker_gets_no_record_comment() {
@@ -3822,6 +3844,38 @@ fn a_live_rule_starts_a_worker_on_a_specialists_repo_with_the_event_it_just_clai
         let started = rig.prs.dispatch_event_start(&stale).await;
         assert!(started.is_ok(), "{started:?}");
         assert_eq!(rig.started.borrow().len(), 1);
+    });
+}
+
+#[test]
+fn a_live_conflict_rule_waits_for_a_worker_only_the_specialist_guard_sees() {
+    run(async {
+        let rig = rig(&["o/r"]);
+        rig.storage
+            .set_specialists([("backend".to_string(), vec!["o/r".to_string()])]);
+        rig.pass(&[]).await;
+        rig.pass(&[&pr(7, 'a').by(OWNER).conflicting()]).await;
+        let id = rig.open()[0].id.clone();
+        assert_eq!(stored(&rig, &id).kind, EventKind::Conflict);
+        answer_view(&rig, pr_view());
+        // A worker on the PR in a checkout the poller does not watch: the early
+        // branch check misses it, the specialist guard sees it.
+        record_thread_on(
+            &rig.storage,
+            "/elsewhere",
+            "p1",
+            "th-late",
+            "fix-7",
+            ThreadState::Working,
+        );
+        rig.follow("th-late", 7);
+        let at = iso_string(T0);
+        assert!(rig.storage.claim_event(&id, &at, &at).unwrap());
+        let mut stale = stored(&rig, &id);
+        stale.acted_at = None;
+        let held = rig.prs.dispatch_event_start(&stale).await.unwrap_err();
+        assert!(matches!(held, DispatchError::Deferred(_)), "{held:?}");
+        assert!(rig.started.borrow().is_empty());
     });
 }
 

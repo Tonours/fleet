@@ -120,6 +120,27 @@ fn claude_root(repo: &str) -> String {
     }
 }
 
+/// What is missing from a parsed Claude config for the trust flag to be
+/// readable: `None` when `projects` is an object and, if it lists projects,
+/// at least one carries [`TRUST_FIELD`] as a boolean.
+pub fn shape_problem(config: &Value) -> Option<String> {
+    let Some(projects) = config.get("projects") else {
+        return Some("has no `projects` field".to_string());
+    };
+    let Some(projects) = projects.as_object() else {
+        return Some("has a `projects` field that is not an object".to_string());
+    };
+    let flagged = projects
+        .values()
+        .any(|project| project.get(TRUST_FIELD).is_some_and(Value::is_boolean));
+    if !projects.is_empty() && !flagged {
+        return Some(format!(
+            "lists projects but none has a boolean `{TRUST_FIELD}` field"
+        ));
+    }
+    None
+}
+
 struct Read {
     version: String,
     trusted: HashSet<String>,
@@ -157,17 +178,24 @@ impl TrustReader {
             return Some(read.trusted.clone());
         }
         let config: Value = serde_json::from_slice(&fs::read(&self.file).ok()?).ok()?;
-        let projects = config.as_object()?.get("projects")?.as_object()?;
-        let trusted: HashSet<String> = projects
-            .iter()
-            .filter(|(_, project)| {
-                project
-                    .as_object()
-                    .and_then(|project| project.get(TRUST_FIELD))
-                    == Some(&Value::Bool(true))
+        let problem = shape_problem(&config);
+        if let Some(problem) = &problem {
+            eprintln!(
+                "fleet: trust: {} {problem}; reading every repository as untrusted",
+                self.file.display()
+            );
+        }
+        let trusted: HashSet<String> = config
+            .get("projects")
+            .and_then(Value::as_object)
+            .map(|projects| {
+                projects
+                    .iter()
+                    .filter(|(_, project)| project.get(TRUST_FIELD) == Some(&Value::Bool(true)))
+                    .map(|(path, _)| path.clone())
+                    .collect()
             })
-            .map(|(path, _)| path.clone())
-            .collect();
+            .unwrap_or_default();
         *self.read.borrow_mut() = Some(Read {
             version,
             trusted: trusted.clone(),
@@ -176,7 +204,8 @@ impl TrustReader {
     }
 
     /// The `repos` Claude Code has not trusted; `None` when its config is
-    /// missing, unreadable or invalid (trust is unknown).
+    /// missing, unreadable or not JSON (trust is unknown). A config whose
+    /// trust flag cannot be found reads every repository as untrusted.
     pub fn trust(&self, repos: &[String]) -> Option<Vec<String>> {
         let known = self.trusted()?;
         Some(

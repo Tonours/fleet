@@ -373,7 +373,10 @@ impl SpecialistStart {
                 uncertain = true;
             }
             if upstream.is_some_and(|up| up.eq_ignore_ascii_case(&self.repo)) {
-                if worker.branch.as_ref() == Some(&self.branch) && worker.pr.is_none() {
+                // A conflict waits for any worker on its branch, whatever PR it tracks.
+                if worker.branch.as_ref() == Some(&self.branch)
+                    && (worker.pr.is_none() || self.kind == EventKind::Conflict)
+                {
                     return Ok(self.held_by_another_kind());
                 }
                 uncertain = true;

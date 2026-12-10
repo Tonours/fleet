@@ -9,6 +9,7 @@ use super::setup::{
 use crate::config::schema::FleetConfig;
 use crate::harness::run::read_command;
 use crate::json::js_number;
+use crate::paths::LABEL;
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::fs;
@@ -818,8 +819,114 @@ pub(super) async fn due(options: &ServiceOptions, real: &Path) -> Outcome<bool> 
     Ok(!agent_is_healthy(options, &loaded_pid(options).await?)?)
 }
 
+/// The options of the watchdog job that sits beside the daemon's agent.
+fn watchdog_job(options: &ServiceOptions) -> ServiceOptions {
+    let mut job = options.clone();
+    job.label = format!("{}.watchdog", options.label);
+    job
+}
+
+/// Brings the watchdog job in line with `[superagent.watchdog] enabled`, after
+/// the daemon is up. Enabled: installs it on `<root>/bin/fleet watchdog`, and
+/// restarts it when its plist changed or on `force`, so a deploy never leaves
+/// an old binary running. Disabled: boots the job out and removes its plist
+/// (nothing is run when there is none). A failure leaves the daemon as it is;
+/// the next activation retries.
+pub(super) async fn sync_watchdog(
+    options: &ServiceOptions,
+    root: &Path,
+    force: bool,
+) -> Outcome<()> {
+    // A rehearsal label (`FLEET_SERVICE_LABEL`) must not install a watchdog that
+    // watches and restarts the real daemon.
+    if options.label != LABEL || !options.config_dir.join("fleet.toml").exists() {
+        return Ok(());
+    }
+    let job = watchdog_job(options);
+    let where_ = paths(&job);
+    let config = match load(&options.config_dir) {
+        Ok(config) => config,
+        // No usable config: the daemon cannot run either, so there is no job to manage.
+        Err(error) => {
+            options.say(&format!("{error}; the watchdog job was not updated"));
+            return Ok(());
+        }
+    };
+    if !config.superagent.watchdog.enabled {
+        if where_.plist.exists() {
+            remove_agent(&job).await?;
+            options.say(&format!("fleet setup: {} removed", job.label));
+        }
+        return Ok(());
+    }
+    // After `remove` the daemon is gone and the next activation must not bring
+    // the watchdog back for it.
+    if !paths(options).plist.exists() {
+        return Ok(());
+    }
+    let binary = root.join("bin").join("fleet");
+    if !is_executable(&binary) {
+        return refuse(format!(
+            "fleet setup: the watchdog is enabled but {} is not executable",
+            binary.display()
+        ));
+    }
+    let wanted = crate::watchdog::plist(
+        &job.label,
+        &binary,
+        &options.config_dir,
+        &options.data_dir,
+        &watchdog_log(&options.home),
+        Some(agent_path(&config, None).as_str()),
+    );
+    let service = loaded_pid(&job).await?;
+    // A job loaded from a plist kept elsewhere (the manual install) is taken
+    // over by label: nothing at this path is a first install.
+    let previous = read_plist(&where_.plist)?;
+    if !force && service.loaded && previous.as_deref() == Some(wanted.as_str()) {
+        return Ok(());
+    }
+    // Stop first: a crash after the write must still leave the old job to be replaced.
+    if service.loaded {
+        stop(&job).await?;
+    }
+    for dir in [&where_.agents, &where_.logs] {
+        fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o755)
+            .create(dir)
+            .map_err(|error| fs_fail(&error, "mkdir", dir))?;
+    }
+    write_text(&where_.plist, &wanted)?;
+    let plist = where_.plist.to_string_lossy().into_owned();
+    let domain = format!("gui/{}", job.uid);
+    let started = launchctl(&job, &["bootstrap", &domain, &plist]).await;
+    if let Err(error) = started {
+        let outcome = match stop_if_loaded(&job).await {
+            Ok(()) => match restore(&job, previous.as_deref(), service.loaded, None).await {
+                Ok(done) => done,
+                Err(restore_error) => restore_error.to_string(),
+            },
+            Err(stop_error) => format!("cannot stop the new job: {stop_error}"),
+        };
+        let message = format!("{error}; the watchdog job did not start; {outcome}");
+        return refuse(message);
+    }
+    options.say(&format!(
+        "fleet setup: {} started; log {}",
+        job.label,
+        watchdog_log(&options.home).display()
+    ));
+    Ok(())
+}
+
 pub async fn remove(options: &ServiceOptions) -> Outcome<()> {
     let _unlock = lock(&options.data_dir)?;
+    // The watchdog goes first: it must not see the daemon go and restart it.
+    let job = watchdog_job(options);
+    if paths(&job).plist.exists() {
+        remove_agent(&job).await?;
+    }
     if let Some(mut rollback) =
         ActivationRollback::load(options)?.filter(|rollback| rollback.belongs_to(options))
     {

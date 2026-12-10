@@ -8,7 +8,7 @@ mod platform;
 
 use common::{temp_dir, text};
 use fake_runtime::FakeRuntime;
-use fleet::runtime::hc::{HcOptions, create_hc};
+use fleet::runtime::hc::{HcOptions, create_hc, hc_newer_than_tested};
 use fleet::runtime::herdr::{HerdrOptions, create_herdr};
 use fleet::runtime::{
     AgentInfo, AgentStart, AgentStatus, Capabilities, Identity, MetadataReport, PaneRuntime,
@@ -884,19 +884,26 @@ async fn lists_an_older_workspace_by_its_oldest_terminal_on_hc() {
     assert_eq!(listed.as_deref(), Some(""));
 }
 
-// it: an hc client takes only the tested hc 0.1 series
+// it: an hc client takes the tested range, warns on a newer 0.1 patch and refuses the rest
 #[test]
-fn an_hc_client_takes_only_the_tested_hc_series() {
+fn an_hc_client_takes_the_tested_range_and_refuses_other_series() {
     let herdr: Rc<dyn PaneRuntime> = Rc::new(create_hc(HcOptions::default()));
+    assert_eq!(herdr.untested_version("0.1.0"), None);
     assert_eq!(herdr.untested_version("0.1.17"), None);
+    assert!(!hc_newer_than_tested("0.1.17"));
+    assert_eq!(herdr.untested_version("0.1.18"), None);
+    assert!(hc_newer_than_tested("0.1.18"));
+    assert!(hc_newer_than_tested("0.1.200"));
+    assert!(hc_newer_than_tested("0.1.99999999999999999999999"));
     assert_eq!(
         herdr.untested_version("0.2.0").as_deref(),
-        Some("hc 0.2.0 is outside the tested 0.1 series")
+        Some("hc 0.2.0 is outside the tested range 0.1.0 to 0.1.17")
     );
     assert_eq!(
-        herdr.untested_version("0.9.5").as_deref(),
-        Some("hc 0.9.5 is outside the tested 0.1 series")
+        herdr.untested_version("1.0.0").as_deref(),
+        Some("hc 1.0.0 is outside the tested range 0.1.0 to 0.1.17")
     );
+    assert!(!hc_newer_than_tested("0.2.0"));
 }
 
 #[tokio::test(flavor = "current_thread")]

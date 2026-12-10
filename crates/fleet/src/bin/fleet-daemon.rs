@@ -4,7 +4,7 @@
 //! logs `fatal: <message>` (no stack) and exits 1 as the uncaught exception
 //! handler does.
 
-use fleet::daemon::call_guard::active_call;
+use fleet::daemon::call_guard::{PanicAction, panic_action};
 use fleet::daemon::daemon::{Daemon, DaemonOptions, one_line, start_daemon};
 use fleet::paths::{LABEL, default_config_dir, default_data_dir};
 use fleet::storage::db::StorageError;
@@ -126,20 +126,11 @@ async fn run() {
 fn main() {
     fleet::peer::native::file_limits::raise(&log);
     std::panic::set_hook(Box::new(|info| {
-        let message = info
-            .payload()
-            .downcast_ref::<&str>()
-            .map(|text| (*text).to_string())
-            .or_else(|| info.payload().downcast_ref::<String>().cloned())
-            .unwrap_or_else(|| "panic".to_string());
-        if let Some(method) = active_call() {
-            let at = info
-                .location()
-                .map_or_else(String::new, |at| format!(" at {at}"));
-            log(&format!("panic in socket call {method}: {message}{at}"));
-            return;
+        let location = info.location().map(ToString::to_string);
+        match panic_action(info.payload(), location.as_deref()) {
+            PanicAction::Contain(line) => log(&line),
+            PanicAction::Fatal(message) => fail(&message),
         }
-        fail(&message);
     }));
     let runtime = match tokio::runtime::Builder::new_current_thread()
         .enable_all()

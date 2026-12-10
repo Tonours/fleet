@@ -195,6 +195,8 @@ pub struct ReviewTarget {
     pub baseline_review: i64,
     /// The reviewer already submitted a review at this head.
     pub reviewed_at_head: bool,
+    /// The reviewer already has an approval on this head.
+    pub approved_at_head: bool,
 }
 
 /// What a Slack review follow-up watches on a PR.
@@ -2367,6 +2369,13 @@ impl Prs {
                     .as_str()
                     .is_some_and(|who| who.eq_ignore_ascii_case(reviewer))
         });
+        let approved_at_head = reviews.iter().any(|review| {
+            review["commit_id"].as_str() == Some(head)
+                && review["state"].as_str() == Some("APPROVED")
+                && review["user"]["login"]
+                    .as_str()
+                    .is_some_and(|who| who.eq_ignore_ascii_case(reviewer))
+        });
         Ok(ReviewTarget {
             repo: repo.to_string(),
             number,
@@ -2378,6 +2387,7 @@ impl Prs {
             own,
             baseline_review,
             reviewed_at_head,
+            approved_at_head,
         })
     }
 
@@ -2509,6 +2519,9 @@ impl Prs {
         fallback: Option<&str>,
         watcher_dir: Option<&str>,
     ) -> Result<Value, String> {
+        if target.approved_at_head {
+            return Err("You already approved this PR at this head".into());
+        }
         if !target.own
             && let Some(dir) = watcher_dir
         {

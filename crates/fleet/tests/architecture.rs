@@ -611,3 +611,99 @@ fn only_exchange_agents_read_the_pane_profile() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     check(&root, &root);
 }
+
+const DAEMON_FREE_LAYERS: &[&str] = &[
+    "runtime",
+    "storage",
+    "config",
+    "harness",
+    "peer",
+    "host",
+    "platform",
+    "sources",
+    "tools",
+    "exec.rs",
+    "health.rs",
+    "schedule.rs",
+    "paths.rs",
+    "ids.rs",
+    "json.rs",
+    "time.rs",
+    "errno.rs",
+    "args.rs",
+];
+
+fn names_daemon_module(code: &str, prefix: &str) -> bool {
+    qualified_tails(code, prefix).any(|tail| {
+        let starts_with_daemon = |member: &str| {
+            member
+                .strip_prefix("daemon")
+                .is_some_and(|rest| !rest.starts_with(is_ident_char))
+        };
+        match tail.strip_prefix('{') {
+            Some(group) => group_members(find_brace_group(group)).any(starts_with_daemon),
+            None => starts_with_daemon(tail),
+        }
+    })
+}
+
+fn references_daemon(source: &str) -> bool {
+    let code = without_comments_and_literals(source);
+    ["crate", "fleet", "super", "self"]
+        .iter()
+        .any(|prefix| names_daemon_module(&code, prefix))
+}
+
+fn collect_daemon_references(path: &Path, references: &mut Vec<String>) {
+    if path.is_dir() {
+        for entry in
+            fs::read_dir(path).unwrap_or_else(|error| panic!("read {}: {error}", path.display()))
+        {
+            collect_daemon_references(
+                &entry.expect("read source directory entry").path(),
+                references,
+            );
+        }
+    } else if path.extension().is_some_and(|extension| extension == "rs") {
+        let source = fs::read_to_string(path)
+            .unwrap_or_else(|error| panic!("read {}: {error}", path.display()));
+        if references_daemon(&source) {
+            references.push(path.display().to_string());
+        }
+    }
+}
+
+#[test]
+fn daemon_references_are_recognized_in_every_import_shape() {
+    assert!(references_daemon("use crate::daemon::daemon::shell_quote;"));
+    assert!(references_daemon("use crate::{daemon, exec};"));
+    assert!(references_daemon(
+        "use crate::{exec, daemon::proposals::MEMORY_TOOL};"
+    ));
+    assert!(references_daemon("use crate::daemon as d;"));
+    assert!(references_daemon("fn f() { fleet::daemon::run(); }"));
+    assert!(!references_daemon(
+        "// use crate::daemon::x;\nuse crate::exec;"
+    ));
+    assert!(!references_daemon("let note = \"crate::daemon::x\";"));
+    assert!(!references_daemon(
+        "use crate::daemons::x; use crate::exec::daemon_name;"
+    ));
+    assert!(!references_daemon(
+        "let id = snapshot.daemon; use crate::{exec, storage};"
+    ));
+}
+
+#[test]
+fn lower_layers_do_not_reference_the_daemon() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut references = Vec::new();
+    for layer in DAEMON_FREE_LAYERS {
+        assert!(root.join(layer).exists(), "missing layer {layer}");
+        collect_daemon_references(&root.join(layer), &mut references);
+    }
+    assert!(
+        references.is_empty(),
+        "lower layers must not reference the daemon module: {references:?}"
+    );
+}

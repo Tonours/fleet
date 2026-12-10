@@ -41,6 +41,7 @@ use crate::config::schema::{
     FleetConfig, FleetSpec, HARNESS_KINDS, HarnessKind, HarnessProfile, ProjectSpec,
 };
 use crate::errno;
+use crate::exec::shell_quote;
 use crate::harness::kinds::{review_observer, with_pi_guard};
 use crate::harness::run::{
     AbortSignal, OneShotOptions, OneShotOutcome, OneShotResult, ProcessScanner, Tracker,
@@ -693,10 +694,6 @@ fn self_check(path: &Path, native: &dyn Native) -> Option<String> {
         },
     };
     Some(format!("peerPid self-check failed: {observed}"))
-}
-
-pub(crate) fn shell_quote(value: &str) -> String {
-    format!("'{}'", value.replace('\'', "'\\''"))
 }
 
 fn remove_stray_temps(bin_dir: &Path) -> std::io::Result<()> {

@@ -14,7 +14,6 @@ use super::asks::{
     thread_of_ref, to_json,
 };
 use super::automations::DispatchError;
-use super::daemon::shell_quote;
 use super::exchange::{
     Actor, ContextSizeFn, ExchangePanes, INTERLOCUTOR, ScreenBlock, TurnFn, actor, actor_label,
     bounded, input_guard, owner_or_chief, reads_input, rename_after_reset, reset_block,
@@ -35,7 +34,7 @@ use crate::config::schema::{
     WakeRule, is_effort, js_trim, wake_rule_enabled,
 };
 use crate::errno;
-use crate::exec::{ExecError, ExecOptions, exec_file};
+use crate::exec::{ExecError, ExecOptions, exec_file, shell_quote};
 use crate::harness::kinds::{
     DEFAULT_LIMIT_TOKENS, effective_context_limit, effective_model, format_token_limit_exceeded,
     with_effort, with_model, with_pi_guard,

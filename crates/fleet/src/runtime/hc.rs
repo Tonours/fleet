@@ -1,4 +1,4 @@
-use crate::exec::{ExecError, ExecOptions, command_line, exec_file};
+use crate::exec::{ExecError, ExecOptions, command_line, exec_file, shell_quote};
 use crate::runtime::{
     AgentInfo, AgentStart, AgentStatus, Capabilities, Identity, MetadataReport, PaneEntry,
     PaneObservation, PaneProcess, PaneProcesses, PaneRuntime, PromptOptions, ReadOptions,
@@ -897,7 +897,7 @@ impl Hc {
         .await?;
         let command_line = std::iter::once(start.kind)
             .chain(start.args.iter().map(String::as_str))
-            .map(crate::daemon::daemon::shell_quote)
+            .map(shell_quote)
             .collect::<Vec<_>>()
             .join(" ");
         let typed_at = now_ms();

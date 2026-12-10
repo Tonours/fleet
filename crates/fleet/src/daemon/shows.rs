@@ -1,7 +1,7 @@
-use super::daemon::shell_quote;
 use super::proposals::MEMORY_TOOL;
 use super::socket::{CallError, CallResult};
 use crate::board::detail::HIDDEN;
+use crate::exec::shell_quote;
 use crate::harness::allow::allowed;
 use crate::json::{js_stringify, sha256_hex};
 use crate::storage::db::{ProposalRecord, QuestionOption, QuestionRecord};

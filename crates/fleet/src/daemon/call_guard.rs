@@ -8,6 +8,7 @@
 //! startup, a task a call spawned) runs with no marker and stays fatal.
 
 use super::socket::{CallContext, CallError, CallResult, Handler, LocalFuture};
+use crate::health::SLOW;
 use serde_json::Value;
 use std::cell::RefCell;
 use std::future::Future;
@@ -15,12 +16,53 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::pin::Pin;
 use std::rc::Rc;
 use std::task::{Context, Poll};
+use std::time::{Duration, Instant};
 
 /// What the caller reads when its call panicked.
 pub const PANIC_MESSAGE: &str = "internal error: the call panicked";
 
 thread_local! {
     static ACTIVE: RefCell<Option<Rc<str>>> = const { RefCell::new(None) };
+    static SLOWEST: RefCell<Option<(Rc<str>, Duration)>> = const { RefCell::new(None) };
+}
+
+/// A stall is named only when the longest single call poll lasted at least
+/// `delay / ACCOUNTS_FOR`: a late tick is about as long as the poll that
+/// blocked it, so a much shorter poll did not cause it.
+const ACCOUNTS_FOR: u32 = 2;
+
+fn note_poll(method: &Rc<str>, took: Duration) {
+    SLOWEST.with(|slowest| {
+        let mut slowest = slowest.borrow_mut();
+        if slowest.as_ref().is_none_or(|(_, longest)| took > *longest) {
+            *slowest = Some((Rc::clone(method), took));
+        }
+    });
+}
+
+/// The call whose single poll lasted longest since the last take, then reset.
+pub fn take_slowest_poll() -> Option<(Rc<str>, Duration)> {
+    SLOWEST.with(|slowest| slowest.borrow_mut().take())
+}
+
+/// The log line for a probe that came `delay` late, naming the socket call
+/// that held the loop when one accounts for it. `None` under the slow
+/// threshold, the same one `runtime.loop_delay` counts as a timeout.
+pub fn stall_line(delay: Duration, slowest: Option<(Rc<str>, Duration)>) -> Option<String> {
+    if delay < SLOW {
+        return None;
+    }
+    let ms = delay.as_millis();
+    Some(match slowest {
+        Some((method, took)) if took * ACCOUNTS_FOR >= delay => format!(
+            "health: loop stalled {ms} ms; socket call {method} held one poll for {} ms",
+            took.as_millis()
+        ),
+        _ => format!(
+            "health: loop stalled {ms} ms; no socket call poll accounts for it \
+             (a loop, timer or background task held it)"
+        ),
+    })
 }
 
 /// The socket method being polled on this thread right now, if any.
@@ -63,6 +105,7 @@ impl Future for GuardedCall {
     fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
         let this = self.get_mut();
         let previous = mark(Some(Rc::clone(&this.method)));
+        let started = Instant::now();
         let polled = catch_unwind(AssertUnwindSafe(|| {
             if let Some((handler, params, context)) = this.start.take() {
                 this.future = Some(handler(params, context));
@@ -70,7 +113,7 @@ impl Future for GuardedCall {
             this.future.as_mut().map(|future| future.as_mut().poll(cx))
         }));
         mark(previous);
-        match polled {
+        let result = match polled {
             Ok(Some(poll)) => poll,
             Ok(None) | Err(_) => {
                 let previous = mark(Some(Rc::clone(&this.method)));
@@ -79,7 +122,9 @@ impl Future for GuardedCall {
                 mark(previous);
                 Poll::Ready(Err(CallError::other(PANIC_MESSAGE)))
             }
-        }
+        };
+        note_poll(&this.method, started.elapsed());
+        result
     }
 }
 
@@ -151,5 +196,40 @@ mod tests {
         let handler = handler(|| Box::pin(async { Ok(Value::Bool(true)) }));
         let result = guarded("probe", &handler, None, context()).await;
         assert_eq!(result, Ok(Value::Bool(true)));
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn the_longest_poll_is_kept_by_method_until_taken() {
+        take_slowest_poll();
+        let blocking = handler(|| {
+            Box::pin(async {
+                std::thread::sleep(Duration::from_millis(30));
+                Ok(Value::Null)
+            })
+        });
+        let quick = handler(|| Box::pin(async { Ok(Value::Null) }));
+        guarded("blocking", &blocking, None, context())
+            .await
+            .unwrap();
+        guarded("quick", &quick, None, context()).await.unwrap();
+        let (method, took) = take_slowest_poll().unwrap();
+        assert_eq!(&*method, "blocking");
+        assert!(took >= Duration::from_millis(30));
+        assert!(take_slowest_poll().is_none());
+    }
+
+    #[test]
+    fn a_stall_is_named_only_when_a_call_poll_accounts_for_it() {
+        let call = |ms| Some((Rc::from("probe"), Duration::from_millis(ms)));
+        assert_eq!(stall_line(Duration::from_millis(999), call(999)), None);
+        let named = stall_line(Duration::from_millis(1_200), call(1_100)).unwrap();
+        assert!(named.contains("socket call probe held one poll for 1100 ms"));
+        let edge = stall_line(Duration::from_millis(1_200), call(600)).unwrap();
+        assert!(edge.contains("socket call probe"));
+        let other = stall_line(Duration::from_millis(1_200), call(599)).unwrap();
+        assert!(other.contains("no socket call poll accounts for it"));
+        assert!(!other.contains("probe"));
+        let idle = stall_line(Duration::from_millis(1_200), None).unwrap();
+        assert!(idle.contains("no socket call poll accounts for it"));
     }
 }

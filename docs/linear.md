@@ -125,3 +125,7 @@ The key stays in the Keychain and in one poll's memory. curl reads it on stdin, 
 - `linear: poll failed: …`: Linear did not answer; the next poll tries again with nothing changed.
 - A ticket stays `trust`: open Claude in the folder its note names.
 - A ticket stays `stopping`, note `waits on <thread> starting`: the thread is stuck starting; resolve it by hand.
+
+## Delegated feedback after delivery
+
+The approved plan marker, ticket revision, start number, project and branch must still match. An authorized PR worker may resume a Done ticket on its verified PR head after the original thread is gone. It retains the implementation role for checks and owner questions. This never changes the Linear state or consumes a new start. Changed mappings, pauses and abandoned missions hold dispatch. See [outgoing review follow-up](desktop.md#follow-an-outgoing-review).

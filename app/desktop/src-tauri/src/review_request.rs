@@ -56,7 +56,34 @@ struct Invitation {
 }
 
 #[derive(Debug, Serialize, Deserialize)]
+pub struct Watch {
+    repo: String,
+    number: i64,
+    issue: String,
+    identifier: Option<String>,
+    request: String,
+    head: String,
+    phase: String,
+    detail: Option<String>,
+    attempted: Option<i64>,
+    observed: Option<i64>,
+    due: i64,
+    stopped: Option<String>,
+}
+#[derive(Debug, Serialize, Deserialize)]
+struct Activity {
+    id: i64,
+    kind: String,
+    head: String,
+    at: i64,
+    outcome: String,
+    reference: Option<String>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
 struct Entry {
+    watch: Option<Watch>,
+    activity: Option<Vec<Activity>>,
     id: u64,
     operation: String,
     proposal: Invitation,
@@ -71,6 +98,8 @@ struct Entry {
 
 #[derive(Debug, Serialize, Deserialize)]
 pub struct View {
+    reference: Option<String>,
+    activity: Option<Vec<Activity>>,
     state: String,
     history: Option<Vec<Entry>>,
     more: Option<bool>,

@@ -110,6 +110,9 @@ impl Slack {
         if let Some(outcome) = self.settle_held_fixed(notice).await? {
             return Ok(outcome);
         }
+        if self.storage.owns_review(&notice.repo, notice.number)? {
+            return Ok(Outcome::Retry);
+        }
         // One reply per round, even if its announcement is gone since: the round's other
         // reviewers share it.
         if self
@@ -149,7 +152,7 @@ impl Slack {
             Err(outcome) => return Ok(outcome),
         };
         let channel = match self
-            .call_once("conversations.open", json!({ "users": user }))
+            .call_once(notice, "conversations.open", json!({ "users": user }))
             .await?
         {
             Ok(response) => match response.pointer("/channel/id").and_then(Value::as_str) {
@@ -193,7 +196,7 @@ impl Slack {
         };
         let at = iso_string((self.now)());
         match self
-            .call_once("users.lookupByEmail", json!({ "email": email }))
+            .call_once(notice, "users.lookupByEmail", json!({ "email": email }))
             .await?
         {
             Ok(response) => {
@@ -223,6 +226,7 @@ impl Slack {
 
     async fn call_once(
         &self,
+        notice: &FixedNotice,
         method: &'static str,
         body: Value,
     ) -> Result<Result<Value, Outcome>, StorageError> {
@@ -234,10 +238,20 @@ impl Slack {
                 closed: false,
             }))
         };
-        Ok(match self.deliver_with(&build, false).await? {
-            Delivery::Sent { response, .. } => Ok(response),
-            Delivery::Failed(error) => Err(failed(&error)),
-            Delivery::Skipped => Err(Outcome::Retry),
-        })
+        Ok(
+            match self
+                .deliver_guarded(&build, &|| {
+                    !self
+                        .storage
+                        .owns_review(&notice.repo, notice.number)
+                        .unwrap_or(true)
+                })
+                .await?
+            {
+                Delivery::Sent { response, .. } => Ok(response),
+                Delivery::Failed(error) => Err(failed(&error)),
+                Delivery::Skipped => Err(Outcome::Retry),
+            },
+        )
     }
 }

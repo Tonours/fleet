@@ -21,7 +21,7 @@ pub(super) fn region(s: &str) -> Option<&str> {
     (start < end).then(|| &s[start..end + END.len()])
 }
 
-fn replace(body: &str, prior: Option<&str>, block: &str) -> Option<String> {
+pub(super) fn replace(body: &str, prior: Option<&str>, block: &str) -> Option<String> {
     match prior {
         None if !body.contains(PREFIX) => {
             let gap = if body.is_empty() { "" } else { "\n\n" };
@@ -51,7 +51,7 @@ pub(super) fn shareable(s: &str) -> bool {
     });
     !PRIVATE.is_match(s)
 }
-fn public_text(s: &str) -> Option<String> {
+pub(super) fn public_text(s: &str) -> Option<String> {
     if !shareable(s) {
         return None;
     }
@@ -234,6 +234,18 @@ impl Proofs {
         if last.as_ref().map(|r| &r.operation) != previous.as_ref().map(|r| &r.operation) {
             return Ok(state("changed"));
         }
+        self.commit_publication(op, block, body, &latest, None)
+            .await
+    }
+
+    pub(super) async fn commit_publication(
+        &self,
+        op: &mut ProofOperation,
+        block: String,
+        body: String,
+        latest: &Remote,
+        request: Option<&str>,
+    ) -> CallResult<Value> {
         op.expected = Some(block);
         op.outcome = if body == latest.body {
             "verified"
@@ -241,9 +253,24 @@ impl Proofs {
             "unknown"
         }
         .into();
-        self.db.reserve_proof(op)?;
+        self.db.snapshot(true, || -> CallResult<()> {
+            if let Some(key) = request
+                && !self.db.log_review(
+                    key,
+                    &op.operation,
+                    "publication",
+                    &op.head,
+                    now_ms(),
+                    &op.outcome,
+                )?
+            {
+                return Err(invalid());
+            }
+            self.db.reserve_proof(op)?;
+            Ok(())
+        })?;
         if op.outcome == "unknown" {
-            let path = format!("repos/{}/pulls/{}", v.pull.repo, v.pull.number);
+            let path = format!("repos/{}/pulls/{}", op.pull.repo, op.pull.number);
             self.publishing.borrow_mut().insert(op.operation.clone());
             let _guard = Posting(self, &op.operation);
             self.api(&path, "PATCH", Some(json!({"body":body}))).await;

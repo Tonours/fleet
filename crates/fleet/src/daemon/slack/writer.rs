@@ -510,7 +510,7 @@ impl Slack {
 
     /// Like [`Self::deliver_with`], but `leave` is asked right before each request leaves,
     /// after the token lookup and the pacing wait; `false` ends the delivery as skipped.
-    async fn deliver_guarded(
+    pub(super) async fn deliver_guarded(
         &self,
         build: Build<'_>,
         leave: &dyn Fn() -> bool,
@@ -1197,7 +1197,18 @@ impl Slack {
             }))
         };
         let floor = self.storage.last_slack_post_ts(channel)?;
-        Ok(match self.deliver_with(&build, false).await? {
+        let may_send = || {
+            let Some((_, pr)) = item.split_once("/fixed:") else {
+                return true;
+            };
+            let Some((repo, number)) = pr.split(':').next().and_then(|s| s.rsplit_once('#')) else {
+                return false;
+            };
+            number
+                .parse()
+                .is_ok_and(|n| !self.storage.owns_review(repo, n).unwrap_or(true))
+        };
+        Ok(match self.deliver_guarded(&build, &may_send).await? {
             Delivery::Sent { .. } => {
                 self.storage.end_slack_sending(kind, item, "")?;
                 self.drop_check(kind, item, "");

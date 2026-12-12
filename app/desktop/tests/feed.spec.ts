@@ -2272,3 +2272,86 @@ test(
     expect(peer.sending.posts).toBe(0);
   },
 );
+
+test(
+  'R13 R14 · track the real check date, reopen the result and withdraw without another send',
+  { tag: '@flow' },
+  async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 710 });
+    const { panel, dialog, peer, send } = await invitation(page);
+    await send.click();
+    await expect(panel).toContainText('Message livré dans Slack');
+    peer.follow('decision');
+    await panel.getByText('Actualiser la demande').click();
+    await expect(panel).toContainText('Une décision produit');
+    await page.keyboard.press('Escape');
+    peer.follow('unavailable');
+    await page.keyboard.press('2');
+    await page.getByText('Ce que je suis pour toi').click();
+    const watch = page.locator('.tracking .followup');
+    await expect(watch).toContainText('Suivi à vérifier');
+    await expect(watch).toContainText('atelier/portail #42');
+    await expect(watch).toContainText('Mission issue-1');
+    await expect(watch).toContainText('Dernière lecture réussie');
+    await expect(watch).toContainText('Prochaine lecture prévue');
+    peer.follow('updated');
+    await watch.getByRole('button').focus();
+    await page.keyboard.press('Enter');
+    await dialog.getByText('Demander une review').click();
+    await expect(panel).toContainText('Nouvelle lecture demandée');
+    await panel.getByText('Activité du suivi').click();
+    await expect(panel).toContainText('Relance Slack · confirmé · Léa Martin');
+    await panel.getByText('Retirer le suivi').click();
+    await panel.getByText('Confirmer le retrait').click();
+    await expect(panel.getByRole('status')).toContainText('Suivi retiré');
+    await panel.getByText('Historique des demandes').click();
+    await expect(panel).toContainText('Réponse GitHub · confirmé');
+    expect(peer.sending.posts).toBe(1);
+  },
+);
+
+test(
+  'R13 · a disconnected watch reopens with its original receipt and no extra post',
+  { tag: '@flow' },
+  async ({ page }) => {
+    const { peer, panel, send, state, refresh, entry, dialog } = await invitation(page);
+    await send.click();
+    await expect(panel).toContainText('Message livré dans Slack');
+    await page.keyboard.press('Escape');
+    state.offline = true;
+    await refresh();
+    peer.follow('approved');
+    state.offline = false;
+    await refresh();
+    await entry.click();
+    await dialog.getByText('Demander une review').click();
+    await expect(panel).toContainText('PR approuvée');
+    await expect(panel.getByText('Retirer le suivi')).toBeEnabled();
+    expect(peer.sending.posts).toBe(1);
+  },
+);
+
+test(
+  'R13 · manual inspection requires an explicit acknowledgement of the linked version',
+  { tag: '@flow' },
+  async ({ page }) => {
+    const { peer, panel, send } = await invitation(page);
+    await send.click();
+    await expect(panel).toContainText('Message livré dans Slack');
+    // An L6 delivery has no watch, activity or inspection reference.
+    await expect(panel.locator('.followup')).toHaveCount(0);
+    await expect(panel.getByText('Examiner le retour')).toHaveCount(0);
+    peer.follow('inspect');
+    await panel.getByText('Actualiser la demande').click();
+    await panel.getByText('Examiner le retour').click();
+    await expect(panel).toContainText('#issuecomment-7');
+    await panel.getByText('Plus tard', { exact: true }).click();
+    await panel.getByText('Examiner le retour').click();
+    await panel.getByText('J’ai traité ce retour').click();
+    await expect(panel.getByRole('status')).toContainText('Retour traité manuellement');
+    await expect(panel.locator('.followup')).toContainText('Lecture de la PR prévue.');
+    await expect(panel.locator('.followup')).not.toContainText('#issuecomment-7');
+    await expect(panel.getByText('Examiner le retour')).toHaveCount(0);
+    expect(peer.sending.posts).toBe(1);
+  },
+);

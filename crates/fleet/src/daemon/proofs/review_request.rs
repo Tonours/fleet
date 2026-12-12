@@ -25,6 +25,14 @@ struct Input {
 #[derive(Deserialize, Serialize)]
 #[serde(tag = "action", rename_all = "camelCase")]
 enum Command {
+    Inspect {
+        target: String,
+        preview: Option<String>,
+    },
+    Activity {
+        target: String,
+        before: i64,
+    },
     Detail {
         before: Option<i64>,
     },
@@ -59,6 +67,9 @@ struct Body {
     text: String,
 }
 
+pub(super) fn public_line(text: &str, limit: usize) -> bool {
+    bounded(text,limit) && !text.contains(['<','>','@','/','\\']) && !text.chars().any(|c|c.is_control() || matches!(c,'\u{200b}'..='\u{200f}'|'\u{2028}'..='\u{202e}'|'\u{2060}'..='\u{206f}'|'\u{feff}')) && publication::shareable(text) && redact(text)==text
+}
 fn valid_key(k: &str) -> bool {
     bounded(k, 100)
         && k.bytes()
@@ -168,6 +179,22 @@ impl Proofs {
     ) -> CallResult<Value> {
         let digest = sha256_hex(&json!(r).to_string());
         match &r.command {
+            Command::Inspect { target, preview } => {
+                let row = self
+                    .review_lookup(r, target, None)?
+                    .filter(|c| c.operation == *target)
+                    .ok_or_else(invalid)?;
+                self.inspect_review(&row, preview.as_deref()).await
+            }
+            Command::Activity { target, before } => {
+                let row = self
+                    .review_lookup(r, target, None)?
+                    .filter(|c| c.operation == *target)
+                    .ok_or_else(invalid)?;
+                Ok(
+                    json!({"version":1,"state":"ok","activity":self.db.review_activity(&row.operation,*before)?}),
+                )
+            }
             Command::Detail { before } => {
                 let mut rows =
                     self.db
@@ -183,21 +210,42 @@ impl Proofs {
                     .take(500)
                     .map(|(key, id)| json!({"key":key,"id":id}))
                     .collect();
-                Ok(json!({"version":1,"state":"ok","routes":choices,"history":rows,"more":more}))
+                let mut history = Vec::new();
+                for row in rows {
+                    let mut entry = json!(row);
+                    if row.proposal.delegation.is_some()
+                        && !matches!(row.state.as_str(), "cancelled" | "refused")
+                    {
+                        entry["watch"] = json!(
+                            self.db
+                                .review_watches(Some(&row.operation), now_ms())?
+                                .pop()
+                        );
+                        entry["activity"] =
+                            json!(self.db.review_activity(&row.operation, i64::MAX)?);
+                    }
+                    history.push(entry)
+                }
+                Ok(json!({"version":1,"state":"ok","routes":choices,"history":history,"more":more}))
             }
             Command::Operation { operation } => self.local_review(r, operation),
-            Command::Revoke { target, operation } => self.db.snapshot(true, || {
-                if let Some(old) = self.review_lookup(r, operation, Some(&digest))? {
-                    return Ok(receipt(&old));
-                }
-                let row = self
-                    .review_lookup(r, target, None)?
-                    .filter(|c| c.operation == *target)
-                    .ok_or_else(invalid)?;
-                self.db
-                    .revoke_review(&row.operation, operation, &digest, now_ms())?;
-                self.local_review(r, operation)
-            }),
+            Command::Revoke { target, operation } => {
+                let interrupted = self.db.review_batch(target)?;
+                let result = self.db.snapshot(true, || {
+                    if let Some(old) = self.review_lookup(r, operation, Some(&digest))? {
+                        return Ok(receipt(&old));
+                    }
+                    let row = self
+                        .review_lookup(r, target, None)?
+                        .filter(|c| c.operation == *target)
+                        .ok_or_else(invalid)?;
+                    self.db
+                        .revoke_review(&row.operation, operation, &digest, now_ms())?;
+                    self.local_review(r, operation)
+                })?;
+                self.cancel_work(interrupted).await?;
+                Ok(result)
+            }
             Command::Check { target, ts } => {
                 if ts.as_deref().is_some_and(|t| !timestamp(t)) {
                     return Err(invalid());
@@ -277,13 +325,7 @@ impl Proofs {
         deadline: Instant,
         digest: &str,
     ) -> CallResult<Value> {
-        if !bounded(&b.text, 1200)
-            || b.text.contains(['<', '>', '@', '/', '\\'])
-            || b.text.chars().any(char::is_control)
-            || !publication::shareable(&b.text)
-            || redact(&b.text) != b.text
-            || !bounded(&b.route, 128)
-        {
+        if !public_line(&b.text, 1200) || !bounded(&b.route, 128) {
             return Ok(state("invalid"));
         }
         let Some(generation) = self.generation(r)? else {
@@ -339,6 +381,14 @@ impl Proofs {
                 .filter(|p| p.observation.check.result == result)
                 .count()
         };
+        let delegation = if slack.follows_reviews() {
+            let Some(pin) = self.delegation(&v)? else {
+                return Ok(state("changed"));
+            };
+            Some(pin)
+        } else {
+            None
+        };
         let proposal = Invitation {
             issue: issue.clone(),
             repository,
@@ -350,8 +400,8 @@ impl Proofs {
             visibility: v.remote.visibility.clone(),
             audience: route.target.clone(),
             message,
-            scope: SCOPE.into(),
-            scope_version: 1,
+            scope: if delegation.is_some(){SCOPE} else {"Cette demande est enregistrée sans suivi automatique. Activer le suivi plus tard ne lancera aucune relance sur cette demande."}.into(),
+scope_version: if delegation.is_some(){2}else{1}, delegation,
             passed: count("passed"),
             failed: count("failed"),
             blocked: count("blocked"),
@@ -410,7 +460,10 @@ impl Proofs {
         let Some(latest) = self.remote(&v.pull).await else {
             return cancel("unavailable");
         };
-        if latest != v.remote || !checked.available() {
+        if latest != v.remote
+            || !checked.available()
+            || (proposal.delegation.is_some() && self.delegation(&v)? != proposal.delegation)
+        {
             return cancel("changed");
         }
         if deadline.saturating_duration_since(Instant::now()) < Duration::from_secs(16) {

@@ -127,7 +127,14 @@ impl Storage {
     /// Closed feedback still needs admission when a breaker held it before a push.
     pub fn unbridged_pr_feedback(&self) -> Result<Vec<OwnerEvent>, StorageError> {
         self.with("read unbridged PR feedback", |conn| {
-            query_all(conn, "SELECT e.* FROM owner_events e JOIN owner_prs p ON p.repo = json_extract(e.body, '$.repo') AND p.number = json_extract(e.body, '$.number') WHERE e.kind = 'feedback' AND e.thread IS NOT NULL AND json_array_length(e.body, '$.wakes') > 0 AND NOT EXISTS (SELECT 1 FROM json_each(p.seen) WHERE value = 'woke:' || e.id) ORDER BY e.created_at, e.rowid", [], event_row)
+            let events = query_all(conn, "SELECT e.* FROM owner_events e JOIN owner_prs p ON p.repo = json_extract(e.body, '$.repo') AND p.number = json_extract(e.body, '$.number') WHERE e.kind = 'feedback' AND e.thread IS NOT NULL AND json_array_length(e.body, '$.wakes') > 0 AND NOT EXISTS (SELECT 1 FROM json_each(p.seen) WHERE value = 'woke:' || e.id) ORDER BY e.created_at, e.rowid", [], event_row)?;
+            let mut ordinary = Vec::new();
+            for e in events {
+                if !review_tracking::claimed(conn, &e)? {
+                    ordinary.push(e);
+                }
+            }
+            Ok(ordinary)
         })
     }
 
@@ -163,12 +170,19 @@ impl Storage {
     /// Open events a specialist may own that no event tick has taken yet.
     pub fn unticked_events(&self) -> Result<Vec<OwnerEvent>, StorageError> {
         self.with("read unticked owner events", |conn| {
-            query_all(
+            let events = query_all(
                 conn,
                 "SELECT * FROM owner_events WHERE closed_at IS NULL AND tick IS NULL AND kind IN ('feedback', 'red', 'conflict', 'thread') ORDER BY created_at, rowid",
                 [],
                 event_row,
-            )
+            )?;
+            let mut ordinary = Vec::new();
+            for e in events {
+                if !review_tracking::claimed(conn, &e)? {
+                    ordinary.push(e);
+                }
+            }
+            Ok(ordinary)
         })
     }
 
@@ -259,6 +273,11 @@ impl Storage {
                 // events can still be delivered together to the same new tick.
                 let mut events = Vec::with_capacity(items.events.len());
                 for id in &items.events {
+                    if let Some(e) = query_one(conn, "SELECT * FROM owner_events WHERE id=?", [id], event_row)?
+                        && review_tracking::claimed(conn, &e)?
+                    {
+                        continue;
+                    }
                     if !specialist_pr::specialist_assignment(conn, id)?.is_some_and(|owner| owner.tick.is_some() || owner.covered_by_live_sibling()) {
                         events.push(id);
                     }
@@ -310,12 +329,19 @@ impl Storage {
     /// The events an event tick took, oldest first.
     pub fn tick_events(&self, tick: &str) -> Result<Vec<OwnerEvent>, StorageError> {
         self.with("read tick events", |conn| {
-            query_all(
+            let events = query_all(
                 conn,
                 "SELECT * FROM owner_events WHERE tick = ? ORDER BY created_at, rowid",
                 params![tick],
                 event_row,
-            )
+            )?;
+            let mut ordinary = Vec::new();
+            for e in events {
+                if !review_tracking::claimed(conn, &e)? {
+                    ordinary.push(e)
+                }
+            }
+            Ok(ordinary)
         })
     }
 

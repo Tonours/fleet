@@ -64,6 +64,27 @@ impl Threads {
         Ok(small)
     }
 
+    fn review_wake_held(&self, wakes: &[WakeRecord]) -> CallResult<bool> {
+        for wake in wakes {
+            if let Some(q) = &wake.question_id
+                && self.storage.review_choice_held(q)?
+            {
+                return Ok(true);
+            }
+            if wake.rule == WakeRuleName::ReviewCommented
+                && let Some(pr) = self.storage.thread(&wake.thread)?.and_then(|t| t.pr)
+                && self.delegated_url(&pr.url)?
+            {
+                return Ok(true);
+            }
+            if let Some((_, ask)) = wake.key.split_once(":asked:")
+                && self.storage.review_ask_held(ask)?
+            {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
     async fn wake_step(self: &Rc<Self>, id: &str) -> CallResult<()> {
         if self.halted() || self.storage.paused()? || self.mission_held(id)? {
             return Ok(());
@@ -72,6 +93,36 @@ impl Threads {
         let thread = self.storage.thread(id)?;
         let mut wakes = Vec::new();
         for wake in self.storage.pending_wakes(id)? {
+            if let Some(q) = &wake.question_id {
+                if self.storage.retired_review_choice(q, id)? {
+                    // Inherited choices are still undelivered. The active batch
+                    // will schedule them for its worker on the next sweep.
+                    self.storage.drop_wake(&wake.key)?;
+                    continue;
+                }
+                if self.storage.review_choice_held(q)? {
+                    continue;
+                }
+            }
+            if wake.rule == WakeRuleName::ReviewCommented
+                && let Some(pr) = thread.as_ref().and_then(|t| t.pr.as_ref())
+                && self.delegated_url(&pr.url)?
+            {
+                self.storage.drop_wake(&wake.key)?;
+                continue;
+            }
+            if let Some((_, ask)) = wake.key.split_once(":asked:")
+                && self.storage.review_ask_held(ask)?
+            {
+                if self
+                    .storage
+                    .review_assignment(ask)?
+                    .is_none_or(|b| b.finished.is_some() || b.report.is_some())
+                {
+                    self.storage.drop_wake(&wake.key)?;
+                }
+                continue;
+            }
             // Drop any pending dry-run autofix wakes left over from retired pr-review-watch.
             if wake.key.contains(":autofix:") {
                 self.storage.drop_wake(&wake.key)?;
@@ -191,7 +242,7 @@ impl Threads {
         let session = match existing {
             Some(session) => session,
             None => {
-                if self.mission_held(id)? {
+                if self.mission_held(id)? || self.review_wake_held(&wakes)? {
                     return Ok(());
                 }
                 self.note_author(&thread)?;
@@ -304,7 +355,7 @@ impl Threads {
             lines.insert(0, "Fleet removed regenerable caches while this thread slept, and the project no longer has a setup to rebuild them. Reinstall the dependencies before using them.".into());
         }
         let text = self.wake_handoff(&thread, &project, &lines).await?;
-        if self.mission_held(id)? {
+        if self.mission_held(id)? || self.review_wake_held(&wakes)? {
             return Ok(());
         }
         let typed = self

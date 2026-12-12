@@ -426,7 +426,7 @@ impl Threads {
         Ok(())
     }
 
-    fn ticket_free(&self, tickets: &[String], starter: &str) -> CallResult<()> {
+    fn ticket_free(&self, tickets: &[String], starter: &str, mode: &StartMode) -> CallResult<()> {
         if tickets.is_empty() {
             return Ok(());
         }
@@ -455,6 +455,19 @@ impl Threads {
                 held.extend(starting.iter().cloned());
             }
             if let Some(ticket) = tickets.iter().find(|ticket| held.contains(ticket)) {
+                // A delegated replacement continues its own coordinator's ticket.
+                // All other top-level holders still exclude the launch.
+                if let StartMode::FollowReview(key) = mode
+                    && let Some(r) = self.storage.current_review(key)?
+                    && let Some(link) = self.storage.mission_binding(&live.id)?
+                    && link.role == "coordinator"
+                    && link.issue == r.proposal.issue
+                    && r.proposal
+                        .delegation
+                        .is_some_and(|pin| pin.grant == link.grant)
+                {
+                    continue;
+                }
                 // Only the actions the starter may take on the holder (the
                 // checks of handover, resolve and steer); others ask upward.
                 let controls = match &starter {
@@ -529,6 +542,32 @@ impl Threads {
         .ok_or_else(|| DispatchError::Refused("No worker was recorded.".into()))
     }
 
+    pub(crate) async fn start_followup(
+        self: &Rc<Self>,
+        r: &crate::storage::db::review_requests::ReviewRequest,
+        head: &str,
+    ) -> TResult<Option<ThreadStartResult>> {
+        let pin = r
+            .proposal
+            .delegation
+            .as_ref()
+            .ok_or_else(|| CallError::refused(SUPERSEDED))?;
+        let plan = self
+            .storage
+            .mission_plan(&r.proposal.issue)?
+            .ok_or_else(|| CallError::refused(SUPERSEDED))?;
+        let fields = json!({"project":pin.project,"slug":format!("follow-{}-{}",r.number,thread_id()),"task":"Delegated review worker. Wait for Fleet's structured assignment before acting. Never publish replies, resolve discussions, request review or merge. Check the assignment before pushing.","repo":plan.repo,"pr":r.number,"prRepo":r.repo,"branch":pin.branch});
+        self.start_as(
+            "owner".into(),
+            None,
+            record(Some(&fields))?,
+            None,
+            StartMode::FollowReview(r.operation.clone()),
+            None,
+            Some((head, &r.repo)),
+        )
+        .await
+    }
     pub(crate) async fn start_with_slack_review(
         self: &Rc<Self>,
         caller: &Caller,
@@ -791,7 +830,7 @@ impl Threads {
         } else {
             Vec::new()
         };
-        self.ticket_free(&tickets, &created_by)?;
+        self.ticket_free(&tickets, &created_by, &mode)?;
         let caller = if created_by == "owner" {
             None
         } else {
@@ -819,9 +858,37 @@ impl Threads {
                 )
                 .await?;
             self.slug_free(&slug, &name)?;
-            self.ticket_free(&tickets, &created_by)?;
+            self.ticket_free(&tickets, &created_by, &mode)?;
         }
         let parent = match &mode {
+            StartMode::FollowReview(_) => {
+                let dir = repo
+                    .as_deref()
+                    .ok_or_else(|| CallError::refused(SUPERSEDED))?;
+                let (sha, origin) = pin.ok_or_else(|| CallError::refused(SUPERSEDED))?;
+                if !self.pr_push_matches(dir, origin).await {
+                    return Err(CallError::refused(SUPERSEDED).into());
+                }
+                let n = pr.ok_or_else(|| CallError::refused(SUPERSEDED))?;
+                let view = self
+                    .view_pr(
+                        dir,
+                        n,
+                        Some(origin),
+                        "url,headRefName,headRefOid,state,isCrossRepository,isDraft",
+                    )
+                    .await?;
+                Self::require_open(&view, n)?;
+                if view["headRefOid"] != sha
+                    || view["isDraft"] != false
+                    || view["headRefName"].as_str() != branch.as_deref()
+                {
+                    return Err(CallError::refused(SUPERSEDED).into());
+                }
+                self.slug_free(&slug, &name)?;
+                self.ticket_free(&tickets, &created_by, &mode)?;
+                None
+            }
             StartMode::Check | StartMode::Now => parent,
             StartMode::PrEvent(guard) => {
                 let dir = repo
@@ -886,7 +953,7 @@ impl Threads {
                 )
                 .await?;
                 self.slug_free(&slug, &name)?;
-                self.ticket_free(&tickets, &created_by)?;
+                self.ticket_free(&tickets, &created_by, &mode)?;
                 if gated {
                     approved = self
                         .linear_starts_approved(
@@ -898,7 +965,7 @@ impl Threads {
                         )
                         .await?;
                     self.slug_free(&slug, &name)?;
-                    self.ticket_free(&tickets, &created_by)?;
+                    self.ticket_free(&tickets, &created_by, &mode)?;
                 }
                 parent
             }
@@ -930,7 +997,7 @@ impl Threads {
         {
             self.free_named_branch(dir, named).await?;
             self.slug_free(&slug, &name)?;
-            self.ticket_free(&tickets, &created_by)?;
+            self.ticket_free(&tickets, &created_by, &mode)?;
         }
 
         let pinned = match &mode {
@@ -980,7 +1047,7 @@ impl Threads {
             profile,
             done_when,
         };
-        let binding = self.mission_start(
+        let mut binding = self.mission_start(
             &new_thread,
             branch.as_deref(),
             pr.is_some(),
@@ -989,6 +1056,52 @@ impl Threads {
         if mode == StartMode::Check {
             return Ok(None);
         }
+        let request = if let StartMode::FollowReview(key) = &mode {
+            let stale = || CallError::refused(SUPERSEDED);
+            let r = self.storage.current_review(key)?.ok_or_else(stale)?;
+            let d = r.proposal.delegation.ok_or_else(stale)?;
+            let issue = r.proposal.issue;
+            let p = self.storage.mission_plan(&issue)?.ok_or_else(stale)?;
+            let t = self.storage.ticket(&issue)?.ok_or_else(stale)?;
+            if self.halted()
+                || self.storage.paused()?
+                || self
+                    .storage
+                    .mission(&issue)?
+                    .is_none_or(|m| m.paused || m.abandoned)
+                || p.marker() != d.grant
+                || p.state != "approved"
+                || p.ticket_revision != t.revision
+                || p.start != t.starts
+                || !matches!(
+                    t.state,
+                    crate::storage::db::TicketState::Started
+                        | crate::storage::db::TicketState::Done
+                )
+                || d.project != slug
+                || t.project != slug
+                || !self.review_project(&t, &p.repo)
+                || branch.as_ref() != Some(&d.branch)
+                || new_thread.repo.as_ref() != Some(&p.repo)
+                || pr_target.as_ref() != Some(&r.repo)
+                || pr != Some(r.number)
+                || self
+                    .storage
+                    .review_batch(key)?
+                    .is_some_and(|b| b.report.is_none())
+            {
+                return Err(stale().into());
+            }
+            binding = Some(crate::storage::db::MissionBinding {
+                grant: d.grant,
+                thread: id.clone(),
+                issue,
+                role: "implementation".into(),
+            });
+            Some(key.as_str())
+        } else {
+            None
+        };
         let thread = if let Some(binding) = binding {
             let plan = self
                 .storage
@@ -1026,7 +1139,7 @@ impl Threads {
                 item,
                 guard,
                 target.as_ref().map(|(n, url)| (*n, url.as_str())),
-                Some(&binding),
+                Some((&binding, request)),
             )?
         } else {
             match (&mode, pr, pr_target.as_deref()) {

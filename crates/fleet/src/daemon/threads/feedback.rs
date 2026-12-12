@@ -516,6 +516,9 @@ impl Threads {
                 &project,
                 &trusted_reviews,
             ) {
+                if next.rule == WakeRuleName::ReviewCommented && self.delegated_url(&found.url)? {
+                    continue;
+                }
                 let head = &found.head_ref_oid;
                 if self.admit(&current, &next, Some(head))? {
                     let recorded = self
@@ -530,9 +533,18 @@ impl Threads {
         self.wake(&thread.id).await
     }
 
+    pub(super) fn delegated_url(&self, url: &str) -> CallResult<bool> {
+        let Some((n, Some(repo))) = pr_ref(url) else {
+            return Ok(false);
+        };
+        Ok(self.storage.owns_review(&repo, n)?)
+    }
     /// Queue PR repair through the same policy and breaker as sleeping workers.
     /// Busy/blocked workers consume the queue at their normal idle boundary.
     pub fn admit_pr_feedback(&self, event: &crate::storage::db::OwnerEvent) -> CallResult<bool> {
+        if self.storage.delegated_event(event)? {
+            return Ok(true);
+        }
         if self.halted() || self.storage.paused()? {
             return Ok(false);
         }

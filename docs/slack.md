@@ -138,6 +138,10 @@ The [desktop confirmation](desktop.md#first-review-request) shows the workspace,
 
 The bot posts once with an opaque marker. An unknown result has no automatic retry. History checks read at most three pages around dispatch, or the specified timestamp. A missing marker, a different sender or unavailable history leaves the result uncertain. Where the configured channel also matches `tech_pr_channel`, a delivered channel request counts as announced, including after withdrawal. DMs do not count. The scanner still uses human announcements for fixed-notice replies.
 
+## Follow-up on your own PR
+
+Set `review_followup = true` in the existing `[slack]` section and restart before the first confirmation. The preview names the scope. A confirmed first request on an approved managed branch can authorize technical corrections, renewed checks, GitHub replies and one reminder per completed round of new feedback. The original workspace, sender, channel, thread timestamp and audience must still match. Fleet never opens a new DM for a reminder. For DM follow-up, grant the bot `im:read` and reinstall the Slack app so [conversations.info](https://docs.slack.dev/reference/methods/conversations.info/) can verify the original recipient. A missing scope holds the round. A changed audience holds the round. The daemon only reads GitHub feedback and delivery receipts, never a product decision from Slack. Slack may deny a bot access to thread history. In that case a lost acknowledgement stays uncertain. The separate [Desktop controls](desktop.md#follow-an-outgoing-review) show that limit and allow withdrawal.
+
 ## Review from your eyes reaction
 
 ![Animated diagram: a message links two PRs and you react with eyes; fleet adds its own eyes before removing yours, so the message never shows no eyes; one review passes, one has feedback, and the message shows the ping-pong reaction.](../assets/docs/eyes-review.gif)

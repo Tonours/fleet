@@ -31,13 +31,13 @@ fn populated_handoff_bytes() {
             "worker",
             Some("parent"),
             ThreadKind::Thread,
-            "1824da54134e184f0a576189b36c6b97addb086ce87e3bff0d15051440c795c6",
+            "c1ceb9ceba348202ad2d174c33cb3be89462ddcf786257fbcd6e310b9f3495a1",
         ),
         (
             "coordinator",
             None,
             ThreadKind::Thread,
-            "3676af170ba1a185ac4336f1dcc47ccb3b26adbf679a1d246cb7b11952910b63",
+            "708d308b571f8e7b4e456be1030d7a37ec3ae30d5f3baade1410bdec7b2b6889",
         ),
         (
             "discussion",
@@ -84,6 +84,10 @@ fn populated_handoff_bytes() {
             if !text.contains(fact) {
                 failures.push(format!("{role} lost {fact}"));
             }
+        }
+        if kind == ThreadKind::Thread {
+            assert!(text.contains("verify active assignment before pushing"));
+            assert!(text.contains("never reply, resolve or request review yourself"));
         }
         let sha = sha256_hex(&text);
         if sha != expected_sha {

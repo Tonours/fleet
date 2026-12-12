@@ -62,7 +62,7 @@ impl Storage {
         item: Option<&str>,
         guard: Option<&SpecialistStart>,
         target: Option<(i64, &str)>,
-        mission: Option<&MissionBinding>,
+        mission: Option<(&MissionBinding, Option<&str>)>,
     ) -> Result<ThreadRecord, StorageError> {
         self.with("record thread", |conn| transaction(conn, guard.is_some() || mission.is_some(), || {
             if let Some(guard) = guard {
@@ -101,8 +101,20 @@ impl Storage {
                     thread.done_when,
                 ],
             )?;
-            if let Some(link)=mission{
-                execute(conn,"INSERT INTO mission_threads(thread,issue,grant_id,role) VALUES(?,?,?,?)",params![thread.id,link.issue,link.grant,link.role])?;
+            if let Some((link, request)) = mission {
+                if let Some(key) = request
+                    && execute(conn,
+                        "UPDATE review_tracking SET worker=? WHERE request=? AND stopped IS NULL
+                         AND (worker IS NULL OR NOT EXISTS(
+                           SELECT 1 FROM threads WHERE id=review_tracking.worker
+                             AND state NOT IN ('failed','resolved')))",
+                        params![thread.id, key])? != 1
+                {
+                    return Err(Failure::Refused("review assignment changed".into()));
+                }
+                execute(conn,
+                    "INSERT INTO mission_threads(thread,issue,grant_id,role) VALUES(?,?,?,?)",
+                    params![thread.id, link.issue, link.grant, link.role])?;
             }
             if let Some(guard) = guard {
                 guard.bind(conn, &thread.id)?;

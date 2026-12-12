@@ -268,3 +268,5 @@ _Avoid_: UI, frontend
 **Channel**:
 A client that reaches the owner away from the terminal. The daemon's opt-in Slack bot is the current channel.
 _Avoid_: notifier, transport
+
+**Delegated review round**. A confirmed scope binds a mission grant and exact Slack destination to an owner PR. The daemon owns the GitHub reply and reminder receipts. Workers report dispositions for stable source versions. A new head changes the evidence required for the round without creating a reason to remind. Owner decisions advance the minimum evidence sequence, even on an unchanged commit. Receipt keys survive thread cleanup and distinguish recorded intent from proven delivery.

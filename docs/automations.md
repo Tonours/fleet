@@ -73,3 +73,7 @@ Fleet checks for evidence once more, then records the acknowledgement time and t
 Only you write or remove an automation file: `fleet config put automations/<name>.md --from <path>` and `fleet config remove automations/<name>.md` refuse the interlocutor and coordinators, and never turn their change into a proposal. Like any configuration change, it is checked, then the daemon restarts. A hand edit applies at `fleet restart`.
 
 Sessions run as your user and can write the folder directly; the check covers the socket only, as for agents and projects.
+
+## Delegated review feedback
+
+An outgoing review delegation claims its PR from reservation onward. Failed pre-post attempts release the claim. Ordinary feedback starts, specialist ticks, subscription steers, review wakes and fixed notices cannot independently handle the same feedback. Existing checks on the active worker can still run. The claim covers this PR even after withdrawal, closure or disabling the loop. Later events can include older unresolved comments. Fleet keeps them visible on the board and prevents them from starting a second repair through another automation. To restart follow-up after withdrawal, confirm a new request. Other PRs and incoming reviews retain their ordinary routes.

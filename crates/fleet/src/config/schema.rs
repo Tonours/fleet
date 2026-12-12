@@ -278,6 +278,7 @@ pub struct SlackConfig {
     pub tech_pr_channel: Option<String>,
     /// Optional destination for owner-confirmed first review requests.
     pub review_request_channel: Option<String>,
+    pub review_followup: bool,
     /// `[slack.users]`: GitHub login, lowercased, to Slack user id.
     pub users: BTreeMap<String, String>,
     /// Tell a reviewer on Slack once the fix of their feedback is pushed and resolved.
@@ -321,6 +322,7 @@ impl Default for SlackConfig {
             channel: None,
             tech_pr_channel: None,
             review_request_channel: None,
+            review_followup: false,
             users: BTreeMap::new(),
             fixed_notice: true,
             fixed_notice_text: FIXED_NOTICE_TEXT.to_string(),
@@ -2311,6 +2313,7 @@ fn slack_config(ctx: &mut Ctx, value: Option<&Value>) -> Option<SlackConfig> {
     };
     let tech_pr_channel = optional(ctx, map, "tech_pr_channel", read_channel);
     let review_request_channel = optional(ctx, map, "review_request_channel", read_channel);
+    let review_followup = optional(ctx, map, "review_followup", boolean);
     let users = optional(ctx, map, "users", slack_users);
     let fixed_notice = optional(ctx, map, "fixed_notice", boolean);
     let fixed_notice_text = match map.get("fixed_notice_text") {
@@ -2400,6 +2403,7 @@ fn slack_config(ctx: &mut Ctx, value: Option<&Value>) -> Option<SlackConfig> {
             "tech_pr_channel",
             "review_request_channel",
             "users",
+            "review_followup",
             "fixed_notice",
             "fixed_notice_text",
             "bot_keychain",
@@ -2426,6 +2430,7 @@ fn slack_config(ctx: &mut Ctx, value: Option<&Value>) -> Option<SlackConfig> {
         } else {
             None
         },
+        review_followup: review_followup.unwrap_or(false),
         review_request_channel: if map.contains_key("review_request_channel") {
             Some(review_request_channel?)
         } else {

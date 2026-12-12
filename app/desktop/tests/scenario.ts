@@ -284,6 +284,7 @@ export function dialogue(now = Date.now()) {
         index: [...index].map(([id, label]) => ({ id, label })),
         quiet: state.quiet,
         watches,
+        reviews: proofs.watches(),
       };
     }
     if (q.watch) {
@@ -747,7 +748,8 @@ function proofPeer() {
   let count = 3;
   const seen = () => head + '-' + count + '-' + flags.shared;
   let published = seen();
-  const invitations: import('../src/ReviewRequest').Entry[] = [];
+  type SimulatedRequest = import('../src/ReviewRequest').Entry & { repo: string; number: number };
+  const invitations: SimulatedRequest[] = [];
   const sending = {
     readError: false,
     uncertain: false,
@@ -756,6 +758,33 @@ function proofPeer() {
     refused: false,
     posts: 0,
   };
+  function follow(phase: string) {
+    const row = invitations[0];
+    if (!row || row.state !== 'delivered') return;
+    const now = Date.now();
+    row.watch = {
+      repo: row.repo,
+      number: row.number,
+      issue: 'issue-1',
+      request: row.operation,
+      head,
+      phase,
+      detail: phase === 'inspect' ? 'https://github.com/atelier/portail/pull/42#issuecomment-7' : undefined,
+      attempted: now,
+      observed: now - 120000,
+      due: now + 120000,
+      stopped: ['withdrawn', 'merged', 'closed'].includes(phase) ? phase : undefined,
+    };
+    row.activity ??= [{ id: 1, kind: 'assignment', head, at: now - 120000, outcome: 'recorded' }];
+    if (phase === 'updated')
+      row.activity.unshift(
+        { id: 3, kind: 'reminder', head, at: now, outcome: 'verified' },
+        { id: 2, kind: 'reply', head, at: now - 30000, outcome: 'verified' },
+      );
+  }
+  function watches() {
+    return invitations.flatMap((x) => (x.watch && !x.watch.stopped ? [x.watch] : []));
+  }
   function review(q: API['review'][0]) {
     const base = { version: 1, state: 'ok' };
     const routes = [
@@ -766,7 +795,19 @@ function proofPeer() {
     if (q.action === 'operation' && sending.readError) return 'timeout';
     const old = invitations.find((x) => x.operation === (q.target ?? q.operation));
     if (old) {
-      if (q.action === 'revoke') old.revoked = Date.now();
+      if (q.action === 'inspect' && old.watch?.phase === 'inspect') {
+        if (!q.preview)
+          return { ...base, state: 'inspection', reference: old.watch.detail, preview: 'item-v1' };
+        if (q.preview !== 'item-v1') return { ...base, state: 'changed' };
+        follow('scheduled');
+        return { ...base, state: 'inspected' };
+      }
+      if (q.action === 'activity')
+        return { ...base, activity: old.activity?.filter((a) => a.id < q.before!).slice(0, 11) };
+      if (q.action === 'revoke') {
+        old.revoked = Date.now();
+        if (old.watch) follow('withdrawn');
+      }
       if (q.action === 'check' && old.state === 'unknown' && !sending.unknown) {
         old.state = 'delivered';
         old.ts = '123.456789';
@@ -793,7 +834,7 @@ function proofPeer() {
         workspace: 'Atelier',
         team: 'TTEST',
       },
-      scopeVersion: 1,
+      scopeVersion: 2,
       scope:
         'Sur cette PR, Fleet pourra traiter les retours techniques, relancer les vérifications, répondre et solliciter de nouveau cette même audience après validation des contrôles. Les choix produit te reviennent. Aucun accord, fusion ou déploiement. Tu peux arrêter le suivi à tout moment.',
       passed: current.filter((p) => p.check.result === 'passed').length,
@@ -808,6 +849,8 @@ function proofPeer() {
     if (q.action !== 'confirm' || preview !== q.preview) return { ...base, state: 'changed' };
     sending.posts++;
     const entry = {
+      repo: q.repo,
+      number: q.number,
       id: invitations.length + 1,
       operation: q.operation!,
       proposal,
@@ -943,5 +986,5 @@ function proofPeer() {
     }
     return result;
   }
-  return { handle, flags, push, review, sending };
+  return { handle, flags, push, review, sending, follow, watches };
 }

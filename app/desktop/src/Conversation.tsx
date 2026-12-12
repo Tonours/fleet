@@ -16,11 +16,13 @@ type Props = { scope: Scope; subject?: Subject; open: (topic?: Subject) => void 
 
 function WatchLine({
   item,
+  observedAt,
   stop,
   busy,
   quiet,
 }: {
   item: Watch;
+  observedAt: number;
   quiet: boolean;
   stop: () => void;
   busy: boolean;
@@ -55,9 +57,14 @@ function WatchLine({
           Échéance <time>{stamp(item.deadline)}</time> · {item.source} · {item.action}
         </p>
       )}
-      {item.deadline != null && item.state === 'active' && !item.alert && !quiet && (
-        <p>Alerte inactive · Active le silence coordonné dans « Avec Fleet ».</p>
-      )}
+      {item.deadline != null &&
+        item.state === 'active' &&
+        !item.alert &&
+        (item.checked > item.deadline || observedAt > item.deadline ? (
+          <p>Échéance dépassée</p>
+        ) : (
+          !quiet && <p>Alerte inactive · Active le silence coordonné dans « Avec Fleet ».</p>
+        ))}
       {item.alert && <p>{item.alert === 'sent' ? 'Alerte transmise' : 'Envoi de l’alerte à vérifier'}</p>}
     </article>
   );
@@ -65,10 +72,12 @@ function WatchLine({
 
 function Tracking({
   page,
+  observedAt,
   disabled,
   change,
 }: {
   page: Page;
+  observedAt: number;
   disabled: boolean;
   change: (c: Change) => void;
 }) {
@@ -101,6 +110,7 @@ function Tracking({
         <WatchLine
           key={item.conversation}
           item={item}
+          observedAt={observedAt}
           quiet={page.quiet}
           stop={() => change({ kind: 'stop', conversation: item.conversation })}
           busy={disabled}
@@ -245,7 +255,12 @@ export function Conversation({ scope, subject, open }: Props) {
         setStorageIssue(true);
         return;
       }
-      if (!pending) return;
+      // A late rejection can clear the receipt after this view has reopened.
+      if (!pending) {
+        setUncertain(false);
+        setNotRecorded(false);
+        return;
+      }
       setUncertain(true);
       const request = JSON.parse(pending) as Message;
       const { turn } = await exchange(scope, 'operation', { epoch, operation: request.operation });
@@ -395,7 +410,7 @@ export function Conversation({ scope, subject, open }: Props) {
               Conversation du coordinateur
             </button>
           )}
-          <Tracking page={page} disabled={disabled} change={change} />
+          <Tracking page={page} observedAt={Date.parse(scope.board.at)} disabled={disabled} change={change} />
           {page.more && (
             <button
               className="inline"

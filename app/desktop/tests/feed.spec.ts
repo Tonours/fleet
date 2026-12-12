@@ -781,19 +781,18 @@ test(
   'R05 · failed return to the newest messages keeps sending unavailable',
   { tag: '@flow' },
   async ({ page }) => {
-    const { chat } = await open(page, undefined, true);
+    const { chat, holdRequest } = await open(page, undefined, true);
     seedMessages(chat, 21);
     await page.keyboard.press('2');
     await page.getByText('Messages précédents').click();
     await expect(page.getByText('Tour 0', { exact: true })).toBeVisible();
-    const original = chat.handle;
-    Object.assign(chat, {
-      handle: (q: Parameters<typeof original>[0]) => (q.conversation ? 'timeout' : original(q)),
-    });
+    const held = holdRequest('conversation');
     await page.getByText('Messages suivants').click();
+    await expect.poll(held.waiting).toBe(true);
+    await expect(page.getByRole('textbox')).toHaveCount(0);
+    held.release('timeout');
     await expect(page.getByText(/Lecture à vérifier/)).toBeVisible();
     await expect(page.getByRole('textbox')).toHaveCount(0);
-    chat.handle = original;
     await page.getByText('Recharger').click();
     await expect(page.getByText('Tour 20', { exact: true })).toBeVisible();
     await expect(page.getByRole('textbox')).toBeEditable();
@@ -854,10 +853,8 @@ test(
     await expect(page.getByRole('navigation')).toHaveCount(0);
   },
 );
-test(
-  'R05 · refusal on the former target leaves the current one alone',
-  { tag: '@flow' },
-  async ({ page }) => {
+for (const target of ['local', 'macbook-work']) {
+  test(`R05 · a refusal on the old connection leaves ${target} alone`, { tag: '@flow' }, async ({ page }) => {
     const { holdRequest, refresh } = await open(page, undefined, true);
     await expect(page.locator('.welcome')).toBeVisible();
     const late = holdRequest('conversation');
@@ -865,14 +862,16 @@ test(
     await expect.poll(late.waiting).toBe(true);
     await page.getByRole('combobox').selectOption('macbook-work');
     await expect(page.locator('.welcome')).toBeVisible();
-    await page.getByRole('combobox').selectOption('local');
-    await expect(page.locator('.welcome')).toBeVisible();
+    if (target === 'local') {
+      await page.getByRole('combobox').selectOption('local');
+      await expect(page.locator('.welcome')).toBeVisible();
+    }
     late.release();
     await refresh();
     await page.keyboard.press('2');
     await expect(page.getByRole('textbox')).toBeEditable();
-  },
-);
+  });
+}
 test('R05 · paging back twice keeps keyboard focus', { tag: '@flow' }, async ({ page }) => {
   const { chat, holdRequest } = await open(page, undefined, true);
   seedMessages(chat, 41);
@@ -884,8 +883,10 @@ test('R05 · paging back twice keeps keyboard focus', { tag: '@flow' }, async ({
   await expect.poll(failed.waiting).toBe(true);
   await page.keyboard.press('Enter');
   await expect(older).toHaveAttribute('aria-disabled', 'true');
+  await expect(page.getByRole('textbox')).toHaveCount(0);
   failed.release('timeout');
   await expect(page.getByText(/Lecture à vérifier/)).toBeVisible();
+  await expect(page.getByRole('textbox')).toHaveCount(0);
   expect(failed.calls()).toBe(1);
   await page.getByText('Messages suivants').click();
   await expect(page.getByRole('textbox')).toBeEditable();
@@ -936,3 +937,116 @@ test(
     await expect(page.locator('.welcome,.recaps')).toHaveCount(0);
   },
 );
+
+test(
+  'R05 · verification unlocks a returned draft after a late rejection and failed lookup',
+  { tag: '@flow' },
+  async ({ page }) => {
+    const { chat, holdRequest } = await open(page, undefined, true);
+    await expect(page.locator('.welcome')).toBeVisible();
+    const late = holdRequest('message');
+    const lookup = holdRequest('operation');
+    const input = page.getByRole('textbox');
+    await page.keyboard.press('2');
+    await input.fill('draft MCP');
+    await page.getByText('Envoyer', { exact: true }).click();
+    await expect.poll(late.waiting).toBe(true);
+    await page.getByText('Retour au Fil', { exact: false }).click();
+    await page.keyboard.press('2');
+    await expect.poll(lookup.waiting).toBe(true);
+    lookup.release('timeout');
+    await expect(page.getByText(/Lecture à vérifier/)).toBeVisible();
+    late.release('rejected');
+    await expect
+      .poll(() => page.evaluate(() => Object.keys(localStorage).some((k) => k.endsWith(':pending'))))
+      .toBe(false);
+    await page.getByText('Vérifier l’envoi').click();
+    await expect(page.getByText(/Lecture à vérifier/)).toHaveCount(0);
+    await expect(page.getByText('Vérifier l’envoi')).toHaveCount(0);
+    await expect(input).toHaveValue('draft MCP');
+    await expect(input).toBeEditable();
+    expect(chat.state.dispatches).toBe(0);
+  },
+);
+
+for (const reason of ['rejected', 'refused']) {
+  test(
+    `R05 · a late ${reason} response preserves a newer receipt and draft`,
+    { tag: '@flow' },
+    async ({ page }) => {
+      const { holdRequest } = await open(page, undefined, true);
+      const late = holdRequest('message');
+      await page.keyboard.press('2');
+      await page.getByRole('textbox').fill('first');
+      await page.getByText('Envoyer', { exact: true }).click();
+      await expect.poll(late.waiting).toBe(true);
+      await page.getByText('Retour au Fil', { exact: false }).click();
+      const key = await page.evaluate(() => {
+        const key = Object.keys(localStorage).find((k) => k.endsWith(':pending'))!;
+        const newer = { ...JSON.parse(localStorage.getItem(key)!), operation: 'another', message: 'second' };
+        localStorage.setItem(key, JSON.stringify(newer));
+        localStorage.setItem(key.replace(/:pending$/, ':draft'), 'second');
+        return key;
+      });
+      late.release(reason);
+      if (reason === 'refused') await expect(page.getByRole('status')).toHaveText('Lecture seule');
+      else {
+        await page.keyboard.press('2');
+        await expect(page.getByText('Reprendre le brouillon')).toBeEnabled();
+        await expect(page.getByRole('textbox')).toHaveValue('second');
+      }
+      expect(await page.evaluate((k) => JSON.parse(localStorage.getItem(k)!).operation, key)).toBe('another');
+    },
+  );
+}
+
+for (const clock of ['snapshot', 'watch']) {
+  test(
+    `R06 · an elapsed deadline on the ${clock} preserves delivery evidence`,
+    { tag: '@flow' },
+    async ({ page }) => {
+      const due = Date.parse('2030-01-01T10:00:00Z');
+      let now = due;
+      const { chat, refresh } = await open(
+        page,
+        (board) => {
+          board.at = new Date(now).toISOString();
+        },
+        true,
+      );
+      chat.watches.push({
+        conversation: 'thread:t1',
+        thread: 't1',
+        label: 'MCP',
+        deadline: due,
+        source: 'Ticket',
+        action: 'Choisir',
+        checked: due - 1,
+        success: due - 1,
+        state: 'active',
+        alert: null,
+      });
+      await page.keyboard.press('2');
+      await page.getByText('Ce que je suis pour toi').click();
+      const inactive = page.getByText(/Alerte inactive/);
+      await expect(inactive).toBeVisible();
+      if (clock === 'snapshot') now++;
+      else {
+        chat.watches[0].checked = due + 1;
+        now--;
+      }
+      await refresh();
+      await expect(inactive).toHaveCount(0);
+      await expect(page.getByText('Échéance dépassée')).toBeVisible();
+      const quiet = page.getByLabel(/Silence coordonné/);
+      await quiet.click();
+      await expect(quiet).toBeChecked();
+      await expect(page.getByText('Échéance dépassée')).toBeVisible();
+      chat.watches[0].alert = 'sent';
+      now++;
+      await refresh();
+      await expect(page.getByText('Alerte transmise')).toBeVisible();
+      await expect(page.getByText('Échéance dépassée')).toHaveCount(0);
+    },
+  );
+}

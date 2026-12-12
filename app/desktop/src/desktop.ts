@@ -1,0 +1,187 @@
+import type { Snapshot } from './board';
+
+export interface Cursor {
+  epoch: string;
+  seq: number;
+  witness: string | null;
+}
+export interface Link {
+  root?: string | null;
+  id: string;
+  incomplete: boolean;
+}
+export interface Entry {
+  seq: number;
+  at: string;
+  kind: string;
+  thread: string | null;
+  root?: string | null;
+  project: string | null;
+  slug: string | null;
+  mission: string | null;
+  incomplete: boolean;
+  subject: string;
+  text: string;
+}
+export interface FeedPage {
+  version: 1;
+  cursor: Cursor;
+  reset: boolean;
+  truncated: boolean;
+  older: boolean;
+  newer: boolean;
+  first: number | null;
+  last: number | null;
+  events: Entry[];
+  links: Record<string, Link>;
+}
+export interface HistoryKey {
+  epoch: string;
+  at: string;
+  id: string;
+}
+export interface Attempt {
+  id: string;
+  repo: string;
+  number: number;
+  head: string;
+  at: string;
+  state: string | null;
+  attempts: number | null;
+  note: string | null;
+  verdict: string | null;
+  approved: boolean;
+  posted: boolean;
+  delivery: string | null;
+  verifying: boolean;
+}
+export interface HistoryPage {
+  version: 1;
+  epoch: string;
+  reset: boolean;
+  items: Attempt[];
+  next: HistoryKey | null;
+  total: number;
+}
+export interface Watch {
+  repo: string;
+  number: number;
+  sha: string | null;
+  seenSha: string | null;
+  seenAt: string | null;
+  updatedAt: string | null;
+  state: string;
+}
+export interface Member {
+  id: string;
+  slug: string;
+  project: string;
+  state: string;
+  stage: string;
+  fact: string;
+  note: string | null;
+  session: string | null;
+  wake: string | null;
+  pane: { agent: string | null; harness: string; state: string } | null;
+  activity: { tool: string | null; at: string | null; stalled: boolean } | null;
+  pr: { number: number; state: string; url: string | null } | null;
+}
+export interface Mission {
+  id: string;
+  name: string;
+  fact: string;
+  members: Member[];
+  decisions: string[];
+}
+export interface Personal {
+  repo: string;
+  number: number;
+  title: string;
+  fact: string;
+  head: string | null;
+  updatedAt: string | null;
+  forYou: boolean;
+}
+export interface Desktop {
+  version: 1;
+  feed: FeedPage;
+  history: HistoryPage;
+  missions: Mission[];
+  agents: { name: string; project: string | null; state: string; fact: string }[];
+  others: { session: string; name: string; state: string }[];
+  moreLive: number;
+  moreWork: number;
+  hidden: number;
+  requestsMore: number;
+  watch: Watch[];
+  watchMore: number;
+  watchError: boolean;
+}
+export type Reading = Snapshot & { desktop: Desktop };
+export type Scope = {
+  stop: (reason: import('./board').Failure) => void;
+  target: import('./board').Target;
+  board: Reading;
+  disabled: boolean;
+};
+export type Discuss = (id: string, label: string, thread?: string, root?: string) => void;
+
+export const spaces = {
+  feed: 'Fil',
+  talk: 'Avec Fleet',
+  fleet: 'Flotte',
+  personal: 'Mes PR',
+  reviews: 'Reviews',
+};
+export type Space = keyof typeof spaces;
+export const shortcuts: Record<string, Space> = {
+  '1': 'feed',
+  '2': 'talk',
+  '3': 'fleet',
+  '4': 'reviews',
+  p: 'personal',
+};
+
+export const labels: Record<string, string> = {
+  working: 'En cours',
+  sleeping: 'En veille',
+  blocked: 'Bloqué',
+  resolved: 'Terminé',
+  failed: 'En échec',
+  starting: 'Démarrage',
+  idle: 'Disponible',
+  running: 'En cours',
+  progress: 'En cours',
+  checks: 'Vérifications',
+  review: 'En review',
+  done: 'Terminé',
+  needs: 'En attente',
+  waiting: 'En attente',
+  reviewed: 'Examinée',
+  skipped: 'Ignorée',
+  active: 'En activité',
+  quiet: 'Au repos',
+  ready: 'Prêt',
+  stopped: 'Arrêté',
+};
+export function label(value: string) {
+  return Object.hasOwn(labels, value) ? labels[value] : value;
+}
+
+export function bySeq(rows: Entry[]) {
+  return [...new Map(rows.map((row) => [row.seq, row])).values()].sort((a, b) => b.seq - a.seq);
+}
+
+export function groupEntries(rows: Entry[], links: Record<string, Link>) {
+  // Bucket by durable sequence, never by position in a sliding window.
+  // Interleaved updates for a mission share a summary within that interval.
+  const groups = new Map<string, { id: string | null; entries: Entry[] }>();
+  for (const row of rows) {
+    const id = (row.thread && links[row.thread]?.id) || row.mission;
+    const key = id ? Math.floor((row.seq - 1) / 10) + ':' + id : String(row.seq);
+    const group = groups.get(key);
+    if (group) group.entries.push(row);
+    else groups.set(key, { id, entries: [row] });
+  }
+  return [...groups.values()];
+}

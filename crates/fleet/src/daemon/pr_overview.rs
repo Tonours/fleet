@@ -338,6 +338,7 @@ pub fn overview_json(
                         "fact": classed.fact,
                         "since": classed.since.map(iso_string),
                         "sinceKind": classed.since_kind,
+                        "updatedAt":pr.updated_at.map(iso_string), "head":pr.head,
                         "thread": thread,
                         "forYou": owner_action,
                     })

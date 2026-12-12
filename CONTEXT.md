@@ -249,6 +249,12 @@ _Avoid_: summary, preview
 Looking for an effect's marker at its target before running it again, so a crash never makes it run twice.
 _Avoid_: retry, dedupe
 
+**Desktop mission**:
+The ticket or root thread behind a work topic. Its work id groups agents and journal entries across session changes. A deleted thread can leave an incomplete link.
+
+**Journal cursor**:
+The database epoch, highest issued sequence and fingerprint of that boundary. A reading position never resolves a decision.
+
 ### Surfaces
 
 **Client**:

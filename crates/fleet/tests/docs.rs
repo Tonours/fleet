@@ -120,6 +120,9 @@ fn protocol_document_has_a_method_table() {
         "series",
         "metrics",
         "timeline",
+        "desktop-snapshot",
+        "desktop-feed",
+        "desktop-reviews",
         "day",
         "schedule-list",
     ] {

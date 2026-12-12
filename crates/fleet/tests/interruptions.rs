@@ -2566,10 +2566,26 @@ fn shutdown_finishes_one_alert_without_reserving_another() {
 
 #[test]
 fn muted_during_delivery_does_not_log_a_retry() {
+    mute_during_delivery(false, "interruptions: delivery failed, now muted: offline");
+}
+
+#[test]
+fn muted_during_delivery_still_counts_the_budget_retry() {
+    mute_during_delivery(
+        true,
+        "interruptions: 1 not shown, retried next sweep: offline",
+    );
+}
+
+fn mute_during_delivery(operational: bool, expected: &str) {
     run(async {
         let seed = seeded();
         let db = &seed.storage;
         ask_escalated(db, &asked("Q1", Some("ex"), now()), "ordinary");
+        if operational {
+            budget_thread(&seed, "t1", ThreadState::Working);
+            pane_span(&seed, "t1", "b1", now() - 5 * HOUR, None);
+        }
         let rig = rig(db);
         rig.notifier.down(Some("offline"));
         rig.notifier.hold(true);
@@ -2578,9 +2594,6 @@ fn muted_during_delivery_does_not_log_a_retry() {
             db.set_desktop_quiet(true).unwrap();
             rig.notifier.hold(false);
         });
-        assert_eq!(
-            rig.lines(),
-            vec!["interruptions: delivery failed, now muted: offline"]
-        );
+        assert_eq!(rig.lines(), vec![expected]);
     });
 }

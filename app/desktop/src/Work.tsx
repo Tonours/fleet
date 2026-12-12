@@ -97,7 +97,7 @@ const actions: Record<string, string> = {
   progress: 'En cours',
 };
 
-export function Personal({ board }: { board: Reading }) {
+export function Personal({ board, inspect }: { board: Reading; inspect?: import('./proofs').ReviewResult }) {
   const [recent, setRecent] = useState(false);
   const { prs } = board;
   if (!prs)
@@ -150,6 +150,14 @@ export function Personal({ board }: { board: Reading }) {
                   {pr.forYou && ' · Pour toi'}
                 </p>
                 {pr.head && <p>Révision {pr.head}</p>}
+                {inspect && (
+                  <button
+                    className="result-link"
+                    onClick={() => inspect({ repo: pr.repo, number: pr.number })}
+                  >
+                    Voir le résultat
+                  </button>
+                )}
               </details>
             ))}
           </section>

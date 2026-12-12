@@ -4,6 +4,8 @@ import { dateLabel } from './board';
 import { type Cursor, type Scope, type Space, shortcuts, spaces } from './desktop';
 import { Decision } from './Decision';
 import { type Draft, pendingId } from './decisions';
+import { ResultDialog } from './ResultDialog';
+import type { Pull } from './proofs';
 import { Planning } from './MissionPanel';
 import { Conversation } from './Conversation';
 import { useReturn } from './Return';
@@ -51,6 +53,11 @@ export function Workspace(props: Props) {
   const subject = !d.dialogue && selected?.saved ? undefined : selected;
   const [origin, setOrigin] = useState<Space>('feed');
   const [decision, decide] = useState<string>();
+  const [result, openResult] = useState<Pull>();
+  const inspect = d.proofs ? openResult : undefined;
+  useLayoutEffect(() => {
+    if (!d.proofs) openResult(undefined);
+  }, [d.proofs]);
   const [cleaned, clear] = useState(0);
   const pending = d.decisions ? pendingId(props) : undefined;
   useLayoutEffect(() => {
@@ -113,7 +120,7 @@ export function Workspace(props: Props) {
 
   useLayoutEffect(() => {
     function key(e: KeyboardEvent) {
-      if (decision) return;
+      if (decision || result) return;
       if (e.isComposing || e.defaultPrevented || e.altKey || !(e.target instanceof HTMLElement)) return;
       if (dialog) {
         if (e.key === 'Escape') {
@@ -205,6 +212,7 @@ export function Workspace(props: Props) {
           {s.name} à vérifier · {s.readAt ? 'Dernier succès ' + dateLabel(s.readAt) : 'Aucune lecture datée'}
         </p>
       ))}
+      {result && d.proofs && <ResultDialog scope={props} pr={result} close={() => openResult(undefined)} />}
       {decision && d.decisions && (
         <Decision
           key={decision}
@@ -260,7 +268,7 @@ export function Workspace(props: Props) {
               </button>
             ))}
         {d.planning && space === 'talk' && (
-          <Planning key={cleaned} scope={props} decide={d.decisions ? decide : undefined} />
+          <Planning inspect={inspect} key={cleaned} scope={props} decide={d.decisions ? decide : undefined} />
         )}
         {d.dialogue ? (
           space === 'talk' && (
@@ -303,7 +311,7 @@ export function Workspace(props: Props) {
         <Fleet board={board} discuss={discuss} />
       </section>
       <section hidden={space !== 'personal'} aria-label="Mes PR">
-        <Personal board={board} />
+        <Personal board={board} inspect={inspect} />
       </section>
       <section hidden={space !== 'reviews'} aria-label="Reviews">
         <Reviews {...props} active={space === 'reviews'} />

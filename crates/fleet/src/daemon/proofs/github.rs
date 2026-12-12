@@ -1,0 +1,296 @@
+//! GitHub is read live for every decision. Never retry a write through
+//! the generic transient-error path. Input goes through stdin.
+use super::*;
+use crate::daemon::{gh, threads::env_with_gh};
+use crate::harness::run::{ReadCommandOptions, read_command};
+use base64::prelude::*;
+
+#[derive(Clone, PartialEq, Eq)]
+pub(super) struct Remote {
+    pub head: String,
+    pub base: String,
+    pub branch: String,
+    pub open: bool,
+    pub viewer: String,
+    pub visibility: String,
+    pub body: String,
+}
+
+const READ: &str = "query Evidence($owner:String!,$name:String!,$number:Int!) {
+    viewer { login } repository(owner:$owner,name:$name) {
+        nameWithOwner visibility pullRequest(number:$number) {
+            number state body headRefOid baseRefOid headRefName
+            headRepository { nameWithOwner } author { login }
+        }
+    }
+}";
+
+impl Proofs {
+    pub(super) async fn api(&self, path: &str, method: &str, body: Option<Value>) -> Option<Value> {
+        if gh::paused() || self.threads.halted() {
+            return None;
+        }
+        let mut args = vec!["api".into(), path.into(), "--method".into(), method.into()];
+        if body.is_some() {
+            args.extend(["--input".into(), "-".into()]);
+        }
+        let data = read_command(
+            self.gh.as_deref()?,
+            &args,
+            12000,
+            Some(&ReadCommandOptions {
+                health: self.db.health_recorder(),
+                cwd: None,
+                env: Some(env_with_gh()),
+                stdin: body.map(|b| b.to_string()),
+            }),
+        )
+        .await;
+        let output = gh::checked(data, |_| {}).ok()?;
+        serde_json::from_str(&output).ok()
+    }
+
+    pub(super) async fn remote(&self, k: &Pull) -> Option<Remote> {
+        let (owner, name) = k.repo.split_once('/')?;
+        let reply = self
+            .api(
+                "graphql",
+                "POST",
+                Some(json!({"query":READ,"variables":{
+                    "owner":owner,"name":name,"number":k.number
+                }})),
+            )
+            .await?;
+        if !reply["errors"].is_null() {
+            return None;
+        }
+        let viewer = reply["data"]["viewer"]["login"].as_str()?;
+        let repo = &reply["data"]["repository"];
+        let pr = &repo["pullRequest"];
+        let head = pr["headRefOid"].as_str()?;
+        let base = pr["baseRefOid"].as_str()?;
+        if !sha(head)
+            || !sha(base)
+            || pr["number"].as_i64() != Some(k.number)
+            || !pr["author"]["login"].as_str()?.eq_ignore_ascii_case(viewer)
+            || !repo["nameWithOwner"]
+                .as_str()?
+                .eq_ignore_ascii_case(&k.repo)
+            || !pr["headRepository"]["nameWithOwner"]
+                .as_str()?
+                .eq_ignore_ascii_case(&k.repo)
+        {
+            return None;
+        }
+        Some(Remote {
+            head: head.into(),
+            base: base.into(),
+            branch: pr["headRefName"].as_str()?.into(),
+            open: pr["state"].as_str()? == "OPEN",
+            viewer: viewer.into(),
+            visibility: repo["visibility"].as_str()?.into(),
+            body: pr["body"].as_str()?.into(),
+        })
+    }
+
+    pub(super) async fn verify_file(
+        &self,
+        k: &Pull,
+        commit: &str,
+        side: &str,
+        image: &ImageInfo,
+    ) -> Option<bool> {
+        if !sha(commit) {
+            return Some(false);
+        }
+        let file = self
+            .api(
+                &format!("repos/{}/contents/{side}.png?ref={commit}", k.repo),
+                "GET",
+                None,
+            )
+            .await?;
+        if file["encoding"] != "base64" || file["type"] != "file" {
+            return Some(false);
+        }
+        let content = file["content"]
+            .as_str()?
+            .split_ascii_whitespace()
+            .collect::<String>();
+        let Ok(bytes) = BASE64_STANDARD.decode(content) else {
+            return Some(false);
+        };
+        Some(bytes.len() == image.bytes && media::checksum(&bytes) == image.digest)
+    }
+
+    async fn stage_object(&self, v: &View, kind: &str, body: Value) -> CallResult<Option<String>> {
+        if self.held(v)?.is_some() {
+            return Ok(None);
+        }
+        let path = format!("repos/{}/git/{kind}", v.pull.repo);
+        Ok(self
+            .api(&path, "POST", Some(body))
+            .await
+            .and_then(|r| r["sha"].as_str().filter(|s| sha(s)).map(String::from)))
+    }
+
+    async fn upload(
+        &self,
+        v: &View,
+        p: &Proof,
+        info: &[ImageInfo; 2],
+        reference: &str,
+        op: &str,
+    ) -> CallResult<()> {
+        let mut tree = Vec::new();
+        for (side, image) in ["before", "after"].into_iter().zip(info) {
+            let Some(bytes) = self.db.proof_file(p.id, side, &image.digest)? else {
+                return Ok(());
+            };
+            if media::checksum(&bytes) != image.digest {
+                return Ok(());
+            }
+            let Some(blob) = self
+                .stage_object(
+                    v,
+                    "blobs",
+                    json!({"content":BASE64_STANDARD.encode(bytes),"encoding":"base64"}),
+                )
+                .await?
+            else {
+                return Ok(());
+            };
+            tree.push(
+                json!({"path":format!("{side}.png"),"type":"blob","mode":"100644","sha":blob}),
+            );
+        }
+        let Some(tree) = self.stage_object(v, "trees", json!({"tree":tree})).await? else {
+            return Ok(());
+        };
+        let commit = json!({
+            "message": format!("Verification of #{} at {}",v.pull.number,p.head),
+            "tree":tree,
+            "parents":[]
+        });
+        let Some(commit) = self.stage_object(v, "commits", commit).await? else {
+            return Ok(());
+        };
+        let Some(now) = self.remote(&v.pull).await else {
+            return Ok(());
+        };
+        if !v.remote.same_target(&now) || self.held(v)?.is_some() {
+            return Ok(());
+        }
+        self.db.advance_proof(op, Some(&commit), "unknown")?;
+        self.api(
+            &format!("repos/{}/git/refs", v.pull.repo),
+            "POST",
+            Some(json!({"ref":reference,"sha":commit})),
+        )
+        .await;
+        Ok(())
+    }
+
+    pub(super) async fn share(
+        &self,
+        v: &View,
+        r: &Request,
+        op: &mut ProofOperation,
+    ) -> CallResult<Value> {
+        let p = v
+            .current
+            .iter()
+            .find(|p| Some(p.id) == r.proof)
+            .ok_or_else(invalid)?;
+        let info = p.observation.images.as_ref().ok_or_else(invalid)?;
+        if p.upload.is_some() {
+            return Ok(state("reserved"));
+        }
+        let reference = reference(&v.pull, p, info);
+        let token = sha256_hex(&json!([v.seen, reference]).to_string());
+        if r.action == "prepare" {
+            return Ok(
+                json!({"version":1,"state":"prepared","preview":token,"reference":reference,"visibility":v.remote.visibility}),
+            );
+        }
+        if r.preview.as_ref() != Some(&token) {
+            return Ok(state("changed"));
+        }
+        let path = format!(
+            "repos/{}/git/matching-refs/{}",
+            v.pull.repo,
+            &reference[5..]
+        );
+        let Some(existing) = self.api(&path, "GET", None).await else {
+            return Ok(state("unavailable"));
+        };
+        if existing
+            .as_array()
+            .is_none_or(|a| a.iter().any(|e| e["ref"] == reference))
+        {
+            return Ok(state("conflict"));
+        }
+        if let Some(reason) = self.held(v)? {
+            return Ok(state(reason));
+        }
+        if self.db.proof_receipt("owner", &op.operation)?.is_some() {
+            return Ok(state("changed"));
+        }
+        op.subject = Some(p.id.to_string());
+        op.outcome = "unknown".into();
+        self.db.reserve_proof(op)?;
+        // Staging our own operation changes the projection once.
+        let reserved = self.view(v.pull.clone(), v.remote.clone())?;
+        {
+            self.publishing.borrow_mut().insert(op.operation.clone());
+            let _guard = Posting(self, &op.operation);
+            self.upload(&reserved, p, info, &reference, &op.operation)
+                .await?;
+        }
+        let saved = self
+            .db
+            .proof_receipt("owner", &op.operation)?
+            .ok_or_else(invalid)?;
+        self.status(&saved).await
+    }
+
+    pub(super) async fn verify_share(&self, op: &ProofOperation, commit: &str) -> CallResult<bool> {
+        let id = op
+            .subject
+            .as_deref()
+            .and_then(|s| s.parse().ok())
+            .ok_or_else(invalid)?;
+        let Some(p) = self.db.proof(&op.pull, id)? else {
+            return Ok(false);
+        };
+        let info = p.observation.images.as_ref().ok_or_else(invalid)?;
+        let name = reference(&op.pull, &p, info);
+        let path = format!("repos/{}/git/ref/{}", op.pull.repo, &name[5..]);
+        let Some(reply) = self.api(&path, "GET", None).await else {
+            return Ok(false);
+        };
+        if reply["ref"] != name || reply["object"]["sha"] != commit {
+            return Ok(false);
+        }
+        let (a, b) = tokio::join!(
+            self.verify_file(&op.pull, commit, "before", &info[0]),
+            self.verify_file(&op.pull, commit, "after", &info[1])
+        );
+        Ok(a == Some(true) && b == Some(true))
+    }
+}
+
+fn reference(k: &Pull, p: &Proof, info: &[ImageInfo; 2]) -> String {
+    let digest = sha256_hex(&format!("{}{}", info[0].digest, info[1].digest));
+    format!("refs/heads/fleet-evidence/{}/{}-{digest}", k.number, p.id)
+}
+
+impl Remote {
+    pub(super) fn same_target(&self, other: &Self) -> bool {
+        self.head == other.head
+            && self.branch == other.branch
+            && self.viewer == other.viewer
+            && self.visibility == other.visibility
+            && other.open
+    }
+}

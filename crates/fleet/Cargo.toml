@@ -8,9 +8,11 @@ license.workspace = true
 path = "src/lib.rs"
 
 [dependencies]
+base64 = "0.23.1"
 futures-util = { version = "0.3.34", default-features = false, features = ["sink"] }
 jiff = "0.2.38"
 libc = "0.2.191"
+png = "0.18.1"
 plist = { version = "~1.10.4", features = ["enable_unstable_features_that_may_break_with_minor_version_bumps"] }
 ratatui = { version = "0.30.2", default-features = false, features = ["std", "layout-cache"] }
 regex = "1.13.1"

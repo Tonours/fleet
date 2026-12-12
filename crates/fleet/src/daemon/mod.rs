@@ -34,6 +34,7 @@ pub mod panes;
 pub mod pr_overview;
 pub mod progress;
 pub mod projects;
+pub mod proofs;
 pub mod proposals;
 pub mod prs;
 pub mod recap;

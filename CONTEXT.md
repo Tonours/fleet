@@ -255,6 +255,8 @@ The ticket or root thread behind a work topic. Its work id groups agents and jou
 **Journal cursor**:
 The database epoch, highest issued sequence and fingerprint of that boundary. A reading position never resolves a decision.
 
+**PR verification**. An observation names its mission, repository, PR, tested head, scenario, author and method. The tested comparison commit is historical data. A push leaves past observations readable. It requires fresh checks for the new head. The owner separately approves sharing a capture pair and replacing the verification section. Keeping captures on a separate ref avoids changing the head under test. Each external write has a durable intent and requires readback after an uncertain result.
+
 ### Surfaces
 
 **Client**:

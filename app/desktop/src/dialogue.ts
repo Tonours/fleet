@@ -57,7 +57,8 @@ export type Message = {
   message: string;
   epoch: string;
 };
-export type API = import('./planning').PlanningAPI &
+export type API = import('./proofs').ProofAPI &
+  import('./planning').PlanningAPI &
   import('./decisions').DecisionAPI & {
     conversation: [
       {

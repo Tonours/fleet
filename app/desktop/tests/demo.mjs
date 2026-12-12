@@ -19,6 +19,8 @@ const methods = [
   'answer',
   'ticket',
   'plan',
+  'proof',
+  'proof-file',
 ];
 let pid = 42;
 const dir = mkdtempSync('/tmp/fleet-demo-');
@@ -64,6 +66,11 @@ await once(server, 'listening');
 console.log('Synthetic demo. Press Enter to disconnect, Enter again to restart. Close Fleet to exit.');
 const keys = createInterface({ input: process.stdin });
 keys.on('line', (line) => {
+  if (line === 'push') {
+    chat.proofs.push();
+    console.log('Simulated push');
+    return;
+  }
   if (['replace', 'outside', 'withdraw'].includes(line)) {
     chat.decisions.flags.change = line;
     console.log('Decision updated', line);

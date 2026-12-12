@@ -13,6 +13,9 @@ pub const METHODS: [&str; 5] = [
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub enum Request {
+    Proof(Box<crate::proofs::Request>),
+    #[serde(rename = "proof-file")]
+    ProofFile(Box<crate::proofs::Request>),
     Ticket(crate::missions::Request),
     Plan(crate::missions::Request),
     Decision {
@@ -163,6 +166,8 @@ pub struct Attention {
 #[derive(Debug, Serialize)]
 #[serde(untagged)]
 pub enum Reply {
+    Proof(Box<crate::proofs::View>),
+    ProofFile(crate::proofs::Chunk),
     Mission(Box<crate::missions::View>),
     Decision(crate::decisions::ResultView),
     Page(Page),
@@ -180,6 +185,8 @@ pub async fn exchange(target: Target, request: Request) -> Result<Reply, Failure
     let method = format!("desktop-{key}");
     let result = crate::call(target, &method, params.clone()).await?;
     match request {
+        Request::Proof(_) => serde_json::from_value(result).map(Reply::Proof),
+        Request::ProofFile(_) => serde_json::from_value(result).map(Reply::ProofFile),
         Request::Ticket(_) | Request::Plan(_) => serde_json::from_value(result).map(Reply::Mission),
         Request::Decision { .. } | Request::Answer { .. } => {
             serde_json::from_value(result).map(Reply::Decision)

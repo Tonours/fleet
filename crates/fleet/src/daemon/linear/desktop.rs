@@ -203,6 +203,16 @@ impl Linear {
         }
         let id = r.id.as_deref().unwrap_or("");
         let op = r.operation.as_deref().unwrap_or("");
+        // A receipt can outlive the destination cache. Warm it before
+        // projecting the plan, outside any write transaction. The handlers
+        // below read the current ticket, mission and receipt again.
+        let receipt = if op.is_empty() {
+            None
+        } else {
+            db.mission_receipt(op)?
+        };
+        let target = receipt.as_ref().map_or(id, |r| r.issue.as_str());
+        self.warm_plan_destination(target).await?;
         if r.action == "operation" {
             return Ok(self.replay(op, None)?.unwrap_or_else(|| result("absent")));
         }
@@ -294,6 +304,20 @@ impl Linear {
         )
     }
 
+    async fn warm_plan_destination(&self, target: &str) -> CallResult<()> {
+        let db = self.storage();
+        if !target.is_empty()
+            && let Some(ticket) = db.ticket(target)?
+            && ticket.state == TicketState::Queued
+            && let Some(triage) = triage_of(&ticket)
+            && !self.destinations.borrow().contains_key(&triage.repo)
+            && db.mission_plan(target)?.is_some()
+        {
+            self.read_destination(&triage.repo).await;
+        }
+        Ok(())
+    }
+
     async fn observe(&self, r: &Request, op: &str, digest: &str) -> CallResult<Value> {
         let id = r.id.as_deref().ok_or_else(invalid)?;
         let db = self.storage();
@@ -323,6 +347,11 @@ impl Linear {
         } else {
             data.get("issue").filter(|v| !v.is_null())
         };
+        // An import first names a ticket by identifier or URL. Only now
+        // can we look up its queued plan by the durable issue id.
+        if let Some(uuid) = node.and_then(|n| n["id"].as_str()) {
+            self.warm_plan_destination(uuid).await?;
+        }
         db.snapshot(true, || {
             if let Some(view) = self.replay(op, Some(digest))? {
                 return Ok(view);
@@ -923,6 +952,7 @@ pub(crate) fn instructions(task: String, p: &MissionPlan, coordinator: bool) -> 
         p.marker(),
         json!(p.content)
     );
+    let task = task.replace("After you push, end your turn", "After opening the PR and after each push, report verification with fleet proof before ending your turn");
     let task = task.replacen("\n---\n", &format!("\n---\n{brief}"), 1);
     let task = if coordinator {
         task.replace("one worker, only one:", "the implementation worker first:")

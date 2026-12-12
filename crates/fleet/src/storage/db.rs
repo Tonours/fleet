@@ -24,6 +24,7 @@ mod conversation;
 pub use conversation::{ReadPoint, Turn};
 mod decisions;
 mod missions;
+pub(crate) mod proofs;
 pub(crate) use decisions::{Decision, Member, Registration};
 pub(crate) use missions::{Idea, Mission, MissionBinding, MissionPlan, Proposal};
 mod desktop;

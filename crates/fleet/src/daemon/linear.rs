@@ -1305,7 +1305,8 @@ impl Linear {
                         && i.team.id == ticket.team_id
                         && !has_label(&i.labels, SKIP_LABEL)
                         && (i.state.kind == "unstarted"
-                            || (i.state.kind == "started"
+                            || ((i.state.kind == "started"
+                                || (ticket.specialist.is_some() && i.state.kind == "completed"))
                                 && ticket_thread(self.storage(), &self.deps.intake.slug, &ticket)?
                                     .is_some()))
                 }

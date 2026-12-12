@@ -79,6 +79,7 @@ pub const USAGE: &str = "usage: fleet <command>
   config put <file> --from <path>
   config remove <file>
   answer <ask-id> (--text <text> | --file <path>)
+  proof --json <report> [--before <png> --after <png>]
   question (--group <json> | (--text <text> | --text-file <path>) [--option <key>=<label>]... [--coordinator] [--plan])
   answer-question <question-id> [--key <key>] [--text <text>] [--shows <line>] [--seen <token>]
   answer-worker <question-id> [--key <key>] [--text <text>]
@@ -380,6 +381,14 @@ fn command(name: &str) -> Option<Command> {
         ),
         "config" => ((2, 2), &[("from", Kind::Text)]),
         "answer" => ((1, 1), &[("text", Kind::Text), ("file", Kind::Text)]),
+        "proof" => (
+            (0, 0),
+            &[
+                ("json", Kind::Text),
+                ("before", Kind::Text),
+                ("after", Kind::Text),
+            ],
+        ),
         "question" => (
             (0, 0),
             &[
@@ -866,6 +875,33 @@ fn config_call(positionals: &[String], values: &Values) -> Result<Call, Refusal>
     ))
 }
 
+fn proof_call(values: &Values) -> Result<Call, Refusal> {
+    use base64::prelude::*;
+    use std::io::Read;
+    let Ok(mut report @ Value::Object(_)) = serde_json::from_str(values.required("json")?) else {
+        return usage_error("proof --json requires a JSON object");
+    };
+    if report.get("images").is_some() || report.to_string().len() > 32768 {
+        return usage_error("use --before and --after for images and keep the report under 32 KiB");
+    }
+    if values.has("before") || values.has("after") {
+        let mut files = Vec::new();
+        for side in ["before", "after"] {
+            let path = values.required(side)?;
+            let mut data = Vec::new();
+            fs::File::open(path)
+                .and_then(|f| f.take(300 * 1024 + 1).read_to_end(&mut data))
+                .map_err(|_| Refusal::Input(format!("cannot read {side} capture")))?;
+            if data.len() > 300 * 1024 {
+                return input_error("capture exceeds 300 KiB");
+            }
+            files.push(BASE64_STANDARD.encode(data));
+        }
+        report["images"] = json!(files);
+    }
+    Ok(Call::new("proof-report", Some(report)).within(THREAD_TIMEOUT_MS))
+}
+
 fn question_call(values: &Values) -> Result<Call, Refusal> {
     if let Some(raw) = values.text("group") {
         if ["text", "text-file", "option", "coordinator", "plan"]
@@ -1136,6 +1172,7 @@ fn build(name: &str, positionals: &[String], values: &Values) -> Result<Call, Re
                 Some(json!({ "id": positionals[0], "answer": answer })),
             ))
         }
+        "proof" => proof_call(values),
         "question" => question_call(values),
         "withdraw-question" => Ok(Call::new(name, Some(json!({ "id": positionals[0] })))),
         "answer-question" | "answer-worker" => {
@@ -1857,6 +1894,23 @@ mod tests {
     use super::*;
     use std::os::unix::ffi::OsStringExt;
 
+    #[test]
+    fn proof_upload_requires_a_pair_and_limits_bytes_before_connecting() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("capture.png");
+        let path = file.to_str().unwrap();
+        let args = ["proof", "--json", "{}", "--before", path, "--after", path].map(String::from);
+        fs::write(&file, vec![0; 300 * 1024]).unwrap();
+        assert!(parse(&args[..5]).is_err());
+        let call = parse(&args).unwrap_or_else(|_| panic!("expected proof command"));
+        assert_eq!(call.timeout_ms, Some(THREAD_TIMEOUT_MS));
+        assert_eq!(
+            call.params.unwrap()["images"][0].as_str().unwrap().len(),
+            400 * 1024
+        );
+        fs::write(&file, vec![0; 300 * 1024 + 1]).unwrap();
+        assert!(matches!(parse(&args), Err(Refusal::Input(_))));
+    }
     #[test]
     fn only_read_commands_hedge_within_the_default_deadline() {
         assert!(repeatable_read("status", TIMEOUT_MS));

@@ -486,7 +486,7 @@ const JOURNAL_HOOKED: &[&str] = &[
     "storage/db/ci_recovery.rs::push_step::ci_steps",
     "storage/db/relays.rs::put_relay_in::relays",
     "storage/db/relays.rs::create_relay::relays",
-    "storage/routing.rs::record_source_event::source_events",
+    "storage/routing.rs::insert_event::source_events",
 ];
 
 /// Writes the journal leaves out on purpose: withdrawals, retention deletes,

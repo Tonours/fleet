@@ -3624,7 +3624,7 @@ fn desktop_managed_only_dependent_work_waits_for_the_owner_with_room_in_the_queu
 #[test]
 fn desktop_held_start_does_not_consume_a_retry_or_allow_an_old_adoption() {
     run(async {
-        for specialist in [false, true] {
+        for (specialist, state) in [(false, "started"), (true, "started"), (true, "completed")] {
             let f = fake();
             if specialist {
                 fs::write(f.bin.join("origin"), "git@github.com:Acme/App.git\n").unwrap();
@@ -3664,7 +3664,7 @@ fn desktop_held_start_does_not_consume_a_retry_or_allow_an_old_adoption() {
                 assert_eq!(t.specialist.as_deref(), Some("backend"));
                 assert_eq!(t.starts, 0);
                 let mut i = issue("uuid", "ENG-1");
-                i.state = "started";
+                i.state = state;
                 expose(&f, &i);
                 l.poll().await;
                 assert!(matches!(
@@ -3793,6 +3793,14 @@ fn desktop_managed_pr_waits_then_dispatches_once_on_the_approved_branch() {
         );
         mission_action(&f, &l, "resume", "again", None).await;
         let created = e.threads.start_pr(&params, None).await.unwrap();
+        let task = e.thread(&created.thread).task;
+        assert!(
+            task.lines()
+                .next()
+                .unwrap()
+                .starts_with("Fleet-plan uuid 1 ")
+        );
+        assert!(task.contains("fleet proof --json"));
         assert_eq!(
             e.storage
                 .thread_pr_target(&created.thread)
@@ -3833,7 +3841,13 @@ fn desktop_managed_pr_waits_then_dispatches_once_on_the_approved_branch() {
 
 #[test]
 fn desktop_roster_change_supersedes_the_plan_and_only_the_current_tick_can_start() {
-    run(async {
+    for state in ["started", "completed"] {
+        check_specialist_progress(state);
+    }
+}
+
+fn check_specialist_progress(state: &'static str) {
+    run(async move {
         use fleet::storage::db::{NewTick, TickItems};
         let mut f = fake();
         let repo = mission_support::repos().clone;
@@ -3849,7 +3863,7 @@ fn desktop_roster_change_supersedes_the_plan_and_only_the_current_tick_can_start
             &git,
             "#!/bin/sh\ncase \"$*\" in *'config --default  --get remote.origin.url'*) echo git@github.com:Acme/App.git;; *) exec /usr/bin/git \"$@\";; esac\n",
         );
-        let e = mission_support::setup_with(vec![deps.intake.clone(), project], |d| {
+        let e = mission_support::setup_with(vec![deps.intake.clone(), project.clone()], |d| {
             d.intake = Some("intake".into());
             d.git = git.to_string_lossy().into();
             d.gh = Some(gh.to_string_lossy().into());
@@ -3872,6 +3886,18 @@ fn desktop_roster_change_supersedes_the_plan_and_only_the_current_tick_can_start
         l.poll().await;
         let d = desktop(&f, &l, json!({"action":"detail","id":"uuid"})).await;
         assert_eq!(d["plan"]["state"], "superseded", "{d}");
+        for request in [
+            json!({"action":"detail","id":"uuid"}),
+            json!({"action":"operation","operation":"draft"}),
+            json!({"action":"import","id":"ENG-1","operation":"reimport"}),
+        ] {
+            let mut deps = f.deps(LinearMode::Live);
+            deps.projects[0] = project.clone();
+            let restarted = create_linear(deps);
+            let cold = desktop(&f, &restarted, request).await;
+            assert_eq!(cold["plan"]["state"], "superseded", "before first poll");
+            assert_eq!(cold["stamp"], d["stamp"]);
+        }
         use fleet::daemon::exchange::INTERLOCUTOR;
         use fleet::storage::db::PaneFields;
         e.storage
@@ -3954,14 +3980,22 @@ fn desktop_roster_change_supersedes_the_plan_and_only_the_current_tick_can_start
             .start(&as_session("current"), Some(&params))
             .await
             .unwrap();
+        let task = e.thread(&started.thread).task;
+        assert!(task.lines().next().unwrap().starts_with("Fleet-plan uuid "));
+        assert!(task.contains("fleet proof --json"));
         let mut running = issue("uuid", "ENG-1");
-        running.state = "started";
+        running.state = state;
         expose(&f, &running);
         l.poll().await;
         let t = f.ticket("uuid");
         assert_eq!(t.state, TicketState::Started);
         assert_eq!(t.thread.as_deref(), Some(started.thread.as_str()));
         let view = desktop(&f, &l, json!({"action":"detail","id":"uuid"})).await;
+        assert_eq!(view["plan"]["state"], "approved");
+        assert_eq!(t.starts, 1);
+        if state == "completed" {
+            return;
+        }
         assert_eq!(view["mission"]["status"], "In Progress");
         let mut status = light(&running);
         status["title"] = json!("New title");
@@ -3978,7 +4012,6 @@ fn desktop_roster_change_supersedes_the_plan_and_only_the_current_tick_can_start
             .set_specialists(std::iter::empty::<(String, Vec<String>)>());
         let resumed = mission_action(&f, &l, "resume", "again", None).await;
         assert_eq!(resumed["outcome"], "recorded", "{resumed}");
-        assert_eq!(t.starts, 1);
     })
 }
 
@@ -4211,7 +4244,12 @@ fn desktop_rejects_oversized_plans_and_never_truncates_a_task() {
         params["task"] = json!(format!("{marker}\n{}", "a".repeat(max - 1 - marker.len())));
         assert!(e.threads.start(&caller, Some(&params)).await.is_err());
         assert_eq!(e.panes.prompts.borrow().len(), 1);
-        params["task"] = json!(format!("{worker}{}", "a".repeat(max - worker.len())));
+        let guide = fleet::daemon::proofs::GUIDE;
+        let fill = max - worker.len() - guide.len();
+        params["task"] = json!(format!("{worker}{}", "a".repeat(fill + 1)));
+        assert!(e.threads.start(&caller, Some(&params)).await.is_err());
+        assert_eq!(e.panes.prompts.borrow().len(), 1);
+        params["task"] = json!(format!("{worker}{}", "a".repeat(fill)));
         let result = e.threads.start(&caller, Some(&params)).await.unwrap();
         assert_eq!(e.thread(&result.thread).task.len(), max);
     })
@@ -4370,3 +4408,6 @@ fn desktop_reopened_ticket_uses_a_fresh_verification_branch_and_grant() {
         assert!(e.storage.thread_children(&id).unwrap().is_empty());
     })
 }
+
+#[path = "common/proofs.rs"]
+mod proofs;

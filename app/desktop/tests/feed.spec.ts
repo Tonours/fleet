@@ -61,7 +61,8 @@ async function open(page: Page, adjust?: (board: Reading) => void, privateApi = 
     adjust?.(board);
     return options.legacy ? { ...board, desktop: null } : board;
   };
-  await page.route('http://fleet.test/**', async (route) => {
+  // Use a secure origin for the same Web Crypto image checks as the native client.
+  await page.route('https://fleet.test/**', async (route) => {
     const path = new URL(route.request().url()).pathname;
     const asset = path === '/' ? '/index.html' : path;
     const contentType = asset.endsWith('.js')
@@ -82,7 +83,7 @@ async function open(page: Page, adjust?: (board: Reading) => void, privateApi = 
       },
     };
   });
-  await page.goto('http://fleet.test');
+  await page.goto('https://fleet.test');
   await expect(page.getByRole('navigation')).toBeVisible();
   const refresh = async () => {
     const button = page.getByRole('button', { name: 'Actualiser' });
@@ -1533,6 +1534,7 @@ test(
     await expect(box.getByText(/Contacts · Attend une réponse/)).toBeVisible();
     expect(chat.planning.flags.starts).toBe(1);
     await box.getByText('Mettre la mission en pause').click();
+    await expect(box.getByText('Vérification · Retenu par la pause')).toBeVisible();
     await box.getByText('Reprendre la mission').click();
     await box.getByRole('button', { name: 'Abandonner' }).click();
     await box.getByText('Confirmer l’abandon').click();
@@ -1623,5 +1625,393 @@ test(
     await box.getByText('Partir d’une idée').click();
     await expect(box.getByLabel('Titre')).toHaveValue('Titre conservé');
     await box.getByLabel('Titre').fill('Corrigé');
+  },
+);
+
+async function result(page: Page) {
+  const rig = await open(page, undefined, true, true);
+  await page.keyboard.press('p');
+  await page.getByText('Affiner les droits').click();
+  const entry = page.getByRole('button', { name: 'Voir le résultat' });
+  await entry.focus();
+  await page.keyboard.press('Enter');
+  const dialog = page.getByRole('dialog', { name: 'Résultat de la PR' });
+  await expect(dialog.getByText('Exporter un contact sans permission')).toBeVisible();
+  return { ...rig, dialog, entry, peer: rig.chat.proofs };
+}
+test(
+  'R11 · the owner can inspect a pair, complete a blocked check and retain history after a push',
+  { tag: '@flow' },
+  async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 720 });
+    const { dialog, entry, peer } = await result(page);
+    await dialog.getByText('Voir les captures').click();
+    const photos = dialog.getByRole('img');
+    await expect(photos).toHaveCount(2);
+    await expect.poll(() => photos.first().evaluate((i: HTMLImageElement) => i.naturalWidth)).toBe(520);
+    await expect(dialog.getByText(/"visible": true/)).toBeVisible();
+    await expect(dialog.getByText('Aucun appareil tactile disponible.')).toBeVisible();
+    expect(await dialog.evaluate((e) => e.scrollWidth <= e.clientWidth + 1)).toBe(true);
+    await dialog.getByText('Compléter', { exact: true }).click();
+    await dialog.getByLabel('Comportement observé').fill('Le bouton est désactivé sur mobile.');
+    await dialog.getByText('Plus tard').click();
+    await page.keyboard.press('Escape');
+    await expect(entry).toBeFocused();
+    await entry.click();
+    await dialog.getByText('Compléter', { exact: true }).click();
+    await expect(dialog.getByLabel('Comportement observé')).toHaveValue(
+      'Le bouton est désactivé sur mobile.',
+    );
+    await dialog.getByText('Enregistrer mon observation').click();
+    await expect(dialog.getByText(/Vérification manuelle ·/)).toBeVisible();
+    await dialog.getByText('Préparer la section Vérifications').click();
+    await expect(dialog.locator('pre').filter({ hasText: '## Vérifications' })).toContainText(
+      'Le bouton est désactivé',
+    );
+    peer.push();
+    await dialog.getByText('Publier sur la PR').click();
+    await expect(dialog.getByRole('status')).toContainText('ont changé');
+    expect(peer.flags.posts).toBe(0);
+    await dialog.getByText('Recharger le résultat').click();
+    await expect(dialog.getByText(/Aucun scénario vérifié/)).toBeVisible();
+    await expect(dialog.getByText('À rejouer sur cette révision')).toBeVisible();
+    await dialog.getByText('Vérifications précédentes').click();
+    await expect(dialog.getByText('Le bouton est désactivé sur mobile.')).toBeVisible();
+  },
+);
+
+test(
+  'R11 · sharing the pair is a separate choice and a lost publish reply only checks the receipt',
+  { tag: '@flow' },
+  async ({ page }) => {
+    const { dialog, peer, entry } = await result(page);
+    await dialog.getByText('Voir les captures').click();
+    await dialog.getByText('Préparer le partage des captures').click();
+    await expect(dialog.getByText(/historique Git/)).toBeVisible();
+    await expect(dialog.getByText(/refs\/heads\/fleet-evidence/)).toBeVisible();
+    expect(peer.flags.shared).toBe(0);
+    await dialog.getByText('Partager ces deux captures').click();
+    await expect(dialog.getByText(/Captures partagées/)).toBeVisible();
+    expect(peer.flags.posts).toBe(0);
+    await dialog.getByText('Préparer la section Vérifications').click();
+    peer.flags.lost = true;
+    await dialog.getByText('Publier sur la PR').dblclick();
+    await expect(dialog.getByText('Consulter l’opération')).toBeVisible();
+    await page.keyboard.press('Escape');
+    await entry.click();
+    await dialog.getByText('Consulter l’opération').click();
+    await expect(dialog.getByText('Publication confirmée sur GitHub.')).toBeVisible();
+    expect(peer.flags.posts).toBe(1);
+    expect(peer.flags.shared).toBe(1);
+  },
+);
+
+test(
+  'R11 · a corrupted capture cannot be shared and a correction is checked once',
+  { tag: '@flow' },
+  async ({ page }) => {
+    const { dialog, peer } = await result(page);
+    peer.flags.corrupt = true;
+    await dialog.getByText('Voir les captures').click();
+    await expect(dialog.getByText(/Captures incomplètes/)).toBeVisible();
+    await expect(dialog.getByRole('img')).toHaveCount(0);
+    await dialog.getByText('Demander une correction').click();
+    await dialog.getByLabel('Ce qui doit changer').fill('Préciser le droit requis');
+    peer.flags.lost = true;
+    await dialog.getByText('Envoyer à l’agent').click();
+    await dialog.getByText('Consulter l’opération').click();
+    await expect(dialog.getByText(/Correction enregistrée/)).toBeVisible();
+    expect(peer.flags.correct).toBe(1);
+  },
+);
+
+test(
+  'R11 · an uncertain upload leaves text publication available without a second transfer',
+  { tag: '@flow' },
+  async ({ page }) => {
+    const { dialog, peer } = await result(page);
+    peer.flags.partial = true;
+    await dialog.getByText('Voir les captures').click();
+    await dialog.getByText('Préparer le partage des captures').click();
+    await dialog.getByText('Partager ces deux captures').click();
+    await dialog.getByText('Vérifier le partage').click();
+    await dialog.getByText('Texte seul').click();
+    await expect(dialog.locator('pre').filter({ hasText: '## Vérifications' })).toContainText(
+      'Captures indisponibles',
+    );
+    await dialog.getByText('Publier sur la PR').click();
+    await expect(dialog.getByText('Publication confirmée sur GitHub.')).toBeVisible();
+    expect(peer.flags.posts).toBe(1);
+    expect(peer.flags.shared).toBe(1);
+  },
+);
+
+test(
+  'R11 · a correction with no receipt can be resumed only by hand and with its original key',
+  { tag: '@flow' },
+  async ({ page }) => {
+    const { dialog, peer, holdRequest } = await result(page);
+    await dialog.getByText('Demander une correction').click();
+    await dialog.getByLabel('Ce qui doit changer').fill('Corriger la saisie');
+    const stalled = holdRequest('proof');
+    await dialog.getByText('Envoyer à l’agent').click();
+    await expect.poll(stalled.waiting).toBe(true);
+    const key = () =>
+      page.evaluate(() =>
+        Object.keys(localStorage).find((k) => k.includes(':proof:') && k.endsWith(':pending')),
+      );
+    const stored = await key();
+    const operation = () => page.evaluate((k) => JSON.parse(localStorage.getItem(k!)!).operation, stored);
+    const first = await operation();
+    stalled.release('timeout');
+    await dialog.getByText('Consulter l’opération').click();
+    await expect(dialog.getByText(/Aucune trace/)).toBeVisible();
+    expect(peer.flags.correct).toBe(0);
+    for (const state of ['unavailable', 'paused', 'closed', 'unlinked', 'ambiguous']) {
+      const retry = holdRequest('proof');
+      await dialog.getByText('Envoyer à l’agent').click();
+      await expect.poll(retry.waiting).toBe(true);
+      retry.release({ state });
+      await expect(dialog.getByText('Revérifier cette demande')).toBeVisible({ timeout: 2000 });
+      expect(await operation()).toBe(first);
+    }
+    const timeout = holdRequest('proof');
+    const send = dialog.getByText('Envoyer à l’agent');
+    await send.click();
+    await expect.poll(timeout.waiting).toBe(true);
+    timeout.release({ state: 'uncertain' });
+    await expect(dialog.getByText(/Délai dépassé/)).toBeVisible();
+    await expect(send).toBeDisabled({ timeout: 2000 });
+    await expect(dialog.getByText('Consulter l’opération')).toBeVisible();
+    await expect(dialog.getByText('Revérifier cette demande')).toHaveCount(0);
+    expect(await operation()).toBe(first);
+    await dialog.getByText('Consulter l’opération').click();
+    await expect(dialog.getByText(/Aucune trace/)).toBeVisible();
+    await expect(send).toBeEnabled();
+    peer.flags.lost = true;
+    await dialog.getByText('Envoyer à l’agent').click();
+    await expect(dialog.getByText('Consulter l’opération')).toBeVisible();
+    expect(await operation()).toBe(first);
+    await dialog.getByText('Consulter l’opération').click();
+    await expect(dialog.getByText(/Correction enregistrée/)).toBeVisible();
+    expect(peer.flags.correct).toBe(1);
+  },
+);
+
+test(
+  'R11 · observations on two scenarios and an unrelated correction have separate drafts',
+  { tag: '@flow' },
+  async ({ page }) => {
+    const { dialog } = await result(page);
+    await dialog.getByText('Compléter', { exact: true }).click();
+    await dialog.getByLabel('Comportement observé').fill('Visible sur mobile');
+    await dialog.getByText('Plus tard').click();
+    await dialog.getByText('Demander une correction').click();
+    await dialog.getByLabel('Ce qui doit changer').fill('Revoir la couleur');
+    await dialog.getByText('Plus tard').click();
+    await dialog.getByText('Tester à nouveau').first().click();
+    await dialog.getByLabel('Comportement observé').fill('Visible sur ordinateur');
+    await dialog.getByText('Enregistrer mon observation').click();
+    await dialog.getByText('Compléter', { exact: true }).click();
+    await expect(dialog.getByLabel('Comportement observé')).toHaveValue('Visible sur mobile');
+    await dialog.getByText('Plus tard').click();
+    await dialog.getByText('Demander une correction').click();
+    await expect(dialog.getByLabel('Ce qui doit changer')).toHaveValue('Revoir la couleur');
+  },
+);
+
+test(
+  'R11 · the older daemon keeps the board and private dialogue without results',
+  { tag: '@flow' },
+  async ({ page }) => {
+    await open(
+      page,
+      (board) => {
+        board.desktop.proofs = false;
+      },
+      true,
+      true,
+    );
+    await page.keyboard.press('p');
+    await page.getByText('Affiner les droits').click();
+    await expect(page.getByText('Voir le résultat')).toHaveCount(0);
+    await expect(page.getByText(/Révision ddd/).first()).toBeVisible();
+    await page.keyboard.press('2');
+    await expect(page.getByRole('textbox').first()).toBeVisible();
+  },
+);
+
+test(
+  'R11 · a failed PR read keeps the private connection and permits an explicit retry',
+  { tag: '@flow' },
+  async ({ page }) => {
+    const { holdRequest } = await open(page, undefined, true, true);
+    const hold = holdRequest('proof');
+    await page.keyboard.press('p');
+    await page.getByText('Affiner les droits').click();
+    await page.getByRole('button', { name: 'Voir le résultat' }).click();
+    await expect.poll(hold.waiting).toBe(true);
+    hold.release({ state: 'unavailable', version: 1 });
+    await expect(page.getByText(/Impossible de vérifier cette PR/)).toBeVisible();
+    await expect(page.getByText('Demander une correction')).toHaveCount(0);
+    await page.getByText('Recharger le résultat').click();
+    await expect(page.getByText('Exporter un contact sans permission')).toBeVisible();
+  },
+);
+test(
+  'R11 · a new observation never adopts a blocked draft and old scenarios can be replayed after a push',
+  { tag: '@flow' },
+  async ({ page }) => {
+    const { dialog, peer } = await result(page);
+    await dialog.getByText('Compléter', { exact: true }).click();
+    await dialog.getByLabel('Comportement observé').fill('Test mobile');
+    await dialog.getByText('Plus tard').click();
+    await dialog.getByText('Ajouter une vérification').click();
+    await expect(dialog.getByLabel('Scénario', { exact: true })).toHaveValue('');
+    await dialog.getByText('Plus tard').click();
+    peer.push();
+    await dialog.getByText('Recharger le résultat').click();
+    await expect(dialog.getByText('Rejouer ce scénario')).toHaveCount(3);
+    await dialog.getByText('Rejouer ce scénario').first().click();
+    await expect(dialog.getByLabel('Comportement observé')).toHaveValue('');
+    await dialog.getByLabel('Comportement observé').fill('Action affichée');
+    await dialog.getByText('Enregistrer mon observation').click();
+    await expect(dialog.getByText('Rejouer ce scénario')).toHaveCount(2);
+    await expect(dialog.getByText('Action affichée')).toBeVisible();
+  },
+);
+test(
+  'R11 · lifting an unconfirmed publication only permits a new owner preview',
+  { tag: '@flow' },
+  async ({ page }) => {
+    const { dialog, peer } = await result(page);
+    const preview = dialog.getByText('Préparer la section Vérifications');
+    peer.flags.rejectedPatch = true;
+    await preview.click();
+    await dialog.getByText('Publier sur la PR').click();
+    await expect(preview).toBeDisabled();
+    await dialog.getByText('Vérifier la publication').click();
+    await dialog.getByText('Attendre', { exact: true }).click();
+    await expect(preview).toBeDisabled();
+    await dialog.getByText('Vérifier la publication').click();
+    await dialog.getByText('Relire la PR et lever le blocage').click();
+    await expect(preview).toBeEnabled();
+    expect(peer.flags.posts).toBe(1);
+    peer.flags.rejectedPatch = false;
+    await preview.click();
+    await dialog.getByText('Publier sur la PR').click();
+    await expect(dialog.getByText('Publication confirmée sur GitHub.')).toBeVisible();
+    expect(peer.flags.posts).toBe(2);
+  },
+);
+test(
+  'R11 · the receipt stays visible when GitHub is unreachable after publication',
+  { tag: '@flow' },
+  async ({ page }) => {
+    const { dialog, peer, entry } = await result(page);
+    await dialog.getByText('Préparer la section Vérifications').click();
+    peer.flags.rejectedPatch = true;
+    peer.flags.offline = true;
+    await dialog.getByText('Publier sur la PR').click();
+    await expect(dialog.getByText(/Impossible de vérifier cette PR/)).toBeVisible();
+    await expect(dialog.getByText('Consulter l’opération')).toBeVisible();
+    await page.keyboard.press('Escape');
+    await entry.click();
+    await expect(dialog.getByText(/Impossible de vérifier cette PR/)).toBeVisible();
+    peer.flags.offline = false;
+    await dialog.getByText('Consulter l’opération').click();
+    await expect(dialog.getByText('Publication non retrouvée')).toBeVisible();
+    await expect(dialog.getByText('Relire la PR et lever le blocage')).toBeEnabled();
+    await dialog.getByText('Attendre', { exact: true }).click();
+    await expect(dialog.getByText('Vérifier la publication')).toBeVisible();
+    expect(peer.flags.posts).toBe(1);
+  },
+);
+
+test(
+  'R11 · an absent correction key is never spent on a separate observation',
+  { tag: '@flow' },
+  async ({ page }) => {
+    const { dialog, peer, holdRequest } = await result(page);
+    await dialog.getByText('Demander une correction').click();
+    await dialog.getByLabel('Ce qui doit changer').fill('Corriger la saisie');
+    const stalled = holdRequest('proof');
+    await dialog.getByText('Envoyer à l’agent').click();
+    await expect.poll(stalled.waiting).toBe(true);
+    const receipts = () =>
+      page.evaluate(() =>
+        Object.keys(localStorage)
+          .filter((k) => k.includes(':proof:') && k.endsWith(':pending'))
+          .map((k) => JSON.parse(localStorage.getItem(k)!).operation),
+      );
+    const [first] = await receipts();
+    stalled.release('timeout');
+    await dialog.getByText('Consulter l’opération').click();
+    await expect(dialog.getByText(/Aucune trace/)).toBeVisible();
+    await dialog.getByText('Plus tard').click();
+    await dialog.getByText('Compléter', { exact: true }).click();
+    await dialog.getByLabel('Comportement observé').fill('Vérification faite');
+    peer.flags.lost = true;
+    await dialog.getByText('Enregistrer mon observation').click();
+    await expect.poll(receipts, { timeout: 3500 }).toHaveLength(2);
+    await dialog.getByText('Consulter l’opération', { exact: true }).click();
+    await expect(dialog.getByText('Observation enregistrée.')).toBeVisible();
+    expect(await receipts()).toEqual([first]);
+  },
+);
+
+test(
+  'R11 · a late original correction never deletes a newer edit when a retry is rejected',
+  { tag: '@flow' },
+  async ({ page }) => {
+    const { dialog, holdRequest } = await result(page);
+    await dialog.getByText('Demander une correction').click();
+    const field = dialog.getByLabel('Ce qui doit changer');
+    const send = dialog.getByText('Envoyer à l’agent');
+    const lookup = dialog.getByText('Consulter l’opération');
+    await field.fill('Première correction');
+    const lost = holdRequest('proof');
+    await send.click();
+    await expect.poll(lost.waiting).toBe(true);
+    const operation = await page.evaluate(
+      () =>
+        JSON.parse(
+          localStorage.getItem(
+            Object.keys(localStorage).find((k) => k.includes(':proof:') && k.endsWith(':pending'))!,
+          )!,
+        ).operation,
+    );
+    lost.release('timeout');
+    await lookup.click();
+    await expect(dialog.getByText(/Aucune trace/)).toBeVisible();
+    await field.fill('Correction modifiée');
+    const rejected = holdRequest('proof');
+    await send.click();
+    await expect.poll(rejected.waiting).toBe(true);
+    rejected.release('rejected');
+    await expect(lookup).toBeEnabled();
+    const late = holdRequest('proof');
+    await lookup.click();
+    await expect.poll(late.waiting).toBe(true);
+    late.release({ state: 'waiting', operation, action: 'correct' });
+    await expect(dialog.getByText(/Correction enregistrée/)).toBeVisible();
+    await expect(field).toHaveValue('Correction modifiée', { timeout: 1500 });
+    await dialog.getByText('Plus tard').click();
+    await dialog.getByText('Demander une correction').click();
+    await expect(field).toHaveValue('Correction modifiée', { timeout: 1500 });
+  },
+);
+test(
+  'R11 · a refresh timeout does not retract a confirmed correction',
+  { tag: '@flow' },
+  async ({ page }) => {
+    const { dialog, peer } = await result(page);
+    await dialog.getByText('Demander une correction').click();
+    await dialog.getByLabel('Ce qui doit changer').fill('Revoir la mise en page');
+    peer.flags.failRefresh = true;
+    await dialog.getByText('Envoyer à l’agent').click();
+    await expect(dialog.getByText(/Correction enregistrée/)).toBeVisible();
+    await expect(dialog.getByText(/Envoi à vérifier/)).toHaveCount(0);
+    expect(peer.flags.correct).toBe(1);
   },
 );

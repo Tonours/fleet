@@ -4,7 +4,7 @@
   "type": "module",
   "scripts": {
     "build": "vite build",
-    "check": "svelte-check --tsconfig ./tsconfig.json",
+    "check": "tsc --noEmit",
     "test": "npm run test:components && npm run test:flows",
     "test:components": "node --test tests/board.test.mjs && npm run build && playwright test --grep @component",
     "test:flows": "npm run build && playwright test --grep @flow",
@@ -14,13 +14,14 @@
   },
   "dependencies": {
     "@tauri-apps/api": "2.13.0",
-    "svelte": "5.60.2"
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
   },
   "devDependencies": {
     "@playwright/test": "1.66.0",
-    "@sveltejs/vite-plugin-svelte": "7.3.3",
     "@types/node": "^24.0.0",
-    "svelte-check": "4.8.0",
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
     "typescript": "~5.9.3",
     "vite": "8.4.2"
   }

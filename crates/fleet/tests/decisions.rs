@@ -705,11 +705,13 @@ fn jumps_to_a_blocked_pane_and_refuses_an_expired_proposal() {
         )
         .await;
         let blocked = regex::Regex::new(r"^(> | {2})blocked +\S+ · ex").expect("valid pattern");
-        assert!(
-            ui.screen().iter().any(|line| blocked.is_match(line)),
-            "{:?}",
-            ui.screen()
-        );
+        // A slow pane read can miss the first board's 500 ms deadline.
+        // This fixture disables the normal periodic refresh for a minute.
+        let listed = |ui: &Ui| ui.screen().iter().any(|line| blocked.is_match(line));
+        if !listed(&ui) {
+            ui.press(&["r"]);
+            ui.wait(listed).await;
+        }
 
         ui.select("blocked ");
         ui.press(&["\r"]);

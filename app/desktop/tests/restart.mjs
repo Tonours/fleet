@@ -111,6 +111,39 @@ async function decisions(rpc, epoch, replay) {
   console.log('R07 two questions, one decision and one recipient');
 }
 
+const fleet = '../../target/debug/fleet';
+
+// Recovery uses only CLI calls while the window is closed.
+function recoverIndividually() {
+  const cli = (...args) => spawnSync(fleet, args, { env, encoding: 'utf8', timeout: 30000 });
+  const run = (...args) => {
+    const result = cli(...args);
+    assert.equal(result.status, 0, result.stderr);
+    return result.stdout.trim();
+  };
+  assert.equal(JSON.parse(run('context', '--question', 'one')).question.status, 'answered');
+  const members = ['legacy1', 'legacy2'].map((id) => {
+    run('escalate', id, '--text', id, '--recommend', 'a');
+    const { question } = JSON.parse(run('context', '--question', id));
+    assert.ok(question.seen);
+    return { id, seen: question.seen, mode: 'multiple', min: 1, max: 2 };
+  });
+  const group = JSON.stringify({ request: 'rollback', title: 'Export', members });
+  const register = () => JSON.parse(run('question', '--group', group));
+  assert.equal(register().state, 'open');
+  const partial = cli('answer-question', 'legacy1', '--key', 'b');
+  assert.notEqual(partial.status, 0);
+  assert.match(partial.stderr, /fleet escalate/);
+  run('escalate', 'legacy1', '--text', 'First individual choice', '--recommend', 'a');
+  assert.equal(register().state, 'closed');
+  for (const { id } of members) {
+    run('answer-question', id, '--text', 'A and B');
+    assert.equal(JSON.parse(run('context', '--question', id)).question.status, 'answered');
+  }
+  assert.equal(readFileSync(home + '/calls', 'utf8'), 'launch\n');
+  console.log('R16 CLI recovery after closing Desktop, no repeated dispatch');
+}
+
 async function exchange(restarted) {
   const socket = createConnection(data + '/fleet.sock');
   socket.setTimeout(30000, () => socket.destroy(new Error('timeout')));
@@ -186,7 +219,12 @@ async function exchange(restarted) {
       console.log('R11 observation and capture recovered over socket');
     }
 
-    if (restarted === 'replay') return await decisions(rpc, epoch, true);
+    if (restarted === 'replay') {
+      await decisions(rpc, epoch, true);
+      socket.destroy();
+      recoverIndividually();
+      return;
+    }
     const page = await rpc('desktop-conversation', { epoch, open: { key: 'thread:t', thread: 't' } });
     assert.equal(page.available, true);
     const operation = 'r05';
@@ -284,9 +322,17 @@ try {
     insert.run(id, id, id, new Date().toISOString());
   }
   questions.exec("UPDATE questions SET escalated_at = created_at WHERE id LIKE 'extra-%'");
-  questions.close();
   await cycle(true, true);
+  for (const id of ['legacy1', 'legacy2']) insert.run(id, id, id, new Date().toISOString());
+  questions.close();
   await cycle(true, 'replay');
+  const recovered = new DatabaseSync(data + '/fleet.sqlite', { readOnly: true });
+  assert.equal(
+    recovered.prepare("SELECT count(*) n FROM decision_receipts WHERE operation='r07'").get().n,
+    1,
+  );
+  assert.equal(recovered.prepare("SELECT count(*) n FROM proof_operations WHERE operation='r11'").get().n, 1);
+  recovered.close();
   console.log('Fresh snapshot after restart');
 } finally {
   rmSync(home, { recursive: true, force: true });

@@ -24,6 +24,15 @@ if call == "pr":
     send([pull] if pull["headRefName"] in sys.argv else [])
 assert call == "api"
 if path == "graphql":
+    if (root/"barrier1").exists():
+        (root/"barrier1").rename(root/"barrier2")
+    elif (root/"barrier2").exists():
+        (root/"barrier2").rename(root/"readwait")
+        import time
+        for i in range(800):
+            if (root/"release").exists(): break
+            time.sleep(.01)
+        assert (root/"release").exists()
     assert body["variables"] == {"owner": "acme", "name": "app", "number": 7}
     if (root / "offline").exists():
         sys.exit(1)

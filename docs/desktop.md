@@ -162,9 +162,19 @@ Fleet waits for successful checks, an up-to-date published section and the same 
 
 ### Rehearse R13 and R14
 
-In the synthetic demo, confirm a request, then enter `decision`, `unavailable` and `updated` in the terminal one at a time. Refresh the request after each change. Inspect the activity and withdraw. These controls demonstrate display states only. The Rust integration tests exercise the daemon without a window using local Git and simulated remote peers.
+In the synthetic demo, confirm a request, then enter `decision`, `unavailable` and `updated` in the terminal one at a time. Refresh the request after each change. To rehearse owner recovery, enter `obsolete` before withdrawing. Refresh, open **Examiner la question précédente**, cancel, then open it again and retire the obsolete question. Check the activity before withdrawing the delegation. These controls demonstrate display states only. The Rust integration tests exercise the daemon without a window using local Git and simulated remote peers.
 
-## Verify R01 through R14
+### When a worker fails with an open question
+
+Open **Demander une review** and refresh the request. If **Examiner la question précédente** appears, read the original question and the earlier request. Only the owner can retire a question that has become obsolete. Confirming withdraws that one question locally and records its ID in **Activité du suivi**. Refresh and check this history after a lost reply. It neither records a product answer nor sends a message. The next check can assign work if no other hold applies. A replacement must raise any remaining ambiguity itself.
+
+This requires the same PR, mission and approved plan, the same viewer, project and branch, a stopped prior request, a failed implementation worker and a new active delegation. A paused or disabled service cannot do it. Questions from before assignment, grouped choices and other grants stay protected. If an earlier worker report was refused, check the current assignment. The owner can ask that worker to submit the report again with `fleet thread steer <thread> --request 'Recheck the current assignment and retry only the refused report'`. Never replay an external action.
+
+Older clients can read the original request but cannot retire the question. Use `fleet context --question <id>` to inspect it. Use `fleet answer-question` only for a real decision. This records the answer and requires fresh evidence for current work. A failed worker cannot receive it. Leave an unresolved choice on hold until the owner can resolve it.
+
+## Verify R01 through R16
+
+Follow the [staged rehearsal and recovery checklist](desktop-rehearsal.md) for all sixteen scenarios.
 
 From `app/desktop`, build the frontend before compiling the native shell. Use a matching Playwright browser or set `CHROMIUM_PATH` to an installed Chromium executable.
 
@@ -181,10 +191,10 @@ cargo build --locked --bins
 cd ..
 ```
 
-On macOS, exercise two real daemon starts with a disconnected read in between. This check creates a fresh configuration without projects, stops only its own child and requires a newer snapshot after recovery.
+On macOS, exercise real daemon restarts with a disconnected read in between. This check creates a fresh configuration without projects, stops only its own child and requires a newer snapshot after recovery.
 
 ```sh
-cargo build --locked --manifest-path ../../Cargo.toml --bin fleet-daemon
+cargo build --locked --manifest-path ../../Cargo.toml --bin fleet-daemon --bin fleet
 node tests/restart.mjs
 ```
 
@@ -194,7 +204,7 @@ node tests/restart.mjs
 | [Workspace flows](../app/desktop/tests/feed.spec.ts) | R02 to R04 with simulated IPC, duplicates, replacement, interrupted paging, explicit reveal, keyboard and narrow text. |
 | [Native contract tests](../app/desktop/src-tauri/tests/connection.rs) | Socket selection, method order, refusal at each step, unavailable or old peers, malformed frames, deadline and mismatched daemon. |
 | [Window tests](../app/desktop/tests/window.spec.ts) | Built React assets with simulated IPC. Keyboard access, dated outage, scroll recovery, stale sources, late response after switching hosts and retry after refusal. |
-| [Restart check](../app/desktop/tests/restart.mjs) | Real Mac daemon, native probe, stopped socket and populated database after restart. |
+| [Restart check](../app/desktop/tests/restart.mjs) | Real Mac daemon, native probe, stopped socket, receipt recovery and CLI-only fallback for a multiple choice group after closing the Desktop connection. |
 | [Demo](../app/desktop/tests/demo.mjs) | Native window and real local transport against a controlled peer. |
 
 During L0 validation, the local Mac probe and Linux SSH probe both read a live macOS daemon using the hc runtime. The Linux native window displayed two consecutive remote readings. The isolated Mac restart check returned a snapshot, then `Offline`, then a later snapshot. The synthetic window check kept the old result during disconnection and replaced it on recovery. A separate Linux window check used a temporary Unix socket relayed over SSH to an isolated Mac daemon. The window retained the earlier timestamp during the outage and showed **Fleet en pause** after the test CLI paused the restarted daemon. No live service was stopped for these checks.

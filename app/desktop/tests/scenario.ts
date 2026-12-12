@@ -751,6 +751,8 @@ function proofPeer() {
   type SimulatedRequest = import('../src/ReviewRequest').Entry & { repo: string; number: number };
   const invitations: SimulatedRequest[] = [];
   const sending = {
+    retireLost: false,
+    retireCalls: 0,
     readError: false,
     uncertain: false,
     lost: false,
@@ -762,6 +764,18 @@ function proofPeer() {
     const row = invitations[0];
     if (!row || row.state !== 'delivered') return;
     const now = Date.now();
+    row.earlierChoice =
+      phase === 'obsolete'
+        ? {
+            question: 'q-export',
+            request: 'review-1',
+            preview: 'obsolete-1',
+            text: 'Faut-il inclure les comptes suspendus ?',
+          }
+        : undefined;
+    if (row.earlierChoice) phase = 'decision';
+    const malformed = phase === 'malformed';
+    if (malformed) phase = 'inspect';
     row.watch = {
       repo: row.repo,
       number: row.number,
@@ -769,7 +783,11 @@ function proofPeer() {
       request: row.operation,
       head,
       phase,
-      detail: phase === 'inspect' ? 'https://github.com/atelier/portail/pull/42#issuecomment-7' : undefined,
+      detail: malformed
+        ? 'Référence à vérifier sur GitHub · https://github.com/atelier/portail/pull/42#issuecomment-6'
+        : phase === 'inspect'
+          ? 'https://github.com/atelier/portail/pull/42#issuecomment-7'
+          : undefined,
       attempted: now,
       observed: now - 120000,
       due: now + 120000,
@@ -795,6 +813,22 @@ function proofPeer() {
     if (q.action === 'operation' && sending.readError) return 'timeout';
     const old = invitations.find((x) => x.operation === (q.target ?? q.operation));
     if (old) {
+      if (q.action === 'retire') {
+        sending.retireCalls++;
+        if (!old.earlierChoice || old.earlierChoice.preview !== q.preview)
+          return { ...base, state: 'changed' };
+        const reference = old.earlierChoice.question;
+        follow('scheduled');
+        old.activity?.unshift({
+          id: old.activity[0].id + 1,
+          kind: 'retired',
+          head,
+          at: Date.now(),
+          outcome: 'recorded',
+          reference,
+        });
+        return sending.retireLost ? 'timeout' : { ...base, state: 'retired' };
+      }
       if (q.action === 'inspect' && old.watch?.phase === 'inspect') {
         if (!q.preview)
           return { ...base, state: 'inspection', reference: old.watch.detail, preview: 'item-v1' };

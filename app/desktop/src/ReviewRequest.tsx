@@ -29,6 +29,7 @@ export type Invitation = {
   missing: number;
 };
 export type Entry = {
+  earlierChoice?: { request: string; question: string; preview: string; text: string };
   watch?: ReviewWatch;
   activity?: Activity[];
   id: number;
@@ -70,8 +71,12 @@ type Draft = { text: string; route: string; edit: string };
 type Pending = { operation: string; edit: string };
 type Prepared = { seen?: string; proposal: Invitation; preview: string };
 
+const verifyRetirement =
+  'Retrait à vérifier. Actualise la demande et consulte « Activité du suivi » avant de continuer.';
+
 function status(s: string) {
   const states: Record<string, string> = {
+    retired: 'Question retirée sans réponse. Fleet vérifiera les autres conditions au prochain passage.',
     inspected: 'Retour traité manuellement. Fleet vérifiera la PR au prochain passage.',
     absent: 'Aucun reçu pour le moment. Relis la demande avant une nouvelle confirmation.',
     reserved: 'Demande en préparation. Consulte son état avant de continuer.',
@@ -160,6 +165,7 @@ export function ReviewRequest({
     [quota, warn] = useState(false);
   const [rows, history] = useState<Entry[]>([]),
     [more, page] = useState(false);
+  const [retiring, retire] = useState<string>();
   const [inspection, inspect] = useState<{ target: string; preview: string; url: string }>();
   const [routes, choices] = useState<Choice[]>([]);
   const [prepared, preview] = useState<Prepared>(),
@@ -176,9 +182,40 @@ export function ReviewRequest({
   }, []);
   function follow(row: Entry) {
     if (!row.watch) return null;
+    const earlier = row.earlierChoice;
     return (
       <>
         <Followup watch={row.watch} />
+        {row === last &&
+          active &&
+          earlier &&
+          (retiring === earlier.preview ? (
+            <div>
+              <p>
+                Question {earlier.question} de la demande précédente {earlier.request}
+              </p>
+              <blockquote>{earlier.text}</blockquote>
+              <p>
+                L’intervenant a échoué et ne peut plus recevoir de réponse. Retire cette question seulement si
+                elle est devenue inutile. Le suivi pourra reprendre sans transmettre de réponse.
+              </p>
+              <div className="result-actions">
+                <button disabled={blocked} onClick={() => retire(undefined)}>
+                  Annuler le retrait
+                </button>
+                <button
+                  disabled={blocked}
+                  onClick={() => run({ action: 'retire', target: row.operation, preview: earlier.preview })}
+                >
+                  Retirer cette question
+                </button>
+              </div>
+            </div>
+          ) : (
+            <button disabled={blocked} onClick={() => retire(earlier.preview)}>
+              Examiner la question précédente
+            </button>
+          ))}
         {row === last &&
           active &&
           row.watch.phase === 'inspect' &&
@@ -272,6 +309,7 @@ export function ReviewRequest({
     notify('');
     withdraw(false);
     inspect(undefined);
+    retire(undefined);
     let outstanding = pending;
     let settled = '';
     try {
@@ -309,6 +347,10 @@ export function ReviewRequest({
         : r.request
           ? receiptStatus(r.request)
           : status(r.state);
+      if (cmd.action === 'retire') {
+        if (r.state === 'uncertain') settled = verifyRetirement;
+        if (r.state === 'changed') settled = 'Cette question ne peut plus être retirée. Vérifie le suivi.';
+      }
       notify(settled);
       if (r.request) {
         const row = r.request;
@@ -337,6 +379,7 @@ export function ReviewRequest({
       if (settled) notify(settled + ' Actualisation impossible.');
       else if (error === 'rejected')
         notify('Demande refusée. Vérifie les informations et actualise la demande.');
+      else if (cmd.action === 'retire') notify(verifyRetirement);
       else if (cmd.action === 'operation') notify('Lecture du reçu impossible. Réessaie de le consulter.');
       else if (outstanding && cmd.action === 'confirm')
         notify('Réponse perdue. Consulte le reçu avant de continuer.');

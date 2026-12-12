@@ -25,6 +25,10 @@ struct Input {
 #[derive(Deserialize, Serialize)]
 #[serde(tag = "action", rename_all = "camelCase")]
 enum Command {
+    Retire {
+        target: String,
+        preview: String,
+    },
     Inspect {
         target: String,
         preview: Option<String>,
@@ -179,6 +183,13 @@ impl Proofs {
     ) -> CallResult<Value> {
         let digest = sha256_hex(&json!(r).to_string());
         match &r.command {
+            Command::Retire { target, preview } => {
+                let row = self
+                    .review_lookup(r, target, None)?
+                    .filter(|c| c.operation == *target)
+                    .ok_or_else(invalid)?;
+                self.retire(&row, slack, preview)
+            }
             Command::Inspect { target, preview } => {
                 let row = self
                     .review_lookup(r, target, None)?
@@ -216,6 +227,12 @@ impl Proofs {
                     if row.proposal.delegation.is_some()
                         && !matches!(row.state.as_str(), "cancelled" | "refused")
                     {
+                        if before.is_none()
+                            && history.is_empty()
+                            && let Some(choice) = self.retirement(&row, slack)?
+                        {
+                            entry["earlierChoice"] = choice.detail();
+                        }
                         entry["watch"] = json!(
                             self.db
                                 .review_watches(Some(&row.operation), now_ms())?

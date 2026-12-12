@@ -81,6 +81,7 @@ You can also look and decide without the chief (run CLI commands from a terminal
 
 | I want to | Open |
 | --- | --- |
+| Rehearse Fleet Desktop on isolated data | [Window and recovery checklist](docs/desktop-rehearsal.md) |
 | Decide from the herdr desktop app | [The Spaces list and Fleet window](docs/hc.md#the-herdr-app-mod) |
 | Decide from a live cockpit | `fleet control` |
 | See what needs me, with the command for each item | `fleet topo` |

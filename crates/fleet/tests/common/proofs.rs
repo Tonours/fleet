@@ -12,8 +12,11 @@ const CAPTURES: &str = concat!(
     "/../../app/desktop/tests/results"
 );
 fn service(f: &Fake, e: &Env) -> Rc<Proofs> {
+    service_with_storage(f, e, e.storage.clone())
+}
+fn service_with_storage(f: &Fake, e: &Env, storage: Rc<Storage>) -> Rc<Proofs> {
     let asks = create_asks(AsksOptions::new(
-        e.storage.clone(),
+        storage.clone(),
         FleetSpec {
             timezone: "UTC".into(),
             agents: vec![],
@@ -21,7 +24,7 @@ fn service(f: &Fake, e: &Env) -> Rc<Proofs> {
         },
     ));
     Rc::new(Proofs::new(
-        e.storage.clone(),
+        storage,
         e.threads.clone(),
         asks,
         Some(f.bin.join("gh").to_string_lossy().into()),

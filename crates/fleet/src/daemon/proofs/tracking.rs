@@ -7,7 +7,15 @@ use crate::storage::db::{
 
 impl Proofs {
     pub(super) fn delegation(&self, v: &View) -> CallResult<Option<Delegation>> {
-        let id = &v.pull.issue;
+        self.local_delegation(&v.pull.issue, &v.remote.branch, &v.remote.viewer)
+    }
+
+    pub(super) fn local_delegation(
+        &self,
+        id: &str,
+        branch: &str,
+        viewer: &str,
+    ) -> CallResult<Option<Delegation>> {
         let (Some(t), Some(p)) = (self.db.ticket(id)?, self.db.mission_plan(id)?) else {
             return Ok(None);
         };
@@ -15,7 +23,7 @@ impl Proofs {
             || p.state != "approved"
             || p.start != t.starts
             || p.ticket_revision != t.revision
-            || p.branch != v.remote.branch
+            || p.branch != branch
             || !self.threads.review_project(&t, &p.repo)
         {
             return Ok(None);
@@ -34,7 +42,7 @@ impl Proofs {
             }
         }
         Ok(Some(Delegation {
-            viewer: v.remote.viewer.clone(),
+            viewer: viewer.to_owned(),
             project: t.project,
             grant: p.marker(),
             branch: p.branch,
@@ -115,7 +123,7 @@ fn identity(r: &ReviewRequest, remote: &Remote) -> bool {
             .as_ref()
             .is_some_and(|d| d.viewer == remote.viewer && d.branch == remote.branch)
 }
-fn pull(r: &ReviewRequest) -> Pull {
+pub(super) fn pull(r: &ReviewRequest) -> Pull {
     Pull {
         issue: r.proposal.issue.clone(),
         repo: r.repo.clone(),
@@ -505,6 +513,10 @@ impl Proofs {
                 return Ok("approved");
             }
             return Ok("active");
+        }
+        // An early report would be refused with no automatic resubmission.
+        if self.retirement(r, Some(slack))?.is_some() {
+            return Ok("decision");
         }
         self.assign(r, v, o, &sources, prior.as_ref()).await
     }

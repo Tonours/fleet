@@ -324,6 +324,36 @@ async fn request(
 mod tests {
     use super::*;
 
+    #[test]
+    fn review_history_accepts_older_entries_and_projects_only_known_choice_fields() {
+        let old = json!({
+            "id":1, "operation":"first", "state":"delivered", "confirmed":12,
+            "proposal":{
+                "head":"abcd", "visibility":"PRIVATE", "message":"Review", "scope":"test", "scopeVersion":2,
+                "audience":{"key":"dm:lee","id":"U1","name":"Lee","kind":"dm","private":true,
+                    "shared":false,"team":"T1","workspace":"Example"},
+                "passed":1,"failed":0,"blocked":0,"untested":0,"outstanding":0,"missing":0
+            }
+        });
+        let mut current = old.clone();
+        current["id"] = json!(2);
+        current["operation"] = json!("next");
+        current["earlierChoice"] = json!({
+            "request":"first", "question":"q", "preview":"digest", "text":"Keep exports?", "extra":true
+        });
+        let view: review_request::View =
+            serde_json::from_value(json!({"state":"ok","history":[current,old]})).unwrap();
+        let reply = serde_json::to_value(view).unwrap();
+        assert_eq!(
+            reply["history"][0]["earlierChoice"],
+            json!({
+                "request":"first","question":"q","preview":"digest","text":"Keep exports?"
+            })
+        );
+        assert!(reply["history"][1]["earlierChoice"].is_null());
+        assert_eq!(reply["history"][1]["operation"], "first");
+    }
+
     #[tokio::test]
     async fn decisions_negotiate_independently_and_preserve_conflict_details() {
         let mut methods = json!({"status":"public","board":"any","desktop-snapshot":"any","desktop-feed":"any","desktop-reviews":"any"});

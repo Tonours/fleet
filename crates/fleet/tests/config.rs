@@ -2834,6 +2834,22 @@ fn tech_pr_reaction_channel_is_optional_and_validated_separately() {
     .unwrap();
     assert_eq!(config.channel.as_deref(), Some("CNOTIFY"));
     assert_eq!(config.tech_pr_channel.as_deref(), Some("GTECHPR"));
+    assert!(config.review_request_channel.is_none());
+    // Config refresh compares the full candidate before requesting a restart.
+    let mut next = config.clone();
+    next.review_request_channel = Some("GTECHPR".into());
+    assert!(next != config);
+    let configured = slack_loaded(
+        "[slack]\nowner=\"U01ABC\"\ntech_pr_channel=\"GTECHPR\"\nreview_request_channel=\"GTECHPR\"\n",
+    ).slack.unwrap();
+    assert_eq!(
+        configured.review_request_channel.as_deref(),
+        Some("GTECHPR")
+    );
+    slack_refused(
+        "[slack]\nowner=\"U01ABC\"\nreview_request_channel=\"U01ABC\"\n",
+        &["review_request_channel"],
+    );
     for value in ["U01ABC", "invalid", ""] {
         slack_refused(
             &format!("[slack]\nowner=\"U01ABC\"\ntech_pr_channel=\"{value}\"\n"),

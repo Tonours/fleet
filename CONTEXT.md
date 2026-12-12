@@ -257,6 +257,8 @@ The database epoch, highest issued sequence and fingerprint of that boundary. A 
 
 **PR verification**. An observation names its mission, repository, PR, tested head, scenario, author and method. The tested comparison commit is historical data. A push leaves past observations readable. It requires fresh checks for the new head. The owner separately approves sharing a capture pair and replacing the verification section. Keeping captures on a separate ref avoids changing the head under test. Each external write has a durable intent and requires readback after an uncertain result.
 
+**Outgoing review request**. The owner confirms an exact Slack audience, message, follow-up scope and verified PR revision. Keep a separate delivery record because the ordinary Slack writer may retry when history is empty. A missing acknowledgement leaves this post uncertain until proven. Only a delivery can activate the scope. Withdrawal is permanent and preserves history. Incoming reviews of colleagues’ PRs remain separate.
+
 ### Surfaces
 
 **Client**:

@@ -1,0 +1,458 @@
+import { useEffect, useRef, useState } from 'react';
+import { cachePrefix, exchange, operationId, stamp } from './dialogue';
+import type { Scope } from './desktop';
+import { visibility, type Pull, type ResultView } from './proofs';
+import { read } from './useProofReceipts';
+
+type Choice = { key: string; id: string };
+type Destination = Choice & {
+  kind: string;
+  name: string;
+  private: boolean;
+  shared: boolean;
+  team: string;
+  workspace: string;
+};
+export type Invitation = {
+  head: string;
+  visibility: string;
+  audience: Destination;
+  message: string;
+  scope: string;
+  scopeVersion: number;
+  passed: number;
+  failed: number;
+  blocked: number;
+  untested: number;
+  outstanding: number;
+  missing: number;
+};
+export type Entry = {
+  id: number;
+  operation: string;
+  proposal: Invitation;
+  state: string;
+  confirmed: number;
+  dispatched?: number;
+  channel?: string;
+  ts?: string;
+  revoked?: number;
+  reason?: string;
+};
+type Reply = {
+  state: string;
+  routes?: Choice[];
+  history?: Entry[];
+  more?: boolean;
+  proposal?: Invitation;
+  preview?: string;
+  request?: Entry;
+};
+type Command = {
+  action: string;
+  operation?: string;
+  target?: string;
+  ts?: string;
+  before?: number;
+  route?: string;
+  text?: string;
+  head?: string;
+  seen?: string;
+  preview?: string;
+};
+export type ReviewAPI = { review: [Pull & Command & { epoch: string }, Reply] };
+type Draft = { text: string; route: string; edit: string };
+type Pending = { operation: string; edit: string };
+type Prepared = { seen?: string; proposal: Invitation; preview: string };
+
+function status(s: string) {
+  const states: Record<string, string> = {
+    absent: 'Aucun reçu pour le moment. Relis la demande avant une nouvelle confirmation.',
+    reserved: 'Demande en préparation. Consulte son état avant de continuer.',
+    unknown: 'Envoi à vérifier. Fleet ne renverra pas le message.',
+    uncertain: 'Délai dépassé. Consulte le reçu avant de continuer.',
+    delivered: 'Message livré dans Slack. La réponse du destinataire reste distincte.',
+    refused: 'Envoi refusé par Slack. Relis la demande avant de réessayer.',
+    cancelled: 'Envoi annulé avant la publication du message.',
+    interrupted: 'La préparation a été interrompue.',
+    deadline: 'Le délai restant était trop court pour envoyer le message.',
+    withdrawn: 'Le suivi a été retiré avant l’envoi.',
+    active: 'Une demande existe déjà. Consulte son état.',
+    changed:
+      'La PR, les vérifications ou la destination ont changé. Recharge le résultat et relis la demande.',
+    paused: 'Envoi suspendu pour cette mission.',
+    invalid:
+      'Utilise une seule ligne sans mention, lien, barre oblique ni barre inversée. Écris « avant et après ».',
+    evidence: 'Publie d’abord les vérifications à jour dans la PR.',
+    mediaUnavailable: 'Impossible de vérifier les captures partagées.',
+    draft: 'La PR est encore en brouillon ou son état est inconnu.',
+    closed: 'Cette PR est fermée.',
+    destination: 'Destination Slack indisponible ou différente. Vérifie le destinataire.',
+    unconfigured: 'Slack n’est pas configuré.',
+    ambiguous: 'Plusieurs missions sont liées à cette PR.',
+    unlinked: 'Aucune mission liée à cette PR.',
+    unavailable: 'Vérification indisponible. Réessaie plus tard.',
+  };
+  return states[s] ?? 'Lecture impossible. Actualise la demande.';
+}
+
+function receiptStatus(row: Entry) {
+  return row.state === 'cancelled' && row.reason
+    ? status(row.state) + ' ' + status(row.reason)
+    : status(row.state);
+}
+
+function Summary({ p }: { p: Invitation }) {
+  const a = p.audience;
+  return (
+    <>
+      <h3>
+        {a.kind === 'dm'
+          ? 'Message privé à ' + a.name
+          : '#' + a.name + (a.private ? ' · privé' : ' · public') + (a.shared ? ' · partagé' : '')}
+      </h3>
+      <small>
+        {a.workspace} · {a.team} · {a.id} · {visibility(p.visibility)} · {p.head}
+      </small>
+      <pre>{p.message}</pre>
+      <p>
+        {p.passed} réussi{p.passed > 1 ? 's' : ''} · {p.failed} en échec · {p.blocked} bloqué
+        {p.blocked > 1 ? 's' : ''} · {p.untested} à vérifier · {p.outstanding >= 13 ? '12+' : p.outstanding} à
+        rejouer · {p.missing} {p.missing > 1 ? 'paires de captures absentes' : 'paire de captures absente'}
+      </p>
+    </>
+  );
+}
+
+export function ReviewRequest({
+  scope,
+  pr,
+  result,
+  disabled,
+}: {
+  scope: Scope;
+  pr: Pull;
+  result?: ResultView;
+  disabled: boolean;
+}) {
+  const prefix = cachePrefix(scope) + 'review:' + pr.repo.toLowerCase() + '#' + pr.number;
+  const draftKey = prefix + ':draft',
+    receiptKey = prefix + ':pending';
+  const [draft, setDraft] = useState<Draft>(() => {
+    const saved = read<Draft>(draftKey);
+    if (typeof saved?.text === 'string' && typeof saved.route === 'string' && typeof saved.edit === 'string')
+      return { ...saved, text: saved.text.replace(/[\r\n]+/g, ' ') };
+    return {
+      text: 'Peux-tu relire cette PR ? Les vérifications sont dans la description.',
+      route: '',
+      edit: operationId(),
+    };
+  });
+  const [pending, remember] = useState<Pending | undefined>(() => read<Pending>(receiptKey));
+  const [open, show] = useState(false),
+    [busy, wait] = useState(false),
+    [quota, warn] = useState(false);
+  const [rows, history] = useState<Entry[]>([]),
+    [more, page] = useState(false);
+  const [routes, choices] = useState<Choice[]>([]);
+  const [prepared, preview] = useState<Prepared>(),
+    [note, notify] = useState('');
+  const [ts, at] = useState(''),
+    [stop, withdraw] = useState(false);
+  const running = useRef(false);
+  const alive = useRef(true);
+  useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+    };
+  }, []);
+  const last = rows[0];
+  const waiting = last?.state === 'unknown' || last?.state === 'reserved';
+  const active = waiting || (last?.state === 'delivered' && !last.revoked);
+  const blocked = busy || scope.disabled;
+  const changed = prepared && (result?.head !== prepared.proposal.head || result?.seen !== prepared.seen);
+  const chosen = routes.find((x) => x.key === draft.route);
+  const body = { head: result?.head, seen: result?.seen, route: draft.route, text: draft.text };
+  function change(update: Partial<Draft>) {
+    const next = { ...draft, ...update, edit: operationId() };
+    setDraft(next);
+    preview(undefined);
+    notify('');
+    try {
+      localStorage.setItem(draftKey, JSON.stringify(next));
+      warn(false);
+    } catch {
+      warn(true);
+    }
+  }
+  function call(cmd: Command) {
+    return exchange(scope, 'review', { ...pr, epoch: scope.board.desktop.feed.cursor.epoch, ...cmd });
+  }
+  function settle(claim: Pending, outcome: string) {
+    if (outcome === 'delivered' && read<Draft>(draftKey)?.edit === claim.edit)
+      localStorage.removeItem(draftKey);
+    if (read<Pending>(receiptKey)?.operation === claim.operation) localStorage.removeItem(receiptKey);
+    remember(undefined);
+  }
+  async function refresh(before?: number) {
+    const r = await call({ action: 'detail', before });
+    if (!alive.current) return;
+    if (r.state !== 'ok') throw Error('detail');
+    if (!before) choices(r.routes ?? []);
+    history((old) => [...(before ? old : []), ...(r.history ?? [])]);
+    page(!!r.more);
+    return r.history;
+  }
+  async function run(cmd: Command) {
+    if (running.current || scope.disabled) return;
+    if (
+      cmd.action === 'check' &&
+      cmd.ts &&
+      (!/^\d{1,12}\.\d{6}$/.test(cmd.ts) || Number(cmd.ts.split('.')[0]) < 1)
+    ) {
+      notify('Indique les secondes et six décimales, par exemple 1234567890.123456.');
+      return;
+    }
+    running.current = true;
+    wait(true);
+    notify('');
+    withdraw(false);
+    let outstanding = pending;
+    let settled = '';
+    try {
+      if (cmd.action === 'detail') {
+        await refresh(cmd.before);
+        if (!alive.current) return;
+        if (!cmd.before && pending) cmd = { action: 'operation', operation: pending.operation };
+        else return;
+      }
+      if (cmd.action === 'confirm') {
+        const claim = { operation: operationId(), edit: draft.edit };
+        try {
+          localStorage.setItem(receiptKey, JSON.stringify(claim));
+        } catch {
+          notify('Impossible de conserver le reçu. Aucun envoi.');
+          return;
+        }
+        remember(claim);
+        outstanding = claim;
+        cmd.operation = claim.operation;
+      }
+      const r = await call(cmd);
+      if (!alive.current) return;
+      if (r.state === 'prepared' && r.proposal && r.preview) {
+        preview({ proposal: r.proposal, preview: r.preview, seen: cmd.seen });
+        return;
+      }
+      preview(undefined);
+      settled = r.request?.revoked
+        ? 'Suivi retiré. ' + status(r.state)
+        : r.request
+          ? receiptStatus(r.request)
+          : status(r.state);
+      notify(settled);
+      if (r.request) {
+        const row = r.request;
+        history((old) => [row, ...old.filter((x) => x.id !== row.id)].sort((a, b) => b.id - a.id));
+      }
+      if (
+        outstanding &&
+        (cmd.operation === outstanding.operation || r.request?.operation === outstanding.operation) &&
+        !['uncertain', 'reserved'].includes(r.state)
+      ) {
+        settle(outstanding, r.state);
+        outstanding = undefined;
+      }
+      if (cmd.action !== 'preview' || r.state === 'active') {
+        const updated = await refresh();
+        // A timeout can race a durable receipt. Hand recovery over to
+        // the stored request only after the history has been read.
+        const row = updated?.find((x) => x.operation === outstanding?.operation);
+        if (outstanding && row && row.state !== 'reserved') {
+          settle(outstanding, row.state);
+          notify(receiptStatus(row));
+        }
+      }
+    } catch (error) {
+      if (!alive.current) return;
+      if (settled) notify(settled + ' Actualisation impossible.');
+      else if (error === 'rejected')
+        notify('Demande refusée. Vérifie les informations et actualise la demande.');
+      else if (cmd.action === 'operation') notify('Lecture du reçu impossible. Réessaie de le consulter.');
+      else if (outstanding && cmd.action === 'confirm')
+        notify('Réponse perdue. Consulte le reçu avant de continuer.');
+      else notify(status('unavailable'));
+    } finally {
+      running.current = false;
+      wait(false);
+    }
+  }
+  const button = (
+    <button
+      aria-expanded={open}
+      disabled={busy}
+      onClick={() => {
+        show(!open);
+        preview(undefined);
+        withdraw(false);
+        if (!open) void run({ action: 'detail' });
+      }}
+    >
+      {open ? 'Masquer la demande' : pending ? 'Retrouver ma demande de review' : 'Demander une review'}
+    </button>
+  );
+  if (!open) return <div className="result-actions">{button}</div>;
+  return (
+    <section className="review-request" aria-label="Première demande de review">
+      <div className="result-actions">
+        {button}
+        <button disabled={blocked} onClick={() => run({ action: 'detail' })}>
+          Actualiser la demande
+        </button>
+      </div>
+      <p role="status">
+        {busy ? 'Vérification en cours…' : active && note === status(last.state) ? '' : note}
+      </p>
+      {pending && (
+        <button disabled={blocked} onClick={() => run({ action: 'operation', operation: pending.operation })}>
+          Consulter le reçu
+        </button>
+      )}
+      {last && active && (
+        <>
+          <Summary p={last.proposal} />
+          <strong>{status(last.state)}</strong>
+          <p>
+            {last.revoked
+              ? 'Suivi retiré'
+              : last.state === 'delivered'
+                ? last.proposal.scope
+                : 'Le suivi attend une preuve de livraison.'}
+          </p>
+          {last.state === 'unknown' && (
+            <>
+              <label>
+                Horodatage Slack du message, si tu le connais
+                <input value={ts} placeholder="1234567890.123456" onChange={(e) => at(e.target.value)} />
+              </label>
+              <div className="result-actions">
+                <button
+                  disabled={blocked}
+                  onClick={() => run({ action: 'check', target: last.operation, ts: ts.trim() || undefined })}
+                >
+                  Vérifier dans Slack
+                </button>
+              </div>
+            </>
+          )}
+          {last.state === 'reserved' && <small>Actualise la demande pour consulter la livraison.</small>}
+          {!last.revoked &&
+            (stop ? (
+              <>
+                <p>Un message déjà parti peut encore arriver. Le suivi sera arrêté définitivement.</p>
+                <div className="result-actions">
+                  <button onClick={() => withdraw(false)}>Conserver</button>
+                  <button
+                    disabled={blocked}
+                    onClick={() =>
+                      run({ action: 'revoke', operation: operationId(), target: last.operation })
+                    }
+                  >
+                    Confirmer le retrait
+                  </button>
+                </div>
+              </>
+            ) : (
+              <button disabled={blocked} onClick={() => withdraw(true)}>
+                Retirer le suivi
+              </button>
+            ))}
+        </>
+      )}
+      {!active &&
+        !pending &&
+        (!routes.length ? (
+          <p>Aucune destination Slack configurée ou disponible.</p>
+        ) : prepared ? (
+          <>
+            <Summary p={prepared.proposal} />
+            <p>Vérifie que cette audience a accès au dépôt et peut voir ces informations.</p>
+            <h3>Suivi autorisé après livraison</h3>
+            <p>{prepared.proposal.scope}</p>
+            {changed && <p>{status('changed')}</p>}
+            <div className="result-actions">
+              <button disabled={busy} onClick={() => preview(undefined)}>
+                Modifier la demande
+              </button>
+              <button
+                disabled={disabled || blocked || !!changed || !result}
+                onClick={() => run({ action: 'confirm', ...body, preview: prepared.preview })}
+              >
+                Confirmer l’envoi dans Slack
+              </button>
+            </div>
+          </>
+        ) : (
+          <>
+            <label>
+              Destinataire Slack
+              <select
+                disabled={busy}
+                value={chosen?.key ?? ''}
+                onChange={(e) => change({ route: e.target.value })}
+              >
+                <option value="">Choisir un collègue ou un canal</option>
+                {routes.map((x) => (
+                  <option value={x.key} key={x.key}>
+                    {x.key === 'channel' ? 'Canal du chantier' : x.key.slice(3) + ' · message privé'} · {x.id}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              Message de review
+              <input disabled={busy} value={draft.text} onChange={(e) => change({ text: e.target.value })} />
+            </label>
+            <small>
+              Une ligne de 1 200 octets maximum, sans barre oblique ni barre inversée. Écris par exemple «
+              avant et après ». Évite les mentions et les liens. Fleet ajoute les deux liens GitHub.
+            </small>
+            {quota && <p>Brouillon non sauvegardé sur ce poste.</p>}
+            <div className="result-actions">
+              <button
+                disabled={disabled || blocked || !result || !chosen || !draft.text.trim()}
+                onClick={() => run({ action: 'preview', ...body })}
+              >
+                Relire la demande
+              </button>
+            </div>
+          </>
+        ))}
+      {rows.length > 0 && (
+        <details>
+          <summary>Historique des demandes</summary>
+          {rows.map((x) => (
+            <details key={x.operation}>
+              <summary>
+                {stamp(x.confirmed)} · {x.proposal.audience.name} · {x.proposal.head.slice(0, 8)} ·{' '}
+                {x.revoked ? 'Suivi retiré · ' : ''}
+                {receiptStatus(x)}
+              </summary>
+              <Summary p={x.proposal} />
+              <small>
+                {x.channel} {x.ts} · {x.operation}
+              </small>
+              <p>{x.proposal.scope}</p>
+            </details>
+          ))}
+          {more && (
+            <button disabled={blocked} onClick={() => run({ action: 'detail', before: rows.at(-1)?.id })}>
+              Demandes plus anciennes
+            </button>
+          )}
+        </details>
+      )}
+    </section>
+  );
+}

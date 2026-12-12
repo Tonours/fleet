@@ -4411,3 +4411,7 @@ fn desktop_reopened_ticket_uses_a_fresh_verification_branch_and_grant() {
 
 #[path = "common/proofs.rs"]
 mod proofs;
+
+#[allow(dead_code)]
+#[path = "slack/support.rs"]
+mod slack_support;

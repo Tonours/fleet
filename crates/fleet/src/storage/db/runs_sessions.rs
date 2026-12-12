@@ -19,6 +19,8 @@ impl Storage {
     pub fn begin_run(&self, pid: i64) -> Result<(RunRecord, Option<RunRecord>), StorageError> {
         self.with("begin run", |conn| {
             transaction(conn, true, || {
+                // No pre-dispatch task from a prior run can still own this claim.
+                conn.execute("UPDATE review_requests SET state='cancelled',reason='interrupted' WHERE state='reserved'", [])?;
                 execute(
                     conn,
                     "UPDATE daemon_runs SET ended_at = ?, clean = 0, reason = 'crashed' WHERE ended_at IS NULL",

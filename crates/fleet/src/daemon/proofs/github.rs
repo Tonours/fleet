@@ -7,6 +7,9 @@ use base64::prelude::*;
 
 #[derive(Clone, PartialEq, Eq)]
 pub(super) struct Remote {
+    pub repository: Option<String>,
+    pub pull: Option<String>,
+    pub draft: Option<bool>,
     pub head: String,
     pub base: String,
     pub branch: String,
@@ -18,8 +21,8 @@ pub(super) struct Remote {
 
 const READ: &str = "query Evidence($owner:String!,$name:String!,$number:Int!) {
     viewer { login } repository(owner:$owner,name:$name) {
-        nameWithOwner visibility pullRequest(number:$number) {
-            number state body headRefOid baseRefOid headRefName
+        id nameWithOwner visibility pullRequest(number:$number) {
+            id isDraft number state body headRefOid baseRefOid headRefName
             headRepository { nameWithOwner } author { login }
         }
     }
@@ -83,6 +86,9 @@ impl Proofs {
             return None;
         }
         Some(Remote {
+            repository: repo["id"].as_str().map(str::to_owned),
+            pull: pr["id"].as_str().map(str::to_owned),
+            draft: pr["isDraft"].as_bool(),
             head: head.into(),
             base: base.into(),
             branch: pr["headRefName"].as_str()?.into(),

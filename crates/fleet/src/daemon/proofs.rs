@@ -3,6 +3,7 @@
 mod github;
 mod media;
 mod publication;
+mod review_request;
 
 use super::asks::Asks;
 use super::socket::{CallError, CallResult};
@@ -71,6 +72,7 @@ pub struct Proofs {
     threads: Rc<Threads>,
     asks: Rc<Asks>,
     gh: Option<String>,
+    confirming: std::cell::RefCell<std::collections::HashSet<String>>,
     publishing: std::cell::RefCell<std::collections::HashSet<String>>,
 }
 
@@ -98,6 +100,7 @@ impl Proofs {
             threads,
             asks,
             gh,
+            confirming: Default::default(),
             publishing: Default::default(),
         }
     }
@@ -151,14 +154,14 @@ impl Proofs {
             .ok_or_else(|| CallError::refused("only a managed worker reports checks"))
     }
 
-    fn links(&self, r: &Request) -> CallResult<Vec<(String, String)>> {
+    fn links(&self, repo_name: &str, number: i64) -> CallResult<Vec<(String, String)>> {
         Ok(self
             .db
-            .proof_links(r.number)?
+            .proof_links(number)?
             .into_iter()
             .filter_map(|(issue, thread, url)| {
                 let (n, repo) = pr_ref(&url)?;
-                (n == r.number && repo? == r.repo).then_some((issue, thread))
+                (n == number && repo? == repo_name).then_some((issue, thread))
             })
             .collect())
     }
@@ -218,7 +221,7 @@ impl Proofs {
                 return Ok(state("paused"));
             }
             let workers = self.implementations(&w.issue, &w.grant)?;
-            let linked = self.links(&r)?;
+            let linked = self.links(&r.repo, r.number)?;
             if !workers
                 .iter()
                 .any(|t| linked.iter().any(|(_, id)| id == &t.id))
@@ -232,7 +235,7 @@ impl Proofs {
                 }
             }
         }
-        let links = self.links(&r)?;
+        let links = self.links(&r.repo, r.number)?;
         let Some((issue, _)) = links.first() else {
             return Ok(state(if session.is_some() {
                 "waiting"
@@ -264,7 +267,7 @@ impl Proofs {
         }
         if let (Some(s), Some(w)) = (session, &worker) {
             let now = self.worker(s)?;
-            let links = self.links(&r)?;
+            let links = self.links(&r.repo, r.number)?;
             if now.thread != w.thread
                 || now.grant != w.grant
                 || self.threads.mission_held(&w.thread)?

@@ -260,6 +260,7 @@ impl SlackApi {
             method,
             "application/json; charset=utf-8",
             &body.to_string(),
+            COMMAND_TIMEOUT_MS,
         )
         .await
     }
@@ -269,6 +270,17 @@ impl SlackApi {
         token: &str,
         method: &str,
         params: &Value,
+    ) -> Result<Value, SlackError> {
+        self.form_with_limit(token, method, params, COMMAND_TIMEOUT_MS)
+            .await
+    }
+
+    pub(super) async fn form_with_limit(
+        &self,
+        token: &str,
+        method: &str,
+        params: &Value,
+        limit: u64,
     ) -> Result<Value, SlackError> {
         let fields = params.as_object().ok_or_else(transient)?;
         let body = fields
@@ -282,8 +294,31 @@ impl SlackApi {
             })
             .collect::<Vec<_>>()
             .join("&");
-        self.send(token, method, "application/x-www-form-urlencoded", &body)
-            .await
+        self.send(
+            token,
+            method,
+            "application/x-www-form-urlencoded",
+            &body,
+            limit,
+        )
+        .await
+    }
+
+    pub(super) async fn json_with_limit(
+        &self,
+        token: &str,
+        method: &str,
+        body: &Value,
+        limit: u64,
+    ) -> Result<Value, SlackError> {
+        self.send(
+            token,
+            method,
+            "application/json; charset=utf-8",
+            &body.to_string(),
+            limit,
+        )
+        .await
     }
 
     async fn send(
@@ -292,6 +327,7 @@ impl SlackApi {
         method: &str,
         content_type: &str,
         body: &str,
+        limit: u64,
     ) -> Result<Value, SlackError> {
         if !METHOD.is_match(method) {
             return Err(SlackError::Other("invalid_method".to_string()));
@@ -308,7 +344,7 @@ impl SlackApi {
             "--silent",
             "--show-error",
             "--max-time",
-            "30",
+            &limit.div_ceil(1000).min(30).to_string(),
             "--config",
             "-",
             "--write-out",
@@ -320,7 +356,7 @@ impl SlackApi {
         let output = read_command(
             &self.curl,
             &args,
-            COMMAND_TIMEOUT_MS,
+            limit,
             Some(&ReadCommandOptions {
                 health: self.health.clone(),
                 cwd: None,

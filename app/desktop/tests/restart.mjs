@@ -137,6 +137,10 @@ async function exchange(restarted) {
     for (const name of ['desktop-proof', 'desktop-proof-file'])
       assert.equal(manifest[name], 'owner-terminal');
     const proof = { repo: 'demo/api', number: 7, epoch };
+    assert.equal(manifest['desktop-review'], 'owner-terminal');
+    const invitations = await rpc('desktop-review', { ...proof, action: 'detail' });
+    assert.deepEqual(invitations.routes, []);
+    assert.deepEqual(invitations.history, []);
     const detail = await rpc('desktop-proof', { ...proof, action: 'detail' });
     assert.equal(detail.state, 'ok');
     if (!restarted) {

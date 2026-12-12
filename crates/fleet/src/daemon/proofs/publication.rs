@@ -8,11 +8,11 @@ const START: &str = "<!-- fleet:proofs:start -->";
 const END: &str = "<!-- fleet:proofs:end -->";
 const PREFIX: &str = "<!-- fleet:proofs:";
 
-fn canonical(s: &str) -> String {
+pub(super) fn canonical(s: &str) -> String {
     s.replace("\r\n", "\n")
 }
 
-fn region(s: &str) -> Option<&str> {
+pub(super) fn region(s: &str) -> Option<&str> {
     if s.matches(PREFIX).count() != 2 {
         return None;
     }
@@ -43,13 +43,16 @@ fn replace(body: &str, prior: Option<&str>, block: &str) -> Option<String> {
 
 // Free text stays local if it looks like a path, address or credential.
 // The owner also sees the exact section and each image before sharing.
-fn public_text(s: &str) -> Option<String> {
+pub(super) fn shareable(s: &str) -> bool {
     static PRIVATE: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(
         r"(?i)(?:[a-z]+://|[a-z]:\\|(?:^|[\s\p{P}])(?:~|\.\.?)?/(?:[^ /]+/|users/|home/|tmp/|var/)|@|password|passwd|authorization|cookie|secret|bearer\s|api[_-]?key|token\s*[=:]|gh[pousr]_|github_pat_|lin_api_|-----BEGIN|[A-Za-z0-9_=-]{64,})"
     ).unwrap()
     });
-    if PRIVATE.is_match(s) {
+    !PRIVATE.is_match(s)
+}
+fn public_text(s: &str) -> Option<String> {
+    if !shareable(s) {
         return None;
     }
     let mut out = String::new();
@@ -62,7 +65,7 @@ fn public_text(s: &str) -> Option<String> {
     Some(out)
 }
 
-fn markdown(v: &View, shared: &HashSet<i64>, repeat: &[Scenario]) -> Option<String> {
+pub(super) fn markdown(v: &View, shared: &HashSet<i64>, repeat: &[Scenario]) -> Option<String> {
     let mut block = format!(
         "{START}\n## Vérifications\n\nRévision \x60{}\x60\n",
         v.remote.head
@@ -133,7 +136,7 @@ fn markdown(v: &View, shared: &HashSet<i64>, repeat: &[Scenario]) -> Option<Stri
 }
 
 impl Proofs {
-    async fn verified_images(&self, v: &View) -> Option<HashSet<i64>> {
+    pub(super) async fn verified_images(&self, v: &View) -> Option<HashSet<i64>> {
         let mut files = Vec::new();
         let mut verified = HashSet::new();
         for p in &v.current {

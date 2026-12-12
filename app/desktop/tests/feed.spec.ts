@@ -2015,3 +2015,260 @@ test(
     expect(peer.flags.correct).toBe(1);
   },
 );
+
+async function invitation(page: Page) {
+  const rig = await result(page);
+  const { dialog } = rig;
+  const panel = dialog.getByRole('region', { name: 'Première demande de review' });
+  await dialog.getByText('Demander une review').click();
+  await panel.getByLabel('Destinataire Slack').selectOption('dm:lea');
+  await panel.getByLabel('Message de review').fill('Peux-tu vérifier les droits ?');
+  await panel.getByText('Relire la demande').click();
+  await expect(panel.getByText('Message privé à Léa Martin')).toBeVisible();
+  return { ...rig, panel, send: panel.getByText('Confirmer l’envoi dans Slack') };
+}
+
+test(
+  'R12 · edit the Slack audience and draft, refuse stale consent, then confirm a fresh revision once',
+  { tag: '@flow' },
+  async ({ page }) => {
+    const { dialog, panel, send, peer, entry } = await invitation(page);
+    await panel.getByText('Modifier la demande').click();
+    await panel.getByLabel('Destinataire Slack').selectOption('channel');
+    await expect(panel).toContainText('sans barre oblique ni barre inversée');
+    await expect(panel).toContainText('avant et après');
+    await panel.getByLabel('Message de review').fill('Merci de relire la fiche.');
+    await page.keyboard.press('Escape');
+    await entry.click();
+    await dialog.getByText('Demander une review').click();
+    await expect(panel.getByLabel('Message de review')).toHaveValue('Merci de relire la fiche.');
+    await panel.getByText('Relire la demande').click();
+    await expect(panel.getByText('#équipe-contacts · privé')).toBeVisible();
+    await expect(panel).toContainText(/[0-9a-f]{40}/);
+    await expect(panel.locator('pre')).toContainText('Merci de relire la fiche.');
+    await expect(panel.locator('pre')).toContainText('/pull/42#v%C3%A9rifications');
+    expect(peer.sending.posts).toBe(0);
+    peer.push();
+    await send.click();
+    await expect(panel.getByRole('status')).toContainText('ont changé');
+    expect(peer.sending.posts).toBe(0);
+    await dialog.getByText('Recharger le résultat').click();
+    await expect(dialog.getByText(/Aucun scénario vérifié/)).toBeVisible();
+    await panel.getByText('Relire la demande').click();
+    await expect(panel.getByRole('status')).toContainText('Publie');
+    await dialog.getByText('Rejouer ce scénario').first().click();
+    await dialog.getByLabel('Comportement observé').fill('Lecture seule vérifiée.');
+    await dialog.getByText('Enregistrer mon observation').click();
+    await dialog.getByText('Préparer la section Vérifications').click();
+    await dialog.getByText('Publier sur la PR').click();
+    await dialog.getByText('Demander une review').click();
+    await panel.getByText('Relire la demande').click();
+    peer.sending.lost = true;
+    await send.dblclick();
+    await expect(panel.getByRole('status')).toContainText('Réponse perdue');
+    await page.keyboard.press('Escape');
+    await entry.click();
+    await dialog.getByText('Retrouver ma demande de review').click();
+    await expect(panel.locator('strong')).toContainText('Message livré dans Slack');
+    expect(peer.sending.posts).toBe(1);
+  },
+);
+
+test(
+  'R12 · delivery stays uncertain through withdrawal and GitHub outage',
+  { tag: '@flow' },
+  async ({ page }) => {
+    const { dialog, panel, send, peer, entry } = await invitation(page);
+    peer.sending.unknown = true;
+    await send.click();
+    await expect(panel.locator('strong')).toContainText('Envoi à vérifier');
+    await panel.getByText('Vérifier dans Slack').click();
+    await expect(send).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    peer.flags.offline = true;
+    await entry.click();
+    await dialog.getByText('Demander une review').click();
+    await panel.getByText('Retirer le suivi').click();
+    await panel.getByText('Confirmer le retrait').click();
+    await expect(panel.getByRole('status')).toContainText('Suivi retiré');
+    peer.sending.unknown = false;
+    await panel.getByText('Vérifier dans Slack').click();
+    await expect(panel.getByRole('status')).toContainText('Suivi retiré. Message livré');
+    await expect(panel.getByText('Relire la demande')).toBeDisabled();
+    expect(peer.sending.posts).toBe(1);
+  },
+);
+
+test('R12 · refused message needs another preview and confirmation', { tag: '@flow' }, async ({ page }) => {
+  const { panel, send, peer } = await invitation(page);
+  peer.sending.refused = true;
+  await send.click();
+  await expect(panel.getByRole('status')).toContainText('refusé');
+  await expect(send).toHaveCount(0);
+  peer.sending.refused = false;
+  await panel.getByText('Relire la demande').click();
+  expect(peer.sending.posts).toBe(1);
+  await send.click();
+  await expect(panel.locator('strong')).toContainText('Message livré');
+  expect(peer.sending.posts).toBe(2);
+});
+
+test(
+  'R12 · L5 daemon keeps results and corrections without Slack request controls',
+  { tag: '@flow' },
+  async ({ page }) => {
+    await open(
+      page,
+      (board) => {
+        board.desktop.reviewRequest = false;
+      },
+      true,
+      true,
+    );
+    await page.keyboard.press('p');
+    await page.getByText('Affiner les droits').click();
+    await page.getByRole('button', { name: 'Voir le résultat' }).click();
+    await expect(page.getByText('Demander une correction')).toBeVisible();
+    await expect(page.getByText('Demander une review')).toHaveCount(0);
+  },
+);
+test(
+  'R12 · a detached confirmation preserves a newer pending receipt',
+  { tag: '@flow' },
+  async ({ page }) => {
+    const { send, holdRequest, dialog, entry } = await invitation(page);
+    const old = holdRequest('review');
+    await send.click();
+    await expect.poll(old.waiting).toBe(true);
+    await page.keyboard.press('Escape');
+    await expect(dialog).toHaveCount(0);
+    const key = await page.evaluate(() => {
+      const key = Object.keys(localStorage).find((k) => k.includes(':review:') && k.endsWith(':pending'))!;
+      localStorage.setItem(key, JSON.stringify({ operation: 'newer', edit: 'next' }));
+      return key;
+    });
+    old.release({ state: 'changed' });
+    await entry.click();
+    await expect(dialog.getByText('Retrouver ma demande de review')).toBeVisible();
+    expect(await page.evaluate((k) => JSON.parse(localStorage.getItem(k)!).operation, key)).toBe('newer');
+  },
+);
+
+test(
+  'R12 · an invalid Slack timestamp leaves the pending delivery available',
+  { tag: '@flow' },
+  async ({ page }) => {
+    const { send, panel, peer } = await invitation(page);
+    peer.sending.unknown = true;
+    await send.click();
+    await panel.getByLabel(/Horodatage Slack/).fill('123.4');
+    await panel.getByText('Vérifier dans Slack').click();
+    await expect(panel.getByRole('status')).toContainText('six décimales');
+    await expect(panel.locator('strong')).toContainText('Envoi à vérifier');
+    await panel.getByLabel(/Horodatage Slack/).fill('123.456789');
+    peer.sending.unknown = false;
+    await panel.getByText('Vérifier dans Slack').click();
+    await expect(panel.locator('strong')).toContainText('Message livré dans Slack');
+    expect(peer.sending.posts).toBe(1);
+  },
+);
+
+test(
+  'R12 · without space for the receipt the review never leaves Desktop',
+  { tag: '@flow' },
+  async ({ page }) => {
+    const { panel, send, peer } = await invitation(page);
+    await page.evaluate(() => {
+      const original = Storage.prototype.setItem;
+      Storage.prototype.setItem = function (key, value) {
+        if (key.includes(':review:') && key.endsWith(':pending'))
+          throw new DOMException('Full', 'QuotaExceededError');
+        original.call(this, key, value);
+      };
+    });
+    await send.focus();
+    await page.keyboard.press('Enter');
+    await expect(panel.getByRole('status')).toContainText('Aucun envoi');
+    expect(peer.sending.posts).toBe(0);
+  },
+);
+
+test(
+  'R12 · a new observation invalidates a prepared message on the same commit',
+  { tag: '@flow' },
+  async ({ page }) => {
+    const { send, dialog, panel, peer } = await invitation(page);
+    peer.flags.shared++;
+    await dialog.getByText('Recharger le résultat').click();
+    await expect(send).toBeDisabled();
+    await expect(panel.getByText(/ont changé/)).toBeVisible();
+    expect(peer.sending.posts).toBe(0);
+  },
+);
+
+test(
+  'R12 · the durable request takes over after a timeout and withdrawal needs no extra lookup',
+  { tag: '@flow' },
+  async ({ page }) => {
+    const { send, panel, peer } = await invitation(page);
+    peer.sending.unknown = true;
+    peer.sending.uncertain = true;
+    await send.click();
+    await expect(panel.locator('strong')).toContainText('Envoi à vérifier');
+    await expect(panel.getByText('Consulter le reçu')).toHaveCount(0);
+    peer.sending.unknown = false;
+    await panel.getByText('Vérifier dans Slack').click();
+    await panel.getByText('Retirer le suivi').click();
+    await panel.getByText('Confirmer le retrait').click();
+    await expect(panel.getByText('Relire la demande')).toBeEnabled();
+    expect(peer.sending.posts).toBe(1);
+  },
+);
+
+test(
+  'R12 · a receipt read failure keeps the key and describes the failed read',
+  { tag: '@flow' },
+  async ({ page }) => {
+    const { dialog, panel, send, peer, entry } = await invitation(page);
+    peer.sending.lost = true;
+    await send.click();
+    const status = panel.getByRole('status');
+    await expect(status).toContainText('Réponse perdue');
+    peer.sending.readError = true;
+    const receipt = panel.getByText('Consulter le reçu');
+    await receipt.click();
+    await expect(status).toContainText('Lecture du reçu impossible');
+    await expect(send).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    await entry.click();
+    await dialog.getByText('Retrouver ma demande de review').click();
+    await expect(status).toContainText('Lecture du reçu impossible');
+    peer.sending.readError = false;
+    await receipt.click();
+    await expect(receipt).toHaveCount(0);
+    await expect(panel.locator('strong')).toContainText('Message livré dans Slack');
+    expect(peer.sending.posts).toBe(1);
+  },
+);
+
+test(
+  'R12 · a restored multiline draft previews the same single line in the original conversation',
+  { tag: '@flow' },
+  async ({ page }) => {
+    const { dialog, panel, entry, peer } = await invitation(page);
+    await page.keyboard.press('Escape');
+    await expect(dialog).toHaveCount(0);
+    await page.evaluate(() => {
+      const key = Object.keys(localStorage).find((k) => k.includes(':review:') && k.endsWith(':draft'))!;
+      const draft = JSON.parse(localStorage.getItem(key)!);
+      localStorage.setItem(key, JSON.stringify({ ...draft, text: 'Avant\r\net\naprès' }));
+    });
+    await entry.click();
+    await dialog.getByText('Demander une review').click();
+    await expect(panel.getByLabel('Message de review')).toHaveValue('Avant et après');
+    await expect(panel.getByLabel('Destinataire Slack')).toHaveValue('dm:lea');
+    await panel.getByText('Relire la demande').click();
+    await expect(panel.locator('pre')).toHaveText(/^Avant et après\nhttps:/);
+    expect(peer.sending.posts).toBe(0);
+  },
+);

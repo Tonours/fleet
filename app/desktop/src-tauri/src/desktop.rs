@@ -13,6 +13,8 @@ pub struct Desktop {
     pub planning: bool,
     #[serde(default)]
     pub proofs: bool,
+    #[serde(default)]
+    pub review_request: bool,
     pub version: u32,
     pub feed: Feed,
     pub history: History,

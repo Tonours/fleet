@@ -38,6 +38,24 @@ async fn main() -> ExitCode {
                 };
                 let view = serde_json::to_value(result).unwrap();
                 assert_eq!(view["current"].as_array().unwrap().len(), 3);
+                assert!(d.review_request);
+                let Reply::Review(choices) = exchange(
+                    target,
+                    proof("review", serde_json::json!({"action":"detail"})),
+                )
+                .await
+                .expect("audience") else {
+                    panic!("missing review")
+                };
+                assert_eq!(
+                    serde_json::to_value(choices).unwrap()["routes"][0]["key"],
+                    "dm:lea"
+                );
+                let Reply::Review(preview)=exchange(target,proof("review",serde_json::json!({"action":"preview","route":"dm:lea","text":"Peux-tu relire ?","head":view["head"],"seen":view["seen"]}))).await.expect("preview") else {panic!("missing preview")};
+                assert_eq!(
+                    serde_json::to_value(preview).unwrap()["proposal"]["audience"]["id"],
+                    "ULEA"
+                );
                 let digest = &view["current"][0]["images"][0]["digest"];
                 let Reply::ProofFile(chunk)=exchange(target,proof("proof-file",serde_json::json!({"action":"file","proof":1,"side":"before","offset":0,"digest":digest}))).await.expect("chunk") else {panic!("missing file")};
                 let file = serde_json::to_value(chunk).unwrap();

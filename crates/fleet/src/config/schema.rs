@@ -276,6 +276,8 @@ pub struct SlackConfig {
     /// Channel whose human PR announcements Fleet reads; it posts there only the reply
     /// telling a reviewer their feedback is fixed.
     pub tech_pr_channel: Option<String>,
+    /// Optional destination for owner-confirmed first review requests.
+    pub review_request_channel: Option<String>,
     /// `[slack.users]`: GitHub login, lowercased, to Slack user id.
     pub users: BTreeMap<String, String>,
     /// Tell a reviewer on Slack once the fix of their feedback is pushed and resolved.
@@ -318,6 +320,7 @@ impl Default for SlackConfig {
             owner: String::new(),
             channel: None,
             tech_pr_channel: None,
+            review_request_channel: None,
             users: BTreeMap::new(),
             fixed_notice: true,
             fixed_notice_text: FIXED_NOTICE_TEXT.to_string(),
@@ -2297,7 +2300,7 @@ fn slack_config(ctx: &mut Ctx, value: Option<&Value>) -> Option<SlackConfig> {
             }
         }),
     };
-    let tech_pr_channel = optional(ctx, map, "tech_pr_channel", |ctx, value| {
+    let read_channel = |ctx: &mut Ctx, value: Option<&Value>| {
         let text = string(ctx, value)?;
         if is_slack_channel(text) {
             Some(text.to_string())
@@ -2305,7 +2308,9 @@ fn slack_config(ctx: &mut Ctx, value: Option<&Value>) -> Option<SlackConfig> {
             ctx.issue("must match [CG][A-Z0-9]{2,20}");
             None
         }
-    });
+    };
+    let tech_pr_channel = optional(ctx, map, "tech_pr_channel", read_channel);
+    let review_request_channel = optional(ctx, map, "review_request_channel", read_channel);
     let users = optional(ctx, map, "users", slack_users);
     let fixed_notice = optional(ctx, map, "fixed_notice", boolean);
     let fixed_notice_text = match map.get("fixed_notice_text") {
@@ -2393,6 +2398,7 @@ fn slack_config(ctx: &mut Ctx, value: Option<&Value>) -> Option<SlackConfig> {
             "owner",
             "channel",
             "tech_pr_channel",
+            "review_request_channel",
             "users",
             "fixed_notice",
             "fixed_notice_text",
@@ -2417,6 +2423,11 @@ fn slack_config(ctx: &mut Ctx, value: Option<&Value>) -> Option<SlackConfig> {
         channel: channel?,
         tech_pr_channel: if map.contains_key("tech_pr_channel") {
             Some(tech_pr_channel?)
+        } else {
+            None
+        },
+        review_request_channel: if map.contains_key("review_request_channel") {
+            Some(review_request_channel?)
         } else {
             None
         },

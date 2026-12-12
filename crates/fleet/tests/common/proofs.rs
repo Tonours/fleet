@@ -65,7 +65,7 @@ async fn setup() -> (Fake, Rc<Linear>, Env, Rc<Proofs>) {
     write(
         &f,
         &json!({
-            "number":7,"url":"https://github.com/Acme/App/pull/7","state":"OPEN",
+            "id":"pr-7","number":7,"url":"https://github.com/Acme/App/pull/7","state":"OPEN",
             "author":{"login":"owner"},"isCrossRepository":false,"reviewDecision":null,
             "isDraft":false,"statusCheckRollup":[],"reviews":[],
             "headRepository":{"nameWithOwner":"Acme/App"},"headRefName":params["branch"],
@@ -727,3 +727,6 @@ fn an_unobserved_patch_needs_live_reconciliation_and_a_new_owner_preview() {
         assert!(read(&f)["body"].as_str().unwrap().starts_with("A note\n"));
     })
 }
+
+#[path = "outgoing.rs"]
+mod outgoing;

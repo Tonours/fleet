@@ -246,6 +246,7 @@ export function dialogue(now = Date.now()) {
   const index = new Map<string, string>();
   function handle(q: PrivateRequest) {
     if (state.refuse) return 'refused';
+    if (q.review) return proofs.review(q.review);
     if (q.proof || q['proof-file']) return proofs.handle(q);
     if (q.ticket || q.plan) return planning.handle(q.ticket ?? q.plan!);
     if (q.decision || q.answer) return decisions.handle(q);
@@ -450,6 +451,7 @@ function decisionPeer() {
     board.desktop.decisions = true;
     board.desktop.planning = true;
     board.desktop.proofs = true;
+    board.desktop.reviewRequest = true;
     const answered = new Set([...receipts.values()].map((r) => r.id));
     const page = board.needsYou.questions;
     const ids =
@@ -744,6 +746,84 @@ function proofPeer() {
   ];
   let count = 3;
   const seen = () => head + '-' + count + '-' + flags.shared;
+  let published = seen();
+  const invitations: import('../src/ReviewRequest').Entry[] = [];
+  const sending = {
+    readError: false,
+    uncertain: false,
+    lost: false,
+    unknown: false,
+    refused: false,
+    posts: 0,
+  };
+  function review(q: API['review'][0]) {
+    const base = { version: 1, state: 'ok' };
+    const routes = [
+      { key: 'dm:lea', id: 'ULEA' },
+      { key: 'channel', id: 'CTEAM' },
+    ];
+    if (q.action === 'detail') return { ...base, history: invitations, routes };
+    if (q.action === 'operation' && sending.readError) return 'timeout';
+    const old = invitations.find((x) => x.operation === (q.target ?? q.operation));
+    if (old) {
+      if (q.action === 'revoke') old.revoked = Date.now();
+      if (q.action === 'check' && old.state === 'unknown' && !sending.unknown) {
+        old.state = 'delivered';
+        old.ts = '123.456789';
+      }
+      return { ...base, state: old.state, request: old };
+    }
+    if (q.action === 'operation') return { ...base, state: 'absent' };
+    if (invitations.some((x) => x.state === 'unknown' || (x.state === 'delivered' && !x.revoked)))
+      return { ...base, state: 'active' };
+    if (q.head !== head || q.seen !== seen()) return { ...base, state: 'changed' };
+    if (published !== seen() || publication?.state === 'unknown') return { ...base, state: 'evidence' };
+    const dm = q.route === 'dm:lea';
+    const url = 'https://github.com/' + q.repo + '/pull/' + q.number;
+    const proposal = {
+      head,
+      visibility: 'PRIVATE',
+      message: q.text + '\n' + url + '\nVérifications dans la PR · ' + url + '#v%C3%A9rifications',
+      audience: {
+        ...routes[dm ? 0 : 1],
+        name: dm ? 'Léa Martin' : 'équipe-contacts',
+        kind: dm ? 'dm' : 'channel',
+        shared: false,
+        private: true,
+        workspace: 'Atelier',
+        team: 'TTEST',
+      },
+      scopeVersion: 1,
+      scope:
+        'Sur cette PR, Fleet pourra traiter les retours techniques, relancer les vérifications, répondre et solliciter de nouveau cette même audience après validation des contrôles. Les choix produit te reviennent. Aucun accord, fusion ou déploiement. Tu peux arrêter le suivi à tout moment.',
+      passed: current.filter((p) => p.check.result === 'passed').length,
+      blocked: current.filter((p) => p.check.result === 'blocked').length,
+      failed: 0,
+      untested: 0,
+      outstanding: 0,
+      missing: current.filter((p) => p.check.kind === 'ui' && !p.shared).length,
+    };
+    const preview = JSON.stringify([seen(), proposal, invitations.length]);
+    if (q.action === 'preview') return { ...base, state: 'prepared', proposal, preview };
+    if (q.action !== 'confirm' || preview !== q.preview) return { ...base, state: 'changed' };
+    sending.posts++;
+    const entry = {
+      id: invitations.length + 1,
+      operation: q.operation!,
+      proposal,
+      state: sending.refused ? 'refused' : sending.unknown ? 'unknown' : 'delivered',
+      confirmed: Date.now(),
+      channel: dm ? 'DTEST' : 'CTEAM',
+      ts: sending.refused || sending.unknown ? undefined : '123.456789',
+    };
+    invitations.unshift(entry);
+    if (sending.uncertain) return { ...base, state: 'uncertain' };
+    if (sending.lost) {
+      sending.lost = false;
+      return 'timeout';
+    }
+    return { ...base, state: entry.state, request: entry };
+  }
   function push() {
     history.unshift(...current);
     current = [];
@@ -840,6 +920,7 @@ function proofPeer() {
         return { ...base, ...publication, action: 'publish' };
       }
       publication = undefined;
+      published = seen();
     }
     if (q.action === 'share') {
       flags.shared++;
@@ -862,5 +943,5 @@ function proofPeer() {
     }
     return result;
   }
-  return { handle, flags, push };
+  return { handle, flags, push, review, sending };
 }

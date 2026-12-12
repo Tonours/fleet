@@ -140,7 +140,7 @@ fn gone() -> Loaded {
     Loaded::ended(gone_message())
 }
 
-fn scope_missing(code: &str) -> bool {
+pub(super) fn scope_missing(code: &str) -> bool {
     code.starts_with("missing_scope") || code == "not_allowed_token_type"
 }
 

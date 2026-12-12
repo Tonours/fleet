@@ -36,7 +36,7 @@ const phases: Record<string, string> = {
   starting: 'Préparation de la reprise du travail.',
   working: 'Traitement des retours et reprise des vérifications.',
   paused: 'Actions suspendues. Vérifie la mission et le périmètre autorisé.',
-  decision: 'Une décision produit reste à prendre dans le Fil.',
+  decision: 'Une décision produit reste ouverte. Consulte le Fil ou la demande de review. Si le Fil ne permet pas de répondre, vérifie la question avec fleet context --question.',
   changed: 'Nouvelle lecture nécessaire avant de poursuivre.',
   mergeability: 'GitHub n’a pas encore confirmé l’absence de conflit.',
   conflicting: 'Un conflit de fusion reste à résoudre sur la PR.',
@@ -54,6 +54,7 @@ const phases: Record<string, string> = {
   merged: 'PR fusionnée. Suivi arrêté.',
 };
 const actions: Record<string, string> = {
+  retired: 'Question retirée par le propriétaire',
   inspected: 'Retour traité manuellement',
   approved: 'Approbation GitHub observée',
   assignment: 'Retours attribués',

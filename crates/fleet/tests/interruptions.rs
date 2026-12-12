@@ -2491,6 +2491,68 @@ fn desktop_hour_keeps_requests_quiet_and_one_risk_survives_restart() {
 }
 
 #[test]
+fn desktop_workday_remembers_the_deadline_and_restores_ordinary_notifications_once() {
+    run(async {
+        let seed = seeded();
+        let db = &seed.storage;
+        let raw = watched(&seed, now() + MINUTE);
+        db.set_thread_state("t", ThreadState::Blocked, &ThreadFields::default())
+            .unwrap();
+        ask_escalated(db, &asked("routine", Some("ex"), now()), "ordinary");
+        let morning = rig(db);
+        morning.interruptions.sweep().await;
+        assert_eq!(morning.notifier.shown().len(), 1);
+        assert!(
+            morning.notifier.shown()[0]["title"]
+                .as_str()
+                .unwrap()
+                .contains("Zendesk")
+        );
+
+        let resumed = Rc::new(Storage::open(&seed.path).unwrap());
+        let next = rig(&resumed);
+        next.clock.set(now() + 30_000);
+        next.interruptions.sweep().await;
+        assert!(next.notifier.shown().is_empty());
+        for hour in 1..=4 {
+            morning.clock.set(now() + hour * HOUR);
+            morning.interruptions.sweep().await;
+        }
+        assert_eq!(morning.notifier.shown().len(), 1);
+        let reopened = Rc::new(Storage::open(&seed.path).unwrap());
+        let evening = rig(&reopened);
+        evening.clock.set(now() + 10 * HOUR);
+        for _ in 0..2 {
+            evening.interruptions.sweep().await;
+        }
+        assert!(evening.notifier.shown().is_empty());
+        raw.execute(
+            "UPDATE desktop_watches SET deadline=?",
+            [now() + 10 * HOUR + MINUTE],
+        )
+        .unwrap();
+        for _ in 0..2 {
+            evening.interruptions.sweep().await;
+        }
+        assert_eq!(evening.notifier.shown().len(), 1);
+        assert!(
+            evening.notifier.shown()[0]["title"]
+                .as_str()
+                .unwrap()
+                .contains("Zendesk")
+        );
+        assert!(!interrupted(db, "question:routine"));
+        reopened.set_desktop_quiet(false).unwrap();
+        evening.interruptions.sweep().await;
+        assert!(interrupted(db, "question:routine"));
+        let restored = evening.notifier.shown();
+        assert!(restored.len() > 1);
+        evening.interruptions.sweep().await;
+        assert_eq!(evening.notifier.shown(), restored);
+    });
+}
+
+#[test]
 fn desktop_retries_only_a_definite_refusal() {
     run(async {
         for (code, expected) in [

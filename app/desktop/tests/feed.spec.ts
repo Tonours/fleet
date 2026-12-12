@@ -2341,6 +2341,10 @@ test(
     // An L6 delivery has no watch, activity or inspection reference.
     await expect(panel.locator('.followup')).toHaveCount(0);
     await expect(panel.getByText('Examiner le retour')).toHaveCount(0);
+    peer.follow('malformed');
+    await panel.getByText('Actualiser la demande').click();
+    await expect(panel).toContainText('Référence à vérifier sur GitHub');
+    await expect(panel.getByText('Examiner le retour')).toHaveCount(0);
     peer.follow('inspect');
     await panel.getByText('Actualiser la demande').click();
     await panel.getByText('Examiner le retour').click();
@@ -2355,3 +2359,101 @@ test(
     expect(peer.sending.posts).toBe(1);
   },
 );
+test(
+  'R15 · a workday across narrow screens, sleep and reconnect keeps a bounded Fil and one draft',
+  { tag: '@flow' },
+  async ({ page }) => {
+    await page.clock.install();
+    await page.setViewportSize({ width: 350, height: 640 });
+    const { state, refresh, chat } = await open(page, undefined, true);
+    await page.addStyleTag({ content: ':root {font-size:20px}' });
+    const draft = 'Zendesk · garde ce brouillon pendant la journée';
+    const composer = page.getByRole('textbox', { name: 'Message à Fleet' });
+    await page.keyboard.press('2');
+    await composer.fill(draft);
+    const themes = new Set<string>();
+    for (let hour = 0; hour < 10; hour++) {
+      await page.emulateMedia({ colorScheme: hour % 2 ? 'dark' : 'light', reducedMotion: 'reduce' });
+      await page.getByRole('button', { name: 'Retour au Fil' }).click();
+      await expect(page.locator('[data-event]').first()).toBeAttached();
+      const main = page.getByRole('main');
+      themes.add(await main.evaluate((el) => getComputedStyle(el).color));
+      expect(
+        await main.evaluate((el) => {
+          el.scrollTop = el.scrollHeight;
+          return el.scrollTop;
+        }),
+      ).toBeGreaterThan(0);
+      await page.keyboard.press('3');
+      state.offline = hour === 4;
+      state.latest += 47;
+      await page.clock.fastForward(3600000);
+      if (state.offline) {
+        await expect(page.getByText('Connexion interrompue')).toBeVisible();
+        state.offline = false;
+      }
+      await refresh();
+      for (const key of ['4', 'p', '1', '2']) {
+        await page.keyboard.press(key);
+        expect(
+          await page.evaluate(
+            () =>
+              document.documentElement.scrollWidth <= innerWidth &&
+              document.querySelector('main')!.scrollWidth <= innerWidth,
+          ),
+          key,
+        ).toBe(true);
+        if (key === '1') {
+          const ids = await page
+            .locator('[data-event]')
+            .evaluateAll((nodes) => nodes.map((el) => el.getAttribute('data-event')));
+          expect(ids.length).toBeGreaterThan(0);
+          expect(new Set(ids).size).toBe(ids.length);
+          expect(ids.length).toBeLessThanOrEqual(200);
+        }
+      }
+      await expect(composer).toHaveValue(draft);
+      expect(chat.state.dispatches).toBe(0);
+    }
+    expect(themes.size).toBe(2);
+  },
+);
+
+for (const lost of [false, true]) {
+  test(
+    `R16 · retire one obsolete choice, ${lost ? 'lost reply' : 'immediate readback'}`,
+    { tag: '@flow' },
+    async ({ page }) => {
+      const { peer, panel, send } = await invitation(page);
+      await send.click();
+      await expect(panel).toContainText('Message livré dans Slack');
+      const refresh = panel.getByText('Actualiser la demande');
+      const inspect = panel.getByText('Examiner la question précédente');
+      peer.follow('decision');
+      await refresh.click();
+      await expect(panel).toContainText('Une décision produit');
+      await expect(inspect).toHaveCount(0);
+      peer.follow('obsolete');
+      await refresh.click();
+      await inspect.click();
+      await expect(panel).toContainText('Faut-il inclure les comptes suspendus ?');
+      await panel.getByText('Annuler le retrait').click();
+      expect(peer.sending.retireCalls).toBe(0);
+      await inspect.click();
+      peer.sending.retireLost = lost;
+      await panel.getByText('Retirer cette question').click();
+      await expect(panel.getByRole('status')).toContainText(
+        lost ? 'Retrait à vérifier' : 'Question retirée sans réponse',
+      );
+      if (lost) await refresh.click();
+      await expect(inspect).toHaveCount(0);
+      await expect(panel.locator('.followup')).toContainText('Lecture de la PR prévue.');
+      await panel.getByText('Activité du suivi').click();
+      await expect(panel).toContainText('Question retirée par le propriétaire');
+      await expect(panel).toContainText('q-export');
+      await expect(panel).not.toContainText('Faut-il inclure les comptes suspendus ?');
+      expect(peer.sending.retireCalls).toBe(1);
+      expect(peer.sending.posts).toBe(1);
+    },
+  );
+}

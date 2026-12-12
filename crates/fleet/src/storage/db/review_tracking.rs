@@ -30,6 +30,14 @@ pub(crate) struct Report {
     #[serde(default)]
     pub decisions: Vec<String>,
 }
+pub(crate) struct EarlierChoice {
+    pub question: String,
+    pub batch: i64,
+    pub request: String,
+    pub thread: String,
+    pub head: String,
+}
+
 pub(crate) struct Batch {
     pub id: i64,
     pub request: String,
@@ -233,6 +241,78 @@ impl Storage {
             query_one(c, "SELECT * FROM review_batches WHERE ask=?", [ask], batch)
         })
     }
+    // Only a failed implementation worker's own question on the same
+    // approved PR can be retired. Other mission questions keep their hold.
+    pub(crate) fn earlier_choice(
+        &self,
+        r: &ReviewRequest,
+    ) -> Result<Option<EarlierChoice>, StorageError> {
+        let p = &r.proposal;
+        let Some(pin) = &p.delegation else {
+            return Ok(None);
+        };
+        self.with("prior review question", |c| {
+            query_one(c,
+                "SELECT q.id, b.id, b.request, b.thread, w.head
+                 FROM review_requests old JOIN review_tracking prev ON prev.request=old.operation
+                 JOIN review_batches b ON b.request=old.operation
+                 JOIN review_choices d ON d.batch=b.id
+                 JOIN questions q ON q.id=d.question AND q.from_thread=b.thread AND q.chain=b.thread
+                 JOIN threads t ON t.id=b.thread
+                 JOIN mission_threads m ON m.thread=b.thread
+                 JOIN review_tracking w ON w.request=?1 AND w.issue=prev.issue
+                 WHERE old.id<?2 AND old.repo=?3 AND old.number=?4
+                 AND prev.stopped IS NOT NULL AND old.state='delivered' AND b.finished IS NOT NULL
+                 AND json_extract(old.proposal,'$.scopeVersion')=2
+                 AND json_extract(old.proposal,'$.repository')=?5 AND json_extract(old.proposal,'$.pull')=?6
+                 AND json_extract(old.proposal,'$.delegation.grant')=?7
+                 AND json_extract(old.proposal,'$.delegation.viewer')=?9
+                 AND json_extract(old.proposal,'$.delegation.project')=?10
+                 AND json_extract(old.proposal,'$.delegation.branch')=?11
+                 AND w.issue=?8 AND m.issue=w.issue AND m.grant_id=?7 AND m.role='implementation'
+                 AND q.status='open' AND q.plan=0 AND t.state='failed' AND d.answered=0
+                 AND NOT EXISTS (SELECT 1 FROM decision_members dm JOIN decision_groups g
+                    ON g.id=dm.decision WHERE dm.question=q.id AND g.active=1)
+                 ORDER BY old.id,b.id,q.id LIMIT 1",
+                params![
+                    r.operation, r.id, r.repo, r.number, p.repository, p.pull,
+                    pin.grant, p.issue, pin.viewer, pin.project, pin.branch
+                ],
+                |row| Ok(EarlierChoice{question:row.get(0)?,batch:row.get(1)?,request:row.get(2)?,thread:row.get(3)?,head:row.get(4)?}))
+        })
+    }
+
+    pub(crate) fn review_retired(&self, key: &str, op: &str) -> Result<bool, StorageError> {
+        self.with("prior decision receipt", |c| exists(c,
+            "SELECT 1 FROM review_actions WHERE request=? AND operation=? AND kind='retired' AND outcome='recorded'",
+            params![key,op]))
+    }
+
+    // The caller holds the same write snapshot as the question withdrawal.
+    pub(crate) fn record_retirement(
+        &self,
+        key: &str,
+        op: &str,
+        prior: &EarlierChoice,
+    ) -> Result<(), StorageError> {
+        let blocked = self.review_blocked(key)?;
+        self.with("record prior decision withdrawal", |c| {
+            c.execute(
+                "INSERT INTO review_actions(request,operation,kind,head,at,outcome,reference)
+                       VALUES(?,?,'retired',?,?,'recorded',?)",
+                params![key, op, prior.head, now_ms(), prior.question],
+            )?;
+            if !blocked {
+                c.execute(
+                    "UPDATE review_tracking SET phase='scheduled',detail=NULL
+                        WHERE request=? AND stopped IS NULL AND phase='decision'",
+                    [key],
+                )?;
+            }
+            Ok(())
+        })
+    }
+
     pub(crate) fn review_blocked(&self, key: &str) -> Result<bool, StorageError> {
         self.with("pending review decision", |c| {
             Ok(query_value::<i64>(

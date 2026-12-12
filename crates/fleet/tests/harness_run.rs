@@ -451,8 +451,30 @@ async fn kills_the_session_tree_on_timeout_including_a_grandchild_in_its_own_ses
     local(async {
         for mode in ["hang", "hang-setsid"] {
             let fixture = setup(profile(HarnessKind::Claude));
+            // The test requires a grandchild, but starting the Node fixture
+            // under load can take the whole timeout. Keep the 500 ms timer
+            // stopped until the fixture has actually created its child.
+            tokio::time::pause();
+            let running = tokio::task::spawn_local(run_one_shot(fixture.options(mode, 500)));
+            let log = fixture.log.clone();
+            let ready = tokio::task::spawn_blocking(move || {
+                let setup = Instant::now();
+                while !std::fs::read_to_string(&log)
+                    .is_ok_and(|text| text.contains(r#""grandchild":"#))
+                {
+                    if setup.elapsed() >= Duration::from_secs(8) {
+                        return false;
+                    }
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                true
+            })
+            .await
+            .expect("fixture readiness");
+            tokio::time::resume();
             let started = Instant::now();
-            let result = run_one_shot(fixture.options(mode, 500)).await.expect("run");
+            let result = running.await.expect("runner").expect("run");
+            assert!(ready, "missing grandchild");
             assert_eq!(result.outcome, OneShotOutcome::Timeout);
             assert_eq!(result.error.as_deref(), Some("timed out after 500 ms"));
             assert!(started.elapsed() < Duration::from_millis(4000));

@@ -10303,7 +10303,11 @@ fn upgrading_populated_v87_keeps_receipts_without_activating_review_work() {
          VALUES ('a/b',5,'prior','first','{}','delivered',1,2,'C1','2.000001',NULL),
                 ('a/b',6,'stopped','second','{}','delivered',1,2,'C1','2.000002',3),
                 ('a/b',7,'lost','third','{}','unknown',1,2,'C1',NULL,NULL);
-         INSERT INTO review_writes SELECT operation,preview,operation FROM review_requests;"
+         INSERT INTO review_writes SELECT operation,preview,operation FROM review_requests;
+         INSERT INTO threads (id,project,slug,dir,task,state,created_by,created_at,updated_at)
+           VALUES ('live','api','read','/tmp','read','blocked','owner','today','today');
+         INSERT INTO questions (id,from_thread,project,chain,digest,text,options,status,created_at)
+           VALUES ('hold','live','api','live','choice','Keep exports?','[]','open','today');"
     ).unwrap();
     drop(db);
     for _ in 0..2 {
@@ -10315,8 +10319,43 @@ fn upgrading_populated_v87_keeps_receipts_without_activating_review_work() {
              WHERE (r.operation='prior' AND r.revoked IS NULL AND r.ts='2.000001')
              OR (r.operation='stopped' AND r.revoked=3)
              OR (r.operation='lost' AND r.state='unknown')"),3);
+        assert_eq!(
+            count(
+                "SELECT count(*) FROM questions q JOIN threads t ON q.from_thread=t.id
+            WHERE q.id='hold' AND q.status='open' AND t.state='blocked'"
+            ),
+            1
+        );
         for name in ["review_tracking", "review_batches", "review_actions"] {
             assert_eq!(count(&format!("SELECT count(*) FROM {name}")), 0);
         }
     }
+    let copies = pre_migration_backups(&dir);
+    assert_eq!(copies.len(), 1);
+    let restored_dir = temp_dir();
+    let restored = db_path(&restored_dir);
+    std::fs::copy(&copies[0], &restored).unwrap();
+    let copy = raw(&restored);
+    assert_eq!(user_version(&copy), 87);
+    assert_eq!(
+        copy.query_row("PRAGMA integrity_check", [], |r| r.get::<_, String>(0))
+            .unwrap(),
+        "ok"
+    );
+    drop(copy);
+    let upgraded = open(&restored);
+    assert_eq!(
+        upgraded.question("hold").unwrap().unwrap().status,
+        fleet::storage::db::QuestionStatus::Open
+    );
+    assert_eq!(
+        raw(&restored)
+            .query_row(
+                "SELECT count(*) FROM review_requests WHERE state='delivered' OR state='unknown'",
+                [],
+                |r| r.get::<_, i64>(0)
+            )
+            .unwrap(),
+        3
+    );
 }

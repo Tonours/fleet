@@ -2159,21 +2159,26 @@ done
             binary: binary.to_string_lossy().into_owned(),
             ..Default::default()
         });
+        // Measure the RPC timeout from a connected fake peer, independently
+        // of how long the host needs to launch the test script.
+        tokio::time::pause();
         let (stalled, concurrent) = tokio::join!(
             hc.call("terminal.get", json!({"terminal":"stall"}), 300),
             async {
-                tokio::time::timeout(Duration::from_secs(1), async {
-                    loop {
-                        if std::fs::read_to_string(&requests)
-                            .is_ok_and(|text| text.contains("stall"))
-                        {
-                            break;
-                        }
-                        tokio::time::sleep(Duration::from_millis(5)).await;
+                let log = requests.clone();
+                tokio::task::spawn_blocking(move || {
+                    let until = std::time::Instant::now() + Duration::from_secs(10);
+                    while !std::fs::read_to_string(&log).is_ok_and(|text| text.contains("stall")) {
+                        assert!(
+                            std::time::Instant::now() < until,
+                            "request reached its connection"
+                        );
+                        std::thread::sleep(Duration::from_millis(5));
                     }
                 })
                 .await
-                .expect("request reached its connection");
+                .unwrap();
+                tokio::time::resume();
                 hc.call("terminal.get", json!({"terminal":"other"}), 5_000)
                     .await
             },

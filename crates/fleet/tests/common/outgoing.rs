@@ -5,6 +5,9 @@ use fleet::config::schema::SlackConfig;
 use fleet::daemon::slack::{Slack, SlackOptions, api::SlackApi, create_slack};
 
 fn messenger(f: &Fake) -> Rc<Slack> {
+    messenger_with_storage(f, f.storage.clone())
+}
+fn messenger_with_storage(f: &Fake, storage: Rc<Storage>) -> Rc<Slack> {
     let bin = |name: &str| f.bin.join(name).display().to_string();
     write_script(
         &f.bin.join("test-helper"),
@@ -30,7 +33,7 @@ fn messenger(f: &Fake) -> Rc<Slack> {
     }
     create_slack(SlackOptions {
         source_policy: None,
-        storage: f.storage.clone(),
+        storage: storage.clone(),
         api: SlackApi::new(&bin("test-post"), &bin("test-helper")),
         config,
         timezone: "UTC".into(),
@@ -41,7 +44,7 @@ fn messenger(f: &Fake) -> Rc<Slack> {
         sweep_ms: None,
         sleep: None,
         actions: slack_actions(
-            &f.storage,
+            &storage,
             idle_topo(),
             Rc::new(String::new),
             idle_chief(),
@@ -638,6 +641,53 @@ fn delegated_review_tracks_the_decision_and_recovers_each_lost_receipt() {
         assert_eq!(posts[1]["channel"], posts[0]["channel"]);
         assert_eq!(posts[1]["thread_ts"], "123.000456");
         assert_eq!(posts[1]["reply_broadcast"], false);
+        // Recreate the desktop-facing services and read the complete chain
+        // from the same isolated database after the owner has been away.
+        let expected = desktop(f, &c.l, json!({"action":"detail","id":"uuid"})).await;
+        let reopened = Rc::new(Storage::open(format!("{}/fleet.sqlite", c.env.dir)).unwrap());
+        let mut deps = f.deps(LinearMode::Live);
+        deps.storage = reopened.clone();
+        let linear = create_linear(deps);
+        let fresh = desktop(f, &linear, json!({"action":"detail","id":"uuid"})).await;
+        assert_eq!(fresh["mission"]["id"], "uuid");
+        assert_eq!(fresh["plan"]["state"], "approved");
+        assert_eq!(fresh["plan"]["revision"], 1);
+        assert!(fresh["plan"]["fingerprint"].is_string());
+        assert_eq!(fresh["plan"], expected["plan"]);
+        assert_eq!(fresh["prs"][0]["number"], 7);
+        let api = service_with_storage(f, &c.env, reopened);
+        let result = detail(f, &api).await;
+        assert_eq!(result["head"], "e".repeat(40));
+        assert_eq!(result["current"], json!([]));
+        assert!(
+            result["history"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|r| r["head"] == "d".repeat(40))
+        );
+        let query = c.payload(json!({"action":"detail"}));
+        let review = api.review(None, Some(query)).await.unwrap();
+        let row = &review["history"][0];
+        assert_eq!(row["proposal"]["issue"], "uuid");
+        assert_eq!(row["proposal"]["audience"]["id"], posts[0]["channel"]);
+        assert_eq!(row["watch"]["phase"], "disabled");
+        let actions = row["activity"].as_array().unwrap();
+        assert_eq!(
+            actions
+                .iter()
+                .filter(|a| a["kind"] == "reply" && a["outcome"] == "verified")
+                .count(),
+            2
+        );
+        assert_eq!(
+            actions
+                .iter()
+                .filter(|a| a["kind"] == "reminder" && a["outcome"] == "verified")
+                .count(),
+            1
+        );
+        assert_eq!(c.posts().len(), 2);
         c.revoke().await;
         let mut closed = read(f);
         closed["state"] = json!("CLOSED");
@@ -1427,15 +1477,174 @@ fn delegated_review_holds_sleeping_work_on_identity_loss_and_drops_a_revoked_wak
 
 #[test]
 fn delegated_review_replaces_a_worker_under_its_live_coordinator_and_renews_a_choice() {
-    replacement(true)
+    replacement(Replacement::Overlap)
 }
 
 #[test]
 fn delegated_review_replaces_a_worker_after_the_original_feedback_disappears() {
-    replacement(false)
+    replacement(Replacement::Disjoint)
 }
 
-fn replacement(overlap: bool) {
+#[test]
+fn delegated_review_owner_retires_an_obsolete_choice_before_reassigning() {
+    replacement(Replacement::Retire)
+}
+
+#[test]
+fn delegated_review_revocation_invalidates_an_unconfirmed_retirement() {
+    replacement(Replacement::Revoked)
+}
+
+#[test]
+fn delegated_review_owner_recovers_an_already_assigned_batch() {
+    replacement(Replacement::InFlight)
+}
+
+#[test]
+fn delegated_review_legacy_owner_answer_requires_renewed_proofs() {
+    replacement(Replacement::Answer)
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Replacement {
+    Overlap,
+    Disjoint,
+    Retire,
+    Revoked,
+    InFlight,
+    Answer,
+}
+
+async fn rejected_retirements(
+    c: &Case,
+    raw: &rusqlite::Connection,
+    retire: &Value,
+    earlier: &Value,
+) {
+    let f = &c.f;
+    assert_eq!(
+        c.api
+            .review(None, Some(c.payload(retire.clone())))
+            .await
+            .unwrap()["state"],
+        "changed"
+    );
+    f.storage.set_paused(true).unwrap();
+    assert_eq!(c.call(retire.clone()).await["state"], "changed");
+    f.storage.set_paused(false).unwrap();
+    let old: String = raw
+        .query_row(
+            "SELECT proposal FROM review_requests WHERE operation='send'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    for field in ["viewer", "project", "branch", "grant"] {
+        raw.execute(
+            "UPDATE review_requests SET proposal=json_set(proposal,?1,'other') WHERE operation='send'",
+            [format!("$.delegation.{field}")],
+        ).unwrap();
+        assert_eq!(c.call(retire.clone()).await["state"], "changed", "{field}");
+        raw.execute(
+            "UPDATE review_requests SET proposal=?1 WHERE operation='send'",
+            [&old],
+        )
+        .unwrap();
+    }
+    let original: Option<String> = raw
+        .query_row(
+            "SELECT escalation FROM questions WHERE id=?",
+            [earlier["question"].as_str().unwrap()],
+            |r| r.get(0),
+        )
+        .unwrap();
+    let rephrase = |text: Option<&str>| {
+        raw.execute(
+            "UPDATE questions SET escalation=?1 WHERE id=?2",
+            rusqlite::params![text, earlier["question"].as_str().unwrap()],
+        )
+        .unwrap();
+    };
+    rephrase(None);
+    let initial = c.call(json!({"action":"detail"})).await;
+    rephrase(Some("Change the default?"));
+    let same = c.call(json!({"action":"detail"})).await;
+    assert_ne!(
+        same["history"][0]["earlierChoice"]["preview"],
+        initial["history"][0]["earlierChoice"]["preview"]
+    );
+    rephrase(Some("Keep the previous default?"));
+    let revised = c.call(json!({"action":"detail"})).await;
+    let text = revised["history"][0]["earlierChoice"]["text"]
+        .as_str()
+        .unwrap();
+    assert!(text.contains("Change the default?") && text.contains("Keep the previous default?"));
+    assert_eq!(c.call(retire.clone()).await["state"], "changed");
+    rephrase(original.as_deref());
+    for (delay, undo) in [
+        (
+            "UPDATE review_requests SET number=9 WHERE operation='send'",
+            "UPDATE review_requests SET number=7 WHERE operation='send'",
+        ),
+        (
+            "UPDATE questions SET chain='other' WHERE text='Change the default?'",
+            "UPDATE questions SET chain=from_thread WHERE text='Change the default?'",
+        ),
+        (
+            "UPDATE review_tracking SET stopped=NULL WHERE request='send'",
+            "UPDATE review_tracking SET stopped='withdrawn' WHERE request='send'",
+        ),
+        (
+            "UPDATE mission_threads SET role='verification' WHERE thread=(SELECT from_thread FROM questions WHERE text='Change the default?')",
+            "UPDATE mission_threads SET role='implementation' WHERE role='verification' AND thread=(SELECT from_thread FROM questions WHERE text='Change the default?')",
+        ),
+        (
+            "UPDATE questions SET opened=opened+1 WHERE text='Change the default?'",
+            "UPDATE questions SET opened=opened-1 WHERE text='Change the default?'",
+        ),
+        (
+            "UPDATE mission_threads SET grant_id='other' WHERE thread=(SELECT from_thread FROM questions WHERE text='Change the default?')",
+            "UPDATE mission_threads SET grant_id=(SELECT json_extract(proposal,'$.delegation.grant') FROM review_requests WHERE operation='send2') WHERE grant_id='other'",
+        ),
+        (
+            "INSERT INTO mission_prs SELECT 'other',thread,url,number,state FROM mission_prs LIMIT 1",
+            "DELETE FROM mission_prs WHERE issue='other'",
+        ),
+        (
+            "UPDATE threads SET state='working' WHERE state='failed'",
+            "UPDATE threads SET state='failed' WHERE id=(SELECT from_thread FROM questions WHERE text='Change the default?')",
+        ),
+        (
+            "INSERT INTO decision_groups VALUES('g','owner','r','d','root',NULL,'{}',1); INSERT INTO decision_members SELECT 'g',id,from_thread FROM questions WHERE text='Change the default?'",
+            "DELETE FROM decision_members WHERE decision='g'; DELETE FROM decision_groups WHERE id='g'",
+        ),
+    ] {
+        raw.execute_batch(delay).unwrap();
+        assert_eq!(c.call(retire.clone()).await["state"], "changed", "{delay}");
+        raw.execute_batch(undo).unwrap();
+    }
+    raw.execute_batch(
+        "CREATE TRIGGER reject_receipt BEFORE INSERT ON review_actions
+        WHEN NEW.kind='retired' BEGIN SELECT RAISE(ABORT,'no receipt'); END;",
+    )
+    .unwrap();
+    assert!(
+        c.api
+            .review(Some(c.slack.clone()), Some(c.payload(retire.clone())))
+            .await
+            .is_err()
+    );
+    raw.execute_batch("DROP TRIGGER reject_receipt").unwrap();
+    assert_eq!(
+        c.call(json!({"action":"detail"})).await["history"][0]["earlierChoice"],
+        *earlier
+    );
+}
+
+fn replacement(mode: Replacement) {
+    let overlap = mode == Replacement::Overlap;
+    let fresh = !matches!(mode, Replacement::Overlap | Replacement::Disjoint);
+    let issued = matches!(mode, Replacement::InFlight | Replacement::Answer);
     run(async move {
         let mut c = ready().await;
         c.enable().await;
@@ -1473,9 +1682,11 @@ fn replacement(overlap: bool) {
             .clone();
         c.feedback();
         let mut pr = read(f);
-        pr["headRefOid"] = json!(head);
-        pr["commits"]["nodes"][0]["commit"]["oid"] = json!(head);
-        write(f, &pr);
+        if !fresh {
+            pr["headRefOid"] = json!(head);
+            pr["commits"]["nodes"][0]["commit"]["oid"] = json!(head);
+            write(f, &pr);
+        }
         assert_eq!(c.step().await["phase"], "working");
         let before = c.assignment().await;
         let done = asks
@@ -1504,12 +1715,107 @@ fn replacement(overlap: bool) {
         if Path::new(&worker.dir).exists() {
             mission_support::git(repo, &["worktree", "remove", &worker.dir]);
         }
+        let raw = rusqlite::Connection::open(format!("{}/fleet.sqlite", c.env.dir)).unwrap();
+        if fresh {
+            c.revoke().await;
+            let v2 = detail(f, &c.api).await;
+            let mut req = c.preview("channel");
+            req["seen"] = v2["seen"].clone();
+            let viewed = c.call(req.clone()).await;
+            assert_eq!(viewed["state"], "prepared", "{viewed}");
+            req["action"] = json!("confirm");
+            req["operation"] = json!("send2");
+            req["preview"] = viewed["preview"].clone();
+            assert_eq!(c.call(req).await["state"], "delivered");
+            if issued {
+                // Recreate L7 ordering. The old decision surfaces only once
+                // the new assignment has already reached its worker.
+                raw.execute("UPDATE threads SET state='resolved' WHERE id=?", [&ids[1]])
+                    .unwrap();
+            }
+            pr["headRefOid"] = json!(head);
+            pr["commits"]["nodes"][0]["commit"]["oid"] = json!(head);
+            write(f, &pr);
+        }
         if !overlap {
             pr["reviewThreads"]["nodes"][0]["isResolved"] = json!(true);
             pr["comments"]["nodes"][0]["id"] = json!("C3");
             pr["comments"]["nodes"][0]["body"] = json!("Correct the date");
             write(f, &pr);
-            assert_eq!(c.step().await["phase"], "changed");
+            if !fresh {
+                assert_eq!(c.step().await["phase"], "changed");
+            }
+            if matches!(mode, Replacement::Retire | Replacement::Revoked) {
+                assert_eq!(c.step().await["phase"], "decision");
+                let row = c.call(json!({"action":"detail"})).await;
+                let earlier = &row["history"][0]["earlierChoice"];
+                assert_eq!(earlier["question"], q, "{row}");
+                assert_eq!(earlier["request"], "send");
+                assert_eq!(earlier["text"], "Change the default?");
+                assert!(c.call(json!({"action":"detail","before":999})).await["history"][0]["earlierChoice"].is_null());
+                let retire =
+                    json!({"action":"retire","target":"send2","preview":earlier["preview"]});
+                if mode == Replacement::Revoked {
+                    c.call(json!({"action":"revoke","target":"send2","operation":"stop2"}))
+                        .await;
+                    assert_eq!(c.call(retire).await["state"], "changed");
+                    assert!(
+                        c.call(json!({"action":"detail"})).await["history"][0]["earlierChoice"]
+                            .is_null()
+                    );
+                    assert!(
+                        f.storage
+                            .question(q.as_str().unwrap())
+                            .unwrap()
+                            .unwrap()
+                            .status
+                            == fleet::storage::db::QuestionStatus::Open
+                    );
+                    return;
+                }
+                rejected_retirements(&c, &raw, &retire, earlier).await;
+                c.slack.stop().await;
+                fs::remove_file(f.bin.join("follow")).unwrap();
+                let db = Rc::new(Storage::open(format!("{}/fleet.sqlite", e.dir)).unwrap());
+                let off = messenger_with_storage(f, db.clone());
+                let fresh = service_with_storage(f, e, db);
+                fresh.follow_reviews(&off).await.unwrap();
+                let query = c.payload(json!({"action":"detail"}));
+                let history = fresh.review(Some(off.clone()), Some(query)).await.unwrap();
+                let row = &history["history"][0];
+                assert_eq!(row["watch"]["phase"], "disabled");
+                assert!(row["earlierChoice"].is_null());
+                let cmd = c.payload(retire.clone());
+                assert_eq!(
+                    fresh.review(Some(off.clone()), Some(cmd)).await.unwrap()["state"],
+                    "changed"
+                );
+                off.stop().await;
+                fs::write(f.bin.join("follow"), "").unwrap();
+                c.slack = messenger(f);
+                assert_eq!(c.step().await["phase"], "decision");
+                assert_eq!(c.posts().len(), 2);
+                assert_eq!(e.panes.starts.borrow().len(), ids.len());
+                assert_eq!(c.call(retire.clone()).await["state"], "retired");
+                f.storage.set_paused(true).unwrap();
+                assert_eq!(c.call(retire.clone()).await["state"], "retired");
+                f.storage.set_paused(false).unwrap();
+                assert_eq!(
+                    c.call(json!({"action":"retire","target":"send","preview":earlier["preview"]}))
+                        .await["state"],
+                    "changed"
+                );
+                let detail = c.call(json!({"action":"detail"})).await;
+                let row = &detail["history"][0];
+                assert_eq!(row["watch"]["phase"], "decision");
+                assert!(row["earlierChoice"].is_null());
+                let log = row["activity"].as_array().unwrap();
+                assert_eq!(log.len(), 1);
+                assert_eq!(log[0]["kind"], "retired");
+                assert_eq!(log[0]["reference"], q);
+                assert!(!log[0].to_string().contains("Change the default?"));
+                assert_eq!(e.panes.starts.borrow().len(), ids.len());
+            }
         }
         let status = c.step().await;
         assert_eq!(
@@ -1540,14 +1846,19 @@ fn replacement(overlap: bool) {
             .unwrap();
         assert_eq!(ask.request.contains("All groups"), overlap);
         assert_eq!(ask.request.contains("Change the default?"), overlap);
-        assert_eq!(
-            e.storage
-                .question(q.as_str().unwrap())
-                .unwrap()
-                .unwrap()
-                .status,
-            fleet::storage::db::QuestionStatus::Withdrawn
-        );
+        if issued {
+            raw.execute("UPDATE threads SET state='failed' WHERE id=?", [&ids[1]])
+                .unwrap();
+        } else {
+            assert_eq!(
+                e.storage
+                    .question(q.as_str().unwrap())
+                    .unwrap()
+                    .unwrap()
+                    .status,
+                fleet::storage::db::QuestionStatus::Withdrawn
+            );
+        }
         // The separate, pre-assignment mission question still holds this round.
         assert_eq!(c.step().await["phase"], "decision");
         assert!(
@@ -1555,6 +1866,55 @@ fn replacement(overlap: bool) {
                 .withdraw_question(separate.as_str().unwrap())
                 .unwrap()
         );
+        if issued {
+            let report = json!({"assignment":assignment,"head":head,"items":[{"id":"C3","technical":true,"reply":"Date corrigée"}]});
+            assert!(
+                asks.answer(
+                    &session,
+                    Some(&json!({"id":assignment,"answer":report.to_string()}))
+                )
+                .is_err()
+            );
+            let mark = || {
+                raw.query_row("SELECT watermark FROM review_batches WHERE request='send2' AND finished IS NULL",[],|r|r.get::<_,i64>(0)).unwrap()
+            };
+            let before_mark = mark();
+            let mut record = action(&detail(f, &c.api).await, "record", "new-proof");
+            record["check"] = json!({"title":"Date","scenario":"date","steps":"Exporter","kind":"manual","result":"passed","after":"Date visible"});
+            assert_eq!(owner_call(f, &c.api, record).await["state"], "recorded");
+            if mode == Replacement::Answer {
+                asks.answer_question(Some(&json!({"id":q,"key":"no"})))
+                    .unwrap();
+                assert!(mark() > before_mark);
+            } else {
+                let v = c.call(json!({"action":"detail"})).await;
+                let op = &v["history"][0]["earlierChoice"]["preview"];
+                assert!(op.is_string(), "{v}");
+                let assigned = &v["history"][0]["activity"][0]["operation"];
+                assert_eq!(
+                    c.call(json!({"action":"retire","target":"send2","preview":assigned}))
+                        .await["state"],
+                    "changed"
+                );
+                let request = json!({"action":"retire","target":"send2","preview":op});
+                let proof = detail(f, &c.api).await;
+                assert_eq!(c.call(request.clone()).await["state"], "retired");
+                assert_eq!(mark(), before_mark);
+                assert_eq!(detail(f, &c.api).await["current"], proof["current"]);
+                assert_eq!(
+                    c.call(json!({"action":"detail"})).await["history"][0]["watch"]["phase"],
+                    "scheduled"
+                );
+                assert!(
+                    e.storage
+                        .question(q.as_str().unwrap())
+                        .unwrap()
+                        .unwrap()
+                        .answer
+                        .is_none()
+                );
+            }
+        }
         assert_eq!(c.step().await["phase"], "working");
         if !overlap {
             let report = json!({"assignment":assignment,"head":head,"items":[{"id":"C3","technical":true,"reply":"Date corrigée"}]});
@@ -1564,7 +1924,20 @@ fn replacement(overlap: bool) {
             )
             .unwrap();
             assert_eq!(c.step().await["phase"], "checks");
-            assert_eq!(c.posts().len(), 1);
+            assert_eq!(c.posts().len(), if fresh { 2 } else { 1 });
+            if mode == Replacement::InFlight {
+                let key: String = raw.query_row(
+                    "SELECT operation FROM review_actions WHERE request='send2' AND kind='retired'",
+                    [], |row| row.get(0)
+                ).unwrap();
+                c.call(json!({"action":"revoke","target":"send2","operation":"stop2"}))
+                    .await;
+                assert_eq!(
+                    c.call(json!({"action":"retire","target":"send2","preview":key}))
+                        .await["state"],
+                    "retired"
+                );
+            }
             return;
         }
         let q = asks.question(&session,Some(&json!({"text":"Change the default?","options":[{"key":"no","label":"Keep current scope"}]}))).unwrap()["id"].clone();
@@ -1722,7 +2095,55 @@ fn delegated_review_approval_without_feedback_records_one_observation_per_revisi
         assert_eq!(activity.len(), 1);
         assert_eq!(activity[0]["kind"], "approved");
         assert_eq!(activity[0]["head"], p["headRefOid"]);
+        c.push("b", "SUCCESS");
+        assert_eq!(c.step().await["phase"], "active");
+        let mut p = read(&c.f);
+        p["latestOpinionatedReviews"]["nodes"][0]["commit"]["oid"] = p["headRefOid"].clone();
+        write(&c.f, &p);
+        for _ in 0..2 {
+            assert_eq!(c.step().await["phase"], "approved");
+        }
+        let history = c.call(json!({"action":"detail"})).await;
+        let activity = history["history"][0]["activity"].as_array().unwrap();
+        assert_eq!(activity.len(), 2);
+        assert_eq!(activity[0]["kind"], "approved");
+        assert_eq!(activity[0]["head"], p["headRefOid"]);
+        assert_ne!(activity[0]["head"], activity[1]["head"]);
         assert!(c.assignment().await.is_null());
+        assert_eq!(c.posts().len(), 1);
+    })
+}
+
+#[test]
+fn delegated_review_late_reply_after_manual_confirmation() {
+    run(async {
+        let mut c = ready().await;
+        c.enable().await;
+        c.feedback();
+        let mut p = read(&c.f);
+        p["comments"]["nodes"][0]["authorAssociation"] = json!("NONE");
+        write(&c.f, &p);
+        let first = c.call(json!({"action":"inspect","target":"send"})).await;
+        assert_eq!(first["state"], "inspection");
+        let dir = &c.f.bin;
+        fs::write(dir.join("barrier1"), "").unwrap();
+        let ack = async {
+            for _ in 0..600 {
+                if dir.join("readwait").exists() {
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+            assert!(dir.join("readwait").exists());
+            let checked = c
+                .call(json!({"action":"inspect","target":"send","preview":first["preview"]}))
+                .await;
+            assert_eq!(checked["state"], "inspected");
+            fs::write(dir.join("release"), "").unwrap();
+        };
+        let (after, ()) = tokio::join!(c.step(), ack);
+        assert!(after["detail"].is_null(), "{after}");
+        assert_eq!(after["phase"], "changed", "{after}");
         assert_eq!(c.posts().len(), 1);
     })
 }

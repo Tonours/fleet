@@ -4,6 +4,7 @@ mod github;
 mod media;
 mod observation;
 mod publication;
+mod retirement;
 mod review_request;
 pub(super) mod tracking;
 

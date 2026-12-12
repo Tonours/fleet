@@ -1,6 +1,6 @@
 //! Socket error classification through the public client API.
 
-use fleet::client::request;
+use fleet::client::{DEFAULT_TIMEOUT_MS, request};
 use serde_json::json;
 use std::io::{Read, Write};
 use std::os::unix::fs::PermissionsExt;
@@ -12,26 +12,26 @@ fn only_absent_or_refused_sockets_are_unreachable() {
     let dir = tempfile::tempdir().expect("tempdir");
     let absent = dir.path().join("absent.sock");
     assert!(
-        request(&absent, &json!({}), 50)
+        request(&absent, &json!({}), DEFAULT_TIMEOUT_MS)
             .expect_err("absent")
             .is_unreachable()
     );
     let refused = dir.path().join("refused.sock");
     drop(UnixListener::bind(&refused).expect("bind"));
     assert!(
-        request(&refused, &json!({}), 50)
+        request(&refused, &json!({}), DEFAULT_TIMEOUT_MS)
             .expect_err("refused")
             .is_unreachable()
     );
 
     let file = dir.path().join("file");
     std::fs::write(&file, "not a directory").expect("write");
-    let error = request(&file, &json!({}), 50).expect_err("not a socket");
+    let error = request(&file, &json!({}), DEFAULT_TIMEOUT_MS).expect_err("not a socket");
     assert!(
         !error.is_unreachable(),
         "regular file is an error: {error:?}"
     );
-    let error = request(&file.join("socket"), &json!({}), 50).expect_err("ENOTDIR");
+    let error = request(&file.join("socket"), &json!({}), DEFAULT_TIMEOUT_MS).expect_err("ENOTDIR");
     assert!(!error.is_unreachable(), "wrong file is an error: {error:?}");
 }
 

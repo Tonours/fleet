@@ -335,18 +335,17 @@ fn resolving_bare_worktree_keeps_archives_without_a_destination() {
             .await
             .unwrap();
         let thread = env.thread("t000000001");
-        assert!(
-            thread
-                .kept
-                .as_deref()
-                .unwrap()
-                .contains("has no destination in bare repo"),
-            "{:?}",
-            thread.kept
-        );
-        assert!(!fleet::daemon::threads::transient_kept(
-            thread.kept.as_deref().unwrap()
-        ));
+        let reason = thread.kept.as_deref().expect("worktree retained");
+        if cfg!(target_os = "macos") {
+            assert!(
+                reason.contains("has no destination in bare repo"),
+                "{reason}"
+            );
+            assert!(!fleet::daemon::threads::transient_kept(reason));
+        } else {
+            // The portable fallback stops before inspecting archive destinations.
+            assert_eq!(reason, "worktree kept: contains a mount point");
+        }
         assert!(std::path::Path::new(&format!("{dir}/docs/plan/20260101-archive.md")).exists());
         assert!(!std::path::Path::new(&format!("{}/docs", repos.origin)).exists());
     });

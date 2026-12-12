@@ -2,6 +2,11 @@
 
 You get the fleet daemon running under launchd and a starter configuration. The herdr plugin fetches or builds the binaries, then its `fleet: setup` action installs the service. With Claude Code available, setup also seeds the interlocutor in its herdr workspace.
 
+
+## Optional Fleet Desktop window
+
+Use the [source build and local demo](desktop.md#run) on Linux or macOS. The daemon still runs on macOS. This checkout builds the window separately from the service. Start with the simulated peer. Before connecting a real instance, follow the [staged rehearsal](desktop-rehearsal.md) and verify your previous control and alert routes.
+
 ## Prerequisites
 
 - A Mac, Apple silicon or Intel.

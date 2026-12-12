@@ -81,7 +81,17 @@ struct Activity {
 }
 
 #[derive(Debug, Serialize, Deserialize)]
+struct EarlierChoice {
+    request: String,
+    question: String,
+    preview: String,
+    text: String,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
 struct Entry {
+    #[serde(rename = "earlierChoice")]
+    earlier_choice: Option<EarlierChoice>,
     watch: Option<Watch>,
     activity: Option<Vec<Activity>>,
     id: u64,

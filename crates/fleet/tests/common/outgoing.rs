@@ -999,6 +999,16 @@ fn delegated_review_stops_on_close_even_when_comment_list_is_truncated() {
     })
 }
 
+fn approve_with_text(p: &mut Value) {
+    p["reviews"]["nodes"] = json!([{
+        "id":"R1", "state":"APPROVED", "author":{"login":"lea","__typename":"User"},
+        "authorAssociation":"MEMBER", "submittedAt":"2099-01-01T12:00:00Z",
+        "commit":{"oid":p["headRefOid"]}, "body":"Ship it!",
+        "url":"https://github.com/acme/app/pull/7#pullrequestreview-1"
+    }]);
+    p["latestOpinionatedReviews"] = p["reviews"].clone();
+}
+
 #[test]
 fn delegated_review_approval_suppresses_reminder_but_preserves_replies() {
     run(async {
@@ -1009,8 +1019,13 @@ fn delegated_review_approval_suppresses_reminder_but_preserves_replies() {
             let f = &c.f;
             let mut p = read(f);
             p["reviewDecision"] = decision;
-            p["reviews"]["nodes"] = json!([{"id":"R1","state":"APPROVED","author":{"login":"lea","__typename":"User"},"authorAssociation":"MEMBER","submittedAt":"2099-01-01T12:00:00Z","commit":{"oid":p["headRefOid"]},"body":""}]);
-            p["latestOpinionatedReviews"] = p["reviews"].clone();
+            approve_with_text(&mut p);
+            for comment in p["reviewThreads"]["nodes"][0]["comments"]["nodes"]
+                .as_array_mut()
+                .unwrap()
+            {
+                comment["pullRequestReview"]["state"] = json!("APPROVED");
+            }
             write(f, &p);
             assert_eq!(c.step().await["phase"], "working");
             let id = c.assignment().await;
@@ -1712,7 +1727,7 @@ fn delegated_review_approval_without_feedback_records_one_observation_per_revisi
         p["comments"]["nodes"] = json!([]);
         p["reviewThreads"]["nodes"] = json!([]);
         p["reviewDecision"] = json!("APPROVED");
-        p["latestOpinionatedReviews"]["nodes"] = json!([{"state":"APPROVED","author":{"login":"lea","__typename":"User"},"authorAssociation":"MEMBER","commit":{"oid":p["headRefOid"]}}]);
+        approve_with_text(&mut p);
         write(&c.f, &p);
         for _ in 0..2 {
             assert_eq!(c.step().await["phase"], "approved");

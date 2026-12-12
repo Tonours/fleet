@@ -1,3 +1,9 @@
+---
+date: 2026-12-01
+date_source: first git publication
+status: accepted
+---
+
 # The ask graph is acyclic, checked at startup
 
 Agents and project threads may ask only the agents listed in their `canAsk`, and the daemon refuses to start if that graph has a cycle or names an unknown agent. Asks no longer queue behind a busy callee, so there is no wait deadlock to prevent; the rule keeps the fleet readable and bounds recursion. The envelope's stack check (no agent twice, depth at most 3) stays as defence in depth, and agents never ask threads (superseded for the interlocutor by ADR 0011).

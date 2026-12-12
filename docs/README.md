@@ -33,10 +33,12 @@ When something breaks, see [troubleshooting](../skills/fleet/references/troubles
 
 | Folder | Holds |
 | --- | --- |
-| [`adr/`](adr/) | Architecture decisions, one per file. |
+| [`adr/`](adr/) | Architecture decisions, one per file. See the [decision index](adr/README.md). |
 | [`spec/`](spec/) | The original tech spec. |
 
 The glossary is [`CONTEXT.md`](../CONTEXT.md), at the root.
+
+For older decisions without a recorded date, `date_source: first git publication` marks the first appearance in this repository. ADR 0013 remains on hold and is classified as proposed.
 
 Use the guides above for current behavior. Specs, plans and research keep the context of their original work; a proposal or design validation there does not prove the feature shipped. ADRs record decisions and their amendments. The table lists those that another ADR changes, and those on hold or proposed:
 

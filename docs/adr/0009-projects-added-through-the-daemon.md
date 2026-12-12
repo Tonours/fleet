@@ -1,3 +1,9 @@
+---
+date: 2026-12-01
+date_source: first git publication
+status: accepted
+---
+
 # Projects are added through the daemon, the interlocutor's by proposal
 
 The owner asked the interlocutor to create two projects, and it could not: fleet had no command for it, and the spec said sessions never change the configuration. Adding a project meant writing `projects/<slug>.md` by hand, then restarting the launchd agent by hand, since the daemon reads its configuration only at start. `fleet project add` now writes the file through the daemon, and `fleet restart` checks the whole configuration before it lets launchd start the daemon again. When the interlocutor's exchange calls `fleet project add`, the daemon records a `fleet.project` proposal instead, which the owner approves on the board like a memory change.

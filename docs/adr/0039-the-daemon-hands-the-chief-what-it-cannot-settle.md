@@ -1,3 +1,8 @@
+---
+date: 2026-12-02
+status: accepted
+---
+
 # 39. The daemon hands the chief what it cannot settle
 
 Date: 2026-12-02

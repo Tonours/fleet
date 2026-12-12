@@ -1,3 +1,8 @@
+---
+date: 2026-12-09
+status: accepted
+---
+
 # 43. A thread's daily spend may alert the owner
 
 Date: 2026-12-09

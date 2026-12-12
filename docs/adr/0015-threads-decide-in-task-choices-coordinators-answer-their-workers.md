@@ -1,3 +1,9 @@
+---
+date: 2026-12-01
+date_source: first git publication
+status: accepted
+---
+
 # Threads decide in-task choices, and coordinators answer their workers
 
 The owner wanted fewer validations: threads asked about names, approaches and tests, worker questions all went to the owner even when the coordinator knew the answer, and a long or quoted question could only be decided on the board. A thread's handoff now tells it to decide what is reversible and inside its task, and to write each choice and its reason in its handoff note and PR; it asks the owner only what is irreversible, outside its task, or leaves the machine beyond its branch and PR. A worker hands a question about its part to its coordinator with `fleet question --coordinator`, and the coordinator answers it with `fleet answer-worker`, a separate session method that answers only a question handed to it by one of its own workers. A question's `shows` line is the whole question flattened to one plain line, cut at 300 characters, so most questions can be decided from the exchange. An exchange whose args do not lock decisions while its agent file would restarts itself once idle, instead of waiting for the owner to close its pane.

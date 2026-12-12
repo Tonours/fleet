@@ -1,3 +1,10 @@
+---
+date: 2026-12-01
+date_source: first git publication
+status: superseded by ADR-0019
+superseded_by: ADR-0019
+---
+
 # The owner decides in the exchange through Claude Code's permission prompt
 
 > Superseded by [ADR 0019](0019-the-chief-and-coordinators-decide-for-the-owner.md). The chief now decides without a permission prompt, and `--shows` is optional. The lock below is historical.

@@ -1,3 +1,8 @@
+---
+date: 2026-11-18
+status: accepted
+---
+
 # 30. A thread asks the agents its project lists
 
 Status: accepted, 2026-11-18. Amends ADR 0011.

@@ -1812,6 +1812,18 @@ fn replacement(mode: Replacement) {
                 assert_eq!(c.posts().len(), 2);
                 assert_eq!(e.panes.starts.borrow().len(), ids.len());
                 assert_eq!(c.call(retire.clone()).await["state"], "retired");
+                fs::remove_file(f.bin.join("follow")).unwrap();
+                let reopened = Rc::new(Storage::open(format!("{}/fleet.sqlite", e.dir)).unwrap());
+                let off = messenger_with_storage(f, reopened.clone());
+                let cold = service_with_storage(f, e, reopened);
+                assert_eq!(
+                    cold.review(Some(off.clone()), Some(c.payload(retire.clone())))
+                        .await
+                        .unwrap()["state"],
+                    "retired"
+                );
+                off.stop().await;
+                fs::write(f.bin.join("follow"), "").unwrap();
                 f.storage.set_paused(true).unwrap();
                 assert_eq!(c.call(retire.clone()).await["state"], "retired");
                 f.storage.set_paused(false).unwrap();
@@ -1826,6 +1838,9 @@ fn replacement(mode: Replacement) {
                 assert!(row["earlierChoice"].is_null());
                 let log = row["activity"].as_array().unwrap();
                 assert_eq!(log.len(), 1);
+                assert_eq!(log[0]["head"], row["watch"]["head"]);
+                assert_eq!(log[0]["head"], head);
+                assert_ne!(log[0]["head"], detail["history"][1]["watch"]["head"]);
                 assert_eq!(log[0]["kind"], "retired");
                 assert_eq!(log[0]["reference"], q);
                 assert!(!log[0].to_string().contains("Change the default?"));

@@ -1,3 +1,9 @@
+---
+date: 2026-12-01
+date_source: first git publication
+status: accepted
+---
+
 # Configuration files are changed through the daemon, one whole file at a time
 
 After `fleet project add`, editing or removing a project, adding an agent and editing `fleet.toml` were still hand edits, which the owner wanted as commands, also through the interlocutor. `fleet config put <file> --from <path>` replaces or creates one of `fleet.toml`, `agents/<name>.md` and `projects/<slug>.md` with a whole new file, and `fleet config remove` removes a project or an agent; the daemon loads the configuration with that one change, through an overlay of the loader, runs the startup checks on it and refuses on an error, so the loader stays the only schema and a change never leaves a configuration that would not start. The interlocutor's call becomes a `fleet.config` proposal with the content, the hash of the file it replaces and a diff the daemon builds, re-checked when the owner approves it.

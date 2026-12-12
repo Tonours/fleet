@@ -1,3 +1,8 @@
+---
+date: 2026-11-18
+status: accepted
+---
+
 # 32. Fleet follows two review watchers and requests the owner as reviewer
 
 Status: accepted, 2026-11-18. Amends [ADR 0004](0004-effects-gated-by-proposals-credentials-in-daemon.md) for one effect.

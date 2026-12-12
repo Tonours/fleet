@@ -1,3 +1,8 @@
+---
+date: 2026-11-14
+status: accepted
+---
+
 # 27. The daemon relays a READY plan to an implement profile, after a cross-family adversary and the owner's go
 
 Status: accepted, 2026-11-14.

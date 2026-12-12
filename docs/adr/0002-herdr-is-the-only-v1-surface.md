@@ -1,3 +1,9 @@
+---
+date: 2026-12-01
+date_source: first git publication
+status: accepted
+---
+
 # herdr is the only v1 surface, with one interlocutor for every project
 
 In v1 the owner reaches the fleet only through herdr: a board pane, one decision queue and one interlocutor (`chief-of-staff`) for all projects. There is no GUI and no phone channel; a Telegram bot comes after v1. We chose one interlocutor over one coordinator per project because four places to look made the owner lose track when switching projects, and because one pane keeps the mental load low.

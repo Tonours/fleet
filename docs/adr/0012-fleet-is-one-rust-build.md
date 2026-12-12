@@ -1,3 +1,9 @@
+---
+date: 2026-12-01
+date_source: first git publication
+status: accepted
+---
+
 # Fleet is one Rust build
 
 > The build now installs five binaries: `fleet-board` is gone, and `fleet topo` prints the board. See [Operations](../operations.md#binaries).

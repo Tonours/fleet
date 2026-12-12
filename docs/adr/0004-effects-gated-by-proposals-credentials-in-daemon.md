@@ -1,3 +1,9 @@
+---
+date: 2026-12-01
+date_source: first git publication
+status: accepted
+---
+
 # Effects are gated by proposals and script checks; write credentials stay in the daemon
 
 > [!NOTE]

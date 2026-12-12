@@ -7,6 +7,23 @@ You get the fleet daemon running under launchd and a starter configuration. The 
 
 Use the [source build and local demo](desktop.md#run) on Linux or macOS. The daemon still runs on macOS. This checkout builds the window separately from the service. Start with the simulated peer. Before connecting a real instance, follow the [staged rehearsal](desktop-rehearsal.md) and verify your previous control and alert routes.
 
+### Build a desktop package
+
+Use the [desktop prerequisites](desktop.md#run) on the target operating system. From the repository root, run
+
+```sh
+cd app/desktop
+npm ci
+npm run package
+```
+
+The build embeds the web assets and packages only the window. Keep the daemon and CLI on their own installation path. The probe remains available through `npm run probe`. CI builds the packages for inspection without uploading or installing them.
+
+- On Linux, find the native Debian package under `src-tauri/target/release/bundle/deb/`. Inspect its dependencies with `dpkg-deb --info` before using it on a compatible system. Build on the oldest distribution you intend to support.
+- On macOS, find `src-tauri/target/release/bundle/macos/Fleet Desktop.app`. The build signs it locally and checks the signature. Keep the separate Fleet notification helper in place. Public distribution still needs Developer ID signing and notarization.
+
+For handoff, record the source revision, operating system and architecture. Archive the Mac app with `ditto -c -k --keepParent "Fleet Desktop.app" Fleet-Desktop.zip` from its bundle directory. Run `shasum -a 256` on each archive and compare the digest after transfer. To discard a test build, remove its package. Closing the window leaves the daemon running. Follow the [rollback procedure](desktop-rehearsal.md#return-to-the-previous-controls) before changing an active deployment.
+
 ## Prerequisites
 
 - A Mac, Apple silicon or Intel.

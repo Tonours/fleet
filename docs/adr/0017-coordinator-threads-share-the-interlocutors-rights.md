@@ -1,3 +1,9 @@
+---
+date: 2026-12-01
+date_source: first git publication
+status: accepted
+---
+
 # Coordinator threads share the interlocutor's rights, and hand their workers over
 
 The owner could not chain Claude and Pi on one ticket: a project has one `threadHarness`, a worker had to live in its coordinator's project, so a Claude coordinator could not start a Pi worker. The owner made a twin project (`security-fixes-pi`) and ran a four-step pipeline per ticket by hand. Every top-level thread or discussion is now a coordinator: a thread is one coordinator and its workers, like a security thread with one worker per ticket. A thread records its own harness (`fleet thread start --harness`), a coordinator starts workers in any project, and `fleet thread handover` ends an idle worker's session and starts a fresh one, maybe of another harness, in the same worktree with the next step typed in full. A coordinator also gets the interlocutor's other rights over its own work: `project add`, `config put` and `config remove` record a pending proposal whose origin is the thread. The owner's decisions stay the owner's: approving, rejecting, settling, answering the owner's questions, pausing and resolving are refused to a coordinator, as ADR 0004 and ADR 0014 require.

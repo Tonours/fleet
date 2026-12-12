@@ -1,3 +1,8 @@
+---
+date: 2026-11-18
+status: accepted
+---
+
 # 29. A queued start keeps its starter
 
 Status: accepted, 2026-11-18.

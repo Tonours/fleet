@@ -1,3 +1,10 @@
+---
+date: 2026-12-01
+date_source: first git publication
+status: accepted
+supersedes: [ADR-0014, ADR-0016]
+---
+
 # The chief and coordinators decide for the owner, who answers only what nobody else can
 
 The owner's load was the clicks, not the work: every proposal and most questions waited on the board or in the exchange, the owner asked the chief for status instead of reading the board, and 9 owner actions were refused in 5 days because the owner typed them in the chief's pane. The interlocutor (the chief of staff) and every coordinator thread now act as the owner: `exchange::actor` is the one predicate that says who does, and it accepts the owner's shell, any open session of the interlocutor and the open pane session of a top-level thread or discussion. They run `fleet approve`, `reject`, `settle`, `answer-question`, `answer-worker`, `config put`, `project add` and the rest of the owner's commands; a proposal they make themselves is approved at creation. What waits for the owner is first handed to a decider: one run of the interlocutor agent with at most 10 items (questions to the owner, pending proposals, unknown effects, worktrees no retry can clean), told to decide each one from fleet, its memory, Linear, GitHub and the code. It escalates with `fleet escalate` only a question whose answer none of them holds, once, rephrased for the owner with its recommendation. That escalation is the only thing in *Needs you*, the only question typed for the owner, and, with a PR ready, the only herdr notification. A thread pushes its own branch without asking; a force-push or a push to another branch is a question its coordinator or the decider answers.

@@ -1,5 +1,5 @@
 {
-  "productName": "Fleet",
+  "productName": "Fleet Desktop",
   "identifier": "com.tonours.fleet.desktop",
   "build": { "frontendDist": "../dist" },
   "app": {
@@ -9,5 +9,5 @@
       "capabilities": [{ "identifier": "main", "windows": ["main"], "permissions": [] }]
     }
   },
-  "bundle": { "icon": ["icons/icon.png"] }
+  "bundle": { "publisher": "Tonours", "shortDescription": "Desktop client for Fleet", "icon": ["icons/icon.png"] }
 }

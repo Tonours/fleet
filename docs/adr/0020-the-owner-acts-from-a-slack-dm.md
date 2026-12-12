@@ -1,3 +1,9 @@
+---
+date: 2026-12-01
+date_source: first git publication
+status: accepted
+---
+
 # The owner acts from a Slack DM, through fixed buttons and the chief
 
 The owner wants to unblock fleet away from the laptop. What needs them reached them only as herdr notifications on the Mac, and answering took the board or the chief's pane. With `[slack]` set, the daemon runs fleet's own Slack app over Socket Mode: it posts escalated questions, ready PRs, and the proposals and unknown effects the decider left, to the owner's DM. A Slack event acts as the owner only when its user is the configured `[slack] owner` and it comes from a DM (a message) or from a message the daemon recorded (a click). It can then do four things: answer a question (`answered_by` `owner`), approve a proposal (`decided_via` `slack`; a second tap on every tool except `fleet.remember`), reject one with a reason, and read `topo`. Any other DM text runs one one-shot of the interlocutor with the Slack thread as data, and that run acts as the interlocutor (ADR 0019); its reply is posted in the thread, and the exchange pane is never typed into (ADR 0003).

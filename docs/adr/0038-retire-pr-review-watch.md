@@ -1,3 +1,8 @@
+---
+date: 2026-11-26
+status: accepted
+---
+
 # 38. Retire pr-review-watch and own-PR dry-run autofix
 
 Date: 2026-11-26

@@ -1,3 +1,10 @@
+---
+date: 2026-12-01
+date_source: first git publication
+status: superseded by ADR-0019
+superseded_by: ADR-0019
+---
+
 # A Claude thread records the owner's pick in its own session
 
 > Superseded by [ADR 0019](0019-the-chief-and-coordinators-decide-for-the-owner.md). `answer-own` is removed and sleeping threads close their panes on every harness. The flow below is historical.

@@ -1,3 +1,8 @@
+---
+date: 2026-11-19
+status: accepted
+---
+
 # 34. Pane runtimes are adapters
 
 Date: 2026-11-19

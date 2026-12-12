@@ -10,7 +10,8 @@
     "test:flows": "npm run build && playwright test --grep @flow",
     "desktop": "npm run build && cargo run --locked --manifest-path src-tauri/Cargo.toml --bin fleet-desktop",
     "probe": "cargo run --locked --manifest-path src-tauri/Cargo.toml --no-default-features --bin probe --",
-    "demo": "npm run build && cargo build --locked --manifest-path src-tauri/Cargo.toml --bin fleet-desktop && node tests/demo.mjs"
+    "demo": "npm run build && cargo build --locked --manifest-path src-tauri/Cargo.toml --bin fleet-desktop && node tests/demo.mjs",
+    "package": "npm run build && node package.mjs"
   },
   "dependencies": {
     "@tauri-apps/api": "2.13.0",
@@ -19,6 +20,7 @@
   },
   "devDependencies": {
     "@playwright/test": "1.66.0",
+    "@tauri-apps/cli": "2.13.0",
     "@types/node": "^24.0.0",
     "@types/react": "19.3.3",
     "@types/react-dom": "19.3.0",

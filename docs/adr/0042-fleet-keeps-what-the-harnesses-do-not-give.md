@@ -1,3 +1,8 @@
+---
+date: 2026-12-09
+status: accepted
+---
+
 # 42. Fleet keeps what the harnesses do not give
 
 Date: 2026-12-09

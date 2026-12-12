@@ -1,3 +1,9 @@
+---
+date: 2026-12-01
+date_source: first git publication
+status: accepted
+---
+
 # The daemon takes the owner's assigned Linear tickets to a ready PR
 
 The owner started each ticket's thread and drove its four steps (plan, Pi security pass, review, PR) by hand, so fleet waited on the owner for work already decided in Linear. With `[linear]` set, the daemon now polls Linear every 5 minutes with the owner's personal API key from the Keychain, records each ticket assigned to the owner in a Todo state of a mapped team, and has a triage one-shot rate it: Etabli tier, security, and three confidence axes. In shadow mode it only notifies what it would do. In live mode the owner must approve the exact ticket and routing context before a ticket in folders Claude trusts gets a coordinator thread in a repo-less intake project; that coordinator starts one worker on the ticket's branch and hands it over between Claude and Pi, and the worker ends on a ready PR, never merged. This is a wake rule built into the daemon and switched per project (ADR 0003): a Linear poll result wakes the triage model, never the interlocutor.

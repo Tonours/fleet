@@ -67,3 +67,11 @@ jobs:
         run: |
           cargo build --manifest-path ../../Cargo.toml --locked --bin fleet-daemon --bin fleet
           node tests/restart.mjs
+      - name: Build a local desktop package
+        run: npm run package
+      - name: Check the Debian package contains only the desktop command
+        if: runner.os == 'Linux'
+        run: |
+          commands=$(dpkg-deb --fsys-tarfile src-tauri/target/release/bundle/deb/*.deb |
+            tar tf - | sed 's|^\./||' | grep '^usr/bin/.')
+          test "$commands" = usr/bin/fleet-desktop

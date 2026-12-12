@@ -1,3 +1,8 @@
+---
+date: 2026-11-25
+status: accepted
+---
+
 # 36. Fleet control is the owner's terminal surface
 
 Date: 2026-11-25

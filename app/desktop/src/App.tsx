@@ -129,8 +129,12 @@ export default function App() {
           </button>
         </div>
       </header>
-      <div className="status">
-        <span role="status" className={error || board?.paused ? 'warning' : undefined}>
+      <div className="status" data-part="status">
+        <span
+          role="status"
+          data-tone={error || board?.paused ? 'warning' : undefined}
+          className={error || board?.paused ? 'warning' : undefined}
+        >
           {error
             ? failures[error]
             : board?.paused

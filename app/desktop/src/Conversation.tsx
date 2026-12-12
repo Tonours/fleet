@@ -109,7 +109,7 @@ function Tracking({
   }
   if (!global && !page.root && !watches.length) return null;
   return (
-    <details className="tracking">
+    <details data-part="tracking" className="tracking">
       <summary>
         {global ? 'Ce que je suis pour toi' : watches.length ? 'Suivi de la mission' : 'Suivre cette mission'}
         {(watches.some((w) => w.state === 'missing' || w.state === 'failed') ||
@@ -444,6 +444,7 @@ export function Conversation({ inspect, scope, subject, open, clearDecisions }: 
           )}
           {feedback && <p role="alert">{feedback}</p>}
           <div
+            data-part="transcript"
             className="transcript"
             ref={transcript}
             onScroll={(e) => {
@@ -453,7 +454,7 @@ export function Conversation({ inspect, scope, subject, open, clearDecisions }: 
             aria-live="polite"
           >
             {page.turns.map((t) => (
-              <article key={t.operation}>
+              <article key={t.operation} data-part="message">
                 <h3>
                   Toi <time>{stamp(t.sent)}</time>
                 </h3>

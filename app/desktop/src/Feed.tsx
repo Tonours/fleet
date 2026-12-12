@@ -53,7 +53,7 @@ function Priority({ board, discuss, decide }: { board: Reading; discuss: Discuss
   return (
     <>
       {first && (
-        <section data-anchor className="priority">
+        <section data-anchor data-part="priority" className="priority">
           <p>
             <i />À décider · {first.project || first.asker}
           </p>
@@ -61,12 +61,13 @@ function Priority({ board, discuss, decide }: { board: Reading; discuss: Discuss
           {advice && <p className="advice">Je recommande « {advice} ».</p>}
           <div className="actions">
             {first.actionable && first.id && board.desktop.decisions && (
-              <button className="primary" onClick={() => decide(first.id!)}>
+              <button data-action="decide" className="primary" onClick={() => decide(first.id!)}>
                 Répondre{(first.members?.length ?? 0) > 1 ? ' · ' + first.members!.length + ' questions' : ''}
               </button>
             )}
             {mission && (
               <button
+                data-action="discuss"
                 className={first.actionable && board.desktop.decisions ? 'inline discuss' : 'primary discuss'}
                 onClick={() => discuss(mission.id, mission.name)}
               >

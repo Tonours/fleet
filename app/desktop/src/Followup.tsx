@@ -78,7 +78,7 @@ const outcomes: Record<string, string> = {
 export function Followup({ watch: w, inspect }: { watch: ReviewWatch; inspect?: ReviewResult }) {
   const running = !w.stopped && !['disabled', 'waiting'].includes(w.phase);
   return (
-    <article className="followup">
+    <article data-part="followup" className="followup">
       <b>
         {w.repo} #{w.number} · {w.head.slice(0, 12)}
       </b>

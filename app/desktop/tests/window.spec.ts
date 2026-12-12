@@ -66,19 +66,19 @@ test('polling preserves the dated snapshot and scroll anchor through a restart',
   const status = page.getByRole('status');
   await expect(status).toHaveText('Lecture seule');
   // Font metrics differ on CI. Exercise the extra line during an outage on every host.
-  await page.addStyleTag({ content: '.status .warning { flex-basis: 100% }' });
+  await page.addStyleTag({ content: '[data-part=status] [data-tone=warning] { flex-basis: 100% }' });
   await main.evaluate(el => { el.scrollTop = 470; });
   const position = () => page.getByRole('article').filter({ hasText: 'sujet-6' })
     .evaluate(el => el.getBoundingClientRect().top);
   const y = await position();
   await page.clock.fastForward(5100);
   await expect(status).toHaveText('Connexion interrompue');
-  await expect(page.locator('.status time')).toHaveAttribute('datetime', first.at);
+  await expect(page.locator('[data-part=status] time')).toHaveAttribute('datetime', first.at);
   await expect(page.getByRole('article')).toHaveCount(25);
   expect(Math.abs((await position()) - y)).toBeLessThan(2);
   await page.clock.fastForward(10100);
   await expect(status).toHaveText('Lecture seule');
-  await expect(page.locator('.status time')).toHaveAttribute('datetime', next.at);
+  await expect(page.locator('[data-part=status] time')).toHaveAttribute('datetime', next.at);
   await expect(page.getByRole('article')).toHaveCount(26);
   expect(Math.abs((await position()) - y)).toBeLessThan(2);
 });
@@ -161,7 +161,7 @@ test('a busy daemon retains the snapshot and retries quickly', { tag: '@flow' },
   await expect(status).toHaveText('Lecture seule');
   await page.clock.fastForward(5100);
   await expect(status).toHaveText('Relevé indisponible');
-  await expect(page.locator('.status time')).toHaveAttribute('datetime', fixture.at);
+  await expect(page.locator('[data-part=status] time')).toHaveAttribute('datetime', fixture.at);
   await page.clock.fastForward(1100);
   await expect(status).toHaveText('Lecture seule');
 });
@@ -272,7 +272,7 @@ test('switching a live source clears its snapshot and cancels its scheduled poll
   await source.selectOption('macbook-work');
   await expect(page.getByRole('status')).toHaveText('Connexion…');
   await expect(page.getByRole('article')).toHaveCount(0);
-  await expect(page.locator('.status time')).toHaveCount(0);
+  await expect(page.locator('[data-part=status] time')).toHaveCount(0);
   await page.clock.fastForward(15000);
   finish('refused');
   await expect(page.getByRole('status')).toHaveText('Accès refusé par Fleet');

@@ -135,7 +135,7 @@ export function useReturn(
     </p>
   ) : (
     preview?.summary && (
-      <div className="welcome">
+      <div data-part="return" className="welcome">
         <p>{preview.summary}</p>
         <button disabled={!enabled || scope.board.paused} onClick={acknowledge}>
           Lu
@@ -144,7 +144,7 @@ export function useReturn(
     )
   );
   const archive = preview?.archive.length ? (
-    <details className="recaps">
+    <details data-part="recaps" className="recaps">
       <summary>Reprises précédentes</summary>
       {preview.archive.map((item, i) => (
         <p key={i}>

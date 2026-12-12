@@ -8,12 +8,15 @@ Use **Fil** for one decision at a time. **En parler** opens the mission in **Ave
 | J, K, Enter | Move through items, open details |
 | /, Escape | Discuss the current subject, return or close |
 | Ctrl or Command K, ? | Search spaces and loaded missions, open help |
+| Ctrl or Command with +, -, 0 | Zoom in, zoom out, reset |
 
 **Flotte** shows mission members, unmatched panes and configured agents. Estimates appear only when the daemon has a sample. A live pane and its workflow stage are separate observations. **Mes PR** groups personal PRs by next action. The hour filter uses GitHub's last update relative to the snapshot, keeping undated rows visible. GitHub returns up to the oldest 50 requested reviews before organization and parsing filters. Even a zero in this sample cannot prove an empty queue.
 
 **Reviews** groups incoming requests, watcher observations and stored attempts by repository and number. A new head keeps old approvals in the history. An agent's exit and a native report never prove publication. An approval belongs only to the head that passed the daemon's GitHub verification and publication gate. Other outcomes remain reported. Slack publication and reaction delivery are separate. A local request may have no Slack destination. Native retries update one row per head with a counter and latest note. Earlier notes cannot be reconstructed. Older retained request rows remain available with **Anciens essais**.
 
 ## Run
+
+The macOS application requires macOS 13.3 or later. On Linux the window uses the system WebKitGTK. Ctrl and the mouse wheel also change the zoom, in steps of 20 percent. The zoom returns to 100 percent when the window closes. Zoom is the only permission granted to the window.
 
 The window uses React and TypeScript. Vite compiles the TSX and embeds the resulting assets through Tauri. Use Node 24, npm and stable Rust. On macOS install the Xcode command line tools. On Linux use a graphical session with WebKitGTK 4.1, GTK 3 and their development files. The [desktop CI job](../.github/workflows/desktop.yml) lists the Ubuntu packages. The desktop has its own Cargo workspace and lockfile, leaving the Fleet CLI build independent of the windowing stack.
 
@@ -28,6 +31,15 @@ npm run demo
 ```
 
 Leave **Ce poste** selected. The synthetic peer serves 1,200 events, eight decisions on five projects, 30 agents and two different PRs numbered 42. Open an older event, switch spaces and come back. Press Enter in the launching terminal. Wait for **Connexion interrompue** and verify that the dated reading remains. Press Enter again. After refresh, an external answer advances the question. Select **47 événements plus récents** to reveal the new results. Close the window to end the demo. This uses a temporary socket and does not start real workers.
+
+To open a packaged Linux window against the same simulated daemon, build the package, extract it and pass the binary to the demo.
+
+```sh
+npm run package
+D=$(mktemp -d)
+ar p src-tauri/target/release/bundle/deb/*.deb data.tar.gz | tar xzf - -C "$D"
+node tests/demo.mjs --app "$D/usr/bin/fleet-desktop"
+```
 
 To read a real daemon, run the following from the same directory.
 
@@ -183,7 +195,7 @@ From `app/desktop`, build the frontend before compiling the native shell. Use a 
 ```sh
 npx playwright install --only-shell chromium
 npm run check             # React and TypeScript
-npm run test:components   # data projection, priority, counts and narrow layout
+npm run test:components   # window configuration, data projection, priority, counts and narrow layout
 npm run test:flows        # reconnect, source switch, refusal and recovery
 cd src-tauri
 cargo fmt --check

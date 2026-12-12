@@ -4,8 +4,15 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import { once } from 'node:events';
+import { parseArgs } from 'node:util';
 
 import { scenario, dialogue } from './scenario.ts';
+
+// `--app <path>` opens a packaged window against the same simulated daemon.
+const {
+  values: { app: binary, check },
+} = parseArgs({ options: { app: { type: 'string' }, check: { type: 'boolean' } } });
+if (binary && check) throw new Error('--check runs the probe. Drop --app.');
 
 const { state, page, snapshot, reviews } = scenario(Date.now());
 const chat = dialogue();
@@ -113,9 +120,8 @@ keys.on('line', (line) => {
     console.log('Restarted');
   }
 });
-const check = process.argv.includes('--check');
 const app = spawn(
-  'src-tauri/target/debug/' + (check ? 'probe' : 'fleet-desktop'),
+  binary ?? 'src-tauri/target/debug/' + (check ? 'probe' : 'fleet-desktop'),
   check ? ['local', '--check-demo'] : [],
   {
     env: { ...process.env, FLEET_SOCKET: socket, FLEET_DESKTOP_DEMO: '1' },

@@ -3,11 +3,27 @@
   "identifier": "com.tonours.fleet.desktop",
   "build": { "frontendDist": "../dist" },
   "app": {
-    "windows": [{ "title": "Fleet", "width": 900, "height": 720, "minWidth": 350, "minHeight": 420 }],
+    "windows": [
+      {
+        "title": "Fleet",
+        "width": 900,
+        "height": 720,
+        "minWidth": 350,
+        "minHeight": 420,
+        "zoomHotkeysEnabled": true
+      }
+    ],
     "security": {
       "csp": "default-src 'self'; connect-src ipc: http://ipc.localhost; img-src 'self' data:; style-src 'self' 'unsafe-inline'",
-      "capabilities": [{ "identifier": "main", "windows": ["main"], "permissions": [] }]
+      "capabilities": [
+        { "identifier": "main", "windows": ["main"], "permissions": ["core:webview:allow-set-webview-zoom"] }
+      ]
     }
   },
-  "bundle": { "publisher": "Tonours", "shortDescription": "Desktop client for Fleet", "icon": ["icons/icon.png"] }
+  "bundle": {
+    "publisher": "Tonours",
+    "shortDescription": "Desktop client for Fleet",
+    "icon": ["icons/icon.png"],
+    "macOS": { "minimumSystemVersion": "13.3" }
+  }
 }

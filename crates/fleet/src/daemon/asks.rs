@@ -510,7 +510,7 @@ fn compact_ask_reply(ask: &AskRecord, omit_answer: bool) -> Value {
 }
 
 /// The key and text of an answer, checked against the question's options.
-fn check_answer(
+pub(super) fn check_answer(
     question: &QuestionRecord,
     command: &str,
     key: Option<&str>,
@@ -1493,6 +1493,17 @@ impl Asks {
             return Err(CallError::refused(format!(
                 "answer-question refused: question {id} is a plan review; only the owner answers it"
             )));
+        }
+        if self.storage.membership(&id)?.is_some_and(|g| {
+            g.active
+                && g.definition
+                    .members
+                    .iter()
+                    .any(|m| m.id == id && m.mode == "multiple")
+        }) {
+            return Err(CallError::range(
+                "Answer this multiple-choice decision in Fleet Desktop. To return to individual answers, use fleet escalate with a changed question text",
+            ));
         }
         check_answer(
             &question,

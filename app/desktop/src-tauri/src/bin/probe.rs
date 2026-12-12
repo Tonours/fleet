@@ -21,6 +21,20 @@ async fn main() -> ExitCode {
                     .expect("older page");
                 assert_eq!((older.first, older.last), (Some(1101), Some(1150)));
                 use fleet_desktop::conversation::{Reply, Request, exchange};
+                assert!(d.decisions);
+                let request = Request::Decision {
+                    epoch: older.cursor.epoch.clone(),
+                    id: Some("group".into()),
+                    operation: None,
+                };
+                let Reply::Decision(decision) = exchange(target, request).await.expect("decision")
+                else {
+                    panic!("missing decision")
+                };
+                let detail = serde_json::to_value(decision).unwrap();
+                assert_eq!(detail["questions"].as_array().unwrap().len(), 3);
+                assert_eq!(detail["questions"][2]["mode"], "multiple");
+                println!("Decision ready with three questions");
                 let Reply::Page(page) = exchange(
                     target,
                     Request::Conversation {

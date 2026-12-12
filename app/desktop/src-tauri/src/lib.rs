@@ -3,6 +3,7 @@
 
 mod board;
 pub mod conversation;
+pub mod decisions;
 pub mod desktop;
 use desktop::{Cursor, Feed, History, HistoryKey};
 
@@ -191,7 +192,13 @@ async fn read_board(
         && conversation::METHODS
             .iter()
             .all(|m| hello["methods"][*m] == "owner-terminal");
-    if conversation::METHODS.contains(&method) && !dialogue {
+    let decisions = supported
+        && decisions::METHODS
+            .iter()
+            .all(|m| hello["methods"][*m] == "owner-terminal");
+    if (conversation::METHODS.contains(&method) && !dialogue)
+        || (decisions::METHODS.contains(&method) && !decisions)
+    {
         return Err(Failure::Incompatible);
     }
     let result = if supported {
@@ -206,6 +213,7 @@ async fn read_board(
         }
         if method == "desktop-snapshot" {
             result["desktop"]["dialogue"] = json!(dialogue);
+            result["desktop"]["decisions"] = json!(decisions);
         }
         result
     } else if method == "desktop-snapshot" {
@@ -262,7 +270,12 @@ async fn request(
     if reply["ok"] == false {
         return Err(match reply["code"].as_str() {
             Some("forbidden" | "refused") => Failure::Refused,
-            Some("invalid") if conversation::METHODS.contains(&method) => Failure::Rejected,
+            Some("invalid")
+                if conversation::METHODS.contains(&method)
+                    || decisions::METHODS.contains(&method) =>
+            {
+                Failure::Rejected
+            }
             Some("unknown_method") => Failure::Incompatible,
             _ if reply["error"]
                 .as_str()
@@ -282,6 +295,63 @@ async fn request(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn decisions_negotiate_independently_and_preserve_conflict_details() {
+        let mut methods = json!({"status":"public","board":"any","desktop-snapshot":"any","desktop-feed":"any","desktop-reviews":"any"});
+        for name in conversation::METHODS {
+            methods[name] = json!("owner-terminal");
+        }
+        let peer = |methods: &Value, reply: Value| {
+            format!(
+                "{}\n{}\n{}\n",
+                json!({"id":"hello","ok":true,"result":{"protocol":1,"methods":methods}}),
+                json!({"id":"status","ok":true,"result":{"pid":1,"paused":false}}),
+                reply
+            )
+        };
+        let snap = peer(
+            &methods,
+            json!({"id":"desktop-snapshot","ok":true,"result":{"daemon":{"pid":1},"desktop":{"version":1}}}),
+        );
+        let board = read_board(snap.as_bytes(), Vec::new(), "desktop-snapshot", json!({}))
+            .await
+            .unwrap();
+        assert_eq!(board["desktop"]["dialogue"], true);
+        assert_eq!(board["desktop"]["decisions"], false);
+        for method in decisions::METHODS {
+            let mut sent = Vec::new();
+            assert_eq!(
+                read_board(snap.as_bytes(), &mut sent, method, json!({})).await,
+                Err(Failure::Incompatible)
+            );
+            assert_eq!(String::from_utf8(sent).unwrap().lines().count(), 2);
+            methods[method] = json!("owner-terminal");
+        }
+        let wire = peer(
+            &methods,
+            json!({"id":"desktop-answer","ok":true,"result":{"version":1,"state":"conflict","revision":"new","questions":[{"id":"q","status":"withdrawn","secretExtra":1}]}}),
+        );
+        let v = read_board(wire.as_bytes(), Vec::new(), "desktop-answer", json!({}))
+            .await
+            .unwrap();
+        let reply: decisions::ResultView = serde_json::from_value(v).unwrap();
+        assert_eq!(json!(reply)["questions"][0]["status"], "withdrawn");
+        assert!(json!(reply)["questions"][0].get("secretExtra").is_none());
+        for (code, expected) in [
+            ("invalid", Failure::Rejected),
+            ("forbidden", Failure::Refused),
+        ] {
+            let wire = peer(
+                &methods,
+                json!({"id":"desktop-answer","ok":false,"code":code}),
+            );
+            assert_eq!(
+                read_board(wire.as_bytes(), Vec::new(), "desktop-answer", json!({})).await,
+                Err(expected)
+            );
+        }
+    }
 
     #[tokio::test]
     async fn private_calls_require_the_complete_owner_manifest() {

@@ -235,6 +235,7 @@ type PrivateRequest = { [K in keyof API]?: API[K][0] };
 
 // Shared by the browser and the native test peer. Nothing leaves this process.
 export function dialogue(now = Date.now()) {
+  const decisions = decisionPeer();
   const turns: Turn[] = [];
   const archive: API['read'][1]['archive'] = [];
   const reads = new Map<string, number>([['feed', 1153]]);
@@ -243,6 +244,7 @@ export function dialogue(now = Date.now()) {
   const index = new Map<string, string>();
   function handle(q: PrivateRequest) {
     if (state.refuse) return 'refused';
+    if (q.decision || q.answer) return decisions.handle(q);
     if (q.read) {
       const { cursor, mark, space } = q.read;
       const from = reads.get(space) ?? 0;
@@ -323,5 +325,179 @@ export function dialogue(now = Date.now()) {
     }
     return { version: 1, turn: turn ?? null };
   }
-  return { handle, state, turns, reads, archive, watches };
+  return { handle, decisions, state, turns, reads, archive, watches };
+}
+
+import type { Detail, Receipt, Prompt } from '../src/decisions';
+
+// Synthetic MCP decision. A replacement has a new question id, as on withdrawal
+// and re-ask. An external single answer leaves independent surviving questions.
+function decisionPeer() {
+  const receipts = new Map<string, Receipt>();
+  const calls: API['answer'][0][] = [];
+  const flags = {
+    change: 'none' as 'none' | 'replace' | 'outside' | 'withdraw',
+    lost: false,
+    skipped: false,
+  };
+  const item: Prompt = {
+    id: 'q0',
+    status: 'open',
+    text: questions[0],
+    mode: 'single',
+    seen: 'v1',
+    opened: 0,
+    asker: 'Interface',
+    thread: 't0',
+    project: 'MCP',
+    recommended: 'grey',
+    reason: 'Contacts et Dossiers font déjà ce choix.',
+    comparison:
+      'Griser · Exporter reste visible, mais indisponible.\nMasquer · Le menu ne contient plus Exporter.',
+    options: [
+      { key: 'grey', label: 'Griser le bouton Exporter' },
+      { key: 'hide', label: 'Masquer le bouton\nLe menu reste plus court' },
+    ],
+  };
+  const entries: Prompt[] = [
+    item,
+    {
+      id: 'hint',
+      text: 'Comment expliquer la restriction ?',
+      seen: 'v2',
+      opened: 0,
+      status: 'open',
+      thread: 't0',
+      asker: 'Interface',
+      project: 'MCP',
+      mode: 'text',
+      options: [],
+    },
+    {
+      id: 'screens',
+      text: 'À quels écrans appliquer la règle ?',
+      seen: 'v3',
+      opened: 0,
+      status: 'open',
+      thread: 't1',
+      asker: 'API',
+      project: 'MCP',
+      mode: 'multiple',
+      min: 1,
+      max: 2,
+      options: [
+        { key: 'contacts', label: 'Contacts' },
+        { key: 'files', label: 'Dossiers' },
+      ],
+    },
+  ];
+  function view(id: string): Detail {
+    const base: Detail = {
+      id,
+      title: 'Exporter sans permission',
+      cost: 'Deux agents attendent cette règle.',
+      state: 'open',
+      revision: 'rev-' + id,
+      questions: entries,
+    };
+    if (id === 'group' && flags.change !== 'none') {
+      const changed = structuredClone(entries);
+      if (flags.change === 'outside') {
+        changed[0].status = 'answered';
+        changed[0].answer = { key: 'hide', at: new Date().toISOString() };
+      } else changed[0].status = 'withdrawn';
+      return {
+        ...base,
+        state: 'conflict',
+        questions: changed,
+        successor: flags.change === 'replace' ? 'updated' : undefined,
+      };
+    }
+    if (id === 'updated')
+      return {
+        ...base,
+        replaces: flags.skipped ? 'intermediate' : 'group',
+        ancestors: flags.skipped ? ['intermediate', 'group'] : ['group'],
+        questions: [
+          { ...item, id: 'new', seen: 'v4', options: [{ key: 'grey', label: 'Griser avec une icône' }] },
+          ...entries.slice(1),
+        ],
+      };
+    if (id === 'group') return base;
+    const single = entries.find((q) => q.id === id);
+    return {
+      id,
+      state: 'open',
+      revision: 'rev-' + id,
+      replaces: single ? 'group' : undefined,
+      questions: [
+        single
+          ? {
+              ...single,
+              mode: single.mode === 'multiple' ? 'single' : single.mode,
+              min: undefined,
+              max: undefined,
+            }
+          : { ...entries[1], id, project: 'Navigation', text: questions[1] },
+      ],
+    };
+  }
+  function adapt(board: Reading) {
+    board.desktop.decisions = true;
+    const answered = new Set([...receipts.values()].map((r) => r.id));
+    const page = board.needsYou.questions;
+    const ids =
+      flags.change === 'none' ? ['group'] : flags.change === 'replace' ? ['updated'] : ['hint', 'screens'];
+    const first = page.items.find((q) => q.id === 'q0');
+    page.items = [
+      ...(first
+        ? ids.map((id) => ({
+            ...first,
+            id,
+            members: view(id).questions.map((q) => q.id),
+            text: view(id).questions.length === 1 ? view(id).questions[0].text : view(id).title!,
+            options: [],
+            recommended: undefined,
+            actionable: true,
+          }))
+        : []),
+      ...page.items.filter((q) => q.id !== 'q0').map((q) => ({ ...q, actionable: q.id === 'q1' })),
+    ].filter((q) => !answered.has(q.id!));
+    board.desktop.missions[0].decisions.push('hint', 'screens', 'new');
+    return board;
+  }
+  function handle(q: PrivateRequest) {
+    if (q.decision) {
+      const params = q.decision;
+      if ('operation' in params && params.operation)
+        return { version: 1, ...(receipts.get(params.operation) ?? { state: 'absent' }) };
+      if ('id' in params) return { version: 1, ...view(params.id) };
+    }
+    if (q.answer) {
+      const { id, operation } = q.answer;
+      calls.push(q.answer);
+      const detail = view(id);
+      if (detail.state === 'conflict') return { version: 1, ...detail };
+      if (q.answer.answers.length !== detail.questions.length || detail.revision !== q.answer.revision)
+        return 'rejected';
+      if (!receipts.has(operation))
+        receipts.set(operation, {
+          id,
+          operation,
+          state: 'committed',
+          committed: new Date().toISOString(),
+          recipients: [
+            ...new Map(
+              detail.questions.map((q) => [
+                q.thread,
+                { thread: q.thread, label: q.asker, state: 'delivered' as const },
+              ]),
+            ).values(),
+          ],
+        });
+      return flags.lost ? 'timeout' : { version: 1, ...receipts.get(operation) };
+    }
+    return 'rejected';
+  }
+  return { calls, flags, receipts, adapt, handle };
 }

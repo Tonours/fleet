@@ -570,6 +570,7 @@ impl Storage {
                 concat!(
                     "SELECT questions.*, from_thread AS thread FROM questions JOIN threads ON threads.id = questions.from_thread WHERE threads.state IN ('working', 'blocked', 'sleeping') AND questions.status = 'answered' AND questions.delivered_at IS NULL AND ",
                     thread_chain!(questions),
+                    " AND NOT EXISTS (SELECT 1 FROM decision_deliveries d WHERE d.question=questions.id AND d.representative<>questions.id)",
                     " ORDER BY questions.answered_at, questions.rowid LIMIT 100"
                 ),
                 [],

@@ -423,9 +423,10 @@ pub fn recall(
         let Some(record) = record else {
             return Err(CallError::range(format!("unknown question {id}")));
         };
-        return Ok(Some(json!({
-            "question": super::asks::question_view(&record),
-        })));
+        let mut view = super::asks::question_view(&record);
+        view["seen"] = json!(super::shows::question_seen(&record));
+        super::decisions::annotate(storage, &record, &mut view)?;
+        return Ok(Some(json!({"question":view})));
     }
     if let Some(id) = event {
         let event = storage

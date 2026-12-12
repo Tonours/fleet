@@ -62,6 +62,27 @@ pub(super) struct MethodDeps<'a> {
     pub threads: Rc<super::threads::Threads>,
 }
 
+pub(super) fn decision_methods(
+    methods: &mut Methods,
+    storage: &Rc<Storage>,
+    after: impl Fn(&str, &crate::storage::db::QuestionRecord) -> CallResult<()> + 'static,
+) {
+    let reader = Rc::clone(storage);
+    methods.insert(
+        "desktop-decision".into(),
+        sync_method(Access::OwnerTerminal, move |params, _| {
+            super::decisions::read(&reader, params)
+        }),
+    );
+    let writer = Rc::clone(storage);
+    methods.insert(
+        "desktop-answer".into(),
+        sync_method(Access::OwnerTerminal, move |params, _| {
+            super::decisions::submit(&writer, params, &after)
+        }),
+    );
+}
+
 /// Every socket method except `hello`, whose manifest lists these.
 pub(super) fn socket_methods(deps: MethodDeps<'_>) -> Methods {
     let MethodDeps {
@@ -366,6 +387,15 @@ pub(super) fn socket_methods(deps: MethodDeps<'_>) -> Methods {
             }),
         );
     }
+    {
+        let storage = Rc::clone(&storage);
+        methods.insert(
+            "group-questions".into(),
+            sync_method(Access::Any, move |params, ctx| {
+                super::decisions::register(&storage, &(ctx.caller)(), params)
+            }),
+        );
+    }
     for name in [
         "desktop-conversation",
         "desktop-message",
@@ -394,6 +424,10 @@ pub(super) fn socket_methods(deps: MethodDeps<'_>) -> Methods {
                 )
             }),
         );
+    }
+    {
+        let threads = Rc::clone(&threads);
+        decision_methods(&mut methods, &storage, move |t, q| threads.answered(t, q));
     }
     for name in ["desktop-feed", "desktop-reviews"] {
         let storage = Rc::clone(&storage);
@@ -970,10 +1004,14 @@ pub(super) fn socket_methods(deps: MethodDeps<'_>) -> Methods {
     }
     {
         let asks = Rc::clone(&asks);
+        let storage = Rc::clone(&storage);
         methods.insert(
             "escalate".into(),
             sync_method(Access::Owner, move |params, _| {
-                Ok(to_json(&asks.escalate(params.as_ref())?))
+                let q = asks.escalate(params.as_ref())?;
+                let mut result = to_json(&q);
+                super::decisions::annotate(&storage, &q, &mut result)?;
+                Ok(result)
             }),
         );
     }

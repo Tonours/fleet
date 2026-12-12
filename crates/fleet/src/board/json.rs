@@ -112,7 +112,15 @@ fn decision(snapshot: &Snapshot, decision: &Decision) -> Value {
                     && labels.insert(look)
             });
         // Without the token a client has no reply to send.
-        out["seen"] = json!(question.seen.as_ref().filter(|_| faithful));
+        if question.grouped {
+            out["grouped"] = json!(true);
+        }
+        out["seen"] = json!(
+            question
+                .seen
+                .as_ref()
+                .filter(|_| faithful && !question.grouped)
+        );
         out["options"] = if faithful {
             question
                 .options

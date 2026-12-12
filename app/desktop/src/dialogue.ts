@@ -57,7 +57,7 @@ export type Message = {
   message: string;
   epoch: string;
 };
-export type API = {
+export type API = import('./decisions').DecisionAPI & {
   conversation: [
     {
       epoch: string;
@@ -87,6 +87,8 @@ export function exchange<K extends keyof API>(
     },
   );
 }
+
+export const operationId = () => crypto.getRandomValues(new Uint32Array(4)).join('-');
 
 export const stamp = (time: number) =>
   new Date(time).toLocaleString('fr-FR', {

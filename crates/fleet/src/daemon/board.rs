@@ -944,12 +944,18 @@ fn thread_actor(
     Ok(Value::Null)
 }
 
-fn question_json(storage: &Storage, question: &QuestionRecord) -> Result<Value, StorageError> {
+pub(super) fn question_json(
+    storage: &Storage,
+    question: &QuestionRecord,
+) -> Result<Value, StorageError> {
     let mut value = to_json(question);
     if let Some(escalation) = &question.escalation {
         value["text"] = Value::String(escalation.clone());
     }
     value["asker"] = Value::String(storage.asker_label(&question.from)?);
+    if storage.membership(&question.id)?.is_some_and(|g| g.active) {
+        value["grouped"] = Value::Bool(true);
+    }
     value["seen"] = Value::String(question_seen(question));
     Ok(value)
 }

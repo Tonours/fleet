@@ -89,6 +89,11 @@ impl Threads {
         {
             return Ok(());
         }
+        let payload = self.storage.delivery_payload(&question.id)?;
+        if payload.is_some() && thread.state == ThreadState::Blocked {
+            // Recover a commit that did not reach the post-commit hook.
+            self.settle(id, Some(&question.id))?;
+        }
         let session = self.open_session(&thread)?;
         let Some(session) = session.filter(|_| thread.state != ThreadState::Sleeping) else {
             let Some(project) = self.projects.get(&thread.project) else {
@@ -106,9 +111,13 @@ impl Threads {
             self.storage.record_wakes(
                 id,
                 &[NewWake {
-                    key: format!("{id}:question-answered:{}", question.id),
+                    key: if payload.is_some() {
+                        self.storage.answer_wake_key(id, &question.id)?
+                    } else {
+                        format!("{id}:question-answered:{}", question.id)
+                    },
                     rule: WakeRuleName::QuestionAnswered,
-                    event: answer_event(question),
+                    event: payload.unwrap_or_else(|| answer_event(question)),
                     cause: None,
                     question_id: Some(question.id.clone()),
                     session_id: None,
@@ -121,7 +130,7 @@ impl Threads {
             .panes
             .prompt(
                 session.id.clone(),
-                answer_prompt(question),
+                payload.unwrap_or_else(|| answer_prompt(question)),
                 HANDOFF_TIMEOUT_MS,
                 Some(false),
             )

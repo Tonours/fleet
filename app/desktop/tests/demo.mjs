@@ -9,7 +9,7 @@ import { scenario, dialogue } from './scenario.ts';
 
 const { state, page, snapshot, reviews } = scenario(Date.now());
 const chat = dialogue();
-const methods = ['conversation', 'operation', 'message', 'watch', 'read'];
+const methods = ['conversation', 'operation', 'message', 'watch', 'read', 'decision', 'answer'];
 let pid = 42;
 const dir = mkdtempSync('/tmp/fleet-demo-');
 const socket = dir + '/fleet.sock';
@@ -30,7 +30,7 @@ const server = createServer((client) => {
         },
       },
       status: { pid, paused: false },
-      'desktop-snapshot': { ...snapshot(params), daemon: { pid } },
+      'desktop-snapshot': { ...chat.decisions.adapt(snapshot(params)), daemon: { pid } },
       'desktop-feed': method === 'desktop-feed' ? page(params) : null,
       'desktop-reviews': reviews(),
     };
@@ -53,7 +53,12 @@ server.listen(socket);
 await once(server, 'listening');
 console.log('Synthetic demo. Press Enter to disconnect, Enter again to restart. Close Fleet to exit.');
 const keys = createInterface({ input: process.stdin });
-keys.on('line', () => {
+keys.on('line', (line) => {
+  if (['replace', 'outside', 'withdraw'].includes(line)) {
+    chat.decisions.flags.change = line;
+    console.log('Decision updated', line);
+    return;
+  }
   if (server.listening) {
     server.close();
     console.log('Disconnected');

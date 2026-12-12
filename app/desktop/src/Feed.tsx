@@ -14,19 +14,34 @@ import {
 } from './desktop';
 
 function compare(a: Question, b: Question) {
-  return (a.createdAt ?? '~').localeCompare(b.createdAt ?? '~') || (a.id ?? '').localeCompare(b.id ?? '');
+  return (
+    (a.priority ?? 2) - (b.priority ?? 2) ||
+    (a.createdAt ?? '~').localeCompare(b.createdAt ?? '~') ||
+    (a.id ?? '').localeCompare(b.id ?? '')
+  );
 }
 
-function Priority({ board, discuss }: { board: Reading; discuss: Discuss }) {
+function memberIds(q: Question) {
+  return q.members?.length ? q.members : q.id ? [q.id] : [];
+}
+
+type Decide = (id: string) => void;
+
+function Priority({ board, discuss, decide }: { board: Reading; discuss: Discuss; decide: Decide }) {
   const { questions, blocked, trust, proposals, unknown } = board.needsYou;
-  const [picked, pick] = useState<string>();
+  const [picked, pick] = useState<Question>();
   const [expanded, expand] = useState(false);
   const items = [...questions.items].sort(compare);
-  const first = items.find((q) => q.id && q.id === picked) ?? items[0];
+  const first =
+    items.find((q) => q.id && q.id === picked?.id) ??
+    items.find((q) => picked && memberIds(q).some((id) => memberIds(picked).includes(id))) ??
+    items[0];
   useLayoutEffect(() => {
-    pick(first?.id);
-  }, [first?.id]);
-  const mission = board.desktop.missions.find((m) => first?.id && m.decisions.includes(first.id));
+    pick(first);
+  }, [first]);
+  const mission = board.desktop.missions.find(
+    (m) => first?.id && memberIds(first).some((id) => m.decisions.includes(id)),
+  );
   const others = items.filter((q) => q !== first);
   const advice = first?.options?.find((o) => o.key === first.recommended)?.label || first?.recommendedText;
   const remaining = [
@@ -45,8 +60,16 @@ function Priority({ board, discuss }: { board: Reading; discuss: Discuss }) {
           <h1>{first.text}</h1>
           {advice && <p className="advice">Je recommande « {advice} ».</p>}
           <div className="actions">
+            {first.actionable && first.id && board.desktop.decisions && (
+              <button className="primary" onClick={() => decide(first.id!)}>
+                Répondre{(first.members?.length ?? 0) > 1 ? ' · ' + first.members!.length + ' questions' : ''}
+              </button>
+            )}
             {mission && (
-              <button className="primary" onClick={() => discuss(mission.id, mission.name)}>
+              <button
+                className={first.actionable && board.desktop.decisions ? 'inline discuss' : 'primary discuss'}
+                onClick={() => discuss(mission.id, mission.name)}
+              >
                 En parler
               </button>
             )}
@@ -63,7 +86,7 @@ function Priority({ board, discuss }: { board: Reading; discuss: Discuss }) {
                 className="line"
                 key={q.id}
                 onClick={() => {
-                  pick(q.id);
+                  pick(q);
                   expand(false);
                   document.querySelector<HTMLElement>('.priority .actions button')?.focus();
                 }}
@@ -74,7 +97,7 @@ function Priority({ board, discuss }: { board: Reading; discuss: Discuss }) {
             ))}
         </section>
       )}
-      {questions.more > 0 && <p data-anchor>{questions.more} questions supplémentaires dans Fleet.</p>}
+      {questions.more > 0 && <p data-anchor>{questions.more} autres décisions dans Fleet.</p>}
       {remaining.length > 0 && (
         <details data-anchor>
           <summary data-item>
@@ -184,10 +207,16 @@ function News({
 }
 
 type ReadContext = RefObject<{ cursor?: Cursor; threads?: string[] }>;
-type FeedProps = Scope & { discuss: Discuss; context: ReadContext; retry: () => void; active: boolean };
+type FeedProps = Scope & {
+  decide: Decide;
+  discuss: Discuss;
+  context: ReadContext;
+  retry: () => void;
+  active: boolean;
+};
 const windowSize = 200;
 
-export function Feed({ board, target, disabled, stop, discuss, context, retry, active }: FeedProps) {
+export function Feed({ board, decide, target, disabled, stop, discuss, context, retry, active }: FeedProps) {
   const head = board.desktop.feed;
   const [rows, setRows] = useState(() => bySeq(head.events));
   const [older, setOlder] = useState(head.older);
@@ -281,7 +310,7 @@ export function Feed({ board, target, disabled, stop, discuss, context, retry, a
 
   return (
     <>
-      <Priority board={board} discuss={discuss} />
+      <Priority decide={decide} board={board} discuss={discuss} />
       <h2 data-anchor>Activité récente</h2>
       {board.desktop.moreWork > 0 && (
         <p data-anchor>{board.desktop.moreWork} sujets hors du relevé actuel.</p>

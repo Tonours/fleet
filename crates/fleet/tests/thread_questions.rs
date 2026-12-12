@@ -1834,3 +1834,577 @@ fn a_plan_reask_of_an_answered_question_does_not_launder_the_gate() {
         assert!(!t.env.storage.plan_answered("t1").expect("gate"));
     });
 }
+
+fn owner_choice(t: &Rig, session: &str, text: &str) -> Value {
+    let q = asked(t, session, text);
+    escalate(t, json!({"id":q["id"],"text":text,"recommend":"a"})).unwrap();
+    let v = fleet::daemon::routing::recall(
+        &t.env.storage,
+        &Caller::Owner,
+        Some(&json!({"question":q["id"]})),
+    )
+    .unwrap()
+    .unwrap();
+    assert!(
+        v["question"]["grouping"]
+            .as_str()
+            .unwrap()
+            .contains("fleet question --group")
+    );
+    assert!(v["question"]["seen"].is_string(), "{v}");
+    json!({"id":q["id"],"seen":v["question"]["seen"],"mode":"single"})
+}
+
+fn linked(t: &Rig) -> Value {
+    thread(t, "root", Some("s1"));
+    worker(t, "child", "root", "s2");
+    let a = owner_choice(t, "s1", "Exporter ?");
+    let b = owner_choice(t, "s1", "Infobulle ?");
+    let mut c = owner_choice(t, "s2", "Contacts et Dossiers ?");
+    c["mode"] = json!("multiple");
+    c["min"] = json!(1);
+    c["max"] = json!(2);
+    json!({"request":"mcp-1","title":"Export","members":[a,b,c]})
+}
+
+#[test]
+fn chief_links_open_escalations_once_in_one_mission() {
+    use fleet::daemon::decisions::{index, register};
+    run(async {
+        let t = rig();
+        let db = &t.env.storage;
+        let input = linked(&t);
+        let command = format!("fleet question --group '{input}'");
+        assert!(fleet::harness::allow::allowed(
+            &fleet::daemon::shows::chief_rules(),
+            "Bash",
+            &command,
+            &[]
+        ));
+        db.begin_session(
+            "oneshot",
+            t.env.run_id,
+            "claude",
+            None,
+            Some("chief-of-staff"),
+            None,
+            None,
+        )
+        .unwrap();
+        let chief = support::as_session("oneshot");
+        let register_as = |c: &Caller, v: &Value| register(db, c, Some(v.clone()));
+        thread(&t, "other", Some("s3"));
+        for c in ["s3", "s2", "unknown"] {
+            assert!(register_as(&support::as_session(c), &input).is_err());
+        }
+        let mut bad = input.clone();
+        bad["members"][2]["seen"] = json!("old");
+        assert!(register_as(&chief, &bad).is_err());
+        bad["members"][2] = input["members"][0].clone();
+        assert!(register_as(&chief, &bad).is_err());
+        bad["members"][2] = owner_choice(&t, "s3", "Different mission");
+        assert!(register_as(&chief, &bad).is_err());
+        let res = register_as(&chief, &input).unwrap();
+        assert_eq!(register_as(&chief, &input).unwrap(), res);
+        assert!(register_as(&chief, &bad).is_err());
+        assert!(register_as(&Caller::Owner, &input).is_err());
+        let rows = index(db, 0).unwrap();
+        assert_eq!(rows["items"].as_array().unwrap().len(), 2);
+        let item = rows["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["id"] == res["id"])
+            .unwrap();
+        assert_eq!(item["members"].as_array().unwrap().len(), 3);
+        assert_eq!(item["text"], "Export");
+        assert_eq!(item["actionable"], true);
+    });
+}
+
+#[test]
+fn no_group_if_the_minimum_answers_already_exceed_one_wake() {
+    run(async {
+        let t = rig();
+        thread(&t, "root", Some("s1"));
+        let mut members = vec![];
+        for n in 0..5 {
+            let choices = (0..10)
+                .map(|k| json!({"key":format!("k{k}"),"label":"x".repeat(200)}))
+                .collect::<Vec<_>>();
+            let q = t
+                .asks
+                .question(
+                    "s1",
+                    Some(&json!({"text":format!("choice {n}"),"options":choices})),
+                )
+                .unwrap();
+            let q = escalate(&t, json!({"id":q["id"],"text":"choose","recommend":"k1"})).unwrap();
+            members.push(json!({"id":q.id,"seen":fleet::daemon::shows::question_seen(&q),"mode":"multiple","min":10,"max":10}));
+        }
+        let register = |members: &[Value]| {
+            fleet::daemon::decisions::register(
+                &t.env.storage,
+                &Caller::Owner,
+                Some(json!({"request":"m","title":"Choices","members":members})),
+            )
+        };
+        assert!(
+            register(&members)
+                .unwrap_err()
+                .message()
+                .contains("too long")
+        );
+        register(&members[..3]).unwrap();
+    });
+}
+
+fn prepare_decision(t: &Rig) -> Value {
+    use fleet::daemon::decisions::{read, register};
+    let input = linked(t);
+    let db = &t.env.storage;
+    let group = register(db, &Caller::Owner, Some(input)).unwrap();
+    let epoch = db.journal_epoch().unwrap();
+    let detail = read(db, Some(json!({"epoch":epoch,"id":group["id"]}))).unwrap();
+    assert_eq!(detail["state"], "open");
+    let q = &detail["questions"];
+    json!({"operation":"op","id":group["id"],"epoch":epoch,"revision":detail["revision"],"answers":[
+        {"id":q[0]["id"],"keys":["a"],"text":"Keep this note"},
+        {"id":q[1]["id"],"keys":[],"text":"Tooltip"},
+        {"id":q[2]["id"],"keys":["a","b"],"text":"Both"}
+    ]})
+}
+
+#[test]
+fn r07_atomic_submit_rolls_back_last_member_and_replay_never_dispatches_again() {
+    use fleet::daemon::decisions::{read, submit};
+    run(async {
+        let t = rig();
+        let data = prepare_decision(&t);
+        let db = &t.env.storage;
+        let sent = std::cell::RefCell::new(Vec::new());
+        let send = |d: &Value| {
+            submit(db, Some(d.clone()), |thread, q| {
+                sent.borrow_mut().push((thread.to_string(), q.id.clone()));
+                Ok(())
+            })
+        };
+        let lookup = || read(db, Some(json!({"epoch":data["epoch"],"operation":"op"}))).unwrap();
+        let a = data["answers"].as_array().unwrap();
+        for bad in [
+            json!({"keys":["a","a"]}),
+            json!({"keys":["z"]}),
+            json!({"keys":[]}),
+            json!({"id":a[0]["id"]}),
+        ] {
+            let mut item = data.clone();
+            for (key, value) in bad.as_object().unwrap() {
+                item["answers"][2][key] = value.clone()
+            }
+            assert!(send(&item).is_err());
+        }
+        let mut partial = data.clone();
+        partial["answers"].as_array_mut().unwrap().pop();
+        assert!(send(&partial).is_err());
+        let mut stale = data.clone();
+        stale["revision"] = json!("earlier");
+        assert_eq!(send(&stale).unwrap()["state"], "conflict");
+        db.set_paused(true).unwrap();
+        assert!(send(&data).is_err());
+        db.set_paused(false).unwrap();
+        let raw = rusqlite::Connection::open(format!("{}/fleet.sqlite", t.env.dir)).unwrap();
+        raw.execute_batch("CREATE TRIGGER reject_last BEFORE UPDATE OF status ON questions WHEN OLD.from_thread='child' BEGIN SELECT RAISE(IGNORE); END;").unwrap();
+        assert_eq!(send(&data).unwrap()["state"], "conflict");
+        assert!(sent.borrow().is_empty());
+        assert_eq!(lookup()["state"], "absent");
+        for row in a {
+            assert_eq!(
+                db.question(&id_of(row)).unwrap().unwrap().status,
+                QuestionStatus::Open
+            );
+        }
+        raw.execute_batch("DROP TRIGGER reject_last").unwrap();
+        let receipt = send(&data).unwrap();
+        assert_eq!(receipt["state"], "committed");
+        assert_eq!(receipt["recipients"].as_array().unwrap().len(), 2);
+        assert_eq!(lookup(), receipt);
+        db.set_paused(true).unwrap();
+        assert_eq!(send(&data).unwrap(), receipt);
+        assert_eq!(sent.borrow().len(), 2);
+        let mut mismatch = data.clone();
+        mismatch["answers"][1]["text"] = json!("different");
+        assert!(send(&mismatch).is_err());
+        assert_eq!(
+            raw.query_row(
+                "SELECT COUNT(*) FROM journal WHERE kind='question' AND text LIKE 'answered %'",
+                [],
+                |r| r.get::<_, i64>(0)
+            )
+            .unwrap(),
+            3
+        );
+    });
+}
+
+#[test]
+fn r08_outside_answer_invalidates_the_whole_draft_and_leaves_singles() {
+    use fleet::daemon::decisions::{index, read, submit};
+    run(async {
+        let t = rig();
+        let data = prepare_decision(&t);
+        let db = &t.env.storage;
+        assert!(
+            t.asks
+                .answer_question(Some(&json!({"id":data["answers"][2]["id"],"key":"a"})))
+                .unwrap_err()
+                .message()
+                .contains("Desktop")
+        );
+        let id = &data["answers"][0]["id"];
+        let seen = fleet::daemon::shows::question_seen(
+            &db.question(id.as_str().unwrap()).unwrap().unwrap(),
+        );
+        answer(&t, json!({"id":id,"seen":seen,"key":"b"}));
+        let result = submit(db, Some(data.clone()), |_, _| panic!("stale")).unwrap();
+        assert_eq!(result["state"], "conflict");
+        assert_eq!(result["questions"][0]["answer"]["key"], "b");
+        assert_eq!(index(db, 0).unwrap()["items"].as_array().unwrap().len(), 2);
+        let survivor = &data["answers"][1]["id"];
+        let single = read(db, Some(json!({"epoch":data["epoch"],"id":survivor}))).unwrap();
+        assert_eq!(single["replaces"], data["id"]);
+        assert_eq!(single["state"], "open");
+        let request = json!({"epoch":data["epoch"],"id":survivor,"operation":"single","revision":single["revision"],"answers":[data["answers"][1]]});
+        assert_eq!(
+            submit(db, Some(request), |_, _| Ok(())).unwrap()["state"],
+            "committed"
+        );
+    });
+}
+
+#[test]
+fn r07_outbox_restarts_only_unconfirmed_recipients() {
+    use fleet::daemon::decisions::{read, submit};
+    run(async {
+        let t = rig();
+        let data = prepare_decision(&t);
+        let db = &t.env.storage;
+        submit(db, Some(data.clone()), |_, _| Ok(())).unwrap();
+        let reopened =
+            fleet::storage::db::Storage::open(format!("{}/fleet.sqlite", t.env.dir)).unwrap();
+        assert_eq!(reopened.undelivered_answers().unwrap().len(), 2);
+        let q = &data["answers"];
+        reopened.mark_delivered(&id_of(&q[2])).unwrap();
+        reopened.close().unwrap();
+        assert_eq!(db.undelivered_answers().unwrap().len(), 1);
+        t.env.threads.sweep().await.unwrap();
+        t.env.threads.sweep().await.unwrap();
+        let prompts = t.env.panes.prompts.borrow();
+        assert_eq!(prompts.len(), 1);
+        assert_eq!(prompts[0].id, "s1");
+        assert!(prompts[0].text.contains("Keep this note") && prompts[0].text.contains("Tooltip"));
+        assert!(!prompts[0].text.contains("Both"));
+        assert_eq!(
+            db.thread("root").unwrap().unwrap().state,
+            ThreadState::Working
+        );
+        for id in 0..3 {
+            assert!(db.delivered(&id_of(&q[id])).unwrap())
+        }
+        let lookup = || read(db, Some(json!({"epoch":data["epoch"],"operation":"op"}))).unwrap();
+        assert!(
+            lookup()["recipients"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|r| r["state"] == "delivered")
+        );
+    });
+}
+
+#[test]
+fn r07_live_batch_fits_exactly_and_receipts_outlive_retention() {
+    use fleet::daemon::decisions::{read, submit};
+    run(async {
+        let t = rig();
+        let db = &t.env.storage;
+        let mut data = prepare_decision(&t);
+        let frame = format!(
+            "Fleet: owner answers. Read each question with fleet context --question <id>.\n{}: \n{}: \n",
+            data["answers"][0]["id"].as_str().unwrap(),
+            data["answers"][1]["id"].as_str().unwrap()
+        );
+        let last = "b".repeat(7800 - frame.len() - 3900);
+        data["answers"][0]["keys"] = json!([]);
+        data["answers"][0]["text"] = json!("🙂".repeat(1950));
+        data["answers"][1]["text"] = json!(format!("{last}x"));
+        let send = |data: &Value| {
+            submit(db, Some(data.clone()), |id, q| {
+                if id == "root" {
+                    t.env.threads.answered(id, q)?;
+                }
+                Ok(())
+            })
+        };
+        assert!(send(&data).unwrap_err().message().contains("too long"));
+        data["answers"][1]["text"] = json!(last);
+        send(&data).unwrap();
+        wait_for(|| db.delivered(&id_of(&data["answers"][0])).unwrap(), 10000).await;
+        assert!(
+            t.env
+                .panes
+                .prompts
+                .borrow()
+                .iter()
+                .any(|p| p.text.encode_utf16().count() == 7800 && p.text.contains(&last))
+        );
+        let raw = rusqlite::Connection::open(format!("{}/fleet.sqlite", t.env.dir)).unwrap();
+        raw.execute_batch("UPDATE sessions SET ended_at='2024-01-01T00:00:00Z'; UPDATE threads SET state='resolved',resolved_at='2024-01-01T00:00:00Z',session_id=NULL").unwrap();
+        let threads = db.thread_prune_page("", 5).unwrap().0;
+        let removed = db
+            .prune_threads(
+                &threads,
+                &["child".into()].into_iter().collect(),
+                i64::MAX,
+                false,
+            )
+            .unwrap();
+        assert_eq!(removed.removed, ["child"], "{removed:?}");
+        db.prune("2099-01-01T00:00:00Z").unwrap();
+        assert!(db.question(&id_of(&data["answers"][0])).unwrap().is_none());
+        let receipt = read(db, Some(json!({"epoch":data["epoch"],"operation":"op"}))).unwrap();
+        assert_eq!(receipt["recipients"][0]["state"], "unreachable");
+        assert_eq!(receipt["recipients"][1]["state"], "delivered");
+        assert_eq!(
+            submit(db, Some(data), |_, _| panic!("replay")).unwrap(),
+            receipt
+        );
+    });
+}
+
+#[test]
+fn r08_replacements_follow_real_escalation_and_withdrawal() {
+    use fleet::daemon::decisions::{read, register, submit};
+    run(async {
+        let t = rig();
+        let db = &t.env.storage;
+        let old = prepare_decision(&t);
+        let first = id_of(&old["answers"][0]);
+        let second = id_of(&old["answers"][1]);
+        let changed = escalate(
+            &t,
+            json!({"id":first,"text":"Masquer ou griser ?","recommend":"b"}),
+        )
+        .unwrap();
+        let stale = submit(db, Some(old.clone()), |_, _| panic!("stale")).unwrap();
+        assert_eq!(stale["state"], "conflict");
+        assert_eq!(stale["questions"][0]["recommended"], "b");
+        assert_eq!(
+            stale["questions"][0]["seen"],
+            fleet::daemon::shows::question_seen(&changed)
+        );
+        withdraw(&t, "s1", &first).unwrap();
+        let new = t
+            .asks
+            .question(
+                "s1",
+                Some(&json!({"text":"Exporter ?","options":[
+                    {"key":"a","label":"Avec icône"},{"key":"b","label":"No"}
+                ]})),
+            )
+            .unwrap();
+        assert_ne!(id_of(&new), first);
+        let q = escalate(
+            &t,
+            json!({"id":new["id"],"text":"Exporter ?","recommend":"a"}),
+        )
+        .unwrap();
+        let ctx =
+            fleet::daemon::routing::recall(db, &Caller::Owner, Some(&json!({"question":q.id})))
+                .unwrap()
+                .unwrap();
+        let replaces = &ctx["question"]["decisions"][0]["id"];
+        assert_eq!(replaces, &old["id"]);
+        let group = register(
+            db,
+            &Caller::Owner,
+            Some(
+                json!({"request":"mcp-2","title":"Revised","replaces":replaces,"members":[
+                    {"id":q.id,"seen":ctx["question"]["seen"],"mode":"single"},
+                    {"id":second,"seen":stale["questions"][1]["seen"],"mode":"single"}
+                ]}),
+            ),
+        )
+        .unwrap();
+        let conflict = submit(db, Some(old.clone()), |_, _| panic!("stale")).unwrap();
+        assert_eq!(conflict["questions"][0]["status"], "withdrawn");
+        assert_eq!(conflict["successor"], group["id"]);
+        let current = read(db, Some(json!({"epoch":old["epoch"],"id":group["id"]}))).unwrap();
+        assert_eq!(current["state"], "open");
+        assert_eq!(current["replaces"], old["id"]);
+        assert_eq!(current["questions"][0]["options"][0]["label"], "Avec icône");
+        assert_eq!(current["questions"][1]["status"], "open");
+        assert_eq!(delivered(&t), 0);
+    });
+}
+
+#[test]
+fn r07_coordinator_can_group_but_cannot_reopen_an_answered_member() {
+    use fleet::daemon::decisions::{read, register, submit};
+    run(async {
+        let t = rig();
+        let db = &t.env.storage;
+        let input = linked(&t);
+        let id = register(db, &support::as_session("s1"), Some(input)).unwrap();
+        let epoch = db.journal_epoch().unwrap();
+        let detail = read(db, Some(json!({"epoch":epoch, "id":id["id"]}))).unwrap();
+        let qs = detail["questions"].as_array().unwrap();
+        let answers = qs
+            .iter()
+            .map(|q| json!({"id":q["id"], "keys":["a"]}))
+            .collect::<Vec<_>>();
+        let data = json!({"epoch":epoch, "id":id["id"], "revision":detail["revision"], "operation":"op", "answers":answers});
+        submit(db, Some(data), |_, _| Ok(())).unwrap();
+        for (i, text) in ["Exporter ?", "Infobulle ?"].iter().enumerate() {
+            let again = asked(&t, "s1", text);
+            assert_eq!(again["id"], qs[i]["id"]);
+            assert_eq!(again["status"], "answered");
+            assert!(withdraw(&t, "s1", &id_of(&again)).is_err());
+        }
+    });
+}
+
+#[test]
+fn r08_a_former_coordinator_cannot_group_an_orphans_questions() {
+    use fleet::daemon::decisions::register;
+    run(async {
+        let t = rig();
+        thread(&t, "root", Some("s1"));
+        worker(&t, "child", "root", "s2");
+        let a = owner_choice(&t, "s2", "A ?");
+        let b = owner_choice(&t, "s2", "B ?");
+        resolve(&t, "root");
+        let data = json!({"request":"orphan","title":"Export","members":[a,b]});
+        let db = &t.env.storage;
+        assert!(register(db, &support::as_session("s1"), Some(data.clone())).is_err());
+        assert!(register(db, &Caller::Owner, Some(data)).is_ok());
+    });
+}
+
+#[test]
+fn r07_a_due_or_overdue_choice_stays_urgent_only_with_evidence() {
+    use fleet::daemon::decisions::{index, register};
+    run(async {
+        let t = rig();
+        let db = &t.env.storage;
+        let group = register(db, &Caller::Owner, Some(linked(&t))).unwrap();
+        let raw = rusqlite::Connection::open(format!("{}/fleet.sqlite", t.env.dir)).unwrap();
+        let priority = |at| {
+            let item = &index(db, at).unwrap()["items"][0];
+            assert_eq!(item["id"], group["id"]);
+            item["priority"].as_i64().unwrap()
+        };
+        assert_eq!(priority(0), 1);
+        raw.execute_batch(
+            "INSERT INTO desktop_watches
+            (conversation,thread,label,deadline,source,action,checked,success,state)
+            VALUES ('global','child','API',3600001,'Planning','Review',0,0,'active')",
+        )
+        .unwrap();
+        assert_eq!(priority(0), 1);
+        assert_eq!(priority(1), 0);
+        assert_eq!(priority(3600002), 0);
+        raw.execute("UPDATE desktop_watches SET action=NULL", [])
+            .unwrap();
+        assert_eq!(priority(3600002), 1);
+    });
+}
+
+#[test]
+fn r08_a_reopened_single_reports_the_real_answer_before_another_escalation() {
+    use fleet::daemon::decisions::{read, submit};
+    run(async {
+        let t = rig();
+        let db = &t.env.storage;
+        thread(&t, "a", Some("s1"));
+        let id = id_of(&owner_choice(&t, "s1", "Exporter ?"));
+        let epoch = db.journal_epoch().unwrap();
+        let detail = || read(db, Some(json!({"epoch":epoch,"id":id}))).unwrap();
+        let old = detail();
+        withdraw(&t, "s1", &id).unwrap();
+        assert_eq!(detail()["questions"][0]["status"], "withdrawn");
+        assert_eq!(id_of(&asked(&t, "s1", "Exporter ?")), id);
+        assert_eq!(detail()["state"], "conflict");
+        assert_eq!(detail()["questions"][0]["canReview"], false);
+        answer(&t, json!({"id":id,"key":"b"}));
+        let input = json!({"operation":"old","id":id,"epoch":epoch,"revision":old["revision"],
+            "answers":[{"id":id,"keys":["a"]}]});
+        let conflict = submit(db, Some(input), |_, _| panic!("stale")).unwrap();
+        assert_eq!(conflict, detail());
+        assert_eq!(conflict["questions"][0]["answer"]["key"], "b");
+    });
+}
+
+#[test]
+fn r08_withdrawing_desktop_can_release_an_all_multiple_group() {
+    use fleet::daemon::decisions::register;
+    run(async {
+        let t = rig();
+        let mut data = linked(&t);
+        for m in data["members"].as_array_mut().unwrap() {
+            m["mode"] = json!("multiple");
+            m["min"] = json!(1);
+            m["max"] = json!(2);
+        }
+        let register_now = || register(&t.env.storage, &Caller::Owner, Some(data.clone())).unwrap();
+        let original = register_now();
+        assert_eq!(original["state"], "open");
+        let id = &data["members"][0]["id"];
+        let refuse = || {
+            t.asks
+                .answer_question(Some(&json!({"id":id,"key":"a"})))
+                .unwrap_err()
+        };
+        assert!(refuse().message().contains("fleet escalate"));
+        escalate(&t, json!({"id":id,"text":"Exporter ?","recommend":"a"})).unwrap();
+        assert!(refuse().message().contains("Desktop"));
+        escalate(
+            &t,
+            json!({"id":id,"text":"Exporter ? (réponse individuelle)","recommend":"a"}),
+        )
+        .unwrap();
+        let replay = register_now();
+        assert_eq!(replay["id"], original["id"]);
+        assert_eq!(replay["state"], "closed");
+        for m in data["members"].as_array().unwrap() {
+            answer(&t, json!({"id":m["id"],"key":"b"}));
+        }
+    });
+}
+
+#[test]
+fn r07_a_worker_inherits_only_a_live_coordinators_deadline() {
+    use fleet::daemon::decisions::index;
+    run(async {
+        let t = rig();
+        thread(&t, "root", Some("s1"));
+        worker(&t, "child", "root", "s2");
+        owner_choice(&t, "s2", "Exporter ?");
+        let raw = rusqlite::Connection::open(format!("{}/fleet.sqlite", t.env.dir)).unwrap();
+        raw.execute_batch(
+            "INSERT INTO desktop_watches
+            (conversation,thread,label,deadline,source,action,checked,success,state)
+            VALUES ('global','root','API',3600001,'Planning','Review',0,0,'active')",
+        )
+        .unwrap();
+        let priority = |at| {
+            index(&t.env.storage, at).unwrap()["items"][0]["priority"]
+                .as_i64()
+                .unwrap()
+        };
+        assert_eq!(priority(0), 1);
+        assert_eq!(priority(1), 0);
+        assert_eq!(priority(3600002), 0);
+        resolve(&t, "root");
+        assert_eq!(priority(3600002), 1);
+    });
+}

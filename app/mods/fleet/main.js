@@ -78,6 +78,7 @@ const activeThreads = (data) => membersOf(data).filter((member) => !over(member)
 
 /** Shell lines that decide a need the window cannot. */
 function commandsOf({ topic, item }) {
+  if (item.kind === "question" && item.grouped) return ["Ouvre cette décision dans Fleet Desktop pour répondre à toutes les questions."];
   if (item.kind === "question") return [`fleet context --question ${shellWord(item.id)}`];
   if (item.kind === "proposal") return [`fleet context --proposal ${shellWord(item.id)}`];
   if (item.kind === "unknown") return [`fleet context --proposal ${shellWord(item.id)}`, `fleet settle ${shellWord(item.id)} done|failed`];
@@ -701,7 +702,7 @@ export default class Fleet extends View {
 
   /** Questions the window can answer: faithful text with its freshness token. */
   answerable() {
-    return new Map(needsOf(this.data).filter(({ item }) => item.kind === "question" && item.seen).map(({ item }) => [item.id, item]));
+    return new Map(needsOf(this.data).filter(({ item }) => item.kind === "question" && !item.grouped && item.seen).map(({ item }) => [item.id, item]));
   }
 
   /** One input per answerable question, made outside render and kept across reads. */

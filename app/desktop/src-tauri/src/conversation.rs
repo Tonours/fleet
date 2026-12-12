@@ -13,6 +13,18 @@ pub const METHODS: [&str; 5] = [
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub enum Request {
+    Decision {
+        epoch: String,
+        id: Option<String>,
+        operation: Option<String>,
+    },
+    Answer {
+        epoch: String,
+        id: String,
+        operation: String,
+        revision: String,
+        answers: Vec<crate::decisions::Answer>,
+    },
     Conversation {
         epoch: String,
         conversation: Option<String>,
@@ -149,6 +161,7 @@ pub struct Attention {
 #[derive(Debug, Serialize)]
 #[serde(untagged)]
 pub enum Reply {
+    Decision(crate::decisions::ResultView),
     Page(Page),
     Outcome(Outcome),
     Reading(Reading),
@@ -164,6 +177,9 @@ pub async fn exchange(target: Target, request: Request) -> Result<Reply, Failure
     let method = format!("desktop-{key}");
     let result = crate::call(target, &method, params.clone()).await?;
     match request {
+        Request::Decision { .. } | Request::Answer { .. } => {
+            serde_json::from_value(result).map(Reply::Decision)
+        }
         Request::Conversation { .. } => serde_json::from_value(result).map(Reply::Page),
         Request::Message { .. } | Request::Operation { .. } => {
             serde_json::from_value(result).map(Reply::Outcome)

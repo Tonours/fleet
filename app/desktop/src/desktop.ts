@@ -104,6 +104,7 @@ export interface Personal {
 }
 export interface Desktop {
   dialogue?: boolean;
+  decisions?: boolean;
   version: 1;
   feed: FeedPage;
   history: HistoryPage;

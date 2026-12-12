@@ -1,6 +1,6 @@
 # Fleet desktop
 
-Use **Fil** to see the oldest outstanding question and catch up by mission. **En parler** opens the mission context in **Avec Fleet**. Older daemons give a read-only preview. Answer in Herdr or the CLI. A choice stays selected until you choose another one or the daemon stops listing it. Desktop orders individual questions by creation time and id. Neither deadlines nor dependencies are present in this contract. The other spaces keep the daemon's facts and counts, while the CLI and Herdr can order topics differently.
+Use **Fil** for one decision at a time. **En parler** opens the mission in **Avec Fleet**. **Répondre** reopens the same draft from either space. Earlier daemons keep their supported preview or conversation features. Use Herdr or the CLI for simple answers if the editor is unavailable. Desktop prioritizes blocked work with a documented watch due within an hour or already overdue, then other blocked requesters, then age and stable id. A blocked worker also inherits a live coordinator’s deadline. When a group changes, Desktop keeps the selected item or the first remaining decision that shares a question. Linked questions count as one decision before the 100-item display limit.
 
 | Keys | Action |
 | --- | --- |
@@ -84,7 +84,27 @@ Add an optional deadline in local time with its source and a useful action. Dead
 2. Open Zendesk from the mission list and activate its watch. Simulate an outage and restart with Enter twice in the launching terminal. Check the dated degraded watch and stop it. A simulated MCP watch with a documented deadline within one hour and silence enabled illustrates a delivery on restart. The demo sends no external notification. Quitting the synthetic peer clears its in-memory history.
 3. On macOS, build the test binaries and run `node tests/restart.mjs` from `app/desktop`. This uses a real isolated daemon and a fake chief. The Rust `interruptions` and `slack` tests exercise delivery using test doubles and a controlled clock. The browser flows exercise lost acknowledgements and source changes.
 
-## Verify R01 through R06
+## Decisions
+
+Both `desktop-decision` and `desktop-answer` must advertise owner-terminal access. The window negotiates this pair separately from conversation support. A private refusal disables both on this connection. The owner can still read any separately authorized L1 views. A paused daemon allows reads and existing receipt checks. It rejects new commits.
+
+[Linking questions](cli.md#linked-questions) keeps each question's owner and opening. A new Herdr card redirects grouped choices to Desktop. A previously open simple card or another client can still resolve an independent choice. This invalidates the batch. The daemon refuses a partial legacy answer for a grouped multiple selection.
+
+The editor loads a revision for the ordered questions and their current openings, choices and recommendations. Drafts are local to the target, database epoch and decision. Closing the editor sends nothing. Desktop compares each answer with the drafts saved for the individual questions and up to ten explicitly linked predecessors, including the last invalidated group. The latest compatible edit wins for each question, including an explicit clear. Ties go to the current draft. Opening a draft or changing steps does not count as an edit. Transfers require unchanged question tokens and selection rules and a fresh review. A changed or incompatible choice is shown for reference.
+
+If local storage fills up, the editor warns you and keeps edits in memory for the current workspace. They can be lost when you close the window, change targets or reconnect to a different database. Clearing drafts removes these copies as well. Desktop suspends sending if it cannot save the operation id.
+
+Each submit uses a new operation id with the reviewed revision. The daemon checks the whole ordered set before writing. It commits the answers, journal, receipt and per-thread deliveries in one transaction. Duplicate operations with identical contents return the saved receipt with current delivery status. A different payload under that id is refused. A stale revision returns `state=conflict` with the current facts. If the reply was lost, **Vérifier l’envoi** reads the operation without submitting it again.
+
+Each recipient gets only its own answers, complete and in order. The limits are 4,096 characters per rendered answer and 7,800 UTF-16 units or 30 KiB per recipient, including framing. Reduce long notes if delivery would exceed a limit. A receipt distinguishes transmission, pending work (including failed threads or disabled wakes) and an unreachable recipient. A terminal write interrupted before acknowledgement may repeat after recovery. Receipt replay itself never triggers delivery.
+
+### Rehearse R07 and R08
+
+1. Run the synthetic demo. Answer two MCP questions, choose **Plus tard**, then **En parler** and **Répondre**. Change the first answer from the review screen. Submit once and check both recipient names.
+2. Restart the demo for each conflict. Before submission type `replace`, `outside` or `withdraw` in the launching terminal. Check the changed definition, external answer or withdrawal. Reopen surviving choices from the Fil. Only matching answers carry over.
+3. For real storage and worker doubles run `cargo test --locked --test thread_questions --test thread_wake -- r07 r08`. Browser tests additionally reload the document, repeat the submit click and lose an acknowledgement. The demo peer resets on restart.
+
+## Verify R01 through R08
 
 From `app/desktop`, build the frontend before compiling the native shell. Use a matching Playwright browser or set `CHROMIUM_PATH` to an installed Chromium executable.
 
@@ -119,4 +139,6 @@ node tests/restart.mjs
 
 During L0 validation, the local Mac probe and Linux SSH probe both read a live macOS daemon using the hc runtime. The Linux native window displayed two consecutive remote readings. The isolated Mac restart check returned a snapshot, then `Offline`, then a later snapshot. The synthetic window check kept the old result during disconnection and replaced it on recovery. A separate Linux window check used a temporary Unix socket relayed over SSH to an isolated Mac daemon. The window retained the earlier timestamp during the outage and showed **Fleet en pause** after the test CLI paused the restarted daemon. No live service was stopped for these checks.
 
-Schema 83 adds the private conversation, alias, read, watch and alert tables. Rehearse a [paired upgrade](operations.md#database-upgrades-and-rollback) on scratch data. To roll back the desktop after use, disable coordinated silence, stop watches, reconcile pending deliveries and close the app. Keep the compatible daemon, CLI, mod and migrated data in service. Restoring a backup is only safe on a failed migration before newer writes. Never replace newer publication receipts with an older database.
+If Desktop is unavailable and pending questions require multiple selections, the owner can release the group from the CLI. Read `fleet context --question <id>` for one open member. Re-escalate it with a changed description and a valid recommendation, for example `fleet escalate <id> --text 'Which screens? (individual reply)' --recommend <key>`. This invalidates the batch and leaves its unanswered members open as individual questions. Repeating the same wording and recommendation keeps the group intact. Check each question again before answering with `fleet answer-question`. For several selections, give the complete list with `--text`. Individual replies may resume work separately, so wait for Desktop if the answers must go together.
+
+Schema 84 adds group definitions, membership, operation receipts and deliveries. Upgrade the daemon, watchdog and CLI together. Retain the upgraded binaries and database if you withdraw the UI. Schema 83 adds the private conversation, alias, read, watch and alert tables. Rehearse a [paired upgrade](operations.md#database-upgrades-and-rollback) on scratch data. To roll back the desktop after use, disable coordinated silence, stop watches, reconcile pending deliveries and close the app. Keep the compatible daemon, CLI, mod and migrated data in service. Restoring a backup is only safe on a failed migration before newer writes. Never replace newer publication receipts with an older database.

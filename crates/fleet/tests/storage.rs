@@ -30,6 +30,8 @@ use std::path::{Path, PathBuf};
 macro_rules! undo_desktop {
     ($rest:literal) => {
         concat!(
+            "DROP TRIGGER decision_changed; DROP TRIGGER decision_removed; DROP TRIGGER decision_scope; DROP TRIGGER decision_delivered; ",
+            "DROP TABLE decision_deliveries; DROP TABLE decision_receipts; DROP TABLE decision_members; DROP TABLE decision_groups; ",
             "DROP TABLE desktop_alerts; DROP TABLE desktop_watches; DROP TABLE desktop_policy; ",
             "DROP TABLE desktop_returns; DROP TABLE desktop_reads; DROP TABLE desktop_turns; ",
             "DROP TABLE desktop_aliases; DROP TABLE desktop_conversations; ",
@@ -482,7 +484,7 @@ fn upgrades_a_slice_1_database_in_place_and_keeps_its_runs() {
         .expect("version");
     drop(v1);
     let storage = open(&path);
-    assert_eq!(SCHEMA_VERSION, 83);
+    assert_eq!(SCHEMA_VERSION, 84);
     assert_eq!(
         storage.settings().expect("settings").schema_version,
         SCHEMA_VERSION
@@ -4936,7 +4938,7 @@ fn schema_parity() {
             sql.unwrap_or_default()
         ));
     }
-    let expected = fs::read_to_string(fixture("schema-v83.txt")).expect("schema fixture");
+    let expected = fs::read_to_string(fixture("schema-v84.txt")).expect("schema fixture");
     assert_eq!(text, expected);
 }
 
@@ -6466,7 +6468,7 @@ fn upgrades_a_populated_v30_database_to_slack_storage() {
         storage.settings().expect("settings").schema_version,
         SCHEMA_VERSION
     );
-    assert_eq!(SCHEMA_VERSION, 83);
+    assert_eq!(SCHEMA_VERSION, 84);
     let q1 = storage.question("q1").expect("question").expect("row");
     assert_eq!((q1.text.as_str(), q1.opened), ("Which?", 0));
     assert!(storage.slack_posts_to_check().expect("posts").is_empty());
@@ -6567,7 +6569,7 @@ fn upgrades_a_populated_v32_database_keeping_rows_and_indexes() {
     .expect("seed v32");
     drop(v32);
     let storage = open(&path);
-    assert_eq!(SCHEMA_VERSION, 83);
+    assert_eq!(SCHEMA_VERSION, 84);
     let post = storage
         .slack_post("D1", "1.1")
         .expect("read")
@@ -9236,8 +9238,8 @@ fn v64_upgrade_preserves_sessions_and_records_runtime_on_new_panes() {
     drop(db);
 
     let upgraded = open(&path);
-    assert_eq!(SCHEMA_VERSION, 83);
-    assert_eq!(upgraded.settings().unwrap().schema_version, 83);
+    assert_eq!(SCHEMA_VERSION, 84);
+    assert_eq!(upgraded.settings().unwrap().schema_version, 84);
     let legacy = upgraded.session("s-legacy").unwrap().expect("legacy row");
     assert_eq!(legacy.workspace_id.as_deref(), Some("w-old"));
     assert_eq!(legacy.pane_id.as_deref(), Some("p-old"));
@@ -9398,7 +9400,7 @@ fn upgrades_a_schema_65_database_and_keeps_its_events_and_prs() {
     .expect("rows");
     drop(old);
     let storage = open(&path);
-    assert_eq!(SCHEMA_VERSION, 83);
+    assert_eq!(SCHEMA_VERSION, 84);
     assert_eq!(
         storage.event("e-red").expect("read").expect("event").kind,
         EventKind::Red
@@ -9484,7 +9486,7 @@ fn upgrades_a_schema_78_database_and_lets_a_spend_event_in() {
     );
     drop(old);
     let storage = open(&path);
-    assert_eq!(storage.settings().expect("settings").schema_version, 83);
+    assert_eq!(storage.settings().expect("settings").schema_version, 84);
     let kept = storage.event("e-budget").expect("read").expect("event");
     assert_eq!(kept.kind, EventKind::Budget);
     assert!(storage.event("e-red").expect("read").is_some());
@@ -9704,7 +9706,7 @@ fn v69_upgrade_keeps_open_sessions_on_base_and_records_the_mode_on_new_ones() {
     drop(db);
 
     let upgraded = open(&path);
-    assert_eq!(upgraded.settings().unwrap().schema_version, 83);
+    assert_eq!(upgraded.settings().unwrap().schema_version, 84);
     let legacy = upgraded.session("s-open").unwrap().expect("legacy row");
     assert_eq!(legacy.mode, None);
     assert_eq!(legacy.launch, None);
@@ -9919,7 +9921,7 @@ fn upgrades_a_schema_80_database_and_counts_the_move_already_tried() {
     .expect("seed tickets");
     drop(old);
     let storage = open(&path);
-    assert_eq!(storage.settings().expect("settings").schema_version, 83);
+    assert_eq!(storage.settings().expect("settings").schema_version, 84);
     let tried = storage.ticket("t-tried").expect("read").expect("ticket");
     let fresh = storage.ticket("t-fresh").expect("read").expect("ticket");
     assert_eq!(tried.move_attempts, 1);
@@ -9938,7 +9940,7 @@ fn upgrades_a_schema_81_database_and_leaves_its_queues_unheld() {
     .expect("seed cap");
     drop(old);
     let storage = open(&path);
-    assert_eq!(storage.settings().expect("settings").schema_version, 83);
+    assert_eq!(storage.settings().expect("settings").schema_version, 84);
     assert_eq!(storage.queue_cap("boxes").expect("cap"), 4);
     assert!(!storage.queue_hold("boxes").expect("hold"));
     storage
@@ -9995,13 +9997,13 @@ fn a_failed_migration_leaves_a_restorable_backup() {
     let path = db_path(&dir);
     let db = seed_at(&path, SCHEMA_VERSION as usize - 1);
     // Pre-create a table from the last migration to force a conflict.
-    db.execute_batch("CREATE TABLE desktop_conversations(id TEXT)")
+    db.execute_batch("CREATE TABLE decision_groups(id TEXT)")
         .expect("conflict");
     drop(db);
     // A restart loop after the failure must not push the first copy out.
     for _ in 0..3 {
         let message = err_text(Storage::open(&path));
-        assert!(message.contains("desktop_conversations"), "{message}");
+        assert!(message.contains("decision_groups"), "{message}");
         std::thread::sleep(std::time::Duration::from_millis(2));
     }
     assert_eq!(user_version(&raw(&path)), SCHEMA_VERSION - 1);
@@ -10025,7 +10027,7 @@ fn a_failed_migration_leaves_a_restorable_backup() {
     std::fs::copy(&backups[0], &restored).expect("restore");
     let fixed = raw(&restored);
     fixed
-        .execute_batch("DROP TABLE desktop_conversations")
+        .execute_batch("DROP TABLE decision_groups")
         .expect("drop conflict");
     drop(fixed);
     let upgraded = open(&restored);
@@ -10142,4 +10144,28 @@ fn desktop_migration_preserves_existing_data_and_keeps_quiet_opt_in() {
     storage.set_desktop_quiet(true).unwrap();
     storage.close().unwrap();
     assert!(open(&path).desktop_quiet().unwrap());
+}
+
+#[test]
+fn decisions_keep_v83_questions_watches_and_turn_receipts() {
+    let dir = temp_dir();
+    let path = db_path(&dir);
+    let old = seed_at(&path, 83);
+    old.execute_batch("
+        INSERT INTO threads (id, project,slug,dir,task,state,created_by,created_at,updated_at)
+        VALUES ('t','p','api','/test','work','blocked','owner','x','x');
+        INSERT INTO questions(id,from_thread,chain,digest,text,options,status,created_at,escalated_at)
+        VALUES ('q','t','t','d','which?','[]','open','x','x');
+        INSERT INTO desktop_turns(operation,conversation,previous,message,recipient,sent,state)
+        VALUES ('op','global',0,'hello','chief',1,'answered');
+        INSERT INTO desktop_watches(conversation,thread,label,checked,success,state)
+        VALUES ('global','t','API',1,1,'active');
+    ").unwrap();
+    drop(old);
+    let db = open(&path);
+    assert_eq!(db.open_thread_question("t").unwrap().as_deref(), Some("q"));
+    db.close().unwrap();
+    let c = raw(&path);
+    assert_eq!(user_version(&c), 84);
+    assert_eq!(c.query_row("SELECT operation FROM desktop_turns JOIN desktop_watches USING(conversation) WHERE thread='t'",[],|r|r.get::<_,String>(0)).unwrap(),"op");
 }

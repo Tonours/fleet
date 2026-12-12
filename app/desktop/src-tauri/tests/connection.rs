@@ -84,7 +84,10 @@ fn probe_with_scans(replies: &[String], override_socket: bool, scan: Duration) -
         }
         let _ = conn.get_mut().write_all(response.as_bytes());
     }
-    conn.get_mut().shutdown(std::net::Shutdown::Write).unwrap();
+    // A final refusal may have closed the peer before this half-close on macOS.
+    if let Err(error) = conn.get_mut().shutdown(std::net::Shutdown::Write) {
+        assert_eq!(error.kind(), std::io::ErrorKind::NotConnected);
+    }
     assert_eq!(conn.read_line(&mut String::new()).unwrap(), 0);
     let output = child.wait_with_output().unwrap();
     let text = if output.status.success() {

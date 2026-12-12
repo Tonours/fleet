@@ -98,6 +98,8 @@ The `--shows` option of `fleet approve` and `fleet answer-question` is optional.
 
 ## The decider
 
+When several owner choices must be answered together, first escalate each and then [link the questions](cli.md#linked-questions) with `fleet question --group`. The current tokens and prior memberships are in `fleet context --question <id>`. The one-shot can discover the predecessor of a replacement there, including after a fresh start. Linking decisions never approves a plan or authorizes a publication.
+
 What waits for you goes first to a decider, a one-shot run of the interlocutor's agent in the chain `decider`, with a 10 min timeout. Every 30 s, while the fleet is not paused, the daemon gives it at most 10 items, oldest first:
 
 - open questions to you that are not escalated yet, among them the ones fleet raises from an idle thread (chain `ladder`), a thread that says its work is done (chain `done`) an idle discussion with a report (chain `report`) and a follow-up that comes due (chain `followup`), see [Threads](threads.md#idle-ladder);

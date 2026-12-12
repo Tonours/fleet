@@ -15,6 +15,7 @@ pub mod coordination_context;
 #[allow(clippy::module_inception)]
 pub mod daemon;
 pub mod decider;
+pub mod decisions;
 pub mod desktop;
 pub mod effects;
 pub mod event_router;

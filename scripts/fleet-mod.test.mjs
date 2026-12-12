@@ -720,6 +720,17 @@ test('closing the window releases its inputs', async () => {
   assert.equal(w.search.focused, focused, 'a closed window leaves its released field alone');
 });
 
+test('grouped questions never offer a partial reply, even after an ordinary read', async () => {
+  const w = await openWindow(asks(question({})));
+  assert.equal(w.replies().length, 1);
+  await w.reread(asks(question({ grouped: true })));
+  assert.equal(w.replies()[0].released, 1);
+  assert.equal(find(w.tree(), 'reply-q1'), undefined);
+  assert.equal(find(w.tree(), 'option-q1-yes'), undefined);
+  assert.match(text(w.tree()), /Fleet Desktop/);
+  assert.doesNotMatch(text(w.tree()), /fleet context --question/);
+});
+
 test('a question the feed cannot show faithfully is answered from the CLI', async () => {
   const w = await openWindow(asks(question({ seen: null })));
   assert.equal(w.replies().length, 0);

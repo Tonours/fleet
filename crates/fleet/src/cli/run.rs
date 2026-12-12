@@ -79,7 +79,7 @@ pub const USAGE: &str = "usage: fleet <command>
   config put <file> --from <path>
   config remove <file>
   answer <ask-id> (--text <text> | --file <path>)
-  question (--text <text> | --text-file <path>) [--option <key>=<label>]... [--coordinator] [--plan]
+  question (--group <json> | (--text <text> | --text-file <path>) [--option <key>=<label>]... [--coordinator] [--plan])
   answer-question <question-id> [--key <key>] [--text <text>] [--shows <line>] [--seen <token>]
   answer-worker <question-id> [--key <key>] [--text <text>]
   escalate <question-id> --text <text> (--recommend <key> | --recommend-text <text>)
@@ -383,6 +383,7 @@ fn command(name: &str) -> Option<Command> {
         "question" => (
             (0, 0),
             &[
+                ("group", Kind::Text),
                 ("text", Kind::Text),
                 ("text-file", Kind::Text),
                 ("option", Kind::Many),
@@ -866,6 +867,18 @@ fn config_call(positionals: &[String], values: &Values) -> Result<Call, Refusal>
 }
 
 fn question_call(values: &Values) -> Result<Call, Refusal> {
+    if let Some(raw) = values.text("group") {
+        if ["text", "text-file", "option", "coordinator", "plan"]
+            .iter()
+            .any(|k| values.has(k))
+        {
+            return usage_error("question --group takes no other flags");
+        }
+        let Ok(group @ Value::Object(_)) = serde_json::from_str(raw) else {
+            return usage_error("question --group requires a JSON object");
+        };
+        return Ok(Call::new("group-questions", Some(group)));
+    }
     let mut options = Vec::new();
     for option in values.many("option").unwrap_or_default() {
         let Some((key, label)) = option.split_once('=') else {
@@ -1963,4 +1976,17 @@ mod tests {
             Err(Refusal::Input(_))
         ));
     }
+}
+
+#[test]
+fn group_questions_needs_only_one_inline_command() {
+    let parse_group =
+        |args: &[&str]| parse(&args.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+    let call = parse_group(&["question", "--group", r#"{"title":"it\u0027s mine"}"#])
+        .ok()
+        .expect("group");
+    assert_eq!(call.method, "group-questions");
+    assert_eq!(call.params.unwrap()["title"], "it's mine");
+    assert!(parse_group(&["question", "--group", "{}", "--plan"]).is_err());
+    assert!(parse_group(&["question", "--group", "["]).is_err());
 }

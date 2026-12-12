@@ -203,9 +203,18 @@ pub(super) fn attach(
         }
     }
     feed["links"] = links;
+    raw["needsYou"]["questions"] = super::decisions::index(storage, crate::time::now_ms())?;
+    // The CLI counts omitted questions. Desktop first collapses them into decisions.
+    let hidden = shared["hidden"]
+        .as_u64()
+        .unwrap_or_default()
+        .saturating_sub(snapshot.needs_you.questions.more as u64)
+        + raw["needsYou"]["questions"]["more"]
+            .as_u64()
+            .unwrap_or_default();
     raw["desktop"] = json!({"version":1,"feed":feed,"history":history(storage,&History::default())?,
         "missions":missions,"agents":shared["agents"],"others":others,
-        "moreLive":shared["moreLive"],"moreWork":shared["moreWork"],"hidden":shared["hidden"],
+        "moreLive":shared["moreLive"],"moreWork":shared["moreWork"],"hidden":hidden,
         "watch":shared["reviewDetails"]["watched"],"watchError":shared["reviewDetails"]["error"].is_string(),
         "watchMore":shared["reviewDetails"]["more"],"requestsMore":shared["reviewDetails"]["requestsMore"]});
     Ok(raw)

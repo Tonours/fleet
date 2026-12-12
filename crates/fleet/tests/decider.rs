@@ -761,3 +761,93 @@ fn truncated_old_proposal_and_question_recall_past_100_item_context_cap() {
         ));
     });
 }
+
+#[test]
+fn fresh_decider_finds_surviving_members_after_replacement() {
+    use fleet::daemon::{decisions, routing, shows};
+    use fleet::peer::caller::Caller;
+    run(async {
+        let r = rig();
+        r.storage
+            .record_thread(&NewThread {
+                id: "work".into(),
+                project: "p1".into(),
+                slug: "mcp".into(),
+                repo: None,
+                dir: "/w".into(),
+                task: "Export".into(),
+                created_by: "owner".into(),
+                kind: None,
+                parent: None,
+                model: None,
+                effort: None,
+                harness: None,
+                profile: None,
+                done_when: None,
+            })
+            .unwrap();
+        r.storage
+            .set_thread_state("work", ThreadState::Blocked, &ThreadFields::default())
+            .unwrap();
+        let ask = |id: &str| {
+            r.storage
+                .record_question(&NewQuestion {
+                    id: id.into(),
+                    from: QuestionFrom::Thread("work".into()),
+                    project: Some("p1".into()),
+                    chain: "work".into(),
+                    digest: id.into(),
+                    session_id: None,
+                    text: format!("Which {id}?"),
+                    options: Vec::new(),
+                    created_at: iso_string(now_ms()),
+                })
+                .unwrap()
+        };
+        ask("one");
+        ask("two");
+        for (session, new) in [("first", "two"), ("fresh", "three")] {
+            if new == "three" {
+                r.storage.withdraw_question("two").unwrap();
+                ask("three");
+            }
+            r.storage
+                .begin_session(
+                    session,
+                    r.storage.latest_run().unwrap().unwrap().id,
+                    "claude",
+                    None,
+                    Some("chief-of-staff"),
+                    None,
+                    None,
+                )
+                .unwrap();
+            r.acts(move |db,request| {
+                assert!(request.prompt.contains("fleet question --group"));
+                let caller=Caller::Session{session_id:session.into()};
+                let item=request.prompt.lines().filter_map(|s|serde_json::from_str::<serde_json::Value>(s).ok()).find(|v|v["id"]==new).unwrap();
+                let previous=&item["decisions"][0];
+                if new=="three" {
+                    assert_eq!(previous["members"][1]["status"],"withdrawn");
+                    assert_eq!(previous["members"][0]["id"],"one");
+                    assert!(previous["id"].is_string());
+                }
+                let mut members=vec![];
+                for id in ["one",new] {
+                    if db.question(id)?.unwrap().escalated_at.is_none(){
+                        db.escalate_question(id,id,None,&iso_string(now_ms()))?;
+                    }
+                    let data=routing::recall(db,&caller,Some(&json!({"question":id})))?.unwrap();
+                    members.push(json!({"id":id,"seen":data["question"]["seen"],"mode":"text"}));
+                }
+                let input=json!({"request":session,"title":"Export","members":members,"replaces":previous["id"]});
+                assert!(fleet::harness::allow::allowed(&shows::chief_rules(),"Bash",&format!("fleet question --group '{input}'"),&[]));
+                decisions::register(db,&caller,Some(input))?;
+                ended(OneShotOutcome::Ok)
+            });
+            r.decider(Some(chief())).sweep().await;
+            let rows = decisions::index(&r.storage, now_ms()).unwrap();
+            assert_eq!(rows["items"][0]["members"], json!(["one", new]), "{rows}");
+        }
+    });
+}

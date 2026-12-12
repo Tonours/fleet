@@ -3419,3 +3419,78 @@ fn moves_a_thread_whose_profile_changes_kind_after_boot_reconciled_it() {
         assert_eq!(t.panes.ended(), vec!["k1"]);
     });
 }
+
+#[test]
+fn r07_unshown_batch_survives_a_second_sleep_with_all_7800_units() {
+    use fleet::daemon::decisions::{read, register, submit};
+    use fleet::peer::caller::Caller;
+    run(async {
+        let t = setup();
+        t.sleeping();
+        let db = &t.env.storage;
+        let mut members = vec![];
+        for id in ["q1", "q2"] {
+            db.record_question(&NewQuestion {
+                id: id.into(),
+                from: QuestionFrom::Thread("t1".into()),
+                project: Some("p1".into()),
+                chain: "t1".into(),
+                digest: id.into(),
+                session_id: None,
+                text: "Long question ".repeat(2000),
+                options: vec![],
+                created_at: "2026-10-17T00:00:00.000Z".into(),
+            })
+            .unwrap();
+            db.escalate_question(id, "Question?", None, "now").unwrap();
+            members.push(json!({"id":id,"seen":fleet::daemon::shows::question_seen(&db.question(id).unwrap().unwrap()),"mode":"text"}));
+        }
+        let g = register(
+            db,
+            &Caller::Owner,
+            Some(json!({"request":"m","members":members,"title":"Choices"})),
+        )
+        .unwrap();
+        let epoch = db.journal_epoch().unwrap();
+        let d = read(db, Some(json!({"epoch":epoch,"id":g["id"]}))).unwrap();
+        let frame = "Fleet: owner answers. Read each question with fleet context --question <id>.\nq1: \nq2: \n";
+        let a = "a".repeat(3900);
+        let b = "b".repeat(7800 - frame.len() - a.len());
+        let send = |last: &str| {
+            submit(
+                db,
+                Some(
+                    json!({"epoch":epoch,"operation":"op","id":g["id"],"revision":d["revision"],"answers":[{"id":"q1","keys":[],"text":a},{"id":"q2","keys":[],"text":last}]}),
+                ),
+                |_, _| Ok(()),
+            )
+        };
+        assert!(
+            send(&format!("{b}x"))
+                .unwrap_err()
+                .message()
+                .contains("too long")
+        );
+        send(&b).unwrap();
+        assert_eq!(db.undelivered_answers().unwrap().len(), 1);
+        let reviews = (0..20)
+            .map(|i| {
+                new_wake(
+                    &format!("review:{i}"),
+                    WakeRuleName::ReviewCommented,
+                    "Review",
+                )
+            })
+            .collect::<Vec<_>>();
+        t.wakes(&reviews);
+        t.sweep().await;
+        assert!(!t.delivered("q1") && !t.delivered("q2"));
+        assert_eq!(t.pending_count(), 0);
+        t.set_state("t1", ThreadState::Sleeping, None);
+        t.sweep().await;
+        assert!(t.delivered("q1") && t.delivered("q2"));
+        assert!(t.text(1).contains(&format!("q1: {a}\nq2: {b}")));
+        t.sweep().await;
+        assert_eq!(t.panes.prompt_count(), 2);
+    })
+}

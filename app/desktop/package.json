@@ -1,0 +1,28 @@
+{
+  "name": "fleet-desktop",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "vite build",
+    "check": "tsc --noEmit",
+    "test": "npm run test:components && npm run test:flows",
+    "test:components": "node --test tests/board.test.mjs && npm run build && playwright test --grep @component",
+    "test:flows": "npm run build && playwright test --grep @flow",
+    "desktop": "npm run build && cargo run --locked --manifest-path src-tauri/Cargo.toml --bin fleet-desktop",
+    "probe": "cargo run --locked --manifest-path src-tauri/Cargo.toml --no-default-features --bin probe --",
+    "demo": "npm run build && cargo build --locked --manifest-path src-tauri/Cargo.toml --bin fleet-desktop && node tests/demo.mjs"
+  },
+  "dependencies": {
+    "@tauri-apps/api": "2.13.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.66.0",
+    "@types/node": "^24.0.0",
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
+    "typescript": "~5.9.3",
+    "vite": "8.4.2"
+  }
+}

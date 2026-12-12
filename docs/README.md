@@ -10,6 +10,7 @@ fleet runs agents and task threads through herdr on your Mac. Start with [How fl
 | [Install](install.md) | Install, update or remove fleet on a Mac. |
 | [Configuration](configuration.md) | Write `fleet.toml`, agents and projects, and change them safely. |
 | [The board](board.md) | Read what needs you, decide from the CLI, and know what interrupts you and what the brief holds. |
+| [Desktop connection preview](desktop.md) | Run the read-only desktop window and check recovery after disconnection. |
 | [The control cockpit](control.md) | Decide questions, proposals and unknown effects from `fleet control`, and know what it refuses. |
 | [The interlocutor](interlocutor.md) | Know how the exchange starts, what it may do and when it rotates. |
 | [Threads and discussions](threads.md) | Follow a task from start to merge: workers, queues, PRs, sleep, wakes, rotation, token alerts, end. |

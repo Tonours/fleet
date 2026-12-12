@@ -1,0 +1,26 @@
+{
+  "at": "2026-12-12T08:12:00.000Z",
+  "daemon": { "pid": 42 },
+  "paused": false,
+  "sources": [{ "name": "github", "stale": false }],
+  "needsYou": {
+    "questions": { "items": [{ "text": "Sans droit d’export, on grise le bouton ?", "asker": "MCP" }], "more": 0 },
+    "unknown": { "items": [], "more": 0 },
+    "proposals": { "items": [], "more": 0 },
+    "blocked": { "items": [], "more": 0 },
+    "trust": { "items": [], "more": 0 }
+  },
+  "threads": {
+    "items": [
+      { "id": "t2", "project": "Portail", "slug": "filtres", "state": "sleeping", "createdAt": "2026-12-12T07:40:00.000Z", "noteAt": "2026-12-12T07:57:00.000Z", "note": "Deux retours sur le filtre de recherche." },
+      { "id": "t1", "project": "Portail", "slug": "navigation", "state": "working", "createdAt": "2026-12-12T07:00:00.000Z", "noteAt": "2026-12-12T08:08:00.000Z", "note": "Conflit résolu. 8 tests sur 12 terminés." },
+      { "id": "t3", "project": "API", "slug": "reconnexion", "state": "resolved", "createdAt": "2026-12-12T06:25:00.000Z", "noteAt": "2026-12-12T07:54:00.000Z", "note": "La session se renouvelle après expiration." }
+    ],
+    "more": 0
+  },
+  "prs": {
+    "total": 3,
+    "read": 3,
+    "requests": [{ "repo": "example/service", "number": 123 }]
+  }
+}

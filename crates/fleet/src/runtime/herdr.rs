@@ -240,7 +240,15 @@ impl HerdrCli {
                 };
                 Err(failed(args, &how, &tail(&stderr)))
             }
-            Err(ExecError::Spawn { message, .. }) => Err(failed(args, &message, "")),
+            Err(ExecError::Spawn { message })
+                if args.first().is_some_and(|s| s == "notification") =>
+            {
+                Err(RuntimeError::new(
+                    runtime_code::NOTIFICATION_NOT_STARTED,
+                    message,
+                ))
+            }
+            Err(ExecError::Spawn { message }) => Err(failed(args, &message, "")),
         }
     }
 

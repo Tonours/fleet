@@ -1,6 +1,6 @@
 # Fleet desktop
 
-Use **Fil** to see the oldest outstanding question and catch up by mission. **En parler** opens the mission context in **Avec Fleet**. At L1 this is a read-only view. Answer in Herdr or the CLI. A choice stays selected until you choose another one or the daemon stops listing it. Desktop orders individual questions by creation time and id. Neither deadlines nor dependencies are present in this contract. The other spaces keep the daemon's facts and counts, while the CLI and Herdr can order topics differently.
+Use **Fil** to see the oldest outstanding question and catch up by mission. **En parler** opens the mission context in **Avec Fleet**. Older daemons give a read-only preview. Answer in Herdr or the CLI. A choice stays selected until you choose another one or the daemon stops listing it. Desktop orders individual questions by creation time and id. Neither deadlines nor dependencies are present in this contract. The other spaces keep the daemon's facts and counts, while the CLI and Herdr can order topics differently.
 
 | Keys | Action |
 | --- | --- |
@@ -41,13 +41,15 @@ For a text-only check, run `npm run probe -- local` or `npm run probe -- macbook
 
 ## Transport and scope
 
-The Tauri window passes a two-value target and typed paging inputs to Rust. The Rust client resolves the socket or starts SSH with a fixed command. It sends exactly three sequential reads on a successful connection, with a 25-second overall deadline. This covers SSH setup and two caller scans of up to seven seconds each. The protocol limits each outgoing request to one MiB excluding the line feed. Incoming boards may be larger. A separate 16 MiB client limit per reply bounds memory use. A larger reply keeps the last snapshot on screen and shows **Relevé trop volumineux**. Use `fleet topo` for that board.
+The Tauri window passes a two-value target and typed requests to Rust. The Rust client resolves the socket or starts SSH with a fixed command. It sends hello, status and one requested operation on a successful connection, with a 25-second overall deadline. This covers SSH setup and two caller scans of up to seven seconds each. The protocol limits each outgoing request to one MiB excluding the line feed. Incoming boards may be larger. A separate 16 MiB client limit per reply bounds memory use. A larger reply keeps the last snapshot on screen and shows **Relevé trop volumineux**. Use `fleet topo` for that board.
 
 1. `hello` must advertise protocol 1 and the expected access classes for `status` and `board`. A missing method or unknown protocol stops the read.
 2. `status` supplies the process ID and pause status. The native adapter requires the same daemon PID on the board and uses the board's later pause state.
-3. The selected read uses the daemon's existing caller verification. The local process or the remote socket peer must be accepted by the daemon. A successful read establishes permission for this operation only. No Fleet session is asserted. The client never tests permission by attempting a write.
+3. The selected operation uses the daemon's existing caller verification. The local process or the remote socket peer must be accepted by the daemon. A successful read establishes permission for this operation only. No Fleet session is asserted. The client never tests permission by attempting a write.
 
 The [protocol](protocol.md) lists three optional internal reads. A desktop window requires all three with access class `any`. The same owner or open-session gate as `board` runs for each. If a capability disappears at negotiation, the window clears the feed and shows the limited L0 board. Refusal or incompatible replies after negotiation stop the read. No fallback after denial.
+
+The five additional [owner operations](protocol.md) require the entire set advertised as `owner-terminal`. Without it the client keeps the L1 preview. Each connection is classified separately, including the remote nc process. A private refusal clears the private view and leaves the independently authorized L1 board polling in read-only mode. Switch sources or restart the app to retry. A refusal of the board itself still stops polling. Only enable remote use on an owner-verified Mac.
 
 ### Projection v1
 
@@ -56,8 +58,33 @@ The [protocol](protocol.md) lists three optional internal reads. A desktop windo
 - A changed epoch, a cursor ahead of the journal or a mismatched fingerprint at the previous head causes a visible reset. The witness hashes immutable journal fields. A backup with a byte-identical boundary can still differ earlier in history. A pruned prefix has an explicit retention boundary. Journal sequence identifies a row within its epoch. Identical messages from separate writes remain distinct. A deleted thread keeps its original id and an incomplete label. A reusable slug or session never supplies identity.
 - `desktop-reviews` returns retained attempts in descending observation time and id order with a total and an exclusive continuation key (`epoch`, `at`, `id`). Same page limits as the journal. This extends the recent board window without changing its cutoffs. External watchers provide their current observations only. State transitions do not date a push. When an undated observation differs from the dated revision, both are shown with unknown ordering. Each approval belongs only to its own SHA. The expanded detail includes all loaded attempts for each displayed revision, with its full SHA. While older pages remain, each summary is marked partial. An earlier approval on the same revision can still be on an unloaded page. Native launch counts include a running or successful attempt. While Reviews is visible, the client refreshes one loaded archive page per snapshot in rotation. A changed continuation invalidates its suffix so no page gets skipped.
 
-## Verify R01 through R04
+## Conversation and return
 
+**Avec Fleet** opens the general conversation. **En parler** opens a separate exchange for that mission. The window keeps the Fil position and keyboard focus while it stays open, including during a daemon restart with the same journal. A fresh app starts in Fil. Open **Historique des missions** to revisit an older conversation even when its thread has disappeared. Pages contain up to 20 turns. Use Ctrl or Command + Enter to send, Enter for a new line.
+
+A message goes to the configured `chief-of-staff` using its Claude or Pi inspection profile in an empty directory with tools disabled. The model receives the current message, up to six recent turns and selected local facts. The general conversation includes a sample of 20 live threads and eight questions. A mission includes the recorded coordinator's task, state and step when known. Missing or unsupported profiles leave the composer unavailable for sending. Responses are advice. Replying does not start work, settle a question or confirm a watch. The model provider processes the prompt when you send.
+
+Private records stay in the daemon database. The board and journal exclude the transcript. On first opening a mission, the daemon binds its root and ticket to a durable conversation. A known root wins if histories converge. Opening a live successor on the same ticket reuses the history and updates the mission context. Existing watches stay on their original thread until stopped. An orphan starts separately and can return to its parent's history. Adding a ticket or rotating a worker session leaves the original thread's history accessible.
+
+Drafts and unconfirmed submissions live in the app's local web storage, scoped to target, journal epoch and conversation. **Effacer les brouillons** in history clears the draft text for that instance. Check outstanding operations separately. A paused or disconnected window preserves an open draft and disables sending. Messages are limited to 8 KiB and replies to 16 KiB. Each send stores a key before dispatch and checks the last turn. Identical replay returns the same turn. A changed request or stale version fails. After a lost acknowledgement the client checks the key and never resends automatically. At daemon startup a pending turn becomes interrupted.
+
+**Fil** offers one summary per return. It counts decision changes, selected owner PR and failed thread events, and work wakes across the entire captured journal interval. Housekeeping, dropped wakes, CI chatter and session changes stay out. Focus and polling consume nothing. Choose **Lu**, read or navigate within the column to acknowledge that interval. Later events stay unread. The daemon keeps a cursor per space and the last 50 summaries under **Reprises précédentes**. Missing journal rows produce an incomplete-history warning.
+
+### Watches and silence
+
+Use **Suivre cette mission** to track a live thread to completion. The local thread record is the source. This does not read a product approval from Slack or start a worker follow-up. **Ce que je suis pour toi** in the general conversation shows registered watches, verification times and a stop control. A missing or failed thread shows **Suivi à vérifier**. The last healthy check stays visible while work is failed or the source is missing. During a daemon outage the entire view is dated and stale. The limit is 100 watches, including completed watches until dismissed.
+
+The window itself sends no ordinary notifications. **Silence coordonné** is off for existing installations. Update the Herdr mod first, since an older mod can still send its own alerts. Verify the local notification route before enabling the policy. The daemon and updated mod suppress ordinary questions, reminders, proposals, trust requests, hidden-count increases, PR changes, thread events, recaps and progress. Existing cards can still update. Budget, spend, unknown effects, routine incidents, failed review and stopped autofix escalations, daemon health, direct replies and teammate review delivery keep their routes. Suppressed digest items stay pending. Turning the policy off can release still-eligible items. The mod remembers changes already seen.
+
+Add an optional deadline in local time with its source and a useful action. Deadline alerts require coordinated silence. With this setting off, a dated watch still tracks completion and shows **Alerte inactive**. A blocked watched thread within the last hour through the deadline qualifies. The daemon reserves one alert per conversation and deadline and uses the existing local Herdr or native route, including while paused. A definite refusal or a notifier that could not start can retry. An ambiguous delivery remains unconfirmed across restarts. A response from the model alone never registers a watch.
+
+### Rehearse R05 and R06
+
+1. In the demo leave a Zendesk draft in the general conversation, return to Fil, discuss MCP and send a question. Return to Fil and reopen the general conversation. Check the original draft and the archived summary.
+2. Open Zendesk from the mission list and activate its watch. Simulate an outage and restart with Enter twice in the launching terminal. Check the dated degraded watch and stop it. A simulated MCP watch with a documented deadline within one hour and silence enabled illustrates a delivery on restart. The demo sends no external notification. Quitting the synthetic peer clears its in-memory history.
+3. On macOS, build the test binaries and run `node tests/restart.mjs` from `app/desktop`. This uses a real isolated daemon and a fake chief. The Rust `interruptions` and `slack` tests exercise delivery using test doubles and a controlled clock. The browser flows exercise lost acknowledgements and source changes.
+
+## Verify R01 through R06
 
 From `app/desktop`, build the frontend before compiling the native shell. Use a matching Playwright browser or set `CHROMIUM_PATH` to an installed Chromium executable.
 
@@ -92,4 +119,4 @@ node tests/restart.mjs
 
 During L0 validation, the local Mac probe and Linux SSH probe both read a live macOS daemon using the hc runtime. The Linux native window displayed two consecutive remote readings. The isolated Mac restart check returned a snapshot, then `Offline`, then a later snapshot. The synthetic window check kept the old result during disconnection and replaced it on recovery. A separate Linux window check used a temporary Unix socket relayed over SSH to an isolated Mac daemon. The window retained the earlier timestamp during the outage and showed **Fleet en pause** after the test CLI paused the restarted daemon. No live service was stopped for these checks.
 
-To roll back, close the desktop and remove the standalone build if desired. The client creates no daemon migration or service registration. Existing Herdr and terminal clients keep their usual paths.
+Schema 83 adds the private conversation, alias, read, watch and alert tables. Rehearse a [paired upgrade](operations.md#database-upgrades-and-rollback) on scratch data. To roll back the desktop after use, disable coordinated silence, stop watches, reconcile pending deliveries and close the app. Keep the compatible daemon, CLI, mod and migrated data in service. Restoring a backup is only safe on a failed migration before newer writes. Never replace newer publication receipts with an older database.

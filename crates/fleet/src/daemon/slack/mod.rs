@@ -619,7 +619,11 @@ impl Slack {
                 question.opened.to_string(),
             );
         }
+        let quiet_desktop = self.storage.desktop_quiet()?;
         for proposal in self.storage.owner_proposals()? {
+            if quiet_desktop && proposal.status != ProposalStatus::Unknown {
+                continue;
+            }
             let kind = if proposal.status == ProposalStatus::Unknown {
                 SlackKind::Unknown
             } else {
@@ -673,7 +677,8 @@ impl Slack {
             }
         }
         let listed = |classes: &[String]| classes.iter().any(|class| class == "progress");
-        if self.config.progress
+        if !quiet_desktop
+            && self.config.progress
             && !listed(&self.config.mute)
             && !listed(&self.config.digest)
             && !held

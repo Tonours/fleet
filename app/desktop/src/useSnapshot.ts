@@ -13,11 +13,13 @@ const empty: Reading = { board: null, error: null };
 
 export function useSnapshot() {
   const [target, setTarget] = useState<Target>('local');
+  const [privateDenied, setPrivateDenied] = useState(false);
   const [generation, bump] = useState(0);
   const [reading, setReading] = useState(empty);
   const [loading, setLoading] = useState(true);
   const context = useRef<{ cursor?: Cursor; threads?: string[] }>({});
   const feed = useRef<HTMLElement>(null);
+  const denyPrivate = useRef<() => void>(() => {});
   const stop = useRef<(reason: Failure) => void>(() => {});
   const refresh = useRef<() => void>(() => {});
 
@@ -26,6 +28,7 @@ export function useSnapshot() {
     context.current = {};
     main.scrollTop = 0;
     setReading(empty);
+    setPrivateDenied(false);
     let active = true;
     let pending = false;
     let revision = 0;
@@ -86,6 +89,9 @@ export function useSnapshot() {
       timer = setTimeout(read, delay);
     }
 
+    denyPrivate.current = () => {
+      if (active) setPrivateDenied(true);
+    };
     stop.current = (reason) => {
       revision++;
       clearTimeout(timer);
@@ -102,11 +108,17 @@ export function useSnapshot() {
     };
   }, [target]);
 
+  // The manifest describes the daemon. A caller allowed to read the board
+  // may still be refused private operations. Stay read-only for this connection.
+  const { board, error } = reading;
   return {
     context,
     generation,
     stop: stop.current,
-    ...reading,
+    board:
+      privateDenied && board?.desktop ? { ...board, desktop: { ...board.desktop, dialogue: false } } : board,
+    error,
+    denyPrivate: denyPrivate.current,
     target,
     setTarget,
     loading,

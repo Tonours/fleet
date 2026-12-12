@@ -102,6 +102,9 @@ impl Storage {
                         ],
                     )? > 0
                     {
+                        if matches!(event.kind, EventKind::Approved | EventKind::Ready | EventKind::Feedback | EventKind::Red | EventKind::Conflict | EventKind::Ended | EventKind::Thread) {
+                            journal::journal_in(conn, "event", event.thread.as_deref(), &event.subject, event.kind.as_str())?;
+                        }
                         added.push(id);
                     }
                 }

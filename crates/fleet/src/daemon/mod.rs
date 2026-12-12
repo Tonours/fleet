@@ -3,12 +3,14 @@ pub mod ahead;
 pub mod ahead_processes;
 pub mod ahead_sandbox;
 pub mod asks;
+mod attention;
 pub mod automations;
 pub mod board;
 pub mod brief;
 pub mod call_guard;
 pub mod callees;
 pub mod config_files;
+mod conversation;
 pub mod coordination_context;
 #[allow(clippy::module_inception)]
 pub mod daemon;

@@ -92,7 +92,8 @@ function Board({ board, disconnected }: { board: Snapshot; disconnected: boolean
 }
 
 export default function App() {
-  const { board, target, setTarget, loading, error, retry, feed, context, generation, stop } = useSnapshot();
+  const { board, target, setTarget, loading, error, retry, feed, context, generation, stop, denyPrivate } =
+    useSnapshot();
   return (
     <>
       <header>
@@ -131,7 +132,9 @@ export default function App() {
             : board?.paused
               ? 'Fleet en pause'
               : board
-                ? 'Lecture seule'
+                ? board.desktop?.dialogue
+                  ? 'Connecté'
+                  : 'Lecture seule'
                 : 'Connexion…'}
         </span>
         {board && !board.desktop && <span>Aperçu limité</span>}
@@ -151,6 +154,7 @@ export default function App() {
             main={feed}
             context={context}
             stop={stop}
+            denyPrivate={denyPrivate}
             retry={retry}
           />
         ) : board ? (

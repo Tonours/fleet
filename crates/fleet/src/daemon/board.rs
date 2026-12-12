@@ -809,6 +809,9 @@ fn render_snapshot(
             "changes": brief.changes,
         })),
     });
+    if storage.desktop_quiet()? {
+        snapshot["desktopQuiet"] = json!(true);
+    }
     if let Some(routines) = routines {
         snapshot["routines"] = to_json(&routines);
     }

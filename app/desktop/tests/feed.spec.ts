@@ -1,21 +1,62 @@
 import { test, expect, type Page } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
-import { scenario, type Query } from './scenario';
+import { dialogue, scenario, type Query } from './scenario';
 import type { Reading } from '../src/desktop';
 
 type Rpc = (name: string, query: Query) => unknown;
 
-async function open(page: Page, adjust?: (board: Reading) => void) {
+function seedMessages(chat: ReturnType<typeof dialogue>, count: number) {
+  for (let i = 0; i < count; i++)
+    chat.handle({
+      message: {
+        message: 'Tour ' + i,
+        conversation: 'global',
+        epoch: 'test',
+        operation: 'op' + i,
+        previous: i,
+      },
+    });
+}
+
+async function open(page: Page, adjust?: (board: Reading) => void, privateApi = false) {
+  const chat = dialogue();
   const demo = scenario();
   const options = { failPage: false, legacy: false, refuse: false };
+  const delayed = new Map<string, () => Promise<string>>();
+  function holdRequest(method: string) {
+    let resolve!: (reason: string) => void;
+    const promise = new Promise<string>((done) => {
+      resolve = done;
+    });
+    let calls = 0;
+    delayed.set(method, () => {
+      calls++;
+      return promise;
+    });
+    return {
+      waiting: () => calls > 0,
+      calls: () => calls,
+      release: (reason = 'refused') => {
+        delayed.delete(method);
+        resolve(reason);
+      },
+    };
+  }
   const rpc: Rpc = (method, query) => {
+    const key = method === 'exchange' ? Object.keys((query as { request: object }).request)[0] : method;
+    const hold = delayed.get(key);
+    if (hold) return hold();
     if (demo.state.offline) return 'offline';
+    if (method === 'exchange' && privateApi && options.refuse) return 'refused';
+    if (method === 'exchange' && privateApi)
+      return chat.handle((query as { request: Parameters<typeof chat.handle>[0] }).request);
     if (method === 'reviews') return demo.reviews();
     if (method === 'feed' && options.legacy) return 'incompatible';
     if (method === 'feed')
       return options.refuse ? 'refused' : options.failPage ? 'timeout' : demo.page(query);
     if (method !== 'snapshot') throw new Error(method);
     const board = demo.snapshot(query);
+    board.desktop.dialogue = privateApi;
     adjust?.(board);
     return options.legacy ? { ...board, desktop: null } : board;
   };
@@ -47,7 +88,7 @@ async function open(page: Page, adjust?: (board: Reading) => void) {
     await button.click();
     await expect(button).toHaveAttribute('aria-disabled', 'false');
   };
-  return { ...demo, refresh, options };
+  return { ...demo, refresh, options, chat, holdRequest };
 }
 
 test(
@@ -390,3 +431,508 @@ test('R02 · a departed child still opens its live coordinator', { tag: '@flow' 
   await expect(page.getByRole('heading', { name: 'MCP', exact: true })).toBeVisible();
   await expect(page.getByText('Mission hors du relevé actuel.')).toHaveCount(0);
 });
+
+test('R05 · pinned returns, explicit read and independent archive', { tag: '@flow' }, async ({ page }) => {
+  const { chat, state, refresh } = await open(page, undefined, true);
+  const welcome = page.locator('.welcome');
+  await expect(welcome).toContainText('47 nouvelles de mission');
+  state.latest += 3;
+  await refresh();
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await expect(welcome).toContainText('47 nouvelles de mission');
+  expect(chat.reads.get('feed')).toBe(1153);
+  await page.getByRole('button', { name: 'Lu', exact: true }).click();
+  await expect(welcome).toHaveCount(0);
+  expect(chat.reads.get('feed')).toBe(1200);
+  await page.reload();
+  await expect(welcome).toContainText('3 nouvelles');
+  await page.keyboard.press('j');
+  await expect(welcome).toHaveCount(0);
+  await page.reload();
+  await page.getByText('Reprises précédentes').click();
+  await expect(welcome).toHaveCount(0);
+  await expect(page.locator('.recaps')).toContainText('47 nouvelles de mission');
+  expect(chat.archive).toHaveLength(2);
+});
+
+test(
+  'R05 · draft and history survive session rotation, an outage and restart on an older page',
+  { tag: '@flow' },
+  async ({ page }) => {
+    let changed = false;
+    const { chat, state, refresh } = await open(
+      page,
+      (b) => {
+        if (changed) {
+          for (const member of b.desktop.missions[0].members) member.session = 'rotated';
+          b.desktop.feed.links.t0 = { id: 'thread:t0', incomplete: true };
+        }
+      },
+      true,
+    );
+    const composer = page.getByRole('textbox', { name: 'Message à Fleet' });
+    await page.keyboard.press('2');
+    await composer.fill('Zendesk · toujours en attente');
+    await page.keyboard.press('Control+Enter');
+    await expect(page.getByText('Zendesk · toujours en attente', { exact: true })).toBeVisible();
+    await composer.fill('Zendesk · mon brouillon');
+    await page.getByRole('button', { name: 'Retour au Fil' }).click();
+    const main = page.getByRole('main');
+    await main.evaluate((el) => (el.scrollTop = el.scrollHeight));
+    await expect(page.locator('[data-event]')).toHaveCount(100);
+    const row = page.locator('.news').filter({ hasText: 'MCP' }).nth(6);
+    await row.locator('summary').click();
+    const trigger = row.getByText('En parler');
+    await trigger.focus();
+    const y = (await trigger.boundingBox())!.y;
+    await trigger.press('Enter');
+    await expect(composer).toHaveValue('');
+    await composer.fill('MCP · ton avis ?');
+    chat.state.failAck = true;
+    await page.getByRole('button', { name: 'Envoyer' }).click();
+    await expect(page.locator('.transcript')).toContainText('Je griserais');
+    await expect(composer).toHaveValue('');
+    await composer.fill('MCP · mon brouillon');
+    state.offline = true;
+    await refresh();
+    await expect(page.getByRole('button', { name: 'Envoyer' })).toBeDisabled();
+    changed = true;
+    state.offline = false;
+    await refresh();
+    await page.getByRole('button', { name: 'Retour au Fil' }).click();
+    await expect(trigger).toBeFocused();
+    expect(Math.abs((await trigger.boundingBox())!.y - y)).toBeLessThan(2);
+    await page.reload();
+    await expect(page.getByRole('navigation')).toBeVisible();
+    await page.keyboard.press('2');
+    await expect(composer).toHaveValue('Zendesk · mon brouillon');
+    await page.getByText('Historique des missions').click();
+    await page.locator('.conversation .line').filter({ hasText: 'MCP' }).click();
+    await expect(composer).toHaveValue('MCP · mon brouillon');
+    await expect(page.locator('.transcript')).toContainText('Je griserais');
+    expect(chat.state.dispatches).toBe(2);
+  },
+);
+
+test(
+  'R05 · no silent resend, drafts are instance-specific and unavailable means no send',
+  { tag: '@flow' },
+  async ({ page }) => {
+    const { chat, state, refresh } = await open(page, undefined, true);
+    await page.keyboard.press('2');
+    const composer = page.getByRole('textbox', { name: 'Message à Fleet' });
+    await composer.fill('MCP');
+    chat.state.drop = true;
+    await page.getByText('Envoyer', { exact: true }).click();
+    await expect(page.getByText(/Envoi à vérifier/)).toBeVisible();
+    await page.reload();
+    await expect(page.getByRole('navigation')).toBeVisible();
+    await page.keyboard.press('2');
+    await expect(composer).toHaveValue('MCP');
+    await expect(page.getByText(/Envoi à vérifier/)).toBeVisible();
+    expect(chat.state.dispatches).toBe(1);
+    chat.state.available = false;
+    state.epoch = 'different';
+    await refresh();
+    await page.keyboard.press('2');
+    await expect(composer).toHaveValue('');
+    await composer.fill('New');
+    await expect(page.getByText('Envoyer', { exact: true })).toBeDisabled();
+  },
+);
+
+test(
+  'R06 · a promise in text never activates a watch, a lost source keeps the last success',
+  { tag: '@flow' },
+  async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 710 });
+    await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'reduce' });
+    const { chat } = await open(page, undefined, true);
+    await page.keyboard.press('2');
+    await page.getByRole('textbox').fill('surveille Zendesk');
+    await page.getByText('Envoyer', { exact: true }).click();
+    await expect(page.getByText('Je surveille le feu vert produit.')).toBeVisible();
+    await page.getByText('Ce que je suis pour toi').click();
+    await expect(page.getByText('Aucun suivi en cours.')).toBeVisible();
+    const policy = page.getByLabel(/Silence coordonné/);
+    await policy.click();
+    await expect(policy).toBeChecked();
+    await page.locator('[aria-label="Avec Fleet"] button.line').filter({ hasText: 'Zendesk' }).click();
+    await page.getByText('Suivre cette mission').click();
+    await page.getByText('Activer le suivi').click();
+    await expect(page.getByText('Arrêter le suivi')).toBeVisible();
+    const w = chat.watches[0];
+    w.state = 'missing';
+    w.checked += 3600000;
+    await page.getByText('Conversation générale', { exact: true }).click();
+    await page.locator('.tracking summary').click();
+    await expect(page.locator('.tracking')).toContainText('Suivi à vérifier');
+    await expect(page.locator('.tracking')).toContainText('Dernier succès');
+    await expect(page.locator('.tracking time')).toHaveCount(2);
+    expect(
+      await page.evaluate(
+        () => document.querySelector('main')!.scrollWidth <= document.querySelector('main')!.clientWidth,
+      ),
+    ).toBe(true);
+    await page.getByText('Arrêter le suivi').click();
+    await expect(page.getByText('Aucun suivi en cours.')).toBeVisible();
+  },
+);
+
+test(
+  'R05 · refreshed membership survives pruning without swapping a saved dialogue',
+  { tag: '@flow' },
+  async ({ page }) => {
+    let step = 0;
+    const { refresh } = await open(page, (b) => {
+      for (const e of b.desktop.feed.events) {
+        e.root = 't2';
+        e.mission = 'ticket:former';
+        e.thread = 'child';
+      }
+      b.desktop.missions[3].id = 'ticket:former';
+      if (step === 1) {
+        b.desktop.missions[0].members[0].id = 'child';
+        b.desktop.feed.links.child = { id: 'thread:t0', incomplete: false };
+      }
+      if (step === 2) b.desktop.feed.links.child = { id: 'thread:child', incomplete: true };
+    });
+    const first = page.locator('.news').first();
+    await first.locator('summary').click();
+    await first.getByText('En parler').click();
+    await expect(page.getByRole('heading', { name: 'Comptes', exact: true })).toBeVisible();
+    step = 1;
+    await refresh();
+    await expect(page.getByRole('heading', { name: 'MCP', exact: true })).toBeVisible();
+    step = 2;
+    await refresh();
+    await expect(page.getByRole('heading', { name: 'Comptes', exact: true })).toBeVisible();
+  },
+);
+
+test(
+  'R05 · a private refusal keeps only the authorized board and preserves the local draft',
+  { tag: '@flow' },
+  async ({ page }) => {
+    const { options, chat } = await open(page, undefined, true);
+    await page.keyboard.press('2');
+    const composer = page.getByRole('textbox', { name: 'Message à Fleet' });
+    await composer.fill('question privée');
+    options.refuse = true;
+    await composer.press('Control+Enter');
+    await expect(page.getByRole('status')).toHaveText('Lecture seule');
+    await expect(composer).toHaveCount(0);
+    expect(chat.state.dispatches).toBe(0);
+    options.refuse = false;
+    await page.reload();
+    await expect(page.getByRole('navigation')).toBeVisible();
+    await page.keyboard.press('2');
+    await expect(composer).toHaveValue('question privée');
+  },
+);
+
+test(
+  'R06 · a deadline needs a source and an action before activation',
+  { tag: '@flow' },
+  async ({ page }) => {
+    const { chat } = await open(page, undefined, true);
+    await page.keyboard.press('2');
+    await page.locator('[aria-label="Avec Fleet"] button.line').filter({ hasText: 'MCP' }).click();
+    await page.getByText('Suivre cette mission').click();
+    await page.getByLabel('Ajouter une échéance').check();
+    await page.getByLabel('Échéance locale').fill('2036-08-26T14:10');
+    const activate = page.getByText('Activer le suivi');
+    await activate.click();
+    expect(chat.watches).toHaveLength(0);
+    await page.getByLabel('Source de l’échéance').fill('Ticket MCP-75');
+    await page.getByLabel('Action utile en cas de blocage').fill('Choisir le grisé');
+    await activate.click();
+    await expect(page.getByText('Arrêter le suivi')).toBeVisible();
+    expect(chat.watches[0]).toMatchObject({ source: 'Ticket MCP-75', action: 'Choisir le grisé' });
+    const inactive = page.getByText('Alerte inactive', { exact: false });
+    await expect(inactive).toBeVisible();
+    await page.getByText('Conversation générale', { exact: true }).click();
+    await page.locator('.tracking summary').click();
+    const policy = page.getByLabel(/Silence coordonné/);
+    await policy.click();
+    await expect(policy).toBeChecked();
+    await expect(inactive).toHaveCount(0);
+    await policy.click();
+    await expect(inactive).toBeVisible();
+  },
+);
+
+test('R05 · a board tick cannot discard a pending operation check', { tag: '@flow' }, async ({ page }) => {
+  let stamp = 0;
+  const { chat, refresh } = await open(
+    page,
+    (b) => {
+      b.at = new Date(++stamp * 1000).toISOString();
+    },
+    true,
+  );
+  chat.state.drop = true;
+  const original = chat.handle;
+  const checks: Array<() => void> = [];
+  const intercept = (q: Parameters<typeof original>[0]) => {
+    if (!q.operation) return original(q);
+    return new Promise((resolve) => checks.push(() => resolve(original(q))));
+  };
+  Object.assign(chat, { handle: intercept });
+  await page.keyboard.press('2');
+  await page.getByRole('textbox').fill('état de MCP');
+  await page.getByText('Envoyer', { exact: true }).click();
+  await expect.poll(() => checks.length).toBe(1);
+  await refresh();
+  await refresh();
+  checks[0]();
+  await expect(page.getByText('Reprendre le brouillon')).toBeEnabled();
+  expect(chat.state.dispatches).toBe(1);
+});
+
+test('R05 · an unrelated read failure leaves the Fil summary unread', { tag: '@flow' }, async ({ page }) => {
+  const { chat } = await open(page, undefined, true);
+  const original = chat.handle;
+  const attempts: string[] = [];
+  Object.assign(chat, {
+    handle: (q: Parameters<typeof original>[0]) => {
+      if (q.read) {
+        attempts.push(q.read.space + ':' + q.read.mark);
+        if (q.read.mark && q.read.space === 'fleet') return 'timeout';
+      }
+      return original(q);
+    },
+  });
+  await expect(page.locator('.welcome')).toBeVisible();
+  await page.keyboard.press('3');
+  await expect.poll(() => attempts).toContain('fleet:false');
+  // The IPC request can be observed before the renderer receives its position.
+  await expect
+    .poll(async () => {
+      await page.keyboard.press('j');
+      return attempts;
+    })
+    .toContain('fleet:true');
+  await page.keyboard.press('1');
+  await expect(page.locator('.welcome')).toBeVisible();
+  expect(chat.reads.get('feed')).toBe(1153);
+});
+
+test('R05 · a PR update identifies the subject in the Fil', { tag: '@flow' }, async ({ page }) => {
+  await open(page, (b) => {
+    for (const entry of b.desktop.feed.events) {
+      entry.kind = 'event';
+      entry.subject = 'atelier/api#73';
+      entry.text = 'approved';
+      entry.thread = null;
+      entry.mission = null;
+    }
+  });
+  const first = page.locator('.news').first();
+  await expect(first.locator('summary')).toContainText('PR approuvée · atelier/api#73');
+  await first.locator('summary').click();
+  await expect(first.locator('[data-event]').first()).toContainText('PR approuvée · atelier/api#73');
+});
+
+test(
+  'R05 · reloading after a failed mark never acknowledges unread news',
+  { tag: '@flow' },
+  async ({ page }) => {
+    const { chat } = await open(page, undefined, true);
+    let attempts = 0;
+    const original = chat.handle;
+    Object.assign(chat, {
+      handle: (q: Parameters<typeof original>[0]) => {
+        if (q.read?.mark && ++attempts === 1) return 'timeout';
+        return original(q);
+      },
+    });
+    await page.getByText('Lu', { exact: true }).click();
+    await page.getByText('Recharger', { exact: true }).click();
+    await expect(page.locator('.welcome')).toBeVisible();
+    expect(attempts).toBe(1);
+    expect(chat.reads.get('feed')).toBe(1153);
+  },
+);
+
+test('R05 · automatic private refusal leaves the feed usable', { tag: '@flow' }, async ({ page }) => {
+  const { chat, refresh, state } = await open(page, undefined, true);
+  await expect(page.locator('.welcome')).toBeVisible();
+  const original = chat.handle;
+  let privateCalls = 0;
+  chat.handle = (q) => {
+    privateCalls++;
+    return original(q);
+  };
+  chat.state.refuse = true;
+  await page.reload();
+  await expect(page.getByRole('status')).toHaveText('Lecture seule');
+  chat.state.refuse = false;
+  state.latest++;
+  await refresh();
+  await expect(page.getByText('1 événement plus récent', { exact: true })).toBeVisible();
+  await page.keyboard.press('2');
+  await expect(page.getByText(/Lecture seule · Les messages/)).toBeVisible();
+  expect(privateCalls).toBe(1);
+  await expect(page.getByRole('textbox')).toHaveCount(0);
+});
+
+test(
+  'R05 · failed return to the newest messages keeps sending unavailable',
+  { tag: '@flow' },
+  async ({ page }) => {
+    const { chat } = await open(page, undefined, true);
+    seedMessages(chat, 21);
+    await page.keyboard.press('2');
+    await page.getByText('Messages précédents').click();
+    await expect(page.getByText('Tour 0', { exact: true })).toBeVisible();
+    const original = chat.handle;
+    Object.assign(chat, {
+      handle: (q: Parameters<typeof original>[0]) => (q.conversation ? 'timeout' : original(q)),
+    });
+    await page.getByText('Messages suivants').click();
+    await expect(page.getByText(/Lecture à vérifier/)).toBeVisible();
+    await expect(page.getByRole('textbox')).toHaveCount(0);
+    chat.handle = original;
+    await page.getByText('Recharger').click();
+    await expect(page.getByText('Tour 20', { exact: true })).toBeVisible();
+    await expect(page.getByRole('textbox')).toBeEditable();
+  },
+);
+
+test('R05 · a thread failure names the problem without a raw id', { tag: '@flow' }, async ({ page }) => {
+  await open(page, (b) => {
+    for (const entry of b.desktop.feed.events) {
+      entry.kind = 'event';
+      entry.text = 'thread';
+      entry.subject = 'opaque-id';
+    }
+  });
+  const first = page.locator('.news').first();
+  await expect(first.locator('summary')).toContainText('Mission en échec');
+  await first.locator('summary').click();
+  await expect(first).not.toContainText('opaque-id');
+});
+
+test('R05 · a late private refusal clears the recap after navigation', { tag: '@flow' }, async ({ page }) => {
+  const { holdRequest } = await open(page, undefined, true);
+  await expect(page.locator('.welcome')).toBeVisible();
+  const late = holdRequest('message');
+  await page.keyboard.press('2');
+  await page.getByRole('textbox').fill('keep this draft');
+  await page.getByText('Envoyer', { exact: true }).click();
+  await expect.poll(late.waiting).toBe(true);
+  await page.getByText('Retour au Fil', { exact: false }).click();
+  await expect(page.locator('.welcome')).toBeVisible();
+  late.release();
+  await expect(page.getByRole('status')).toHaveText('Lecture seule');
+  await expect(page.locator('.welcome')).toHaveCount(0);
+  expect(await page.evaluate(() => Object.keys(localStorage).some((k) => k.endsWith(':pending')))).toBe(
+    false,
+  );
+  await page.reload();
+  await page.getByRole('navigation').waitFor();
+  await page.keyboard.press('2');
+  await expect(page.getByRole('textbox')).toHaveValue('keep this draft');
+});
+test(
+  'R05 · a late board denial still ends polling after private access is lost',
+  { tag: '@flow' },
+  async ({ page }) => {
+    const { holdRequest } = await open(page, undefined, true);
+    await expect(page.locator('.welcome')).toBeVisible();
+    const board = holdRequest('feed');
+    const mark = holdRequest('read');
+    await page.getByRole('main').evaluate((el) => (el.scrollTop = el.scrollHeight));
+    await expect.poll(board.waiting).toBe(true);
+    await page.keyboard.press('j');
+    await expect.poll(mark.waiting).toBe(true);
+    mark.release();
+    await expect(page.getByRole('status')).toHaveText('Lecture seule');
+    board.release();
+    await expect(page.getByRole('status')).toHaveText('Accès refusé par Fleet');
+    await expect(page.getByRole('navigation')).toHaveCount(0);
+  },
+);
+test(
+  'R05 · refusal on the former target leaves the current one alone',
+  { tag: '@flow' },
+  async ({ page }) => {
+    const { holdRequest, refresh } = await open(page, undefined, true);
+    await expect(page.locator('.welcome')).toBeVisible();
+    const late = holdRequest('conversation');
+    await page.keyboard.press('2');
+    await expect.poll(late.waiting).toBe(true);
+    await page.getByRole('combobox').selectOption('macbook-work');
+    await expect(page.locator('.welcome')).toBeVisible();
+    await page.getByRole('combobox').selectOption('local');
+    await expect(page.locator('.welcome')).toBeVisible();
+    late.release();
+    await refresh();
+    await page.keyboard.press('2');
+    await expect(page.getByRole('textbox')).toBeEditable();
+  },
+);
+test('R05 · paging back twice keeps keyboard focus', { tag: '@flow' }, async ({ page }) => {
+  const { chat, holdRequest } = await open(page, undefined, true);
+  seedMessages(chat, 41);
+  await page.keyboard.press('2');
+  const older = page.getByText('Messages précédents');
+  await older.focus();
+  const failed = holdRequest('conversation');
+  await page.keyboard.press('Enter');
+  await expect.poll(failed.waiting).toBe(true);
+  await page.keyboard.press('Enter');
+  await expect(older).toHaveAttribute('aria-disabled', 'true');
+  failed.release('timeout');
+  await expect(page.getByText(/Lecture à vérifier/)).toBeVisible();
+  expect(failed.calls()).toBe(1);
+  await page.getByText('Messages suivants').click();
+  await expect(page.getByRole('textbox')).toBeEditable();
+  await older.focus();
+  await page.keyboard.press('Enter');
+  await expect(page.getByText('Tour 1', { exact: true })).toBeVisible();
+  await expect(older).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(page.getByText('Tour 0', { exact: true })).toBeVisible();
+});
+
+test(
+  'R05 · late read refusal preserves the current space and older events',
+  { tag: '@flow' },
+  async ({ page }) => {
+    const { holdRequest } = await open(page, undefined, true);
+    await expect(page.locator('.welcome')).toBeVisible();
+    const late = holdRequest('read');
+    await page.reload();
+    await expect.poll(late.waiting).toBe(true);
+    await page.getByRole('main').evaluate((el) => (el.scrollTop = el.scrollHeight));
+    await expect(page.locator('[data-event]')).toHaveCount(100);
+    await page.keyboard.press('3');
+    await expect(page.locator('[aria-label="Flotte"]')).toBeVisible();
+    late.release();
+    await expect(page.getByRole('status')).toHaveText('Lecture seule');
+    await expect(page.locator('[aria-label="Flotte"]')).toBeVisible();
+    await page.keyboard.press('1');
+    await expect(page.locator('[data-event]')).toHaveCount(100);
+  },
+);
+test(
+  'R05 · returning to Fil before both private refusals hides the summary',
+  { tag: '@flow' },
+  async ({ page }) => {
+    const { holdRequest } = await open(page, undefined, true);
+    await expect(page.locator('.welcome')).toBeVisible();
+    const conversation = holdRequest('conversation');
+    const read = holdRequest('read');
+    await page.keyboard.press('2');
+    await expect.poll(conversation.waiting).toBe(true);
+    await expect.poll(read.waiting).toBe(true);
+    await page.keyboard.press('1');
+    await expect(page.locator('.welcome')).toBeVisible();
+    conversation.release();
+    read.release();
+    await expect(page.getByRole('status')).toHaveText('Lecture seule');
+    await expect(page.locator('.welcome,.recaps')).toHaveCount(0);
+  },
+);

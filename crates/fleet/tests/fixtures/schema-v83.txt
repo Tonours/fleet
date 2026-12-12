@@ -1,4 +1,4 @@
-82
+83
 index|ahead_jobs_state|ahead_jobs|CREATE INDEX ahead_jobs_state ON ahead_jobs (state, created_at)
 index|ahead_runs_started|ahead_runs|CREATE INDEX ahead_runs_started ON ahead_runs (started_at)
 index|asks_from|asks|CREATE INDEX asks_from ON asks (from_agent, created_at)
@@ -13,6 +13,8 @@ index|ci_steps_incident|ci_steps|CREATE INDEX ci_steps_incident ON ci_steps(inci
 index|ci_steps_window|ci_steps|CREATE INDEX ci_steps_window ON ci_steps(at, incident)
 index|deferred_handovers_state|deferred_handovers|CREATE INDEX deferred_handovers_state ON deferred_handovers (state, updated_at)
 index|deferred_handovers_waiting|deferred_handovers|CREATE UNIQUE INDEX deferred_handovers_waiting ON deferred_handovers (thread) WHERE state = 'waiting'
+index|desktop_busy|desktop_turns|CREATE UNIQUE INDEX desktop_busy ON desktop_turns(conversation) WHERE state='pending'
+index|desktop_history|desktop_turns|CREATE INDEX desktop_history ON desktop_turns(conversation,seq)
 index|journal_at|journal|CREATE INDEX journal_at ON journal (at)
 index|memory_owner|memory|CREATE INDEX memory_owner ON memory (scope, owner, created_at)
 index|owner_events_created|owner_events|CREATE INDEX owner_events_created ON owner_events (created_at)
@@ -51,6 +53,12 @@ index|sqlite_autoindex_briefs_1|briefs|
 index|sqlite_autoindex_ci_incidents_1|ci_incidents|
 index|sqlite_autoindex_ci_reads_1|ci_reads|
 index|sqlite_autoindex_deferred_handovers_1|deferred_handovers|
+index|sqlite_autoindex_desktop_alerts_1|desktop_alerts|
+index|sqlite_autoindex_desktop_aliases_1|desktop_aliases|
+index|sqlite_autoindex_desktop_conversations_1|desktop_conversations|
+index|sqlite_autoindex_desktop_reads_1|desktop_reads|
+index|sqlite_autoindex_desktop_turns_1|desktop_turns|
+index|sqlite_autoindex_desktop_watches_1|desktop_watches|
 index|sqlite_autoindex_fixed_notices_1|fixed_notices|
 index|sqlite_autoindex_followups_1|followups|
 index|sqlite_autoindex_health_buckets_1|health_buckets|
@@ -227,6 +235,35 @@ table|deferred_handovers|deferred_handovers|CREATE TABLE deferred_handovers (
         expires_at TEXT NOT NULL,
         updated_at TEXT NOT NULL,
         CHECK ((author_kind IN ('specialist','coordinator')) = (author_name IS NOT NULL))
+    )
+table|desktop_alerts|desktop_alerts|CREATE TABLE desktop_alerts (
+        conversation TEXT NOT NULL, deadline INTEGER NOT NULL, outcome TEXT NOT NULL,
+        PRIMARY KEY(conversation,deadline)
+    )
+table|desktop_aliases|desktop_aliases|CREATE TABLE desktop_aliases (
+        alias TEXT PRIMARY KEY, conversation TEXT NOT NULL REFERENCES desktop_conversations(id)
+    )
+table|desktop_conversations|desktop_conversations|CREATE TABLE desktop_conversations (
+        id TEXT PRIMARY KEY, label TEXT NOT NULL, root TEXT, created INTEGER NOT NULL
+    )
+table|desktop_policy|desktop_policy|CREATE TABLE desktop_policy (id INTEGER PRIMARY KEY CHECK(id=1), quiet INTEGER NOT NULL)
+table|desktop_reads|desktop_reads|CREATE TABLE desktop_reads (
+        space TEXT PRIMARY KEY, epoch TEXT NOT NULL, seq INTEGER NOT NULL, witness TEXT
+    )
+table|desktop_returns|desktop_returns|CREATE TABLE desktop_returns (
+        id INTEGER PRIMARY KEY, at INTEGER NOT NULL, summary TEXT NOT NULL
+    )
+table|desktop_turns|desktop_turns|CREATE TABLE desktop_turns (
+        seq INTEGER PRIMARY KEY AUTOINCREMENT, operation TEXT UNIQUE NOT NULL,
+        conversation TEXT NOT NULL REFERENCES desktop_conversations(id), previous INTEGER NOT NULL,
+        message TEXT NOT NULL, recipient TEXT NOT NULL, sent INTEGER NOT NULL,
+        state TEXT NOT NULL CHECK(state IN ('pending','answered','failed','interrupted')),
+        reply TEXT, finished INTEGER, session TEXT
+    )
+table|desktop_watches|desktop_watches|CREATE TABLE desktop_watches (
+        conversation TEXT PRIMARY KEY REFERENCES desktop_conversations(id), thread TEXT NOT NULL,
+        label TEXT NOT NULL, deadline INTEGER, source TEXT, action TEXT,
+        checked INTEGER NOT NULL, success INTEGER NOT NULL, state TEXT NOT NULL
     )
 table|fixed_notices|fixed_notices|CREATE TABLE fixed_notices (repo TEXT NOT NULL, number INTEGER NOT NULL, reviewer TEXT NOT NULL, event TEXT NOT NULL, url TEXT NOT NULL, branch TEXT NOT NULL, thread TEXT, pushed_at INTEGER NOT NULL, state TEXT NOT NULL CHECK (state IN ('waiting','woken','due','sent','skipped')), email TEXT, detail TEXT, updated_at TEXT NOT NULL, PRIMARY KEY (repo, number, reviewer, event))
 table|fleet_state|fleet_state|CREATE TABLE fleet_state (

@@ -283,6 +283,25 @@ impl Storage {
         })
     }
 
+    pub(crate) fn mark_digest_lines(
+        &self,
+        lines: &[DigestLine],
+        at: &str,
+    ) -> Result<(), StorageError> {
+        self.with("record delivered digest", |c| {
+            transaction(c, true, || {
+                for (kind, item, generation, _, _) in lines {
+                    c.execute(
+                        "UPDATE slack_digest SET posted_at=?
+                     WHERE kind=? AND item=? AND generation=? AND posted_at IS NULL",
+                        params![at, kind, item, generation],
+                    )?;
+                }
+                Ok(())
+            })
+        })
+    }
+
     pub fn mark_digest_posted(&self, captured_until: &str, at: &str) -> Result<(), StorageError> {
         self.with("mark digest lines posted", |conn| {
             execute(

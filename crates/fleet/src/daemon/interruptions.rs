@@ -99,6 +99,7 @@ struct Seen {
 }
 
 struct Item {
+    operational: bool,
     key: String,
     subject: String,
     title: String,
@@ -188,13 +189,28 @@ pub struct Selection {
 
 pub fn select(storage: &Storage, now: i64) -> Result<Selection, StorageError> {
     let since = iso_string(now - WINDOW_MS);
+    let quiet = storage.desktop_quiet()?;
     let mut questions = storage.escalated_questions()?;
     questions.extend(storage.waiting_questions(&since, &iso_string(now - WAIT_MS))?);
+    if quiet {
+        let mut incidents = Vec::new();
+        for question in questions {
+            if storage
+                .question_chain(&question.id)?
+                .as_deref()
+                .is_some_and(super::attention::incident)
+            {
+                incidents.push(question);
+            }
+        }
+        questions = incidents;
+    }
     Ok(Selection {
         questions,
         events: storage
             .events_to_show(&since)?
             .into_iter()
+            .filter(|event| !quiet || super::attention::operational(event))
             .filter(|event| !expired_report(event, now) && !is_routine_report(event))
             .collect(),
         routine_reports: storage.routine_reports_to_post()?,
@@ -368,6 +384,7 @@ fn event_item(event: &OwnerEvent, subject: String) -> Option<Item> {
         EventKind::Report => return None,
     };
     Some(Item {
+        operational: super::attention::operational(event),
         key: format!("event:{}", event.id),
         subject,
         title: one_line(&title),
@@ -412,6 +429,11 @@ impl Interruptions {
         for question in selection.questions {
             let topic = self.asker_topic(&question.from)?;
             found.push(Item {
+                operational: self
+                    .storage
+                    .question_chain(&question.id)?
+                    .as_deref()
+                    .is_some_and(super::attention::incident),
                 key: format!("question:{}", question.id),
                 subject: question_subject(&self.storage, &question.from)?,
                 title: one_line(&format!("fleet: question for you · {}", topic)),
@@ -428,6 +450,11 @@ impl Interruptions {
         {
             let topic = self.asker_topic(&question.from)?;
             found.push(Item {
+                operational: self
+                    .storage
+                    .question_chain(&question.id)?
+                    .as_deref()
+                    .is_some_and(super::attention::incident),
                 key: format!("reminder:{}", question.id),
                 subject: question_subject(&self.storage, &question.from)?,
                 title: one_line(&format!("fleet: still waiting for you · {}", topic)),
@@ -801,6 +828,13 @@ impl Interruptions {
 
     async fn sweep_once(&self) -> Result<(), StorageError> {
         let now = (self.now)();
+        super::attention::check_watches(
+            &self.storage,
+            self.herdr.as_ref(),
+            self.now.as_ref(),
+            &self.stopped,
+        )
+        .await?;
         let mut pending = Vec::new();
         for item in self.items(now).await? {
             if !self.storage.interrupted(&item.key)? {
@@ -816,8 +850,14 @@ impl Interruptions {
             });
             groups[index].push(item);
         }
-        let mut remaining: usize = groups.iter().map(Vec::len).sum();
-        for group in groups {
+        let mut groups = groups.into_iter();
+        while let Some(mut group) = groups.next() {
+            if self.storage.desktop_quiet()? {
+                group.retain(|item| item.operational);
+                if group.is_empty() {
+                    continue;
+                }
+            }
             if self.stopped.get() {
                 return Ok(());
             }
@@ -878,13 +918,25 @@ impl Interruptions {
                 )
                 .await
             {
+                let quiet = self.storage.desktop_quiet()?;
+                let remaining = group
+                    .into_iter()
+                    .chain(groups.flatten())
+                    .filter(|item| !quiet || item.operational)
+                    .count();
+                if remaining == 0 {
+                    (self.log)(&format!(
+                        "interruptions: delivery failed, now muted: {}",
+                        error.message
+                    ));
+                    return Ok(());
+                }
                 (self.log)(&format!(
                     "interruptions: {} not shown, retried next sweep: {}",
                     remaining, error.message
                 ));
                 return Ok(());
             }
-            remaining -= group.len();
             self.storage.record_interruptions(
                 &group
                     .iter()

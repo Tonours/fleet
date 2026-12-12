@@ -1,3 +1,6 @@
+import { createConnection } from 'node:net';
+import { createInterface } from 'node:readline';
+import { readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 // macOS integration check: start only throwaway daemons with no configured projects.
 import assert from 'node:assert/strict';
@@ -15,12 +18,28 @@ const config = home + '/config';
 const data = home + '/data';
 const env = { HOME: home, PATH: '/usr/bin:/bin', FLEET_CONFIG_DIR: config, FLEET_DATA_DIR: data };
 mkdirSync(config);
-writeFileSync(config + '/fleet.toml', `timezone = "Europe/Paris"
+mkdirSync(config + '/agents');
+writeFileSync(config + '/agents/chief-of-staff.md', '---\nharness: { kind: claude }\n---\nAnswer briefly.\n');
+const model = home + '/test-chief';
+writeFileSync(
+  model,
+  `#!/bin/sh
+cat >/dev/null
+echo launch >>"${home}/calls"
+echo '{"type":"system","subtype":"init","session_id":"fake","model":"fake"}'
+echo '{"type":"result","subtype":"success","is_error":false,"result":"Réponse simulée"}'
+`,
+  { mode: 0o700 },
+);
+writeFileSync(
+  config + '/fleet.toml',
+  `timezone = "Europe/Paris"
 [binaries]
 node = ${JSON.stringify(process.execPath)}
 herdr = "/usr/bin/false"
-claude = "/usr/bin/false"
-`);
+claude = ${JSON.stringify(model)}
+`,
+);
 
 function read() {
   const result = spawnSync(probe, ['local'], { env, encoding: 'utf8', timeout: 30000 });
@@ -28,7 +47,58 @@ function read() {
   return result;
 }
 
-async function cycle(populated = false) {
+async function exchange(restarted) {
+  const socket = createConnection(data + '/fleet.sock');
+  socket.setTimeout(30000, () => socket.destroy(new Error('timeout')));
+  const lines = createInterface({ input: socket })[Symbol.asyncIterator]();
+  async function rpc(method, params = {}) {
+    socket.write(JSON.stringify({ id: method, method, params }) + '\n');
+    const reply = JSON.parse((await lines.next()).value);
+    assert.equal(reply.ok, true, JSON.stringify(reply));
+    return reply.result;
+  }
+  try {
+    assert.equal((await rpc('hello')).methods['desktop-message'], 'owner-terminal');
+    await rpc('status');
+    const { cursor } = (await rpc('desktop-snapshot')).desktop.feed;
+    const { epoch } = cursor;
+    const page = await rpc('desktop-conversation', { epoch, open: { key: 'thread:t', thread: 't' } });
+    assert.equal(page.available, true);
+    const operation = 'r05';
+    const message = { epoch, operation, conversation: page.id, message: 'MCP ?', previous: 0 };
+    if (!restarted) {
+      const reading = await rpc('desktop-read', { cursor, space: 'feed', mark: false });
+      assert.match(reading.summary, /1200/);
+      await rpc('desktop-read', { cursor, space: 'feed', mark: true, from: reading.from });
+      await rpc('desktop-message', message);
+      let turn;
+      for (let n = 0; n < 40; n++) {
+        turn = (await rpc('desktop-operation', { epoch, operation })).turn;
+        if (turn.state !== 'pending') break;
+        await sleep(100);
+      }
+      assert.equal(turn.reply, 'Réponse simulée', JSON.stringify(turn));
+      await rpc('desktop-watch', { epoch, change: { kind: 'start', conversation: page.id, thread: 't' } });
+    } else {
+      assert.equal(page.turns[0].reply, 'Réponse simulée');
+      assert.equal(page.watches.length, 1);
+      const reading = await rpc('desktop-read', { cursor, space: 'feed', mark: false });
+      assert.equal(reading.summary, null);
+      assert.equal(reading.archive.length, 1);
+      await rpc('desktop-watch', { epoch, change: { kind: 'stop', conversation: page.id } });
+    }
+    const replay = await rpc('desktop-message', message);
+    assert.equal(replay.turn.state, 'answered');
+    assert.equal(readFileSync(home + '/calls', 'utf8'), 'launch\n');
+    console.log(
+      restarted ? 'R05 history, read point and R06 watch survived restart' : 'R05 one dispatch on replay',
+    );
+  } finally {
+    socket.destroy();
+  }
+}
+
+async function cycle(populated = false, restarted = false) {
   const child = spawn(daemon, [], { env, stdio: ['ignore', 'ignore', 'inherit'] });
   const exit = once(child, 'exit');
   try {
@@ -38,7 +108,8 @@ async function cycle(populated = false) {
         const response = read();
         if (response.status === 0) {
           console.log(response.stdout.trim());
-          if (populated) assert.match(response.stdout,/desktop=1 events=50 missions=[1-9]\d* history=1/);
+          if (populated) assert.match(response.stdout, /desktop=1 events=50 missions=[1-9]\d* history=1/);
+          if (populated) await exchange(restarted);
           return response.stdout.match(/at=(\S+)/)[1];
         }
         assert.match(response.stderr, /Offline/);
@@ -73,6 +144,7 @@ try {
   db.close();
   const after = await cycle(true);
   assert.ok(Date.parse(after) > Date.parse(before));
+  await cycle(true, true);
   console.log('Fresh snapshot after restart');
 } finally {
   rmSync(home, { recursive: true, force: true });

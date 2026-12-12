@@ -20,7 +20,23 @@ async fn main() -> ExitCode {
                     .await
                     .expect("older page");
                 assert_eq!((older.first, older.last), (Some(1101), Some(1150)));
-                println!("Older page 1101..1150");
+                use fleet_desktop::conversation::{Reply, Request, exchange};
+                let Reply::Page(page) = exchange(
+                    target,
+                    Request::Conversation {
+                        epoch: older.cursor.epoch,
+                        conversation: None,
+                        before: None,
+                        offset: None,
+                        open: None,
+                    },
+                )
+                .await
+                .expect("conversation") else {
+                    panic!("missing conversation")
+                };
+                assert_eq!(page.id, "global");
+                println!("Older page 1101..1150 and global dialogue");
                 return ExitCode::SUCCESS;
             }
             if let Some(d) = &s.desktop {

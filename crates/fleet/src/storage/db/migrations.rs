@@ -3,7 +3,7 @@ use super::*;
 
 /// The migrations, 1 to 23 verbatim from `src/storage/db.ts`; migration `n` takes the
 /// database from `user_version` `n - 1` to `n`.
-pub const MIGRATIONS: [&str; 82] = [
+pub const MIGRATIONS: [&str; 83] = [
     r##"CREATE TABLE daemon_runs (
 		id INTEGER PRIMARY KEY AUTOINCREMENT,
 		pid INTEGER NOT NULL,
@@ -1146,6 +1146,39 @@ CREATE INDEX ticks_ended ON ticks (ended_at);"##,
     r##"ALTER TABLE tickets ADD COLUMN move_attempts INTEGER NOT NULL DEFAULT 0;
     UPDATE tickets SET move_attempts = 1 WHERE move_tried_at IS NOT NULL;"##,
     r##"ALTER TABLE queue_caps ADD COLUMN hold INTEGER NOT NULL DEFAULT 0 CHECK (hold IN (0, 1));"##,
+    r##"CREATE TABLE desktop_conversations (
+        id TEXT PRIMARY KEY, label TEXT NOT NULL, root TEXT, created INTEGER NOT NULL
+    );
+    INSERT INTO desktop_conversations VALUES ('global','Avec Fleet',NULL,0);
+    CREATE TABLE desktop_aliases (
+        alias TEXT PRIMARY KEY, conversation TEXT NOT NULL REFERENCES desktop_conversations(id)
+    );
+    CREATE TABLE desktop_turns (
+        seq INTEGER PRIMARY KEY AUTOINCREMENT, operation TEXT UNIQUE NOT NULL,
+        conversation TEXT NOT NULL REFERENCES desktop_conversations(id), previous INTEGER NOT NULL,
+        message TEXT NOT NULL, recipient TEXT NOT NULL, sent INTEGER NOT NULL,
+        state TEXT NOT NULL CHECK(state IN ('pending','answered','failed','interrupted')),
+        reply TEXT, finished INTEGER, session TEXT
+    );
+    CREATE INDEX desktop_history ON desktop_turns(conversation,seq);
+    CREATE UNIQUE INDEX desktop_busy ON desktop_turns(conversation) WHERE state='pending';
+    CREATE TABLE desktop_reads (
+        space TEXT PRIMARY KEY, epoch TEXT NOT NULL, seq INTEGER NOT NULL, witness TEXT
+    );
+    CREATE TABLE desktop_returns (
+        id INTEGER PRIMARY KEY, at INTEGER NOT NULL, summary TEXT NOT NULL
+    );
+    CREATE TABLE desktop_policy (id INTEGER PRIMARY KEY CHECK(id=1), quiet INTEGER NOT NULL);
+    INSERT INTO desktop_policy VALUES (1,0);
+    CREATE TABLE desktop_watches (
+        conversation TEXT PRIMARY KEY REFERENCES desktop_conversations(id), thread TEXT NOT NULL,
+        label TEXT NOT NULL, deadline INTEGER, source TEXT, action TEXT,
+        checked INTEGER NOT NULL, success INTEGER NOT NULL, state TEXT NOT NULL
+    );
+    CREATE TABLE desktop_alerts (
+        conversation TEXT NOT NULL, deadline INTEGER NOT NULL, outcome TEXT NOT NULL,
+        PRIMARY KEY(conversation,deadline)
+    );"##,
 ];
 
 /// `SCHEMA_VERSION`.

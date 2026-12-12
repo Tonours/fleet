@@ -407,6 +407,22 @@ test('mod alerts cover only proposal, unknown and trust; daemon-owned needs stay
   for (const notice of notices) assert.equal(notice.action, undefined);
 });
 
+test('desktop silence tracks hidden increases and proposals but still warns on unknown effects', () => {
+  const { app, notices } = fixture(); app.config = { bin: '/fake', env: {} };
+  const board = (kind, hidden, desktopQuiet) => ({
+    ...data([{ stage: 'needs', topics: [{ ...topic(kind), decisions: [{ kind, id: kind }] }] }]),
+    at: new Date().toISOString(), hidden, desktopQuiet,
+  });
+  app.alertUncovered(board('question', 0, true));
+  app.alertUncovered(board('proposal', 4, true));
+  app.alertUncovered(board('trust', 5, true));
+  app.alertUncovered(board('proposal', 5, false));
+  assert.equal(notices.length, 0);
+  app.alertUncovered(board('unknown', 9, true));
+  assert.equal(notices.length, 1);
+  assert.match(notices[0].body, /^1 new action/);
+});
+
 test('a clock rollback cannot suppress future uncovered actions indefinitely', () => {
   const { app, notices } = fixture(); app.config = { bin: '/fake', env: {} };
   app.alertUncovered({ ...data(), at: new Date(Date.now() + 7_200_000).toISOString() });

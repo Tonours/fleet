@@ -515,6 +515,8 @@ pub struct Snapshot {
     pub at: String,
     pub timezone: String,
     pub paused: bool,
+    #[serde(default)]
+    pub desktop_quiet: bool,
     pub daemon: DaemonInfo,
     pub needs_you: NeedsYou,
     pub panes: Vec<BoardPane>,

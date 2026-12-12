@@ -139,13 +139,20 @@ async fn failures_and_missing_helpers_are_reported_without_a_second_sender() {
     }
     let root = temp_dir();
     let legacy = recorder(root.path(), "legacy", 0);
-    let herdr = adapter(false, &legacy, root.path().join("missing"));
-    assert!(
-        herdr
-            .notification_show("title", "body", Sound::Done)
-            .await
-            .is_err()
-    );
+    let missing = root.path().join("missing");
+    for hc in [true, false] {
+        let declined = recorder(root.path(), "declined", 3);
+        for runtime in [
+            adapter(hc, &legacy, missing.clone()),
+            adapter(hc, &missing, declined),
+        ] {
+            let error = runtime
+                .notification_show("title", "body", Sound::Done)
+                .await
+                .unwrap_err();
+            assert_eq!(error.code, "notification_not_started");
+        }
+    }
     assert!(calls(&legacy).is_empty());
 }
 

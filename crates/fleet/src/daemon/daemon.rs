@@ -480,6 +480,13 @@ fn one_shot_profile(
     }
 }
 
+pub(super) async fn inspect(
+    core: Rc<Core>,
+    request: OneShotRequest,
+) -> CallResult<DaemonOneShotResult> {
+    run_one_shot(core, request, OneShotAccess::Inspection).await
+}
+
 async fn run_one_shot(
     core: Rc<Core>,
     request: OneShotRequest,
@@ -1127,6 +1134,7 @@ pub async fn start_daemon(options: DaemonOptions) -> Result<Daemon, StartupError
             return Err(error.into());
         }
     };
+    storage.recover_turns()?;
     log(&format!("run {} started", run.id));
     if let Some(previous) = &previous
         && !previous.clean

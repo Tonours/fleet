@@ -228,3 +228,100 @@ export function scenario(now = Date.parse(fixture.at)) {
   }
   return { state, page, snapshot, reviews };
 }
+
+import type { API, Turn, Watch as Commitment } from '../src/dialogue';
+
+type PrivateRequest = { [K in keyof API]?: API[K][0] };
+
+// Shared by the browser and the native test peer. Nothing leaves this process.
+export function dialogue(now = Date.now()) {
+  const turns: Turn[] = [];
+  const archive: API['read'][1]['archive'] = [];
+  const reads = new Map<string, number>([['feed', 1153]]);
+  const watches: Commitment[] = [];
+  const state = { quiet: false, failAck: false, drop: false, dispatches: 0, refuse: false, available: true };
+  const index = new Map<string, string>();
+  function handle(q: PrivateRequest) {
+    if (state.refuse) return 'refused';
+    if (q.read) {
+      const { cursor, mark, space } = q.read;
+      const from = reads.get(space) ?? 0;
+      const count = cursor.seq - from;
+      const summary =
+        space === 'feed' && count > 0
+          ? `Depuis ta dernière lecture, ${count} ${count === 1 ? 'nouvelle' : 'nouvelles'} de mission.`
+          : null;
+      if (mark && count > 0) {
+        reads.set(space, cursor.seq);
+        if (summary) archive.unshift({ text: summary, at: now });
+      }
+      return { version: 1, from, summary, archive };
+    }
+    if (q.conversation) {
+      const { conversation, open, before } = q.conversation;
+      const id = conversation ?? open?.key ?? 'global';
+      const root = id.startsWith('thread:') ? id.substring(7) : null;
+      const label = root ? (projects[Number(root.substring(1))] ?? id) : 'Avec Fleet';
+      if (open) index.set(id, label);
+      const history = turns.filter((t) => t.conversation === id && (!before || t.seq < before));
+      return {
+        version: 1,
+        id,
+        label,
+        root,
+        parent: null,
+        available: state.available,
+        turns: history.slice(-20),
+        more: history.length > 20,
+        moreIndex: false,
+        index: [...index].map(([id, label]) => ({ id, label })),
+        quiet: state.quiet,
+        watches,
+      };
+    }
+    if (q.watch) {
+      const c = q.watch.change;
+      if (c.kind === 'policy') state.quiet = c.quiet;
+      if (c.kind === 'stop')
+        watches.splice(0, watches.length, ...watches.filter((w) => w.conversation !== c.conversation));
+      if (c.kind === 'start') {
+        if (c.deadline && (!c.action || !c.source || c.deadline < now)) return 'rejected';
+        watches.push({
+          ...c,
+          label: index.get(c.conversation) ?? 'MCP',
+          state: 'active',
+          checked: now,
+          success: now,
+          alert: null,
+        });
+      }
+      return { version: 1, quiet: state.quiet, watches };
+    }
+    const op = q.operation ?? q.message;
+    if (!op) throw new Error('Unsupported request');
+    let turn = turns.find((t) => t.operation === op.operation);
+    if (q.message && !turn) {
+      state.dispatches++;
+      if (state.drop) return 'timeout';
+      const reply =
+        q.message.conversation === 'thread:t0'
+          ? 'Je griserais « Exporter », comme dans Contacts et Dossiers. Les deux agents attendent ce choix.'
+          : q.message.message.includes('surveille')
+            ? 'Je surveille le feu vert produit.'
+            : 'MCP attend ton avis. La connexion est rétablie et les 16 PR Zendesk attendent le feu vert produit.';
+      turn = {
+        ...q.message,
+        seq: turns.length + 1,
+        recipient: 'chief-of-staff',
+        sent: now,
+        state: 'answered',
+        finished: now,
+        reply,
+      };
+      turns.push(turn);
+      if (state.failAck) return 'timeout';
+    }
+    return { version: 1, turn: turn ?? null };
+  }
+  return { handle, state, turns, reads, archive, watches };
+}

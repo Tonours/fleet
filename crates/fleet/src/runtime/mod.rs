@@ -138,6 +138,7 @@ pub mod code {
     pub const PROMPT_STALLED: &str = "agent_prompt_stalled";
     pub const PANE_NOT_FOUND: &str = "pane_not_found";
     pub const TIMEOUT: &str = "timeout";
+    pub const NOTIFICATION_NOT_STARTED: &str = "notification_not_started";
     pub const UNSUPPORTED: &str = "unsupported";
 }
 

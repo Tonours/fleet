@@ -1,0 +1,250 @@
+//! Private desktop records. The daemon holds one transaction over each command.
+use super::*;
+use serde_json::json;
+
+#[derive(Deserialize, Serialize, Clone, PartialEq, Debug)]
+pub struct ReadPoint {
+    pub epoch: String,
+    pub seq: i64,
+    pub witness: Option<String>,
+}
+
+#[derive(Serialize)]
+pub struct Turn {
+    pub seq: i64,
+    pub operation: String,
+    pub conversation: String,
+    pub previous: i64,
+    pub message: String,
+    pub recipient: String,
+    pub sent: i64,
+    pub state: String,
+    pub reply: Option<String>,
+    pub finished: Option<i64>,
+}
+
+fn turn(row: &Row<'_>) -> rusqlite::Result<Turn> {
+    Ok(Turn {
+        seq: row.get("seq")?,
+        operation: row.get("operation")?,
+        conversation: row.get("conversation")?,
+        previous: row.get("previous")?,
+        message: row.get("message")?,
+        recipient: row.get("recipient")?,
+        sent: row.get("sent")?,
+        state: row.get("state")?,
+        reply: row.get("reply")?,
+        finished: row.get("finished")?,
+    })
+}
+
+impl Storage {
+    pub(crate) fn desktop_alias(&self, alias: &str) -> Result<Option<String>, StorageError> {
+        self.with("resolve conversation", |c| {
+            query_one(
+                c,
+                "SELECT conversation FROM desktop_aliases WHERE alias=?",
+                [alias],
+                |r| r.get(0),
+            )
+        })
+    }
+
+    pub(crate) fn bind_conversation(
+        &self,
+        id: &str,
+        root: Option<&str>,
+        key: &str,
+        label: &str,
+        at: i64,
+    ) -> Result<(), StorageError> {
+        self.with("bind conversation", |c| {
+            c.execute(
+                "INSERT INTO desktop_conversations VALUES (?,?,?,?)
+                 ON CONFLICT(id) DO UPDATE SET root=excluded.root, label=excluded.label
+                 WHERE excluded.root IS NOT NULL AND (
+                     desktop_conversations.root IS NULL OR EXISTS (
+                        SELECT 1 FROM threads WHERE id=excluded.root AND state NOT IN ('resolved','failed')
+                     )
+                 )",
+                params![id, label, root, at],
+            )?;
+            for alias in root
+                .map(|s| format!("thread:{s}"))
+                .iter()
+                .map(String::as_str)
+                .chain([key])
+            {
+                c.execute(
+                    "INSERT OR IGNORE INTO desktop_aliases VALUES (?,?)",
+                    params![alias, id],
+                )?;
+            }
+            Ok(())
+        })
+    }
+
+    pub(crate) fn conversation(
+        &self,
+        id: &str,
+    ) -> Result<Option<(String, Option<String>)>, StorageError> {
+        self.with("find conversation", |c| {
+            query_one(
+                c,
+                "SELECT label, root FROM desktop_conversations WHERE id=?",
+                [id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+        })
+    }
+
+    pub(crate) fn desktop_index(&self, offset: i64) -> Result<Vec<Value>, StorageError> {
+        self.with("list conversations", |c| {
+            query_all(
+                c,
+                "SELECT id,label FROM desktop_conversations WHERE id <> 'global'
+                 ORDER BY coalesce((SELECT max(sent) FROM desktop_turns WHERE conversation=id),created)
+                 DESC,id LIMIT 21 OFFSET ?",
+                [offset],
+                |r| Ok(json!({"id":r.get::<_,String>(0)?,"label":r.get::<_,String>(1)?})),
+            )
+        })
+    }
+
+    pub(crate) fn desktop_turns(&self, id: &str, before: i64) -> Result<Vec<Turn>, StorageError> {
+        self.with("read conversation", |c| {
+            query_all(
+                c,
+                "SELECT * FROM desktop_turns WHERE conversation=? AND seq<? ORDER BY seq DESC LIMIT 21",
+                params![id,before],
+                turn,
+            )
+        })
+    }
+
+    pub(crate) fn desktop_operation(&self, op: &str) -> Result<Option<Turn>, StorageError> {
+        self.with("read desktop operation", |c| {
+            query_one(
+                c,
+                "SELECT * FROM desktop_turns WHERE operation=?",
+                [op],
+                turn,
+            )
+        })
+    }
+
+    pub(crate) fn start_turn(
+        &self,
+        op: &str,
+        id: &str,
+        previous: i64,
+        message: &str,
+        recipient: &str,
+        at: i64,
+    ) -> Result<(), StorageError> {
+        self.with("start desktop turn",|c|{
+            c.execute(
+                "INSERT INTO desktop_turns(operation,conversation,previous,message,recipient,sent,state)
+                 VALUES (?,?,?,?,?,?,'pending')",
+                params![op,id,previous,message,recipient,at],
+            )?;
+            Ok(())
+        })
+    }
+
+    pub(crate) fn end_turn(
+        &self,
+        op: &str,
+        reply: Option<&str>,
+        session: Option<&str>,
+    ) -> Result<(), StorageError> {
+        self.with("record desktop reply", |c| {
+            let state = if reply.is_some() {
+                "answered"
+            } else {
+                "failed"
+            };
+            c.execute(
+                "UPDATE desktop_turns SET reply=?,session=?,finished=?,state=?
+                 WHERE operation=? AND state='pending'",
+                params![reply, session, now_ms(), state, op],
+            )?;
+            Ok(())
+        })
+    }
+
+    pub(crate) fn recover_turns(&self) -> Result<(), StorageError> {
+        self.with("recover desktop operations", |c| {
+            c.execute(
+                "UPDATE desktop_turns SET state='interrupted',finished=? WHERE state='pending'",
+                [now_ms()],
+            )?;
+            Ok(())
+        })
+    }
+
+    pub(crate) fn read_point(&self, space: &str) -> Result<Option<ReadPoint>, StorageError> {
+        self.with("read desktop position", |c| {
+            query_one(
+                c,
+                "SELECT epoch,seq,witness FROM desktop_reads WHERE space=?",
+                [space],
+                |r| {
+                    Ok(ReadPoint {
+                        epoch: r.get(0)?,
+                        seq: r.get(1)?,
+                        witness: r.get(2)?,
+                    })
+                },
+            )
+        })
+    }
+
+    pub(crate) fn mark_point(
+        &self,
+        space: &str,
+        p: &ReadPoint,
+        summary: Option<&str>,
+        now: i64,
+    ) -> Result<(), StorageError> {
+        self.with("save desktop position",|c|{
+            c.execute("INSERT OR REPLACE INTO desktop_reads VALUES (?,?,?,?)",params![space,p.epoch,p.seq,p.witness])?;
+            if let Some(text)=summary {
+                c.execute("INSERT INTO desktop_returns(at,summary) VALUES (?,?)",params![now,text])?;
+                c.execute("DELETE FROM desktop_returns WHERE id <= (SELECT max(id) FROM desktop_returns)-50",[])?;
+            }
+            Ok(())
+        })
+    }
+
+    pub(crate) fn desktop_returns(&self) -> Result<Vec<Value>, StorageError> {
+        self.with("read summaries", |c| {
+            query_all(
+                c,
+                "SELECT at,summary FROM desktop_returns ORDER BY id DESC LIMIT 50",
+                [],
+                |r| Ok(json!({"at":r.get::<_,i64>(0)?,"text":r.get::<_,String>(1)?})),
+            )
+        })
+    }
+
+    // Scan the full interval, not just the visible journal page.
+    pub(crate) fn changes_since(
+        &self,
+        start: i64,
+        end: i64,
+    ) -> Result<(i64, i64, i64), StorageError> {
+        self.with("count journal changes", |c| {
+            Ok(c.query_row(
+                "SELECT count(*), count(*) FILTER(WHERE kind='question'),
+             count(*) FILTER(WHERE kind='event' OR (kind='wake' AND
+                 text NOT GLOB 'dropped *' AND text NOT GLOB 'rotated*' AND
+                 text NOT GLOB 'resumed*' AND
+                 text NOT GLOB 'handover*'))
+             FROM journal WHERE seq>? AND seq<=?",
+                params![start, end],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )?)
+        })
+    }
+}

@@ -97,7 +97,8 @@ fn issue_view(service: &Linear, m: &Mission, before: Option<i64>) -> CallResult<
         } else {
             false
         };
-        if changed
+        if p.ticket_revision != t.revision
+            || changed
             || matches!(
                 t.state,
                 TicketState::Waiting

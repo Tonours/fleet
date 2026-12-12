@@ -5,7 +5,7 @@ import type { Failure, Snapshot, Target } from '../src/board';
 
 type Read = (target: Target) => Snapshot | Failure | Promise<Snapshot | Failure>;
 
-// Load the release assets offline and replace only Tauri's IPC entrypoint.
+// Load the built assets offline and replace only Tauri's IPC entrypoint.
 async function open(page: Page, read: Read) {
   await page.route('http://fleet.test/**', async route => {
     const path = new URL(route.request().url()).pathname;
@@ -36,7 +36,8 @@ test('prioritizes the open question and distinguishes own PRs and requested revi
   await open(page, () => fixture);
   await expect(page.getByRole('heading', { level: 1 })).toHaveText(fixture.needsYou.questions.items[0].text);
   await expect(page.locator('dl div').first()).toHaveText('Mes PR3');
-  await expect(page.locator('dl div').last()).toHaveText('Reviews demandées 1 parmi les 50 plus anciennes');
+  await expect(page.locator('dt').last()).toHaveText('Reviews demandées');
+  await expect(page.locator('dd').last()).toHaveText('1 parmi les 50 plus anciennes');
   await expect(page.getByRole('article').first()).toContainText('navigation');
   await expect(page.getByRole('button')).toHaveCount(1);
   await page.keyboard.press('Tab');
@@ -64,6 +65,8 @@ test('polling preserves the dated snapshot and scroll anchor through a restart',
   const main = page.getByRole('main');
   const status = page.getByRole('status');
   await expect(status).toHaveText('Lecture seule');
+  // Font metrics differ on CI. Exercise the extra line during an outage on every host.
+  await page.addStyleTag({ content: '.status .warning { flex-basis: 100% }' });
   await main.evaluate(el => { el.scrollTop = 470; });
   const position = () => page.getByRole('article').filter({ hasText: 'sujet-6' })
     .evaluate(el => el.getBoundingClientRect().top);
@@ -72,6 +75,7 @@ test('polling preserves the dated snapshot and scroll anchor through a restart',
   await expect(status).toHaveText('Connexion interrompue');
   await expect(page.locator('.status time')).toHaveAttribute('datetime', first.at);
   await expect(page.getByRole('article')).toHaveCount(25);
+  expect(Math.abs((await position()) - y)).toBeLessThan(2);
   await page.clock.fastForward(10100);
   await expect(status).toHaveText('Lecture seule');
   await expect(page.locator('.status time')).toHaveAttribute('datetime', next.at);
@@ -80,6 +84,7 @@ test('polling preserves the dated snapshot and scroll anchor through a restart',
 });
 
 test('late response never replaces the selected source', { tag: '@flow' }, async ({ page }) => {
+  await page.clock.install();
   let complete!: (value: Snapshot) => void;
   const delayed = new Promise<Snapshot>(resolve => { complete = resolve; });
   const targets: Target[] = [];
@@ -91,8 +96,13 @@ test('late response never replaces the selected source', { tag: '@flow' }, async
   await page.getByRole('combobox').selectOption('macbook-work');
   await expect(page.getByRole('status')).toHaveText('Fleet en pause');
   complete(fixture);
-  await page.getByRole('button', { name: 'Actualiser' }).click();
+  // Give the old read a full polling cycle. A stale completion must not
+  // start a second timer, even if the new source replaces its data again.
+  await page.clock.fastForward(5100);
   await expect.poll(() => targets).toEqual(['local', 'macbook-work', 'macbook-work']);
+  await expect(page.getByRole('button', { name: 'Actualiser' })).toBeEnabled();
+  await page.clock.fastForward(5100);
+  await expect.poll(() => targets).toEqual(['local', 'macbook-work', 'macbook-work', 'macbook-work']);
   await expect(page.getByRole('status')).toHaveText('Fleet en pause');
   await expect(page.getByText('Indisponible')).toHaveCount(2);
 });
@@ -246,4 +256,78 @@ test('retry delays reset on recovery and when the failure class changes', { tag:
     await expect(button).toBeEnabled();
   }
   await expect(page.getByRole('status')).toHaveText('Lecture seule');
+});
+
+test('switching a live source clears its snapshot and cancels its scheduled poll', { tag: '@flow' }, async ({ page }) => {
+  await page.clock.install();
+  const targets: Target[] = [];
+  let finish!: (value: Failure) => void;
+  const remote = new Promise<Failure>(resolve => { finish = resolve; });
+  await open(page, target => {
+    targets.push(target);
+    return target === 'local' ? fixture : remote;
+  });
+  await expect(page.getByRole('article')).toHaveCount(3);
+  const source = page.getByRole('combobox');
+  await source.selectOption('macbook-work');
+  await expect(page.getByRole('status')).toHaveText('Connexion…');
+  await expect(page.getByRole('article')).toHaveCount(0);
+  await expect(page.locator('.status time')).toHaveCount(0);
+  await page.clock.fastForward(15000);
+  finish('refused');
+  await expect(page.getByRole('status')).toHaveText('Accès refusé par Fleet');
+  expect(targets).toEqual(['local', 'macbook-work']);
+  await source.selectOption('local');
+  await expect(page.getByRole('article')).toHaveCount(3);
+  expect(targets).toEqual(['local', 'macbook-work', 'local']);
+});
+
+for (const [failure, initial, button] of [
+  ['unavailable', 1000, 'Actualiser'],
+  ['offline', 10000, 'Réessayer'],
+] as const) {
+  test(button + ' restarts the retry delay after repeated failures', { tag: '@flow' }, async ({ page }) => {
+    await page.clock.install({ time: new Date('2026-01-01T10:00:00Z') });
+    await page.clock.pauseAt(new Date('2026-01-01T10:01:00Z'));
+    let calls = 0;
+    await open(page, () => ++calls === 4 ? fixture : failure);
+    const retry = page.getByRole('button', { name: button });
+    await expect(page.getByRole('button', { name: 'Réessayer' })).toBeVisible();
+    await page.clock.fastForward(initial);
+    await expect.poll(() => calls).toBe(2);
+    await retry.click();
+    await expect.poll(() => calls).toBe(3);
+    await expect(retry).toBeEnabled();
+    await page.clock.fastForward(initial - 1);
+    expect(calls).toBe(3);
+    await page.clock.fastForward(1);
+    await expect(page.getByRole('status')).toHaveText('Lecture seule', { timeout: 1500 });
+    expect(calls).toBe(4);
+  });
+}
+
+test('a poll preserves user scrolling queued during anchor measurement', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 380, height: 480 });
+  const board = structuredClone(fixture);
+  board.threads.items = Array.from({ length: 25 }, (_, id) => ({
+    ...fixture.threads.items[0], id: String(id),
+  }));
+  let calls = 0;
+  await open(page, () => ({ ...board, paused: ++calls > 1 }));
+  await expect(page.getByRole('status')).toHaveText('Lecture seule');
+  const main = page.getByRole('main');
+  await main.evaluate(el => {
+    el.scrollTop = 470;
+    // Schedule one scroll at the next microtask boundary after measuring
+    // the viewport. A deferred commit would undo this user movement.
+    const measure = el.getBoundingClientRect.bind(el);
+    el.getBoundingClientRect = () => {
+      el.getBoundingClientRect = measure;
+      queueMicrotask(() => { el.scrollTop += 40; });
+      return measure();
+    };
+  });
+  await page.getByRole('button', { name: 'Actualiser' }).click();
+  await expect(page.getByRole('status')).toHaveText('Fleet en pause');
+  expect(await main.evaluate(el => el.scrollTop)).toBe(510);
 });

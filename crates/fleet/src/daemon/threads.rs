@@ -4,6 +4,8 @@ mod feedback;
 mod handoff;
 mod handover;
 mod launch;
+mod mission;
+use mission::{MISSION_HELD, SUPERSEDED};
 mod place;
 mod prune;
 mod questions;
@@ -2276,6 +2278,9 @@ fn reconcile_profiles(
     log: &dyn Fn(&str),
 ) -> Result<(), StorageError> {
     for thread in storage.live_threads(None, i64::MAX)?.items {
+        if storage.mission_holds_thread(&thread.id)? {
+            continue;
+        }
         let Some(name) = &thread.profile else {
             continue;
         };

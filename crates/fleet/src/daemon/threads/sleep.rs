@@ -2,6 +2,9 @@ use super::*;
 
 impl Threads {
     pub(super) async fn tend(self: &Rc<Self>, thread: &ThreadRecord) -> TResult<()> {
+        if self.mission_held(&thread.id)? {
+            return Ok(());
+        }
         let Some(project) = self.projects.get(&thread.project) else {
             return Err(self.fail(
                 &thread.id,
@@ -26,6 +29,9 @@ impl Threads {
             return Ok(());
         }
         let state = self.panes.state(open.id.clone()).await?;
+        if self.mission_held(&thread.id)? {
+            return Ok(());
+        }
         match state {
             PaneStatus::Agent(AgentStatus::Working) => {
                 self.promote(&thread.id, &open.id)?;

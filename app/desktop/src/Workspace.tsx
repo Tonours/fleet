@@ -4,6 +4,7 @@ import { dateLabel } from './board';
 import { type Cursor, type Scope, type Space, shortcuts, spaces } from './desktop';
 import { Decision } from './Decision';
 import { type Draft, pendingId } from './decisions';
+import { Planning } from './MissionPanel';
 import { Conversation } from './Conversation';
 import { useReturn } from './Return';
 import type { Subject } from './dialogue';
@@ -11,6 +12,7 @@ import { Feed } from './Feed';
 import { Fleet, Personal, Reviews } from './Work';
 
 interface Props extends Scope {
+  drafts: Map<string, Draft>;
   main: RefObject<HTMLElement | null>;
   context: RefObject<{ cursor?: Cursor; threads?: string[] }>;
   retry: () => void;
@@ -49,7 +51,7 @@ export function Workspace(props: Props) {
   const subject = !d.dialogue && selected?.saved ? undefined : selected;
   const [origin, setOrigin] = useState<Space>('feed');
   const [decision, decide] = useState<string>();
-  const drafts = useRef(new Map<string, Draft>());
+  const [cleaned, clear] = useState(0);
   const pending = d.decisions ? pendingId(props) : undefined;
   useLayoutEffect(() => {
     if (!d.decisions) decide(undefined);
@@ -206,7 +208,7 @@ export function Workspace(props: Props) {
       {decision && d.decisions && (
         <Decision
           key={decision}
-          memory={drafts.current}
+          memory={props.drafts}
           scope={props}
           id={decision}
           open={decide}
@@ -257,6 +259,9 @@ export function Workspace(props: Props) {
                 Répondre · {q.text}
               </button>
             ))}
+        {d.planning && space === 'talk' && (
+          <Planning key={cleaned} scope={props} decide={d.decisions ? decide : undefined} />
+        )}
         {d.dialogue ? (
           space === 'talk' && (
             <Conversation
@@ -264,7 +269,10 @@ export function Workspace(props: Props) {
               scope={props}
               subject={subject}
               open={(topic) => go('talk', topic)}
-              clearDecisions={() => drafts.current.clear()}
+              clearDecisions={() => {
+                props.drafts.clear();
+                clear((n) => n + 1);
+              }}
             />
           )
         ) : (

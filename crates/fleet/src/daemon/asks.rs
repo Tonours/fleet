@@ -1118,8 +1118,14 @@ impl Asks {
                 "question refused: --plan is for a thread started with --plan",
             ));
         }
+        let managed = asking
+            .as_ref()
+            .map(|t| self.storage.mission_binding(&t.id))
+            .transpose()?
+            .flatten()
+            .is_some();
         let coordinator = match asking.as_ref() {
-            _ if plan => false,
+            _ if plan || managed => false,
             Some(thread) => match thread.parent.as_deref() {
                 Some(_) => self.storage.has_open_coordinator(thread)?,
                 None => {
@@ -1129,7 +1135,8 @@ impl Asks {
             },
             None => false,
         };
-        let for_owner = plan
+        let for_owner = managed
+            || plan
             || from == QuestionFrom::Agent(INTERLOCUTOR.to_string())
             || asking
                 .as_ref()
@@ -1488,6 +1495,14 @@ impl Asks {
             return Err(CallError::refused(format!(
                 "answer-question refused: question {id} is specialist {agent}'s own; the owner or the interlocutor answers it"
             )));
+        }
+        if by != "owner"
+            && let QuestionFrom::Thread(thread) = &question.from
+            && self.storage.mission_binding(thread)?.is_some()
+        {
+            return Err(CallError::refused(
+                "Only the owner can answer a managed mission question.",
+            ));
         }
         if by != "owner" && self.storage.is_plan_question(&id)? {
             return Err(CallError::refused(format!(

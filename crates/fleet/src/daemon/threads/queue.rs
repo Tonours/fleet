@@ -12,7 +12,40 @@ impl Threads {
         if params.is_some_and(|params| params.get("queue").is_some()) {
             return self.enqueue(caller, params).await;
         }
-        Ok(self.start(caller, params).await?.to_value())
+        match self.start(caller, params).await {
+            Ok(result) => Ok(result.to_value()),
+            Err(e) if e.message() == MISSION_HELD => {
+                // A pause may land during direct admission. Only a managed
+                // coordinator has a child request to retain for resume.
+                let (_, parent) = self.starter(caller, &StartMode::Check)?;
+                let Some(parent) = parent else {
+                    return Err(e.into());
+                };
+                let Some(link) = self.storage.mission_binding(&parent.id)? else {
+                    return Err(e.into());
+                };
+                let mut routed = record(params)?;
+                let plan = self
+                    .storage
+                    .mission_plan(&link.issue)?
+                    .ok_or_else(|| CallError::refused(SUPERSEDED))?;
+                let role = if routed
+                    .get("branch")
+                    .and_then(Value::as_str)
+                    .is_some_and(|b| b == plan.verification_branch())
+                {
+                    "verify"
+                } else {
+                    "work"
+                };
+                routed.insert(
+                    "queue".into(),
+                    json!(format!("mission-{}-{role}", link.issue)),
+                );
+                self.enqueue(caller, Some(&Value::Object(routed))).await
+            }
+            Err(e) => Err(e.into()),
+        }
     }
 
     fn with_project_queue(&self, params: Option<&Value>) -> Option<Value> {
@@ -64,12 +97,28 @@ impl Threads {
         .await?;
         let project = text(&fields, "project")?;
         let slug = text(&fields, "slug")?;
+        let waiting = self.storage.queue_waiting()?;
+        if let Some(parent) = &parent
+            && let Some(link) = self.storage.mission_binding(&parent.id)?
+            && let Some(item) = waiting.iter().find(|q| {
+                q.parent.as_ref() == Some(&parent.id)
+                    && q.params["task"].as_str().and_then(|s| s.lines().next()) == Some(&link.grant)
+                    && q.params.get("branch") == fields.get("branch")
+            })
+        {
+            let ahead = waiting
+                .iter()
+                .take_while(|q| q.id != item.id)
+                .filter(|q| q.queue == item.queue)
+                .count();
+            return Ok(json!({"queued":item.id,"queue":item.queue,"ahead":ahead}));
+        }
         if let Some(queued) = self.storage.queued_slug(&project, &slug)? {
             return Err(CallError::Refused(format!(
                 "thread start refused: {project}/{slug} is already queued ({queued})"
             )));
         }
-        if self.storage.queue_waiting()?.len() >= MAX_QUEUED {
+        if waiting.len() >= MAX_QUEUED {
             return Err(CallError::Refused(format!(
                 "thread start refused: {MAX_QUEUED} starts are already queued; `fleet queue remove <id>` frees a place"
             )));
@@ -159,6 +208,7 @@ impl Threads {
             .collect();
         queues.dedup();
         for queue in queues {
+            let mut held = std::collections::HashSet::new();
             loop {
                 if self.halted() || self.storage.paused()? {
                     return Ok(());
@@ -166,7 +216,14 @@ impl Threads {
                 if self.storage.queue_busy(&queue)? >= self.storage.queue_cap(&queue)? {
                     break;
                 }
-                let Some(item) = self.storage.queue_next(&queue)? else {
+                let Some(item) = (if held.is_empty() {
+                    self.storage.queue_next(&queue)?
+                } else {
+                    self.storage
+                        .queue_waiting()?
+                        .into_iter()
+                        .find(|i| i.queue == queue && !held.contains(&i.id))
+                }) else {
                     break;
                 };
                 let parent = match self.replayed(&item)? {
@@ -214,6 +271,15 @@ impl Threads {
                     Err(error) if error.is_storage() => return Err(error.into()),
                     Err(error) => error,
                 };
+                if error.message() == MISSION_HELD {
+                    held.insert(item.id);
+                    continue;
+                }
+                if error.message() == SUPERSEDED {
+                    self.end_item(&item, QueuedStartState::Cancelled, SUPERSEDED)?;
+                    continue;
+                }
+
                 match self.replayed(&item)? {
                     Err(why) => self.end_item(&item, QueuedStartState::Cancelled, &why)?,
                     Ok(_) => self.end_item(&item, QueuedStartState::Failed, error.message())?,

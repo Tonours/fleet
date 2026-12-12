@@ -21,6 +21,26 @@ async fn main() -> ExitCode {
                     .expect("older page");
                 assert_eq!((older.first, older.last), (Some(1101), Some(1150)));
                 use fleet_desktop::conversation::{Reply, Request, exchange};
+                assert!(d.planning);
+                let request: Request = serde_json::from_value(
+                    serde_json::json!({"ticket":{"epoch":older.cursor.epoch,"action":"teams"}}),
+                )
+                .unwrap();
+                let Reply::Mission(list) = exchange(target, request).await.expect("teams") else {
+                    panic!("missing planning response")
+                };
+                assert_eq!(
+                    serde_json::to_value(list).unwrap()["teams"][0]["key"],
+                    "ENG"
+                );
+                let request: Request = serde_json::from_value(
+                    serde_json::json!({"ticket":{"epoch":older.cursor.epoch,"action":"import","id":"ENG-42","operation":"demo-import"}}),
+                ).unwrap();
+                let Reply::Mission(detail) = exchange(target, request).await.expect("mission")
+                else {
+                    panic!("missing approval")
+                };
+                assert_eq!(serde_json::to_value(detail).unwrap()["go"]["seen"], "go-1");
                 assert!(d.decisions);
                 let request = Request::Decision {
                     epoch: older.cursor.epoch.clone(),

@@ -2059,7 +2059,9 @@ pub async fn start_daemon(options: DaemonOptions) -> Result<Daemon, StartupError
             Ok(json!({ "paused": false }))
         })
     };
+    let linear_slot: Rc<Slot<super::linear::Linear>> = Rc::new(Slot::default());
     let mut methods = super::methods::socket_methods(super::methods::MethodDeps {
+        linear_slot: Rc::clone(&linear_slot),
         ahead_slot: Rc::clone(&ahead_slot),
         asks: Rc::clone(&asks),
         automations_slot: Rc::clone(&automations_slot),
@@ -2328,7 +2330,6 @@ pub async fn start_daemon(options: DaemonOptions) -> Result<Daemon, StartupError
     if let Some(prs) = &prs {
         prs_slot.set(Rc::clone(prs));
     }
-    let linear_slot: Rc<Slot<super::linear::Linear>> = Rc::new(Slot::default());
     use super::automations::DispatchError::{Refused, Uncertain};
     let act: super::automations::DispatchEvent = {
         let prs = prs.clone();

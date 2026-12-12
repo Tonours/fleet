@@ -9,7 +9,17 @@ import { scenario, dialogue } from './scenario.ts';
 
 const { state, page, snapshot, reviews } = scenario(Date.now());
 const chat = dialogue();
-const methods = ['conversation', 'operation', 'message', 'watch', 'read', 'decision', 'answer'];
+const methods = [
+  'conversation',
+  'operation',
+  'message',
+  'watch',
+  'read',
+  'decision',
+  'answer',
+  'ticket',
+  'plan',
+];
 let pid = 42;
 const dir = mkdtempSync('/tmp/fleet-demo-');
 const socket = dir + '/fleet.sock';

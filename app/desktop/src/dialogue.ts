@@ -57,22 +57,23 @@ export type Message = {
   message: string;
   epoch: string;
 };
-export type API = import('./decisions').DecisionAPI & {
-  conversation: [
-    {
-      epoch: string;
-      conversation?: string;
-      open?: { key: string; thread?: string; root?: string };
-      before?: number;
-      offset?: number;
-    },
-    Page,
-  ];
-  message: [Message, { turn: Turn | null }];
-  operation: [{ epoch: string; operation: string }, { turn: Turn | null }];
-  read: [{ cursor: Cursor; space: Space; mark: boolean; from?: number }, Return];
-  watch: [{ epoch: string; change: Change }, Attention];
-};
+export type API = import('./planning').PlanningAPI &
+  import('./decisions').DecisionAPI & {
+    conversation: [
+      {
+        epoch: string;
+        conversation?: string;
+        open?: { key: string; thread?: string; root?: string };
+        before?: number;
+        offset?: number;
+      },
+      Page,
+    ];
+    message: [Message, { turn: Turn | null }];
+    operation: [{ epoch: string; operation: string }, { turn: Turn | null }];
+    read: [{ cursor: Cursor; space: Space; mark: boolean; from?: number }, Return];
+    watch: [{ epoch: string; change: Change }, Attention];
+  };
 
 export function exchange<K extends keyof API>(
   scope: Scope,

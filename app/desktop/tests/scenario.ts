@@ -236,6 +236,7 @@ type PrivateRequest = { [K in keyof API]?: API[K][0] };
 // Shared by the browser and the native test peer. Nothing leaves this process.
 export function dialogue(now = Date.now()) {
   const decisions = decisionPeer();
+  const planning = missionPeer();
   const turns: Turn[] = [];
   const archive: API['read'][1]['archive'] = [];
   const reads = new Map<string, number>([['feed', 1153]]);
@@ -244,6 +245,7 @@ export function dialogue(now = Date.now()) {
   const index = new Map<string, string>();
   function handle(q: PrivateRequest) {
     if (state.refuse) return 'refused';
+    if (q.ticket || q.plan) return planning.handle(q.ticket ?? q.plan!);
     if (q.decision || q.answer) return decisions.handle(q);
     if (q.read) {
       const { cursor, mark, space } = q.read;
@@ -325,7 +327,7 @@ export function dialogue(now = Date.now()) {
     }
     return { version: 1, turn: turn ?? null };
   }
-  return { handle, decisions, state, turns, reads, archive, watches };
+  return { handle, decisions, planning, state, turns, reads, archive, watches };
 }
 
 import type { Detail, Receipt, Prompt } from '../src/decisions';
@@ -444,6 +446,7 @@ function decisionPeer() {
   }
   function adapt(board: Reading) {
     board.desktop.decisions = true;
+    board.desktop.planning = true;
     const answered = new Set([...receipts.values()].map((r) => r.id));
     const page = board.needsYou.questions;
     const ids =
@@ -500,4 +503,160 @@ function decisionPeer() {
     return 'rejected';
   }
   return { calls, flags, receipts, adapt, handle };
+}
+
+import type { View, Plan, Mission, PlanningAPI } from '../src/planning';
+
+function missionPeer() {
+  const flags = { drop: false, changed: false, creates: 0, starts: 0 };
+  const receipts = new Set<string>();
+  const mission: Mission = {
+    id: 'demo-id',
+    identifier: 'ENG-42',
+    managed: true,
+    paused: false,
+    abandoned: false,
+    revision: 0,
+    creation: null,
+    delivery: 'observed',
+    observed: new Date().toISOString(),
+    status: 'À faire',
+  };
+  const ticket = {
+    identifier: 'ENG-42',
+    project: 'Contacts',
+    team: 'ENG',
+    state: 'asking',
+    title: 'Rendre le bouton Exporter visible',
+    url: 'https://linear.app/demo/issue/ENG-42',
+    updated: new Date().toISOString(),
+    revision: 1,
+    starts: 0,
+    stale: false,
+    note: null,
+    moved: false,
+  };
+  const history: Plan[] = [];
+  let plan: Plan | undefined;
+  let enrolled = false;
+  const stamp = () => [mission.revision, mission.paused, ticket.state].join('/');
+  function proposal(feedback?: string) {
+    if (plan) history.unshift({ ...plan, state: 'superseded' });
+    const revision = ++mission.revision;
+    plan = {
+      revision,
+      ticketRevision: 1,
+      start: 1,
+      branch: 'fix/eng-42-export',
+      repo: 'contacts',
+      destination: null,
+      state: 'ready',
+      approved: null,
+      author: null,
+      feedback: feedback ?? null,
+      fingerprint: 'demo-' + revision,
+      content: {
+        result: 'Sans permission, le bouton Exporter reste visible et grisé.',
+        scope: feedback ?? 'Contacts',
+        risks: 'Dossiers utilise le même composant.',
+        checks: 'Tester les deux niveaux de permission et vérifier Dossiers.',
+        unknowns: 'Confirmer le partage du composant.',
+        detail:
+          'Vérifier la permission à l’ouverture de Contacts. Désactiver le bouton et expliquer la permission manquante. Contrôler le parcours avec droit d’export.',
+      },
+    };
+  }
+  function handle(q: PlanningAPI['ticket' | 'plan'][0]): (View & { version: number }) | string {
+    const reply = { state: 'ok', version: 1 };
+    if (q.action === 'teams')
+      return { ...reply, teams: [{ key: 'ENG', state: 'À faire', project: 'Contacts', token: 'eng' }] };
+    if (q.action === 'list')
+      return {
+        ...reply,
+        missions: enrolled ? [{ id: mission.id, identifier: mission.identifier, title: ticket.title }] : [],
+      };
+    if (q.action === 'operation' && !receipts.has(q.operation!)) return { ...reply, state: 'absent' };
+    if (q.action === 'import' && !q.id?.includes('ENG-42')) return { ...reply, state: 'unsupported' };
+    if (q.action === 'approve' && flags.changed) {
+      flags.changed = false;
+      proposal('Limiter à Contacts');
+    }
+    if (q.stamp && q.stamp !== stamp()) return { ...reply, state: 'changed' };
+    if (q.operation && !receipts.has(q.operation)) {
+      receipts.add(q.operation);
+      if (q.action === 'import') enrolled = true;
+      if (q.action === 'create') {
+        flags.creates++;
+        enrolled = true;
+        mission.creation = q.idea!;
+        ticket.title = q.idea!.title;
+        mission.delivery = 'unknown';
+        mission.observed = null;
+        mission.status = null;
+        mission.identifier = null;
+        if (flags.drop) {
+          flags.drop = false;
+          return 'timeout';
+        }
+      }
+      if (q.action === 'check') {
+        mission.delivery = 'observed';
+        mission.observed = new Date().toISOString();
+        mission.status = 'À faire';
+        mission.identifier = ticket.identifier;
+      }
+      if (q.action === 'authorize') ticket.state = 'queued';
+      if (q.action === 'propose' || q.action === 'modify') proposal(q.feedback);
+      if (q.action === 'approve' && plan) {
+        flags.starts++;
+        ticket.state = 'started';
+        ticket.starts++;
+        plan.state = 'approved';
+        plan.approved = new Date().toISOString();
+        plan.author = 'owner';
+      }
+      if (q.action === 'pause') mission.paused = true;
+      if (q.action === 'resume') mission.paused = false;
+      if (q.action === 'abandon') {
+        mission.abandoned = true;
+        ticket.state = 'stopped';
+      }
+    }
+    const observed = mission.delivery === 'observed';
+    return {
+      ...reply,
+      operation: q.operation,
+      mission,
+      stamp: stamp(),
+      ticket: observed ? ticket : undefined,
+      plan,
+      history: history.filter((p) => !q.before || p.revision < q.before).slice(0, 10),
+      go:
+        observed && ticket.state === 'asking'
+          ? { id: 'go', seen: 'go-1', text: 'Autoriser la préparation dans Contacts ?' }
+          : undefined,
+      workers:
+        ticket.state === 'started'
+          ? [
+              {
+                thread: 'dev',
+                label: 'Contacts',
+                role: 'implementation',
+                state: 'blocked',
+                decision: 'group',
+                pr: null,
+              },
+              {
+                thread: 'test',
+                label: 'Permissions API',
+                role: 'verification',
+                state: 'working',
+                decision: null,
+                pr: null,
+              },
+            ]
+          : [],
+    };
+  }
+  return { handle, flags };
 }

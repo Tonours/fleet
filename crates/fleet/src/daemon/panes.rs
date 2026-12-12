@@ -1048,6 +1048,11 @@ impl Panes {
             true,
         );
         *pane_slot = Some(Rc::clone(&pane));
+        if let Some(id) = &request.thread
+            && self.deps.storage.mission_holds_thread(id)?
+        {
+            return Ok(Ok(self.end_paused(&pane).await?));
+        }
         let shell_deadline = now_ms() + SHELL_READY_TIMEOUT_MS;
         match self
             .start_agent(request, args, &created.pane_id, &pane, shell_deadline)
@@ -1102,6 +1107,11 @@ impl Panes {
         before_launch: Option<BeforePaneLaunch>,
     ) -> CallResult<PaneStartResult> {
         let failed = |error: String| Ok(PaneStartResult::Failed { error });
+        if let Some(id) = &request.thread
+            && self.deps.storage.mission_holds_thread(id)?
+        {
+            return Ok(PaneStartResult::Paused);
+        }
         if !request.cwd.starts_with('/') || !is_directory(&request.cwd) {
             return failed(format!("cwd is not an absolute directory: {}", request.cwd));
         }
@@ -1615,6 +1625,11 @@ impl Panes {
             .storage
             .session(id)?
             .ok_or_else(|| CallError::range("pane session disappeared"))?;
+        if let Some(thread) = &current.thread
+            && self.deps.storage.mission_holds_thread(thread)?
+        {
+            return Ok(PanePromptResult::Paused);
+        }
         if self.paused() {
             return Ok(PanePromptResult::Paused);
         }

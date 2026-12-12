@@ -155,3 +155,17 @@ main:has(.workspace) { padding-top: .65rem; scrollbar-gutter: stable both-edges 
 .decision section p { color: var(--ink); margin: 5px 0 }
 .decision button:disabled, .decision button[aria-disabled="true"] { opacity: .48; cursor: default }
 .decision .actions { justify-content: flex-end; flex-wrap: wrap }
+
+.planning { border-block: 1px solid var(--line); margin-block: 1rem; padding-bottom: .6rem; overflow-wrap: anywhere }
+.workspace .planning > .inline { color: var(--accent); margin: .25rem 0 0; padding-left: 0 }
+.planning h2, .planning h3 { margin-top: 1rem }
+.planning .actions { margin: .6rem 0 1rem; align-items: end }
+.planning label { display: block; flex: 1 1 13rem; font-size: .92rem; color: var(--muted); margin-top: .75rem }
+.planning :is(input,textarea,select) { display: block; width: 100%; color: var(--ink); background: var(--bg); padding: .55rem; margin-top: .25rem; border: 1px solid var(--line); border-radius: 6px; font: inherit; resize: vertical }
+.planning p, .planning dd { white-space: pre-wrap; margin: .5rem 0 }
+.planning dl, .planning dl div { display: block; margin: 0 }
+.planning dt { margin-top: 1rem; color: var(--muted) }
+.planning dd { font-size: inherit; font-weight: normal }
+.planning .line { flex-wrap: wrap }
+.planning summary { cursor: pointer; font-weight: 550; margin-block: 1rem }
+.planning small { color: var(--muted) }

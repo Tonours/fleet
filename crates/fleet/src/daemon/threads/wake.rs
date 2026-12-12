@@ -65,7 +65,7 @@ impl Threads {
     }
 
     async fn wake_step(self: &Rc<Self>, id: &str) -> CallResult<()> {
-        if self.halted() || self.storage.paused()? {
+        if self.halted() || self.storage.paused()? || self.mission_held(id)? {
             return Ok(());
         }
         self.finish_handover(id).await?;
@@ -191,6 +191,9 @@ impl Threads {
         let session = match existing {
             Some(session) => session,
             None => {
+                if self.mission_held(id)? {
+                    return Ok(());
+                }
                 self.note_author(&thread)?;
                 follow_up = self.follow_up(&project, &thread, &wakes);
                 let session_thread = match &follow_up {
@@ -301,6 +304,9 @@ impl Threads {
             lines.insert(0, "Fleet removed regenerable caches while this thread slept, and the project no longer has a setup to rebuild them. Reinstall the dependencies before using them.".into());
         }
         let text = self.wake_handoff(&thread, &project, &lines).await?;
+        if self.mission_held(id)? {
+            return Ok(());
+        }
         let typed = self
             .panes
             .prompt(session.clone(), text, HANDOFF_TIMEOUT_MS, Some(false))

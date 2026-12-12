@@ -1,3 +1,5 @@
+import { useMemo } from 'react';
+import type { Draft } from './decisions';
 import { Workspace } from './Workspace';
 import logo from '../src-tauri/icons/icon.png';
 import { dateLabel, failures, present, type Failure, type Snapshot, type Target } from './board';
@@ -94,6 +96,8 @@ function Board({ board, disconnected }: { board: Snapshot; disconnected: boolean
 export default function App() {
   const { board, target, setTarget, loading, error, retry, feed, context, generation, stop, denyPrivate } =
     useSnapshot();
+  // Rebuilding the feed for a cursor reset must not throw away quota drafts.
+  const drafts = useMemo(() => new Map<string, Draft>(), [target, board?.desktop?.feed.cursor.epoch]);
   return (
     <>
       <header>
@@ -147,6 +151,7 @@ export default function App() {
       <main ref={feed} tabIndex={0} aria-label="Activité Fleet">
         {board?.desktop ? (
           <Workspace
+            drafts={drafts}
             key={target + board.desktop.feed.cursor.epoch + generation}
             board={{ ...board, desktop: board.desktop }}
             target={target}

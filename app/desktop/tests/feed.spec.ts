@@ -22,10 +22,10 @@ async function open(page: Page, adjust?: (board: Reading) => void, privateApi = 
   const chat = dialogue();
   const demo = scenario();
   const options = { failPage: false, legacy: false, refuse: false };
-  const delayed = new Map<string, () => Promise<string>>();
+  const delayed = new Map<string, () => Promise<unknown>>();
   function holdRequest(method: string) {
-    let resolve!: (reason: string) => void;
-    const promise = new Promise<string>((done) => {
+    let resolve!: (reason: unknown) => void;
+    const promise = new Promise<unknown>((done) => {
       resolve = done;
     });
     let calls = 0;
@@ -36,7 +36,7 @@ async function open(page: Page, adjust?: (board: Reading) => void, privateApi = 
     return {
       waiting: () => calls > 0,
       calls: () => calls,
-      release: (reason = 'refused') => {
+      release: (reason: unknown = 'refused') => {
         delayed.delete(method);
         resolve(reason);
       },
@@ -1360,10 +1360,12 @@ test(
   { tag: '@flow' },
   async ({ page }) => {
     let allowed = true;
+    let reset = false;
     const { chat, refresh } = await open(
       page,
       (board) => {
         board.desktop.decisions = allowed;
+        board.desktop.feed.reset = reset;
       },
       true,
       true,
@@ -1378,6 +1380,12 @@ test(
     });
     const d = await reviewChoices(page);
     await expect(d.getByText(/Brouillon non enregistré/)).toBeVisible();
+    await d.getByText('Plus tard').click();
+    reset = true;
+    await refresh();
+    reset = false;
+    await page.locator('.priority .primary').click();
+    await expect(d.getByText('Infobulle')).toBeVisible();
     allowed = false;
     await expect(d).toHaveCount(0, { timeout: 9000 });
     allowed = true;
@@ -1458,5 +1466,162 @@ test(
     await page.locator('.priority .primary').click();
     await d.getByRole('button', { name: 'Retour' }).click();
     await expect(d.getByRole('textbox')).toHaveValue('Infobulle');
+  },
+);
+
+test(
+  'R09 · cancel a draft and recover a lost creation before checking Linear',
+  { tag: '@flow' },
+  async ({ page }) => {
+    const { chat } = await open(page, undefined, true, true);
+    await page.keyboard.press('2');
+    const box = page.getByRole('region', { name: 'Missions Linear' });
+    await box.getByText('Confier ou retrouver une mission').click();
+    await box.getByText('Partir d’une idée').click();
+    await box.getByLabel('Équipe et projet').selectOption('eng');
+    for (const name of ['Titre', 'Problème', 'Critères de réussite', 'Périmètre'])
+      await box.getByLabel(name).fill(name + ' conservé');
+    await box.getByText('Relire le ticket').click();
+    await box.getByText('Annuler').click();
+    expect(chat.planning.flags.creates).toBe(0);
+    await page.reload();
+    await expect(page.getByRole('navigation')).toBeVisible();
+    await page.keyboard.press('2');
+    await box.getByText('Confier ou retrouver une mission').click();
+    await box.getByText('Partir d’une idée').click();
+    await expect(box.getByLabel('Titre')).toHaveValue('Titre conservé');
+    await box.getByText('Relire le ticket').click();
+    chat.planning.flags.drop = true;
+    await box.getByText('Créer le ticket').click();
+    await expect(box.getByText('Opération à vérifier')).toBeVisible();
+    await page.reload();
+    await expect(page.getByRole('navigation')).toBeVisible();
+    await page.keyboard.press('2');
+    await box.getByText('Vérifier le résultat').click();
+    await expect(box.getByText('Création incertaine')).toBeVisible();
+    await box.getByText('Vérifier dans Linear').click();
+    await expect(box.getByRole('heading', { name: /ENG-42/ })).toBeVisible();
+    expect(chat.planning.flags.creates).toBe(1);
+  },
+);
+
+test(
+  'R10 · approve only the plan read, then keep a verification running during arbitration',
+  { tag: '@flow' },
+  async ({ page }) => {
+    await page.setViewportSize({ width: 430, height: 680 });
+    const { chat } = await open(page, undefined, true, true);
+    await page.keyboard.press('2');
+    const box = page.getByRole('region', { name: 'Missions Linear' });
+    await box.getByText('Confier ou retrouver une mission').click();
+    await box.getByLabel('Lien ou identifiant Linear').fill('https://linear.app/demo/issue/ENG-42');
+    await page.keyboard.press('Enter');
+    await expect(box.getByText('Empreinte de la demande · go-1')).toBeVisible();
+    await box.getByText('Autoriser la prise en charge Linear').click();
+    await box.getByText('Préparer le plan').click();
+    await box.getByText('Modifier').click();
+    await box.getByLabel('Changements demandés').fill('Exclure Dossiers');
+    await box.getByText('Demander une nouvelle version').click();
+    await expect(box.getByText('Exclure Dossiers', { exact: true })).toBeVisible();
+    chat.planning.flags.changed = true;
+    await box.getByText('Valider le plan · version 2').click();
+    await expect(box.getByRole('alert')).toContainText('a changé');
+    expect(chat.planning.flags.starts).toBe(0);
+    await box.getByText('Recharger la mission').click();
+    await box.getByText('Valider le plan · version 3').click();
+    await expect(box.getByText(/Permissions API · En activité/)).toBeVisible();
+    await expect(box.getByText(/Contacts · Attend une réponse/)).toBeVisible();
+    expect(chat.planning.flags.starts).toBe(1);
+    await box.getByText('Mettre la mission en pause').click();
+    await box.getByText('Reprendre la mission').click();
+    await box.getByRole('button', { name: 'Abandonner' }).click();
+    await box.getByText('Confirmer l’abandon').click();
+    await expect(box.getByText('Mission abandonnée.')).toBeVisible();
+    expect(await box.evaluate((e) => e.scrollWidth <= e.clientWidth + 1)).toBe(true);
+  },
+);
+
+test(
+  'R09 · an owner can abandon an unobserved creation and keep its identity',
+  { tag: '@flow' },
+  async ({ page }) => {
+    const { chat } = await open(page, undefined, true, true);
+    await page.keyboard.press('2');
+    const box = page.getByRole('region', { name: 'Missions Linear' });
+    await box.getByText('Confier ou retrouver une mission').click();
+    await box.getByText('Partir d’une idée').click();
+    await expect(box.getByLabel('Équipe et projet')).toHaveValue('eng');
+    await box.getByLabel('Problème').fill('Exporter les contacts. Sans modifier les dossiers.');
+    await page.keyboard.press('Tab');
+    await expect(box.getByLabel('Titre')).toHaveValue('Exporter les contacts');
+    await box.getByLabel('Critères de réussite').fill('Tester les deux permissions');
+    await box.getByLabel('Périmètre').fill('Contacts');
+    await box.getByText('Relire le ticket').click();
+    await box.getByText('Créer le ticket').click();
+    await box.getByRole('button', { name: 'Abandonner' }).click();
+    await box.getByText('Confirmer l’abandon').click();
+    await expect(box.getByText('Mission abandonnée.')).toBeVisible();
+    expect(chat.planning.flags.creates).toBe(1);
+    expect(chat.planning.flags.starts).toBe(0);
+  },
+);
+
+test('R10 · older revisions stay open over a refresh', { tag: '@flow' }, async ({ page }) => {
+  const { chat } = await open(page, undefined, true, true);
+  for (let i = 0; i < 12; i++)
+    chat.planning.handle({ action: 'propose', operation: 'mock' + i, epoch: 'test' });
+  await page.keyboard.press('2');
+  const box = page.getByRole('region', { name: 'Missions Linear' });
+  await box.getByText('Confier ou retrouver une mission').click();
+  await box.getByLabel('Lien ou identifiant Linear').fill('ENG-42');
+  await page.keyboard.press('Enter');
+  await box.getByText('Autoriser la prise en charge Linear').click();
+  await box.getByText('Versions précédentes').click();
+  await box.getByText('Versions plus anciennes').click();
+  const first = box.getByRole('heading', { name: /Plan · version 1 / });
+  await expect(first).toBeVisible();
+  await box.getByText('Recharger la mission').click();
+  await expect(box.getByText('Lecture en cours…')).toHaveCount(0);
+  await expect(first).toBeVisible();
+});
+
+test('R09 · a late mission list never reopens a closed panel', { tag: '@flow' }, async ({ page }) => {
+  const { holdRequest } = await open(page, undefined, true, true);
+  await page.keyboard.press('2');
+  const box = page.getByRole('region', { name: 'Missions Linear' });
+  const held = holdRequest('ticket');
+  await box.getByText('Confier ou retrouver une mission').click();
+  await expect.poll(held.waiting).toBe(true);
+  await box.getByText('Fermer les missions').click();
+  await expect(box.getByText('Confier ou retrouver une mission')).toBeDisabled();
+  held.release({ state: 'ok', version: 1, missions: [] });
+  await expect(box.getByText('Confier ou retrouver une mission')).toBeEnabled();
+  await expect(box.getByText('Confier ou retrouver une mission')).toBeVisible();
+});
+
+test(
+  'R09 · close during a refusal, settle it and keep the editable idea',
+  { tag: '@flow' },
+  async ({ page }) => {
+    const { holdRequest } = await open(page, undefined, true, true);
+    await page.keyboard.press('2');
+    const box = page.getByRole('region', { name: 'Missions Linear' });
+    const openMissions = box.getByText('Confier ou retrouver une mission');
+    await openMissions.click();
+    await box.getByText('Partir d’une idée').click();
+    for (const name of ['Titre', 'Problème', 'Critères de réussite', 'Périmètre'])
+      await box.getByLabel(name).fill(name + ' conservé');
+    await box.getByText('Relire le ticket').click();
+    const response = holdRequest('ticket');
+    await box.getByText('Créer le ticket').click();
+    await expect.poll(response.waiting).toBe(true);
+    await box.getByText('Fermer les missions').click();
+    response.release({ state: 'ok', version: 1, mission: { id: 'rejected', delivery: 'rejected' } });
+    await expect(openMissions).toBeEnabled();
+    await openMissions.click();
+    await expect(box.getByText('Opération à vérifier')).toHaveCount(0);
+    await box.getByText('Partir d’une idée').click();
+    await expect(box.getByLabel('Titre')).toHaveValue('Titre conservé');
+    await box.getByLabel('Titre').fill('Corrigé');
   },
 );

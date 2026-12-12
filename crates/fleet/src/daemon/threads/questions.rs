@@ -60,7 +60,7 @@ impl Threads {
         question: &QuestionRecord,
         id: &str,
     ) -> CallResult<()> {
-        if self.storage.delivered(&question.id)? {
+        if self.mission_held(id)? || self.storage.delivered(&question.id)? {
             return Ok(());
         }
         if self.storage.paused()? {
@@ -286,6 +286,13 @@ impl Threads {
         session: &str,
         setup: Option<Setup<'_>>,
     ) -> TResult<ThreadStartResult> {
+        if self.mission_held(&thread.id)? {
+            return Ok(Self::result(
+                thread,
+                StartOutcome::Paused,
+                Some(session.into()),
+            ));
+        }
         let typed = async {
             let text = self.handoff_with(&Placed::from(thread), project, setup)?;
             self.panes

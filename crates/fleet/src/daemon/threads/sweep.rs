@@ -274,7 +274,8 @@ impl Threads {
                 return Ok(());
             }
             seen.insert(thread.id.clone());
-            if self.inflight.borrow().contains(&thread.id)
+            if self.mission_held(&thread.id)?
+                || self.inflight.borrow().contains(&thread.id)
                 || thread.done_at.is_some()
                 || thread.handover_from.is_some()
                 || self.holding_wake(&thread.id)?
@@ -596,7 +597,13 @@ impl Threads {
             )));
         }
         let params = json!({ "id": id, "step": step });
-        let refused = |error: CallError| DispatchError::Refused(error.message().into());
+        let refused = |error: CallError| {
+            if error.message() == MISSION_HELD {
+                DispatchError::Deferred(MISSION_HELD.into())
+            } else {
+                DispatchError::Refused(error.message().into())
+            }
+        };
         let dispatched = Cell::new(false);
         self.handover_now_with(&Caller::Owner, Some(&params), |id, next| {
             self.storage.hand_over_for_retry(id, next, own)?;

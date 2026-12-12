@@ -117,7 +117,7 @@ export function useSnapshot() {
     stop: stop.current,
     board:
       privateDenied && board?.desktop
-        ? { ...board, desktop: { ...board.desktop, dialogue: false, decisions: false } }
+        ? { ...board, desktop: { ...board.desktop, dialogue: false, decisions: false, planning: false } }
         : board,
     error,
     denyPrivate: denyPrivate.current,

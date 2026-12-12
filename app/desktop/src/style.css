@@ -1,0 +1,55 @@
+:root {
+  color-scheme: light dark;
+  --bg: light-dark(#fbfbf9, #1d1e20);
+  --ink: light-dark(#242525, #e8e8e6);
+  --muted: light-dark(#676966, #a4a5a4);
+  --line: light-dark(#e4e4e1, #36373a);
+  --accent: light-dark(#a94e16, #ffae75);
+  font: 14px/1.55 system-ui, sans-serif;
+  color: var(--ink);
+  background: var(--bg);
+  -webkit-font-smoothing: antialiased;
+}
+* { box-sizing: border-box }
+body, h1, h2, h3, p, dl, dd { margin: 0 }
+#app { height: 100vh; display: flex; flex-direction: column }
+header, .brand, .connection, .status, .subject, dl, dl div { display: flex; align-items: center }
+header, .status, .subject { justify-content: space-between }
+header { padding: 11px 22px; border-bottom: 1px solid var(--line) }
+.brand { font-size: 15px; font-weight: 630; gap: 8px; letter-spacing: -.4px }
+.brand img { border-radius: 6px }
+.connection { gap: 9px }
+button, select { font: inherit; color: inherit; font-size: 13px; background: transparent; padding: 6px; border: 0; border-radius: 6px; cursor: pointer }
+option { color: var(--ink); background: var(--bg) }
+button:hover, select:hover { background: var(--line) }
+button[aria-disabled="true"] { opacity: .48; cursor: wait }
+button svg { width: 17px; display: block }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px }
+.status, main { width: min(100%, 702px); padding: 0 25px; margin: 0 auto }
+.status, time, p, dt, h2 { color: var(--muted) }
+time, .status { font-size: 12px; font-variant-numeric: tabular-nums }
+.status { padding-block: 24px 12px; gap: 5px; flex-wrap: wrap }
+main { overflow-y: auto; overflow-anchor: none; padding-block: 14px 44px; scrollbar-width: thin; scrollbar-color: var(--line) transparent; overflow-wrap: anywhere }
+main:focus-visible { outline: 1px solid var(--line); outline-offset: -1px }
+.warning { color: var(--accent) }
+main > .warning { margin-bottom: 20px }
+.priority p { font-size: 13px }
+i { display: inline-block; height: 6px; width: 6px; margin-right: 7px; background: var(--accent); border-radius: 50%; vertical-align: 2px }
+h1 { font-size: clamp(18px, 3vw, 22px); line-height: 1.4; font-weight: 590; letter-spacing: -.5px; margin: 7px 0 }
+dl { gap: 6px 26px; flex-wrap: wrap; margin-top: 21px; padding-bottom: 25px; border-bottom: 1px solid var(--line); font-size: 13px }
+dl div { gap: 4px 8px; flex-wrap: wrap }
+dd { font-weight: 570 }
+dd span { color: var(--muted); font-weight: 400 }
+h2 { font-size: 13px; font-weight: 480; margin: 26px 0 19px }
+h3 { font-size: 14px; font-weight: 580 }
+h3 span { color: var(--muted); margin-inline: 3px; font-weight: 400 }
+article { margin-block: 0 27px }
+.subject { gap: 15px; margin-bottom: 4px; align-items: baseline }
+time { white-space: nowrap }
+.empty { margin-top: 50px; max-width: 46ch }
+.empty button { background: var(--ink); color: var(--bg); padding: 7px 14px; margin-top: 18px }
+@media (max-width: 520px) {
+  header, main, .status { padding-inline: 16px }
+  .status { padding-top: 16px }
+  .subject { gap: 6px; flex-wrap: wrap }
+}

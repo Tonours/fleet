@@ -1,0 +1,97 @@
+export type Target = 'local' | 'macbook-work';
+export type Failure = 'refused' | 'incompatible' | 'invalid' | 'offline' | 'timeout' | 'unavailable' | 'tooLarge';
+
+interface Page<T> {
+  items: T[];
+  more: number;
+}
+
+interface Proposal {
+  agent: string;
+  summary: string;
+}
+
+export interface Snapshot {
+  at: string;
+  paused: boolean;
+  sources: { name: string; stale: boolean }[];
+  needsYou: {
+    questions: Page<{ asker: string; text: string }>;
+    proposals: Page<Proposal>;
+    unknown: Page<Proposal>;
+    blocked: Page<{ name: string }>;
+    trust: Page<{ project: string }>;
+  };
+  threads: Page<{
+    id: string;
+    project: string;
+    slug: string;
+    state: string;
+    note: string | null;
+    noteAt: string | null;
+    createdAt: string;
+  }>;
+  prs: {
+    total: number;
+    read: number;
+    requests: { repo: string; number: number }[] | null;
+  } | null;
+}
+
+export const failures: Record<Failure, string> = {
+  offline: 'Connexion interrompue',
+  unavailable: 'Relevé indisponible',
+  tooLarge: 'Relevé trop volumineux',
+  timeout: 'Délai de connexion dépassé',
+  incompatible: 'Version de Fleet incompatible',
+  invalid: 'Réponse de Fleet illisible',
+  refused: 'Accès refusé par Fleet',
+};
+
+export function failureOf(error: unknown): Failure {
+  return typeof error === 'string' && Object.hasOwn(failures, error)
+    ? error as Failure : 'offline';
+}
+
+const states: Record<string, string> = {
+  working: 'En cours',
+  sleeping: 'En veille',
+  failed: 'En échec',
+  resolved: 'Terminé',
+  starting: 'Démarrage',
+  blocked: 'Bloqué',
+};
+
+export function present(board: Snapshot) {
+  const { questions, proposals, unknown, blocked, trust } = board.needsYou;
+  const question = questions.items[0];
+  const proposal = proposals.items[0];
+  const effect = unknown.items[0];
+  const attention = Object.values(board.needsYou)
+    .reduce((n, page) => n + page.items.length + page.more, 0);
+
+  function priority() {
+    if (question) return { label: question.asker, text: question.text };
+    if (effect) return { label: 'Résultat à vérifier', text: effect.summary };
+    if (proposal) return { label: proposal.agent, text: proposal.summary };
+    if (blocked.items.length) return { label: 'Agent bloqué', text: blocked.items[0].name };
+    if (trust.items.length) return { label: 'Accès à vérifier', text: trust.items[0].project };
+    if (attention) return { label: 'Détail incomplet', text: 'Consulte Fleet pour voir la suite.' };
+    return null;
+  }
+
+  const threads = board.threads.items.map(t => ({
+    ...t, date: t.noteAt ?? t.createdAt, state: Object.hasOwn(states, t.state) ? states[t.state] : t.state,
+  })).sort((a, b) => b.date.localeCompare(a.date));
+  return { priority: priority(), attention, threads };
+}
+
+export function dateLabel(iso: string, reference?: string): string {
+  const date = new Date(iso);
+  if (!Number.isFinite(date.getTime())) return 'Date inconnue';
+  const sameDay = reference && date.toDateString() === new Date(reference).toDateString();
+  return date.toLocaleString('fr-FR', {
+    day: sameDay ? undefined : 'numeric', month: sameDay ? undefined : 'short',
+    hour: '2-digit', minute: '2-digit', second: reference ? undefined : '2-digit',
+  });
+}

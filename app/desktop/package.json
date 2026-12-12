@@ -1,0 +1,27 @@
+{
+  "name": "fleet-desktop",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "vite build",
+    "check": "svelte-check --tsconfig ./tsconfig.json",
+    "test": "npm run test:components && npm run test:flows",
+    "test:components": "node --test tests/board.test.mjs && npm run build && playwright test --grep @component",
+    "test:flows": "npm run build && playwright test --grep @flow",
+    "desktop": "npm run build && cargo run --locked --manifest-path src-tauri/Cargo.toml --bin fleet-desktop",
+    "probe": "cargo run --locked --manifest-path src-tauri/Cargo.toml --no-default-features --bin probe --",
+    "demo": "npm run build && cargo build --locked --manifest-path src-tauri/Cargo.toml --bin fleet-desktop && node tests/demo.mjs"
+  },
+  "dependencies": {
+    "@tauri-apps/api": "2.13.0",
+    "svelte": "5.60.2"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.66.0",
+    "@sveltejs/vite-plugin-svelte": "7.3.3",
+    "@types/node": "^24.0.0",
+    "svelte-check": "4.8.0",
+    "typescript": "~5.9.3",
+    "vite": "8.4.2"
+  }
+}

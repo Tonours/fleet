@@ -1,0 +1,249 @@
+import { test, expect, type Page } from '@playwright/test';
+import { readFile } from 'node:fs/promises';
+import fixture from './board.json' with { type: 'json' };
+import type { Failure, Snapshot, Target } from '../src/board';
+
+type Read = (target: Target) => Snapshot | Failure | Promise<Snapshot | Failure>;
+
+// Load the release assets offline and replace only Tauri's IPC entrypoint.
+async function open(page: Page, read: Read) {
+  await page.route('http://fleet.test/**', async route => {
+    const path = new URL(route.request().url()).pathname;
+    const asset = path === '/' ? '/index.html' : path;
+    const contentType = asset.endsWith('.js') ? 'text/javascript'
+      : asset.endsWith('.css') ? 'text/css' : 'text/html';
+    await route.fulfill({ contentType, body: await readFile('dist' + asset) });
+  });
+  await page.exposeFunction('readSnapshot', read);
+  await page.addInitScript(() => {
+    const native = window as Window & typeof globalThis & {
+      readSnapshot: Read;
+      __TAURI_INTERNALS__: { invoke: (cmd: string, args: { target: Target }) => Promise<Snapshot> };
+    };
+    native.__TAURI_INTERNALS__ = {
+      async invoke(cmd, { target }) {
+        if (cmd !== 'snapshot') throw new Error('Unexpected command');
+        const result = await native.readSnapshot(target);
+        if (typeof result === 'string') throw result;
+        return result;
+      },
+    };
+  });
+  await page.goto('http://fleet.test/');
+}
+
+test('prioritizes the open question and distinguishes own PRs and requested reviews', { tag: '@component' }, async ({ page }) => {
+  await open(page, () => fixture);
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText(fixture.needsYou.questions.items[0].text);
+  await expect(page.locator('dl div').first()).toHaveText('Mes PR3');
+  await expect(page.locator('dl div').last()).toHaveText('Reviews demandées 1 parmi les 50 plus anciennes');
+  await expect(page.getByRole('article').first()).toContainText('navigation');
+  await expect(page.getByRole('button')).toHaveCount(1);
+  await page.keyboard.press('Tab');
+  await expect(page.getByRole('combobox')).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(page.getByRole('button')).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(page.getByRole('main')).toBeFocused();
+  await expect(page.locator('img')).toHaveJSProperty('complete', true);
+  expect(await page.locator('img').evaluate(img => img instanceof HTMLImageElement ? img.naturalWidth : 0)).toBeGreaterThan(0);
+});
+
+test('polling preserves the dated snapshot and scroll anchor through a restart', { tag: '@flow' }, async ({ page }) => {
+  await page.clock.install();
+  await page.setViewportSize({ width: 380, height: 480 });
+  const first = structuredClone(fixture);
+  first.threads.items = Array.from({ length: 25 }, (_, i) => ({
+    ...fixture.threads.items[0], id: String(i), slug: 'sujet-' + i,
+  }));
+  const next = structuredClone(first);
+  next.threads.items.unshift(fixture.threads.items[1]);
+  next.at = '2026-12-12T08:13:00.000Z';
+  let n = 0;
+  await open(page, () => [first, 'offline' as const, next][Math.min(2, n++)]);
+  const main = page.getByRole('main');
+  const status = page.getByRole('status');
+  await expect(status).toHaveText('Lecture seule');
+  await main.evaluate(el => { el.scrollTop = 470; });
+  const position = () => page.getByRole('article').filter({ hasText: 'sujet-6' })
+    .evaluate(el => el.getBoundingClientRect().top);
+  const y = await position();
+  await page.clock.fastForward(5100);
+  await expect(status).toHaveText('Connexion interrompue');
+  await expect(page.locator('.status time')).toHaveAttribute('datetime', first.at);
+  await expect(page.getByRole('article')).toHaveCount(25);
+  await page.clock.fastForward(10100);
+  await expect(status).toHaveText('Lecture seule');
+  await expect(page.locator('.status time')).toHaveAttribute('datetime', next.at);
+  await expect(page.getByRole('article')).toHaveCount(26);
+  expect(Math.abs((await position()) - y)).toBeLessThan(2);
+});
+
+test('late response never replaces the selected source', { tag: '@flow' }, async ({ page }) => {
+  let complete!: (value: Snapshot) => void;
+  const delayed = new Promise<Snapshot>(resolve => { complete = resolve; });
+  const targets: Target[] = [];
+  await open(page, t => {
+    targets.push(t);
+    return t === 'local' ? delayed : { ...fixture, paused: true, prs: null };
+  });
+  await expect.poll(() => targets).toEqual(['local']);
+  await page.getByRole('combobox').selectOption('macbook-work');
+  await expect(page.getByRole('status')).toHaveText('Fleet en pause');
+  complete(fixture);
+  await page.getByRole('button', { name: 'Actualiser' }).click();
+  await expect.poll(() => targets).toEqual(['local', 'macbook-work', 'macbook-work']);
+  await expect(page.getByRole('status')).toHaveText('Fleet en pause');
+  await expect(page.getByText('Indisponible')).toHaveCount(2);
+});
+
+for (const [failure, message] of [
+  ['incompatible', 'Version de Fleet incompatible'], ['refused', 'Accès refusé par Fleet'],
+] as const) {
+  test(failure + ' clears previous data and waits for an explicit retry', { tag: '@flow' }, async ({ page }) => {
+    let calls = 0;
+    await page.clock.install();
+    await open(page, () => ++calls === 2 ? failure : fixture);
+    await expect(page.getByRole('article')).toHaveCount(3);
+    await page.getByRole('button', { name: 'Actualiser' }).click();
+    await expect(page.getByRole('status')).toHaveText(message);
+    await expect(page.getByRole('article')).toHaveCount(0);
+    await page.clock.fastForward(60000);
+    expect(calls).toBe(2);
+    await page.getByText('Réessayer').click();
+    await expect(page.getByRole('article')).toHaveCount(3);
+  });
+}
+
+test('stale and incomplete data is explicit even on a narrow display', { tag: '@component' }, async ({ page }) => {
+  await page.setViewportSize({ width: 350, height: 460 });
+  const stale = structuredClone(fixture);
+  stale.needsYou.questions.items = [];
+  stale.sources[0].stale = true;
+  stale.prs.read = 2;
+  stale.threads.items[0].slug = 'x'.repeat(160);
+  await open(page, () => stale);
+  await expect(page.getByText(/actualiser · github/)).toBeVisible();
+  await expect(page.getByText('2 PR lues sur 3.')).toBeVisible();
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('Dernier état connu');
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(350);
+});
+
+test('a new note keeps the partly scrolled question visible', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 380, height: 420 });
+  const next = structuredClone(fixture);
+  next.threads.items.unshift({ ...fixture.threads.items[1], id: 'new', slug: 'récent' });
+  let calls = 0;
+  await open(page, () => ++calls === 1 ? fixture : next);
+  await expect(page.getByRole('article')).toHaveCount(3);
+  const main = page.getByRole('main');
+  await main.evaluate(el => { el.scrollTop = 10; });
+  await page.getByRole('button', { name: 'Actualiser' }).click();
+  await expect(page.getByRole('article')).toHaveCount(4);
+  expect(await main.evaluate(el => el.scrollTop)).toBe(10);
+});
+
+test('a busy daemon retains the snapshot and retries quickly', { tag: '@flow' }, async ({ page }) => {
+  await page.clock.install();
+  let calls = 0;
+  await open(page, () => ++calls === 2 ? 'unavailable' : fixture);
+  const status = page.getByRole('status');
+  await expect(status).toHaveText('Lecture seule');
+  await page.clock.fastForward(5100);
+  await expect(status).toHaveText('Relevé indisponible');
+  await expect(page.locator('.status time')).toHaveAttribute('datetime', fixture.at);
+  await page.clock.fastForward(1100);
+  await expect(status).toHaveText('Lecture seule');
+});
+
+test('oversized replies explain the limit instead of blaming SSH', { tag: '@component' }, async ({ page }) => {
+  await open(page, () => 'tooLarge');
+  await expect(page.getByRole('status')).toHaveText('Relevé trop volumineux');
+  await expect(page.getByText(/16 Mio/)).toBeVisible();
+});
+
+test('the review sample never claims an exact GitHub total', { tag: '@component' }, async ({ page }) => {
+  const cases: [number | null, string][] = [
+    [0, '0 parmi les 50 plus anciennes'],
+    [49, '49 parmi les 50 plus anciennes'],
+    [50, '50+ · liste limitée aux 50 plus anciennes'],
+    [null, 'Indisponible'],
+  ];
+  let count: number | null = 0;
+  await open(page, () => ({
+    ...fixture,
+    prs: { ...fixture.prs, requests: count === null ? null : Array.from({ length: count }, (_, number) => ({ repo: 'a/b', number })) },
+  }));
+  const description = page.locator('dd').last();
+  for (const [size, label] of cases) {
+    count = size;
+    if (size !== 0) await page.getByRole('button', { name: 'Actualiser' }).click();
+    await expect(description).toHaveText(label);
+  }
+});
+
+for (const name of ['Actualiser', 'Réessayer'] as const) {
+  test(name + ' retains focus through a poll and ignores duplicate reads', { tag: '@flow' }, async ({ page }) => {
+    await page.clock.install();
+    let finish!: (value: Snapshot) => void;
+    const pending = new Promise<Snapshot>(resolve => { finish = resolve; });
+    let calls = 0;
+    const retry = name === 'Réessayer';
+    await open(page, () => {
+      if (++calls === 1 && retry) return 'offline';
+      return calls === 2 ? pending : fixture;
+    });
+    const button = page.getByRole('button', { name, exact: true });
+    await button.focus();
+    await page.clock.fastForward(retry ? 10100 : 5100);
+    await expect.poll(() => calls).toBe(2);
+    await expect(button).toBeFocused();
+    await page.keyboard.press('Enter');
+    finish(fixture);
+    await expect(page.getByRole('status')).toHaveText('Lecture seule');
+    await expect(page.getByRole('button', { name: 'Actualiser' })).toBeEnabled();
+    expect(calls).toBe(2);
+    if (retry) {
+      await expect(page.getByRole('main')).toBeFocused();
+    } else {
+      await expect(button).toBeFocused();
+      await page.keyboard.press('Enter');
+      await expect.poll(() => calls).toBe(3);
+    }
+  });
+}
+
+test('recovery leaves focus on the source if the user moved there', { tag: '@flow' }, async ({ page }) => {
+  let finish!: (value: Snapshot) => void;
+  const pending = new Promise<Snapshot>(resolve => { finish = resolve; });
+  let calls = 0;
+  await open(page, () => ++calls === 1 ? 'refused' : pending);
+  await page.getByRole('button', { name: 'Réessayer' }).focus();
+  await page.keyboard.press('Enter');
+  await expect.poll(() => calls).toBe(2);
+  const source = page.getByRole('combobox');
+  await source.focus();
+  finish(fixture);
+  await expect(page.getByRole('article')).toHaveCount(3);
+  await expect(source).toBeFocused();
+});
+
+test('retry delays reset on recovery and when the failure class changes', { tag: '@flow' }, async ({ page }) => {
+  await page.clock.install({ time: new Date('2026-01-01T10:00:00Z') });
+  await page.clock.pauseAt(new Date('2026-01-01T10:01:00Z'));
+  const busy = 'unavailable';
+  const reads: (Failure | Snapshot)[] = [busy, busy, busy, busy, 'offline', busy, fixture, busy, fixture];
+  let calls = 0;
+  await open(page, () => reads[calls++]);
+  const button = page.getByRole('button', { name: 'Actualiser' });
+  await expect(page.getByRole('status')).toHaveText('Relevé indisponible');
+  for (const delay of [1000, 2000, 4000, 8000, 10000, 1000, 5000, 1000]) {
+    const before = calls;
+    await page.clock.fastForward(delay - 1);
+    expect(calls).toBe(before);
+    await page.clock.fastForward(1);
+    await expect.poll(() => calls, { timeout: 1500 }).toBe(before + 1);
+    await expect(button).toBeEnabled();
+  }
+  await expect(page.getByRole('status')).toHaveText('Lecture seule');
+});

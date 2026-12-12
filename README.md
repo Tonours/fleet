@@ -130,7 +130,7 @@ The configuration lives in `~/.config/fleet/`: `fleet.toml`, one file per agent,
 | [Install](docs/install.md) | Install, update, remove. |
 | [Configuration](docs/configuration.md) | `fleet.toml`, agents, projects, safe changes. |
 | [The board](docs/board.md) | What needs you, deciding from the CLI, interruptions, the brief. |
-| [Desktop connection preview](docs/desktop.md) | Read a local daemon or the Mac over SSH and try the offline demo. |
+| [Fleet desktop](docs/desktop.md) | Follow missions, talk to Fleet and try the offline demo. |
 | [The control cockpit](docs/control.md) | `fleet control`: read and decide in one terminal view. |
 | [The interlocutor](docs/interlocutor.md) | The exchange and its rotation. |
 | [Threads and discussions](docs/threads.md) | Workers, queues, PRs, sleep, wakes, rotation, token alerts, resolution. |

@@ -3264,39 +3264,42 @@ fn an_escalated_question_and_owner_proposal_post_immediately_with_a_digest() {
 #[test]
 fn review_failed_and_autofix_stopped_questions_post_immediately() {
     run(async {
-        for class in ["review-failed", "autofix-stopped"] {
-            let rig = rig_with(SlackConfig {
-                quiet: Some((0, 23 * 60 + 59)),
-                digest: vec!["approved".into(), "feedback".into(), "red".into()],
-                ..base_config()
-            });
-            rig.storage
-                .ask_question(
-                    &NewQuestion {
-                        id: "q1".into(),
-                        from: QuestionFrom::Agent("autofix".into()),
-                        project: None,
-                        chain: format!("{class}:o/r#7"),
-                        digest: "head:left".into(),
-                        session_id: None,
-                        text: format!("{class}: needs your decision"),
-                        options: vec![],
-                        created_at: iso_string(T0),
-                    },
-                    false,
-                    false,
-                )
-                .unwrap();
-            rig.escalate("q1");
-            let chain = rig.storage.question_chain("q1").unwrap().unwrap();
-            assert_eq!(
-                fleet::daemon::slack::quiet::class_of_question(&chain),
-                class
-            );
-            rig.sweep().await;
-            rig.sweep().await;
-            assert_eq!(rig.sent("chat.postMessage").len(), 1, "{class}");
-            assert!(rig.storage.digest_pending().unwrap().is_empty(), "{class}");
+        for quiet in [false, true] {
+            for class in ["review-failed", "autofix-stopped"] {
+                let rig = rig_with(SlackConfig {
+                    quiet: Some((0, 23 * 60 + 59)),
+                    digest: vec!["approved".into(), "feedback".into(), "red".into()],
+                    ..base_config()
+                });
+                rig.storage.set_desktop_quiet(quiet).unwrap();
+                rig.storage
+                    .ask_question(
+                        &NewQuestion {
+                            id: "q1".into(),
+                            from: QuestionFrom::Agent("autofix".into()),
+                            project: None,
+                            chain: format!("{class}:o/r#7"),
+                            digest: "head:left".into(),
+                            session_id: None,
+                            text: format!("{class}: needs your decision"),
+                            options: vec![],
+                            created_at: iso_string(T0),
+                        },
+                        false,
+                        false,
+                    )
+                    .unwrap();
+                rig.escalate("q1");
+                let chain = rig.storage.question_chain("q1").unwrap().unwrap();
+                assert_eq!(
+                    fleet::daemon::slack::quiet::class_of_question(&chain),
+                    class
+                );
+                rig.sweep().await;
+                rig.sweep().await;
+                assert_eq!(rig.sent("chat.postMessage").len(), 1, "{class}");
+                assert!(rig.storage.digest_pending().unwrap().is_empty(), "{class}");
+            }
         }
     });
 }
@@ -5525,4 +5528,49 @@ mod fixed_notice {
             rig.slack.stop().await;
         });
     }
+}
+
+#[test]
+fn desktop_silence_keeps_nonoperational_digest_lines_pending() {
+    run(async {
+        let rig = digest_rig();
+        let red = red_at(&rig, 7);
+        sweep_at(&rig, day_at(8, 58)).await;
+        rig.storage.set_desktop_quiet(true).unwrap();
+        rig.ask("waiting", T0);
+        let budget = crate::support::owner_event(
+            &rig.storage,
+            fleet::storage::db::EventKind::Budget,
+            "t",
+            json!({"slug":"t"}),
+            &iso_string(T0),
+        );
+        rig.storage
+            .capture_digest(
+                "event",
+                &budget,
+                "",
+                "Cost limit",
+                &iso_string(day_at(8, 59)),
+            )
+            .unwrap();
+        sweep_at(&rig, day_at(9, 0)).await;
+        let posts = rig.sent("chat.postMessage");
+        let digest = posts
+            .iter()
+            .find(|p| p["blocks"][0]["text"]["text"] == "Digest")
+            .unwrap();
+        assert_eq!(digest_lines(digest), ["Cost limit"]);
+        let lines = rig.storage.digest_pending().unwrap();
+        assert_eq!(lines.len(), 1);
+        assert_eq!(lines[0].1, red);
+        assert!(!posts.iter().any(|p| p.to_string().contains("waiting")));
+        rig.storage.set_desktop_quiet(false).unwrap();
+        sweep_at(&rig, day_at(9, 1)).await;
+        assert!(
+            rig.sent("chat.postMessage")
+                .iter()
+                .any(|p| p.to_string().contains("waiting"))
+        );
+    });
 }

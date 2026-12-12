@@ -64,7 +64,9 @@ pub(crate) async fn show(
                     "notification_failed",
                     "Fleet notification output is too large".to_string(),
                 ),
-                ExecError::Spawn { message } => ("notification_failed", message),
+                ExecError::Spawn { message } => {
+                    (crate::runtime::code::NOTIFICATION_NOT_STARTED, message)
+                }
                 ExecError::Exited {
                     stderr, message, ..
                 } => (

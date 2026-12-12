@@ -1,0 +1,175 @@
+//! Private owner operations have a separate capability and wire allowlist.
+use crate::{Failure, Target, desktop::Cursor};
+use serde::{Deserialize, Serialize};
+
+pub const METHODS: [&str; 5] = [
+    "desktop-conversation",
+    "desktop-message",
+    "desktop-operation",
+    "desktop-read",
+    "desktop-watch",
+];
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub enum Request {
+    Conversation {
+        epoch: String,
+        conversation: Option<String>,
+        open: Option<Subject>,
+        before: Option<u64>,
+        offset: Option<u64>,
+    },
+    Message {
+        epoch: String,
+        conversation: String,
+        operation: String,
+        previous: u64,
+        message: String,
+    },
+    Operation {
+        epoch: String,
+        operation: String,
+    },
+    Read {
+        cursor: Cursor,
+        space: String,
+        mark: bool,
+        from: Option<u64>,
+    },
+    Watch {
+        epoch: String,
+        change: Change,
+    },
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct Subject {
+    pub root: Option<String>,
+    pub thread: Option<String>,
+    pub key: String,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
+pub enum Change {
+    Policy {
+        quiet: bool,
+    },
+    Start {
+        conversation: String,
+        thread: String,
+        deadline: Option<i64>,
+        source: Option<String>,
+        action: Option<String>,
+    },
+    Stop {
+        conversation: String,
+    },
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct Turn {
+    pub seq: u64,
+    pub operation: String,
+    pub conversation: String,
+    pub previous: u64,
+    pub message: String,
+    pub recipient: String,
+    pub sent: i64,
+    pub state: State,
+    pub reply: Option<String>,
+    pub finished: Option<i64>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum State {
+    Pending,
+    Answered,
+    Failed,
+    Interrupted,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct Summary {
+    at: i64,
+    text: String,
+}
+#[derive(Debug, Serialize, Deserialize)]
+pub struct Topic {
+    id: String,
+    label: String,
+}
+#[derive(Debug, Serialize, Deserialize)]
+pub struct Watch {
+    conversation: String,
+    thread: String,
+    label: String,
+    deadline: Option<i64>,
+    source: Option<String>,
+    action: Option<String>,
+    checked: i64,
+    success: i64,
+    state: String,
+    alert: Option<String>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Page {
+    pub id: String,
+    label: String,
+    root: Option<String>,
+    parent: Option<String>,
+    available: bool,
+    pub turns: Vec<Turn>,
+    more: bool,
+    index: Vec<Topic>,
+    more_index: bool,
+    quiet: bool,
+    watches: Vec<Watch>,
+}
+#[derive(Debug, Serialize, Deserialize)]
+pub struct Outcome {
+    pub turn: Option<Turn>,
+}
+#[derive(Debug, Serialize, Deserialize)]
+pub struct Reading {
+    from: u64,
+    summary: Option<String>,
+    archive: Vec<Summary>,
+}
+#[derive(Debug, Serialize, Deserialize)]
+pub struct Attention {
+    quiet: bool,
+    watches: Vec<Watch>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(untagged)]
+pub enum Reply {
+    Page(Page),
+    Outcome(Outcome),
+    Reading(Reading),
+    Attention(Attention),
+}
+
+pub async fn exchange(target: Target, request: Request) -> Result<Reply, Failure> {
+    let value = serde_json::to_value(&request).map_err(|_| Failure::Invalid)?;
+    let (key, params) = value
+        .as_object()
+        .and_then(|o| o.iter().next())
+        .ok_or(Failure::Invalid)?;
+    let method = format!("desktop-{key}");
+    let result = crate::call(target, &method, params.clone()).await?;
+    match request {
+        Request::Conversation { .. } => serde_json::from_value(result).map(Reply::Page),
+        Request::Message { .. } | Request::Operation { .. } => {
+            serde_json::from_value(result).map(Reply::Outcome)
+        }
+        Request::Read { .. } => serde_json::from_value(result).map(Reply::Reading),
+        Request::Watch { .. } => serde_json::from_value(result).map(Reply::Attention),
+    }
+    .map_err(|_| Failure::Invalid)
+}

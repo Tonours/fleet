@@ -194,6 +194,7 @@ fn notifier() -> Notifier {
             r#"#!/bin/sh
 printf 'x\n' >> '{d}/started'
 while [ -f '{d}/hold' ]; do sleep 0.02; done
+if [ -s '{d}/code' ]; then printf '{{"error":{{"code":"%s","message":"down"}}}}' "$(cat '{d}/code')" >&2; exit 1; fi
 if [ -s '{d}/down' ]; then printf '{{"error":{{"code":"stub","message":"%s"}}}}' "$(cat '{d}/down')" >&2; exit 1; fi
 printf '%s\t%s\t%s\n' "$3" "$5" "$7" >> '{d}/shown'
 "#
@@ -2400,5 +2401,186 @@ fn says_a_read_past_the_file_cap_is_partial_and_logs_it_once_under_the_threshold
             "fleet: thread over its daily tokens · s-t1",
             "150 fresh tokens today, threshold 100 (partial read)"
         )));
+    });
+}
+
+fn watched(seed: &Seeded, due: i64) -> rusqlite::Connection {
+    thread(&seed.storage, "t", "zendesk", None);
+    let raw = rusqlite::Connection::open(&seed.path).unwrap();
+    raw.execute(
+        "INSERT INTO desktop_conversations VALUES ('m','Zendesk','t',0)",
+        [],
+    )
+    .unwrap();
+    raw.execute("INSERT INTO desktop_watches VALUES ('m','t','Zendesk',?,'Ticket Z-1','Valider le contenu',0,0,'active')",[due]).unwrap();
+    seed.storage.set_desktop_quiet(true).unwrap();
+    raw
+}
+
+#[test]
+fn desktop_hour_keeps_requests_quiet_and_one_risk_survives_restart() {
+    run(async {
+        let seed = seeded();
+        let db = &seed.storage;
+        let due = now() + 61 * MINUTE;
+        let raw = watched(&seed, due);
+        let first = rig(db);
+        for id in ["q1", "q2"] {
+            ask_escalated(db, &asked(id, Some("ex"), now()), "ordinary");
+            first.interruptions.sweep().await;
+        }
+        assert!(first.notifier.shown().is_empty());
+        db.set_thread_state("t", ThreadState::Blocked, &ThreadFields::default())
+            .unwrap();
+        db.set_paused(true).unwrap();
+        first.clock.set(now() + 59 * MINUTE);
+        first.interruptions.sweep().await;
+        let shown = first.notifier.shown();
+        assert_eq!(shown.len(), 1);
+        assert!(shown[0]["title"].as_str().unwrap().contains("Zendesk"));
+        assert!(
+            shown[0]["body"]
+                .as_str()
+                .unwrap()
+                .contains("Ticket Z-1 · Valider le contenu")
+        );
+        ticket(db, "T", "Product", TicketState::Started, Some("t"));
+        let reopened = Rc::new(Storage::open(&seed.path).unwrap());
+        let again = rig(&reopened);
+        again.clock.set(now() + 60 * MINUTE);
+        again.interruptions.sweep().await;
+        assert!(again.notifier.shown().is_empty());
+        let status = || {
+            raw.query_row(
+                "SELECT state,success,checked FROM desktop_watches",
+                [],
+                |r| {
+                    Ok((
+                        r.get::<_, String>(0)?,
+                        r.get::<_, i64>(1)?,
+                        r.get::<_, i64>(2)?,
+                    ))
+                },
+            )
+            .unwrap()
+        };
+        raw.execute("UPDATE threads SET state='failed' WHERE id='t'", [])
+            .unwrap();
+        again.clock.set(now() + 60 * MINUTE + 2000);
+        again.interruptions.sweep().await;
+        assert_eq!(
+            status(),
+            (
+                "failed".into(),
+                now() + 60 * MINUTE,
+                now() + 60 * MINUTE + 2000
+            )
+        );
+        raw.execute("UPDATE desktop_watches SET thread='removed'", [])
+            .unwrap();
+        again.clock.set(now() + 61 * MINUTE);
+        again.interruptions.sweep().await;
+        assert_eq!(
+            status(),
+            ("missing".into(), now() + 60 * MINUTE, now() + 61 * MINUTE)
+        );
+        reopened.set_desktop_quiet(false).unwrap();
+        again.interruptions.sweep().await;
+        assert!(interrupted(db, "question:q1") && interrupted(db, "question:q2"));
+    });
+}
+
+#[test]
+fn desktop_retries_only_a_definite_refusal() {
+    run(async {
+        for (code, expected) in [
+            ("refused", 1),
+            ("notification_not_started", 1),
+            ("timeout", 0),
+            ("herdr_failed", 0),
+            ("notification_failed", 0),
+        ] {
+            let seed = seeded();
+            let raw = watched(&seed, now() + MINUTE);
+            raw.execute("UPDATE threads SET state='blocked' WHERE id='t'", [])
+                .unwrap();
+            let rig = rig(&seed.storage);
+            fs::write(rig.notifier.path("code"), code).unwrap();
+            rig.interruptions.sweep().await;
+            fs::remove_file(rig.notifier.path("code")).unwrap();
+            rig.interruptions.sweep().await;
+            rig.interruptions.sweep().await;
+            assert_eq!(rig.notifier.shown().len(), expected, "{code}");
+            assert_eq!(rig.notifier.started(), 1 + expected);
+        }
+    })
+}
+
+#[test]
+fn suppressed_reminder_does_not_inflate_failed_budget_delivery() {
+    run(async {
+        let seed = seeded();
+        let db = &seed.storage;
+        db.ask_question(&asked("Q1", Some("ex"), now() - 5 * MINUTE), false, true)
+            .unwrap();
+        escalate(db, "Q1", "Approve the plan?");
+        db.remind_plan_questions(&iso(now()), &iso(now())).unwrap();
+        db.set_desktop_quiet(true).unwrap();
+        budget_thread(&seed, "t1", ThreadState::Working);
+        pane_span(&seed, "t1", "b1", now() - 5 * HOUR, None);
+        let rig = rig(db);
+        rig.notifier.down(Some("offline"));
+        rig.interruptions.sweep().await;
+        assert_eq!(
+            rig.lines(),
+            vec!["interruptions: 1 not shown, retried next sweep: offline"]
+        );
+    });
+}
+
+#[test]
+fn shutdown_finishes_one_alert_without_reserving_another() {
+    run(async {
+        let seed = seeded();
+        let raw = watched(&seed, now() + MINUTE);
+        thread(&seed.storage, "u", "mcp", None);
+        raw.execute_batch("UPDATE threads SET state='blocked' WHERE id IN ('t','u');
+            INSERT INTO desktop_conversations VALUES ('n','MCP','u',0);
+            INSERT INTO desktop_watches SELECT 'n','u','MCP',deadline,source,action,checked,success,state FROM desktop_watches WHERE conversation='m'").unwrap();
+        let rig = rig(&seed.storage);
+        rig.notifier.hold(true);
+        rig.interruptions.start();
+        wait_for(|| rig.notifier.started() == 1, 10_000).await;
+        tokio::join!(biased; rig.interruptions.stop(), async {rig.notifier.hold(false);});
+        assert_eq!(rig.notifier.started(), 1);
+        let counts: (i64, i64) = raw
+            .query_row(
+                "SELECT count(*),sum(outcome='sent') FROM desktop_alerts",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(counts, (1, 1));
+    });
+}
+
+#[test]
+fn muted_during_delivery_does_not_log_a_retry() {
+    run(async {
+        let seed = seeded();
+        let db = &seed.storage;
+        ask_escalated(db, &asked("Q1", Some("ex"), now()), "ordinary");
+        let rig = rig(db);
+        rig.notifier.down(Some("offline"));
+        rig.notifier.hold(true);
+        tokio::join!(rig.interruptions.sweep(), async {
+            wait_for(|| rig.notifier.started() == 1, 10_000).await;
+            db.set_desktop_quiet(true).unwrap();
+            rig.notifier.hold(false);
+        });
+        assert_eq!(
+            rig.lines(),
+            vec!["interruptions: delivery failed, now muted: offline"]
+        );
     });
 }

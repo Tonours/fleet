@@ -377,7 +377,9 @@ export function Reviews({
           ? 'Demandes GitHub indisponibles'
           : requests.length >= 50
             ? '50+ demandes · liste limitée aux 50 plus anciennes'
-            : requests.length + ' demandes parmi les 50 plus anciennes'}
+            : requests.length +
+              (requests.length === 1 ? ' demande' : ' demandes') +
+              ' parmi les 50 plus anciennes'}
       </p>
       {d.watchError && <p data-anchor>Observations indisponibles.</p>}
       {d.watchMore > 0 && <p data-anchor>{d.watchMore} observations hors du relevé.</p>}

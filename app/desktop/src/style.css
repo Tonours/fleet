@@ -116,3 +116,29 @@ main:has(.workspace) { padding-top: .65rem; scrollbar-gutter: stable both-edges 
   .workspace .subject { gap: .3rem .6rem }
   .workspace .subject time { white-space: normal }
 }
+
+.welcome { display: flex; align-items: baseline; justify-content: space-between; gap: .75rem; margin-bottom: 1.3rem }
+.welcome button, .conversation .inline { color: var(--muted) }
+.conversation { margin-block: 1.15rem }
+.conversation article { margin: 1rem 0 1.5rem }
+.conversation label { display: block; margin-block: .85rem }
+.conversation input:not([type=checkbox]) { display: block; color: inherit; background: var(--soft); width: 100%; padding: .6rem; margin-top: .35rem; font: inherit; border: 1px solid var(--line); border-radius: 6px }
+.conversation .tracking { border: 0; margin-bottom: .85rem }
+.transcript { max-height: 43vh; overflow-y: auto; scrollbar-width: thin; padding-right: .4rem }
+.transcript h3 { margin-top: 1.25rem }
+.transcript time { margin-left: .5rem }
+.transcript p { white-space: pre-wrap; color: var(--ink); font-size: 1rem }
+.transcript h3:first-child + p { color: var(--muted) }
+.composer { border: 1px solid var(--line); border-radius: .75rem; padding: .8rem 1rem; margin-block: 1.2rem }
+.composer:focus-within { border-color: var(--muted) }
+.composer textarea { display: block; font: inherit; color: inherit; background: none; border: 0; resize: vertical; width: 100%; min-height: 3rem; max-height: 45vh; padding: 0; outline: none }
+.composer .actions { justify-content: space-between; margin-top: .25rem }
+.composer .actions small { flex: 1 1 14rem }
+.workspace button:disabled { opacity: .48; cursor: default }
+
+
+.conversation summary::after, .recaps summary::after { content: '›'; padding-left: .55rem; display: inline-block; color: var(--muted) }
+.conversation details[open] > summary::after, .recaps[open] summary::after { content: '⌄' }
+.conversation > button.inline { margin: 0 .75rem 0 0; padding: 0 }
+.conversation > button.inline + .tracking { display: inline-block }
+.conversation > button.inline + .tracking[open] { display: block }

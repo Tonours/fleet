@@ -349,13 +349,35 @@ impl Storage {
         &self,
         read: impl FnOnce() -> Result<T, E>,
     ) -> Result<T, E> {
-        let error = |error| Failure::Sql(error).into_error("read snapshot");
+        self.snapshot(false, read)
+    }
+
+    /// Reserve the write lock before reading any state a mutation depends on.
+    /// A deferred WAL read cannot upgrade after another connection commits.
+    pub(crate) fn snapshot<T, E: From<StorageError>>(
+        &self,
+        write: bool,
+        body: impl FnOnce() -> Result<T, E>,
+    ) -> Result<T, E> {
+        use rusqlite::{Transaction, TransactionBehavior};
+        let behavior = if write {
+            TransactionBehavior::Immediate
+        } else {
+            TransactionBehavior::Deferred
+        };
+        let error = |error| {
+            Failure::Sql(error).into_error(if write {
+                "write snapshot"
+            } else {
+                "read snapshot"
+            })
+        };
         let conn = self.conn.borrow();
         let conn = conn
             .as_ref()
             .ok_or_else(|| StorageError::new("storage: database is closed"))?;
-        let snapshot = conn.unchecked_transaction().map_err(error)?;
-        let result = read()?;
+        let snapshot = Transaction::new_unchecked(conn, behavior).map_err(error)?;
+        let result = body()?;
         snapshot.commit().map_err(error)?;
         Ok(result)
     }

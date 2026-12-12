@@ -366,6 +366,35 @@ pub(super) fn socket_methods(deps: MethodDeps<'_>) -> Methods {
             }),
         );
     }
+    for name in [
+        "desktop-conversation",
+        "desktop-message",
+        "desktop-operation",
+        "desktop-read",
+        "desktop-watch",
+    ] {
+        let storage = Rc::clone(&storage);
+        let core = Rc::clone(&core);
+        let on_fatal = Rc::clone(&options.on_fatal);
+        let agent = config
+            .agents
+            .iter()
+            .find(|a| a.name == super::exchange::INTERLOCUTOR)
+            .cloned();
+        methods.insert(
+            name.into(),
+            sync_method(Access::OwnerTerminal, move |params, _| {
+                super::conversation::call(
+                    Rc::clone(&storage),
+                    Rc::clone(&core),
+                    agent.as_ref(),
+                    Rc::clone(&on_fatal),
+                    name,
+                    params,
+                )
+            }),
+        );
+    }
     for name in ["desktop-feed", "desktop-reviews"] {
         let storage = Rc::clone(&storage);
         methods.insert(

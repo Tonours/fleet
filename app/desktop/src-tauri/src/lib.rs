@@ -2,6 +2,7 @@
 //! Both the shell and the diagnostic probe use this exact transport.
 
 mod board;
+pub mod conversation;
 pub mod desktop;
 use desktop::{Cursor, Feed, History, HistoryKey};
 
@@ -41,6 +42,7 @@ pub enum Failure {
     Incompatible,
     Refused,
     Invalid,
+    Rejected,
 }
 
 impl From<std::io::Error> for Failure {
@@ -127,6 +129,10 @@ async fn connect(target: Target, method: &str, params: Value) -> Result<Value, F
         return read_board(reader, writer, method, params).await;
     }
 
+    if std::env::var_os("FLEET_DESKTOP_DEMO").is_some() {
+        return Err(Failure::Refused);
+    }
+
     // Only the remote shell resolves the Mac's Fleet paths. No webview input
     // becomes part of either the command or the destination.
     const BRIDGE: &str = r#"exec /usr/bin/nc -U "${FLEET_SOCKET:-${FLEET_DATA_DIR:-$HOME/Library/Application Support/fleet}/fleet.sock}""#;
@@ -181,8 +187,15 @@ async fn read_board(
     let supported = ["desktop-snapshot", "desktop-feed", "desktop-reviews"]
         .iter()
         .all(|m| hello["methods"][*m] == "any");
+    let dialogue = supported
+        && conversation::METHODS
+            .iter()
+            .all(|m| hello["methods"][*m] == "owner-terminal");
+    if conversation::METHODS.contains(&method) && !dialogue {
+        return Err(Failure::Incompatible);
+    }
     let result = if supported {
-        let result = request(&mut reader, &mut writer, method, Some(params)).await?;
+        let mut result = request(&mut reader, &mut writer, method, Some(params)).await?;
         let version = if method == "desktop-snapshot" {
             &result["desktop"]["version"]
         } else {
@@ -190,6 +203,9 @@ async fn read_board(
         };
         if version != 1 {
             return Err(Failure::Incompatible);
+        }
+        if method == "desktop-snapshot" {
+            result["desktop"]["dialogue"] = json!(dialogue);
         }
         result
     } else if method == "desktop-snapshot" {
@@ -246,6 +262,7 @@ async fn request(
     if reply["ok"] == false {
         return Err(match reply["code"].as_str() {
             Some("forbidden" | "refused") => Failure::Refused,
+            Some("invalid") if conversation::METHODS.contains(&method) => Failure::Rejected,
             Some("unknown_method") => Failure::Incompatible,
             _ if reply["error"]
                 .as_str()
@@ -260,4 +277,32 @@ async fn request(
         return Err(Failure::Invalid);
     }
     Ok(reply["result"].take())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn private_calls_require_the_complete_owner_manifest() {
+        for missing in conversation::METHODS {
+            let mut methods = json!({"status":"public","board":"any","desktop-snapshot":"any",
+                "desktop-feed":"any","desktop-reviews":"any"});
+            for method in conversation::METHODS {
+                methods[method] = json!(if missing == method {
+                    "any"
+                } else {
+                    "owner-terminal"
+                });
+            }
+            let hello = json!({"id":"hello","ok":true,"result":{"protocol":1,"methods":methods}});
+            let status = json!({"id":"status","ok":true,"result":{"pid":1,"paused":false}});
+            let replies = format!("{hello}\n{status}\n");
+            let mut sent = Vec::new();
+            let result =
+                read_board(replies.as_bytes(), &mut sent, "desktop-message", json!({})).await;
+            assert_eq!(result, Err(Failure::Incompatible));
+            assert_eq!(String::from_utf8(sent).unwrap().lines().count(), 2);
+        }
+    }
 }

@@ -5,6 +5,8 @@ use std::collections::BTreeMap;
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Desktop {
+    #[serde(default)]
+    pub dialogue: bool,
     pub version: u32,
     pub feed: Feed,
     pub history: History,

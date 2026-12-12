@@ -103,6 +103,7 @@ export interface Personal {
   forYou: boolean;
 }
 export interface Desktop {
+  dialogue?: boolean;
   version: 1;
   feed: FeedPage;
   history: HistoryPage;
@@ -119,6 +120,7 @@ export interface Desktop {
 }
 export type Reading = Snapshot & { desktop: Desktop };
 export type Scope = {
+  denyPrivate: () => void;
   stop: (reason: import('./board').Failure) => void;
   target: import('./board').Target;
   board: Reading;

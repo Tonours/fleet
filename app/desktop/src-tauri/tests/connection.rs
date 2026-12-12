@@ -60,12 +60,24 @@ fn probe_with_scans(replies: &[String], override_socket: bool, scan: Duration) -
         .unwrap();
     let mut conn = BufReader::new(stream);
     let mut line = String::new();
-    for (response, method) in replies.iter().zip(["hello", "status", "board"]) {
+    let last = if replies
+        .first()
+        .is_some_and(|line| line.contains("desktop-snapshot"))
+    {
+        "desktop-snapshot"
+    } else {
+        "board"
+    };
+    for (response, method) in replies.iter().zip(["hello", "status", last]) {
         line.clear();
         conn.read_line(&mut line).unwrap();
         assert_eq!(
             serde_json::from_str::<Value>(&line).unwrap(),
-            json!({"id":method,"method":method})
+            if method == "desktop-snapshot" {
+                json!({"id":method,"method":method,"params":{"cursor":null,"threads":[]}})
+            } else {
+                json!({"id":method,"method":method})
+            }
         );
         if matches!(method, "hello" | "board") {
             std::thread::sleep(scan);
@@ -210,4 +222,32 @@ fn a_daemon_that_cannot_provide_a_board_is_still_connected() {
 #[test]
 fn two_normal_caller_scans_can_take_more_than_ten_seconds_together() {
     assert!(probe_with_scans(&valid(), true, Duration::from_millis(5300)).0);
+}
+
+#[test]
+fn negotiated_desktop_failures_never_fall_back_to_the_board() {
+    let mut messages = valid();
+    let mut manifest = hello();
+    for method in ["desktop-snapshot", "desktop-feed", "desktop-reviews"] {
+        manifest["methods"][method] = json!("any");
+    }
+    messages[0] = reply("hello", manifest);
+    let mut raw = board();
+    raw["desktop"] = json!({"version":3});
+    messages[2] = reply("desktop-snapshot", raw);
+    assert_eq!(probe(&messages, true), (false, "Incompatible".into()));
+    messages[2] = format!(
+        "{}\n",
+        json!({"id":"desktop-snapshot","ok":false,"code":"refused"})
+    );
+    assert_eq!(probe(&messages, true), (false, "Refused".into()));
+}
+
+#[test]
+fn legacy_pr_groups_do_not_require_desktop_fields() {
+    let mut legacy = board();
+    legacy["prs"]["groups"] = json!([{"key":"checks","items":[{"repo":"x","number":42}]}]);
+    let mut replies = valid();
+    replies[2] = reply("board", legacy);
+    assert!(probe(&replies, true).0);
 }

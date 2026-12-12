@@ -381,9 +381,16 @@ fn next_phase(current: &mut Option<Span>, health: Option<&Recorder>, name: &str)
 }
 
 pub async fn board_snapshot(deps: &BoardDeps) -> CallResult<Value> {
+    snapshot_with_window(deps, None).await
+}
+
+pub(super) async fn snapshot_with_window(
+    deps: &BoardDeps,
+    window: Option<super::desktop::Window>,
+) -> CallResult<Value> {
     let health = deps.storage.health_recorder();
     let mut phase = health.as_ref().map(|health| health.board("sessions"));
-    let mut result = snapshot_phases(deps, &mut phase, health.as_ref()).await;
+    let mut result = snapshot_phases(deps, &mut phase, health.as_ref(), window).await;
     if let (Ok(snapshot), Some(mode)) = (&mut result, &deps.mode) {
         snapshot["mode"] = mode()?;
     }
@@ -401,6 +408,7 @@ async fn snapshot_phases(
     deps: &BoardDeps,
     phase: &mut Option<Span>,
     health: Option<&Recorder>,
+    window: Option<super::desktop::Window>,
 ) -> CallResult<Value> {
     let now = deps.now.as_ref().map_or_else(now_ms, |now| now());
     let at = iso_string(now);
@@ -533,6 +541,7 @@ async fn snapshot_phases(
                     turns,
                     &mut next,
                 )
+                .and_then(|raw| super::desktop::attach(&storage, raw, window.as_ref()))
             });
             elapsed.push((
                 current,
@@ -558,15 +567,23 @@ async fn snapshot_phases(
     }
     next_phase(phase, health, "threads");
     input.routines = deps.routines.as_ref().and_then(|read| read());
-    render_snapshot(
-        &deps.storage,
-        &deps.fleet,
-        deps.homes.as_ref(),
-        input,
-        deps.untrusted.as_deref(),
-        &mut deps.turns.borrow_mut(),
-        &mut |name| next_phase(phase, health, name),
-    )
+    let read = || {
+        render_snapshot(
+            &deps.storage,
+            &deps.fleet,
+            deps.homes.as_ref(),
+            input,
+            deps.untrusted.as_deref(),
+            &mut deps.turns.borrow_mut(),
+            &mut |name| next_phase(phase, health, name),
+        )
+        .and_then(|raw| super::desktop::attach(&deps.storage, raw, window.as_ref()))
+    };
+    if window.is_some() {
+        deps.storage.read_snapshot(read)
+    } else {
+        read()
+    }
 }
 
 fn render_snapshot(

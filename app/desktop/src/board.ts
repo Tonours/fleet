@@ -1,3 +1,4 @@
+import type { Desktop, Personal } from './desktop';
 export type Target = 'local' | 'macbook-work';
 export type Failure = 'refused' | 'incompatible' | 'invalid' | 'offline' | 'timeout' | 'unavailable' | 'tooLarge';
 
@@ -11,12 +12,19 @@ interface Proposal {
   summary: string;
 }
 
+export interface Question {
+  asker: string; text: string; project?: string | null; id?: string;
+  createdAt?: string; options?: {key: string; label: string}[];
+  recommended?: string | null; recommendedText?: string | null;
+}
+
 export interface Snapshot {
+  desktop?: Desktop | null;
   at: string;
   paused: boolean;
-  sources: { name: string; stale: boolean }[];
+  sources: { name: string; stale: boolean; readAt?: string | null }[];
   needsYou: {
-    questions: Page<{ asker: string; text: string }>;
+    questions: Page<Question>;
     proposals: Page<Proposal>;
     unknown: Page<Proposal>;
     blocked: Page<{ name: string }>;
@@ -30,11 +38,14 @@ export interface Snapshot {
     note: string | null;
     noteAt: string | null;
     createdAt: string;
+    progress?: { sample: number; estimate: { percent: number; late: boolean } | null } | null;
   }>;
   prs: {
     total: number;
     read: number;
-    requests: { repo: string; number: number }[] | null;
+    readAt?: string | null;
+    groups?: { key: string; items: Personal[] }[];
+    requests: { repo: string; number: number; title?: string; author?: string }[] | null;
   } | null;
 }
 

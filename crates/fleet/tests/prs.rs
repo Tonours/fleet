@@ -3704,7 +3704,7 @@ fn hands_each_parsed_search_to_the_pr_overview_and_keeps_it_when_a_read_fails() 
             .find(|arg| arg.starts_with("query="))
             .expect("query");
         for fragment in [
-            "isDraft mergeable createdAt mergeStateStatus reviewDecision isCrossRepository",
+            "isDraft mergeable createdAt updatedAt mergeStateStatus reviewDecision isCrossRepository",
             "repository { nameWithOwner viewerPermission }",
         ] {
             assert!(query.contains(fragment), "{fragment} not in {query}");

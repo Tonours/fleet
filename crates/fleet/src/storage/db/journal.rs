@@ -160,18 +160,7 @@ impl Storage {
                         since,
                         i64::try_from(limit).unwrap_or(i64::MAX)
                     ],
-                    |row| {
-                        Ok(JournalEvent {
-                            seq: row.get(0)?,
-                            at: row.get(1)?,
-                            kind: row.get(2)?,
-                            thread: row.get(3)?,
-                            subject: row.get(4)?,
-                            text: row.get(5)?,
-                            slug: row.get(6)?,
-                            project: row.get(7)?,
-                        })
-                    },
+                    event_row,
                 )?;
                 events.reverse();
                 let skipped = match events.first() {
@@ -199,4 +188,17 @@ impl Storage {
             Ok(conn.query_row("SELECT epoch FROM journal_meta", [], |row| row.get(0))?)
         })
     }
+}
+
+pub(super) fn event_row(row: &Row<'_>) -> rusqlite::Result<JournalEvent> {
+    Ok(JournalEvent {
+        seq: row.get(0)?,
+        at: row.get(1)?,
+        kind: row.get(2)?,
+        thread: row.get(3)?,
+        subject: row.get(4)?,
+        text: row.get(5)?,
+        slug: row.get(6)?,
+        project: row.get(7)?,
+    })
 }

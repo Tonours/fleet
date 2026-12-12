@@ -2,6 +2,8 @@
 //! Both the shell and the diagnostic probe use this exact transport.
 
 mod board;
+pub mod desktop;
+use desktop::{Cursor, Feed, History, HistoryKey};
 
 pub use board::Snapshot;
 use serde::{Deserialize, Serialize};
@@ -66,16 +68,63 @@ fn local_socket() -> Result<PathBuf, Failure> {
 }
 
 pub async fn snapshot(target: Target) -> Result<Snapshot, Failure> {
-    timeout(DEADLINE, connect(target))
+    read(target, None, vec![]).await
+}
+
+pub async fn read(
+    target: Target,
+    cursor: Option<Cursor>,
+    threads: Vec<String>,
+) -> Result<Snapshot, Failure> {
+    let value = call(
+        target,
+        "desktop-snapshot",
+        json!({"cursor":cursor,"threads":threads}),
+    )
+    .await?;
+    let snapshot: Snapshot = serde_json::from_value(value).map_err(|_| Failure::Invalid)?;
+    if let Some(d) = &snapshot.desktop
+        && (d.version != 1
+            || d.feed.version != 1
+            || d.history.version != 1
+            || d.feed.cursor.epoch != d.history.epoch)
+    {
+        return Err(Failure::Incompatible);
+    }
+    Ok(snapshot)
+}
+
+pub async fn feed(
+    target: Target,
+    cursor: Cursor,
+    before: Option<u64>,
+    after: Option<u64>,
+) -> Result<Feed, Failure> {
+    let value = call(
+        target,
+        "desktop-feed",
+        json!({"cursor":cursor,"before":before,"after":after}),
+    )
+    .await?;
+    serde_json::from_value(value).map_err(|_| Failure::Invalid)
+}
+
+pub async fn reviews(target: Target, before: HistoryKey) -> Result<History, Failure> {
+    let value = call(target, "desktop-reviews", json!({"before":before})).await?;
+    serde_json::from_value(value).map_err(|_| Failure::Invalid)
+}
+
+async fn call(target: Target, method: &str, params: Value) -> Result<Value, Failure> {
+    timeout(DEADLINE, connect(target, method, params))
         .await
         .map_err(|_| Failure::Timeout)?
 }
 
-async fn connect(target: Target) -> Result<Snapshot, Failure> {
+async fn connect(target: Target, method: &str, params: Value) -> Result<Value, Failure> {
     if let Target::Local = target {
         let mut stream = UnixStream::connect(local_socket()?).await?;
         let (reader, writer) = stream.split();
-        return read_board(reader, writer).await;
+        return read_board(reader, writer, method, params).await;
     }
 
     // Only the remote shell resolves the Mac's Fleet paths. No webview input
@@ -99,6 +148,8 @@ async fn connect(target: Target) -> Result<Snapshot, Failure> {
     let result = read_board(
         ssh.stdout.take().ok_or(Failure::Offline)?,
         ssh.stdin.take().ok_or(Failure::Offline)?,
+        method,
+        params,
     )
     .await;
     // nc can wait for the daemon's idle timeout after stdin closes.
@@ -109,9 +160,11 @@ async fn connect(target: Target) -> Result<Snapshot, Failure> {
 async fn read_board(
     reader: impl AsyncRead + Unpin,
     mut writer: impl AsyncWrite + Unpin,
-) -> Result<Snapshot, Failure> {
+    method: &str,
+    params: Value,
+) -> Result<Value, Failure> {
     let mut reader = BufReader::new(reader);
-    let hello = request(&mut reader, &mut writer, "hello").await?;
+    let hello = request(&mut reader, &mut writer, "hello", None).await?;
     if hello["protocol"] != 1
         || hello["methods"]["status"] != "public"
         || hello["methods"]["board"] != "any"
@@ -119,27 +172,60 @@ async fn read_board(
         return Err(Failure::Incompatible);
     }
 
-    let status = request(&mut reader, &mut writer, "status").await?;
+    let status = request(&mut reader, &mut writer, "status", None).await?;
     let pid = status["pid"].as_u64().ok_or(Failure::Invalid)?;
     if !status["paused"].is_boolean() {
         return Err(Failure::Invalid);
     }
 
-    let board = request(&mut reader, &mut writer, "board").await?;
-    if board["daemon"]["pid"] != pid {
+    let supported = ["desktop-snapshot", "desktop-feed", "desktop-reviews"]
+        .iter()
+        .all(|m| hello["methods"][*m] == "any");
+    let result = if supported {
+        let result = request(&mut reader, &mut writer, method, Some(params)).await?;
+        let version = if method == "desktop-snapshot" {
+            &result["desktop"]["version"]
+        } else {
+            &result["version"]
+        };
+        if version != 1 {
+            return Err(Failure::Incompatible);
+        }
+        result
+    } else if method == "desktop-snapshot" {
+        let mut legacy = request(&mut reader, &mut writer, "board", None).await?;
+        if let Some(obj) = legacy.as_object_mut() {
+            obj.remove("desktop");
+            // L0 only consumes PR counts. Older peers can omit row fields.
+            if let Some(prs) = obj.get_mut("prs").and_then(Value::as_object_mut) {
+                prs.remove("groups");
+            }
+        }
+        legacy
+    } else {
+        return Err(Failure::Incompatible);
+    };
+    if method == "desktop-snapshot" && result["daemon"]["pid"] != pid {
         return Err(Failure::Invalid);
     }
-    // A pause can happen between calls. Use the board's own paused flag.
-    serde_json::from_value(board).map_err(|_| Failure::Invalid)
+    Ok(result)
 }
 
 async fn request(
     reader: &mut (impl AsyncBufRead + Unpin),
     writer: &mut (impl AsyncWrite + Unpin),
     method: &str,
+    params: Option<Value>,
 ) -> Result<Value, Failure> {
-    let request = json!({"method": method, "id": method});
-    writer.write_all(format!("{request}\n").as_bytes()).await?;
+    let mut request = json!({"method": method, "id": method});
+    if let Some(params) = params {
+        request["params"] = params;
+    }
+    let line = format!("{request}\n");
+    if line.len() > 1024 * 1024 + 1 {
+        return Err(Failure::TooLarge);
+    }
+    writer.write_all(line.as_bytes()).await?;
     writer.flush().await?;
     let mut line = Vec::new();
     reader

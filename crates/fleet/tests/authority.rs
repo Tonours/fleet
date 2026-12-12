@@ -305,6 +305,9 @@ fn opens_the_read_views_to_open_sessions_and_keeps_config_show_trusted() {
         "series",
         "metrics",
         "timeline",
+        "desktop-snapshot",
+        "desktop-feed",
+        "desktop-reviews",
         "day",
         "schedule-list",
     ] {

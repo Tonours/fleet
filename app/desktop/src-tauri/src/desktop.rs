@@ -1,0 +1,201 @@
+//! Versioned allowlist for the desktop projection and its two cursors.
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Desktop {
+    pub version: u32,
+    pub feed: Feed,
+    pub history: History,
+    pub missions: Vec<Mission>,
+    pub agents: Vec<Agent>,
+    pub others: Vec<Pane>,
+    pub more_live: u64,
+    pub more_work: u64,
+    pub hidden: u64,
+    pub watch: Vec<Watch>,
+    pub watch_error: bool,
+    pub watch_more: u64,
+    pub requests_more: u64,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct Cursor {
+    pub epoch: String,
+    pub seq: u64,
+    pub witness: Option<String>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct Feed {
+    pub version: u32,
+    pub cursor: Cursor,
+    pub reset: bool,
+    pub truncated: bool,
+    pub older: bool,
+    pub newer: bool,
+    pub first: Option<u64>,
+    pub last: Option<u64>,
+    pub events: Vec<Event>,
+    pub links: BTreeMap<String, Link>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct Link {
+    pub root: Option<String>,
+    pub id: String,
+    pub incomplete: bool,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct Event {
+    pub seq: u64,
+    pub at: String,
+    pub kind: String,
+    pub thread: Option<String>,
+    pub root: Option<String>,
+    pub project: Option<String>,
+    pub slug: Option<String>,
+    pub mission: Option<String>,
+    pub incomplete: bool,
+    pub subject: String,
+    pub text: String,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct HistoryKey {
+    pub epoch: String,
+    pub at: String,
+    pub id: String,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct History {
+    pub version: u32,
+    pub epoch: String,
+    pub reset: bool,
+    pub items: Vec<Attempt>,
+    pub next: Option<HistoryKey>,
+    pub total: u64,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct Attempt {
+    pub id: String,
+    pub repo: String,
+    pub number: u64,
+    pub head: String,
+    pub at: String,
+    pub state: Option<String>,
+    pub attempts: Option<u64>,
+    pub note: Option<String>,
+    pub verdict: Option<String>,
+    pub approved: bool,
+    pub posted: bool,
+    pub delivery: Option<String>,
+    pub verifying: bool,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Watch {
+    pub repo: String,
+    pub number: u64,
+    pub sha: Option<String>,
+    pub seen_sha: Option<String>,
+    pub seen_at: Option<String>,
+    pub updated_at: Option<String>,
+    pub state: String,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct Mission {
+    pub id: String,
+    pub name: String,
+    pub fact: String,
+    pub members: Vec<Member>,
+    pub decisions: Vec<String>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct Member {
+    pub id: String,
+    pub slug: String,
+    pub project: String,
+    pub stage: String,
+    pub state: String,
+    pub fact: String,
+    pub session: Option<String>,
+    pub pane: Option<AgentPane>,
+    pub pr: Option<Pr>,
+    pub note: Option<String>,
+    pub wake: Option<String>,
+    pub activity: Option<Activity>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct Activity {
+    pub tool: Option<String>,
+    pub at: Option<String>,
+    pub stalled: bool,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct AgentPane {
+    pub agent: Option<String>,
+    pub harness: String,
+    pub state: String,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct Pr {
+    pub number: u64,
+    pub state: String,
+    pub url: Option<String>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct Agent {
+    pub name: String,
+    pub project: Option<String>,
+    pub state: String,
+    pub fact: String,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct Pane {
+    pub session: String,
+    pub name: String,
+    pub state: String,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct Group {
+    pub key: String,
+    pub items: Vec<Personal>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Personal {
+    pub repo: String,
+    pub number: u64,
+    pub title: String,
+    pub fact: String,
+    pub head: Option<String>,
+    pub updated_at: Option<String>,
+    pub for_you: bool,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct Progress {
+    pub estimate: Option<Estimate>,
+    pub sample: u64,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct Estimate {
+    pub percent: i64,
+    pub late: bool,
+}

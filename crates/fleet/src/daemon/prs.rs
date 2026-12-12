@@ -54,7 +54,7 @@ const LIVE: [ThreadState; 4] = [
     ThreadState::Sleeping,
 ];
 
-const QUERY: &str = "query($q: String!, $r: String!, $after: String) { viewer { login } requested: search(query: $r, type: ISSUE, first: 50) { nodes { ... on PullRequest { number title createdAt author { login } repository { nameWithOwner } } } } rateLimit { remaining resetAt } search(query: $q, type: ISSUE, first: 30, after: $after) { issueCount pageInfo { hasNextPage endCursor } nodes { ... on PullRequest { number url title isDraft mergeable createdAt mergeStateStatus reviewDecision isCrossRepository author { login } headRefName headRefOid repository { nameWithOwner viewerPermission } commits(last: 1) { nodes { commit { statusCheckRollup { state contexts(first: 100) { nodes { __typename ... on CheckRun { name conclusion } ... on StatusContext { context state } } } } } } } latestOpinionatedReviews(first: 100) { pageInfo { hasNextPage } nodes { id url state submittedAt commit { oid } authorAssociation author { __typename login } } } reviews(last: 30) { nodes { id url state body submittedAt commit { oid } authorAssociation author { __typename login } } } reviewThreads(first: 50) { pageInfo { hasNextPage } nodes { isResolved comments(first: 10) { pageInfo { hasNextPage } nodes { id url body authorAssociation pullRequestReview { id } author { __typename login } } } } } comments(last: 30) { nodes { id url body createdAt authorAssociation author { __typename login } } } } } } }";
+const QUERY: &str = "query($q: String!, $r: String!, $after: String) { viewer { login } requested: search(query: $r, type: ISSUE, first: 50) { nodes { ... on PullRequest { number title createdAt author { login } repository { nameWithOwner } } } } rateLimit { remaining resetAt } search(query: $q, type: ISSUE, first: 30, after: $after) { issueCount pageInfo { hasNextPage endCursor } nodes { ... on PullRequest { number url title isDraft mergeable createdAt updatedAt mergeStateStatus reviewDecision isCrossRepository author { login } headRefName headRefOid repository { nameWithOwner viewerPermission } commits(last: 1) { nodes { commit { statusCheckRollup { state contexts(first: 100) { nodes { __typename ... on CheckRun { name conclusion } ... on StatusContext { context state } } } } } } } latestOpinionatedReviews(first: 100) { pageInfo { hasNextPage } nodes { id url state submittedAt commit { oid } authorAssociation author { __typename login } } } reviews(last: 30) { nodes { id url state body submittedAt commit { oid } authorAssociation author { __typename login } } } reviewThreads(first: 50) { pageInfo { hasNextPage } nodes { isResolved comments(first: 10) { pageInfo { hasNextPage } nodes { id url body authorAssociation pullRequestReview { id } author { __typename login } } } } } comments(last: 30) { nodes { id url body createdAt authorAssociation author { __typename login } } } } } } }";
 
 pub const EMAIL_QUERY: &str = "query($login: String!, $org: String!) { user(login: $login) { organizationVerifiedDomainEmails(login: $org) } }";
 /// How long the fix thread has, after its push, to resolve a reviewer's threads before it is
@@ -127,6 +127,7 @@ pub struct SeenPr {
     pub mergeable_seen: bool,
     /// When the PR was opened, in milliseconds.
     pub created_at: Option<i64>,
+    pub updated_at: Option<i64>,
     pub fork: bool,
     /// Whether the viewer, the owner, wrote the PR.
     pub own: bool,
@@ -461,6 +462,7 @@ fn parse_pr(node: &Value, viewer: &str) -> Option<SeenPr> {
             .to_string(),
         mergeable_seen: text_at(node, "/mergeable").is_some(),
         created_at: text_at(node, "/createdAt").and_then(parse_ms),
+        updated_at: text_at(node, "/updatedAt").and_then(parse_ms),
         fork: node
             .get("isCrossRepository")
             .and_then(Value::as_bool)

@@ -53,3 +53,66 @@ time { white-space: nowrap }
   .status { padding-top: 16px }
   .subject { gap: 6px; flex-wrap: wrap }
 }
+
+/* The header stays put while the reading column scrolls independently. */
+#spaces:empty { display: none }
+#spaces, nav, .actions, .line { display: flex; align-items: center }
+#spaces { gap: .3rem; justify-content: center }
+nav { gap: .6rem }
+nav button { color: var(--muted); font-weight: 500; border-radius: 0; padding: .6rem .45rem }
+nav button[aria-current] { color: var(--ink); box-shadow: inset 0 -2px var(--ink) }
+#spaces > button { color: var(--muted) }
+#spaces > button:last-child { padding-inline: .7rem }
+header:has(nav) { flex-wrap: wrap; gap: .5rem 1rem }
+main:has(.workspace), #app:has(.workspace) .status { width: min(100%, 756px) }
+main:has(.workspace) { padding-top: .65rem; scrollbar-gutter: stable both-edges }
+.workspace { --soft: color-mix(in srgb,var(--ink) 4%,var(--bg)); padding-bottom: 1.8rem }
+.workspace [hidden] { display: none }
+.workspace h1 { font-size: 1.55rem; margin-block: .4rem .8rem }
+.workspace h2 { font-size: .92rem; color: var(--muted); font-weight: 550; margin: 2rem 0 .85rem }
+.workspace button, .workspace time, nav button { font-size: .93rem }
+.workspace time, .workspace small { font-size: .86rem; font-weight: 400; color: var(--muted) }
+.workspace p { margin: .25rem 0; font-size: .96rem }
+.workspace .stale { font-size: .9rem; margin: 0 0 1.2rem }
+.workspace .priority { padding: .35rem 0 1.6rem; border-bottom: 1px solid var(--line) }
+.priority .advice { font-size: 1rem; color: var(--ink); max-width: 62ch }
+.actions { margin-top: 1rem; gap: .6rem; flex-wrap: wrap }
+.actions button, .more, .inline { padding: .48rem .75rem; color: var(--muted) }
+.actions .primary { color: var(--bg); background: var(--ink); font-weight: 530 }
+.actions .primary:hover { opacity: .85 }
+.workspace .line { width: 100%; gap: .7rem; text-align: left; padding: .75rem 0 }
+.workspace details { border-bottom: 1px solid var(--line); padding-block: .12rem }
+.workspace details[open] { padding-bottom: 1rem }
+.workspace details > p, .outcome, .workspace details > details { margin: .5rem 0 .5rem 1.15rem }
+.workspace details > details { border: 0 }
+.workspace summary { cursor: pointer; list-style: none; padding: .85rem 0; color: var(--ink); border-radius: .2rem }
+.workspace summary::-webkit-details-marker { display: none }
+.workspace summary:hover, .workspace .line:hover { background: var(--soft); box-shadow: .6rem 0 var(--soft), -.6rem 0 var(--soft) }
+.workspace strong { font-weight: 570 }
+.workspace .subject { display: flex; gap: .5rem 1.5rem; flex-wrap: wrap; align-items: baseline; margin-bottom: .15rem }
+.workspace .change { color: var(--muted) }
+.workspace .news { margin: 0 }
+.workspace .news details { border-bottom: 0 }
+.workspace .news summary { padding: .8rem 0 .95rem }
+.workspace .news .change { color: color-mix(in srgb,var(--ink) 82%,var(--bg)) }
+.workspace .more { position: sticky; top: .25rem; display: block; margin-inline: auto; border: 1px solid var(--line); background: var(--bg); color: var(--ink) }
+.workspace .inline { text-decoration: underline; text-underline-offset: .22rem; text-decoration-color: var(--muted); margin-block: .6rem }
+.workspace .end { margin-top: 1.2rem; font-size: .88rem }
+.workspace label { font-size: .93rem; color: var(--muted) }
+.workspace dialog { width: min(90vw,34rem); border: 1px solid var(--line); background: var(--bg); color: var(--ink); padding: 1.35rem; border-radius: .8rem; max-height: 77vh }
+.workspace dialog::backdrop { background: #10111355 }
+.workspace dialog h1 { font-size: 1.1rem }
+.workspace input[type=search] { font: inherit; margin: .5rem 0 1rem; padding: .65rem; border-radius: .45rem; color: inherit; border: 1px solid var(--line); width: 100%; background: var(--soft) }
+@media (max-width: 850px) {
+  #spaces { order: 3; width: 100%; flex-wrap: wrap }
+  nav { flex-wrap: wrap; justify-content: center; gap: .2rem }
+  nav button { padding: .45rem .32rem }
+  .status { padding-block: .9rem .3rem }
+}
+@media (max-width: 520px) {
+  header:has(nav) { padding: .45rem .7rem }
+  .workspace h1 { font-size: 1.3rem }
+  main:has(.workspace) { scrollbar-gutter: auto }
+  .workspace .subject { gap: .3rem .6rem }
+  .workspace .subject time { white-space: normal }
+}

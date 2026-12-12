@@ -1,0 +1,261 @@
+//! Desktop reads over the real storage schema, with no external services.
+use fleet::daemon::desktop::{feed, reviews};
+use fleet::storage::db::Storage;
+use rusqlite::{Connection, params};
+use serde_json::{Value, json};
+
+fn fixture() -> (tempfile::TempDir, Storage, Connection) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("fleet.sqlite");
+    let store = Storage::open(&path).unwrap();
+    let raw = Connection::open(path).unwrap();
+    (dir, store, raw)
+}
+
+#[test]
+fn r02_pages_both_ways_and_detects_restores_and_retention() {
+    let (_dir, store, raw) = fixture();
+    let insert = |n| {
+        raw.execute("WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<?1) INSERT INTO journal (at,kind,thread,subject,text) SELECT '2026-01-01','wake','pruned',i,'Ready' FROM n", [n]).unwrap()
+    };
+    insert(1200);
+    let read = |params: Value| feed(&store, Some(&params)).unwrap();
+    let mut page = read(json!({}));
+    let cursor = page["cursor"].clone();
+    assert_eq!(cursor["seq"], 1200);
+    let mut keys = vec![];
+    while let Some(first) = page["events"][0]["seq"].as_i64() {
+        assert_eq!(page["events"][0]["mission"], "thread:pruned");
+        assert_eq!(page["events"][0]["incomplete"], true);
+        let seqs = || {
+            page["events"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|e| e["seq"].as_i64().unwrap())
+        };
+        keys.extend(seqs().rev());
+        if !page["older"].as_bool().unwrap() {
+            break;
+        }
+        page = read(json!({"cursor":cursor,"before":first}));
+    }
+    assert_eq!(keys, (1..=1200).rev().collect::<Vec<_>>());
+    insert(47);
+    assert_eq!(
+        read(json!({"cursor":cursor,"after":1200,"limit":10}))["last"],
+        1210
+    );
+    assert_eq!(read(json!({"cursor":cursor,"after":1210}))["first"], 1211);
+    raw.execute("DELETE FROM journal WHERE seq<=50", [])
+        .unwrap();
+    assert_eq!(
+        read(json!({"cursor":cursor,"before":55}))["truncated"],
+        true
+    );
+    raw.execute("UPDATE journal SET subject='restored' WHERE seq=1200", [])
+        .unwrap();
+    assert_eq!(read(json!({"cursor":cursor}))["reset"], true);
+    let next = read(json!({}))["cursor"].clone();
+    raw.execute("DELETE FROM journal", []).unwrap();
+    let pruned = read(json!({"cursor":next}));
+    assert_eq!(pruned["reset"], false);
+    assert_eq!(pruned["truncated"], true);
+    raw.execute("UPDATE journal_meta SET epoch='other'", [])
+        .unwrap();
+    assert_eq!(read(json!({"cursor":next}))["reset"], true);
+    for bad in [
+        json!({"limit":101}),
+        json!({"limit":0}),
+        json!({"after":2}),
+        json!({"after":2,"before":4,"cursor":next}),
+        json!({"space":"foo"}),
+    ] {
+        assert!(feed(&store, Some(&bad)).is_err());
+    }
+}
+
+#[test]
+fn r04_history_keeps_old_retries_and_separates_proof_from_delivery() {
+    let (_dir, store, raw) = fixture();
+    for i in 1..=23 {
+        raw.execute("INSERT INTO reviews (id,repo,number,head,url,title,state,seen_at,attempts,verdict) VALUES (?1,'A/repo',7,?1,'url','title','reviewed','2026-12-01',3,'approve')",[format!("head{i}")]).unwrap();
+    }
+    for (id, verdict, reaction) in [
+        ("a", "approved", "unavailable"),
+        ("b", "changes-requested", "done"),
+        ("c", "approved", "pending"),
+    ] {
+        raw.execute("INSERT INTO slack_reviews (thread,channel,root_ts,request_ts,repo,number,head,reviewer,own,baseline_review,created_at,result,reaction) VALUES (?1,'ch','ts',?1,'a/repo',7,'old','user',0,0,'2026-01-01',?2,?3)",params![id,json!({"verdict":verdict,"summary":"private"}).to_string(),reaction]).unwrap();
+    }
+    let mut page = reviews(&store, Some(&json!({"limit":5}))).unwrap();
+    let mut all = vec![];
+    loop {
+        assert_eq!(page["total"], 26);
+        all.extend(page["items"].as_array().unwrap().iter().cloned());
+        if page["next"].is_null() {
+            break;
+        }
+        page = reviews(&store, Some(&json!({"limit":5,"before":page["next"]}))).unwrap();
+    }
+    assert_eq!(all.len(), 26);
+    assert_eq!(all[0]["attempts"], 4);
+    assert_eq!(all.iter().filter(|row| row["approved"] == true).count(), 1);
+    assert_eq!(all[25]["delivery"], "unavailable");
+    assert_eq!(all[25]["approved"], true);
+    assert!(all[23]["verdict"].is_null());
+    assert!(!json!(all).to_string().contains("private"));
+}
+
+#[test]
+fn r02_links_outside_the_live_board_follow_tickets_and_orphans() {
+    let (_dir, store, raw) = fixture();
+    for (id, parent) in [("root", None), ("child", Some("root"))] {
+        raw.execute("INSERT INTO threads (id,project,slug,dir,task,state,created_by,created_at,updated_at,parent) VALUES (?1,'api',?1,'/tmp','read','working','owner','2026','2026',?2)",params![id,parent]).unwrap();
+    }
+    raw.execute("INSERT INTO journal (at,kind,thread,subject,text) VALUES ('2026','wake','child','w','test')",[]).unwrap();
+    let mission =
+        || feed(&store, Some(&json!({"threads":["child"]}))).unwrap()["links"]["child"].clone();
+    assert_eq!(mission()["id"], "thread:root");
+    raw.execute("INSERT INTO tickets (id,identifier,team,team_id,project,title,url,state,seen_updated_at,thread,created_at,updated_at) VALUES ('T','T-42','ABC','abc','api','Read','url','started','2026','root','2026','2026')",[]).unwrap();
+    assert_eq!(mission()["id"], "ticket:T");
+    raw.execute("UPDATE threads SET state='resolved' WHERE id='child'", [])
+        .unwrap();
+    let event = &feed(&store, None).unwrap()["events"][0];
+    assert_eq!(event["root"], "root");
+    assert_eq!(mission()["root"], "root");
+    assert_eq!(event["mission"], "ticket:T");
+    raw.execute("UPDATE threads SET state='working' WHERE id='child'", [])
+        .unwrap();
+    raw.execute("UPDATE threads SET state='resolved' WHERE id='root'", [])
+        .unwrap();
+    assert_eq!(mission()["id"], "thread:child");
+    raw.execute("UPDATE threads SET id='other' WHERE id='child'", [])
+        .unwrap();
+    assert_eq!(mission(), json!({"id":"thread:child","incomplete":true}));
+}
+
+#[cfg(target_os = "macos")]
+mod common;
+
+#[cfg(target_os = "macos")]
+#[test]
+fn r03_the_socket_and_herdr_read_the_same_decisions_and_work() {
+    use common::support::{Setup, call, run};
+    use fleet::board::json::feed_json;
+    use fleet::daemon::daemon::start_daemon;
+    use fleet::storage::db::{NewQuestion, QuestionFrom};
+    run(async {
+        let setup = Setup::new();
+        std::fs::create_dir_all(setup.data_dir()).unwrap();
+        let path = setup.data_dir().join("fleet.sqlite");
+        let store = Storage::open(&path).unwrap();
+        let raw = Connection::open(&path).unwrap();
+        for i in 0..30 {
+            let id = format!("t{i}");
+            let project = format!("p{}", i % 5);
+            raw.execute("INSERT INTO threads (id,project,slug,dir,task,state,created_by,created_at,updated_at) VALUES (?1,?2,?1,'/tmp','read','sleeping','owner','2026-01-01T00:00:00Z','2026-01-01T00:00:00Z')",params![id,project]).unwrap();
+            if i < 8 {
+                store
+                    .record_question(&NewQuestion {
+                        id: format!("q{i}"),
+                        from: QuestionFrom::Thread(id.clone()),
+                        project: Some(project),
+                        chain: id.clone(),
+                        digest: id,
+                        session_id: None,
+                        text: format!("Question {i}"),
+                        options: Vec::new(),
+                        created_at: "2026-01-01T00:00:00Z".into(),
+                    })
+                    .unwrap();
+            }
+        }
+        raw.execute("UPDATE threads SET parent='t10' WHERE id='t15'", [])
+            .unwrap();
+        raw.execute("UPDATE threads SET parent='t20' WHERE id='t25'", [])
+            .unwrap();
+        raw.execute("UPDATE threads SET state='resolved' WHERE id='t20'", [])
+            .unwrap();
+        raw.execute("INSERT INTO tickets (id,identifier,team,team_id,project,title,url,state,seen_updated_at,thread,created_at,updated_at) VALUES ('T','T-42','ABC','abc','p0','Read','url','started','2026','t10','2026','2026')", []).unwrap();
+        for id in ["t10", "t15", "t25"] {
+            raw.execute("INSERT INTO journal (at,kind,thread,subject,text) VALUES ('2026-12-12','wake',?1,'w','test')",[id]).unwrap();
+        }
+        drop(raw);
+        store.close().unwrap();
+        let daemon = start_daemon(setup.options()).await.unwrap();
+        let socket = &daemon.socket_path;
+        let desktop = call(socket, json!({"method":"desktop-snapshot"})).await;
+        assert_eq!(desktop["ok"], true, "{desktop}");
+        let board = call(socket, json!({"method":"board"})).await;
+        let cli = feed_json(Ok(board["result"].clone()), None);
+        let d = &desktop["result"]["desktop"];
+        assert_eq!(d["version"], 1);
+        assert!(board["result"].get("desktop").is_none());
+        assert_eq!(
+            desktop["result"]["needsYou"]["questions"]["items"]
+                .as_array()
+                .unwrap()
+                .len(),
+            8
+        );
+        let topics = cli["stages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .flat_map(|s| s["topics"].as_array().unwrap());
+        let keys = topics
+            .clone()
+            .map(|t| t["workId"].clone())
+            .collect::<Vec<_>>();
+        assert_eq!(
+            topics
+                .clone()
+                .map(|t| t["members"].as_array().unwrap().len())
+                .sum::<usize>(),
+            29
+        );
+        for id in ["t10", "t15", "t25"] {
+            let topic = topics
+                .clone()
+                .find(|t| {
+                    t["members"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .any(|m| m["id"] == id)
+                })
+                .unwrap();
+            assert_eq!(d["feed"]["links"][id]["id"], topic["workId"]);
+            assert_eq!(
+                topic["workId"],
+                if id == "t25" {
+                    "thread:t25"
+                } else {
+                    "ticket:T"
+                }
+            );
+        }
+        assert_eq!(
+            keys,
+            d["missions"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|m| m["id"].clone())
+                .collect::<Vec<_>>()
+        );
+        assert_eq!(d["moreLive"], cli["moreLive"]);
+        assert_eq!(d["agents"], cli["agents"]);
+        assert_eq!(d["requestsMore"], cli["reviewDetails"]["requestsMore"]);
+        for name in ["desktop-feed", "desktop-reviews"] {
+            let reply = call(socket, json!({"method":name})).await;
+            assert_eq!(reply["result"]["version"], 1, "{reply}");
+            assert_eq!(
+                call(socket, json!({"method":name,"params":{"limit":0}})).await["ok"],
+                false
+            );
+        }
+        daemon.stop().await.unwrap();
+    });
+}

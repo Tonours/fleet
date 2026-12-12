@@ -4023,6 +4023,9 @@ fn check_specialist_progress(state: &'static str) {
             .set_specialists(std::iter::empty::<(String, Vec<String>)>());
         let resumed = mission_action(&f, &l, "resume", "again", None).await;
         assert_eq!(resumed["outcome"], "recorded", "{resumed}");
+        let after_resume = f.ticket("uuid");
+        assert_eq!(after_resume.starts, 1);
+        assert_eq!(after_resume.thread, t.thread);
     })
 }
 

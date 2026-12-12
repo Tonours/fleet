@@ -100,7 +100,15 @@ impl Storage {
                 [channel],
                 |r| json_column(r, "prs"),
             )?;
-            Ok(rows.into_iter().flatten().collect())
+            let posted = query_all(
+                conn,
+                "SELECT lower(repo),number FROM review_requests
+                WHERE channel=? AND state='delivered' AND ts IS NOT NULL
+                AND json_extract(proposal,'$.audience.kind')='channel'",
+                [channel],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )?;
+            Ok(rows.into_iter().flatten().chain(posted).collect())
         })
     }
 

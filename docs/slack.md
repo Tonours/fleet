@@ -8,6 +8,8 @@ Outside the DM, mention `@fleet` in any channel: the chief reads the conversatio
 
 1. Create the app at [api.slack.com/apps](https://api.slack.com/apps): **Create New App**, **From a manifest**, in your workspace, with this manifest. A workspace that restricts apps may need an admin to approve it.
 
+   For the optional `review_request_channel` only, add `channels:read` for a public channel or `groups:read` for a private channel to the bot scopes below. Reinstall after changing scopes. DM requests need neither addition.
+
    ```yaml
    display_information:
      name: fleet
@@ -115,9 +117,26 @@ owner = "U01ABC"
 tech_pr_channel = "C01TECHPR"
 ```
 
-Fleet reads recent human messages in that channel, including colleagues' announcements and Slack-formatted GitHub links. The links it finds feed the board's *To announce* group ([Pull requests](board.md#pull-requests)) and the [PR recap](#pr-recap). Fleet posts there only for you, in an announcement's thread: the [fixed notice](#review-fixed-notice), and for a review you ask for (`fleet:review`, a mention, `fleet review` or [your :eyes:](#review-from-your-eyes-reaction)) its 👀 then verdict reactions and its verdict reply. `Started` and `Not started` go to your DM. Never a top-level message or a GitHub approval.
+Fleet reads recent human messages in that channel, including colleagues' announcements and Slack-formatted GitHub links. The links it finds feed the board's *To announce* group ([Pull requests](board.md#pull-requests)) and the [PR recap](#pr-recap). Fleet posts there only for you, in an announcement's thread: the [fixed notice](#review-fixed-notice), and for a review you ask for (`fleet:review`, a mention, `fleet review` or [your :eyes:](#review-from-your-eyes-reaction)) its 👀 then verdict reactions and its verdict reply. `Started` and `Not started` go to your DM. This setting alone never authorizes a top-level message or a GitHub approval.
 
 Discovery starts with the last 30 days (with a one-hour safety margin before source retention), saves its page cursor across restarts, then reads only new messages every two minutes. Backfill processes one page per minute and yields on Slack rate limits. Mappings for older announcements remain while a linked PR is still open. Editing an older announcement is not tracked. Missing `channels:history` (public channels), `groups:history` (private channels), or channel membership leaves discovery pending and logs the cause.
+
+## First review request
+
+For a private message, list the colleague in `[slack.users]` by GitHub login. For a channel, explicitly enable an owner-confirmed top-level post and invite the bot.
+
+```toml
+[slack]
+owner = "U01ABC"
+review_request_channel = "C01TEAM"
+
+[slack.users]
+lea = "U01LEA"
+```
+
+The [desktop confirmation](desktop.md#first-review-request) shows the workspace, destination and message. The owner and ambiguous mappings are excluded. Channel inspection needs `channels:read` for public channels or `groups:read` for private channels. Add that scope and reinstall the Slack app if necessary. Keep `users:read` and `im:write` for colleagues, `chat:write` for posting and the history scope for the chosen conversation. Missing identity, membership or a changed audience stops the send. Fleet never falls back to another channel.
+
+The bot posts once with an opaque marker. An unknown result has no automatic retry. History checks read at most three pages around dispatch, or the specified timestamp. A missing marker, a different sender or unavailable history leaves the result uncertain. Where the configured channel also matches `tech_pr_channel`, a delivered channel request counts as announced, including after withdrawal. DMs do not count. The scanner still uses human announcements for fixed-notice replies.
 
 ## Review from your eyes reaction
 

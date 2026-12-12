@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, useState } from 'react';
+import { ReviewRequest } from './ReviewRequest';
 import { read, useProofReceipts } from './useProofReceipts';
 import { cachePrefix, exchange, operationId, stamp } from './dialogue';
 import type { Scope } from './desktop';
@@ -373,6 +374,9 @@ export function ResultDialog({ scope, pr, close }: { scope: Scope; pr: Pull; clo
       )}
       {notice && <p role="status">{notice}</p>}
       {busy && <p role="status">Vérification en cours…</p>}
+      {scope.board.desktop.reviewRequest && !editor && !preview && !release && (
+        <ReviewRequest scope={scope} pr={pr} result={v} disabled={disabled} />
+      )}
       {pending.map((entry) => (
         <div key={entry.operation} className="result-actions">
           <span>

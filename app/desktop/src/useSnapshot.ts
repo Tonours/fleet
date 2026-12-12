@@ -119,7 +119,14 @@ export function useSnapshot() {
       privateDenied && board?.desktop
         ? {
             ...board,
-            desktop: { ...board.desktop, dialogue: false, decisions: false, planning: false, proofs: false },
+            desktop: {
+              ...board.desktop,
+              dialogue: false,
+              decisions: false,
+              planning: false,
+              proofs: false,
+              reviewRequest: false,
+            },
           }
         : board,
     error,

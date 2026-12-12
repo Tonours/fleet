@@ -149,6 +149,36 @@ fn an_announcement_hides_the_pr_whoever_posted_it_and_whatever_the_case() {
 }
 
 #[test]
+fn the_board_and_recap_count_only_confirmed_channel_requests_even_after_withdrawal() {
+    use fleet::daemon::pr_overview::{Announced, Group, classify};
+    let (storage, dir) = storage();
+    let db = rusqlite::Connection::open(dir.path().join("fleet.sqlite")).unwrap();
+    db.execute(
+        "INSERT INTO review_requests(repo,number,operation,preview,proposal,state,confirmed,channel)
+         VALUES('org/repo',7,'send','preview',?,'unknown',1,?)",
+        rusqlite::params![json!({"audience":{"kind":"channel"}}).to_string(), CHANNEL],
+    ).unwrap();
+    let pr = one(|_| {});
+    let before = storage.tech_pr_links(CHANNEL).unwrap();
+    assert!(recap::is_ready(&pr, &before));
+    assert_eq!(
+        classify(&pr, Announced::Known(&before), NOW).group,
+        Group::Announce
+    );
+    db.execute(
+        "UPDATE review_requests SET state='delivered', ts='123.000456', revoked=2",
+        [],
+    )
+    .unwrap();
+    let after = storage.tech_pr_links(CHANNEL).unwrap();
+    assert!(!recap::is_ready(&pr, &after));
+    assert_eq!(
+        classify(&pr, Announced::Known(&after), NOW).group,
+        Group::Waiting
+    );
+}
+
+#[test]
 fn a_pr_opened_over_30_days_ago_carries_the_history_note() {
     let created = |days: i64| {
         let at = iso_string(NOW - days * DAY);

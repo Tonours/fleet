@@ -11,6 +11,7 @@ pub mod intent;
 pub mod quiet;
 mod reaction;
 pub mod redact;
+pub(crate) mod review_request;
 mod reviews;
 pub(crate) use reviews::DIAGNOSTIC;
 mod router;

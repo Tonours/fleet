@@ -106,6 +106,22 @@ pub(super) fn decision_methods(
 }
 
 impl super::proofs::Proofs {
+    pub fn register_review(
+        self: &Rc<Self>,
+        methods: &mut Methods,
+        slack: Rc<Slot<super::slack::Slack>>,
+    ) {
+        let proofs = self.clone();
+        methods.insert(
+            "desktop-review".into(),
+            async_method(Access::OwnerTerminal, move |params, _| {
+                let proofs = proofs.clone();
+                let service = slack.get();
+                async move { proofs.review(service, params).await }
+            }),
+        );
+    }
+
     pub fn register(self: &Rc<Self>, methods: &mut Methods) {
         for (name, gate) in [
             ("desktop-proof", Access::OwnerTerminal),
@@ -453,6 +469,7 @@ pub(super) fn socket_methods(deps: MethodDeps<'_>) -> Methods {
         config.binaries.gh.clone(),
     ));
     proofs.register(&mut methods);
+    proofs.register_review(&mut methods, slack_slot.clone());
     for name in [
         "desktop-conversation",
         "desktop-message",

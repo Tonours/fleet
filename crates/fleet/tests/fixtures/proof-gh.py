@@ -25,8 +25,8 @@ if path == "graphql":
     assert body["variables"] == {"owner": "acme", "name": "app", "number": 7}
     if (root / "offline").exists():
         sys.exit(1)
-    send({"data": {"viewer": {"login": "owner"}, "repository": {
-        "visibility": "PRIVATE", "nameWithOwner": repo, "pullRequest": pull}}})
+    send({"data": {"viewer": {"login": "other" if (root / "viewer").exists() else "owner"}, "repository": {
+        "id": "repo-1", "visibility": "PUBLIC" if (root / "visibility").exists() else "PRIVATE", "nameWithOwner": repo, "pullRequest": pull}}})
 assert path.startswith("repos/acme/app/")
 path = path[len("repos/acme/app/"):]
 if path == "pulls/7":

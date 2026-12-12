@@ -21,6 +21,7 @@ const methods = [
   'plan',
   'proof',
   'proof-file',
+  'review',
 ];
 let pid = 42;
 const dir = mkdtempSync('/tmp/fleet-demo-');
@@ -66,6 +67,14 @@ await once(server, 'listening');
 console.log('Synthetic demo. Press Enter to disconnect, Enter again to restart. Close Fleet to exit.');
 const keys = createInterface({ input: process.stdin });
 keys.on('line', (line) => {
+  if (['lost', 'unknown', 'found', 'refused'].includes(line)) {
+    const flags = chat.proofs.sending;
+    flags.lost = line === 'lost';
+    flags.unknown = line === 'unknown';
+    flags.refused = line === 'refused';
+    console.log('Simulated review delivery', line);
+    return;
+  }
   if (line === 'push') {
     chat.proofs.push();
     console.log('Simulated push');

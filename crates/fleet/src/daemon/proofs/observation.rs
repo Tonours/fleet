@@ -93,6 +93,8 @@ impl Observation {
             || parent["state"] == "DISMISSED"
             || entry["state"] == "DISMISSED"
             || entry["state"] == "PENDING"
+            // Approval is recorded from latestOpinionatedReviews. Inline comments stay actionable.
+            || (review && entry["state"] == "APPROVED")
             || (author["__typename"] == "Bot" && !review && root.is_none())
         {
             return Some(());

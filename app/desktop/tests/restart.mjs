@@ -20,6 +20,33 @@ const env = { HOME: home, PATH: '/usr/bin:/bin', FLEET_CONFIG_DIR: config, FLEET
 mkdirSync(config);
 mkdirSync(config + '/agents');
 writeFileSync(config + '/agents/chief-of-staff.md', '---\nharness: { kind: claude }\n---\nAnswer briefly.\n');
+const github = home + '/test-gh';
+const pull = {
+  viewer: { login: 'owner' },
+  repository: {
+    nameWithOwner: 'demo/api',
+    visibility: 'PRIVATE',
+    pullRequest: {
+      number: 7,
+      headRefOid: 'a'.repeat(40),
+      baseRefOid: 'b'.repeat(40),
+      headRefName: 'topic',
+      state: 'OPEN',
+      body: 'Draft',
+      headRepository: { nameWithOwner: 'demo/api' },
+      author: { login: 'owner' },
+    },
+  },
+};
+writeFileSync(
+  github,
+  `#!/bin/sh
+[ "$1 $2" = "api graphql" ] || exit 1
+cat >/dev/null
+printf '%s\n' '${JSON.stringify({ data: pull })}'
+`,
+  { mode: 0o700 },
+);
 const model = home + '/test-chief';
 writeFileSync(
   model,
@@ -35,6 +62,7 @@ writeFileSync(
   config + '/fleet.toml',
   `timezone = "Europe/Paris"
 [binaries]
+gh = ${JSON.stringify(github)}
 node = ${JSON.stringify(process.execPath)}
 herdr = "/usr/bin/false"
 claude = ${JSON.stringify(model)}
@@ -102,6 +130,56 @@ async function exchange(restarted) {
       assert.equal((await rpc('hello')).methods[method], 'owner-terminal');
       const res = await rpc(method, { action: 'list', epoch });
       assert.equal(res.state, 'unconfigured');
+    }
+
+    const manifest = (await rpc('hello')).methods;
+    assert.equal(manifest['proof-report'], 'session');
+    for (const name of ['desktop-proof', 'desktop-proof-file'])
+      assert.equal(manifest[name], 'owner-terminal');
+    const proof = { repo: 'demo/api', number: 7, epoch };
+    const detail = await rpc('desktop-proof', { ...proof, action: 'detail' });
+    assert.equal(detail.state, 'ok');
+    if (!restarted) {
+      const images = ['before', 'after'].map((side) =>
+        readFileSync(new URL('./results/' + side + '.png', import.meta.url)).toString('base64'),
+      );
+      const save = await rpc('desktop-proof', {
+        ...proof,
+        action: 'record',
+        operation: 'r11',
+        seen: detail.seen,
+        head: detail.head,
+        images,
+        check: {
+          scenario: 'export',
+          kind: 'ui',
+          title: 'Export',
+          result: 'passed',
+          base: detail.base,
+          steps: 'Select',
+          data: 'Fixture',
+          before: 'Hidden',
+          after: 'Disabled',
+        },
+      });
+      assert.equal(save.state, 'recorded');
+    } else {
+      const receipt = await rpc('desktop-proof', { ...proof, action: 'operation', operation: 'r11' });
+      assert.equal(receipt.state, 'recorded');
+      const [item] = detail.current;
+      const file = await rpc('desktop-proof-file', {
+        ...proof,
+        action: 'file',
+        proof: item.id,
+        side: 'before',
+        offset: 0,
+        digest: item.images[0].digest,
+      });
+      assert.equal(
+        file.chunk,
+        readFileSync(new URL('./results/before.png', import.meta.url)).toString('base64'),
+      );
+      console.log('R11 observation and capture recovered over socket');
     }
 
     if (restarted === 'replay') return await decisions(rpc, epoch, true);
@@ -180,6 +258,8 @@ try {
   db.exec(`
     INSERT INTO threads (id,project,slug,dir,task,state,created_by,created_at,updated_at)
       VALUES ('t','api','read','/tmp','read','sleeping','owner','2026-01-01T00:00:00Z','2026-01-01T00:00:00Z');
+    INSERT INTO desktop_missions VALUES('proof','D-7','{"id":"proof","managed":true,"paused":false,"abandoned":false,"revision":0,"delivery":"observed"}','today');
+    INSERT INTO mission_prs VALUES('proof','t','https://github.com/demo/api/pull/7',7,'OPEN');
     WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<1200)
       INSERT INTO journal (at,kind,thread,subject,text) SELECT strftime('%Y-%m-%dT%H:%M:%fZ','now'),'wake','t',i,'Ready' FROM n;
     INSERT INTO reviews (id,repo,number,head,url,title,state,seen_at,attempts,verdict)

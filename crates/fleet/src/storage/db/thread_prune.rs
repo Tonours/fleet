@@ -30,6 +30,15 @@ pub(super) fn delete_thread_rows(
     value: &dyn ToSql,
 ) -> Res<(i64, i64, i64)> {
     let run = |sql: &str| -> Res<i64> { Ok(execute(conn, sql, [value])? as i64) };
+    // Both retention paths can remove source asks. General retention also
+    // expires answered asks on live threads. Keep only the terminal status.
+    execute(
+        conn,
+        "UPDATE proof_operations SET outcome='answered'
+         WHERE actor='owner' AND action='correct' AND outcome='recorded'
+           AND EXISTS (SELECT 1 FROM asks WHERE id=proof_operations.subject AND status='answered')",
+        [],
+    )?;
     let asks = run(&format!(
         "DELETE FROM asks WHERE id IN (SELECT ask FROM source_deliveries WHERE thread IN ({gone}))"
     ))?;

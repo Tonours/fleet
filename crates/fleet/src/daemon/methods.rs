@@ -105,6 +105,32 @@ pub(super) fn decision_methods(
     );
 }
 
+impl super::proofs::Proofs {
+    pub fn register(self: &Rc<Self>, methods: &mut Methods) {
+        for (name, gate) in [
+            ("desktop-proof", Access::OwnerTerminal),
+            ("desktop-proof-file", Access::OwnerTerminal),
+            ("proof-report", Access::Session),
+        ] {
+            let proofs = Rc::clone(self);
+            methods.insert(
+                name.into(),
+                async_method(gate, move |params, ctx| {
+                    let proofs = proofs.clone();
+                    async move {
+                        let session = if name == "proof-report" {
+                            Some(session_of(&(ctx.caller)())?)
+                        } else {
+                            None
+                        };
+                        proofs.call(name, session.as_deref(), params).await
+                    }
+                }),
+            );
+        }
+    }
+}
+
 /// Every socket method except `hello`, whose manifest lists these.
 pub(super) fn socket_methods(deps: MethodDeps<'_>) -> Methods {
     let MethodDeps {
@@ -420,6 +446,13 @@ pub(super) fn socket_methods(deps: MethodDeps<'_>) -> Methods {
         );
     }
     mission_methods(&mut methods, &linear_slot);
+    let proofs = Rc::new(super::proofs::Proofs::new(
+        storage.clone(),
+        threads.clone(),
+        asks.clone(),
+        config.binaries.gh.clone(),
+    ));
+    proofs.register(&mut methods);
     for name in [
         "desktop-conversation",
         "desktop-message",

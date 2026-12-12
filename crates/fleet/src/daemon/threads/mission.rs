@@ -8,7 +8,7 @@ pub(super) const MISSION_HELD: &str = "mission paused or waiting for approval";
 pub(super) const SUPERSEDED: &str = "mission start superseded or outside the approved plan";
 
 impl Threads {
-    pub(super) fn mission_held(&self, id: &str) -> Result<bool, StorageError> {
+    pub(crate) fn mission_held(&self, id: &str) -> Result<bool, StorageError> {
         if self.storage.mission_holds_thread(id)? {
             return Ok(true);
         }

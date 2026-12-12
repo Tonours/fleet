@@ -38,7 +38,7 @@ The daemon identifies the caller from its process, never from an argument. Anyth
 | Owner or the interlocutor's exchange pane | `review`, `thread prune`; `thread steer` also takes the chief's one-shot for your own Slack message, and the specialist or coordinator that controls the thread |
 | Owner or any open session | `react`, `topo`, `control`, `logs`, `metrics`, `day`, `schedule list`; the `board`, `series` and `timeline` methods behind them. An ended session or an unverified caller is refused. Sessions get the board view; opening an item (a question, a proposal or an unknown effect) goes through `item` and stays with the owner and the interlocutor. |
 | OS owner outside Fleet panes | `run`, `mode <name>`, `schedule edit`, `automation acknowledge`, `ahead list`, `ahead show`, `ahead cancel`, `ahead retry`, `ahead settle`, `ahead publish`; the independent `watchdog` process uses owner-only observation methods |
-| Sessions | `ask`, `answer`, `question`, `withdraw-question`, `note`, `answer-worker`, `propose`, `remember`, `ask thread`, `thread done` |
+| Sessions | `proof`, `ask`, `answer`, `question`, `withdraw-question`, `note`, `answer-worker`, `propose`, `remember`, `ask thread`, `thread done` |
 
 Details:
 
@@ -465,6 +465,27 @@ Asks another agent, which must be in the caller's `canAsk`. The asked agent runs
 ### fleet answer \<ask-id\> (--text \<text\> | --file \<path\>)
 
 Answers an ask. Only the first answer is recorded.
+
+### Report a check
+
+Run `fleet proof --json '<report>' [--before <png> --after <png>]` from a managed implementation or verification worker. Start with `{"action":"detail","repo":"org/project","number":42}`. If the link is still being observed, wait for the implementation PR and check again. Confirm the returned head matches the checkout you tested. Read again before each observation.
+
+For example, replace the placeholders below with the returned values and the actual result. Never report a planned test as passed.
+
+```json
+{
+  "action": "record", "repo": "org/project", "number": 42,
+  "epoch": "<epoch>", "head": "<tested SHA>", "seen": "<seen>",
+  "operation": "<unique key>",
+  "check": {
+    "scenario": "permissions", "title": "Contact export", "kind": "api",
+    "result": "passed", "steps": "Read the export permission",
+    "input": "read-only account", "output": "enabled=false"
+  }
+}
+```
+
+Keep a stable scenario key of up to 64 ASCII letters, digits, dots, underscores or hyphens. Record `passed` or `failed` for an actual test. For a UI comparison use `kind: ui`, the full tested merge-base SHA in `base`, identical fixture label in `data`, observations in `before` and `after` and both file flags. Each static PNG is limited to 300 KiB on disk, 4096 pixels per side and 32 MiB of decoded pixel data. For `blocked` or `untested`, supply a reason and steps without files. Keep the check within 16 KiB and the report without images within 32 KiB. After a lost reply read `action: operation` with the original epoch, repo, number and operation key. Only the owner terminal can share images or publish a section.
 
 ### Linked questions
 

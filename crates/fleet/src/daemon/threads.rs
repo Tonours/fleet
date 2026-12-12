@@ -2442,7 +2442,7 @@ impl Threads {
         (self.log)(line);
     }
 
-    fn halted(&self) -> bool {
+    pub(super) fn halted(&self) -> bool {
         self.stopped.get() || (self.stopping)()
     }
 

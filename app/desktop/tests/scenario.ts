@@ -237,6 +237,7 @@ type PrivateRequest = { [K in keyof API]?: API[K][0] };
 export function dialogue(now = Date.now()) {
   const decisions = decisionPeer();
   const planning = missionPeer();
+  const proofs = proofPeer();
   const turns: Turn[] = [];
   const archive: API['read'][1]['archive'] = [];
   const reads = new Map<string, number>([['feed', 1153]]);
@@ -245,6 +246,7 @@ export function dialogue(now = Date.now()) {
   const index = new Map<string, string>();
   function handle(q: PrivateRequest) {
     if (state.refuse) return 'refused';
+    if (q.proof || q['proof-file']) return proofs.handle(q);
     if (q.ticket || q.plan) return planning.handle(q.ticket ?? q.plan!);
     if (q.decision || q.answer) return decisions.handle(q);
     if (q.read) {
@@ -327,7 +329,7 @@ export function dialogue(now = Date.now()) {
     }
     return { version: 1, turn: turn ?? null };
   }
-  return { handle, decisions, planning, state, turns, reads, archive, watches };
+  return { handle, decisions, planning, proofs, state, turns, reads, archive, watches };
 }
 
 import type { Detail, Receipt, Prompt } from '../src/decisions';
@@ -447,6 +449,7 @@ function decisionPeer() {
   function adapt(board: Reading) {
     board.desktop.decisions = true;
     board.desktop.planning = true;
+    board.desktop.proofs = true;
     const answered = new Set([...receipts.values()].map((r) => r.id));
     const page = board.needsYou.questions;
     const ids =
@@ -635,6 +638,11 @@ function missionPeer() {
         observed && ticket.state === 'asking'
           ? { id: 'go', seen: 'go-1', text: 'Autoriser la préparation dans Contacts ?' }
           : undefined,
+      queued: ticket.state === 'started' ? ['Vérification'] : [],
+      prs:
+        ticket.state === 'started'
+          ? [{ url: 'https://github.com/atelier/portail/pull/42', number: 42, state: 'OPEN' }]
+          : [],
       workers:
         ticket.state === 'started'
           ? [
@@ -659,4 +667,200 @@ function missionPeer() {
     };
   }
   return { handle, flags };
+}
+
+// Captures from two commits in an isolated example, with the same input.
+// This peer deliberately has no GitHub connection.
+import { readFileSync } from 'node:fs';
+import type { Proof } from '../src/proofs';
+function proofPeer() {
+  const file = (name: string) => readFileSync(new URL('./results/' + name, import.meta.url));
+  const [before, after] = JSON.parse(file('captures.json').toString());
+  let head: string = after.head;
+  const stamp = () => new Date().toISOString();
+  const flags = {
+    rejectedPatch: false,
+    failRefresh: false,
+    offline: false,
+    partial: false,
+    lost: false,
+    corrupt: false,
+    posts: 0,
+    correct: 0,
+    shared: 0,
+    conflict: false,
+  };
+  let publication: { operation: string; head: string; state: string } | undefined;
+  const receipts = new Map<string, object>();
+  const history: Proof[] = [];
+  let current: Proof[] = [
+    {
+      id: 1,
+      head,
+      role: 'verification',
+      at: stamp(),
+      images: [before, after],
+      check: {
+        scenario: 'export',
+        kind: 'ui',
+        title: 'Exporter un contact sans permission',
+        result: 'passed',
+        before: 'Action absente du menu.',
+        after: 'Exporter reste visible et désactivé.',
+        data: 'Lina Morel · Atelier Vert',
+        steps: 'Ouvrir Contacts avec un compte en lecture seule.',
+        base: before.head,
+      },
+    },
+    {
+      id: 2,
+      head,
+      role: 'implementation',
+      at: stamp(),
+      check: {
+        scenario: 'api',
+        kind: 'api',
+        title: 'Droits renvoyés par l’API',
+        result: 'passed',
+        input: JSON.stringify(after.input, null, 2),
+        output: JSON.stringify(after.output, null, 2),
+        steps: 'Charger les permissions du contact.',
+      },
+    },
+    {
+      id: 3,
+      head,
+      role: 'verification',
+      at: stamp(),
+      check: {
+        scenario: 'mobile',
+        kind: 'ui',
+        title: 'Navigation sur mobile',
+        result: 'blocked',
+        reason: 'Aucun appareil tactile disponible.',
+        steps: 'Sur mobile, ouvrir Contacts et toucher le menu du contact.',
+      },
+    },
+  ];
+  let count = 3;
+  const seen = () => head + '-' + count + '-' + flags.shared;
+  function push() {
+    history.unshift(...current);
+    current = [];
+    head = 'c'.repeat(40);
+  }
+  function handle(query: PrivateRequest) {
+    const base = { version: 1, state: 'ok', visibility: 'PRIVATE', head, seen: seen() };
+    const q = query.proof;
+    const image = query['proof-file'];
+    if (image) {
+      const side = image.side === 'before' ? before : after;
+      const bytes = file(image.side + '.png');
+      return {
+        ...base,
+        ...image,
+        bytes: side.bytes,
+        chunk: flags.corrupt
+          ? Buffer.from(bytes.map((v, i) => (i === image.offset ? v ^ 1 : v)))
+              .subarray(image.offset, image.offset + 48 * 1024)
+              .toString('base64')
+          : bytes.subarray(image.offset, image.offset + 48 * 1024).toString('base64'),
+      };
+    }
+    if (!q || q.number !== 42) return { ...base, state: 'unlinked' };
+    if (q.action === 'detail' && flags.failRefresh) return 'timeout';
+    if (q.action === 'detail' && flags.offline) return { ...base, state: 'unavailable' };
+    if (q.action === 'detail')
+      return {
+        ...base,
+        base: before.head,
+        current,
+        history,
+        more: false,
+        repeat: history
+          .filter(
+            (p, i) =>
+              history.findIndex((x) => x.check.scenario === p.check.scenario) === i &&
+              !current.some((x) => x.check.scenario === p.check.scenario),
+          )
+          .map((p) => p.check),
+        canCorrect: true,
+        publication,
+      };
+    const op = q.operation ?? '';
+    if (publication?.operation === op && publication.state === 'unknown') {
+      if (q.action === 'operation')
+        return { ...base, state: 'notObserved', operation: op, preview: 'release' };
+      if (q.action === 'release' && q.preview === 'release') {
+        publication.state = 'released';
+        return { ...base, state: 'released', operation: op };
+      }
+    }
+    if (receipts.has(op)) return receipts.get(op);
+    if (q.action === 'operation') return { ...base, state: 'absent' };
+    if (q.head !== head || q.seen !== seen()) return { ...base, state: 'changed' };
+    if (q.action === 'preview' || q.action === 'prepare') {
+      if (flags.conflict) return { ...base, state: 'conflict' };
+      return {
+        ...base,
+        state: 'prepared',
+        preview: 'preview:' + seen(),
+        reference: 'refs/heads/fleet-evidence/42/demo',
+        markdown:
+          '## Vérifications\n\nRévision ' +
+          head +
+          '\n\n' +
+          current
+            .map(
+              (p) =>
+                '### ' +
+                p.check.title +
+                '\n' +
+                (p.check.before ? 'Avant · ' + p.check.before + '\n' : '') +
+                (p.check.after ?? p.check.output ?? p.check.reason) +
+                '\n' +
+                (p.check.kind === 'ui' && !p.shared
+                  ? 'Captures indisponibles pour les lecteurs de la PR.'
+                  : ''),
+            )
+            .join('\n\n'),
+      };
+    }
+    if (q.action === 'record' && q.check) {
+      const prior = current.find((p) => p.check.scenario === q.check!.scenario);
+      if (prior) history.unshift(prior);
+      current = current.filter((p) => p !== prior);
+      current.push({ id: ++count, head, check: q.check, at: stamp(), role: 'owner' });
+    }
+    if (q.action === 'correct') flags.correct++;
+    if (q.action === 'publish') {
+      flags.posts++;
+      if (flags.rejectedPatch) {
+        publication = { operation: op, state: 'unknown', head };
+        return { ...base, ...publication, action: 'publish' };
+      }
+      publication = undefined;
+    }
+    if (q.action === 'share') {
+      flags.shared++;
+      const proof = current.find((p) => p.id === q.proof)!;
+      proof.upload = op;
+      if (!flags.partial) proof.shared = 'a'.repeat(40);
+    }
+    const result = {
+      ...base,
+      state: q.action === 'record' ? 'recorded' : q.action === 'correct' ? 'waiting' : 'verified',
+      action: q.action,
+      at: stamp(),
+      operation: op,
+    };
+    if (flags.partial && q.action === 'share') result.state = 'unknown';
+    receipts.set(op, result);
+    if (flags.lost) {
+      flags.lost = false;
+      return 'timeout';
+    }
+    return result;
+  }
+  return { handle, flags, push };
 }

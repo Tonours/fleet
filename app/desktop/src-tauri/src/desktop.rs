@@ -11,6 +11,8 @@ pub struct Desktop {
     pub decisions: bool,
     #[serde(default)]
     pub planning: bool,
+    #[serde(default)]
+    pub proofs: bool,
     pub version: u32,
     pub feed: Feed,
     pub history: History,

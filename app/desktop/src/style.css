@@ -169,3 +169,21 @@ main:has(.workspace) { padding-top: .65rem; scrollbar-gutter: stable both-edges 
 .planning .line { flex-wrap: wrap }
 .planning summary { cursor: pointer; font-weight: 550; margin-block: 1rem }
 .planning small { color: var(--muted) }
+
+.workspace dialog.results { width: min(94vw, 55rem); overflow-wrap: anywhere; scroll-padding: 1.5rem }
+.results h1:focus { outline: none }
+.results > small { display: block; margin-bottom: 1.2rem }
+.results .proof-title, .results .result-actions { display: flex; flex-wrap: wrap; align-items: baseline; gap: .6rem }
+.results .proof-title { justify-content: space-between; font-size: .92rem }
+.results .pass { color: light-dark(#24653f, #83dba9) }
+.results .comparison { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,17rem),1fr)); gap: .85rem; margin-block: .9rem }
+.results figure { margin: 0; min-width: 0 }
+.results figcaption { color: var(--muted); font-size: .88rem; font-weight: 560; margin-bottom: .35rem }
+.results img { display: block; width: 100%; height: auto; border: 1px solid var(--line); border-radius: .4rem }
+.results pre { background: var(--soft); border-radius: .45rem; padding: .8rem; font-size: .88rem; white-space: pre-wrap; overflow-wrap: anywhere; margin: .4rem 0 }
+.results .result-actions { margin: .8rem 0; gap: .55rem }
+.results .result-actions button, .workspace .result-link { border: 1px solid var(--line); border-radius: .48rem; padding: .4rem .8rem; text-wrap: balance }
+.results .result-actions button:last-child { background: var(--ink); color: var(--bg) }
+.results label :is(input:not([type=checkbox]),select) { display: block; width: 100%; color: var(--ink); background: var(--bg); padding: .5rem; border: 1px solid var(--line); border-radius: 6px; margin-top: .5rem; font: inherit }
+.results > [role=status] { background: var(--bg); padding: .6rem 0; color: var(--accent) }
+.results fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }

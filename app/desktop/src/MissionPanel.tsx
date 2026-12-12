@@ -67,7 +67,8 @@ function Proposal({ plan: p }: { plan: Plan }) {
 }
 
 type Decide = (id: string) => void;
-function Work({ view, decide }: { view: View; decide?: Decide }) {
+type Inspect = { inspect?: import('./proofs').ReviewResult };
+function Work({ view, decide, inspect }: { view: View; decide?: Decide } & Inspect) {
   const prs = new Map((view.prs ?? []).map((pr) => [pr.url, pr]));
   for (const w of view.workers ?? []) if (w.pr) prs.set(w.pr.url, w.pr);
   return (
@@ -92,6 +93,14 @@ function Work({ view, decide }: { view: View; decide?: Decide }) {
       {[...prs.values()].map((pr) => (
         <p key={pr.url}>
           #{pr.number} · {pr.state} · {pr.url}
+          {inspect && /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+$/.test(pr.url) && (
+            <button
+              className="result-link"
+              onClick={() => inspect({ repo: pr.url.split('/').slice(3, 5).join('/'), number: pr.number })}
+            >
+              Voir le résultat
+            </button>
+          )}
         </p>
       ))}
     </>
@@ -118,7 +127,7 @@ function IdeaPreview({ idea, team }: { idea: Idea; team?: Team }) {
   );
 }
 
-export function Planning({ scope, decide }: { scope: Scope; decide?: Decide }) {
+export function Planning({ scope, decide, inspect }: { scope: Scope; decide?: Decide } & Inspect) {
   const prefix = cachePrefix(scope) + 'mission:';
   const epoch = scope.board.desktop.feed.cursor.epoch;
   const receipt = prefix + 'pending';
@@ -612,7 +621,7 @@ export function Planning({ scope, decide }: { scope: Scope; decide?: Decide }) {
                   </small>
                 </>
               )}
-              <Work view={view} decide={decide} />
+              <Work view={view} decide={decide} inspect={inspect} />
               {!!view.history?.length && (
                 <details>
                   <summary>Versions précédentes</summary>

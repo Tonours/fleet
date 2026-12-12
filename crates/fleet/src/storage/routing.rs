@@ -423,17 +423,50 @@ impl Storage {
         recipients: &[String],
         direct: Option<&str>,
     ) -> Result<bool, StorageError> {
-        self.with("record source event", |conn| transaction(conn, true, || {
-            let inserted = execute(conn,
-                "INSERT OR IGNORE INTO source_events (id, source, source_key, generation, text, mode, state, policy_version, created_at, decision) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                params![event.id,event.source,event.key,event.generation,event.text,event.mode,event.state,event.policy_version,event.created_at,event.decision])? > 0;
-            if !inserted { return Ok(false); }
-            journal::journal_source(conn, event)?;
-            for thread in recipients {
-                Self::source_delivery(conn, event, thread, direct)?;
-            }
-            Ok(true)
-        }))
+        self.with("record source event", |conn| {
+            transaction(conn, true, || {
+                Self::insert_event(conn, event, recipients, direct)
+            })
+        })
+    }
+
+    pub(crate) fn record_steer_in(&self, event: &SourceEvent) -> Result<(), StorageError> {
+        self.with("record correction", |conn| {
+            Self::insert_event(conn, event, std::slice::from_ref(&event.key), Some("owner"))?;
+            Ok(())
+        })
+    }
+
+    fn insert_event(
+        conn: &Connection,
+        event: &SourceEvent,
+        recipients: &[String],
+        direct: Option<&str>,
+    ) -> Res<bool> {
+        let inserted = execute(
+            conn,
+            "INSERT OR IGNORE INTO source_events (id, source, source_key, generation, text, mode, state, policy_version, created_at, decision) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            params![
+                event.id,
+                event.source,
+                event.key,
+                event.generation,
+                event.text,
+                event.mode,
+                event.state,
+                event.policy_version,
+                event.created_at,
+                event.decision
+            ],
+        )? > 0;
+        if !inserted {
+            return Ok(false);
+        }
+        journal::journal_source(conn, event)?;
+        for thread in recipients {
+            Self::source_delivery(conn, event, thread, direct)?;
+        }
+        Ok(true)
     }
 
     fn source_delivery(

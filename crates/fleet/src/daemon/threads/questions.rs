@@ -174,7 +174,7 @@ impl Threads {
     }
 
     pub(super) async fn type_ask(self: &Rc<Self>, ask: &AskRecord, id: &str) -> CallResult<bool> {
-        if self.storage.paused()? {
+        if self.mission_held(id)? || self.storage.paused()? {
             return Ok(false);
         }
         let Some(thread) = self.storage.thread(id)?.filter(|thread| {
@@ -226,7 +226,8 @@ impl Threads {
             if let Some(busy) = busy {
                 return Ok(Some(Err(busy)));
             }
-            if self.storage.paused()?
+            if self.mission_held(id)?
+                || self.storage.paused()?
                 || !self.storage.thread(id)?.is_some_and(|current| {
                     current.session_id.as_deref() == Some(&session.id)
                         && matches!(current.state, ThreadState::Working | ThreadState::Blocked)

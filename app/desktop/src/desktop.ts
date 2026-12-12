@@ -106,6 +106,7 @@ export interface Desktop {
   dialogue?: boolean;
   decisions?: boolean;
   planning?: boolean;
+  proofs?: boolean;
   version: 1;
   feed: FeedPage;
   history: HistoryPage;

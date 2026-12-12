@@ -19,22 +19,50 @@ impl Threads {
             if self.quiet(&thread)? {
                 continue;
             }
-            self.held(&thread.id, async {
-                let branch = self.follow_branch(&thread, &recorded, gh).await?;
-                if super::super::gh::paused() {
-                    return Ok(());
-                }
-                self.read_pr(&thread, &branch, gh).await?;
-                if !self.pr_errors.borrow().contains_key(&thread.id) {
-                    self.pr_reads
-                        .borrow_mut()
-                        .insert(thread.id.clone(), now_ms());
-                }
-                Ok::<(), CallError>(())
-            })
-            .await?;
+            self.refresh_pull(&thread, &recorded, gh).await?;
         }
         Ok(())
+    }
+
+    pub(crate) async fn refresh_proof_link(
+        self: &Rc<Self>,
+        thread: &ThreadRecord,
+    ) -> CallResult<bool> {
+        if self.halted()
+            || self.storage.paused()?
+            || self.mission_held(&thread.id)?
+            || super::super::gh::paused()
+            || self.inflight.borrow().contains(&thread.id)
+        {
+            return Ok(false);
+        }
+        let (Some(branch), Some(gh)) = (&thread.branch, &self.gh) else {
+            return Ok(false);
+        };
+        self.refresh_pull(thread, branch, gh).await?;
+        Ok(true)
+    }
+
+    async fn refresh_pull(
+        self: &Rc<Self>,
+        thread: &ThreadRecord,
+        recorded: &str,
+        gh: &str,
+    ) -> CallResult<()> {
+        self.held(&thread.id, async {
+            let branch = self.follow_branch(thread, recorded, gh).await?;
+            if super::super::gh::paused() {
+                return Ok(());
+            }
+            self.read_pr(thread, &branch, gh).await?;
+            if !self.pr_errors.borrow().contains_key(&thread.id) {
+                self.pr_reads
+                    .borrow_mut()
+                    .insert(thread.id.clone(), now_ms());
+            }
+            Ok::<(), CallError>(())
+        })
+        .await
     }
 
     fn quiet(&self, thread: &ThreadRecord) -> CallResult<bool> {

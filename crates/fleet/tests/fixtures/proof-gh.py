@@ -1,0 +1,76 @@
+#!/usr/bin/env python3
+"""Offline Git data and PR fixture. Every file lives in this test's tempdir."""
+import base64
+import hashlib
+import json
+import sys
+from pathlib import Path
+
+root = Path(__file__).parent
+repo = "Acme/App"
+pull = json.loads((root / "pull").read_text())
+call, path = sys.argv[1:3]
+body = json.load(sys.stdin) if "--input" in sys.argv else {}
+with (root / "calls").open("a") as calls:
+    print(*sys.argv[1:3], file=calls)
+
+def send(data):
+    print(json.dumps(data))
+    sys.exit(0)
+
+if call == "pr":
+    send([pull] if pull["headRefName"] in sys.argv else [])
+assert call == "api"
+if path == "graphql":
+    assert body["variables"] == {"owner": "acme", "name": "app", "number": 7}
+    if (root / "offline").exists():
+        sys.exit(1)
+    send({"data": {"viewer": {"login": "owner"}, "repository": {
+        "visibility": "PRIVATE", "nameWithOwner": repo, "pullRequest": pull}}})
+assert path.startswith("repos/acme/app/")
+path = path[len("repos/acme/app/"):]
+if path == "pulls/7":
+    assert sys.argv[4] == "PATCH"
+    if (root / "reject").exists():
+        sys.exit(1)
+    pull["body"] = body["body"]
+    (root / "pull").write_text(json.dumps(pull))
+    if (root / "lose").exists():
+        (root / "offline").touch()
+        sys.exit(1)
+    send(pull)
+if path in ("git/blobs", "git/trees", "git/commits"):
+    if (root / "interrupt").exists():
+        sys.exit(1)
+    data = json.dumps(body)
+    sha = hashlib.sha1(data.encode()).hexdigest()
+    (root / sha).write_text(data)
+    send({"sha": sha})
+if path.startswith("git/matching-refs/"):
+    name = "refs/" + path[len("git/matching-refs/"):]
+    send([{"ref": name}] if (root / name).exists() else [])
+if path == "git/refs":
+    ref = root / body["ref"]
+    ref.parent.mkdir(parents=True, exist_ok=True)
+    with ref.open("x") as f:
+        f.write(body["sha"])
+    if (root / "lose").exists():
+        (root / "offline").touch()
+        sys.exit(1)
+    send(body)
+if path.startswith("git/ref/"):
+    if (root / "offline").exists():
+        sys.exit(1)
+    name = "refs/" + path[len("git/ref/"):]
+    send({"ref": name, "object": {"sha": (root / name).read_text()}})
+if path.startswith("contents/"):
+    name, commit = path[len("contents/"):].split("?ref=")
+    tree = json.loads((root / commit).read_text())["tree"]
+    entries = json.loads((root / tree).read_text())["tree"]
+    blob = next(e["sha"] for e in entries if e["path"] == name)
+    value = json.loads((root / blob).read_text())["content"]
+    if (root / "corrupt").exists():
+        value = "YQ=="
+    send({"type": "file", "encoding": "base64",
+          "content": base64.encodebytes(base64.b64decode(value)).decode()})
+raise ValueError(path)

@@ -1,0 +1,729 @@
+//! The managed mission harness launches real threads with simulated panes.
+//! Only the GitHub process and caller identity are substituted here.
+use super::*;
+use fleet::config::schema::FleetSpec;
+use fleet::daemon::asks::{AsksOptions, create_asks};
+use fleet::daemon::proofs::Proofs;
+use fleet::daemon::socket::{Access, Methods, SocketServerOptions, create_socket_server};
+use fleet::peer::caller::Caller;
+
+const CAPTURES: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../app/desktop/tests/results"
+);
+fn service(f: &Fake, e: &Env) -> Rc<Proofs> {
+    let asks = create_asks(AsksOptions::new(
+        e.storage.clone(),
+        FleetSpec {
+            timezone: "UTC".into(),
+            agents: vec![],
+            projects: vec![].into(),
+        },
+    ));
+    Rc::new(Proofs::new(
+        e.storage.clone(),
+        e.threads.clone(),
+        asks,
+        Some(f.bin.join("gh").to_string_lossy().into()),
+    ))
+}
+fn data() -> Value {
+    serde_json::from_slice(&fs::read(format!("{CAPTURES}/captures.json")).unwrap()).unwrap()
+}
+fn read(f: &Fake) -> Value {
+    serde_json::from_slice(&fs::read(f.bin.join("pull")).unwrap()).unwrap()
+}
+fn write(f: &Fake, p: &Value) {
+    fs::write(f.bin.join("pull"), p.to_string()).unwrap()
+}
+fn calls(f: &Fake, path: &str) -> usize {
+    fs::read_to_string(f.bin.join("calls"))
+        .unwrap()
+        .lines()
+        .filter(|l| l.ends_with(path))
+        .count()
+}
+
+async fn setup() -> (Fake, Rc<Linear>, Env, Rc<Proofs>) {
+    let (f, l, e, params) = managed(false, None).await;
+    let worker = e
+        .threads
+        .start(&as_session("s1"), Some(&params))
+        .await
+        .unwrap();
+    assert!(e.thread(&worker.thread).task.contains("fleet proof --json"));
+    let mut verify = params.clone();
+    verify["branch"] = json!("test/eng-1-verify");
+    verify["slug"] = json!("checks");
+    let other = e
+        .threads
+        .start(&as_session("s1"), Some(&verify))
+        .await
+        .unwrap();
+    assert!(e.thread(&other.thread).task.contains("fleet proof --json"));
+    let captures = data();
+    write(
+        &f,
+        &json!({
+            "number":7,"url":"https://github.com/Acme/App/pull/7","state":"OPEN",
+            "author":{"login":"owner"},"isCrossRepository":false,"reviewDecision":null,
+            "isDraft":false,"statusCheckRollup":[],"reviews":[],
+            "headRepository":{"nameWithOwner":"Acme/App"},"headRefName":params["branch"],
+            "headRefOid":captures[1]["head"],"baseRefOid":captures[0]["head"],
+            "body":"Human intro\r\n"
+        }),
+    );
+    write_script(&f.bin.join("gh"), include_str!("../fixtures/proof-gh.py"));
+    let api = service(&f, &e);
+    (f, l, e, api)
+}
+
+fn request(action: &str) -> Value {
+    json!({"action":action,"repo":"Acme/App","number":7})
+}
+async fn owner_call(f: &Fake, api: &Rc<Proofs>, mut req: Value) -> Value {
+    req["epoch"] = json!(f.storage.journal_epoch().unwrap());
+    let method = if req["action"] == "file" {
+        "desktop-proof-file"
+    } else {
+        "desktop-proof"
+    };
+    api.call(method, None, Some(req)).await.unwrap()
+}
+async fn detail(f: &Fake, api: &Rc<Proofs>) -> Value {
+    let v = owner_call(f, api, request("detail")).await;
+    assert_eq!(v["state"], "ok", "{v}");
+    v
+}
+fn action(v: &Value, name: &str, key: &str) -> Value {
+    let mut req = request(name);
+    req["operation"] = json!(key);
+    for field in ["head", "seen", "epoch"] {
+        if !v[field].is_null() {
+            req[field] = v[field].clone()
+        }
+    }
+    req
+}
+
+// Exercise the shipping command parser and PNG reader. The isolated socket
+// assigns the harness session in place of the macOS caller scan.
+async fn cli(api: &Rc<Proofs>, session: &str, q: Value, pair: bool) -> Value {
+    let dir = temp_dir();
+    let socket = dir.path().join("fleet.sock");
+    let mut methods = Methods::new();
+    api.register(&mut methods);
+    assert_eq!(methods["proof-report"].access, Access::Session);
+    let simulated = session.to_owned();
+    let server = create_socket_server(
+        methods,
+        SocketServerOptions::new(
+            Rc::new(move |_| {
+                Ok(Caller::Session {
+                    session_id: simulated.clone(),
+                })
+            }),
+            Rc::new(|err| panic!("{err}")),
+        ),
+    );
+    server.listen(&socket).unwrap();
+    let id = session.to_string();
+    let cli = tokio::task::spawn_blocking(move || {
+        struct Capture(String);
+        impl fleet::cli::run::Output for Capture {
+            fn stdout(&mut self, s: &str) {
+                self.0.push_str(s)
+            }
+            fn stderr(&mut self, s: &str) {
+                panic!("proof CLI: {s}")
+            }
+        }
+        let mut args = vec!["proof".to_string(), "--json".into(), q.to_string()];
+        if pair {
+            for side in ["before", "after"] {
+                args.extend([format!("--{side}"), format!("{CAPTURES}/{side}.png")]);
+            }
+        }
+        let mut output = Capture(String::new());
+        let code = fleet::cli::run::run(
+            &args,
+            &|key| match key {
+                "FLEET_SOCKET" => Some(socket.display().to_string()),
+                "FLEET_SESSION_ID" => Some(id.clone()),
+                _ => None,
+            },
+            &mut output,
+        );
+        assert_eq!(code, 0);
+        serde_json::from_str::<Value>(&output.0).unwrap()
+    });
+    let result = cli.await.unwrap();
+    server.stop().await;
+    result
+}
+async fn report_ui(api: &Rc<Proofs>, key: &str) -> Value {
+    let v = cli(api, "s3", request("detail"), false).await;
+    assert_eq!(v["state"], "ok", "{v}");
+    let mut q = action(&v, "record", key);
+    q["check"] = json!({"scenario":"contacts","title":"Export des contacts","base":data()[0]["head"],"kind":"ui","result":"passed",
+        "steps":"Ouvrir Contacts","data":"Lina Morel sans permission","before":"Action absente","after":"Exporter désactivé"});
+    cli(api, "s3", q, true).await
+}
+
+#[test]
+fn managed_checks_start_before_the_poll_and_keep_the_actual_head_and_provenance() {
+    run(async {
+        let (f, _l, e, api) = setup().await;
+        assert_eq!(
+            owner_call(&f, &api, request("detail")).await["state"],
+            "unlinked"
+        );
+        assert!(
+            api.call("proof-report", Some("s1"), Some(request("detail")))
+                .await
+                .is_err()
+        );
+        assert_eq!(report_ui(&api, "ui").await["state"], "recorded");
+        let v = detail(&f, &api).await;
+        assert!(!v.to_string().contains("iVBOR"));
+        let p = &v["current"][0];
+        assert_eq!(p["role"], "verification");
+        let mut file = request("file");
+        file["proof"] = p["id"].clone();
+        file["side"] = json!("before");
+        file["offset"] = json!(0);
+        file["digest"] = data()[0]["digest"].clone();
+        let image = owner_call(&f, &api, file.clone()).await;
+        assert_eq!(image["bytes"], data()[0]["bytes"]);
+        file["digest"] = data()[1]["digest"].clone();
+        assert_eq!(owner_call(&f, &api, file).await["state"], "absent");
+        let v = cli(&api, "s2", request("detail"), false).await;
+        let mut q = action(&v, "record", "api");
+        q["check"] = json!({"scenario":"permissions","title":"API","kind":"api","result":"passed","steps":"Lire la permission",
+              "input":data()[1]["input"].to_string(),"output":data()[1]["output"].to_string()});
+        assert_eq!(cli(&api, "s2", q.clone(), false).await["state"], "recorded");
+        let latest = cli(&api, "s2", request("detail"), false).await;
+        let mut blocked = action(&latest, "record", "offline");
+        blocked["check"] = json!({"scenario":"offline","title":"Sans réseau","kind":"ui","result":"blocked","reason":"Navigateur indisponible","steps":"Couper le réseau"});
+        cli(&api, "s2", blocked, false).await;
+        let v = detail(&f, &api).await;
+        assert_eq!(v["current"].as_array().unwrap().len(), 3);
+        let mut manual = action(&v, "record", "owned");
+        manual["check"] = json!({"scenario":"offline","kind":"manual","result":"failed","title":"Sans réseau","steps":"Couper le réseau","after":"La page a disparu"});
+        assert_eq!(owner_call(&f, &api, manual).await["state"], "recorded");
+        let v = detail(&f, &api).await;
+        assert_eq!(v["current"][1]["role"], "owner");
+        assert_eq!(v["history"][0]["role"], "implementation");
+        let mut pr = read(&f);
+        pr["baseRefOid"] = json!("a".repeat(40));
+        write(&f, &pr);
+        assert_eq!(detail(&f, &api).await["seen"], v["seen"]);
+        let v_a = v["current"].clone();
+        pr["headRefOid"] = json!("b".repeat(40));
+        write(&f, &pr);
+        let v = detail(&f, &api).await;
+        assert_eq!(v["current"], json!([]));
+        assert_eq!(v["repeat"].as_array().unwrap().len(), 3);
+        assert_eq!(v["history"][0]["head"], data()[1]["head"]);
+        assert_eq!(cli(&api, "s2", q.clone(), false).await["state"], "recorded");
+        q["operation"] = json!("late");
+        assert_eq!(cli(&api, "s2", q, false).await["state"], "changed");
+        assert_eq!(detail(&f, &service(&f, &e)).await["current"], json!([]));
+        // A -> B -> A cannot require a check that is already current on A.
+        let mut again = action(&v, "record", "second");
+        again["check"] = json!({"scenario":"offline","kind":"manual","result":"passed","title":"Sans réseau","steps":"Déconnecter","after":"Résultat sur B"});
+        assert_eq!(owner_call(&f, &api, again).await["state"], "recorded");
+        assert_eq!(
+            detail(&f, &api).await["repeat"].as_array().unwrap().len(),
+            2
+        );
+        pr["headRefOid"] = data()[1]["head"].clone();
+        write(&f, &pr);
+        let back = detail(&f, &api).await;
+        assert_eq!(back["current"], v_a);
+        assert_eq!(back["repeat"], json!([]));
+    })
+}
+async fn upload(f: &Fake, api: &Rc<Proofs>, v: &Value, key: &str) -> (String, Value) {
+    let mut req = action(v, "prepare", key);
+    req["proof"] = v["current"][0]["id"].clone();
+    let preview = owner_call(f, api, req.clone()).await;
+    assert_eq!(preview["state"], "prepared", "{preview}");
+    req["action"] = json!("share");
+    req["preview"] = preview["preview"].clone();
+    let result = owner_call(f, api, req).await;
+    (preview["reference"].as_str().unwrap().into(), result)
+}
+
+#[test]
+fn separate_evidence_refs_reconcile_and_publishing_preserves_human_text() {
+    run(async {
+        let (f, l, e, api) = setup().await;
+        report_ui(&api, "first").await;
+        let v = detail(&f, &api).await;
+        let preview = owner_call(&f, &api, action(&v, "preview", "local")).await;
+        assert!(
+            preview["markdown"]
+                .as_str()
+                .unwrap()
+                .contains("Captures indisponibles")
+        );
+        fs::write(f.bin.join("lose"), "").unwrap();
+        let (reference, result) = upload(&f, &api, &v, "upload").await;
+        assert_eq!(result["state"], "unknown", "{result}");
+        assert_eq!(calls(&f, "git/refs"), 1);
+        fs::remove_file(f.bin.join("offline")).unwrap();
+        let api = service(&f, &e);
+        let done = owner_call(&f, &api, action(&v, "operation", "upload")).await;
+        assert_eq!(done["state"], "verified");
+        let v = detail(&f, &api).await;
+        let sha = fs::read_to_string(f.bin.join(&reference)).unwrap();
+        let commit: Value = serde_json::from_slice(&fs::read(f.bin.join(&sha)).unwrap()).unwrap();
+        assert_eq!(commit["parents"], json!([]));
+        assert_eq!(read(&f)["headRefOid"], data()[1]["head"]);
+        fs::write(f.bin.join("corrupt"), "").unwrap();
+        let missing = owner_call(&f, &api, action(&v, "preview", "bad")).await;
+        assert!(!missing["markdown"].as_str().unwrap().contains("/blob/"));
+        fs::remove_file(f.bin.join("corrupt")).unwrap();
+        let preview = owner_call(&f, &api, action(&v, "preview", "preview")).await;
+        let md = preview["markdown"].as_str().unwrap();
+        assert!(md.contains("Agent de vérification"));
+        for side in ["before", "after"] {
+            assert!(md.contains(&format!(
+                "https://github.com/acme/app/blob/{sha}/{side}.png"
+            )));
+        }
+        let mut send = action(&v, "publish", "publish");
+        send["preview"] = preview["preview"].clone();
+        let mut pr = read(&f);
+        pr["body"] = json!("New note\r\n");
+        write(&f, &pr);
+        assert_eq!(owner_call(&f, &api, send.clone()).await["state"], "changed");
+        let preview = owner_call(&f, &api, action(&v, "preview", "new")).await;
+        send["preview"] = preview["preview"].clone();
+        mission_action(&f, &l, "pause", "wait", None).await;
+        assert_eq!(owner_call(&f, &api, send.clone()).await["state"], "paused");
+        assert_eq!(calls(&f, "pulls/7"), 0);
+        mission_action(&f, &l, "resume", "resume", None).await;
+        assert_eq!(owner_call(&f, &api, send.clone()).await["state"], "unknown");
+        assert_eq!(calls(&f, "pulls/7"), 1);
+        fs::remove_file(f.bin.join("offline")).unwrap();
+        fs::remove_file(f.bin.join("lose")).unwrap();
+        let api = service(&f, &e);
+        let mut pr = read(&f);
+        assert_eq!(pr["body"], format!("New note\r\n\n\n{md}"));
+        read_links(&f.bin, pr["body"].as_str().unwrap());
+        pr["body"] = json!(format!(
+            "Notes\r\n{}\r\nHuman follow-up",
+            md.replace('\n', "\r\n")
+        ));
+        write(&f, &pr);
+        assert_eq!(
+            owner_call(&f, &api, send.clone()).await["state"],
+            "verified"
+        );
+        let preview = owner_call(&f, &api, action(&v, "preview", "same")).await;
+        send["operation"] = json!("unchanged");
+        send["preview"] = preview["preview"].clone();
+        assert_eq!(owner_call(&f, &api, send).await["state"], "verified");
+        assert_eq!(calls(&f, "pulls/7"), 1);
+        pr["headRefOid"] = json!("d".repeat(40));
+        write(&f, &pr);
+        report_ui(&api, "next").await;
+        let v = detail(&f, &api).await;
+        let (other, result) = upload(&f, &api, &v, "upload2").await;
+        assert_ne!(other, reference);
+        assert_eq!(result["state"], "verified");
+        let v = detail(&f, &api).await;
+        let preview = owner_call(&f, &api, action(&v, "preview", "again")).await;
+        let mut send = action(&v, "publish", "next-head");
+        send["preview"] = preview["preview"].clone();
+        assert_eq!(owner_call(&f, &api, send).await["state"], "verified");
+        let mut pr = read(&f);
+        let body = pr["body"].as_str().unwrap();
+        assert!(body.starts_with("Notes\r\n") && body.ends_with("\r\nHuman follow-up"));
+        assert_eq!(body.matches("## Vérifications").count(), 1);
+        let original = body.to_owned();
+        pr["body"] = json!(original.replace("Vérifications", "Edited"));
+        write(&f, &pr);
+        assert_eq!(
+            owner_call(&f, &api, action(&v, "preview", "conflict")).await["state"],
+            "conflict"
+        );
+        pr["body"] = json!(format!("{}{original}", "é".repeat(30000)));
+        write(&f, &pr);
+        assert_eq!(
+            owner_call(&f, &api, action(&v, "preview", "large")).await["state"],
+            "tooLong"
+        );
+    })
+}
+
+#[test]
+fn one_correction_waits_for_the_actual_answer_after_pause() {
+    run(async {
+        let (f, l, e, api) = setup().await;
+        cli(&api, "s2", request("detail"), false).await;
+        let v = detail(&f, &api).await;
+        assert_eq!(v["canCorrect"], true);
+        let mut send = action(&v, "correct", "owner-change");
+        send["request"] = json!("Masquer le bouton");
+        let first = owner_call(&f, &api, send.clone()).await;
+        assert_eq!(first["state"], "waiting");
+        mission_action(&f, &l, "pause", "pause", None).await;
+        let api = service(&f, &e);
+        fs::write(f.bin.join("offline"), "").unwrap();
+        assert_eq!(owner_call(&f, &api, send.clone()).await, first);
+        fs::remove_file(f.bin.join("offline")).unwrap();
+        send["operation"] = json!("other");
+        assert_eq!(owner_call(&f, &api, send).await["state"], "paused");
+        let pending = || e.storage.thread_asks("2026").unwrap();
+        let ask = pending().pop().unwrap();
+        assert_eq!(pending().len(), 1);
+        assert!(ask.request.contains(v["head"].as_str().unwrap()));
+        e.panes.set_state("s2", mission_support::IDLE);
+        e.panes.set_screen("s2", "❯");
+        e.threads.sweep().await.unwrap();
+        assert_eq!(pending().len(), 1);
+        mission_action(&f, &l, "resume", "resume", None).await;
+        e.threads.sweep().await.unwrap();
+        assert!(
+            pending().is_empty(),
+            "{:?} {:?} {:?}",
+            e.log(),
+            e.storage
+                .pending_wakes(ask.to.trim_start_matches("thread:")),
+            e.panes.prompts.borrow().len()
+        );
+        assert_eq!(detail(&f, &api).await["correction"]["state"], "waiting");
+        assert!(e.storage.answer_ask(&ask.id, "done", "s2", "2026").unwrap());
+        // The general prune also expires old answered asks while their
+        // recipient is still active. Nothing read the answer before pruning.
+        e.storage.prune("2099").unwrap();
+        assert!(e.storage.ask(&ask.id).unwrap().is_none());
+        let api = service(&f, &e);
+        assert_eq!(detail(&f, &api).await["correction"]["state"], "answered");
+        let status = action(&v, "operation", "owner-change");
+        assert_eq!(owner_call(&f, &api, status).await["state"], "answered");
+    })
+}
+
+#[test]
+fn pruning_a_resolved_worker_distinguishes_answered_and_expired_corrections() {
+    run(async {
+        let (f, _l, e, api) = setup().await;
+        cli(&api, "s2", request("detail"), false).await;
+        let v = detail(&f, &api).await;
+        let mut asks = Vec::new();
+        for key in ["completed", "expired"] {
+            let mut req = action(&v, "correct", key);
+            req["request"] = json!(key);
+            assert_eq!(owner_call(&f, &api, req).await["state"], "waiting");
+            let ask = e.storage.thread_asks("2026").unwrap().pop().unwrap();
+            if key == "completed" {
+                assert!(e.storage.answer_ask(&ask.id, "done", "s2", "2026").unwrap());
+            }
+            asks.push(ask.id);
+        }
+        e.storage.expire_asks("2099").unwrap();
+        let id = e.panes.starts.borrow()[1].thread.clone().unwrap();
+        e.threads.resolve(Some(&json!({"id":id}))).await.unwrap();
+        // Model completed worktree cleanup independently of host mount detection.
+        e.storage.set_thread_kept(&id, None).unwrap();
+        e.storage.prune("2099").unwrap();
+        assert!(e.storage.thread(&id).unwrap().is_none());
+        assert!(asks.iter().all(|id| e.storage.ask(id).unwrap().is_none()));
+        let api = service(&f, &e);
+        for (key, state) in [("completed", "answered"), ("expired", "unreachable")] {
+            assert_eq!(
+                owner_call(&f, &api, action(&v, "operation", key)).await["state"],
+                state
+            );
+        }
+    })
+}
+
+#[test]
+fn proof_links_are_per_repository_and_unambiguous_across_retained_threads() {
+    run(async {
+        let (f, _l, e, api) = setup().await;
+        cli(&api, "s2", request("detail"), false).await;
+        let db = rusqlite::Connection::open(format!("{}/fleet.sqlite", e.dir)).unwrap();
+        let link = |issue: &str, id: &str, repo: &str| {
+            db.execute(
+                "INSERT INTO mission_prs VALUES(?,?,?,7,'OPEN')",
+                rusqlite::params![issue, id, format!("https://github.com/{repo}/pull/7")],
+            )
+            .unwrap();
+        };
+        link("another", "old", "elsewhere/app");
+        link("uuid", "former", "acme/app");
+        let v = detail(&f, &api).await;
+        assert!(v["current"].as_array().unwrap().is_empty());
+        link("another", "clash", "ACME/APP");
+        let mut correction = action(&v, "correct", "other");
+        correction["request"] = json!("Recheck");
+        for q in [correction, request("detail")] {
+            assert_eq!(owner_call(&f, &api, q).await["state"], "ambiguous");
+        }
+        assert!(e.storage.thread_asks("2026").unwrap().is_empty());
+    })
+}
+
+#[test]
+fn interrupted_transfer_never_overwrites_a_ref_or_prevents_text_only_publication() {
+    run(async {
+        let (f, _l, _e, api) = setup().await;
+        assert_eq!(report_ui(&api, "first").await["state"], "recorded");
+        let v = detail(&f, &api).await;
+        let mut prepare = action(&v, "prepare", "pair");
+        prepare["proof"] = v["current"][0]["id"].clone();
+        let path = owner_call(&f, &api, prepare).await;
+        let name = f.bin.join(path["reference"].as_str().unwrap());
+        fs::create_dir_all(name.parent().unwrap()).unwrap();
+        fs::write(&name, "another commit").unwrap();
+        assert_eq!(
+            upload(&f, &api, &v, "collision").await.1["state"],
+            "conflict"
+        );
+        assert_eq!(fs::read_to_string(&name).unwrap(), "another commit");
+        fs::remove_file(name).unwrap();
+        fs::write(f.bin.join("interrupt"), "").unwrap();
+        assert_eq!(upload(&f, &api, &v, "pair").await.1["state"], "interrupted");
+        assert_eq!(detail(&f, &api).await["current"][0]["interrupted"], true);
+        assert_eq!(
+            owner_call(&f, &api, action(&v, "operation", "pair")).await["state"],
+            "interrupted"
+        );
+        assert_eq!(calls(&f, "git/blobs"), 1);
+        assert_eq!(calls(&f, "git/refs"), 0);
+        let v = detail(&f, &api).await;
+        let mut q = action(&v, "preview", "text");
+        q["textOnly"] = json!(true);
+        let ready = owner_call(&f, &api, q.clone()).await;
+        assert!(
+            ready["markdown"]
+                .as_str()
+                .unwrap()
+                .contains("Captures indisponibles")
+        );
+        q["preview"] = ready["preview"].clone();
+        q["action"] = json!("publish");
+        assert_eq!(owner_call(&f, &api, q).await["state"], "verified");
+        assert_eq!(calls(&f, "pulls/7"), 1);
+    })
+}
+
+#[test]
+fn sleeping_correction_does_not_claim_a_response_for_a_held_or_failed_wake() {
+    run(async {
+        use fleet::storage::db::SessionOutcome;
+        let (f, l, e, api) = setup().await;
+        cli(&api, "s2", request("detail"), false).await;
+        let id = e.panes.starts.borrow()[1].thread.clone().unwrap();
+        e.end_session("s2", SessionOutcome::Gone);
+        e.storage
+            .set_thread_state(
+                &id,
+                ThreadState::Sleeping,
+                &ThreadFields {
+                    session_id: None,
+                    error: None,
+                },
+            )
+            .unwrap();
+        let v = detail(&f, &api).await;
+        let mut q = action(&v, "correct", "sleep");
+        q["request"] = json!("Recheck the mobile menu");
+        assert_eq!(owner_call(&f, &api, q.clone()).await["state"], "waiting");
+        let ask = e.storage.thread_asks("2026").unwrap().pop().unwrap();
+        mission_action(&f, &l, "pause", "wait", None).await;
+        e.threads.sweep().await.unwrap();
+        assert_eq!(e.storage.thread_asks("2026").unwrap().len(), 1);
+        assert!(
+            e.storage
+                .pending_wakes(&id)
+                .unwrap()
+                .iter()
+                .all(|w| !w.key.contains(&ask.id))
+        );
+        mission_action(&f, &l, "resume", "go-again", None).await;
+        e.panes.start_with.set("paused");
+        e.threads.sweep().await.unwrap();
+        assert_eq!(
+            e.storage
+                .pending_wakes(&id)
+                .unwrap()
+                .iter()
+                .filter(|w| w.key.contains(&ask.id))
+                .count(),
+            1
+        );
+        assert!(e.storage.thread_asks("2026").unwrap().is_empty());
+        assert_eq!(owner_call(&f, &api, q.clone()).await["state"], "waiting");
+        e.panes.start_with.set("failed");
+        e.threads.sweep().await.unwrap();
+        let result = owner_call(&f, &api, q.clone()).await;
+        assert_ne!(result["state"], "answered");
+        assert!(e.storage.thread_asks("2026").unwrap().is_empty());
+        assert_eq!(owner_call(&f, &api, q).await, result);
+    })
+}
+
+// Resolve the two links as an independent repository reader, using only
+// the rendered Markdown and the objects in the mock Git store.
+fn read_links(root: &Path, body: &str) {
+    use base64::prelude::*;
+    let object =
+        |id: &str| serde_json::from_slice::<Value>(&fs::read(root.join(id)).unwrap()).unwrap();
+    let link =
+        Regex::new(r"https://github.com/acme/app/blob/([0-9a-f]{40})/(before|after)\.png").unwrap();
+    let mut names = Vec::new();
+    for found in link.captures_iter(body) {
+        let commit = object(&found[1]);
+        let tree = object(commit["tree"].as_str().unwrap());
+        let name = format!("{}.png", &found[2]);
+        let entry = tree["tree"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|f| f["path"] == name)
+            .unwrap();
+        let blob = object(entry["sha"].as_str().unwrap());
+        assert_eq!(
+            BASE64_STANDARD
+                .decode(blob["content"].as_str().unwrap())
+                .unwrap(),
+            fs::read(format!("{CAPTURES}/{name}")).unwrap()
+        );
+        names.push(name);
+    }
+    assert_eq!(names, ["before.png", "after.png"]);
+}
+
+#[test]
+fn stale_recipient_and_oversized_scenarios_never_create_an_operation() {
+    run(async {
+        let (f, _l, e, api) = setup().await;
+        cli(&api, "s2", request("detail"), false).await;
+        let v = detail(&f, &api).await;
+        let mut req = action(&v, "record", "invalid");
+        req["epoch"] = json!(f.storage.journal_epoch().unwrap());
+        req["check"] = json!({"scenario":"case","kind":"manual","result":"passed","title":"Test","after":"Checked","steps":"x".repeat(33*1024)});
+        assert!(api.call("desktop-proof", None, Some(req)).await.is_err());
+        let id = e.panes.starts.borrow()[1].thread.clone().unwrap();
+        e.threads.resolve(Some(&json!({"id":id}))).await.unwrap();
+        let mut q = action(&v, "correct", "late");
+        q["request"] = json!("Recheck the mobile menu");
+        assert_eq!(owner_call(&f, &api, q.clone()).await["state"], "changed");
+        let done = detail(&f, &api).await;
+        assert_eq!(done["canCorrect"], false);
+        q["seen"] = done["seen"].clone();
+        assert_eq!(owner_call(&f, &api, q).await["state"], "noWorker");
+        for key in ["late", "invalid"] {
+            assert_eq!(
+                owner_call(&f, &api, action(&done, "operation", key)).await["state"],
+                "absent"
+            );
+        }
+    })
+}
+
+#[test]
+fn managed_handover_keeps_the_proof_command_and_original_grant() {
+    run(async {
+        let (_f, _l, e, _api) = setup().await;
+        for index in [1, 2] {
+            let id = e.panes.starts.borrow()[index].thread.clone().unwrap();
+            let original = e.thread(&id).task;
+            assert!(
+                original
+                    .lines()
+                    .next()
+                    .unwrap()
+                    .starts_with("Fleet-plan uuid 1 ")
+            );
+            let session = format!("s{}", index + 1);
+            e.panes.set_state(&session, mission_support::IDLE);
+            e.panes.set_screen(&session, "❯");
+            e.threads
+                .handover_now(&owner(), Some(&json!({"id":id,"step":"continue"})))
+                .await
+                .unwrap();
+            assert_eq!(e.thread(&id).task, original);
+            assert!(
+                e.panes
+                    .prompts
+                    .borrow()
+                    .last()
+                    .unwrap()
+                    .text
+                    .contains("fleet proof --json")
+            );
+        }
+    })
+}
+
+#[test]
+fn an_unobserved_patch_needs_live_reconciliation_and_a_new_owner_preview() {
+    run(async {
+        let (f, l, e, api) = setup().await;
+        report_ui(&api, "first").await;
+        let v = detail(&f, &api).await;
+        let preview = owner_call(&f, &api, action(&v, "preview", "first")).await;
+        let mut q = action(&v, "publish", "first");
+        q["preview"] = preview["preview"].clone();
+        assert_eq!(owner_call(&f, &api, q).await["state"], "verified");
+        let mut pr = read(&f);
+        let prior = pr["body"].clone();
+        pr["headRefOid"] = json!("d".repeat(40));
+        write(&f, &pr);
+        report_ui(&api, "second").await;
+        let v = detail(&f, &api).await;
+        let preview = owner_call(&f, &api, action(&v, "preview", "next")).await;
+        let mut q = action(&v, "publish", "next");
+        q["preview"] = preview["preview"].clone();
+        fs::write(f.bin.join("reject"), "").unwrap();
+        let reply = owner_call(&f, &api, q.clone()).await;
+        assert!(matches!(
+            reply["state"].as_str(),
+            Some("unknown" | "notObserved")
+        ));
+        assert_eq!(read(&f)["body"], prior);
+        fs::remove_file(f.bin.join("reject")).unwrap();
+        let api = service(&f, &e);
+        let check = action(&v, "operation", "next");
+        let observed = owner_call(&f, &api, check.clone()).await;
+        assert_eq!(observed["state"], "notObserved");
+        let mut release = action(&v, "release", "next");
+        release["preview"] = observed["preview"].clone();
+        mission_action(&f, &l, "pause", "wait", None).await;
+        assert_eq!(
+            owner_call(&f, &api, release.clone()).await["state"],
+            "paused"
+        );
+        mission_action(&f, &l, "resume", "again", None).await;
+        pr["body"] = json!(format!("A note\n{}", prior.as_str().unwrap()));
+        write(&f, &pr);
+        assert_eq!(
+            owner_call(&f, &api, release.clone()).await["state"],
+            "changed"
+        );
+        let observed = owner_call(&f, &api, check).await;
+        release["preview"] = observed["preview"].clone();
+        assert_eq!(
+            owner_call(&f, &api, release.clone()).await["state"],
+            "released"
+        );
+        assert_eq!(owner_call(&f, &api, release).await["state"], "released");
+        assert_eq!(owner_call(&f, &api, q.clone()).await["state"], "released");
+        assert_eq!(calls(&f, "pulls/7"), 2);
+        let preview = owner_call(&f, &api, action(&v, "preview", "fresh")).await;
+        assert_eq!(preview["state"], "prepared");
+        q["operation"] = json!("new");
+        q["preview"] = preview["preview"].clone();
+        assert_eq!(owner_call(&f, &api, q).await["state"], "verified");
+        assert_eq!(calls(&f, "pulls/7"), 3);
+        assert!(read(&f)["body"].as_str().unwrap().starts_with("A note\n"));
+    })
+}

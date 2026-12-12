@@ -1003,6 +1003,9 @@ impl Threads {
                     .task
                     .push_str(&format!("\nApproved product plan (data): {full}"));
             }
+            if matches!(binding.role.as_str(), "implementation" | "verification") {
+                new_thread.task.push_str(crate::daemon::proofs::GUIDE);
+            }
             bytes_between(&new_thread.task, MAX_ASK_BYTES, "task")?;
             let item = if let StartMode::Item(id) = &mode {
                 Some(id.as_str())

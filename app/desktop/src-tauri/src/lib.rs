@@ -6,6 +6,7 @@ pub mod conversation;
 pub mod decisions;
 pub mod desktop;
 pub mod missions;
+pub mod proofs;
 use desktop::{Cursor, Feed, History, HistoryKey};
 
 pub use board::Snapshot;
@@ -119,7 +120,14 @@ pub async fn reviews(target: Target, before: HistoryKey) -> Result<History, Fail
 }
 
 async fn call(target: Target, method: &str, params: Value) -> Result<Value, Failure> {
-    timeout(DEADLINE, connect(target, method, params))
+    // Upload, pinned-file verification and readback can occupy a single
+    // request for 165 s. Keep ordinary snapshots on the shorter deadline.
+    let budget = if proofs::METHODS.contains(&method) {
+        Duration::from_secs(210)
+    } else {
+        DEADLINE
+    };
+    timeout(budget, connect(target, method, params))
         .await
         .map_err(|_| Failure::Timeout)?
 }
@@ -201,7 +209,12 @@ async fn read_board(
         && missions::METHODS
             .iter()
             .all(|m| hello["methods"][*m] == "owner-terminal");
-    if (missions::METHODS.contains(&method) && !missions)
+    let proofs = supported
+        && proofs::METHODS
+            .iter()
+            .all(|m| hello["methods"][*m] == "owner-terminal");
+    if (proofs::METHODS.contains(&method) && !proofs)
+        || (missions::METHODS.contains(&method) && !missions)
         || (conversation::METHODS.contains(&method) && !dialogue)
         || (decisions::METHODS.contains(&method) && !decisions)
     {
@@ -221,6 +234,7 @@ async fn read_board(
             result["desktop"]["dialogue"] = json!(dialogue);
             result["desktop"]["decisions"] = json!(decisions);
             result["desktop"]["planning"] = json!(missions);
+            result["desktop"]["proofs"] = json!(proofs);
         }
         result
     } else if method == "desktop-snapshot" {
@@ -280,6 +294,7 @@ async fn request(
             Some("invalid")
                 if conversation::METHODS.contains(&method)
                     || decisions::METHODS.contains(&method)
+                    || proofs::METHODS.contains(&method)
                     || missions::METHODS.contains(&method) =>
             {
                 Failure::Rejected
@@ -328,6 +343,25 @@ mod tests {
         assert_eq!(board["desktop"]["dialogue"], true);
         assert_eq!(board["desktop"]["decisions"], false);
         assert_eq!(board["desktop"]["planning"], false);
+        assert_eq!(board["desktop"]["proofs"], false);
+        for method in proofs::METHODS {
+            let partial = peer(&methods, json!({}));
+            assert_eq!(
+                read_board(partial.as_bytes(), Vec::new(), "desktop-proof", json!({})).await,
+                Err(Failure::Incompatible)
+            );
+            methods[method] = json!("owner-terminal");
+        }
+        let live = peer(
+            &methods,
+            json!({"id":"desktop-proof","ok":true,"result":{"state":"ok","version":1,"current":[],"chunk":"extra"}}),
+        );
+        let v = read_board(live.as_bytes(), Vec::new(), "desktop-proof", json!({}))
+            .await
+            .unwrap();
+        let reply: proofs::View = serde_json::from_value(v).unwrap();
+        assert_eq!(json!(reply)["current"], json!([]));
+        assert!(json!(reply).get("chunk").is_none());
         for method in missions::METHODS {
             let partial = peer(&methods, json!({}));
             assert_eq!(

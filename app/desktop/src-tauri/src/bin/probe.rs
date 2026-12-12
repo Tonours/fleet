@@ -21,6 +21,28 @@ async fn main() -> ExitCode {
                     .expect("older page");
                 assert_eq!((older.first, older.last), (Some(1101), Some(1150)));
                 use fleet_desktop::conversation::{Reply, Request, exchange};
+                assert!(d.proofs);
+                let proof = |name: &str, mut fields: serde_json::Value| {
+                    fields["epoch"] = serde_json::json!(older.cursor.epoch);
+                    fields["repo"] = serde_json::json!("atelier/portail");
+                    fields["number"] = serde_json::json!(42);
+                    serde_json::from_value::<Request>(serde_json::json!({(name):fields})).unwrap()
+                };
+                let Reply::Proof(result) = exchange(
+                    target,
+                    proof("proof", serde_json::json!({"action":"detail"})),
+                )
+                .await
+                .expect("result") else {
+                    panic!("missing result")
+                };
+                let view = serde_json::to_value(result).unwrap();
+                assert_eq!(view["current"].as_array().unwrap().len(), 3);
+                let digest = &view["current"][0]["images"][0]["digest"];
+                let Reply::ProofFile(chunk)=exchange(target,proof("proof-file",serde_json::json!({"action":"file","proof":1,"side":"before","offset":0,"digest":digest}))).await.expect("chunk") else {panic!("missing file")};
+                let file = serde_json::to_value(chunk).unwrap();
+                assert_eq!(file["digest"], *digest);
+                assert!(file["chunk"].as_str().is_some_and(|s| !s.is_empty()));
                 assert!(d.planning);
                 let request: Request = serde_json::from_value(
                     serde_json::json!({"ticket":{"epoch":older.cursor.epoch,"action":"teams"}}),

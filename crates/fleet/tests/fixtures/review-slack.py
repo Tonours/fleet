@@ -59,7 +59,8 @@ if method == "chat.postMessage":
     dest = params["channel"]
     with (root / "posts").open("a") as out:
         print(json.dumps(params), file=out)
-    if mode in ("invalid_auth", "missing_scope", "request_timeout", "ratelimited"):
+    if mode in ("invalid_auth", "missing_scope", "restricted_action", "access_denied",
+                "request_timeout", "ratelimited", "internal_error", "fatal_error"):
         reply(ok=False, error=mode)
     if mode == "refused":
         reply(ok=False, error="not_in_channel")

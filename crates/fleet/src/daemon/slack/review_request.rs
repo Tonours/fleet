@@ -342,7 +342,12 @@ impl Route<'_> {
             Err(SlackError::Gone(code) | SlackError::Other(code))
                 if matches!(
                     code.as_str(),
-                    "channel_not_found" | "not_in_channel" | "is_archived" | "msg_too_long"
+                    "channel_not_found"
+                        | "not_in_channel"
+                        | "is_archived"
+                        | "msg_too_long"
+                        | "restricted_action"
+                        | "access_denied"
                 ) =>
             {
                 Post::Refused

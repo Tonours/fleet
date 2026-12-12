@@ -2,6 +2,9 @@ import { useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import { dateLabel } from './board';
 import { type Cursor, type Scope, type Space, shortcuts, spaces } from './desktop';
+import { Conversation } from './Conversation';
+import { useReturn } from './Return';
+import type { Subject } from './dialogue';
 import { Feed } from './Feed';
 import { Fleet, Personal, Reviews } from './Work';
 
@@ -11,14 +14,18 @@ interface Props extends Scope {
   retry: () => void;
 }
 
-type Subject = { id: string; label: string; thread?: string; root?: string };
 type Position = { top: number; focus?: HTMLElement; anchor?: HTMLElement; offset?: number };
 
 function remember(main: HTMLElement, focus?: HTMLElement): Position {
   const top = main.getBoundingClientRect().top;
-  const anchor = [...main.querySelectorAll<HTMLElement>('.workspace > :not([hidden]) > [data-anchor]')].find(
-    (el) => el.getBoundingClientRect().bottom > top,
-  );
+  const bounds = focus?.getBoundingClientRect();
+  // A changed line above a focused control can reflow even within one event.
+  const anchor =
+    bounds && bounds.bottom > top && bounds.top < main.getBoundingClientRect().bottom
+      ? focus
+      : [...main.querySelectorAll<HTMLElement>('.workspace > :not([hidden]) > [data-anchor]')].find(
+          (el) => el.getBoundingClientRect().bottom > top,
+        );
   return { top: main.scrollTop, focus, anchor, offset: anchor && anchor.getBoundingClientRect().top - top };
 }
 
@@ -36,7 +43,8 @@ export function Workspace(props: Props) {
   const { board, main, retry, context } = props;
   const d = board.desktop;
   const [space, setSpace] = useState<Space>('feed');
-  const [subject, setSubject] = useState<Subject>();
+  const [selected, setSubject] = useState<Subject>();
+  const subject = !d.dialogue && selected?.saved ? undefined : selected;
   const [origin, setOrigin] = useState<Space>('feed');
   const [dialog, setDialog] = useState<'help' | 'search'>();
   const [query, setQuery] = useState('');
@@ -44,11 +52,12 @@ export function Workspace(props: Props) {
   const positions = useRef<Partial<Record<Space, Position>>>({});
   const move = useRef(false);
   const modal = useRef<HTMLDialogElement>(null);
+  const { summary, archive } = useReturn(props, space, main);
   const nav = document.getElementById('spaces');
   const link = subject?.thread ? d.feed.links[subject.thread] : undefined;
-  const root = link?.incomplete ? undefined : (link?.root ?? subject?.root);
+  const root = link?.root ?? subject?.root;
   const mission =
-    d.missions.find((m) => m.id === (link?.id ?? subject?.id)) ??
+    d.missions.find((m) => m.id === (link && !link.incomplete ? link.id : subject?.id)) ??
     d.missions.find((m) => m.members.some((member) => member.id === subject?.thread)) ??
     d.missions.find(
       (m) => root && (m.id === 'thread:' + root || m.members.some((member) => member.id === root)),
@@ -186,7 +195,9 @@ export function Workspace(props: Props) {
         </p>
       ))}
       <section hidden={space !== 'feed'} aria-label="Fil">
+        {d.dialogue && summary}
         <Feed {...props} active={space === 'feed'} discuss={discuss} context={context} retry={retry} />
+        {d.dialogue && archive}
       </section>
       <section hidden={space !== 'talk'} aria-label="Avec Fleet">
         <button className="inline" onClick={back}>
@@ -201,9 +212,20 @@ export function Workspace(props: Props) {
             }[origin]
           }
         </button>
-        <h1>{mission?.name || subject?.label || 'Avec Fleet'}</h1>
-        <p>Lecture seule · Les messages ne sont pas encore disponibles.</p>
-        {subject ? (
+        <h1>{(d.dialogue ? subject?.label : mission?.name) || subject?.label || 'Avec Fleet'}</h1>
+        {d.dialogue ? (
+          space === 'talk' && (
+            <Conversation
+              key={subject?.saved ?? subject?.id ?? 'global'}
+              scope={props}
+              subject={subject}
+              open={(topic) => go('talk', topic)}
+            />
+          )
+        ) : (
+          <p>Lecture seule · Les messages ne sont pas encore disponibles.</p>
+        )}
+        {subject?.saved ? null : subject ? (
           <>
             <h2>Contexte de la mission</h2>
             <p>{mission?.fact ?? 'Mission hors du relevé actuel.'}</p>

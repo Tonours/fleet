@@ -25,8 +25,16 @@ async fn reviews(target: Target, before: HistoryKey) -> Result<History, Failure>
     fleet_desktop::reviews(target, before).await
 }
 
+#[tauri::command]
+async fn exchange(
+    target: Target,
+    request: fleet_desktop::conversation::Request,
+) -> Result<fleet_desktop::conversation::Reply, Failure> {
+    fleet_desktop::conversation::exchange(target, request).await
+}
+
 fn main() -> tauri::Result<()> {
     tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![snapshot, feed, reviews])
+        .invoke_handler(tauri::generate_handler![snapshot, feed, reviews, exchange])
         .run(tauri::generate_context!())
 }

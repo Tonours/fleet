@@ -5,23 +5,45 @@ import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import { once } from 'node:events';
 
-import { scenario } from './scenario.ts';
+import { scenario, dialogue } from './scenario.ts';
 
 const { state, page, snapshot, reviews } = scenario(Date.now());
+const chat = dialogue();
+const methods = ['conversation', 'operation', 'message', 'watch', 'read'];
 let pid = 42;
 const dir = mkdtempSync('/tmp/fleet-demo-');
 const socket = dir + '/fleet.sock';
-const server = createServer(client => {
+const server = createServer((client) => {
   client.on('error', () => client.destroy());
-  createInterface({ input: client }).on('line', line => {
+  createInterface({ input: client }).on('line', (line) => {
     const { id, method, params } = JSON.parse(line);
     const results = {
-      hello: { protocol: 1, methods: { board: 'any', status: 'public', 'desktop-snapshot': 'any', 'desktop-feed': 'any', 'desktop-reviews': 'any' } },
+      hello: {
+        protocol: 1,
+        methods: {
+          ...Object.fromEntries(methods.map((m) => ['desktop-' + m, 'owner-terminal'])),
+          board: 'any',
+          status: 'public',
+          'desktop-snapshot': 'any',
+          'desktop-feed': 'any',
+          'desktop-reviews': 'any',
+        },
+      },
       status: { pid, paused: false },
       'desktop-snapshot': { ...snapshot(params), daemon: { pid } },
       'desktop-feed': method === 'desktop-feed' ? page(params) : null,
       'desktop-reviews': reviews(),
     };
+    const name = method.slice('desktop-'.length);
+    if (methods.includes(name)) {
+      const result = chat.handle({ [name]: params });
+      client.write(
+        JSON.stringify(
+          typeof result === 'string' ? { id, ok: false, code: 'invalid' } : { id, ok: true, result },
+        ) + '\n',
+      );
+      return;
+    }
     if (!Object.hasOwn(results, method)) throw new Error('Unexpected request');
     client.write(JSON.stringify({ id, ok: true, result: results[method] }) + '\n');
   });
@@ -38,17 +60,32 @@ keys.on('line', () => {
   } else {
     pid++;
     state.latest += 47;
+    for (const w of chat.watches) {
+      w.checked = Date.now();
+      if (w.label === 'Zendesk') w.state = 'missing';
+      if (
+        w.label === 'MCP' &&
+        chat.state.quiet &&
+        w.deadline &&
+        w.deadline > w.checked &&
+        w.deadline - w.checked <= 3600000
+      )
+        w.alert = 'sent';
+    }
     state.done = 1;
     server.listen(socket);
     console.log('Restarted');
   }
 });
 const check = process.argv.includes('--check');
-const app = spawn('src-tauri/target/debug/' + (check ? 'probe' : 'fleet-desktop'),
-  check ? ['local', '--check-demo'] : [], {
-  env: { ...process.env, FLEET_SOCKET: socket },
-  stdio: ['ignore', 'inherit', 'inherit'],
-});
+const app = spawn(
+  'src-tauri/target/debug/' + (check ? 'probe' : 'fleet-desktop'),
+  check ? ['local', '--check-demo'] : [],
+  {
+    env: { ...process.env, FLEET_SOCKET: socket, FLEET_DESKTOP_DEMO: '1' },
+    stdio: ['ignore', 'inherit', 'inherit'],
+  },
+);
 for (const signal of ['SIGINT', 'SIGTERM']) {
   process.once(signal, () => app.kill(signal));
 }

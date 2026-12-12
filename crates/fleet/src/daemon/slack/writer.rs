@@ -330,6 +330,25 @@ impl Slack {
         {
             return Ok(None);
         }
+        if self.storage.desktop_quiet()? {
+            let allowed = match kind {
+                SlackKind::Question => self
+                    .storage
+                    .question_chain(item)?
+                    .as_deref()
+                    .is_some_and(super::super::attention::incident),
+                SlackKind::Event => self
+                    .storage
+                    .event(item)?
+                    .as_ref()
+                    .is_some_and(super::super::attention::operational),
+                SlackKind::Progress | SlackKind::Proposal | SlackKind::Ready => false,
+                SlackKind::Unknown | SlackKind::Review | SlackKind::Notice => true,
+            };
+            if !allowed {
+                return Ok(None);
+            }
+        }
         if kind == SlackKind::Event && !self.recap_may_leave(item, channel) {
             return Ok(None);
         }
@@ -1461,7 +1480,7 @@ impl Slack {
         let Some(channel) = self.target().await? else {
             return Ok(());
         };
-        let captured_until = RefCell::new(String::new());
+        let captured = RefCell::new(Vec::new());
         // The slot this digest serves: marking its lines posted at that slot,
         // not at the send time, keeps a send paced past the next slot from
         // counting that slot as served.
@@ -1470,22 +1489,31 @@ impl Slack {
             let due = quiet::last_digest_due((self.now)(), &self.timezone, &self.config.digest_at);
             let before = iso_string(due);
             *served.borrow_mut() = before.clone();
-            let pending: Vec<_> = self
-                .storage
-                .digest_pending()?
-                .into_iter()
-                .filter(|line| line.4 < before)
-                .collect();
-            let Some(last) = pending.last() else {
+            let quiet = self.storage.desktop_quiet()?;
+            let mut pending = Vec::new();
+            for line in self.storage.digest_pending()? {
+                if line.4 < before
+                    && (!quiet
+                        || (line.0 == "event"
+                            && self
+                                .storage
+                                .event(&line.1)?
+                                .as_ref()
+                                .is_some_and(super::super::attention::operational)))
+                {
+                    pending.push(line);
+                }
+            }
+            if pending.is_empty() {
                 return Ok(None);
-            };
-            *captured_until.borrow_mut() = last.4.clone();
+            }
             let lines: Vec<String> = pending
                 .iter()
                 .take(DIGEST_MAX)
                 .map(|row| row.3.clone())
                 .collect();
             let message = digest_message(&lines, pending.len() - lines.len(), pending.len());
+            *captured.borrow_mut() = pending;
             Ok(Some(Built {
                 method: "chat.postMessage",
                 body: json!({
@@ -1502,7 +1530,7 @@ impl Slack {
         match self.deliver_with(&build, false).await? {
             Delivery::Sent { .. } => {
                 self.storage
-                    .mark_digest_posted(&captured_until.borrow(), &served.borrow())?;
+                    .mark_digest_lines(&captured.borrow(), &served.borrow())?;
             }
             Delivery::Failed(error) => self.dropped("digest", &error),
             Delivery::Skipped => {}

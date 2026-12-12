@@ -451,7 +451,14 @@ impl Hc {
                 Err(failure("hc_failed", format!("{shown} {how}{suffix}")))
             }
             Err(ExecError::Spawn { message }) => {
-                Err(failure("hc_failed", format!("{shown}: {message}")))
+                let code = if binary == self.options.notifier
+                    && args.first().is_some_and(|arg| arg == "-e")
+                {
+                    runtime_code::NOTIFICATION_NOT_STARTED
+                } else {
+                    "hc_failed"
+                };
+                Err(failure(code, format!("{shown}: {message}")))
             }
         }
     }

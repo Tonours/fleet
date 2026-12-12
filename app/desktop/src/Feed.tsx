@@ -103,6 +103,22 @@ const kinds: Record<string, string> = {
   tick: 'Exécution',
 };
 
+const events: Record<string, string> = {
+  approved: 'PR approuvée',
+  ready: 'PR prête',
+  feedback: 'Retour de review',
+  red: 'Vérifications en échec',
+  conflict: 'Conflit',
+  ended: 'PR clôturée',
+};
+
+function eventText(entry: Entry) {
+  if (entry.kind !== 'event') return entry.text || entry.subject;
+  if (entry.text === 'thread') return 'Mission en échec';
+  const detail = events[entry.text] ?? entry.text;
+  return [detail, entry.subject.slice(0, 200)].filter(Boolean).join(' · ');
+}
+
 function News({
   entries,
   board,
@@ -121,7 +137,9 @@ function News({
   const mission = board.desktop.missions.find((m) => m.id === id);
   const title = mission?.name || row.slug || row.project || kinds[row.kind] || 'Activité';
   const subject =
-    row.kind === 'session' || row.kind === 'ci' ? kinds[row.kind] : row.text || kinds[row.kind] || row.kind;
+    row.kind === 'session' || row.kind === 'ci'
+      ? kinds[row.kind]
+      : eventText(row) || kinds[row.kind] || row.kind;
   return (
     <article data-anchor data-seq={row.seq} className="news">
       <details>
@@ -138,7 +156,7 @@ function News({
         </summary>
         {entries.map((e) => (
           <p key={e.seq} data-event={e.seq}>
-            <time>{dateLabel(e.at, board.at)}</time> · {kinds[e.kind] || e.kind} · {e.text || e.subject}
+            <time>{dateLabel(e.at, board.at)}</time> · {kinds[e.kind] || e.kind} · {eventText(e)}
           </p>
         ))}
         {mission?.members.map((m) => (

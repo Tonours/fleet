@@ -449,6 +449,9 @@ pub fn board_json(snapshot: &Snapshot, home: Option<&str>) -> Result<Value, Stri
             .as_ref()
             .map_or(Value::Null, |prs| pr_json(snapshot, prs, now));
     }
+    if snapshot.desktop_quiet {
+        board["desktopQuiet"] = json!(true);
+    }
     Ok(board)
 }
 

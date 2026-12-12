@@ -452,7 +452,7 @@ export default class Fleet extends View {
     const now = Date.now();
     if (previous && at < previous.at && previous.at <= now + 60_000) return;
     const seen = { ...(previous?.seen ?? {}) };
-    const fresh = ids.filter((id) => !(id in seen));
+    const fresh = ids.filter((id) => !(id in seen) && (!data.desktopQuiet || needs.get(id).kind === "unknown"));
     for (const id of ids) seen[id] = now;
     // Retain inactive identities for a day so a late copy cannot replay them.
     const active = new Set(ids);
@@ -463,8 +463,9 @@ export default class Fleet extends View {
     for (const id of inactive.slice(0, Math.max(0, Object.keys(seen).length - 1000))) delete seen[id];
     const hidden = data.hidden ?? 0;
     setShared(key, { at, seen, hidden });
-    if (previous && (fresh.length > 0 || hidden > previous.hidden)) {
-      const count = fresh.length + Math.max(0, hidden - previous.hidden);
+    const added = data.desktopQuiet ? 0 : Math.max(0, hidden - (previous?.hidden ?? 0));
+    if (previous && (fresh.length > 0 || added > 0)) {
+      const count = fresh.length + added;
       const trust = fresh.map((id) => needs.get(id)).filter((item) => item.kind === "trust").map((item) => `trust ${item.project}: cd ${shellWord(item.id)} && claude, accept once`);
       const body = [`${count} new ${count === 1 ? "action needs" : "actions need"} you. See fleet topo; act with fleet approve, reject or settle.`, ...trust].join("\n");
       notify({ title: "fleet", body, level: "warning" });

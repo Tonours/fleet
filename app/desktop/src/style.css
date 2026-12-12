@@ -142,3 +142,16 @@ main:has(.workspace) { padding-top: .65rem; scrollbar-gutter: stable both-edges 
 .conversation > button.inline { margin: 0 .75rem 0 0; padding: 0 }
 .conversation > button.inline + .tracking { display: inline-block }
 .conversation > button.inline + .tracking[open] { display: block }
+
+.workspace dialog.decision { width: min(94vw, 39rem); max-height: 88vh; padding: clamp(16px, 4vw, 30px); scrollbar-width: thin }
+.decision .subject { overflow-wrap: anywhere; justify-content: space-between; margin-bottom: 20px; font-size: 13px; outline: none }
+.decision :is(p, h1, h3, .choice span) { white-space: pre-wrap; overflow-wrap: anywhere }
+.decision :is(h1, p, details) { margin: 0 0 14px }
+.decision label { display: block; padding-block: 10px }
+.decision .choice { display: flex; align-items: baseline; gap: 10px; cursor: pointer; border-top: 1px solid var(--line) }
+.decision .choice input { width: 15px; flex: 0 0 auto; margin: 0; accent-color: var(--ink) }
+.decision textarea { display: block; width: 100%; margin-top: 7px; color: inherit; background: transparent; border: 1px solid var(--line); border-radius: 6px; padding: 8px; resize: vertical; font: inherit }
+.decision section { border-top: 1px solid var(--line); padding-block: 12px }
+.decision section p { color: var(--ink); margin: 5px 0 }
+.decision button:disabled, .decision button[aria-disabled="true"] { opacity: .48; cursor: default }
+.decision .actions { justify-content: flex-end; flex-wrap: wrap }

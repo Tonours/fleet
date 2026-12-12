@@ -18,7 +18,7 @@ function seedMessages(chat: ReturnType<typeof dialogue>, count: number) {
     });
 }
 
-async function open(page: Page, adjust?: (board: Reading) => void, privateApi = false) {
+async function open(page: Page, adjust?: (board: Reading) => void, privateApi = false, decisions = false) {
   const chat = dialogue();
   const demo = scenario();
   const options = { failPage: false, legacy: false, refuse: false };
@@ -57,6 +57,7 @@ async function open(page: Page, adjust?: (board: Reading) => void, privateApi = 
     if (method !== 'snapshot') throw new Error(method);
     const board = demo.snapshot(query);
     board.desktop.dialogue = privateApi;
+    if (decisions) chat.decisions.adapt(board);
     adjust?.(board);
     return options.legacy ? { ...board, desktop: null } : board;
   };
@@ -1050,3 +1051,412 @@ for (const clock of ['snapshot', 'watch']) {
     },
   );
 }
+
+async function draftChoices(page: Page) {
+  const dialog = page.getByRole('dialog', { name: 'Décision' });
+  await page
+    .locator('.priority')
+    .getByRole('button', { name: /Répondre/ })
+    .click();
+  await expect(dialog.getByText('Exporter sans permission · 1/3')).toBeVisible();
+  await expect(dialog.getByRole('radio', { checked: true })).toHaveCount(0);
+  await expect(dialog.getByRole('button', { name: 'Continuer' })).toBeDisabled();
+  await dialog.getByText('Comparer les options').click();
+  await expect(dialog.getByText(/reste visible/)).toBeVisible();
+  await dialog.getByRole('radio', { name: /Griser/ }).check();
+  await dialog.getByRole('textbox').fill('Même présentation');
+  await dialog.getByRole('button', { name: 'Continuer' }).click();
+  await dialog.getByRole('textbox').fill('Infobulle');
+  await dialog.getByRole('button', { name: 'Continuer' }).click();
+  return dialog;
+}
+
+async function reviewChoices(page: Page) {
+  const d = await draftChoices(page);
+  await d.getByLabel('Contacts').check();
+  await d.getByLabel('Dossiers').check();
+  await d.getByText('Relire', { exact: true }).click();
+  await expect(d.getByText('Relis tes réponses')).toBeVisible();
+  return d;
+}
+
+test(
+  'R07 · shared decision survives restart, edit and one confirmed delivery',
+  { tag: '@flow' },
+  async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 640 });
+    const { chat } = await open(page, undefined, true, true);
+    const d = await draftChoices(page);
+    await d.getByText('Plus tard').click();
+    await expect(page.locator('.priority .primary')).toBeFocused();
+    expect(chat.decisions.calls).toHaveLength(0);
+    await page.reload();
+    await page.locator('.priority .discuss').click();
+    await page.getByRole('button', { name: /Répondre · Exporter/ }).click();
+    await expect(d.getByText(/3\/3/)).toBeVisible();
+    await expect(d.getByRole('button', { name: 'Relire' })).toBeDisabled();
+    await d.getByLabel('Contacts').check();
+    await d.getByLabel('Dossiers').check();
+    await d.getByText('Relire', { exact: true }).click();
+    await expect(d.getByText(/Même présentation/)).toBeVisible();
+    await expect(d.getByText('Infobulle', { exact: true })).toBeVisible();
+    await d.getByRole('button', { name: 'Modifier la réponse 1' }).click();
+    await d.getByRole('radio', { name: /Masquer/ }).check();
+    await d.getByRole('button', { name: 'Continuer' }).click();
+    await d.getByRole('button', { name: 'Continuer' }).click();
+    await d.getByRole('button', { name: 'Relire' }).click();
+    expect(await d.evaluate((e) => e.scrollWidth <= e.clientWidth)).toBe(true);
+    expect(chat.decisions.calls).toHaveLength(0);
+    await d.getByText('Envoyer les 3 réponses').evaluate((el: HTMLButtonElement) => {
+      el.click();
+      el.click();
+    });
+    await expect(d.getByText('Réponses enregistrées')).toBeVisible();
+    expect(chat.decisions.calls).toHaveLength(1);
+    expect(chat.decisions.calls[0].answers).toEqual([
+      { id: 'q0', keys: ['hide'], text: 'Même présentation' },
+      { id: 'hint', keys: [], text: 'Infobulle' },
+      { id: 'screens', keys: ['contacts', 'files'], text: null },
+    ]);
+    await expect(d.getByText(/Réponses transmises/)).toHaveCount(2);
+    await d.getByText('Décision suivante').click();
+    await expect(d.getByRole('heading', { name: /raccourcis/ })).toBeVisible();
+  },
+);
+
+test(
+  'R07 · after a lost response check the operation without submitting again',
+  { tag: '@flow' },
+  async ({ page }) => {
+    const { chat } = await open(page, undefined, true, true);
+    chat.decisions.flags.lost = true;
+    const d = await reviewChoices(page);
+    await d.getByText('Envoyer les 3 réponses').click();
+    await expect(d.getByText(/Réception à vérifier/)).toBeVisible();
+    await page.reload();
+    await page.getByRole('button', { name: 'Vérifier l’envoi des réponses' }).click();
+    await expect(d.getByText('Réponses enregistrées')).toBeVisible();
+    expect(chat.decisions.calls).toHaveLength(1);
+  },
+);
+
+for (const change of ['replace', 'outside', 'withdraw'] as const) {
+  test('R08 · preserve only compatible input after ' + change, { tag: '@flow' }, async ({ page }) => {
+    const { chat, refresh } = await open(page, undefined, true, true);
+    const d = await reviewChoices(page);
+    chat.decisions.flags.change = change;
+    await d.getByText('Envoyer les 3 réponses').click();
+    await expect(d.getByText('Envoi suspendu', { exact: true })).toBeVisible();
+    await expect(d.getByRole('button', { name: /Envoyer/ })).toHaveCount(0);
+    expect(chat.decisions.receipts.size).toBe(0);
+    if (change === 'replace') {
+      await d.getByText('Ouvrir la version actuelle').click();
+      await expect(d.getByRole('radio')).not.toBeChecked();
+      await d.getByText('Voir les changements').click();
+      await expect(d.getByText(/Ancienne saisie · Griser/)).toBeVisible();
+      await d.getByRole('radio').check();
+      await d.getByRole('button', { name: 'Continuer' }).click();
+      await expect(d.getByRole('textbox')).toHaveValue('Infobulle');
+      await d.getByRole('button', { name: 'Continuer' }).click();
+      await expect(d.getByRole('checkbox', { checked: true })).toHaveCount(2);
+      await d.getByText('Relire', { exact: true }).click();
+      await d.getByText('Envoyer les 3 réponses').click();
+      await expect(d.getByText('Réponses enregistrées')).toBeVisible();
+      expect(chat.decisions.receipts.size).toBe(1);
+    } else {
+      await expect(
+        d.getByText(change === 'outside' ? /Réponse enregistrée.*Masquer/ : /Retirée/),
+      ).toBeVisible();
+      await d.getByText('Fermer').click();
+      await refresh();
+      await page.locator('.priority .primary').click();
+      await expect(d.getByRole('textbox')).toHaveValue('Infobulle');
+      await d.getByText('Plus tard').click();
+      await page.getByRole('button', { name: /autres décisions/ }).click();
+      await page.locator('.priority button.line').filter({ hasText: 'écrans' }).click();
+      await page.locator('.priority .primary').click();
+      await expect(d.getByRole('radio', { checked: true })).toHaveCount(0);
+      await d.getByText('Voir les changements').click();
+      await expect(d.getByText(/Ancienne saisie · Contacts/)).toBeVisible();
+    }
+  });
+}
+
+test(
+  'R07 · pause and capability loss suspend submission without discarding the draft',
+  { tag: '@flow' },
+  async ({ page }) => {
+    let paused = true;
+    let decisions = true;
+    const { chat } = await open(
+      page,
+      (board) => {
+        board.paused = paused;
+        board.desktop.decisions = decisions;
+      },
+      true,
+      true,
+    );
+    const d = await reviewChoices(page);
+    const send = d.getByRole('button', { name: 'Envoyer les 3 réponses' });
+    await expect(send).toBeDisabled();
+    await send.evaluate((button: HTMLButtonElement) => button.click());
+    expect(chat.decisions.calls).toHaveLength(0);
+    paused = false;
+    decisions = false;
+    await expect(d).toHaveCount(0, { timeout: 9000 });
+    await expect(page.getByText('Répondre · 3 questions')).toHaveCount(0);
+    decisions = true;
+    await page.getByText('Répondre · 3 questions').click({ timeout: 9000 });
+    await expect(send).toBeEnabled();
+    await expect(d.getByText('Infobulle')).toBeVisible();
+    expect(chat.decisions.calls).toHaveLength(0);
+  },
+);
+
+test(
+  'R08 · polling finds an outside answer and offers the surviving question',
+  { tag: '@flow' },
+  async ({ page }) => {
+    const { chat } = await open(page, undefined, true, true);
+    const d = await reviewChoices(page);
+    chat.decisions.flags.change = 'outside';
+    await expect(d.getByText(/Réponse enregistrée.*Masquer/)).toBeVisible({ timeout: 9000 });
+    await d.getByRole('button', { name: /Revoir · Comment expliquer/ }).click();
+    await expect(d.getByRole('textbox')).toHaveValue('Infobulle');
+    expect(chat.decisions.calls).toHaveLength(0);
+  },
+);
+
+test('R07 · a refused decision read leaves the activity available', { tag: '@flow' }, async ({ page }) => {
+  const { chat, holdRequest } = await open(page, undefined, true, true);
+  const held = holdRequest('decision');
+  await page.getByText('Répondre · 3 questions').click();
+  await expect.poll(held.waiting).toBe(true);
+  held.release('refused');
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(page.getByText('Répondre · 3 questions')).toHaveCount(0);
+  await expect(page.locator('[data-event]')).toHaveCount(50);
+  expect(chat.decisions.calls).toHaveLength(0);
+});
+
+test(
+  'R08 · a newer compatible grouped draft wins over an earlier single draft',
+  { tag: '@flow' },
+  async ({ page }) => {
+    const { chat, refresh } = await open(page, undefined, true, true);
+    chat.decisions.flags.change = 'outside';
+    await refresh();
+    await page.locator('.priority .primary').click();
+    const d = page.getByRole('dialog', { name: 'Décision' });
+    await d.getByRole('textbox').fill('Version initiale');
+    await d.getByText('Plus tard').click();
+    chat.decisions.flags.change = 'none';
+    await refresh();
+    await reviewChoices(page);
+    chat.decisions.flags.change = 'outside';
+    await d.getByText('Envoyer les 3 réponses').click();
+    await d.getByRole('button', { name: /Revoir · Comment expliquer/ }).click();
+    await expect(d.getByRole('textbox')).toHaveValue('Infobulle');
+    await d.getByRole('textbox').fill('Complément');
+    await d.getByText('Plus tard').click();
+    await page.locator('.priority .primary').click();
+    await expect(d.getByRole('textbox')).toHaveValue('Complément');
+  },
+);
+
+test(
+  'R08 · an unopened intermediate replacement preserves compatible answers',
+  { tag: '@flow' },
+  async ({ page }) => {
+    const { chat } = await open(page, undefined, true, true);
+    const d = await reviewChoices(page);
+    chat.decisions.flags.skipped = true;
+    chat.decisions.flags.change = 'replace';
+    await d.getByText('Envoyer les 3 réponses').click();
+    await d.getByText('Ouvrir la version actuelle').click();
+    await expect(d.getByRole('radio')).not.toBeChecked();
+    await d.getByRole('radio').check();
+    await d.getByRole('button', { name: 'Continuer' }).click();
+    await expect(d.getByRole('textbox')).toHaveValue('Infobulle');
+    expect(chat.decisions.receipts.size).toBe(0);
+  },
+);
+
+test(
+  'R08 · editing another grouped question keeps the surviving single text',
+  { tag: '@flow' },
+  async ({ page }) => {
+    const { chat, refresh } = await open(page, undefined, true, true);
+    chat.decisions.flags.change = 'outside';
+    await refresh();
+    await page.locator('.priority .primary').click();
+    const d = page.getByRole('dialog', { name: 'Décision' });
+    await d.getByRole('textbox').fill('Texte à garder');
+    await d.getByText('Plus tard').click();
+    chat.decisions.flags.change = 'none';
+    await refresh();
+    await page.locator('.priority .primary').click();
+    await d.getByRole('radio', { name: /Griser/ }).check();
+    await d.getByRole('button', { name: 'Continuer' }).click();
+    await expect(d.getByRole('textbox')).toHaveValue('Texte à garder');
+    await d.getByText('Plus tard').click();
+    chat.decisions.flags.change = 'outside';
+    await refresh();
+    await page.locator('.priority .primary').click();
+    await expect(d.getByRole('textbox')).toHaveValue('Texte à garder');
+    await d.getByRole('textbox').fill('Complément');
+    await d.getByText('Plus tard').click();
+    chat.decisions.flags.change = 'replace';
+    await refresh();
+    await page.locator('.priority .primary').click();
+    await d.getByRole('radio').check();
+    await d.getByRole('button', { name: 'Continuer' }).click();
+    await expect(d.getByRole('textbox')).toHaveValue('Complément');
+    await expect(d.getByRole('button', { name: /Envoyer/ })).toHaveCount(0);
+    await d.getByRole('textbox').clear();
+    await d.getByText('Plus tard').click();
+    await page.locator('.priority .primary').click();
+    await expect(d.getByRole('textbox')).toHaveValue('');
+  },
+);
+
+test('R08 · clearing an answer survives transfer back to a single', { tag: '@flow' }, async ({ page }) => {
+  const { chat, refresh } = await open(page, undefined, true, true);
+  chat.decisions.flags.change = 'outside';
+  await refresh();
+  await page.locator('.priority .primary').click();
+  const d = page.getByRole('dialog', { name: 'Décision' });
+  await d.getByRole('textbox').fill('À oublier');
+  await d.getByText('Plus tard').click();
+  chat.decisions.flags.change = 'none';
+  await refresh();
+  await page.locator('.priority .primary').click();
+  await d.getByRole('radio', { name: /Griser/ }).check();
+  await d.getByRole('button', { name: 'Continuer' }).click();
+  await expect(d.getByRole('textbox')).toHaveValue('À oublier');
+  await d.getByRole('textbox').clear();
+  await d.getByText('Plus tard').click();
+  chat.decisions.flags.change = 'outside';
+  await refresh();
+  await page.locator('.priority .primary').click();
+  await expect(d.getByRole('textbox')).toHaveValue('');
+  await expect(d.getByRole('button', { name: 'Relire' })).toBeDisabled();
+  await expect(d.getByRole('button', { name: /Envoyer/ })).toHaveCount(0);
+  expect(chat.decisions.calls).toHaveLength(0);
+});
+
+test('legacy empty member list keeps the priority mission', { tag: '@flow' }, async ({ page }) => {
+  await open(page, (b) => {
+    for (const q of b.needsYou.questions.items) q.members = [];
+  });
+  await expect(page.locator('.priority .discuss')).toBeVisible();
+  await page.keyboard.press('/');
+  await expect(page.locator('h1:visible').first()).toContainText('MCP');
+});
+
+test(
+  'R07 · full draft storage keeps edits and requires a durable receipt key',
+  { tag: '@flow' },
+  async ({ page }) => {
+    let allowed = true;
+    const { chat, refresh } = await open(
+      page,
+      (board) => {
+        board.desktop.decisions = allowed;
+      },
+      true,
+      true,
+    );
+    await page.evaluate(() => {
+      const write = Storage.prototype.setItem;
+      Storage.prototype.setItem = function (key, value) {
+        if (key.includes('decision:') && !sessionStorage.getItem('restored'))
+          throw new DOMException('Full', 'QuotaExceededError');
+        write.call(this, key, value);
+      };
+    });
+    const d = await reviewChoices(page);
+    await expect(d.getByText(/Brouillon non enregistré/)).toBeVisible();
+    allowed = false;
+    await expect(d).toHaveCount(0, { timeout: 9000 });
+    allowed = true;
+    await refresh();
+    await page.locator('.priority .primary').click();
+    await expect(d.getByText('Infobulle')).toBeVisible();
+    await d.getByText('Envoyer les 3 réponses').click();
+    await expect(d.getByText(/Envoi impossible/)).toBeVisible();
+    expect(chat.decisions.calls).toHaveLength(0);
+    await d.getByText('Plus tard').click();
+    chat.decisions.flags.change = 'replace';
+    await page.getByRole('button', { name: 'Actualiser' }).click();
+    await page.locator('.priority .primary').click();
+    await d.getByRole('radio').check();
+    await d.getByRole('button', { name: 'Continuer' }).click();
+    await expect(d.getByRole('textbox')).toHaveValue('Infobulle');
+    await d.getByText('Plus tard').click();
+    await page.keyboard.press('2');
+    await page.getByText('Historique des missions').click();
+    await page.getByRole('button', { name: /Effacer les brouillons/ }).click();
+    await page.evaluate(() => sessionStorage.setItem('restored', 'yes'));
+    await page.keyboard.press('1');
+    await page.locator('.priority .primary').click();
+    await expect(d.getByRole('radio')).not.toBeChecked();
+    await d.getByRole('radio').check();
+    await d.getByRole('button', { name: 'Continuer' }).click();
+    await expect(d.getByRole('textbox')).toHaveValue('');
+  },
+);
+
+test('R07 · the selected question stays first when grouped', { tag: '@flow' }, async ({ page }) => {
+  const { chat, refresh } = await open(
+    page,
+    (b) => {
+      const other = b.needsYou.questions.items.find((q) => q.id === 'q1');
+      if (other) other.priority = 0;
+    },
+    true,
+    true,
+  );
+  await page.getByRole('button', { name: /autres décisions/ }).click();
+  await page.locator('.priority button.line').filter({ hasText: 'Exporter sans permission' }).click();
+  chat.decisions.flags.change = 'outside';
+  await refresh();
+  await expect(page.locator('.priority h1')).toContainText('Comment expliquer');
+  chat.decisions.flags.change = 'replace';
+  await refresh();
+  await expect(page.locator('.priority .primary')).toHaveText('Répondre · 3 questions');
+});
+
+test(
+  'R08 · a sibling edit keeps a filled answer from a draft without edit dates',
+  { tag: '@flow' },
+  async ({ page }) => {
+    const { chat, refresh } = await open(page, undefined, true, true);
+    chat.decisions.flags.change = 'outside';
+    await refresh();
+    await page.locator('.priority .primary').click();
+    const d = page.getByRole('dialog', { name: 'Décision' });
+    await d.getByRole('textbox').fill('v1');
+    await d.getByText('Plus tard').click();
+    chat.decisions.flags.change = 'none';
+    await refresh();
+    await draftChoices(page);
+    await d.getByText('Plus tard').click();
+    await page.evaluate(() => {
+      for (const key of Object.keys(localStorage).filter(
+        (k) => k.includes('decision:') && k.endsWith(':draft'),
+      )) {
+        const value = JSON.parse(localStorage.getItem(key)!);
+        delete value.edits;
+        localStorage.setItem(key, JSON.stringify(value));
+      }
+    });
+    await page.locator('.priority .primary').click();
+    await d.getByLabel('Contacts').check();
+    await d.getByText('Plus tard').click();
+    await page.locator('.priority .primary').click();
+    await d.getByRole('button', { name: 'Retour' }).click();
+    await expect(d.getByRole('textbox')).toHaveValue('Infobulle');
+  },
+);

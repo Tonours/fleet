@@ -47,6 +47,42 @@ function read() {
   return result;
 }
 
+// Only the two input rows are fixtures. Exercise registration, projection,
+// commit, replay and crash recovery over the installed socket protocol.
+async function decisions(rpc, epoch, replay) {
+  const operation = 'r07';
+  if (replay) {
+    const receipt = await rpc('desktop-decision', { epoch, operation });
+    assert.equal(receipt.state, 'committed');
+    assert.equal(receipt.recipients.length, 1);
+    console.log('R08 committed receipt recovered after restart');
+    return;
+  }
+  const members = [];
+  for (const id of ['one', 'two']) {
+    const row = await rpc('escalate', { id, text: id, recommend: 'a' });
+    assert.match(row.grouping, /fleet question --group/);
+    members.push({ id, seen: row.seen, mode: 'single' });
+  }
+  const { id } = await rpc('group-questions', { request: 'test', title: 'Export', members });
+  const snapshot = await rpc('desktop-snapshot');
+  const legacy = await rpc('board');
+  assert.equal(legacy.needsYou.questions.more, 1);
+  assert.equal(snapshot.needsYou.questions.items.filter((row) => row.id === id).length, 1);
+  assert.equal(snapshot.needsYou.questions.items.length, 100);
+  assert.equal(snapshot.needsYou.questions.more, 0);
+  assert.equal(snapshot.desktop.hidden, 0);
+  const detail = await rpc('desktop-decision', { epoch, id });
+  assert.equal(detail.state, 'open');
+  const answers = members.map(({ id }) => ({ id, keys: ['a'] }));
+  const submit = { epoch, id, operation, revision: detail.revision, answers };
+  const receipt = await rpc('desktop-answer', submit);
+  assert.equal(receipt.state, 'committed');
+  assert.equal(receipt.recipients.length, 1);
+  assert.equal((await rpc('desktop-answer', submit)).committed, receipt.committed);
+  console.log('R07 two questions, one decision and one recipient');
+}
+
 async function exchange(restarted) {
   const socket = createConnection(data + '/fleet.sock');
   socket.setTimeout(30000, () => socket.destroy(new Error('timeout')));
@@ -62,6 +98,7 @@ async function exchange(restarted) {
     await rpc('status');
     const { cursor } = (await rpc('desktop-snapshot')).desktop.feed;
     const { epoch } = cursor;
+    if (restarted === 'replay') return await decisions(rpc, epoch, true);
     const page = await rpc('desktop-conversation', { epoch, open: { key: 'thread:t', thread: 't' } });
     assert.equal(page.available, true);
     const operation = 'r05';
@@ -86,6 +123,7 @@ async function exchange(restarted) {
       assert.equal(reading.summary, null);
       assert.equal(reading.archive.length, 1);
       await rpc('desktop-watch', { epoch, change: { kind: 'stop', conversation: page.id } });
+      await decisions(rpc, epoch, false);
     }
     const replay = await rpc('desktop-message', message);
     assert.equal(replay.turn.state, 'answered');
@@ -144,7 +182,21 @@ try {
   db.close();
   const after = await cycle(true);
   assert.ok(Date.parse(after) > Date.parse(before));
+  const questions = new DatabaseSync(data + '/fleet.sqlite');
+  // Already seen by the decider. Keep its automatic run out of the R05 dispatch count.
+  const insert = questions.prepare(`INSERT INTO questions
+    (id, from_thread, project, chain, digest, text, options, status, created_at, decider_at)
+    VALUES (?, 't', 'api', 't', ?, ?, '[{"key":"a","label":"A"},{"key":"b","label":"B"}]', 'open', ?, CURRENT_TIMESTAMP)`);
+  for (const id of ['one', 'two']) insert.run(id, id, id, new Date().toISOString());
+  // Just over the raw board limit, exactly at the collapsed desktop limit.
+  for (let i = 0; i < 99; i++) {
+    const id = 'extra-' + i;
+    insert.run(id, id, id, new Date().toISOString());
+  }
+  questions.exec("UPDATE questions SET escalated_at = created_at WHERE id LIKE 'extra-%'");
+  questions.close();
   await cycle(true, true);
+  await cycle(true, 'replay');
   console.log('Fresh snapshot after restart');
 } finally {
   rmSync(home, { recursive: true, force: true });

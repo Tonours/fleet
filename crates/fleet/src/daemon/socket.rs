@@ -1280,6 +1280,38 @@ mod health_tests {
         );
     }
 
+    #[tokio::test(flavor = "current_thread")]
+    async fn private_decisions_refuse_a_session_even_with_owner_delegation() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Rc::new(Storage::open(dir.path().join("fleet.sqlite")).unwrap());
+        let mut methods = Methods::new();
+        super::super::methods::decision_methods(&mut methods, &db, |_, _| {
+            panic!("unexpected send")
+        });
+        let mut options = SocketServerOptions::new(
+            Rc::new(|_| {
+                Ok(Caller::Session {
+                    session_id: "chief".into(),
+                })
+            }),
+            Rc::new(|_| panic!("unexpected storage error")),
+        );
+        options.acts_as_owner = Rc::new(|_| true);
+        let server = create_socket_server(methods, options);
+        let connection = Connection {
+            fd: None,
+            connected_at_ms: 0.0,
+        };
+        for method in ["desktop-decision", "desktop-answer"] {
+            let line = json!({"method": method}).to_string();
+            let reply = server
+                .inner
+                .handle(&line, connection, Rc::new(AbortSignal::default()))
+                .await;
+            assert_eq!(reply["code"], "forbidden", "{reply}");
+        }
+    }
+
     #[test]
     fn handler_errors_keep_their_message_and_legacy_code() {
         let dir = tempfile::tempdir().unwrap();

@@ -22,6 +22,8 @@ mod attention;
 pub use attention::DesktopWatch;
 mod conversation;
 pub use conversation::{ReadPoint, Turn};
+mod decisions;
+pub(crate) use decisions::{Decision, Member, Registration};
 mod desktop;
 mod journal;
 pub(crate) use desktop::{HistoryKey, JournalWindow};
@@ -1985,34 +1987,41 @@ fn record_question_in(conn: &Connection, question: &NewQuestion) -> Res<(Questio
 
 /// Answers an open question and journals it, in one transaction.
 fn answer_in(conn: &Connection, id: &str, answer: &QuestionAnswer, by: Option<&str>) -> Res<bool> {
-    transaction(conn, false, || {
-        let answered = match by {
-            None => execute(
-                conn,
-                "UPDATE questions SET status = 'answered', answer_key = ?, answer_text = ?, answered_at = ? WHERE id = ? AND status = 'open'",
-                params![answer.key, answer.text, answer.at, id],
-            )?,
-            Some(by) => execute(
-                conn,
-                "UPDATE questions SET status = 'answered', answer_key = ?, answer_text = ?, answered_at = ?, answered_by = ? WHERE id = ? AND status = 'open'",
-                params![answer.key, answer.text, answer.at, by, id],
-            )?,
-        } == 1;
-        if answered {
-            let thread: Option<String> = conn.query_row(
-                "SELECT from_thread FROM questions WHERE id = ?",
-                params![id],
-                |row| row.get(0),
-            )?;
-            let mut text = format!("answered {}", answer.key.as_deref().unwrap_or("text"));
-            if let Some(by) = by {
-                text.push_str(" by ");
-                text.push_str(by);
-            }
-            journal::journal_in(conn, "question", thread.as_deref(), id, &text)?;
+    transaction(conn, false, || write_answer(conn, id, answer, by))
+}
+
+fn write_answer(
+    conn: &Connection,
+    id: &str,
+    answer: &QuestionAnswer,
+    by: Option<&str>,
+) -> Res<bool> {
+    let answered = match by {
+        None => execute(
+            conn,
+            "UPDATE questions SET status = 'answered', answer_key = ?, answer_text = ?, answered_at = ? WHERE id = ? AND status = 'open'",
+            params![answer.key, answer.text, answer.at, id],
+        )?,
+        Some(by) => execute(
+            conn,
+            "UPDATE questions SET status = 'answered', answer_key = ?, answer_text = ?, answered_at = ?, answered_by = ? WHERE id = ? AND status = 'open'",
+            params![answer.key, answer.text, answer.at, by, id],
+        )?,
+    } == 1;
+    if answered {
+        let thread: Option<String> = conn.query_row(
+            "SELECT from_thread FROM questions WHERE id = ?",
+            params![id],
+            |row| row.get(0),
+        )?;
+        let mut text = format!("answered {}", answer.key.as_deref().unwrap_or("text"));
+        if let Some(by) = by {
+            text.push_str(" by ");
+            text.push_str(by);
         }
-        Ok(answered)
-    })
+        journal::journal_in(conn, "question", thread.as_deref(), id, &text)?;
+    }
+    Ok(answered)
 }
 
 fn question_row(row: &Row<'_>) -> rusqlite::Result<QuestionRecord> {

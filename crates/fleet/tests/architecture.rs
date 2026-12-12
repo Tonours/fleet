@@ -479,7 +479,7 @@ const JOURNAL_HOOKED: &[&str] = &[
     "storage/db.rs::hand_over_in::wakes",
     "storage/db.rs::record_question_in::questions",
     "storage/db/questions.rs::ask_question::questions",
-    "storage/db.rs::answer_in::questions",
+    "storage/db.rs::write_answer::questions",
     "storage/db/wakes.rs::record_wakes::wakes",
     "storage/db/wakes.rs::sleep_interrupted::wakes",
     "storage/db/wakes.rs::drop_wake::wakes",

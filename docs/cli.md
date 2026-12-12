@@ -466,6 +466,16 @@ Asks another agent, which must be in the caller's `canAsk`. The asked agent runs
 
 Answers an ask. Only the first answer is recorded.
 
+### Linked questions
+
+`fleet question --group '<json>'` links 2 to 10 owner escalations on one live mission. It returns the group id and its current state (`open` or `closed`), including on replay. The owner, chief or coordinator of the affected workers can register a group. Only the owner terminal can submit the set. First read `fleet context --question <id>` for each current `seen` token after escalation. Use the complete JSON object as a single shell argument. Encode embedded apostrophes as `\u0027`.
+
+```sh
+fleet question --group '{"request":"mcp-1","title":"Export permission","members":[{"id":"q1","seen":"token1","mode":"single","reason":"Matches Contacts"},{"id":"q2","seen":"token2","mode":"multiple","min":1,"max":2},{"id":"q3","seen":"token3","mode":"text"}]}'
+```
+
+Replace the placeholder ids and tokens. Use `text` for questions without options, `single` for one option or an explicit alternative, and `multiple` with integer bounds for several options. A member can include `reason` and display-only `comparison` text. Supply `cost` only for known waiting costs. Repeating the request with the same actor and definition returns the same id. Use a new request for changes. For a withdrawn and re-asked choice, inspect `question.decisions` for the closed group, include its id in `replaces` and keep at least one unchanged member. Re-read all tokens. The owner must review again.
+
 ### fleet question (--text \<text\> | --text-file \<path\>) [--option \<key\>=\<label\>]... [--coordinator] [--plan]
 
 Asks a question, with optional option keys: 1 to 8 lowercase letters or digits, such as `a`, `b` or `safe` (`server-safe` is refused). A thread that asks becomes `blocked` until it is answered ([Threads](threads.md#questions)). A worker's question goes to its coordinator, which answers or escalates it, or to the decider once the coordinator is resolved or failed ([Threads](threads.md#questions-for-the-coordinator)); `--coordinator` is accepted and changes nothing. Another question goes to the [decider](interlocutor.md#the-decider) and reaches you only if it is escalated. The interlocutor's and a discussion's questions are escalated at once. `--plan`, only from a thread started with `--plan`, escalates the question to you at once ([Threads](threads.md#the-plan-gate)).

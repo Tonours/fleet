@@ -7,6 +7,8 @@ use std::collections::BTreeMap;
 pub struct Desktop {
     #[serde(default)]
     pub dialogue: bool,
+    #[serde(default)]
+    pub decisions: bool,
     pub version: u32,
     pub feed: Feed,
     pub history: History,

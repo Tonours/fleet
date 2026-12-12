@@ -41,6 +41,11 @@ pub struct Needs {
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Question {
+    #[serde(default)]
+    pub actionable: bool,
+    #[serde(default)]
+    pub members: Vec<String>,
+    pub priority: Option<u8>,
     pub id: Option<String>,
     pub created_at: Option<String>,
     pub project: Option<String>,

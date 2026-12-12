@@ -607,6 +607,8 @@ pub struct Question {
     /// answer; absent from a daemon that predates it.
     #[serde(default)]
     pub seen: Option<String>,
+    #[serde(default)]
+    pub grouped: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]

@@ -2,6 +2,8 @@ import { useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import { dateLabel } from './board';
 import { type Cursor, type Scope, type Space, shortcuts, spaces } from './desktop';
+import { Decision } from './Decision';
+import { type Draft, pendingId } from './decisions';
 import { Conversation } from './Conversation';
 import { useReturn } from './Return';
 import type { Subject } from './dialogue';
@@ -46,6 +48,12 @@ export function Workspace(props: Props) {
   const [selected, setSubject] = useState<Subject>();
   const subject = !d.dialogue && selected?.saved ? undefined : selected;
   const [origin, setOrigin] = useState<Space>('feed');
+  const [decision, decide] = useState<string>();
+  const drafts = useRef(new Map<string, Draft>());
+  const pending = d.decisions ? pendingId(props) : undefined;
+  useLayoutEffect(() => {
+    if (!d.decisions) decide(undefined);
+  }, [d.decisions]);
   const [dialog, setDialog] = useState<'help' | 'search'>();
   const [query, setQuery] = useState('');
   const [notice, setNotice] = useState(d.feed.reset);
@@ -103,6 +111,7 @@ export function Workspace(props: Props) {
 
   useLayoutEffect(() => {
     function key(e: KeyboardEvent) {
+      if (decision) return;
       if (e.isComposing || e.defaultPrevented || e.altKey || !(e.target instanceof HTMLElement)) return;
       if (dialog) {
         if (e.key === 'Escape') {
@@ -141,7 +150,7 @@ export function Workspace(props: Props) {
         const button =
           item?.closest('details')?.querySelector<HTMLButtonElement>('.inline') ??
           (space === 'feed' && !item
-            ? main.current?.querySelector<HTMLButtonElement>('.priority .primary')
+            ? main.current?.querySelector<HTMLButtonElement>('.priority .discuss')
             : null);
         if (button) button.click();
         else go('talk');
@@ -194,9 +203,32 @@ export function Workspace(props: Props) {
           {s.name} à vérifier · {s.readAt ? 'Dernier succès ' + dateLabel(s.readAt) : 'Aucune lecture datée'}
         </p>
       ))}
+      {decision && d.decisions && (
+        <Decision
+          key={decision}
+          memory={drafts.current}
+          scope={props}
+          id={decision}
+          open={decide}
+          close={() => decide(undefined)}
+          refresh={retry}
+        />
+      )}
       <section hidden={space !== 'feed'} aria-label="Fil">
         {d.dialogue && summary}
-        <Feed {...props} active={space === 'feed'} discuss={discuss} context={context} retry={retry} />
+        {pending && !decision && (
+          <button className="inline" onClick={() => decide(pending)}>
+            Vérifier l’envoi des réponses
+          </button>
+        )}
+        <Feed
+          decide={decide}
+          {...props}
+          active={space === 'feed'}
+          discuss={discuss}
+          context={context}
+          retry={retry}
+        />
         {d.dialogue && archive}
       </section>
       <section hidden={space !== 'talk'} aria-label="Avec Fleet">
@@ -213,6 +245,18 @@ export function Workspace(props: Props) {
           }
         </button>
         <h1>{(d.dialogue ? subject?.label : mission?.name) || subject?.label || 'Avec Fleet'}</h1>
+        {d.decisions &&
+          mission &&
+          board.needsYou.questions.items
+            .filter(
+              (q) =>
+                q.actionable && q.id && (q.members ?? [q.id]).some((id) => mission.decisions.includes(id)),
+            )
+            .map((q) => (
+              <button key={q.id} className="inline" onClick={() => decide(q.id)}>
+                Répondre · {q.text}
+              </button>
+            ))}
         {d.dialogue ? (
           space === 'talk' && (
             <Conversation
@@ -220,6 +264,7 @@ export function Workspace(props: Props) {
               scope={props}
               subject={subject}
               open={(topic) => go('talk', topic)}
+              clearDecisions={() => drafts.current.clear()}
             />
           )
         ) : (

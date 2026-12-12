@@ -13,6 +13,7 @@ interface Proposal {
 }
 
 export interface Question {
+  actionable?: boolean; members?: string[]; priority?: number | null;
   asker: string; text: string; project?: string | null; id?: string;
   createdAt?: string; options?: {key: string; label: string}[];
   recommended?: string | null; recommendedText?: string | null;

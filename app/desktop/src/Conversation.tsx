@@ -3,6 +3,7 @@ import {
   cachePrefix,
   clearDrafts,
   exchange,
+  operationId,
   stamp,
   type Change,
   type Message,
@@ -12,7 +13,7 @@ import {
 } from './dialogue';
 import type { Scope } from './desktop';
 
-type Props = { scope: Scope; subject?: Subject; open: (topic?: Subject) => void };
+type Props = { clearDecisions: () => void; scope: Scope; subject?: Subject; open: (topic?: Subject) => void };
 
 function WatchLine({
   item,
@@ -173,7 +174,7 @@ function Tracking({
   );
 }
 
-export function Conversation({ scope, subject, open }: Props) {
+export function Conversation({ scope, subject, open, clearDecisions }: Props) {
   const epoch = scope.board.desktop.feed.cursor.epoch;
   const prefix = cachePrefix(scope);
   const [page, setPage] = useState<Page & { loadedBefore?: number }>();
@@ -321,7 +322,7 @@ export function Conversation({ scope, subject, open }: Props) {
     follow.current = true;
     const message: Message = {
       epoch,
-      operation: crypto.getRandomValues(new Uint32Array(4)).join('-'),
+      operation: operationId(),
       conversation: page.id,
       message: draft,
       previous: page.turns.at(-1)?.seq ?? 0,
@@ -522,6 +523,7 @@ export function Conversation({ scope, subject, open }: Props) {
                 <button
                   disabled={busy}
                   onClick={() => {
+                    clearDecisions();
                     clearDrafts(scope);
                     save('');
                   }}

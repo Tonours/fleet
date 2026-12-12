@@ -183,6 +183,9 @@ impl EventRouter {
     /// Bridge only existing admitted owner-event metadata; polling/trust decisions stay at source.
     pub fn ingest(&self) -> CallResult<()> {
         for event in self.deps.storage.open_events()?.into_iter() {
+            if self.deps.storage.delegated_event(&event)? {
+                continue;
+            }
             let source = match event.kind {
                 EventKind::Ready | EventKind::Feedback | EventKind::Red | EventKind::Conflict => {
                     "github"
@@ -297,11 +300,12 @@ impl EventRouter {
                     )
             }));
         }
-        Ok(self
-            .deps
-            .storage
-            .event(&event.generation)?
-            .is_some_and(|source| source.closed_at.is_none() && source.thread.is_none()))
+        let Some(source) = self.deps.storage.event(&event.generation)? else {
+            return Ok(false);
+        };
+        Ok(source.closed_at.is_none()
+            && source.thread.is_none()
+            && !self.deps.storage.delegated_event(&source)?)
     }
 
     async fn once(&self) -> CallResult<()> {

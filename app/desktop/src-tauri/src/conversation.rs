@@ -147,6 +147,7 @@ pub struct Page {
     more_index: bool,
     quiet: bool,
     watches: Vec<Watch>,
+    reviews: Option<Vec<crate::review_request::Watch>>,
 }
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Outcome {

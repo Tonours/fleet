@@ -1679,7 +1679,7 @@ impl Prs {
             self.ends(&known, &search, &slugs, resolved, &open, &mut changes)
                 .await;
         }
-        let rounds = if self.deps.notice.is_some() {
+        let mut rounds = if self.deps.notice.is_some() {
             fixed_rounds(&changes, &open, &search, observed_at)
         } else {
             Vec::new()
@@ -1688,6 +1688,12 @@ impl Prs {
         if !added.is_empty() {
             self.log(&format!("prs: {} owner events", added.len()));
         }
+        rounds.retain(|row| {
+            !self
+                .storage()
+                .owns_review(&row.repo, row.number)
+                .unwrap_or(true)
+        });
         self.storage().record_fixed_notices(&rounds, &at)?;
         self.fixed(&search).await?;
         for event in self.storage().unbridged_pr_feedback()? {
@@ -1741,6 +1747,9 @@ impl Prs {
         let now = (self.now)();
         let at = iso_string(now);
         for row in &rows {
+            if self.storage().owns_review(&row.repo, row.number)? {
+                continue;
+            }
             let name = subject(&row.repo, row.number);
             let found = search
                 .prs
@@ -2697,6 +2706,15 @@ impl Prs {
     }
 
     pub async fn dispatch_event_start(&self, event: &OwnerEvent) -> Result<String, DispatchError> {
+        if self
+            .storage()
+            .delegated_event(event)
+            .map_err(|e| DispatchError::Refused(storage_message(e)))?
+        {
+            return Err(DispatchError::Refused(
+                "Review follow-up already owns this PR.".into(),
+            ));
+        }
         let key = event.subject.to_lowercase();
         if !self.starting.borrow_mut().insert(key.clone()) {
             let why = format!(

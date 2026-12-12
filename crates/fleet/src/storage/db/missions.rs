@@ -343,12 +343,28 @@ impl Storage {
         let Some(p) = self.mission_plan(&m.id)? else {
             return Ok(true);
         };
+        let delegated = if let Some(key) = self.review_worker(thread)? {
+            let Some(r) = self.current_review(&key)? else {
+                return Ok(true);
+            };
+            if r.proposal.issue != m.id
+                || !r.proposal.delegation.is_some_and(|pin| {
+                    pin.grant == link.grant && pin.project == t.project && pin.branch == p.branch
+                })
+            {
+                return Ok(true);
+            }
+            true
+        } else {
+            false
+        };
         Ok(m.paused
             || m.abandoned
             || p.state != "approved"
             || p.marker() != link.grant
             || p.ticket_revision != t.revision
-            || !matches!(t.state, TicketState::Starting | TicketState::Started)
+            || !(matches!(t.state, TicketState::Starting | TicketState::Started)
+                || (delegated && t.state == TicketState::Done))
             || p.start != t.starts + i64::from(t.state == TicketState::Starting))
     }
 }

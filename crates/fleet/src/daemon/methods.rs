@@ -58,6 +58,7 @@ pub(super) struct MethodDeps<'a> {
     pub review_slot: Rc<RefCell<Option<super::slack::ReviewStartFn>>>,
     pub run: &'a RunRecord,
     pub slack_slot: Rc<Slot<super::slack::Slack>>,
+    pub proofs: Rc<super::proofs::Proofs>,
     pub spend_lock: Rc<tokio::sync::Mutex<()>>,
     pub storage: Rc<Storage>,
     pub threads: Rc<super::threads::Threads>,
@@ -178,6 +179,7 @@ pub(super) fn socket_methods(deps: MethodDeps<'_>) -> Methods {
         run,
         slack_slot,
         spend_lock,
+        proofs,
         storage,
         threads,
     } = deps;
@@ -462,12 +464,6 @@ pub(super) fn socket_methods(deps: MethodDeps<'_>) -> Methods {
         );
     }
     mission_methods(&mut methods, &linear_slot);
-    let proofs = Rc::new(super::proofs::Proofs::new(
-        storage.clone(),
-        threads.clone(),
-        asks.clone(),
-        config.binaries.gh.clone(),
-    ));
     proofs.register(&mut methods);
     proofs.register_review(&mut methods, slack_slot.clone());
     for name in [

@@ -381,6 +381,10 @@ pub struct Slack {
 }
 
 pub fn create_slack(options: SlackOptions) -> Rc<Slack> {
+    options
+        .storage
+        .review_followup
+        .set(options.config.review_followup);
     let mono: Rc<dyn Fn() -> i64> = options.mono.unwrap_or_else(|| {
         let origin = Instant::now();
         Rc::new(move || i64::try_from(origin.elapsed().as_millis()).unwrap_or(i64::MAX))
@@ -806,6 +810,7 @@ impl Slack {
     }
 
     pub async fn stop(&self) {
+        self.storage.review_followup.set(false);
         self.stopped.set(true);
         let timer = self.timer.borrow_mut().take();
         if let Some(handle) = timer {

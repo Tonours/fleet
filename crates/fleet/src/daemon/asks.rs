@@ -1087,9 +1087,15 @@ impl Asks {
             self.thread_caller(session_id, &[ThreadState::Working, ThreadState::Blocked])?;
         }
         bytes_between(&answer, MAX_ASK_BYTES, "answer")?;
-        let recorded = self
-            .storage
-            .answer_ask(&id, &answer, session_id, &self.iso_now())?;
+        let recorded = self.storage.snapshot(true, || -> CallResult<bool> {
+            let recorded = self
+                .storage
+                .answer_ask(&id, &answer, session_id, &self.iso_now())?;
+            if recorded && let Some(batch) = self.storage.review_assignment(&id)? {
+                super::proofs::tracking::answer(&self.storage, &batch, &by, &answer)?;
+            }
+            Ok(recorded)
+        })?;
         let after = self.current(&id)?;
         if recorded {
             (self.log)(&format!("ask {id} answered"));

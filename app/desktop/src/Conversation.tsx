@@ -13,7 +13,14 @@ import {
 } from './dialogue';
 import type { Scope } from './desktop';
 
-type Props = { clearDecisions: () => void; scope: Scope; subject?: Subject; open: (topic?: Subject) => void };
+import { Followup } from './Followup';
+type Props = {
+  inspect?: import('./proofs').ReviewResult;
+  clearDecisions: () => void;
+  scope: Scope;
+  subject?: Subject;
+  open: (topic?: Subject) => void;
+};
 
 function WatchLine({
   item,
@@ -72,11 +79,13 @@ function WatchLine({
 }
 
 function Tracking({
+  inspect,
   page,
   observedAt,
   disabled,
   change,
 }: {
+  inspect?: Props['inspect'];
   page: Page;
   observedAt: number;
   disabled: boolean;
@@ -103,7 +112,8 @@ function Tracking({
     <details className="tracking">
       <summary>
         {global ? 'Ce que je suis pour toi' : watches.length ? 'Suivi de la mission' : 'Suivre cette mission'}
-        {watches.some((w) => w.state === 'missing' || w.state === 'failed') && (
+        {(watches.some((w) => w.state === 'missing' || w.state === 'failed') ||
+          (global && page.reviews?.some((w) => ['unavailable', 'stalled', 'unknown'].includes(w.phase)))) && (
           <span className="warning"> · Suivi à vérifier</span>
         )}
       </summary>
@@ -119,7 +129,10 @@ function Tracking({
       ))}
       {global && (
         <>
-          {!watches.length && <p>Aucun suivi en cours.</p>}
+          {page.reviews?.map((w) => (
+            <Followup key={w.request} watch={w} inspect={inspect} />
+          ))}
+          {!watches.length && !page.reviews?.length && <p>Aucun suivi en cours.</p>}
           <label>
             <input
               type="checkbox"
@@ -174,7 +187,7 @@ function Tracking({
   );
 }
 
-export function Conversation({ scope, subject, open, clearDecisions }: Props) {
+export function Conversation({ inspect, scope, subject, open, clearDecisions }: Props) {
   const epoch = scope.board.desktop.feed.cursor.epoch;
   const prefix = cachePrefix(scope);
   const [page, setPage] = useState<Page & { loadedBefore?: number }>();
@@ -411,7 +424,13 @@ export function Conversation({ scope, subject, open, clearDecisions }: Props) {
               Conversation du coordinateur
             </button>
           )}
-          <Tracking page={page} observedAt={Date.parse(scope.board.at)} disabled={disabled} change={change} />
+          <Tracking
+            inspect={inspect}
+            page={page}
+            observedAt={Date.parse(scope.board.at)}
+            disabled={disabled}
+            change={change}
+          />
           {page.more && (
             <button
               className="inline"

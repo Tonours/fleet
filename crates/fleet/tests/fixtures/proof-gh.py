@@ -19,6 +19,8 @@ def send(data):
     sys.exit(0)
 
 if call == "pr":
+    if path == "view" and (root / "follow").exists():
+        send(pull)
     send([pull] if pull["headRefName"] in sys.argv else [])
 assert call == "api"
 if path == "graphql":
@@ -29,6 +31,18 @@ if path == "graphql":
         "id": "repo-1", "visibility": "PUBLIC" if (root / "visibility").exists() else "PRIVATE", "nameWithOwner": repo, "pullRequest": pull}}})
 assert path.startswith("repos/acme/app/")
 path = path[len("repos/acme/app/"):]
+if path in ("issues/7/comments","pulls/7/comments/3100000000/replies"):
+    assert sys.argv[4] == "POST"
+    author = {"login":"owner","__typename":"User"}
+    with (root / "responses").open("a") as out:
+        print(json.dumps(body),file=out)
+    notes = pull["comments"]["nodes"]
+    note = dict(id="Reply" + str(len(notes)), author=author, body=body["body"])
+    notes.append(note)
+    (root / "pull").write_text(json.dumps(pull))
+    if (root / "loseReply").exists():
+        sys.exit(1)
+    send(dict(user=author,node_id=note["id"],body=note["body"]))
 if path == "pulls/7":
     assert sys.argv[4] == "PATCH"
     if (root / "reject").exists():

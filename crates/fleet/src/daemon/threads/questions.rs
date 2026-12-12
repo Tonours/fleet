@@ -43,6 +43,32 @@ impl Threads {
         self.settle(id, None)
     }
 
+    /// Cancellation is advisory for work that was already handed to a model.
+    /// It never wakes a worker or displaces a pending dialog.
+    pub(crate) async fn cancel_review_assignment(&self, thread: &str, ask: &str) -> CallResult<()> {
+        let Some(t) = self
+            .storage
+            .thread(thread)?
+            .filter(|t| t.state == ThreadState::Working)
+        else {
+            return Ok(());
+        };
+        let Some(s) = self.open_session(&t)? else {
+            return Ok(());
+        };
+        if self.is_foreign_session(&s) || self.halted() || self.storage.paused()? {
+            return Ok(());
+        }
+        if matches!(
+            self.panes.state(s.id.clone()).await,
+            Ok(PaneStatus::Agent(AgentStatus::Working))
+        ) && self.storage.thread(thread)?.is_some_and(|t| {
+            t.session_id.as_ref() == Some(&s.id) && t.state == ThreadState::Working
+        }) {
+            let _=self.panes.prompt(s.id,format!("Delegated assignment {ask} has ended. Stop its work. Do not push or send replies for it."),HANDOFF_TIMEOUT_MS,Some(false)).await;
+        }
+        Ok(())
+    }
     fn not_type(&self, question: &QuestionRecord, thread: &str, reason: &str) {
         self.once(
             &self.not_typed,
@@ -60,7 +86,10 @@ impl Threads {
         question: &QuestionRecord,
         id: &str,
     ) -> CallResult<()> {
-        if self.mission_held(id)? || self.storage.delivered(&question.id)? {
+        if self.mission_held(id)?
+            || self.storage.review_choice_held(&question.id)?
+            || self.storage.delivered(&question.id)?
+        {
             return Ok(());
         }
         if self.storage.paused()? {
@@ -126,6 +155,9 @@ impl Threads {
             self.not_typed.borrow_mut().remove(&question.id);
             return self.wake(id).await;
         };
+        if self.storage.review_choice_held(&question.id)? {
+            return Ok(());
+        }
         let typed = match self
             .panes
             .prompt(
@@ -174,7 +206,10 @@ impl Threads {
     }
 
     pub(super) async fn type_ask(self: &Rc<Self>, ask: &AskRecord, id: &str) -> CallResult<bool> {
-        if self.mission_held(id)? || self.storage.paused()? {
+        if self.mission_held(id)?
+            || self.storage.paused()?
+            || self.storage.review_ask_held(&ask.id)?
+        {
             return Ok(false);
         }
         let Some(thread) = self.storage.thread(id)?.filter(|thread| {
@@ -227,6 +262,7 @@ impl Threads {
                 return Ok(Some(Err(busy)));
             }
             if self.mission_held(id)?
+                || self.storage.review_ask_held(&ask.id)?
                 || self.storage.paused()?
                 || !self.storage.thread(id)?.is_some_and(|current| {
                     current.session_id.as_deref() == Some(&session.id)

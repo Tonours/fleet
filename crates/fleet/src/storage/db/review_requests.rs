@@ -17,6 +17,13 @@ pub(crate) struct Audience {
     pub sender: String,
 }
 
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub(crate) struct Delegation {
+    pub viewer: String,
+    pub project: String,
+    pub grant: String,
+    pub branch: String,
+}
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Invitation {
@@ -31,6 +38,8 @@ pub(crate) struct Invitation {
     pub message: String,
     pub scope: String,
     pub scope_version: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub delegation: Option<Delegation>,
     pub generation: i64,
     pub passed: usize,
     pub failed: usize,
@@ -63,7 +72,7 @@ impl ReviewRequest {
     }
 }
 
-fn request(row: &Row<'_>) -> rusqlite::Result<ReviewRequest> {
+pub(super) fn request(row: &Row<'_>) -> rusqlite::Result<ReviewRequest> {
     Ok(ReviewRequest {
         id: row.get("id")?,
         repo: row.get("repo")?,
@@ -134,6 +143,10 @@ impl Storage {
                 return Ok(false);
             }
             c.execute("INSERT INTO review_writes VALUES(?1,?2,?1)", params![key, digest])?;
+            if p.delegation.is_some() {
+                c.execute("INSERT INTO review_tracking(request,issue,head) VALUES(?,?,?)",
+                    params![key, p.issue, p.head])?;
+            }
             Ok(true)
         })
     }

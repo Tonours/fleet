@@ -952,6 +952,7 @@ pub struct Daemon {
     jobs: Rc<Jobs>,
     prune_timer: RefCell<Option<JoinHandle<()>>>,
     health_timer: RefCell<Option<JoinHandle<()>>>,
+    tracking_timer: RefCell<Option<JoinHandle<()>>>,
     review_watch_timer: RefCell<Option<JoinHandle<()>>>,
     stopped: Cell<bool>,
     log: Rc<dyn Fn(&str)>,
@@ -2060,6 +2061,12 @@ pub async fn start_daemon(options: DaemonOptions) -> Result<Daemon, StartupError
         })
     };
     let linear_slot: Rc<Slot<super::linear::Linear>> = Rc::new(Slot::default());
+    let proofs = Rc::new(super::proofs::Proofs::new(
+        storage.clone(),
+        threads.clone(),
+        asks.clone(),
+        config.binaries.gh.clone(),
+    ));
     let mut methods = super::methods::socket_methods(super::methods::MethodDeps {
         linear_slot: Rc::clone(&linear_slot),
         ahead_slot: Rc::clone(&ahead_slot),
@@ -2088,6 +2095,7 @@ pub async fn start_daemon(options: DaemonOptions) -> Result<Daemon, StartupError
         review_slot: Rc::clone(&review_slot),
         run: &run,
         slack_slot: Rc::clone(&slack_slot),
+        proofs: proofs.clone(),
         spend_lock: Rc::clone(&spend_lock),
         storage: Rc::clone(&storage),
         threads: Rc::clone(&threads),
@@ -3122,6 +3130,17 @@ pub async fn start_daemon(options: DaemonOptions) -> Result<Daemon, StartupError
         threads.interrupted(async move { panes.interrupt().await });
     }
 
+    let tracking_timer = slack.clone().filter(|s| s.follows_reviews()).map(|s| {
+        let log = log.clone();
+        tokio::task::spawn_local(named_loop("outgoing_reviews", async move {
+            loop {
+                if let Err(e) = proofs.follow_reviews(&s).await {
+                    log(&format!("outgoing reviews: {}", e.message()));
+                }
+                tokio::time::sleep(Duration::from_secs(30)).await;
+            }
+        }))
+    });
     let watcher_dir = config.sources.review_watch.clone();
     let review_watch_timer = watcher_dir.is_some().then(|| {
         let storage = Rc::clone(&storage);
@@ -3175,6 +3194,7 @@ pub async fn start_daemon(options: DaemonOptions) -> Result<Daemon, StartupError
         jobs,
         prune_timer: RefCell::new(Some(prune_timer)),
         health_timer: RefCell::new(Some(health_timer)),
+        tracking_timer: RefCell::new(tracking_timer),
         review_watch_timer: RefCell::new(review_watch_timer),
         stopped: Cell::new(false),
         log,
@@ -3245,6 +3265,7 @@ impl Daemon {
         let trace = super::shutdown::StopTrace::new(self.stop_deadline, Rc::clone(&self.log));
         let timers = [
             self.health_timer.borrow_mut().take(),
+            self.tracking_timer.borrow_mut().take(),
             self.review_watch_timer.borrow_mut().take(),
             self.prune_timer.borrow_mut().take(),
         ];

@@ -54,12 +54,15 @@ impl Proofs {
     }
 
     pub(super) async fn remote(&self, k: &Pull) -> Option<Remote> {
+        self.read_pull(k, READ).await.map(|p| p.0)
+    }
+    pub(super) async fn read_pull(&self, k: &Pull, query: &str) -> Option<(Remote, Value)> {
         let (owner, name) = k.repo.split_once('/')?;
         let reply = self
             .api(
                 "graphql",
                 "POST",
-                Some(json!({"query":READ,"variables":{
+                Some(json!({"query":query,"variables":{
                     "owner":owner,"name":name,"number":k.number
                 }})),
             )
@@ -79,24 +82,29 @@ impl Proofs {
             || !repo["nameWithOwner"]
                 .as_str()?
                 .eq_ignore_ascii_case(&k.repo)
-            || !pr["headRepository"]["nameWithOwner"]
-                .as_str()?
-                .eq_ignore_ascii_case(&k.repo)
+            || !(pr["headRepository"].is_null()
+                && matches!(pr["state"].as_str(), Some("CLOSED" | "MERGED"))
+                || pr["headRepository"]["nameWithOwner"]
+                    .as_str()?
+                    .eq_ignore_ascii_case(&k.repo))
         {
             return None;
         }
-        Some(Remote {
-            repository: repo["id"].as_str().map(str::to_owned),
-            pull: pr["id"].as_str().map(str::to_owned),
-            draft: pr["isDraft"].as_bool(),
-            head: head.into(),
-            base: base.into(),
-            branch: pr["headRefName"].as_str()?.into(),
-            open: pr["state"].as_str()? == "OPEN",
-            viewer: viewer.into(),
-            visibility: repo["visibility"].as_str()?.into(),
-            body: pr["body"].as_str()?.into(),
-        })
+        Some((
+            Remote {
+                repository: repo["id"].as_str().map(str::to_owned),
+                pull: pr["id"].as_str().map(str::to_owned),
+                draft: pr["isDraft"].as_bool(),
+                head: head.into(),
+                base: base.into(),
+                branch: pr["headRefName"].as_str()?.into(),
+                open: pr["state"].as_str()? == "OPEN",
+                viewer: viewer.into(),
+                visibility: repo["visibility"].as_str()?.into(),
+                body: pr["body"].as_str()?.into(),
+            },
+            pr.clone(),
+        ))
     }
 
     pub(super) async fn verify_file(

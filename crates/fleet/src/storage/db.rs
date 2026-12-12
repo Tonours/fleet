@@ -26,6 +26,7 @@ mod decisions;
 mod missions;
 pub(crate) mod proofs;
 pub(crate) mod review_requests;
+pub(crate) mod review_tracking;
 pub(crate) use decisions::{Decision, Member, Registration};
 pub(crate) use missions::{Idea, Mission, MissionBinding, MissionPlan, Proposal};
 mod desktop;
@@ -2526,6 +2527,7 @@ fn configure(conn: &Connection) -> Res<()> {
 /// The open store. Methods take `&self`; `close` ends the connection and
 /// later calls fail with a `StorageError`, as the TS object does.
 pub struct Storage {
+    pub(crate) review_followup: std::cell::Cell<bool>,
     health: RefCell<Option<crate::health::Recorder>>,
     conn: RefCell<Option<Connection>>,
     /// The agents the config marks as specialists, with the repos each
@@ -2568,6 +2570,7 @@ impl Storage {
         // On failure the connection drops (closes) here, like `db.close()`.
         configure(&conn).map_err(|failure| failure.into_error("open"))?;
         Ok(Storage {
+            review_followup: Default::default(),
             health: RefCell::default(),
             conn: RefCell::new(Some(conn)),
             specialists: RefCell::default(),

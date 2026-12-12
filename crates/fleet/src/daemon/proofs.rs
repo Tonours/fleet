@@ -2,8 +2,10 @@
 //! into an external effect, and then only against the reviewed PR head.
 mod github;
 mod media;
+mod observation;
 mod publication;
 mod review_request;
+pub(super) mod tracking;
 
 use super::asks::Asks;
 use super::socket::{CallError, CallResult};
@@ -197,7 +199,7 @@ impl Proofs {
             "record" | "correct" | "share" | "publish"
         );
         if mutation || matches!(r.action.as_str(), "operation" | "release") {
-            if !bounded(op, 100) {
+            if !bounded(op, 100) || (mutation && op.starts_with("followup:")) {
                 return Err(invalid());
             }
             if let Some(old) = self.db.proof_receipt(actor, op)? {
@@ -281,9 +283,10 @@ impl Proofs {
         }
         let view = self.view(pull, remote)?;
         if r.action == "detail" {
-            if session.is_some() {
+            if let Some(w) = worker {
+                let assignment = self.active_assignment(&view, &w.thread).await?;
                 return Ok(
-                    json!({"version":1,"state":"ok","epoch":epoch,"head":view.remote.head,"base":view.remote.base,"seen":view.seen}),
+                    json!({"version":1,"state":"ok","assignment":assignment,"epoch":epoch,"head":view.remote.head,"base":view.remote.base,"seen":view.seen}),
                 );
             }
             return self.detail(&view, r.before);

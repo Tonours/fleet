@@ -273,6 +273,7 @@ export function Workspace(props: Props) {
         {d.dialogue ? (
           space === 'talk' && (
             <Conversation
+              inspect={inspect}
               key={subject?.saved ?? subject?.id ?? 'global'}
               scope={props}
               subject={subject}

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { cachePrefix, exchange, operationId, stamp } from './dialogue';
 import type { Scope } from './desktop';
 import { visibility, type Pull, type ResultView } from './proofs';
+import { ActivityLog, Followup, type Activity, type ReviewWatch } from './Followup';
 import { read } from './useProofReceipts';
 
 type Choice = { key: string; id: string };
@@ -28,6 +29,8 @@ export type Invitation = {
   missing: number;
 };
 export type Entry = {
+  watch?: ReviewWatch;
+  activity?: Activity[];
   id: number;
   operation: string;
   proposal: Invitation;
@@ -40,6 +43,8 @@ export type Entry = {
   reason?: string;
 };
 type Reply = {
+  reference?: string;
+  activity?: Activity[];
   state: string;
   routes?: Choice[];
   history?: Entry[];
@@ -67,6 +72,7 @@ type Prepared = { seen?: string; proposal: Invitation; preview: string };
 
 function status(s: string) {
   const states: Record<string, string> = {
+    inspected: 'Retour traité manuellement. Fleet vérifiera la PR au prochain passage.',
     absent: 'Aucun reçu pour le moment. Relis la demande avant une nouvelle confirmation.',
     reserved: 'Demande en préparation. Consulte son état avant de continuer.',
     unknown: 'Envoi à vérifier. Fleet ne renverra pas le message.',
@@ -154,6 +160,7 @@ export function ReviewRequest({
     [quota, warn] = useState(false);
   const [rows, history] = useState<Entry[]>([]),
     [more, page] = useState(false);
+  const [inspection, inspect] = useState<{ target: string; preview: string; url: string }>();
   const [routes, choices] = useState<Choice[]>([]);
   const [prepared, preview] = useState<Prepared>(),
     [note, notify] = useState('');
@@ -167,6 +174,52 @@ export function ReviewRequest({
       alive.current = false;
     };
   }, []);
+  function follow(row: Entry) {
+    if (!row.watch) return null;
+    return (
+      <>
+        <Followup watch={row.watch} />
+        {row === last &&
+          active &&
+          row.watch.phase === 'inspect' &&
+          row.watch.detail?.startsWith('https://github.com/') &&
+          (inspection?.target === row.operation ? (
+            <div>
+              <p>
+                Lis ce retour sur GitHub et traite-le si nécessaire. Fleet ne répondra pas à cette version.
+                Les autres contrôles restent obligatoires.
+              </p>
+              <p>{inspection.url}</p>
+              <button disabled={blocked} onClick={() => inspect(undefined)}>
+                Plus tard
+              </button>
+              <button
+                disabled={blocked}
+                onClick={() => run({ action: 'inspect', target: row.operation, preview: inspection.preview })}
+              >
+                J’ai traité ce retour
+              </button>
+            </div>
+          ) : (
+            <button disabled={blocked} onClick={() => run({ action: 'inspect', target: row.operation })}>
+              Examiner le retour
+            </button>
+          ))}
+        {!!row.activity?.length && (
+          <ActivityLog
+            key={row.operation + row.activity[0].id}
+            items={row.activity}
+            audience={row.proposal.audience.name}
+            older={async (before) => {
+              const r = await call({ action: 'activity', target: row.operation, before });
+              if (!r.activity) throw Error('activity');
+              return r.activity;
+            }}
+          />
+        )}
+      </>
+    );
+  }
   const last = rows[0];
   const waiting = last?.state === 'unknown' || last?.state === 'reserved';
   const active = waiting || (last?.state === 'delivered' && !last.revoked);
@@ -218,6 +271,7 @@ export function ReviewRequest({
     wait(true);
     notify('');
     withdraw(false);
+    inspect(undefined);
     let outstanding = pending;
     let settled = '';
     try {
@@ -241,6 +295,10 @@ export function ReviewRequest({
       }
       const r = await call(cmd);
       if (!alive.current) return;
+      if (r.state === 'inspection' && r.preview && r.reference && cmd.target) {
+        inspect({ target: cmd.target, preview: r.preview, url: r.reference });
+        return;
+      }
       if (r.state === 'prepared' && r.proposal && r.preview) {
         preview({ proposal: r.proposal, preview: r.preview, seen: cmd.seen });
         return;
@@ -323,6 +381,7 @@ export function ReviewRequest({
         <>
           <Summary p={last.proposal} />
           <strong>{status(last.state)}</strong>
+          {follow(last)}
           <p>
             {last.revoked
               ? 'Suivi retiré'
@@ -378,7 +437,11 @@ export function ReviewRequest({
           <>
             <Summary p={prepared.proposal} />
             <p>Vérifie que cette audience a accès au dépôt et peut voir ces informations.</p>
-            <h3>Suivi autorisé après livraison</h3>
+            <h3>
+              {prepared.proposal.scopeVersion === 2
+                ? 'Suivi autorisé après livraison'
+                : 'Portée de la demande'}
+            </h3>
             <p>{prepared.proposal.scope}</p>
             {changed && <p>{status('changed')}</p>}
             <div className="result-actions">
@@ -444,6 +507,7 @@ export function ReviewRequest({
                 {x.channel} {x.ts} · {x.operation}
               </small>
               <p>{x.proposal.scope}</p>
+              {(!active || x.id !== last?.id) && follow(x)}
             </details>
           ))}
           {more && (

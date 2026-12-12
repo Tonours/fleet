@@ -38,6 +38,9 @@ fn field<'a>(v: &'a Value, k: &str) -> Option<&'a str> {
 }
 
 impl Slack {
+    pub(crate) fn follows_reviews(&self) -> bool {
+        self.config.review_followup && !self.stopped.get()
+    }
     pub(crate) fn review_routes(&self) -> BTreeMap<String, String> {
         if self.stopped.get() {
             return BTreeMap::new();
@@ -169,6 +172,14 @@ impl Slack {
         r: &ReviewRequest,
         exact: Option<&str>,
     ) -> Option<String> {
+        self.find_message(r, exact, None).await
+    }
+    pub(crate) async fn find_message(
+        &self,
+        r: &ReviewRequest,
+        exact: Option<&str>,
+        follow: Option<&str>,
+    ) -> Option<String> {
         let target = &r.proposal.audience;
         let channel = r.channel.as_deref()?;
         let token = self.bot_token().await?;
@@ -188,17 +199,24 @@ impl Slack {
             params["limit"] = json!(1);
         }
         let mut found = None;
-        let marker = sha256_hex(&r.operation);
+        let marker = sha256_hex(follow.unwrap_or(&r.operation));
+        let method = if follow.is_some() {
+            params = json!({"channel":channel,"ts":r.ts.as_deref()?,"include_all_metadata":true,"limit":100});
+            "conversations.replies"
+        } else {
+            "conversations.history"
+        };
         for _ in 0..3 {
             let response = self
                 .api
-                .form_with_limit(&token, "conversations.history", &params, READ_MS)
+                .form_with_limit(&token, method, &params, READ_MS)
                 .await
                 .inspect_err(|err| self.review_error(&token, err))
                 .ok()?;
             for msg in response["messages"].as_array()? {
                 let meta = &msg["metadata"];
-                if msg["bot_id"] == target.bot
+                if (follow.is_none() || msg["thread_ts"] == r.ts.as_deref()?)
+                    && msg["bot_id"] == target.bot
                     && msg["user"] == target.sender
                     && (msg["channel"].is_null() || msg["channel"] == channel)
                     && meta["event_type"] == EVENT
@@ -237,6 +255,34 @@ impl Route<'_> {
         !self.slack.stopped.get()
     }
 
+    /// The first confirmation opened a DM. A reminder must only inspect it.
+    pub(crate) async fn matches_conversation(&self, channel: &str) -> bool {
+        if self.target.kind == "channel" {
+            return self.target.id == channel;
+        }
+        if !self.available() || !channel.starts_with('D') || !is_slack_conversation(channel) {
+            return false;
+        }
+        let result = self
+            .slack
+            .api
+            .form_with_limit(
+                &self.token,
+                "conversations.info",
+                &json!({"channel":channel}),
+                READ_MS,
+            )
+            .await
+            .inspect_err(|err| self.slack.review_error(&self.token, err));
+        result.is_ok_and(|reply| {
+            let c = &reply["channel"];
+            c["id"] == channel
+                && c["is_im"] == true
+                && c["user"] == self.target.id
+                && c["is_archived"] != true
+        })
+    }
+
     pub(crate) async fn open(&self) -> Option<String> {
         if !self.available() {
             return None;
@@ -266,9 +312,22 @@ impl Route<'_> {
     }
 
     pub(crate) async fn post(&self, channel: &str, text: &str, key: &str) -> Post {
-        let body = json!({"channel":channel,"text":text,"mrkdwn":false,"link_names":false,
+        self.send_review(channel, text, key, None).await
+    }
+    pub(crate) async fn send_review(
+        &self,
+        channel: &str,
+        text: &str,
+        key: &str,
+        parent: Option<&str>,
+    ) -> Post {
+        let mut body = json!({"channel":channel,"text":text,"mrkdwn":false,"link_names":false,
           "unfurl_links":false,"unfurl_media":false,
           "metadata":{"event_type":EVENT,"event_payload":{"request":sha256_hex(key)}}});
+        if let Some(parent) = parent {
+            body["thread_ts"] = json!(parent);
+            body["reply_broadcast"] = json!(false);
+        }
         match self
             .slack
             .api

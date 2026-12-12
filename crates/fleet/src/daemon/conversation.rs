@@ -155,7 +155,7 @@ fn page(
     };
     Ok(
         json!({"version":1,"id":id,"label":label,"root":root,"parent":parent,"available":available,"turns":history,
-        "more":more,"index":index,"moreIndex":more_index,"quiet":db.desktop_quiet()?,"watches":db.desktop_watches()?}),
+        "more":more,"index":index,"moreIndex":more_index,"quiet":db.desktop_quiet()?,"watches":db.desktop_watches()?,"reviews":if id=="global"{db.review_watches(None,now_ms())?}else{Vec::new()}}),
     )
 }
 

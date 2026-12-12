@@ -265,6 +265,9 @@ impl SpecialistStart {
     }
 
     pub(super) fn status_on(&self, conn: &Connection, dispatch: bool) -> Res<Followup> {
+        if review_tracking::owned(conn, &self.repo, self.number)? {
+            return Ok(Followup::Handled);
+        }
         let url = format!("https://github.com/{}/pull/{}", self.repo, self.number);
         let Some(event) = query_one(
             conn,

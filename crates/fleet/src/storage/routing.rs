@@ -335,6 +335,7 @@ impl Storage {
         }
         Ok(Self {
             health: RefCell::default(),
+            review_followup: Default::default(),
             conn: RefCell::new(Some(conn)),
             specialists: RefCell::default(),
             live_starts: RefCell::default(),
@@ -430,6 +431,16 @@ impl Storage {
         })
     }
 
+    pub(crate) fn record_review_in(&self, event: &SourceEvent) -> Result<bool, StorageError> {
+        self.with("record review assignment", |c| {
+            Self::insert_event(
+                c,
+                event,
+                std::slice::from_ref(&event.key),
+                Some("source:github"),
+            )
+        })
+    }
     pub(crate) fn record_steer_in(&self, event: &SourceEvent) -> Result<(), StorageError> {
         self.with("record correction", |conn| {
             Self::insert_event(conn, event, std::slice::from_ref(&event.key), Some("owner"))?;

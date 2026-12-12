@@ -1,0 +1,151 @@
+import { useState } from 'react';
+import { stamp } from './dialogue';
+import type { Pull, ReviewResult } from './proofs';
+
+export type ReviewWatch = Pull & {
+  issue: string;
+  identifier?: string;
+  request: string;
+  head: string;
+  phase: string;
+  detail?: string;
+  attempted?: number;
+  observed?: number;
+  due: number;
+  stopped?: string;
+};
+export type Activity = {
+  id: number;
+  kind: string;
+  head: string;
+  at: number;
+  outcome: string;
+  reference?: string;
+};
+
+const phases: Record<string, string> = {
+  repeated: 'Plusieurs reprises sur cette révision. Vérifie le travail avant de poursuivre.',
+  scheduled: 'Lecture de la PR prévue.',
+  waiting: 'En attente de la première livraison.',
+  active: 'En veille sur les nouveaux retours GitHub.',
+  disabled: 'Suivi automatique désactivé sur le daemon.',
+  stalled: 'Suivi à vérifier. La lecture prévue est en retard.',
+  unavailable: 'Suivi à vérifier. La dernière lecture de GitHub a échoué.',
+  inspect: 'Un retour nécessite ta vérification sur GitHub.',
+  worker: 'En attente d’un intervenant autorisé pour cette PR.',
+  starting: 'Préparation de la reprise du travail.',
+  working: 'Traitement des retours et reprise des vérifications.',
+  paused: 'Actions suspendues. Vérifie la mission et le périmètre autorisé.',
+  decision: 'Une décision produit reste à prendre dans le Fil.',
+  changed: 'Nouvelle lecture nécessaire avant de poursuivre.',
+  mergeability: 'GitHub n’a pas encore confirmé l’absence de conflit.',
+  conflicting: 'Un conflit de fusion reste à résoudre sur la PR.',
+  ci: 'En attente de la réussite des contrôles GitHub.',
+  checks: 'Vérifications à refaire dans le résultat de la PR.',
+  publication: 'Mise à jour des vérifications dans la PR.',
+  reply: 'Réponse publiée sur GitHub. Vérification des retours suivants.',
+  destination: 'Destination Slack à vérifier. Aucun autre destinataire ne sera choisi.',
+  unknown: 'Livraison à vérifier. Aucun renvoi automatique.',
+  conflict: 'La section publiée a changé. Vérifie son contenu sur GitHub.',
+  approved: 'PR approuvée. Aucune relance prévue sur cette révision.',
+  updated: 'Nouvelle lecture demandée dans la conversation d’origine.',
+  withdrawn: 'Suivi retiré.',
+  closed: 'PR fermée. Suivi arrêté.',
+  merged: 'PR fusionnée. Suivi arrêté.',
+};
+const actions: Record<string, string> = {
+  inspected: 'Retour traité manuellement',
+  approved: 'Approbation GitHub observée',
+  assignment: 'Retours attribués',
+  report: 'Compte rendu',
+  publication: 'Publication des vérifications',
+  reminder: 'Relance Slack',
+  reply: 'Réponse GitHub',
+  completed: 'Retour traité',
+  revalidate: 'Contrôles redemandés',
+  recheck: 'Révision remplacée',
+  cancel: 'Travail arrêté',
+};
+const outcomes: Record<string, string> = {
+  verified: 'confirmé',
+  recorded: 'enregistré',
+  unknown: 'à vérifier',
+  refused: 'refusé',
+  released: 'blocage levé',
+};
+
+export function Followup({ watch: w, inspect }: { watch: ReviewWatch; inspect?: ReviewResult }) {
+  const running = !w.stopped && !['disabled', 'waiting'].includes(w.phase);
+  return (
+    <article className="followup">
+      <b>
+        {w.repo} #{w.number} · {w.head.slice(0, 12)}
+      </b>
+      <p>Mission {w.identifier ?? w.issue}</p>
+      <p className={['stalled', 'unavailable', 'unknown'].includes(w.phase) ? 'warning' : ''}>
+        {phases[w.phase] ?? 'État du suivi à vérifier.'}
+      </p>
+      {w.detail && <p>{w.detail}</p>}
+      <small>
+        {w.observed ? 'Dernière lecture réussie le ' + stamp(w.observed) : 'Aucune lecture confirmée.'}
+        {w.attempted ? ' · Tentative du ' + stamp(w.attempted) : ''}
+        {running && (w.due ? ' · Prochaine lecture prévue le ' + stamp(w.due) : ' · Première lecture prévue')}
+      </small>
+      {inspect && (
+        <button className="inline" onClick={() => inspect({ repo: w.repo, number: w.number })}>
+          Voir le résultat et le suivi
+        </button>
+      )}
+    </article>
+  );
+}
+
+export function ActivityLog({
+  items,
+  audience,
+  older,
+}: {
+  items: Activity[];
+  audience: string;
+  older: (before: number) => Promise<Activity[]>;
+}) {
+  const [extra, setExtra] = useState<Activity[]>([]);
+  const [hasMore, setMore] = useState(items.length > 10);
+  const [busy, wait] = useState(false);
+  const [failed, fail] = useState(false);
+  const lines = [...items.slice(0, 10), ...extra];
+  async function load() {
+    wait(true);
+    try {
+      const after = await older(lines.at(-1)!.id);
+      setExtra([...extra, ...after.slice(0, 10)]);
+      setMore(after.length > 10);
+      fail(false);
+    } catch {
+      fail(true);
+    } finally {
+      wait(false);
+    }
+  }
+  return (
+    <details>
+      <summary>Activité du suivi</summary>
+      {lines.map((a) => (
+        <p key={a.id}>
+          {actions[a.kind] ?? a.kind} · {outcomes[a.outcome] ?? a.outcome}
+          {a.kind === 'reminder' && ' · ' + audience}
+          <br />
+          <small>
+            {stamp(a.at)} · {a.head} {a.reference && a.reference !== a.head ? ' · ' + a.reference : ''}
+          </small>
+        </p>
+      ))}
+      {failed && <p>Lecture impossible. Réessaie plus tard.</p>}
+      {hasMore && (
+        <button disabled={busy} onClick={load}>
+          Activité plus ancienne
+        </button>
+      )}
+    </details>
+  );
+}

@@ -131,6 +131,9 @@ impl Automations {
             .borrow_mut()
             .retain(|(_, event), _| open.iter().any(|listed| listed.id == *event));
         for listed in open {
+            if self.storage().delegated_event(&listed)? {
+                continue;
+            }
             for (rule, since) in rules.iter().zip(&since) {
                 if self.stopped.get() {
                     return Ok(());

@@ -8,6 +8,14 @@ pub(super) const MISSION_HELD: &str = "mission paused or waiting for approval";
 pub(super) const SUPERSEDED: &str = "mission start superseded or outside the approved plan";
 
 impl Threads {
+    pub(crate) fn review_project(&self, t: &crate::storage::db::TicketRecord, repo: &str) -> bool {
+        self.projects.get(&t.project).is_some_and(|p| {
+            p.repos.iter().any(|r| r == repo)
+                && p.linear
+                    .as_ref()
+                    .is_some_and(|l| l.team == t.team && l.mode == LinearMode::Live)
+        })
+    }
     pub(crate) fn mission_held(&self, id: &str) -> Result<bool, StorageError> {
         if self.storage.mission_holds_thread(id)? {
             return Ok(true);
@@ -21,6 +29,9 @@ impl Threads {
         let Some(plan) = self.storage.mission_plan(&t.id)? else {
             return Ok(true);
         };
+        if t.state == TicketState::Done {
+            return Ok(!self.review_project(&t, &plan.repo));
+        }
         let mut current = t.clone();
         if current.state == TicketState::Started {
             current.starts -= 1;
@@ -31,12 +42,7 @@ impl Threads {
             plan.destination.as_deref(),
         )?
         .is_some_and(|(key, _)| key == plan.context)
-            || !self.projects.get(&t.project).is_some_and(|p| {
-                p.repos.contains(&plan.repo)
-                    && p.linear
-                        .as_ref()
-                        .is_some_and(|l| l.team == t.team && l.mode == LinearMode::Live)
-            }))
+            || !self.review_project(&t, &plan.repo))
     }
 
     /// Resolve the stored parent before any name matching. A version

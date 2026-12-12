@@ -3355,7 +3355,18 @@ async fn managed_with_counter(
     deps.projects[0] = project.clone();
     let gh = f.bin.join("gh");
     write_script(&gh, "#!/bin/sh\necho '[]'\n");
+    let git = f.bin.join("review-git");
+    write_script(
+        &git,
+        r#"#!/bin/sh
+if test -f "$(dirname "$0")/follow"; then
+ case "$*" in *"remote get-url"*|*"config --default  --get remote.origin.url"*) echo git@github.com:Acme/App.git; exit 0;; esac
+fi
+exec /usr/bin/git "$@"
+"#,
+    );
     let e = mission_support::setup_with(vec![deps.intake.clone(), project], |d| {
+        d.git = git.to_string_lossy().into();
         d.size_ms = Some(0);
         d.context_size = Some(Rc::new(move |_, _, _, _| {
             reads.set(reads.get() + 1);

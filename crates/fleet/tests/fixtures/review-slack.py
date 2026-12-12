@@ -14,7 +14,7 @@ for line in sys.stdin:
         values[key] = json.loads(value)
 method = values["url"].split("/")[-1]
 payload = values["data-binary"]
-read = method in ("users.info", "conversations.info", "conversations.history")
+read = method in ("users.info", "conversations.info", "conversations.history","conversations.replies")
 params = dict(parse_qsl(payload)) if read else json.loads(payload)
 assert sys.argv[sys.argv.index("--max-time") + 1] == ("15" if method == "chat.postMessage" else "8")
 with (root / "slack-calls").open("a") as out:
@@ -42,6 +42,10 @@ if method == "users.info":
                     team_id="T2" if mode == "team" else "T1", is_bot=mode == "bot",
                     is_stranger=mode == "stranger", is_app_user=mode == "app", deleted=mode == "deleted"))
 if method == "conversations.info":
+    if mode == "hold-route":
+        barrier()
+    if params["channel"] == "DTEST":
+        reply(channel=dict(id="DTEST", user="UOTHER" if mode == "other-dm" else "ULEA", is_im=True))
     assert params["channel"] == "CTEST"
     reply(channel=dict(id="CTEST", name="livraison", is_member=True, is_private=True,
                        is_channel=True, is_archived=False, is_shared=mode=="shared"))
@@ -66,6 +70,10 @@ if method == "chat.postMessage":
     if mode == "lost":
         sys.exit(1)
     reply(ts="123.000456", channel=dest)
+if method == "conversations.replies":
+    post = json.loads((root / "posts").read_text().splitlines()[-1])
+    assert params["channel"] == post["channel"] and params["ts"] == post["thread_ts"]
+    reply(messages=[] if mode=="absent" else [dict(post,bot_id="BAPP",user="UBOT",ts="123.000457")])
 if method == "conversations.history":
     assert params["include_all_metadata"] == "true"
     assert "oldest" in params and "latest" in params

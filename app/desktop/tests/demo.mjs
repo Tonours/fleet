@@ -67,6 +67,11 @@ await once(server, 'listening');
 console.log('Synthetic demo. Press Enter to disconnect, Enter again to restart. Close Fleet to exit.');
 const keys = createInterface({ input: process.stdin });
 keys.on('line', (line) => {
+  if (['working', 'decision', 'checks', 'unavailable', 'updated', 'merged'].includes(line)) {
+    chat.proofs.follow(line);
+    console.log('Simulated follow-up', line);
+    return;
+  }
   if (['lost', 'unknown', 'found', 'refused'].includes(line)) {
     const flags = chat.proofs.sending;
     flags.lost = line === 'lost';

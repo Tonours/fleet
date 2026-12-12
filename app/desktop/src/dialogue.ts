@@ -28,6 +28,7 @@ export type Watch = {
 };
 export type Attention = { quiet: boolean; watches: Watch[] };
 export type Page = Attention & {
+  reviews?: import('./Followup').ReviewWatch[];
   id: string;
   label: string;
   root: string | null;

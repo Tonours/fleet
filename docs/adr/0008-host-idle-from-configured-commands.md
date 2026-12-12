@@ -1,3 +1,9 @@
+---
+date: 2026-12-01
+date_source: first git publication
+status: accepted
+---
+
 # The owner's idle time comes from configured commands
 
 The brief and the exchange's rotation guard need to know when the owner last typed. On the work laptop, macOS's `HIDIdleTime` says it. On a Mac the owner drives remotely through `herdr --remote` (a mac mini driven from the laptop), the host sees no input at all. `[host] idle` in `fleet.toml` lists the commands whose output gives `HIDIdleTime`: by default the local `ioreg`, and on the mini also `ioreg` on the laptop over `ssh`. The daemon keeps the smallest idle time it can read, so a source that is down never hides one that is up.

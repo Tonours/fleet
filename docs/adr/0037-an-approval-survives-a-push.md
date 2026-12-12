@@ -1,3 +1,8 @@
+---
+date: 2026-11-26
+status: accepted
+---
+
 # 37. An approval survives a push
 
 Date: 2026-11-26

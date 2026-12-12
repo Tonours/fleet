@@ -1,3 +1,9 @@
+---
+date: 2026-12-01
+date_source: first git publication
+status: accepted
+---
+
 # The interlocutor asks live threads; threads answer from their own session
 
 ADR 0007 ended with "agents never ask threads": an ask was answered by a fresh one-shot session of the callee, and a thread has no callee session, only the pane that carries its task. The owner wanted to ask a thread where it stands through the interlocutor without opening its pane. `fleet ask thread <thread-id>` records an ask to `thread:<id>`, from the interlocutor's open exchange session only; the daemon types it into the thread's own pane when the pane is idle and its input box empty (or wakes a sleeping thread with it), and only that thread's session answers it with `fleet answer`.

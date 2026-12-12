@@ -1,3 +1,8 @@
+---
+date: 2026-11-21
+status: accepted
+---
+
 # 35. Fleet publishes a versioned socket protocol
 
 Date: 2026-11-21

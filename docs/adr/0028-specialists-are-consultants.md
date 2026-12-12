@@ -1,3 +1,8 @@
+---
+date: 2026-11-14
+status: accepted
+---
+
 # 28. Specialists are consultants, not owners of a repo
 
 Status: accepted, 2026-11-14. Supersedes the ownership part of [ADR 0024](0024-specialists-own-domains-and-dispatch-threads.md).

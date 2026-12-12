@@ -1,3 +1,8 @@
+---
+date: 2026-11-02
+status: accepted
+---
+
 # 23. herdr-core is a second pane runtime
 
 Date: 2026-11-02

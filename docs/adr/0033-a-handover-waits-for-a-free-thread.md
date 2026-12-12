@@ -1,3 +1,8 @@
+---
+date: 2026-11-18
+status: accepted
+---
+
 # 33. A handover waits for a free thread
 
 Status: accepted, 2026-11-18.

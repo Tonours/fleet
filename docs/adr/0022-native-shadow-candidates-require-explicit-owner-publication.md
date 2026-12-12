@@ -1,3 +1,8 @@
+---
+date: 2026-11-02
+status: accepted
+---
+
 # 22. Native shadow candidates require explicit owner publication
 
 Date: 2026-11-02

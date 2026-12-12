@@ -1,3 +1,10 @@
+---
+date: 2026-12-01
+date_source: first git publication
+status: proposed
+state: on hold
+---
+
 # Fleet ships prebuilt binaries on a dist branch
 
 > [!NOTE]

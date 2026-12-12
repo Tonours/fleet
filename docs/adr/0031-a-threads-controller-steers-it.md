@@ -1,3 +1,8 @@
+---
+date: 2026-11-18
+status: accepted
+---
+
 # 31. A thread's controller steers it
 
 Status: accepted, 2026-11-18. Amends ADR 0030 and the owner-only `thread steer` of ADR 0011.

@@ -1,3 +1,8 @@
+---
+date: 2026-12-09
+status: accepted
+---
+
 # Specialists own a domain and dispatch its threads; the chief stays the only mouth unless the owner names an agent
 
 Status: accepted, 2026-12-09 (proposed 2026-11-03). Amended by [ADR 0028](0028-specialists-are-consultants.md) (2026-11-14): specialists no longer own a domain against the chief, they are consultants. Built: specialist definitions with repos and routing, mentions, owner events on a specialist's repos, the opt-in exchange pane, owner-only definition changes, and merging through `generalist`. Not built: the domain proof gates (bench PASS cycles).

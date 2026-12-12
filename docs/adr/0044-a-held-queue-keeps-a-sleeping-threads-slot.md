@@ -1,3 +1,8 @@
+---
+date: 2026-12-10
+status: accepted
+---
+
 # 44. A held queue keeps a sleeping thread's slot
 
 Status: accepted, 2026-12-10. Amends [0029](0029-a-queued-start-keeps-its-starter.md).

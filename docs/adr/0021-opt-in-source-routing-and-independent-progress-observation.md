@@ -1,3 +1,9 @@
+---
+date: 2026-12-01
+date_source: first git publication
+status: accepted
+---
+
 # Opt-in source routing and independent progress observation
 
 Amends ADR 0003 (opt-in source events only) and ADR 0020 (owner steering of thread panes).

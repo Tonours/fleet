@@ -1,3 +1,9 @@
+---
+date: 2026-12-01
+date_source: first git publication
+status: accepted
+---
+
 # 26. An owner-scheduled job prepares bounded improvement drafts
 
 Status: accepted

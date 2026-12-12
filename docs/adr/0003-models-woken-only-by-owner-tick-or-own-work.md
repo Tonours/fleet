@@ -1,3 +1,9 @@
+---
+date: 2026-12-01
+date_source: first git publication
+status: accepted
+---
+
 # A model is woken only by the owner, a tick or a thread's own work
 
 Status, bookkeeping and housekeeping never go through a model: the board and `fleet context` are built from fleet state, and wake rules are built into the daemon. Ticks, thread events and ask results never prompt the interlocutor. In the herdr-projects trial, 89 % of one coordinator's requests came from event nudges and 39 % from progress self-reports, each rereading ~300k tokens.

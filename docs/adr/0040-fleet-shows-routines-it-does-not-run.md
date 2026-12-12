@@ -1,3 +1,8 @@
+---
+date: 2026-11-18
+status: accepted
+---
+
 # 40. Fleet shows routines it does not run
 
 Status: accepted, 2026-11-18. Renumbered from 0029 on 2026-12-02; another ADR had the same number.

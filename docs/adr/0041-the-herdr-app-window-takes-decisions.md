@@ -1,3 +1,8 @@
+---
+date: 2026-12-02
+status: accepted
+---
+
 # 41. The herdr app window takes decisions
 
 Date: 2026-12-02

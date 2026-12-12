@@ -171,7 +171,7 @@ impl Threads {
     ) -> CallResult<ThreadResolveResult> {
         let id = thread.id.clone();
         let no_report = no_report && thread.kind == ThreadKind::Discussion;
-        if thread.state == ThreadState::Starting {
+        if thread.state == ThreadState::Starting && !self.storage.mission_draining(&id)? {
             return Err(CallError::Other(format!("thread {id} is starting")));
         }
         if thread.state == ThreadState::Resolved && thread.kept.is_none() {

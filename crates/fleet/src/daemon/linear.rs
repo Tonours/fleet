@@ -1,3 +1,4 @@
+pub(super) mod desktop;
 use super::automations::DispatchError;
 use super::call_guard::named_loop;
 use super::daemon::OneShotRequest;
@@ -83,8 +84,8 @@ static KEY: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^lin_api_[A-Za-z0-9]{20,}$").expect("valid pattern"));
 static ROUND: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^r[0-9]+$").expect("valid pattern"));
 
-const ASSIGNED: &str = "query($after: String, $teams: [String!]) { viewer { id assignedIssues(first: 50, after: $after, filter: { state: { type: { eq: \"unstarted\" } }, team: { key: { in: $teams } } }) { nodes { id identifier title url updatedAt team { id key } labels { nodes { name } } } pageInfo { hasNextPage endCursor } } } }";
-const LIGHT: &str = "query($ids: [ID!]) { issues(first: 50, filter: { id: { in: $ids } }) { nodes { id identifier updatedAt state { type } assignee { id } team { id key } labels { nodes { name } } } } }";
+const ASSIGNED: &str = "query($after: String, $teams: [String!]) { viewer { id assignedIssues(first: 50, after: $after, filter: { state: { type: { eq: \"unstarted\" } }, team: { key: { in: $teams } } }) { nodes { id identifier title url updatedAt state { name } team { id key } labels { nodes { name } } } pageInfo { hasNextPage endCursor } } } }";
+const LIGHT: &str = "query($ids: [ID!]) { issues(first: 50, filter: { id: { in: $ids } }) { nodes { id identifier title updatedAt state { type name } assignee { id } team { id key } labels { nodes { name } } } } }";
 const ISSUE: &str = "query($id: String!) { issue(id: $id) { id identifier title description url updatedAt priorityLabel state { name type } labels { nodes { name } } parent { identifier title } children(first: 50) { nodes { identifier title state { name } } pageInfo { hasNextPage } } comments(first: 50) { nodes { body createdAt user { name } } pageInfo { hasNextPage } } } }";
 const STATES: &str = "query($id: String!) { team(id: $id) { states(filter: { type: { eq: \"started\" } }) { nodes { id name position } } } }";
 const UPDATE: &str = "mutation($id: String!, $state: String!) { issueUpdate(id: $id, input: { stateId: $state }) { success } }";
@@ -120,6 +121,7 @@ struct TeamRef {
 
 #[derive(Debug, Deserialize)]
 struct Typed {
+    name: Option<String>,
     #[serde(rename = "type")]
     kind: String,
 }
@@ -132,6 +134,7 @@ struct IdRef {
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Found {
+    state: Option<Named>,
     id: String,
     identifier: String,
     title: String,
@@ -158,6 +161,7 @@ struct Viewer {
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Light {
+    title: Option<String>,
     id: String,
     identifier: String,
     updated_at: String,
@@ -711,6 +715,33 @@ pub fn ticket_request(ticket: &TicketRecord, intake: &str) -> Option<String> {
     )
 }
 
+/// Render the versioned task for one tick, including the grant in the
+/// worker task file and leaving ordinary handoffs unchanged.
+pub fn specialist_task(
+    db: &Storage,
+    ticket: &TicketRecord,
+    intake: &str,
+) -> Result<Option<String>, StorageError> {
+    let Some(task) = ticket_request(ticket, intake) else {
+        return Ok(None);
+    };
+    let Some(m) = db.mission(&ticket.id)?.filter(|m| m.managed) else {
+        return Ok(Some(task));
+    };
+    if m.paused || m.abandoned {
+        return Ok(None);
+    }
+    Ok(db
+        .mission_plan(&ticket.id)?
+        .filter(|p| {
+            p.state == "approved"
+                && p.destination == ticket.specialist
+                && p.start == ticket.starts + 1
+                && p.ticket_revision == ticket.revision
+        })
+        .map(|p| desktop::instructions(task, &p, false)))
+}
+
 /// The newest thread of `ticket`'s slug since its start: its worker, or its
 /// coordinator. One in the intake project wins; else a top-level worker
 /// started in another project counts.
@@ -719,6 +750,19 @@ pub fn ticket_thread(
     intake: &str,
     ticket: &TicketRecord,
 ) -> Result<Option<ThreadRecord>, StorageError> {
+    if storage.mission(&ticket.id)?.is_some_and(|m| m.managed) {
+        if let Some(p) = storage.mission_plan(&ticket.id)? {
+            for link in storage.mission_threads(&ticket.id)? {
+                if link.grant == p.marker()
+                    && let Some(thread) = storage.thread(&link.thread)?
+                    && thread.parent.is_none()
+                {
+                    return Ok(Some(thread));
+                }
+            }
+        }
+        return Ok(None);
+    }
     let slug = thread_slug(&ticket.identifier);
     let since = ticket.starting_at.as_deref().unwrap_or("");
     match storage.newest_thread(intake, &slug, since)? {
@@ -1007,7 +1051,12 @@ impl Linear {
         })
     }
 
-    async fn graphql(&self, key: &str, query: &str, variables: Value) -> Result<Value, String> {
+    async fn graphql_reply(
+        &self,
+        key: &str,
+        query: &str,
+        variables: Value,
+    ) -> Result<Value, String> {
         let body = json!({ "query": query, "variables": variables }).to_string();
         let args: Vec<String> = [
             "-q",
@@ -1039,8 +1088,11 @@ impl Linear {
         )
         .await
         .map_err(|error| scrub(&error, key))?;
-        let value: Value = serde_json::from_str(&text)
-            .map_err(|error| scrub(&format!("invalid reply: {error}"), key))?;
+        serde_json::from_str(&text).map_err(|error| scrub(&format!("invalid reply: {error}"), key))
+    }
+
+    async fn graphql(&self, key: &str, query: &str, variables: Value) -> Result<Value, String> {
+        let value = self.graphql_reply(key, query, variables).await?;
         if let Some(errors) = value.get("errors").and_then(Value::as_array)
             && !errors.is_empty()
         {
@@ -1120,6 +1172,13 @@ impl Linear {
     }
 
     fn record(&self, issue: &Found) -> Result<(), StorageError> {
+        if self
+            .storage()
+            .mission(&issue.id)?
+            .is_some_and(|m| m.abandoned)
+        {
+            return Ok(());
+        }
         let Some(project) = self.project_of_team(&issue.team.key) else {
             return Ok(());
         };
@@ -1127,7 +1186,7 @@ impl Linear {
             return Ok(());
         }
         if let Some(ticket) = self.storage().ticket(&issue.id)? {
-            return self.reopen(&ticket, issue, &project);
+            return self.reopen(&ticket, issue, &project, false);
         }
         let created = self.storage().record_ticket(&NewTicket {
             id: issue.id.clone(),
@@ -1156,8 +1215,16 @@ impl Linear {
         ticket: &TicketRecord,
         issue: &Found,
         project: &ProjectSpec,
+        explicit: bool,
     ) -> Result<(), StorageError> {
-        if OPEN.contains(&ticket.state) || ticket.seen_updated_at == issue.updated_at {
+        if OPEN.contains(&ticket.state)
+            || (ticket.seen_updated_at == issue.updated_at
+                && !(explicit && ticket.state == TicketState::Skipped))
+            || self
+                .storage()
+                .mission(&ticket.id)?
+                .is_some_and(|m| m.abandoned)
+        {
             return Ok(());
         }
         self.set(
@@ -1222,6 +1289,46 @@ impl Linear {
                 continue;
             }
             let light = lights.get(&ticket.id);
+            if let Some(i) = light
+                && let Some(name) = &i.state.name
+            {
+                self.observe_status(&i.id, &i.identifier, name, i.title.as_deref())?;
+            }
+            let managed_start = ticket.state == TicketState::Starting
+                && self
+                    .storage()
+                    .mission(&ticket.id)?
+                    .is_some_and(|m| m.managed);
+            let permitted = match light {
+                Some(i) if managed_start => {
+                    i.assignee.as_ref().is_some_and(|a| a.id == viewer)
+                        && i.team.id == ticket.team_id
+                        && !has_label(&i.labels, SKIP_LABEL)
+                        && (i.state.kind == "unstarted"
+                            || (i.state.kind == "started"
+                                && ticket_thread(self.storage(), &self.deps.intake.slug, &ticket)?
+                                    .is_some()))
+                }
+                _ => false,
+            };
+            if managed_start && !permitted {
+                let patch = TicketPatch {
+                    state: Some(TicketState::Stopping),
+                    note: Some(Some("no longer assigned for this start".into())),
+                    ..Default::default()
+                };
+                if self.storage().set_ticket_if(
+                    &ticket.id,
+                    ticket.state,
+                    ticket.revision,
+                    &patch,
+                    &self.iso(),
+                )? && let Some(stopping) = self.storage().ticket(&ticket.id)?
+                {
+                    self.stop_threads(&stopping).await?;
+                }
+                continue;
+            }
             match ticket.state {
                 TicketState::Started | TicketState::Stopping => {
                     self.lifecycle(key, viewer, &ticket, light).await?;
@@ -1416,12 +1523,30 @@ impl Linear {
         self.stop_threads(ticket).await
     }
 
+    // A resumed PR has no coordinator parent, but shares its launch.
+    fn dependants(&self, id: &str) -> Result<Vec<ThreadRecord>, StorageError> {
+        let db = self.storage();
+        let mut rows = db.thread_children(id)?;
+        if let Some(root) = db.mission_binding(id)? {
+            for b in db.mission_threads(&root.issue)? {
+                if b.grant == root.grant
+                    && b.thread != id
+                    && !rows.iter().any(|c| c.id == b.thread)
+                    && let Some(th) = db.thread(&b.thread)?
+                {
+                    rows.push(th);
+                }
+            }
+        }
+        Ok(rows)
+    }
+
     async fn settle_threads(&self, ticket: &TicketRecord) -> Result<(), StorageError> {
         let Some(id) = &ticket.thread else {
             return Ok(());
         };
         let coordinator = self.storage().thread(id)?;
-        let children = self.storage().thread_children(id)?;
+        let children = self.dependants(id)?;
         let failed = coordinator
             .iter()
             .chain(children.iter())
@@ -1444,6 +1569,37 @@ impl Linear {
         let coordinator_done = coordinator.as_ref().is_none_or(resolved);
         if !children.iter().all(resolved) {
             return Ok(());
+        }
+        let mut children = children;
+        if let Some(link) = self.storage().mission_binding(id)?
+            && link.role == "coordinator"
+        {
+            if !coordinator_done
+                && self
+                    .valid_grant(ticket)?
+                    .is_some_and(|p| p.marker() == link.grant)
+                && self.storage().queue_waiting()?.iter().any(|q| {
+                    q.parent.as_deref() == Some(id)
+                        && q.params["task"]
+                            .as_str()
+                            .and_then(|task| task.lines().next())
+                            == Some(&link.grant)
+                })
+            {
+                return Ok(());
+            }
+            let bindings = self.storage().mission_threads(&ticket.id)?;
+            children.retain(|c| {
+                bindings
+                    .iter()
+                    .any(|b| b.thread == c.id && b.role == "implementation")
+            });
+            if children.is_empty() {
+                if coordinator_done && ticket.note.is_none() {
+                    self.set(&ticket.id,&TicketPatch{note:Some(Some("Coordination terminée sans développement. Abandonne la mission pour libérer sa place.".into())),..Default::default()})?;
+                }
+                return Ok(());
+            }
         }
         if !children.is_empty() {
             let ended = |resolution| {
@@ -1510,7 +1666,17 @@ impl Linear {
             .filter(|reason| !reason.is_empty())
             .unwrap_or("stopped")
             .to_string();
-        let Some(id) = &ticket.thread else {
+        let recorded = if ticket.thread.is_none()
+            && self
+                .storage()
+                .mission(&ticket.id)?
+                .is_some_and(|m| m.managed)
+        {
+            ticket_thread(self.storage(), &self.deps.intake.slug, ticket)?.map(|t| t.id)
+        } else {
+            None
+        };
+        let Some(id) = ticket.thread.as_ref().or(recorded.as_ref()) else {
             return self.close(ticket, TicketState::Stopped, &reason);
         };
         let mut waits = Vec::new();
@@ -1521,11 +1687,13 @@ impl Linear {
         {
             refused.push(format!("{}: {error}", reference(&coordinator)));
         }
-        for child in self.storage().thread_children(id)? {
+        for child in self.dependants(id)? {
             if child.state == ThreadState::Resolved {
                 continue;
             }
-            if child.state == ThreadState::Starting {
+            if child.state == ThreadState::Starting
+                && !self.storage().mission_draining(&child.id)?
+            {
                 waits.push(format!("{} starting", reference(&child)));
                 continue;
             }
@@ -1538,8 +1706,7 @@ impl Linear {
             .thread(id)?
             .is_some_and(|thread| thread.state != ThreadState::Resolved)
             || self
-                .storage()
-                .thread_children(id)?
+                .dependants(id)?
                 .iter()
                 .any(|thread| thread.state != ThreadState::Resolved);
         if !open {
@@ -2295,6 +2462,22 @@ impl Linear {
             if stale(&ticket) {
                 continue;
             }
+            if self.mission_held(&ticket)? {
+                // A destination can change while a ticket waits for its
+                // plan. Re-enter ordinary authorization before planning.
+                if let Some(triage) = triage_of(&ticket)
+                    && desktop::context(
+                        self.storage(),
+                        &ticket,
+                        self.destination(&ticket, &triage).as_deref(),
+                    )?
+                    .is_none()
+                {
+                    self.check_trust(&ticket, &triage, TicketPatch::default())
+                        .await?;
+                }
+                continue;
+            }
             if room == 0 {
                 self.once(
                     "cap",
@@ -2429,6 +2612,7 @@ impl Linear {
             .await?
             || self.stopped.get()
             || self.storage().paused()?
+            || self.mission_held(ticket)?
             || !self.storage().set_ticket_if(
                 &ticket.id,
                 TicketState::Queued,
@@ -2453,7 +2637,10 @@ impl Linear {
             ));
             return Ok(true);
         }
-        let task = coordinator_task(ticket, &triage, &project, &branch, &snapshot, security);
+        let mut task = coordinator_task(ticket, &triage, &project, &branch, &snapshot, security);
+        if let Some(p) = self.storage().mission_plan(&ticket.id)? {
+            task = desktop::instructions(task, &p, true);
+        }
         let params = json!({
             "project": self.deps.intake.slug,
             "slug": thread_slug(&ticket.identifier),
@@ -2462,21 +2649,30 @@ impl Linear {
             "effort": COORDINATOR_EFFORT,
             "task": task,
         });
+        let claimed_revision = ticket.revision;
         let started = (self.deps.start_thread)(params).await;
         let Some(ticket) = self.storage().ticket(&ticket.id)? else {
             return Ok(false);
         };
+        if ticket.state != TicketState::Starting || ticket.revision != claimed_revision {
+            return Ok(false);
+        }
         let error = match started {
             Ok(thread) => {
-                self.set(
+                if !self.storage().set_ticket_if(
                     &ticket.id,
+                    TicketState::Starting,
+                    ticket.revision,
                     &TicketPatch {
                         state: Some(TicketState::Started),
                         thread: Some(Some(thread.clone())),
                         starts: Some(ticket.starts + 1),
                         ..TicketPatch::default()
                     },
-                )?;
+                    &self.iso(),
+                )? {
+                    return Ok(false);
+                }
                 self.log(&format!(
                     "linear: {} started as thread {thread}",
                     ticket.identifier
@@ -2535,11 +2731,22 @@ impl Linear {
     fn adopt(&self, ticket: &TicketRecord, error: Option<&str>) -> Result<bool, StorageError> {
         let mut found = ticket_thread(self.storage(), &self.deps.intake.slug, ticket)?;
         if found.is_none()
+            && !self
+                .storage()
+                .mission(&ticket.id)?
+                .is_some_and(|m| m.managed)
             && let Some(error) = error
         {
             found = self.conflicting(ticket, error)?;
         }
         // A pause or a stop is not a failure: the ticket waits in the queue.
+        if ticket.state != TicketState::Starting {
+            return Ok(false);
+        }
+        if found.is_none() && self.mission_held(ticket)? {
+            self.storage().release_mission_start(ticket, &self.iso())?;
+            return Ok(false);
+        }
         let holding = self.stopped.get() || self.storage().paused()?;
         match (found, error) {
             (None, Some(error)) if !holding => {
@@ -2570,15 +2777,20 @@ impl Linear {
                 Ok(false)
             }
             (Some(thread), _) => {
-                self.set(
+                if !self.storage().set_ticket_if(
                     &ticket.id,
+                    TicketState::Starting,
+                    ticket.revision,
                     &TicketPatch {
                         state: Some(TicketState::Started),
                         thread: Some(Some(thread.id.clone())),
                         starts: Some(ticket.starts + 1),
                         ..TicketPatch::default()
                     },
-                )?;
+                    &self.iso(),
+                )? {
+                    return Ok(false);
+                }
                 self.log(&format!(
                     "linear: {} adopts thread {} ({})",
                     ticket.identifier, thread.id, thread.state
@@ -2588,10 +2800,48 @@ impl Linear {
         }
     }
 
+    fn observe_status(
+        &self,
+        id: &str,
+        identifier: &str,
+        status: &str,
+        title: Option<&str>,
+    ) -> Result<(), StorageError> {
+        let db = self.storage();
+        if let Some(mut m) = db.mission(id)?
+            && !m.abandoned
+        {
+            if m.delivery != "observed" {
+                m.delivery = "observed".into();
+                if let Some(op) = m.operation.as_deref() {
+                    db.finish_mission_op(op, "observed")?;
+                }
+            }
+            m.identifier = Some(identifier.into());
+            m.observed = Some(self.iso());
+            m.status = Some(status.into());
+            if let Some(title) = title {
+                m.observed_title = Some(title.into());
+            }
+            db.refresh_mission(&m)?;
+        }
+        Ok(())
+    }
+
     async fn sweep(self: &Rc<Self>, key: &str) -> Result<(), Fail> {
         let (viewer, found) = self.assigned(key).await.map_err(Fail::Other)?;
         for issue in &found {
-            self.record(issue)?;
+            self.storage().snapshot(true, || {
+                if let Some(status) = &issue.state {
+                    self.observe_status(
+                        &issue.id,
+                        &issue.identifier,
+                        &status.name,
+                        Some(&issue.title),
+                    )?;
+                }
+                self.record(issue)
+            })?;
         }
         self.reconcile(key, &viewer).await?;
         if self.stopped.get() || self.storage().paused()? {
@@ -2654,6 +2904,7 @@ impl Linear {
     }
 
     pub fn start(self: &Rc<Self>) -> Result<(), StorageError> {
+        self.storage().interrupt_planning()?;
         for ticket in self.storage().tickets_in(&[TicketState::Triaging], ROWS)? {
             self.set(
                 &ticket.id,

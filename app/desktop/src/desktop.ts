@@ -105,6 +105,7 @@ export interface Personal {
 export interface Desktop {
   dialogue?: boolean;
   decisions?: boolean;
+  planning?: boolean;
   version: 1;
   feed: FeedPage;
   history: HistoryPage;

@@ -144,7 +144,7 @@ impl Threads {
         let Some(thread) = self.storage.thread(id)? else {
             return Ok(None);
         };
-        if thread.state == ThreadState::Starting
+        if (thread.state == ThreadState::Starting && !self.storage.mission_draining(id)?)
             || (thread.state == ThreadState::Resolved && thread.kept.is_none())
         {
             return Ok(None);
@@ -180,6 +180,9 @@ impl Threads {
                     return Err(CallError::Other(reason));
                 }
             }
+        }
+        if thread.state == ThreadState::Starting && !self.storage.cancel_mission_launch(id)? {
+            return Ok(None);
         }
         let jobs = self.jobs.borrow().clone();
         if let Some(jobs) = jobs {

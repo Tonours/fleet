@@ -53,6 +53,10 @@ for arg in "$@"; do
   prev="$arg"
 done
 case "$body" in
+  *DesktopTeams*) name=teams ;;
+  *DesktopObserve*) name=observe ;;
+  *DesktopCreate*) printf '%s\n' "$body" >> "$dir/creates"; name=create ;;
+  *DesktopLookup*) name=lookup ;;
   *issueUpdate*) name=update ;;
   *assignedIssues*)
     after=$(printf '%s' "$body" | sed -n 's/.*"after":"\([^"]*\)".*/\1/p')
@@ -65,6 +69,11 @@ case "$body" in
   *) name=unknown ;;
 esac
 echo "$name" >> "$dir/calls"
+if [ "$name" = create ] && [ -f "$dir/confirm" ]; then
+  issue=$(printf '%s' "$body" | sed -n 's/.*"id":"\([^"]*\)".*/\1/p')
+  printf '{"data":{"issueCreate":{"success":true,"issue":{"id":"%s"}}}}\n' "$issue"
+  exit 0
+fi
 if [ -f "$dir/$name.fail" ]; then cat "$dir/$name.fail" >&2; exit 22; fi
 cat "$dir/$name.json"
 "#;
@@ -115,6 +124,7 @@ fn found(issue: &Issue) -> Value {
         "updatedAt": issue.updated_at,
         "team": { "id": format!("team-{}", issue.team), "key": issue.team },
         "labels": labels(issue),
+        "state": {"name":"Todo"},
     })
 }
 
@@ -123,7 +133,7 @@ fn light(issue: &Issue) -> Value {
         "id": issue.id,
         "identifier": issue.identifier,
         "updatedAt": issue.updated_at,
-        "state": { "type": issue.state },
+        "state": { "type": issue.state, "name": if issue.state=="started" {"In Progress"} else {"Todo"} },
         "assignee": issue.assignee.map(|id| json!({ "id": id })),
         "team": { "id": format!("team-{}", issue.team), "key": issue.team },
         "labels": labels(issue),
@@ -3004,4 +3014,1359 @@ fn does_not_triage_a_ticket_read_canceled() {
         assert!(fake.requests.borrow().is_empty());
         assert!(fake.starts.borrow().is_empty());
     });
+}
+
+async fn desktop(f: &Fake, l: &Rc<Linear>, mut q: Value) -> Value {
+    q["epoch"] = json!(f.storage.journal_epoch().unwrap());
+    let name = match q["action"].as_str().unwrap() {
+        "list" | "detail" | "teams" | "create" | "retry" | "import" | "operation" | "check" => {
+            "desktop-ticket"
+        }
+        _ => "desktop-plan",
+    };
+    l.desktop(name, Some(q)).await.expect("desktop reply")
+}
+
+fn expose(f: &Fake, i: &Issue) {
+    f.linear_sees(&[i]);
+    let mut node = found(i);
+    node["state"] = json!({"type":i.state,"name":"Todo"});
+    node["assignee"] = json!({"id":i.assignee});
+    f.respond(
+        "lookup",
+        &json!({"data":{"viewer":{"id":VIEWER},"issue":node}}),
+    );
+    f.respond(
+        "observe",
+        &json!({"data":{"viewer":{"id":VIEWER},"issues":{"nodes":[node]}}}),
+    );
+}
+
+#[test]
+fn desktop_import_and_poll_share_one_issue_across_aliases() {
+    run(async {
+        let f = fake();
+        let mut one = issue("uuid", "ENG-1");
+        expose(&f, &one);
+        let l = create_linear(f.deps(LinearMode::Live));
+        let (_, reply) = tokio::join!(
+            l.poll(),
+            desktop(
+                &f,
+                &l,
+                json!({"action":"import","id":"https://linear.app/acme/issue/ENG-1/title","operation":"first"})
+            )
+        );
+        assert_eq!(reply["mission"]["id"], "uuid");
+        let reply = desktop(
+            &f,
+            &l,
+            json!({"action":"import","id":"eng-1","operation":"second"}),
+        )
+        .await;
+        assert_eq!(reply["mission"]["id"], "uuid");
+        one.identifier = "ENG-2";
+        expose(&f, &one);
+        l.poll().await;
+        let reply = desktop(
+            &f,
+            &l,
+            json!({"action":"import","id":"ENG-2","operation":"rename"}),
+        )
+        .await;
+        assert_eq!(reply["mission"]["identifier"], "ENG-2");
+        assert_eq!(
+            desktop(&f, &l, json!({"action":"list"})).await["missions"]
+                .as_array()
+                .unwrap()
+                .len(),
+            1
+        );
+        assert!(f.starts.borrow().is_empty());
+        let mut other = issue("different", "ENG-1");
+        other.labels.push("fleet:skip");
+        expose(&f, &other);
+        assert_eq!(
+            desktop(
+                &f,
+                &l,
+                json!({"action":"import","id":"ENG-1","operation":"skip"})
+            )
+            .await["state"],
+            "unsupported"
+        );
+        other.labels.clear();
+        expose(&f, &other);
+        assert_eq!(
+            desktop(
+                &f,
+                &l,
+                json!({"action":"import","id":"ENG-1","operation":"reuse"})
+            )
+            .await["mission"]["id"],
+            "different"
+        );
+    });
+}
+
+#[test]
+fn desktop_ambiguous_creation_checks_before_retry_and_keeps_the_issue_id() {
+    run(async {
+        let f = fake();
+        let l = create_linear(f.deps(LinearMode::Live));
+        f.respond("teams",&json!({"data":{"viewer":{"id":VIEWER},"teams":{"nodes":[{"key":"ENG","id":"team-ENG","states":{"nodes":[{"id":"todo","name":"Todo"}]}}]}}}));
+        let team = desktop(&f, &l, json!({"action":"teams"})).await["teams"][0]["token"].clone();
+        assert_eq!(f.file("creates"), "");
+        let idea = json!({"team":team,"title":"Export","problem":"Droits","scope":"Contacts","criteria":"Désactivé"});
+        let create = json!({"action":"create","idea":idea,"operation":"request"});
+        f.fail("create", "uncertain");
+        let first = desktop(&f, &l, create.clone()).await;
+        assert_eq!(first["outcome"], "unknown");
+        let id = first["mission"]["id"].clone();
+        let l = create_linear(f.deps(LinearMode::Live));
+        assert_eq!(desktop(&f, &l, create.clone()).await["mission"]["id"], id);
+        let mut changed = create;
+        changed["epoch"] = json!(f.storage.journal_epoch().unwrap());
+        changed["idea"]["title"] = json!("Changed");
+        assert!(l.desktop("desktop-ticket", Some(changed)).await.is_err());
+        let mut retry = json!({"action":"retry","idea":idea,"id":id,"operation":"retry","stamp":first["stamp"]});
+        assert_eq!(desktop(&f, &l, retry.clone()).await["state"], "changed");
+        assert_eq!(f.file("creates").lines().count(), 1);
+        f.respond(
+            "observe",
+            &json!({"data":{"viewer":{"id":VIEWER},"issues":{"nodes":[]}}}),
+        );
+        let absent = desktop(
+            &f,
+            &l,
+            json!({"action":"check","id":id,"operation":"check1"}),
+        )
+        .await;
+        assert_eq!(absent["outcome"], "notFound");
+        retry["stamp"] = absent["stamp"].clone();
+        // The first write completes after the negative observation.
+        fs::remove_file(f.bin.join("create.fail")).unwrap();
+        f.respond(
+            "create",
+            &json!({"errors":[{"message":"duplicate id","extensions":{"code":"CONFLICT"}}]}),
+        );
+        assert_eq!(desktop(&f, &l, retry).await["outcome"], "unknown");
+        let creates: Vec<Value> = f
+            .file("creates")
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        assert_eq!(creates.len(), 2);
+        assert_eq!(creates[0], creates[1]);
+        assert_eq!(creates[0]["variables"]["input"]["id"], id);
+        expose(
+            &f,
+            &issue(
+                Box::leak(id.as_str().unwrap().to_string().into_boxed_str()),
+                "ENG-33",
+            ),
+        );
+        let seen = desktop(
+            &f,
+            &l,
+            json!({"action":"check","id":id,"operation":"check2"}),
+        )
+        .await;
+        assert_eq!(seen["ticket"]["identifier"], "ENG-33");
+        assert_eq!(seen["mission"]["delivery"], "observed");
+        assert_eq!(f.file("creates").lines().count(), 2);
+        l.poll().await;
+        assert_eq!(
+            desktop(&f, &l, json!({"action":"list"})).await["missions"]
+                .as_array()
+                .unwrap()
+                .len(),
+            1
+        );
+        assert!(f.starts.borrow().is_empty());
+        let op = |action: &str, v: &Value| json!({"action":action,"id":id,"operation":action,"stamp":v["stamp"],"feedback":v["go"]["seen"]});
+        let d = desktop(&f, &l, json!({"action":"detail","id":id})).await;
+        assert_eq!(
+            desktop(&f, &l, op("authorize", &d)).await["outcome"],
+            "recorded"
+        );
+        l.poll().await;
+        let d = desktop(&f, &l, json!({"action":"detail","id":id})).await;
+        proposal(&f, "Contacts");
+        desktop(&f, &l, op("propose", &d)).await;
+        let d = desktop(&f, &l, json!({"action":"detail","id":id})).await;
+        assert_eq!(
+            desktop(&f, &l, op("approve", &d)).await["outcome"],
+            "recorded"
+        );
+        l.poll().await;
+        l.poll().await;
+        assert_eq!(f.starts.borrow().len(), 1);
+    })
+}
+
+#[test]
+fn desktop_validation_refusal_is_distinct_from_an_ambiguous_creation() {
+    run(async {
+        let f = fake();
+        let l = create_linear(f.deps(LinearMode::Live));
+        f.respond("teams",&json!({"data":{"viewer":{"id":VIEWER},"teams":{"nodes":[{"key":"ENG","id":"team-ENG","states":{"nodes":[{"id":"todo","name":"Todo"}]}}]}}}));
+        let team = desktop(&f, &l, json!({"action":"teams"})).await["teams"][0]["token"].clone();
+        for (code, expected) in [
+            ("GRAPHQL_VALIDATION_FAILED", "rejected"),
+            ("CONFLICT", "unknown"),
+            ("RATELIMITED", "unknown"),
+            ("INTERNAL_SERVER_ERROR", "unknown"),
+        ] {
+            f.respond("create", &json!({"errors":[{"extensions":{"code":code}}]}));
+            let idea = json!({"team":team,"title":"Export","problem":"Droits","scope":"Contacts","criteria":"Désactivé"});
+            let r = desktop(
+                &f,
+                &l,
+                json!({"action":"create","idea":idea,"operation":code}),
+            )
+            .await;
+            assert_eq!(r["outcome"], expected);
+            assert_eq!(r["mission"]["creation"], idea);
+            if code == "CONFLICT" {
+                let id = &r["mission"]["id"];
+                f.respond(
+                    "observe",
+                    &json!({"data":{"viewer":{"id":VIEWER},"issues":{"nodes":[]}}}),
+                );
+                let checked = desktop(
+                    &f,
+                    &l,
+                    json!({"action":"check","operation":"check","id":id}),
+                )
+                .await;
+                f.respond(
+                    "create",
+                    &json!({"data":{"issueCreate":{"success":false,"issue":null}}}),
+                );
+                let retried=desktop(&f,&l,json!({"action":"retry","idea":idea,"operation":"retry","stamp":checked["stamp"],"id":id})).await;
+                assert_eq!(retried["outcome"], "unknown");
+            }
+        }
+    })
+}
+
+fn proposal(f: &Fake, scope: &str) {
+    f.replies.borrow_mut().push_back(ok(&json!({"result":"Visible et grisé","scope":scope,"risks":"Composant partagé","checks":"Deux permissions","unknowns":"Dossiers","detail":"Vérifier puis implémenter"}).to_string()));
+}
+
+async fn mission_action(
+    f: &Fake,
+    l: &Rc<Linear>,
+    action: &str,
+    op: &str,
+    feedback: Option<&str>,
+) -> Value {
+    let detail = desktop(f, l, json!({"action":"detail","id":"uuid"})).await;
+    desktop(f,l,json!({"action":action,"id":"uuid","stamp":detail["stamp"],"feedback":feedback,"operation":op})).await
+}
+
+async fn waiting_for_plan(f: &Fake, l: &Rc<Linear>) {
+    expose(f, &issue("uuid", "ENG-1"));
+    desktop(
+        f,
+        l,
+        json!({"action":"import","id":"ENG-1","operation":"enroll"}),
+    )
+    .await;
+    l.poll().await;
+    let d = desktop(f, l, json!({"action":"detail","id":"uuid"})).await;
+    let go = mission_action(
+        f,
+        l,
+        "authorize",
+        "go",
+        Some(d["go"]["seen"].as_str().unwrap()),
+    )
+    .await;
+    assert_eq!(go["outcome"], "recorded");
+    l.poll().await;
+    assert_eq!(f.ticket("uuid").state, TicketState::Queued);
+    assert!(f.starts.borrow().is_empty());
+}
+
+#[test]
+fn desktop_modify_supersedes_approval_across_restart_and_starts_once() {
+    run(async {
+        let f = fake();
+        let l = create_linear(f.deps(LinearMode::Live));
+        waiting_for_plan(&f, &l).await;
+        proposal(&f, "Contacts");
+        mission_action(&f, &l, "propose", "v1", None).await;
+        let old = desktop(&f, &l, json!({"action":"detail","id":"uuid"})).await;
+        assert_eq!(old["plan"]["state"], "ready");
+        proposal(&f, "Contacts uniquement");
+        mission_action(&f, &l, "modify", "v2", Some("Exclure Dossiers")).await;
+        l.stop().await;
+        let l = create_linear(f.deps(LinearMode::Live));
+        let bad = desktop(
+            &f,
+            &l,
+            json!({"action":"approve","stamp":old["stamp"],"operation":"stale","id":"uuid"}),
+        )
+        .await;
+        assert_eq!(bad["state"], "changed");
+        l.poll().await;
+        assert!(f.starts.borrow().is_empty());
+        let approved = mission_action(&f, &l, "approve", "validate", None).await;
+        assert_eq!(approved["plan"]["revision"], 2);
+        assert_eq!(approved["plan"]["state"], "approved");
+        assert_eq!(approved["history"][0]["state"], "superseded");
+        l.poll().await;
+        l.poll().await;
+        let starts = f.starts.borrow();
+        assert_eq!(starts.len(), 1);
+        let task = starts[0]["task"].as_str().unwrap();
+        assert!(task.contains("Contacts uniquement") && task.contains("Fleet-plan uuid 2 "));
+        assert!(task.contains("verification worker"));
+        assert!(f.empty_cwds.borrow().iter().all(|v| *v));
+    })
+}
+
+// Keep the actual start, queue, pane and question state machines, using
+// a local Git repository and simulated terminals and Linear responses.
+#[path = "common/threads.rs"]
+mod mission_support;
+use mission_support::{Env, as_session, owner};
+
+async fn managed(dialog: bool, queue: Option<u32>) -> (Fake, Rc<Linear>, Env, Value) {
+    managed_with_counter(dialog, queue, Rc::default()).await
+}
+
+async fn managed_with_counter(
+    dialog: bool,
+    queue: Option<u32>,
+    reads: Rc<Cell<usize>>,
+) -> (Fake, Rc<Linear>, Env, Value) {
+    let mut f = fake();
+    let repo = mission_support::repos().clone;
+    let mut deps = f.deps(LinearMode::Live);
+    let mut project = deps.projects[0].clone();
+    project.repos = vec![repo.clone()];
+    project.dir = repo.clone();
+    if queue.is_some() {
+        project.queue = Some("work".into())
+    }
+    deps.projects[0] = project.clone();
+    let gh = f.bin.join("gh");
+    write_script(&gh, "#!/bin/sh\necho '[]'\n");
+    let e = mission_support::setup_with(vec![deps.intake.clone(), project], |d| {
+        d.size_ms = Some(0);
+        d.context_size = Some(Rc::new(move |_, _, _, _| {
+            reads.set(reads.get() + 1);
+            Box::pin(async { Ok(None) })
+        }));
+        d.intake = Some("intake".into());
+        d.gh = Some(gh.to_string_lossy().into());
+    });
+    if let Some(limit) = queue {
+        e.storage
+            .set_queue_cap("work", limit.into(), "owner")
+            .unwrap();
+    }
+    e.panes
+        .start_with
+        .set(if dialog { "blocked" } else { "started" });
+    f.storage = e.storage.clone();
+    deps.storage = e.storage.clone();
+    let threads = e.threads.clone();
+    let starts = f.starts.clone();
+    deps.start_thread = Rc::new(move |params| {
+        starts.borrow_mut().push(params.clone());
+        let th = threads.clone();
+        Box::pin(async move {
+            th.start(&owner(), Some(&params))
+                .await
+                .map(|r| r.thread)
+                .map_err(|e| e.to_string())
+        })
+    });
+    let threads = e.threads.clone();
+    deps.resolve_thread = Rc::new(move |id| {
+        let th = threads.clone();
+        Box::pin(async move {
+            th.resolve(Some(&json!({"id":id})))
+                .await
+                .map(|_| ())
+                .map_err(|e| e.to_string())
+        })
+    });
+    let l = create_linear(deps);
+    f.replies
+        .borrow_mut()
+        .push_back(ok(&triage_json(|v| v["repo"] = json!(repo))));
+    waiting_for_plan(&f, &l).await;
+    proposal(&f, "Contacts");
+    mission_action(&f, &l, "propose", "v1", None).await;
+    let approved = mission_action(&f, &l, "approve", "validate", None).await;
+    assert_eq!(approved["plan"]["state"], "approved");
+    l.poll().await;
+    let ticket = f.ticket("uuid");
+    assert_eq!(
+        ticket.state,
+        TicketState::Started,
+        "{:?} {}",
+        ticket.note,
+        f.logged()
+    );
+    let task = f.starts.borrow()[0]["task"].as_str().unwrap().to_string();
+    let worker = task.split("\n---\n").nth(1).unwrap();
+    assert!(worker.starts_with("Fleet-plan uuid 1 ") && worker.contains("Contacts"));
+    let params = json!({"project":"app","slug":"independent-name","task":worker,"branch":approved["plan"]["branch"],"repo":repo,"harness":"claude"});
+    (f, l, e, params)
+}
+
+#[test]
+fn desktop_managed_dialog_waits_across_pause_and_can_be_abandoned() {
+    run(async {
+        for abandon in [false, true] {
+            let (f, l, e, _) = managed(true, None).await;
+            let id = f.ticket("uuid").thread.unwrap();
+            assert_eq!(e.thread(&id).state, ThreadState::Starting);
+            mission_action(&f, &l, "pause", "hold", None).await;
+            let restarted = (e.restart)(&|d| d.intake = Some("intake".into()));
+            e.panes.set_state("s1", mission_support::WORKING);
+            restarted.sweep().await.unwrap();
+            assert_eq!(e.thread(&id).state, ThreadState::Starting);
+            e.panes.set_state("s1", mission_support::IDLE);
+            restarted.sweep().await.unwrap();
+            assert!(e.panes.prompts.borrow().is_empty());
+            if abandon {
+                mission_action(&f, &l, "abandon", "stop", None).await;
+                l.poll().await;
+                assert_eq!(
+                    f.ticket("uuid").state,
+                    TicketState::Stopped,
+                    "{}",
+                    f.logged()
+                );
+                assert_eq!(e.thread(&id).state, ThreadState::Resolved);
+                assert!(e.panes.prompts.borrow().is_empty());
+            } else {
+                let resumed = mission_action(&f, &l, "resume", "again", None).await;
+                assert_eq!(resumed["outcome"], "recorded");
+                restarted.sweep().await.unwrap();
+                assert_eq!(e.thread(&id).state, ThreadState::Working);
+                assert_eq!(e.panes.prompts.borrow().len(), 1);
+            }
+        }
+    })
+}
+
+#[test]
+fn desktop_managed_paused_child_is_queued_once_and_resumes() {
+    run(async {
+        let (f, l, e, params) = managed(false, None).await;
+        mission_action(&f, &l, "pause", "hold", None).await;
+        let caller = as_session("s1");
+        let a = e
+            .threads
+            .start_routed(&caller, Some(&params))
+            .await
+            .unwrap();
+        assert!(a["queued"].is_string());
+        assert_eq!(
+            e.threads
+                .start_routed(&caller, Some(&params))
+                .await
+                .unwrap()["queued"],
+            a["queued"]
+        );
+        e.threads.queue_pass().await.unwrap();
+        assert_eq!(e.storage.queue_waiting().unwrap().len(), 1);
+        mission_action(&f, &l, "resume", "again", None).await;
+        tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            e.threads.sweep().await.unwrap();
+            while !e.storage.queue_waiting().unwrap().is_empty()
+                || e.storage
+                    .thread_children(&f.ticket("uuid").thread.unwrap())
+                    .unwrap()
+                    .iter()
+                    .any(|c| c.state == ThreadState::Starting)
+            {
+                tokio::task::yield_now().await
+            }
+        })
+        .await
+        .unwrap();
+        assert!(e.storage.queue_waiting().unwrap().is_empty());
+        let id = f.ticket("uuid").thread.unwrap();
+        let children_for_pr = e.storage.thread_children(&id).unwrap();
+        let child = &children_for_pr[0];
+        let pr = fleet::storage::db::ThreadPr {
+            number: 42,
+            url: "https://github.com/acme/app/pull/42".into(),
+            state: fleet::storage::db::PrState::Open,
+            waiting: None,
+        };
+        f.storage.set_thread_pr(&child.id, Some(&pr)).unwrap();
+        f.storage.set_thread_pr(&child.id, None).unwrap();
+        let detail = desktop(&f, &l, json!({"action":"detail","id":"uuid"})).await;
+        assert_eq!(detail["prs"][0]["number"], 42);
+        assert_eq!(detail["prs"][0]["thread"], child.id);
+
+        let children = e.storage.thread_children(&id).unwrap();
+        assert_eq!(children.len(), 1, "{:?}", e.log());
+        assert_eq!(
+            children[0].state,
+            ThreadState::Working,
+            "{:?}",
+            children[0].error
+        );
+    })
+}
+
+#[test]
+fn desktop_managed_only_dependent_work_waits_for_the_owner_with_room_in_the_queue() {
+    use fleet::config::schema::FleetSpec;
+    use fleet::daemon::asks::{AsksOptions, create_asks};
+    run(async {
+        for cap in [None, Some(1), Some(2)] {
+            let (f, l, e, params) = managed(false, cap).await;
+            let id = f.ticket("uuid").thread.unwrap();
+            let caller = as_session("s1");
+            let mut outdated = params.clone();
+            outdated["task"] = json!("Old task");
+            assert!(
+                e.threads
+                    .start_routed(&caller, Some(&outdated))
+                    .await
+                    .is_err()
+            );
+            e.threads
+                .start_routed(&caller, Some(&params))
+                .await
+                .unwrap();
+            e.threads.queue_pass().await.unwrap();
+            let worker = e.storage.thread_children(&id).unwrap().pop().unwrap();
+            assert_eq!(worker.state, ThreadState::Working);
+            let mut options = AsksOptions::new(
+                e.storage.clone(),
+                FleetSpec {
+                    timezone: "Europe/Paris".into(),
+                    agents: Vec::new(),
+                    projects: f.deps(LinearMode::Live).projects.into(),
+                },
+            );
+            let th = e.threads.clone();
+            options.on_thread_question = Some(Rc::new(move |id, q| th.questioned(id, q)));
+            let asks = create_asks(options);
+            let question=asks.question(worker.session_id.as_deref().unwrap(),Some(&json!({"text":"Also change the shared wrapper?", "options":[{"key":"no","label":"Stay in Contacts"}]}))).unwrap();
+            let qid = question["id"].as_str().unwrap();
+            assert!(
+                e.storage
+                    .question(qid)
+                    .unwrap()
+                    .unwrap()
+                    .escalated_at
+                    .is_some()
+            );
+            assert!(
+                asks.answer_worker("s1", Some(&json!({"id":qid,"key":"no"})))
+                    .is_err()
+            );
+            assert_eq!(e.thread(&worker.id).state, ThreadState::Blocked);
+            let mut verify = params.clone();
+            verify["slug"] = json!("verify");
+            verify["branch"] = json!("test/eng-1-verify");
+            verify["task"] = json!(format!(
+                "{}\nRun the independent checks.",
+                params["task"].as_str().unwrap().lines().next().unwrap()
+            ));
+            e.threads
+                .start_routed(&caller, Some(&verify))
+                .await
+                .unwrap();
+            e.threads.queue_pass().await.unwrap();
+            let d = desktop(&f, &l, json!({"action":"detail","id":"uuid"})).await;
+            if cap == Some(1) {
+                assert_eq!(d["queued"], json!(["verify"]));
+                assert_eq!(d["workers"].as_array().unwrap().len(), 2);
+            } else {
+                let v = d["workers"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|r| r["role"] == "verification")
+                    .expect("independent verifier");
+                let check = e.thread(v["thread"].as_str().unwrap());
+                assert_eq!(check.state, ThreadState::Working);
+                assert!(check.task.contains("Contacts"));
+                assert_eq!(
+                    mission_support::git(&check.dir, &["show", "HEAD:one"]),
+                    "one"
+                );
+                e.threads
+                    .resolve(Some(&json!({"id":check.id})))
+                    .await
+                    .unwrap();
+                l.poll().await;
+                assert_eq!(f.ticket("uuid").state, TicketState::Started);
+                assert_eq!(e.thread(&worker.id).state, ThreadState::Blocked);
+            }
+            asks.answer_question(Some(&json!({"id":qid,"key":"no"})))
+                .unwrap();
+            assert!(
+                e.storage
+                    .open_thread_question(&worker.id)
+                    .unwrap()
+                    .is_none()
+            );
+        }
+    })
+}
+
+#[test]
+fn desktop_held_start_does_not_consume_a_retry_or_allow_an_old_adoption() {
+    run(async {
+        for specialist in [false, true] {
+            let f = fake();
+            if specialist {
+                fs::write(f.bin.join("origin"), "git@github.com:Acme/App.git\n").unwrap();
+                f.storage
+                    .set_specialists([("backend".to_string(), vec!["acme/app".into()])]);
+            }
+            let l = create_linear(f.deps(LinearMode::Live));
+            waiting_for_plan(&f, &l).await;
+            proposal(&f, "Contacts");
+            mission_action(&f, &l, "propose", "draft", None).await;
+            mission_action(&f, &l, "approve", "grant", None).await;
+            let (release, gate) = oneshot::channel();
+            *f.start_gate.borrow_mut() = Some(gate);
+            let poll = tokio::task::spawn_local({
+                let l = l.clone();
+                async move { l.poll().await }
+            });
+            tokio::time::timeout(std::time::Duration::from_secs(5), async {
+                while f.ticket("uuid").state != TicketState::Starting {
+                    tokio::task::yield_now().await
+                }
+            })
+            .await
+            .unwrap();
+            let held = mission_action(&f, &l, "pause", "wait", None).await;
+            assert_eq!(held["ticket"]["state"], "queued");
+            assert_eq!(held["ticket"]["starts"], 0);
+            let _ = release.send(());
+            poll.await.unwrap();
+            assert_eq!(f.ticket("uuid").state, TicketState::Queued);
+            assert!(f.ticket("uuid").thread.is_none());
+            mission_action(&f, &l, "resume", "resume", None).await;
+            l.poll().await;
+            if specialist {
+                let t = f.ticket("uuid");
+                assert_eq!(t.state, TicketState::Starting);
+                assert_eq!(t.specialist.as_deref(), Some("backend"));
+                assert_eq!(t.starts, 0);
+                let mut i = issue("uuid", "ENG-1");
+                i.state = "started";
+                expose(&f, &i);
+                l.poll().await;
+                assert!(matches!(
+                    f.ticket("uuid").state,
+                    TicketState::Stopping | TicketState::Stopped
+                ));
+                assert!(f.ticket("uuid").thread.is_none());
+            } else {
+                assert_eq!(f.ticket("uuid").state, TicketState::Started);
+                assert_eq!(f.ticket("uuid").starts, 1);
+            }
+        }
+    })
+}
+
+#[test]
+fn desktop_malformed_plan_then_changed_ticket_never_dispatches() {
+    run(async {
+        let f = fake();
+        let l = create_linear(f.deps(LinearMode::Live));
+        waiting_for_plan(&f, &l).await;
+        f.replies.borrow_mut().push_back(ok("{}"));
+        mission_action(&f, &l, "propose", "bad", None).await;
+        let failed = desktop(&f, &l, json!({"action":"operation","operation":"bad"})).await;
+        assert_eq!(failed["plan"]["state"], "failed");
+        proposal(&f, "Contacts");
+        mission_action(&f, &l, "propose", "retry", None).await;
+        let mut i = issue("uuid", "ENG-1");
+        i.description = "Change the scope".into();
+        i.updated_at = "2026-10-28T08:00:00.000Z".into();
+        expose(&f, &i);
+        let refused = mission_action(&f, &l, "approve", "grant", None).await;
+        assert_eq!(refused["state"], "changed");
+        l.poll().await;
+        assert!(f.starts.borrow().is_empty());
+        assert_eq!(f.ticket("uuid").state, TicketState::Asking);
+        let d = desktop(&f, &l, json!({"action":"detail","id":"uuid"})).await;
+        let go = mission_action(
+            &f,
+            &l,
+            "authorize",
+            "go2",
+            Some(d["go"]["seen"].as_str().unwrap()),
+        )
+        .await;
+        assert_eq!(go["outcome"], "recorded");
+        l.poll().await;
+        assert_eq!(f.ticket("uuid").state, TicketState::Queued);
+        proposal(&f, "New scope");
+        let next = mission_action(&f, &l, "propose", "replace", None).await;
+        assert_eq!(
+            next["state"], "ok",
+            "cannot plan after accepting new scope: {next}"
+        );
+        assert_eq!(next["plan"]["revision"], 3);
+    })
+}
+
+#[test]
+fn desktop_managed_unassignment_drains_both_dialogs_and_rejects_late_handover() {
+    run(async {
+        let (f, l, e, params) = managed(false, None).await;
+        let id = f.ticket("uuid").thread.unwrap();
+        e.panes.start_with.set("blocked");
+        let child = e
+            .threads
+            .start(&as_session("s1"), Some(&params))
+            .await
+            .unwrap();
+        mission_action(&f, &l, "pause", "hold", None).await;
+        let restarted = (e.restart)(&|d| d.intake = Some("intake".into()));
+        e.panes.set_state("s2", mission_support::IDLE);
+        restarted.sweep().await.unwrap();
+        assert_eq!(e.thread(&child.thread).state, ThreadState::Starting);
+        assert_eq!(e.panes.prompts.borrow().len(), 1);
+        let handover = e
+            .threads
+            .handover_now(&owner(), Some(&json!({"id":id,"step":"continue"})))
+            .await;
+        assert!(handover.is_err());
+        let mut i = issue("uuid", "ENG-1");
+        i.assignee = None;
+        expose(&f, &i);
+        l.poll().await;
+        assert_eq!(
+            f.ticket("uuid").state,
+            TicketState::Stopped,
+            "{}",
+            f.logged()
+        );
+        assert_eq!(e.thread(&child.thread).state, ThreadState::Resolved);
+        assert_eq!(e.thread(&id).state, ThreadState::Resolved);
+        assert_eq!(e.panes.prompts.borrow().len(), 1);
+    })
+}
+
+#[test]
+fn desktop_managed_pr_waits_then_dispatches_once_on_the_approved_branch() {
+    run(async {
+        use fleet::daemon::automations::DispatchError;
+        let (f, l, e, mut params) = managed(false, None).await;
+        let repo = params["repo"].as_str().unwrap();
+        let branch = params["branch"].as_str().unwrap();
+        mission_support::git(
+            repo,
+            &["push", "origin", &format!("HEAD:refs/heads/{branch}")],
+        );
+        let url = "https://github.com/acme/app/pull/42";
+        let view = json!({"headRefName":branch,"state":"OPEN","isCrossRepository":false,"url":url});
+        write_script(
+            &f.bin.join("gh"),
+            &format!("#!/bin/sh\nprintf '%s\\n' '{view}'\n"),
+        );
+        params["slug"] = json!("pr-42");
+        params["task"] = json!("Rerun the approved checks");
+        params["pr"] = json!(42);
+        mission_action(&f, &l, "pause", "wait", None).await;
+        let root = f.ticket("uuid").thread.unwrap();
+        assert!(e.threads.start_pr(&params, None).await.is_err());
+        e.threads.resolve(Some(&json!({"id":root}))).await.unwrap();
+        let first = e.threads.start_pr(&params, None).await;
+        assert!(
+            matches!(first, Err(DispatchError::Deferred(_))),
+            "{:?}",
+            first.err()
+        );
+        mission_action(&f, &l, "resume", "again", None).await;
+        let created = e.threads.start_pr(&params, None).await.unwrap();
+        assert_eq!(
+            e.storage
+                .thread_pr_target(&created.thread)
+                .unwrap()
+                .as_deref(),
+            Some(url)
+        );
+        assert!(
+            e.thread(&created.thread)
+                .task
+                .contains("Fleet-plan uuid 1 ")
+        );
+        assert!(e.threads.start_pr(&params, None).await.is_err());
+        assert_eq!(e.panes.prompts.borrow().len(), 2);
+        // Keep the duplicate and stored target checks above even if the
+        // ticket settles independently of the original coordinator.
+        e.threads
+            .resolve(Some(&json!({"id":created.thread})))
+            .await
+            .unwrap();
+        l.poll().await;
+        assert_eq!(f.ticket("uuid").state, TicketState::Stopped);
+        // Linux may retain an otherwise clean test worktree when it
+        // cannot prove mount boundaries. Ask Git to release only this one.
+        let dir = e.thread(&created.thread).dir;
+        if Path::new(&dir).exists() {
+            mission_support::git(
+                params["repo"].as_str().unwrap(),
+                &["worktree", "remove", &dir],
+            );
+        }
+        params["slug"] = json!("pr-42-next");
+        let later = e.threads.start_pr(&params, None).await.unwrap();
+        assert_eq!(e.thread(&later.thread).state, ThreadState::Working);
+        assert_eq!(f.ticket("uuid").starts, 1);
+    })
+}
+
+#[test]
+fn desktop_roster_change_supersedes_the_plan_and_only_the_current_tick_can_start() {
+    run(async {
+        use fleet::storage::db::{NewTick, TickItems};
+        let mut f = fake();
+        let repo = mission_support::repos().clone;
+        let mut deps = f.deps(LinearMode::Live);
+        let mut project = deps.projects[0].clone();
+        project.repos = vec![repo.clone()];
+        project.dir = repo.clone();
+        deps.projects[0] = project.clone();
+        let gh = f.bin.join("gh");
+        write_script(&gh, "#!/bin/sh\necho '[]'\n");
+        let git = f.bin.join("git");
+        write_script(
+            &git,
+            "#!/bin/sh\ncase \"$*\" in *'config --default  --get remote.origin.url'*) echo git@github.com:Acme/App.git;; *) exec /usr/bin/git \"$@\";; esac\n",
+        );
+        let e = mission_support::setup_with(vec![deps.intake.clone(), project], |d| {
+            d.intake = Some("intake".into());
+            d.git = git.to_string_lossy().into();
+            d.gh = Some(gh.to_string_lossy().into());
+        });
+        f.storage = e.storage.clone();
+        deps.storage = e.storage.clone();
+        let l = create_linear(deps);
+        f.replies
+            .borrow_mut()
+            .push_back(ok(&triage_json(|v| v["repo"] = json!(repo))));
+        waiting_for_plan(&f, &l).await;
+        proposal(&f, "Contacts");
+        mission_action(&f, &l, "propose", "draft", None).await;
+        e.storage
+            .set_specialists([("backend".into(), vec!["acme/app".into()])]);
+        l.poll().await;
+        let d = desktop(&f, &l, json!({"action":"detail","id":"uuid"})).await;
+        assert_eq!(d["ticket"]["state"], "asking", "{d}");
+        mission_action(&f, &l, "authorize", "regate", d["go"]["seen"].as_str()).await;
+        l.poll().await;
+        let d = desktop(&f, &l, json!({"action":"detail","id":"uuid"})).await;
+        assert_eq!(d["plan"]["state"], "superseded", "{d}");
+        use fleet::daemon::exchange::INTERLOCUTOR;
+        use fleet::storage::db::PaneFields;
+        e.storage
+            .begin_session(
+                "chief",
+                e.run_id,
+                "claude",
+                Some(&PaneFields {
+                    agent_name: INTERLOCUTOR.into(),
+                    cwd: "/d/chief".into(),
+                    thread: None,
+                }),
+                Some(INTERLOCUTOR),
+                None,
+                None,
+            )
+            .unwrap();
+        for caller in [owner(), as_session("chief")] {
+            let req =
+                json!({"project":"intake","slug":"eng-1","task":"unapproved","harness":"claude"});
+            let error = e.threads.start(&caller, Some(&req)).await.unwrap_err();
+            assert!(
+                error.message().contains("superseded"),
+                "{}",
+                error.message()
+            );
+        }
+        proposal(&f, "Contacts via backend");
+        mission_action(&f, &l, "propose", "replace", None).await;
+        let approved = mission_action(&f, &l, "approve", "grant", None).await;
+        assert_eq!(approved["plan"]["destination"], "backend");
+        l.poll().await;
+        let at = "2026-10-28T08:00:00.000Z";
+        let tick = NewTick {
+            id: "current".into(),
+            agent: "backend".into(),
+            trigger: "event".into(),
+            slot: at.into(),
+            admitted_at: at.into(),
+        };
+        assert!(
+            f.storage
+                .admit_event_tick(
+                    &tick,
+                    &TickItems {
+                        tickets: vec!["uuid".into()],
+                        ..Default::default()
+                    }
+                )
+                .unwrap()
+        );
+        let t = f.ticket("uuid");
+        let task = fleet::daemon::linear::specialist_task(&e.storage, &t, "intake")
+            .unwrap()
+            .unwrap();
+        let worker = task.split("\n---\n").nth(1).unwrap();
+        assert!(worker.starts_with("Fleet-plan uuid 2 "));
+        let params = json!({"project":"intake","slug":"eng-1","task":worker,"branch":approved["plan"]["branch"],"repo":repo,"harness":"claude"});
+        for name in ["previous", "current"] {
+            e.storage
+                .begin_session(
+                    name,
+                    e.run_id,
+                    "claude",
+                    None,
+                    Some("backend"),
+                    Some(name),
+                    None,
+                )
+                .unwrap();
+        }
+        let err = e
+            .threads
+            .start(&as_session("previous"), Some(&params))
+            .await
+            .unwrap_err();
+        assert!(err.message().contains("superseded"), "{}", err.message());
+        let started = e
+            .threads
+            .start(&as_session("current"), Some(&params))
+            .await
+            .unwrap();
+        let mut running = issue("uuid", "ENG-1");
+        running.state = "started";
+        expose(&f, &running);
+        l.poll().await;
+        let t = f.ticket("uuid");
+        assert_eq!(t.state, TicketState::Started);
+        assert_eq!(t.thread.as_deref(), Some(started.thread.as_str()));
+        let view = desktop(&f, &l, json!({"action":"detail","id":"uuid"})).await;
+        assert_eq!(view["mission"]["status"], "In Progress");
+        let mut status = light(&running);
+        status["title"] = json!("New title");
+        status["state"]["name"] = json!("In review");
+        f.respond("light", &json!({"data":{"issues":{"nodes":[status]}}}));
+        l.poll().await;
+        let current = desktop(&f, &l, json!({"action":"detail","id":"uuid"})).await;
+        assert_eq!(current["mission"]["status"], "In review");
+        assert_eq!(current["stamp"], view["stamp"]);
+        let list = desktop(&f, &l, json!({"action":"list"})).await;
+        assert_eq!(list["missions"][0]["title"], "New title");
+        mission_action(&f, &l, "pause", "wait", None).await;
+        e.storage
+            .set_specialists(std::iter::empty::<(String, Vec<String>)>());
+        let resumed = mission_action(&f, &l, "resume", "again", None).await;
+        assert_eq!(resumed["outcome"], "recorded", "{resumed}");
+        assert_eq!(t.starts, 1);
+    })
+}
+
+#[test]
+fn desktop_plan_retry_retains_the_last_proposal_and_owner_changes() {
+    run(async {
+        let f = fake();
+        let l = create_linear(f.deps(LinearMode::Live));
+        waiting_for_plan(&f, &l).await;
+        proposal(&f, "Initial proposal");
+        mission_action(&f, &l, "propose", "first", None).await;
+        f.replies.borrow_mut().push_back(ok("{}"));
+        mission_action(&f, &l, "modify", "second", Some("Exclude Dossiers")).await;
+        let reply = json!({"scope":"Contacts","result":"Result","detail":"Steps","risks":"Risks","checks":"Checks","unknowns":"Unknowns"});
+        f.replies
+            .borrow_mut()
+            .push_back(ok(&format!("~~~json\n{reply}\n~~~")));
+        mission_action(&f, &l, "propose", "third", None).await;
+        let d = desktop(&f, &l, json!({"action":"detail","id":"uuid"})).await;
+        assert_eq!(d["plan"]["state"], "ready");
+        assert_eq!(d["plan"]["feedback"], "Exclude Dossiers");
+        let reqs = f.requests.borrow();
+        let prompt = &reqs.last().unwrap().prompt;
+        assert!(prompt.contains("Initial proposal") && prompt.contains("Exclude Dossiers"));
+    })
+}
+
+#[test]
+fn desktop_paused_running_mission_keeps_its_approved_snapshot_after_comments() {
+    run(async {
+        let reads = Rc::new(Cell::new(0));
+        let (f, l, e, _) = managed_with_counter(false, None, reads.clone()).await;
+        mission_action(&f, &l, "pause", "wait", None).await;
+        e.threads.sweep().await.unwrap();
+        assert_eq!(reads.get(), 0, "rotation is held during the pause");
+        let i = issue("uuid", "ENG-1");
+        expose(&f, &i);
+        let mut read = full(&i);
+        read["data"]["issue"]["comments"]["nodes"] =
+            json!([{"body":"Update","createdAt":"2026-11-03T00:00:00Z","user":{"name":"Alice"}}]);
+        f.respond("issue-uuid", &read);
+        let d = mission_action(&f, &l, "resume", "again", None).await;
+        assert_eq!(d["mission"]["paused"], false, "{d}");
+        assert_eq!(d["plan"]["content"]["scope"], "Contacts");
+        e.threads.sweep().await.unwrap();
+        assert!(reads.get() > 0, "rotation checks resume");
+        assert_eq!(e.panes.prompts.borrow().len(), 1);
+    })
+}
+
+#[test]
+fn desktop_creation_is_reconciled_by_assignment_and_abandon_blocks_a_late_issue() {
+    run(async {
+        for abandon in [false, true] {
+            let f = fake();
+            let l = create_linear(f.deps(LinearMode::Live));
+            f.respond("teams",&json!({"data":{"viewer":{"id":VIEWER},"teams":{"nodes":[{"key":"ENG","id":"team-ENG","states":{"nodes":[{"id":"todo","name":"Todo"}]}}]}}}));
+            let team =
+                desktop(&f, &l, json!({"action":"teams"})).await["teams"][0]["token"].clone();
+            fs::write(f.bin.join("confirm"), "yes").unwrap();
+            let idea = json!({"team":team,"title":"Export","problem":"Droits","scope":"Contacts","criteria":"Désactivé"});
+            let r = desktop(
+                &f,
+                &l,
+                json!({"action":"create","idea":idea,"operation":"request"}),
+            )
+            .await;
+            assert_eq!(r["outcome"], "created", "{r}");
+            let id = Box::leak(
+                r["mission"]["id"]
+                    .as_str()
+                    .unwrap()
+                    .to_string()
+                    .into_boxed_str(),
+            );
+            if abandon {
+                let x = desktop(
+                    &f,
+                    &l,
+                    json!({"id":id,"action":"abandon","operation":"abandon","stamp":r["stamp"]}),
+                )
+                .await;
+                assert_eq!(x["mission"]["abandoned"], true);
+            }
+            expose(&f, &issue(id, "ENG-5"));
+            l.poll().await;
+            let d = desktop(&f, &l, json!({"action":"operation","operation":"request"})).await;
+            if abandon {
+                assert!(d["ticket"].is_null());
+                assert_eq!(d["mission"]["abandoned"], true);
+            } else {
+                assert_eq!(d["outcome"], "observed");
+                assert!(d["go"]["seen"].is_string(), "{d}");
+                let go=desktop(&f,&l,json!({"action":"authorize","id":id,"feedback":d["go"]["seen"],"stamp":d["stamp"],"operation":"go"})).await;
+                assert_eq!(go["outcome"], "recorded");
+                l.poll().await;
+                assert_eq!(f.ticket(id).state, TicketState::Queued);
+            }
+            assert!(f.starts.borrow().is_empty());
+            assert_eq!(f.file("creates").lines().count(), 1);
+        }
+    })
+}
+
+#[test]
+fn desktop_import_of_existing_work_requires_a_plan_on_next_launch() {
+    run(async {
+        let f = fake();
+        let i = issue("uuid", "ENG-1");
+        expose(&f, &i);
+        let l = f.linear(LinearMode::Live);
+        l.poll().await;
+        assert_eq!(f.ticket("uuid").state, TicketState::Started);
+        let existing = desktop(
+            &f,
+            &l.linear,
+            json!({"action":"import","id":"ENG-1","operation":"active"}),
+        )
+        .await;
+        assert_eq!(existing["mission"]["managed"], false);
+        f.storage
+            .set_ticket(
+                "uuid",
+                &TicketPatch {
+                    state: Some(TicketState::Skipped),
+                    ..Default::default()
+                },
+                "2026-10-28T08:00:00Z",
+            )
+            .unwrap();
+        let reopened = desktop(
+            &f,
+            &l.linear,
+            json!({"action":"import","id":"ENG-1","operation":"later"}),
+        )
+        .await;
+        assert_eq!(reopened["mission"]["managed"], true);
+        assert_eq!(reopened["ticket"]["state"], "waiting");
+        l.poll().await;
+        assert_eq!(f.ticket("uuid").state, TicketState::Queued);
+        assert_eq!(f.starts.borrow().len(), 1);
+    })
+}
+
+#[test]
+fn desktop_waiting_implementation_keeps_verification_from_settling_the_ticket() {
+    run(async {
+        for state in ["absent", "queued", "held"] {
+            let (f, l, e, params) = managed(false, None).await;
+            let id = f.ticket("uuid").thread.unwrap();
+            let mut verify = params.clone();
+            verify["slug"] = json!("verify");
+            verify["branch"] = json!("test/eng-1-verify");
+            let s = as_session("s1");
+            let check = e.threads.start(&s, Some(&verify)).await.unwrap();
+            if state != "absent" {
+                let mut waiting = params.clone();
+                if state == "held" {
+                    mission_action(&f, &l, "pause", "wait", None).await;
+                } else {
+                    waiting["queue"] = json!("work");
+                }
+                let reply = e.threads.start_routed(&s, Some(&waiting)).await.unwrap();
+                assert!(reply["queued"].is_string());
+            }
+            e.threads
+                .resolve(Some(&json!({"id":check.thread})))
+                .await
+                .unwrap();
+            l.poll().await;
+            assert_eq!(f.ticket("uuid").state, TicketState::Started, "{state}");
+            if state == "absent" {
+                e.threads.resolve(Some(&json!({"id":id}))).await.unwrap();
+                l.poll().await;
+                assert_eq!(f.ticket("uuid").state, TicketState::Started);
+                assert!(
+                    f.ticket("uuid")
+                        .note
+                        .unwrap()
+                        .contains("sans développement")
+                );
+            }
+            mission_action(&f, &l, "abandon", "end", None).await;
+            l.poll().await;
+            assert_eq!(f.ticket("uuid").state, TicketState::Stopped);
+        }
+    })
+}
+
+#[test]
+fn desktop_paused_queue_head_does_not_block_an_unrelated_job() {
+    run(async {
+        let (f, l, e, params) = managed(false, Some(1)).await;
+        mission_action(&f, &l, "pause", "held", None).await;
+        let item = e
+            .threads
+            .start_routed(&as_session("s1"), Some(&params))
+            .await
+            .unwrap();
+        let next=e.threads.start_routed(&owner(),Some(&json!({"project":"app","slug":"independent","task":"other","harness":"claude"}))).await.unwrap();
+        assert_ne!(item["queued"], next["queued"]);
+        e.threads.queue_pass().await.unwrap();
+        let waiting = e.storage.queue_waiting().unwrap();
+        assert_eq!(waiting.len(), 1, "{waiting:?}");
+        assert_eq!(waiting[0].id, item["queued"]);
+        assert_eq!(e.panes.prompts.borrow().len(), 2);
+    })
+}
+
+#[test]
+fn desktop_rejects_oversized_plans_and_never_truncates_a_task() {
+    run(async {
+        let f = fake();
+        let l = create_linear(f.deps(LinearMode::Live));
+        waiting_for_plan(&f, &l).await;
+        for (len, want) in [(12289, "failed"), (12288, "ready")] {
+            let mut r = json!({"result":"Visible","scope":"Contacts","checks":"Both","risks":"Shared","unknowns":"Other","detail":""});
+            r["detail"] = json!("a".repeat(len - r.to_string().len()));
+            assert_eq!(r.to_string().len(), len);
+            f.replies.borrow_mut().push_back(ok(&r.to_string()));
+            mission_action(&f, &l, "propose", want, None).await;
+            let d = desktop(&f, &l, json!({"action":"detail","id":"uuid"})).await;
+            assert_eq!(d["plan"]["state"], want);
+        }
+        let (_f, _l, e, mut params) = managed(false, None).await;
+        let worker = params["task"].as_str().unwrap().to_string();
+        let caller = as_session("s1");
+        let max = 128 * 1024;
+        let marker = worker.lines().next().unwrap();
+        params["task"] = json!(format!("{marker}\n{}", "a".repeat(max - 1 - marker.len())));
+        assert!(e.threads.start(&caller, Some(&params)).await.is_err());
+        assert_eq!(e.panes.prompts.borrow().len(), 1);
+        params["task"] = json!(format!("{worker}{}", "a".repeat(max - worker.len())));
+        let result = e.threads.start(&caller, Some(&params)).await.unwrap();
+        assert_eq!(e.thread(&result.thread).task.len(), max);
+    })
+}
+
+#[test]
+fn desktop_paused_mission_defers_a_failed_workers_relaunch() {
+    run(async {
+        use fleet::daemon::automations::DispatchError;
+        let (f, l, e, params) = managed(false, None).await;
+        let id = e
+            .threads
+            .start(&as_session("s1"), Some(&params))
+            .await
+            .unwrap()
+            .thread;
+        mission_action(&f, &l, "pause", "wait", None).await;
+        f.storage
+            .set_thread_state(&id, ThreadState::Failed, &ThreadFields::default())
+            .unwrap();
+        let result = e
+            .threads
+            .dispatch_relaunch(&id, "Resume checks", None)
+            .await;
+        assert!(
+            matches!(result, Err(DispatchError::Deferred(_))),
+            "{result:?}"
+        );
+        assert_eq!(e.thread(&id).state, ThreadState::Failed);
+        assert_eq!(e.panes.prompts.borrow().len(), 2);
+    })
+}
+#[test]
+fn desktop_waiting_verification_keeps_implementation_from_settling_the_ticket() {
+    run(async {
+        for state in ["queued", "held"] {
+            let (f, l, e, params) = managed(false, None).await;
+
+            let mut verify = params.clone();
+            verify["slug"] = json!("verify");
+            verify["branch"] = json!("test/eng-1-verify");
+            let s = as_session("s1");
+            let check = e.threads.start(&s, Some(&params)).await.unwrap();
+            {
+                let mut waiting = verify.clone();
+                if state == "held" {
+                    mission_action(&f, &l, "pause", "wait", None).await;
+                } else {
+                    waiting["queue"] = json!("work");
+                }
+                let reply = e.threads.start_routed(&s, Some(&waiting)).await.unwrap();
+                assert!(reply["queued"].is_string());
+            }
+            e.threads
+                .resolve(Some(&json!({"id":check.thread})))
+                .await
+                .unwrap();
+            l.poll().await;
+            assert_eq!(f.ticket("uuid").state, TicketState::Started, "{state}");
+            mission_action(&f, &l, "abandon", "end", None).await;
+            l.poll().await;
+            assert_eq!(f.ticket("uuid").state, TicketState::Stopped);
+        }
+    })
+}
+
+#[test]
+fn desktop_reports_unreachable_linear_separately_from_a_change() {
+    run(async {
+        let f = fake();
+        let l = create_linear(f.deps(LinearMode::Live));
+        waiting_for_plan(&f, &l).await;
+        f.fail("observe", "outage");
+        let v = mission_action(&f, &l, "propose", "plan", None).await;
+        assert_eq!(v["state"], "unavailable");
+        assert!(desktop(&f, &l, json!({"action":"detail","id":"uuid"})).await["plan"].is_null());
+    })
+}
+
+#[test]
+fn desktop_reopened_ticket_uses_a_fresh_verification_branch_and_grant() {
+    run(async {
+        let (f, l, e, params) = managed(false, None).await;
+        let s = as_session("s1");
+        let parent = f.ticket("uuid").thread.unwrap();
+        for shadow in [true, false] {
+            let restarted = (e.restart)(&|d| {
+                let mut projects = d.fleet.projects.snapshot().to_vec();
+                let app = projects.iter_mut().find(|p| p.slug == "app").unwrap();
+                if shadow {
+                    app.linear.as_mut().unwrap().mode = LinearMode::Shadow;
+                } else {
+                    app.linear = None;
+                }
+                d.fleet.projects = projects.into();
+                d.intake = Some("intake".into());
+            });
+            assert!(restarted.start(&s, Some(&params)).await.is_err());
+            assert!(e.storage.thread_children(&parent).unwrap().is_empty());
+        }
+        let implementation = e.threads.start(&s, Some(&params)).await.unwrap();
+        let mut verify = params.clone();
+        verify["slug"] = json!("verify");
+        verify["branch"] = json!("test/eng-1-verify");
+        verify["queue"] = json!("work");
+        let queued = e.threads.start_routed(&s, Some(&verify)).await.unwrap();
+        e.threads
+            .resolve(Some(&json!({"id":implementation.thread})))
+            .await
+            .unwrap();
+        l.poll().await;
+        assert_eq!(f.ticket("uuid").state, TicketState::Started);
+        e.threads
+            .queue_remove(&owner(), Some(&json!({"id":queued["queued"]})))
+            .unwrap();
+        l.poll().await;
+        assert_eq!(f.ticket("uuid").state, TicketState::Stopped);
+        let mut i = issue("uuid", "ENG-1");
+        i.updated_at = "2026-10-28T08:00:00.000Z".into();
+        expose(&f, &i);
+        f.replies
+            .borrow_mut()
+            .push_back(ok(&triage_json(|v| v["repo"] = params["repo"].clone())));
+        l.poll().await;
+        let view = desktop(&f, &l, json!({"action":"detail","id":"uuid"})).await;
+        assert_eq!(view["plan"]["state"], "superseded");
+        mission_action(&f, &l, "authorize", "go2", view["go"]["seen"].as_str()).await;
+        l.poll().await;
+        proposal(&f, "Second run");
+        mission_action(&f, &l, "propose", "second", None).await;
+        mission_action(&f, &l, "approve", "validate2", None).await;
+        l.poll().await;
+        assert_eq!(f.ticket("uuid").starts, 2, "{}", f.logged());
+        assert!(
+            f.starts.borrow()[1]["task"]
+                .as_str()
+                .unwrap()
+                .contains("test/eng-1-verify-2")
+        );
+        let id = f.ticket("uuid").thread.unwrap();
+        let current = e.thread(&id).session_id.unwrap();
+        let restart = (e.restart)(&|d| d.intake = Some("intake".into()));
+        e.storage
+            .queue_add(&fleet::storage::db::NewQueuedStart {
+                id: "old".into(),
+                queue: "work".into(),
+                project: "app".into(),
+                slug: "verify".into(),
+                params: verify,
+                created_by: current,
+                parent: Some(id.clone()),
+            })
+            .unwrap();
+        restart.queue_pass().await.unwrap();
+        assert!(e.storage.queue_waiting().unwrap().is_empty());
+        assert!(e.storage.thread_children(&id).unwrap().is_empty());
+    })
 }

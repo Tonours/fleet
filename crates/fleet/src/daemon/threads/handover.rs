@@ -154,6 +154,9 @@ impl Threads {
         commit: impl FnOnce(&str, &Handover) -> CallResult<()>,
     ) -> CallResult<ThreadHandoverResult> {
         let (id, next, project, _) = self.plan_handover(caller, params, false)?;
+        if self.mission_held(&id)? {
+            return Err(CallError::refused(MISSION_HELD));
+        }
         if self.inflight.borrow().contains(&id) {
             return Err(HandoverWait::InFlight.refusal(&id));
         }
@@ -349,6 +352,9 @@ impl Threads {
     }
 
     async fn apply_handover(self: &Rc<Self>, row: &DeferredHandover) -> CallResult<()> {
+        if self.mission_held(&row.thread)? {
+            return Ok(());
+        }
         let id = row.thread.as_str();
         let Some(thread) = self.storage.thread(id)? else {
             return self.cancel_handover(row, "the thread is gone");
@@ -581,6 +587,9 @@ impl Threads {
         }
         if self.storage.paused()? {
             return Err(CallError::Other("the fleet is paused".into()));
+        }
+        if self.mission_held(id)? {
+            return Err(CallError::refused(MISSION_HELD));
         }
         next.from = from.map(|session| session.id);
         let harness = next.harness.unwrap_or(project.thread_harness.kind);

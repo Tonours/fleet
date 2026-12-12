@@ -1288,6 +1288,10 @@ mod health_tests {
         super::super::methods::decision_methods(&mut methods, &db, |_, _| {
             panic!("unexpected send")
         });
+        super::super::methods::mission_methods(
+            &mut methods,
+            &Rc::new(super::super::tasks::Slot::default()),
+        );
         let mut options = SocketServerOptions::new(
             Rc::new(|_| {
                 Ok(Caller::Session {
@@ -1302,7 +1306,12 @@ mod health_tests {
             fd: None,
             connected_at_ms: 0.0,
         };
-        for method in ["desktop-decision", "desktop-answer"] {
+        for method in [
+            "desktop-decision",
+            "desktop-answer",
+            "desktop-ticket",
+            "desktop-plan",
+        ] {
             let line = json!({"method": method}).to_string();
             let reply = server
                 .inner

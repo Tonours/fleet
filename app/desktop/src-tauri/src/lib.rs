@@ -5,6 +5,7 @@ mod board;
 pub mod conversation;
 pub mod decisions;
 pub mod desktop;
+pub mod missions;
 use desktop::{Cursor, Feed, History, HistoryKey};
 
 pub use board::Snapshot;
@@ -196,7 +197,12 @@ async fn read_board(
         && decisions::METHODS
             .iter()
             .all(|m| hello["methods"][*m] == "owner-terminal");
-    if (conversation::METHODS.contains(&method) && !dialogue)
+    let missions = supported
+        && missions::METHODS
+            .iter()
+            .all(|m| hello["methods"][*m] == "owner-terminal");
+    if (missions::METHODS.contains(&method) && !missions)
+        || (conversation::METHODS.contains(&method) && !dialogue)
         || (decisions::METHODS.contains(&method) && !decisions)
     {
         return Err(Failure::Incompatible);
@@ -214,6 +220,7 @@ async fn read_board(
         if method == "desktop-snapshot" {
             result["desktop"]["dialogue"] = json!(dialogue);
             result["desktop"]["decisions"] = json!(decisions);
+            result["desktop"]["planning"] = json!(missions);
         }
         result
     } else if method == "desktop-snapshot" {
@@ -272,7 +279,8 @@ async fn request(
             Some("forbidden" | "refused") => Failure::Refused,
             Some("invalid")
                 if conversation::METHODS.contains(&method)
-                    || decisions::METHODS.contains(&method) =>
+                    || decisions::METHODS.contains(&method)
+                    || missions::METHODS.contains(&method) =>
             {
                 Failure::Rejected
             }
@@ -319,6 +327,25 @@ mod tests {
             .unwrap();
         assert_eq!(board["desktop"]["dialogue"], true);
         assert_eq!(board["desktop"]["decisions"], false);
+        assert_eq!(board["desktop"]["planning"], false);
+        for method in missions::METHODS {
+            let partial = peer(&methods, json!({}));
+            assert_eq!(
+                read_board(partial.as_bytes(), Vec::new(), "desktop-plan", json!({})).await,
+                Err(Failure::Incompatible)
+            );
+            methods[method] = json!("owner-terminal");
+        }
+        let live = peer(
+            &methods,
+            json!({"id":"desktop-ticket","ok":true,"result":{"version":1,"state":"ok","teams":[{"key":"QA","project":"app","viewer":"internal","state":"Todo","token":"team"}]}}),
+        );
+        let result = read_board(live.as_bytes(), Vec::new(), "desktop-ticket", json!({}))
+            .await
+            .unwrap();
+        let reply: missions::View = serde_json::from_value(result).unwrap();
+        assert_eq!(json!(reply)["teams"][0]["token"], "team");
+        assert!(json!(reply)["teams"][0].get("viewer").is_none());
         for method in decisions::METHODS {
             let mut sent = Vec::new();
             assert_eq!(

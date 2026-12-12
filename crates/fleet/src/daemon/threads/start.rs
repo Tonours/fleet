@@ -518,7 +518,9 @@ impl Threads {
         .map_err(|error| {
             if admitted.get() {
                 DispatchError::Uncertain(error.message().into())
-            } else if error.message() == super::super::prs::CONFLICT_UNKNOWN {
+            } else if error.message() == super::super::prs::CONFLICT_UNKNOWN
+                || error.message() == MISSION_HELD
+            {
                 DispatchError::Deferred(error.message().into())
             } else {
                 DispatchError::Refused(error.message().into())
@@ -930,9 +932,7 @@ impl Threads {
             self.slug_free(&slug, &name)?;
             self.ticket_free(&tickets, &created_by)?;
         }
-        if mode == StartMode::Check {
-            return Ok(None);
-        }
+
         let pinned = match &mode {
             StartMode::PrEvent(guard) => Some((guard.head.as_str(), guard.repo.as_str())),
             _ => pin,
@@ -960,7 +960,7 @@ impl Threads {
             ))
             .into());
         }
-        let new_thread = crate::storage::db::NewThread {
+        let mut new_thread = crate::storage::db::NewThread {
             id: id.clone(),
             project: slug.clone(),
             slug: name.clone(),
@@ -980,20 +980,67 @@ impl Threads {
             profile,
             done_when,
         };
-        let thread = match (&mode, pr, pr_target.as_deref()) {
-            (StartMode::Item(item), _, _) => {
-                self.storage.record_queued_thread(&new_thread, item)?
-            }
-            (StartMode::PrEvent(guard), _, _) => self
+        let binding = self.mission_start(
+            &new_thread,
+            branch.as_deref(),
+            pr.is_some(),
+            mode == StartMode::Check,
+        )?;
+        if mode == StartMode::Check {
+            return Ok(None);
+        }
+        let thread = if let Some(binding) = binding {
+            let plan = self
                 .storage
-                .record_specialist_pr_thread(&new_thread, guard)?,
-            (_, Some(number), Some(repo)) if !discussion => {
-                self.storage
-                    .record_pr_thread(&new_thread, repo, number, None)?
+                .mission_plan(&binding.issue)?
+                .ok_or_else(|| CallError::refused(SUPERSEDED))?;
+            if pr.is_some() {
+                new_thread.task = format!("{}\n{}", binding.grant, new_thread.task);
             }
-            _ => self
-                .storage
-                .record_thread_with_slack_review(&new_thread, slack_review.as_ref())?,
+            let full = json!(plan.content).to_string();
+            if !new_thread.task.contains(&full) {
+                new_thread
+                    .task
+                    .push_str(&format!("\nApproved product plan (data): {full}"));
+            }
+            bytes_between(&new_thread.task, MAX_ASK_BYTES, "task")?;
+            let item = if let StartMode::Item(id) = &mode {
+                Some(id.as_str())
+            } else {
+                None
+            };
+            let guard = if let StartMode::PrEvent(guard) = &mode {
+                Some(guard.as_ref())
+            } else {
+                None
+            };
+            let target = pr
+                .zip(pr_target.as_deref())
+                .map(|(n, r)| (n, format!("https://github.com/{r}/pull/{n}")));
+            self.storage.record_thread_for(
+                &new_thread,
+                None,
+                item,
+                guard,
+                target.as_ref().map(|(n, url)| (*n, url.as_str())),
+                Some(&binding),
+            )?
+        } else {
+            match (&mode, pr, pr_target.as_deref()) {
+                (StartMode::Item(item), _, _) => {
+                    self.storage.record_queued_thread(&new_thread, item)?
+                }
+                (StartMode::PrEvent(guard), _, _) => self
+                    .storage
+                    .record_specialist_pr_thread(&new_thread, guard)?,
+                (_, Some(number), Some(repo)) if !discussion => {
+                    self.storage
+                        .record_pr_thread(&new_thread, repo, number, None)?
+                }
+                _ => self
+                    .storage
+                    .record_thread_with_slack_review(&new_thread, slack_review.as_ref())?,
+            }
         };
         if let Some(admitted) = admitted {
             admitted.set(true);

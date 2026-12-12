@@ -351,7 +351,8 @@ export function Decision({ memory, scope, id, open, close, refresh }: Props) {
       {scope.board.paused && <p className="warning">Fleet en pause · Envoi suspendu</p>}
       {unsaved && !receipt && (
         <p className="warning" role="status">
-          Brouillon non enregistré. Garde cette fenêtre ouverte.
+          Brouillon non enregistré. Garde cette fenêtre ouverte. Le brouillon sera perdu en changeant de
+          source ou de base, ou si le tableau devient inaccessible.
         </p>
       )}
       {problem && <p role="status">{problem}</p>}

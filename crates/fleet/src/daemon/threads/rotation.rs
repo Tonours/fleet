@@ -124,6 +124,9 @@ impl Threads {
     }
 
     async fn failed_step(self: &Rc<Self>, id: &str, turn: &TurnFn) -> CallResult<()> {
+        if self.mission_held(id)? {
+            return Ok(());
+        }
         let Some(thread) = self.storage.thread(id)? else {
             return Ok(());
         };
@@ -414,6 +417,9 @@ impl Threads {
     /// a `resumed` wake when it fell asleep on a fallback's limit. A refused
     /// handover (a busy pane) waits for the next sweep.
     async fn return_primary(self: &Rc<Self>, id: &str) -> CallResult<()> {
+        if self.mission_held(id)? {
+            return Ok(());
+        }
         let Some(thread) = self.storage.thread(id)? else {
             return Ok(());
         };
@@ -600,6 +606,9 @@ impl Threads {
         id: &str,
         context_size: &ContextSizeFn,
     ) -> CallResult<()> {
+        if self.mission_held(id)? {
+            return Ok(());
+        }
         let thread = self.storage.thread(id)?;
         let session = match &thread {
             Some(thread) => self.open_session(thread)?,
@@ -854,6 +863,9 @@ impl Threads {
         generation: u64,
         late: bool,
     ) -> CallResult<()> {
+        if self.mission_held(id)? {
+            return Ok(());
+        }
         let Asked {
             session,
             asked_at,
@@ -915,6 +927,10 @@ impl Threads {
                 session_id: Some(session.to_string()),
             }],
         )?;
+        if self.mission_held(id)? {
+            self.storage.drop_wake(&key)?;
+            return Ok(());
+        }
         let reset = self
             .panes
             .prompt(
@@ -945,6 +961,10 @@ impl Threads {
                 id,
                 &format!("thread {id}: its pane shows a dialog; the rotation waits"),
             );
+            return Ok(());
+        }
+        if matches!(reset, Ok(PanePromptResult::Paused)) && self.mission_held(id)? {
+            self.storage.drop_wake(&key)?;
             return Ok(());
         }
         let failure = match reset {

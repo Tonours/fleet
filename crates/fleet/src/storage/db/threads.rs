@@ -11,7 +11,7 @@ impl Storage {
         thread: &NewThread,
         review: Option<&SlackReview>,
     ) -> Result<ThreadRecord, StorageError> {
-        self.record_thread_for(thread, review, None, None, None)
+        self.record_thread_for(thread, review, None, None, None, None)
     }
 
     /// Records the thread queued start `item` becomes and sets the item
@@ -22,7 +22,7 @@ impl Storage {
         thread: &NewThread,
         item: &str,
     ) -> Result<ThreadRecord, StorageError> {
-        self.record_thread_for(thread, None, Some(item), None, None)
+        self.record_thread_for(thread, None, Some(item), None, None, None)
     }
 
     /// Recheck the original specialist event and bind its worker in the admission transaction.
@@ -42,7 +42,7 @@ impl Storage {
         guard: Option<&SpecialistStart>,
     ) -> Result<ThreadRecord, StorageError> {
         let url = format!("https://github.com/{repo}/pull/{number}");
-        self.record_thread_for(thread, None, None, guard, Some((number, &url)))
+        self.record_thread_for(thread, None, None, guard, Some((number, &url)), None)
     }
 
     pub fn thread_pr_target(&self, thread: &str) -> Result<Option<String>, StorageError> {
@@ -55,15 +55,16 @@ impl Storage {
         })
     }
 
-    fn record_thread_for(
+    pub(crate) fn record_thread_for(
         &self,
         thread: &NewThread,
         review: Option<&SlackReview>,
         item: Option<&str>,
         guard: Option<&SpecialistStart>,
         target: Option<(i64, &str)>,
+        mission: Option<&MissionBinding>,
     ) -> Result<ThreadRecord, StorageError> {
-        self.with("record thread", |conn| transaction(conn, guard.is_some(), || {
+        self.with("record thread", |conn| transaction(conn, guard.is_some() || mission.is_some(), || {
             if let Some(guard) = guard {
                 let status = guard.status_on(conn, true)?;
                 if status == Followup::Busy {
@@ -100,6 +101,9 @@ impl Storage {
                     thread.done_when,
                 ],
             )?;
+            if let Some(link)=mission{
+                execute(conn,"INSERT INTO mission_threads(thread,issue,grant_id,role) VALUES(?,?,?,?)",params![thread.id,link.issue,link.grant,link.role])?;
+            }
             if let Some(guard) = guard {
                 guard.bind(conn, &thread.id)?;
             }

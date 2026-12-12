@@ -9,6 +9,8 @@ pub struct Desktop {
     pub dialogue: bool,
     #[serde(default)]
     pub decisions: bool,
+    #[serde(default)]
+    pub planning: bool,
     pub version: u32,
     pub feed: Feed,
     pub history: History,

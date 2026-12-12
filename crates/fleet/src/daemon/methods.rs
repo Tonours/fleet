@@ -40,6 +40,7 @@ pub(super) struct MethodDeps<'a> {
     pub core: Rc<Core>,
     pub exchanges: Rc<Vec<Rc<super::exchange::Exchange>>>,
     pub jobs: Rc<Jobs>,
+    pub linear_slot: Rc<Slot<super::linear::Linear>>,
     pub jump: Rc<super::jump::Jump>,
     pub log: Rc<dyn Fn(&str)>,
     pub mode_fn: Rc<dyn Fn() -> CallResult<Value>>,
@@ -60,6 +61,27 @@ pub(super) struct MethodDeps<'a> {
     pub spend_lock: Rc<tokio::sync::Mutex<()>>,
     pub storage: Rc<Storage>,
     pub threads: Rc<super::threads::Threads>,
+}
+
+pub(super) fn mission_methods(
+    methods: &mut Methods,
+    linear_slot: &Rc<Slot<super::linear::Linear>>,
+) {
+    for name in ["desktop-ticket", "desktop-plan"] {
+        let slot = Rc::clone(linear_slot);
+        methods.insert(
+            name.into(),
+            async_method(Access::OwnerTerminal, move |params, _| {
+                let service = slot.get();
+                async move {
+                    match service {
+                        Some(linear) => linear.desktop(name, params).await,
+                        None => Ok(json!({"version":1,"state":"unconfigured"})),
+                    }
+                }
+            }),
+        );
+    }
 }
 
 pub(super) fn decision_methods(
@@ -95,6 +117,7 @@ pub(super) fn socket_methods(deps: MethodDeps<'_>) -> Methods {
         core,
         exchanges,
         jobs,
+        linear_slot,
         jump,
         log,
         mode_fn,
@@ -396,6 +419,7 @@ pub(super) fn socket_methods(deps: MethodDeps<'_>) -> Methods {
             }),
         );
     }
+    mission_methods(&mut methods, &linear_slot);
     for name in [
         "desktop-conversation",
         "desktop-message",

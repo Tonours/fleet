@@ -98,6 +98,12 @@ async function exchange(restarted) {
     await rpc('status');
     const { cursor } = (await rpc('desktop-snapshot')).desktop.feed;
     const { epoch } = cursor;
+    for (const method of ['desktop-ticket', 'desktop-plan']) {
+      assert.equal((await rpc('hello')).methods[method], 'owner-terminal');
+      const res = await rpc(method, { action: 'list', epoch });
+      assert.equal(res.state, 'unconfigured');
+    }
+
     if (restarted === 'replay') return await decisions(rpc, epoch, true);
     const page = await rpc('desktop-conversation', { epoch, open: { key: 'thread:t', thread: 't' } });
     assert.equal(page.available, true);

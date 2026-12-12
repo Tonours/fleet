@@ -2,6 +2,16 @@
 
 With `[linear]` set, the daemon takes the Linear tickets assigned to you to a ready PR. Every 5 minutes, and again as soon as a triage ends, it reads your tickets in a Todo state of the mapped teams and rates each one. In live mode it starts a thread that plans, implements, reviews and opens the PR. It never merges. See [ADR 0018](adr/0018-the-daemon-takes-assigned-linear-tickets-to-a-ready-pr.md) for the reasons and limits.
 
+## Desktop missions
+
+A [desktop mission](desktop.md#missions-and-plans) is identified by its Linear UUID. A managed issue still goes through triage, trust and the ordinary start decision. While awaiting plan approval it stays outside the four live slots. The grant binds the ticket revision, input, destination, next start and clarification to one plan version and fingerprint. The technical work plan may refine the implementation. A change to the expected result, product rule or scope needs an owner decision. Questions on managed work go directly to the owner.
+
+The coordinator starts implementation first and may assign one independent verification worker on its own branch. It cannot count verification as implementation. The project queue limit still applies. With only one slot, checks may wait behind a blocked worker. A specialist runs a single implementation. A tick carrying a managed start runs in a one-shot session bound to that tick, even for an agent with an exchange pane. An approved PR branch can be taken up again when its previous holder has finished. The existing project and repository checks still apply. Work that has no stored binding, managed parent or identifiable ticket reference cannot be associated automatically.
+
+A coordinator that ends without any implementation leaves the mission open. Use **Abandonner** to release its slot.
+
+A mission pause holds new starts and dispatches. A command already sent can finish. Pending work resumes on the next sweep after the source and grant are checked again. A running mission retains its approved scope. A later Linear comment or specialist roster change does not change the running grant. Queued work still uses the current roster. A queued verification waits for capacity and keeps a live coordinator open. Each subsequent start uses a new verification branch. Before the first start, changed inputs require renewed authorization and review. Deferred handovers retain their usual expiry. Abandonment asks Fleet to stop the threads and retains the history. It cannot undo work already performed or delete an issue in Linear.
+
 ## Set it up
 
 1. Create a personal API key in Linear (Settings, Security & access, Personal API keys), then store it in the Keychain of the daemon's Mac. Only `/usr/bin/security` may read it:

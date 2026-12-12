@@ -1,0 +1,302 @@
+import { useLayoutEffect, useRef, useState, type RefObject } from 'react';
+import { flushSync } from 'react-dom';
+import { invoke } from '@tauri-apps/api/core';
+import { dateLabel, failureOf, failures, type Question } from './board';
+import {
+  bySeq,
+  groupEntries,
+  type Cursor,
+  type Discuss,
+  type Entry,
+  type FeedPage,
+  type Reading,
+  type Scope,
+} from './desktop';
+
+function compare(a: Question, b: Question) {
+  return (a.createdAt ?? '~').localeCompare(b.createdAt ?? '~') || (a.id ?? '').localeCompare(b.id ?? '');
+}
+
+function Priority({ board, discuss }: { board: Reading; discuss: Discuss }) {
+  const { questions, blocked, trust, proposals, unknown } = board.needsYou;
+  const [picked, pick] = useState<string>();
+  const [expanded, expand] = useState(false);
+  const items = [...questions.items].sort(compare);
+  const first = items.find((q) => q.id && q.id === picked) ?? items[0];
+  useLayoutEffect(() => {
+    pick(first?.id);
+  }, [first?.id]);
+  const mission = board.desktop.missions.find((m) => first?.id && m.decisions.includes(first.id));
+  const others = items.filter((q) => q !== first);
+  const advice = first?.options?.find((o) => o.key === first.recommended)?.label || first?.recommendedText;
+  const remaining = [
+    ...unknown.items.map((item) => 'Résultat à vérifier · ' + item.summary),
+    ...proposals.items.map((item) => item.agent + ' · ' + item.summary),
+    ...blocked.items.map((item) => item.name + ' attend ton aide'),
+    ...trust.items.map((item) => item.project + ' · Accès à vérifier'),
+  ];
+  return (
+    <>
+      {first && (
+        <section data-anchor className="priority">
+          <p>
+            <i />À décider · {first.project || first.asker}
+          </p>
+          <h1>{first.text}</h1>
+          {advice && <p className="advice">Je recommande « {advice} ».</p>}
+          <div className="actions">
+            {mission && (
+              <button className="primary" onClick={() => discuss(mission.id, mission.name)}>
+                En parler
+              </button>
+            )}
+            {others.length > 0 && (
+              <button aria-expanded={expanded} onClick={() => expand(!expanded)}>
+                {others.length} autre{others.length > 1 ? 's' : ''} décision{others.length > 1 ? 's' : ''}
+              </button>
+            )}
+          </div>
+          {expanded &&
+            others.map((q) => (
+              <button
+                data-item
+                className="line"
+                key={q.id}
+                onClick={() => {
+                  pick(q.id);
+                  expand(false);
+                  document.querySelector<HTMLElement>('.priority .actions button')?.focus();
+                }}
+              >
+                <strong>{q.project || q.asker}</strong>
+                {q.text}
+              </button>
+            ))}
+        </section>
+      )}
+      {questions.more > 0 && <p data-anchor>{questions.more} questions supplémentaires dans Fleet.</p>}
+      {remaining.length > 0 && (
+        <details data-anchor>
+          <summary data-item>
+            {remaining.length} point{remaining.length > 1 ? 's' : ''} à vérifier dans Fleet
+          </summary>
+          {remaining.map((v, i) => (
+            <p key={i}>{v}</p>
+          ))}
+        </details>
+      )}
+      {board.desktop.hidden > questions.more && (
+        <p data-anchor>{board.desktop.hidden - questions.more} signalements hors du relevé.</p>
+      )}
+    </>
+  );
+}
+
+const kinds: Record<string, string> = {
+  source: 'Mise à jour',
+  session: 'Session',
+  wake: 'Reprise',
+  ci: 'Vérifications',
+  question: 'Décision',
+  event: 'Changement',
+  relay: 'Relais',
+  tick: 'Exécution',
+};
+
+function News({
+  entries,
+  board,
+  id,
+  discuss,
+}: {
+  entries: Entry[];
+  board: Reading;
+  id: string | null;
+  discuss: Discuss;
+}) {
+  const row = entries[0];
+  const incomplete = entries.some(
+    (e) => (e.thread ? board.desktop.feed.links[e.thread]?.incomplete : undefined) ?? e.incomplete,
+  );
+  const mission = board.desktop.missions.find((m) => m.id === id);
+  const title = mission?.name || row.slug || row.project || kinds[row.kind] || 'Activité';
+  const subject =
+    row.kind === 'session' || row.kind === 'ci' ? kinds[row.kind] : row.text || kinds[row.kind] || row.kind;
+  return (
+    <article data-anchor data-seq={row.seq} className="news">
+      <details>
+        <summary data-item>
+          <span className="subject">
+            <strong>{title}</strong>
+            <time dateTime={row.at}>{dateLabel(row.at, board.at)}</time>
+          </span>
+          <span className="change">
+            {subject}
+            {incomplete && <small> · Contexte de mission incomplet</small>}
+            {entries.length > 1 && <small> · {entries.length} événements</small>}
+          </span>
+        </summary>
+        {entries.map((e) => (
+          <p key={e.seq} data-event={e.seq}>
+            <time>{dateLabel(e.at, board.at)}</time> · {kinds[e.kind] || e.kind} · {e.text || e.subject}
+          </p>
+        ))}
+        {mission?.members.map((m) => (
+          <p key={m.id}>
+            {m.pane?.agent || m.slug} · {m.note || m.fact}
+            {m.pr && (
+              <>
+                {' '}
+                · PR #{m.pr.number} · {m.pr.state}
+              </>
+            )}
+          </p>
+        ))}
+        {id && (
+          <button
+            className="inline"
+            onClick={() => discuss(id, title, row.thread ?? undefined, row.root ?? undefined)}
+          >
+            En parler
+          </button>
+        )}
+      </details>
+    </article>
+  );
+}
+
+type ReadContext = RefObject<{ cursor?: Cursor; threads?: string[] }>;
+type FeedProps = Scope & { discuss: Discuss; context: ReadContext; retry: () => void; active: boolean };
+const windowSize = 200;
+
+export function Feed({ board, target, disabled, stop, discuss, context, retry, active }: FeedProps) {
+  const head = board.desktop.feed;
+  const [rows, setRows] = useState(() => bySeq(head.events));
+  const [older, setOlder] = useState(head.older);
+  const [truncated, setTruncated] = useState(head.truncated);
+  const [message, setMessage] = useState('');
+  const [pending, setPending] = useState(false);
+  const alive = useRef(true);
+  const visible = useRef(active);
+  useLayoutEffect(() => {
+    visible.current = active;
+  }, [active]);
+  const busy = useRef(false);
+  const bottom = useRef<HTMLButtonElement>(null);
+  const initial = useRef(head.cursor.seq);
+  const highest = rows[0]?.seq ?? initial.current;
+  const newCount = head.events.length ? Math.max(0, head.cursor.seq - highest) : 0;
+  const links = head.links;
+  useLayoutEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+    };
+  }, []);
+  useLayoutEffect(() => {
+    context.current = {
+      cursor: head.cursor,
+      threads: [...new Set(rows.flatMap((r) => (r.thread ? [r.thread] : [])))],
+    };
+    if (head.truncated) setTruncated(true);
+  }, [head, rows, context]);
+
+  async function load(direction: 'before' | 'after') {
+    if (busy.current || disabled || !active) return;
+    busy.current = true;
+    setPending(true);
+    setMessage('');
+    const before = direction === 'before';
+    const edge = before ? rows.at(-1)?.seq : highest;
+    try {
+      const page = await invoke<FeedPage>('feed', { target, cursor: head.cursor, [direction]: edge });
+      if (!alive.current) return;
+      if (page.reset || page.cursor.epoch !== head.cursor.epoch) {
+        setMessage('Le journal a changé. Je relis le dernier état.');
+        retry();
+        return;
+      }
+      // A retained page cannot bridge a pruned interval. Start at its new floor.
+      const gap = !before && page.first !== null && page.first > highest + 1;
+      const merged = bySeq(gap ? page.events : [...rows, ...page.events]);
+      const next = before ? merged.slice(-windowSize) : merged.slice(0, windowSize);
+      const main = visible.current ? document.querySelector('main') : null;
+      const anchor =
+        before && main
+          ? [...main.querySelectorAll<HTMLElement>('[data-seq]')].find(
+              (node) => node.getBoundingClientRect().bottom > main.getBoundingClientRect().top,
+            )
+          : null;
+      const offset = anchor?.getBoundingClientRect().top;
+      flushSync(() => {
+        setRows(next);
+        setOlder(before || gap ? page.older : older || merged.length > windowSize);
+        setTruncated(page.truncated);
+        if (gap) setMessage('Une partie du journal a expiré. Affichage des événements conservés.');
+      });
+      if (main && anchor?.isConnected && offset !== undefined)
+        main.scrollTop += anchor.getBoundingClientRect().top - offset;
+      if (!before && main) main.scrollTop = 0;
+    } catch (reason) {
+      if (!alive.current) return;
+      const failure = failureOf(reason);
+      if (failure === 'refused') stop(failure);
+      else if (failure === 'incompatible') retry();
+      else setMessage(failures[failure]);
+    } finally {
+      busy.current = false;
+      if (alive.current) setPending(false);
+    }
+  }
+
+  useLayoutEffect(() => {
+    const button = bottom.current;
+    const main = button?.closest('main');
+    if (!active || disabled || !main || !button || !older || message) return;
+    function nearBottom() {
+      if (main && main.scrollTop > 0 && main.scrollHeight - main.clientHeight - main.scrollTop < 180)
+        void load('before');
+    }
+    main.addEventListener('scroll', nearBottom);
+    return () => main.removeEventListener('scroll', nearBottom);
+  });
+
+  return (
+    <>
+      <Priority board={board} discuss={discuss} />
+      <h2 data-anchor>Activité récente</h2>
+      {board.desktop.moreWork > 0 && (
+        <p data-anchor>{board.desktop.moreWork} sujets hors du relevé actuel.</p>
+      )}
+      {newCount > 0 && (
+        <button className="more" aria-disabled={disabled || pending} onClick={() => void load('after')}>
+          {head.truncated
+            ? 'Afficher les événements plus récents'
+            : newCount + (newCount > 1 ? ' événements plus récents' : ' événement plus récent')}
+        </button>
+      )}
+      {groupEntries(rows, links).map((group) => (
+        <News key={group.entries[0].seq} {...group} board={board} discuss={discuss} />
+      ))}
+      {message && <p role="status">{message}</p>}
+      {older ? (
+        <button
+          className="inline"
+          ref={bottom}
+          aria-disabled={disabled || pending}
+          onClick={() => void load('before')}
+        >
+          {pending ? 'Lecture…' : 'Afficher la suite'}
+        </button>
+      ) : (
+        <p className="end">
+          {truncated
+            ? 'Début des données conservées · historique incomplet'
+            : rows.length
+              ? 'Début du journal'
+              : 'Aucune nouvelle dans ce relevé.'}
+        </p>
+      )}
+    </>
+  );
+}

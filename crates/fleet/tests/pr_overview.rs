@@ -1113,3 +1113,16 @@ fn mergeable_pr_keeps_approved_age_from_an_older_commit_approval() {
     assert_eq!(classed.since_kind, "approved");
     assert_eq!(classed.since.map(iso_string).as_deref(), Some(approved_at));
 }
+
+#[test]
+fn desktop_keeps_recent_feedback_distinct_from_the_opening_date() {
+    let mut pr = node(9);
+    changes_requested(&mut pr);
+    let at = iso_string(NOW - 600_000);
+    pr["updatedAt"] = json!(at);
+    let view = rig().view(&read(&[pr], 1), None);
+    let row = &items(&view, "feedback")[0];
+    assert_eq!(row["updatedAt"], at);
+    assert_eq!(row["since"], iso_string(NOW - 2 * DAY));
+    assert_eq!(row["head"], "a".repeat(40));
+}

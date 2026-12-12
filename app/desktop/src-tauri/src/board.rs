@@ -1,10 +1,12 @@
 //! Only fields used by the desktop cross into the webview. In particular,
 //! never copy proposal arguments, local paths, proofs or transcripts.
+use crate::desktop::*;
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Snapshot {
+    pub desktop: Option<Desktop>,
     pub at: String,
     pub paused: bool,
     pub sources: Vec<Source>,
@@ -17,6 +19,8 @@ pub struct Snapshot {
 pub struct Source {
     pub name: String,
     pub stale: bool,
+    #[serde(rename = "readAt")]
+    pub read_at: Option<String>,
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -35,9 +39,23 @@ pub struct Needs {
 }
 
 #[derive(Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Question {
+    pub id: Option<String>,
+    pub created_at: Option<String>,
+    pub project: Option<String>,
+    pub recommended_text: Option<String>,
+    pub recommended: Option<String>,
+    #[serde(default)]
+    pub options: Vec<Choice>,
     pub text: String,
     pub asker: String,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+pub struct Choice {
+    pub key: String,
+    pub label: String,
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -59,6 +77,7 @@ pub struct Issue {
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Thread {
+    pub progress: Option<Progress>,
     pub id: String,
     pub project: String,
     pub slug: String,
@@ -70,6 +89,10 @@ pub struct Thread {
 
 #[derive(Debug, Deserialize, Serialize)]
 pub struct PullRequests {
+    #[serde(default)]
+    pub groups: Vec<Group>,
+    #[serde(rename = "readAt")]
+    pub read_at: Option<String>,
     pub total: u64,
     pub read: u64,
     pub requests: Option<Vec<Review>>,
@@ -77,6 +100,8 @@ pub struct PullRequests {
 
 #[derive(Debug, Deserialize, Serialize)]
 pub struct Review {
+    pub title: Option<String>,
+    pub author: Option<String>,
     pub repo: String,
     pub number: u64,
 }

@@ -1,0 +1,230 @@
+import fixture from './board.json' with { type: 'json' };
+import type { Attempt, Entry, FeedPage, Reading } from '../src/desktop';
+import type { Question } from '../src/board';
+
+export type Query = {
+  before?: number | null;
+  after?: number | null;
+  cursor?: { epoch: string; seq: number };
+};
+const projects = ['MCP', 'Navigation', 'Zendesk', 'Comptes', 'Recherche'];
+const changes = [
+  'Le contrôle des droits est prêt. Deux agents attendent ton choix.',
+  'Le conflit est résolu. 8 tests sur 12 terminés.',
+  'Les 16 PR sont prêtes. Il reste à obtenir le feu vert produit.',
+  'La connexion est rétablie. Les vérifications sont passées.',
+  'Les filtres sont prêts à être examinés sur mobile.',
+];
+const names = [
+  'Exporter un dossier',
+  'Simplifier les menus',
+  'Synchroniser les tickets',
+  'Renouveler la session',
+  'Filtres de recherche',
+];
+const questions = [
+  'Sans droit d’export, on grise le bouton ?',
+  'On garde les raccourcis du menu précédent ?',
+  'On regroupe les livraisons par équipe ?',
+  'Prévenir avant la fin de session ?',
+  'Garder le dernier filtre actif ?',
+  'Inclure les dossiers archivés ?',
+  'Afficher les favoris en premier ?',
+  'Autoriser une synchronisation manuelle ?',
+];
+
+export function scenario(now = Date.parse(fixture.at)) {
+  const date = (minutes: number) => new Date(now - minutes * 60000).toISOString();
+  const state = { epoch: 'demo', latest: 1200, floor: 1, done: 0, offline: false, settled: false, batch: 0 };
+  function page(query: Query = {}): FeedPage {
+    const { latest, floor, epoch } = state;
+    const reset = !!query.cursor && (query.cursor.epoch !== epoch || query.cursor.seq > latest);
+    const start = query.after == null ? (query.before ?? latest + 1) - 50 : query.after + 1;
+    const first = Math.max(start, floor);
+    const last = Math.min(start + 49, latest);
+    const events = Array.from({ length: Math.max(0, last - first + 1) }, (_, i): Entry => {
+      const seq = first + i;
+      const n = (1201 - (seq % 5)) % 5;
+      const text = n === 1 && seq > 1200 ? 'Conflit résolu. 12 tests sur 12 terminés.' : changes[n];
+      return {
+        seq,
+        at: date(latest - seq + 1),
+        kind: 'wake',
+        thread: 't' + n,
+        project: projects[n],
+        slug: names[n],
+        mission: 'thread:t' + n,
+        incomplete: false,
+        subject: projects[n],
+        text,
+      };
+    });
+    if (events.length) events.push(events[0], events.at(-1)!);
+    return {
+      version: 1,
+      cursor: { epoch, seq: latest, witness: 'demo' + latest },
+      reset,
+      truncated: floor > 1,
+      first,
+      last,
+      older: first > floor,
+      newer: last < latest,
+      events,
+      links: {},
+    };
+  }
+  function reviews(): Reading['desktop']['history'] {
+    return {
+      version: 1,
+      epoch: state.epoch,
+      reset: false,
+      next: null,
+      total: 4,
+      items: [
+        {
+          id: 'request:older',
+          repo: 'atelier/docs',
+          number: 42,
+          head: 'a'.repeat(40),
+          at: date(3000),
+          state: 'resolved',
+          attempts: null,
+          note: null,
+          verdict: state.settled ? 'commented' : null,
+          approved: false,
+          posted: state.settled,
+          delivery: state.settled ? 'done' : 'pending',
+          verifying: false,
+        },
+      ],
+    };
+  }
+  function snapshot(query: Query = {}): Reading & { daemon: { pid: number } } {
+    const members = projects.map((project, i) => ({
+      id: 't' + i,
+      project,
+      slug: names[i],
+      state: i ? 'working' : 'blocked',
+      stage: i ? 'progress' : 'needs',
+      fact: changes[i],
+      session: 's' + i,
+      pane: { agent: 'Agent ' + (i + 1), state: 'working', harness: 'Codex' },
+      note: changes[i],
+      pr: null,
+      wake: null,
+      activity: null,
+    }));
+    const attempt = (id: string, head: string, minutes: number): Attempt => ({
+      id,
+      repo: 'atelier/docs',
+      number: 42,
+      head,
+      at: date(minutes),
+      state: 'working',
+      attempts: null,
+      note: null,
+      verdict: null,
+      approved: false,
+      posted: false,
+      delivery: 'pending',
+      verifying: false,
+    });
+    const items: Attempt[] = [
+      { ...attempt('request:c', 'cccccc3', 4), delivery: 'unavailable', verdict: 'commented', posted: true },
+      {
+        ...attempt('native:b', 'bbbbbb2', 25),
+        attempts: 2,
+        note: 'Relance terminée',
+        state: 'reviewed',
+        verdict: 'approve',
+        delivery: null,
+      },
+      {
+        ...attempt('request:a' + state.batch, 'aaaaaa1', 2000),
+        state: 'resolved',
+        posted: true,
+        approved: true,
+        delivery: 'done',
+        verdict: 'approved',
+      },
+    ];
+    const q = questions.map((text, i): Question => ({
+      id: 'q' + i,
+      text,
+      asker: projects[i % 5],
+      project: projects[i % 5],
+      createdAt: date(60 - i),
+      ...(i === 0
+        ? {
+            recommended: 'grey',
+            options: [{ key: 'grey', label: 'Griser, comme dans Contacts et Dossiers' }],
+          }
+        : {}),
+    }));
+    const prs = [10, 65, null].map((age, i) => ({
+      repo: 'atelier/portail',
+      number: 42 + i,
+      title: ['Affiner les droits', 'Navigation mobile', 'Liste des tickets'][i],
+      fact: 'Retour de review',
+      head: 'dddddd4',
+      updatedAt: age === null ? null : date(age),
+      forYou: true,
+    }));
+    return {
+      ...fixture,
+      at: date(0),
+      sources: [{ name: 'GitHub', readAt: date(2), stale: false }],
+      needsYou: { ...fixture.needsYou, questions: { items: q.slice(state.done), more: 0 } },
+      threads: {
+        items: members.map((m, i) => ({
+          ...m,
+          createdAt: date(150),
+          noteAt: date(i + 1),
+          progress: i === 1 ? { sample: 9, estimate: { percent: 64, late: false } } : null,
+        })),
+        more: 0,
+      },
+      prs: {
+        total: 3,
+        read: 3,
+        readAt: date(2),
+        groups: [{ key: 'feedback', items: prs }],
+        requests: [{ repo: 'atelier/docs', number: 42, title: 'Corriger les exemples' }],
+      },
+      desktop: {
+        version: 1,
+        feed: page(query),
+        history: {
+          version: 1,
+          epoch: state.epoch,
+          reset: false,
+          items,
+          next: { epoch: state.epoch, id: items[2].id, at: items[2].at },
+          total: items.length + 1,
+        },
+        missions: members.map((m, i) => ({
+          id: 'thread:' + m.id,
+          name: m.project,
+          fact: m.fact,
+          members: [m],
+          decisions: q.filter((x) => x.project === m.project).map((x) => x.id!),
+        })),
+        agents: Array.from({ length: 30 }, (_, i) => ({
+          name: 'Agent ' + (i + 1),
+          project: projects[i % 5],
+          state: 'working',
+          fact: changes[i % 5],
+        })),
+        others: [],
+        moreLive: 0,
+        moreWork: 0,
+        hidden: 0,
+        watch: [],
+        watchError: false,
+        watchMore: 0,
+        requestsMore: 0,
+      },
+    };
+  }
+  return { state, page, snapshot, reviews };
+}

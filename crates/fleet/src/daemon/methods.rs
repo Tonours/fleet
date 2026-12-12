@@ -366,6 +366,38 @@ pub(super) fn socket_methods(deps: MethodDeps<'_>) -> Methods {
             }),
         );
     }
+    for name in ["desktop-feed", "desktop-reviews"] {
+        let storage = Rc::clone(&storage);
+        methods.insert(
+            name.into(),
+            sync_method(Access::Any, move |params, ctx| {
+                super::exchange::owner_or_session(&storage, &(ctx.caller)(), name)?;
+                if name == "desktop-feed" {
+                    super::desktop::feed(&storage, params.as_ref())
+                } else {
+                    super::desktop::reviews(&storage, params.as_ref())
+                }
+            }),
+        );
+    }
+    {
+        let deps = Rc::clone(&board_deps);
+        methods.insert(
+            "desktop-snapshot".into(),
+            async_method(Access::Any, move |params, ctx| {
+                let deps = Rc::clone(&deps);
+                async move {
+                    super::exchange::owner_or_session(
+                        &deps.storage,
+                        &(ctx.caller)(),
+                        "desktop-snapshot",
+                    )?;
+                    let window = super::desktop::window(params.as_ref(), true)?;
+                    super::board::snapshot_with_window(&deps, Some(window)).await
+                }
+            }),
+        );
+    }
     {
         let deps = Rc::clone(&board_deps);
         methods.insert(

@@ -1,0 +1,392 @@
+import { test, expect, type Page } from '@playwright/test';
+import { readFile } from 'node:fs/promises';
+import { scenario, type Query } from './scenario';
+import type { Reading } from '../src/desktop';
+
+type Rpc = (name: string, query: Query) => unknown;
+
+async function open(page: Page, adjust?: (board: Reading) => void) {
+  const demo = scenario();
+  const options = { failPage: false, legacy: false, refuse: false };
+  const rpc: Rpc = (method, query) => {
+    if (demo.state.offline) return 'offline';
+    if (method === 'reviews') return demo.reviews();
+    if (method === 'feed' && options.legacy) return 'incompatible';
+    if (method === 'feed')
+      return options.refuse ? 'refused' : options.failPage ? 'timeout' : demo.page(query);
+    if (method !== 'snapshot') throw new Error(method);
+    const board = demo.snapshot(query);
+    adjust?.(board);
+    return options.legacy ? { ...board, desktop: null } : board;
+  };
+  await page.route('http://fleet.test/**', async (route) => {
+    const path = new URL(route.request().url()).pathname;
+    const asset = path === '/' ? '/index.html' : path;
+    const contentType = asset.endsWith('.js')
+      ? 'text/javascript'
+      : asset.endsWith('.css')
+        ? 'text/css'
+        : 'text/html';
+    await route.fulfill({ contentType, body: await readFile('dist' + asset) });
+  });
+  await page.exposeFunction('rpc', rpc);
+  await page.addInitScript(() => {
+    const native = window as Window & typeof globalThis & { rpc: Rpc; __TAURI_INTERNALS__: { invoke: Rpc } };
+    native.__TAURI_INTERNALS__ = {
+      async invoke(name, query) {
+        const result = await native.rpc(name, query);
+        if (typeof result === 'string') throw result;
+        return result;
+      },
+    };
+  });
+  await page.goto('http://fleet.test');
+  await expect(page.getByRole('navigation')).toBeVisible();
+  const refresh = async () => {
+    const button = page.getByRole('button', { name: 'Actualiser' });
+    await button.click();
+    await expect(button).toHaveAttribute('aria-disabled', 'false');
+  };
+  return { ...demo, refresh, options };
+}
+
+test(
+  'R02 · retained windows are contiguous and stable during new activity and navigation',
+  { tag: '@flow' },
+  async ({ page }) => {
+    const { state, refresh, options } = await open(page);
+    const rows = page.locator('[data-seq]');
+    const main = page.getByRole('main');
+    const more = page.getByRole('button', { name: 'Afficher la suite' });
+    await expect(rows).toHaveCount(25);
+    await expect(page.locator('[data-event]')).toHaveCount(50);
+    options.failPage = true;
+    await main.evaluate((el) => (el.scrollTop = el.scrollHeight));
+    await expect(page.getByText('Délai de connexion dépassé')).toBeVisible();
+    options.failPage = false;
+    await more.click();
+    await expect(rows).toHaveCount(50);
+    await expect(page.locator('[data-event]')).toHaveCount(100);
+    await rows.nth(32).locator('summary').focus();
+    const anchor = page.locator('[data-seq="1138"] summary');
+    const offset = (await anchor.boundingBox())!.y;
+    await page.keyboard.press('3');
+    state.latest += 47;
+    await refresh();
+    await page.keyboard.press('1');
+    await expect(anchor).toBeFocused();
+    expect(Math.abs((await anchor.boundingBox())!.y - offset)).toBeLessThan(2);
+    await expect(page.getByRole('button', { name: /47 événements/ })).toBeAttached();
+    const seen = new Set<number>();
+    for (let n = 0; n < 24; n++) {
+      const seqs = await page
+        .locator('[data-event]')
+        .evaluateAll((els) => els.map((el) => Number(el.getAttribute('data-event'))).sort((a, b) => b - a));
+      expect(new Set(seqs).size).toEqual(seqs.length);
+      expect(seqs.length).toBeLessThanOrEqual(200);
+      seqs.forEach((seq) => seen.add(seq));
+      const last = seqs.at(-1)!;
+      if (last === 1) break;
+      await main.evaluate((el) => (el.scrollTop = el.scrollHeight));
+      await expect
+        .poll(async () => Number(await page.locator('[data-event]').last().getAttribute('data-event')))
+        .toBeLessThan(last);
+    }
+    expect([...seen].sort((a, b) => a - b)).toEqual(Array.from({ length: 1200 }, (_, i) => i + 1));
+    await expect(page.getByText('Début du journal')).toBeVisible();
+    state.epoch = 'replacement';
+    state.latest = 15;
+    state.floor = 4;
+    await refresh();
+    await expect(page.getByText(/Journal réinitialisé/)).toBeVisible();
+    await expect(page.locator('[data-event]')).toHaveCount(12);
+    await expect(page.getByText(/historique incomplet/)).toBeVisible();
+  },
+);
+
+test(
+  'R02 · multiple newer pages only move on request, fallback clears stale pages',
+  { tag: '@flow' },
+  async ({ page }) => {
+    const { state, refresh, options } = await open(page);
+    state.latest += 87;
+    await refresh();
+    await expect(page.locator('[data-seq]').first()).toHaveAttribute('data-seq', '1200');
+    await page.getByRole('button', { name: /87 événements/ }).click();
+    await page.getByRole('button', { name: /37 événements/ }).click();
+    await expect(page.locator('[data-seq]').first()).toHaveAttribute('data-seq', '1287');
+    options.legacy = true;
+    await page.getByRole('main').evaluate((el) => (el.scrollTop = el.scrollHeight));
+    await expect(page.getByText('Aperçu limité')).toBeVisible();
+    await expect(page.locator('[data-seq]')).toHaveCount(0);
+  },
+);
+
+test(
+  'R03 · one stable decision, rotation after external answer, estimates need evidence',
+  { tag: '@component' },
+  async ({ page }) => {
+    let inserted = false;
+    const { state, refresh } = await open(page, (b) => {
+      if (inserted)
+        b.needsYou.questions.items.push({
+          id: 'older',
+          asker: 'Z',
+          text: 'Question antérieure',
+          createdAt: '2025-01-01',
+        });
+    });
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText(/d’export/);
+    await page.getByRole('button', { name: '7 autres décisions' }).click();
+    await expect(page.locator('.priority .line')).toHaveCount(7);
+    inserted = true;
+    await refresh();
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText(/d’export/);
+    state.done = 1;
+    await refresh();
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText('Question antérieure');
+    await page.keyboard.press('3');
+    const fleet = page.getByRole('region', { name: 'Flotte' });
+    await expect(fleet.getByText('30 agents dans le relevé')).toBeVisible();
+    await expect(fleet.locator('summary')).toHaveCount(35);
+    await expect(fleet.locator('summary').filter({ hasText: '%' })).toHaveCount(1);
+    await expect(fleet.getByText(/64 %/)).toBeVisible();
+  },
+);
+
+test('R04 · same number, different repositories and evidence by head', { tag: '@flow' }, async ({ page }) => {
+  await open(page);
+  await page.keyboard.press('p');
+  const own = page.getByRole('region', { name: 'Mes PR' });
+  await expect(own.getByText('atelier/portail #42')).toBeVisible();
+  await expect(own.getByText('atelier/docs #42')).toHaveCount(0);
+  await page.getByRole('checkbox').check();
+  await expect(own.getByText('Navigation mobile')).toHaveCount(0);
+  await expect(own.getByText('Date inconnue')).toBeVisible();
+  await expect(own.getByText('Affiner les droits')).toBeVisible();
+  await page.getByRole('button', { name: 'Reviews', exact: true }).click();
+  const reviews = page.getByRole('region', { name: 'Reviews' });
+  await reviews.getByText('atelier/docs #42').click();
+  await expect(reviews.getByText(/Historique partiel/)).toBeVisible();
+  await expect(reviews.getByText(/Révision observée · ccccc/)).toBeVisible();
+  await expect(reviews.getByText(/Réactions indisponibles/)).toBeVisible();
+  await expect(reviews.getByText(/Avis rapporté/)).toBeVisible();
+  await expect(reviews.getByText(/Approbation GitHub/)).toBeHidden();
+  await reviews.getByText('Essais précédents').click();
+  await expect(reviews.getByText(/Approbation GitHub/)).toHaveCount(1);
+  await expect(reviews.locator('.outcome').filter({ hasText: 'Approbation GitHub' })).toContainText(
+    'aaaaaa1 · Ancienne révision',
+  );
+  await expect(reviews.getByText(/Avis local/)).toBeVisible();
+  await expect(reviews.getByText(/2 tentatives/)).toBeVisible();
+});
+
+test('keyboard, return focus, narrow type and unavailable facts', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 350, height: 640 });
+  await page.emulateMedia({ colorScheme: 'dark', reducedMotion: 'reduce' });
+  const { state, refresh } = await open(page, (b) => {
+    b.desktop.moreLive = 2;
+    b.desktop.moreWork = 4;
+    b.desktop.requestsMore = 3;
+    b.prs = null;
+  });
+  await page.addStyleTag({ content: ':root {font-size:19px}' });
+  await page.keyboard.press('j');
+  const row = page.locator('.news summary').first();
+  await expect(row).toBeFocused();
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('/');
+  await expect(page.getByText(/Les messages ne sont pas encore/)).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(row).toBeFocused();
+  await page.keyboard.press('Control+k');
+  await expect(page.getByRole('searchbox')).toBeFocused();
+  await page.keyboard.type('pjk1/?');
+  await expect(page.getByRole('searchbox')).toHaveValue('pjk1/?');
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('?');
+  await expect(page.getByRole('dialog', { name: 'Raccourcis' })).toBeVisible();
+
+  await page.keyboard.press('Escape');
+  for (const [key, text] of [
+    ['3', '2 sujets actifs'],
+    ['4', '3 demandes hors'],
+    ['p', 'Lecture GitHub indisponible'],
+    ['1', '4 sujets hors'],
+  ]) {
+    await page.keyboard.press(key);
+    await expect(page.getByText(text)).toBeVisible();
+    expect(
+      await page.evaluate(
+        () =>
+          document.documentElement.scrollWidth <= innerWidth &&
+          document.querySelector('main')!.scrollWidth <= innerWidth,
+      ),
+    ).toBeTruthy();
+  }
+  state.offline = true;
+  await refresh();
+  await expect(page.getByText('Connexion interrompue')).toBeVisible();
+  await expect(row).toBeVisible();
+});
+
+test(
+  'a refused page clears the entire snapshot and stops automatic calls',
+  { tag: '@flow' },
+  async ({ page }) => {
+    await page.clock.install();
+    const { options } = await open(page);
+    options.refuse = true;
+    await page.getByRole('main').evaluate((el) => (el.scrollTop = el.scrollHeight));
+    await expect(page.getByRole('status')).toHaveText('Accès refusé par Fleet');
+    await page.clock.fastForward(60000);
+    await expect(page.locator('[data-seq]')).toHaveCount(0);
+    await expect(page.getByRole('status')).toHaveText('Accès refusé par Fleet');
+  },
+);
+
+test(
+  'R02 · paused paging, interleaved missions, link refresh and dialog return',
+  { tag: '@flow' },
+  async ({ page }) => {
+    let missing = false;
+    const { refresh } = await open(page, (b) => {
+      b.paused = true;
+      if (missing) b.desktop.feed.links.t1 = { id: 'thread:t1', incomplete: true };
+    });
+    const first = page.locator('.news').first();
+    await expect(first.locator('[data-event]')).toHaveCount(2);
+    await expect(first.locator('summary')).toContainText('2 événements');
+    missing = true;
+    await refresh();
+    await expect(first.locator('summary')).toContainText('Contexte de mission incomplet');
+    await first.locator('summary').focus();
+    await page.keyboard.press('Control+k');
+    await page.getByRole('dialog').getByText('Reviews').click();
+    await page.keyboard.press('/');
+    await expect(page.getByRole('heading', { name: 'Avec Fleet', exact: true })).toBeVisible();
+    await page.getByText('Retour aux Reviews').click();
+    await page.keyboard.press('1');
+    await expect(first.locator('summary')).toBeFocused();
+    await page.getByRole('main').evaluate((el) => (el.scrollTop = el.scrollHeight));
+    await expect(page.locator('[data-event]')).toHaveCount(100);
+  },
+);
+
+test(
+  'R04 · current proof survives later local run and stale watcher, archive follows refresh',
+  { tag: '@flow' },
+  async ({ page }) => {
+    const sha = 'c'.repeat(40);
+    const { refresh, state } = await open(page, (b) => {
+      b.paused = true;
+      const d = b.desktop;
+      d.history.items[0].head = sha;
+      d.history.items[2].approved = false;
+      d.history.items.unshift(
+        { ...d.history.items[0], id: 'native:new', attempts: 1, at: '2030-01-02', delivery: null },
+        {
+          ...d.history.items[0],
+          id: 'request:approved',
+          approved: true,
+          verdict: 'approved',
+          delivery: 'done',
+          at: '2030-01-01',
+        },
+      );
+      d.watch.push({
+        repo: 'atelier/docs',
+        number: 42,
+        sha: 'aaaaaa1',
+        updatedAt: '2030-02-01',
+        seenSha: null,
+        seenAt: null,
+        state: 'done',
+      });
+    });
+    await page.keyboard.press('4');
+    const reviews = page.getByRole('region', { name: 'Reviews' });
+    await reviews.getByText('atelier/docs #42').click();
+    await expect(reviews.locator('summary').first()).toContainText(
+      'Ordre inconnu · ccccccccc · Approuvée sur GitHub / aaaaaa1',
+    );
+    await expect(reviews.locator('summary').first()).not.toContainText('aaaaaa1 · Approuvée');
+    await expect(reviews.getByText(sha, { exact: true })).toHaveCount(3);
+    await expect(reviews.getByText(/Approbation GitHub/).first()).toBeVisible();
+    await reviews.getByText('Essais précédents').click();
+    await reviews.getByRole('button', { name: 'Anciens essais' }).click();
+    const old = reviews.locator('.outcome').filter({ hasText: 'a'.repeat(40) });
+    await expect(old).toHaveCount(1);
+    await expect(reviews.getByText(/Historique partiel/)).toHaveCount(0);
+    await expect(old).toContainText('Réactions en attente');
+    state.settled = true;
+    await refresh();
+    await expect(old).toContainText('Réactions livrées');
+    state.batch++;
+    await refresh();
+    await expect(old).toHaveCount(0);
+    await reviews.getByRole('button', { name: 'Anciens essais' }).click();
+    await expect(old).toHaveCount(1);
+  },
+);
+
+test('R02 · pruned interval and late ticket changes stay explicit', { tag: '@flow' }, async ({ page }) => {
+  let linked = false;
+  const { state, refresh } = await open(page, (b) => {
+    if (linked) b.desktop.missions[0].id = 'ticket:42';
+    b.prs!.groups![0].items[0].updatedAt = '2099-01-01';
+  });
+  await page.getByText('En parler', { exact: true }).first().click();
+  linked = true;
+  await refresh();
+  await expect(page.getByText('Mission hors du relevé actuel.')).toHaveCount(0);
+  await page.keyboard.press('p');
+  await page.getByRole('checkbox').check();
+  await expect(page.getByText('Affiner les droits')).toBeVisible();
+  await page.getByRole('button', { name: 'Fil', exact: true }).click();
+  state.floor = 1220;
+  state.latest = 1240;
+  await refresh();
+  await page.getByText('Afficher les événements plus récents').click();
+  await expect(page.locator('[data-event]')).toHaveCount(21);
+  await expect(page.getByText(/historique incomplet/)).toBeVisible();
+});
+
+test('R04 · undated watcher and J across collapsed histories', { tag: '@flow' }, async ({ page }) => {
+  await open(page, (b) => {
+    for (const number of [42, 43])
+      b.desktop.watch.push({
+        repo: 'atelier/docs',
+        number,
+        sha: 'new-sha',
+        updatedAt: null,
+        seenAt: null,
+        seenSha: null,
+        state: 'running',
+      });
+    b.desktop.history.items[0].approved = true;
+  });
+  await page.keyboard.press('4');
+  await page.keyboard.press('j');
+  const current = page.locator('summary:focus');
+  await expect(current).toContainText('Ordre inconnu · cccccc3 · Approuvée sur GitHub / new-sha');
+  await page.keyboard.press('j');
+  await expect(current).toContainText('atelier/docs #43');
+  await expect(current).toContainText('Révision observée · new-sha');
+});
+
+test('R02 · a departed child still opens its live coordinator', { tag: '@flow' }, async ({ page }) => {
+  await open(page, (b) => {
+    b.desktop.feed.links['resolved-child'] = { id: 'ticket:closed', root: 't0', incomplete: false };
+    for (const e of b.desktop.feed.events) {
+      e.thread = 'resolved-child';
+      e.root = 't0';
+      e.mission = 'ticket:closed';
+    }
+  });
+  const first = page.locator('.news').first();
+  await first.locator('summary').click();
+  await first.getByText('En parler').click();
+  await expect(page.getByRole('heading', { name: 'MCP', exact: true })).toBeVisible();
+  await expect(page.getByText('Mission hors du relevé actuel.')).toHaveCount(0);
+});

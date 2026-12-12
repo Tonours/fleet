@@ -107,6 +107,9 @@ version. Parameters below are required unless marked optional. Use the
 | `context` | `any` | Optional `project`, `thread`, `event`, `proposal` or `question` selector; give at most one. `index: true` can accompany a project. `memory: true` is a standalone selector. A `question` selector reads an open question from any open session; a closed one only for its author and controllers. `ids` (1 to 10 comma-separated record IDs) takes only an optional `project`; it filters the context's listed threads and open questions and returns `{threads, questions}`. | Context, index, recalled source event, proposal or question, or memory visible to the caller | `internal` |
 | `day` | `any` | Optional `since`, `specialist` | `since`, `specialists` with activity and decisions in the window | `internal` |
 | `escalate` | `owner` | `id`, `text` and one of `recommend` or `recommendText` | Updated question record | `internal` |
+| `desktop-feed` | `any` | Optional journal cursor and exclusive `before` or `after`, limit 1 to 100 | Ordered journal window with bounds and reset signal | `internal` |
+| `desktop-reviews` | `any` | Optional `before` key and limit 1 to 100 | Retained attempts, total and next key | `internal` |
+| `desktop-snapshot` | `any` | Optional journal cursor, thread ids and limit | Board with [desktop](desktop.md) projection v1, journal and review heads | `internal` |
 | `followup-add` | `any` | `text`, `at` or `on` (`checks`, `resolved`), optional `thread` | Follow-up record | `internal` |
 | `followup-cancel` | `any` | `id` | `id`, `outcome` | `internal` |
 | `followup-list` | `any` | None | Open `followups`, oldest first | `internal` |

@@ -1,5 +1,5 @@
 //! Check the same native transport without printing project or question text.
-use fleet_desktop::{Target, snapshot};
+use fleet_desktop::{Target, feed, snapshot};
 use std::process::ExitCode;
 
 #[tokio::main(flavor = "current_thread")]
@@ -14,6 +14,24 @@ async fn main() -> ExitCode {
     };
     match snapshot(target).await {
         Ok(s) => {
+            if std::env::args().nth(2).as_deref() == Some("--check-demo") {
+                let d = s.desktop.expect("desktop demo");
+                let older = feed(target, d.feed.cursor, d.feed.first, None)
+                    .await
+                    .expect("older page");
+                assert_eq!((older.first, older.last), (Some(1101), Some(1150)));
+                println!("Older page 1101..1150");
+                return ExitCode::SUCCESS;
+            }
+            if let Some(d) = &s.desktop {
+                println!(
+                    "desktop={} events={} missions={} history={}",
+                    d.version,
+                    d.feed.events.len(),
+                    d.missions.len(),
+                    d.history.total
+                );
+            }
             println!(
                 "at={} paused={} threads={} questions={} sources={} own_prs={:?} review_requests={:?}",
                 s.at,

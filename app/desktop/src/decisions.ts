@@ -142,14 +142,26 @@ function matches(a: Prompt, b: Prompt) {
   );
 }
 
-/** Every text of a kept version is a text, and every bound a number. Anything else cannot be shown. */
-function legible({ questions, answers }: { questions: Prompt[]; answers: Answer[] }) {
+/** Every text of a kept version is a text, every key list an array of strings, and every answer matches its question. */
+function legible(part: { questions?: unknown; answers?: unknown }) {
+  const { questions, answers } = part;
+  if (!Array.isArray(questions) || !Array.isArray(answers) || answers.length !== questions.length)
+    return false;
   return questions.every((q, i) => {
-    const { keys, text } = answers[i];
+    const a = answers[i];
+    if (!q || typeof q !== 'object' || !a || typeof a !== 'object') return false;
+    const { keys, text, id } = a as Answer;
+    const prompt = q as Prompt;
+    if (!Array.isArray(keys) || !Array.isArray(prompt.options)) return false;
     return (
-      [q.id, q.text, q.recommendedText ?? '', text ?? '', ...keys].every((v) => typeof v === 'string') &&
-      q.options.every((o) => typeof o.key === 'string' && typeof o.label === 'string') &&
-      [q.min ?? 0, q.max ?? 0].every((v) => typeof v === 'number')
+      id === prompt.id &&
+      [prompt.id, prompt.text, prompt.recommendedText ?? '', text ?? '', ...keys].every(
+        (v) => typeof v === 'string',
+      ) &&
+      prompt.options.every(
+        (o) => !!o && typeof o === 'object' && typeof o.key === 'string' && typeof o.label === 'string',
+      ) &&
+      [prompt.min ?? 0, prompt.max ?? 0].every((v) => typeof v === 'number')
     );
   });
 }
@@ -158,9 +170,12 @@ function legible({ questions, answers }: { questions: Prompt[]; answers: Answer[
 function stored(scope: Scope, id: string) {
   const draft = JSON.parse(localStorage.getItem(slot(scope, id) + ':draft') ?? 'null') as Draft | null;
   if (!draft) return;
-  const { detail, answers, previous } = draft;
-  if (!legible({ questions: detail.questions, answers }) || (previous && !legible(previous)))
+  if (typeof draft !== 'object' || !draft.detail || typeof draft.detail !== 'object') throw Error('draft');
+  const { detail, answers, previous, step } = draft;
+  if (!legible({ questions: detail.questions, answers })) throw Error('draft');
+  if (typeof step !== 'number' || !Number.isInteger(step) || step < 0 || step > detail.questions.length)
     throw Error('draft');
+  if (previous && (typeof previous !== 'object' || !legible(previous))) throw Error('draft');
   return draft;
 }
 

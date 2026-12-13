@@ -56,6 +56,12 @@ const malformed: Record<string, (d: Draft) => void> = {
   'an option label': (d) => Object.assign(d.detail.questions[0].options[0], { label: odd }),
   'an answer text': (d) => Object.assign(d.answers[0], { text: odd }),
   'an answer key': (d) => Object.assign(d.answers[0], { keys: [odd] }),
+  'a string answer keys': (d) => Object.assign(d.answers[0], { keys: 'a' }),
+  'a mismatched answer id': (d) => Object.assign(d.answers[0], { id: 'q9' }),
+  'a negative step': (d) => Object.assign(d, { step: -1 }),
+  'a step past review': (d) => Object.assign(d, { step: 2 }),
+  'a fractional step': (d) => Object.assign(d, { step: 0.5 }),
+  'a non-array options': (d) => Object.assign(d.detail.questions[0], { options: 'bad' }),
   'a missing answer': (d) => void d.answers.pop(),
   'an earlier question': (d) =>
     (d.previous = { questions: [question({ text: odd as never })], answers: d.answers }),
@@ -65,6 +71,8 @@ test('T28 · a draft is shown only when all of it can be', { tag: '@component' }
   store(draft);
   expect(peek(scope, 'group', new Map())).toEqual(draft);
   store({ ...draft, answers: [{ id: 'q0', keys: [], text: null }] });
+  expect(peek(scope, 'group', new Map())).toBeDefined();
+  store({ ...draft, step: 1 });
   expect(peek(scope, 'group', new Map())).toBeDefined();
   store(null);
   expect(peek(scope, 'group', new Map())).toBeUndefined();

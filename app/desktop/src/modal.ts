@@ -2,6 +2,8 @@ import { useLayoutEffect, useState } from 'react';
 
 const layers = '[role=dialog][data-open], [role=alertdialog][data-open]';
 const shielded = new WeakSet<Event>();
+let clicked: Element | null = null;
+let clearClick = 0;
 
 // Base UI closes its layer before an event bubbles up to the page, so each event
 // records at the very first step whether a modal was open when it happened.
@@ -10,6 +12,13 @@ for (const type of ['keydown', 'click', 'wheel', 'touchmove'])
     type,
     (e) => {
       if (modalOpen()) shielded.add(e);
+      if (type === 'click') {
+        clicked = e.target instanceof Element ? e.target : null;
+        window.clearTimeout(clearClick);
+        clearClick = window.setTimeout(() => {
+          clicked = null;
+        }, 0);
+      }
     },
     { capture: true, passive: true },
   );
@@ -35,14 +44,16 @@ export function focusTitle() {
  * request (`data-pull`) is listed by now, else to the title of the space.
  */
 function holdFocus() {
-  const opener = document.activeElement;
+  const active = document.activeElement;
+  const raw = active && active !== document.body ? active : clicked;
+  const opener = raw?.closest('button, summary, a, input, [tabindex]') ?? raw;
   const row = opener?.closest('details')?.querySelector('summary');
   const pull = opener?.closest('[data-pull]')?.getAttribute('data-pull');
   // The opener can leave the page in the same update as the dialog.
   return () =>
     queueMicrotask(() => {
       const lost = !document.activeElement || document.activeElement === document.body;
-      if (!lost || !opener || opener === document.body) return;
+      if (!lost || (!opener && !pull)) return;
       const moved = pull
         ? document.querySelectorAll(`${visible}[data-pull="${CSS.escape(pull)}"] :is(summary, button)`)
         : [];

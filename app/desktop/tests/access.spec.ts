@@ -608,6 +608,28 @@ for (const proofs of [true, false])
     },
   );
 
+test(
+  'T29 · reconnecting while a review reading is in flight retries after it fails',
+  { tag: '@flow' },
+  async ({ page }) => {
+    const { consult, panel, peer, cut, poll, holdRequest } = await start(page, { off: ['proofs'] });
+    peer.request('delivered');
+    await mine(page);
+    await expect(consult).toHaveCount(1);
+    const held = holdRequest('review');
+    await consult.click();
+    await expect.poll(held.waiting).toBe(true);
+    // Connection drops and returns before the stalled reading fails.
+    cut(true);
+    await poll();
+    cut(false);
+    await page.clock.fastForward(31000);
+    held.release('timeout');
+    await expect(panel.locator('strong')).toContainText('Message livré dans Slack');
+    await expect(panel.getByText('Retirer le suivi')).toBeEnabled();
+  },
+);
+
 for (const gone of [true, false])
   test(
     `T29 · closing finds the pull request in ${gone ? 'the requests' : 'its row'} when it moved`,
@@ -635,6 +657,33 @@ for (const gone of [true, false])
       await expect(gone ? asked : row).toBeFocused();
     },
   );
+
+test(
+  'T29 · closing finds the moved pull request even when the click kept focus on body',
+  { tag: '@flow' },
+  async ({ page }) => {
+    const { state, poll, section, dialog, peer } = await start(page, { prs: true });
+    peer.request('delivered');
+    peer.request('delivered', { number: 7 });
+    await mine(page);
+    await expect(section).toContainText('#7');
+    const row = page.locator('summary', { hasText: 'Affiner les droits' });
+    const asked = section.getByRole('button', { name: /#42$/ });
+    await row.click();
+    // WebKit button clicks can leave document.activeElement on body.
+    await page.getByRole('button', { name: 'Voir le résultat' }).evaluate((el) => {
+      if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+      el.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+    });
+    await expect(dialog).toBeVisible();
+    state.prs = false;
+    await poll();
+    await expect(row).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    await expect(dialog).toHaveCount(0);
+    await expect(asked).toBeFocused();
+  },
+);
 
 for (const [name, history] of [
   ['E11 · an uncertain answer', false],

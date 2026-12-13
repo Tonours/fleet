@@ -222,6 +222,7 @@ export function ReviewRequest({
   const [note, notify] = useState('');
   const [ts, at] = useState('');
   const running = useRef(false);
+  const retry = useRef(false);
   const alive = useRef(true);
   useEffect(() => {
     alive.current = true;
@@ -233,10 +234,16 @@ export function ReviewRequest({
   // Without proofs the dialog is only about this request, so it stays unfolded.
   const { proofs } = scope.board.desktop;
   const unfolded = open || !proofs;
+  const current = useRef({ unfolded, disabled: scope.disabled });
+  current.current = { unfolded, disabled: scope.disabled };
   useEffect(() => {
-    if (!unfolded) return;
+    if (!unfolded) {
+      retry.current = false;
+      return;
+    }
     // Nothing can be read while disconnected: that is not an empty history.
     if (scope.disabled) doubt(true);
+    else if (running.current) retry.current = true;
     else void run({ action: 'detail' });
   }, [unfolded, scope.disabled]);
   const away = offer === 'frozen' || offer === 'none';
@@ -427,6 +434,14 @@ export function ReviewRequest({
     page(!!r.more);
     return r.history;
   }
+  function finish() {
+    running.current = false;
+    wait(false);
+    if (alive.current && retry.current && current.current.unfolded && !current.current.disabled) {
+      retry.current = false;
+      void run({ action: 'detail' });
+    }
+  }
   /** Look for existing requests without unfolding the panel. */
   async function lookup() {
     if (running.current || scope.disabled) return;
@@ -437,8 +452,7 @@ export function ReviewRequest({
     } catch {
       // `refresh` has recorded that the history is unknown.
     } finally {
-      running.current = false;
-      wait(false);
+      finish();
     }
   }
   async function run(cmd: Command) {
@@ -531,8 +545,7 @@ export function ReviewRequest({
         notify('Réponse perdue. Consulte le reçu avant de continuer.');
       else notify(status('unavailable'));
     } finally {
-      running.current = false;
-      wait(false);
+      finish();
     }
   }
   const button = (

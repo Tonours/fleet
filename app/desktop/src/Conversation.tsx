@@ -21,6 +21,7 @@ import type { Scope } from './desktop';
 import { Followup } from './Followup';
 type Props = {
   inspect?: import('./proofs').ReviewResult;
+  consult?: import('./proofs').ReviewResult;
   clearDecisions: () => void;
   scope: Scope;
   subject?: Subject;
@@ -87,12 +88,14 @@ function WatchLine({
 
 function Tracking({
   inspect,
+  consult,
   page,
   observedAt,
   disabled,
   change,
 }: {
   inspect?: Props['inspect'];
+  consult?: Props['consult'];
   page: Page;
   observedAt: number;
   disabled: boolean;
@@ -151,7 +154,7 @@ function Tracking({
       {global && (
         <>
           {page.reviews?.map((w) => (
-            <Followup key={w.request} watch={w} inspect={inspect} />
+            <Followup key={w.request} watch={w} inspect={inspect} consult={consult} />
           ))}
           {!watches.length && !page.reviews?.length && <p>Aucun suivi en cours.</p>}
           <label>
@@ -214,7 +217,7 @@ function Tracking({
   );
 }
 
-export function Conversation({ inspect, scope, subject, main, open, clearDecisions }: Props) {
+export function Conversation({ inspect, consult, scope, subject, main, open, clearDecisions }: Props) {
   const epoch = scope.board.desktop.feed.cursor.epoch;
   const prefix = cachePrefix(scope);
   const [page, setPage] = useState<Page & { loadedBefore?: number }>();
@@ -464,6 +467,7 @@ export function Conversation({ inspect, scope, subject, main, open, clearDecisio
           )}
           <Tracking
             inspect={inspect}
+            consult={consult}
             page={page}
             observedAt={Date.parse(scope.board.at)}
             disabled={disabled}

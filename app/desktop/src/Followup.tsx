@@ -79,7 +79,17 @@ const outcomes: Record<string, string> = {
   released: 'blocage levé',
 };
 
-export function Followup({ watch: w, inspect }: { watch: ReviewWatch; inspect?: ReviewResult }) {
+export function Followup({
+  watch: w,
+  inspect,
+  consult,
+}: {
+  watch: ReviewWatch;
+  inspect?: ReviewResult;
+  consult?: ReviewResult;
+}) {
+  // Without proofs the request itself stays reachable.
+  const show = inspect ?? consult;
   const running = !w.stopped && !['disabled', 'waiting'].includes(w.phase);
   return (
     <article data-part="followup" className="followup">
@@ -99,13 +109,13 @@ export function Followup({ watch: w, inspect }: { watch: ReviewWatch; inspect?: 
         {w.attempted ? ' · Tentative du ' + stamp(w.attempted) : ''}
         {running && (w.due ? ' · Prochaine lecture prévue le ' + stamp(w.due) : ' · Première lecture prévue')}
       </small>
-      {inspect && (
+      {show && (
         <Button
           variant="outline"
           className="mt-2 flex"
-          onClick={() => inspect({ repo: w.repo, number: w.number })}
+          onClick={() => show({ repo: w.repo, number: w.number })}
         >
-          Voir le résultat et le suivi
+          {inspect ? 'Voir le résultat et le suivi' : 'Consulter la demande existante'}
         </Button>
       )}
     </article>

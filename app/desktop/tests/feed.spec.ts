@@ -1954,14 +1954,14 @@ test(
     await page.keyboard.press('Escape');
     peer.flags.offline = true;
     await entry.click();
-    await dialog.getByText('Demander une review').click();
+    await dialog.getByText('Consulter la demande existante').click();
     await panel.getByText('Retirer le suivi').click();
     await panel.getByText('Confirmer le retrait').click();
     await expect(panel.getByRole('status')).toContainText('Suivi retiré');
     peer.sending.unknown = false;
     await panel.getByText('Vérifier dans Slack').click();
     await expect(panel.getByRole('status')).toContainText('Suivi retiré. Message livré');
-    await expect(panel.getByText('Relire la demande')).toBeDisabled();
+    await expect(panel.getByText('Relire la demande')).toHaveCount(0);
     expect(peer.sending.posts).toBe(1);
   },
 );

@@ -686,6 +686,8 @@ function proofPeer() {
     verified: false,
     failRefresh: false,
     offline: false,
+    /** State of the result itself: `unlinked`, `ambiguous`, `changed`… */
+    detail: 'ok',
     partial: false,
     lost: false,
     corrupt: false,
@@ -755,6 +757,7 @@ function proofPeer() {
     retireLost: false,
     retireCalls: 0,
     readError: false,
+    historyError: false,
     uncertain: false,
     lost: false,
     unknown: false,
@@ -801,8 +804,61 @@ function proofPeer() {
         { id: 2, kind: 'reply', head, at: now - 30000, outcome: 'verified' },
       );
   }
+  // Like the daemon: delivered requests whose follow-up is still active.
   function watches() {
-    return invitations.flatMap((x) => (x.watch && !x.watch.stopped ? [x.watch] : []));
+    return invitations
+      .filter((x) => x.state === 'delivered' && !x.revoked && !x.watch?.stopped)
+      .map(
+        (x) =>
+          x.watch ?? {
+            repo: x.repo,
+            number: x.number,
+            issue: 'issue-1',
+            request: x.operation,
+            head: x.proposal.head,
+            phase: 'scheduled',
+            due: 0,
+          },
+      );
+  }
+  /** Add a request sent earlier, possibly from another machine. */
+  function request(state: string, fields: Partial<SimulatedRequest> = {}) {
+    const entry: SimulatedRequest = {
+      repo: 'atelier/portail',
+      number: 42,
+      id: invitations.length + 1,
+      operation: 'earlier-' + (invitations.length + 1),
+      state,
+      confirmed: Date.now() - 3600000,
+      channel: 'DTEST',
+      ts: state === 'delivered' ? '123.456789' : undefined,
+      proposal: {
+        head,
+        visibility: 'PRIVATE',
+        message: 'Peux-tu relire cette PR ?',
+        audience: {
+          key: 'dm:lea',
+          id: 'ULEA',
+          name: 'Léa Martin',
+          kind: 'dm',
+          shared: false,
+          private: true,
+          workspace: 'Atelier',
+          team: 'TTEST',
+        },
+        scopeVersion: 2,
+        scope: 'Suivi des retours techniques sur cette PR.',
+        passed: 2,
+        blocked: 1,
+        failed: 0,
+        untested: 0,
+        outstanding: 0,
+        missing: 1,
+      },
+      ...fields,
+    };
+    invitations.unshift(entry);
+    return entry;
   }
   function review(q: API['review'][0]) {
     const base = { version: 1, state: 'ok' };
@@ -810,7 +866,11 @@ function proofPeer() {
       { key: 'dm:lea', id: 'ULEA' },
       { key: 'channel', id: 'CTEAM' },
     ];
-    if (q.action === 'detail') return { ...base, history: invitations, routes };
+    if (q.action === 'detail' && sending.historyError) return 'timeout';
+    const own = invitations.filter(
+      (x) => x.repo.toLowerCase() === q.repo.toLowerCase() && x.number === q.number,
+    );
+    if (q.action === 'detail') return { ...base, history: own, routes };
     if (q.action === 'operation' && sending.readError) return 'timeout';
     const old = invitations.find((x) => x.operation === (q.target ?? q.operation));
     if (old) {
@@ -850,7 +910,7 @@ function proofPeer() {
       return { ...base, state: old.state, request: old };
     }
     if (q.action === 'operation') return { ...base, state: 'absent' };
-    if (invitations.some((x) => x.state === 'unknown' || (x.state === 'delivered' && !x.revoked)))
+    if (own.some((x) => x.state === 'unknown' || (x.state === 'delivered' && !x.revoked)))
       return { ...base, state: 'active' };
     if (q.head !== head || q.seen !== seen()) return { ...base, state: 'changed' };
     if (published !== seen() || publication?.state === 'unknown') return { ...base, state: 'evidence' };
@@ -928,6 +988,7 @@ function proofPeer() {
     if (!q || q.number !== 42) return { ...base, state: 'unlinked' };
     if (q.action === 'detail' && flags.failRefresh) return 'timeout';
     if (q.action === 'detail' && flags.offline) return { ...base, state: 'unavailable' };
+    if (q.action === 'detail' && flags.detail !== 'ok') return { ...base, state: flags.detail };
     if (q.action === 'detail')
       return {
         ...base,
@@ -1021,5 +1082,5 @@ function proofPeer() {
     }
     return result;
   }
-  return { handle, flags, push, review, sending, follow, watches };
+  return { handle, flags, push, review, sending, follow, watches, request };
 }

@@ -5,7 +5,7 @@ import { Button } from '#components/ui/button';
 import { Input } from '#components/ui/input';
 import { NativeSelect } from '#components/ui/native-select';
 import { Textarea } from '#components/ui/textarea';
-import { ReviewRequest } from './ReviewRequest';
+import { ReviewRequest, type Offer } from './ReviewRequest';
 import { read, useProofReceipts } from './useProofReceipts';
 import { cachePrefix, exchange, operationId, stamp } from './dialogue';
 import type { Scope } from './desktop';
@@ -95,25 +95,53 @@ function Observation({ proof, pair }: { proof: Proof; pair?: Pair }) {
   );
 }
 
-export function ResultDialog({ scope, pr, close }: { scope: Scope; pr: Pull; close: () => void }) {
+/** The last reading: current, answered without a usable result, or out of reach. */
+type Standing = 'ok' | 'gone' | 'stale';
+const offers: Record<Standing, Offer> = { ok: 'new', gone: 'none', stale: 'frozen' };
+
+export function ResultDialog({
+  scope,
+  pr,
+  review: asked,
+  close,
+}: {
+  scope: Scope;
+  pr: Pull;
+  /** Open on the review request. */
+  review: boolean;
+  close: () => void;
+}) {
   const prefix = cachePrefix(scope) + 'proof:' + pr.repo.toLowerCase() + '#' + pr.number + ':';
   const epoch = scope.board.desktop.feed.cursor.epoch;
   const { pending, reserve, settle, draft, unresolved } = useProofReceipts(prefix);
+  const { proofs, reviewRequest } = scope.board.desktop;
+  // The last result read. Only `live` may back an action, only `shown` is displayed.
   const [v, set] = useState<ResultView>();
-  const [editor, edit] = useState<Editor>();
-  const [preview, review] = useState<Screen>();
+  const [standing, stand] = useState<Standing>();
+  const [readAt, date] = useState(0);
+  const live = proofs && standing === 'ok' ? v : undefined;
+  const shown = proofs && standing !== 'gone' ? v : undefined;
+  // Losing the proofs hides these steps without erasing them.
+  const [editing, edit] = useState<Editor>();
+  const [previewed, review] = useState<Screen>();
   const [pairs, display] = useState<Record<number, Pair>>({});
   const [files, attach] = useState<[string?, string?]>([]);
-  const [release, offer] = useState<{ operation: string; preview: string }>();
+  const [releasable, offer] = useState<{ operation: string; preview: string }>();
+  const editor = shown && editing;
+  const preview = shown && previewed;
+  const release = shown && releasable;
   const [notice, notify] = useState('');
   const [quota, warn] = useState(false);
   const [busy, wait] = useState(false);
-  const [asking, ask] = useState(false);
+  const [asking, ask] = useState(asked);
   const modal = useRef<HTMLDialogElement>(null);
   const alive = useRef(false),
     running = useRef(false);
+  // Each loss of the proofs starts a new era: an older answer says nothing about it.
+  const era = useRef(0),
+    due = useRef(true);
   const held = scope.disabled || scope.board.paused || !!v?.held;
-  const disabled = busy || held || unresolved;
+  const disabled = busy || held || unresolved || !live;
   const local = scope.board.prs?.groups
     ?.flatMap((g) => g.items)
     .find((x) => x.repo.toLowerCase() === pr.repo.toLowerCase() && x.number === pr.number);
@@ -167,7 +195,10 @@ export function ResultDialog({ scope, pr, close }: { scope: Scope; pr: Pull; clo
     let stored: ReturnType<typeof reserve> | undefined;
     let deferred: ReturnType<typeof reserve> | undefined;
     let note = '';
-    let candidate: typeof release;
+    let candidate: typeof releasable;
+    let reading = false;
+    const started = era.current;
+    due.current = false;
     try {
       if (q.action !== 'detail') {
         if (mutation) {
@@ -226,14 +257,18 @@ export function ResultDialog({ scope, pr, close }: { scope: Scope; pr: Pull; clo
       }
       // A failure from here on concerns the refresh, not the write.
       stored = undefined;
+      if (started !== era.current) return;
+      reading = true;
       const result = await send({ action: 'detail', before: q.before });
-      if (!alive.current) return;
+      if (!alive.current || started !== era.current) return;
       if (result.state !== 'ok') {
+        stand(result.state === 'unlinked' || result.state === 'ambiguous' ? 'gone' : 'stale');
         notify([note, message(result.state)].filter(Boolean).join(' · '));
         return;
       }
       if (q.before && v && v.seen === result.seen) result.history = [...v.history, ...result.history];
       else if (q.before) {
+        stand('stale');
         notify('Le résultat a changé. Recharge les vérifications.');
         return;
       }
@@ -248,6 +283,8 @@ export function ResultDialog({ scope, pr, close }: { scope: Scope; pr: Pull; clo
       // or upload, including older uploads reached through paged history.
       if (deferred) settle('unknown', deferred);
       set(result);
+      stand('ok');
+      date(Date.now());
       if (
         candidate &&
         result.publication?.state === 'unknown' &&
@@ -257,6 +294,10 @@ export function ResultDialog({ scope, pr, close }: { scope: Scope; pr: Pull; clo
       notify(note);
     } catch (error) {
       if (!alive.current) return;
+      if (reading) {
+        if (started !== era.current) return;
+        stand('stale');
+      }
       if (
         (error === 'rejected' || error === 'refused') &&
         stored &&
@@ -279,12 +320,14 @@ export function ResultDialog({ scope, pr, close }: { scope: Scope; pr: Pull; clo
     running.current = true;
     wait(true);
     notify('');
+    const started = era.current;
+    const wanted = () => alive.current && started === era.current;
     try {
-      const get = (side: 'before' | 'after') => picture(scope, pr, p, side, () => alive.current);
+      const get = (side: 'before' | 'after') => picture(scope, pr, p, side, wanted);
       const pair = await Promise.all([get('before'), get('after')]);
-      if (alive.current) display((old) => ({ ...old, [p.id]: pair }));
+      if (wanted()) display((old) => ({ ...old, [p.id]: pair }));
     } catch {
-      notify('Captures incomplètes ou illisibles. Réessaie.');
+      if (wanted()) notify('Captures incomplètes ou illisibles. Réessaie.');
     } finally {
       running.current = false;
       wait(false);
@@ -293,12 +336,25 @@ export function ResultDialog({ scope, pr, close }: { scope: Scope; pr: Pull; clo
   useLayoutEffect(() => {
     alive.current = true;
     const shut = openModal(modal.current!);
-    void run();
     return () => {
       alive.current = false;
       shut();
     };
   }, []);
+  useLayoutEffect(() => {
+    if (proofs) return;
+    era.current++;
+    due.current = true;
+    stand(undefined);
+  }, [proofs]);
+  useLayoutEffect(() => {
+    // On opening, and again once the proofs are back.
+    if (proofs && !busy && due.current) void run();
+  }, [proofs, busy, scope.disabled]);
+  useLayoutEffect(() => {
+    // What disappeared may have held the focus.
+    if (document.activeElement === document.body) modal.current?.querySelector<HTMLElement>('h1')?.focus();
+  }, [proofs, standing]);
   useLayoutEffect(() => {
     if (modal.current) {
       modal.current.scrollTop = 0;
@@ -360,16 +416,21 @@ export function ResultDialog({ scope, pr, close }: { scope: Scope; pr: Pull; clo
   const published = v?.publication?.state === 'verified' && v.publication.head === v.head;
   // The one action to put forward once no step, release or review panel is open.
   const next =
-    !v || editor || preview || release || asking
+    !live || editor || preview || release || asking
       ? undefined
-      : !v.current.length
+      : !live.current.length
         ? 'record'
         : published
           ? 'review'
           : 'publish';
   const origin = 'https://github.com/' + pr.repo + '/pull/' + pr.number;
   return (
-    <dialog className="decision results" aria-label="Résultat de la PR" ref={modal} onCancel={close}>
+    <dialog
+      className="decision results"
+      aria-label={proofs ? 'Résultat de la PR' : 'Demande de review'}
+      ref={modal}
+      onCancel={close}
+    >
       <div className="subject">
         <strong>
           {pr.repo} #{pr.number}
@@ -387,12 +448,19 @@ export function ResultDialog({ scope, pr, close }: { scope: Scope; pr: Pull; clo
             ? correcting
               ? 'Demander une correction'
               : 'Vérification manuelle'
-            : 'Résultat livré'}
+            : proofs
+              ? 'Résultat livré'
+              : 'Demande de review'}
       </h1>
-      {v && (
+      {shown && (
         <small>
-          Révision {v.head.slice(0, 8)} · {visibility(v.visibility)}
+          Révision {shown.head.slice(0, 8)} · {visibility(shown.visibility)}
         </small>
+      )}
+      {shown && standing === 'stale' && (
+        <StatusLabel as="p" tone="warning">
+          Dernière lecture du {stamp(readAt)} · consultation seule
+        </StatusLabel>
       )}
       {scope.disabled ? (
         <StatusLabel as="p" tone="warning">
@@ -403,39 +471,41 @@ export function ResultDialog({ scope, pr, close }: { scope: Scope; pr: Pull; clo
           Fleet en pause
         </StatusLabel>
       ) : (
-        v?.held && (
+        shown?.held && (
           <StatusLabel as="p" tone="warning">
-            {message(v.held)}
+            {message(shown.held)}
           </StatusLabel>
         )
       )}
-      {notice && <p role="status">{notice}</p>}
+      {proofs && notice && <p role="status">{notice}</p>}
       {busy && <p role="status">Vérification en cours…</p>}
-      {scope.board.desktop.reviewRequest && !editor && !preview && !release && (
+      {reviewRequest && !editor && !preview && !release && (
         <ReviewRequest
           scope={scope}
           pr={pr}
-          result={v}
+          offer={proofs ? standing && offers[standing] : 'none'}
+          result={live}
           disabled={disabled}
           open={asking}
           show={ask}
           main={next === 'review'}
         />
       )}
-      {pending.map((entry) => (
-        <div key={entry.operation} className="result-actions">
-          <span>
-            {entry.absent ? 'Sans reçu' : 'Envoi à vérifier'} · {entry.head.slice(0, 8)}
-          </span>
-          <Button
-            variant="outline"
-            disabled={busy || scope.disabled}
-            onClick={() => run({ action: 'operation', operation: entry.operation })}
-          >
-            {entry.absent ? 'Revérifier cette demande' : 'Consulter l’opération'}
-          </Button>
-        </div>
-      ))}
+      {proofs &&
+        pending.map((entry) => (
+          <div key={entry.operation} className="result-actions">
+            <span>
+              {entry.absent ? 'Sans reçu' : 'Envoi à vérifier'} · {entry.head.slice(0, 8)}
+            </span>
+            <Button
+              variant="outline"
+              disabled={busy || scope.disabled}
+              onClick={() => run({ action: 'operation', operation: entry.operation })}
+            >
+              {entry.absent ? 'Revérifier cette demande' : 'Consulter l’opération'}
+            </Button>
+          </div>
+        ))}
       {release && (
         <section>
           <h3>Publication non retrouvée</h3>
@@ -449,7 +519,7 @@ export function ResultDialog({ scope, pr, close }: { scope: Scope; pr: Pull; clo
             </Button>
             <Button
               variant="default"
-              disabled={disabled || !v}
+              disabled={disabled}
               onClick={() => run({ action: 'release', ...release })}
             >
               Relire la PR et lever le blocage
@@ -655,6 +725,7 @@ export function ResultDialog({ scope, pr, close }: { scope: Scope; pr: Pull; clo
           </div>
         </section>
       ) : (
+        shown &&
         v && (
           <>
             {v.correction && (
@@ -757,7 +828,7 @@ export function ResultDialog({ scope, pr, close }: { scope: Scope; pr: Pull; clo
           </>
         )
       )}
-      {!preview && !editor && (
+      {proofs && ((!preview && !editor) || !live) && (
         <Button variant="outline" disabled={busy || scope.disabled} onClick={() => run()}>
           Recharger le résultat
         </Button>

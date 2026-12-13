@@ -58,11 +58,14 @@ export function Workspace(props: Props) {
   const subject = !d.dialogue && selected?.saved ? undefined : selected;
   const [origin, setOrigin] = useState<Space>('feed');
   const [decision, decide] = useState<string>();
-  const [result, openResult] = useState<Pull>();
-  const inspect = d.proofs ? openResult : undefined;
+  // `review` opens the request panel at once, without waiting for GitHub.
+  const [result, openResult] = useState<Pull & { review?: boolean }>();
+  const inspect = d.proofs ? (pr: Pull) => openResult(pr) : undefined;
+  const consult = d.reviewRequest ? (pr: Pull) => openResult({ ...pr, review: true }) : undefined;
+  const readable = d.proofs || d.reviewRequest;
   useLayoutEffect(() => {
-    if (!d.proofs) openResult(undefined);
-  }, [d.proofs]);
+    if (!readable) openResult(undefined);
+  }, [readable]);
   const [cleaned, clear] = useState(0);
   const [planning, plan] = useState(false);
   const pending = d.decisions ? pendingId(props) : undefined;
@@ -223,7 +226,14 @@ export function Workspace(props: Props) {
           {s.name} à vérifier · {s.readAt ? 'Dernier succès ' + dateLabel(s.readAt) : 'Aucune lecture datée'}
         </StatusLabel>
       ))}
-      {result && d.proofs && <ResultDialog scope={props} pr={result} close={() => openResult(undefined)} />}
+      {result && readable && (
+        <ResultDialog
+          scope={props}
+          pr={{ repo: result.repo, number: result.number }}
+          review={!!result.review}
+          close={() => openResult(undefined)}
+        />
+      )}
       {decision && d.decisions && (
         <Decision
           key={decision}
@@ -296,6 +306,7 @@ export function Workspace(props: Props) {
           space === 'talk' && (
             <Conversation
               inspect={inspect}
+              consult={consult}
               key={subject?.saved ?? subject?.id ?? 'global'}
               scope={props}
               subject={subject}
@@ -335,7 +346,7 @@ export function Workspace(props: Props) {
         <Fleet board={board} discuss={discuss} />
       </section>
       <section hidden={space !== 'personal'} aria-label="Mes PR">
-        <Personal board={board} inspect={inspect} />
+        <Personal {...props} active={space === 'personal' && !result} inspect={inspect} consult={consult} />
       </section>
       <section hidden={space !== 'reviews'} aria-label="Reviews">
         <Reviews {...props} active={space === 'reviews'} />

@@ -4,10 +4,11 @@ import { StatusLabel } from '#components/status-label';
 import { Button } from '#components/ui/button';
 import { Input } from '#components/ui/input';
 import { NativeSelect } from '#components/ui/native-select';
-import { cachePrefix, exchange, operationId, stamp } from './dialogue';
+import { exchange, operationId, stamp } from './dialogue';
 import type { Scope } from './desktop';
 import { visibility, type Pull, type ResultView } from './proofs';
 import { ActivityLog, Followup, type Activity, type ReviewWatch } from './Followup';
+import { mark, requestKeys } from './requests';
 import { read } from './useProofReceipts';
 
 type Choice = { key: string; id: string };
@@ -140,9 +141,19 @@ function Summary({ p }: { p: Invitation }) {
   );
 }
 
+const isWaiting = (row?: Entry) => row?.state === 'unknown' || row?.state === 'reserved';
+const isActive = (row?: Entry) => isWaiting(row) || (row?.state === 'delivered' && !row.revoked);
+
+/**
+ * What the last reading of the result allows: a new request, only the form that
+ * was already open, or nothing but existing requests. Undefined while it loads.
+ */
+export type Offer = 'new' | 'frozen' | 'none' | undefined;
+
 export function ReviewRequest({
   scope,
   pr,
+  offer,
   result,
   disabled,
   open,
@@ -151,6 +162,8 @@ export function ReviewRequest({
 }: {
   scope: Scope;
   pr: Pull;
+  offer: Offer;
+  /** The result, only while its last reading is current. */
   result?: ResultView;
   disabled: boolean;
   open: boolean;
@@ -158,9 +171,7 @@ export function ReviewRequest({
   /** Asking is the next thing to do on this result. */
   main: boolean;
 }) {
-  const prefix = cachePrefix(scope) + 'review:' + pr.repo.toLowerCase() + '#' + pr.number;
-  const draftKey = prefix + ':draft',
-    receiptKey = prefix + ':pending';
+  const { draft: draftKey, pending: receiptKey, known: knownKey } = requestKeys(scope, pr);
   const [draft, setDraft] = useState<Draft>(() => {
     const saved = read<Draft>(draftKey);
     if (typeof saved?.text === 'string' && typeof saved.route === 'string' && typeof saved.edit === 'string')
@@ -172,6 +183,8 @@ export function ReviewRequest({
     };
   });
   const [pending, remember] = useState<Pending | undefined>(() => read<Pending>(receiptKey));
+  const [known, recall] = useState(() => !!read(knownKey));
+  const [unread, doubt] = useState(false);
   const [busy, wait] = useState(false),
     [quota, warn] = useState(false);
   const [rows, history] = useState<Entry[]>([]),
@@ -192,6 +205,22 @@ export function ReviewRequest({
       show(false);
     };
   }, []);
+  // Without proofs the dialog is only about this request, so it stays unfolded.
+  const { proofs } = scope.board.desktop;
+  const unfolded = open || !proofs;
+  useEffect(() => {
+    if (unfolded) void run({ action: 'detail' });
+  }, [unfolded]);
+  const away = offer === 'frozen' || offer === 'none';
+  useEffect(() => {
+    // A prepared message belongs to a reading that is no longer current.
+    if (away) preview(undefined);
+    if (away && !unfolded) void lookup();
+  }, [away, scope.disabled]);
+  // An open form survives an outage until it is folded.
+  const kept = useRef(false);
+  if (offer === 'new') kept.current = unfolded;
+  else if (offer === 'none' || !unfolded) kept.current = false;
   function follow(row: Entry) {
     if (!row.watch) return null;
     const earlier = row.earlierChoice;
@@ -276,8 +305,7 @@ export function ReviewRequest({
     );
   }
   const last = rows[0];
-  const waiting = last?.state === 'unknown' || last?.state === 'reserved';
-  const active = waiting || (last?.state === 'delivered' && !last.revoked);
+  const active = isActive(last);
   const blocked = busy || scope.disabled;
   const changed = prepared && (result?.head !== prepared.proposal.head || result?.seen !== prepared.seen);
   const chosen = routes.find((x) => x.key === draft.route);
@@ -297,20 +325,51 @@ export function ReviewRequest({
   function call(cmd: Command) {
     return exchange(scope, 'review', { ...pr, epoch: scope.board.desktop.feed.cursor.epoch, ...cmd });
   }
-  function settle(claim: Pending, outcome: string) {
+  function record(active: boolean) {
+    const saved = mark(knownKey, active ? pr : undefined);
+    recall(active);
+    return saved;
+  }
+  function settle(claim: Pending, outcome: string, revoked?: number) {
     if (outcome === 'delivered' && read<Draft>(draftKey)?.edit === claim.edit)
       localStorage.removeItem(draftKey);
+    // Keep the receipt until something else can lead back to an active request.
+    if ((outcome === 'unknown' || (outcome === 'delivered' && !revoked)) && !record(true)) return;
     if (read<Pending>(receiptKey)?.operation === claim.operation) localStorage.removeItem(receiptKey);
     remember(undefined);
   }
   async function refresh(before?: number) {
-    const r = await call({ action: 'detail', before });
+    let r: Reply;
+    try {
+      r = await call({ action: 'detail', before });
+      if (r.state !== 'ok') throw Error('detail');
+    } catch (error) {
+      if (alive.current) doubt(true);
+      throw error;
+    }
     if (!alive.current) return;
-    if (r.state !== 'ok') throw Error('detail');
-    if (!before) choices(r.routes ?? []);
+    doubt(false);
+    if (!before) {
+      choices(r.routes ?? []);
+      record(isActive(r.history?.[0]));
+    }
     history((old) => [...(before ? old : []), ...(r.history ?? [])]);
     page(!!r.more);
     return r.history;
+  }
+  /** Look for existing requests without unfolding the panel. */
+  async function lookup() {
+    if (running.current || scope.disabled) return;
+    running.current = true;
+    wait(true);
+    try {
+      await refresh();
+    } catch {
+      // `refresh` has recorded that the history is unknown.
+    } finally {
+      running.current = false;
+      wait(false);
+    }
   }
   async function run(cmd: Command) {
     if (running.current || scope.disabled) return;
@@ -379,7 +438,7 @@ export function ReviewRequest({
         (cmd.operation === outstanding.operation || r.request?.operation === outstanding.operation) &&
         !['uncertain', 'reserved'].includes(r.state)
       ) {
-        settle(outstanding, r.state);
+        settle(outstanding, r.state, r.request?.revoked);
         outstanding = undefined;
       }
       if (cmd.action !== 'preview' || r.state === 'active') {
@@ -388,7 +447,7 @@ export function ReviewRequest({
         // the stored request only after the history has been read.
         const row = updated?.find((x) => x.operation === outstanding?.operation);
         if (outstanding && row && row.state !== 'reserved') {
-          settle(outstanding, row.state);
+          settle(outstanding, row.state, row.revoked);
           notify(receiptStatus(row));
         }
       }
@@ -416,17 +475,41 @@ export function ReviewRequest({
         show(!open);
         preview(undefined);
         withdraw(false);
-        if (!open) void run({ action: 'detail' });
       }}
     >
-      {open ? 'Masquer la demande' : pending ? 'Retrouver ma demande de review' : 'Demander une review'}
+      {open
+        ? 'Masquer la demande'
+        : pending
+          ? 'Retrouver ma demande de review'
+          : offer === 'new'
+            ? 'Demander une review'
+            : 'Consulter la demande existante'}
     </Button>
   );
-  if (!open) return <div className="result-actions">{button}</div>;
+  if (!unfolded) {
+    const reachable = offer === 'new' || pending || known || rows.length > 0;
+    const doubtful = away && unread;
+    if (!reachable && !doubtful) return null;
+    return (
+      <div className="result-actions">
+        {reachable && button}
+        {doubtful && (
+          <>
+            <StatusLabel tone="warning" role="status">
+              Demandes existantes non vérifiées
+            </StatusLabel>
+            <Button variant="outline" disabled={blocked} onClick={lookup}>
+              Vérifier les demandes
+            </Button>
+          </>
+        )}
+      </div>
+    );
+  }
   return (
     <section className="review-request" aria-label="Première demande de review">
       <div className="result-actions">
-        {button}
+        {proofs && button}
         <Button variant="outline" disabled={blocked} onClick={() => run({ action: 'detail' })}>
           Actualiser la demande
         </Button>
@@ -504,8 +587,12 @@ export function ReviewRequest({
             ))}
         </>
       )}
+      {away && !busy && !unread && !rows.length && !pending && (
+        <p>Aucune demande enregistrée pour cette PR.</p>
+      )}
       {!active &&
         !pending &&
+        (offer === 'new' || kept.current) &&
         (!routes.length ? (
           <p>Aucune destination Slack configurée ou disponible.</p>
         ) : prepared ? (
@@ -542,7 +629,7 @@ export function ReviewRequest({
               Destinataire Slack
               <NativeSelect
                 className="mt-1.5"
-                disabled={busy}
+                disabled={busy || away}
                 value={chosen?.key ?? ''}
                 onChange={(e) => change({ route: e.target.value })}
               >
@@ -558,7 +645,7 @@ export function ReviewRequest({
               Message de review
               <Input
                 className="mt-1.5"
-                disabled={busy}
+                disabled={busy || away}
                 value={draft.text}
                 onChange={(e) => change({ text: e.target.value })}
               />

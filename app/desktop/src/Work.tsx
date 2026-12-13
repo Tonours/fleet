@@ -3,6 +3,8 @@ import { invoke } from '@tauri-apps/api/core';
 import { Disclosure } from '#components/disclosure';
 import { Button } from '#components/ui/button';
 import { dateLabel, failureOf, failures } from './board';
+import type { ReviewResult } from './proofs';
+import { Requests } from './Requests';
 import {
   label,
   type Attempt,
@@ -113,14 +115,26 @@ const actions: Record<string, string> = {
   progress: 'En cours',
 };
 
-export function Personal({ board, inspect }: { board: Reading; inspect?: import('./proofs').ReviewResult }) {
+type PersonalProps = Scope & {
+  active: boolean;
+  inspect?: ReviewResult;
+  /** Open the request of a pull request, whatever GitHub says. */
+  consult?: ReviewResult;
+};
+export function Personal({ active, inspect, consult, ...scope }: PersonalProps) {
   const [recent, setRecent] = useState(false);
+  const { board } = scope;
   const { prs } = board;
+  const rows = (prs?.groups ?? []).flatMap((group) => group.items);
+  const requests = consult && (
+    <Requests scope={scope} active={active} listed={inspect ? rows : []} consult={consult} />
+  );
   if (!prs)
     return (
       <>
         <h1>Mes PR</h1>
         <p>Lecture GitHub indisponible.</p>
+        {requests}
       </>
     );
   const now = Date.parse(board.at);
@@ -144,6 +158,7 @@ export function Personal({ board, inspect }: { board: Reading; inspect?: import(
         {prs.read} PR lues sur {prs.total}
         {prs.readAt && ' · ' + dateLabel(prs.readAt, board.at)}
       </p>
+      {requests}
       {!groups.some((g) => g.items.length) && <p>Aucune PR dans cette sélection.</p>}
       {groups
         .filter((g) => g.items.length)

@@ -15,6 +15,13 @@ for (const type of ['keydown', 'click', 'wheel', 'touchmove'])
 /** The event belongs to an open modal: the page behind it must not react. */
 export const behindModal = (e: Event) => shielded.has(e);
 
+/** Last resort for focus: the title of the visible space. */
+export function focusTitle() {
+  const title = document.querySelector<HTMLElement>('.workspace > section:not([hidden]) h1');
+  if (title) title.tabIndex = -1;
+  title?.focus();
+}
+
 /**
  * Open a native dialog. The returned function closes it and hands focus back to
  * its opener, else to the row that held the opener, else to the title of the space.
@@ -30,9 +37,7 @@ export function openModal(node: HTMLDialogElement) {
       const lost = !document.activeElement || document.activeElement === document.body;
       if (!lost || !opener || opener === document.body) return;
       if (row?.isConnected && row.getClientRects().length) return row.focus();
-      const title = document.querySelector<HTMLElement>('.workspace > section:not([hidden]) h1');
-      if (title) title.tabIndex = -1;
-      title?.focus();
+      focusTitle();
     });
   };
 }

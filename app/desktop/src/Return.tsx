@@ -126,7 +126,8 @@ export function useReturn(
     function click(e: Event) {
       // The scroller also covers the empty margins beside the column.
       if (!reading(e) || !(e.target instanceof Element) || e.target === el) return;
-      if (!e.target.closest('[data-part=recaps],[data-part=return-error]')) acknowledge();
+      if (!e.target.closest('[data-part=recaps],[data-part=return-error],[data-part=requests]'))
+        acknowledge();
     }
     function scroll(e: Event) {
       if (reading(e)) acknowledge();

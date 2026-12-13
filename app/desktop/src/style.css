@@ -6,7 +6,7 @@
 @source not "../tests";
 @source not "../src-tauri";
 
-/* `light-dark()` needs Safari 17.5 and macOS 13.3 ships 16.4, so dark values go through a media query. */
+/* Dark values go through a media query: macOS 13.3 ships Safari 16.4, which lacks the colour function. */
 :root {
   color-scheme: light dark;
   --background: #fbfbf9;
@@ -72,6 +72,11 @@
   --radius-sm: calc(var(--radius) - 0.25rem);
   --radius-md: calc(var(--radius) - 0.125rem);
   --radius-lg: var(--radius);
+}
+
+/* A scroller spans the window, its content keeps a readable measure. */
+@utility column {
+  padding-inline: max(clamp(1rem, 4vw, 1.5625rem), calc((100% - 44.125rem) / 2));
 }
 
 @layer base {

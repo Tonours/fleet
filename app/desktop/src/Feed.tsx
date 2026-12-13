@@ -30,7 +30,17 @@ function memberIds(q: Question) {
 
 type Decide = (id: string) => void;
 
-function Priority({ board, discuss, decide }: { board: Reading; discuss: Discuss; decide: Decide }) {
+function Priority({
+  board,
+  disabled,
+  discuss,
+  decide,
+}: {
+  board: Reading;
+  disabled: boolean;
+  discuss: Discuss;
+  decide: Decide;
+}) {
   const { questions, blocked, trust, proposals, unknown } = board.needsYou;
   const [picked, pick] = useState<Question>();
   const [expanded, expand] = useState(false);
@@ -56,6 +66,13 @@ function Priority({ board, discuss, decide }: { board: Reading; discuss: Discuss
   ];
   return (
     <>
+      {!first && (
+        <h1 data-anchor>
+          {disabled || questions.more > 0 || board.sources.some((s) => s.stale)
+            ? 'Dernier état connu'
+            : 'Aucune décision en attente'}
+        </h1>
+      )}
       {first && (
         <section data-anchor data-part="priority" className="priority">
           <StatusLabel as="p" tone="attention">
@@ -212,7 +229,6 @@ function News({
           <Button
             data-action="discuss"
             variant="outline"
-            className="mt-2 ml-5"
             onClick={() => discuss(id, title, row.thread ?? undefined, row.root ?? undefined)}
           >
             En parler
@@ -227,13 +243,26 @@ type ReadContext = RefObject<{ cursor?: Cursor; threads?: string[] }>;
 type FeedProps = Scope & {
   decide: Decide;
   discuss: Discuss;
+  /** Open the general conversation. */
+  talk: () => void;
   context: ReadContext;
   retry: () => void;
   active: boolean;
 };
 const windowSize = 200;
 
-export function Feed({ board, decide, target, disabled, stop, discuss, context, retry, active }: FeedProps) {
+export function Feed({
+  board,
+  decide,
+  target,
+  disabled,
+  stop,
+  discuss,
+  talk,
+  context,
+  retry,
+  active,
+}: FeedProps) {
   const head = board.desktop.feed;
   const [rows, setRows] = useState(() => bySeq(head.events));
   const [older, setOlder] = useState(head.older);
@@ -327,7 +356,7 @@ export function Feed({ board, decide, target, disabled, stop, discuss, context, 
 
   return (
     <>
-      <Priority decide={decide} board={board} discuss={discuss} />
+      <Priority decide={decide} board={board} disabled={disabled} discuss={discuss} />
       <h2 data-anchor>Activité récente</h2>
       {board.desktop.moreWork > 0 && (
         <p data-anchor>{board.desktop.moreWork} sujets hors du relevé actuel.</p>
@@ -366,6 +395,11 @@ export function Feed({ board, decide, target, disabled, stop, discuss, context, 
               ? 'Début du journal'
               : 'Aucune nouvelle dans ce relevé.'}
         </p>
+      )}
+      {!older && !rows.length && (
+        <Button variant="outline" className="mt-3" onClick={talk}>
+          Confier une mission dans Avec Fleet
+        </Button>
       )}
     </>
   );

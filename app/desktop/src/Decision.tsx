@@ -6,6 +6,7 @@ import { Textarea } from '#components/ui/textarea';
 import { exchange, operationId } from './dialogue';
 import {
   display,
+  peek,
   ready,
   resume,
   slot,
@@ -199,6 +200,30 @@ function Confirmation({ receipt }: { receipt: Receipt }) {
   );
 }
 
+/** Opened while disconnected: nothing to edit, only what this device already knows. */
+function Offline({ sent, draft }: { sent: boolean; draft?: Draft }) {
+  return (
+    <>
+      <StatusLabel as="p" tone="warning" role="status">
+        {sent
+          ? 'Hors connexion · Envoi à vérifier à la reconnexion'
+          : 'Hors connexion · Les questions seront chargées à la reconnexion'}
+      </StatusLabel>
+      {draft && (
+        <section data-part="saved">
+          <h2>Brouillon enregistré · à vérifier à la reconnexion</h2>
+          {draft.detail.questions.map((q, i) => (
+            <div key={q.id}>
+              <h3>{q.text}</h3>
+              <p>{display(q, draft.answers[i]) || 'Sans réponse'}</p>
+            </div>
+          ))}
+        </section>
+      )}
+    </>
+  );
+}
+
 interface Props {
   memory: Map<string, Draft>;
   scope: Scope;
@@ -361,7 +386,7 @@ export function Decision({ memory, scope, id, open, close, refresh }: Props) {
           {receipt || conflict ? 'Fermer' : 'Plus tard'}
         </Button>
       </div>
-      {scope.disabled && (
+      {scope.disabled && view && !operation && (
         <StatusLabel as="p" tone="warning">
           Hors connexion · Envoi suspendu
         </StatusLabel>
@@ -399,6 +424,8 @@ export function Decision({ memory, scope, id, open, close, refresh }: Props) {
           />
           <Outcome view={conflict} open={(target) => (target === id ? void load() : open(target))} />
         </>
+      ) : scope.disabled && (operation || !view) ? (
+        <Offline sent={!!operation} draft={peek(scope, id, memory)} />
       ) : operation ? (
         <p>Vérification de l’envoi…</p>
       ) : draft && view ? (

@@ -57,15 +57,18 @@ for (const [name, space, show] of dialogs)
     await page.mouse.wheel(0, 120);
     await page.mouse.move(20, 400);
     await page.mouse.wheel(0, 120);
-    await touch(page, 'dialog[open]');
+    await touch(page, 'dialog[open], [role=dialog]');
     for (const key of ['Tab', 'Tab', 'Tab', 'Shift+Tab']) {
       await page.keyboard.press(key);
-      expect(
-        await page.evaluate(() => {
-          const el = document.activeElement!;
-          return el === document.body || !!el.closest('dialog[open]');
-        }),
-      ).toBe(true);
+      // Base UI sends focus back from its guard on the next frame.
+      await expect
+        .poll(() =>
+          page.evaluate(() => {
+            const el = document.activeElement!;
+            return el === document.body || !!el.closest('dialog[open], [role=dialog]');
+          }),
+        )
+        .toBe(true);
     }
     await expect(dialog).toBeVisible();
     await expect(current).toHaveText(here);
@@ -138,7 +141,7 @@ test(
     await expect(page.getByRole('button', { name: 'Voir le résultat' })).toHaveCount(0);
     await expect(row).toBeFocused();
     await page.keyboard.press('1');
-    await expect(page.locator('nav [aria-current]')).toHaveText('Fil');
+    await expect(page.locator('nav [aria-current]')).toHaveAccessibleName('Fil');
   },
 );
 

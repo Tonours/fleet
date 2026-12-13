@@ -1,27 +1,14 @@
 * { box-sizing: border-box }
 body, h1, h2, h3, p, dl, dd { margin: 0 }
 #app { height: 100vh; display: flex; flex-direction: column }
-header, .brand, .connection, .status, .subject, dl, dl div { display: flex; align-items: center }
-header, .status, .subject { justify-content: space-between }
-header { padding: .6875rem 1.375rem; border-bottom: 1px solid var(--border) }
-.brand { font-size: .9375rem; font-weight: 630; gap: .5rem; letter-spacing: -.025rem }
-.brand img { border-radius: .375rem }
-.connection { gap: .5625rem }
+.subject, dl, dl div { display: flex; align-items: center }
+.subject { justify-content: space-between }
 /* The reset clears these browser margins; keep them until a component replaces each one. */
 blockquote { margin: 1em 2.5rem }
 input:is([type=checkbox],[type=radio]) { margin: .1875rem .1875rem .1875rem .25rem }
 option { color: var(--foreground); background: var(--background) }
-#app { --column: 43.875rem }
-#app:has(.workspace) { --column: 47.25rem }
-.status { width: min(100%, var(--column)); padding: 0 1.5625rem; margin: 0 auto }
-/* The scroller spans the window, its content keeps a readable measure. */
-main { padding-inline: max(1.5625rem, calc((100% - var(--column)) / 2 + 1.5625rem)) }
-.status, time, p, dt, h2 { color: var(--muted-foreground) }
-time, .status { font-size: .75rem; font-variant-numeric: tabular-nums }
-.status { padding-block: 1.5rem .75rem; gap: .3125rem; flex-wrap: wrap }
-main { flex: 1; min-height: 0; overflow-y: auto; overflow-anchor: none; padding-block: .875rem 2.75rem; scrollbar-width: thin; scrollbar-color: var(--border) transparent; overflow-wrap: anywhere }
-/* The whole column takes focus when a space opens: a hairline is enough. */
-main:focus-visible { outline: 1px solid var(--ring); outline-offset: -1px }
+time, p, dt, h2 { color: var(--muted-foreground) }
+time { font-size: .75rem; font-variant-numeric: tabular-nums }
 .priority p { font-size: .8125rem }
 h1 { font-size: clamp(1.125rem, 3vw, 1.375rem); line-height: 1.4; font-weight: 590; letter-spacing: -.03125rem; margin: .4375rem 0 }
 dl { gap: .375rem 1.625rem; flex-wrap: wrap; margin-top: 1.3125rem; padding-bottom: 1.5625rem; border-bottom: 1px solid var(--border); font-size: .8125rem }
@@ -34,20 +21,11 @@ h3 span { color: var(--muted-foreground); margin-inline: .1875rem; font-weight: 
 article { margin-block: 0 1.6875rem }
 .subject { gap: .9375rem; margin-bottom: .25rem; align-items: baseline }
 time { white-space: nowrap }
-.empty { margin-top: 3.125rem; max-width: 46ch }
 @media (max-width: 520px) {
-  header, main, .status { padding-inline: 1rem }
-  .status { padding-top: 1rem }
   .subject { gap: .375rem; flex-wrap: wrap }
 }
 
-/* The header stays put while the reading column scrolls independently. */
-#spaces:empty { display: none }
-#spaces, nav, .actions, .line { display: flex; align-items: center }
-#spaces { gap: .2625rem; justify-content: center }
-nav { gap: .525rem }
-header:has(nav) { flex-wrap: wrap; gap: .4375rem .875rem }
-main:has(.workspace) { padding-top: .56875rem; scrollbar-gutter: stable both-edges }
+.actions, .line { display: flex; align-items: center }
 .workspace { --soft: color-mix(in srgb,var(--foreground) 4%,var(--background)); padding-bottom: 1.575rem }
 .workspace [hidden] { display: none }
 .workspace h1 { font-size: 1.35625rem; margin-block: .35rem .7rem }
@@ -60,8 +38,6 @@ main:has(.workspace) { padding-top: .56875rem; scrollbar-gutter: stable both-edg
 .workspace .line { width: 100%; gap: .6125rem; text-align: left; padding: .65625rem 0 }
 .workspace details { border-bottom: 1px solid var(--border); padding-block: .105rem }
 .workspace details[open] { padding-bottom: .875rem }
-.workspace details > :is(p, label, form), .outcome, .workspace details > details { margin: .4375rem 0 .4375rem 1.25rem }
-.workspace details > details { border: 0 }
 .workspace summary { cursor: pointer; list-style: none; padding: .74375rem 0; color: var(--foreground); border-radius: .175rem }
 .workspace summary::-webkit-details-marker { display: none }
 .workspace summary:hover, .workspace .line:hover { background: var(--soft); box-shadow: .525rem 0 var(--soft), -.525rem 0 var(--soft) }
@@ -77,15 +53,8 @@ main:has(.workspace) { padding-top: .56875rem; scrollbar-gutter: stable both-edg
 .workspace dialog { width: min(90vw,29.75rem); border: 1px solid var(--border); background: var(--background); color: var(--foreground); padding: 1.18125rem; border-radius: .7rem; max-height: 77vh }
 .workspace dialog::backdrop { background: #10111355 }
 .workspace dialog h1 { font-size: .9625rem }
-@media (max-width: 850px) {
-  #spaces { order: 3; width: 100%; flex-wrap: wrap }
-  nav { flex-wrap: wrap; justify-content: center; gap: .175rem }
-  .status { padding-block: .7875rem .2625rem }
-}
 @media (max-width: 520px) {
-  header:has(nav) { padding: .39375rem .6125rem }
   .workspace h1 { font-size: 1.1375rem }
-  main:has(.workspace) { scrollbar-gutter: auto }
   .workspace .subject { gap: .2625rem .525rem }
   .workspace .subject time { white-space: normal }
 }

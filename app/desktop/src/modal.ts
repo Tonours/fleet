@@ -1,3 +1,5 @@
+import { useLayoutEffect, useState } from 'react';
+
 const layers = 'dialog[open], [role=dialog][data-open], [role=alertdialog][data-open]';
 const shielded = new WeakSet<Event>();
 
@@ -23,21 +25,38 @@ export function focusTitle() {
 }
 
 /**
- * Open a native dialog. The returned function closes it and hands focus back to
- * its opener, else to the row that held the opener, else to the title of the space.
+ * Remember what had the focus. The returned function hands it back once the
+ * dialog is gone: to the opener, else to its row, else to the title of the space.
  */
-export function openModal(node: HTMLDialogElement) {
+function holdFocus() {
   const opener = document.activeElement;
   const row = opener?.closest('details')?.querySelector('summary');
-  node.showModal();
-  return () => {
-    node.close();
-    // The opener can leave the page in the same update as the dialog.
+  // The opener can leave the page in the same update as the dialog.
+  return () =>
     queueMicrotask(() => {
       const lost = !document.activeElement || document.activeElement === document.body;
       if (!lost || !opener || opener === document.body) return;
-      if (row?.isConnected && row.getClientRects().length) return row.focus();
+      for (const el of [opener, row])
+        if (el instanceof HTMLElement && el.isConnected && el.getClientRects().length) {
+          el.focus({ preventScroll: true });
+          if (document.activeElement === el) return;
+        }
       focusTitle();
     });
+}
+
+/** Give the focus back when the calling dialog unmounts. The opener is read before anything moves. */
+export function useReturnFocus() {
+  const [restore] = useState(holdFocus);
+  useLayoutEffect(() => restore, []);
+}
+
+/** Open a native dialog. The returned function closes it and gives the focus back. */
+export function openModal(node: HTMLDialogElement) {
+  const restore = holdFocus();
+  node.showModal();
+  return () => {
+    node.close();
+    restore();
   };
 }

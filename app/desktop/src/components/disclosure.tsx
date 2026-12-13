@@ -18,7 +18,7 @@ export function Disclosure({
           <span className="min-w-0 flex-1">{summary}</span>
         </span>
       </summary>
-      {children}
+      <div className="mb-1.75 ml-5 *:my-1.75 [&>details]:border-0">{children}</div>
     </details>
   );
 }

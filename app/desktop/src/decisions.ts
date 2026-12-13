@@ -91,6 +91,20 @@ function matches(a: Prompt, b: Prompt) {
   );
 }
 
+/** The draft kept for a decision, only to show it. An unreadable one is ignored and left in place. */
+export function peek(scope: Scope, id: string, memory: Map<string, Draft>): Draft | undefined {
+  const kept = memory.get(id);
+  if (kept) return kept;
+  try {
+    const draft = JSON.parse(localStorage.getItem(slot(scope, id) + ':draft') ?? 'null') as Draft | null;
+    // A malformed entry throws here rather than while rendering.
+    draft?.detail.questions.forEach((q, i) => display(q, draft.answers[i]));
+    return draft ?? undefined;
+  } catch {
+    return;
+  }
+}
+
 export function resume(scope: Scope, detail: Detail, memory: Map<string, Draft>): Draft {
   const read = (id: string) =>
     memory.get(id) ??

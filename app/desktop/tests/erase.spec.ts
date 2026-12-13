@@ -117,7 +117,7 @@ test(
       await cancel();
       await expect(ask).toHaveCount(0);
       await expect(erase).toBeFocused();
-      await expect(page.locator('nav [aria-current]')).toHaveText('Avec Fleet');
+      await expect(page.locator('nav [aria-current]')).toHaveAccessibleName('Avec Fleet');
       expect(await stored(page)).toEqual(before);
     }
     await expect(composer).toHaveValue('À finir');

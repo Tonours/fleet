@@ -4,6 +4,7 @@ import { StatusLabel } from '#components/status-label';
 import { AlertDialog } from '#components/ui/alert-dialog';
 import { Button } from '#components/ui/button';
 import { Input } from '#components/ui/input';
+import { Kbd } from '#components/ui/kbd';
 import {
   cachePrefix,
   clearDrafts,
@@ -534,6 +535,7 @@ export function Conversation({ inspect, consult, scope, subject, main, open, cle
               >
                 <textarea
                   aria-label="Message à Fleet"
+                  aria-keyshortcuts="Control+Enter Meta+Enter"
                   placeholder={subject ? 'Parler de cette mission…' : 'Écrire à Fleet…'}
                   rows={3}
                   readOnly={busy || uncertain}
@@ -552,6 +554,7 @@ export function Conversation({ inspect, consult, scope, subject, main, open, cle
                       ? 'Conseil uniquement · Aucun travail lancé'
                       : 'Dialogue indisponible · Configure un profil Claude ou Pi pour le coordinateur.'}
                   </small>
+                  <Kbd aria-hidden>Ctrl/⌘ Entrée</Kbd>
                   <Button
                     type="submit"
                     variant={main ? 'default' : 'outline'}

@@ -147,6 +147,11 @@ export const shortcuts: Record<string, Space> = {
   '4': 'reviews',
   p: 'personal',
 };
+/** The key that opens a space, as printed on the keyboard. */
+export const keyOf = (space: Space) =>
+  Object.keys(shortcuts)
+    .find((key) => shortcuts[key] === space)!
+    .toUpperCase();
 
 export const labels: Record<string, string> = {
   working: 'En cours',

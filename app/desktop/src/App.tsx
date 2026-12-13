@@ -1,5 +1,5 @@
 import { RefreshCw } from 'lucide-react';
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import { StatusLabel } from '#components/status-label';
 import { Button } from '#components/ui/button';
 import { NativeSelect } from '#components/ui/native-select';
@@ -101,27 +101,34 @@ function Board({ board, disconnected }: { board: Snapshot; disconnected: boolean
   );
 }
 
+const names: Record<Target, string> = { local: 'Ce poste', 'macbook-work': 'macbook-work' };
+
 export default function App() {
   const { board, target, setTarget, loading, error, retry, feed, context, generation, stop, denyPrivate } =
     useSnapshot();
+  const [space, announce] = useState<string>();
   // Rebuilding the feed for a cursor reset must not throw away quota drafts.
   const drafts = useMemo(() => new Map<string, Draft>(), [target, board?.desktop?.feed.cursor.epoch]);
   return (
     <>
-      <header>
-        <div className="brand">
-          <img src={logo} alt="" width="22" height="22" /> Fleet
+      <header className="@container flex flex-wrap items-center gap-x-2 gap-y-1.5 border-b border-border px-[clamp(0.625rem,2.5vw,1.375rem)] py-2">
+        <div className="mr-auto flex shrink-0 items-center gap-2 text-[0.9375rem] font-semibold tracking-tight">
+          <img src={logo} alt="" width="22" height="22" className="rounded-md" />
+          <span className="sr-only @min-[18rem]:not-sr-only">Fleet</span>
         </div>
-        <div id="spaces" />
-        <div className="connection">
+        <div id="spaces" className="contents" />
+        <div className="flex items-center gap-2">
           <NativeSelect
-            className="w-auto"
+            className="w-[clamp(6rem,30vw,9.5rem)]"
             aria-label="Source Fleet"
             value={target}
             onChange={(event) => setTarget(event.currentTarget.value as Target)}
           >
-            <option value="local">Ce poste</option>
-            <option value="macbook-work">macbook-work</option>
+            {(Object.keys(names) as Target[]).map((id) => (
+              <option key={id} value={id}>
+                {names[id]}
+              </option>
+            ))}
           </NativeSelect>
           <Button
             variant="ghost"
@@ -135,7 +142,11 @@ export default function App() {
           </Button>
         </div>
       </header>
-      <div className="status" data-part="status">
+      {/* It never scrolls. It reserves the gutter of the scroller below so both share their edges. */}
+      <div
+        data-part="status"
+        className="column flex shrink-0 flex-wrap items-center justify-between gap-x-1.5 gap-y-1 overflow-hidden pt-3.5 pb-2 text-xs text-muted-foreground tabular-nums [scrollbar-gutter:stable] [scrollbar-width:thin]"
+      >
         <StatusLabel role="status" tone={error || board?.paused ? 'warning' : undefined}>
           {error
             ? failures[error]
@@ -147,6 +158,7 @@ export default function App() {
                   : 'Lecture seule'
                 : 'Connexion…'}
         </StatusLabel>
+        {board && error && <span>Nouvel essai automatique</span>}
         {board && !board.desktop && <span>Aperçu limité</span>}
         {board && (
           <time
@@ -154,7 +166,12 @@ export default function App() {
           >{`${error ? 'Dernière lecture' : 'Relevé du'} ${dateLabel(board.at)}`}</time>
         )}
       </div>
-      <main ref={feed} tabIndex={0} aria-label="Activité Fleet">
+      <main
+        ref={feed}
+        tabIndex={0}
+        aria-label={board?.desktop && space ? 'Fleet · ' + space : 'Activité Fleet'}
+        className="column min-h-0 flex-1 overflow-y-auto pt-2.5 pb-11 wrap-anywhere focus-visible:outline-1 focus-visible:-outline-offset-1 [overflow-anchor:none] [scrollbar-color:var(--border)_transparent] [scrollbar-gutter:stable] [scrollbar-width:thin]"
+      >
         {board?.desktop ? (
           <Workspace
             drafts={drafts}
@@ -163,6 +180,7 @@ export default function App() {
             target={target}
             disabled={!!error}
             main={feed}
+            announce={announce}
             context={context}
             stop={stop}
             denyPrivate={denyPrivate}
@@ -171,15 +189,20 @@ export default function App() {
         ) : board ? (
           <Board board={board} disconnected={!!error} />
         ) : (
-          error && (
-            <section data-part="empty" className="empty">
-              <h1>{target === 'local' ? 'Ce poste' : 'macbook-work'}</h1>
-              <p>{guidance(error, target)}</p>
-              <Button variant="default" className="mt-4.5" aria-disabled={loading} onClick={retry}>
-                Réessayer
-              </Button>
-            </section>
-          )
+          <section data-part="empty" className="mt-12 max-w-[46ch]">
+            <h1>{error ? failures[error] : `Connexion à ${names[target]}…`}</h1>
+            {error ? (
+              <>
+                <p>Source · {names[target]}</p>
+                <p className="mt-2">{guidance(error, target)}</p>
+                <Button variant="default" className="mt-4.5" aria-disabled={loading} onClick={retry}>
+                  Réessayer
+                </Button>
+              </>
+            ) : (
+              <p>Si l’attente dure, choisis une autre source dans le menu.</p>
+            )}
+          </section>
         )}
       </main>
     </>

@@ -395,6 +395,6 @@ export function attention(page: Page) {
           (s.outlineColor === orange && s.outlineStyle !== 'none')
         );
       })
-      .map((el) => el.textContent ?? '');
+      .map((el) => (el.matches('[data-part=dot]') ? 'pastille' : (el.textContent ?? '')));
   });
 }

@@ -247,7 +247,7 @@ function Outcome({ run, latest }: { run: Attempt; latest?: string }) {
         ? (local ? 'Avis local · ' : 'Avis rapporté · ') + (verdicts[run.verdict] || run.verdict)
         : 'Aucune approbation confirmée';
   return (
-    <div data-part="outcome" className="outcome">
+    <div data-part="outcome">
       <strong>
         {run.head}
         {latest && run.head !== latest && ' · Ancienne révision'}

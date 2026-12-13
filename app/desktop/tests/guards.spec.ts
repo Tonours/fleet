@@ -92,7 +92,7 @@ for (const colorScheme of ['light', 'dark'] as const)
         const orange = await attention(page);
         expect
           .soft(
-            orange.filter((text) => !text.startsWith('À décider')),
+            orange.filter((text) => !text.startsWith('À décider') && text !== 'pastille'),
             name,
           )
           .toEqual([]);

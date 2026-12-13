@@ -1,12 +1,14 @@
 import { Search } from 'lucide-react';
-import { useLayoutEffect, useRef, useState, type RefObject } from 'react';
+import { Fragment, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import { StatusLabel } from '#components/status-label';
 import { Button } from '#components/ui/button';
 import { Input } from '#components/ui/input';
+import { Kbd } from '#components/ui/kbd';
 import { dateLabel } from './board';
-import { type Cursor, type Scope, type Space, shortcuts, spaces } from './desktop';
+import { type Cursor, type Scope, type Space, keyOf, shortcuts, spaces } from './desktop';
 import { Decision } from './Decision';
+import { Help } from './Help';
 import { type Draft, pendingId } from './decisions';
 import { behindModal, openModal } from './modal';
 import { ResultDialog } from './ResultDialog';
@@ -23,6 +25,8 @@ interface Props extends Scope {
   main: RefObject<HTMLElement | null>;
   context: RefObject<{ cursor?: Cursor; threads?: string[] }>;
   retry: () => void;
+  /** The scroller is announced under the name of the space it shows. */
+  announce: (space: string) => void;
 }
 
 type Position = { top: number; focus?: HTMLElement; anchor?: HTMLElement; offset?: number };
@@ -51,7 +55,7 @@ function restore(main: HTMLElement, position?: Position) {
 }
 
 export function Workspace(props: Props) {
-  const { board, main, retry, context } = props;
+  const { board, main, retry, context, announce } = props;
   const d = board.desktop;
   const [space, setSpace] = useState<Space>('feed');
   const [selected, setSubject] = useState<Subject>();
@@ -89,6 +93,7 @@ export function Workspace(props: Props) {
       (m) => root && (m.id === 'thread:' + root || m.members.some((member) => member.id === root)),
     );
   const stale = board.sources.filter((s) => s.stale);
+  const waiting = space !== 'feed' && board.needsYou.questions.items.length > 0;
 
   function go(to: Space, topic?: Subject) {
     if (to === 'talk') {
@@ -115,13 +120,14 @@ export function Workspace(props: Props) {
     go(space === 'talk' ? origin : 'feed');
   }
 
+  useLayoutEffect(() => announce(spaces[space]), [space, announce]);
   useLayoutEffect(() => {
     if (move.current && main.current) restore(main.current, positions.current[space]);
     move.current = false;
   }, [space, main]);
 
   useLayoutEffect(() => {
-    if (!dialog || !modal.current) return;
+    if (dialog !== 'search' || !modal.current) return;
     const close = openModal(modal.current);
     modal.current.querySelector('input')?.focus();
     return close;
@@ -131,7 +137,7 @@ export function Workspace(props: Props) {
     function key(e: KeyboardEvent) {
       if (e.isComposing || e.defaultPrevented || e.altKey || !(e.target instanceof HTMLElement)) return;
       if (behindModal(e)) {
-        if (dialog && e.key === 'Escape') {
+        if (dialog === 'search' && e.key === 'Escape') {
           e.preventDefault();
           setDialog(undefined);
         }
@@ -183,23 +189,55 @@ export function Workspace(props: Props) {
       {nav &&
         createPortal(
           <>
-            <nav aria-label="Espaces">
-              {(Object.keys(spaces) as Space[]).map((id) => (
-                <Button
-                  key={id}
-                  variant="ghost"
-                  className="rounded-none px-1 min-[851px]:px-1.5 aria-[current]:text-foreground aria-[current]:shadow-[inset_0_-2px_var(--foreground)]"
-                  aria-current={space === id ? 'page' : undefined}
-                  onClick={() => go(id)}
-                >
-                  {spaces[id]}
-                </Button>
-              ))}
+            <nav
+              aria-label="Espaces"
+              className="order-last flex w-full min-w-0 flex-wrap justify-center gap-0.5 @min-[50rem]:order-none @min-[50rem]:w-auto @min-[50rem]:flex-1"
+            >
+              {(Object.keys(spaces) as Space[]).map((id) => {
+                const key = keyOf(id);
+                return (
+                  <Fragment key={id}>
+                    {/* The first four spaces are the owner's work. Reviews is about someone else's. */}
+                    {id === 'reviews' && (
+                      <span
+                        data-part="rule"
+                        className="mx-0.5 my-1.5 w-px shrink-0 bg-border @min-[50rem]:mx-1.5"
+                      />
+                    )}
+                    <Button
+                      variant="ghost"
+                      className="relative shrink-0 gap-1 rounded-none px-1 text-xs/5 @min-[34rem]:px-1.5 @min-[34rem]:text-[0.8125rem]/5 aria-[current]:text-foreground aria-[current]:shadow-[inset_0_-2px_var(--foreground)]"
+                      aria-current={space === id ? 'page' : undefined}
+                      aria-keyshortcuts={key}
+                      aria-describedby={id === 'feed' && waiting ? 'waiting' : undefined}
+                      onClick={() => go(id)}
+                    >
+                      {spaces[id]}
+                      {id === 'feed' && waiting && (
+                        <span
+                          aria-hidden
+                          data-part="dot"
+                          className="absolute top-0.5 right-0 size-1.5 rounded-full bg-attention"
+                        />
+                      )}
+                      <Kbd aria-hidden className="hidden @min-[50rem]:inline-block">
+                        {key}
+                      </Kbd>
+                    </Button>
+                  </Fragment>
+                );
+              })}
+              {waiting && (
+                <span id="waiting" className="sr-only">
+                  Décisions en attente
+                </span>
+              )}
             </nav>
             <Button
               variant="ghost"
               size="icon"
               aria-label="Rechercher"
+              aria-keyshortcuts="Control+K Meta+K"
               onClick={() => {
                 setQuery('');
                 setDialog('search');
@@ -207,7 +245,13 @@ export function Workspace(props: Props) {
             >
               <Search className="size-4" />
             </Button>
-            <Button variant="ghost" size="icon" aria-label="Raccourcis" onClick={() => setDialog('help')}>
+            <Button
+              variant="ghost"
+              size="icon"
+              aria-label="Raccourcis"
+              aria-keyshortcuts="?"
+              onClick={() => setDialog('help')}
+            >
               ?
             </Button>
           </>,
@@ -234,6 +278,7 @@ export function Workspace(props: Props) {
           close={() => openResult(undefined)}
         />
       )}
+      {dialog === 'help' && <Help close={() => setDialog(undefined)} />}
       {decision && d.decisions && (
         <Decision
           key={decision}
@@ -257,6 +302,7 @@ export function Workspace(props: Props) {
           {...props}
           active={space === 'feed'}
           discuss={discuss}
+          talk={() => go('talk')}
           context={context}
           retry={retry}
         />
@@ -351,74 +397,59 @@ export function Workspace(props: Props) {
       <section hidden={space !== 'reviews'} aria-label="Reviews">
         <Reviews {...props} active={space === 'reviews'} />
       </section>
-      <dialog
-        ref={modal}
-        onCancel={() => setDialog(undefined)}
-        aria-label={dialog === 'help' ? 'Raccourcis' : 'Rechercher'}
-      >
+      <dialog ref={modal} onCancel={() => setDialog(undefined)} aria-label="Rechercher">
         <div className="subject">
-          <h1>{dialog === 'help' ? 'Raccourcis' : 'Rechercher'}</h1>
+          <h1>Rechercher</h1>
           <Button variant="ghost" onClick={() => setDialog(undefined)}>
             Fermer
           </Button>
         </div>
-        {dialog === 'help' ? (
-          <div className="guide">
-            <p>1 Fil · 2 Avec Fleet · 3 Flotte · 4 Reviews · P Mes PR</p>
-            <p>J / K · Parcourir les sujets</p>
-            <p>Entrée · Ouvrir le détail</p>
-            <p>/ · En parler</p>
-            <p>Échap · Revenir</p>
-            <p>⌘ ou Ctrl K · Rechercher</p>
-          </div>
-        ) : (
-          dialog === 'search' && (
-            <>
-              <Input
-                type="search"
-                className="mt-2 mb-3"
-                value={query}
-                aria-label="Rechercher une mission"
-                placeholder="Projet, mission ou espace"
-                onChange={(e) => setQuery(e.currentTarget.value)}
-              />
-              {(Object.keys(spaces) as Space[])
-                .filter((s) => spaces[s].toLowerCase().includes(query.toLowerCase()))
-                .map((s) => (
-                  <Button
-                    key={s}
-                    variant="ghost"
-                    size="row"
-                    onClick={() => {
-                      setDialog(undefined);
-                      go(s);
-                    }}
-                  >
-                    {spaces[s]}
-                  </Button>
-                ))}
-              {d.missions
-                .filter((m) =>
-                  [m.name, m.fact, ...m.members.map((t) => t.project)]
-                    .join(' ')
-                    .toLowerCase()
-                    .includes(query.toLowerCase()),
-                )
-                .map((m) => (
-                  <Button
-                    variant="ghost"
-                    size="row"
-                    key={m.id}
-                    onClick={() => {
-                      setDialog(undefined);
-                      discuss(m.id, m.name);
-                    }}
-                  >
-                    {m.name}
-                  </Button>
-                ))}
-            </>
-          )
+        {dialog === 'search' && (
+          <>
+            <Input
+              type="search"
+              className="mt-2 mb-3"
+              value={query}
+              aria-label="Rechercher une mission"
+              placeholder="Projet, mission ou espace"
+              onChange={(e) => setQuery(e.currentTarget.value)}
+            />
+            {(Object.keys(spaces) as Space[])
+              .filter((s) => spaces[s].toLowerCase().includes(query.toLowerCase()))
+              .map((s) => (
+                <Button
+                  key={s}
+                  variant="ghost"
+                  size="row"
+                  onClick={() => {
+                    setDialog(undefined);
+                    go(s);
+                  }}
+                >
+                  {spaces[s]}
+                </Button>
+              ))}
+            {d.missions
+              .filter((m) =>
+                [m.name, m.fact, ...m.members.map((t) => t.project)]
+                  .join(' ')
+                  .toLowerCase()
+                  .includes(query.toLowerCase()),
+              )
+              .map((m) => (
+                <Button
+                  variant="ghost"
+                  size="row"
+                  key={m.id}
+                  onClick={() => {
+                    setDialog(undefined);
+                    discuss(m.id, m.name);
+                  }}
+                >
+                  {m.name}
+                </Button>
+              ))}
+          </>
         )}
       </dialog>
     </div>

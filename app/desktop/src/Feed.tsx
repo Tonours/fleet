@@ -100,7 +100,10 @@ function Priority({
           at={board.at}
         >
           {recorded ? (
-            <h1 className={decisionTitle}>Réponses enregistrées</h1>
+            <>
+              <h1 className={decisionTitle}>Réponses enregistrées pour la version envoyée</h1>
+              <p>Le relevé n’est pas encore à jour. D’autres questions peuvent rester ouvertes.</p>
+            </>
           ) : answerable && editor ? (
             <Decision key={editor.cleaned + ':' + first.id} {...editor} id={first.id!} open={decide} inline={first.text} />
           ) : (

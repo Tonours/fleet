@@ -213,9 +213,15 @@ export function peek(scope: Scope, id: string, memory: Map<string, Draft>): Draf
   }
 }
 
+export function predecessors(detail?: Detail): string[] {
+  if (Array.isArray(detail?.ancestors) && detail.ancestors.length)
+    return detail.ancestors.filter(id => typeof id === 'string');
+  return typeof detail?.replaces === 'string' ? [detail.replaces] : [];
+}
+
 export function resume(scope: Scope, detail: Detail, memory: Map<string, Draft>): Draft {
   const read = (id: string) => memory.get(id) ?? stored(scope, id);
-  const lineage = detail.ancestors?.length ? detail.ancestors : detail.replaces ? [detail.replaces] : [];
+  const lineage = predecessors(detail);
   const own = read(detail.id);
   const ids = new Set([...lineage, ...detail.questions.map((q) => q.id)]);
   ids.delete(detail.id);

@@ -14,6 +14,7 @@ import {
   display,
   nature,
   peek,
+  predecessors,
   ready,
   recommendation,
   resume,
@@ -405,6 +406,7 @@ export interface DeskReturn {
 
 interface Props {
   returned?: DeskReturn;
+  committed?: string[];
   onCommit?: (id: string) => void;
   idle?: boolean;
   memory: Map<string, Draft>;
@@ -417,7 +419,7 @@ type Presentation =
   | { inline?: undefined; close: (state: DeskReturn, next?: string) => void; refresh: () => void };
 
 export function Decision({
-  memory, scope, id, open: show, close, refresh, inline, idle, returned, onCommit,
+  memory, scope, id, open: show, close, refresh, inline, idle, returned, onCommit, committed,
 }: Props & Presentation) {
   const body = useRef<HTMLDivElement>(null);
   const heading = useRef<HTMLElement>(null);
@@ -450,7 +452,7 @@ export function Decision({
   const items = scope.board.needsYou.questions.items;
   const previousProject = view?.questions[0]?.project;
   const next =
-    receipt && !scope.disabled && !items.some((q) => q.id === id)
+    receipt && !scope.disabled && !items.some((q) => q.id && (q.id === id || committed?.includes(q.id)))
       ? [...items].sort(compareQuestions).find((q) => q.actionable && q.id)
       : undefined;
 
@@ -491,6 +493,11 @@ export function Decision({
     setOperation(null);
   }
   function confirm(r: Receipt) {
+    // Recovery by operation has no loaded view. Read the lineage before clearing its draft.
+    const detail = view ?? peek(scope, id, memory)?.detail;
+    if (detail?.id === id) {
+      for (const prior of predecessors(detail)) onCommit?.(prior);
+    }
     setRefused('');
     forget(r.operation);
     memory.delete(id);

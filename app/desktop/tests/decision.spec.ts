@@ -762,10 +762,11 @@ test('Return to text options releases the reserved height for a broken preview',
   await expect(desk.getByRole('radio')).toHaveCount(2);
 });
 
-test('Return keeps a successor closed when an older reading arrives', { tag: '@flow' }, async ({ page }) => {
+async function lateReading(page: Page, reading: string) {
   const rig = await open(page, undefined, true, true);
   const dialog = await reviewChoices(page);
   const snapshot = rig.holdRequest('snapshot');
+  const original = rig.chat.decisions.adapt(rig.snapshot());
   rig.chat.decisions.flags.change = 'replace';
   await dialog.getByText('Envoyer les 3 réponses').click();
   await dialog.getByText('Ouvrir la version actuelle').click();
@@ -773,9 +774,23 @@ test('Return keeps a successor closed when an older reading arrives', { tag: '@f
   await dialog.getByRole('radio').check();
   for (let i = 0; i < 2; i++) await dialog.getByText('Continuer', { exact: true }).click();
   await dialog.getByText('Relire', { exact: true }).click();
+  rig.chat.decisions.flags.lost = reading === 'recovery';
   await dialog.getByText('Envoyer les 3 réponses').click();
+  if (reading === 'recovery') {
+    await expect(dialog.getByText(/Réception à vérifier/)).toBeVisible();
+    await dialog.getByText('Plus tard').click();
+    await page.getByText('Vérifier l’envoi des réponses').click();
+  }
+  await expect(dialog.getByText('Réponses enregistrées')).toBeVisible();
+  await expect(dialog.getByText('Décision suivante')).toHaveCount(0);
   await dialog.getByText('Fermer').click();
-  snapshot.release(late);
+  await expect(reply(page)).toHaveCount(0);
+  await expect(page.getByText(/Le relevé n’est pas encore à jour/)).toBeVisible();
+  snapshot.release(reading === 'replacement' ? late : reading === 'offline' ? 'offline' : original);
   await expect(page.getByRole('button', { name: 'Actualiser' })).toHaveAttribute('aria-disabled', 'false');
   await expect(page.locator('[data-part=priority]')).toContainText('Réponses enregistrées');
-});
+  await expect(reply(page)).toHaveCount(0);
+}
+
+for (const reading of ['original', 'replacement', 'offline', 'recovery'])
+  test(`Return keeps a successor closed · ${reading}`, { tag: '@flow' }, ({ page }) => lateReading(page, reading));

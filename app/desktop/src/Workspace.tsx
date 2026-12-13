@@ -392,6 +392,7 @@ export function Workspace(props: Props) {
           scope={props}
           id={decision}
           open={decide}
+          committed={committed}
           onCommit={markCommitted}
           close={(state, next) => {
             handBack(state);

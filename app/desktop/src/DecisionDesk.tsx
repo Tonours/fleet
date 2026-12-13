@@ -13,6 +13,7 @@ const reason = {
 
 function Projects({
   items,
+  more,
   selected,
   select,
   hide,
@@ -21,6 +22,7 @@ function Projects({
   toggle,
 }: {
   items: Question[];
+  more: number;
   selected: Question;
   select: (item: Question) => void;
   hide: () => void;
@@ -50,7 +52,9 @@ function Projects({
       <div className="flex min-h-14 items-center justify-between gap-2 px-5">
         <strong className="text-base tracking-tight">
           À décider{' '}
-          <span className="ml-1 font-normal text-muted-foreground tabular-nums">{items.length}</span>
+          <span className="ml-1 font-normal text-muted-foreground tabular-nums">
+            {items.length}{more > 0 && ` sur ${items.length + more}`}
+          </span>
         </strong>
         <Button
           ref={hidden ? undefined : toggle}
@@ -122,6 +126,7 @@ function Projects({
 
 export function DecisionDesk({
   items,
+  more,
   selected,
   select,
   mission,
@@ -132,6 +137,7 @@ export function DecisionDesk({
   editing,
 }: {
   items: Question[];
+  more: number;
   selected: Question;
   select: (q: Question) => void;
   mission?: Mission;
@@ -160,6 +166,7 @@ export function DecisionDesk({
     >
       <Projects
         items={items}
+        more={more}
         selected={selected}
         select={select}
         at={at}
@@ -202,6 +209,7 @@ export function DecisionDesk({
               <ChevronLeft className="size-4" />
             </Button>
             {index + 1} / {items.length}
+            {more > 0 && ` affichées sur ${items.length + more}`}
             <Button
               variant="ghost"
               size="icon"

@@ -246,3 +246,24 @@ test('J from a radio acknowledges the return summary', { tag: '@flow' }, async (
   await page.keyboard.press('j');
   await expect.poll(() => marks.length).toBe(1);
 });
+
+test('A partial index limits the project list and position counter', { tag: '@flow' }, async ({ page }) => {
+  await open(page, (board) => { board.needsYou.questions.more = 3; }, true, true);
+  await expect(page.locator('[data-part=projects]')).toContainText('8 sur 11');
+  await expect(page.locator('[data-part=decision-detail]')).toContainText('1 / 8 affichées sur 11');
+});
+
+test('Closing review returns to the visible reply button after previews load', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 900, height: 720 });
+  await open(page, undefined, true, true, { compare: true });
+  const image = page.getByRole('button', { name: /Agrandir.*Griser/ });
+  await expect(image).toBeVisible();
+  const reply = page.locator('[data-action=decide]');
+  await page.getByRole('main').evaluate(el => { el.scrollTop = 690; });
+  await reply.click();
+  await page.getByRole('dialog').getByText('Plus tard').click();
+  await expect(image).toBeVisible();
+  await expect(reply).toBeFocused();
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  await expect(reply).toBeInViewport({ ratio: 1 });
+});

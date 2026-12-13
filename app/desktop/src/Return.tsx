@@ -137,7 +137,11 @@ export function useReturn(
     }
     function key(e: KeyboardEvent) {
       if (!reading(e) || e.isComposing) return;
-      if (e.target instanceof Element && e.target.closest('input,textarea,select')) return;
+      if (e.target instanceof Element && e.target.closest('input,textarea,select')) {
+        if (e.target.matches('input[type=radio],input[type=checkbox]') && ['j', 'k'].includes(e.key.toLowerCase()))
+          acknowledge();
+        return;
+      }
       if (['j', 'k', 'PageDown', 'PageUp', 'ArrowDown', 'ArrowUp', 'End', 'Home'].includes(e.key))
         acknowledge();
     }

@@ -78,6 +78,8 @@ test(
     const zoom = detail.getByRole('button', { name: /Agrandir.*Griser/ });
     const image = rig.chat.decisions.item.renders![1];
     await expect(zoom.locator('img')).toHaveAttribute('src', 'data:image/png;base64,' + image.png);
+    await detail.getByText('Comparer les options').click();
+    await expect(detail.getByText(/reste visible, mais indisponible/)).toBeVisible();
     await zoom.click();
     const dialog = page.getByRole('dialog', { name: /Griser/ });
     await expect(dialog.getByRole('img')).toBeVisible();
@@ -197,3 +199,50 @@ for (const offset of [-1, 0, 1440, undefined]) {
     }
   });
 }
+
+test('A legacy rank without its reason does not imply a tie', { tag: '@flow' }, async ({ page }) => {
+  await open(page, (board) => {
+    const items = board.needsYou.questions.items;
+    if (items.some(q => q.id === 'group')) return;
+    for (const q of items) {
+      if (q.id !== 'q2' && q.id !== 'q5') continue;
+      q.actionable = true;
+      q.priority = q.id === 'q2' ? 0 : 1;
+      delete q.priorityReason;
+    }
+  }, true, true);
+  const dialog = await reviewChoices(page);
+  await dialog.getByText('Envoyer les 3 réponses').click();
+  await expect(dialog.getByText(/Zendesk.*priorité supérieure/)).toBeVisible();
+});
+
+test('Returning to a narrow Fil keeps the journal row anchored as previews load', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 900, height: 720 });
+  await open(page, undefined, true, true, { compare: true });
+  const image = page.getByRole('button', { name: /Agrandir.*Griser/ });
+  await expect(image).toBeVisible();
+  const row = page.locator('[data-seq]').nth(2);
+  await row.evaluate((el) => el.scrollIntoView({ block: 'start' }));
+  const y = (await row.boundingBox())!.y;
+  await page.keyboard.press('3');
+  await expect(page.getByRole('main', { name: 'Fleet · Flotte' })).toBeVisible();
+  await page.keyboard.press('1');
+  await expect(image).toBeVisible();
+  await expect.poll(async () => Math.abs((await row.boundingBox())!.y - y)).toBeLessThan(2);
+});
+
+test('J from a radio acknowledges the return summary', { tag: '@flow' }, async ({ page }) => {
+  const rig = await open(page, undefined, true, true);
+  const summary = page.locator('[data-part=return]');
+  await expect(summary).toBeVisible();
+  const marks: unknown[] = [];
+  const original = rig.chat.handle;
+  rig.chat.handle = (q) => {
+    if (q.read?.mark) marks.push(q.read);
+    return original(q);
+  };
+  await page.getByRole('radio').first().focus();
+  expect(marks).toHaveLength(0);
+  await page.keyboard.press('j');
+  await expect.poll(() => marks.length).toBe(1);
+});

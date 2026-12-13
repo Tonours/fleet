@@ -114,11 +114,6 @@ function Question({
           {advice ? 'Pourquoi cette recommandation' : 'Raison'} · {q.reason}
         </p>
       )}
-      {q.comparison && !images && (
-        <Disclosure summary="Comparer les options">
-          <p className={note}>{q.comparison}</p>
-        </Disclosure>
-      )}
       {multiple && (
         <p className={note} aria-live="polite">
           Choisis entre {q.min} et {q.max} options · {answer.keys.length} choisie
@@ -180,6 +175,11 @@ function Question({
             );
           })}
         </div>
+      )}
+      {q.comparison && (
+        <Disclosure summary="Comparer les options">
+          <p className={note}>{q.comparison}</p>
+        </Disclosure>
       )}
       {answer.keys.length > 0 && !multiple && expanded && (
         <div>
@@ -837,9 +837,7 @@ export function Decision({ memory, scope, id, open, close, refresh, inline }: Pr
                   ? 'en raison de son échéance.'
                   : next.priorityReason === 'blocked'
                     ? 'pour débloquer un agent.'
-                    : next.createdAt
-                      ? 'car sa demande est la plus ancienne à priorité égale.'
-                      : 'selon l’ordre des demandes en attente.'}
+                    : 'car sa demande a une priorité supérieure.'}
               </p>
             )}
           </>

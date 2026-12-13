@@ -273,6 +273,24 @@ export function Feed({
   editor,
   pick,
 }: FeedProps) {
+  const journal = useRef<HTMLHeadingElement>(null);
+  // A snapshot anchors the journal during its commit. The private question and
+  // its previews can still grow independently after that commit, including on return.
+  useLayoutEffect(() => {
+    const section = journal.current?.parentElement;
+    const main = section?.closest('main');
+    const desk = section?.querySelector('[data-part=priority]');
+    if (!active || !main || !desk) return;
+    let height = desk.getBoundingClientRect().height;
+    const resize = new ResizeObserver(() => {
+      const box = desk.getBoundingClientRect();
+      if (main.scrollTop > 0 && box.top + height <= main.getBoundingClientRect().top + 1)
+        main.scrollTop += box.height - height;
+      height = box.height;
+    });
+    resize.observe(desk);
+    return () => resize.disconnect();
+  });
   const head = board.desktop.feed;
   const [rows, setRows] = useState(() => bySeq(head.events));
   const [older, setOlder] = useState(head.older);
@@ -376,7 +394,7 @@ export function Feed({
         picked={picked}
         pick={pick}
       />
-      <h2 data-anchor>Activité récente</h2>
+      <h2 ref={journal} data-anchor>Activité récente</h2>
       {board.desktop.moreWork > 0 && (
         <p data-anchor>{board.desktop.moreWork} sujets hors du relevé actuel.</p>
       )}

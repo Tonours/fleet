@@ -89,13 +89,13 @@ function Priority({
           mission={mission}
           at={board.at}
         >
-          <StatusLabel as="p" tone="attention" className="m-0 font-semibold">
-            À décider
-          </StatusLabel>
           {answerable && editor ? (
             <Decision key={first.id} {...editor} id={first.id!} open={decide} inline={first.text} />
           ) : (
             <>
+              <StatusLabel as="p" tone="attention" className="m-0 font-semibold">
+                À décider
+              </StatusLabel>
               <h1 className={decisionTitle}>{first.text}</h1>
               {advice && <p className="max-w-[62ch] text-sm text-foreground">Je recommande « {advice} ».</p>}
             </>

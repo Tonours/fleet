@@ -122,7 +122,9 @@ test(
     await expect(dialog.getByText(/Zendesk.*échéance/)).toBeVisible();
     await dialog.getByText('Fermer').click();
     await expect(page.locator('[data-part=projects] [aria-current]')).toContainText('livraisons');
-    await expect(page.locator('[data-part=decision-detail]')).toContainText('Échéance');
+    await expect(page.locator('[data-part=decision-detail] time[datetime]').first()).toHaveAttribute(
+      'datetime', new Date(rig.chat.decisions.flags.deadline).toISOString(),
+    );
     expect(rig.chat.decisions.calls).toHaveLength(1);
   },
 );
@@ -162,3 +164,36 @@ test(
     expect(rig.chat.decisions.calls).toEqual([]);
   },
 );
+
+test('Fil pairs the local deadline with the work it unblocks', { tag: '@flow' }, async ({ page }) => {
+  const now = new Date(2026, 11, 12, 9, 12).getTime();
+  const due = now + 45 * 60_000;
+  await open(page, undefined, true, true, { now, due });
+  const facts = page.locator('[data-part=decision-context]');
+  await expect(facts).toContainText('Interface et API');
+  await expect(facts).toContainText('livrer la démo');
+  const time = page.locator('[data-part=inline-decision] time');
+  await expect(time).toHaveAttribute('datetime', new Date(due).toISOString());
+  await expect(time).toBeInViewport({ ratio: 1 });
+  await expect(time).toHaveCSS('font-size', '17px');
+  await expect(facts.locator('svg')).toHaveCount(1);
+  await expect(page.locator('[data-part=inline-decision] h1')).toBeVisible();
+  expect((await time.boundingBox())!.y).toBeLessThan((await page.locator('[data-part=inline-decision] h1').boundingBox())!.y);
+  await expect(page.locator('[data-part=priority] [data-tone=attention]')).toHaveCount(1);
+});
+
+for (const offset of [-1, 0, 1440, undefined]) {
+  test(`Decision timing · ${offset ?? 'unknown'}`, { tag: '@component' }, async ({ page }) => {
+    const now = new Date(2026, 11, 12, 9, 12).getTime();
+    const due = offset == null ? undefined : now + offset * 60_000;
+    await open(page, undefined, true, true, { now, due });
+    const pane = page.locator('[data-part=inline-decision]');
+    await expect(pane.getByRole('radio').first()).toBeVisible();
+    if (offset == null) {
+      await expect(pane.locator('time')).toHaveCount(0);
+      await expect(pane.locator('[data-tone=attention]')).toHaveText('À décider');
+    } else {
+      await expect(pane.locator('time')).toContainText(offset <= 0 ? 'Échéance dépassée' : '13/12/2026');
+    }
+  });
+}

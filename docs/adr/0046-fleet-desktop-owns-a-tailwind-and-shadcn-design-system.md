@@ -13,6 +13,7 @@ The hand-written Desktop stylesheet decided action priority by position (`:last-
 
 - At most one filled action per surface. Every button names its variant.
 - `--attention` marks a pending choice only. Warnings, errors, success and the neutral focus ring have their own tokens.
+- In Fil, use one attention label above the question. Use a clock and local time when a deadline is documented. Otherwise use the pending-choice icon. A neutral bent arrow introduces a documented consequence below the waiting agents. Neither signal is an action.
 - Follow the system theme. There is no theme selector.
 - No decorative animation, so `tw-animate-css` is not a dependency.
 - CSS must work in Safari 16.4, the engine of the macOS 13.3 floor. This excludes `light-dark()`.

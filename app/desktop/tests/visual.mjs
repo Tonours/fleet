@@ -231,7 +231,7 @@ async function capture(browser, dist, label) {
           },
           true,
           true,
-          { dist, now, compare: true },
+          { dist, now, compare: true, due: now + 45 * 60_000 },
         );
         await expect(page.getByRole('button', { name: 'Actualiser', exact: true })).toHaveAttribute(
           'aria-disabled',

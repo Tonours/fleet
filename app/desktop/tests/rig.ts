@@ -26,9 +26,16 @@ export async function open(
   adjust?: (board: Reading) => void,
   privateApi = false,
   decisions = false,
-  { dist = 'dist', now, compare }: { dist?: string; now?: number; compare?: boolean } = {},
+  { dist = 'dist', now, compare, due }: { dist?: string; now?: number; compare?: boolean; due?: number } = {},
 ) {
   const chat = dialogue(now);
+  if (due != null) {
+    chat.decisions.flags.context = {
+      waiting: ['t0', 't1'],
+      deadline: due,
+      cost: 'Après ton choix, les agents pourront lancer les tests de sécurité et livrer la démo.',
+    };
+  }
   if (compare) {
     // Deliberately reverse the two images. The option key determines placement.
     chat.decisions.item.renders = await Promise.all(['hide', 'grey'].map(async key => {

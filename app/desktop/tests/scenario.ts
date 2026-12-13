@@ -346,6 +346,7 @@ function decisionPeer() {
     lost: false,
     skipped: false,
     deadline: undefined as number | undefined,
+    context: undefined as Pick<Detail, 'waiting' | 'deadline' | 'cost'> | undefined,
   };
   const item: Prompt = {
     id: 'q0',
@@ -430,7 +431,7 @@ function decisionPeer() {
           ...entries.slice(1),
         ],
       };
-    if (id === 'group') return base;
+    if (id === 'group') return { ...base, ...flags.context };
     const single = entries.find((q) => q.id === id);
     return {
       id,
@@ -465,6 +466,9 @@ function decisionPeer() {
         ? ids.map((id) => ({
             ...first,
             id,
+            ...(id === 'group' && flags.context?.deadline != null
+              ? { deadline: flags.context.deadline, priority: 0, priorityReason: 'deadline' as const }
+              : {}),
             members: view(id).questions.map((q) => q.id),
             text: view(id).questions.length === 1 ? view(id).questions[0].text : view(id).title!,
             options: [],

@@ -514,3 +514,48 @@ test('G12 · a narrow dialog shortens its title, not a narrow window', { tag: '@
     await expect.soft(title, at).toHaveCSS('line-height', line + 'px');
   }
 });
+
+for (const reason of ['withdrawn', 'rejected', 'deadline'] as const) {
+  test(`a refused send stays explicit after refresh · ${reason}`, { tag: '@flow' }, async ({ page }) => {
+    const rig = await open(page, undefined, true, true);
+    let refused = false;
+    let reads = 0;
+    rewrite(rig.chat, (detail) => {
+      if (refused) {
+        reads++;
+        if (reason === 'withdrawn') {
+          Object.assign(detail, { state: 'conflict', questions: [], revision: 'gone' });
+          return;
+        }
+        if (reason === 'deadline') {
+          detail.deadline = 1800000000000;
+          detail.revision = 'due';
+        }
+      }
+      detail.waiting = ['t0'];
+    });
+    const dialog = await reviewChoices(page);
+    const pending = rig.holdRequest('answer');
+    await dialog.getByText('Envoyer les 3 réponses').click();
+    await expect.poll(pending.waiting).toBe(true);
+    refused = true;
+    pending.release(reason === 'rejected' ? 'rejected' : {
+      id: 'group', state: 'conflict', revision: 'new', questions: [],
+      ...(reason === 'deadline' && { waiting: ['t0'], deadline: 1800000000000 }),
+    });
+    await expect.poll(() => reads, { timeout: 9000 }).toBeGreaterThan(0);
+    const notice = dialog.getByText(/Envoi non effectué|Envoi refusé/);
+    await expect(notice).toBeVisible();
+    if (reason === 'withdrawn') {
+      await expect(dialog.getByText(/plus disponible/)).toBeVisible();
+      await expect(notice).toHaveText('Envoi non effectué.');
+    } else {
+      await expect(notice).toContainText(reason === 'deadline' ? 'Le contexte a changé' : 'Envoi refusé');
+      await dialog.getByRole('button', { name: 'Modifier la réponse 1' }).click();
+      await expect(notice).toBeVisible();
+      await dialog.getByRole('radio', { name: /Masquer/ }).check();
+      await expect(notice).toHaveCount(0);
+    }
+    expect(pending.calls()).toBe(1);
+  });
+}

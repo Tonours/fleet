@@ -2,6 +2,8 @@
 
 Use **Fil** for one decision at a time. Fold individual projects or hide the list and restore it at the same position. The centre shows the current question. The side panel gives mission context and the return summary. Select an option, add a clarification or propose another answer. **Continuer** saves a local step. **Relire** opens the full review before any submission. **En parler** opens the mission in **Avec Fleet**. **Répondre** reopens the same draft from either space. Earlier daemons keep their supported preview or conversation features. Use Herdr or the CLI for simple answers if the editor is unavailable. Desktop prioritizes blocked work with a documented watch due within an hour or already overdue, then other blocked requesters, then age and stable id. A blocked worker also inherits a live coordinator’s deadline. When a group changes, Desktop keeps the selected item or the first remaining decision that shares a question. Linked questions count as one decision before the 100-item display limit.
 
+The clock above the question shows a documented deadline in local time. An overdue deadline is labelled explicitly. A bent arrow identifies the supplied consequence of waiting. Without a deadline or consequence, Fleet omits the corresponding symbol. A failed submission stays visible in the open decision during refreshes until you edit an answer or retry.
+
 | Keys | Action |
 | --- | --- |
 | 1, 2, 3, 4, P | Fil, Avec Fleet, Flotte, Reviews, Mes PR |
@@ -88,7 +90,7 @@ The manifest records scroll offsets, reference design checks in `baselineNotes` 
 unstable base, head contrast failure or a single changed pixel in a strict comparison fails the check. Discard conclusions
 about the head if the base is unstable.
 
-By default each screenshot is strict. Only the transition from base `89eb388e` to the project
+By default each screenshot is strict. Only the transition from tree `c3ea3396` of `89eb388e` (squashed as `3a829b7`) to the project
 desk records intentional changes to the full frames. The new header is 62 px instead of 49 px.
 For an independent strict comparison outside Fil, the runner adds 13 px of space below the old header
 and captures everything below that gap, including the status bar and scrolled content.

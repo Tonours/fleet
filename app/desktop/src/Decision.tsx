@@ -1,6 +1,6 @@
 import { OptionPreview, useOptionImages } from './OptionPreview';
 import { compareQuestions, dateLabel } from './board';
-import { Check, MessageCircle } from 'lucide-react';
+import { Check, Clock3, CornerDownRight, MessageCircle } from 'lucide-react';
 import { useLayoutEffect, useRef, useState } from 'react';
 import { Disclosure } from '#components/disclosure';
 import { StatusLabel } from '#components/status-label';
@@ -32,6 +32,27 @@ export const decisionTitle =
 const title = 'm-0 text-base/6 font-semibold @max-[20rem]:text-sm/5 whitespace-pre-wrap text-foreground';
 const note = 'm-0 text-[0.8125rem]/5 whitespace-pre-wrap text-muted-foreground';
 const card = 'grid gap-1 rounded-md border border-border px-3 py-2.5';
+
+function DecisionTiming({ deadline, at }: { deadline?: number | null; at: string }) {
+  if (deadline == null || !Number.isFinite(new Date(deadline).getTime())) {
+    return (
+      <StatusLabel as="p" tone="attention" className="m-0 font-semibold">
+        À décider
+      </StatusLabel>
+    );
+  }
+  return (
+    <time
+      dateTime={new Date(deadline).toISOString()}
+      data-tone="attention"
+      className="flex items-center gap-2 text-[1.0625rem]/6 font-semibold whitespace-normal text-attention"
+    >
+      <Clock3 aria-hidden className="size-5 shrink-0" />
+      {deadline <= Date.parse(at) ? 'Échéance dépassée · ' : 'À décider avant '}
+      {dateLabel(deadline, at)}
+    </time>
+  );
+}
 
 /**
  * The words of an option, unchanged. What follows the first line break describes it;
@@ -547,8 +568,11 @@ export function Decision({ memory, scope, id, open, close, refresh, inline }: Pr
         refresh();
       } else {
         forget(op);
-        const changed = (response.deadline ?? null) !== (draft.detail.deadline ?? null) ||
-          JSON.stringify(response.waiting ?? []) !== JSON.stringify(draft.detail.waiting ?? []);
+        // Inactive conflicts omit these facts. Absence is not a new deadline or an empty queue.
+        const changed =
+          response.waiting != null &&
+          ((response.deadline ?? null) !== (draft.detail.deadline ?? null) ||
+            JSON.stringify(response.waiting) !== JSON.stringify(draft.detail.waiting ?? []));
         setRefused(changed ? 'Envoi non effectué. Le contexte a changé. Relis tes réponses.' : 'Envoi non effectué.');
         setConflict(response);
         refresh();
@@ -557,7 +581,7 @@ export function Decision({ memory, scope, id, open, close, refresh, inline }: Pr
       if (!live.current) return;
       if (error === 'rejected') {
         forget(op);
-        setProblem('Envoi refusé. Vérifie la taille des réponses et l’état de Fleet.');
+        setRefused('Envoi refusé. Vérifie la taille des réponses et l’état de Fleet.');
       } else setProblem('Réception à vérifier. Aucun renvoi automatique.');
     } finally {
       running.current = false;
@@ -590,6 +614,7 @@ export function Decision({ memory, scope, id, open, close, refresh, inline }: Pr
         : undefined;
     return (
       <div data-part="inline-decision" aria-busy={busy}>
+        <DecisionTiming deadline={current ? view?.deadline : undefined} at={scope.board.at} />
         <h1 ref={inlineHeading} tabIndex={-1} className={decisionTitle}>
           {current?.text ?? inline}
         </h1>
@@ -605,18 +630,24 @@ export function Decision({ memory, scope, id, open, close, refresh, inline }: Pr
         )}
         {current && draft ? (
           <>
-            <p className="mb-4 text-[0.9375rem]/6">
-              <span className="font-semibold text-foreground">
-                {waiting.length
-                  ? waiting.join(', ') +
-                    (waiting.length === 1
-                      ? ' attend ta réponse pour continuer.'
-                      : ' attendent ta réponse pour continuer.')
-                  : !view?.cost && current.asker + ' demande ton avis. La suite du travail n’est pas précisée.'}
-                {view?.deadline != null && <span className="whitespace-nowrap"> Échéance · {dateLabel(view.deadline, scope.board.at)}</span>}
-              </span>
-              {view?.cost && <span className="block text-foreground">{view.cost}</span>}
-            </p>
+            <div data-part="decision-context" className="mb-5 grid gap-1 text-[0.9375rem]/5">
+              {waiting.length > 0 ? (
+                <p className="m-0 text-[0.9375rem]/5 text-muted-foreground">
+                  {new Intl.ListFormat('fr').format(waiting)}
+                  {waiting.length === 1 ? ' attend ton choix' : ' attendent ton choix'}
+                </p>
+              ) : !view?.cost && (
+                <p className="m-0 text-muted-foreground">
+                  {current.asker} demande ton avis. La suite du travail n’est pas précisée.
+                </p>
+              )}
+              {view?.cost && (
+                <p className="m-0 flex items-start gap-2 text-[0.9375rem]/5 font-semibold text-foreground">
+                  <CornerDownRight aria-hidden className="size-5 shrink-0" />
+                  <span>{view.cost}</span>
+                </p>
+              )}
+            </div>
             {question}
             <div className="mt-4 flex flex-wrap items-center gap-3">
               <Button

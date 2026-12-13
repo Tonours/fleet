@@ -29,7 +29,9 @@ if (digest !== '07fe2aec6aafd38cf3a6218ee2e0a8ef4226e5dab9ea2f301fa50b2c79c2e49c
   throw new Error('Unexpected design reference');
 
 // The transition expires as soon as the target includes the new desktop.
-const redesign = values.base === '89eb388ea12a93803755a2120474a83aff8f7101' && values.head !== values.base;
+// #156 was squash-merged. Pin its exact tree, shared by both commit ids.
+const tree = (sha) => git('rev-parse', sha + '^{tree}');
+const redesign = tree(values.base) === 'c3ea339660eb695a80ebae0076baefb5a253a507' && tree(values.head) !== tree(values.base);
 const prototypeScenes = new Set();
 const spaces = ['Fil', 'Avec Fleet', 'Flotte', 'Mes PR', 'Reviews'];
 const sizes = [

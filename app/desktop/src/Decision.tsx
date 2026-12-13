@@ -290,7 +290,6 @@ function Conflict({
     <>
       {changed}
       <h1 className={title}>Envoi suspendu</h1>
-      {view.waiting && <p className={note}>Le contexte de la décision a changé. Vérifie les agents en attente et l’échéance.</p>}
       {view.questions.length === 0 && <p className={note}>Cette décision n’est plus disponible.</p>}
       <Changes now={view.questions} old={old} />
       {!view.successor &&
@@ -400,7 +399,12 @@ export function Decision({ memory, scope, id, open, close, refresh, inline }: Pr
   const pending = key + ':pending';
   const cache = key + ':draft';
   const [operation, setOperation] = useState(() => localStorage.getItem(pending));
+  const [refused, setRefused] = useState('');
   const view = draft?.detail;
+  const context = conflict ?? view;
+  const waiting = [
+    ...new Set(context?.questions.filter((q) => context.waiting?.includes(q.thread)).map((q) => q.asker)),
+  ];
   const step = draft?.step;
   const count = view?.questions.length ?? 0;
   const reviewing = step === count;
@@ -443,6 +447,7 @@ export function Decision({ memory, scope, id, open, close, refresh, inline }: Pr
     setOperation(null);
   }
   function confirm(r: Receipt) {
+    setRefused('');
     forget(r.operation);
     memory.delete(id);
     localStorage.removeItem(cache);
@@ -524,6 +529,7 @@ export function Decision({ memory, scope, id, open, close, refresh, inline }: Pr
       return;
     }
     setProblem('');
+    setRefused('');
     setOperation(op);
     running.current = true;
     setBusy(true);
@@ -541,6 +547,9 @@ export function Decision({ memory, scope, id, open, close, refresh, inline }: Pr
         refresh();
       } else {
         forget(op);
+        const changed = (response.deadline ?? null) !== (draft.detail.deadline ?? null) ||
+          JSON.stringify(response.waiting ?? []) !== JSON.stringify(draft.detail.waiting ?? []);
+        setRefused(changed ? 'Envoi non effectué. Le contexte a changé. Relis tes réponses.' : 'Envoi non effectué.');
         setConflict(response);
         refresh();
       }
@@ -563,6 +572,7 @@ export function Decision({ memory, scope, id, open, close, refresh, inline }: Pr
       q={view.questions[draft.step]}
       answer={draft.answers[draft.step]}
       change={(a) => {
+        setRefused('');
         const answers = draft.answers.slice();
         answers[draft.step] = a;
         const edits = draft.edits?.slice() ?? draft.answers.map(() => 0);
@@ -573,9 +583,6 @@ export function Decision({ memory, scope, id, open, close, refresh, inline }: Pr
   );
 
   if (inline !== undefined) {
-    const waiting = [
-      ...new Set(view?.questions.filter((q) => view.waiting?.includes(q.thread)).map((q) => q.asker)),
-    ];
     const changed = draft?.previous && draft.checkedRevision !== view?.revision;
     const current =
       draft && !reviewing && !conflict && !operation && !changed
@@ -599,14 +606,16 @@ export function Decision({ memory, scope, id, open, close, refresh, inline }: Pr
         {current && draft ? (
           <>
             <p className="mb-4 text-[0.9375rem]/6">
-              {waiting.length
+              <span className="font-semibold text-foreground">
+                {waiting.length
                   ? waiting.join(', ') +
                     (waiting.length === 1
                       ? ' attend ta réponse pour continuer.'
                       : ' attendent ta réponse pour continuer.')
                   : !view?.cost && current.asker + ' demande ton avis. La suite du travail n’est pas précisée.'}
-              {view?.cost && ' ' + view.cost}
-              {view?.deadline != null && <> Échéance · {dateLabel(view.deadline, scope.board.at)}</>}
+                {view?.deadline != null && <span className="whitespace-nowrap"> Échéance · {dateLabel(view.deadline, scope.board.at)}</span>}
+              </span>
+              {view?.cost && <span className="block text-foreground">{view.cost}</span>}
             </p>
             {question}
             <div className="mt-4 flex flex-wrap items-center gap-3">
@@ -773,13 +782,24 @@ export function Decision({ memory, scope, id, open, close, refresh, inline }: Pr
             {problem}
           </StatusLabel>
         )}
+        {refused && (
+          <StatusLabel as="p" tone="warning" role="status">
+            {refused}
+          </StatusLabel>
+        )}
+        {!receipt && !operation && context && (waiting.length > 0 || context.deadline != null) && (
+          <p className={note}>
+            {waiting.length > 0 && <>En attente · {waiting.join(', ')} </>}
+            {context.deadline != null && <>Échéance · {dateLabel(context.deadline, scope.board.at)}</>}
+          </p>
+        )}
         {receipt ? (
           <>
             <Confirmation receipt={receipt} />
             {previousProject && next?.project && next.project !== previousProject && (
               <p>
                 {next.project} passe en premier{' '}
-                {!other ? 'car aucune autre réponse n’est possible ici pour le moment.' :
+                {!other ? 'selon l’ordre des demandes visibles.' :
                   tied ? (next.createdAt && other.createdAt && next.createdAt !== other.createdAt
                     ? 'car sa demande est plus ancienne à priorité égale.' : 'selon l’ordre des demandes de même priorité.') :
                   next.priorityReason === 'deadline'

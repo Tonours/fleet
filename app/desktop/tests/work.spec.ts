@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import type { Attempt, Watch } from '../src/desktop';
 import { open } from './rig';
 
 const fleet = (page: Page) => page.getByRole('region', { name: 'Flotte' });
@@ -127,4 +128,142 @@ test('H toggles the last hour in Mes PR and nowhere else', { tag: '@flow' }, asy
   await expect(box).toBeChecked();
   await page.keyboard.press('h');
   await expect(box).not.toBeChecked();
+});
+
+const reviews = (page: Page) => page.getByRole('region', { name: 'Reviews' });
+const sha = (c: string) => c.repeat(40);
+
+/** One attempt per pull request number, all quiet unless told otherwise. */
+async function openReviews(
+  page: Page,
+  rows: (Partial<Attempt> & { number: number })[],
+  watch: Partial<Watch>[] = [],
+) {
+  const rig = await open(page, (b) => {
+    const d = b.desktop;
+    const base = { ...d.history.items[2], state: 'resolved', verdict: 'approved', delivery: 'done' };
+    d.history.items = rows.map((row, i) => ({ ...base, id: 'r' + i, head: sha('a'), ...row }));
+    d.history.next = null;
+    d.watch = watch.map((w) => ({
+      repo: 'atelier/docs',
+      number: 1,
+      sha: sha('a'),
+      seenSha: null,
+      seenAt: null,
+      updatedAt: null,
+      state: 'done',
+      ...w,
+    }));
+    b.prs!.requests = [];
+  });
+  await page.keyboard.press('4');
+  return rig;
+}
+
+const recent = '2030-01-02T00:00:00Z';
+const older = '2030-01-01T00:00:00Z';
+for (const [name, rows, watch, causes] of [
+  ['a Slack incident', [{ number: 1, delivery: 'unavailable' }], [], 'Incident Slack'],
+  ['two possible revisions', [{ number: 1, head: sha('b') }], [{}], 'Ordre inconnu'],
+  ['a failed attempt', [{ number: 1, state: 'failed' }], [], 'Échec'],
+  ['a failed verdict', [{ number: 1, verdict: 'failed' }], [], 'Échec'],
+  ['a failed observation', [{ number: 1 }], [{ state: 'failed' }], 'Échec'],
+  [
+    'two causes at once',
+    [{ number: 1, delivery: 'unavailable', state: 'failed' }],
+    [],
+    'Incident Slack · Échec',
+  ],
+  [
+    'an incident on an older revision',
+    [
+      { number: 1, at: recent },
+      { number: 1, at: older, head: sha('b'), delivery: 'unavailable', state: 'failed' },
+    ],
+    [],
+    undefined,
+  ],
+  ['nothing unusual', [{ number: 1 }], [], undefined],
+] as [string, Parameters<typeof openReviews>[1], Partial<Watch>[], string | undefined][])
+  test(
+    `T17 · ${name} ${causes ? 'asks for a check' : 'stays followed'}`,
+    { tag: '@flow' },
+    async ({ page }) => {
+      await openReviews(page, rows, watch);
+      const row = reviews(page).locator('summary').first();
+      await expect(reviews(page).getByRole('heading', { level: 2 })).toHaveText([
+        causes ? 'À vérifier' : 'Suivies par Fleet',
+        'Historique',
+      ]);
+      await expect(row.locator('[data-tone=warning]')).toHaveText(causes ? [causes] : []);
+      await expect(row).toContainText(
+        causes === 'Ordre inconnu' ? /bbbbbbbbb.* \/ aaaaaaaaa$/ : 'Révision observée',
+      );
+    },
+  );
+
+test(
+  'T17 · a request without any attempt is followed, incomplete data is told once',
+  { tag: '@flow' },
+  async ({ page }) => {
+    await open(page, (b) => {
+      const d = b.desktop;
+      d.watchError = true;
+      d.watchMore = 4;
+      d.requestsMore = 3;
+      d.history.items = [
+        { ...d.history.items[0], repo: 'atelier/autre', delivery: 'unavailable' },
+        { ...d.history.items[0], id: 'x', delivery: 'done' },
+      ];
+      b.prs!.requests = [
+        { repo: 'atelier/docs', number: 42, title: 'Corriger les exemples', author: 'lea' },
+        { repo: 'atelier/vide', number: 42 },
+      ];
+    });
+    await page.keyboard.press('4');
+    expect(await outline(page, 'Reviews')).toEqual([
+      'Reviews',
+      'PR de tes collègues',
+      '2 demandes parmi les 50 plus anciennes',
+      'Relevé incomplet · Historique partiel · Observations indisponibles · 4 observations hors du relevé · 3 demandes hors du tableau de bord',
+      ...['À vérifier', 'atelier/autre #42'],
+      ...['Suivies par Fleet', 'Corriger les exemples', 'atelier/vide #42'],
+      ...['Historique', '4 enregistrements conservés', 'Charger les anciens essais'],
+    ]);
+    await expect(reviews(page).getByText('atelier/docs #42')).toBeVisible();
+    await expect(reviews(page).locator('summary').last()).toContainText('Révision inconnue');
+    await reviews(page).getByText('Corriger les exemples').click();
+    await expect(reviews(page).getByText('Review demandée par lea')).toBeVisible();
+  },
+);
+
+for (const known of [true, false])
+  test(
+    `an unreachable GitHub is dated, ${known ? 'known' : 'unknown'}`,
+    { tag: '@flow' },
+    async ({ page }) => {
+      await open(page, (b) => {
+        b.prs = null;
+        b.sources[0].readAt = known ? b.sources[0].readAt : null;
+      });
+      for (const [key, space] of [
+        ['4', reviews(page)],
+        ['p', own(page)],
+      ] as const) {
+        await page.keyboard.press(key);
+        await expect(space.getByText(/GitHub indisponible/)).toContainText(
+          known ? /Dernière lecture · \d{2}:\d{2}$/ : 'Dernière lecture · date inconnue',
+        );
+        await expect(space.getByRole('button', { name: /essayer|charger le/ })).toHaveCount(0);
+      }
+    },
+  );
+
+test('a full page of requests says it is limited', { tag: '@flow' }, async ({ page }) => {
+  await open(page, (b) => {
+    b.prs!.requests = Array.from({ length: 50 }, (_, i) => ({ repo: 'atelier/lot', number: i + 1 }));
+  });
+  await page.keyboard.press('4');
+  await expect(reviews(page).getByText('50+ demandes · liste limitée aux 50 plus anciennes')).toBeVisible();
+  await expect(reviews(page).locator('summary').filter({ hasText: 'atelier/lot' })).toHaveCount(50);
 });

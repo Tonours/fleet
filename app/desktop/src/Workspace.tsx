@@ -18,7 +18,8 @@ import { Conversation } from './Conversation';
 import { useReturn } from './Return';
 import type { Subject } from './dialogue';
 import { Feed } from './Feed';
-import { Fleet, Personal, Reviews } from './Work';
+import { Reviews } from './Reviews';
+import { Fleet, Personal } from './Work';
 
 interface Props extends Scope {
   drafts: Map<string, Draft>;

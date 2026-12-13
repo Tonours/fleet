@@ -6,7 +6,7 @@ import { Button } from '#components/ui/button';
 import { Kbd } from '#components/ui/kbd';
 import { dateLabel } from './board';
 import type { ReviewResult } from './proofs';
-import { Requests } from './Requests';
+import { Requests } from './ExistingRequests';
 import { identity } from './requests';
 import {
   label,

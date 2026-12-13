@@ -695,8 +695,7 @@ async function twoSubmissions(page: Page, outcome: string) {
 }
 
 for (const outcome of ['confirmed', 'pending'])
-  test(`Return keeps the first decision closed when the next is ${outcome}`, { tag: '@flow' },
-    async ({ page }) => twoSubmissions(page, outcome));
+  test(`Return after a second submission · ${outcome}`, { tag: '@flow' }, ({ page }) => twoSubmissions(page, outcome));
 
 test('Return from a dialog without a reading keeps a known conflict', { tag: '@flow' }, async ({ page }) => {
   const rig = await open(page, undefined, true, true);

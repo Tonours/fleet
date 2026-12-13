@@ -61,6 +61,39 @@ npm run desktop
 
 For a text-only check, run `npm run probe -- local` or `npm run probe -- macbook-work`. The probe prints a timestamp, pause status and counts. It exits unsuccessfully on connection or protocol failure. It does not print question, repository or thread text. Neither target falls back to the other.
 
+### Compare a PR on desktop
+
+Every pull request runs the visual comparison, including changes confined to the daemon.
+From a clean checkout of the PR head with its base available, run the following in `app/desktop`.
+
+```sh
+npm ci --no-fund --no-audit
+npx playwright install --only-shell chromium
+node --test tests/visual/pixels.test.mjs tests/config.test.mjs
+node tests/visual.mjs --base "$(git merge-base origin/main HEAD)" --head "$(git rev-parse HEAD)" --out "$(mktemp -d)"
+```
+
+For a stacked PR use its target branch in place of `origin/main`. The output directory must be empty.
+The runner builds both commits in separate temporary directories with their own lockfiles.
+The head's test rig renders both builds with the same synthetic snapshot, clock, fonts and browser.
+It checks all five spaces at 1280 × 800, 1440 × 900 and 1920 × 1080 in both system themes.
+The first comparison checks that rendering the base twice changes zero pixels. The second compares
+the head with the base. A change of one channel by one level counts as a changed pixel.
+
+Download the `desktop-visual-<head SHA>` artifact. Match each filename to the viewport, theme and
+zero-based space index in `manifest.json`. Look at the full screenshots and the highlighted pixels in
+`base-vs-head`. A missing scene, unstable base, contrast failure or unexpected difference fails the check.
+Keep unchanged views exact. For an intentional redesign, add focused geometry and interaction checks
+for the new state, retain the surrounding unchanged controls as strict comparisons, and explain the
+before and after in the PR. Never regenerate expected results from the candidate build.
+
+The approved desktop prototype is stored as `tests/visual/Fleet-Desktop.html.gz` outside the application.
+Its SHA-256 is checked after decompression. Use its composition and measurements for redesigned views.
+The semantic colours, explicit action variants, neutral focus and system themes follow
+[ADR 0046](adr/0046-fleet-desktop-owns-a-tailwind-and-shadcn-design-system.md).
+Include the design system assessment in the PR even when no component changes.
+Record native WebKit checks separately from Chromium and use the macOS job for the real daemon.
+
 ## Transport and scope
 
 The Tauri window passes a two-value target and typed requests to Rust. The Rust client resolves the socket or starts SSH with a fixed command. It sends hello, status and one requested operation on a successful connection, with a 25-second overall deadline. This covers SSH setup and two caller scans of up to seven seconds each. The protocol limits each outgoing request to one MiB excluding the line feed. Incoming boards may be larger. A separate 16 MiB client limit per reply bounds memory use. A larger reply keeps the last snapshot on screen and shows **Relevé trop volumineux**. Use `fleet topo` for that board.

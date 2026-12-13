@@ -445,7 +445,6 @@ export function Conversation({
     }
     setFeedback('');
     setNotRecorded(false);
-    sent.current = true;
     const message: Message = {
       epoch,
       operation: operationId(),
@@ -460,6 +459,7 @@ export function Conversation({
       setStorageIssue(true);
       return;
     }
+    sent.current = true;
     sequence.current++;
     setBusy(true);
     try {
@@ -479,6 +479,7 @@ export function Conversation({
         else setDraft(localStorage.getItem(key + ':draft') ?? '');
       }
     } catch (reason) {
+      sent.current = false;
       if (reason === 'rejected' || reason === 'refused') {
         if (localStorage.getItem(key + ':pending') === JSON.stringify(message))
           localStorage.removeItem(key + ':pending');

@@ -316,6 +316,7 @@ test('a poll preserves user scrolling queued during anchor measurement', { tag: 
   await open(page, () => ({ ...board, paused: ++calls > 1 }));
   await expect(page.getByRole('status')).toHaveText('Lecture seule');
   const main = page.getByRole('main');
+  const topBefore = await main.evaluate(el => el.getBoundingClientRect().top);
   await main.evaluate(el => {
     el.scrollTop = 470;
     // Schedule one scroll at the next microtask boundary after measuring
@@ -329,5 +330,8 @@ test('a poll preserves user scrolling queued during anchor measurement', { tag: 
   });
   await page.getByRole('button', { name: 'Actualiser' }).click();
   await expect(page.getByRole('status')).toHaveText('Fleet en pause');
-  expect(await main.evaluate(el => el.scrollTop)).toBe(510);
+  // Font metrics differ on CI: if the warning status wraps onto a second line,
+  // anchor restoration shifts scrollTop by the header growth plus the +40 scroll.
+  const shift = Math.round((await main.evaluate(el => el.getBoundingClientRect().top)) - topBefore);
+  expect(await main.evaluate(el => el.scrollTop)).toBe(510 + shift);
 });

@@ -202,6 +202,7 @@ export function Workspace(props: Props) {
         items[next]?.focus();
       } else if (key === '/') {
         const button =
+          (item?.matches('button[data-action=discuss]') ? (item as HTMLButtonElement) : null) ??
           item?.closest('details')?.querySelector<HTMLButtonElement>('[data-action=discuss]') ??
           (space === 'feed' && !item
             ? main.current?.querySelector<HTMLButtonElement>('[data-part=priority] [data-action=discuss]')

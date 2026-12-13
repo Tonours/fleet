@@ -2,7 +2,7 @@
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
-import { release, tmpdir } from 'node:os';
+import { release, tmpdir, version } from 'node:os';
 import { join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { gunzipSync } from 'node:zlib';
@@ -40,9 +40,11 @@ const flags = [
 ];
 const manifest = {
   base: values.base, head: values.head, prototype: digest, now: fixture.at, sizes, themes, spaces,
-  options, flags, platform: process.platform, release: release(), arch: process.arch, node: process.version,
+  options, flags, platform: process.platform, system: version(), release: release(), arch: process.arch, node: process.version,
   issues: [], baselineNotes: [], geometry: {}, repeat: {}, changes: {},
 };
+if (process.platform === 'linux')
+  manifest.system = (await readFile('/etc/os-release', 'utf8').catch(() => '')).match(/^PRETTY_NAME=(.+)$/m)?.[1] ?? version();
 const temp = await mkdtemp(join(tmpdir(), 'fleet-visual-'));
 
 async function build(sha, label) {
@@ -60,17 +62,16 @@ async function build(sha, label) {
 
 async function settle(page) {
   await page.mouse.move(0, 0);
-  await page.evaluate(async () => {
+  const previous = await page.evaluate(async () => {
     await document.fonts.ready;
-    // A partial repaint can round a few edge channels differently across runs.
-    const paint = () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
     const root = document.documentElement;
     const visibility = root.style.visibility;
     root.style.visibility = 'hidden';
-    await paint();
-    root.style.visibility = visibility;
-    await paint();
+    return visibility;
   });
+  // Flush a hidden frame to avoid partial rasterization without advancing timers.
+  await page.screenshot({ clip: { x: 0, y: 0, width: 1, height: 1 } });
+  await page.evaluate((visibility) => { document.documentElement.style.visibility = visibility; }, previous);
 }
 
 async function photograph(page, dir, label, key) {
@@ -129,8 +130,13 @@ async function capture(browser, dist, label) {
       const report = (error) => manifest.issues.push(label + '/' + key + ' ' + String(error));
       page.on('pageerror', report);
       try {
-        await page.clock.setFixedTime(new Date(fixture.at));
-        await open(page, undefined, true, true, { dist, now: Date.parse(fixture.at) });
+        // Pause before navigation so the recurring snapshot cannot race a screenshot.
+        const now = Date.parse(fixture.at);
+        await page.clock.install({ time: now - 60_000 });
+        await page.clock.pauseAt(now);
+        let snapshots = 0;
+        await open(page, () => { snapshots++; }, true, true, { dist, now });
+        await expect(page.getByRole('button', { name: 'Actualiser', exact: true })).toHaveAttribute('aria-disabled', 'false');
         await expect(page.locator('[data-part=priority]')).toBeVisible();
         if (!manifest.fonts) {
           const session = await page.context().newCDPSession(page);
@@ -138,10 +144,13 @@ async function capture(browser, dist, label) {
           await session.send('CSS.enable');
           await page.evaluate(() => document.fonts.ready.then(() => {}));
           const { root } = await session.send('DOM.getDocument');
-          const { nodeId } = await session.send('DOM.querySelector', { nodeId: root.nodeId, selector: '[data-part=priority] h1' });
-          const { fonts } = await session.send('CSS.getPlatformFontsForNode', { nodeId });
-          expect(fonts.length).toBeGreaterThan(0);
-          manifest.fonts = fonts;
+          manifest.fonts = {};
+          for (const selector of ['[data-part=priority] h1', '[data-part=priority] p']) {
+            const { nodeId } = await session.send('DOM.querySelector', { nodeId: root.nodeId, selector });
+            const { fonts } = await session.send('CSS.getPlatformFontsForNode', { nodeId });
+            expect(fonts.length).toBeGreaterThan(0);
+            manifest.fonts[selector] = fonts;
+          }
           await session.detach();
         }
         for (const [i, name] of spaces.entries()) {
@@ -155,6 +164,7 @@ async function capture(browser, dist, label) {
             await expect(page.getByRole('textbox', { name: 'Message à Fleet' })).toBeEditable();
           await photograph(page, dir, label, key);
         }
+        expect(snapshots, prefix).toBe(1);
       } catch (error) {
         report(error);
       } finally {
@@ -218,8 +228,9 @@ try {
   await compare(browser, 'base', 'repeat', manifest.repeat);
   await capture(browser, head, 'head');
   await compare(browser, 'base', 'head', manifest.changes);
-  if (manifest.issues.length) throw new AggregateError(manifest.issues, 'Visual comparison failed');
-  console.log(scenes.size + ' scenes identical on repeat and head');
+} catch (error) {
+  manifest.issues.push(String(error));
+  throw error;
 } finally {
   await Promise.all([
     writeFile(join(out, 'manifest.json'), JSON.stringify(manifest, null, 2) + '\n'),
@@ -227,3 +238,5 @@ try {
     rm(temp, { recursive: true, force: true }),
   ]);
 }
+if (manifest.issues.length) throw new AggregateError(manifest.issues, 'Visual comparison failed');
+console.log(scenes.size + ' scenes identical on repeat and head');

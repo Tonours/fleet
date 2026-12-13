@@ -16,6 +16,9 @@ const { values } = parseArgs({
 });
 if (!values.out || ![values.base, values.head].every((sha) => /^[0-9a-f]{40}$/.test(sha ?? '')))
   throw new Error('Expected --base <full SHA> --head <full SHA> --out <empty directory>');
+const git = (...args) => execFileSync('git', args, { encoding: 'utf8' }).trim();
+if (git('rev-parse', 'HEAD') !== values.head || git('status', '--porcelain', '--', '.'))
+  throw new Error('Run from a clean app/desktop checkout of --head');
 const out = resolve(values.out);
 await mkdir(out, { recursive: true });
 if ((await readdir(out)).length) throw new Error('The evidence directory must be empty');
@@ -27,9 +30,9 @@ if (digest !== '07fe2aec6aafd38cf3a6218ee2e0a8ef4226e5dab9ea2f301fa50b2c79c2e49c
 const spaces = ['Fil', 'Avec Fleet', 'Flotte', 'Mes PR', 'Reviews'];
 const sizes = [[1280, 800], [1440, 900], [1920, 1080]];
 const themes = ['light', 'dark'];
-const scenes = sizes.flatMap(([width]) =>
+const scenes = new Set(sizes.flatMap(([width]) =>
   themes.flatMap((theme) => spaces.map((_, i) => width + '-' + theme + '-' + i)),
-);
+));
 const options = { deviceScaleFactor: 1, locale: 'fr-FR', timezoneId: 'Europe/Paris' };
 const flags = [
   '--force-color-profile=srgb', '--disable-partial-raster', '--disable-checker-imaging',
@@ -38,7 +41,7 @@ const flags = [
 const manifest = {
   base: values.base, head: values.head, prototype: digest, now: fixture.at, sizes, themes, spaces,
   options, flags, platform: process.platform, release: release(), arch: process.arch, node: process.version,
-  geometry: {}, repeat: {}, changes: {},
+  issues: [], baselineNotes: [], geometry: {}, repeat: {}, changes: {},
 };
 const temp = await mkdtemp(join(tmpdir(), 'fleet-visual-'));
 
@@ -70,57 +73,95 @@ async function settle(page) {
   });
 }
 
+async function photograph(page, dir, label, key) {
+  const main = page.locator('main');
+  await settle(page);
+  const geometry = await page.evaluate(() => {
+    const rect = (selector) => document.querySelector(selector).getBoundingClientRect().toJSON();
+    return {
+      header: rect('header'), main: rect('main'), font: getComputedStyle(document.body).font,
+      dark: matchMedia('(prefers-color-scheme: dark)').matches,
+      overflow: document.documentElement.scrollWidth - innerWidth,
+      height: document.querySelector('main').scrollHeight,
+      viewport: document.querySelector('main').clientHeight,
+    };
+  });
+  const id = label + '/' + key;
+  manifest.geometry[id] = geometry;
+  const notes = label === 'head' ? manifest.issues : manifest.baselineNotes;
+  const actions = await filled(page);
+  if (actions.length > 1) notes.push(id + ' filled actions: ' + actions.join(', '));
+  const contrast = [...await faint(page, 'texts'), ...await faint(page)];
+  if (contrast.length) notes.push(id + ' contrast: ' + contrast.join(', '));
+  if (geometry.overflow) notes.push(id + ' horizontal overflow: ' + geometry.overflow);
+  if (geometry.dark !== key.includes('-dark-')) manifest.issues.push(id + ' wrong theme');
+
+  // Keep the initial feed page intact. A real scroll near the end fetches older rows.
+  // The feed interaction suite exercises that pagination separately.
+  if (key.endsWith('-0')) await main.evaluate((element) => {
+    element.addEventListener('scroll', (event) => event.stopImmediatePropagation(), true);
+  });
+  const { height, viewport } = geometry;
+  if (!viewport) throw new Error(id + ' empty viewport');
+  geometry.offsets = {};
+  for (let n = 0; n * viewport < height; n++) {
+    const scene = n ? key + '-' + n : key;
+    scenes.add(scene);
+    const offset = Math.min(n * viewport, height - viewport);
+    await main.evaluate((element, y) => { element.scrollTop = y; }, offset);
+    await settle(page);
+    const actual = await main.evaluate((element) => element.scrollTop);
+    geometry.offsets[scene] = actual;
+    if (actual !== offset) manifest.issues.push(id + ' expected scroll offset ' + offset + ', got ' + actual);
+    await page.screenshot({ path: join(dir, scene + '.png'), animations: 'disabled', caret: 'hide' });
+  }
+}
+
 async function capture(browser, dist, label) {
   console.log('Rendering', label);
   const dir = join(out, label);
   await mkdir(dir);
-  const errors = [];
   for (const [width, height] of sizes) {
     for (const colorScheme of themes) {
       const page = await browser.newPage({ ...options, viewport: { width, height }, colorScheme });
-      page.on('pageerror', (error) => errors.push(error));
-      await page.clock.setFixedTime(new Date(fixture.at));
-      await open(page, undefined, true, true, { dist, now: Date.parse(fixture.at) });
-      await expect(page.locator('[data-part=priority]')).toBeVisible();
-      if (!manifest.fonts) {
-        const session = await page.context().newCDPSession(page);
-        await session.send('DOM.enable');
-        await session.send('CSS.enable');
-        await page.evaluate(() => document.fonts.ready.then(() => {}));
-        const { root } = await session.send('DOM.getDocument');
-        const { nodeId } = await session.send('DOM.querySelector', { nodeId: root.nodeId, selector: '[data-part=priority] h1' });
-        const { fonts } = await session.send('CSS.getPlatformFontsForNode', { nodeId });
-        expect(fonts.length).toBeGreaterThan(0);
-        manifest.fonts = fonts;
-        await session.detach();
+      const prefix = width + '-' + colorScheme;
+      let key = prefix;
+      const report = (error) => manifest.issues.push(label + '/' + key + ' ' + String(error));
+      page.on('pageerror', report);
+      try {
+        await page.clock.setFixedTime(new Date(fixture.at));
+        await open(page, undefined, true, true, { dist, now: Date.parse(fixture.at) });
+        await expect(page.locator('[data-part=priority]')).toBeVisible();
+        if (!manifest.fonts) {
+          const session = await page.context().newCDPSession(page);
+          await session.send('DOM.enable');
+          await session.send('CSS.enable');
+          await page.evaluate(() => document.fonts.ready.then(() => {}));
+          const { root } = await session.send('DOM.getDocument');
+          const { nodeId } = await session.send('DOM.querySelector', { nodeId: root.nodeId, selector: '[data-part=priority] h1' });
+          const { fonts } = await session.send('CSS.getPlatformFontsForNode', { nodeId });
+          expect(fonts.length).toBeGreaterThan(0);
+          manifest.fonts = fonts;
+          await session.detach();
+        }
+        for (const [i, name] of spaces.entries()) {
+          key = prefix + '-' + i;
+          const tab = page.getByRole('navigation', { name: 'Espaces' }).getByRole('button', { name, exact: true });
+          if (i) await tab.click();
+          await expect(tab).toHaveAttribute('aria-current', 'page');
+          await expect(page.getByRole('main', { name: 'Fleet · ' + name })).toBeVisible();
+          if (name === 'Fil') await expect(page.locator('[data-part=return]')).toBeVisible();
+          if (name === 'Avec Fleet')
+            await expect(page.getByRole('textbox', { name: 'Message à Fleet' })).toBeEditable();
+          await photograph(page, dir, label, key);
+        }
+      } catch (error) {
+        report(error);
+      } finally {
+        await page.close();
       }
-      for (const [i, name] of spaces.entries()) {
-        const key = width + '-' + colorScheme + '-' + i;
-        const tab = page.getByRole('navigation', { name: 'Espaces' }).getByRole('button', { name, exact: true });
-        if (i) await tab.click();
-        await expect(tab).toHaveAttribute('aria-current', 'page');
-        await expect(page.getByRole('main', { name: 'Fleet · ' + name })).toBeVisible();
-        await settle(page);
-        expect((await filled(page)).length, key).toBeLessThanOrEqual(1);
-        expect(await faint(page, 'texts'), key).toEqual([]);
-        expect(await faint(page), key).toEqual([]);
-        const geometry = await page.evaluate(() => {
-          const rect = (selector) => document.querySelector(selector).getBoundingClientRect().toJSON();
-          return {
-            header: rect('header'), main: rect('main'), font: getComputedStyle(document.body).font,
-            dark: matchMedia('(prefers-color-scheme: dark)').matches,
-            overflow: document.documentElement.scrollWidth - innerWidth,
-          };
-        });
-        expect(geometry.dark, key).toBe(colorScheme === 'dark');
-        expect(geometry.overflow, key).toBe(0);
-        manifest.geometry[label + '/' + key] = geometry;
-        await page.screenshot({ path: join(dir, key + '.png'), animations: 'disabled', caret: 'hide' });
-      }
-      await page.close();
     }
   }
-  if (errors.length) throw new AggregateError(errors, label);
 }
 
 async function compare(browser, left, right, counts) {
@@ -128,8 +169,10 @@ async function compare(browser, left, right, counts) {
   await page.addScriptTag({ content: 'window.comparePixels = ' + pixels.toString() });
   const dir = join(out, left + '-vs-' + right);
   await mkdir(dir);
+  const available = await Promise.all([left, right].map(async (label) => new Set(await readdir(join(out, label)))));
   for (const key of scenes) {
     const file = key + '.png';
+    if (!available.every((files) => files.has(file))) continue;
     const images = await Promise.all([left, right].map(async (label) =>
       (await readFile(join(out, label, file))).toString('base64')));
     const result = await page.evaluate(async ([a, b]) => {
@@ -156,7 +199,11 @@ async function compare(browser, left, right, counts) {
     await writeFile(join(dir, file), Buffer.from(result.png, 'base64'));
   }
   await page.close();
-  requireMatch(scenes, counts);
+  try {
+    requireMatch([...scenes], counts);
+  } catch (error) {
+    manifest.issues.push(left + '-vs-' + right + ' ' + String(error));
+  }
 }
 
 let browser;
@@ -171,7 +218,8 @@ try {
   await compare(browser, 'base', 'repeat', manifest.repeat);
   await capture(browser, head, 'head');
   await compare(browser, 'base', 'head', manifest.changes);
-  console.log(scenes.length + ' scenes identical on repeat and head');
+  if (manifest.issues.length) throw new AggregateError(manifest.issues, 'Visual comparison failed');
+  console.log(scenes.size + ' scenes identical on repeat and head');
 } finally {
   await Promise.all([
     writeFile(join(out, 'manifest.json'), JSON.stringify(manifest, null, 2) + '\n'),

@@ -81,11 +81,16 @@ The first comparison checks that rendering the base twice changes zero pixels. T
 the head with the base. A change of one channel by one level counts as a changed pixel.
 
 Download the `desktop-visual-<head SHA>` artifact. Match each filename to the viewport, theme and
-zero-based space index in `manifest.json`. Look at the full screenshots and the highlighted pixels in
-`base-vs-head`. A missing scene, unstable base, contrast failure or unexpected difference fails the check.
-Keep unchanged views exact. For an intentional redesign, add focused geometry and interaction checks
-for the new state, retain the surrounding unchanged controls as strict comparisons, and explain the
-before and after in the PR. Never regenerate expected results from the candidate build.
+zero-based space index in `manifest.json`. An extra suffix indexes subsequent viewports of the
+same main panel. The runner freezes automatic pagination while scrolling through the initial feed.
+The manifest records scroll offsets, reference design checks in `baselineNotes` and failures in
+`issues`. Inspect the screenshots and the highlighted pixels in `base-vs-head`. A missing scene,
+unstable base, head contrast failure or **any** pixel difference fails the check. Discard conclusions
+about the head if the base is unstable.
+
+The current runner compares entire screenshots. The first intentional redesign must add focused
+geometry and interaction checks for changed areas and strict comparisons for unchanged regions.
+Explain each difference in the PR. Never regenerate expected results from the candidate build.
 
 The approved desktop prototype is stored as `tests/visual/Fleet-Desktop.html.gz` outside the application.
 Its SHA-256 is checked after decompression. Use its composition and measurements for redesigned views.

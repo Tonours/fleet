@@ -64,7 +64,7 @@ export function useSnapshot() {
             ).find((el) => el.getBoundingClientRect().bottom > top)
           : undefined;
       const offset = anchor?.getBoundingClientRect().top;
-      if (next && main.querySelector('.empty button:focus')) main.focus({ preventScroll: true });
+      if (next && main.querySelector('[data-part=empty] button:focus')) main.focus({ preventScroll: true });
       if (terminal || (next && !next.desktop)) context.current = {};
       flushSync(() => {
         if (next?.desktop?.feed.reset) bump((n) => n + 1);

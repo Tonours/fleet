@@ -1,5 +1,7 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
+import { Disclosure } from '#components/disclosure';
+import { Button } from '#components/ui/button';
 import { dateLabel, failureOf, failures } from './board';
 import {
   label,
@@ -23,20 +25,26 @@ export function Fleet({ board, discuss }: { board: Reading; discuss: Discuss }) 
           const t = threads.get(member.id);
           const estimate = t?.progress?.estimate;
           return (
-            <details data-anchor key={member.id}>
-              <summary data-item>
-                <span className="subject">
-                  <strong>{member.pane?.agent || member.slug}</strong>
-                  <span>
-                    {label(member.stage)}
-                    {estimate &&
-                      (estimate.late ? ' · Estimation dépassée' : ' · ≈ ' + estimate.percent + ' %')}
+            <Disclosure
+              data-anchor
+              item
+              key={member.id}
+              summary={
+                <>
+                  <span className="subject">
+                    <strong>{member.pane?.agent || member.slug}</strong>
+                    <span>
+                      {label(member.stage)}
+                      {estimate &&
+                        (estimate.late ? ' · Estimation dépassée' : ' · ≈ ' + estimate.percent + ' %')}
+                    </span>
                   </span>
-                </span>
-                <span className="change">
-                  {m.name} · {member.note || member.fact}
-                </span>
-              </summary>
+                  <span className="change">
+                    {m.name} · {member.note || member.fact}
+                  </span>
+                </>
+              }
+            >
               <p>
                 {member.project} · {label(member.state)}
                 {member.wake && ' · ' + member.wake}
@@ -54,35 +62,43 @@ export function Fleet({ board, discuss }: { board: Reading; discuss: Discuss }) 
               )}
               {t?.noteAt && <p>Dernière note · {dateLabel(t.noteAt, board.at)}</p>}
               {estimate && <p>Estimation fondée sur {t.progress?.sample} tâches comparables.</p>}
-              <button className="inline" onClick={() => discuss(m.id, m.name)}>
+              <Button
+                data-action="discuss"
+                variant="outline"
+                className="mt-2 ml-5"
+                onClick={() => discuss(m.id, m.name)}
+              >
                 En parler
-              </button>
-            </details>
+              </Button>
+            </Disclosure>
           );
         }),
       )}
       {others.map((p) => (
-        <details data-anchor key={p.session}>
-          <summary data-item>
-            {p.name} · {label(p.state)}
-          </summary>
+        <Disclosure data-anchor item key={p.session} summary={p.name + ' · ' + label(p.state)}>
           <p>Session {p.session}</p>
-        </details>
+        </Disclosure>
       ))}
       <h2 data-anchor>
         {agents.length} agent{agents.length === 1 ? '' : 's'} dans le relevé
       </h2>
       {agents.map((a) => (
-        <details data-anchor key={JSON.stringify([a.project, a.name])}>
-          <summary data-item>
-            <span className="subject">
-              <strong>{a.name}</strong>
-              <span>{label(a.state)}</span>
-            </span>
-            {a.project}
-          </summary>
+        <Disclosure
+          data-anchor
+          item
+          key={JSON.stringify([a.project, a.name])}
+          summary={
+            <>
+              <span className="subject">
+                <strong>{a.name}</strong>
+                <span>{label(a.state)}</span>
+              </span>
+              {a.project}
+            </>
+          }
+        >
           <p>{a.fact}</p>
-        </details>
+        </Disclosure>
       ))}
     </>
   );
@@ -135,30 +151,36 @@ export function Personal({ board, inspect }: { board: Reading; inspect?: import(
           <section key={g.key} data-anchor>
             <h2>{actions[g.key] || g.key}</h2>
             {g.items.map((pr) => (
-              <details key={pr.repo + '#' + pr.number}>
-                <summary data-item>
-                  <span className="subject">
-                    <strong>
-                      {pr.repo} #{pr.number}
-                    </strong>
-                    <time>{pr.updatedAt ? dateLabel(pr.updatedAt, board.at) : 'Date inconnue'}</time>
-                  </span>
-                  {pr.title}
-                </summary>
+              <Disclosure
+                item
+                key={pr.repo + '#' + pr.number}
+                summary={
+                  <>
+                    <span className="subject">
+                      <strong>
+                        {pr.repo} #{pr.number}
+                      </strong>
+                      <time>{pr.updatedAt ? dateLabel(pr.updatedAt, board.at) : 'Date inconnue'}</time>
+                    </span>
+                    {pr.title}
+                  </>
+                }
+              >
                 <p>
                   {pr.fact}
                   {pr.forYou && ' · Pour toi'}
                 </p>
                 {pr.head && <p>Révision {pr.head}</p>}
                 {inspect && (
-                  <button
-                    className="result-link"
+                  <Button
+                    variant="outline"
+                    className="mt-2 ml-5"
                     onClick={() => inspect({ repo: pr.repo, number: pr.number })}
                   >
                     Voir le résultat
-                  </button>
+                  </Button>
                 )}
-              </details>
+              </Disclosure>
             ))}
           </section>
         ))}
@@ -267,22 +289,27 @@ function Review({ group, at, partial }: { group: ReviewGroup; at: string; partia
       short(sha) + (current.some((r) => r.head === sha && r.approved) ? ' · Approuvée sur GitHub' : ''),
   );
   return (
-    <details data-anchor>
-      <summary data-item>
-        <span className="subject">
-          <strong>{group.title}</strong>
-          {latest && <time>{dateLabel(latest.at!, at)}</time>}
-        </span>
-        <span className="change">
-          {revisions.length > 1
-            ? 'Ordre inconnu · ' + revisions.join(' / ')
-            : revisions.length
-              ? 'Révision observée · ' + revisions[0]
-              : 'Révision inconnue'}
-          {partial && ' · Historique partiel'}
-          {group.runs.some((r) => r.delivery === 'unavailable') && ' · Incident Slack'}
-        </span>
-      </summary>
+    <Disclosure
+      data-anchor
+      item
+      summary={
+        <>
+          <span className="subject">
+            <strong>{group.title}</strong>
+            {latest && <time>{dateLabel(latest.at!, at)}</time>}
+          </span>
+          <span className="change">
+            {revisions.length > 1
+              ? 'Ordre inconnu · ' + revisions.join(' / ')
+              : revisions.length
+                ? 'Révision observée · ' + revisions[0]
+                : 'Révision inconnue'}
+            {partial && ' · Historique partiel'}
+            {group.runs.some((r) => r.delivery === 'unavailable') && ' · Incident Slack'}
+          </span>
+        </>
+      }
+    >
       {group.requested && <p>{group.requested}</p>}
       {group.observations.map((w, i) => (
         <p key={i}>
@@ -293,16 +320,15 @@ function Review({ group, at, partial }: { group: ReviewGroup; at: string; partia
         <Outcome key={r.id} run={r} />
       ))}
       {group.runs.length > current.length && (
-        <details>
-          <summary data-item>Essais précédents</summary>
+        <Disclosure item summary="Essais précédents">
           {group.runs
             .filter((r) => !candidates.has(r.head))
             .map((run) => (
               <Outcome key={run.id} run={run} latest={latest?.head ?? undefined} />
             ))}
-        </details>
+        </Disclosure>
       )}
-    </details>
+    </Disclosure>
   );
 }
 
@@ -398,9 +424,14 @@ export function Reviews({
       ))}
       {error && <p role="status">{error}</p>}
       {next && (
-        <button className="inline" aria-disabled={disabled || busy} onClick={() => void load(archive.length)}>
+        <Button
+          variant="outline"
+          className="my-2"
+          aria-disabled={disabled || busy}
+          onClick={() => void load(archive.length)}
+        >
           Anciens essais
-        </button>
+        </Button>
       )}
     </>
   );

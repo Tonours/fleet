@@ -1,4 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
+import { Disclosure } from '#components/disclosure';
+import { StatusLabel } from '#components/status-label';
+import { Button } from '#components/ui/button';
+import { Input } from '#components/ui/input';
+import { NativeSelect } from '#components/ui/native-select';
 import { cachePrefix, exchange, operationId, stamp } from './dialogue';
 import type { Scope } from './desktop';
 import { visibility, type Pull, type ResultView } from './proofs';
@@ -140,11 +145,18 @@ export function ReviewRequest({
   pr,
   result,
   disabled,
+  open,
+  show,
+  main,
 }: {
   scope: Scope;
   pr: Pull;
   result?: ResultView;
   disabled: boolean;
+  open: boolean;
+  show: (open: boolean) => void;
+  /** Asking is the next thing to do on this result. */
+  main: boolean;
 }) {
   const prefix = cachePrefix(scope) + 'review:' + pr.repo.toLowerCase() + '#' + pr.number;
   const draftKey = prefix + ':draft',
@@ -160,8 +172,7 @@ export function ReviewRequest({
     };
   });
   const [pending, remember] = useState<Pending | undefined>(() => read<Pending>(receiptKey));
-  const [open, show] = useState(false),
-    [busy, wait] = useState(false),
+  const [busy, wait] = useState(false),
     [quota, warn] = useState(false);
   const [rows, history] = useState<Entry[]>([]),
     [more, page] = useState(false);
@@ -178,6 +189,7 @@ export function ReviewRequest({
     alive.current = true;
     return () => {
       alive.current = false;
+      show(false);
     };
   }, []);
   function follow(row: Entry) {
@@ -200,21 +212,22 @@ export function ReviewRequest({
                 elle est devenue inutile. Le suivi pourra reprendre sans transmettre de réponse.
               </p>
               <div className="result-actions">
-                <button disabled={blocked} onClick={() => retire(undefined)}>
+                <Button variant="ghost" disabled={blocked} onClick={() => retire(undefined)}>
                   Annuler le retrait
-                </button>
-                <button
+                </Button>
+                <Button
+                  variant="destructive"
                   disabled={blocked}
                   onClick={() => run({ action: 'retire', target: row.operation, preview: earlier.preview })}
                 >
                   Retirer cette question
-                </button>
+                </Button>
               </div>
             </div>
           ) : (
-            <button disabled={blocked} onClick={() => retire(earlier.preview)}>
+            <Button variant="outline" disabled={blocked} onClick={() => retire(earlier.preview)}>
               Examiner la question précédente
-            </button>
+            </Button>
           ))}
         {row === last &&
           active &&
@@ -227,20 +240,25 @@ export function ReviewRequest({
                 Les autres contrôles restent obligatoires.
               </p>
               <p>{inspection.url}</p>
-              <button disabled={blocked} onClick={() => inspect(undefined)}>
+              <Button variant="ghost" disabled={blocked} onClick={() => inspect(undefined)}>
                 Plus tard
-              </button>
-              <button
+              </Button>
+              <Button
+                variant="default"
                 disabled={blocked}
                 onClick={() => run({ action: 'inspect', target: row.operation, preview: inspection.preview })}
               >
                 J’ai traité ce retour
-              </button>
+              </Button>
             </div>
           ) : (
-            <button disabled={blocked} onClick={() => run({ action: 'inspect', target: row.operation })}>
+            <Button
+              variant="outline"
+              disabled={blocked}
+              onClick={() => run({ action: 'inspect', target: row.operation })}
+            >
               Examiner le retour
-            </button>
+            </Button>
           ))}
         {!!row.activity?.length && (
           <ActivityLog
@@ -390,7 +408,8 @@ export function ReviewRequest({
     }
   }
   const button = (
-    <button
+    <Button
+      variant={main ? 'default' : 'outline'}
       aria-expanded={open}
       disabled={busy}
       onClick={() => {
@@ -401,24 +420,28 @@ export function ReviewRequest({
       }}
     >
       {open ? 'Masquer la demande' : pending ? 'Retrouver ma demande de review' : 'Demander une review'}
-    </button>
+    </Button>
   );
   if (!open) return <div className="result-actions">{button}</div>;
   return (
     <section className="review-request" aria-label="Première demande de review">
       <div className="result-actions">
         {button}
-        <button disabled={blocked} onClick={() => run({ action: 'detail' })}>
+        <Button variant="outline" disabled={blocked} onClick={() => run({ action: 'detail' })}>
           Actualiser la demande
-        </button>
+        </Button>
       </div>
       <p role="status">
         {busy ? 'Vérification en cours…' : active && note === status(last.state) ? '' : note}
       </p>
       {pending && (
-        <button disabled={blocked} onClick={() => run({ action: 'operation', operation: pending.operation })}>
+        <Button
+          variant="outline"
+          disabled={blocked}
+          onClick={() => run({ action: 'operation', operation: pending.operation })}
+        >
           Consulter le reçu
-        </button>
+        </Button>
       )}
       {last && active && (
         <>
@@ -436,15 +459,21 @@ export function ReviewRequest({
             <>
               <label>
                 Horodatage Slack du message, si tu le connais
-                <input value={ts} placeholder="1234567890.123456" onChange={(e) => at(e.target.value)} />
+                <Input
+                  className="mt-1.5"
+                  value={ts}
+                  placeholder="1234567890.123456"
+                  onChange={(e) => at(e.target.value)}
+                />
               </label>
               <div className="result-actions">
-                <button
+                <Button
+                  variant="outline"
                   disabled={blocked}
                   onClick={() => run({ action: 'check', target: last.operation, ts: ts.trim() || undefined })}
                 >
                   Vérifier dans Slack
-                </button>
+                </Button>
               </div>
             </>
           )}
@@ -454,21 +483,24 @@ export function ReviewRequest({
               <>
                 <p>Un message déjà parti peut encore arriver. Le suivi sera arrêté définitivement.</p>
                 <div className="result-actions">
-                  <button onClick={() => withdraw(false)}>Conserver</button>
-                  <button
+                  <Button variant="ghost" onClick={() => withdraw(false)}>
+                    Conserver
+                  </Button>
+                  <Button
+                    variant="destructive"
                     disabled={blocked}
                     onClick={() =>
                       run({ action: 'revoke', operation: operationId(), target: last.operation })
                     }
                   >
                     Confirmer le retrait
-                  </button>
+                  </Button>
                 </div>
               </>
             ) : (
-              <button disabled={blocked} onClick={() => withdraw(true)}>
+              <Button variant="outline" disabled={blocked} onClick={() => withdraw(true)}>
                 Retirer le suivi
-              </button>
+              </Button>
             ))}
         </>
       )}
@@ -486,24 +518,30 @@ export function ReviewRequest({
                 : 'Portée de la demande'}
             </h3>
             <p>{prepared.proposal.scope}</p>
-            {changed && <p>{status('changed')}</p>}
+            {changed && (
+              <StatusLabel as="p" tone="warning">
+                {status('changed')}
+              </StatusLabel>
+            )}
             <div className="result-actions">
-              <button disabled={busy} onClick={() => preview(undefined)}>
+              <Button variant="outline" disabled={busy} onClick={() => preview(undefined)}>
                 Modifier la demande
-              </button>
-              <button
+              </Button>
+              <Button
+                variant="default"
                 disabled={disabled || blocked || !!changed || !result}
                 onClick={() => run({ action: 'confirm', ...body, preview: prepared.preview })}
               >
                 Confirmer l’envoi dans Slack
-              </button>
+              </Button>
             </div>
           </>
         ) : (
           <>
             <label>
               Destinataire Slack
-              <select
+              <NativeSelect
+                className="mt-1.5"
                 disabled={busy}
                 value={chosen?.key ?? ''}
                 onChange={(e) => change({ route: e.target.value })}
@@ -514,51 +552,68 @@ export function ReviewRequest({
                     {x.key === 'channel' ? 'Canal du chantier' : x.key.slice(3) + ' · message privé'} · {x.id}
                   </option>
                 ))}
-              </select>
+              </NativeSelect>
             </label>
             <label>
               Message de review
-              <input disabled={busy} value={draft.text} onChange={(e) => change({ text: e.target.value })} />
+              <Input
+                className="mt-1.5"
+                disabled={busy}
+                value={draft.text}
+                onChange={(e) => change({ text: e.target.value })}
+              />
             </label>
             <small>
               Une ligne de 1 200 octets maximum, sans barre oblique ni barre inversée. Écris par exemple «
               avant et après ». Évite les mentions et les liens. Fleet ajoute les deux liens GitHub.
             </small>
-            {quota && <p>Brouillon non sauvegardé sur ce poste.</p>}
+            {quota && (
+              <StatusLabel as="p" tone="warning">
+                Brouillon non sauvegardé sur ce poste.
+              </StatusLabel>
+            )}
             <div className="result-actions">
-              <button
+              <Button
+                variant="default"
                 disabled={disabled || blocked || !result || !chosen || !draft.text.trim()}
                 onClick={() => run({ action: 'preview', ...body })}
               >
                 Relire la demande
-              </button>
+              </Button>
             </div>
           </>
         ))}
       {rows.length > 0 && (
-        <details>
-          <summary>Historique des demandes</summary>
+        <Disclosure summary="Historique des demandes">
           {rows.map((x) => (
-            <details key={x.operation}>
-              <summary>
-                {stamp(x.confirmed)} · {x.proposal.audience.name} · {x.proposal.head.slice(0, 8)} ·{' '}
-                {x.revoked ? 'Suivi retiré · ' : ''}
-                {receiptStatus(x)}
-              </summary>
+            <Disclosure
+              key={x.operation}
+              summary={
+                <>
+                  {stamp(x.confirmed)} · {x.proposal.audience.name} · {x.proposal.head.slice(0, 8)} ·{' '}
+                  {x.revoked ? 'Suivi retiré · ' : ''}
+                  {receiptStatus(x)}
+                </>
+              }
+            >
               <Summary p={x.proposal} />
               <small>
                 {x.channel} {x.ts} · {x.operation}
               </small>
               <p>{x.proposal.scope}</p>
               {(!active || x.id !== last?.id) && follow(x)}
-            </details>
+            </Disclosure>
           ))}
           {more && (
-            <button disabled={blocked} onClick={() => run({ action: 'detail', before: rows.at(-1)?.id })}>
+            <Button
+              variant="outline"
+              disabled={blocked}
+              onClick={() => run({ action: 'detail', before: rows.at(-1)?.id })}
+            >
               Demandes plus anciennes
-            </button>
+            </Button>
           )}
-        </details>
+        </Disclosure>
       )}
     </section>
   );

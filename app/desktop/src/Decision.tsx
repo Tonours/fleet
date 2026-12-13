@@ -1,4 +1,8 @@
 import { useLayoutEffect, useRef, useState } from 'react';
+import { Disclosure } from '#components/disclosure';
+import { StatusLabel } from '#components/status-label';
+import { Button } from '#components/ui/button';
+import { Textarea } from '#components/ui/textarea';
 import { exchange, operationId } from './dialogue';
 import {
   display,
@@ -32,10 +36,9 @@ function Question({ q, answer, change }: { q: Prompt; answer: Answer; change: (a
         </p>
       )}
       {q.comparison && (
-        <details>
-          <summary>Comparer les options</summary>
+        <Disclosure summary="Comparer les options">
           <p>{q.comparison}</p>
-        </details>
+        </Disclosure>
       )}
       {multiple && (
         <p>
@@ -66,11 +69,14 @@ function Question({ q, answer, change }: { q: Prompt; answer: Answer; change: (a
         );
       })}
       {answer.keys.length > 0 && !multiple && (
-        <button onClick={() => change({ ...answer, keys: [] })}>Répondre autrement</button>
+        <Button variant="outline" onClick={() => change({ ...answer, keys: [] })}>
+          Répondre autrement
+        </Button>
       )}
       <label>
         {answer.keys.length || multiple ? 'Précision (facultative)' : 'Ta réponse'}
-        <textarea
+        <Textarea
+          className="mt-1.5"
           maxLength={4096}
           rows={2}
           value={answer.text ?? ''}
@@ -84,12 +90,11 @@ function Question({ q, answer, change }: { q: Prompt; answer: Answer; change: (a
 function Changed({ view, old }: { view: Detail; old?: Draft['previous'] }) {
   return (
     <>
-      <p className="warning" role="status">
+      <StatusLabel as="p" tone="warning" role="status">
         La décision a changé. Vérifie les réponses avant tout nouvel envoi.
-      </p>
+      </StatusLabel>
       {old && (
-        <details>
-          <summary>Voir les changements</summary>
+        <Disclosure summary="Voir les changements">
           {old.questions.map((q, i) => {
             const newer = view.questions.find((v) => v.id === q.id);
             const text = display(q, old.answers[i]);
@@ -116,7 +121,7 @@ function Changed({ view, old }: { view: Detail; old?: Draft['previous'] }) {
               {recommendation(q) && ' · Recommandation · ' + recommendation(q)}
             </p>
           ))}
-        </details>
+        </Disclosure>
       )}
     </>
   );
@@ -152,14 +157,21 @@ function Outcome({ view, open }: { view: Detail; open: (id: string) => void }) {
         );
       })}
       {view.successor ? (
-        <button onClick={() => open(view.successor!)}>Ouvrir la version actuelle</button>
+        <Button variant="default" onClick={() => open(view.successor!)}>
+          Ouvrir la version actuelle
+        </Button>
       ) : (
         view.questions
           .filter((q) => q.status === 'open' && q.canReview !== false)
           .map((q) => (
-            <button key={q.id} onClick={() => open(q.id)}>
+            <Button
+              key={q.id}
+              variant="outline"
+              className="mb-2 flex text-left wrap-anywhere"
+              onClick={() => open(q.id)}
+            >
               Revoir · {q.text}
-            </button>
+            </Button>
           ))
       )}
     </>
@@ -345,21 +357,39 @@ export function Decision({ memory, scope, id, open, close, refresh }: Props) {
             !receipt &&
             (reviewing ? ' · Relecture' : ' · ' + (draft.step + 1) + '/' + count)}
         </strong>
-        <button onClick={close}>{receipt || conflict ? 'Fermer' : 'Plus tard'}</button>
+        <Button variant="ghost" onClick={close}>
+          {receipt || conflict ? 'Fermer' : 'Plus tard'}
+        </Button>
       </div>
-      {scope.disabled && <p className="warning">Hors connexion · Envoi suspendu</p>}
-      {scope.board.paused && <p className="warning">Fleet en pause · Envoi suspendu</p>}
+      {scope.disabled && (
+        <StatusLabel as="p" tone="warning">
+          Hors connexion · Envoi suspendu
+        </StatusLabel>
+      )}
+      {scope.board.paused && (
+        <StatusLabel as="p" tone="warning">
+          Fleet en pause · Envoi suspendu
+        </StatusLabel>
+      )}
       {unsaved && !receipt && (
-        <p className="warning" role="status">
+        <StatusLabel as="p" tone="warning" role="status">
           Brouillon non enregistré. Garde cette fenêtre ouverte. Le brouillon sera perdu en changeant de
           source ou de base, ou si le tableau devient inaccessible.
-        </p>
+        </StatusLabel>
       )}
-      {problem && <p role="status">{problem}</p>}
+      {problem && (
+        <StatusLabel as="p" tone="warning" role="status">
+          {problem}
+        </StatusLabel>
+      )}
       {receipt ? (
         <>
           <Confirmation receipt={receipt} />
-          {next && <button onClick={() => open(next)}>Décision suivante</button>}
+          {next && (
+            <Button variant="default" onClick={() => open(next)}>
+              Décision suivante
+            </Button>
+          )}
         </>
       ) : conflict ? (
         <>
@@ -382,22 +412,23 @@ export function Decision({ memory, scope, id, open, close, refresh }: Props) {
                 <section key={q.id}>
                   <h3>{q.text}</h3>
                   <p>{display(q, draft.answers[i])}</p>
-                  <button
+                  <Button
+                    variant="outline"
                     aria-label={'Modifier la réponse ' + (i + 1)}
                     onClick={() => save({ ...draft, step: i })}
                   >
                     Modifier
-                  </button>
+                  </Button>
                 </section>
               ))}
               <div className="actions">
-                <button
-                  className="primary"
+                <Button
+                  variant="default"
                   aria-disabled={busy || scope.disabled || scope.board.paused || !!problem}
                   onClick={send}
                 >
                   {count === 1 ? 'Envoyer la réponse' : 'Envoyer les ' + count + ' réponses'}
-                </button>
+                </Button>
               </div>
             </>
           ) : (
@@ -416,15 +447,17 @@ export function Decision({ memory, scope, id, open, close, refresh }: Props) {
               />
               <div className="actions">
                 {draft.step > 0 && (
-                  <button onClick={() => save({ ...draft, step: draft.step - 1 })}>Retour</button>
+                  <Button variant="ghost" onClick={() => save({ ...draft, step: draft.step - 1 })}>
+                    Retour
+                  </Button>
                 )}
-                <button
-                  className="primary"
+                <Button
+                  variant="default"
                   disabled={!ready(view.questions[draft.step], draft.answers[draft.step])}
                   onClick={() => save({ ...draft, step: draft.step + 1 })}
                 >
                   {draft.step === count - 1 ? 'Relire' : 'Continuer'}
-                </button>
+                </Button>
               </div>
             </>
           )}
@@ -433,9 +466,9 @@ export function Decision({ memory, scope, id, open, close, refresh }: Props) {
         busy && <p>Lecture en cours…</p>
       )}
       {(problem || operation) && !scope.disabled && (
-        <button disabled={busy} onClick={load}>
+        <Button variant="outline" disabled={busy} onClick={load}>
           {operation ? 'Vérifier l’envoi' : 'Recharger'}
-        </button>
+        </Button>
       )}
     </dialog>
   );

@@ -1,4 +1,10 @@
 import { useLayoutEffect, useRef, useState } from 'react';
+import { Disclosure } from '#components/disclosure';
+import { StatusLabel, type Tone } from '#components/status-label';
+import { Button } from '#components/ui/button';
+import { Input } from '#components/ui/input';
+import { NativeSelect } from '#components/ui/native-select';
+import { Textarea } from '#components/ui/textarea';
 import { ReviewRequest } from './ReviewRequest';
 import { read, useProofReceipts } from './useProofReceipts';
 import { cachePrefix, exchange, operationId, stamp } from './dialogue';
@@ -17,6 +23,12 @@ import {
 } from './proofs';
 
 const label = { passed: 'Réussi', failed: 'Échec', blocked: 'Bloqué', untested: 'À vérifier' };
+const tone: Record<keyof typeof label, Tone> = {
+  passed: 'success',
+  failed: 'destructive',
+  blocked: 'warning',
+  untested: 'muted',
+};
 const by = {
   owner: 'Vérification manuelle',
   implementation: 'Agent de réalisation',
@@ -37,7 +49,7 @@ function Observation({ proof, pair }: { proof: Proof; pair?: Pair }) {
     <>
       <div className="proof-title">
         <h3>{c.title}</h3>
-        <span className={c.result === 'passed' ? 'pass' : 'warning'}>{label[c.result]}</span>
+        <StatusLabel tone={tone[c.result]}>{label[c.result]}</StatusLabel>
       </div>
       <small>
         {by[proof.role]} · {stamp(Date.parse(proof.at))} · {proof.head.slice(0, 8)}
@@ -72,12 +84,11 @@ function Observation({ proof, pair }: { proof: Proof; pair?: Pair }) {
           <strong>À reproduire</strong> · {c.steps}
         </p>
       ) : (
-        <details>
-          <summary>Étapes et référence</summary>
+        <Disclosure summary="Étapes et référence">
           <p>{c.steps}</p>
           {c.data && <p>Données · {c.data}</p>}
           <small>{c.base ? 'Comparaison · ' + c.base : 'Référence de comparaison non renseignée'}</small>
-        </details>
+        </Disclosure>
       )}
     </>
   );
@@ -96,6 +107,7 @@ export function ResultDialog({ scope, pr, close }: { scope: Scope; pr: Pull; clo
   const [notice, notify] = useState('');
   const [quota, warn] = useState(false);
   const [busy, wait] = useState(false);
+  const [asking, ask] = useState(false);
   const modal = useRef<HTMLDialogElement>(null);
   const alive = useRef(false),
     running = useRef(false);
@@ -143,7 +155,7 @@ export function ResultDialog({ scope, pr, close }: { scope: Scope; pr: Pull; clo
   function update(fields: Partial<Check>) {
     change({ ...editor!, check: { ...editor!.check, ...fields } });
   }
-  const ask = (q: Command) => exchange(scope, 'proof', { repo: pr.repo, number: pr.number, epoch, ...q });
+  const send = (q: Command) => exchange(scope, 'proof', { repo: pr.repo, number: pr.number, epoch, ...q });
   async function run(q: Command = { action: 'detail' }) {
     const mutation = ['record', 'correct', 'publish', 'share'].includes(q.action);
     if (scope.disabled || running.current || (mutation && disabled)) return;
@@ -166,7 +178,7 @@ export function ResultDialog({ scope, pr, close }: { scope: Scope; pr: Pull; clo
           }
           q.operation = stored.operation;
         }
-        const res = await ask({ ...q, head: v?.head, seen: v?.seen });
+        const res = await send({ ...q, head: v?.head, seen: v?.seen });
         if (!alive.current) return;
         if (res.state === 'prepared') {
           const proof = v?.current.find((p) => p.id === q.proof);
@@ -213,7 +225,7 @@ export function ResultDialog({ scope, pr, close }: { scope: Scope; pr: Pull; clo
       }
       // A failure from here on concerns the refresh, not the write.
       stored = undefined;
-      const result = await ask({ action: 'detail', before: q.before });
+      const result = await send({ action: 'detail', before: q.before });
       if (!alive.current) return;
       if (result.state !== 'ok') {
         notify([note, message(result.state)].filter(Boolean).join(' · '));
@@ -300,31 +312,36 @@ export function ResultDialog({ scope, pr, close }: { scope: Scope; pr: Pull; clo
         <Observation proof={p} pair={pairs[p.id]} />
         <div className="result-actions">
           {p.images && !pairs[p.id] && (
-            <button disabled={busy || scope.disabled} onClick={() => loadPair(p)}>
+            <Button variant="outline" disabled={busy || scope.disabled} onClick={() => loadPair(p)}>
               Voir les captures
-            </button>
+            </Button>
           )}
           {!past && pairs[p.id] && !p.upload && (
-            <button disabled={disabled} onClick={() => run({ action: 'prepare', proof: p.id })}>
+            <Button
+              variant="outline"
+              disabled={disabled}
+              onClick={() => run({ action: 'prepare', proof: p.id })}
+            >
               Préparer le partage des captures
-            </button>
+            </Button>
           )}
           {p.shared && <small>Captures partagées · {p.shared.slice(0, 8)}</small>}
           {p.interrupted && <p>{message('interrupted')}</p>}
           {p.upload && !p.shared && !p.interrupted && (
-            <button
+            <Button
+              variant="outline"
               disabled={busy || scope.disabled}
               onClick={() => run({ action: 'operation', operation: p.upload })}
             >
               Vérifier le partage
-            </button>
+            </Button>
           )}
           {(!past || p.head !== v?.head) && (
-            <button disabled={disabled} onClick={() => begin('record', p.check)}>
+            <Button variant="outline" disabled={disabled} onClick={() => begin('record', p.check)}>
               {p.check.result === 'blocked' || p.check.result === 'untested'
                 ? 'Compléter'
                 : 'Tester à nouveau'}
-            </button>
+            </Button>
           )}
         </div>
       </section>
@@ -340,6 +357,16 @@ export function ResultDialog({ scope, pr, close }: { scope: Scope; pr: Pull; clo
       c.after?.trim() &&
       (c.kind !== 'ui' ||
         (c.before?.trim() && c.data?.trim() && /^[a-f0-9]{40}$/i.test(c.base ?? '') && files[0] && files[1]));
+  const published = v?.publication?.state === 'verified' && v.publication.head === v.head;
+  // The one action to put forward once no step, release or review panel is open.
+  const next =
+    !v || editor || preview || release || asking
+      ? undefined
+      : !v.current.length
+        ? 'record'
+        : published
+          ? 'review'
+          : 'publish';
   const origin = 'https://github.com/' + pr.repo + '/pull/' + pr.number;
   return (
     <dialog className="decision results" aria-label="Résultat de la PR" ref={modal} onCancel={close}>
@@ -347,7 +374,9 @@ export function ResultDialog({ scope, pr, close }: { scope: Scope; pr: Pull; clo
         <strong>
           {pr.repo} #{pr.number}
         </strong>
-        <button onClick={close}>Fermer</button>
+        <Button variant="ghost" onClick={close}>
+          Fermer
+        </Button>
       </div>
       <h1 tabIndex={-1}>
         {preview
@@ -366,28 +395,45 @@ export function ResultDialog({ scope, pr, close }: { scope: Scope; pr: Pull; clo
         </small>
       )}
       {scope.disabled ? (
-        <p className="warning">Hors connexion · envoi suspendu</p>
+        <StatusLabel as="p" tone="warning">
+          Hors connexion · envoi suspendu
+        </StatusLabel>
       ) : scope.board.paused ? (
-        <p>Fleet en pause</p>
+        <StatusLabel as="p" tone="warning">
+          Fleet en pause
+        </StatusLabel>
       ) : (
-        v?.held && <p>{message(v.held)}</p>
+        v?.held && (
+          <StatusLabel as="p" tone="warning">
+            {message(v.held)}
+          </StatusLabel>
+        )
       )}
       {notice && <p role="status">{notice}</p>}
       {busy && <p role="status">Vérification en cours…</p>}
       {scope.board.desktop.reviewRequest && !editor && !preview && !release && (
-        <ReviewRequest scope={scope} pr={pr} result={v} disabled={disabled} />
+        <ReviewRequest
+          scope={scope}
+          pr={pr}
+          result={v}
+          disabled={disabled}
+          open={asking}
+          show={ask}
+          main={next === 'review'}
+        />
       )}
       {pending.map((entry) => (
         <div key={entry.operation} className="result-actions">
           <span>
             {entry.absent ? 'Sans reçu' : 'Envoi à vérifier'} · {entry.head.slice(0, 8)}
           </span>
-          <button
+          <Button
+            variant="outline"
             disabled={busy || scope.disabled}
             onClick={() => run({ action: 'operation', operation: entry.operation })}
           >
             {entry.absent ? 'Revérifier cette demande' : 'Consulter l’opération'}
-          </button>
+          </Button>
         </div>
       ))}
       {release && (
@@ -398,10 +444,16 @@ export function ResultDialog({ scope, pr, close }: { scope: Scope; pr: Pull; clo
             rien.
           </p>
           <div className="result-actions">
-            <button onClick={() => offer(undefined)}>Attendre</button>
-            <button disabled={disabled || !v} onClick={() => run({ action: 'release', ...release })}>
+            <Button variant="ghost" onClick={() => offer(undefined)}>
+              Attendre
+            </Button>
+            <Button
+              variant="default"
+              disabled={disabled || !v}
+              onClick={() => run({ action: 'release', ...release })}
+            >
               Relire la PR et lever le blocage
-            </button>
+            </Button>
           </div>
         </section>
       )}
@@ -427,10 +479,11 @@ export function ResultDialog({ scope, pr, close }: { scope: Scope; pr: Pull; clo
             </>
           )}
           <div className="result-actions">
-            <button disabled={busy} onClick={() => review(undefined)}>
+            <Button variant="ghost" disabled={busy} onClick={() => review(undefined)}>
               Retour
-            </button>
-            <button
+            </Button>
+            <Button
+              variant="default"
               disabled={disabled}
               onClick={() =>
                 run({
@@ -442,7 +495,7 @@ export function ResultDialog({ scope, pr, close }: { scope: Scope; pr: Pull; clo
               }
             >
               {preview.proof ? 'Partager ces deux captures' : 'Publier sur la PR'}
-            </button>
+            </Button>
           </div>
         </section>
       ) : editor && c ? (
@@ -451,7 +504,8 @@ export function ResultDialog({ scope, pr, close }: { scope: Scope; pr: Pull; clo
             {correcting ? (
               <label>
                 Ce qui doit changer
-                <textarea
+                <Textarea
+                  className="mt-1.5"
                   rows={4}
                   maxLength={1024}
                   value={editor.request}
@@ -462,7 +516,8 @@ export function ResultDialog({ scope, pr, close }: { scope: Scope; pr: Pull; clo
               <>
                 <label>
                   Scénario
-                  <input
+                  <Input
+                    className="mt-1.5"
                     maxLength={120}
                     value={c.title}
                     onChange={(e) => update({ title: e.target.value })}
@@ -470,7 +525,8 @@ export function ResultDialog({ scope, pr, close }: { scope: Scope; pr: Pull; clo
                 </label>
                 <label>
                   Étapes suivies
-                  <textarea
+                  <Textarea
+                    className="mt-1.5"
                     maxLength={1000}
                     value={c.steps}
                     onChange={(e) => update({ steps: e.target.value })}
@@ -478,17 +534,19 @@ export function ResultDialog({ scope, pr, close }: { scope: Scope; pr: Pull; clo
                 </label>
                 <label>
                   Résultat
-                  <select
+                  <NativeSelect
+                    className="mt-1.5"
                     value={c.result}
                     onChange={(e) => update({ result: e.target.value as Check['result'] })}
                   >
                     <option value="passed">Réussi</option>
                     <option value="failed">Échec</option>
-                  </select>
+                  </NativeSelect>
                 </label>
                 <label>
                   Comportement observé
-                  <textarea
+                  <Textarea
+                    className="mt-1.5"
                     rows={3}
                     maxLength={2000}
                     value={c.after ?? ''}
@@ -511,20 +569,33 @@ export function ResultDialog({ scope, pr, close }: { scope: Scope; pr: Pull; clo
                   <>
                     <label>
                       Commit de référence testé
-                      <input value={c.base ?? ''} onChange={(e) => update({ base: e.target.value.trim() })} />
+                      <Input
+                        className="mt-1.5"
+                        value={c.base ?? ''}
+                        onChange={(e) => update({ base: e.target.value.trim() })}
+                      />
                     </label>
                     <label>
                       Données identiques utilisées
-                      <input value={c.data ?? ''} onChange={(e) => update({ data: e.target.value })} />
+                      <Input
+                        className="mt-1.5"
+                        value={c.data ?? ''}
+                        onChange={(e) => update({ data: e.target.value })}
+                      />
                     </label>
                     <label>
                       Comportement avant
-                      <textarea value={c.before ?? ''} onChange={(e) => update({ before: e.target.value })} />
+                      <Textarea
+                        className="mt-1.5"
+                        value={c.before ?? ''}
+                        onChange={(e) => update({ before: e.target.value })}
+                      />
                     </label>
                     {['Avant', 'Après'].map((side, i) => (
                       <label key={side}>
                         {side} · PNG de 300 Kio maximum
-                        <input
+                        <Input
+                          className="mt-1.5"
                           type="file"
                           accept="image/png"
                           onChange={async (e) => {
@@ -545,12 +616,17 @@ export function ResultDialog({ scope, pr, close }: { scope: Scope; pr: Pull; clo
               </>
             )}
           </fieldset>
-          {quota && <p>Le brouillon reste seulement dans cette fenêtre.</p>}
+          {quota && (
+            <StatusLabel as="p" tone="warning">
+              Le brouillon reste seulement dans cette fenêtre.
+            </StatusLabel>
+          )}
           <div className="result-actions">
-            <button disabled={busy} onClick={() => edit(undefined)}>
+            <Button variant="ghost" disabled={busy} onClick={() => edit(undefined)}>
               Plus tard
-            </button>
-            <button
+            </Button>
+            <Button
+              variant="default"
               disabled={disabled || !complete}
               onClick={() =>
                 run(
@@ -575,7 +651,7 @@ export function ResultDialog({ scope, pr, close }: { scope: Scope; pr: Pull; clo
               }
             >
               {correcting ? 'Envoyer à l’agent' : 'Enregistrer mon observation'}
-            </button>
+            </Button>
           </div>
         </section>
       ) : (
@@ -594,43 +670,46 @@ export function ResultDialog({ scope, pr, close }: { scope: Scope; pr: Pull; clo
                 {v.repeat.slice(0, 12).map((s) => (
                   <div key={s.scenario} className="result-actions">
                     <span>{s.title}</span>
-                    <button disabled={disabled} onClick={() => begin('record', s)}>
+                    <Button variant="outline" disabled={disabled} onClick={() => begin('record', s)}>
                       Rejouer ce scénario
-                    </button>
+                    </Button>
                   </div>
                 ))}
                 {v.repeat.length > 12 && <p>D’autres scénarios sont disponibles dans l’historique.</p>}
               </section>
             )}
             <div className="result-actions">
-              <button disabled={disabled} onClick={() => begin('record')}>
+              <Button
+                variant={next === 'record' ? 'default' : 'outline'}
+                disabled={disabled}
+                onClick={() => begin('record')}
+              >
                 Ajouter une vérification
-              </button>
+              </Button>
               {v.canCorrect && (
-                <button disabled={disabled} onClick={() => begin('correct')}>
+                <Button variant="outline" disabled={disabled} onClick={() => begin('correct')}>
                   Demander une correction
-                </button>
+                </Button>
               )}
             </div>
             {!v.canCorrect && (
               <p>Aucun travailleur actif unique. Pour une correction, ouvre un suivi de PR avec Fleet.</p>
             )}
             {!!v.history.length && (
-              <details>
-                <summary>Vérifications précédentes</summary>
+              <Disclosure summary="Vérifications précédentes">
                 {v.history.map((p) => row(p, true))}
                 {v.more && (
-                  <button
+                  <Button
+                    variant="outline"
                     disabled={busy || scope.disabled}
                     onClick={() => run({ action: 'detail', before: v.history.at(-1)!.id })}
                   >
                     Plus anciennes
-                  </button>
+                  </Button>
                 )}
-              </details>
+              </Disclosure>
             )}
-            <details>
-              <summary>Tests et diff</summary>
+            <Disclosure summary="Tests et diff">
               {local && (
                 <p>
                   Dernier relevé de Mes PR · {local.fact} {local.head && '· ' + local.head}
@@ -639,7 +718,7 @@ export function ResultDialog({ scope, pr, close }: { scope: Scope; pr: Pull; clo
               <p>{origin}/checks</p>
               <p>{origin}/files</p>
               <small>Commit {v.head}</small>
-            </details>
+            </Disclosure>
             <section>
               {v.publication && (
                 <p>
@@ -648,27 +727,30 @@ export function ResultDialog({ scope, pr, close }: { scope: Scope; pr: Pull; clo
                 </p>
               )}
               {v.publication?.state === 'unknown' && (
-                <button
+                <Button
+                  variant="outline"
                   disabled={busy || scope.disabled}
                   onClick={() => run({ action: 'operation', operation: v.publication!.operation })}
                 >
                   Vérifier la publication
-                </button>
+                </Button>
               )}
               <div className="result-actions">
-                <button
+                <Button
+                  variant={next === 'publish' ? 'default' : 'outline'}
                   disabled={disabled || !v.current.length || v.publication?.state === 'unknown'}
                   onClick={() => run({ action: 'preview' })}
                 >
                   Préparer la section Vérifications
-                </button>
+                </Button>
                 {v.current.some((p) => p.upload) && (
-                  <button
+                  <Button
+                    variant="outline"
                     disabled={disabled || v.publication?.state === 'unknown'}
                     onClick={() => run({ action: 'preview', textOnly: true })}
                   >
                     Texte seul
-                  </button>
+                  </Button>
                 )}
               </div>
             </section>
@@ -676,9 +758,9 @@ export function ResultDialog({ scope, pr, close }: { scope: Scope; pr: Pull; clo
         )
       )}
       {!preview && !editor && (
-        <button disabled={busy || scope.disabled} onClick={() => run()}>
+        <Button variant="outline" disabled={busy || scope.disabled} onClick={() => run()}>
           Recharger le résultat
-        </button>
+        </Button>
       )}
     </dialog>
   );

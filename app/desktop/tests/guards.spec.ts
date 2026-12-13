@@ -1,7 +1,7 @@
 import { test, expect, type Page } from '@playwright/test';
-import { faint, filled, invitation, journal, open, result, talk, tour } from './rig';
+import { attention, faint, filled, invitation, journal, open, result, talk, tour, unmarked } from './rig';
 
-// Frozen before the design system. `test.fail` marks a finding still to fix.
+// Rules that hold on every surface.
 
 const sizes = [
   [360, 640],
@@ -39,7 +39,6 @@ test('T1 · every dialog stays centred', { tag: '@flow' }, async ({ page }) => {
 });
 
 test('T2 · the read button keeps its word on one line', { tag: '@flow' }, async ({ page }) => {
-  test.fail(true, 'F02');
   await page.setViewportSize({ width: 360, height: 640 });
   await open(page, undefined, true, true);
   const lines = await page.getByRole('button', { name: 'Lu', exact: true }).evaluate((button) => {
@@ -51,23 +50,56 @@ test('T2 · the read button keeps its word on one line', { tag: '@flow' }, async
 });
 
 test('T3 · one filled action at most, always the expected one', { tag: '@flow' }, async ({ page }) => {
-  test.fail(true, 'F01');
   test.setTimeout(60000);
   await tour(page, async (name, main) => {
     expect.soft(await filled(page), name).toEqual(main ? [main] : []);
   });
 });
 
-test('T4 · fields and secondary actions show a 3:1 outline', { tag: '@flow' }, async ({ page }) => {
-  test.fail(true, 'F15');
-  test.setTimeout(60000);
-  for (const colorScheme of ['light', 'dark'] as const) {
-    await page.emulateMedia({ colorScheme });
-    await tour(page, async (name) => expect.soft(await faint(page), colorScheme + ' · ' + name).toEqual([]));
-    await page.unrouteAll();
-    await page.goto('about:blank');
-  }
+test('T3 · talking or retrying leads when there is nothing to answer', { tag: '@flow' }, async ({ page }) => {
+  const { state, refresh } = await open(page, undefined, true);
+  expect(await filled(page)).toEqual(['En parler']);
+  state.offline = true;
+  await refresh();
+  expect(await filled(page)).toEqual(['En parler']);
+  await page.getByLabel('Source Fleet').selectOption('macbook-work');
+  await expect(page.getByRole('button', { name: 'Réessayer' })).toBeVisible();
+  expect(await filled(page)).toEqual(['Réessayer']);
 });
+
+for (const colorScheme of ['light', 'dark'] as const)
+  test(
+    `T4 · fields and secondary actions show a 3:1 outline, ${colorScheme}`,
+    { tag: '@flow' },
+    async ({ page }) => {
+      test.setTimeout(60000);
+      await page.emulateMedia({ colorScheme });
+      await tour(page, async (name) => expect.soft(await faint(page), name).toEqual([]));
+    },
+  );
+
+for (const colorScheme of ['light', 'dark'] as const)
+  test(
+    `T9 · focus is neutral and orange marks a pending choice, ${colorScheme}`,
+    { tag: '@flow' },
+    async ({ page }) => {
+      test.setTimeout(60000);
+      await page.emulateMedia({ colorScheme });
+      await tour(page, async (name) => {
+        // A first key press puts the page in keyboard mode, so scripted focus shows its outline.
+        await page.keyboard.press('Tab');
+        expect.soft(await unmarked(page), name).toEqual([]);
+        const orange = await attention(page);
+        expect
+          .soft(
+            orange.filter((text) => !text.startsWith('À décider')),
+            name,
+          )
+          .toEqual([]);
+        if (name === 'Fil') expect(orange.length).toBeGreaterThan(0);
+      });
+    },
+  );
 
 test.describe('T5 · three forms submit on purpose', { tag: '@flow' }, () => {
   test('watch activation', async ({ page }) => {

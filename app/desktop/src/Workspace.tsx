@@ -1,5 +1,9 @@
+import { Search } from 'lucide-react';
 import { useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
+import { StatusLabel } from '#components/status-label';
+import { Button } from '#components/ui/button';
+import { Input } from '#components/ui/input';
 import { dateLabel } from './board';
 import { type Cursor, type Scope, type Space, shortcuts, spaces } from './desktop';
 import { Decision } from './Decision';
@@ -59,6 +63,7 @@ export function Workspace(props: Props) {
     if (!d.proofs) openResult(undefined);
   }, [d.proofs]);
   const [cleaned, clear] = useState(0);
+  const [planning, plan] = useState(false);
   const pending = d.decisions ? pendingId(props) : undefined;
   useLayoutEffect(() => {
     if (!d.decisions) decide(undefined);
@@ -157,9 +162,9 @@ export function Workspace(props: Props) {
         items[next]?.focus();
       } else if (key === '/') {
         const button =
-          item?.closest('details')?.querySelector<HTMLButtonElement>('.inline') ??
+          item?.closest('details')?.querySelector<HTMLButtonElement>('[data-action=discuss]') ??
           (space === 'feed' && !item
-            ? main.current?.querySelector<HTMLButtonElement>('.priority .discuss')
+            ? main.current?.querySelector<HTMLButtonElement>('[data-part=priority] [data-action=discuss]')
             : null);
         if (button) button.click();
         else go('talk');
@@ -177,40 +182,46 @@ export function Workspace(props: Props) {
           <>
             <nav aria-label="Espaces">
               {(Object.keys(spaces) as Space[]).map((id) => (
-                <button key={id} aria-current={space === id ? 'page' : undefined} onClick={() => go(id)}>
+                <Button
+                  key={id}
+                  variant="ghost"
+                  className="rounded-none px-1 min-[851px]:px-1.5 aria-[current]:text-foreground aria-[current]:shadow-[inset_0_-2px_var(--foreground)]"
+                  aria-current={space === id ? 'page' : undefined}
+                  onClick={() => go(id)}
+                >
                   {spaces[id]}
-                </button>
+                </Button>
               ))}
             </nav>
-            <button
-              className="search"
+            <Button
+              variant="ghost"
+              size="icon"
               aria-label="Rechercher"
               onClick={() => {
                 setQuery('');
                 setDialog('search');
               }}
             >
-              <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
-                <circle cx="8" cy="8" r="5.5" />
-                <path d="M12 12l5 5" />
-              </svg>
-            </button>
-            <button aria-label="Raccourcis" onClick={() => setDialog('help')}>
+              <Search className="size-4" />
+            </Button>
+            <Button variant="ghost" size="icon" aria-label="Raccourcis" onClick={() => setDialog('help')}>
               ?
-            </button>
+            </Button>
           </>,
           nav,
         )}
       {notice && (
         <p role="status">
-          Journal réinitialisé · La continuité de lecture est interrompue.
-          <button onClick={() => setNotice(false)}>Compris</button>
+          Journal réinitialisé · La continuité de lecture est interrompue.{' '}
+          <Button variant="outline" onClick={() => setNotice(false)}>
+            Compris
+          </Button>
         </p>
       )}
       {stale.map((s) => (
-        <p key={s.name} className="stale">
+        <StatusLabel as="p" tone="warning" key={s.name} className="mb-4">
           {s.name} à vérifier · {s.readAt ? 'Dernier succès ' + dateLabel(s.readAt) : 'Aucune lecture datée'}
-        </p>
+        </StatusLabel>
       ))}
       {result && d.proofs && <ResultDialog scope={props} pr={result} close={() => openResult(undefined)} />}
       {decision && d.decisions && (
@@ -227,9 +238,9 @@ export function Workspace(props: Props) {
       <section hidden={space !== 'feed'} aria-label="Fil">
         {d.dialogue && summary}
         {pending && !decision && (
-          <button className="inline" onClick={() => decide(pending)}>
+          <Button variant="outline" className="my-2" onClick={() => decide(pending)}>
             Vérifier l’envoi des réponses
-          </button>
+          </Button>
         )}
         <Feed
           decide={decide}
@@ -242,7 +253,7 @@ export function Workspace(props: Props) {
         {d.dialogue && archive}
       </section>
       <section hidden={space !== 'talk'} aria-label="Avec Fleet">
-        <button className="inline" onClick={back}>
+        <Button variant="ghost" className="my-2 -ml-2.5" onClick={back}>
           ←{' '}
           {
             {
@@ -253,7 +264,7 @@ export function Workspace(props: Props) {
               talk: 'Retour à Avec Fleet',
             }[origin]
           }
-        </button>
+        </Button>
         <h1>{(d.dialogue ? subject?.label : mission?.name) || subject?.label || 'Avec Fleet'}</h1>
         {d.decisions &&
           mission &&
@@ -263,12 +274,23 @@ export function Workspace(props: Props) {
                 q.actionable && q.id && (q.members ?? [q.id]).some((id) => mission.decisions.includes(id)),
             )
             .map((q) => (
-              <button key={q.id} className="inline" onClick={() => decide(q.id)}>
+              <Button
+                key={q.id}
+                variant="outline"
+                className="my-1 flex text-left wrap-anywhere"
+                onClick={() => decide(q.id)}
+              >
                 Répondre · {q.text}
-              </button>
+              </Button>
             ))}
         {d.planning && space === 'talk' && (
-          <Planning inspect={inspect} key={cleaned} scope={props} decide={d.decisions ? decide : undefined} />
+          <Planning
+            inspect={inspect}
+            key={cleaned}
+            scope={props}
+            decide={d.decisions ? decide : undefined}
+            opened={plan}
+          />
         )}
         {d.dialogue ? (
           space === 'talk' && (
@@ -277,6 +299,7 @@ export function Workspace(props: Props) {
               key={subject?.saved ?? subject?.id ?? 'global'}
               scope={props}
               subject={subject}
+              main={!(d.planning && planning)}
               open={(topic) => go('talk', topic)}
               clearDecisions={() => {
                 props.drafts.clear();
@@ -301,9 +324,9 @@ export function Workspace(props: Props) {
           <>
             <h2>Missions</h2>
             {d.missions.map((m) => (
-              <button data-item className="line" key={m.id} onClick={() => discuss(m.id, m.name)}>
+              <Button data-item variant="ghost" size="row" key={m.id} onClick={() => discuss(m.id, m.name)}>
                 {m.name}
-              </button>
+              </Button>
             ))}
           </>
         )}
@@ -324,7 +347,9 @@ export function Workspace(props: Props) {
       >
         <div className="subject">
           <h1>{dialog === 'help' ? 'Raccourcis' : 'Rechercher'}</h1>
-          <button onClick={() => setDialog(undefined)}>Fermer</button>
+          <Button variant="ghost" onClick={() => setDialog(undefined)}>
+            Fermer
+          </Button>
         </div>
         {dialog === 'help' ? (
           <div className="guide">
@@ -338,8 +363,9 @@ export function Workspace(props: Props) {
         ) : (
           dialog === 'search' && (
             <>
-              <input
+              <Input
                 type="search"
+                className="mt-2 mb-3"
                 value={query}
                 aria-label="Rechercher une mission"
                 placeholder="Projet, mission ou espace"
@@ -348,16 +374,17 @@ export function Workspace(props: Props) {
               {(Object.keys(spaces) as Space[])
                 .filter((s) => spaces[s].toLowerCase().includes(query.toLowerCase()))
                 .map((s) => (
-                  <button
+                  <Button
                     key={s}
-                    className="line"
+                    variant="ghost"
+                    size="row"
                     onClick={() => {
                       setDialog(undefined);
                       go(s);
                     }}
                   >
                     {spaces[s]}
-                  </button>
+                  </Button>
                 ))}
               {d.missions
                 .filter((m) =>
@@ -367,8 +394,9 @@ export function Workspace(props: Props) {
                     .includes(query.toLowerCase()),
                 )
                 .map((m) => (
-                  <button
-                    className="line"
+                  <Button
+                    variant="ghost"
+                    size="row"
                     key={m.id}
                     onClick={() => {
                       setDialog(undefined);
@@ -376,7 +404,7 @@ export function Workspace(props: Props) {
                     }}
                   >
                     {m.name}
-                  </button>
+                  </Button>
                 ))}
             </>
           )

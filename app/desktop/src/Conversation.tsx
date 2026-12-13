@@ -1,4 +1,8 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { Disclosure } from '#components/disclosure';
+import { StatusLabel } from '#components/status-label';
+import { Button } from '#components/ui/button';
+import { Input } from '#components/ui/input';
 import {
   cachePrefix,
   clearDrafts,
@@ -19,6 +23,8 @@ type Props = {
   clearDecisions: () => void;
   scope: Scope;
   subject?: Subject;
+  /** Sending is the main action of the space while the missions panel stays closed. */
+  main: boolean;
   open: (topic?: Subject) => void;
 };
 
@@ -40,17 +46,17 @@ function WatchLine({
     <article>
       <div className="subject">
         <h3>{item.label}</h3>
-        <button disabled={busy} onClick={stop}>
+        <Button variant="outline" disabled={busy} onClick={stop}>
           Arrêter le suivi
-        </button>
+        </Button>
       </div>
-      <p className={broken ? 'warning' : ''}>
+      <StatusLabel as="p" tone={broken ? 'warning' : undefined}>
         {broken
           ? 'Suivi à vérifier'
           : item.state === 'complete'
             ? 'Mission terminée'
             : 'Je vérifie la fin de la mission et je la signale ici.'}
-      </p>
+      </StatusLabel>
       <p>
         Dernière vérification <time>{stamp(item.checked)}</time>
         {broken && (
@@ -108,15 +114,29 @@ function Tracking({
     });
   }
   if (!global && !page.root && !watches.length) return null;
+  const doubtful =
+    watches.some((w) => w.state === 'missing' || w.state === 'failed') ||
+    (global && page.reviews?.some((w) => ['unavailable', 'stalled', 'unknown'].includes(w.phase)));
   return (
-    <details data-part="tracking" className="tracking">
-      <summary>
-        {global ? 'Ce que je suis pour toi' : watches.length ? 'Suivi de la mission' : 'Suivre cette mission'}
-        {(watches.some((w) => w.state === 'missing' || w.state === 'failed') ||
-          (global && page.reviews?.some((w) => ['unavailable', 'stalled', 'unknown'].includes(w.phase)))) && (
-          <span className="warning"> · Suivi à vérifier</span>
-        )}
-      </summary>
+    <Disclosure
+      data-part="tracking"
+      className="tracking"
+      summary={
+        <>
+          {global
+            ? 'Ce que je suis pour toi'
+            : watches.length
+              ? 'Suivi de la mission'
+              : 'Suivre cette mission'}
+          {doubtful && (
+            <>
+              {' '}
+              <StatusLabel tone="warning">· Suivi à vérifier</StatusLabel>
+            </>
+          )}
+        </>
+      }
+    >
       {watches.map((item) => (
         <WatchLine
           key={item.conversation}
@@ -161,15 +181,21 @@ function Tracking({
             <>
               <label>
                 Échéance locale
-                <input name="deadline" type="datetime-local" required />
+                <Input className="mt-1" name="deadline" type="datetime-local" required />
               </label>
               <label>
                 Source de l’échéance
-                <input name="source" placeholder="Ticket ou décision produit" required maxLength={100} />
+                <Input
+                  className="mt-1"
+                  name="source"
+                  placeholder="Ticket ou décision produit"
+                  required
+                  maxLength={100}
+                />
               </label>
               <label>
                 Action utile en cas de blocage
-                <input name="action" required maxLength={100} />
+                <Input className="mt-1" name="action" required maxLength={100} />
               </label>
               <p>
                 {page.quiet
@@ -178,16 +204,16 @@ function Tracking({
               </p>
             </>
           )}
-          <button type="submit" className="inline" disabled={disabled}>
+          <Button type="submit" variant="outline" disabled={disabled}>
             Activer le suivi
-          </button>
+          </Button>
         </form>
       )}
-    </details>
+    </Disclosure>
   );
 }
 
-export function Conversation({ inspect, scope, subject, open, clearDecisions }: Props) {
+export function Conversation({ inspect, scope, subject, main, open, clearDecisions }: Props) {
   const epoch = scope.board.desktop.feed.cursor.epoch;
   const prefix = cachePrefix(scope);
   const [page, setPage] = useState<Page & { loadedBefore?: number }>();
@@ -404,25 +430,36 @@ export function Conversation({ inspect, scope, subject, open, clearDecisions }: 
   return (
     <div className="conversation">
       {error && (
-        <p role="alert">
-          {error} <button onClick={() => reload((v) => v + 1)}>Recharger</button>
-        </p>
+        <StatusLabel as="p" tone="warning" role="alert">
+          {error}{' '}
+          <Button variant="outline" onClick={() => reload((v) => v + 1)}>
+            Recharger
+          </Button>
+        </StatusLabel>
       )}
-      {storageIssue && <p role="alert">Stockage local indisponible. Le brouillon ne sera pas conservé.</p>}
+      {storageIssue && (
+        <StatusLabel as="p" tone="warning" role="alert">
+          Stockage local indisponible. Le brouillon ne sera pas conservé.
+        </StatusLabel>
+      )}
       {!page && !error && (
         <p>{disabled ? 'Dialogue indisponible pour le moment.' : 'Lecture de la conversation…'}</p>
       )}
       {page && (
         <>
           {subject && (
-            <button className="inline" onClick={() => open()}>
+            <Button variant="link" className="mr-3 px-0" onClick={() => open()}>
               Conversation générale
-            </button>
+            </Button>
           )}
           {page.parent && (
-            <button className="inline" onClick={() => history(page.parent!, 'Conversation du coordinateur')}>
+            <Button
+              variant="link"
+              className="mr-3 px-0"
+              onClick={() => history(page.parent!, 'Conversation du coordinateur')}
+            >
               Conversation du coordinateur
-            </button>
+            </Button>
           )}
           <Tracking
             inspect={inspect}
@@ -432,17 +469,22 @@ export function Conversation({ inspect, scope, subject, open, clearDecisions }: 
             change={change}
           />
           {page.more && (
-            <button
-              className="inline"
+            <Button
+              variant="link"
+              className="px-0"
               aria-disabled={paging}
               onClick={() => {
                 if (!paging) setBefore((v) => [...v, page.turns[0].seq]);
               }}
             >
               Messages précédents
-            </button>
+            </Button>
           )}
-          {feedback && <p role="alert">{feedback}</p>}
+          {feedback && (
+            <StatusLabel as="p" tone="warning" role="alert">
+              {feedback}
+            </StatusLabel>
+          )}
           <div
             data-part="transcript"
             className="transcript"
@@ -473,7 +515,9 @@ export function Conversation({ inspect, scope, subject, open, clearDecisions }: 
             ))}
           </div>
           {before.length > 0 ? (
-            <button onClick={() => setBefore((v) => v.slice(0, -1))}>Messages suivants</button>
+            <Button variant="outline" onClick={() => setBefore((v) => v.slice(0, -1))}>
+              Messages suivants
+            </Button>
           ) : paging ? null : (
             <>
               <form
@@ -503,20 +547,23 @@ export function Conversation({ inspect, scope, subject, open, clearDecisions }: 
                       ? 'Conseil uniquement · Aucun travail lancé'
                       : 'Dialogue indisponible · Configure un profil Claude ou Pi pour le coordinateur.'}
                   </small>
-                  <button
+                  <Button
                     type="submit"
-                    className="primary"
+                    variant={main ? 'default' : 'outline'}
                     disabled={disabled || uncertain || waiting || !page.available || !draft.trim()}
                   >
                     Envoyer
-                  </button>
+                  </Button>
                 </div>
               </form>
               {uncertain && (
-                <p role="alert">
-                  Envoi à vérifier. Aucun renvoi automatique.
-                  <button onClick={() => reload((v) => v + 1)}>Vérifier l’envoi</button>
-                  <button
+                <StatusLabel as="p" tone="warning" role="alert">
+                  Envoi à vérifier. Aucun renvoi automatique.{' '}
+                  <Button variant="outline" onClick={() => reload((v) => v + 1)}>
+                    Vérifier l’envoi
+                  </Button>{' '}
+                  <Button
+                    variant="outline"
                     disabled={disabled || !notRecorded}
                     onClick={() => {
                       localStorage.removeItem(prefix + page.id + ':pending');
@@ -524,24 +571,38 @@ export function Conversation({ inspect, scope, subject, open, clearDecisions }: 
                     }}
                   >
                     Reprendre le brouillon
-                  </button>
-                </p>
+                  </Button>
+                </StatusLabel>
               )}
             </>
           )}
           {!subject && (
             <>
-              <details>
-                <summary>Historique des missions</summary>
+              <Disclosure summary="Historique des missions">
                 {!page.index.length && <p>Aucune conversation de mission.</p>}
                 {page.index.map((item) => (
-                  <button key={item.id} className="line" onClick={() => history(item.id, item.label)}>
+                  <Button
+                    key={item.id}
+                    variant="ghost"
+                    size="row"
+                    onClick={() => history(item.id, item.label)}
+                  >
                     {item.label}
-                  </button>
+                  </Button>
                 ))}
-                {offset > 0 && <button onClick={() => setOffset((n) => n - 20)}>Précédentes</button>}
-                {page.moreIndex && <button onClick={() => setOffset((n) => n + 20)}>Suivantes</button>}
-                <button
+                {offset > 0 && (
+                  <Button variant="ghost" onClick={() => setOffset((n) => n - 20)}>
+                    Précédentes
+                  </Button>
+                )}
+                {page.moreIndex && (
+                  <Button variant="ghost" onClick={() => setOffset((n) => n + 20)}>
+                    Suivantes
+                  </Button>
+                )}
+                <Button
+                  variant="outline"
+                  className="mt-2"
                   disabled={busy}
                   onClick={() => {
                     clearDecisions();
@@ -550,8 +611,8 @@ export function Conversation({ inspect, scope, subject, open, clearDecisions }: 
                   }}
                 >
                   Effacer les brouillons de ce poste pour cette instance
-                </button>
-              </details>
+                </Button>
+              </Disclosure>
             </>
           )}
         </>

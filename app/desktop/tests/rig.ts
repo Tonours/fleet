@@ -351,3 +351,50 @@ export function faint(page: Page) {
       });
   });
 }
+
+/** Controls of the top surface that take keyboard focus without an outline in the text colour. */
+export function unmarked(page: Page) {
+  return page.evaluate(() => {
+    const dialogs = document.querySelectorAll('dialog[open], [role=dialog], [role=alertdialog]');
+    const surface = dialogs[dialogs.length - 1] ?? document.body;
+    const ink = getComputedStyle(document.body).color;
+    const before = document.activeElement as HTMLElement;
+    const top = document.querySelector('main')!.scrollTop;
+    const bare = [...surface.querySelectorAll<HTMLElement>('button, input, textarea, select, summary, main')]
+      .filter((el) => el.checkVisibility() && !el.matches(':disabled'))
+      .filter((el) => {
+        el.focus({ preventScroll: true });
+        // A composer draws the outline around its field, not on it.
+        return ![el, el.parentElement!].some((box) => {
+          const { outlineStyle, outlineWidth, outlineColor } = getComputedStyle(box);
+          return outlineStyle === 'solid' && parseFloat(outlineWidth) >= 1 && outlineColor === ink;
+        });
+      })
+      .map((el) => el.getAttribute('aria-label') || el.textContent || el.tagName);
+    before.focus({ preventScroll: true });
+    document.querySelector('main')!.scrollTop = top;
+    return bare;
+  });
+}
+
+/** Text of the visible elements drawn with the attention colour. */
+export function attention(page: Page) {
+  return page.evaluate(() => {
+    const probe = document.body.appendChild(document.createElement('i'));
+    probe.style.color = 'var(--attention)';
+    const orange = getComputedStyle(probe).color;
+    probe.remove();
+    return [...document.querySelectorAll('body *')]
+      .filter((el) => el.checkVisibility() && !el.closest('svg'))
+      .filter((el) => {
+        const s = getComputedStyle(el);
+        return (
+          s.color === orange ||
+          s.backgroundColor === orange ||
+          (s.borderTopColor === orange && s.borderTopWidth !== '0px') ||
+          (s.outlineColor === orange && s.outlineStyle !== 'none')
+        );
+      })
+      .map((el) => el.textContent ?? '');
+  });
+}

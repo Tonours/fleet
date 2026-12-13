@@ -1,5 +1,8 @@
 import { useEffect, useRef, useState, type RefObject } from 'react';
 import { flushSync } from 'react-dom';
+import { Disclosure } from '#components/disclosure';
+import { StatusLabel } from '#components/status-label';
+import { Button } from '#components/ui/button';
 import { exchange, stamp, type Return } from './dialogue';
 import type { Scope, Space, Cursor } from './desktop';
 
@@ -90,7 +93,7 @@ export function useReturn(
           const el = main.current;
           const anchor = el?.querySelector<HTMLElement>('[aria-label="Fil"]:not([hidden]) > [data-anchor]');
           const y = anchor?.getBoundingClientRect().top;
-          if (el?.querySelector('.welcome button:focus')) el.focus({ preventScroll: true });
+          if (el?.querySelector('[data-part=return] button:focus')) el.focus({ preventScroll: true });
           flushSync(() => {
             setPreview(done);
             setProblem(false);
@@ -114,7 +117,11 @@ export function useReturn(
         acknowledge();
     }
     function click(e: Event) {
-      if (e.target instanceof HTMLElement && !e.target.closest('.recaps,dialog,.return-error')) acknowledge();
+      if (
+        e.target instanceof Element &&
+        !e.target.closest('[data-part=recaps],[data-part=return-error],dialog')
+      )
+        acknowledge();
     }
     if (!enabled) return;
     el?.addEventListener('click', click, true);
@@ -130,28 +137,30 @@ export function useReturn(
   });
 
   const summary = problem ? (
-    <p role="status" className="return-error">
-      Reprise à vérifier. <button onClick={() => again((n) => n + 1)}>Recharger</button>
-    </p>
+    <StatusLabel as="p" tone="warning" role="status" data-part="return-error">
+      Reprise à vérifier.{' '}
+      <Button variant="outline" onClick={() => again((n) => n + 1)}>
+        Recharger
+      </Button>
+    </StatusLabel>
   ) : (
     preview?.summary && (
       <div data-part="return" className="welcome">
         <p>{preview.summary}</p>
-        <button disabled={!enabled || scope.board.paused} onClick={acknowledge}>
+        <Button variant="outline" disabled={!enabled || scope.board.paused} onClick={acknowledge}>
           Lu
-        </button>
+        </Button>
       </div>
     )
   );
   const archive = preview?.archive.length ? (
-    <details data-part="recaps" className="recaps">
-      <summary>Reprises précédentes</summary>
+    <Disclosure data-part="recaps" summary="Reprises précédentes">
       {preview.archive.map((item, i) => (
         <p key={i}>
           <time>{stamp(item.at)}</time> · {item.text}
         </p>
       ))}
-    </details>
+    </Disclosure>
   ) : null;
   return { summary, archive };
 }

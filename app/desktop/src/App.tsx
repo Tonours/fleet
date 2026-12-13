@@ -1,4 +1,8 @@
+import { RefreshCw } from 'lucide-react';
 import { useMemo } from 'react';
+import { StatusLabel } from '#components/status-label';
+import { Button } from '#components/ui/button';
+import { NativeSelect } from '#components/ui/native-select';
 import type { Draft } from './decisions';
 import { Workspace } from './Workspace';
 import logo from '../src-tauri/icons/icon.png';
@@ -30,12 +34,16 @@ function Board({ board, disconnected }: { board: Snapshot; disconnected: boolean
   const reviews = board.prs?.requests?.length;
   return (
     <>
-      {stale.length > 0 && <p className="warning">{`Données à actualiser · ${stale.join(', ')}`}</p>}
+      {stale.length > 0 && (
+        <StatusLabel as="p" tone="warning" className="mb-5">
+          {`Données à actualiser · ${stale.join(', ')}`}
+        </StatusLabel>
+      )}
       {priority ? (
         <section className="priority">
-          <p>
-            <i />À examiner · {priority.label}
-          </p>
+          <StatusLabel as="p" tone="attention">
+            À examiner · {priority.label}
+          </StatusLabel>
           <h1>{priority.text}</h1>
           {attention > 1 && (
             <p>
@@ -106,35 +114,29 @@ export default function App() {
         </div>
         <div id="spaces" />
         <div className="connection">
-          <select
+          <NativeSelect
+            className="w-auto"
             aria-label="Source Fleet"
             value={target}
             onChange={(event) => setTarget(event.currentTarget.value as Target)}
           >
             <option value="local">Ce poste</option>
             <option value="macbook-work">macbook-work</option>
-          </select>
-          <button aria-label="Actualiser" title="Actualiser" aria-disabled={loading} onClick={retry}>
-            <svg
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.7"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              aria-hidden="true"
-            >
-              <path d="M20 5v6h-6M20 11a8 8 0 1 0-1.6 6" />
-            </svg>
-          </button>
+          </NativeSelect>
+          <Button
+            variant="ghost"
+            size="icon"
+            aria-label="Actualiser"
+            title="Actualiser"
+            aria-disabled={loading}
+            onClick={retry}
+          >
+            <RefreshCw className="size-4" />
+          </Button>
         </div>
       </header>
       <div className="status" data-part="status">
-        <span
-          role="status"
-          data-tone={error || board?.paused ? 'warning' : undefined}
-          className={error || board?.paused ? 'warning' : undefined}
-        >
+        <StatusLabel role="status" tone={error || board?.paused ? 'warning' : undefined}>
           {error
             ? failures[error]
             : board?.paused
@@ -144,7 +146,7 @@ export default function App() {
                   ? 'Connecté'
                   : 'Lecture seule'
                 : 'Connexion…'}
-        </span>
+        </StatusLabel>
         {board && !board.desktop && <span>Aperçu limité</span>}
         {board && (
           <time
@@ -170,12 +172,12 @@ export default function App() {
           <Board board={board} disconnected={!!error} />
         ) : (
           error && (
-            <section className="empty">
+            <section data-part="empty" className="empty">
               <h1>{target === 'local' ? 'Ce poste' : 'macbook-work'}</h1>
               <p>{guidance(error, target)}</p>
-              <button aria-disabled={loading} onClick={retry}>
+              <Button variant="default" className="mt-4.5" aria-disabled={loading} onClick={retry}>
                 Réessayer
-              </button>
+              </Button>
             </section>
           )
         )}

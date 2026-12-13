@@ -1,4 +1,10 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { Disclosure } from '#components/disclosure';
+import { StatusLabel } from '#components/status-label';
+import { Button } from '#components/ui/button';
+import { Input } from '#components/ui/input';
+import { NativeSelect } from '#components/ui/native-select';
+import { Textarea } from '#components/ui/textarea';
 import { cachePrefix, exchange, operationId } from './dialogue';
 import { dateLabel } from './board';
 import type { Scope } from './desktop';
@@ -47,15 +53,14 @@ function Proposal({ plan: p }: { plan: Plan }) {
               </div>
             ))}
           </dl>
-          <details>
-            <summary>Plan complet</summary>
+          <Disclosure summary="Plan complet">
             <p>{c.detail}</p>
             <small>
               {p.repo} · {p.branch} · {p.destination ?? 'Coordination Fleet'}
               <br />
               Empreinte · {p.fingerprint}
             </small>
-          </details>
+          </Disclosure>
           <small>
             Plan préparé sans inspection du dépôt.
             {p.approved && ' Validé par le propriétaire le ' + when(p.approved) + '.'}
@@ -78,9 +83,9 @@ function Work({ view, decide, inspect }: { view: View; decide?: Decide } & Inspe
         <div className="line" key={w.thread}>
           <strong>{label(w.role)}</strong> {w.label} · {w.state ? label(w.state) : 'Historique incomplet'}
           {w.decision && decide && (
-            <button className="inline" onClick={() => decide(w.decision!)}>
+            <Button variant="outline" onClick={() => decide(w.decision!)}>
               Décider
-            </button>
+            </Button>
           )}
         </div>
       ))}
@@ -92,14 +97,14 @@ function Work({ view, decide, inspect }: { view: View; decide?: Decide } & Inspe
       {prs.size > 0 && <h3>PR liées</h3>}
       {[...prs.values()].map((pr) => (
         <p key={pr.url}>
-          #{pr.number} · {pr.state} · {pr.url}
+          #{pr.number} · {pr.state} · {pr.url}{' '}
           {inspect && /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+$/.test(pr.url) && (
-            <button
-              className="result-link"
+            <Button
+              variant="outline"
               onClick={() => inspect({ repo: pr.url.split('/').slice(3, 5).join('/'), number: pr.number })}
             >
               Voir le résultat
-            </button>
+            </Button>
           )}
         </p>
       ))}
@@ -127,7 +132,12 @@ function IdeaPreview({ idea, team }: { idea: Idea; team?: Team }) {
   );
 }
 
-export function Planning({ scope, decide, inspect }: { scope: Scope; decide?: Decide } & Inspect) {
+export function Planning({
+  scope,
+  decide,
+  inspect,
+  opened,
+}: { scope: Scope; decide?: Decide; opened: (open: boolean) => void } & Inspect) {
   const prefix = cachePrefix(scope) + 'mission:';
   const epoch = scope.board.desktop.feed.cursor.epoch;
   const receipt = prefix + 'pending';
@@ -155,6 +165,11 @@ export function Planning({ scope, decide, inspect }: { scope: Scope; decide?: De
       alive.current = false;
     };
   }, []);
+  const closed = mode === 'closed';
+  useLayoutEffect(() => {
+    opened(!closed);
+    return () => opened(false);
+  }, [closed]);
   const m = view?.mission;
   const ticket = view?.ticket;
   const p = view?.plan;
@@ -305,41 +320,53 @@ export function Planning({ scope, decide, inspect }: { scope: Scope; decide?: De
     }
   }, [mode, view, pending, changing, abandon, problem, busy, scope.disabled]);
   const receiptId = pending && ('ticket' in pending ? pending.ticket : pending.plan).operation;
+  // Authorizing comes first: until then the plan actions stay secondary.
+  const rest = m?.delivery === 'observed' && view?.go ? 'outline' : 'default';
   const ended = ticket && ['done', 'stopped', 'stopping', 'failed', 'skipped'].includes(ticket.state);
   return (
     <section className="planning" aria-label="Missions Linear">
-      <button
-        className="inline"
-        disabled={mode === 'closed' && busy}
-        aria-expanded={mode !== 'closed'}
-        onClick={() => (mode === 'closed' ? list() : show('closed'))}
+      <Button
+        variant="outline"
+        className="mt-2.5"
+        disabled={closed && busy}
+        aria-expanded={!closed}
+        onClick={() => (closed ? list() : show('closed'))}
       >
-        {mode === 'closed' ? 'Confier ou retrouver une mission' : 'Fermer les missions'}
-      </button>
-      {mode !== 'closed' && (
+        {closed ? 'Confier ou retrouver une mission' : 'Fermer les missions'}
+      </Button>
+      {!closed && (
         <>
-          {problem && <p role="alert">{problem}</p>}
+          {problem && (
+            <StatusLabel as="p" tone="warning" role="alert">
+              {problem}
+            </StatusLabel>
+          )}
           {busy && <small role="status">Lecture en cours…</small>}
           {pending && (
             <div className="actions">
               <strong>Opération à vérifier</strong>
-              <button
+              <Button
+                variant="outline"
                 disabled={disabled}
                 onClick={() => send({ ticket: { epoch, action: 'operation', operation: receiptId } })}
               >
                 Vérifier le résultat
-              </button>
+              </Button>
               {absent && (
-                <button disabled={disabled || scope.board.paused} onClick={() => send(pending)}>
+                <Button
+                  variant="outline"
+                  disabled={disabled || scope.board.paused}
+                  onClick={() => send(pending)}
+                >
                   Réessayer la même opération
-                </button>
+                </Button>
               )}
             </div>
           )}
           {mode !== 'list' && (
-            <button disabled={disabled} onClick={list}>
+            <Button variant="ghost" className="mt-2.5" disabled={disabled} onClick={list}>
               ← Toutes les missions
-            </button>
+            </Button>
           )}
           {mode === 'list' && (
             <>
@@ -355,23 +382,34 @@ export function Planning({ scope, decide, inspect }: { scope: Scope; decide?: De
               >
                 <label>
                   Lien ou identifiant Linear
-                  <input placeholder="ENG-42" value={ref} onChange={(e) => enter(e.target.value)} />
+                  <Input
+                    className="mt-1"
+                    placeholder="ENG-42"
+                    value={ref}
+                    onChange={(e) => enter(e.target.value)}
+                  />
                 </label>
-                <button type="submit" className="primary" disabled={blocked || !ref.trim()}>
+                <Button type="submit" variant="default" disabled={blocked || !ref.trim()}>
                   Retrouver le ticket
-                </button>
-                <button
-                  type="button"
+                </Button>
+                <Button
+                  variant="outline"
                   disabled={disabled}
                   onClick={() => send({ ticket: { epoch, action: 'teams' } })}
                 >
                   Partir d’une idée
-                </button>
+                </Button>
               </form>
               {view?.missions?.map((entry) => (
-                <button className="line" key={entry.id} disabled={disabled} onClick={() => detail(entry.id)}>
+                <Button
+                  variant="ghost"
+                  size="row"
+                  key={entry.id}
+                  disabled={disabled}
+                  onClick={() => detail(entry.id)}
+                >
                   {entry.identifier ?? 'Création à vérifier'} · {entry.title ?? 'Voir la mission'}
-                </button>
+                </Button>
               ))}
               {view?.missions?.length === 100 && (
                 <small>100 missions les plus récentes. Recherche les autres par leur identifiant.</small>
@@ -382,7 +420,8 @@ export function Planning({ scope, decide, inspect }: { scope: Scope; decide?: De
             <>
               <label>
                 Équipe et projet
-                <select
+                <NativeSelect
+                  className="mt-1"
                   value={selected?.token ?? ''}
                   onChange={(e) => save({ ...idea, team: e.target.value })}
                 >
@@ -392,12 +431,13 @@ export function Planning({ scope, decide, inspect }: { scope: Scope; decide?: De
                       {t.key} · {t.project} · {t.state}
                     </option>
                   ))}
-                </select>
+                </NativeSelect>
               </label>
               {keys.map((k) => (
                 <label key={k}>
                   {fields[k]}
-                  <textarea
+                  <Textarea
+                    className="mt-1"
                     rows={k === 'title' ? 1 : 2}
                     value={idea[k]}
                     onChange={(e) => save({ ...idea, [k]: e.target.value })}
@@ -413,15 +453,19 @@ export function Planning({ scope, decide, inspect }: { scope: Scope; decide?: De
                 </label>
               ))}
               <small>Titre limité à 240 octets, autres champs à 4 096 octets chacun.</small>
-              {unsaved && <p role="alert">Brouillon en mémoire uniquement. Reste dans cet espace.</p>}
+              {unsaved && (
+                <StatusLabel as="p" tone="warning" role="alert">
+                  Brouillon en mémoire uniquement. Reste dans cet espace.
+                </StatusLabel>
+              )}
               <div className="actions">
-                <button
-                  className="primary"
+                <Button
+                  variant="default"
                   disabled={!selected || !keys.every((k) => valid(idea[k], k === 'title' ? 240 : 4096))}
                   onClick={() => show('preview')}
                 >
                   Relire le ticket
-                </button>
+                </Button>
               </div>
             </>
           )}
@@ -429,18 +473,18 @@ export function Planning({ scope, decide, inspect }: { scope: Scope; decide?: De
             <>
               <IdeaPreview idea={idea} team={selected} />
               <div className="actions">
-                <button onClick={() => show('idea')} disabled={busy}>
+                <Button variant="ghost" onClick={() => show('idea')} disabled={busy}>
                   Annuler
-                </button>
-                <button
-                  className="primary"
+                </Button>
+                <Button
+                  variant="default"
                   disabled={blocked}
                   onClick={() =>
                     send({ ticket: { epoch, action: 'create', operation: operationId(), idea } })
                   }
                 >
                   Créer le ticket
-                </button>
+                </Button>
               </div>
             </>
           )}
@@ -458,7 +502,11 @@ export function Planning({ scope, decide, inspect }: { scope: Scope; decide?: De
                   <small>
                     {ticket.url} · {dateLabel(ticket.updated, scope.board.at)}
                   </small>
-                  {ticket.stale && <p className="warning">Données du ticket à actualiser.</p>}
+                  {ticket.stale && (
+                    <StatusLabel as="p" tone="warning">
+                      Données du ticket à actualiser.
+                    </StatusLabel>
+                  )}
                   {ticket.note && <p>{ticket.note}</p>}
                 </>
               )}
@@ -468,7 +516,9 @@ export function Planning({ scope, decide, inspect }: { scope: Scope; decide?: De
                 </p>
               )}
               {!ticket && m.delivery === 'observed' && !m.abandoned && (
-                <p className="warning">{problems.unsupported}</p>
+                <StatusLabel as="p" tone="warning">
+                  {problems.unsupported}
+                </StatusLabel>
               )}
               {m.delivery !== 'observed' && (
                 <>
@@ -489,19 +539,21 @@ export function Planning({ scope, decide, inspect }: { scope: Scope; decide?: De
                 </>
               )}
               <div className="actions">
-                <button disabled={disabled} onClick={() => detail(m.id)}>
+                <Button variant="outline" disabled={disabled} onClick={() => detail(m.id)}>
                   Recharger la mission
-                </button>
-                <button
+                </Button>
+                <Button
+                  variant="outline"
                   disabled={blocked}
                   onClick={() =>
                     send({ ticket: { epoch, id: m.id, action: 'check', operation: operationId() } })
                   }
                 >
                   Vérifier dans Linear
-                </button>
+                </Button>
                 {m.delivery === 'notFound' && m.creation && !ticket && !m.abandoned && (
-                  <button
+                  <Button
+                    variant="outline"
                     disabled={blocked}
                     onClick={() =>
                       send({
@@ -517,7 +569,7 @@ export function Planning({ scope, decide, inspect }: { scope: Scope; decide?: De
                     }
                   >
                     Réessayer avec le même identifiant
-                  </button>
+                  </Button>
                 )}
               </div>
               {!m.managed && <p>Mission déjà engagée · suivi en lecture seule.</p>}
@@ -530,12 +582,13 @@ export function Planning({ scope, decide, inspect }: { scope: Scope; decide?: De
                       <p>{view.go.text}</p>
                       <small>Empreinte de la demande · {view.go.seen.slice(0, 12)}</small>
                       <div className="actions">
-                        <button
+                        <Button
+                          variant="default"
                           disabled={blocked || m.paused}
                           onClick={() => action('authorize', view.go?.seen)}
                         >
                           Autoriser la prise en charge Linear
-                        </button>
+                        </Button>
                       </div>
                       <small>Le développement attendra la validation du plan.</small>
                     </>
@@ -547,9 +600,9 @@ export function Planning({ scope, decide, inspect }: { scope: Scope; decide?: De
                         p.ticketRevision !== ticket.revision ||
                         p.start !== ticket.starts + 1) && (
                         <div className="actions">
-                          <button className="primary" disabled={blocked} onClick={() => action('propose')}>
+                          <Button variant={rest} disabled={blocked} onClick={() => action('propose')}>
                             Préparer le plan
-                          </button>
+                          </Button>
                         </div>
                       )}
                       {p &&
@@ -560,58 +613,63 @@ export function Planning({ scope, decide, inspect }: { scope: Scope; decide?: De
                           <>
                             <label>
                               Changements demandés
-                              <textarea rows={3} value={feedback} onChange={(e) => comment(e.target.value)} />
+                              <Textarea
+                                className="mt-1"
+                                rows={3}
+                                value={feedback}
+                                onChange={(e) => comment(e.target.value)}
+                              />
                             </label>
                             <div className="actions">
-                              <button disabled={busy} onClick={() => change(false)}>
+                              <Button variant="ghost" disabled={busy} onClick={() => change(false)}>
                                 Annuler
-                              </button>
-                              <button
-                                className="primary"
+                              </Button>
+                              <Button
+                                variant={rest}
                                 disabled={blocked || !valid(feedback, 4096)}
                                 onClick={() => action('modify', feedback)}
                               >
                                 Demander une nouvelle version
-                              </button>
+                              </Button>
                             </div>
                           </>
                         ) : (
                           <div className="actions">
                             {p.state === 'ready' && (
-                              <button
-                                className="primary"
-                                disabled={blocked}
-                                onClick={() => action('approve')}
-                              >
+                              <Button variant={rest} disabled={blocked} onClick={() => action('approve')}>
                                 Valider le plan · version {p.revision}
-                              </button>
+                              </Button>
                             )}
-                            <button disabled={blocked} onClick={() => change(true)}>
+                            <Button variant="outline" disabled={blocked} onClick={() => change(true)}>
                               Modifier
-                            </button>
+                            </Button>
                           </div>
                         ))}
                     </>
                   )}
                   <div className="actions">
                     {ticket && m.delivery === 'observed' && (
-                      <button disabled={blocked} onClick={() => action(m.paused ? 'resume' : 'pause')}>
+                      <Button
+                        variant="outline"
+                        disabled={blocked}
+                        onClick={() => action(m.paused ? 'resume' : 'pause')}
+                      >
                         {m.paused ? 'Reprendre la mission' : 'Mettre la mission en pause'}
-                      </button>
+                      </Button>
                     )}
                     {abandon ? (
                       <>
-                        <button disabled={busy} onClick={() => confirmAbandon(false)}>
+                        <Button variant="ghost" disabled={busy} onClick={() => confirmAbandon(false)}>
                           Annuler
-                        </button>
-                        <button disabled={blocked} onClick={() => action('abandon')}>
+                        </Button>
+                        <Button variant="destructive" disabled={blocked} onClick={() => action('abandon')}>
                           Confirmer l’abandon
-                        </button>
+                        </Button>
                       </>
                     ) : (
-                      <button disabled={blocked} onClick={() => confirmAbandon(true)}>
+                      <Button variant="ghost" disabled={blocked} onClick={() => confirmAbandon(true)}>
                         Abandonner
-                      </button>
+                      </Button>
                     )}
                   </div>
                   <small>
@@ -623,17 +681,20 @@ export function Planning({ scope, decide, inspect }: { scope: Scope; decide?: De
               )}
               <Work view={view} decide={decide} inspect={inspect} />
               {!!view.history?.length && (
-                <details>
-                  <summary>Versions précédentes</summary>
+                <Disclosure summary="Versions précédentes">
                   {view.history.map((old) => (
                     <Proposal key={old.revision} plan={old} />
                   ))}
                   {view.history.at(-1)!.revision > 1 && (
-                    <button disabled={disabled} onClick={() => detail(m.id, view.history!.at(-1)!.revision)}>
+                    <Button
+                      variant="outline"
+                      disabled={disabled}
+                      onClick={() => detail(m.id, view.history!.at(-1)!.revision)}
+                    >
                       Versions plus anciennes
-                    </button>
+                    </Button>
                   )}
-                </details>
+                </Disclosure>
               )}
             </>
           )}

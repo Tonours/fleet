@@ -22,6 +22,8 @@ The window uses React and TypeScript. Vite compiles the TSX and embeds the resul
 
 The adopted direction for the interface is a Fleet design system on Tailwind CSS v4 and shadcn/ui with Base UI. [ADR 0046](adr/0046-fleet-desktop-owns-a-tailwind-and-shadcn-design-system.md) records the choice and its rules. Colour tokens and layer order live in `app/desktop/src/style.css`. Sizes use `rem`. Screens not migrated yet keep the older rules in `src/legacy.css`, one layer below the utilities.
 
+Each space or dialog step has at most one filled button: its main action. A red filled button only confirms something destructive. Orange marks a choice that waits for you. Warnings, failures and successes carry an icon and words as well as a colour. Keyboard focus uses the text colour. Components live in `src/components/`. `npm run build` writes the licences of the bundled packages to `dist/licenses.md`.
+
 From the repo root, start with the synthetic demo.
 
 ```sh

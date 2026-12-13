@@ -187,25 +187,42 @@ pub(super) fn approve(db: &Storage, op: &str, revision: &str) -> CallResult<Valu
     let targets = proposal["targets"].as_array().ok_or_else(invalid)?;
     for target in targets {
         let thread = target.as_str().ok_or_else(invalid)?;
-        if current.get(thread).is_none() {
-            deliveries[thread] = json!("unavailable");
+        deliveries[thread] = if current.get(thread).is_some() {
+            json!("queued")
+        } else {
+            json!("unavailable")
+        };
+    }
+    for target in targets {
+        let thread = target.as_str().ok_or_else(invalid)?;
+        if deliveries[thread] != "queued" {
             continue;
         }
         let generation = crate::ids::ulid(now_ms());
         let id = super::super::routing::source_id("owner", thread, &generation);
         let ask = format!("a{}", sha256_hex(&format!("{id}:{thread}")));
         let role = if thread == record.root {
-            "Coordinate this work with the listed workers. Each receives this instruction directly."
+            "Coordinate this work with the available workers."
         } else {
             "Coordinate with the mission lead."
         };
+        let text = format!(
+            "{role} Lead: {}. Coordination queue: {deliveries}. No additional authorization for external actions.\n{instruction}",
+            record.root
+        );
         db.record_steer_in(&SourceEvent {
-            id,source:"owner".into(),key:thread.into(),generation,
-            text:format!("{role} Lead: {}. Targets: {}. No additional authorization for external actions.\n{instruction}",record.root,proposal["targets"]),
-            mode:"auto".into(),state:"done".into(),policy_version:1,created_at:iso_string(now_ms()),decision:Some("owner steer".into()),
+            id,
+            source: "owner".into(),
+            key: thread.into(),
+            generation,
+            text,
+            mode: "auto".into(),
+            state: "done".into(),
+            policy_version: 1,
+            created_at: iso_string(now_ms()),
+            decision: Some("owner steer".into()),
         })?;
         check(db.ask(&ask)?.is_some())?;
-        deliveries[thread] = json!("queued");
     }
     db.coordinate(op, &deliveries.to_string())?;
     response(db, op)

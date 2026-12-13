@@ -880,6 +880,14 @@ mod advice_tests {
         let result = approve(version).unwrap().0;
         assert_eq!(result["deliveries"]["root"], "queued");
         assert_eq!(result["deliveries"]["child"], "unavailable");
+        let text: String = raw
+            .query_row(
+                "SELECT text FROM source_events WHERE source='owner' AND source_key='root'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert!(text.contains(&result["deliveries"].to_string()), "{text}");
         assert_eq!(count(), 1);
         assert_eq!(approve(version).unwrap().0, result);
         assert_eq!(count(), 1);

@@ -1,6 +1,8 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import { Disclosure } from '#components/disclosure';
 import { StatusLabel, type Tone } from '#components/status-label';
+import { CopyButton } from '#components/copy-button';
+import { AlertDialog } from '#components/ui/alert-dialog';
 import { Button } from '#components/ui/button';
 import { Dialog } from '#components/ui/dialog';
 import { Input } from '#components/ui/input';
@@ -372,7 +374,7 @@ export function ResultDialog({
   useLayoutEffect(() => {
     if (body.current) body.current.scrollTop = 0;
     title.current?.focus({ preventScroll: true });
-  }, [!!preview, !!editor, !!release]);
+  }, [!!preview, !!editor, !!release, asking]);
 
   function row(p: Proof, past = false) {
     return (
@@ -436,7 +438,9 @@ export function ResultDialog({
           ? 'review'
           : 'publish';
   const origin = 'https://github.com/' + pr.repo + '/pull/' + pr.number;
-  const home = !editor && !preview;
+  // The checks and the request are two views. Without proofs only the request is left.
+  const requesting = !editor && !preview && !release && reviewRequest && (asking || !proofs);
+  const home = !editor && !preview && !requesting;
   const repeat = !!v?.repeat?.length && (
     <section data-part="repeat" className={entry}>
       <h3>À rejouer sur cette révision</h3>
@@ -451,7 +455,7 @@ export function ResultDialog({
       {v.repeat.length > 12 && <p>D’autres scénarios sont disponibles dans l’historique.</p>}
     </section>
   );
-  const reload = proofs && (home || !live) && (
+  const reload = proofs && (home || requesting || !live) && (
     <Button variant="outline" className="mr-auto" disabled={busy || scope.disabled} onClick={() => run()}>
       Recharger le résultat
     </Button>
@@ -461,20 +465,33 @@ export function ResultDialog({
       <Button variant="ghost" disabled={busy} onClick={() => review(undefined)}>
         Retour
       </Button>
-      <Button
-        variant="default"
-        disabled={disabled}
-        onClick={() =>
-          run({
-            action: preview.proof ? 'share' : 'publish',
-            proof: preview.proof?.id,
-            preview: preview.preview,
-            textOnly: preview.textOnly,
-          })
-        }
-      >
-        {preview.proof ? 'Partager ces deux captures' : 'Publier sur la PR'}
-      </Button>
+      {preview.proof ? (
+        <AlertDialog
+          variant="default"
+          trigger={
+            <Button variant="default" disabled={disabled}>
+              Partager ces deux captures
+            </Button>
+          }
+          title={`Partager les captures dans ${pr.repo} ?`}
+          action="Partager les captures"
+          disabled={disabled}
+          confirm={() => void run({ action: 'share', proof: preview.proof!.id, preview: preview.preview })}
+        >
+          <p>
+            {visibility(preview.visibility)}. Les images entrent dans l’historique Git du dépôt et pourront y
+            rester après suppression de la branche.
+          </p>
+        </AlertDialog>
+      ) : (
+        <Button
+          variant="default"
+          disabled={disabled}
+          onClick={() => run({ action: 'publish', preview: preview.preview, textOnly: preview.textOnly })}
+        >
+          Publier sur la PR
+        </Button>
+      )}
     </>
   ) : editor && c ? (
     <>
@@ -509,6 +526,12 @@ export function ResultDialog({
         {correcting ? 'Envoyer à l’agent' : 'Enregistrer mon observation'}
       </Button>
     </>
+  ) : requesting ? (
+    proofs && (
+      <Button variant="ghost" onClick={() => ask(false)}>
+        Retour au résultat
+      </Button>
+    )
   ) : (
     shown && (
       <>
@@ -548,7 +571,7 @@ export function ResultDialog({
                 ? correcting
                   ? 'Demander une correction'
                   : 'Vérification manuelle'
-                : !proofs
+                : requesting || !proofs
                   ? 'Demande de review'
                   : // Delivered by a mission: only a successful reading tells.
                     shown
@@ -601,25 +624,10 @@ export function ResultDialog({
         </p>
       )}
       {busy && <p role="status">Vérification en cours…</p>}
-      {proofs && home && (shown || standing) && (
+      {proofs && (home || requesting) && (shown || standing) && (
         <p data-part="tally" className="my-2 text-sm font-medium text-foreground">
           {shown ? tally(shown) : 'Bilan inconnu'}
         </p>
-      )}
-      {/* Nothing is proven on this revision: what to replay comes before anything else. */}
-      {home && shown && !shown.current.length && repeat}
-      {reviewRequest && home && !release && (
-        <ReviewRequest
-          scope={scope}
-          pr={pr}
-          offer={proofs ? standing && offers[standing] : 'none'}
-          result={live}
-          disabled={disabled}
-          open={asking}
-          show={ask}
-          main={next === 'review'}
-          published={published}
-        />
       )}
       {proofs &&
         pending.map((entry) => (
@@ -636,6 +644,21 @@ export function ResultDialog({
             </Button>
           </div>
         ))}
+      {/* Nothing is proven on this revision: what to replay comes before anything else. */}
+      {home && shown && !shown.current.length && repeat}
+      {reviewRequest && !release && (home || requesting) && (
+        <ReviewRequest
+          scope={scope}
+          pr={pr}
+          offer={proofs ? standing && offers[standing] : 'none'}
+          result={live}
+          disabled={disabled}
+          open={asking}
+          show={ask}
+          main={next === 'review'}
+          published={published}
+        />
+      )}
       {release && (
         <section className={entry}>
           <h3>Publication non retrouvée</h3>
@@ -803,6 +826,7 @@ export function ResultDialog({
           )}
         </>
       ) : (
+        home &&
         shown &&
         v && (
           <>
@@ -869,8 +893,10 @@ export function ResultDialog({
                   Dernier relevé de Mes PR · {local.fact} {local.head && '· ' + local.head}
                 </p>
               )}
-              <p>{origin}/checks</p>
-              <p>{origin}/files</p>
+              <div className={actions}>
+                <CopyButton value={origin + '/checks'} label="Copier le lien des contrôles" />
+                <CopyButton value={origin + '/files'} label="Copier le lien du diff" />
+              </div>
               <small>Commit {v.head}</small>
             </Disclosure>
           </>

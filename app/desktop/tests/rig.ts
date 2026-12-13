@@ -152,6 +152,10 @@ export async function invitation(page: Page) {
   return { ...rig, panel, send: panel.getByText('Confirmer l’envoi dans Slack') };
 }
 
+/** Answer yes to the open question. `name` is the label of its button. */
+export const confirm = (page: Page, name: string) =>
+  page.getByRole('alertdialog').getByRole('button', { name, exact: true }).click();
+
 /** Every request sent to the private daemon methods, in order. */
 export function journal(chat: ReturnType<typeof dialogue>) {
   const calls: Parameters<typeof chat.handle>[0][] = [];
@@ -276,12 +280,14 @@ export async function tour(page: Page, visit: Visit) {
   await dialog.getByText('Relire la demande').click();
   await visit('Review · relecture', 'Confirmer l’envoi dans Slack');
   await dialog.getByText('Confirmer l’envoi dans Slack').click();
+  await visit('Review · confirmation', 'Envoyer la demande');
+  await confirm(page, 'Envoyer la demande');
   await expect(dialog.getByText('Retirer le suivi')).toBeVisible();
   await visit('Review · livrée', null);
   rig.chat.proofs.push();
   await dialog.getByText('Recharger le résultat').click();
   await expect(dialog.getByText(/Aucun scénario vérifié/)).toBeVisible();
-  await dialog.getByText('Masquer la demande').click();
+  await dialog.getByText('Retour au résultat').click();
   await visit('Résultat · révision sans preuve', 'Ajouter une vérification');
   rig.chat.proofs.flags.offline = true;
   await page.keyboard.press('Escape');

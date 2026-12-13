@@ -1,5 +1,17 @@
 import { test, expect, type Page } from '@playwright/test';
-import { attention, faint, filled, invitation, journal, open, result, talk, tour, unmarked } from './rig';
+import {
+  confirm,
+  attention,
+  faint,
+  filled,
+  invitation,
+  journal,
+  open,
+  result,
+  talk,
+  tour,
+  unmarked,
+} from './rig';
 
 // Rules that hold on every surface.
 
@@ -219,6 +231,7 @@ test('T7 · an unconfirmed request keeps its receipt key', { tag: '@flow' }, asy
   const { send, panel, peer } = await invitation(page);
   peer.sending.lost = true;
   await send.click();
+  await confirm(page, 'Envoyer la demande');
   await expect(panel.getByRole('status')).toContainText('Réponse perdue');
   expect(
     await page.evaluate(() => Object.keys(localStorage).filter((key) => key.endsWith(':pending'))),
@@ -228,7 +241,9 @@ test('T7 · an unconfirmed request keeps its receipt key', { tag: '@flow' }, asy
 test('T6 · two clicks in one frame confirm a review once', { tag: '@flow' }, async ({ page }) => {
   const { send, panel, peer, chat } = await invitation(page);
   const calls = journal(chat);
-  await send.evaluate((button: HTMLElement) => {
+  await send.click();
+  const yes = page.getByRole('alertdialog').getByRole('button', { name: 'Envoyer la demande' });
+  await yes.evaluate((button: HTMLElement) => {
     button.click();
     button.click();
   });
@@ -241,6 +256,7 @@ test('T6 · a settled review leaves the receipt of another view', { tag: '@flow'
   const { send, panel, holdRequest } = await invitation(page);
   const held = holdRequest('review');
   await send.click();
+  await confirm(page, 'Envoyer la demande');
   await expect.poll(held.waiting).toBe(true);
   const key = 'fleet:dialogue:local:demo:review:atelier/portail#42:pending';
   const newer = JSON.stringify({ operation: 'newer', edit: 'next' });

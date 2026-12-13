@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import type { Reading } from '../src/desktop';
-import { invitation, journal, open, result } from './rig';
+import { confirm, invitation, journal, open, result } from './rig';
 
 const prefix = 'fleet:dialogue:local:demo:review:atelier/portail#42:';
 const receipt = { operation: 'lost-1', edit: 'edit-1' };
@@ -128,7 +128,7 @@ for (const detail of ['unlinked', 'ambiguous', 'unavailable'])
         await expect(panel.locator('strong')).toContainText('Message livré');
       }
       await panel.getByText('Retirer le suivi').click();
-      await panel.getByText('Confirmer le retrait').click();
+      await confirm(page, 'Confirmer le retrait');
       await expect(panel.getByRole('status')).toContainText('Suivi retiré');
       expect(calls.filter((q) => q.review?.action === 'revoke')).toHaveLength(1);
       expect(calls.filter((q) => q.review?.action === 'confirm')).toHaveLength(0);
@@ -143,14 +143,18 @@ for (const detail of ['unlinked', 'unavailable'])
       const { dialog, panel, send, peer } = await invitation(page);
       peer.sending.unknown = true;
       await send.click();
+      await confirm(page, 'Envoyer la demande');
       await panel.getByLabel(/Horodatage Slack/).fill('1234567890.1');
       peer.flags.detail = detail;
       await dialog.getByText('Recharger le résultat').click();
-      await expect(dialog.getByText('Ajouter une vérification')).toHaveCount(detail === 'unlinked' ? 0 : 1);
+      const state = dialog.getByText(
+        detail === 'unlinked' ? /aucune mission/ : /Dernière lecture du résultat/,
+      );
+      await expect(state).toBeVisible();
       await expect(panel.getByLabel(/Horodatage Slack/)).toHaveValue('1234567890.1');
       peer.flags.detail = 'ok';
       await dialog.getByText('Recharger le résultat').click();
-      await expect(dialog.getByText('Ajouter une vérification')).toBeEnabled();
+      await expect(state).toHaveCount(0);
       await expect(panel.getByLabel(/Horodatage Slack/)).toHaveValue('1234567890.1');
     },
   );
@@ -178,7 +182,7 @@ for (const outage of ['unavailable', 'changed', 'transport'])
       await expect(panel.getByText('Relire la demande')).toBeDisabled();
 
       // Folding it ends the exception, and nothing is left to open.
-      await dialog.getByText('Masquer la demande').click();
+      await dialog.getByText('Retour au résultat').click();
       await expect(panel).toHaveCount(0);
       await expect(dialog.getByText(/Demander une review|Consulter la demande existante/)).toHaveCount(0);
       expect(calls.filter((q) => q.review && q.review.action !== 'detail')).toEqual([]);
@@ -222,7 +226,7 @@ test(
     await dialog.getByText('Recharger le résultat').click();
     await expect(dialog.getByText(/Dernière lecture du résultat/)).toBeVisible();
     await expect(panel.getByText('Relire la demande')).toBeDisabled();
-    await dialog.getByText('Masquer la demande').click();
+    await dialog.getByText('Retour au résultat').click();
     await dialog.getByText('Consulter la demande existante').click();
     await expect(panel.getByText('Historique des demandes')).toBeVisible();
     await expect(panel.getByText('Relire la demande')).toHaveCount(0);
@@ -321,7 +325,7 @@ test(
     await expect(consult).toHaveCount(1);
     await consult.click();
     await panel.getByText('Retirer le suivi').click();
-    await panel.getByText('Confirmer le retrait').click();
+    await confirm(page, 'Confirmer le retrait');
     await expect(panel.getByRole('status')).toContainText('Suivi retiré');
     expect(calls.filter((q) => q.review?.action === 'revoke')).toHaveLength(1);
     // Once withdrawn, the request leaves the list and focus stays in the space.
@@ -344,6 +348,7 @@ test('T29 E3 · an uncertain delivery outlives its receipt', { tag: '@flow' }, a
   await panel.getByText('Relire la demande').click();
   peer.sending.unknown = true;
   await panel.getByText('Confirmer l’envoi dans Slack').click();
+  await confirm(page, 'Envoyer la demande');
   await expect(panel.getByText('Vérifier dans Slack')).toBeEnabled();
   expect(await keys(page)).toContain(prefix + 'known');
   expect(await keys(page)).not.toContain(prefix + 'pending');
@@ -356,7 +361,7 @@ test('T29 E3 · an uncertain delivery outlives its receipt', { tag: '@flow' }, a
   await panel.getByText('Vérifier dans Slack').click();
   await expect(panel.getByText('Vérifier dans Slack')).toBeEnabled();
   await panel.getByText('Retirer le suivi').click();
-  await panel.getByText('Confirmer le retrait').click();
+  await confirm(page, 'Confirmer le retrait');
   await expect(panel.getByRole('status')).toContainText('Suivi retiré');
   expect(peer.sending.posts).toBe(1);
   quiet();
@@ -409,7 +414,7 @@ test('T29 E6 · losing the proofs keeps the dialog on the request', { tag: '@flo
   const ts = panel.getByLabel(/Horodatage Slack/);
   await ts.fill('1234567890.1');
   await panel.getByText('Retirer le suivi').click();
-  await panel.getByText('Confirmer le retrait').click();
+  await confirm(page, 'Confirmer le retrait');
   await expect(panel.getByRole('status')).toContainText('Suivi retiré');
   await expect(panel.getByText('Relire la demande')).toHaveCount(0);
   expect(calls.filter((q) => q.proof)).toHaveLength(before);
@@ -566,6 +571,7 @@ for (const [name, history] of [
     peer.sending.unknown = true;
     peer.sending.uncertain = history;
     await panel.getByText('Confirmer l’envoi dans Slack').click();
+    await confirm(page, 'Envoyer la demande');
     await expect(panel.locator('strong')).toContainText('Envoi à vérifier');
     await expect(panel.getByText('Consulter le reçu')).toBeEnabled();
     expect(await keys(page)).toContain(prefix + 'pending');
@@ -610,6 +616,7 @@ for (const full of [false, true])
       };
       if (full) await saturate(page);
       await panel.getByText('Confirmer l’envoi dans Slack').click();
+      await confirm(page, 'Envoyer la demande');
       await expect(panel.locator('strong')).toContainText('Envoi à vérifier');
       await page.keyboard.press('Escape');
       await expect(dialog).toHaveCount(0);
@@ -637,7 +644,7 @@ test(
     await expect(consult).toHaveCount(1);
     await consult.click();
     await panel.getByText('Retirer le suivi').click();
-    await panel.getByText('Confirmer le retrait').click();
+    await confirm(page, 'Confirmer le retrait');
     await expect(panel.getByRole('status')).toContainText('Suivi retiré');
     expect(calls.filter((q) => q.conversation)).toEqual([]);
     expect(calls.filter((q) => q.review?.action === 'revoke')).toHaveLength(1);
@@ -647,10 +654,11 @@ test(
 test('T29 · the mark follows the last request', { tag: '@flow' }, async ({ page }) => {
   const { dialog, panel, send } = await invitation(page);
   await send.click();
+  await confirm(page, 'Envoyer la demande');
   await expect(panel.getByText('Retirer le suivi')).toBeEnabled();
   expect(await keys(page)).toContain(prefix + 'known');
   await panel.getByText('Retirer le suivi').click();
-  await panel.getByText('Confirmer le retrait').click();
+  await confirm(page, 'Confirmer le retrait');
   await expect(panel.getByRole('status')).toContainText('Suivi retiré');
   await expect(dialog.getByText('Vérification en cours…')).toHaveCount(0);
   expect(await keys(page)).not.toContain(prefix + 'known');

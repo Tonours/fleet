@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Disclosure } from '#components/disclosure';
 import { StatusLabel } from '#components/status-label';
+import { CopyButton } from '#components/copy-button';
 import { Button } from '#components/ui/button';
 import { dateLabel } from './board';
 import type { Pull, ReviewResult } from './proofs';
@@ -39,8 +40,7 @@ const phases: Record<string, string> = {
   starting: 'Préparation de la reprise du travail.',
   working: 'Traitement des retours et reprise des vérifications.',
   paused: 'Actions suspendues. Vérifie la mission et le périmètre autorisé.',
-  decision:
-    'Une décision produit reste ouverte. Consulte le Fil ou la demande de review. Si le Fil ne permet pas de répondre, vérifie la question avec fleet context --question.',
+  decision: 'Une décision produit reste ouverte. Consulte le Fil ou la demande de review.',
   changed: 'Nouvelle lecture nécessaire avant de poursuivre.',
   mergeability: 'GitHub n’a pas encore confirmé l’absence de conflit.',
   conflicting: 'Un conflit de fusion reste à résoudre sur la PR.',
@@ -84,35 +84,55 @@ export function Followup({
   at,
   inspect,
   consult,
+  inside,
+  inspected,
 }: {
   watch: ReviewWatch;
   /** The snapshot the dates are read against. */
   at: string;
   inspect?: ReviewResult;
   consult?: ReviewResult;
+  /** Shown in the dialog of this PR, which already names it. */
+  inside?: boolean;
+  /** The link to the feedback stands next to this block. */
+  inspected?: boolean;
 }) {
   // Without proofs the request itself stays reachable.
   const show = inspect ?? consult;
   const running = !w.stopped && !['disabled', 'waiting'].includes(w.phase);
+  const link = w.detail?.startsWith('https://') ? w.detail : undefined;
   return (
-    <article data-part="followup" className="followup">
-      <b>
-        {w.repo} #{w.number} · {w.head.slice(0, 12)}
-      </b>
-      <p>Mission {w.identifier ?? w.issue}</p>
+    <article data-part="followup" className="my-3">
+      {!inside && (
+        <b>
+          {w.repo} #{w.number}
+        </b>
+      )}
+      {w.identifier && <p>Mission {w.identifier}</p>}
       <StatusLabel
         as="p"
         tone={['stalled', 'unavailable', 'unknown'].includes(w.phase) ? 'warning' : undefined}
       >
         {phases[w.phase] ?? 'État du suivi à vérifier.'}
       </StatusLabel>
-      {w.detail && <p>{w.detail}</p>}
+      {w.detail && !link && <p>{w.detail}</p>}
+      {link && !inspected && <CopyButton value={link} label="Copier le lien du retour" />}
       <small>
         {w.observed ? 'Dernière lecture réussie · ' + dateLabel(w.observed, at) : 'Aucune lecture confirmée.'}
         {w.attempted ? ' · Tentative · ' + dateLabel(w.attempted, at) : ''}
         {running &&
           (w.due ? ' · Prochaine lecture prévue · ' + dateLabel(w.due, at) : ' · Première lecture prévue')}
       </small>
+      <Disclosure summary="Détails techniques" className="border-0 text-[0.8125rem]">
+        {!w.identifier && <p>Mission {w.issue}</p>}
+        <p>Révision {w.head}</p>
+        {w.phase === 'decision' && (
+          <p>
+            Si le Fil ne permet pas de répondre, vérifie la question avec{' '}
+            <code>fleet context --question</code>.
+          </p>
+        )}
+      </Disclosure>
       {show && (
         <Button
           variant="outline"
@@ -163,7 +183,7 @@ export function ActivityLog({
           {a.kind === 'reminder' && ' · ' + audience}
           <br />
           <small>
-            {dateLabel(a.at, at)} · {a.head}{' '}
+            {dateLabel(a.at, at)} · {a.head.slice(0, 8)}{' '}
             {a.reference && a.reference !== a.head ? ' · ' + a.reference : ''}
           </small>
         </p>

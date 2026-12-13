@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { draftChoices, invitation, open, result, reviewChoices, seedMessages, talk } from './rig';
+import { confirm, draftChoices, invitation, open, result, reviewChoices, seedMessages, talk } from './rig';
 
 test(
   'R02 · retained windows are contiguous and stable during new activity and navigation',
@@ -1573,6 +1573,7 @@ test(
     await expect(dialog.getByText(/refs\/heads\/fleet-evidence/)).toBeVisible();
     expect(peer.flags.shared).toBe(0);
     await dialog.getByText('Partager ces deux captures').click();
+    await confirm(page, 'Partager les captures');
     await expect(dialog.getByText(/Captures partagées/)).toBeVisible();
     expect(peer.flags.posts).toBe(0);
     await dialog.getByText('Préparer la section Vérifications').click();
@@ -1616,6 +1617,7 @@ test(
     await dialog.getByText('Voir les captures').click();
     await dialog.getByText('Préparer le partage des captures').click();
     await dialog.getByText('Partager ces deux captures').click();
+    await confirm(page, 'Partager les captures');
     await dialog.getByText('Vérifier le partage').click();
     await dialog.getByText('Texte seul').click();
     await expect(dialog.locator('pre').filter({ hasText: '## Vérifications' })).toContainText(
@@ -1920,12 +1922,14 @@ test(
     expect(peer.sending.posts).toBe(0);
     peer.push();
     await send.click();
+    await confirm(page, 'Envoyer la demande');
     await expect(panel.getByRole('status')).toContainText('ont changé');
     expect(peer.sending.posts).toBe(0);
     await dialog.getByText('Recharger le résultat').click();
     await expect(dialog.getByText(/Aucun scénario vérifié/)).toBeVisible();
     await panel.getByText('Relire la demande').click();
     await expect(panel.getByRole('status')).toContainText('Publie');
+    await dialog.getByText('Retour au résultat').click();
     await dialog.getByText('Rejouer ce scénario').first().click();
     await dialog.getByLabel('Comportement observé').fill('Lecture seule vérifiée.');
     await dialog.getByText('Enregistrer mon observation').click();
@@ -1935,6 +1939,7 @@ test(
     await panel.getByText('Relire la demande').click();
     peer.sending.lost = true;
     await send.dblclick();
+    await page.getByRole('alertdialog').getByRole('button', { name: 'Envoyer la demande' }).dblclick();
     await expect(panel.getByRole('status')).toContainText('Réponse perdue');
     await page.keyboard.press('Escape');
     await entry.click();
@@ -1951,6 +1956,7 @@ test(
     const { dialog, panel, send, peer, entry } = await invitation(page);
     peer.sending.unknown = true;
     await send.click();
+    await confirm(page, 'Envoyer la demande');
     await expect(panel.locator('strong')).toContainText('Envoi à vérifier');
     await panel.getByText('Vérifier dans Slack').click();
     await expect(send).toHaveCount(0);
@@ -1959,7 +1965,7 @@ test(
     await entry.click();
     await dialog.getByText('Consulter la demande existante').click();
     await panel.getByText('Retirer le suivi').click();
-    await panel.getByText('Confirmer le retrait').click();
+    await confirm(page, 'Confirmer le retrait');
     await expect(panel.getByRole('status')).toContainText('Suivi retiré');
     peer.sending.unknown = false;
     await panel.getByText('Vérifier dans Slack').click();
@@ -1973,12 +1979,14 @@ test('R12 · refused message needs another preview and confirmation', { tag: '@f
   const { panel, send, peer } = await invitation(page);
   peer.sending.refused = true;
   await send.click();
+  await confirm(page, 'Envoyer la demande');
   await expect(panel.getByRole('status')).toContainText('refusé');
   await expect(send).toHaveCount(0);
   peer.sending.refused = false;
   await panel.getByText('Relire la demande').click();
   expect(peer.sending.posts).toBe(1);
   await send.click();
+  await confirm(page, 'Envoyer la demande');
   await expect(panel.locator('strong')).toContainText('Message livré');
   expect(peer.sending.posts).toBe(2);
 });
@@ -2009,6 +2017,7 @@ test(
     const { send, holdRequest, dialog, entry } = await invitation(page);
     const old = holdRequest('review');
     await send.click();
+    await confirm(page, 'Envoyer la demande');
     await expect.poll(old.waiting).toBe(true);
     await page.keyboard.press('Escape');
     await expect(dialog).toHaveCount(0);
@@ -2031,6 +2040,7 @@ test(
     const { send, panel, peer } = await invitation(page);
     peer.sending.unknown = true;
     await send.click();
+    await confirm(page, 'Envoyer la demande');
     await panel.getByLabel(/Horodatage Slack/).fill('123.4');
     await panel.getByText('Vérifier dans Slack').click();
     await expect(panel.getByRole('status')).toContainText('six décimales');
@@ -2058,6 +2068,7 @@ test(
     });
     await send.focus();
     await page.keyboard.press('Enter');
+    await confirm(page, 'Envoyer la demande');
     await expect(panel.getByRole('status')).toContainText('Aucun envoi');
     expect(peer.sending.posts).toBe(0);
   },
@@ -2084,12 +2095,13 @@ test(
     peer.sending.unknown = true;
     peer.sending.uncertain = true;
     await send.click();
+    await confirm(page, 'Envoyer la demande');
     await expect(panel.locator('strong')).toContainText('Envoi à vérifier');
     await expect(panel.getByText('Consulter le reçu')).toHaveCount(0);
     peer.sending.unknown = false;
     await panel.getByText('Vérifier dans Slack').click();
     await panel.getByText('Retirer le suivi').click();
-    await panel.getByText('Confirmer le retrait').click();
+    await confirm(page, 'Confirmer le retrait');
     await expect(panel.getByText('Relire la demande')).toBeEnabled();
     expect(peer.sending.posts).toBe(1);
   },
@@ -2102,6 +2114,7 @@ test(
     const { dialog, panel, send, peer, entry } = await invitation(page);
     peer.sending.lost = true;
     await send.click();
+    await confirm(page, 'Envoyer la demande');
     const status = panel.getByRole('status');
     await expect(status).toContainText('Réponse perdue');
     peer.sending.readError = true;
@@ -2150,6 +2163,7 @@ test(
     await page.setViewportSize({ width: 390, height: 710 });
     const { panel, dialog, peer, send } = await invitation(page);
     await send.click();
+    await confirm(page, 'Envoyer la demande');
     await expect(panel).toContainText('Message livré dans Slack');
     peer.follow('decision');
     await panel.getByText('Actualiser la demande').click();
@@ -2172,7 +2186,7 @@ test(
     await panel.getByText('Activité du suivi').click();
     await expect(panel).toContainText('Relance Slack · confirmé · Léa Martin');
     await panel.getByText('Retirer le suivi').click();
-    await panel.getByText('Confirmer le retrait').click();
+    await confirm(page, 'Confirmer le retrait');
     await expect(panel.getByRole('status')).toContainText('Suivi retiré');
     await panel.getByText('Historique des demandes').click();
     await expect(panel).toContainText('Réponse GitHub · confirmé');
@@ -2186,6 +2200,7 @@ test(
   async ({ page }) => {
     const { peer, panel, send, state, refresh, entry, dialog } = await invitation(page);
     await send.click();
+    await confirm(page, 'Envoyer la demande');
     await expect(panel).toContainText('Message livré dans Slack');
     await page.keyboard.press('Escape');
     state.offline = true;
@@ -2207,6 +2222,7 @@ test(
   async ({ page }) => {
     const { peer, panel, send } = await invitation(page);
     await send.click();
+    await confirm(page, 'Envoyer la demande');
     await expect(panel).toContainText('Message livré dans Slack');
     // An L6 delivery has no watch, activity or inspection reference.
     await expect(panel.locator('[data-part=followup]')).toHaveCount(0);
@@ -2296,6 +2312,7 @@ for (const lost of [false, true]) {
     async ({ page }) => {
       const { peer, panel, send } = await invitation(page);
       await send.click();
+      await confirm(page, 'Envoyer la demande');
       await expect(panel).toContainText('Message livré dans Slack');
       const refresh = panel.getByText('Actualiser la demande');
       const inspect = panel.getByText('Examiner la question précédente');
@@ -2312,6 +2329,7 @@ for (const lost of [false, true]) {
       await inspect.click();
       peer.sending.retireLost = lost;
       await panel.getByText('Retirer cette question').click();
+      await confirm(page, 'Confirmer le retrait de la question');
       await expect(panel.getByRole('status')).toContainText(
         lost ? 'Retrait à vérifier' : 'Question retirée sans réponse',
       );

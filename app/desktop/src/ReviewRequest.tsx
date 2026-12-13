@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { Disclosure } from '#components/disclosure';
 import { StatusLabel } from '#components/status-label';
+import { CopyButton } from '#components/copy-button';
+import { AlertDialog } from '#components/ui/alert-dialog';
 import { Button } from '#components/ui/button';
 import { Input } from '#components/ui/input';
 import { NativeSelect } from '#components/ui/native-select';
@@ -127,6 +129,11 @@ function receiptStatus(row: Entry) {
     : status(row.state);
 }
 
+/** The audience in words. Its identifiers stay in the details. */
+function recipient(a: Destination) {
+  return a.kind === 'dm' ? a.name : '#' + a.name;
+}
+
 function Summary({ p }: { p: Invitation }) {
   const a = p.audience;
   return (
@@ -137,7 +144,7 @@ function Summary({ p }: { p: Invitation }) {
           : '#' + a.name + (a.private ? ' · privé' : ' · public') + (a.shared ? ' · partagé' : '')}
       </h3>
       <small>
-        {a.workspace} · {a.team} · {a.id} · {visibility(p.visibility)} · {p.head}
+        {a.workspace} · {visibility(p.visibility)}
       </small>
       <pre className={shown}>{p.message}</pre>
       <p>
@@ -145,11 +152,20 @@ function Summary({ p }: { p: Invitation }) {
         {p.blocked > 1 ? 's' : ''} · {p.untested} à vérifier · {p.outstanding >= 13 ? '12+' : p.outstanding} à
         rejouer · {p.missing} {p.missing > 1 ? 'paires de captures absentes' : 'paire de captures absente'}
       </p>
+      <Disclosure summary="Détails techniques" className="border-0 text-[0.8125rem]">
+        <p>
+          Slack · {a.team} · {a.id}
+        </p>
+        <p>Révision {p.head}</p>
+      </Disclosure>
     </>
   );
 }
 
 const isWaiting = (row?: Entry) => row?.state === 'unknown' || row?.state === 'reserved';
+/** A source gives a person only by its key. */
+const choice = (x: Choice) =>
+  x.key === 'channel' ? 'Canal de la mission' : x.key.slice(3) + ' · message privé';
 const isActive = (row?: Entry) => isWaiting(row) || (row?.state === 'delivered' && !row.revoked);
 
 /**
@@ -200,13 +216,12 @@ export function ReviewRequest({
     [quota, warn] = useState(false);
   const [rows, history] = useState<Entry[]>([]),
     [more, page] = useState(false);
-  const [retiring, retire] = useState<string>();
+  const [examined, examine] = useState<string>();
   const [inspection, inspect] = useState<{ target: string; preview: string; url: string }>();
   const [routes, choices] = useState<Choice[]>([]);
   const [prepared, preview] = useState<Prepared>(),
     [note, notify] = useState('');
-  const [ts, at] = useState(''),
-    [stop, withdraw] = useState(false);
+  const [ts, at] = useState('');
   const running = useRef(false);
   const alive = useRef(true);
   useEffect(() => {
@@ -228,6 +243,15 @@ export function ReviewRequest({
     if (away) preview(undefined);
     if (away && !unfolded) void lookup();
   }, [away, scope.disabled]);
+  useEffect(() => {
+    // Back to the checks: what was prepared is read again before any sending.
+    if (!unfolded) preview(undefined);
+  }, [unfolded]);
+  const panel = useRef<HTMLElement>(null);
+  useEffect(() => {
+    // The button of a confirmed action is gone: the keyboard stays in this view.
+    if (!busy && document.activeElement === document.body) panel.current?.focus({ preventScroll: true });
+  }, [busy]);
   // An open form survives an outage until it is folded.
   const kept = useRef(false);
   if (offer === 'new') kept.current = unfolded;
@@ -237,35 +261,56 @@ export function ReviewRequest({
     const earlier = row.earlierChoice;
     return (
       <>
-        <Followup watch={row.watch} at={scope.board.at} />
+        <Followup
+          inside
+          watch={row.watch}
+          at={scope.board.at}
+          inspected={inspection?.target === row.operation}
+        />
         {row === last &&
           active &&
           earlier &&
-          (retiring === earlier.preview ? (
+          (examined === earlier.preview ? (
             <div>
-              <p>
-                Question {earlier.question} de la demande précédente {earlier.request}
-              </p>
-              <blockquote>{earlier.text}</blockquote>
+              <p>Question d’une demande précédente</p>
+              <blockquote className="mx-0 my-2 border-l-2 border-border bg-secondary py-2 pr-2.5 pl-3 text-sm whitespace-pre-wrap">
+                {earlier.text}
+              </blockquote>
               <p>
                 L’intervenant a échoué et ne peut plus recevoir de réponse. Retire cette question seulement si
                 elle est devenue inutile. Le suivi pourra reprendre sans transmettre de réponse.
               </p>
+              <Disclosure summary="Détails techniques" className="border-0 text-[0.8125rem]">
+                <p>
+                  Question {earlier.question} · Demande {earlier.request}
+                </p>
+              </Disclosure>
               <div className={actions}>
-                <Button variant="ghost" disabled={blocked} onClick={() => retire(undefined)}>
+                <Button variant="ghost" disabled={blocked} onClick={() => examine(undefined)}>
                   Annuler le retrait
                 </Button>
-                <Button
-                  variant="destructive"
+                <AlertDialog
+                  trigger={
+                    <Button variant="outline" disabled={blocked}>
+                      Retirer cette question
+                    </Button>
+                  }
+                  title="Retirer cette question sans y répondre ?"
+                  action="Confirmer le retrait de la question"
                   disabled={blocked}
-                  onClick={() => run({ action: 'retire', target: row.operation, preview: earlier.preview })}
+                  confirm={() =>
+                    void run({ action: 'retire', target: row.operation, preview: earlier.preview })
+                  }
                 >
-                  Retirer cette question
-                </Button>
+                  <p>
+                    Elle disparaît définitivement et l’intervenant ne reçoit aucune réponse. Fleet reprendra
+                    le suivi avec {recipient(row.proposal.audience)} au prochain passage.
+                  </p>
+                </AlertDialog>
               </div>
             </div>
           ) : (
-            <Button variant="outline" disabled={blocked} onClick={() => retire(earlier.preview)}>
+            <Button variant="outline" disabled={blocked} onClick={() => examine(earlier.preview)}>
               Examiner la question précédente
             </Button>
           ))}
@@ -280,16 +325,21 @@ export function ReviewRequest({
                 Les autres contrôles restent obligatoires.
               </p>
               <p>{inspection.url}</p>
-              <Button variant="ghost" disabled={blocked} onClick={() => inspect(undefined)}>
-                Plus tard
-              </Button>
-              <Button
-                variant="default"
-                disabled={blocked}
-                onClick={() => run({ action: 'inspect', target: row.operation, preview: inspection.preview })}
-              >
-                J’ai traité ce retour
-              </Button>
+              <div className={actions}>
+                <CopyButton value={inspection.url} label="Copier le lien du retour" />
+                <Button variant="ghost" disabled={blocked} onClick={() => inspect(undefined)}>
+                  Plus tard
+                </Button>
+                <Button
+                  variant="default"
+                  disabled={blocked}
+                  onClick={() =>
+                    run({ action: 'inspect', target: row.operation, preview: inspection.preview })
+                  }
+                >
+                  J’ai traité ce retour
+                </Button>
+              </div>
             </div>
           ) : (
             <Button
@@ -320,6 +370,7 @@ export function ReviewRequest({
   const active = isActive(last);
   const blocked = busy || scope.disabled;
   const changed = prepared && (result?.head !== prepared.proposal.head || result?.seen !== prepared.seen);
+  const unsendable = disabled || blocked || !!changed || !result;
   const chosen = routes.find((x) => x.key === draft.route);
   const body = { head: result?.head, seen: result?.seen, route: draft.route, text: draft.text };
   function change(update: Partial<Draft>) {
@@ -396,9 +447,8 @@ export function ReviewRequest({
     running.current = true;
     wait(true);
     notify('');
-    withdraw(false);
     inspect(undefined);
-    retire(undefined);
+    examine(undefined);
     let outstanding = pending;
     let settled = '';
     try {
@@ -479,23 +529,12 @@ export function ReviewRequest({
     }
   }
   const button = (
-    <Button
-      variant={main ? 'default' : 'outline'}
-      aria-expanded={open}
-      disabled={busy}
-      onClick={() => {
-        show(!open);
-        preview(undefined);
-        withdraw(false);
-      }}
-    >
-      {open
-        ? 'Masquer la demande'
-        : pending
-          ? 'Retrouver ma demande de review'
-          : offer === 'new'
-            ? 'Demander une review'
-            : 'Consulter la demande existante'}
+    <Button variant={main ? 'default' : 'outline'} disabled={busy} onClick={() => show(true)}>
+      {pending
+        ? 'Retrouver ma demande de review'
+        : offer === 'new'
+          ? 'Demander une review'
+          : 'Consulter la demande existante'}
     </Button>
   );
   if (!unfolded) {
@@ -520,37 +559,28 @@ export function ReviewRequest({
     );
   }
   return (
-    <section aria-label="Première demande de review">
+    <section ref={panel} tabIndex={-1} aria-label="Première demande de review" className="outline-none">
+      <p role="status" className="text-foreground empty:m-0">
+        {busy ? 'Vérification en cours…' : active && note === status(last.state) ? '' : note}
+      </p>
       <div className={actions}>
-        {proofs && button}
         <Button variant="outline" disabled={blocked} onClick={() => run({ action: 'detail' })}>
           Actualiser la demande
         </Button>
+        {pending && (
+          <Button
+            variant="outline"
+            disabled={blocked}
+            onClick={() => run({ action: 'operation', operation: pending.operation })}
+          >
+            Consulter le reçu
+          </Button>
+        )}
       </div>
-      <p role="status">
-        {busy ? 'Vérification en cours…' : active && note === status(last.state) ? '' : note}
-      </p>
-      {pending && (
-        <Button
-          variant="outline"
-          disabled={blocked}
-          onClick={() => run({ action: 'operation', operation: pending.operation })}
-        >
-          Consulter le reçu
-        </Button>
-      )}
       {last && active && (
         <>
-          <Summary p={last.proposal} />
           <strong>{status(last.state)}</strong>
           {follow(last)}
-          <p>
-            {last.revoked
-              ? 'Suivi retiré'
-              : last.state === 'delivered'
-                ? last.proposal.scope
-                : 'Le suivi attend une preuve de livraison.'}
-          </p>
           {last.state === 'unknown' && (
             <>
               <label className={field}>
@@ -573,31 +603,41 @@ export function ReviewRequest({
               </div>
             </>
           )}
-          {last.state === 'reserved' && <small>Actualise la demande pour consulter la livraison.</small>}
-          {!last.revoked &&
-            (stop ? (
-              <>
-                <p>Un message déjà parti peut encore arriver. Le suivi sera arrêté définitivement.</p>
-                <div className={actions}>
-                  <Button variant="ghost" onClick={() => withdraw(false)}>
-                    Conserver
+          {last.state === 'reserved' && (
+            <small className="block">Actualise la demande pour consulter la livraison.</small>
+          )}
+          <p>
+            {last.revoked
+              ? 'Suivi retiré'
+              : last.state === 'delivered'
+                ? last.proposal.scope
+                : 'Le suivi attend une preuve de livraison.'}
+          </p>
+          {!last.revoked && (
+            <div className={actions}>
+              <AlertDialog
+                trigger={
+                  <Button variant="outline" disabled={blocked}>
+                    Retirer le suivi
                   </Button>
-                  <Button
-                    variant="destructive"
-                    disabled={blocked}
-                    onClick={() =>
-                      run({ action: 'revoke', operation: operationId(), target: last.operation })
-                    }
-                  >
-                    Confirmer le retrait
-                  </Button>
-                </div>
-              </>
-            ) : (
-              <Button variant="outline" disabled={blocked} onClick={() => withdraw(true)}>
-                Retirer le suivi
-              </Button>
-            ))}
+                }
+                title={`Arrêter le suivi de la demande à ${recipient(last.proposal.audience)} ?`}
+                action="Confirmer le retrait"
+                disabled={blocked}
+                confirm={() =>
+                  void run({ action: 'revoke', operation: operationId(), target: last.operation })
+                }
+              >
+                <p>
+                  Le suivi s’arrête définitivement. Fleet ne relancera plus cette audience et ne traitera plus
+                  ses retours. Un message déjà parti peut encore arriver.
+                </p>
+              </AlertDialog>
+            </div>
+          )}
+          <section className="mt-3 border-t border-border pt-3.5">
+            <Summary p={last.proposal} />
+          </section>
         </>
       )}
       {away && !busy && !unread && !rows.length && !pending && (
@@ -627,13 +667,23 @@ export function ReviewRequest({
               <Button variant="outline" disabled={busy} onClick={() => preview(undefined)}>
                 Modifier la demande
               </Button>
-              <Button
+              <AlertDialog
                 variant="default"
-                disabled={disabled || blocked || !!changed || !result}
-                onClick={() => run({ action: 'confirm', ...body, preview: prepared.preview })}
+                trigger={
+                  <Button variant="default" disabled={unsendable}>
+                    Confirmer l’envoi dans Slack
+                  </Button>
+                }
+                title={`Envoyer la demande à ${recipient(prepared.proposal.audience)} ?`}
+                action="Envoyer la demande"
+                disabled={unsendable}
+                confirm={() => void run({ action: 'confirm', ...body, preview: prepared.preview })}
               >
-                Confirmer l’envoi dans Slack
-              </Button>
+                <p>
+                  Le message part dans Slack ({prepared.proposal.audience.workspace}) et ne peut plus être
+                  rappelé. {prepared.proposal.scopeVersion === 2 && 'Sa livraison autorise le suivi décrit.'}
+                </p>
+              </AlertDialog>
             </div>
           </>
         ) : (
@@ -649,11 +699,16 @@ export function ReviewRequest({
                 <option value="">Choisir un collègue ou un canal</option>
                 {routes.map((x) => (
                   <option value={x.key} key={x.key}>
-                    {x.key === 'channel' ? 'Canal du chantier' : x.key.slice(3) + ' · message privé'} · {x.id}
+                    {choice(x)}
                   </option>
                 ))}
               </NativeSelect>
             </label>
+            {chosen && (
+              <Disclosure summary="Détails techniques" className="border-0 text-[0.8125rem]">
+                <p>Slack · {chosen.id}</p>
+              </Disclosure>
+            )}
             <label className={field}>
               Message de review
               <Input

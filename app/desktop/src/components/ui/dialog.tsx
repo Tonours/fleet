@@ -4,9 +4,13 @@ import { cn } from '#lib/utils';
 import { useReturnFocus } from '../../modal';
 import { Button } from './button';
 
+// A large text leaves little width: the margins stop growing with it.
+const inset = 'px-[min(1rem,5vw)]';
+
 /**
  * A modal that is open while it is mounted. The header and the footer stay in
- * place, only the body scrolls. A click beside it never closes it.
+ * place, only the body scrolls. A click beside it never closes it. When a large
+ * text leaves the body too little height, the whole modal scrolls to its footer.
  */
 export function Dialog({
   label,
@@ -43,19 +47,23 @@ export function Dialog({
           initialFocus={focus}
           finalFocus={false}
           className={cn(
-            'fixed inset-0 z-40 m-auto flex h-fit max-h-[min(94vh,48rem)] w-[min(94vw,30rem)] flex-col rounded-lg border border-border bg-popover wrap-anywhere text-popover-foreground',
+            'fixed inset-0 z-40 m-auto flex h-fit max-h-[min(94vh,48rem)] w-[min(94vw,30rem)] flex-col overflow-y-auto rounded-lg border border-border bg-popover wrap-anywhere text-popover-foreground',
             className,
           )}
         >
-          <div className="flex items-start justify-between gap-3 border-b border-border px-4 py-2.5">
-            <div className="min-w-0 flex-1 py-1">{header}</div>
-            <Base.Close render={<Button variant="ghost" className="shrink-0" />}>{dismiss}</Base.Close>
+          <div
+            className={cn('flex flex-wrap items-start justify-between gap-x-3 border-b border-border py-2.5', inset)}
+          >
+            <div className="min-w-0 flex-[1_1_9rem] py-1">{header}</div>
+            <Base.Close render={<Button variant="ghost" className="ml-auto shrink-0" />}>{dismiss}</Base.Close>
           </div>
-          <div ref={body} className="min-h-0 flex-1 overflow-y-auto px-4 py-3.5 [scrollbar-width:thin]">
+          <div ref={body} className={cn('min-h-16 flex-1 overflow-y-auto py-3.5 [scrollbar-width:thin]', inset)}>
             {children}
           </div>
           {footer && (
-            <div className="flex flex-wrap items-center justify-end gap-2 border-t border-border px-4 py-3">
+            <div
+              className={cn('flex flex-wrap items-center justify-end gap-2 border-t border-border py-3', inset)}
+            >
               {footer}
             </div>
           )}

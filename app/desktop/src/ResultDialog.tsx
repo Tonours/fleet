@@ -377,7 +377,7 @@ export function ResultDialog({
   }, [proofs, standing]);
   useLayoutEffect(() => {
     if (body.current) body.current.scrollTop = 0;
-    title.current?.focus({ preventScroll: true });
+    title.current?.focus();
   }, [!!preview, !!editor, !!release, asking]);
 
   function row(p: Proof, past = false) {

@@ -90,12 +90,14 @@ function Question({ q, answer, change }: { q: Prompt; answer: Answer; change: (a
                     })
                   }
                 />
-                <span className="min-w-0 flex-1 whitespace-pre-wrap">{o.label}</span>
-                {o.key === q.recommended && (
-                  <span className="shrink-0 rounded-sm border border-input bg-background px-1.5 text-xs/4.5">
-                    Recommandé
-                  </span>
-                )}
+                <span className="flex min-w-0 flex-1 flex-wrap items-start justify-between gap-x-2.5 gap-y-1">
+                  <span className="min-w-0 flex-[1_1_8rem] whitespace-pre-wrap">{o.label}</span>
+                  {o.key === q.recommended && (
+                    <span className="shrink-0 rounded-sm border border-input bg-background px-1.5 text-xs/4.5">
+                      Recommandé
+                    </span>
+                  )}
+                </span>
                 <Check className={'mt-0.5 size-4 shrink-0' + (checked ? '' : ' invisible')} />
               </label>
             );
@@ -386,7 +388,7 @@ export function Decision({ memory, scope, id, open, close, refresh }: Props) {
   }, [scope.board, scope.disabled]);
   useLayoutEffect(() => {
     if (body.current) body.current.scrollTop = 0;
-    heading.current?.focus({ preventScroll: true });
+    heading.current?.focus();
   }, [step, conflict?.revision, receipt?.operation]);
 
   async function send() {

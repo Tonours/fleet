@@ -1,4 +1,4 @@
-import { test, expect, type Page } from '@playwright/test';
+import { test, expect, type Locator, type Page } from '@playwright/test';
 import {
   confirm,
   attention,
@@ -50,15 +50,162 @@ test('T1 · every dialog stays centred', { tag: '@flow' }, async ({ page }) => {
   await centred(page);
 });
 
-test('T2 · the read button keeps its word on one line', { tag: '@flow' }, async ({ page }) => {
-  await page.setViewportSize({ width: 360, height: 640 });
-  await open(page, undefined, true, true);
-  const lines = await page.getByRole('button', { name: 'Lu', exact: true }).evaluate((button) => {
+// --- AC-3: every dialog at 150 % and 200 % ------------------------------------
+
+/** Larger text at each width, then what the zoom of the window leaves of 900 x 720. */
+const enlarged: [width: number, height: number, root: number][] = [
+  ...[24, 32].flatMap((root) => sizes.map(([w, h]) => [w, h, root] as [number, number, number])),
+  [600, 480, 16],
+  [450, 360, 16],
+];
+
+/** What is wrong with the top dialog at each enlarged size. */
+async function misfits(page: Page) {
+  const found: string[] = [];
+  for (const [width, height, root] of enlarged) {
+    await page.setViewportSize({ width, height });
+    await page.evaluate((px) => (document.documentElement.style.fontSize = px + 'px'), root);
+    const faults = await page.evaluate(() => {
+      const layers = document.querySelectorAll('[role=dialog], [role=alertdialog]');
+      const layer = layers[layers.length - 1];
+      if (!layer) return ['aucun dialogue'];
+      const faults: string[] = [];
+      const box = layer.getBoundingClientRect();
+      const inside = (r: DOMRect) =>
+        r.left >= 0 && r.top >= 0 && r.right <= innerWidth + 0.5 && r.bottom <= innerHeight + 0.5;
+      if (
+        Math.abs(box.x + box.width / 2 - innerWidth / 2) > 1.5 ||
+        Math.abs(box.y + box.height / 2 - innerHeight / 2) > 1.5
+      )
+        faults.push('décentré');
+      if (!inside(box)) faults.push('hors de la fenêtre');
+      // Under 14rem of width the fixed parts may leave no room: the whole dialog then scrolls to its footer.
+      const narrow = innerWidth / parseFloat(getComputedStyle(document.documentElement).fontSize) < 14;
+      if (layer.scrollHeight > layer.clientHeight + 1 && !narrow) faults.push('pied hors de vue');
+      for (const el of [document.documentElement, layer, ...layer.querySelectorAll('*')])
+        // The text of a one-line field scrolls inside it, a hidden label has no size.
+        if (
+          !el.matches('input, label.sr-only, [cmdk-label]') &&
+          el.scrollWidth > el.clientWidth + 1 &&
+          getComputedStyle(el).overflowX !== 'visible'
+        )
+          faults.push('déborde · ' + (el.className || el.tagName));
+      const body = [...layer.querySelectorAll('*')].find((el) => getComputedStyle(el).overflowY === 'auto')!;
+      if (body.clientHeight < 64) faults.push('corps de ' + body.clientHeight + ' px');
+      // What stays in place: the header and the footer.
+      for (const el of layer.querySelectorAll('button, input')) {
+        if (body.contains(el)) continue;
+        el.scrollIntoView({ block: 'nearest' });
+        const r = el.getBoundingClientRect();
+        const hit = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+        if (!inside(r) || !hit || !el.contains(hit)) faults.push('inatteignable · ' + el.textContent);
+      }
+      layer.scrollTop = 0;
+      return faults;
+    });
+    found.push(...faults.map((fault) => `${width} x ${height} · ${root} px · ${fault}`));
+  }
+  await page.evaluate(() => document.documentElement.removeAttribute('style'));
+  await page.setViewportSize({ width: 900, height: 720 });
+  return found;
+}
+
+/** The words of a button stay on one line. */
+const lines = (button: Locator) =>
+  button.evaluate((el) => {
     const range = document.createRange();
-    range.selectNodeContents(button);
+    range.selectNodeContents(el);
     return new Set([...range.getClientRects()].map((r) => Math.round(r.top))).size;
   });
-  expect(lines).toBe(1);
+
+test('AC-3 · each step of every dialog fits at 150 % and 200 %', { tag: '@flow' }, async ({ page }) => {
+  test.setTimeout(120000);
+  const seen = new Set<string>();
+  await tour(page, async (name) => {
+    if (!(await page.getByRole('dialog').count())) return;
+    seen.add(name.split(' · ')[0]);
+    expect.soft(await misfits(page), name).toEqual([]);
+  });
+  expect([...seen]).toEqual(['Aide', 'Recherche', 'Décision', 'Résultat', 'Review']);
+});
+
+const asking: Record<string, (page: Page) => Promise<void>> = {
+  'Effacer les brouillons ?': async (page) => {
+    await open(page, undefined, true, true);
+    await page.keyboard.press('2');
+    await page.getByText('Historique des missions').click();
+    await page.getByRole('button', { name: /Effacer les brouillons de ce poste/ }).click();
+  },
+  'Arrêter le suivi de « Navigation » ?': async (page) => {
+    const { chat } = await open(page, undefined, true, true);
+    const now = Date.now();
+    chat.watches.push({
+      conversation: 'global',
+      thread: 't1',
+      label: 'Navigation',
+      deadline: now + 86400000,
+      source: 'Ticket MCP-75',
+      action: 'Choisir le grisé',
+      state: 'active',
+      checked: now,
+      success: now,
+      alert: null,
+    });
+    await page.keyboard.press('2');
+    await page.getByText('Ce que je suis pour toi').click();
+    await page.getByRole('button', { name: 'Arrêter le suivi' }).click();
+  },
+  'Abandonner « ENG-42 » ?': async (page) => {
+    await open(page, undefined, true, true);
+    await page.keyboard.press('2');
+    const box = page.getByRole('region', { name: 'Missions Linear' });
+    await box.getByText('Confier ou retrouver une mission').click();
+    await box.getByLabel('Lien ou identifiant Linear').fill('ENG-42');
+    await box.getByText('Retrouver le ticket').click();
+    await box.getByText('Autoriser la prise en charge Linear').click();
+    await box.getByRole('button', { name: 'Abandonner' }).click();
+  },
+  'Partager les captures dans atelier/portail ?': async (page) => {
+    const { dialog } = await result(page);
+    await dialog.getByText('Voir les captures').click();
+    await dialog.getByText('Préparer le partage des captures').click();
+    await dialog.getByText('Partager ces deux captures').click();
+  },
+  'Envoyer la demande à Léa Martin ?': async (page) => {
+    const { send } = await invitation(page);
+    await send.click();
+  },
+  'Arrêter le suivi de la demande à Léa Martin ?': async (page) => {
+    const { dialog, peer } = await result(page);
+    peer.request('delivered');
+    await dialog.getByText('Demander une review').click();
+    await dialog.getByText('Retirer le suivi').click();
+  },
+  'Retirer cette question sans y répondre ?': async (page) => {
+    const { dialog, peer } = await result(page);
+    peer.request('delivered');
+    peer.follow('obsolete');
+    await dialog.getByText('Demander une review').click();
+    await dialog.getByText('Examiner la question précédente').click();
+    await dialog.getByText('Retirer cette question', { exact: true }).click();
+  },
+};
+for (const [name, ask] of Object.entries(asking))
+  test(`AC-3 · « ${name} » fits at 150 % and 200 %`, { tag: '@flow' }, async ({ page }) => {
+    await ask(page);
+    await expect(page.getByRole('alertdialog', { name })).toBeVisible();
+    expect(await misfits(page)).toEqual([]);
+  });
+
+test('T2 · the read button keeps its word on one line', { tag: '@flow' }, async ({ page }) => {
+  await open(page, undefined, true, true);
+  const button = page.getByRole('button', { name: 'Lu', exact: true });
+  await expect(button).toBeVisible();
+  for (const [width, height, root] of [[360, 640, 16], ...enlarged]) {
+    await page.setViewportSize({ width, height });
+    await page.evaluate((px) => (document.documentElement.style.fontSize = px + 'px'), root);
+    expect.soft(await lines(button), `${width} px · ${root} px`).toBe(1);
+  }
 });
 
 test('T3 · one filled action at most, always the expected one', { tag: '@flow' }, async ({ page }) => {

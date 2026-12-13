@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import type { Detail, Prompt } from '../src/decisions';
-import { draftChoices, journal, open, reviewChoices } from './rig';
+import { draftChoices, journal, open, reviewChoices, secondClick } from './rig';
 
 const decision = (page: Page) => page.getByRole('dialog', { name: 'Décision' });
 const reply = (page: Page) => page.locator('[data-action=decide]');
@@ -374,3 +374,20 @@ for (const [name, change] of Object.entries<(q: Prompt) => void>({
     });
     await expect(rows.filter({ hasText: 'Inchangée' })).toHaveCount(name === 'nothing' ? 3 : 2);
   });
+
+test('9A-1 · a double click on `Relire` never sends', { tag: '@flow' }, async ({ page }) => {
+  const rig = await open(page, undefined, true, true);
+  const calls = journal(rig.chat);
+  const dialog = await draftChoices(page);
+  await dialog.getByRole('checkbox', { name: 'Contacts' }).check();
+  await dialog.getByRole('button', { name: 'Relire', exact: true }).dblclick();
+  const send = dialog.getByRole('button', { name: 'Envoyer les 3 réponses' });
+  await expect(send).toBeVisible();
+  await secondClick(page, send);
+  await expect(dialog.getByText('Relis tes réponses')).toBeVisible();
+  expect(calls.filter((q) => q.answer)).toEqual([]);
+  await send.focus();
+  await page.keyboard.press('Enter');
+  await expect(dialog.getByText('Réponses enregistrées')).toBeVisible();
+  expect(calls.filter((q) => q.answer)).toHaveLength(1);
+});

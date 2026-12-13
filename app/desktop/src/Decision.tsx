@@ -2,7 +2,7 @@ import { Check } from 'lucide-react';
 import { useLayoutEffect, useRef, useState } from 'react';
 import { Disclosure } from '#components/disclosure';
 import { StatusLabel } from '#components/status-label';
-import { Button } from '#components/ui/button';
+import { Button, firstClick } from '#components/ui/button';
 import { Dialog } from '#components/ui/dialog';
 import { Textarea } from '#components/ui/textarea';
 import { exchange, operationId } from './dialogue';
@@ -462,7 +462,7 @@ export function Decision({ memory, scope, id, open, close, refresh }: Props) {
           <Button
             variant="default"
             aria-disabled={busy || scope.disabled || scope.board.paused || !!problem}
-            onClick={send}
+            onClick={firstClick(() => void send())}
           >
             {count === 1 ? 'Envoyer la réponse' : 'Envoyer les ' + count + ' réponses'}
           </Button>

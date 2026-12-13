@@ -1,5 +1,5 @@
 import { cva, type VariantProps } from 'class-variance-authority';
-import type { ComponentProps } from 'react';
+import type { ComponentProps, MouseEvent } from 'react';
 import { cn } from '#lib/utils';
 
 const styles = cva(
@@ -27,6 +27,14 @@ const styles = cva(
 
 type Variants = VariantProps<typeof styles>;
 export type Variant = NonNullable<Variants['variant']>;
+
+/**
+ * For an action that cannot be taken back, when its button takes the place of the one just pressed:
+ * the second click of a double click is not the answer. The keyboard reports no count.
+ */
+export const firstClick = (act: () => void) => (e: MouseEvent) => {
+  if (e.detail < 2) act();
+};
 
 /** The variant is required: a surface names its one `default` action, nothing becomes it by position. */
 export function Button({

@@ -3,7 +3,7 @@ import { Disclosure } from '#components/disclosure';
 import { StatusLabel, type Tone } from '#components/status-label';
 import { CopyButton } from '#components/copy-button';
 import { AlertDialog } from '#components/ui/alert-dialog';
-import { Button } from '#components/ui/button';
+import { Button, firstClick } from '#components/ui/button';
 import { Dialog } from '#components/ui/dialog';
 import { Input } from '#components/ui/input';
 import { NativeSelect } from '#components/ui/native-select';
@@ -368,6 +368,10 @@ export function ResultDialog({
     if (proofs && !busy && due.current) void run();
   }, [proofs, busy, scope.disabled]);
   useLayoutEffect(() => {
+    // What was read to be shared or published belongs to that reading, even when the same result comes back.
+    if (!live) review(undefined);
+  }, [!live, previewed]);
+  useLayoutEffect(() => {
     // What disappeared may have held the focus.
     if (document.activeElement === document.body) title.current?.focus();
   }, [proofs, standing]);
@@ -487,7 +491,9 @@ export function ResultDialog({
         <Button
           variant="default"
           disabled={disabled}
-          onClick={() => run({ action: 'publish', preview: preview.preview, textOnly: preview.textOnly })}
+          onClick={firstClick(
+            () => void run({ action: 'publish', preview: preview.preview, textOnly: preview.textOnly }),
+          )}
         >
           Publier sur la PR
         </Button>
@@ -499,29 +505,30 @@ export function ResultDialog({
         Plus tard
       </Button>
       <Button
-        variant="default"
+        variant={live ? 'default' : 'outline'}
         disabled={disabled || !complete}
-        onClick={() =>
-          run(
-            correcting
-              ? { action: 'correct', request: editor.request }
-              : {
-                  action: 'record',
-                  check:
-                    c.kind === 'ui'
-                      ? c
-                      : {
-                          scenario: c.scenario,
-                          title: c.title,
-                          steps: c.steps,
-                          after: c.after,
-                          kind: 'manual',
-                          result: c.result,
-                        },
-                  images: c.kind === 'ui' ? (files as Pair) : undefined,
-                },
-          )
-        }
+        onClick={firstClick(
+          () =>
+            void run(
+              correcting
+                ? { action: 'correct', request: editor.request }
+                : {
+                    action: 'record',
+                    check:
+                      c.kind === 'ui'
+                        ? c
+                        : {
+                            scenario: c.scenario,
+                            title: c.title,
+                            steps: c.steps,
+                            after: c.after,
+                            kind: 'manual',
+                            result: c.result,
+                          },
+                    images: c.kind === 'ui' ? (files as Pair) : undefined,
+                  },
+            ),
+        )}
       >
         {correcting ? 'Envoyer à l’agent' : 'Enregistrer mon observation'}
       </Button>

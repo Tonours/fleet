@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { confirm, invitation, journal, open, result } from './rig';
+import { confirm, filled, invitation, journal, open, result, secondClick } from './rig';
 
 const question = (page: Page) => page.getByRole('alertdialog');
 
@@ -105,11 +105,7 @@ test('T25 · a double click asks, it never answers', { tag: '@flow' }, async ({ 
   await send.dblclick();
   await expect(question(page)).toBeVisible();
   // The second click of a pair lands on the button that has just appeared.
-  const box = (await question(page).getByRole('button', { name: 'Envoyer la demande' }).boundingBox())!;
-  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
-  await page.mouse.down({ clickCount: 2 });
-  await page.mouse.up({ clickCount: 2 });
-  await page.waitForTimeout(200);
+  await secondClick(page, question(page).getByRole('button', { name: 'Envoyer la demande' }));
   await expect(question(page)).toBeVisible();
   expect(peer.sending.posts).toBe(0);
 });

@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { result } from './rig';
+import { filled, journal, open, result, secondClick } from './rig';
 
 const tally = (page: Page) => page.locator('[data-part=tally]');
 const top = async (page: Page, text: string) =>
@@ -92,3 +92,93 @@ for (const [width, height, root] of [
       expect(overflow).toBe(false);
     },
   );
+
+test('9A-1 · preparing the section never publishes it unread', { tag: '@flow' }, async ({ page }) => {
+  const { dialog, chat } = await result(page);
+  const calls = journal(chat);
+  const sent = () => calls.filter((q) => q.proof?.action === 'publish').length;
+  const publish = dialog.getByRole('button', { name: 'Publier sur la PR' });
+  await dialog.getByText('Préparer la section Vérifications').dblclick();
+  await expect(publish).toBeEnabled();
+  await secondClick(page, publish);
+  await expect(publish).toBeVisible();
+  expect(sent()).toBe(0);
+  await publish.click();
+  await expect.poll(sent).toBe(1);
+});
+
+test('9A-1 · opening a complete observation never records it', { tag: '@flow' }, async ({ page }) => {
+  const { dialog, chat } = await result(page);
+  const calls = journal(chat);
+  const sent = () => calls.filter((q) => q.proof?.action === 'record').length;
+  const add = dialog.getByRole('button', { name: 'Ajouter une vérification' });
+  const record = dialog.getByRole('button', { name: 'Enregistrer mon observation' });
+  await add.click();
+  for (const name of ['Scénario', 'Étapes suivies', 'Comportement observé'])
+    await dialog.getByLabel(name).fill(name);
+  await dialog.getByText('Plus tard').click();
+  // The kept draft is complete: its button is ready at once, where the first click was.
+  await add.dblclick();
+  if (await record.count()) await secondClick(page, record);
+  expect(sent()).toBe(0);
+  if (!(await record.count())) await add.click();
+  await record.click();
+  await expect.poll(sent).toBe(1);
+});
+
+for (const name of ['sharing', 'publishing'] as const)
+  test(`9B-R1 · ${name} is read again once the proofs are back`, { tag: '@flow' }, async ({ page }) => {
+    await page.clock.install();
+    let proofs = true;
+    const { chat } = await open(page, (b) => void (b.desktop.proofs = proofs), true, true);
+    const dialog = page.getByRole('dialog');
+    const title = dialog.getByRole('heading', { level: 1 });
+    await page.keyboard.press('p');
+    await page.getByText('Affiner les droits').click();
+    await page.getByRole('button', { name: 'Voir le résultat' }).click();
+    await dialog.getByText('Voir les captures').click();
+    const calls = journal(chat);
+    const [prepare, act] =
+      name === 'sharing'
+        ? ['Préparer le partage des captures', 'Partager ces deux captures']
+        : ['Préparer la section Vérifications', 'Publier sur la PR'];
+    await dialog.getByText(prepare).click();
+    await expect(dialog.getByText(act)).toBeEnabled();
+
+    proofs = false;
+    await page.clock.fastForward(5100);
+    await expect(title).toHaveText('Demande de review');
+    proofs = true;
+    await page.clock.fastForward(5100);
+    // The same result is back, without the approval prepared before the loss.
+    await expect(title).toHaveText('Résultat livré');
+    await expect(dialog.getByText('Exporter un contact sans permission')).toBeVisible();
+    await expect(dialog.getByText(act)).toHaveCount(0);
+    expect(calls.filter((q) => ['share', 'publish'].includes(q.proof?.action ?? ''))).toEqual([]);
+    await dialog.getByText(prepare).click();
+    await expect(dialog.getByText(act)).toBeEnabled();
+  });
+
+test('T3 · an observation frozen by an outage has no main action', { tag: '@flow' }, async ({ page }) => {
+  await page.clock.install();
+  let proofs = true;
+  const { chat } = await open(page, (b) => void (b.desktop.proofs = proofs), true, true);
+  const dialog = page.getByRole('dialog');
+  await page.keyboard.press('p');
+  await page.getByText('Affiner les droits').click();
+  await page.getByRole('button', { name: 'Voir le résultat' }).click();
+  await dialog.getByText('Demander une correction').click();
+  await dialog.getByLabel('Ce qui doit changer').fill('Revoir la marge');
+  expect(await filled(page)).toEqual(['Envoyer à l’agent']);
+  proofs = false;
+  await page.clock.fastForward(5100);
+  await expect(dialog.getByLabel('Ce qui doit changer')).toHaveCount(0);
+  chat.proofs.flags.detail = 'unavailable';
+  proofs = true;
+  await page.clock.fastForward(5100);
+  await expect(dialog.getByText(/consultation seule/)).toBeVisible();
+  // What was typed is still there, only nothing can be sent.
+  await expect(dialog.getByLabel('Ce qui doit changer')).toHaveValue('Revoir la marge');
+  await expect(dialog.getByText('Envoyer à l’agent')).toBeDisabled();
+  expect(await filled(page)).toEqual([]);
+});

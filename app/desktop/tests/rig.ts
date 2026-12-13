@@ -1,4 +1,4 @@
-import { expect, type Page } from '@playwright/test';
+import { expect, type Locator, type Page } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
 import { dialogue, scenario, type Query } from './scenario';
 import type { Reading } from '../src/desktop';
@@ -155,6 +155,18 @@ export async function invitation(page: Page) {
 /** Answer yes to the open question. `name` is the label of its button. */
 export const confirm = (page: Page, name: string) =>
   page.getByRole('alertdialog').getByRole('button', { name, exact: true }).click();
+
+/**
+ * The second press of a double click, on the button that has just taken the place
+ * of the first one. The browser counts it as such, whatever it lands on.
+ */
+export async function secondClick(page: Page, button: Locator) {
+  const box = (await button.boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down({ clickCount: 2 });
+  await page.mouse.up({ clickCount: 2 });
+  await page.waitForTimeout(200);
+}
 
 /** Every request sent to the private daemon methods, in order. */
 export function journal(chat: ReturnType<typeof dialogue>) {

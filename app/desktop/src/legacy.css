@@ -1,5 +1,4 @@
 * { box-sizing: border-box }
-body, h1, h2, h3, p, dl, dd { margin: 0 }
 #app { height: 100vh; display: flex; flex-direction: column }
 .subject, dl, dl div { display: flex; align-items: center }
 .subject { justify-content: space-between }
@@ -7,20 +6,15 @@ body, h1, h2, h3, p, dl, dd { margin: 0 }
 blockquote { margin: 1em 2.5rem }
 input:is([type=checkbox],[type=radio]) { margin: .1875rem .1875rem .1875rem .25rem }
 option { color: var(--foreground); background: var(--background) }
-time, p, dt, h2 { color: var(--muted-foreground) }
-time { font-size: .75rem; font-variant-numeric: tabular-nums }
 .priority p { font-size: .8125rem }
-h1 { font-size: clamp(1.125rem, 3vw, 1.375rem); line-height: 1.4; font-weight: 590; letter-spacing: -.03125rem; margin: .4375rem 0 }
 dl { gap: .375rem 1.625rem; flex-wrap: wrap; margin-top: 1.3125rem; padding-bottom: 1.5625rem; border-bottom: 1px solid var(--border); font-size: .8125rem }
 dl div { gap: .25rem .5rem; flex-wrap: wrap }
 dd { font-weight: 570 }
 dd span { color: var(--muted-foreground); font-weight: 400 }
-h2 { font-size: .8125rem; font-weight: 480; margin: 1.625rem 0 1.1875rem }
-h3 { font-size: .875rem; font-weight: 580 }
 h3 span { color: var(--muted-foreground); margin-inline: .1875rem; font-weight: 400 }
+dt { color: var(--muted-foreground) }
 article { margin-block: 0 1.6875rem }
 .subject { gap: .9375rem; margin-bottom: .25rem; align-items: baseline }
-time { white-space: nowrap }
 @media (max-width: 520px) {
   .subject { gap: .375rem; flex-wrap: wrap }
 }
@@ -28,43 +22,17 @@ time { white-space: nowrap }
 .actions, .line { display: flex; align-items: center }
 .workspace { --soft: color-mix(in srgb,var(--foreground) 4%,var(--background)); padding-bottom: 1.575rem }
 .workspace [hidden] { display: none }
-.workspace h1 { font-size: 1.35625rem; margin-block: .35rem .7rem }
-.workspace h2 { font-size: .805rem; color: var(--muted-foreground); font-weight: 550; margin: 1.75rem 0 .74375rem }
-.workspace time, .workspace small { font-size: .7525rem; font-weight: 400; color: var(--muted-foreground) }
-.workspace p { margin: .21875rem 0; font-size: .84rem }
 .workspace .priority { padding: .30625rem 0 1.4rem; border-bottom: 1px solid var(--border) }
 .priority .advice { font-size: .875rem; color: var(--foreground); max-width: 62ch }
 .actions { margin-top: .875rem; gap: .525rem; flex-wrap: wrap }
 .workspace .line { width: 100%; gap: .6125rem; text-align: left; padding: .65625rem 0 }
 .workspace .line:hover { background: var(--soft); box-shadow: .525rem 0 var(--soft), -.525rem 0 var(--soft) }
-.workspace strong { font-weight: 570 }
 .workspace .subject { display: flex; gap: .4375rem 1.3125rem; flex-wrap: wrap; align-items: baseline; margin-bottom: .13125rem }
 .workspace .change { color: var(--muted-foreground) }
 .workspace .news { margin: 0 }
 .workspace .news .change { color: color-mix(in srgb,var(--foreground) 82%,var(--background)) }
 .workspace .end { margin-top: 1.05rem; font-size: .77rem }
-.workspace label { font-size: .81375rem; color: var(--muted-foreground) }
-.workspace dialog { width: min(90vw,29.75rem); border: 1px solid var(--border); background: var(--background); color: var(--foreground); padding: 1.18125rem; border-radius: .7rem; max-height: 77vh }
-.workspace dialog::backdrop { background: #10111355 }
-.workspace dialog h1 { font-size: .9625rem }
 @media (max-width: 520px) {
-  .workspace h1 { font-size: 1.1375rem }
   .workspace .subject { gap: .2625rem .525rem }
   .workspace .subject time { white-space: normal }
 }
-
-
-
-.workspace dialog.results { width: min(94vw, 48.125rem); overflow-wrap: anywhere; scroll-padding: 1.3125rem }
-.results h1:focus { outline: none }
-.results > small { display: block; margin-bottom: 1.05rem }
-.results .proof-title, .results .result-actions { display: flex; flex-wrap: wrap; align-items: baseline; gap: .525rem }
-.results .proof-title { justify-content: space-between; font-size: .805rem }
-.results .comparison { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,14.875rem),1fr)); gap: .74375rem; margin-block: .7875rem }
-.results figure { margin: 0; min-width: 0 }
-.results figcaption { color: var(--muted-foreground); font-size: .77rem; font-weight: 560; margin-bottom: .30625rem }
-.results img { display: block; width: 100%; height: auto; border: 1px solid var(--border); border-radius: .35rem }
-.results pre { background: var(--soft); border-radius: .39375rem; padding: .7rem; font-size: .77rem; white-space: pre-wrap; overflow-wrap: anywhere; margin: .35rem 0 }
-.results .result-actions { margin: .7rem 0; gap: .48125rem }
-.results > [role=status] { background: var(--background); padding: .525rem 0; color: var(--foreground) }
-.results fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }

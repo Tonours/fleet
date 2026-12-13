@@ -437,7 +437,8 @@ test('T29 E6 · an answer from before the loss is ignored', { tag: '@flow' }, as
   await expect(title).toHaveText('Demande de review');
   state.off = [];
   await poll();
-  await expect(title).toHaveText('Résultat livré');
+  // Nothing is known of this result before it is read again.
+  await expect(title).toHaveText('Résultat de la PR');
   const answer = chat.handle({
     proof: { action: 'detail', repo: 'atelier/portail', number: 42, epoch: 'demo' },
   });
@@ -447,6 +448,7 @@ test('T29 E6 · an answer from before the loss is ignored', { tag: '@flow' }, as
   await expect(proof).toHaveCount(0);
   second.release(answer);
   await expect(proof).toBeVisible();
+  await expect(title).toHaveText('Résultat livré');
 });
 
 test(

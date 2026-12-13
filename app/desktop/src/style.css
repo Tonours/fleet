@@ -88,6 +88,18 @@
     background: var(--background);
     -webkit-font-smoothing: antialiased;
   }
+  /* Plain text in its place: a title, a sentence, a detail. Components say the rest. */
+  h1 { margin-block: 0.35rem 0.7rem; font-size: 1.35625rem; line-height: 1.4; font-weight: 590; letter-spacing: -0.03125rem }
+  h2 { margin: 1.75rem 0 0.75rem; font-size: 0.8125rem; font-weight: 550; color: var(--muted-foreground) }
+  h3 { font-size: 0.875rem; font-weight: 580 }
+  p { margin: 0.21875rem 0; font-size: 0.84rem; color: var(--muted-foreground) }
+  small, time { font-size: 0.75rem; font-weight: 400; color: var(--muted-foreground) }
+  time { font-variant-numeric: tabular-nums; white-space: nowrap }
+  label { font-size: 0.8125rem; color: var(--muted-foreground) }
+  strong { font-weight: 570 }
+  @media (max-width: 520px) {
+    h1 { font-size: 1.1375rem }
+  }
   /* One neutral focus for every control. `--attention` never marks it. */
   :focus-visible { outline: 2px solid var(--ring); outline-offset: 2px }
   /* The reset drops the margin that centres a native dialog. Leaves with the last one. */

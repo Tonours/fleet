@@ -12,6 +12,13 @@ import { ActivityLog, Followup, type Activity, type ReviewWatch } from './Follow
 import { mark, requestKeys } from './requests';
 import { read } from './useProofReceipts';
 
+/** A row of buttons. */
+export const actions = 'my-2.5 flex flex-wrap items-center gap-2';
+/** A text shown exactly as it will be, or was, read elsewhere. */
+export const shown =
+  'my-1.5 rounded-md bg-secondary p-2.5 text-xs whitespace-pre-wrap wrap-anywhere text-foreground';
+const field = 'mt-3 block';
+
 type Choice = { key: string; id: string };
 type Destination = Choice & {
   kind: string;
@@ -132,7 +139,7 @@ function Summary({ p }: { p: Invitation }) {
       <small>
         {a.workspace} · {a.team} · {a.id} · {visibility(p.visibility)} · {p.head}
       </small>
-      <pre>{p.message}</pre>
+      <pre className={shown}>{p.message}</pre>
       <p>
         {p.passed} réussi{p.passed > 1 ? 's' : ''} · {p.failed} en échec · {p.blocked} bloqué
         {p.blocked > 1 ? 's' : ''} · {p.untested} à vérifier · {p.outstanding >= 13 ? '12+' : p.outstanding} à
@@ -160,6 +167,7 @@ export function ReviewRequest({
   open,
   show,
   main,
+  published,
 }: {
   scope: Scope;
   pr: Pull;
@@ -171,6 +179,8 @@ export function ReviewRequest({
   show: (open: boolean) => void;
   /** Asking is the next thing to do on this result. */
   main: boolean;
+  /** The checks of this revision are in the pull request. */
+  published: boolean;
 }) {
   const { draft: draftKey, pending: receiptKey, known: knownKey } = requestKeys(scope, pr);
   const [draft, setDraft] = useState<Draft>(() => {
@@ -241,7 +251,7 @@ export function ReviewRequest({
                 L’intervenant a échoué et ne peut plus recevoir de réponse. Retire cette question seulement si
                 elle est devenue inutile. Le suivi pourra reprendre sans transmettre de réponse.
               </p>
-              <div className="result-actions">
+              <div className={actions}>
                 <Button variant="ghost" disabled={blocked} onClick={() => retire(undefined)}>
                   Annuler le retrait
                 </Button>
@@ -493,8 +503,9 @@ export function ReviewRequest({
     const doubtful = away && unread;
     if (!reachable && !doubtful) return null;
     return (
-      <div className="result-actions">
+      <div className={actions}>
         {reachable && button}
+        {offer === 'new' && !published && !pending && !known && <small>{status('evidence')}</small>}
         {doubtful && (
           <>
             <StatusLabel tone="warning" role="status">
@@ -509,8 +520,8 @@ export function ReviewRequest({
     );
   }
   return (
-    <section className="review-request" aria-label="Première demande de review">
-      <div className="result-actions">
+    <section aria-label="Première demande de review">
+      <div className={actions}>
         {proofs && button}
         <Button variant="outline" disabled={blocked} onClick={() => run({ action: 'detail' })}>
           Actualiser la demande
@@ -542,7 +553,7 @@ export function ReviewRequest({
           </p>
           {last.state === 'unknown' && (
             <>
-              <label>
+              <label className={field}>
                 Horodatage Slack du message, si tu le connais
                 <Input
                   className="mt-1.5"
@@ -551,7 +562,7 @@ export function ReviewRequest({
                   onChange={(e) => at(e.target.value)}
                 />
               </label>
-              <div className="result-actions">
+              <div className={actions}>
                 <Button
                   variant="outline"
                   disabled={blocked}
@@ -567,7 +578,7 @@ export function ReviewRequest({
             (stop ? (
               <>
                 <p>Un message déjà parti peut encore arriver. Le suivi sera arrêté définitivement.</p>
-                <div className="result-actions">
+                <div className={actions}>
                   <Button variant="ghost" onClick={() => withdraw(false)}>
                     Conserver
                   </Button>
@@ -612,7 +623,7 @@ export function ReviewRequest({
                 {status('changed')}
               </StatusLabel>
             )}
-            <div className="result-actions">
+            <div className={actions}>
               <Button variant="outline" disabled={busy} onClick={() => preview(undefined)}>
                 Modifier la demande
               </Button>
@@ -627,7 +638,7 @@ export function ReviewRequest({
           </>
         ) : (
           <>
-            <label>
+            <label className={field}>
               Destinataire Slack
               <NativeSelect
                 className="mt-1.5"
@@ -643,7 +654,7 @@ export function ReviewRequest({
                 ))}
               </NativeSelect>
             </label>
-            <label>
+            <label className={field}>
               Message de review
               <Input
                 className="mt-1.5"
@@ -661,7 +672,7 @@ export function ReviewRequest({
                 Brouillon non sauvegardé sur ce poste.
               </StatusLabel>
             )}
-            <div className="result-actions">
+            <div className={actions}>
               <Button
                 variant="default"
                 disabled={disabled || blocked || !result || !chosen || !draft.text.trim()}

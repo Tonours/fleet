@@ -4,6 +4,7 @@ import { CopyButton } from '#components/copy-button';
 import { Disclosure } from '#components/disclosure';
 import { StatusLabel, type Tone } from '#components/status-label';
 import { Button } from '#components/ui/button';
+import { Kbd } from '#components/ui/kbd';
 import { dateLabel, failureOf, failures } from './board';
 import type { ReviewResult } from './proofs';
 import { Requests } from './Requests';
@@ -175,12 +176,14 @@ const actions: Record<string, string> = {
 
 type PersonalProps = Scope & {
   active: boolean;
+  /** Show only what moved in the last hour. */
+  recent: boolean;
+  setRecent: (recent: boolean) => void;
   inspect?: ReviewResult;
   /** Open the request of a pull request, whatever GitHub says. */
   consult?: ReviewResult;
 };
-export function Personal({ active, inspect, consult, ...scope }: PersonalProps) {
-  const [recent, setRecent] = useState(false);
+export function Personal({ active, recent, setRecent, inspect, consult, ...scope }: PersonalProps) {
   const { board } = scope;
   const { prs } = board;
   const rows = (prs?.groups ?? []).flatMap((group) => group.items);
@@ -191,7 +194,9 @@ export function Personal({ active, inspect, consult, ...scope }: PersonalProps) 
     return (
       <>
         <h1>Mes PR</h1>
-        <p>Lecture GitHub indisponible.</p>
+        <StatusLabel as="p" tone="warning">
+          Lecture GitHub indisponible. Fleet réessaie à chaque relevé.
+        </StatusLabel>
         {requests}
       </>
     );
@@ -205,11 +210,18 @@ export function Personal({ active, inspect, consult, ...scope }: PersonalProps) 
   }));
   return (
     <>
-      <div data-anchor className="subject">
+      <div data-anchor className="flex flex-wrap items-center justify-between gap-x-5">
         <h1>Mes PR</h1>
-        <label>
-          <input type="checkbox" checked={recent} onChange={(e) => setRecent(e.currentTarget.checked)} />{' '}
+        <label className="flex cursor-pointer items-center gap-1.5 text-[0.8125rem] text-muted-foreground">
+          <input
+            type="checkbox"
+            className="m-0 accent-foreground"
+            aria-keyshortcuts="H"
+            checked={recent}
+            onChange={(e) => setRecent(e.currentTarget.checked)}
+          />
           Dernière heure
+          <Kbd aria-hidden>H</Kbd>
         </label>
       </div>
       <p data-anchor>
@@ -222,34 +234,30 @@ export function Personal({ active, inspect, consult, ...scope }: PersonalProps) 
         .filter((g) => g.items.length)
         .map((g) => (
           <section key={g.key} data-anchor>
-            <h2>{actions[g.key] || g.key}</h2>
+            <h2 className={heading}>{actions[g.key] || g.key}</h2>
             {g.items.map((pr) => (
               <Disclosure
                 item
                 key={pr.repo + '#' + pr.number}
                 summary={
                   <>
-                    <span className="subject">
-                      <strong>
-                        {pr.repo} #{pr.number}
-                      </strong>
+                    <span className="flex flex-wrap items-baseline justify-between gap-x-5">
+                      <strong>{pr.title}</strong>
                       <time>{pr.updatedAt ? dateLabel(pr.updatedAt, board.at) : 'Date inconnue'}</time>
                     </span>
-                    {pr.title}
+                    <span className="flex flex-wrap gap-x-4 text-muted-foreground">
+                      <span>
+                        {pr.repo} #{pr.number}
+                      </span>
+                      <span>{pr.fact}</span>
+                      {pr.forYou && <span className="font-medium text-foreground">Pour toi</span>}
+                    </span>
                   </>
                 }
               >
-                <p>
-                  {pr.fact}
-                  {pr.forYou && ' · Pour toi'}
-                </p>
-                {pr.head && <p>Révision {pr.head}</p>}
+                <p>Révision {pr.head ?? 'inconnue'}</p>
                 {inspect && (
-                  <Button
-                    variant="outline"
-                    className="mt-2 ml-5"
-                    onClick={() => inspect({ repo: pr.repo, number: pr.number })}
-                  >
+                  <Button variant="outline" onClick={() => inspect({ repo: pr.repo, number: pr.number })}>
                     Voir le résultat
                   </Button>
                 )}

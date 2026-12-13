@@ -7,13 +7,14 @@ Use **Fil** for one decision at a time. **En parler** opens the mission in **Ave
 | 1, 2, 3, 4, P | Fil, Avec Fleet, Flotte, Reviews, Mes PR |
 | J, K, Enter | Move through items, open details |
 | /, Escape | Discuss the current subject, return or close |
+| H | In **Mes PR**, show the last hour only |
 | Ctrl or Command Enter | Send the message being written |
 | Ctrl or Command K, ? | Search spaces and loaded missions, open help |
 | Ctrl or Command with +, -, 0 | Zoom in, zoom out, reset |
 
 Shortcuts stop while a dialog is open. Escape closes one level at a time. Focus then returns to the control that opened the dialog, or to its row, or to the title of the space. Each tab shows its key when the window is wide enough. Outside **Fil**, a dot on its tab means a decision is waiting.
 
-**Flotte** groups agents by mission, including missions without an agent, then lists sessions without a mission and configured agents. The detail of a session copies its id. If the system refuses the copy, the text is shown for manual selection. Estimates appear only when the daemon has a sample. A live pane and its workflow stage are separate observations. **Mes PR** groups personal PRs by next action. The hour filter uses GitHub's last update relative to the snapshot, keeping undated rows visible. GitHub returns up to the oldest 50 requested reviews before organization and parsing filters. Even a zero in this sample cannot prove an empty queue.
+**Flotte** groups agents by mission, including missions without an agent, then lists sessions without a mission and configured agents. The detail of a session copies its id. If the system refuses the copy, the text is shown for manual selection. Estimates appear only when the daemon has a sample. A live pane and its workflow stage are separate observations. **Mes PR** groups personal PRs by next action. Each row shows the title, the repository and number, the current fact and **Pour toi** when you are expected. The hour filter uses GitHub's last update relative to the snapshot, keeping undated rows visible. GitHub returns up to the oldest 50 requested reviews before organization and parsing filters. Even a zero in this sample cannot prove an empty queue.
 
 **Reviews** groups incoming requests, watcher observations and stored attempts by repository and number. A new head keeps old approvals in the history. An agent's exit and a native report never prove publication. An approval belongs only to the head that passed the daemon's GitHub verification and publication gate. Other outcomes remain reported. Slack publication and reaction delivery are separate. A local request may have no Slack destination. Native retries update one row per head with a counter and latest note. Earlier notes cannot be reconstructed. Older retained request rows remain available with **Anciens essais**.
 

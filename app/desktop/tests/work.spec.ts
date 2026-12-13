@@ -81,3 +81,50 @@ for (const ok of [true, false])
       }
     },
   );
+
+const own = (page: Page) => page.getByRole('region', { name: 'Mes PR' });
+
+test(
+  'Mes PR shows the title, the fact and who is expected without opening a row',
+  { tag: '@flow' },
+  async ({ page }) => {
+    await open(page, (b) => {
+      b.prs!.groups![0].items[1].forYou = false;
+      b.prs!.groups![0].items[1].fact = 'Prête à fusionner';
+    });
+    await page.keyboard.press('p');
+    const rows = own(page).locator('summary');
+    await expect(rows).toHaveCount(3);
+    await expect(rows.nth(0).locator('strong')).toHaveText('Affiner les droits');
+    await expect(rows.nth(0)).toContainText('atelier/portail #42');
+    await expect(rows.nth(0)).toContainText('Retour de review');
+    await expect(rows.nth(0).getByText('Pour toi')).toBeVisible();
+    await expect(rows.nth(1)).toContainText('Prête à fusionner');
+    await expect(rows.nth(1).getByText('Pour toi')).toHaveCount(0);
+  },
+);
+
+test('H toggles the last hour in Mes PR and nowhere else', { tag: '@flow' }, async ({ page }) => {
+  await open(page, undefined, true);
+  const box = page.getByRole('checkbox', { name: 'Dernière heure' });
+  await page.keyboard.press('h');
+  await page.keyboard.press('p');
+  await expect(box).not.toBeChecked();
+  await expect(box).toHaveAttribute('aria-keyshortcuts', 'H');
+  await page.keyboard.press('h');
+  await expect(box).toBeChecked();
+  await expect(own(page).locator('summary')).toHaveCount(2);
+  // Neither behind a dialog, nor with a modifier, nor while typing.
+  await page.keyboard.press('?');
+  await page.keyboard.press('h');
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Control+h');
+  await expect(box).toBeChecked();
+  await page.keyboard.press('2');
+  await page.getByRole('textbox', { name: 'Message à Fleet' }).pressSequentially('hh');
+  await page.keyboard.press('Escape');
+  await page.getByRole('button', { name: 'Mes PR', exact: true }).click();
+  await expect(box).toBeChecked();
+  await page.keyboard.press('h');
+  await expect(box).not.toBeChecked();
+});

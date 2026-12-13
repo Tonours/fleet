@@ -78,6 +78,7 @@ export function Workspace(props: Props) {
   }, [d.decisions]);
   const [dialog, setDialog] = useState<'help' | 'search'>();
   const [query, setQuery] = useState('');
+  const [recent, setRecent] = useState(false);
   const [notice, setNotice] = useState(d.feed.reset);
   const positions = useRef<Partial<Record<Space, Position>>>({});
   const move = useRef(false);
@@ -156,6 +157,7 @@ export function Workspace(props: Props) {
       const item = e.target.closest<HTMLElement>('[data-item]');
       if (key === '?') setDialog('help');
       else if (Object.hasOwn(shortcuts, key)) go(shortcuts[key]);
+      else if (key === 'h' && space === 'personal') setRecent(!recent);
       else if (key === 'escape') {
         const open = e.target.closest('details[open]');
         if (open instanceof HTMLDetailsElement) {
@@ -392,7 +394,14 @@ export function Workspace(props: Props) {
         <Fleet board={board} discuss={discuss} />
       </section>
       <section hidden={space !== 'personal'} aria-label="Mes PR">
-        <Personal {...props} active={space === 'personal' && !result} inspect={inspect} consult={consult} />
+        <Personal
+          {...props}
+          active={space === 'personal' && !result}
+          recent={recent}
+          setRecent={setRecent}
+          inspect={inspect}
+          consult={consult}
+        />
       </section>
       <section hidden={space !== 'reviews'} aria-label="Reviews">
         <Reviews {...props} active={space === 'reviews'} />

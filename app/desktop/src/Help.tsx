@@ -19,6 +19,7 @@ const groups: [string, [string[], string][]][] = [
       [['J', 'K'], 'Sujet suivant, sujet précédent'],
       [['Entrée'], 'Ouvrir le détail'],
       [['Échap'], 'Fermer ou revenir'],
+      [['H'], 'Dans Mes PR, dernière heure seulement'],
     ],
   ],
   [

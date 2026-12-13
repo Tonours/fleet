@@ -51,7 +51,7 @@ test('help lists every shortcut that works', { tag: '@flow' }, async ({ page }) 
   const help = page.getByRole('dialog', { name: 'Raccourcis' });
   await expect(help.locator('kbd')).toHaveText([
     ...['1', '2', '3', '4', 'P'],
-    ...['J', 'K', 'Entrée', 'Échap'],
+    ...['J', 'K', 'Entrée', 'Échap', 'H'],
     ...['/', 'Ctrl/⌘ Entrée', 'Ctrl/⌘ K', '?'],
     ...['Ctrl/⌘ +', 'Ctrl/⌘ -', 'Ctrl/⌘ 0'],
   ]);

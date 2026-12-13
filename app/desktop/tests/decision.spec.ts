@@ -668,7 +668,7 @@ test('Return from another tab never rolls the offline desk back to a stored draf
   await expect(desk.locator('[data-part=change]').first()).toContainText(/Maintenant.*Exporter le registre/);
 });
 
-test('Return keeps two committed decisions closed during one long snapshot', { tag: '@flow' }, async ({ page }) => {
+async function twoSubmissions(page: Page, outcome: string) {
   const rig = await open(page, undefined, true, true);
   const dialog = await reviewChoices(page);
   const snapshot = rig.holdRequest('snapshot');
@@ -679,13 +679,24 @@ test('Return keeps two committed decisions closed during one long snapshot', { t
   await reply(page).click();
   await dialog.getByRole('textbox').fill('Oui');
   await dialog.getByText('Relire', { exact: true }).click();
+  const pending = outcome === 'pending' ? rig.holdRequest('answer') : undefined;
   await dialog.getByText('Envoyer la réponse').click();
-  await dialog.getByText('Fermer').click();
+  if (pending) {
+    await expect.poll(pending.waiting).toBe(true);
+    pending.release('timeout');
+    await expect(dialog.getByText(/Réception à vérifier/)).toBeVisible();
+    await dialog.getByText('Plus tard').click();
+  } else await dialog.getByText('Fermer').click();
   await projects.getByRole('button', { name: 'Exporter sans permission' }).click();
   await expect(reply(page)).toHaveCount(0);
+  await expect(page.locator('[data-part=priority]')).toContainText('Réponses enregistrées');
   snapshot.release('offline');
-  expect(rig.chat.decisions.calls).toHaveLength(2);
-});
+  expect(rig.chat.decisions.calls).toHaveLength(pending ? 1 : 2);
+}
+
+for (const outcome of ['confirmed', 'pending'])
+  test(`Return keeps the first decision closed when the next is ${outcome}`, { tag: '@flow' },
+    async ({ page }) => twoSubmissions(page, outcome));
 
 test('Return from a dialog without a reading keeps a known conflict', { tag: '@flow' }, async ({ page }) => {
   const rig = await open(page, undefined, true, true);
@@ -750,4 +761,22 @@ test('Return to text options releases the reserved height for a broken preview',
   await expect(zoom).toHaveCount(0);
   await expect.poll(() => desk.getByRole('radiogroup').evaluate(el => el.clientHeight)).toBeLessThan(180);
   await expect(desk.getByRole('radio')).toHaveCount(2);
+});
+
+test('Return keeps a successor closed when an older reading arrives', { tag: '@flow' }, async ({ page }) => {
+  const rig = await open(page, undefined, true, true);
+  const dialog = await reviewChoices(page);
+  const snapshot = rig.holdRequest('snapshot');
+  rig.chat.decisions.flags.change = 'replace';
+  await dialog.getByText('Envoyer les 3 réponses').click();
+  await dialog.getByText('Ouvrir la version actuelle').click();
+  const late = rig.chat.decisions.adapt(rig.snapshot());
+  await dialog.getByRole('radio').check();
+  for (let i = 0; i < 2; i++) await dialog.getByText('Continuer', { exact: true }).click();
+  await dialog.getByText('Relire', { exact: true }).click();
+  await dialog.getByText('Envoyer les 3 réponses').click();
+  await dialog.getByText('Fermer').click();
+  snapshot.release(late);
+  await expect(page.getByRole('button', { name: 'Actualiser' })).toHaveAttribute('aria-disabled', 'false');
+  await expect(page.locator('[data-part=priority]')).toContainText('Réponses enregistrées');
 });

@@ -80,9 +80,7 @@ export function Workspace(props: Props) {
   // Only keep the private dialog contents for the commit that restores the desk.
   useLayoutEffect(() => {
     if (returned) handBack(undefined);
-    const listed = committed.filter(id => board.needsYou.questions.items.some(q => q.id === id));
-    if (listed.length !== committed.length) setCommitted(listed);
-  }, [returned, committed, board]);
+  }, [returned]);
   // `review` opens the request panel at once, without waiting for GitHub.
   const [result, openResult] = useState<Pull & { review?: boolean }>();
   const inspect = d.proofs ? (pr: Pull) => openResult(pr) : undefined;
@@ -410,11 +408,12 @@ export function Workspace(props: Props) {
           </Button>
         )}
         <Feed
+          committed={committed}
           summary={d.dialogue && inMission && summary}
           editor={
             pending && !decision
               ? undefined
-              : { scope: props, memory: props.drafts, returned, committed, cleaned, idle: space !== 'feed' || !!decision }
+              : { scope: props, memory: props.drafts, returned, cleaned, idle: space !== 'feed' || !!decision }
           }
           decide={decide}
           {...props}

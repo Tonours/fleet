@@ -27,10 +27,10 @@ function memberIds(q: Question) {
 
 type Decide = (id: string) => void;
 type Choice = {
+  committed: string[];
   summary?: ReactNode;
   editor?: {
     returned?: DeskReturn;
-    committed: string[];
     cleaned: number;
     idle: boolean;
     scope: Scope;
@@ -49,6 +49,7 @@ function Priority({
   picked,
   summary,
   editor,
+  committed,
   pick,
 }: {
   board: Reading;
@@ -68,7 +69,7 @@ function Priority({
   const mission = board.desktop.missions.find(
     (m) => first?.id && memberIds(first).some((id) => m.decisions.includes(id)),
   );
-  const recorded = !!first?.id && editor?.committed.includes(first.id);
+  const recorded = !!first?.id && committed.includes(first.id);
   const answerable = !!(!recorded && first?.actionable && first.id && board.desktop.decisions);
   const advice = first?.options?.find((o) => o.key === first.recommended)?.label || first?.recommendedText;
   const remaining = [
@@ -282,6 +283,7 @@ export function Feed({
   picked,
   summary,
   editor,
+  committed,
   pick,
 }: FeedProps) {
   const journal = useRef<HTMLHeadingElement>(null);
@@ -402,6 +404,7 @@ export function Feed({
         discuss={discuss}
         summary={summary}
         editor={editor}
+        committed={committed}
         picked={picked}
         pick={pick}
       />

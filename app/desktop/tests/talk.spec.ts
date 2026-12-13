@@ -228,3 +228,49 @@ test('a deadline is read back with its timezone', { tag: '@component' }, async (
   expect(start).toMatchObject({ deadline: Date.parse('2036-08-26T12:10:00Z') });
   await context.close();
 });
+
+test(
+  'G8 · the space ties its entries and keeps an empty composer short',
+  { tag: '@flow' },
+  async ({ page }) => {
+    await open(page, undefined, true, true);
+    await page.keyboard.press('2');
+    await expect(composer(page)).toBeEditable();
+    const space = talk(page);
+    const top = async (text: string) =>
+      (await space.locator('summary').filter({ hasText: text }).boundingBox())!.y;
+    const pitch = (await top('Historique des missions')) - (await top('Ce que je suis pour toi'));
+    expect(Math.abs(pitch - 40)).toBeLessThanOrEqual(1);
+
+    // The missions read as buttons, and no rule stands around the panel above them.
+    const panel = space.getByRole('region', { name: 'Missions Linear' });
+    await expect(panel).toHaveCSS('border-top-width', '0px');
+    await expect(panel).toHaveCSS('border-bottom-width', '0px');
+    const paint = (token: string) =>
+      page.evaluate((token) => {
+        const probe = document.body.appendChild(document.createElement('i'));
+        probe.style.color = `var(--${token})`;
+        const { color } = getComputedStyle(probe);
+        probe.remove();
+        return color;
+      }, token);
+    const mission = space.locator('[data-part=missions]').getByRole('button').first();
+    await expect(mission).toHaveCSS('background-color', await paint('secondary'));
+    await mission.hover();
+    await expect(mission).toHaveCSS('background-color', await paint('surface-strong'));
+    const title = space.locator('[data-part=missions] h2');
+    expect((await mission.boundingBox())!.x).toBeCloseTo((await title.boundingBox())!.x, 0);
+
+    // Two lines to write on, then as many as the person draws.
+    const lines = () =>
+      composer(page).evaluate((el) => el.clientHeight / parseFloat(getComputedStyle(el).lineHeight));
+    expect(Math.round(await lines())).toBe(2);
+    await expect(composer(page)).toHaveCSS('resize', 'vertical');
+    const corner = (await composer(page).boundingBox())!;
+    await page.mouse.move(corner.x + corner.width - 3, corner.y + corner.height - 3);
+    await page.mouse.down();
+    await page.mouse.move(corner.x + corner.width - 3, corner.y + corner.height + 60, { steps: 4 });
+    await page.mouse.up();
+    await expect.poll(lines).toBeGreaterThan(3);
+  },
+);

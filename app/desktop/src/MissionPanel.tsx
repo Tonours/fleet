@@ -372,11 +372,10 @@ export function Planning({
   const rest = m?.delivery === 'observed' && view?.go ? 'outline' : 'default';
   const ended = ticket && ['done', 'stopped', 'stopping', 'failed', 'skipped'].includes(ticket.state);
   return (
-    <section aria-label="Missions Linear" className="my-3.5 border-y border-border pb-2.5 wrap-anywhere">
+    <section aria-label="Missions Linear" className="mt-2 mb-4 wrap-anywhere">
       <Button
         ref={toggle}
         variant="outline"
-        className="mt-2.5"
         disabled={closed && busy}
         aria-expanded={!closed}
         onClick={() => (closed ? list() : show('closed'))}

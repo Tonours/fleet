@@ -238,12 +238,12 @@ export function Workspace(props: Props) {
     return (
       <section data-part="missions">
         <h2>{others.length < d.missions.length ? 'Autres missions' : 'Missions'}</h2>
-        <div className="-mx-1.5 flex flex-wrap gap-1">
+        <div className="flex flex-wrap gap-1.5">
           {others.map((m) => (
             <Button
               data-item
               variant="ghost"
-              className="px-1.5 text-left text-foreground wrap-anywhere"
+              className="bg-secondary px-2 py-0.75 text-left text-foreground wrap-anywhere hover:bg-surface-strong"
               key={m.id}
               onClick={() => discuss(m.id, m.name)}
             >

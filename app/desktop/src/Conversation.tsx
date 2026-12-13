@@ -154,7 +154,7 @@ function Tracking({
   return (
     <Disclosure
       data-part="tracking"
-      className="mb-3 border-0"
+      className="mb-1 border-0"
       summary={
         <>
           {global
@@ -656,10 +656,7 @@ export function Conversation({
             // Always in reach: it stays at the bottom of the window unless the window is too short for it.
             <div
               data-part="composer"
-              className={cn(
-                'bg-background pt-2 pb-3',
-                main && 'bottom-0 z-10 [@media(min-height:30rem)]:sticky',
-              )}
+              className={cn('bg-background py-3', main && 'bottom-0 z-10 [@media(min-height:30rem)]:sticky')}
             >
               {feedback && (
                 <StatusLabel as="p" tone="warning" role="alert">
@@ -667,7 +664,7 @@ export function Conversation({
                 </StatusLabel>
               )}
               <form
-                className="rounded-lg border border-input px-3 py-2.5 has-[textarea:focus-visible]:outline-2 has-[textarea:focus-visible]:outline-offset-1 has-[textarea:focus-visible]:outline-ring"
+                className="rounded-lg border border-input px-3 pt-2.5 pb-2 has-[textarea:focus-visible]:outline-2 has-[textarea:focus-visible]:outline-offset-1 has-[textarea:focus-visible]:outline-ring"
                 onSubmit={(e) => {
                   e.preventDefault();
                   void send();
@@ -678,7 +675,7 @@ export function Conversation({
                   aria-label="Message à Fleet"
                   aria-keyshortcuts="Control+Enter Meta+Enter"
                   placeholder={subject ? 'Parler de cette mission…' : 'Écrire à Fleet…'}
-                  rows={3}
+                  rows={2}
                   readOnly={busy || uncertain}
                   value={draft}
                   onChange={(e) => save(e.target.value)}

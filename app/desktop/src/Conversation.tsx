@@ -18,6 +18,7 @@ import {
   type Watch,
 } from './dialogue';
 import { dateLabel, momentLabel } from './board';
+import { linearTicket } from './planning';
 import type { Scope } from './desktop';
 import { Followup } from './Followup';
 type Props = {
@@ -34,6 +35,8 @@ type Props = {
   settle: () => void;
   /** What stands between the tracking and the messages. It knows which conversations are already listed. */
   around: (listed: string[]) => ReactNode;
+  /** Import a Linear ticket as a mission. The message stays where it is. */
+  take?: (ticket: string) => void;
 };
 
 const said = 'm-0 text-sm whitespace-pre-wrap text-foreground';
@@ -268,6 +271,7 @@ export function Conversation({
   deferred,
   settle,
   around,
+  take,
 }: Props) {
   const epoch = scope.board.desktop.feed.cursor.epoch;
   const prefix = cachePrefix(scope);
@@ -504,6 +508,7 @@ export function Conversation({
 
   const paging = page?.loadedBefore !== before.at(-1);
   const waiting = page?.turns.at(-1)?.state === 'pending';
+  const ticket = take && !uncertain && !busy ? linearTicket(draft) : undefined;
   return (
     <div className="mt-4">
       {error && (
@@ -694,6 +699,14 @@ export function Conversation({
                   </Button>
                 </div>
               </form>
+              {ticket && (
+                <p data-part="import" className="mt-2 mb-0 flex flex-wrap items-center gap-x-3 gap-y-1">
+                  <span>Ticket Linear reconnu. L’importer laisse ton message en brouillon.</span>
+                  <Button variant="outline" disabled={disabled} onClick={() => take?.(ticket)}>
+                    Importer {ticket}
+                  </Button>
+                </p>
+              )}
               {uncertain && (
                 <StatusLabel as="p" tone="warning" role="alert">
                   Envoi à vérifier. Aucun renvoi automatique.{' '}

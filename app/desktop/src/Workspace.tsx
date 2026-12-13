@@ -74,6 +74,7 @@ export function Workspace(props: Props) {
   }, [readable]);
   const [cleaned, clear] = useState(0);
   const [planning, plan] = useState(false);
+  const [asked, ask] = useState<{ ticket: string }>();
   const pending = d.decisions ? pendingId(props) : undefined;
   useLayoutEffect(() => {
     if (!d.decisions) decide(undefined);
@@ -430,6 +431,7 @@ export function Workspace(props: Props) {
               scope={props}
               decide={d.decisions ? decide : undefined}
               opened={plan}
+              asked={asked}
             />
           </div>
         )}
@@ -446,6 +448,7 @@ export function Workspace(props: Props) {
               deferred={deferred}
               settle={() => defer(false)}
               around={around}
+              take={d.planning && !subject ? (ticket) => ask({ ticket }) : undefined}
               clearDecisions={() => {
                 props.drafts.clear();
                 clear((n) => n + 1);

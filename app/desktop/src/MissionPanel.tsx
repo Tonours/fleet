@@ -164,7 +164,14 @@ export function Planning({
   decide,
   inspect,
   opened,
-}: { scope: Scope; decide?: Decide; opened: (open: boolean) => void } & Inspect) {
+  asked,
+}: {
+  scope: Scope;
+  decide?: Decide;
+  opened: (open: boolean) => void;
+  /** A ticket to import, chosen from the message being written. Each click makes a new object. */
+  asked?: { ticket: string };
+} & Inspect) {
   const prefix = cachePrefix(scope) + 'mission:';
   const epoch = scope.board.desktop.feed.cursor.epoch;
   const receipt = prefix + 'pending';
@@ -307,6 +314,8 @@ export function Planning({
     }
   }
 
+  const importTicket = (id: string) =>
+    send({ ticket: { epoch, action: 'import', id, operation: operationId() } });
   const list = () => {
     show('list');
     void send({ ticket: { epoch, action: 'list' } });
@@ -346,6 +355,17 @@ export function Planning({
       };
     }
   }, [mode, view, pending, changing, abandon, problem, busy, scope.disabled]);
+  const toggle = useRef<HTMLButtonElement>(null);
+  const served = useRef(asked);
+  useEffect(() => {
+    if (!asked || served.current === asked) return;
+    served.current = asked;
+    enter(asked.ticket);
+    show('list');
+    toggle.current?.focus();
+    // An operation still to be checked goes first. The field keeps the ticket for later.
+    if (!blocked) void importTicket(asked.ticket);
+  }, [asked]);
   const receiptId = pending && ('ticket' in pending ? pending.ticket : pending.plan).operation;
   // Authorizing comes first: until then the plan actions stay secondary.
   const rest = m?.delivery === 'observed' && view?.go ? 'outline' : 'default';
@@ -353,6 +373,7 @@ export function Planning({
   return (
     <section aria-label="Missions Linear" className="my-3.5 border-y border-border pb-2.5 wrap-anywhere">
       <Button
+        ref={toggle}
         variant="outline"
         className="mt-2.5"
         disabled={closed && busy}
@@ -368,7 +389,11 @@ export function Planning({
               {problem}
             </StatusLabel>
           )}
-          {busy && <small className="ml-2" role="status">Lecture en cours…</small>}
+          {busy && (
+            <small className="ml-2" role="status">
+              Lecture en cours…
+            </small>
+          )}
           {pending && (
             <div className={row}>
               <strong>Opération à vérifier</strong>
@@ -401,10 +426,7 @@ export function Planning({
                 className={row}
                 onSubmit={(e) => {
                   e.preventDefault();
-                  if (!blocked && ref.trim())
-                    void send({
-                      ticket: { epoch, action: 'import', id: ref.trim(), operation: operationId() },
-                    });
+                  if (!blocked && ref.trim()) void importTicket(ref.trim());
                 }}
               >
                 <label className={entry}>

@@ -114,3 +114,72 @@ test('T24 · abandoning a mission asks first', { tag: '@flow' }, async ({ page }
   await expect(box.getByText('Mission abandonnée.')).toBeVisible();
   expect(plans()).toEqual(['abandon']);
 });
+
+test('T23 · a Linear link offers an import and waits for the click', { tag: '@flow' }, async ({ page }) => {
+  const rig = await open(page, undefined, true, true);
+  const calls = journal(rig.chat);
+  const imports = () => calls.filter((q) => q.ticket?.action === 'import');
+  await page.keyboard.press('2');
+  const composer = page.getByRole('textbox', { name: 'Message à Fleet' });
+  const offer = page.locator('[data-part=import]');
+  const draft = 'Peux-tu lire https://linear.app/demo/issue/ENG-42/exporter ?';
+
+  for (const text of ['A-0', 'https://example.com/demo/issue/ENG-42', 'Bonjour']) {
+    await composer.fill(text);
+    await expect(offer).toHaveCount(0);
+  }
+  // Pasting or typing never imports by itself, and the message can be sent as it is.
+  await composer.fill('');
+  await composer.evaluate((el, text) => {
+    el.focus();
+    document.execCommand('insertText', false, text);
+  }, draft);
+  await expect(offer).toContainText('Importer ENG-42');
+  await expect(page.getByRole('button', { name: 'Envoyer', exact: true })).toBeEnabled();
+  await page.waitForTimeout(500);
+  expect(imports()).toHaveLength(0);
+
+  await offer.getByRole('button', { name: 'Importer ENG-42' }).dblclick();
+  await expect(panel(page).getByRole('heading', { name: /ENG-42/ })).toBeVisible();
+  await expect(panel(page).getByRole('button', { name: 'Fermer les missions' })).toBeFocused();
+  expect(imports().map((q) => q.ticket!.id)).toEqual(['ENG-42']);
+  expect(calls.filter((q) => q.message)).toEqual([]);
+  await expect(composer).toHaveValue(draft);
+
+  // The normal sending still carries the whole text.
+  await composer.focus();
+  await page.keyboard.press('Control+Enter');
+  await expect(page.locator('[data-part=message]')).toContainText(draft);
+  await expect(composer).toHaveValue('');
+  expect(imports()).toHaveLength(1);
+});
+
+test('T23 · an operation to check goes before an import', { tag: '@flow' }, async ({ page }) => {
+  const rig = await open(page, undefined, true, true);
+  await page.keyboard.press('2');
+  const box = panel(page);
+  await box.getByText('Confier ou retrouver une mission').click();
+  const held = rig.holdRequest('ticket');
+  await box.getByLabel('Lien ou identifiant Linear').fill('ENG-7');
+  await page.keyboard.press('Enter');
+  await expect.poll(held.waiting).toBe(true);
+  held.release('timeout');
+  await expect(box.getByText('Opération à vérifier')).toBeVisible();
+  await box.getByText('Fermer les missions').click();
+  const calls = journal(rig.chat);
+  const composer = page.getByRole('textbox', { name: 'Message à Fleet' });
+  await composer.fill('ENG-42');
+  await page.getByRole('button', { name: 'Importer ENG-42' }).click();
+  await expect(box.getByText('Opération à vérifier')).toBeVisible();
+  await expect(box.getByLabel('Lien ou identifiant Linear')).toHaveValue('ENG-42');
+  await expect(composer).toHaveValue('ENG-42');
+  expect(calls.filter((q) => q.ticket?.operation)).toEqual([]);
+});
+
+test('T23 · nothing is offered without the capability', { tag: '@flow' }, async ({ page }) => {
+  await open(page, undefined, true);
+  await page.keyboard.press('2');
+  await page.getByRole('textbox', { name: 'Message à Fleet' }).fill('ENG-42');
+  await expect(page.getByRole('button', { name: 'Envoyer', exact: true })).toBeEnabled();
+  await expect(page.locator('[data-part=import]')).toHaveCount(0);
+});

@@ -10,7 +10,7 @@
     "build": "vite build",
     "check": "tsc --noEmit",
     "test": "npm run test:components && npm run test:flows",
-    "test:components": "node --test tests/board.test.mjs tests/dates.test.mjs tests/config.test.mjs && npm run build && playwright test --grep @component",
+    "test:components": "node --test tests/board.test.mjs tests/dates.test.mjs tests/planning.test.mjs tests/config.test.mjs && npm run build && playwright test --grep @component",
     "test:flows": "npm run build && playwright test --grep @flow",
     "desktop": "npm run build && cargo run --locked --manifest-path src-tauri/Cargo.toml --bin fleet-desktop",
     "probe": "cargo run --locked --manifest-path src-tauri/Cargo.toml --no-default-features --bin probe --",

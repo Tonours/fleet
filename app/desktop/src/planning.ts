@@ -90,6 +90,24 @@ export type PlanningAPI = {
   ticket: [Params & { action: TicketAction }, View];
   plan: [Params & { action: PlanAction }, View];
 };
+const ticketId = /^[a-z][a-z0-9_]{0,31}-[1-9][0-9]{0,12}$/i;
+
+/**
+ * The first Linear ticket named in a message, under the rule the daemon applies to an import.
+ * Inside a sentence a bare identifier must be in capitals, as Linear prints it.
+ */
+export function linearTicket(text: string): string | undefined {
+  const words = text.split(/\s+/).filter(Boolean);
+  for (const word of words) {
+    const raw = word.replace(/^[(\[«"'“]+|[)\]»"'”.,;:!?…]+$/gu, '');
+    const linked = raw.startsWith('https://linear.app/');
+    const [workspace, kind, id] = raw.slice('https://linear.app/'.length).split(/[?#]/)[0].split('/');
+    const found = linked ? (workspace && kind === 'issue' ? id : undefined) : raw;
+    if (!found || !ticketId.test(found)) continue;
+    if (linked || words.length === 1 || found === found.toUpperCase()) return found.toUpperCase();
+  }
+}
+
 export const emptyIdea: Idea = { title: '', team: '', problem: '', criteria: '', scope: '' };
 export function readLocal<T>(key: string): T | undefined {
   try {

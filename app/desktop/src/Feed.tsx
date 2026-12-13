@@ -28,7 +28,7 @@ function memberIds(q: Question) {
 type Decide = (id: string) => void;
 type Choice = {
   summary?: ReactNode;
-  editor?: { scope: Scope; memory: Map<string, Draft> };
+  editor?: { idle: boolean; scope: Scope; memory: Map<string, Draft> };
   /** The decision shown first, kept through refreshes. */
   picked?: Question;
   pick: (q?: Question) => void;
@@ -47,7 +47,7 @@ function Priority({
   board: Reading;
   disabled: boolean;
   discuss: Discuss;
-  decide: (id: string, button?: HTMLElement) => void;
+  decide: Decide;
 } & Choice) {
   const { questions, blocked, trust, proposals, unknown } = board.needsYou;
   const items = [...questions.items].sort(compareQuestions);
@@ -106,7 +106,7 @@ function Priority({
               <Button
                 data-action="decide"
                 variant={editor ? 'ghost' : 'default'}
-                onClick={(event) => decide(first.id!, event.currentTarget)}
+                onClick={() => decide(first.id!)}
               >
                 Répondre{(first.members?.length ?? 0) > 1 ? ' · ' + first.members!.length + ' questions' : ''}
               </Button>
@@ -275,7 +275,6 @@ export function Feed({
   pick,
 }: FeedProps) {
   const journal = useRef<HTMLHeadingElement>(null);
-  const opener = useRef<{ button: HTMLElement; top: number } | null>(null);
   // A snapshot anchors the journal during its commit. The private question and
   // its previews can still grow independently after that commit, including on return.
   useLayoutEffect(() => {
@@ -283,20 +282,14 @@ export function Feed({
     const main = section?.closest('main');
     const desk = section?.querySelector('[data-part=priority]');
     if (!active || !main || !desk) return;
-    const returning = editor && opener.current;
-    const inline = desk.querySelector('[data-part=inline-decision]');
-    if (editor) opener.current = null;
     let height = desk.getBoundingClientRect().height;
     const resize = new ResizeObserver(() => {
       const box = desk.getBoundingClientRect();
-      if (returning && returning.button === document.activeElement)
-        main.scrollTop += returning.button.getBoundingClientRect().top - returning.top;
-      else if (main.scrollTop > 0 && box.top + height <= main.getBoundingClientRect().top + 1)
+      if (main.scrollTop > 0 && box.top + height <= main.getBoundingClientRect().top + 1)
         main.scrollTop += box.height - height;
       height = box.height;
     });
     resize.observe(desk);
-    if (returning && inline) resize.observe(inline);
     return () => resize.disconnect();
   });
   const head = board.desktop.feed;
@@ -393,10 +386,7 @@ export function Feed({
   return (
     <>
       <Priority
-        decide={(id, button) => {
-          opener.current = button ? { button, top: button.getBoundingClientRect().top } : null;
-          decide(id);
-        }}
+        decide={decide}
         board={board}
         disabled={disabled}
         discuss={discuss}

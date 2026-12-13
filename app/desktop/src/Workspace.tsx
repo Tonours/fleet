@@ -397,7 +397,7 @@ export function Workspace(props: Props) {
         <Feed
           summary={d.dialogue && inMission && summary}
           editor={
-            space === 'feed' && !decision && !pending ? { scope: props, memory: props.drafts } : undefined
+            pending && !decision ? undefined : { scope: props, memory: props.drafts, idle: space !== 'feed' || !!decision }
           }
           decide={decide}
           {...props}

@@ -1,7 +1,7 @@
 import { OptionPreview, useOptionImages } from './OptionPreview';
 import { compareQuestions, dateLabel } from './board';
 import { Check, Clock3, CornerDownRight, MessageCircle } from 'lucide-react';
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useId, useLayoutEffect, useRef, useState } from 'react';
 import { Disclosure } from '#components/disclosure';
 import { StatusLabel } from '#components/status-label';
 import { Button, firstClick } from '#components/ui/button';
@@ -81,6 +81,7 @@ function Question({
   answer: Answer;
   change: (a: Answer) => void;
 }) {
+  const choice = useId();
   const images = useOptionImages(q);
   const multiple = q.mode === 'multiple';
   const advice = recommendation(q);
@@ -147,7 +148,7 @@ function Question({
                 >
                   <input
                     type={multiple ? 'checkbox' : 'radio'}
-                    name="choice"
+                    name={choice}
                     className="m-0 mt-0.5 size-4 shrink-0 accent-foreground"
                     checked={checked}
                     onChange={() =>
@@ -393,6 +394,7 @@ function Offline({ sent, draft }: { sent: boolean; draft?: Draft }) {
 }
 
 interface Props {
+  idle?: boolean;
   memory: Map<string, Draft>;
   scope: Scope;
   id: string;
@@ -402,7 +404,7 @@ type Presentation =
   | { inline: string; close?: never; refresh?: never }
   | { inline?: undefined; close: () => void; refresh: () => void };
 
-export function Decision({ memory, scope, id, open, close, refresh, inline }: Props & Presentation) {
+export function Decision({ memory, scope, id, open, close, refresh, inline, idle }: Props & Presentation) {
   const body = useRef<HTMLDivElement>(null);
   const heading = useRef<HTMLElement>(null);
   const inlineHeading = useRef<HTMLHeadingElement>(null);
@@ -475,7 +477,7 @@ export function Decision({ memory, scope, id, open, close, refresh, inline }: Pr
     setReceipt(r);
   }
   async function load() {
-    if (running.current || scope.disabled) return;
+    if (idle || running.current || scope.disabled) return;
     running.current = true;
     setBusy(true);
     setProblem('');
@@ -516,8 +518,15 @@ export function Decision({ memory, scope, id, open, close, refresh, inline }: Pr
     };
   }, []);
   useLayoutEffect(() => {
+    // A dialog can change the local draft even when the daemon is offline.
+    if (idle === false && view) {
+      setDraft(resume(scope, view, memory));
+      setUnsaved(memory.has(id));
+    }
+  }, [idle]);
+  useLayoutEffect(() => {
     if (!receipt || receipt.recipients.some((r) => r.state === 'pending')) void load();
-  }, [scope.board, scope.disabled]);
+  }, [scope.board, scope.disabled, idle]);
   useLayoutEffect(() => {
     if (body.current) body.current.scrollTop = 0;
     heading.current?.focus();

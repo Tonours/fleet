@@ -29,6 +29,9 @@ type Props = {
   /** Sending is the main action of the space while the missions panel stays closed. */
   main: boolean;
   open: (topic?: Subject) => void;
+  /** The palette led here: show a pending message without checking it, until a person asks. */
+  deferred: boolean;
+  settle: () => void;
 };
 
 function WatchLine({
@@ -218,7 +221,17 @@ function Tracking({
   );
 }
 
-export function Conversation({ inspect, consult, scope, subject, main, open, clearDecisions }: Props) {
+export function Conversation({
+  inspect,
+  consult,
+  scope,
+  subject,
+  main,
+  open,
+  clearDecisions,
+  deferred,
+  settle,
+}: Props) {
   const epoch = scope.board.desktop.feed.cursor.epoch;
   const prefix = cachePrefix(scope);
   const [page, setPage] = useState<Page & { loadedBefore?: number }>();
@@ -307,6 +320,7 @@ export function Conversation({ inspect, consult, scope, subject, main, open, cle
         return;
       }
       setUncertain(true);
+      if (deferred) return;
       const request = JSON.parse(pending) as Message;
       const { turn } = await exchange(scope, 'operation', { epoch, operation: request.operation });
       if (!active()) return;
@@ -338,7 +352,7 @@ export function Conversation({ inspect, consult, scope, subject, main, open, cle
       loading.current = false;
       sequence.current++;
     };
-  }, [revision, offset, before, scope.disabled, busy, paused]);
+  }, [revision, offset, before, scope.disabled, busy, paused, deferred]);
 
   // A slow operation lookup must finish even when snapshots arrive faster.
   useEffect(() => {
@@ -567,7 +581,13 @@ export function Conversation({ inspect, consult, scope, subject, main, open, cle
               {uncertain && (
                 <StatusLabel as="p" tone="warning" role="alert">
                   Envoi à vérifier. Aucun renvoi automatique.{' '}
-                  <Button variant="outline" onClick={() => reload((v) => v + 1)}>
+                  <Button
+                    variant="outline"
+                    onClick={() => {
+                      settle();
+                      reload((v) => v + 1);
+                    }}
+                  >
                     Vérifier l’envoi
                   </Button>{' '}
                   <Button

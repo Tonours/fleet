@@ -7,7 +7,16 @@ import { Kbd } from '#components/ui/kbd';
 import { dateLabel } from './board';
 import type { ReviewResult } from './proofs';
 import { Requests } from './Requests';
-import { label, type Discuss, type Member, type Mission, type Reading, type Scope } from './desktop';
+import {
+  label,
+  missionOf,
+  pullKey,
+  type Discuss,
+  type Member,
+  type Mission,
+  type Reading,
+  type Scope,
+} from './desktop';
 
 const tones: Record<string, Tone> = { blocked: 'warning', failed: 'destructive', error: 'destructive' };
 
@@ -28,6 +37,7 @@ function Agent({ board, mission, member, discuss }: Row) {
   return (
     <Disclosure
       data-anchor
+      data-target={'member:' + member.id}
       item
       summary={
         <>
@@ -77,11 +87,6 @@ export const heading = 'mt-7 mb-1 text-[0.8125rem] font-semibold text-foreground
 
 export function Fleet({ board, discuss }: { board: Reading; discuss: Discuss }) {
   const { agents, missions, others, moreLive } = board.desktop;
-  /** An agent already shown at work names its mission. */
-  const busy = (agent: (typeof agents)[number]) =>
-    missions.find((m) =>
-      m.members.some((x) => x.pane?.agent === agent.name && (!agent.project || x.project === agent.project)),
-    )?.name;
   return (
     <>
       <h1 data-anchor>Flotte</h1>
@@ -94,7 +99,9 @@ export function Fleet({ board, discuss }: { board: Reading; discuss: Discuss }) 
             data-mission={m.id}
             className="flex flex-wrap items-baseline justify-between gap-x-4"
           >
-            <h2 className={heading}>{m.name}</h2>
+            <h2 data-target={'mission:' + m.id} tabIndex={-1} className={heading}>
+              {m.name}
+            </h2>
             {!m.members.length && (
               <Button data-item data-action="discuss" variant="outline" onClick={() => discuss(m.id, m.name)}>
                 En parler
@@ -117,6 +124,7 @@ export function Fleet({ board, discuss }: { board: Reading; discuss: Discuss }) 
           data-anchor
           item
           key={p.session}
+          data-target={'session:' + p.session}
           summary={
             <span className="flex flex-wrap items-baseline justify-between gap-x-5">
               <strong>{p.name}</strong>
@@ -135,6 +143,7 @@ export function Fleet({ board, discuss }: { board: Reading; discuss: Discuss }) 
           data-anchor
           item
           key={JSON.stringify([a.project, a.name])}
+          data-target={'agent:' + JSON.stringify([a.project, a.name])}
           summary={
             <>
               <span className="flex flex-wrap items-baseline justify-between gap-x-5">
@@ -142,7 +151,7 @@ export function Fleet({ board, discuss }: { board: Reading; discuss: Discuss }) 
                 <State value={a.state} />
               </span>
               <span className="text-muted-foreground">
-                {[a.project, busy(a) ?? 'Sans mission'].filter(Boolean).join(' · ')}
+                {[a.project, missionOf(missions, a)?.name ?? 'Sans mission'].filter(Boolean).join(' · ')}
               </span>
             </>
           }
@@ -168,6 +177,12 @@ const actions: Record<string, string> = {
   waiting: 'En attente de review',
   progress: 'En cours',
 };
+
+/** Moved in the last hour, or at an unknown date. */
+export function isRecent(pr: { updatedAt: string | null }, board: Reading) {
+  const age = Date.parse(board.at) - Date.parse(pr.updatedAt ?? '');
+  return !Number.isFinite(age) || age <= 3600000;
+}
 
 type PersonalProps = Scope & {
   active: boolean;
@@ -195,13 +210,9 @@ export function Personal({ active, recent, setRecent, inspect, consult, ...scope
         {requests}
       </>
     );
-  const now = Date.parse(board.at);
   const groups = (prs.groups ?? []).map((group) => ({
     ...group,
-    items: group.items.filter((pr) => {
-      const age = now - Date.parse(pr.updatedAt ?? '');
-      return !recent || !Number.isFinite(age) || age <= 3600000;
-    }),
+    items: group.items.filter((pr) => !recent || isRecent(pr, board)),
   }));
   return (
     <>
@@ -234,6 +245,7 @@ export function Personal({ active, recent, setRecent, inspect, consult, ...scope
               <Disclosure
                 item
                 key={pr.repo + '#' + pr.number}
+                data-target={pullKey('personal', pr)}
                 summary={
                   <>
                     <span className="flex flex-wrap items-baseline justify-between gap-x-5">

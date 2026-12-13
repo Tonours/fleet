@@ -1,14 +1,25 @@
-import { Fragment, useLayoutEffect, useRef, useState } from 'react';
+import { Fragment, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { Disclosure } from '#components/disclosure';
 import { StatusLabel } from '#components/status-label';
 import { Button } from '#components/ui/button';
 import { dateLabel, failureOf, failures } from './board';
-import { label, type Attempt, type HistoryPage, type Reading, type Scope, type Watch } from './desktop';
+import {
+  label,
+  pullKey,
+  type Attempt,
+  type HistoryPage,
+  type Reading,
+  type Scope,
+  type Watch,
+} from './desktop';
+import type { Loaded } from './Palette';
 import { githubDate, heading } from './Work';
 
 interface ReviewGroup {
   pull: string;
+  repo: string;
+  number: number;
   /** GitHub asks the owner for this review. Only then are the title and the author known. */
   requested?: { title?: string; author?: string };
   runs: Attempt[];
@@ -19,7 +30,9 @@ function grouped(board: Reading, history: Attempt[]) {
   const groups = new Map<string, ReviewGroup>();
   function get(row: { repo: string; number: number }) {
     const key = row.repo.toLowerCase() + '#' + row.number;
-    if (!groups.has(key)) groups.set(key, { pull: row.repo + ' #' + row.number, runs: [], observations: [] });
+    const { repo, number } = row;
+    if (!groups.has(key))
+      groups.set(key, { pull: repo + ' #' + number, repo, number, runs: [], observations: [] });
     return groups.get(key)!;
   }
   for (const w of board.desktop.watch) get(w).observations.push(w);
@@ -125,6 +138,7 @@ function Review({ item, at }: { item: ReturnType<typeof assess>; at: string }) {
   return (
     <Disclosure
       data-anchor
+      data-target={pullKey('reviews', group)}
       item
       summary={
         <>
@@ -177,7 +191,13 @@ export function Reviews({
   stop,
   retry,
   active,
-}: Scope & { retry: () => void; active: boolean }) {
+  loaded,
+}: Scope & {
+  retry: () => void;
+  active: boolean;
+  /** What this space currently lists, for the palette. */
+  loaded: RefObject<Loaded[]>;
+}) {
   const d = board.desktop;
   const [pages, setPages] = useState<HistoryPage[]>([]);
   const [busy, setBusy] = useState(false);
@@ -196,6 +216,13 @@ export function Reviews({
     board,
     archive.flatMap((page) => page.items),
   ).map(assess);
+  useLayoutEffect(() => {
+    loaded.current = items.map(({ group }) => ({
+      repo: group.repo,
+      number: group.number,
+      title: group.requested?.title,
+    }));
+  });
   const sections: [string, typeof items][] = [
     ['À vérifier', items.filter((item) => item.causes.length > 0)],
     ['Suivies par Fleet', items.filter((item) => item.causes.length === 0)],

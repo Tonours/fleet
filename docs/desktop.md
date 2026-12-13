@@ -9,7 +9,7 @@ Use **Fil** for one decision at a time. **En parler** opens the mission in **Ave
 | /, Escape | Discuss the current subject, return or close |
 | H | In **Mes PR**, show the last hour only |
 | Ctrl or Command Enter | Send the message being written |
-| Ctrl or Command K, ? | Search spaces and loaded missions, open help |
+| Ctrl or Command K, ? | Reach a space, a mission, a decision, a pull request or an agent, open help |
 | Ctrl or Command with +, -, 0 | Zoom in, zoom out, reset |
 
 Shortcuts stop while a dialog is open. Escape closes one level at a time. Focus then returns to the control that opened the dialog, or to its row, or to the title of the space. Each tab shows its key when the window is wide enough. Outside **Fil**, a dot on its tab means a decision is waiting.
@@ -21,6 +21,8 @@ Shortcuts stop while a dialog is open. Escape closes one level at a time. Focus 
 ## Run
 
 The macOS application requires macOS 13.3 or later. On Linux the window uses the system WebKitGTK. Ctrl and the mouse wheel also change the zoom, in steps of 20 percent. The zoom returns to 100 percent when the window closes. Zoom is the only permission granted to the window.
+
+The search only moves the view. It opens no conversation, draft or result, and changes nothing in local storage. Missions and agents lead to their line in **Flotte**, pull requests to their line in **Mes PR** or **Reviews**, decisions to the card in **Fil**. The list comes from the snapshot shown when it opened. If the line has gone since, the space opens with **Absent du dernier relevé**. Reaching **Avec Fleet** this way leaves an unconfirmed message as **Envoi à vérifier**. Choose **Vérifier l’envoi** or press `2` to check it.
 
 The window uses React and TypeScript. Vite compiles the TSX and embeds the resulting assets through Tauri. Use Node 24, npm and stable Rust. On macOS install the Xcode command line tools. On Linux use a graphical session with WebKitGTK 4.1, GTK 3 and their development files. The [desktop CI job](../.github/workflows/desktop.yml) lists the Ubuntu packages. The desktop has its own Cargo workspace and lockfile, leaving the Fleet CLI build independent of the windowing stack.
 
@@ -229,7 +231,7 @@ node tests/restart.mjs
 | [Journal and history](../crates/fleet/tests/desktop.rs) | SQLite window, late links, orphaned workers, retained attempts and Herdr parity over the Mac socket. |
 | [Workspace flows](../app/desktop/tests/feed.spec.ts) | R02 to R04 with simulated IPC, duplicates, replacement, interrupted paging, explicit reveal, keyboard and narrow text. |
 | [Native contract tests](../app/desktop/src-tauri/tests/connection.rs) | Socket selection, method order, refusal at each step, unavailable or old peers, malformed frames, deadline and mismatched daemon. |
-| [Shell tests](../app/desktop/tests/shell.spec.ts), [decision tests](../app/desktop/tests/decision.spec.ts), [return tests](../app/desktop/tests/return.spec.ts), [space tests](../app/desktop/tests/work.spec.ts) | Tabs, help, header and empty screens. Decisions opened before and during an outage, steady layout, answer payloads and conflicts by question. Scroll position around each acknowledgement, day headings, newer events. Fleet, personal PR and review groups, copies. |
+| [Shell tests](../app/desktop/tests/shell.spec.ts), [decision tests](../app/desktop/tests/decision.spec.ts), [return tests](../app/desktop/tests/return.spec.ts), [space tests](../app/desktop/tests/work.spec.ts), [search tests](../app/desktop/tests/palette.spec.ts) | Tabs, help, header and empty screens. Decisions opened before and during an outage, steady layout, answer payloads and conflicts by question. Scroll position around each acknowledgement, day headings, newer events. Fleet, personal PR and review groups, copies. |
 | [Window tests](../app/desktop/tests/window.spec.ts) | Built React assets with simulated IPC. Keyboard access, dated outage, scroll recovery, stale sources, late response after switching hosts and retry after refusal. |
 | [Restart check](../app/desktop/tests/restart.mjs) | Real Mac daemon, native probe, stopped socket, receipt recovery and CLI-only fallback for a multiple choice group after closing the Desktop connection. |
 | [Demo](../app/desktop/tests/demo.mjs) | Native window and real local transport against a controlled peer. |

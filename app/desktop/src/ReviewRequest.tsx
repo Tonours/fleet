@@ -219,8 +219,7 @@ export function ReviewRequest({
   const [examined, examine] = useState<string>();
   const [inspection, inspect] = useState<{ target: string; preview: string; url: string }>();
   const [routes, choices] = useState<Choice[]>([]);
-  const [prepared, preview] = useState<Prepared>(),
-    [note, notify] = useState('');
+  const [note, notify] = useState('');
   const [ts, at] = useState('');
   const running = useRef(false);
   const alive = useRef(true);
@@ -235,14 +234,20 @@ export function ReviewRequest({
   const { proofs } = scope.board.desktop;
   const unfolded = open || !proofs;
   useEffect(() => {
-    if (unfolded) void run({ action: 'detail' });
-  }, [unfolded]);
+    if (!unfolded) return;
+    // Nothing can be read while disconnected: that is not an empty history.
+    if (scope.disabled) doubt(true);
+    else void run({ action: 'detail' });
+  }, [unfolded, scope.disabled]);
   const away = offer === 'frozen' || offer === 'none';
+  useEffect(() => {
+    if (away && !unfolded) void lookup();
+  }, [away, scope.disabled]);
+  const [prepared, preview] = useState<Prepared>();
   useEffect(() => {
     // A prepared message belongs to a reading that is no longer current.
     if (away) preview(undefined);
-    if (away && !unfolded) void lookup();
-  }, [away, scope.disabled]);
+  }, [away, prepared]);
   useEffect(() => {
     // Back to the checks: what was prepared is read again before any sending.
     if (!unfolded) preview(undefined);
@@ -331,7 +336,7 @@ export function ReviewRequest({
                   Plus tard
                 </Button>
                 <Button
-                  variant="default"
+                  variant={lead}
                   disabled={blocked}
                   onClick={() =>
                     run({ action: 'inspect', target: row.operation, preview: inspection.preview })
@@ -369,6 +374,8 @@ export function ReviewRequest({
   const last = rows[0];
   const active = isActive(last);
   const blocked = busy || scope.disabled;
+  // Without a current result no action leads.
+  const lead = result ? 'default' : 'outline';
   const changed = prepared && (result?.head !== prepared.proposal.head || result?.seen !== prepared.seen);
   const unsendable = disabled || blocked || !!changed || !result;
   const chosen = routes.find((x) => x.key === draft.route);
@@ -640,9 +647,17 @@ export function ReviewRequest({
           </section>
         </>
       )}
-      {away && !busy && !unread && !rows.length && !pending && (
-        <p>Aucune demande enregistrée pour cette PR.</p>
-      )}
+      {away &&
+        !busy &&
+        !rows.length &&
+        !pending &&
+        (unread ? (
+          <StatusLabel as="p" tone="warning">
+            Demandes existantes non vérifiées
+          </StatusLabel>
+        ) : (
+          <p>Aucune demande enregistrée pour cette PR.</p>
+        ))}
       {!active &&
         !pending &&
         (offer === 'new' || kept.current) &&
@@ -729,7 +744,7 @@ export function ReviewRequest({
             )}
             <div className={actions}>
               <Button
-                variant="default"
+                variant={lead}
                 disabled={disabled || blocked || !result || !chosen || !draft.text.trim()}
                 onClick={() => run({ action: 'preview', ...body })}
               >

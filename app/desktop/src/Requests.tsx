@@ -20,7 +20,7 @@ export function Requests({
 }: {
   scope: Scope;
   active: boolean;
-  /** Pull requests whose row already opens their result. */
+  /** Pull requests whose row is shown and already opens their result. */
   listed: Pull[];
   consult: ReviewResult;
 }) {
@@ -73,7 +73,7 @@ export function Requests({
         </StatusLabel>
       )}
       {[...rows.values()].map((pr) => (
-        <div key={identity(pr)} className="flex flex-wrap items-center justify-between gap-2 py-1.5">
+        <div key={identity(pr)} data-pull={identity(pr)} className="flex flex-wrap items-center justify-between gap-2 py-1.5">
           <strong>
             {pr.repo} #{pr.number}
           </strong>

@@ -9,34 +9,44 @@ for (const type of ['keydown', 'click', 'wheel', 'touchmove'])
   window.addEventListener(
     type,
     (e) => {
-      if (document.querySelector(layers)) shielded.add(e);
+      if (modalOpen()) shielded.add(e);
     },
     { capture: true, passive: true },
   );
 
+/** A modal is open right now. */
+export const modalOpen = () => !!document.querySelector(layers);
+
 /** The event belongs to an open modal: the page behind it must not react. */
 export const behindModal = (e: Event) => shielded.has(e);
 
+const visible = '[data-part=workspace] > section:not([hidden]) ';
+
 /** Last resort for focus: the title of the visible space. */
 export function focusTitle() {
-  const title = document.querySelector<HTMLElement>('[data-part=workspace] > section:not([hidden]) h1');
+  const title = document.querySelector<HTMLElement>(visible + 'h1');
   if (title) title.tabIndex = -1;
   title?.focus();
 }
 
 /**
  * Remember what had the focus. The returned function hands it back once the
- * dialog is gone: to the opener, else to its row, else to the title of the space.
+ * dialog is gone: to the opener, else to its row, else to wherever the same pull
+ * request (`data-pull`) is listed by now, else to the title of the space.
  */
 function holdFocus() {
   const opener = document.activeElement;
   const row = opener?.closest('details')?.querySelector('summary');
+  const pull = opener?.closest('[data-pull]')?.getAttribute('data-pull');
   // The opener can leave the page in the same update as the dialog.
   return () =>
     queueMicrotask(() => {
       const lost = !document.activeElement || document.activeElement === document.body;
       if (!lost || !opener || opener === document.body) return;
-      for (const el of [opener, row])
+      const moved = pull
+        ? document.querySelectorAll(`${visible}[data-pull="${CSS.escape(pull)}"] :is(summary, button)`)
+        : [];
+      for (const el of [opener, row, ...moved])
         if (el instanceof HTMLElement && el.isConnected && el.getClientRects().length) {
           el.focus({ preventScroll: true });
           if (document.activeElement === el) return;

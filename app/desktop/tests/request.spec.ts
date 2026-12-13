@@ -234,3 +234,46 @@ test('a follow-up outside the dialog still names its PR', { tag: '@flow' }, asyn
   await expect(watch).toContainText('atelier/portail #42');
   await expect(watch.getByRole('button', { name: 'Copier le lien du retour' })).toBeVisible();
 });
+
+// --- C7: no action leads without a current result ----------------------------
+
+test('T3 · without proofs, handling a feedback is no main action', { tag: '@flow' }, async ({ page }) => {
+  let proofs = true;
+  const { chat, refresh } = await open(page, (b) => void (b.desktop.proofs = proofs), true, true);
+  chat.proofs.request('delivered');
+  chat.proofs.follow('inspect');
+  const treat = async () => {
+    await page.getByText('Examiner le retour').click();
+    await expect(page.getByText('J’ai traité ce retour')).toBeEnabled();
+  };
+  await page.keyboard.press('p');
+  await page.getByText('Affiner les droits').click();
+  await page.getByRole('button', { name: 'Voir le résultat' }).click();
+  await page.getByText('Demander une review').click();
+  await treat();
+  expect(await filled(page)).toEqual(['J’ai traité ce retour']);
+  await page.keyboard.press('Escape');
+
+  proofs = false;
+  await refresh();
+  await page.getByRole('button', { name: /^Consulter la demande existante/ }).click();
+  await treat();
+  expect(await filled(page)).toEqual([]);
+});
+
+test('T3 · a form frozen by an outage has no main action', { tag: '@flow' }, async ({ page }) => {
+  const { dialog, peer } = await result(page);
+  const outage = async (detail: string) => {
+    peer.flags.detail = detail;
+    await dialog.getByText('Recharger le résultat').click();
+    await expect(dialog.getByText(/consultation seule/)).toHaveCount(detail === 'ok' ? 0 : 1);
+  };
+  await dialog.getByText('Demander une review').click();
+  await dialog.getByLabel('Destinataire Slack').selectOption('dm:lea');
+  expect(await filled(page)).toEqual(['Relire la demande']);
+  await outage('unavailable');
+  await expect(dialog.getByText('Relire la demande')).toBeDisabled();
+  expect(await filled(page)).toEqual([]);
+  await outage('ok');
+  expect(await filled(page)).toEqual(['Relire la demande']);
+});

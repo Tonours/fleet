@@ -7,6 +7,7 @@ import { Kbd } from '#components/ui/kbd';
 import { dateLabel } from './board';
 import type { ReviewResult } from './proofs';
 import { Requests } from './Requests';
+import { identity } from './requests';
 import {
   label,
   missionOf,
@@ -196,9 +197,14 @@ type PersonalProps = Scope & {
 export function Personal({ active, recent, setRecent, inspect, consult, ...scope }: PersonalProps) {
   const { board } = scope;
   const { prs } = board;
-  const rows = (prs?.groups ?? []).flatMap((group) => group.items);
+  const groups = (prs?.groups ?? []).map((group) => ({
+    ...group,
+    items: group.items.filter((pr) => !recent || isRecent(pr, board)),
+  }));
+  // A row hidden by the filter leads nowhere: its request has to stay in the other list.
+  const listed = inspect ? groups.flatMap((group) => group.items) : [];
   const requests = consult && (
-    <Requests scope={scope} active={active} listed={inspect ? rows : []} consult={consult} />
+    <Requests scope={scope} active={active} listed={listed} consult={consult} />
   );
   if (!prs)
     return (
@@ -210,10 +216,6 @@ export function Personal({ active, recent, setRecent, inspect, consult, ...scope
         {requests}
       </>
     );
-  const groups = (prs.groups ?? []).map((group) => ({
-    ...group,
-    items: group.items.filter((pr) => !recent || isRecent(pr, board)),
-  }));
   return (
     <>
       <div data-anchor className="flex flex-wrap items-center justify-between gap-x-5">
@@ -246,6 +248,7 @@ export function Personal({ active, recent, setRecent, inspect, consult, ...scope
                 item
                 key={pr.repo + '#' + pr.number}
                 data-target={pullKey('personal', pr)}
+                data-pull={identity(pr)}
                 summary={
                   <>
                     <span className="flex flex-wrap items-baseline justify-between gap-x-5">

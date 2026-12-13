@@ -43,6 +43,7 @@ async function start(
     ...rig,
     calls,
     state,
+    cut: (offline: boolean) => void (rig.state.offline = offline),
     section,
     peer: rig.chat.proofs,
     consult: section.getByRole('button', { name: /^Consulter la demande existante/ }),
@@ -549,10 +550,91 @@ test('T29 E10 · a pull request with its own row is not repeated', { tag: '@flow
   await mine(page);
   await expect(section).toContainText('atelier/ancien #7');
   await expect(consult).toHaveCount(1);
-  // The row hidden by the filter still exists.
+  // Its row moved in the last hour, so the filter keeps it.
   await page.getByRole('checkbox', { name: /Dernière heure/ }).check();
   await expect(consult).toHaveCount(1);
 });
+
+test('T29 · a request whose row is filtered out stays reachable', { tag: '@flow' }, async ({ page }) => {
+  const { section, consult, dialog, panel, peer } = await start(page, { prs: true });
+  peer.request('delivered', { number: 43 });
+  const known = prefix.replace('#42', '#43') + 'known';
+  await store(page, { [known]: { repo: 'atelier/portail', number: 43 } });
+  await mine(page);
+  const row = page.locator('summary', { hasText: 'Navigation mobile' });
+  const filter = page.getByRole('checkbox', { name: /Dernière heure/ });
+  await expect(row).toBeVisible();
+  await expect(section).toHaveCount(0);
+  await filter.check();
+  await expect(row).toHaveCount(0);
+  await expect(section).toContainText('atelier/portail #43');
+  await consult.click();
+  await expect(panel.getByText('Retirer le suivi')).toBeEnabled();
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+  await filter.uncheck();
+  await expect(row).toBeVisible();
+  await expect(section).toHaveCount(0);
+});
+
+for (const proofs of [true, false])
+  test(
+    `T29 · a request opened offline is read on return, ${proofs ? 'with' : 'without'} proofs`,
+    { tag: '@flow' },
+    async ({ page }) => {
+      const { consult, dialog, panel, peer, calls, cut, poll } = await start(page, {
+        off: proofs ? [] : ['proofs'],
+      });
+      peer.request('delivered');
+      await mine(page);
+      await expect(consult).toHaveCount(1);
+      cut(true);
+      await poll();
+      await expect(page.getByText('Nouvel essai automatique')).toBeVisible();
+      await consult.click();
+      await expect(dialog.getByText('Hors connexion · envoi suspendu')).toBeVisible();
+      await expect(panel).toBeVisible();
+      // Nothing was read: that is not an empty history.
+      await expect(panel.getByText('Aucune demande enregistrée')).toHaveCount(0);
+      if (!proofs) await expect(panel.getByText('Demandes existantes non vérifiées')).toBeVisible();
+      const before = calls.filter((q) => q.review).length;
+
+      cut(false);
+      await page.clock.fastForward(31000);
+      await expect(panel.locator('strong')).toContainText('Message livré dans Slack');
+      await expect(panel.getByText('Retirer le suivi')).toBeEnabled();
+      await expect(panel.getByText('Demandes existantes non vérifiées')).toHaveCount(0);
+      expect(calls.filter((q) => q.review).length).toBeGreaterThan(before);
+    },
+  );
+
+for (const gone of [true, false])
+  test(
+    `T29 · closing finds the pull request in ${gone ? 'the requests' : 'its row'} when it moved`,
+    { tag: '@flow' },
+    async ({ page }) => {
+      const { state, poll, section, dialog, peer } = await start(page, { prs: gone });
+      peer.request('delivered');
+      // A neighbour, so that the first control of the list is not the right one.
+      peer.request('delivered', { number: 7 });
+      await mine(page);
+      await expect(section).toContainText('#7');
+      const row = page.locator('summary', { hasText: 'Affiner les droits' });
+      const asked = section.getByRole('button', { name: /#42$/ });
+      if (gone) {
+        await row.click();
+        await page.getByRole('button', { name: 'Voir le résultat' }).click();
+      } else await asked.click();
+      await expect(dialog).toBeVisible();
+      state.prs = !gone;
+      await poll();
+      await expect(gone ? row : section.getByText('#42')).toHaveCount(0);
+      await expect(section.getByText('#7')).toHaveCount(1);
+      await page.keyboard.press('Escape');
+      await expect(dialog).toHaveCount(0);
+      await expect(gone ? asked : row).toBeFocused();
+    },
+  );
 
 for (const [name, history] of [
   ['E11 · an uncertain answer', false],

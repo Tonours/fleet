@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Disclosure } from '#components/disclosure';
 import { StatusLabel } from '#components/status-label';
+import { AlertDialog } from '#components/ui/alert-dialog';
 import { Button } from '#components/ui/button';
 import { Input } from '#components/ui/input';
 import {
@@ -600,18 +601,36 @@ export function Conversation({ inspect, scope, subject, main, open, clearDecisio
                     Suivantes
                   </Button>
                 )}
-                <Button
-                  variant="outline"
-                  className="mt-2"
-                  disabled={busy}
-                  onClick={() => {
+                <AlertDialog
+                  trigger={
+                    <Button variant="outline" className="mt-2" disabled={busy}>
+                      Effacer les brouillons de ce poste pour cette instance
+                    </Button>
+                  }
+                  title="Effacer les brouillons ?"
+                  action="Effacer les brouillons"
+                  confirm={() => {
                     clearDecisions();
                     clearDrafts(scope);
                     save('');
                   }}
                 >
-                  Effacer les brouillons de ce poste pour cette instance
-                </Button>
+                  <p>
+                    Pour la source « {scope.target === 'local' ? 'Ce poste' : scope.target} » et son instance
+                    actuelle, tu perds définitivement :
+                  </p>
+                  <ul className="my-2 list-disc pl-5">
+                    <li>messages à Fleet</li>
+                    <li>réponses aux décisions</li>
+                    <li>idée de mission Linear</li>
+                    <li>vérifications et corrections de PR</li>
+                    <li>messages de demande de review</li>
+                  </ul>
+                  <p>
+                    Les saisies en cours du panneau Missions seront aussi perdues. Les envois à vérifier
+                    restent consultables.
+                  </p>
+                </AlertDialog>
               </Disclosure>
             </>
           )}

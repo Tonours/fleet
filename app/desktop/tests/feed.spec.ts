@@ -1291,6 +1291,7 @@ test(
     await page.keyboard.press('2');
     await page.getByText('Historique des missions').click();
     await page.getByRole('button', { name: /Effacer les brouillons/ }).click();
+    await page.getByRole('alertdialog').getByRole('button', { name: 'Effacer les brouillons' }).click();
     await page.evaluate(() => sessionStorage.setItem('restored', 'yes'));
     await page.keyboard.press('1');
     await page.locator('[data-part=priority] [data-action=decide]').click();

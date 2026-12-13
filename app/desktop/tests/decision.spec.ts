@@ -766,6 +766,7 @@ async function lateReading(page: Page, reading: string) {
   const rig = await open(page, undefined, true, true);
   const dialog = await reviewChoices(page);
   const snapshot = rig.holdRequest('snapshot');
+  if (reading === 'members') rig.chat.decisions.flags.change = 'withdraw';
   const original = rig.chat.decisions.adapt(rig.snapshot());
   rig.chat.decisions.flags.change = 'replace';
   await dialog.getByText('Envoyer les 3 réponses').click();
@@ -790,7 +791,16 @@ async function lateReading(page: Page, reading: string) {
   await expect(page.getByRole('button', { name: 'Actualiser' })).toHaveAttribute('aria-disabled', 'false');
   await expect(page.locator('[data-part=priority]')).toContainText('Réponses enregistrées');
   await expect(reply(page)).toHaveCount(0);
+  if (reading === 'members') {
+    const projects = page.locator('[data-part=projects]');
+    for (const q of original.needsYou.questions.items.slice(0, 2)) {
+      await projects.getByRole('button', { name: q.text, exact: true }).click();
+      await expect(reply(page)).toHaveCount(0);
+    }
+    await projects.getByRole('button', { name: /raccourcis/ }).click();
+    await expect(reply(page)).toBeVisible();
+  }
 }
 
-for (const reading of ['original', 'replacement', 'offline', 'recovery'])
+for (const reading of ['original', 'replacement', 'offline', 'recovery', 'members'])
   test(`Return keeps a successor closed · ${reading}`, { tag: '@flow' }, ({ page }) => lateReading(page, reading));

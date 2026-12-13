@@ -197,6 +197,14 @@ impl Storage {
             c.execute("INSERT INTO pr_proofs(issue,repo,number,head,scenario,observation) VALUES(?,?,?,?,?,?)",
                 params![k.issue,k.repo,k.number,head,observation.check.scenario,json_text(observation)?])?;
             let id=c.last_insert_rowid();
+            if observation.role != "owner" && observation.check.result == "passed"
+                && let Some(observed) = crate::time::parse_ms(&observation.at)
+            {
+                work_results::record(c, &observation.author, &work_results::WorkResult {
+                    source: "check".into(), reference: format!("proof:{id}"),
+                    revision: head.into(), label: observation.check.title.clone(), completed: None, observed,
+                })?;
+            }
             if let (Some(files),Some(info))=(files,&observation.images) {
                 for (i,side) in ["before","after"].iter().enumerate(){
                     c.execute("INSERT INTO proof_files VALUES(?,?,?,?)",params![id,side,info[i].digest,files[i]])?;

@@ -181,6 +181,16 @@ fn r03_the_socket_and_herdr_read_the_same_decisions_and_work() {
         for id in ["t10", "t15", "t25"] {
             raw.execute("INSERT INTO journal (at,kind,thread,subject,text) VALUES ('2026-12-12','wake',?1,'w','test')",[id]).unwrap();
         }
+        store
+            .observe_ci_results(
+                "t10",
+                "one/app#7",
+                "rev",
+                fleet::storage::db::CiChecks::Running,
+                "2026-01-02T00:00:00Z",
+                &["Export".into()],
+            )
+            .unwrap();
         drop(raw);
         store.close().unwrap();
         let daemon = start_daemon(setup.options()).await.unwrap();
@@ -245,6 +255,21 @@ fn r03_the_socket_and_herdr_read_the_same_decisions_and_work() {
                 .map(|m| m["id"].clone())
                 .collect::<Vec<_>>()
         );
+        let members = d["missions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .flat_map(|m| m["members"].as_array().unwrap());
+        for member in members {
+            if member["id"] == "t10" {
+                assert_eq!(member["success"]["label"], "Export");
+                assert_eq!(member["success"]["revision"], "rev");
+                assert!(member["success"]["completed"].is_null());
+            } else {
+                assert!(member["success"].is_null());
+            }
+        }
+        assert_eq!(d["missionActivity"], true);
         assert_eq!(d["moreLive"], cli["moreLive"]);
         assert_eq!(d["agents"], cli["agents"]);
         assert_eq!(d["requestsMore"], cli["reviewDetails"]["requestsMore"]);

@@ -497,6 +497,7 @@ export function Decision({
     const detail = view ?? peek(scope, id, memory)?.detail;
     if (detail?.id === id) {
       for (const prior of predecessors(detail)) onCommit?.(prior);
+      for (const question of detail.questions) onCommit?.(question.id);
     }
     setRefused('');
     forget(r.operation);

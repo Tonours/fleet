@@ -1,3 +1,5 @@
+import { MissionDesk } from './MissionDesk';
+import { activeMissions } from './activity';
 import { Fragment, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { flushSync } from 'react-dom';
 import { invoke } from '@tauri-apps/api/core';
@@ -78,13 +80,20 @@ function Priority({
     ...blocked.items.map((item) => item.name + ' attend ton aide'),
     ...trust.items.map((item) => item.project + ' · Accès à vérifier'),
   ];
+  const incomplete = disabled || questions.more > 0 || board.sources.some((s) => s.stale) ||
+    (board.desktop.missionActivity && board.desktop.moreLive > 0);
+  const attention = remaining.length > 0 || board.desktop.hidden > 0 ||
+    [unknown, proposals, blocked, trust].some(page => page.more > 0);
+  const rows = board.desktop.missionActivity && !first && !incomplete && !attention
+    ? activeMissions(board.desktop.missions, Date.parse(board.at))
+    : [];
   return (
     <>
-      {!first && (
+      {!first && !rows.length && summary}
+      {rows.length > 0 && <MissionDesk at={board.at} rows={rows} discuss={discuss} summary={summary} />}
+      {!first && !rows.length && (
         <h1 data-anchor>
-          {disabled || questions.more > 0 || board.sources.some((s) => s.stale)
-            ? 'Dernier état connu'
-            : 'Aucune décision en attente'}
+          {incomplete ? 'Dernier état connu' : attention ? 'À vérifier' : 'Aucune décision en attente'}
         </h1>
       )}
       {first && (

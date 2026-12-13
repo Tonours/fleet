@@ -118,6 +118,9 @@ pub(super) fn render(
     }
     lines.push("The owner's interlocutor, or your coordinator, may ask you something: a `fleet: ask <ask-id> from …` message here. Answer it with `fleet answer <ask-id> --text <text>` (`--file <path>` for a long text), then go on with your work.".into());
     lines.push(PROGRESS_NOTE.into());
+    if !discussion {
+        lines.push("Report work changes with `fleet activity --json '{\"phase\":\"tests\",\"nextStep\":\"Check exports\",\"dependencies\":[]}'`. Use code, tests, review or waiting. Replace all waits with entries containing kind (agent, owner or external), target (thread ID, owner or party) and reason. Include correction only while fixing a failure. Only for a passed check add success with reference, revision, label and completed (Unix milliseconds). Keep references stable and omit private text.".into());
+    }
     lines.push(RUN_ALONE.into());
     lines.push(BATCH_READS.into());
     lines.push(format!(

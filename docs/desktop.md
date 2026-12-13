@@ -101,6 +101,13 @@ The reference supplies panel positions, type size and image alignment. Native sc
 comes out of the centre. Real text, shortcuts, source controls, status and theme tokens remain.
 Explain each difference in the PR. Never regenerate expected results from the candidate build.
 
+The mission activity transition uses the parent tree `32868c60` only. All previous scenes stay
+strict. The new `dependency` frames compare the open agent in Flotte to the base, with changes
+expected around the named dependency and next step. The six new `work` captures compare
+against the approved prototype at the same window size.
+The list's left edge, top edge and width must match. The native connection status occupies the
+bottom 43 pixels. Later changes compare the complete mission view against the PR base.
+
 The approved desktop prototype is stored as `tests/visual/Fleet-Desktop.html.gz` outside the application.
 Its SHA-256 is checked after decompression. Use its composition and measurements for redesigned views.
 The semantic colours, explicit action variants, neutral focus and system themes follow
@@ -182,6 +189,27 @@ Each recipient gets only its own answers, complete and in order. The limits are 
 1. Run the synthetic demo. Answer two MCP questions, choose **Plus tard**, then **En parler** and **Répondre**. Change the first answer from the review screen. Submit once and check both recipient names.
 2. Restart the demo for each conflict. Before submission type `replace`, `outside` or `withdraw` in the launching terminal. Check the changed definition, external answer or withdrawal. Reopen surviving choices from the Fil. Only matching answers carry over.
 3. For real storage and worker doubles run `cargo test --locked --test thread_questions --test thread_wake -- r07 r08`. Browser tests additionally reload the document, repeat the submit click and lose an acknowledgement. The demo peer resets on restart.
+
+## Following work in Fil
+
+To inspect a synthetic mission in the native window, build the desktop demo and run
+`node tests/demo.mjs --missions` from `app/desktop`.
+
+With a current reading, a complete live roster and no outstanding intervention, **Missions en cours** shows active
+missions above the journal. **Masquer la liste** leaves the selected mission open. The selection
+follows its mission when a result changes the order. A daemon without the activity projection
+keeps the previous feed.
+
+**Code**, **Tests** and **Review** can appear together. The minutes show how long it has been
+since a successful check, measured at the time of the reading. Working missions with the oldest
+successes come first, followed by those without a known time. Missions whose agents are all
+waiting appear separately. A failure under correction keeps the last success visible.
+**Succès observé** means Fleet knows when it first saw the result but lacks a completion time.
+Check the revision before relying on an earlier result.
+
+Agents [report their phase and dependencies](cli.md#fleet-activity---json-report).
+Select a mission to see its next steps, or expand an agent in **Flotte** to see who is waiting
+for whom and why. Use **En parler avec Fleet** to open the mission conversation.
 
 ## Missions and plans
 

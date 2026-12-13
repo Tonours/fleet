@@ -86,6 +86,7 @@ pub const USAGE: &str = "usage: fleet <command>
   escalate <question-id> --text <text> (--recommend <key> | --recommend-text <text>)
   withdraw-question <question-id>
   propose <tool> --args-file <path> --summary <text> [--preconditions-file <path>]
+  activity --json <report>
   note (--text <text> | --clear)
   remember (--text <text> | --text-file <path>) [--project | --shared]
   run --thread <thread> [--resource <name>] -- <command> [args...]
@@ -437,6 +438,7 @@ fn command(name: &str) -> Option<Command> {
                 ("shared", Kind::Flag),
             ],
         ),
+        "activity" => ((0, 0), &[("json", Kind::Text)]),
         "note" => ((0, 0), &[("text", Kind::Text), ("clear", Kind::Flag)]),
         "run" => (
             (1, usize::MAX),
@@ -1182,6 +1184,13 @@ fn build(name: &str, positionals: &[String], values: &Values) -> Result<Call, Re
                 "answer",
                 Some(json!({ "id": positionals[0], "answer": answer })),
             ))
+        }
+        "activity" => {
+            let Ok(report @ Value::Object(_)) = serde_json::from_str(values.required("json")?)
+            else {
+                return usage_error("activity --json requires a JSON object");
+            };
+            Ok(Call::new("work-report", Some(report)))
         }
         "proof" => proof_call(values),
         "question" => question_call(values),
@@ -2064,4 +2073,13 @@ fn group_questions_needs_only_one_inline_command() {
     assert_eq!(file.params.unwrap()["title"], "visual choice");
     assert!(parse_group(&["question", "--group-file", path, "--group", "{}"]).is_err());
     assert!(parse_group(&["question", "--group-file", path, "--plan"]).is_err());
+}
+
+#[test]
+fn activity_requires_one_structured_report() {
+    let report = |payload: &str| parse(&["activity", "--json", payload].map(String::from));
+    assert!(report("[]").is_err());
+    let call = report(r#"{"phase":"tests"}"#).ok().unwrap();
+    assert_eq!(call.method, "work-report");
+    assert_eq!(call.params.unwrap()["phase"], "tests");
 }

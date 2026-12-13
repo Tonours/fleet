@@ -56,7 +56,7 @@ pub(super) fn window(params: Option<&Value>, snapshot: bool) -> CallResult<Windo
     Ok(w)
 }
 
-fn mission(storage: &Storage, id: &str) -> CallResult<Value> {
+pub(super) fn mission(storage: &Storage, id: &str) -> CallResult<Value> {
     let Some(thread) = storage.thread(id)? else {
         return Ok(json!({"id":format!("thread:{id}"),"incomplete":true}));
     };
@@ -166,6 +166,7 @@ pub(super) fn attach(
     let Some(w) = request else { return Ok(raw) };
     let snapshot = Snapshot::from_value(raw.clone()).map_err(CallError::other)?;
     let shared = board_json(&snapshot, None).map_err(CallError::other)?;
+    let now = crate::time::now_ms();
     let mut missions = Vec::new();
     let mut feed = page(storage, w)?;
     let mut others = shared["others"].as_array().cloned().unwrap_or_default();
@@ -186,13 +187,18 @@ pub(super) fn attach(
         }
         // The CLI is authoritative for displayed topics. Its ticket window
         // is smaller than the journal's historical lookup.
-        for member in topic["members"].as_array().into_iter().flatten() {
+        let mut members = topic["members"].as_array().cloned().unwrap_or_default();
+        for member in &mut members {
             if let Some(id) = member["id"].as_str() {
                 feed["links"][id] = json!({"id":topic["workId"],"incomplete":false});
+                let result = storage.latest_work_result(id, now)?;
+                let work = storage.work_activity(id)?;
+                member["work"] = json!(work);
+                member["success"] = json!(result);
             }
         }
         missions.push(json!({"id":topic["workId"],"name":topic["name"],"fact":topic["fact"],
-            "members":topic["members"],"decisions":topic["decisions"].as_array().into_iter().flatten().map(|d|&d["id"]).collect::<Vec<_>>()}));
+            "members":members,"decisions":topic["decisions"].as_array().into_iter().flatten().map(|d|&d["id"]).collect::<Vec<_>>()}));
     }
     let links = feed["links"].take();
     if let Some(events) = feed["events"].as_array_mut() {
@@ -212,7 +218,7 @@ pub(super) fn attach(
         + raw["needsYou"]["questions"]["more"]
             .as_u64()
             .unwrap_or_default();
-    raw["desktop"] = json!({"version":1,"feed":feed,"history":history(storage,&History::default())?,
+    raw["desktop"] = json!({"version":1,"missionActivity":true,"feed":feed,"history":history(storage,&History::default())?,
         "missions":missions,"agents":shared["agents"],"others":others,
         "moreLive":shared["moreLive"],"moreWork":shared["moreWork"],"hidden":hidden,
         "watch":shared["reviewDetails"]["watched"],"watchError":shared["reviewDetails"]["error"].is_string(),

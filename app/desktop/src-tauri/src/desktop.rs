@@ -6,6 +6,8 @@ use std::collections::BTreeMap;
 #[serde(rename_all = "camelCase")]
 pub struct Desktop {
     #[serde(default)]
+    pub mission_activity: bool,
+    #[serde(default)]
     pub dialogue: bool,
     #[serde(default)]
     pub decisions: bool,
@@ -142,6 +144,36 @@ pub struct Member {
     pub note: Option<String>,
     pub wake: Option<String>,
     pub activity: Option<Activity>,
+    pub success: Option<WorkResult>,
+    pub work: Option<WorkActivity>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkActivity {
+    pub phase: String,
+    pub next_step: String,
+    pub correction: Option<String>,
+    pub observed: i64,
+    pub dependencies: Vec<Dependency>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct Dependency {
+    pub kind: String,
+    pub target: String,
+    pub reason: String,
+    pub since: i64,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct WorkResult {
+    pub source: String,
+    pub reference: String,
+    pub revision: String,
+    pub label: String,
+    pub completed: Option<i64>,
+    pub observed: i64,
 }
 
 #[derive(Debug, Serialize, Deserialize)]

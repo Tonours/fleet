@@ -1112,6 +1112,15 @@ pub(super) fn socket_methods(deps: MethodDeps<'_>) -> Methods {
     {
         let asks = Rc::clone(&asks);
         methods.insert(
+            "work-report".into(),
+            sync_method(Access::Session, move |params, ctx| {
+                asks.report_work(&session_of(&(ctx.caller)())?, params.as_ref())
+            }),
+        );
+    }
+    {
+        let asks = Rc::clone(&asks);
+        methods.insert(
             "note".into(),
             sync_method(Access::Session, move |params, ctx| {
                 asks.note(&session_of(&(ctx.caller)())?, params.as_ref())

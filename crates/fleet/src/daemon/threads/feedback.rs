@@ -420,12 +420,29 @@ impl Threads {
                 } else {
                     CiChecks::Unknown
                 };
-                Some((format!("{repo}#{number}"), pr.head_ref_oid.as_str(), checks))
+                let successes: Vec<_> = pr
+                    .status_check_rollup
+                    .iter()
+                    .flatten()
+                    .filter(|check| {
+                        check.state.as_deref() == Some("SUCCESS")
+                            || check.conclusion.as_deref() == Some("SUCCESS")
+                    })
+                    .filter_map(|check| check.name.as_ref().or(check.context.as_ref()))
+                    .filter(|name| !name.trim().is_empty() && name.len() <= 256)
+                    .cloned()
+                    .collect();
+                Some((
+                    format!("{repo}#{number}"),
+                    pr.head_ref_oid.as_str(),
+                    checks,
+                    successes,
+                ))
             });
         match observed {
-            Some((key, head, checks)) => self
+            Some((key, head, checks, successes)) => self
                 .storage
-                .observe_ci(&thread.id, &key, head, checks, &read_at)?,
+                .observe_ci_results(&thread.id, &key, head, checks, &read_at, &successes)?,
             None if found.as_ref().is_some_and(|pr| pr.state != PrState::Open) => self
                 .storage
                 .observe_ci(&thread.id, "", "", CiChecks::Unknown, &read_at)?,

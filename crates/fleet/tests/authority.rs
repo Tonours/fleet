@@ -401,3 +401,29 @@ fn bounds_a_progress_note_and_clears_it() {
         .expect("clear");
     assert_eq!((kept().note, kept().note_at), (None, None));
 }
+
+#[test]
+fn work_reports_only_link_live_members_of_the_same_mission() {
+    let t = setup();
+    let asks = asks_of(&t);
+    t.thread("t1", None, "s-t1", ThreadState::Working);
+    t.thread("t2", Some("t1"), "s-t2", ThreadState::Blocked);
+    t.thread("t3", None, "s-t3", ThreadState::Working);
+    t.session("old", true, None, Some("t1"));
+    let mut data = json!({"phase":"code","nextStep":"Run tests","dependencies":[
+        {"kind":"agent","target":"t2","reason":"Confirm exports"}]});
+    asks.report_work("s-t1", Some(&data)).unwrap();
+    assert!(asks.report_work("old", Some(&data)).is_err());
+    for id in ["t1", "t3", "absent"] {
+        data["dependencies"][0]["target"] = json!(id);
+        assert!(asks.report_work("s-t1", Some(&data)).is_err());
+    }
+    data["dependencies"] = json!([]);
+    data["success"] =
+        json!({"reference":"run-2","label":"Export","revision":"rev","completed":i64::MAX});
+    assert!(asks.report_work("s-t1", Some(&data)).is_err());
+    data["success"]["completed"] = json!(1);
+    assert!(asks.report_work("s-t1", Some(&data)).is_err());
+    data["success"]["completed"] = json!(fleet::time::now_ms());
+    asks.report_work("s-t1", Some(&data)).unwrap();
+}

@@ -10,6 +10,7 @@ import { chromium, expect } from '@playwright/test';
 import { open, faint, filled } from './rig.ts';
 import fixture from './board.json' with { type: 'json' };
 import { dialogues, referenceDesk, compareDesk } from './visual/desk.mjs';
+import { missionScene, missionReference, dependencyScene } from './visual/activity.mjs';
 import { pixels, requireMatch } from './visual/pixels.mjs';
 
 const { values } = parseArgs({
@@ -32,6 +33,8 @@ if (digest !== '07fe2aec6aafd38cf3a6218ee2e0a8ef4226e5dab9ea2f301fa50b2c79c2e49c
 // #156 was squash-merged. Pin its exact tree, shared by both commit ids.
 const tree = (sha) => git('rev-parse', sha + '^{tree}');
 const redesign = tree(values.base) === 'c3ea339660eb695a80ebae0076baefb5a253a507' && tree(values.head) !== tree(values.base);
+const introducingActivity = tree(values.base) === '32868c60787358630884f20dd988fea2dcba56bf' &&
+  tree(values.head) !== tree(values.base);
 const prototypeScenes = new Set();
 const spaces = ['Fil', 'Avec Fleet', 'Flotte', 'Mes PR', 'Reviews'];
 const sizes = [
@@ -322,6 +325,40 @@ async function capture(browser, dist, label) {
           );
         }
         expect(snapshots, prefix).toBe(1);
+        key = prefix + '-dependency';
+        scenes.add(key);
+        const agents = await browser.newPage({ ...options, viewport: { width, height }, colorScheme });
+        agents.setDefaultTimeout(5000);
+        agents.on('pageerror', report);
+        try {
+          await dependencyScene(agents, dist, now, join(dir, key + '.png'), settle, !introducingActivity || label === 'head');
+        } finally {
+          await agents.close();
+        }
+        // Keep all existing scenes strict. Only the new mission view lacks a witness on the parent.
+        if (!introducingActivity || label === 'head') {
+          key = prefix + '-work';
+          (introducingActivity ? prototypeScenes : scenes).add(key);
+          const mission = await browser.newPage({ ...options, viewport: { width, height }, colorScheme });
+          mission.setDefaultTimeout(5000);
+          mission.on('pageerror', report);
+          try {
+            const box = await missionScene(mission, dist, now, join(dir, key + '.png'), settle);
+            manifest.geometry[label + '/' + key] = box;
+            if (introducingActivity) {
+              const ref = await browser.newPage({ ...options, viewport: { width, height }, colorScheme });
+              try {
+                const expected = await missionReference(ref, reference.toString(), design, prefix);
+                manifest.geometry['prototype/' + key] = expected;
+                for (const axis of ['x', 'y', 'width']) expect(box[axis], key).toBe(expected[axis]);
+              } finally {
+                await ref.close();
+              }
+            }
+          } finally {
+            await mission.close();
+          }
+        }
       } catch (error) {
         report(error);
       } finally {
@@ -374,8 +411,9 @@ async function compare(browser, left, right, counts) {
     for (const key of keys) {
       if (!(key in counts)) manifest.issues.push(left + '-vs-' + right + ' missing ' + key);
     }
-    const strict = [...keys].filter(
-      (key) => !redesign || right === 'repeat' || /-(content-\d+|help|search)$/.test(key),
+    const strict = left === 'prototype' ? [] : [...keys].filter(
+      (key) => right === 'repeat' || (redesign ? /-(content-\d+|help|search)$/.test(key)
+        : !introducingActivity || !key.endsWith('-dependency')),
     );
     requireMatch(strict, counts);
   } catch (error) {
@@ -395,7 +433,7 @@ try {
   await compare(browser, 'base', 'repeat', manifest.repeat);
   await capture(browser, head, 'head');
   await compare(browser, 'base', 'head', manifest.changes);
-  if (redesign) await compare(browser, 'prototype', 'head', manifest.designChanges);
+  if (prototypeScenes.size) await compare(browser, 'prototype', 'head', manifest.designChanges);
 } catch (error) {
   manifest.issues.push(String(error));
   throw error;

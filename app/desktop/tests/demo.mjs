@@ -6,12 +6,13 @@ import { createInterface } from 'node:readline';
 import { once } from 'node:events';
 import { parseArgs } from 'node:util';
 
+import { activity } from './activity.ts';
 import { scenario, dialogue } from './scenario.ts';
 
 // `--app <path>` opens a packaged window against the same simulated daemon.
 const {
-  values: { app: binary, check },
-} = parseArgs({ options: { app: { type: 'string' }, check: { type: 'boolean' } } });
+  values: { app: binary, check, missions },
+} = parseArgs({ options: { app: { type: 'string' }, check: { type: 'boolean' }, missions: { type: 'boolean' } } });
 if (binary && check) throw new Error('--check runs the probe. Drop --app.');
 
 const { state, page, snapshot, reviews } = scenario(Date.now());
@@ -37,6 +38,8 @@ const server = createServer((client) => {
   client.on('error', () => client.destroy());
   createInterface({ input: client }).on('line', (line) => {
     const { id, method, params } = JSON.parse(line);
+    const board = chat.decisions.adapt(snapshot(params));
+    if (missions) activity(board, false);
     const results = {
       hello: {
         protocol: 1,
@@ -50,7 +53,7 @@ const server = createServer((client) => {
         },
       },
       status: { pid, paused: false },
-      'desktop-snapshot': { ...chat.decisions.adapt(snapshot(params)), daemon: { pid } },
+      'desktop-snapshot': { ...board, daemon: { pid } },
       'desktop-feed': method === 'desktop-feed' ? page(params) : null,
       'desktop-reviews': reviews(),
     };

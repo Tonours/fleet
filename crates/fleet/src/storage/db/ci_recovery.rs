@@ -141,6 +141,19 @@ impl Storage {
         checks: CiChecks,
         at: &str,
     ) -> Result<(), StorageError> {
+        self.observe_ci_results(thread, pr, head, checks, at, &[])
+    }
+
+    /// The rollup may be neutral or skipped. Only named successes are results.
+    pub fn observe_ci_results(
+        &self,
+        thread: &str,
+        pr: &str,
+        head: &str,
+        checks: CiChecks,
+        at: &str,
+        successes: &[String],
+    ) -> Result<(), StorageError> {
         self.with("observe PR checks", |conn| transaction(conn, true, || {
             let previous = query_one(
                 conn,
@@ -150,6 +163,14 @@ impl Storage {
             )?;
             if previous.as_ref().is_some_and(|read| read.at.as_str() > at) {
                 return Ok(());
+            }
+            if let Some(observed) = crate::time::parse_ms(at) {
+                for label in successes {
+                    work_results::record(conn, thread, &work_results::WorkResult {
+                        source: "ci".into(), reference: format!("{pr}:{label}"),
+                        revision: head.into(), label: label.clone(), completed: None, observed,
+                    })?;
+                }
             }
             let previous = previous.filter(|read| read.pr == pr);
             let mut active = previous.as_ref().and_then(|read| read.incident);

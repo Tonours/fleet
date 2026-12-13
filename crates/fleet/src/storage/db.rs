@@ -15,6 +15,7 @@
 //!   text is what `JSON.stringify` writes.
 
 mod ci_recovery;
+pub(crate) mod work_results;
 pub use ci_recovery::{CiChecks, CiIncident};
 mod specialist_pr;
 pub use specialist_pr::{Checkout, Followup, SpecialistStart};

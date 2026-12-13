@@ -357,7 +357,7 @@ export function Planning({ scope, decide, inspect }: { scope: Scope; decide?: De
                   Lien ou identifiant Linear
                   <input placeholder="ENG-42" value={ref} onChange={(e) => enter(e.target.value)} />
                 </label>
-                <button className="primary" disabled={blocked || !ref.trim()}>
+                <button type="submit" className="primary" disabled={blocked || !ref.trim()}>
                   Retrouver le ticket
                 </button>
                 <button

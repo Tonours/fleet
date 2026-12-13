@@ -1,99 +1,5 @@
-import { test, expect, type Page } from '@playwright/test';
-import { readFile } from 'node:fs/promises';
-import { dialogue, scenario, type Query } from './scenario';
-import type { Reading } from '../src/desktop';
-
-type Rpc = (name: string, query: Query) => unknown;
-
-const talk = (page: Page) => page.getByRole('region', { name: 'Avec Fleet' });
-
-function seedMessages(chat: ReturnType<typeof dialogue>, count: number) {
-  for (let i = 0; i < count; i++)
-    chat.handle({
-      message: {
-        message: 'Tour ' + i,
-        conversation: 'global',
-        epoch: 'test',
-        operation: 'op' + i,
-        previous: i,
-      },
-    });
-}
-
-async function open(page: Page, adjust?: (board: Reading) => void, privateApi = false, decisions = false) {
-  const chat = dialogue();
-  const demo = scenario();
-  const options = { failPage: false, legacy: false, refuse: false };
-  const delayed = new Map<string, () => Promise<unknown>>();
-  function holdRequest(method: string) {
-    let resolve!: (reason: unknown) => void;
-    const promise = new Promise<unknown>((done) => {
-      resolve = done;
-    });
-    let calls = 0;
-    delayed.set(method, () => {
-      calls++;
-      return promise;
-    });
-    return {
-      waiting: () => calls > 0,
-      calls: () => calls,
-      release: (reason: unknown = 'refused') => {
-        delayed.delete(method);
-        resolve(reason);
-      },
-    };
-  }
-  const rpc: Rpc = (method, query) => {
-    const key = method === 'exchange' ? Object.keys((query as { request: object }).request)[0] : method;
-    const hold = delayed.get(key);
-    if (hold) return hold();
-    if (demo.state.offline) return 'offline';
-    if (method === 'exchange' && privateApi && options.refuse) return 'refused';
-    if (method === 'exchange' && privateApi)
-      return chat.handle((query as { request: Parameters<typeof chat.handle>[0] }).request);
-    if (method === 'reviews') return demo.reviews();
-    if (method === 'feed' && options.legacy) return 'incompatible';
-    if (method === 'feed')
-      return options.refuse ? 'refused' : options.failPage ? 'timeout' : demo.page(query);
-    if (method !== 'snapshot') throw new Error(method);
-    const board = demo.snapshot(query);
-    board.desktop.dialogue = privateApi;
-    if (decisions) chat.decisions.adapt(board);
-    adjust?.(board);
-    return options.legacy ? { ...board, desktop: null } : board;
-  };
-  // Use a secure origin for the same Web Crypto image checks as the native client.
-  await page.route('https://fleet.test/**', async (route) => {
-    const path = new URL(route.request().url()).pathname;
-    const asset = path === '/' ? '/index.html' : path;
-    const contentType = asset.endsWith('.js')
-      ? 'text/javascript'
-      : asset.endsWith('.css')
-        ? 'text/css'
-        : 'text/html';
-    await route.fulfill({ contentType, body: await readFile('dist' + asset) });
-  });
-  await page.exposeFunction('rpc', rpc);
-  await page.addInitScript(() => {
-    const native = window as Window & typeof globalThis & { rpc: Rpc; __TAURI_INTERNALS__: { invoke: Rpc } };
-    native.__TAURI_INTERNALS__ = {
-      async invoke(name, query) {
-        const result = await native.rpc(name, query);
-        if (typeof result === 'string') throw result;
-        return result;
-      },
-    };
-  });
-  await page.goto('https://fleet.test');
-  await expect(page.getByRole('navigation')).toBeVisible();
-  const refresh = async () => {
-    const button = page.getByRole('button', { name: 'Actualiser' });
-    await button.click();
-    await expect(button).toHaveAttribute('aria-disabled', 'false');
-  };
-  return { ...demo, refresh, options, chat, holdRequest };
-}
+import { test, expect } from '@playwright/test';
+import { draftChoices, invitation, open, result, reviewChoices, seedMessages, talk } from './rig';
 
 test(
   'R02 · retained windows are contiguous and stable during new activity and navigation',
@@ -1059,34 +965,6 @@ for (const clock of ['snapshot', 'watch']) {
   );
 }
 
-async function draftChoices(page: Page) {
-  const dialog = page.getByRole('dialog', { name: 'Décision' });
-  await page
-    .locator('[data-part=priority]')
-    .getByRole('button', { name: /Répondre/ })
-    .click();
-  await expect(dialog.getByText('Exporter sans permission · 1/3')).toBeVisible();
-  await expect(dialog.getByRole('radio', { checked: true })).toHaveCount(0);
-  await expect(dialog.getByRole('button', { name: 'Continuer' })).toBeDisabled();
-  await dialog.getByText('Comparer les options').click();
-  await expect(dialog.getByText(/reste visible/)).toBeVisible();
-  await dialog.getByRole('radio', { name: /Griser/ }).check();
-  await dialog.getByRole('textbox').fill('Même présentation');
-  await dialog.getByRole('button', { name: 'Continuer' }).click();
-  await dialog.getByRole('textbox').fill('Infobulle');
-  await dialog.getByRole('button', { name: 'Continuer' }).click();
-  return dialog;
-}
-
-async function reviewChoices(page: Page) {
-  const d = await draftChoices(page);
-  await d.getByRole('checkbox', { name: 'Contacts' }).check();
-  await d.getByRole('checkbox', { name: 'Dossiers' }).check();
-  await d.getByText('Relire', { exact: true }).click();
-  await expect(d.getByText('Relis tes réponses')).toBeVisible();
-  return d;
-}
-
 test(
   'R07 · shared decision survives restart, edit and one confirmed delivery',
   { tag: '@flow' },
@@ -1639,17 +1517,6 @@ test(
   },
 );
 
-async function result(page: Page) {
-  const rig = await open(page, undefined, true, true);
-  await page.keyboard.press('p');
-  await page.getByText('Affiner les droits').click();
-  const entry = page.getByRole('button', { name: 'Voir le résultat' });
-  await entry.focus();
-  await page.keyboard.press('Enter');
-  const dialog = page.getByRole('dialog', { name: 'Résultat de la PR' });
-  await expect(dialog.getByText('Exporter un contact sans permission')).toBeVisible();
-  return { ...rig, dialog, entry, peer: rig.chat.proofs };
-}
 test(
   'R11 · the owner can inspect a pair, complete a blocked check and retain history after a push',
   { tag: '@flow' },
@@ -2026,18 +1893,6 @@ test(
     expect(peer.flags.correct).toBe(1);
   },
 );
-
-async function invitation(page: Page) {
-  const rig = await result(page);
-  const { dialog } = rig;
-  const panel = dialog.getByRole('region', { name: 'Première demande de review' });
-  await dialog.getByText('Demander une review').click();
-  await panel.getByLabel('Destinataire Slack').selectOption('dm:lea');
-  await panel.getByLabel('Message de review').fill('Peux-tu vérifier les droits ?');
-  await panel.getByText('Relire la demande').click();
-  await expect(panel.getByText('Message privé à Léa Martin')).toBeVisible();
-  return { ...rig, panel, send: panel.getByText('Confirmer l’envoi dans Slack') };
-}
 
 test(
   'R12 · edit the Slack audience and draft, refuse stale consent, then confirm a fresh revision once',

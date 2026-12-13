@@ -1,0 +1,353 @@
+import { expect, type Page } from '@playwright/test';
+import { readFile } from 'node:fs/promises';
+import { dialogue, scenario, type Query } from './scenario';
+import type { Reading } from '../src/desktop';
+
+type Rpc = (name: string, query: Query) => unknown;
+
+export const talk = (page: Page) => page.getByRole('region', { name: 'Avec Fleet' });
+
+export function seedMessages(chat: ReturnType<typeof dialogue>, count: number) {
+  for (let i = 0; i < count; i++)
+    chat.handle({
+      message: {
+        message: 'Tour ' + i,
+        conversation: 'global',
+        epoch: 'test',
+        operation: 'op' + i,
+        previous: i,
+      },
+    });
+}
+
+export async function open(
+  page: Page,
+  adjust?: (board: Reading) => void,
+  privateApi = false,
+  decisions = false,
+) {
+  const chat = dialogue();
+  const demo = scenario();
+  const options = { failPage: false, legacy: false, refuse: false };
+  const delayed = new Map<string, () => Promise<unknown>>();
+  function holdRequest(method: string) {
+    let resolve!: (reason: unknown) => void;
+    const promise = new Promise<unknown>((done) => {
+      resolve = done;
+    });
+    let calls = 0;
+    delayed.set(method, () => {
+      calls++;
+      return promise;
+    });
+    return {
+      waiting: () => calls > 0,
+      calls: () => calls,
+      release: (reason: unknown = 'refused') => {
+        delayed.delete(method);
+        resolve(reason);
+      },
+    };
+  }
+  const rpc: Rpc = (method, query) => {
+    const key = method === 'exchange' ? Object.keys((query as { request: object }).request)[0] : method;
+    const hold = delayed.get(key);
+    if (hold) return hold();
+    if (demo.state.offline) return 'offline';
+    if (method === 'exchange' && privateApi && options.refuse) return 'refused';
+    if (method === 'exchange' && privateApi)
+      return chat.handle((query as { request: Parameters<typeof chat.handle>[0] }).request);
+    if (method === 'reviews') return demo.reviews();
+    if (method === 'feed' && options.legacy) return 'incompatible';
+    if (method === 'feed')
+      return options.refuse ? 'refused' : options.failPage ? 'timeout' : demo.page(query);
+    if (method !== 'snapshot') throw new Error(method);
+    const board = demo.snapshot(query);
+    board.desktop.dialogue = privateApi;
+    if (decisions) chat.decisions.adapt(board);
+    adjust?.(board);
+    return options.legacy ? { ...board, desktop: null } : board;
+  };
+  // Use a secure origin for the same Web Crypto image checks as the native client.
+  await page.route('https://fleet.test/**', async (route) => {
+    const path = new URL(route.request().url()).pathname;
+    const asset = path === '/' ? '/index.html' : path;
+    const contentType = asset.endsWith('.js')
+      ? 'text/javascript'
+      : asset.endsWith('.css')
+        ? 'text/css'
+        : 'text/html';
+    await route.fulfill({ contentType, body: await readFile('dist' + asset) });
+  });
+  await page.exposeFunction('rpc', rpc);
+  await page.addInitScript(() => {
+    const native = window as Window & typeof globalThis & { rpc: Rpc; __TAURI_INTERNALS__: { invoke: Rpc } };
+    native.__TAURI_INTERNALS__ = {
+      async invoke(name, query) {
+        const result = await native.rpc(name, query);
+        if (typeof result === 'string') throw result;
+        return result;
+      },
+    };
+  });
+  await page.goto('https://fleet.test');
+  await expect(page.getByRole('navigation')).toBeVisible();
+  const refresh = async () => {
+    const button = page.getByRole('button', { name: 'Actualiser' });
+    await button.click();
+    await expect(button).toHaveAttribute('aria-disabled', 'false');
+  };
+  return { ...demo, refresh, options, chat, holdRequest };
+}
+
+export async function draftChoices(page: Page) {
+  const dialog = page.getByRole('dialog', { name: 'Décision' });
+  await page
+    .locator('[data-part=priority]')
+    .getByRole('button', { name: /Répondre/ })
+    .click();
+  await expect(dialog.getByText('Exporter sans permission · 1/3')).toBeVisible();
+  await expect(dialog.getByRole('radio', { checked: true })).toHaveCount(0);
+  await expect(dialog.getByRole('button', { name: 'Continuer' })).toBeDisabled();
+  await dialog.getByText('Comparer les options').click();
+  await expect(dialog.getByText(/reste visible/)).toBeVisible();
+  await dialog.getByRole('radio', { name: /Griser/ }).check();
+  await dialog.getByRole('textbox').fill('Même présentation');
+  await dialog.getByRole('button', { name: 'Continuer' }).click();
+  await dialog.getByRole('textbox').fill('Infobulle');
+  await dialog.getByRole('button', { name: 'Continuer' }).click();
+  return dialog;
+}
+
+export async function reviewChoices(page: Page) {
+  const d = await draftChoices(page);
+  await d.getByRole('checkbox', { name: 'Contacts' }).check();
+  await d.getByRole('checkbox', { name: 'Dossiers' }).check();
+  await d.getByText('Relire', { exact: true }).click();
+  await expect(d.getByText('Relis tes réponses')).toBeVisible();
+  return d;
+}
+
+export async function result(page: Page) {
+  const rig = await open(page, undefined, true, true);
+  await page.keyboard.press('p');
+  await page.getByText('Affiner les droits').click();
+  const entry = page.getByRole('button', { name: 'Voir le résultat' });
+  await entry.focus();
+  await page.keyboard.press('Enter');
+  const dialog = page.getByRole('dialog', { name: 'Résultat de la PR' });
+  await expect(dialog.getByText('Exporter un contact sans permission')).toBeVisible();
+  return { ...rig, dialog, entry, peer: rig.chat.proofs };
+}
+
+export async function invitation(page: Page) {
+  const rig = await result(page);
+  const { dialog } = rig;
+  const panel = dialog.getByRole('region', { name: 'Première demande de review' });
+  await dialog.getByText('Demander une review').click();
+  await panel.getByLabel('Destinataire Slack').selectOption('dm:lea');
+  await panel.getByLabel('Message de review').fill('Peux-tu vérifier les droits ?');
+  await panel.getByText('Relire la demande').click();
+  await expect(panel.getByText('Message privé à Léa Martin')).toBeVisible();
+  return { ...rig, panel, send: panel.getByText('Confirmer l’envoi dans Slack') };
+}
+
+/** Every request sent to the private daemon methods, in order. */
+export function journal(chat: ReturnType<typeof dialogue>) {
+  const calls: Parameters<typeof chat.handle>[0][] = [];
+  const original = chat.handle;
+  chat.handle = (q) => {
+    calls.push(q);
+    return original(q);
+  };
+  return calls;
+}
+
+type Visit = (name: string, main?: string | null) => Promise<void>;
+
+/**
+ * Walk the spaces and dialog steps. `main` names the one filled action expected
+ * there, `null` means none, and no value means the caller decides.
+ */
+export async function tour(page: Page, visit: Visit) {
+  const rig = await open(page, undefined, true, true);
+  const dialog = page.getByRole('dialog');
+  const box = page.getByRole('region', { name: 'Missions Linear' });
+  await expect(page.locator('[data-part=return]')).toBeVisible();
+  await visit('Fil', 'Répondre · 3 questions');
+  for (const [key, name] of [
+    ['3', 'Flotte'],
+    ['p', 'Mes PR'],
+    ['4', 'Reviews'],
+  ]) {
+    await page.keyboard.press(key);
+    await visit(name, null);
+  }
+  for (const key of ['?', 'Control+k']) {
+    await page.keyboard.press(key);
+    await visit(key === '?' ? 'Aide' : 'Recherche', null);
+    await page.keyboard.press('Escape');
+  }
+
+  await page.keyboard.press('2');
+  await expect(page.getByRole('textbox', { name: 'Message à Fleet' })).toBeEditable();
+  await visit('Avec Fleet', 'Envoyer');
+  await page.getByText('Ce que je suis pour toi').click();
+  await visit('Veilles', 'Envoyer');
+  await box.getByText('Confier ou retrouver une mission').click();
+  await expect(box.getByText('Lecture en cours…')).toHaveCount(0);
+  await visit('Missions · liste', 'Retrouver le ticket');
+  await box.getByText('Partir d’une idée').click();
+  for (const name of ['Titre', 'Problème', 'Critères de réussite', 'Périmètre'])
+    await box.getByLabel(name).fill(name);
+  await visit('Missions · idée', 'Relire le ticket');
+  await box.getByText('Relire le ticket').click();
+  await visit('Missions · aperçu', 'Créer le ticket');
+  await box.getByText('Annuler').click();
+  await box.getByText('Toutes les missions').click();
+  await box.getByLabel('Lien ou identifiant Linear').fill('ENG-42');
+  await box.getByText('Retrouver le ticket').click();
+  await visit('Missions · autorisation', 'Autoriser la prise en charge Linear');
+  await box.getByText('Autoriser la prise en charge Linear').click();
+  await expect(box.getByText('Préparer le plan')).toBeVisible();
+  await visit('Missions · plan absent', 'Préparer le plan');
+  await box.getByText('Préparer le plan').click();
+  await expect(box.getByText('Valider le plan · version 1')).toBeVisible();
+  await visit('Missions · plan prêt', 'Valider le plan · version 1');
+  await box.getByText('Modifier').click();
+  await visit('Missions · modification', 'Demander une nouvelle version');
+  await box.getByText('Annuler').click();
+  await box.getByText('Valider le plan · version 1').click();
+  await expect(box.getByText('Activité des agents')).toBeVisible();
+  await visit('Missions · en cours', null);
+  await box.getByText('Fermer les missions').click();
+
+  await page.keyboard.press('1');
+  await page.locator('[data-part=priority] [data-action=decide]').click();
+  await expect(dialog.getByText(/1\/3/)).toBeVisible();
+  await visit('Décision · étape', 'Continuer');
+  await dialog.getByRole('radio').first().check();
+  await visit('Décision · option choisie', 'Continuer');
+  await dialog.getByText('Continuer').click();
+  await dialog.getByRole('textbox').fill('Infobulle');
+  await dialog.getByText('Continuer').click();
+  await dialog.getByRole('checkbox').first().check();
+  await visit('Décision · dernière étape', 'Relire');
+  await dialog.getByText('Relire', { exact: true }).click();
+  await visit('Décision · relecture', 'Envoyer les 3 réponses');
+  rig.chat.decisions.flags.change = 'replace';
+  await dialog.getByText('Envoyer les 3 réponses').click();
+  await expect(dialog.getByText('Ouvrir la version actuelle')).toBeVisible();
+  await visit('Décision · conflit', 'Ouvrir la version actuelle');
+  rig.chat.decisions.flags.change = 'none';
+  await dialog.getByText('Fermer').click();
+  await rig.refresh();
+  await page.locator('[data-part=priority] [data-action=decide]').click();
+  await dialog.getByText('Envoyer les 3 réponses').click();
+  await expect(dialog.getByText('Réponses enregistrées')).toBeVisible();
+  await visit('Décision · reçu', 'Décision suivante');
+  await dialog.getByText('Fermer').click();
+
+  await page.keyboard.press('p');
+  await page.getByText('Affiner les droits').click();
+  await visit('Mes PR · détail', null);
+  await page.getByRole('button', { name: 'Voir le résultat' }).click();
+  await expect(dialog.getByText('Exporter un contact sans permission')).toBeVisible();
+  await visit('Résultat', 'Préparer la section Vérifications');
+  await dialog.getByText('Compléter', { exact: true }).click();
+  await visit('Résultat · observation', 'Enregistrer mon observation');
+  await dialog.getByText('Plus tard').click();
+  await dialog.getByText('Demander une correction').click();
+  await visit('Résultat · correction', 'Envoyer à l’agent');
+  await dialog.getByText('Plus tard').click();
+  await dialog.getByText('Voir les captures').click();
+  await dialog.getByText('Préparer le partage des captures').click();
+  await visit('Résultat · partage', 'Partager ces deux captures');
+  await dialog.getByText('Retour').click();
+  await dialog.getByText('Préparer la section Vérifications').click();
+  await visit('Résultat · publication', 'Publier sur la PR');
+  rig.chat.proofs.flags.verified = true;
+  await dialog.getByText('Publier sur la PR').click();
+  await expect(dialog.getByRole('status')).toContainText('Publication confirmée');
+  await visit('Résultat · publié', 'Demander une review');
+  await dialog.getByText('Demander une review').click();
+  await dialog.getByLabel('Destinataire Slack').selectOption('dm:lea');
+  await visit('Review · formulaire', 'Relire la demande');
+  await dialog.getByText('Relire la demande').click();
+  await visit('Review · relecture', 'Confirmer l’envoi dans Slack');
+  await dialog.getByText('Confirmer l’envoi dans Slack').click();
+  await expect(dialog.getByText('Retirer le suivi')).toBeVisible();
+  await visit('Review · livrée', null);
+  rig.chat.proofs.push();
+  await dialog.getByText('Recharger le résultat').click();
+  await expect(dialog.getByText(/Aucun scénario vérifié/)).toBeVisible();
+  await dialog.getByText('Masquer la demande').click();
+  await visit('Résultat · révision sans preuve', 'Ajouter une vérification');
+  rig.chat.proofs.flags.offline = true;
+  await page.keyboard.press('Escape');
+  await page.getByRole('button', { name: 'Voir le résultat' }).click();
+  await expect(dialog.getByText(/Impossible de vérifier cette PR/)).toBeVisible();
+  await visit('Résultat · indisponible', null);
+  await page.keyboard.press('Escape');
+  return rig;
+}
+
+/** Labels of the filled buttons in the top dialog, or else in the visible space. */
+export async function filled(page: Page) {
+  await page.mouse.move(0, 0);
+  return page.evaluate(() => {
+    const dialogs = document.querySelectorAll('dialog[open], [role=dialog], [role=alertdialog]');
+    const ink = getComputedStyle(document.body).color;
+    return [...(dialogs[dialogs.length - 1] ?? document.querySelector('main')!).querySelectorAll('button')]
+      .filter((b) => b.getClientRects().length && getComputedStyle(b).backgroundColor === ink)
+      .map((b) => b.textContent);
+  });
+}
+
+/** Controls of the top surface whose outline is below 3:1 against what surrounds it. */
+export function faint(page: Page) {
+  return page.evaluate(() => {
+    const canvas = document.createElement('canvas').getContext('2d', { willReadFrequently: true })!;
+    // The canvas resolves every colour syntax the browser may report.
+    function over(colors: string[]) {
+      canvas.globalCompositeOperation = 'copy';
+      canvas.fillStyle = 'white';
+      canvas.fillRect(0, 0, 1, 1);
+      canvas.globalCompositeOperation = 'source-over';
+      for (const color of colors) {
+        canvas.fillStyle = color;
+        canvas.fillRect(0, 0, 1, 1);
+      }
+      return [...canvas.getImageData(0, 0, 1, 1).data].slice(0, 3);
+    }
+    const light = (rgb: number[]) =>
+      rgb
+        .map((v) => v / 255)
+        .map((v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4))
+        .reduce((sum, v, i) => sum + v * [0.2126, 0.7152, 0.0722][i], 0);
+    function ratio(a: number[], b: number[]) {
+      const [low, high] = [light(a), light(b)].sort((x, y) => x - y);
+      return (high + 0.05) / (low + 0.05);
+    }
+    function backdrop(el: Element | null): string[] {
+      return el ? [...backdrop(el.parentElement), getComputedStyle(el).backgroundColor] : [];
+    }
+    const dialogs = document.querySelectorAll('dialog[open], [role=dialog], [role=alertdialog]');
+    const surface = dialogs[dialogs.length - 1] ?? document.querySelector('main')!;
+    const fields =
+      'input:not([type=checkbox], [type=radio], [type=file]), textarea, select, button[data-variant=outline]';
+    return [...surface.querySelectorAll<HTMLElement>(fields)]
+      .filter((el) => el.getClientRects().length && !el.matches(':disabled, [aria-disabled=true]'))
+      .flatMap((el) => {
+        // A composer draws the outline around its field, not on it.
+        let box: HTMLElement | null = el;
+        while (box && box !== surface && !parseFloat(getComputedStyle(box).borderTopWidth))
+          box = box.parentElement;
+        const name = el.getAttribute('aria-label') || el.textContent || el.tagName;
+        if (!box || box === surface) return [name + ' · aucun contour'];
+        const around = backdrop(box.parentElement);
+        const value = ratio(over([...around, getComputedStyle(box).borderTopColor]), over(around));
+        return value < 3 ? [name + ' · ' + value.toFixed(2)] : [];
+      });
+  });
+}

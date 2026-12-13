@@ -683,6 +683,7 @@ function proofPeer() {
   const stamp = () => new Date().toISOString();
   const flags = {
     rejectedPatch: false,
+    verified: false,
     failRefresh: false,
     offline: false,
     partial: false,
@@ -996,7 +997,7 @@ function proofPeer() {
         publication = { operation: op, state: 'unknown', head };
         return { ...base, ...publication, action: 'publish' };
       }
-      publication = undefined;
+      publication = flags.verified ? { operation: op, state: 'verified', head } : undefined;
       published = seen();
     }
     if (q.action === 'share') {

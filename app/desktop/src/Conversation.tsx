@@ -178,7 +178,7 @@ function Tracking({
               </p>
             </>
           )}
-          <button className="inline" disabled={disabled}>
+          <button type="submit" className="inline" disabled={disabled}>
             Activer le suivi
           </button>
         </form>
@@ -504,6 +504,7 @@ export function Conversation({ inspect, scope, subject, open, clearDecisions }: 
                       : 'Dialogue indisponible · Configure un profil Claude ou Pi pour le coordinateur.'}
                   </small>
                   <button
+                    type="submit"
                     className="primary"
                     disabled={disabled || uncertain || waiting || !page.available || !draft.trim()}
                   >

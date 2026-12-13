@@ -83,6 +83,14 @@ for (const change of ['none', 'replace'] as const)
 for (const [name, value] of [
   ['absent', null],
   ['unreadable', '{"detail":{"questions":[{"id":"x"}]}}'],
+  [
+    'oddly typed',
+    JSON.stringify({
+      detail: { questions: [{ id: 'q0', text: { fr: 'On grise ?' }, mode: 'single', options: [] }] },
+      answers: [{ id: 'q0', keys: [], text: 'Oui' }],
+      step: 0,
+    }),
+  ],
 ] as const)
   test(`T28 · an ${name} draft is never written offline`, { tag: '@flow' }, async ({ page }) => {
     const rig = await open(page, undefined, true, true);
@@ -103,6 +111,11 @@ for (const [name, value] of [
     await reply(page).click();
     await expect(dialog.getByRole('status')).toContainText('Les questions seront chargées');
     await expect(dialog.locator('[data-part=saved], input, textarea')).toHaveCount(0);
+    expect(await storage(page)).toBe(before);
+    if (!value) return;
+    // Back online it is still neither shown nor replaced.
+    rig.state.offline = false;
+    await expect(dialog.getByText(/Ton brouillon est conservé/)).toBeVisible({ timeout: 15000 });
     expect(await storage(page)).toBe(before);
   });
 

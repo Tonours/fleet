@@ -99,7 +99,12 @@ export type Change = {
 
 /** What the person reads of a question and what bounds its answer. */
 const shown = (q: Prompt) =>
-  JSON.stringify([q.text, q.mode, q.min, q.max, recommendation(q), q.options.map((o) => [o.key, o.label])]);
+  JSON.stringify([
+    ...[q.text, q.mode, q.min, q.max],
+    // Two options may share a label: the advice is also which one.
+    ...[q.recommended, recommendation(q)],
+    q.options.map((o) => [o.key, o.label]),
+  ]);
 
 /** Pair two versions of a decision by question id, never by position or wording. */
 export function compare(before: Prompt[] | undefined, now: Prompt[]): Change[] {
@@ -137,24 +142,39 @@ function matches(a: Prompt, b: Prompt) {
   );
 }
 
+/** Every text of a kept version is a text, and every bound a number. Anything else cannot be shown. */
+function legible({ questions, answers }: { questions: Prompt[]; answers: Answer[] }) {
+  return questions.every((q, i) => {
+    const { keys, text } = answers[i];
+    return (
+      [q.id, q.text, q.recommendedText ?? '', text ?? '', ...keys].every((v) => typeof v === 'string') &&
+      q.options.every((o) => typeof o.key === 'string' && typeof o.label === 'string') &&
+      [q.min ?? 0, q.max ?? 0].every((v) => typeof v === 'number')
+    );
+  });
+}
+
+/** The draft in local storage. A malformed one throws here rather than while rendering. */
+function stored(scope: Scope, id: string) {
+  const draft = JSON.parse(localStorage.getItem(slot(scope, id) + ':draft') ?? 'null') as Draft | null;
+  if (!draft) return;
+  const { detail, answers, previous } = draft;
+  if (!legible({ questions: detail.questions, answers }) || (previous && !legible(previous)))
+    throw Error('draft');
+  return draft;
+}
+
 /** The draft kept for a decision, only to show it. An unreadable one is ignored and left in place. */
 export function peek(scope: Scope, id: string, memory: Map<string, Draft>): Draft | undefined {
-  const kept = memory.get(id);
-  if (kept) return kept;
   try {
-    const draft = JSON.parse(localStorage.getItem(slot(scope, id) + ':draft') ?? 'null') as Draft | null;
-    // A malformed entry throws here rather than while rendering.
-    draft?.detail.questions.forEach((q, i) => display(q, draft.answers[i]));
-    return draft ?? undefined;
+    return memory.get(id) ?? stored(scope, id);
   } catch {
     return;
   }
 }
 
 export function resume(scope: Scope, detail: Detail, memory: Map<string, Draft>): Draft {
-  const read = (id: string) =>
-    memory.get(id) ??
-    (JSON.parse(localStorage.getItem(slot(scope, id) + ':draft') ?? 'null') as Draft | null);
+  const read = (id: string) => memory.get(id) ?? stored(scope, id);
   const lineage = detail.ancestors?.length ? detail.ancestors : detail.replaces ? [detail.replaces] : [];
   const own = read(detail.id);
   const ids = new Set([...lineage, ...detail.questions.map((q) => q.id)]);

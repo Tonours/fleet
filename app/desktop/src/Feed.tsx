@@ -30,7 +30,8 @@ type Choice = {
   summary?: ReactNode;
   editor?: {
     returned?: DeskReturn;
-    committed?: string;
+    committed: string[];
+    cleaned: number;
     idle: boolean;
     scope: Scope;
     memory: Map<string, Draft>;
@@ -67,7 +68,7 @@ function Priority({
   const mission = board.desktop.missions.find(
     (m) => first?.id && memberIds(first).some((id) => m.decisions.includes(id)),
   );
-  const recorded = !!first?.id && first.id === editor?.committed;
+  const recorded = !!first?.id && editor?.committed.includes(first.id);
   const answerable = !!(!recorded && first?.actionable && first.id && board.desktop.decisions);
   const advice = first?.options?.find((o) => o.key === first.recommended)?.label || first?.recommendedText;
   const remaining = [
@@ -100,7 +101,7 @@ function Priority({
           {recorded ? (
             <h1 className={decisionTitle}>Réponses enregistrées</h1>
           ) : answerable && editor ? (
-            <Decision key={first.id} {...editor} id={first.id!} open={decide} inline={first.text} />
+            <Decision key={editor.cleaned + ':' + first.id} {...editor} id={first.id!} open={decide} inline={first.text} />
           ) : (
             <>
               <StatusLabel as="p" tone="attention" className="m-0 font-semibold">

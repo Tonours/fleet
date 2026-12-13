@@ -73,11 +73,15 @@ export function Workspace(props: Props) {
   const [origin, setOrigin] = useState<Space>();
   const [decision, decide] = useState<string>();
   const [returned, handBack] = useState<DeskReturn>();
-  const [committed, markCommitted] = useState<string>();
+  const [committed, setCommitted] = useState<string[]>([]);
+  function markCommitted(id: string) {
+    setCommitted(ids => ids.includes(id) ? ids : [...ids, id]);
+  }
   // Only keep the private dialog contents for the commit that restores the desk.
   useLayoutEffect(() => {
     if (returned) handBack(undefined);
-    if (committed && !board.needsYou.questions.items.some((q) => q.id === committed)) markCommitted(undefined);
+    const listed = committed.filter(id => board.needsYou.questions.items.some(q => q.id === id));
+    if (listed.length !== committed.length) setCommitted(listed);
   }, [returned, committed, board]);
   // `review` opens the request panel at once, without waiting for GitHub.
   const [result, openResult] = useState<Pull & { review?: boolean }>();
@@ -391,9 +395,9 @@ export function Workspace(props: Props) {
           id={decision}
           open={decide}
           onCommit={markCommitted}
-          close={(state) => {
+          close={(state, next) => {
             handBack(state);
-            decide(undefined);
+            decide(next);
           }}
           refresh={retry}
         />
@@ -410,7 +414,7 @@ export function Workspace(props: Props) {
           editor={
             pending && !decision
               ? undefined
-              : { scope: props, memory: props.drafts, returned, committed, idle: space !== 'feed' || !!decision }
+              : { scope: props, memory: props.drafts, returned, committed, cleaned, idle: space !== 'feed' || !!decision }
           }
           decide={decide}
           {...props}
@@ -445,7 +449,7 @@ export function Workspace(props: Props) {
           board.needsYou.questions.items
             .filter(
               (q) =>
-                q.actionable && q.id && q.id !== committed && (q.members ?? [q.id]).some((id) => mission.decisions.includes(id)),
+                q.actionable && q.id && !committed.includes(q.id) && (q.members ?? [q.id]).some((id) => mission.decisions.includes(id)),
             )
             .map((q) => (
               <Button

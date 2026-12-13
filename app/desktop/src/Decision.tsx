@@ -1,4 +1,4 @@
-import { OptionPreview, useOptionImages } from './OptionPreview';
+import { OptionPreview, previewHeight, useOptionImages } from './OptionPreview';
 import { compareQuestions, dateLabel } from './board';
 import { Check, Clock3, CornerDownRight, MessageCircle } from 'lucide-react';
 import { useId, useLayoutEffect, useRef, useState } from 'react';
@@ -127,7 +127,7 @@ function Question({
           role={multiple ? 'group' : 'radiogroup'}
           aria-label={q.text}
           className={
-            images
+            images !== undefined
               ? 'grid grid-cols-1 gap-5 min-[64rem]:grid-cols-2'
               : desk
                 ? 'grid divide-y divide-border border-y border-border'
@@ -138,6 +138,7 @@ function Question({
             const checked = answer.keys.includes(o.key);
             return (
               <div key={o.key} className="min-w-0">
+                {images === null && <div aria-hidden className={previewHeight} />}
                 {images && <OptionPreview {...images[index]} label={o.label.split('\n')[0]} />}
                 <label
                   data-part="option"
@@ -413,10 +414,10 @@ interface Props {
 }
 type Presentation =
   | { inline: string; close?: never; refresh?: never }
-  | { inline?: undefined; close: (state: DeskReturn) => void; refresh: () => void };
+  | { inline?: undefined; close: (state: DeskReturn, next?: string) => void; refresh: () => void };
 
 export function Decision({
-  memory, scope, id, open, close, refresh, inline, idle, returned, onCommit,
+  memory, scope, id, open: show, close, refresh, inline, idle, returned, onCommit,
 }: Props & Presentation) {
   const body = useRef<HTMLDivElement>(null);
   const heading = useRef<HTMLElement>(null);
@@ -455,6 +456,11 @@ export function Decision({
 
   const other = next && items.filter(q => q.actionable && q.id && q.project === previousProject).sort(compareQuestions)[0];
   const tied = other && (other.priority ?? 2) === (next?.priority ?? 2);
+
+  function open(next: string) {
+    if (close) close({ id, draft, conflict, refused }, next);
+    else show(next);
+  }
 
   function save(d: Draft) {
     if (inline !== undefined && draft && draft.step !== d.step) moveFocus.current = true;
@@ -545,7 +551,7 @@ export function Decision({
       running.current = false;
       setBusy(false);
     }
-    if (returned?.id !== id) return;
+    if (returned?.id !== id || (!returned.draft && !returned.conflict)) return;
     // The dialog has seen a possibly newer revision, including its private images.
     const latest = returned.draft;
     if (latest) {

@@ -5,19 +5,26 @@ import { Dialog } from '#components/ui/dialog';
 import type { Prompt } from './decisions';
 
 // A partial pair, a stale key or a decode failure always leaves both text options.
-async function images(q: Prompt) {
+function pair(q: Prompt) {
   const renders = q.renders;
   if (
     q.mode !== 'single' ||
     q.options.length !== 2 ||
     renders?.length !== 2 ||
-    renders[0].key === renders[1].key
+    renders[0].key === renders[1].key ||
+    !renders.every(r => r.png && r.png.length <= 400 * 1024 && q.options.some(o => o.key === r.key))
   )
     return;
+  return renders;
+}
+
+async function images(q: Prompt) {
+  const renders = pair(q);
+  if (!renders) return;
   const decoded = await Promise.all(
     q.options.map(async (option) => {
       const render = renders.find((r) => r.key === option.key);
-      if (!render?.png || render.png.length > 400 * 1024) throw Error();
+      if (!render?.png) throw Error();
       const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(render.png));
       const digest = Array.from(new Uint8Array(hash), (byte) => byte.toString(16).padStart(2, '0')).join('');
       if (digest !== render.digest) throw Error();
@@ -40,23 +47,27 @@ async function images(q: Prompt) {
 export function useOptionImages(q: Prompt) {
   const [loaded, set] = useState<{
     prompt: Prompt;
-    images: NonNullable<Awaited<ReturnType<typeof images>>>;
+    images: Awaited<ReturnType<typeof images>>;
   }>();
   useEffect(() => {
     let current = true;
     images(q)
       .then((pair) => {
-        if (current && pair) set({ prompt: q, images: pair });
+        if (current) set({ prompt: q, images: pair });
       })
       .catch(() => {
-        if (current) set(undefined);
+        if (current) set({ prompt: q, images: undefined });
       });
     return () => {
       current = false;
     };
   }, [q]);
-  return loaded?.prompt === q ? loaded.images : undefined;
+  // Reserve the same two slots while decoding so the focus restored below them stays put.
+  if (loaded?.prompt === q) return loaded.images;
+  return pair(q) ? null : undefined;
 }
+
+export const previewHeight = 'h-[clamp(11.375rem,23dvh,16.5625rem)] [@media(max-height:820px)]:h-[11.375rem]';
 
 export function OptionPreview({
   src,
@@ -76,7 +87,7 @@ export function OptionPreview({
         variant="ghost"
         aria-label={'Agrandir · ' + label}
         onClick={() => show(true)}
-        className="relative h-[clamp(11.375rem,23dvh,16.5625rem)] [@media(max-height:820px)]:h-[11.375rem] w-full rounded-lg bg-secondary p-2 hover:bg-surface-strong"
+        className={previewHeight + ' relative w-full rounded-lg bg-secondary p-2 hover:bg-surface-strong'}
       >
         <img alt="" style={{ width, height }} className="self-start object-contain object-top" src={src} />
         <Maximize2 className="absolute top-2.5 right-2.5 size-4" />

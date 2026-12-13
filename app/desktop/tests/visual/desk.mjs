@@ -20,7 +20,11 @@ export async function dialogues(page, save) {
 
 // Measure the owner's reference in the same browser as the candidate.
 export async function referenceDesk(page, html, dir, prefix) {
-  await page.setContent(html);
+  page.setDefaultTimeout(5000);
+  await page.route('https://prototype.test/**', (route) =>
+    route.fulfill({ contentType: 'text/html; charset=utf-8', body: html }),
+  );
+  await page.goto('https://prototype.test/?' + (prefix.endsWith('-dark') ? 'dark' : 'light') + '#mission');
   await page.locator('.tabs button').first().click();
   await page.evaluate(() => {
     document.querySelector('footer').style.display = 'none';
@@ -54,7 +58,7 @@ export async function measureDesk(page, prototype) {
         .find((el) => el.clientHeight)
         .getBoundingClientRect()
         .toJSON();
-    const heading = prototype ? 'h1' : '[data-part=inline-decision] h1';
+    const heading = prototype ? '.main .content h1' : '[data-part=inline-decision] h1';
     return {
       header: rect('header'),
       projects: rect(prototype ? '.inbox' : '[data-part=projects]'),

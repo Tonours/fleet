@@ -1,6 +1,6 @@
 # Fleet desktop
 
-Use **Fil** for one decision at a time. **En parler** opens the mission in **Avec Fleet**. **Répondre** reopens the same draft from either space. Earlier daemons keep their supported preview or conversation features. Use Herdr or the CLI for simple answers if the editor is unavailable. Desktop prioritizes blocked work with a documented watch due within an hour or already overdue, then other blocked requesters, then age and stable id. A blocked worker also inherits a live coordinator’s deadline. When a group changes, Desktop keeps the selected item or the first remaining decision that shares a question. Linked questions count as one decision before the 100-item display limit.
+Use **Fil** for one decision at a time. Fold individual projects or hide the list and restore it at the same position. The centre shows the current question. The side panel gives mission context and the return summary. Select an option, add a clarification or propose another answer. **Continuer** saves a local step. **Relire** opens the full review before any submission. **En parler** opens the mission in **Avec Fleet**. **Répondre** reopens the same draft from either space. Earlier daemons keep their supported preview or conversation features. Use Herdr or the CLI for simple answers if the editor is unavailable. Desktop prioritizes blocked work with a documented watch due within an hour or already overdue, then other blocked requesters, then age and stable id. A blocked worker also inherits a live coordinator’s deadline. When a group changes, Desktop keeps the selected item or the first remaining decision that shares a question. Linked questions count as one decision before the 100-item display limit.
 
 | Keys | Action |
 | --- | --- |
@@ -85,11 +85,18 @@ zero-based space index in `manifest.json`. An extra suffix indexes subsequent vi
 same main panel. The runner freezes automatic pagination while scrolling through the initial feed.
 The manifest records scroll offsets, reference design checks in `baselineNotes` and failures in
 `issues`. Inspect the screenshots and the highlighted pixels in `base-vs-head`. A missing scene,
-unstable base, head contrast failure or **any** pixel difference fails the check. Discard conclusions
+unstable base, head contrast failure or a single changed pixel in a strict comparison fails the check. Discard conclusions
 about the head if the base is unstable.
 
-The current runner compares entire screenshots. The first intentional redesign must add focused
-geometry and interaction checks for changed areas and strict comparisons for unchanged regions.
+By default each screenshot is strict. Only the transition from base `89eb388e` to the project
+desk records intentional changes to the full frames. The new header is 62 px instead of 49 px.
+For an independent strict comparison outside Fil, the runner adds 13 px of space below the old header
+and captures everything below that gap, including the status bar and scrolled content.
+The help and search dialog interiors are strict at each size and theme. Their clipping excludes
+the rounded edge where the underlying page is visible. The final feed viewport repeats when
+one version ends sooner. See `prototype-vs-head` for option images, zoom and hidden projects.
+The reference supplies panel positions, type size and image alignment. Native scrollbar space
+comes out of the centre. Real text, shortcuts, source controls, status and theme tokens remain.
 Explain each difference in the PR. Never regenerate expected results from the candidate build.
 
 The approved desktop prototype is stored as `tests/visual/Fleet-Desktop.html.gz` outside the application.
@@ -149,6 +156,14 @@ Add an optional deadline in local time with its source and a useful action. The 
 Both `desktop-decision` and `desktop-answer` must advertise owner-terminal access. The window negotiates this pair separately from conversation support. A private refusal disables both on this connection. The owner can still read any separately authorized L1 views. A paused daemon allows reads and existing receipt checks. It rejects new commits.
 
 [Linking questions](cli.md#linked-questions) keeps each question's owner and opening. A new Herdr card redirects grouped choices to Desktop. A previously open simple card or another client can still resolve an independent choice. This invalidates the batch. The daemon refuses a partial legacy answer for a grouped multiple selection.
+
+For a [visual choice](cli.md#linked-questions), Desktop compares two static PNGs at the same
+scale. Enlarge either to inspect it without selecting an answer. Missing images, mismatched
+keys or a failed digest or decode leave the text choices available. The project list never
+receives the images. Local drafts keep option keys and digests only. An image change requires
+a new review. The inspector uses the existing surface and divider tokens. Project selection
+and focus use neutral colours. Only a pending choice uses the attention token. The zoom uses
+the shared Base UI dialog and returns focus to the preview.
 
 The editor loads a revision for the ordered questions and their current openings, choices and recommendations. Drafts are local to the target, database epoch and decision. Closing the editor sends nothing. Desktop compares each answer with the drafts saved for the individual questions and up to ten explicitly linked predecessors, including the last invalidated group. The latest compatible edit wins for each question, including an explicit clear. Ties go to the current draft. Opening a draft or changing steps does not count as an edit. Transfers require unchanged question tokens and selection rules and a fresh review. A changed or incompatible choice is shown for reference.
 

@@ -76,6 +76,14 @@ further checks based on the caller and the target of the request.
 | `owner-terminal` | A verified owner terminal. Every Fleet session is refused, including sessions with the daemon's owner delegation. |
 | `session` | A verified Fleet session. |
 
+## Decision data
+
+The Desktop decision index may add `priorityReason` (`deadline`, `blocked`, `escalated`) and
+`deadline` (earliest evidenced active watch in Unix milliseconds, or null). It omits the watch
+text and images. Only the private open `desktop-decision` result includes a member's optional
+`renders` pair. Each entry contains an option `key`, base64 `png` and lowercase hex `digest`
+(SHA-256 of that base64 string). The revision covers the pair. Conflicts omit both images.
+
 ## Methods
 
 `stable` methods are supported for external clients under protocol 1.
@@ -113,7 +121,7 @@ version. Parameters below are required unless marked optional. Use the
 | `proof-report` | `session` | [Worker report](cli.md#report-a-check), detail or operation for an implementation PR | Working or blocked mission worker only. Live head, base tip, epoch and seen on read. Operation receipt on record | `internal` |
 | `desktop-ticket` | `owner-terminal` | Epoch, action (`list`, `teams`, `detail`, `operation`, `import`, `create`, `check`, `retry`), id, idea, operation, stamp or before as applicable | Mission list, mapped destinations, [mission](desktop.md#missions-and-plans) with plan history, or operation outcome | `internal` |
 | `desktop-plan` | `owner-terminal` | Epoch, mission UUID, stamp, operation and action (`authorize`, `propose`, `modify`, `approve`, `pause`, `resume`, `abandon`), feedback for the authorization token or modification | Updated mission or typed refusal such as `changed` or `paused` | `internal` |
-| `desktop-decision` | `owner-terminal` | Journal epoch and exactly one of `id` or `operation` | Ordered clarification with opaque revision, conflict, committed receipt or absent operation | `internal` |
+| `desktop-decision` | `owner-terminal` | Journal epoch and exactly one of `id` or `operation` | Ordered clarification with opaque revision and optional option images, conflict, committed receipt or absent operation | `internal` |
 | `desktop-answer` | `owner-terminal` | Epoch, id, revision, operation and all answers in order | One [decision receipt](desktop.md#decisions) or a conflict with current facts | `internal` |
 | `group-questions` | `any` | [Registration](cli.md#linked-questions) with current question tokens | Group id and current state. Owner, open chief or live coordinator in its own mission only | `internal` |
 | `desktop-conversation` | `owner-terminal` | Optional outgoing PR watches in the general page. Epoch, optional conversation id or explicit open with key and thread, before, offset | Private turn page and index, provider availability, watches and policy | `internal` |

@@ -87,3 +87,14 @@ for (const [name, spoil] of Object.entries(malformed))
     expect(() => resume(scope, detail, new Map())).toThrow();
     expect(writes).toEqual([]);
   });
+
+test('Changed image invalidates the choice even with identical labels', { tag: '@component' }, () => {
+  const renders = [{ key: 'a', digest: 'first' }, { key: 'b', digest: 'second' }];
+  const previous = question({ renders });
+  store({ ...draft, detail: { ...detail, questions: [previous] } });
+  const next = question({ renders: [renders[0], { key: 'b', digest: 'changed' }] });
+  const restored = resume(scope, { ...detail, revision: 'r2', questions: [next] }, new Map());
+  expect(restored.answers[0].keys).toEqual([]);
+  expect(restored.previous?.answers[0].keys).toEqual(['a']);
+  expect(compare([previous], [next])[0].label).toBe('Modifiée');
+});

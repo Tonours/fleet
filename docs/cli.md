@@ -495,6 +495,14 @@ Keep a stable scenario key of up to 64 ASCII letters, digits, dots, underscores 
 fleet question --group '{"request":"mcp-1","title":"Export permission","members":[{"id":"q1","seen":"token1","mode":"single","reason":"Matches Contacts"},{"id":"q2","seen":"token2","mode":"multiple","min":1,"max":2},{"id":"q3","seen":"token3","mode":"text"}]}'
 ```
 
+For two alternative renderings, run `fleet question --group-file choices.json` with the same
+object in a UTF-8 file of up to 900 KiB. Add `"renders":[{"key":"a","png":"..."},{"key":"b","png":"..."}]`
+to one single-choice member. Replace the dots with base64 static PNGs, up to 300 KiB each,
+up to 4096 pixels per side and 32 MiB decoded. Supply both current keys once. Only a visual
+pair allows a group of one. Group registration stores these images in the daemon database.
+Older daemons reject this extended definition. Upgrade before registering renders and keep
+the upgraded daemon when reverting Desktop. Existing text groups need no conversion.
+
 Replace the placeholder ids and tokens. Use `text` for questions without options, `single` for one option or an explicit alternative, and `multiple` with integer bounds for several options. A member can include `reason` and display-only `comparison` text. Supply `cost` only for known waiting costs. Repeating the request with the same actor and definition returns the same id. Use a new request for changes. For a withdrawn and re-asked choice, inspect `question.decisions` for the closed group, include its id in `replaces` and keep at least one unchanged member. Re-read all tokens. The owner must review again.
 
 ### fleet question (--text \<text\> | --text-file \<path\>) [--option \<key\>=\<label\>]... [--coordinator] [--plan]

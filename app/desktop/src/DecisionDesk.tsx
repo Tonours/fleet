@@ -170,7 +170,7 @@ export function DecisionDesk({
         data-target={'question:' + selected.id}
         className="flex min-w-0 flex-1 flex-col min-[64rem]:px-[clamp(1rem,3.1vw,4rem)] pb-5"
       >
-        <div className="flex min-h-14 flex-wrap items-center gap-2 py-2 text-[0.8125rem] text-muted-foreground">
+        <div className="flex min-h-14 [@media(min-height:821px)]:min-h-[4.25rem] flex-wrap items-center gap-2 py-2 text-[0.8125rem] text-muted-foreground">
           {hidden && (
             <Button
               ref={toggle}

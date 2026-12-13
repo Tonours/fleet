@@ -169,11 +169,12 @@ async function unchanged(page, dir, label, key) {
   const viewport = page.viewportSize();
   const top = await page.locator('header').evaluate((el) => el.getBoundingClientRect().bottom);
   expect(top).toBe(label === 'head' ? 62 : 49);
-  if (top !== 62) await page.setViewportSize({ ...viewport, height: viewport.height - 13 });
+  const gap = top === 62 ? null : await page.addStyleTag({ content: '#app > header { margin-bottom:13px }' });
   try {
     const main = page.locator('main');
     const [height, step] = await main.evaluate((el) => [el.scrollHeight, el.clientHeight]);
     expect(step).toBe(viewport.height - 94);
+    expect((await main.boundingBox()).y).toBe(94);
     for (let i = 0; i * step < height; i++) {
       const scene = key + '-content-' + i;
       scenes.add(scene);
@@ -184,14 +185,14 @@ async function unchanged(page, dir, label, key) {
         Math.min(i * step, height - step),
       );
       await settle(page);
-      const clip = { x: 0, y: top, width: viewport.width, height: viewport.height - 62 };
+      const clip = { x: 0, y: 62, width: viewport.width, height: viewport.height - 62 };
       await page.screenshot({ path: join(dir, scene + '.png'), clip, caret: 'hide', animations: 'disabled' });
     }
     await main.evaluate((el) => {
       el.scrollTop = 0;
     });
   } finally {
-    if (top !== 62) await page.setViewportSize(viewport);
+    await gap?.evaluate((el) => el.remove());
   }
 }
 
@@ -205,6 +206,7 @@ async function capture(browser, dist, label) {
     for (const colorScheme of themes) {
       const page = await browser.newPage({ ...options, viewport: { width, height }, colorScheme });
       const prefix = width + '-' + colorScheme;
+      page.setDefaultTimeout(5000);
       let key = prefix;
       const report = (error) => manifest.issues.push(label + '/' + key + ' ' + String(error));
       page.on('pageerror', report);

@@ -2345,3 +2345,52 @@ for (const lost of [false, true]) {
     },
   );
 }
+
+// --- The space groups the rows under their title -----------------------------
+
+test('G5 · the activity holds together under its title', { tag: '@flow' }, async ({ page }) => {
+  await open(page, undefined, true, true);
+  await expect(page.locator('[data-part=return]')).toBeVisible();
+  for (const [width, root] of [
+    [900, 16],
+    [360, 16],
+    [900, 24],
+    [420, 24],
+    [420, 32],
+  ]) {
+    await page.setViewportSize({ width, height: 720 });
+    await page.evaluate((px) => (document.documentElement.style.fontSize = px + 'px'), root);
+    const size = width + ' px · ' + root + ' px';
+    const at = await page.evaluate(() => {
+      const box = (el: Element) => el.getBoundingClientRect();
+      const feed = document.querySelector('[data-part=priority]')!.parentElement!;
+      const title = [...feed.children].find((el) => el.textContent === 'Activité récente')!;
+      const rows = [...feed.querySelectorAll('[data-seq]')];
+      return {
+        above: box(title).top - box(feed.querySelector('[data-part=priority]')!).bottom,
+        below: box(rows[0]).top - box(title).bottom,
+        // The rows whose words all fit on their two lines.
+        row: Math.min(...rows.map((el) => box(el.querySelector('summary')!).height)),
+      };
+    });
+    expect.soft(at.below, size).toBeGreaterThan(0);
+    expect.soft(at.above / at.below, size).toBeGreaterThanOrEqual(3);
+    // Two lines of 1.25rem and half a rem on both sides.
+    if (width === 900) expect.soft(Math.abs(at.row / root - 3.5), size).toBeLessThan(0.05);
+  }
+});
+
+test('G5 · the count of a row stands before its time', { tag: '@flow' }, async ({ page }) => {
+  await open(page);
+  const row = page
+    .locator('[data-seq]')
+    .filter({ hasText: /\d+ événements/ })
+    .first();
+  const gap = await row.locator('summary').evaluate((el) => {
+    const count = [...el.querySelectorAll('small')].find((s) => /^\d+ événements$/.test(s.textContent!))!;
+    const [left, right] = [count, el.querySelector('time')!].map((x) => x.getBoundingClientRect());
+    return { between: right.left - left.right, end: el.getBoundingClientRect().right - right.right };
+  });
+  expect(Math.abs(gap.between - 12)).toBeLessThanOrEqual(1);
+  expect(Math.abs(gap.end)).toBeLessThanOrEqual(1);
+});

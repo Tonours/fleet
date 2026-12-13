@@ -223,3 +223,56 @@ for (const width of [360, 900])
     ]);
     expect(focused).toBeGreaterThanOrEqual(edge - 1);
   });
+
+test('G6 · the block keeps its size once read, with large text', { tag: '@flow' }, async ({ page }) => {
+  const { confirm } = await start(page);
+  const look = () =>
+    block(page).evaluate((el) => {
+      const probe = el.appendChild(document.createElement('i'));
+      probe.style.backgroundColor = 'var(--surface-subtle)';
+      const quiet = getComputedStyle(probe).backgroundColor;
+      probe.remove();
+      const title = document.querySelector('main h1')!.getBoundingClientRect();
+      const [before, after] = [...el.querySelector('[data-action=read]')!.parentElement!.children].map((x) =>
+        x.getBoundingClientRect(),
+      );
+      return {
+        // `Lu` and what replaces it hold one cell, or each would take its own line.
+        shared:
+          Math.abs(before.right - after.right) <= 1 &&
+          Math.abs(before.top + before.bottom - after.top - after.bottom) <= 2,
+        height: el.getBoundingClientRect().height,
+        quiet: getComputedStyle(el).backgroundColor === quiet,
+        // The surface reaches out of the column, its text stays on the edge of the titles.
+        edge: el.querySelector('p')!.getBoundingClientRect().left - title.left,
+        out:
+          (title.left - el.getBoundingClientRect().left) /
+          parseFloat(getComputedStyle(document.documentElement).fontSize),
+      };
+    });
+  const sizes = [
+    [900, 16],
+    [420, 24],
+    [420, 32],
+  ];
+  const heights = async () => {
+    const found: number[] = [];
+    for (const [width, root] of sizes) {
+      await page.setViewportSize({ width, height: 720 });
+      await page.evaluate((px) => (document.documentElement.style.fontSize = px + 'px'), root);
+      const at = await look();
+      expect.soft(at.shared, width + ' px').toBe(true);
+      expect.soft(at.quiet, width + ' px').toBe(true);
+      expect.soft(Math.abs(at.edge), width + ' px').toBeLessThanOrEqual(1);
+      expect.soft(Math.abs(at.out - 0.75), width + ' px').toBeLessThanOrEqual(0.05);
+      found.push(at.height);
+    }
+    return found;
+  };
+  const before = await heights();
+  await page.locator('[data-seq] summary').first().focus();
+  await page.keyboard.press('j');
+  confirm();
+  await expect(read(page)).toHaveCSS('visibility', 'visible');
+  expect(await heights()).toEqual(before);
+});

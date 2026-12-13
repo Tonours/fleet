@@ -85,14 +85,14 @@ function Priority({
           data-anchor
           data-part="priority"
           data-target={'question:' + first.id}
-          className="border-b border-border pt-1 pb-5.5"
+          className="-mx-3 rounded-lg bg-attention-soft px-3 py-4"
         >
-          <StatusLabel as="p" tone="attention">
+          <StatusLabel as="p" tone="attention" className="m-0 font-medium">
             À décider · {first.project || first.asker}
           </StatusLabel>
           <h1>{first.text}</h1>
           {advice && <p className="max-w-[62ch] text-sm text-foreground">Je recommande « {advice} ».</p>}
-          <div className="mt-3.5 flex flex-wrap items-center gap-2">
+          <div className="mt-3 flex flex-wrap items-center gap-2">
             {answerable && (
               <Button data-action="decide" variant="default" onClick={() => decide(first.id!)}>
                 Répondre{(first.members?.length ?? 0) > 1 ? ' · ' + first.members!.length + ' questions' : ''}
@@ -210,14 +210,16 @@ function News({
         item
         summary={
           <>
-            <span className="mb-0.5 flex flex-wrap items-baseline justify-between gap-x-5 gap-y-1">
+            <span className="flex flex-wrap items-baseline justify-between gap-x-5 gap-y-1">
               <strong>{title}</strong>
-              <time dateTime={row.at}>{dateLabel(row.at, board.at)}</time>
+              <span className="flex items-baseline gap-3 text-xs/4 tabular-nums">
+                {entries.length > 1 && <small>{entries.length} événements</small>}
+                <time dateTime={row.at}>{dateLabel(row.at, board.at)}</time>
+              </span>
             </span>
-            <span className="text-foreground/80">
+            <span className="block text-[0.8125rem]/5 text-muted-foreground">
               {subject}
               {incomplete && <small> · Contexte de mission incomplet</small>}
-              {entries.length > 1 && <small> · {entries.length} événements</small>}
             </span>
           </>
         }

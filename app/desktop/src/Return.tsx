@@ -144,6 +144,10 @@ export function useReturn(
     function click(e: Event) {
       // The scroller also covers the empty margins beside the column.
       if (!reading(e) || !(e.target instanceof Element) || e.target === el) return;
+      // The project rail now occupies the old margin. Its gutters and the
+      // workspace padding are still empty space, not an acknowledgement.
+      if (e.target.matches('[data-part=workspace]') ||
+          (e.target.closest('[data-part=projects]') && !e.target.closest('button'))) return;
       if (
         !e.target.closest(
           '[data-part=recaps],[data-part=return-error],[data-part=requests],[data-action=read]',

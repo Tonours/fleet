@@ -444,7 +444,7 @@ function decisionPeer() {
               min: undefined,
               max: undefined,
             }
-          : { ...entries[1], id, project: 'Navigation', text: questions[1] },
+          : { ...entries[1], id, project: projects[Number(id.slice(1)) % projects.length] ?? 'Navigation', text: questions[Number(id.slice(1))] ?? questions[1] },
       ],
     };
   }
@@ -508,7 +508,7 @@ function decisionPeer() {
     }
     return 'rejected';
   }
-  return { calls, flags, receipts, adapt, handle };
+  return { calls, flags, receipts, adapt, handle, item };
 }
 
 import type { View, Plan, Mission, PlanningAPI } from '../src/planning';

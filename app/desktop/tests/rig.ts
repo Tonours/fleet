@@ -1,4 +1,5 @@
 import { expect, type Locator, type Page } from '@playwright/test';
+import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { dialogue, scenario, type Query } from './scenario.ts';
 import type { Reading } from '../src/desktop';
@@ -25,9 +26,16 @@ export async function open(
   adjust?: (board: Reading) => void,
   privateApi = false,
   decisions = false,
-  { dist = 'dist', now }: { dist?: string; now?: number } = {},
+  { dist = 'dist', now, compare }: { dist?: string; now?: number; compare?: boolean } = {},
 ) {
   const chat = dialogue(now);
+  if (compare) {
+    // Deliberately reverse the two images. The option key determines placement.
+    chat.decisions.item.renders = await Promise.all(['hide', 'grey'].map(async key => {
+      const png = await readFile('tests/visual/' + key + '.png', 'base64');
+      return { key, png, digest: createHash('sha256').update(png).digest('hex') };
+    }));
+  }
   const demo = scenario(now);
   const options = { failPage: false, legacy: false, refuse: false };
   const delayed = new Map<string, () => Promise<unknown>>();
@@ -191,7 +199,8 @@ export async function tour(page: Page, visit: Visit) {
   const dialog = page.getByRole('dialog');
   const box = page.getByRole('region', { name: 'Missions Linear' });
   await expect(page.locator('[data-part=return]')).toBeVisible();
-  await visit('Fil', 'Répondre · 3 questions');
+  await expect(page.locator('[data-part=inline-decision]').getByRole('radio').first()).toBeVisible();
+  await visit('Fil', 'Continuer');
   for (const [key, name] of [
     ['3', 'Flotte'],
     ['p', 'Mes PR'],

@@ -81,6 +81,7 @@ fn detail(db: &Storage, id: &str) -> CallResult<Detail> {
             max: None,
             reason: None,
             comparison: None,
+            renders: None,
         };
         ("Décision".to_string(), None, vec![m])
     };
@@ -101,6 +102,17 @@ fn detail(db: &Storage, id: &str) -> CallResult<Detail> {
             "mode":m.mode,"min":m.min,"max":m.max,"reason":m.reason,"comparison":m.comparison});
         questions.push(item);
         rows.push((m, q));
+    }
+    // Visuals are private to the current decision. A conflict can include
+    // superseded members, so attach neither image until all tokens match.
+    if active {
+        for (item, (member, _)) in questions.iter_mut().zip(&rows) {
+            if let Some(pair) = &member.renders {
+                item["renders"] = json!(pair.each_ref().map(|r| json!({
+                    "key":r.key,"png":r.png,"digest":sha256_hex(&r.png)
+                })));
+            }
+        }
     }
     let mut view = json!({"version":1,"id":id,"state":if active{"open"}else{"conflict"},"title":title,"cost":cost,"questions":questions,"replaces":previous,"successor":successor});
     // Only explicit predecessors are eligible for local draft recovery.

@@ -80,7 +80,7 @@ pub const USAGE: &str = "usage: fleet <command>
   config remove <file>
   answer <ask-id> (--text <text> | --file <path>)
   proof --json <report> [--before <png> --after <png>]
-  question (--group <json> | (--text <text> | --text-file <path>) [--option <key>=<label>]... [--coordinator] [--plan])
+  question (--group <json> | --group-file <path> | (--text <text> | --text-file <path>) [--option <key>=<label>]... [--coordinator] [--plan])
   answer-question <question-id> [--key <key>] [--text <text>] [--shows <line>] [--seen <token>]
   answer-worker <question-id> [--key <key>] [--text <text>]
   escalate <question-id> --text <text> (--recommend <key> | --recommend-text <text>)
@@ -393,6 +393,7 @@ fn command(name: &str) -> Option<Command> {
             (0, 0),
             &[
                 ("group", Kind::Text),
+                ("group-file", Kind::Text),
                 ("text", Kind::Text),
                 ("text-file", Kind::Text),
                 ("option", Kind::Many),
@@ -903,7 +904,17 @@ fn proof_call(values: &Values) -> Result<Call, Refusal> {
 }
 
 fn question_call(values: &Values) -> Result<Call, Refusal> {
-    if let Some(raw) = values.text("group") {
+    if values.has("group") || values.has("group-file") {
+        let file;
+        let raw = match (values.text("group"), values.text("group-file")) {
+            (Some(raw), None) => raw,
+            (None, Some(path)) => {
+                // Two visual options may exceed the system's argv limit.
+                file = bounded(read_input(path)?, "decision group", 900 * 1024)?;
+                &file
+            }
+            _ => return usage_error("choose either --group or --group-file"),
+        };
         if ["text", "text-file", "option", "coordinator", "plan"]
             .iter()
             .any(|k| values.has(k))
@@ -2043,4 +2054,14 @@ fn group_questions_needs_only_one_inline_command() {
     assert_eq!(call.params.unwrap()["title"], "it's mine");
     assert!(parse_group(&["question", "--group", "{}", "--plan"]).is_err());
     assert!(parse_group(&["question", "--group", "["]).is_err());
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("group.json");
+    fs::write(&path, r#"{"title":"visual choice"}"#).unwrap();
+    let path = path.to_str().unwrap();
+    let file = parse_group(&["question", "--group-file", path])
+        .ok()
+        .unwrap();
+    assert_eq!(file.params.unwrap()["title"], "visual choice");
+    assert!(parse_group(&["question", "--group-file", path, "--group", "{}"]).is_err());
+    assert!(parse_group(&["question", "--group-file", path, "--plan"]).is_err());
 }

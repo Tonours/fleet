@@ -1,4 +1,4 @@
-import { Search } from 'lucide-react';
+import { GitPullRequest, Inbox, ListChecks, MessageCircle, Search, UsersRound } from 'lucide-react';
 import { Fragment, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import { StatusLabel } from '#components/status-label';
@@ -55,6 +55,14 @@ function restore(main: HTMLElement, position?: Position) {
   (element?.isConnected && element.getClientRects().length ? element : main).focus({ preventScroll: true });
 }
 
+const spaceIcons = {
+  feed: Inbox,
+  talk: MessageCircle,
+  fleet: UsersRound,
+  personal: GitPullRequest,
+  reviews: ListChecks,
+};
+
 export function Workspace(props: Props) {
   const { board, main, retry, context, announce } = props;
   const d = board.desktop;
@@ -93,6 +101,7 @@ export function Workspace(props: Props) {
   // A general conversation reached through the palette checks no pending message by itself.
   const [deferred, defer] = useState(false);
   const { summary, archive } = useReturn(props, space, main);
+  const inMission = d.decisions && board.needsYou.questions.items.length > 0;
   const nav = document.getElementById('spaces');
   const link = subject?.thread ? d.feed.links[subject.thread] : undefined;
   const root = link?.root ?? subject?.root;
@@ -263,10 +272,11 @@ export function Workspace(props: Props) {
           <>
             <nav
               aria-label="Espaces"
-              className="order-last flex w-full min-w-0 flex-wrap justify-center gap-0.5 @min-[50rem]:order-none @min-[50rem]:w-auto @min-[50rem]:flex-1"
+              className="order-last flex w-full min-w-0 flex-wrap justify-center gap-0.5 @min-[67rem]:gap-2 @min-[50rem]:order-none @min-[50rem]:w-auto @min-[50rem]:flex-1"
             >
               {(Object.keys(spaces) as Space[]).map((id) => {
                 const key = keyOf(id);
+                const Icon = spaceIcons[id];
                 return (
                   <Fragment key={id}>
                     {/* The first four spaces are the owner's work. Reviews is about someone else's. */}
@@ -278,7 +288,7 @@ export function Workspace(props: Props) {
                     )}
                     <Button
                       variant="ghost"
-                      className="h-8 min-w-6 shrink-0 gap-2 rounded-none px-1 text-xs/5 hover:bg-transparent @min-[20rem]:h-10 @min-[34rem]:px-2 @min-[34rem]:text-[0.8125rem]/5 @min-[50rem]:h-12 aria-[current]:text-foreground aria-[current]:shadow-[inset_0_-2px_var(--foreground)]"
+                      className="h-8 min-w-6 shrink-0 gap-2 rounded-none px-1 text-xs/5 hover:bg-transparent @min-[20rem]:h-10 @min-[34rem]:px-2 @min-[34rem]:text-[0.8125rem]/5 @min-[50rem]:h-12 aria-[current]:text-foreground @max-[67rem]:aria-[current]:shadow-[inset_0_-2px_var(--foreground)] @min-[67rem]:h-[2.1875rem] @min-[67rem]:rounded-md @min-[67rem]:px-3 @min-[67rem]:text-sm @min-[67rem]:hover:bg-secondary @min-[67rem]:aria-[current]:bg-secondary @min-[67rem]:aria-[current]:font-semibold"
                       aria-current={space === id ? 'page' : undefined}
                       aria-keyshortcuts={key}
                       aria-describedby={id === 'feed' && waiting ? 'waiting' : undefined}
@@ -287,6 +297,7 @@ export function Workspace(props: Props) {
                         setOrigin(undefined);
                       }}
                     >
+                      <Icon aria-hidden className="hidden size-4 stroke-[1.6] @min-[67rem]:block" />
                       {/* The mark belongs to the word, not to the key beside it. */}
                       <span className="relative">
                         {spaces[id]}
@@ -374,13 +385,16 @@ export function Workspace(props: Props) {
         />
       )}
       <section hidden={space !== 'feed'} aria-label="Fil">
-        {d.dialogue && summary}
+        {d.dialogue && !inMission && summary}
         {pending && !decision && (
           <Button variant="outline" className="my-2" onClick={() => decide(pending)}>
             Vérifier l’envoi des réponses
           </Button>
         )}
         <Feed
+          summary={d.dialogue && inMission && summary}
+          editor={space === 'feed' && !decision && !pending && !props.disabled
+            ? { scope: props, memory: props.drafts } : undefined}
           decide={decide}
           {...props}
           active={space === 'feed'}

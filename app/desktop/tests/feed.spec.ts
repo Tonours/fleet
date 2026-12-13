@@ -88,8 +88,7 @@ test(
         });
     });
     await expect(page.getByRole('heading', { level: 1 })).toHaveText(/d’export/);
-    await page.getByRole('button', { name: '7 autres décisions' }).click();
-    await expect(page.locator('[data-part=priority] [data-item]')).toHaveCount(7);
+    await expect(page.locator('[data-part=priority] [data-item]')).toHaveCount(8);
     inserted = true;
     await refresh();
     await expect(page.getByRole('heading', { level: 1 })).toHaveText(/d’export/);
@@ -1060,7 +1059,6 @@ for (const change of ['replace', 'outside', 'withdraw'] as const) {
       await page.locator('[data-part=priority] [data-action=decide]').click();
       await expect(d.getByRole('textbox')).toHaveValue('Infobulle');
       await d.getByText('Plus tard').click();
-      await page.getByRole('button', { name: /autres décisions/ }).click();
       await page.locator('[data-part=priority] [data-item]').filter({ hasText: 'écrans' }).click();
       await page.locator('[data-part=priority] [data-action=decide]').click();
       await expect(d.getByRole('radio', { checked: true })).toHaveCount(0);
@@ -1315,7 +1313,6 @@ test('R07 · the selected question stays first when grouped', { tag: '@flow' }, 
     true,
     true,
   );
-  await page.getByRole('button', { name: /autres décisions/ }).click();
   await page
     .locator('[data-part=priority] [data-item]')
     .filter({ hasText: 'Exporter sans permission' })

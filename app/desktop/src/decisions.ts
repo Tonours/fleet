@@ -6,7 +6,14 @@ export interface Answer {
   keys: string[];
   text?: string | null;
 }
+export interface OptionRender {
+  key: string;
+  digest: string;
+  /** Present only on the private response, never in the stored draft. */
+  png?: string;
+}
 export interface Prompt {
+  renders?: OptionRender[] | null;
   id: string;
   seen: string;
   opened: number;
@@ -104,6 +111,7 @@ const shown = (q: Prompt) =>
     // Two options may share a label: the advice is also which one.
     ...[q.recommended, recommendation(q)],
     q.options.map((o) => [o.key, o.label]),
+    renderVersion(q),
   ]);
 
 /** Pair two versions of a decision by question id, never by position or wording. */
@@ -131,9 +139,14 @@ export function compare(before: Prompt[] | undefined, now: Prompt[]): Change[] {
   return [...rows, ...gone.map((q) => ({ id: q.id, label: 'Retirée', before: q }))];
 }
 
+function renderVersion(q: Prompt) {
+  return JSON.stringify(q.renders?.map(r => [r.key, r.digest]) ?? []);
+}
+
 function matches(a: Prompt, b: Prompt) {
   return (
     a.id === b.id &&
+    renderVersion(a) === renderVersion(b) &&
     a.seen === b.seen &&
     a.opened === b.opened &&
     a.mode === b.mode &&
@@ -155,6 +168,9 @@ function legible(part: { questions?: unknown; answers?: unknown }) {
     if (!Array.isArray(keys) || !Array.isArray(prompt.options)) return false;
     return (
       id === prompt.id &&
+      (prompt.renders == null || (Array.isArray(prompt.renders) && prompt.renders.every(
+        r => r && typeof r.key === 'string' && typeof r.digest === 'string'
+      ))) &&
       [prompt.id, prompt.text, prompt.recommendedText ?? '', text ?? '', ...keys].every(
         (v) => typeof v === 'string',
       ) &&

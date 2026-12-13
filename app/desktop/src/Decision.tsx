@@ -1,4 +1,6 @@
-import { Check } from 'lucide-react';
+import { OptionPreview, useOptionImages } from './OptionPreview';
+import { compareQuestions } from './board';
+import { Check, MessageCircle } from 'lucide-react';
 import { useLayoutEffect, useRef, useState } from 'react';
 import { Disclosure } from '#components/disclosure';
 import { StatusLabel } from '#components/status-label';
@@ -24,6 +26,8 @@ import {
 } from './decisions';
 import type { Scope } from './desktop';
 
+export const decisionTitle =
+  'mt-3 mb-4 text-[clamp(1.625rem,2.1vw,2.5625rem)] leading-[1.18] font-semibold tracking-[-0.035em] text-balance';
 const title = 'm-0 text-base/6 font-semibold @max-[20rem]:text-sm/5 whitespace-pre-wrap text-foreground';
 const note = 'm-0 text-[0.8125rem]/5 whitespace-pre-wrap text-muted-foreground';
 const card = 'grid gap-1 rounded-md border border-border px-3 py-2.5';
@@ -37,37 +41,58 @@ function Label({ text }: { text: string }) {
   return (
     <span className="min-w-0 whitespace-pre-wrap">
       {end < 0 ? text : text.slice(0, end)}
-      {end >= 0 && <span className="text-[0.8125rem]/5 text-muted-foreground">{text.slice(end)}</span>}
+      {end >= 0 && (
+        <span className="text-[0.8125rem]/5 font-normal text-muted-foreground">{text.slice(end)}</span>
+      )}
     </span>
   );
 }
 
-function Question({ q, answer, change }: { q: Prompt; answer: Answer; change: (a: Answer) => void }) {
+function Question({
+  q,
+  answer,
+  change,
+  desk,
+}: {
+  desk?: boolean;
+  q: Prompt;
+  answer: Answer;
+  change: (a: Answer) => void;
+}) {
+  const images = useOptionImages(q);
   const multiple = q.mode === 'multiple';
   const advice = recommendation(q);
   const advised = q.options.some((o) => o.key === q.recommended);
   const field = useRef<HTMLTextAreaElement>(null);
+  const [expanded, expand] = useState(!desk || !q.options.length || !!answer.text);
   const writing = useRef(false);
   const kind = nature(q, answer);
   useLayoutEffect(() => {
     if (writing.current) field.current?.focus();
     writing.current = false;
-  }, [kind]);
+  }, [kind, expanded]);
   return (
     <div className="grid gap-3.5">
-      <div className="grid gap-1">
-        <p className={note}>
-          {q.project} · {q.asker}
+      {!desk && (
+        <div className="grid gap-1">
+          <p className={note}>
+            {q.project} · {q.asker}
+          </p>
+          <h1 className={title}>{q.text}</h1>
+        </div>
+      )}
+      {desk && advice && (
+        <p className="m-0 text-sm/6 text-foreground">
+          <strong>Je recommande « {advice} ».</strong> {q.reason}
         </p>
-        <h1 className={title}>{q.text}</h1>
-      </div>
-      {advice && !advised && <p className={note}>Recommandation · {advice}</p>}
-      {q.reason && (
+      )}
+      {!desk && advice && !advised && <p className={note}>Recommandation · {advice}</p>}
+      {q.reason && (!desk || !advice) && (
         <p className={note}>
           {advice ? 'Pourquoi cette recommandation' : 'Raison'} · {q.reason}
         </p>
       )}
-      {q.comparison && (
+      {q.comparison && !images && (
         <Disclosure summary="Comparer les options">
           <p className={note}>{q.comparison}</p>
         </Disclosure>
@@ -79,46 +104,62 @@ function Question({ q, answer, change }: { q: Prompt; answer: Answer; change: (a
         </p>
       )}
       {q.options.length > 0 && (
-        <div role={multiple ? 'group' : 'radiogroup'} aria-label={q.text} className="grid gap-2">
-          {q.options.map((o) => {
+        <div
+          role={multiple ? 'group' : 'radiogroup'}
+          aria-label={q.text}
+          className={
+            images
+              ? 'grid grid-cols-1 gap-5 min-[64rem]:grid-cols-2'
+              : desk
+                ? 'grid divide-y divide-border border-y border-border'
+                : 'grid gap-2'
+          }
+        >
+          {q.options.map((o, index) => {
             const checked = answer.keys.includes(o.key);
             return (
-              <label
-                key={o.key}
-                data-part="option"
-                className="flex cursor-pointer items-start gap-2.5 rounded-md border border-border px-3 py-2.5 text-sm/5 text-foreground hover:bg-surface-subtle has-checked:border-foreground has-checked:bg-secondary"
-              >
-                <input
-                  type={multiple ? 'checkbox' : 'radio'}
-                  name="choice"
-                  className="m-0 mt-0.5 size-4 shrink-0 accent-foreground"
-                  checked={checked}
-                  onChange={() =>
-                    change({
-                      ...answer,
-                      keys: multiple
-                        ? checked
-                          ? answer.keys.filter((k) => k !== o.key)
-                          : [...answer.keys, o.key]
-                        : [o.key],
-                    })
+              <div key={o.key} className="min-w-0">
+                {images && <OptionPreview {...images[index]} label={o.label.split('\n')[0]} />}
+                <label
+                  data-part="option"
+                  className={
+                    desk
+                      ? 'flex cursor-pointer items-start gap-3 px-1 py-3.5 text-[0.9375rem]/5 font-semibold text-foreground hover:bg-surface-subtle has-checked:bg-secondary'
+                      : 'flex cursor-pointer items-start gap-2.5 rounded-md border border-border px-3 py-2.5 text-sm/5 text-foreground hover:bg-surface-subtle has-checked:border-foreground has-checked:bg-secondary'
                   }
-                />
-                <span className="flex min-w-0 flex-1 flex-wrap items-start gap-x-2 gap-y-1">
-                  <Label text={o.label} />
-                  {o.key === q.recommended && (
-                    <StatusLabel badge className="shrink-0 bg-surface-strong">
-                      Recommandé
-                    </StatusLabel>
-                  )}
-                </span>
-                <Check className={'mt-0.5 size-4 shrink-0' + (checked ? '' : ' invisible')} />
-              </label>
+                >
+                  <input
+                    type={multiple ? 'checkbox' : 'radio'}
+                    name="choice"
+                    className="m-0 mt-0.5 size-4 shrink-0 accent-foreground"
+                    checked={checked}
+                    onChange={() =>
+                      change({
+                        ...answer,
+                        keys: multiple
+                          ? checked
+                            ? answer.keys.filter((k) => k !== o.key)
+                            : [...answer.keys, o.key]
+                          : [o.key],
+                      })
+                    }
+                  />
+                  <span className="flex min-w-0 flex-1 flex-wrap items-start gap-x-2 gap-y-1">
+                    <Label text={o.label} />
+                    {!desk && o.key === q.recommended && (
+                      <StatusLabel badge className="shrink-0 bg-surface-strong">
+                        Recommandé
+                      </StatusLabel>
+                    )}
+                  </span>
+                  <Check className={'mt-0.5 size-4 shrink-0' + (checked ? '' : ' invisible')} />
+                </label>
+              </div>
             );
           })}
         </div>
       )}
-      {answer.keys.length > 0 && !multiple && (
+      {answer.keys.length > 0 && !multiple && expanded && (
         <div>
           <Button
             variant="outline"
@@ -132,16 +173,31 @@ function Question({ q, answer, change }: { q: Prompt; answer: Answer; change: (a
         </div>
       )}
       {/* One element per nature: the meaning of a field never changes under the cursor. */}
-      <label key={kind} className="grid gap-1.5 text-[0.8125rem] text-muted-foreground">
-        {kind === 'Précision' ? 'Précision (facultative)' : kind}
-        <Textarea
-          ref={field}
-          maxLength={4096}
-          rows={2}
-          value={answer.text ?? ''}
-          onChange={(e) => change({ ...answer, text: e.currentTarget.value })}
-        />
-      </label>
+      {!expanded ? (
+        <div>
+          <Button
+            variant="ghost"
+            onClick={() => {
+              writing.current = true;
+              expand(true);
+            }}
+          >
+            <MessageCircle className="size-4" />
+            {kind === 'Précision' ? 'Ajouter une précision' : 'Proposer une autre réponse'}
+          </Button>
+        </div>
+      ) : (
+        <label key={kind} className="grid gap-1.5 text-[0.8125rem] text-muted-foreground">
+          {kind === 'Précision' ? 'Précision (facultative)' : kind}
+          <Textarea
+            ref={field}
+            maxLength={4096}
+            rows={2}
+            value={answer.text ?? ''}
+            onChange={(e) => change({ ...answer, text: e.currentTarget.value })}
+          />
+        </label>
+      )}
     </div>
   );
 }
@@ -318,11 +374,12 @@ interface Props {
   scope: Scope;
   id: string;
   open: (id: string) => void;
-  close: () => void;
-  refresh: () => void;
 }
+type Presentation =
+  | { inline: string; close?: never; refresh?: never }
+  | { inline?: undefined; close: () => void; refresh: () => void };
 
-export function Decision({ memory, scope, id, open, close, refresh }: Props) {
+export function Decision({ memory, scope, id, open, close, refresh, inline }: Props & Presentation) {
   const body = useRef<HTMLDivElement>(null);
   const heading = useRef<HTMLElement>(null);
   const live = useRef(false);
@@ -342,12 +399,19 @@ export function Decision({ memory, scope, id, open, close, refresh }: Props) {
   const step = draft?.step;
   const count = view?.questions.length ?? 0;
   const reviewing = step === count;
-  const next = scope.board.needsYou.questions.items.find((q) => q.actionable && q.id !== id)?.id;
+  const items = scope.board.needsYou.questions.items;
+  const next =
+    receipt && !scope.disabled && !items.some((q) => q.id === id)
+      ? [...items].sort(compareQuestions).find((q) => q.actionable && q.id)
+      : undefined;
 
   function save(d: Draft) {
     setDraft(d);
     try {
-      localStorage.setItem(cache, JSON.stringify(d));
+      localStorage.setItem(
+        cache,
+        JSON.stringify(d, (key, value) => (key === 'png' ? undefined : value)),
+      );
       memory.delete(id);
       setUnsaved(false);
     } catch {
@@ -381,7 +445,12 @@ export function Decision({ memory, scope, id, open, close, refresh }: Props) {
       } else if (result.state === 'conflict') setConflict(result);
       else if (result.state === 'open') {
         setConflict(undefined);
-        if (result.revision !== view?.revision) save(resume(scope, result, memory));
+        if (result.revision !== view?.revision) {
+          const restored = resume(scope, result, memory);
+          // Browsing decisions is read-only until the owner actually edits one.
+          if (inline !== undefined) setDraft(restored);
+          else save(restored);
+        }
       }
     } catch {
       if (live.current) setProblem('Lecture impossible. Ton brouillon est conservé.');
@@ -406,6 +475,7 @@ export function Decision({ memory, scope, id, open, close, refresh }: Props) {
   }, [step, conflict?.revision, receipt?.operation]);
 
   async function send() {
+    if (inline !== undefined) return;
     if (
       !draft ||
       !reviewing ||
@@ -459,9 +529,78 @@ export function Decision({ memory, scope, id, open, close, refresh }: Props) {
     }
   }
 
+  const question = draft && view && !reviewing && (
+    <Question
+      key={view.revision + ':' + draft.step}
+      desk={inline !== undefined}
+      q={view.questions[draft.step]}
+      answer={draft.answers[draft.step]}
+      change={(a) => {
+        const answers = draft.answers.slice();
+        answers[draft.step] = a;
+        const edits = draft.edits?.slice() ?? draft.answers.map(() => 0);
+        edits[draft.step] = Math.max(Date.now(), edits[draft.step] + 1);
+        save({ ...draft, answers, edits });
+      }}
+    />
+  );
+
+  if (inline !== undefined) {
+    const current =
+      draft && !reviewing && !conflict && !problem && !operation && !draft.previous
+        ? draft.detail.questions[draft.step]
+        : undefined;
+    return (
+      <div data-part="inline-decision" aria-busy={busy}>
+        <h1 className={decisionTitle}>{current?.text ?? inline}</h1>
+        {current && draft ? (
+          <>
+            {view?.cost && <p className="mb-4 text-[0.9375rem]/6">{view.cost}</p>}
+            {question}
+            {unsaved && (
+              <StatusLabel as="p" tone="warning">
+                Brouillon en mémoire uniquement. Garde cette fenêtre ouverte.
+              </StatusLabel>
+            )}
+            <div className="mt-4 flex flex-wrap items-center gap-3">
+              <Button
+                variant="default"
+                disabled={!ready(current, draft.answers[draft.step])}
+                onClick={() => {
+                  const step = draft.step + 1;
+                  save({ ...draft, step });
+                  if (step === count) open(id);
+                }}
+              >
+                {draft.step + 1 === count ? 'Relire' : 'Continuer'}
+              </Button>
+              {draft.step > 0 && (
+                <Button variant="ghost" onClick={() => save({ ...draft, step: draft.step - 1 })}>
+                  Retour
+                </Button>
+              )}
+              <span className="text-[0.8125rem] text-muted-foreground">
+                Question {draft.step + 1} sur {count}
+              </span>
+            </div>
+          </>
+        ) : (
+          <p role="status">
+            {problem ||
+              (busy
+                ? 'Lecture en cours…'
+                : reviewing
+                  ? 'Brouillon à relire'
+                  : 'Ouvre la décision pour vérifier sa version.')}
+          </p>
+        )}
+      </div>
+    );
+  }
+
   const primary = receipt
     ? next && (
-        <Button variant="default" onClick={() => open(next)}>
+        <Button variant="default" onClick={() => open(next.id!)}>
           Décision suivante
         </Button>
       )
@@ -562,7 +701,19 @@ export function Decision({ memory, scope, id, open, close, refresh }: Props) {
           </StatusLabel>
         )}
         {receipt ? (
-          <Confirmation receipt={receipt} />
+          <>
+            <Confirmation receipt={receipt} />
+            {next?.project && next.project !== view?.questions[0]?.project && (
+              <p>
+                {next.project} passe en premier{' '}
+                {next.priorityReason === 'deadline'
+                  ? 'en raison de son échéance.'
+                  : next.priorityReason === 'blocked'
+                    ? 'pour débloquer un agent.'
+                    : 'dans la file des décisions.'}
+              </p>
+            )}
+          </>
         ) : conflict ? (
           <Conflict
             view={conflict}
@@ -604,18 +755,7 @@ export function Decision({ memory, scope, id, open, close, refresh }: Props) {
                 ))}
               </>
             ) : (
-              <Question
-                key={draft.step}
-                q={view.questions[draft.step]}
-                answer={draft.answers[draft.step]}
-                change={(a) => {
-                  const answers = draft.answers.slice();
-                  answers[draft.step] = a;
-                  const edits = draft.edits?.slice() ?? draft.answers.map(() => 0);
-                  edits[draft.step] = Math.max(Date.now(), edits[draft.step] + 1);
-                  save({ ...draft, answers, edits });
-                }}
-              />
+              question
             )}
           </>
         ) : (

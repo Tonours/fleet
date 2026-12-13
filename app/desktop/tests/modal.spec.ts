@@ -119,7 +119,8 @@ test('T11 · modified keys and zooming never acknowledge', { tag: '@flow' }, asy
   await page.keyboard.down('Control');
   await page.mouse.wheel(0, 40);
   await page.keyboard.up('Control');
-  await page.mouse.click(20, 500); // the empty margin beside the column
+  const rail = page.locator('[data-part=projects]');
+  await rail.click({ position: { x: 2, y: 120 } }); // empty gutter beside the project buttons
   await rig.refresh();
   expect(marks()).toBe(0);
   await page.mouse.move(450, 500);

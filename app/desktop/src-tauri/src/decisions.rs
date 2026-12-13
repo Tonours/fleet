@@ -35,6 +35,14 @@ struct Item {
     max: Option<u8>,
     reason: Option<String>,
     comparison: Option<String>,
+    renders: Option<[OptionRender; 2]>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct OptionRender {
+    key: String,
+    digest: String,
+    png: String,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -69,4 +77,22 @@ pub struct ResultView {
     questions: Vec<Item>,
     #[serde(default)]
     recipients: Vec<Recipient>,
+}
+
+#[test]
+fn option_renders_survive_only_on_the_detail_that_supplied_them() {
+    use serde_json::json;
+    let renders = json!([
+        {"key":"b","png":"first","digest":"one"},
+        {"key":"a","png":"second","digest":"two"}
+    ]);
+    let raw = json!({"state":"open","id":"g","revision":"rev","questions":[
+        {"id":"q1","status":"open","renders":renders},
+        {"id":"q2","status":"open"}
+    ]});
+    let view: ResultView = serde_json::from_value(raw).unwrap();
+    let value = serde_json::to_value(view).unwrap();
+    assert_eq!(value["questions"][0]["renders"], renders);
+    assert!(value["questions"][1]["renders"].is_null());
+    assert_eq!(value["revision"], "rev");
 }

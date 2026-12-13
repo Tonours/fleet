@@ -1,97 +1,5 @@
-import { test, expect, type Page } from '@playwright/test';
-import { readFile } from 'node:fs/promises';
-import { dialogue, scenario, type Query } from './scenario';
-import type { Reading } from '../src/desktop';
-
-type Rpc = (name: string, query: Query) => unknown;
-
-function seedMessages(chat: ReturnType<typeof dialogue>, count: number) {
-  for (let i = 0; i < count; i++)
-    chat.handle({
-      message: {
-        message: 'Tour ' + i,
-        conversation: 'global',
-        epoch: 'test',
-        operation: 'op' + i,
-        previous: i,
-      },
-    });
-}
-
-async function open(page: Page, adjust?: (board: Reading) => void, privateApi = false, decisions = false) {
-  const chat = dialogue();
-  const demo = scenario();
-  const options = { failPage: false, legacy: false, refuse: false };
-  const delayed = new Map<string, () => Promise<unknown>>();
-  function holdRequest(method: string) {
-    let resolve!: (reason: unknown) => void;
-    const promise = new Promise<unknown>((done) => {
-      resolve = done;
-    });
-    let calls = 0;
-    delayed.set(method, () => {
-      calls++;
-      return promise;
-    });
-    return {
-      waiting: () => calls > 0,
-      calls: () => calls,
-      release: (reason: unknown = 'refused') => {
-        delayed.delete(method);
-        resolve(reason);
-      },
-    };
-  }
-  const rpc: Rpc = (method, query) => {
-    const key = method === 'exchange' ? Object.keys((query as { request: object }).request)[0] : method;
-    const hold = delayed.get(key);
-    if (hold) return hold();
-    if (demo.state.offline) return 'offline';
-    if (method === 'exchange' && privateApi && options.refuse) return 'refused';
-    if (method === 'exchange' && privateApi)
-      return chat.handle((query as { request: Parameters<typeof chat.handle>[0] }).request);
-    if (method === 'reviews') return demo.reviews();
-    if (method === 'feed' && options.legacy) return 'incompatible';
-    if (method === 'feed')
-      return options.refuse ? 'refused' : options.failPage ? 'timeout' : demo.page(query);
-    if (method !== 'snapshot') throw new Error(method);
-    const board = demo.snapshot(query);
-    board.desktop.dialogue = privateApi;
-    if (decisions) chat.decisions.adapt(board);
-    adjust?.(board);
-    return options.legacy ? { ...board, desktop: null } : board;
-  };
-  // Use a secure origin for the same Web Crypto image checks as the native client.
-  await page.route('https://fleet.test/**', async (route) => {
-    const path = new URL(route.request().url()).pathname;
-    const asset = path === '/' ? '/index.html' : path;
-    const contentType = asset.endsWith('.js')
-      ? 'text/javascript'
-      : asset.endsWith('.css')
-        ? 'text/css'
-        : 'text/html';
-    await route.fulfill({ contentType, body: await readFile('dist' + asset) });
-  });
-  await page.exposeFunction('rpc', rpc);
-  await page.addInitScript(() => {
-    const native = window as Window & typeof globalThis & { rpc: Rpc; __TAURI_INTERNALS__: { invoke: Rpc } };
-    native.__TAURI_INTERNALS__ = {
-      async invoke(name, query) {
-        const result = await native.rpc(name, query);
-        if (typeof result === 'string') throw result;
-        return result;
-      },
-    };
-  });
-  await page.goto('https://fleet.test');
-  await expect(page.getByRole('navigation')).toBeVisible();
-  const refresh = async () => {
-    const button = page.getByRole('button', { name: 'Actualiser' });
-    await button.click();
-    await expect(button).toHaveAttribute('aria-disabled', 'false');
-  };
-  return { ...demo, refresh, options, chat, holdRequest };
-}
+import { test, expect } from '@playwright/test';
+import { confirm, draftChoices, invitation, open, result, reviewChoices, seedMessages, talk } from './rig';
 
 test(
   'R02 · retained windows are contiguous and stable during new activity and navigation',
@@ -181,7 +89,7 @@ test(
     });
     await expect(page.getByRole('heading', { level: 1 })).toHaveText(/d’export/);
     await page.getByRole('button', { name: '7 autres décisions' }).click();
-    await expect(page.locator('.priority .line')).toHaveCount(7);
+    await expect(page.locator('[data-part=priority] [data-item]')).toHaveCount(7);
     inserted = true;
     await refresh();
     await expect(page.getByRole('heading', { level: 1 })).toHaveText(/d’export/);
@@ -217,9 +125,9 @@ test('R04 · same number, different repositories and evidence by head', { tag: '
   await expect(reviews.getByText(/Approbation GitHub/)).toBeHidden();
   await reviews.getByText('Essais précédents').click();
   await expect(reviews.getByText(/Approbation GitHub/)).toHaveCount(1);
-  await expect(reviews.locator('.outcome').filter({ hasText: 'Approbation GitHub' })).toContainText(
-    'aaaaaa1 · Ancienne révision',
-  );
+  await expect(
+    reviews.locator('[data-part=outcome]').filter({ hasText: 'Approbation GitHub' }),
+  ).toContainText('aaaaaa1 · Ancienne révision');
   await expect(reviews.getByText(/Avis local/)).toBeVisible();
   await expect(reviews.getByText(/2 tentatives/)).toBeVisible();
 });
@@ -233,9 +141,9 @@ test('keyboard, return focus, narrow type and unavailable facts', { tag: '@flow'
     b.desktop.requestsMore = 3;
     b.prs = null;
   });
-  await page.addStyleTag({ content: ':root {font-size:19px}' });
+  await page.addStyleTag({ content: ':root {font-size:22px}' });
   await page.keyboard.press('j');
-  const row = page.locator('.news summary').first();
+  const row = page.locator('[data-seq] summary').first();
   await expect(row).toBeFocused();
   await page.keyboard.press('Enter');
   await page.keyboard.press('/');
@@ -297,7 +205,7 @@ test(
       b.paused = true;
       if (missing) b.desktop.feed.links.t1 = { id: 'thread:t1', incomplete: true };
     });
-    const first = page.locator('.news').first();
+    const first = page.locator('[data-seq]').first();
     await expect(first.locator('[data-event]')).toHaveCount(2);
     await expect(first.locator('summary')).toContainText('2 événements');
     missing = true;
@@ -358,7 +266,7 @@ test(
     await expect(reviews.getByText(/Approbation GitHub/).first()).toBeVisible();
     await reviews.getByText('Essais précédents').click();
     await reviews.getByRole('button', { name: 'Anciens essais' }).click();
-    const old = reviews.locator('.outcome').filter({ hasText: 'a'.repeat(40) });
+    const old = reviews.locator('[data-part=outcome]').filter({ hasText: 'a'.repeat(40) });
     await expect(old).toHaveCount(1);
     await expect(reviews.getByText(/Historique partiel/)).toHaveCount(0);
     await expect(old).toContainText('Réactions en attente');
@@ -427,7 +335,7 @@ test('R02 · a departed child still opens its live coordinator', { tag: '@flow' 
       e.mission = 'ticket:closed';
     }
   });
-  const first = page.locator('.news').first();
+  const first = page.locator('[data-seq]').first();
   await first.locator('summary').click();
   await first.getByText('En parler').click();
   await expect(page.getByRole('heading', { name: 'MCP', exact: true })).toBeVisible();
@@ -436,7 +344,7 @@ test('R02 · a departed child still opens its live coordinator', { tag: '@flow' 
 
 test('R05 · pinned returns, explicit read and independent archive', { tag: '@flow' }, async ({ page }) => {
   const { chat, state, refresh } = await open(page, undefined, true);
-  const welcome = page.locator('.welcome');
+  const welcome = page.locator('[data-part=return]');
   await expect(welcome).toContainText('47 nouvelles de mission');
   state.latest += 3;
   await refresh();
@@ -449,11 +357,13 @@ test('R05 · pinned returns, explicit read and independent archive', { tag: '@fl
   await page.reload();
   await expect(welcome).toContainText('3 nouvelles');
   await page.keyboard.press('j');
-  await expect(welcome).toHaveCount(0);
+  await expect(welcome.getByText('Marqué comme lu')).toHaveCSS('visibility', 'visible');
+  await expect(welcome.getByRole('button', { name: 'Lu', exact: true })).toHaveCount(0);
+  expect(chat.reads.get('feed')).toBe(1203);
   await page.reload();
   await page.getByText('Reprises précédentes').click();
   await expect(welcome).toHaveCount(0);
-  await expect(page.locator('.recaps')).toContainText('47 nouvelles de mission');
+  await expect(page.locator('[data-part=recaps]')).toContainText('47 nouvelles de mission');
   expect(chat.archive).toHaveLength(2);
 });
 
@@ -482,7 +392,7 @@ test(
     const main = page.getByRole('main');
     await main.evaluate((el) => (el.scrollTop = el.scrollHeight));
     await expect(page.locator('[data-event]')).toHaveCount(100);
-    const row = page.locator('.news').filter({ hasText: 'MCP' }).nth(6);
+    const row = page.locator('[data-seq]').filter({ hasText: 'MCP' }).nth(6);
     await row.locator('summary').click();
     const trigger = row.getByText('En parler');
     await trigger.focus();
@@ -492,7 +402,7 @@ test(
     await composer.fill('MCP · ton avis ?');
     chat.state.failAck = true;
     await page.getByRole('button', { name: 'Envoyer' }).click();
-    await expect(page.locator('.transcript')).toContainText('Je griserais');
+    await expect(page.locator('[data-part=transcript]')).toContainText('Je griserais');
     await expect(composer).toHaveValue('');
     await composer.fill('MCP · mon brouillon');
     state.offline = true;
@@ -509,9 +419,13 @@ test(
     await page.keyboard.press('2');
     await expect(composer).toHaveValue('Zendesk · mon brouillon');
     await page.getByText('Historique des missions').click();
-    await page.locator('.conversation .line').filter({ hasText: 'MCP' }).click();
+    await page
+      .getByRole('group')
+      .filter({ hasText: 'Historique des missions' })
+      .getByRole('button', { name: 'MCP', exact: true })
+      .click();
     await expect(composer).toHaveValue('MCP · mon brouillon');
-    await expect(page.locator('.transcript')).toContainText('Je griserais');
+    await expect(page.locator('[data-part=transcript]')).toContainText('Je griserais');
     expect(chat.state.dispatches).toBe(2);
   },
 );
@@ -556,10 +470,10 @@ test(
     await expect(page.getByText('Je surveille le feu vert produit.')).toBeVisible();
     await page.getByText('Ce que je suis pour toi').click();
     await expect(page.getByText('Aucun suivi en cours.')).toBeVisible();
-    const policy = page.getByLabel(/Silence coordonné/);
+    const policy = page.getByRole('checkbox', { name: /Silence coordonné/ });
     await policy.click();
     await expect(policy).toBeChecked();
-    await page.locator('[aria-label="Avec Fleet"] button.line').filter({ hasText: 'Zendesk' }).click();
+    await talk(page).getByRole('button', { name: 'Zendesk', exact: true }).click();
     await page.getByText('Suivre cette mission').click();
     await page.getByText('Activer le suivi').click();
     await expect(page.getByText('Arrêter le suivi')).toBeVisible();
@@ -567,16 +481,17 @@ test(
     w.state = 'missing';
     w.checked += 3600000;
     await page.getByText('Conversation générale', { exact: true }).click();
-    await page.locator('.tracking summary').click();
-    await expect(page.locator('.tracking')).toContainText('Suivi à vérifier');
-    await expect(page.locator('.tracking')).toContainText('Dernier succès');
-    await expect(page.locator('.tracking time')).toHaveCount(2);
+    await page.locator('[data-part=tracking] summary').click();
+    await expect(page.locator('[data-part=tracking]')).toContainText('Suivi à vérifier');
+    await expect(page.locator('[data-part=tracking]')).toContainText('Dernier succès');
+    await expect(page.locator('[data-part=tracking] time')).toHaveCount(2);
     expect(
       await page.evaluate(
         () => document.querySelector('main')!.scrollWidth <= document.querySelector('main')!.clientWidth,
       ),
     ).toBe(true);
     await page.getByText('Arrêter le suivi').click();
+    await page.getByRole('alertdialog').getByRole('button', { name: 'Arrêter le suivi' }).click();
     await expect(page.getByText('Aucun suivi en cours.')).toBeVisible();
   },
 );
@@ -599,7 +514,7 @@ test(
       }
       if (step === 2) b.desktop.feed.links.child = { id: 'thread:child', incomplete: true };
     });
-    const first = page.locator('.news').first();
+    const first = page.locator('[data-seq]').first();
     await first.locator('summary').click();
     await first.getByText('En parler').click();
     await expect(page.getByRole('heading', { name: 'Comptes', exact: true })).toBeVisible();
@@ -639,9 +554,9 @@ test(
   async ({ page }) => {
     const { chat } = await open(page, undefined, true);
     await page.keyboard.press('2');
-    await page.locator('[aria-label="Avec Fleet"] button.line').filter({ hasText: 'MCP' }).click();
+    await talk(page).getByRole('button', { name: 'MCP', exact: true }).click();
     await page.getByText('Suivre cette mission').click();
-    await page.getByLabel('Ajouter une échéance').check();
+    await page.getByRole('checkbox', { name: 'Ajouter une échéance' }).check();
     await page.getByLabel('Échéance locale').fill('2036-08-26T14:10');
     const activate = page.getByText('Activer le suivi');
     await activate.click();
@@ -654,8 +569,8 @@ test(
     const inactive = page.getByText('Alerte inactive', { exact: false });
     await expect(inactive).toBeVisible();
     await page.getByText('Conversation générale', { exact: true }).click();
-    await page.locator('.tracking summary').click();
-    const policy = page.getByLabel(/Silence coordonné/);
+    await page.locator('[data-part=tracking] summary').click();
+    const policy = page.getByRole('checkbox', { name: /Silence coordonné/ });
     await policy.click();
     await expect(policy).toBeChecked();
     await expect(inactive).toHaveCount(0);
@@ -705,7 +620,7 @@ test('R05 · an unrelated read failure leaves the Fil summary unread', { tag: '@
       return original(q);
     },
   });
-  await expect(page.locator('.welcome')).toBeVisible();
+  await expect(page.locator('[data-part=return]')).toBeVisible();
   await page.keyboard.press('3');
   await expect.poll(() => attempts).toContain('fleet:false');
   // The IPC request can be observed before the renderer receives its position.
@@ -716,7 +631,7 @@ test('R05 · an unrelated read failure leaves the Fil summary unread', { tag: '@
     })
     .toContain('fleet:true');
   await page.keyboard.press('1');
-  await expect(page.locator('.welcome')).toBeVisible();
+  await expect(page.locator('[data-part=return]')).toBeVisible();
   expect(chat.reads.get('feed')).toBe(1153);
 });
 
@@ -730,7 +645,7 @@ test('R05 · a PR update identifies the subject in the Fil', { tag: '@flow' }, a
       entry.mission = null;
     }
   });
-  const first = page.locator('.news').first();
+  const first = page.locator('[data-seq]').first();
   await expect(first.locator('summary')).toContainText('PR approuvée · atelier/api#73');
   await first.locator('summary').click();
   await expect(first.locator('[data-event]').first()).toContainText('PR approuvée · atelier/api#73');
@@ -751,7 +666,7 @@ test(
     });
     await page.getByText('Lu', { exact: true }).click();
     await page.getByText('Recharger', { exact: true }).click();
-    await expect(page.locator('.welcome')).toBeVisible();
+    await expect(page.locator('[data-part=return]')).toBeVisible();
     expect(attempts).toBe(1);
     expect(chat.reads.get('feed')).toBe(1153);
   },
@@ -759,7 +674,7 @@ test(
 
 test('R05 · automatic private refusal leaves the feed usable', { tag: '@flow' }, async ({ page }) => {
   const { chat, refresh, state } = await open(page, undefined, true);
-  await expect(page.locator('.welcome')).toBeVisible();
+  await expect(page.locator('[data-part=return]')).toBeVisible();
   const original = chat.handle;
   let privateCalls = 0;
   chat.handle = (q) => {
@@ -809,7 +724,7 @@ test('R05 · a thread failure names the problem without a raw id', { tag: '@flow
       entry.subject = 'opaque-id';
     }
   });
-  const first = page.locator('.news').first();
+  const first = page.locator('[data-seq]').first();
   await expect(first.locator('summary')).toContainText('Mission en échec');
   await first.locator('summary').click();
   await expect(first).not.toContainText('opaque-id');
@@ -817,17 +732,17 @@ test('R05 · a thread failure names the problem without a raw id', { tag: '@flow
 
 test('R05 · a late private refusal clears the recap after navigation', { tag: '@flow' }, async ({ page }) => {
   const { holdRequest } = await open(page, undefined, true);
-  await expect(page.locator('.welcome')).toBeVisible();
+  await expect(page.locator('[data-part=return]')).toBeVisible();
   const late = holdRequest('message');
   await page.keyboard.press('2');
   await page.getByRole('textbox').fill('keep this draft');
   await page.getByText('Envoyer', { exact: true }).click();
   await expect.poll(late.waiting).toBe(true);
   await page.getByText('Retour au Fil', { exact: false }).click();
-  await expect(page.locator('.welcome')).toBeVisible();
+  await expect(page.locator('[data-part=return]')).toBeVisible();
   late.release();
   await expect(page.getByRole('status')).toHaveText('Lecture seule');
-  await expect(page.locator('.welcome')).toHaveCount(0);
+  await expect(page.locator('[data-part=return]')).toHaveCount(0);
   expect(await page.evaluate(() => Object.keys(localStorage).some((k) => k.endsWith(':pending')))).toBe(
     false,
   );
@@ -841,7 +756,7 @@ test(
   { tag: '@flow' },
   async ({ page }) => {
     const { holdRequest } = await open(page, undefined, true);
-    await expect(page.locator('.welcome')).toBeVisible();
+    await expect(page.locator('[data-part=return]')).toBeVisible();
     const board = holdRequest('feed');
     const mark = holdRequest('read');
     await page.getByRole('main').evaluate((el) => (el.scrollTop = el.scrollHeight));
@@ -858,15 +773,15 @@ test(
 for (const target of ['local', 'macbook-work']) {
   test(`R05 · a refusal on the old connection leaves ${target} alone`, { tag: '@flow' }, async ({ page }) => {
     const { holdRequest, refresh } = await open(page, undefined, true);
-    await expect(page.locator('.welcome')).toBeVisible();
+    await expect(page.locator('[data-part=return]')).toBeVisible();
     const late = holdRequest('conversation');
     await page.keyboard.press('2');
     await expect.poll(late.waiting).toBe(true);
     await page.getByRole('combobox').selectOption('macbook-work');
-    await expect(page.locator('.welcome')).toBeVisible();
+    await expect(page.locator('[data-part=return]')).toBeVisible();
     if (target === 'local') {
       await page.getByRole('combobox').selectOption('local');
-      await expect(page.locator('.welcome')).toBeVisible();
+      await expect(page.locator('[data-part=return]')).toBeVisible();
     }
     late.release();
     await refresh();
@@ -905,7 +820,7 @@ test(
   { tag: '@flow' },
   async ({ page }) => {
     const { holdRequest } = await open(page, undefined, true);
-    await expect(page.locator('.welcome')).toBeVisible();
+    await expect(page.locator('[data-part=return]')).toBeVisible();
     const late = holdRequest('read');
     await page.reload();
     await expect.poll(late.waiting).toBe(true);
@@ -925,18 +840,18 @@ test(
   { tag: '@flow' },
   async ({ page }) => {
     const { holdRequest } = await open(page, undefined, true);
-    await expect(page.locator('.welcome')).toBeVisible();
+    await expect(page.locator('[data-part=return]')).toBeVisible();
     const conversation = holdRequest('conversation');
     const read = holdRequest('read');
     await page.keyboard.press('2');
     await expect.poll(conversation.waiting).toBe(true);
     await expect.poll(read.waiting).toBe(true);
     await page.keyboard.press('1');
-    await expect(page.locator('.welcome')).toBeVisible();
+    await expect(page.locator('[data-part=return]')).toBeVisible();
     conversation.release();
     read.release();
     await expect(page.getByRole('status')).toHaveText('Lecture seule');
-    await expect(page.locator('.welcome,.recaps')).toHaveCount(0);
+    await expect(page.locator('[data-part=return], [data-part=recaps]')).toHaveCount(0);
   },
 );
 
@@ -945,7 +860,7 @@ test(
   { tag: '@flow' },
   async ({ page }) => {
     const { chat, holdRequest } = await open(page, undefined, true);
-    await expect(page.locator('.welcome')).toBeVisible();
+    await expect(page.locator('[data-part=return]')).toBeVisible();
     const late = holdRequest('message');
     const lookup = holdRequest('operation');
     const input = page.getByRole('textbox');
@@ -1040,7 +955,7 @@ for (const clock of ['snapshot', 'watch']) {
       await refresh();
       await expect(inactive).toHaveCount(0);
       await expect(page.getByText('Échéance dépassée')).toBeVisible();
-      const quiet = page.getByLabel(/Silence coordonné/);
+      const quiet = page.getByRole('checkbox', { name: /Silence coordonné/ });
       await quiet.click();
       await expect(quiet).toBeChecked();
       await expect(page.getByText('Échéance dépassée')).toBeVisible();
@@ -1053,34 +968,6 @@ for (const clock of ['snapshot', 'watch']) {
   );
 }
 
-async function draftChoices(page: Page) {
-  const dialog = page.getByRole('dialog', { name: 'Décision' });
-  await page
-    .locator('.priority')
-    .getByRole('button', { name: /Répondre/ })
-    .click();
-  await expect(dialog.getByText('Exporter sans permission · 1/3')).toBeVisible();
-  await expect(dialog.getByRole('radio', { checked: true })).toHaveCount(0);
-  await expect(dialog.getByRole('button', { name: 'Continuer' })).toBeDisabled();
-  await dialog.getByText('Comparer les options').click();
-  await expect(dialog.getByText(/reste visible/)).toBeVisible();
-  await dialog.getByRole('radio', { name: /Griser/ }).check();
-  await dialog.getByRole('textbox').fill('Même présentation');
-  await dialog.getByRole('button', { name: 'Continuer' }).click();
-  await dialog.getByRole('textbox').fill('Infobulle');
-  await dialog.getByRole('button', { name: 'Continuer' }).click();
-  return dialog;
-}
-
-async function reviewChoices(page: Page) {
-  const d = await draftChoices(page);
-  await d.getByLabel('Contacts').check();
-  await d.getByLabel('Dossiers').check();
-  await d.getByText('Relire', { exact: true }).click();
-  await expect(d.getByText('Relis tes réponses')).toBeVisible();
-  return d;
-}
-
 test(
   'R07 · shared decision survives restart, edit and one confirmed delivery',
   { tag: '@flow' },
@@ -1089,15 +976,15 @@ test(
     const { chat } = await open(page, undefined, true, true);
     const d = await draftChoices(page);
     await d.getByText('Plus tard').click();
-    await expect(page.locator('.priority .primary')).toBeFocused();
+    await expect(page.locator('[data-part=priority] [data-action=decide]')).toBeFocused();
     expect(chat.decisions.calls).toHaveLength(0);
     await page.reload();
-    await page.locator('.priority .discuss').click();
+    await page.locator('[data-part=priority] [data-action=discuss]').click();
     await page.getByRole('button', { name: /Répondre · Exporter/ }).click();
     await expect(d.getByText(/3\/3/)).toBeVisible();
     await expect(d.getByRole('button', { name: 'Relire' })).toBeDisabled();
-    await d.getByLabel('Contacts').check();
-    await d.getByLabel('Dossiers').check();
+    await d.getByRole('checkbox', { name: 'Contacts' }).check();
+    await d.getByRole('checkbox', { name: 'Dossiers' }).check();
     await d.getByText('Relire', { exact: true }).click();
     await expect(d.getByText(/Même présentation/)).toBeVisible();
     await expect(d.getByText('Infobulle', { exact: true })).toBeVisible();
@@ -1170,12 +1057,12 @@ for (const change of ['replace', 'outside', 'withdraw'] as const) {
       ).toBeVisible();
       await d.getByText('Fermer').click();
       await refresh();
-      await page.locator('.priority .primary').click();
+      await page.locator('[data-part=priority] [data-action=decide]').click();
       await expect(d.getByRole('textbox')).toHaveValue('Infobulle');
       await d.getByText('Plus tard').click();
       await page.getByRole('button', { name: /autres décisions/ }).click();
-      await page.locator('.priority button.line').filter({ hasText: 'écrans' }).click();
-      await page.locator('.priority .primary').click();
+      await page.locator('[data-part=priority] [data-item]').filter({ hasText: 'écrans' }).click();
+      await page.locator('[data-part=priority] [data-action=decide]').click();
       await expect(d.getByRole('radio', { checked: true })).toHaveCount(0);
       await d.getByText('Voir les changements').click();
       await expect(d.getByText(/Ancienne saisie · Contacts/)).toBeVisible();
@@ -1248,7 +1135,7 @@ test(
     const { chat, refresh } = await open(page, undefined, true, true);
     chat.decisions.flags.change = 'outside';
     await refresh();
-    await page.locator('.priority .primary').click();
+    await page.locator('[data-part=priority] [data-action=decide]').click();
     const d = page.getByRole('dialog', { name: 'Décision' });
     await d.getByRole('textbox').fill('Version initiale');
     await d.getByText('Plus tard').click();
@@ -1261,7 +1148,7 @@ test(
     await expect(d.getByRole('textbox')).toHaveValue('Infobulle');
     await d.getByRole('textbox').fill('Complément');
     await d.getByText('Plus tard').click();
-    await page.locator('.priority .primary').click();
+    await page.locator('[data-part=priority] [data-action=decide]').click();
     await expect(d.getByRole('textbox')).toHaveValue('Complément');
   },
 );
@@ -1291,33 +1178,33 @@ test(
     const { chat, refresh } = await open(page, undefined, true, true);
     chat.decisions.flags.change = 'outside';
     await refresh();
-    await page.locator('.priority .primary').click();
+    await page.locator('[data-part=priority] [data-action=decide]').click();
     const d = page.getByRole('dialog', { name: 'Décision' });
     await d.getByRole('textbox').fill('Texte à garder');
     await d.getByText('Plus tard').click();
     chat.decisions.flags.change = 'none';
     await refresh();
-    await page.locator('.priority .primary').click();
+    await page.locator('[data-part=priority] [data-action=decide]').click();
     await d.getByRole('radio', { name: /Griser/ }).check();
     await d.getByRole('button', { name: 'Continuer' }).click();
     await expect(d.getByRole('textbox')).toHaveValue('Texte à garder');
     await d.getByText('Plus tard').click();
     chat.decisions.flags.change = 'outside';
     await refresh();
-    await page.locator('.priority .primary').click();
+    await page.locator('[data-part=priority] [data-action=decide]').click();
     await expect(d.getByRole('textbox')).toHaveValue('Texte à garder');
     await d.getByRole('textbox').fill('Complément');
     await d.getByText('Plus tard').click();
     chat.decisions.flags.change = 'replace';
     await refresh();
-    await page.locator('.priority .primary').click();
+    await page.locator('[data-part=priority] [data-action=decide]').click();
     await d.getByRole('radio').check();
     await d.getByRole('button', { name: 'Continuer' }).click();
     await expect(d.getByRole('textbox')).toHaveValue('Complément');
     await expect(d.getByRole('button', { name: /Envoyer/ })).toHaveCount(0);
     await d.getByRole('textbox').clear();
     await d.getByText('Plus tard').click();
-    await page.locator('.priority .primary').click();
+    await page.locator('[data-part=priority] [data-action=decide]').click();
     await expect(d.getByRole('textbox')).toHaveValue('');
   },
 );
@@ -1326,13 +1213,13 @@ test('R08 · clearing an answer survives transfer back to a single', { tag: '@fl
   const { chat, refresh } = await open(page, undefined, true, true);
   chat.decisions.flags.change = 'outside';
   await refresh();
-  await page.locator('.priority .primary').click();
+  await page.locator('[data-part=priority] [data-action=decide]').click();
   const d = page.getByRole('dialog', { name: 'Décision' });
   await d.getByRole('textbox').fill('À oublier');
   await d.getByText('Plus tard').click();
   chat.decisions.flags.change = 'none';
   await refresh();
-  await page.locator('.priority .primary').click();
+  await page.locator('[data-part=priority] [data-action=decide]').click();
   await d.getByRole('radio', { name: /Griser/ }).check();
   await d.getByRole('button', { name: 'Continuer' }).click();
   await expect(d.getByRole('textbox')).toHaveValue('À oublier');
@@ -1340,7 +1227,7 @@ test('R08 · clearing an answer survives transfer back to a single', { tag: '@fl
   await d.getByText('Plus tard').click();
   chat.decisions.flags.change = 'outside';
   await refresh();
-  await page.locator('.priority .primary').click();
+  await page.locator('[data-part=priority] [data-action=decide]').click();
   await expect(d.getByRole('textbox')).toHaveValue('');
   await expect(d.getByRole('button', { name: 'Relire' })).toBeDisabled();
   await expect(d.getByRole('button', { name: /Envoyer/ })).toHaveCount(0);
@@ -1351,7 +1238,7 @@ test('legacy empty member list keeps the priority mission', { tag: '@flow' }, as
   await open(page, (b) => {
     for (const q of b.needsYou.questions.items) q.members = [];
   });
-  await expect(page.locator('.priority .discuss')).toBeVisible();
+  await expect(page.locator('[data-part=priority] [data-action=discuss]')).toBeVisible();
   await page.keyboard.press('/');
   await expect(page.locator('h1:visible').first()).toContainText('MCP');
 });
@@ -1385,13 +1272,13 @@ test(
     reset = true;
     await refresh();
     reset = false;
-    await page.locator('.priority .primary').click();
+    await page.locator('[data-part=priority] [data-action=decide]').click();
     await expect(d.getByText('Infobulle')).toBeVisible();
     allowed = false;
     await expect(d).toHaveCount(0, { timeout: 9000 });
     allowed = true;
     await refresh();
-    await page.locator('.priority .primary').click();
+    await page.locator('[data-part=priority] [data-action=decide]').click();
     await expect(d.getByText('Infobulle')).toBeVisible();
     await d.getByText('Envoyer les 3 réponses').click();
     await expect(d.getByText(/Envoi impossible/)).toBeVisible();
@@ -1399,7 +1286,7 @@ test(
     await d.getByText('Plus tard').click();
     chat.decisions.flags.change = 'replace';
     await page.getByRole('button', { name: 'Actualiser' }).click();
-    await page.locator('.priority .primary').click();
+    await page.locator('[data-part=priority] [data-action=decide]').click();
     await d.getByRole('radio').check();
     await d.getByRole('button', { name: 'Continuer' }).click();
     await expect(d.getByRole('textbox')).toHaveValue('Infobulle');
@@ -1407,9 +1294,10 @@ test(
     await page.keyboard.press('2');
     await page.getByText('Historique des missions').click();
     await page.getByRole('button', { name: /Effacer les brouillons/ }).click();
+    await page.getByRole('alertdialog').getByRole('button', { name: 'Effacer les brouillons' }).click();
     await page.evaluate(() => sessionStorage.setItem('restored', 'yes'));
     await page.keyboard.press('1');
-    await page.locator('.priority .primary').click();
+    await page.locator('[data-part=priority] [data-action=decide]').click();
     await expect(d.getByRole('radio')).not.toBeChecked();
     await d.getByRole('radio').check();
     await d.getByRole('button', { name: 'Continuer' }).click();
@@ -1428,13 +1316,18 @@ test('R07 · the selected question stays first when grouped', { tag: '@flow' }, 
     true,
   );
   await page.getByRole('button', { name: /autres décisions/ }).click();
-  await page.locator('.priority button.line').filter({ hasText: 'Exporter sans permission' }).click();
+  await page
+    .locator('[data-part=priority] [data-item]')
+    .filter({ hasText: 'Exporter sans permission' })
+    .click();
   chat.decisions.flags.change = 'outside';
   await refresh();
-  await expect(page.locator('.priority h1')).toContainText('Comment expliquer');
+  await expect(page.locator('[data-part=priority] h1')).toContainText('Comment expliquer');
   chat.decisions.flags.change = 'replace';
   await refresh();
-  await expect(page.locator('.priority .primary')).toHaveText('Répondre · 3 questions');
+  await expect(page.locator('[data-part=priority] [data-action=decide]')).toHaveText(
+    'Répondre · 3 questions',
+  );
 });
 
 test(
@@ -1444,7 +1337,7 @@ test(
     const { chat, refresh } = await open(page, undefined, true, true);
     chat.decisions.flags.change = 'outside';
     await refresh();
-    await page.locator('.priority .primary').click();
+    await page.locator('[data-part=priority] [data-action=decide]').click();
     const d = page.getByRole('dialog', { name: 'Décision' });
     await d.getByRole('textbox').fill('v1');
     await d.getByText('Plus tard').click();
@@ -1461,10 +1354,10 @@ test(
         localStorage.setItem(key, JSON.stringify(value));
       }
     });
-    await page.locator('.priority .primary').click();
-    await d.getByLabel('Contacts').check();
+    await page.locator('[data-part=priority] [data-action=decide]').click();
+    await d.getByRole('checkbox', { name: 'Contacts' }).check();
     await d.getByText('Plus tard').click();
-    await page.locator('.priority .primary').click();
+    await page.locator('[data-part=priority] [data-action=decide]').click();
     await d.getByRole('button', { name: 'Retour' }).click();
     await expect(d.getByRole('textbox')).toHaveValue('Infobulle');
   },
@@ -1537,7 +1430,7 @@ test(
     await expect(box.getByText('Vérification · Retenu par la pause')).toBeVisible();
     await box.getByText('Reprendre la mission').click();
     await box.getByRole('button', { name: 'Abandonner' }).click();
-    await box.getByText('Confirmer l’abandon').click();
+    await page.getByRole('alertdialog').getByText('Confirmer l’abandon').click();
     await expect(box.getByText('Mission abandonnée.')).toBeVisible();
     expect(await box.evaluate((e) => e.scrollWidth <= e.clientWidth + 1)).toBe(true);
   },
@@ -1561,7 +1454,7 @@ test(
     await box.getByText('Relire le ticket').click();
     await box.getByText('Créer le ticket').click();
     await box.getByRole('button', { name: 'Abandonner' }).click();
-    await box.getByText('Confirmer l’abandon').click();
+    await page.getByRole('alertdialog').getByText('Confirmer l’abandon').click();
     await expect(box.getByText('Mission abandonnée.')).toBeVisible();
     expect(chat.planning.flags.creates).toBe(1);
     expect(chat.planning.flags.starts).toBe(0);
@@ -1628,17 +1521,6 @@ test(
   },
 );
 
-async function result(page: Page) {
-  const rig = await open(page, undefined, true, true);
-  await page.keyboard.press('p');
-  await page.getByText('Affiner les droits').click();
-  const entry = page.getByRole('button', { name: 'Voir le résultat' });
-  await entry.focus();
-  await page.keyboard.press('Enter');
-  const dialog = page.getByRole('dialog', { name: 'Résultat de la PR' });
-  await expect(dialog.getByText('Exporter un contact sans permission')).toBeVisible();
-  return { ...rig, dialog, entry, peer: rig.chat.proofs };
-}
 test(
   'R11 · the owner can inspect a pair, complete a blocked check and retain history after a push',
   { tag: '@flow' },
@@ -1691,6 +1573,7 @@ test(
     await expect(dialog.getByText(/refs\/heads\/fleet-evidence/)).toBeVisible();
     expect(peer.flags.shared).toBe(0);
     await dialog.getByText('Partager ces deux captures').click();
+    await confirm(page, 'Partager les captures');
     await expect(dialog.getByText(/Captures partagées/)).toBeVisible();
     expect(peer.flags.posts).toBe(0);
     await dialog.getByText('Préparer la section Vérifications').click();
@@ -1734,6 +1617,7 @@ test(
     await dialog.getByText('Voir les captures').click();
     await dialog.getByText('Préparer le partage des captures').click();
     await dialog.getByText('Partager ces deux captures').click();
+    await confirm(page, 'Partager les captures');
     await dialog.getByText('Vérifier le partage').click();
     await dialog.getByText('Texte seul').click();
     await expect(dialog.locator('pre').filter({ hasText: '## Vérifications' })).toContainText(
@@ -2016,18 +1900,6 @@ test(
   },
 );
 
-async function invitation(page: Page) {
-  const rig = await result(page);
-  const { dialog } = rig;
-  const panel = dialog.getByRole('region', { name: 'Première demande de review' });
-  await dialog.getByText('Demander une review').click();
-  await panel.getByLabel('Destinataire Slack').selectOption('dm:lea');
-  await panel.getByLabel('Message de review').fill('Peux-tu vérifier les droits ?');
-  await panel.getByText('Relire la demande').click();
-  await expect(panel.getByText('Message privé à Léa Martin')).toBeVisible();
-  return { ...rig, panel, send: panel.getByText('Confirmer l’envoi dans Slack') };
-}
-
 test(
   'R12 · edit the Slack audience and draft, refuse stale consent, then confirm a fresh revision once',
   { tag: '@flow' },
@@ -2050,12 +1922,14 @@ test(
     expect(peer.sending.posts).toBe(0);
     peer.push();
     await send.click();
+    await confirm(page, 'Envoyer la demande');
     await expect(panel.getByRole('status')).toContainText('ont changé');
     expect(peer.sending.posts).toBe(0);
     await dialog.getByText('Recharger le résultat').click();
     await expect(dialog.getByText(/Aucun scénario vérifié/)).toBeVisible();
     await panel.getByText('Relire la demande').click();
     await expect(panel.getByRole('status')).toContainText('Publie');
+    await dialog.getByText('Retour au résultat').click();
     await dialog.getByText('Rejouer ce scénario').first().click();
     await dialog.getByLabel('Comportement observé').fill('Lecture seule vérifiée.');
     await dialog.getByText('Enregistrer mon observation').click();
@@ -2065,6 +1939,7 @@ test(
     await panel.getByText('Relire la demande').click();
     peer.sending.lost = true;
     await send.dblclick();
+    await page.getByRole('alertdialog').getByRole('button', { name: 'Envoyer la demande' }).dblclick();
     await expect(panel.getByRole('status')).toContainText('Réponse perdue');
     await page.keyboard.press('Escape');
     await entry.click();
@@ -2081,20 +1956,21 @@ test(
     const { dialog, panel, send, peer, entry } = await invitation(page);
     peer.sending.unknown = true;
     await send.click();
+    await confirm(page, 'Envoyer la demande');
     await expect(panel.locator('strong')).toContainText('Envoi à vérifier');
     await panel.getByText('Vérifier dans Slack').click();
     await expect(send).toHaveCount(0);
     await page.keyboard.press('Escape');
     peer.flags.offline = true;
     await entry.click();
-    await dialog.getByText('Demander une review').click();
+    await dialog.getByText('Consulter la demande existante').click();
     await panel.getByText('Retirer le suivi').click();
-    await panel.getByText('Confirmer le retrait').click();
+    await confirm(page, 'Confirmer le retrait');
     await expect(panel.getByRole('status')).toContainText('Suivi retiré');
     peer.sending.unknown = false;
     await panel.getByText('Vérifier dans Slack').click();
     await expect(panel.getByRole('status')).toContainText('Suivi retiré. Message livré');
-    await expect(panel.getByText('Relire la demande')).toBeDisabled();
+    await expect(panel.getByText('Relire la demande')).toHaveCount(0);
     expect(peer.sending.posts).toBe(1);
   },
 );
@@ -2103,12 +1979,14 @@ test('R12 · refused message needs another preview and confirmation', { tag: '@f
   const { panel, send, peer } = await invitation(page);
   peer.sending.refused = true;
   await send.click();
+  await confirm(page, 'Envoyer la demande');
   await expect(panel.getByRole('status')).toContainText('refusé');
   await expect(send).toHaveCount(0);
   peer.sending.refused = false;
   await panel.getByText('Relire la demande').click();
   expect(peer.sending.posts).toBe(1);
   await send.click();
+  await confirm(page, 'Envoyer la demande');
   await expect(panel.locator('strong')).toContainText('Message livré');
   expect(peer.sending.posts).toBe(2);
 });
@@ -2139,6 +2017,7 @@ test(
     const { send, holdRequest, dialog, entry } = await invitation(page);
     const old = holdRequest('review');
     await send.click();
+    await confirm(page, 'Envoyer la demande');
     await expect.poll(old.waiting).toBe(true);
     await page.keyboard.press('Escape');
     await expect(dialog).toHaveCount(0);
@@ -2161,6 +2040,7 @@ test(
     const { send, panel, peer } = await invitation(page);
     peer.sending.unknown = true;
     await send.click();
+    await confirm(page, 'Envoyer la demande');
     await panel.getByLabel(/Horodatage Slack/).fill('123.4');
     await panel.getByText('Vérifier dans Slack').click();
     await expect(panel.getByRole('status')).toContainText('six décimales');
@@ -2188,6 +2068,7 @@ test(
     });
     await send.focus();
     await page.keyboard.press('Enter');
+    await confirm(page, 'Envoyer la demande');
     await expect(panel.getByRole('status')).toContainText('Aucun envoi');
     expect(peer.sending.posts).toBe(0);
   },
@@ -2214,12 +2095,13 @@ test(
     peer.sending.unknown = true;
     peer.sending.uncertain = true;
     await send.click();
+    await confirm(page, 'Envoyer la demande');
     await expect(panel.locator('strong')).toContainText('Envoi à vérifier');
     await expect(panel.getByText('Consulter le reçu')).toHaveCount(0);
     peer.sending.unknown = false;
     await panel.getByText('Vérifier dans Slack').click();
     await panel.getByText('Retirer le suivi').click();
-    await panel.getByText('Confirmer le retrait').click();
+    await confirm(page, 'Confirmer le retrait');
     await expect(panel.getByText('Relire la demande')).toBeEnabled();
     expect(peer.sending.posts).toBe(1);
   },
@@ -2232,6 +2114,7 @@ test(
     const { dialog, panel, send, peer, entry } = await invitation(page);
     peer.sending.lost = true;
     await send.click();
+    await confirm(page, 'Envoyer la demande');
     const status = panel.getByRole('status');
     await expect(status).toContainText('Réponse perdue');
     peer.sending.readError = true;
@@ -2280,6 +2163,7 @@ test(
     await page.setViewportSize({ width: 390, height: 710 });
     const { panel, dialog, peer, send } = await invitation(page);
     await send.click();
+    await confirm(page, 'Envoyer la demande');
     await expect(panel).toContainText('Message livré dans Slack');
     peer.follow('decision');
     await panel.getByText('Actualiser la demande').click();
@@ -2288,7 +2172,7 @@ test(
     peer.follow('unavailable');
     await page.keyboard.press('2');
     await page.getByText('Ce que je suis pour toi').click();
-    const watch = page.locator('.tracking .followup');
+    const watch = page.locator('[data-part=tracking] [data-part=followup]');
     await expect(watch).toContainText('Suivi à vérifier');
     await expect(watch).toContainText('atelier/portail #42');
     await expect(watch).toContainText('Mission issue-1');
@@ -2302,7 +2186,7 @@ test(
     await panel.getByText('Activité du suivi').click();
     await expect(panel).toContainText('Relance Slack · confirmé · Léa Martin');
     await panel.getByText('Retirer le suivi').click();
-    await panel.getByText('Confirmer le retrait').click();
+    await confirm(page, 'Confirmer le retrait');
     await expect(panel.getByRole('status')).toContainText('Suivi retiré');
     await panel.getByText('Historique des demandes').click();
     await expect(panel).toContainText('Réponse GitHub · confirmé');
@@ -2316,6 +2200,7 @@ test(
   async ({ page }) => {
     const { peer, panel, send, state, refresh, entry, dialog } = await invitation(page);
     await send.click();
+    await confirm(page, 'Envoyer la demande');
     await expect(panel).toContainText('Message livré dans Slack');
     await page.keyboard.press('Escape');
     state.offline = true;
@@ -2337,9 +2222,10 @@ test(
   async ({ page }) => {
     const { peer, panel, send } = await invitation(page);
     await send.click();
+    await confirm(page, 'Envoyer la demande');
     await expect(panel).toContainText('Message livré dans Slack');
     // An L6 delivery has no watch, activity or inspection reference.
-    await expect(panel.locator('.followup')).toHaveCount(0);
+    await expect(panel.locator('[data-part=followup]')).toHaveCount(0);
     await expect(panel.getByText('Examiner le retour')).toHaveCount(0);
     peer.follow('malformed');
     await panel.getByText('Actualiser la demande').click();
@@ -2353,8 +2239,8 @@ test(
     await panel.getByText('Examiner le retour').click();
     await panel.getByText('J’ai traité ce retour').click();
     await expect(panel.getByRole('status')).toContainText('Retour traité manuellement');
-    await expect(panel.locator('.followup')).toContainText('Lecture de la PR prévue.');
-    await expect(panel.locator('.followup')).not.toContainText('#issuecomment-7');
+    await expect(panel.locator('[data-part=followup]')).toContainText('Lecture de la PR prévue.');
+    await expect(panel.locator('[data-part=followup]')).not.toContainText('#issuecomment-7');
     await expect(panel.getByText('Examiner le retour')).toHaveCount(0);
     expect(peer.sending.posts).toBe(1);
   },
@@ -2366,7 +2252,7 @@ test(
     await page.clock.install();
     await page.setViewportSize({ width: 350, height: 640 });
     const { state, refresh, chat } = await open(page, undefined, true);
-    await page.addStyleTag({ content: ':root {font-size:20px}' });
+    await page.addStyleTag({ content: ':root {font-size:23px}' });
     const draft = 'Zendesk · garde ce brouillon pendant la journée';
     const composer = page.getByRole('textbox', { name: 'Message à Fleet' });
     await page.keyboard.press('2');
@@ -2426,6 +2312,7 @@ for (const lost of [false, true]) {
     async ({ page }) => {
       const { peer, panel, send } = await invitation(page);
       await send.click();
+      await confirm(page, 'Envoyer la demande');
       await expect(panel).toContainText('Message livré dans Slack');
       const refresh = panel.getByText('Actualiser la demande');
       const inspect = panel.getByText('Examiner la question précédente');
@@ -2442,12 +2329,13 @@ for (const lost of [false, true]) {
       await inspect.click();
       peer.sending.retireLost = lost;
       await panel.getByText('Retirer cette question').click();
+      await confirm(page, 'Confirmer le retrait de la question');
       await expect(panel.getByRole('status')).toContainText(
         lost ? 'Retrait à vérifier' : 'Question retirée sans réponse',
       );
       if (lost) await refresh.click();
       await expect(inspect).toHaveCount(0);
-      await expect(panel.locator('.followup')).toContainText('Lecture de la PR prévue.');
+      await expect(panel.locator('[data-part=followup]')).toContainText('Lecture de la PR prévue.');
       await panel.getByText('Activité du suivi').click();
       await expect(panel).toContainText('Question retirée par le propriétaire');
       await expect(panel).toContainText('q-export');
@@ -2457,3 +2345,80 @@ for (const lost of [false, true]) {
     },
   );
 }
+
+// --- The space groups the rows under their title -----------------------------
+
+test('G5 · the activity holds together under its title', { tag: '@flow' }, async ({ page }) => {
+  await open(page, undefined, true, true);
+  await expect(page.locator('[data-part=return]')).toBeVisible();
+  for (const [width, root] of [
+    [900, 16],
+    [360, 16],
+    [900, 24],
+    [420, 24],
+    [420, 32],
+  ]) {
+    await page.setViewportSize({ width, height: 720 });
+    await page.evaluate((px) => (document.documentElement.style.fontSize = px + 'px'), root);
+    const size = width + ' px · ' + root + ' px';
+    const at = await page.evaluate(() => {
+      const box = (el: Element) => el.getBoundingClientRect();
+      const feed = document.querySelector('[data-part=priority]')!.parentElement!;
+      const title = [...feed.children].find((el) => el.textContent === 'Activité récente')!;
+      const rows = [...feed.querySelectorAll('[data-seq]')];
+      return {
+        above: box(title).top - box(feed.querySelector('[data-part=priority]')!).bottom,
+        below: box(rows[0]).top - box(title).bottom,
+        // The rows whose words all fit on their two lines.
+        row: Math.min(...rows.map((el) => box(el.querySelector('summary')!).height)),
+      };
+    });
+    expect.soft(at.below, size).toBeGreaterThan(0);
+    expect.soft(at.above / at.below, size).toBeGreaterThanOrEqual(3);
+    // Two lines of 1.25rem and half a rem on both sides.
+    if (width === 900) expect.soft(Math.abs(at.row / root - 3.5), size).toBeLessThan(0.05);
+  }
+});
+
+test('G5 · the count of a row stands before its time', { tag: '@flow' }, async ({ page }) => {
+  await open(page);
+  const row = page
+    .locator('[data-seq]')
+    .filter({ hasText: /\d+ événements/ })
+    .first();
+  const gap = await row.locator('summary').evaluate((el) => {
+    const count = [...el.querySelectorAll('small')].find((s) => /^\d+ événements$/.test(s.textContent!))!;
+    const [left, right] = [count, el.querySelector('time')!].map((x) => x.getBoundingClientRect());
+    return { between: right.left - left.right, end: el.getBoundingClientRect().right - right.right };
+  });
+  expect(Math.abs(gap.between - 12)).toBeLessThanOrEqual(1);
+  expect(Math.abs(gap.end)).toBeLessThanOrEqual(1);
+});
+
+test('G5 · a yesterday heading stays close to the activity title', { tag: '@flow' }, async ({ page }) => {
+  await open(
+    page,
+    (board) => {
+      const yesterday = new Date(Date.parse(board.at) - 24 * 60 * 60 * 1000).toISOString();
+      board.desktop.feed.events = board.desktop.feed.events.map((entry) => ({ ...entry, at: yesterday }));
+    },
+    true,
+    true,
+  );
+  await expect(page.locator('[data-part=day]').first()).toHaveText('Hier');
+  const at = await page.evaluate(() => {
+    const box = (el: Element) => el.getBoundingClientRect();
+    const feed = document.querySelector('[data-part=priority]')!.parentElement!;
+    const title = [...feed.children].find((el) => el.textContent === 'Activité récente')!;
+    const day = feed.querySelector('[data-part=day]')!;
+    const row = feed.querySelector('[data-seq]')!;
+    return {
+      above: box(title).top - box(feed.querySelector('[data-part=priority]')!).bottom,
+      toDay: box(day).top - box(title).bottom,
+      toRow: box(row).top - box(day).bottom,
+    };
+  });
+  expect(at.toDay).toBeGreaterThan(0);
+  expect(at.above / at.toDay).toBeGreaterThanOrEqual(3);
+  expect(at.toRow).toBeLessThanOrEqual(8);
+});

@@ -1,10 +1,15 @@
-import { useLayoutEffect, useRef, useState, type RefObject } from 'react';
+import { Fragment, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { flushSync } from 'react-dom';
 import { invoke } from '@tauri-apps/api/core';
-import { dateLabel, failureOf, failures, type Question } from './board';
+import { Disclosure } from '#components/disclosure';
+import { StatusLabel } from '#components/status-label';
+import { Button } from '#components/ui/button';
+import { dateLabel, dayLabel, failureOf, failures, type Question } from './board';
+import { sentence } from './Work';
 import {
   bySeq,
   groupEntries,
+  label,
   type Cursor,
   type Discuss,
   type Entry,
@@ -26,10 +31,26 @@ function memberIds(q: Question) {
 }
 
 type Decide = (id: string) => void;
+type Choice = {
+  /** The decision shown first, kept through refreshes. */
+  picked?: Question;
+  pick: (q?: Question) => void;
+};
 
-function Priority({ board, discuss, decide }: { board: Reading; discuss: Discuss; decide: Decide }) {
+function Priority({
+  board,
+  disabled,
+  discuss,
+  decide,
+  picked,
+  pick,
+}: {
+  board: Reading;
+  disabled: boolean;
+  discuss: Discuss;
+  decide: Decide;
+} & Choice) {
   const { questions, blocked, trust, proposals, unknown } = board.needsYou;
-  const [picked, pick] = useState<Question>();
   const [expanded, expand] = useState(false);
   const items = [...questions.items].sort(compare);
   const first =
@@ -38,11 +59,12 @@ function Priority({ board, discuss, decide }: { board: Reading; discuss: Discuss
     items[0];
   useLayoutEffect(() => {
     pick(first);
-  }, [first]);
+  }, [first, pick]);
   const mission = board.desktop.missions.find(
     (m) => first?.id && memberIds(first).some((id) => m.decisions.includes(id)),
   );
   const others = items.filter((q) => q !== first);
+  const answerable = !!(first?.actionable && first.id && board.desktop.decisions);
   const advice = first?.options?.find((o) => o.key === first.recommended)?.label || first?.recommendedText;
   const remaining = [
     ...unknown.items.map((item) => 'Résultat à vérifier · ' + item.summary),
@@ -52,61 +74,80 @@ function Priority({ board, discuss, decide }: { board: Reading; discuss: Discuss
   ];
   return (
     <>
+      {!first && (
+        <h1 data-anchor>
+          {disabled || questions.more > 0 || board.sources.some((s) => s.stale)
+            ? 'Dernier état connu'
+            : 'Aucune décision en attente'}
+        </h1>
+      )}
       {first && (
-        <section data-anchor className="priority">
-          <p>
-            <i />À décider · {first.project || first.asker}
-          </p>
+        <section
+          data-anchor
+          data-part="priority"
+          data-target={'question:' + first.id}
+          className="-mx-3 rounded-lg bg-attention-soft px-3 py-4"
+        >
+          <StatusLabel as="p" tone="attention" className="m-0 font-medium">
+            À décider · {first.project || first.asker}
+          </StatusLabel>
           <h1>{first.text}</h1>
-          {advice && <p className="advice">Je recommande « {advice} ».</p>}
-          <div className="actions">
-            {first.actionable && first.id && board.desktop.decisions && (
-              <button className="primary" onClick={() => decide(first.id!)}>
+          {advice && <p className="max-w-[62ch] text-sm text-foreground">Je recommande « {advice} ».</p>}
+          <div className="mt-3 flex flex-wrap items-center gap-2">
+            {answerable && (
+              <Button data-action="decide" variant="default" onClick={() => decide(first.id!)}>
                 Répondre{(first.members?.length ?? 0) > 1 ? ' · ' + first.members!.length + ' questions' : ''}
-              </button>
+              </Button>
             )}
             {mission && (
-              <button
-                className={first.actionable && board.desktop.decisions ? 'inline discuss' : 'primary discuss'}
+              <Button
+                data-action="discuss"
+                variant={answerable ? 'outline' : 'default'}
                 onClick={() => discuss(mission.id, mission.name)}
               >
                 En parler
-              </button>
+              </Button>
             )}
             {others.length > 0 && (
-              <button aria-expanded={expanded} onClick={() => expand(!expanded)}>
+              <Button variant="ghost" aria-expanded={expanded} onClick={() => expand(!expanded)}>
                 {others.length} autre{others.length > 1 ? 's' : ''} décision{others.length > 1 ? 's' : ''}
-              </button>
+              </Button>
             )}
           </div>
           {expanded &&
             others.map((q) => (
-              <button
+              <Button
                 data-item
-                className="line"
+                variant="ghost"
+                size="row"
                 key={q.id}
                 onClick={() => {
                   pick(q);
                   expand(false);
-                  document.querySelector<HTMLElement>('.priority .actions button')?.focus();
+                  document.querySelector<HTMLElement>('[data-part=priority] [data-action]')?.focus();
                 }}
               >
                 <strong>{q.project || q.asker}</strong>
                 {q.text}
-              </button>
+              </Button>
             ))}
         </section>
       )}
       {questions.more > 0 && <p data-anchor>{questions.more} autres décisions dans Fleet.</p>}
       {remaining.length > 0 && (
-        <details data-anchor>
-          <summary data-item>
-            {remaining.length} point{remaining.length > 1 ? 's' : ''} à vérifier dans Fleet
-          </summary>
+        <Disclosure
+          data-anchor
+          item
+          summary={
+            <>
+              {remaining.length} point{remaining.length > 1 ? 's' : ''} à vérifier dans Fleet
+            </>
+          }
+        >
           {remaining.map((v, i) => (
             <p key={i}>{v}</p>
           ))}
-        </details>
+        </Disclosure>
       )}
       {board.desktop.hidden > questions.more && (
         <p data-anchor>{board.desktop.hidden - questions.more} signalements hors du relevé.</p>
@@ -164,19 +205,26 @@ function News({
       ? kinds[row.kind]
       : eventText(row) || kinds[row.kind] || row.kind;
   return (
-    <article data-anchor data-seq={row.seq} className="news">
-      <details>
-        <summary data-item>
-          <span className="subject">
-            <strong>{title}</strong>
-            <time dateTime={row.at}>{dateLabel(row.at, board.at)}</time>
-          </span>
-          <span className="change">
-            {subject}
-            {incomplete && <small> · Contexte de mission incomplet</small>}
-            {entries.length > 1 && <small> · {entries.length} événements</small>}
-          </span>
-        </summary>
+    <article data-anchor data-seq={row.seq}>
+      <Disclosure
+        className="border-0"
+        item
+        summary={
+          <>
+            <span className="flex flex-wrap items-baseline justify-between gap-x-5 gap-y-1">
+              <strong>{title}</strong>
+              <span className="flex items-baseline gap-3 text-xs/4 tabular-nums">
+                {entries.length > 1 && <small>{entries.length} événements</small>}
+                <time dateTime={row.at}>{dateLabel(row.at, board.at)}</time>
+              </span>
+            </span>
+            <span className={sentence}>
+              {subject}
+              {incomplete && <small> · Contexte de mission incomplet</small>}
+            </span>
+          </>
+        }
+      >
         {entries.map((e) => (
           <p key={e.seq} data-event={e.seq}>
             <time>{dateLabel(e.at, board.at)}</time> · {kinds[e.kind] || e.kind} · {eventText(e)}
@@ -188,35 +236,52 @@ function News({
             {m.pr && (
               <>
                 {' '}
-                · PR #{m.pr.number} · {m.pr.state}
+                · PR #{m.pr.number} · {label(m.pr.state)}
               </>
             )}
           </p>
         ))}
         {id && (
-          <button
-            className="inline"
+          <Button
+            data-action="discuss"
+            variant="outline"
             onClick={() => discuss(id, title, row.thread ?? undefined, row.root ?? undefined)}
           >
             En parler
-          </button>
+          </Button>
         )}
-      </details>
+      </Disclosure>
     </article>
   );
 }
 
 type ReadContext = RefObject<{ cursor?: Cursor; threads?: string[] }>;
-type FeedProps = Scope & {
-  decide: Decide;
-  discuss: Discuss;
-  context: ReadContext;
-  retry: () => void;
-  active: boolean;
-};
+type FeedProps = Scope &
+  Choice & {
+    decide: Decide;
+    discuss: Discuss;
+    /** Open the general conversation. */
+    talk: () => void;
+    context: ReadContext;
+    retry: () => void;
+    active: boolean;
+  };
 const windowSize = 200;
 
-export function Feed({ board, decide, target, disabled, stop, discuss, context, retry, active }: FeedProps) {
+export function Feed({
+  board,
+  decide,
+  target,
+  disabled,
+  stop,
+  discuss,
+  talk,
+  context,
+  retry,
+  active,
+  picked,
+  pick,
+}: FeedProps) {
   const head = board.desktop.feed;
   const [rows, setRows] = useState(() => bySeq(head.events));
   const [older, setOlder] = useState(head.older);
@@ -233,7 +298,7 @@ export function Feed({ board, decide, target, disabled, stop, discuss, context, 
   const initial = useRef(head.cursor.seq);
   const highest = rows[0]?.seq ?? initial.current;
   const newCount = head.events.length ? Math.max(0, head.cursor.seq - highest) : 0;
-  const links = head.links;
+  const groups = groupEntries(rows, head.links);
   useLayoutEffect(() => {
     alive.current = true;
     return () => {
@@ -310,39 +375,73 @@ export function Feed({ board, decide, target, disabled, stop, discuss, context, 
 
   return (
     <>
-      <Priority decide={decide} board={board} discuss={discuss} />
+      <Priority
+        decide={decide}
+        board={board}
+        disabled={disabled}
+        discuss={discuss}
+        picked={picked}
+        pick={pick}
+      />
       <h2 data-anchor>Activité récente</h2>
       {board.desktop.moreWork > 0 && (
         <p data-anchor>{board.desktop.moreWork} sujets hors du relevé actuel.</p>
       )}
       {newCount > 0 && (
-        <button className="more" aria-disabled={disabled || pending} onClick={() => void load('after')}>
-          {head.truncated
-            ? 'Afficher les événements plus récents'
-            : newCount + (newCount > 1 ? ' événements plus récents' : ' événement plus récent')}
-        </button>
+        // An opaque band across the column: rows end at its edge instead of showing around the button.
+        <div
+          data-part="newer"
+          className="sticky top-0 z-10 -mx-3 flex justify-center border-b border-border bg-background py-1.5"
+        >
+          <Button variant="outline" aria-disabled={disabled || pending} onClick={() => void load('after')}>
+            {head.truncated
+              ? 'Afficher les événements plus récents'
+              : newCount + (newCount > 1 ? ' événements plus récents' : ' événement plus récent')}
+          </Button>
+        </div>
       )}
-      {groupEntries(rows, links).map((group) => (
-        <News key={group.entries[0].seq} {...group} board={board} discuss={discuss} />
-      ))}
+      {groups.map((group, i) => {
+        const day = dayLabel(group.entries[0].at, board.at);
+        // A heading stands between two days. The rows stay direct children: scroll anchoring relies on it.
+        const before = i ? dayLabel(groups[i - 1].entries[0].at, board.at) : 'Aujourd’hui';
+        return (
+          <Fragment key={group.entries[0].seq}>
+            {day !== before && (
+              <h3
+                data-part="day"
+                className={`${i === 0 ? 'mt-0' : 'mt-5'} mb-1 text-xs font-medium text-muted-foreground`}
+              >
+                {day}
+              </h3>
+            )}
+            <News {...group} board={board} discuss={discuss} />
+          </Fragment>
+        );
+      })}
       {message && <p role="status">{message}</p>}
       {older ? (
-        <button
-          className="inline"
+        <Button
+          variant="outline"
+          className="my-2"
           ref={bottom}
           aria-disabled={disabled || pending}
           onClick={() => void load('before')}
         >
           {pending ? 'Lecture…' : 'Afficher la suite'}
-        </button>
+        </Button>
       ) : (
-        <p className="end">
+        <p className="mt-4 text-xs">
           {truncated
             ? 'Début des données conservées · historique incomplet'
             : rows.length
               ? 'Début du journal'
               : 'Aucune nouvelle dans ce relevé.'}
         </p>
+      )}
+      {!older && !rows.length && (
+        <Button variant="outline" className="mt-3" onClick={talk}>
+          Confier une mission dans Avec Fleet
+        </Button>
       )}
     </>
   );

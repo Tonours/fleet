@@ -98,12 +98,35 @@ export function present(board: Snapshot) {
   return { priority: priority(), attention, threads };
 }
 
-export function dateLabel(iso: string, reference?: string): string {
-  const date = new Date(iso);
+const pad = (n: number) => String(n).padStart(2, '0');
+
+/** Every date of the app: the time on the day of the snapshot, else `dd/mm/yyyy HH:mm`. Local timezone. */
+export function dateLabel(value: string | number, reference?: string): string {
+  const date = new Date(value);
   if (!Number.isFinite(date.getTime())) return 'Date inconnue';
-  const sameDay = reference && date.toDateString() === new Date(reference).toDateString();
-  return date.toLocaleString('fr-FR', {
-    day: sameDay ? undefined : 'numeric', month: sameDay ? undefined : 'short',
-    hour: '2-digit', minute: '2-digit', second: reference ? undefined : '2-digit',
-  });
+  const time = `${pad(date.getHours())}:${pad(date.getMinutes())}`;
+  if (reference && date.toDateString() === new Date(reference).toDateString()) return time;
+  const day = `${pad(date.getDate())}/${pad(date.getMonth() + 1)}/${date.getFullYear()}`;
+  return `${day} ${time}${reference ? '' : ':' + pad(date.getSeconds())}`;
+}
+
+/** A chosen moment read back with its timezone, so a clock change shows before it matters. */
+export function momentLabel(value: string): string {
+  const date = new Date(value);
+  if (!Number.isFinite(date.getTime())) return '';
+  const { timeZone } = Intl.DateTimeFormat().resolvedOptions();
+  const offset = -date.getTimezoneOffset();
+  const gap = `UTC${offset < 0 ? '-' : '+'}${pad(Math.trunc(Math.abs(offset) / 60))}:${pad(Math.abs(offset) % 60)}`;
+  return `${dateLabel(value).slice(0, 16)} · ${timeZone} (${gap})`;
+}
+
+/** The heading of one day in a list. */
+export function dayLabel(value: string, reference: string): string {
+  const date = new Date(value);
+  if (!Number.isFinite(date.getTime())) return 'Date inconnue';
+  const today = new Date(reference);
+  const before = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 1);
+  if (date.toDateString() === today.toDateString()) return 'Aujourd’hui';
+  if (date.toDateString() === before.toDateString()) return 'Hier';
+  return `${date.toLocaleDateString('fr-FR', { weekday: 'long' })} ${dateLabel(value, reference).slice(0, 10)}`;
 }

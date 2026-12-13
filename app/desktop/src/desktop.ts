@@ -147,6 +147,21 @@ export const shortcuts: Record<string, Space> = {
   '4': 'reviews',
   p: 'personal',
 };
+/** The key that opens a space, as printed on the keyboard. */
+export const keyOf = (space: Space) =>
+  Object.keys(shortcuts)
+    .find((key) => shortcuts[key] === space)!
+    .toUpperCase();
+
+/** The mission an agent already works on, if the snapshot tells. */
+export const missionOf = (missions: Mission[], agent: { name: string; project: string | null }) =>
+  missions.find((m) =>
+    m.members.some((x) => x.pane?.agent === agent.name && (!agent.project || x.project === agent.project)),
+  );
+
+/** One pull request in one space. GitHub ignores the case of a repository. */
+export const pullKey = (space: 'personal' | 'reviews', pr: { repo: string; number: number }) =>
+  space + ':' + pr.repo.toLowerCase() + '#' + pr.number;
 
 export const labels: Record<string, string> = {
   working: 'En cours',
@@ -169,6 +184,14 @@ export const labels: Record<string, string> = {
   quiet: 'Au repos',
   ready: 'Prêt',
   stopped: 'Arrêté',
+  triage: 'À trier',
+  unknown: 'État inconnu',
+  none: 'Jamais exécuté',
+  ok: 'Dernier passage réussi',
+  error: 'Dernier passage en échec',
+  OPEN: 'Ouverte',
+  MERGED: 'Fusionnée',
+  CLOSED: 'Fermée',
 };
 export function label(value: string) {
   return Object.hasOwn(labels, value) ? labels[value] : value;

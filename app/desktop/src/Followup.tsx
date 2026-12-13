@@ -1,5 +1,9 @@
 import { useState } from 'react';
-import { stamp } from './dialogue';
+import { Disclosure } from '#components/disclosure';
+import { StatusLabel } from '#components/status-label';
+import { CopyButton } from '#components/copy-button';
+import { Button } from '#components/ui/button';
+import { dateLabel } from './board';
 import type { Pull, ReviewResult } from './proofs';
 
 export type ReviewWatch = Pull & {
@@ -36,7 +40,7 @@ const phases: Record<string, string> = {
   starting: 'Préparation de la reprise du travail.',
   working: 'Traitement des retours et reprise des vérifications.',
   paused: 'Actions suspendues. Vérifie la mission et le périmètre autorisé.',
-  decision: 'Une décision produit reste ouverte. Consulte le Fil ou la demande de review. Si le Fil ne permet pas de répondre, vérifie la question avec fleet context --question.',
+  decision: 'Une décision produit reste ouverte. Consulte le Fil ou la demande de review.',
   changed: 'Nouvelle lecture nécessaire avant de poursuivre.',
   mergeability: 'GitHub n’a pas encore confirmé l’absence de conflit.',
   conflicting: 'Un conflit de fusion reste à résoudre sur la PR.',
@@ -75,37 +79,80 @@ const outcomes: Record<string, string> = {
   released: 'blocage levé',
 };
 
-export function Followup({ watch: w, inspect }: { watch: ReviewWatch; inspect?: ReviewResult }) {
+export function Followup({
+  watch: w,
+  at,
+  inspect,
+  consult,
+  inside,
+  inspected,
+}: {
+  watch: ReviewWatch;
+  /** The snapshot the dates are read against. */
+  at: string;
+  inspect?: ReviewResult;
+  consult?: ReviewResult;
+  /** Shown in the dialog of this PR, which already names it. */
+  inside?: boolean;
+  /** The link to the feedback stands next to this block. */
+  inspected?: boolean;
+}) {
+  // Without proofs the request itself stays reachable.
+  const show = inspect ?? consult;
   const running = !w.stopped && !['disabled', 'waiting'].includes(w.phase);
+  const link = w.detail?.startsWith('https://') ? w.detail : undefined;
   return (
-    <article className="followup">
-      <b>
-        {w.repo} #{w.number} · {w.head.slice(0, 12)}
-      </b>
-      <p>Mission {w.identifier ?? w.issue}</p>
-      <p className={['stalled', 'unavailable', 'unknown'].includes(w.phase) ? 'warning' : ''}>
+    <article data-part="followup" className="my-3">
+      {!inside && (
+        <b>
+          {w.repo} #{w.number}
+        </b>
+      )}
+      {w.identifier && <p>Mission {w.identifier}</p>}
+      <StatusLabel
+        as="p"
+        tone={['stalled', 'unavailable', 'unknown'].includes(w.phase) ? 'warning' : undefined}
+      >
         {phases[w.phase] ?? 'État du suivi à vérifier.'}
-      </p>
-      {w.detail && <p>{w.detail}</p>}
+      </StatusLabel>
+      {w.detail && !link && <p>{w.detail}</p>}
+      {link && !inspected && <CopyButton value={link} label="Copier le lien du retour" />}
       <small>
-        {w.observed ? 'Dernière lecture réussie le ' + stamp(w.observed) : 'Aucune lecture confirmée.'}
-        {w.attempted ? ' · Tentative du ' + stamp(w.attempted) : ''}
-        {running && (w.due ? ' · Prochaine lecture prévue le ' + stamp(w.due) : ' · Première lecture prévue')}
+        {w.observed ? 'Dernière lecture réussie · ' + dateLabel(w.observed, at) : 'Aucune lecture confirmée.'}
+        {w.attempted ? ' · Tentative · ' + dateLabel(w.attempted, at) : ''}
+        {running &&
+          (w.due ? ' · Prochaine lecture prévue · ' + dateLabel(w.due, at) : ' · Première lecture prévue')}
       </small>
-      {inspect && (
-        <button className="inline" onClick={() => inspect({ repo: w.repo, number: w.number })}>
-          Voir le résultat et le suivi
-        </button>
+      <Disclosure summary="Détails techniques" className="border-0 text-[0.8125rem]">
+        {!w.identifier && <p>Mission {w.issue}</p>}
+        <p>Révision {w.head}</p>
+        {w.phase === 'decision' && (
+          <p>
+            Si le Fil ne permet pas de répondre, vérifie la question avec{' '}
+            <code>fleet context --question</code>.
+          </p>
+        )}
+      </Disclosure>
+      {show && (
+        <Button
+          variant="outline"
+          className="mt-2 flex"
+          onClick={() => show({ repo: w.repo, number: w.number })}
+        >
+          {inspect ? 'Voir le résultat et le suivi' : 'Consulter la demande existante'}
+        </Button>
       )}
     </article>
   );
 }
 
 export function ActivityLog({
+  at,
   items,
   audience,
   older,
 }: {
+  at: string;
   items: Activity[];
   audience: string;
   older: (before: number) => Promise<Activity[]>;
@@ -129,24 +176,24 @@ export function ActivityLog({
     }
   }
   return (
-    <details>
-      <summary>Activité du suivi</summary>
+    <Disclosure summary="Activité du suivi">
       {lines.map((a) => (
         <p key={a.id}>
           {actions[a.kind] ?? a.kind} · {outcomes[a.outcome] ?? a.outcome}
           {a.kind === 'reminder' && ' · ' + audience}
           <br />
           <small>
-            {stamp(a.at)} · {a.head} {a.reference && a.reference !== a.head ? ' · ' + a.reference : ''}
+            {dateLabel(a.at, at)} · {a.head.slice(0, 8)}{' '}
+            {a.reference && a.reference !== a.head ? ' · ' + a.reference : ''}
           </small>
         </p>
       ))}
       {failed && <p>Lecture impossible. Réessaie plus tard.</p>}
       {hasMore && (
-        <button disabled={busy} onClick={load}>
+        <Button variant="outline" disabled={busy} onClick={load}>
           Activité plus ancienne
-        </button>
+        </Button>
       )}
-    </details>
+    </Disclosure>
   );
 }

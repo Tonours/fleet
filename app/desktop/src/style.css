@@ -1,189 +1,126 @@
+@import "tailwindcss";
+
+@source not "../tests";
+@source not "../src-tauri";
+
+/* Dark values go through a media query: macOS 13.3 ships Safari 16.4, which lacks the colour function. */
 :root {
   color-scheme: light dark;
-  --bg: light-dark(#fbfbf9, #1d1e20);
-  --ink: light-dark(#242525, #e8e8e6);
-  --muted: light-dark(#676966, #a4a5a4);
-  --line: light-dark(#e4e4e1, #36373a);
-  --accent: light-dark(#a94e16, #ffae75);
-  font: 14px/1.55 system-ui, sans-serif;
-  color: var(--ink);
-  background: var(--bg);
-  -webkit-font-smoothing: antialiased;
-}
-* { box-sizing: border-box }
-body, h1, h2, h3, p, dl, dd { margin: 0 }
-#app { height: 100vh; display: flex; flex-direction: column }
-header, .brand, .connection, .status, .subject, dl, dl div { display: flex; align-items: center }
-header, .status, .subject { justify-content: space-between }
-header { padding: 11px 22px; border-bottom: 1px solid var(--line) }
-.brand { font-size: 15px; font-weight: 630; gap: 8px; letter-spacing: -.4px }
-.brand img { border-radius: 6px }
-.connection { gap: 9px }
-button, select { font: inherit; color: inherit; font-size: 13px; background: transparent; padding: 6px; border: 0; border-radius: 6px; cursor: pointer }
-option { color: var(--ink); background: var(--bg) }
-button:hover, select:hover { background: var(--line) }
-button[aria-disabled="true"] { opacity: .48; cursor: wait }
-button svg { width: 17px; display: block }
-:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px }
-.status, main { width: min(100%, 702px); padding: 0 25px; margin: 0 auto }
-.status, time, p, dt, h2 { color: var(--muted) }
-time, .status { font-size: 12px; font-variant-numeric: tabular-nums }
-.status { padding-block: 24px 12px; gap: 5px; flex-wrap: wrap }
-main { overflow-y: auto; overflow-anchor: none; padding-block: 14px 44px; scrollbar-width: thin; scrollbar-color: var(--line) transparent; overflow-wrap: anywhere }
-main:focus-visible { outline: 1px solid var(--line); outline-offset: -1px }
-.warning { color: var(--accent) }
-main > .warning { margin-bottom: 20px }
-.priority p { font-size: 13px }
-i { display: inline-block; height: 6px; width: 6px; margin-right: 7px; background: var(--accent); border-radius: 50%; vertical-align: 2px }
-h1 { font-size: clamp(18px, 3vw, 22px); line-height: 1.4; font-weight: 590; letter-spacing: -.5px; margin: 7px 0 }
-dl { gap: 6px 26px; flex-wrap: wrap; margin-top: 21px; padding-bottom: 25px; border-bottom: 1px solid var(--line); font-size: 13px }
-dl div { gap: 4px 8px; flex-wrap: wrap }
-dd { font-weight: 570 }
-dd span { color: var(--muted); font-weight: 400 }
-h2 { font-size: 13px; font-weight: 480; margin: 26px 0 19px }
-h3 { font-size: 14px; font-weight: 580 }
-h3 span { color: var(--muted); margin-inline: 3px; font-weight: 400 }
-article { margin-block: 0 27px }
-.subject { gap: 15px; margin-bottom: 4px; align-items: baseline }
-time { white-space: nowrap }
-.empty { margin-top: 50px; max-width: 46ch }
-.empty button { background: var(--ink); color: var(--bg); padding: 7px 14px; margin-top: 18px }
-@media (max-width: 520px) {
-  header, main, .status { padding-inline: 16px }
-  .status { padding-top: 16px }
-  .subject { gap: 6px; flex-wrap: wrap }
+  --background: #fbfbf9;
+  --foreground: #242525;
+  --popover: var(--background);
+  --popover-foreground: var(--foreground);
+  --primary: var(--foreground);
+  --primary-foreground: var(--background);
+  --surface-subtle: #f7f7f4; /* a quiet block on the page */
+  --surface-strong: #eaeae7; /* the active element of a list */
+  --secondary: #f2f2f0;
+  --secondary-foreground: var(--foreground);
+  --muted: var(--secondary);
+  --muted-foreground: #676966;
+  --accent: var(--secondary);
+  --accent-foreground: var(--foreground);
+  --border: #e4e4e1; /* decorative hairlines */
+  --input: #7c7e7a; /* control outlines, 3:1 or more */
+  --ring: var(--foreground);
+  --attention: #a94e16; /* a choice waits for the person, nothing else */
+  --attention-soft: #faf0e8; /* the surface of that choice, once per screen */
+  --warning: #7a5200;
+  --warning-soft: #f8f0da;
+  --destructive: #b3261e;
+  --destructive-soft: #fbebe9;
+  --destructive-foreground: var(--background);
+  --success: #24653f;
+  --success-soft: #e6f2ea;
+  --shadow-color: 30 30 26;
+  --shadow-strength: 0.16;
+  --radius: 0.5rem;
 }
 
-/* The header stays put while the reading column scrolls independently. */
-#spaces:empty { display: none }
-#spaces, nav, .actions, .line { display: flex; align-items: center }
-#spaces { gap: .3rem; justify-content: center }
-nav { gap: .6rem }
-nav button { color: var(--muted); font-weight: 500; border-radius: 0; padding: .6rem .45rem }
-nav button[aria-current] { color: var(--ink); box-shadow: inset 0 -2px var(--ink) }
-#spaces > button { color: var(--muted) }
-#spaces > button:last-child { padding-inline: .7rem }
-header:has(nav) { flex-wrap: wrap; gap: .5rem 1rem }
-main:has(.workspace), #app:has(.workspace) .status { width: min(100%, 756px) }
-main:has(.workspace) { padding-top: .65rem; scrollbar-gutter: stable both-edges }
-.workspace { --soft: color-mix(in srgb,var(--ink) 4%,var(--bg)); padding-bottom: 1.8rem }
-.workspace [hidden] { display: none }
-.workspace h1 { font-size: 1.55rem; margin-block: .4rem .8rem }
-.workspace h2 { font-size: .92rem; color: var(--muted); font-weight: 550; margin: 2rem 0 .85rem }
-.workspace button, .workspace time, nav button { font-size: .93rem }
-.workspace time, .workspace small { font-size: .86rem; font-weight: 400; color: var(--muted) }
-.workspace p { margin: .25rem 0; font-size: .96rem }
-.workspace .stale { font-size: .9rem; margin: 0 0 1.2rem }
-.workspace .priority { padding: .35rem 0 1.6rem; border-bottom: 1px solid var(--line) }
-.priority .advice { font-size: 1rem; color: var(--ink); max-width: 62ch }
-.actions { margin-top: 1rem; gap: .6rem; flex-wrap: wrap }
-.actions button, .more, .inline { padding: .48rem .75rem; color: var(--muted) }
-.actions .primary { color: var(--bg); background: var(--ink); font-weight: 530 }
-.actions .primary:hover { opacity: .85 }
-.workspace .line { width: 100%; gap: .7rem; text-align: left; padding: .75rem 0 }
-.workspace details { border-bottom: 1px solid var(--line); padding-block: .12rem }
-.workspace details[open] { padding-bottom: 1rem }
-.workspace details > p, .outcome, .workspace details > details { margin: .5rem 0 .5rem 1.15rem }
-.workspace details > details { border: 0 }
-.workspace summary { cursor: pointer; list-style: none; padding: .85rem 0; color: var(--ink); border-radius: .2rem }
-.workspace summary::-webkit-details-marker { display: none }
-.workspace summary:hover, .workspace .line:hover { background: var(--soft); box-shadow: .6rem 0 var(--soft), -.6rem 0 var(--soft) }
-.workspace strong { font-weight: 570 }
-.workspace .subject { display: flex; gap: .5rem 1.5rem; flex-wrap: wrap; align-items: baseline; margin-bottom: .15rem }
-.workspace .change { color: var(--muted) }
-.workspace .news { margin: 0 }
-.workspace .news details { border-bottom: 0 }
-.workspace .news summary { padding: .8rem 0 .95rem }
-.workspace .news .change { color: color-mix(in srgb,var(--ink) 82%,var(--bg)) }
-.workspace .more { position: sticky; top: .25rem; display: block; margin-inline: auto; border: 1px solid var(--line); background: var(--bg); color: var(--ink) }
-.workspace .inline { text-decoration: underline; text-underline-offset: .22rem; text-decoration-color: var(--muted); margin-block: .6rem }
-.workspace .end { margin-top: 1.2rem; font-size: .88rem }
-.workspace label { font-size: .93rem; color: var(--muted) }
-.workspace dialog { width: min(90vw,34rem); border: 1px solid var(--line); background: var(--bg); color: var(--ink); padding: 1.35rem; border-radius: .8rem; max-height: 77vh }
-.workspace dialog::backdrop { background: #10111355 }
-.workspace dialog h1 { font-size: 1.1rem }
-.workspace input[type=search] { font: inherit; margin: .5rem 0 1rem; padding: .65rem; border-radius: .45rem; color: inherit; border: 1px solid var(--line); width: 100%; background: var(--soft) }
-@media (max-width: 850px) {
-  #spaces { order: 3; width: 100%; flex-wrap: wrap }
-  nav { flex-wrap: wrap; justify-content: center; gap: .2rem }
-  nav button { padding: .45rem .32rem }
-  .status { padding-block: .9rem .3rem }
-}
-@media (max-width: 520px) {
-  header:has(nav) { padding: .45rem .7rem }
-  .workspace h1 { font-size: 1.3rem }
-  main:has(.workspace) { scrollbar-gutter: auto }
-  .workspace .subject { gap: .3rem .6rem }
-  .workspace .subject time { white-space: normal }
+@media (prefers-color-scheme: dark) {
+  :root {
+    --background: #1d1e20;
+    --foreground: #e8e8e6;
+    --surface-subtle: #222326;
+    --surface-strong: #323336;
+    --secondary: #27282a;
+    --muted-foreground: #a4a5a4;
+    --border: #36373a;
+    --input: #85878a;
+    --attention: #ffae75;
+    --attention-soft: #33271f;
+    --warning: #f0c060;
+    --warning-soft: #312a1b;
+    --destructive: #ff9a90;
+    --destructive-soft: #382423;
+    --success: #83dba9;
+    --success-soft: #1f2f26;
+    --shadow-color: 0 0 0;
+    --shadow-strength: 0.55;
+  }
 }
 
-.welcome { display: flex; align-items: baseline; justify-content: space-between; gap: .75rem; margin-bottom: 1.3rem }
-.welcome button, .conversation .inline { color: var(--muted) }
-.conversation { margin-block: 1.15rem }
-.conversation article { margin: 1rem 0 1.5rem }
-.conversation label { display: block; margin-block: .85rem }
-.conversation input:not([type=checkbox]) { display: block; color: inherit; background: var(--soft); width: 100%; padding: .6rem; margin-top: .35rem; font: inherit; border: 1px solid var(--line); border-radius: 6px }
-.conversation .tracking { border: 0; margin-bottom: .85rem }
-.transcript { max-height: 43vh; overflow-y: auto; scrollbar-width: thin; padding-right: .4rem }
-.transcript h3 { margin-top: 1.25rem }
-.transcript time { margin-left: .5rem }
-.transcript p { white-space: pre-wrap; color: var(--ink); font-size: 1rem }
-.transcript h3:first-child + p { color: var(--muted) }
-.composer { border: 1px solid var(--line); border-radius: .75rem; padding: .8rem 1rem; margin-block: 1.2rem }
-.composer:focus-within { border-color: var(--muted) }
-.composer textarea { display: block; font: inherit; color: inherit; background: none; border: 0; resize: vertical; width: 100%; min-height: 3rem; max-height: 45vh; padding: 0; outline: none }
-.composer .actions { justify-content: space-between; margin-top: .25rem }
-.composer .actions small { flex: 1 1 14rem }
-.workspace button:disabled { opacity: .48; cursor: default }
+@theme inline {
+  --font-sans: system-ui, sans-serif;
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-surface-subtle: var(--surface-subtle);
+  --color-surface-strong: var(--surface-strong);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-attention: var(--attention);
+  --color-attention-soft: var(--attention-soft);
+  --color-warning: var(--warning);
+  --color-warning-soft: var(--warning-soft);
+  --color-destructive: var(--destructive);
+  --color-destructive-soft: var(--destructive-soft);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-success: var(--success);
+  --color-success-soft: var(--success-soft);
+  /* Dialogs only: they stand above the page, nothing else does. */
+  --shadow-overlay: 0 1px 2px rgb(var(--shadow-color) / 0.08), 0 16px 40px -8px rgb(var(--shadow-color) / var(--shadow-strength));
+  --radius-sm: calc(var(--radius) - 0.25rem);
+  --radius-md: calc(var(--radius) - 0.125rem);
+  --radius-lg: var(--radius);
+}
 
+/* A scroller spans the window, its content keeps a readable measure. */
+@utility column {
+  padding-inline: max(clamp(1rem, 4vw, 1.5625rem), calc((100% - 44.125rem) / 2));
+}
 
-.conversation summary::after, .recaps summary::after { content: '›'; padding-left: .55rem; display: inline-block; color: var(--muted) }
-.conversation details[open] > summary::after, .recaps[open] summary::after { content: '⌄' }
-.conversation > button.inline { margin: 0 .75rem 0 0; padding: 0 }
-.conversation > button.inline + .tracking { display: inline-block }
-.conversation > button.inline + .tracking[open] { display: block }
-
-.workspace dialog.decision { width: min(94vw, 39rem); max-height: 88vh; padding: clamp(16px, 4vw, 30px); scrollbar-width: thin }
-.decision .subject { overflow-wrap: anywhere; justify-content: space-between; margin-bottom: 20px; font-size: 13px; outline: none }
-.decision :is(p, h1, h3, .choice span) { white-space: pre-wrap; overflow-wrap: anywhere }
-.decision :is(h1, p, details) { margin: 0 0 14px }
-.decision label { display: block; padding-block: 10px }
-.decision .choice { display: flex; align-items: baseline; gap: 10px; cursor: pointer; border-top: 1px solid var(--line) }
-.decision .choice input { width: 15px; flex: 0 0 auto; margin: 0; accent-color: var(--ink) }
-.decision textarea { display: block; width: 100%; margin-top: 7px; color: inherit; background: transparent; border: 1px solid var(--line); border-radius: 6px; padding: 8px; resize: vertical; font: inherit }
-.decision section { border-top: 1px solid var(--line); padding-block: 12px }
-.decision section p { color: var(--ink); margin: 5px 0 }
-.decision button:disabled, .decision button[aria-disabled="true"] { opacity: .48; cursor: default }
-.decision .actions { justify-content: flex-end; flex-wrap: wrap }
-
-.planning { border-block: 1px solid var(--line); margin-block: 1rem; padding-bottom: .6rem; overflow-wrap: anywhere }
-.workspace .planning > .inline { color: var(--accent); margin: .25rem 0 0; padding-left: 0 }
-.planning h2, .planning h3 { margin-top: 1rem }
-.planning .actions { margin: .6rem 0 1rem; align-items: end }
-.planning label { display: block; flex: 1 1 13rem; font-size: .92rem; color: var(--muted); margin-top: .75rem }
-.planning :is(input,textarea,select) { display: block; width: 100%; color: var(--ink); background: var(--bg); padding: .55rem; margin-top: .25rem; border: 1px solid var(--line); border-radius: 6px; font: inherit; resize: vertical }
-.planning p, .planning dd { white-space: pre-wrap; margin: .5rem 0 }
-.planning dl, .planning dl div { display: block; margin: 0 }
-.planning dt { margin-top: 1rem; color: var(--muted) }
-.planning dd { font-size: inherit; font-weight: normal }
-.planning .line { flex-wrap: wrap }
-.planning summary { cursor: pointer; font-weight: 550; margin-block: 1rem }
-.planning small { color: var(--muted) }
-
-.workspace dialog.results { width: min(94vw, 55rem); overflow-wrap: anywhere; scroll-padding: 1.5rem }
-.results h1:focus { outline: none }
-.results > small { display: block; margin-bottom: 1.2rem }
-.results .proof-title, .results .result-actions { display: flex; flex-wrap: wrap; align-items: baseline; gap: .6rem }
-.results .proof-title { justify-content: space-between; font-size: .92rem }
-.results .pass { color: light-dark(#24653f, #83dba9) }
-.results .comparison { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,17rem),1fr)); gap: .85rem; margin-block: .9rem }
-.results figure { margin: 0; min-width: 0 }
-.results figcaption { color: var(--muted); font-size: .88rem; font-weight: 560; margin-bottom: .35rem }
-.results img { display: block; width: 100%; height: auto; border: 1px solid var(--line); border-radius: .4rem }
-.results pre { background: var(--soft); border-radius: .45rem; padding: .8rem; font-size: .88rem; white-space: pre-wrap; overflow-wrap: anywhere; margin: .4rem 0 }
-.results .result-actions { margin: .8rem 0; gap: .55rem }
-.results .result-actions button, .workspace .result-link { border: 1px solid var(--line); border-radius: .48rem; padding: .4rem .8rem; text-wrap: balance }
-.results .result-actions button:last-child { background: var(--ink); color: var(--bg) }
-.results label :is(input:not([type=checkbox]),select) { display: block; width: 100%; color: var(--ink); background: var(--bg); padding: .5rem; border: 1px solid var(--line); border-radius: 6px; margin-top: .5rem; font: inherit }
-.results > [role=status] { background: var(--bg); padding: .6rem 0; color: var(--accent) }
-.results fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
+@layer base {
+  * { @apply border-border }
+  :root { background: var(--background) }
+  body {
+    font: 0.875rem/1.55 system-ui, sans-serif;
+    color: var(--foreground);
+    background: var(--background);
+    -webkit-font-smoothing: antialiased;
+  }
+  /* Plain text in its place: a title, a sentence, a detail. Components say the rest. */
+  h1 { margin-block: 0.25rem 0.5rem; font-size: 1.25rem; line-height: 1.75rem; font-weight: 600; letter-spacing: -0.0125rem }
+  h2 { margin: 2rem 0 0.5rem; font-size: 0.8125rem; line-height: 1.25rem; font-weight: 600; color: var(--muted-foreground) }
+  h3 { font-size: 0.875rem; line-height: 1.25rem; font-weight: 600 }
+  p { margin: 0.25rem 0; font-size: 0.8125rem; line-height: 1.25rem; color: var(--muted-foreground) }
+  small, time { font-size: 0.75rem; font-weight: 400; color: var(--muted-foreground) }
+  time { font-variant-numeric: tabular-nums; white-space: nowrap }
+  label { font-size: 0.8125rem; color: var(--muted-foreground) }
+  strong { font-weight: 600 }
+  @media (max-width: 520px) {
+    h1 { font-size: 1.1375rem }
+  }
+  /* One neutral focus for every control. `--attention` never marks it. */
+  :focus-visible { outline: 2px solid var(--ring); outline-offset: 2px }
+}

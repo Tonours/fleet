@@ -66,19 +66,19 @@ test('polling preserves the dated snapshot and scroll anchor through a restart',
   const status = page.getByRole('status');
   await expect(status).toHaveText('Lecture seule');
   // Font metrics differ on CI. Exercise the extra line during an outage on every host.
-  await page.addStyleTag({ content: '.status .warning { flex-basis: 100% }' });
+  await page.addStyleTag({ content: '[data-part=status] [data-tone=warning] { flex-basis: 100% }' });
   await main.evaluate(el => { el.scrollTop = 470; });
   const position = () => page.getByRole('article').filter({ hasText: 'sujet-6' })
     .evaluate(el => el.getBoundingClientRect().top);
   const y = await position();
   await page.clock.fastForward(5100);
   await expect(status).toHaveText('Connexion interrompue');
-  await expect(page.locator('.status time')).toHaveAttribute('datetime', first.at);
+  await expect(page.locator('[data-part=status] time')).toHaveAttribute('datetime', first.at);
   await expect(page.getByRole('article')).toHaveCount(25);
   expect(Math.abs((await position()) - y)).toBeLessThan(2);
   await page.clock.fastForward(10100);
   await expect(status).toHaveText('Lecture seule');
-  await expect(page.locator('.status time')).toHaveAttribute('datetime', next.at);
+  await expect(page.locator('[data-part=status] time')).toHaveAttribute('datetime', next.at);
   await expect(page.getByRole('article')).toHaveCount(26);
   expect(Math.abs((await position()) - y)).toBeLessThan(2);
 });
@@ -161,7 +161,7 @@ test('a busy daemon retains the snapshot and retries quickly', { tag: '@flow' },
   await expect(status).toHaveText('Lecture seule');
   await page.clock.fastForward(5100);
   await expect(status).toHaveText('Relevé indisponible');
-  await expect(page.locator('.status time')).toHaveAttribute('datetime', fixture.at);
+  await expect(page.locator('[data-part=status] time')).toHaveAttribute('datetime', fixture.at);
   await page.clock.fastForward(1100);
   await expect(status).toHaveText('Lecture seule');
 });
@@ -272,7 +272,7 @@ test('switching a live source clears its snapshot and cancels its scheduled poll
   await source.selectOption('macbook-work');
   await expect(page.getByRole('status')).toHaveText('Connexion…');
   await expect(page.getByRole('article')).toHaveCount(0);
-  await expect(page.locator('.status time')).toHaveCount(0);
+  await expect(page.locator('[data-part=status] time')).toHaveCount(0);
   await page.clock.fastForward(15000);
   finish('refused');
   await expect(page.getByRole('status')).toHaveText('Accès refusé par Fleet');
@@ -316,6 +316,7 @@ test('a poll preserves user scrolling queued during anchor measurement', { tag: 
   await open(page, () => ({ ...board, paused: ++calls > 1 }));
   await expect(page.getByRole('status')).toHaveText('Lecture seule');
   const main = page.getByRole('main');
+  const topBefore = await main.evaluate(el => el.getBoundingClientRect().top);
   await main.evaluate(el => {
     el.scrollTop = 470;
     // Schedule one scroll at the next microtask boundary after measuring
@@ -329,5 +330,8 @@ test('a poll preserves user scrolling queued during anchor measurement', { tag: 
   });
   await page.getByRole('button', { name: 'Actualiser' }).click();
   await expect(page.getByRole('status')).toHaveText('Fleet en pause');
-  expect(await main.evaluate(el => el.scrollTop)).toBe(510);
+  // Font metrics differ on CI: if the warning status wraps onto a second line,
+  // anchor restoration shifts scrollTop by the header growth plus the +40 scroll.
+  const shift = Math.round((await main.evaluate(el => el.getBoundingClientRect().top)) - topBefore);
+  expect(await main.evaluate(el => el.scrollTop)).toBe(510 + shift);
 });

@@ -1,9 +1,16 @@
-import { useLayoutEffect, useRef, useState, type RefObject } from 'react';
+import { Search } from 'lucide-react';
+import { Fragment, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
-import { dateLabel } from './board';
-import { type Cursor, type Scope, type Space, shortcuts, spaces } from './desktop';
+import { StatusLabel } from '#components/status-label';
+import { Button } from '#components/ui/button';
+import { Kbd } from '#components/ui/kbd';
+import { dateLabel, type Question } from './board';
+import { type Cursor, type Scope, type Space, keyOf, pullKey, shortcuts, spaces } from './desktop';
 import { Decision } from './Decision';
+import { Help } from './Help';
 import { type Draft, pendingId } from './decisions';
+import { behindModal, focusTitle } from './modal';
+import { Palette, type Goal, type Loaded } from './Palette';
 import { ResultDialog } from './ResultDialog';
 import type { Pull } from './proofs';
 import { Planning } from './MissionPanel';
@@ -11,13 +18,16 @@ import { Conversation } from './Conversation';
 import { useReturn } from './Return';
 import type { Subject } from './dialogue';
 import { Feed } from './Feed';
-import { Fleet, Personal, Reviews } from './Work';
+import { Reviews } from './Reviews';
+import { Fleet, isRecent, Personal } from './Work';
 
 interface Props extends Scope {
   drafts: Map<string, Draft>;
   main: RefObject<HTMLElement | null>;
   context: RefObject<{ cursor?: Cursor; threads?: string[] }>;
   retry: () => void;
+  /** The scroller is announced under the name of the space it shows. */
+  announce: (space: string) => void;
 }
 
 type Position = { top: number; focus?: HTMLElement; anchor?: HTMLElement; offset?: number };
@@ -29,9 +39,9 @@ function remember(main: HTMLElement, focus?: HTMLElement): Position {
   const anchor =
     bounds && bounds.bottom > top && bounds.top < main.getBoundingClientRect().bottom
       ? focus
-      : [...main.querySelectorAll<HTMLElement>('.workspace > :not([hidden]) > [data-anchor]')].find(
-          (el) => el.getBoundingClientRect().bottom > top,
-        );
+      : [
+          ...main.querySelectorAll<HTMLElement>('[data-part=workspace] > :not([hidden]) > [data-anchor]'),
+        ].find((el) => el.getBoundingClientRect().bottom > top);
   return { top: main.scrollTop, focus, anchor, offset: anchor && anchor.getBoundingClientRect().top - top };
 }
 
@@ -46,29 +56,42 @@ function restore(main: HTMLElement, position?: Position) {
 }
 
 export function Workspace(props: Props) {
-  const { board, main, retry, context } = props;
+  const { board, main, retry, context, announce } = props;
   const d = board.desktop;
   const [space, setSpace] = useState<Space>('feed');
   const [selected, setSubject] = useState<Subject>();
   const subject = !d.dialogue && selected?.saved ? undefined : selected;
-  const [origin, setOrigin] = useState<Space>('feed');
+  // Where `Avec Fleet` was reached from. Its tab and the palette are no detour to come back from.
+  const [origin, setOrigin] = useState<Space>();
   const [decision, decide] = useState<string>();
-  const [result, openResult] = useState<Pull>();
-  const inspect = d.proofs ? openResult : undefined;
+  // `review` opens the request panel at once, without waiting for GitHub.
+  const [result, openResult] = useState<Pull & { review?: boolean }>();
+  const inspect = d.proofs ? (pr: Pull) => openResult(pr) : undefined;
+  const consult = d.reviewRequest ? (pr: Pull) => openResult({ ...pr, review: true }) : undefined;
+  const readable = d.proofs || d.reviewRequest;
   useLayoutEffect(() => {
-    if (!d.proofs) openResult(undefined);
-  }, [d.proofs]);
+    if (!readable) openResult(undefined);
+  }, [readable]);
   const [cleaned, clear] = useState(0);
+  const [planning, plan] = useState(false);
+  const [asked, ask] = useState<{ ticket: string }>();
   const pending = d.decisions ? pendingId(props) : undefined;
   useLayoutEffect(() => {
     if (!d.decisions) decide(undefined);
   }, [d.decisions]);
   const [dialog, setDialog] = useState<'help' | 'search'>();
-  const [query, setQuery] = useState('');
+  const [recent, setRecent] = useState(false);
   const [notice, setNotice] = useState(d.feed.reset);
   const positions = useRef<Partial<Record<Space, Position>>>({});
   const move = useRef(false);
-  const modal = useRef<HTMLDialogElement>(null);
+  const [picked, pick] = useState<Question>();
+  const loaded = useRef<Loaded[]>([]);
+  // What had the focus when the palette opened: the palette owns it from then on.
+  const before = useRef<Element>(null);
+  const [goal, aim] = useState<Goal>();
+  const [absent, setAbsent] = useState(false);
+  // A general conversation reached through the palette checks no pending message by itself.
+  const [deferred, defer] = useState(false);
   const { summary, archive } = useReturn(props, space, main);
   const nav = document.getElementById('spaces');
   const link = subject?.thread ? d.feed.links[subject.thread] : undefined;
@@ -80,16 +103,18 @@ export function Workspace(props: Props) {
       (m) => root && (m.id === 'thread:' + root || m.members.some((member) => member.id === root)),
     );
   const stale = board.sources.filter((s) => s.stale);
+  const waiting = space !== 'feed' && board.needsYou.questions.items.length > 0;
 
-  function go(to: Space, topic?: Subject) {
+  function go(to: Space, topic?: Subject, quiet = false) {
+    // Coming here directly lifts the delay, even when the space is already open.
+    defer(quiet);
+    setAbsent(false);
     if (to === 'talk') {
       setSubject(topic);
       if (space !== 'talk') setOrigin(space);
     }
     if (to === space || !main.current) return;
-    // Closing a modal restores the previous focus before we capture the origin.
-    modal.current?.close();
-    const active = document.activeElement;
+    const active = dialog === 'search' ? before.current : document.activeElement;
     const focus =
       active instanceof HTMLElement && main.current.contains(active)
         ? active
@@ -98,50 +123,70 @@ export function Workspace(props: Props) {
     move.current = true;
     setSpace(to);
   }
+  function search() {
+    before.current = document.activeElement;
+    setDialog('search');
+  }
+  /** Follow the palette. It only moves the view and the focus. */
+  function reach(to: Goal) {
+    const open = to.space === 'talk' && space === 'talk' && !subject;
+    go(to.space, undefined, open ? deferred : to.space === 'talk');
+    setOrigin(undefined);
+    setDialog(undefined);
+    if (to.question) pick(to.question);
+    const pr = board.prs?.groups?.flatMap((g) => g.items).find((x) => pullKey('personal', x) === to.target);
+    if (pr && !isRecent(pr, board)) setRecent(false);
+    aim(to);
+  }
   function discuss(id: string, label: string, thread?: string, root?: string) {
     thread ??= d.missions.find((m) => m.id === id)?.members[0]?.id;
     go('talk', { id, label, thread, root });
   }
   function back() {
-    go(space === 'talk' ? origin : 'feed');
+    go((space === 'talk' && origin) || 'feed');
   }
 
+  useLayoutEffect(() => announce(spaces[space]), [space, announce]);
   useLayoutEffect(() => {
     if (move.current && main.current) restore(main.current, positions.current[space]);
     move.current = false;
   }, [space, main]);
 
   useLayoutEffect(() => {
-    if (dialog) {
-      modal.current?.showModal();
-      modal.current?.querySelector('input')?.focus();
-    } else modal.current?.close();
-  }, [dialog]);
+    if (!goal || !main.current) return;
+    aim(undefined);
+    const section = main.current.querySelector('[data-part=workspace] > section:not([hidden])');
+    const found =
+      goal.target && section?.querySelector<HTMLElement>(`[data-target="${CSS.escape(goal.target)}"]`);
+    const row = found && (found.querySelector<HTMLElement>(':scope > :is(summary, h1)') ?? found);
+    if (row) {
+      if (!row.matches('summary')) row.tabIndex = -1;
+      row.scrollIntoView({ block: 'center' });
+      row.focus({ preventScroll: true });
+    } else if (goal.target) {
+      setAbsent(true);
+      main.current.scrollTop = 0;
+      focusTitle();
+    } else if (!main.current.contains(document.activeElement)) focusTitle();
+  }, [goal, main]);
 
   useLayoutEffect(() => {
     function key(e: KeyboardEvent) {
-      if (decision || result) return;
       if (e.isComposing || e.defaultPrevented || e.altKey || !(e.target instanceof HTMLElement)) return;
-      if (dialog) {
-        if (e.key === 'Escape') {
-          e.preventDefault();
-          setDialog(undefined);
-        }
-        return;
-      }
+      if (behindModal(e)) return;
       if (e.target.closest('input, textarea, select, [contenteditable=true]')) return;
       const key = e.key.toLowerCase();
       if (e.metaKey || e.ctrlKey) {
         if (key === 'k') {
           e.preventDefault();
-          setQuery('');
-          setDialog('search');
+          search();
         }
         return;
       }
       const item = e.target.closest<HTMLElement>('[data-item]');
       if (key === '?') setDialog('help');
       else if (Object.hasOwn(shortcuts, key)) go(shortcuts[key]);
+      else if (key === 'h' && space === 'personal') setRecent(!recent);
       else if (key === 'escape') {
         const open = e.target.closest('details[open]');
         if (open instanceof HTMLDetailsElement) {
@@ -157,9 +202,10 @@ export function Workspace(props: Props) {
         items[next]?.focus();
       } else if (key === '/') {
         const button =
-          item?.closest('details')?.querySelector<HTMLButtonElement>('.inline') ??
+          (item?.matches('button[data-action=discuss]') ? (item as HTMLButtonElement) : null) ??
+          item?.closest('details')?.querySelector<HTMLButtonElement>('[data-action=discuss]') ??
           (space === 'feed' && !item
-            ? main.current?.querySelector<HTMLButtonElement>('.priority .discuss')
+            ? main.current?.querySelector<HTMLButtonElement>('[data-part=priority] [data-action=discuss]')
             : null);
         if (button) button.click();
         else go('talk');
@@ -170,49 +216,152 @@ export function Workspace(props: Props) {
     return () => document.removeEventListener('keydown', key);
   });
 
+  /** The mission of this conversation, or the missions that have none yet. */
+  function around(listed: string[]) {
+    if (subject?.saved) return null;
+    if (subject)
+      return (
+        <section>
+          <h2>Contexte de la mission</h2>
+          <p>{mission?.fact ?? 'Mission hors du relevé actuel.'}</p>
+          {mission?.members.map((m) => (
+            <p key={m.id}>
+              {m.slug} · {m.note || m.fact}
+            </p>
+          ))}
+        </section>
+      );
+    // The history already leads to these. A name used twice proves nothing, so it stays.
+    const others = d.missions.filter(
+      (m) => !listed.includes(m.name) || d.missions.filter((x) => x.name === m.name).length > 1,
+    );
+    if (!others.length) return null;
+    return (
+      <section data-part="missions">
+        <h2>{others.length < d.missions.length ? 'Autres missions' : 'Missions'}</h2>
+        <div className="flex flex-wrap gap-1.5">
+          {others.map((m) => (
+            <Button
+              data-item
+              variant="ghost"
+              className="bg-secondary px-2 py-0.75 text-left text-foreground wrap-anywhere hover:bg-surface-strong"
+              key={m.id}
+              onClick={() => discuss(m.id, m.name)}
+            >
+              {m.name}
+            </Button>
+          ))}
+        </div>
+      </section>
+    );
+  }
+
   return (
-    <div className="workspace">
+    <div data-part="workspace" className="pb-6">
       {nav &&
         createPortal(
           <>
-            <nav aria-label="Espaces">
-              {(Object.keys(spaces) as Space[]).map((id) => (
-                <button key={id} aria-current={space === id ? 'page' : undefined} onClick={() => go(id)}>
-                  {spaces[id]}
-                </button>
-              ))}
-            </nav>
-            <button
-              className="search"
-              aria-label="Rechercher"
-              onClick={() => {
-                setQuery('');
-                setDialog('search');
-              }}
+            <nav
+              aria-label="Espaces"
+              className="order-last flex w-full min-w-0 flex-wrap justify-center gap-0.5 @min-[50rem]:order-none @min-[50rem]:w-auto @min-[50rem]:flex-1"
             >
-              <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
-                <circle cx="8" cy="8" r="5.5" />
-                <path d="M12 12l5 5" />
-              </svg>
-            </button>
-            <button aria-label="Raccourcis" onClick={() => setDialog('help')}>
+              {(Object.keys(spaces) as Space[]).map((id) => {
+                const key = keyOf(id);
+                return (
+                  <Fragment key={id}>
+                    {/* The first four spaces are the owner's work. Reviews is about someone else's. */}
+                    {id === 'reviews' && (
+                      <span
+                        data-part="rule"
+                        className="mx-0.5 my-auto hidden h-4 w-px shrink-0 bg-border @min-[20rem]:block @min-[50rem]:mx-2"
+                      />
+                    )}
+                    <Button
+                      variant="ghost"
+                      className="h-8 min-w-6 shrink-0 gap-2 rounded-none px-1 text-xs/5 hover:bg-transparent @min-[20rem]:h-10 @min-[34rem]:px-2 @min-[34rem]:text-[0.8125rem]/5 @min-[50rem]:h-12 aria-[current]:text-foreground aria-[current]:shadow-[inset_0_-2px_var(--foreground)]"
+                      aria-current={space === id ? 'page' : undefined}
+                      aria-keyshortcuts={key}
+                      aria-describedby={id === 'feed' && waiting ? 'waiting' : undefined}
+                      onClick={() => {
+                        go(id);
+                        setOrigin(undefined);
+                      }}
+                    >
+                      {/* The mark belongs to the word, not to the key beside it. */}
+                      <span className="relative">
+                        {spaces[id]}
+                        {id === 'feed' && waiting && (
+                          <span
+                            aria-hidden
+                            data-part="dot"
+                            className="absolute top-0.5 -right-1.5 size-1.5 rounded-full bg-attention"
+                          />
+                        )}
+                      </span>
+                      <Kbd aria-hidden className="hidden @min-[50rem]:inline-block">
+                        {key}
+                      </Kbd>
+                    </Button>
+                  </Fragment>
+                );
+              })}
+              {waiting && (
+                <span id="waiting" className="sr-only">
+                  Décisions en attente
+                </span>
+              )}
+            </nav>
+            <Button
+              variant="ghost"
+              size="icon"
+              aria-label="Rechercher"
+              aria-keyshortcuts="Control+K Meta+K"
+              onClick={search}
+            >
+              <Search className="size-4" />
+            </Button>
+            <Button
+              variant="ghost"
+              size="icon"
+              aria-label="Raccourcis"
+              aria-keyshortcuts="?"
+              onClick={() => setDialog('help')}
+            >
               ?
-            </button>
+            </Button>
           </>,
           nav,
         )}
       {notice && (
         <p role="status">
-          Journal réinitialisé · La continuité de lecture est interrompue.
-          <button onClick={() => setNotice(false)}>Compris</button>
+          Journal réinitialisé · La continuité de lecture est interrompue.{' '}
+          <Button variant="outline" onClick={() => setNotice(false)}>
+            Compris
+          </Button>
         </p>
       )}
       {stale.map((s) => (
-        <p key={s.name} className="stale">
+        <StatusLabel as="p" tone="warning" key={s.name} className="mb-4">
           {s.name} à vérifier · {s.readAt ? 'Dernier succès ' + dateLabel(s.readAt) : 'Aucune lecture datée'}
-        </p>
+        </StatusLabel>
       ))}
-      {result && d.proofs && <ResultDialog scope={props} pr={result} close={() => openResult(undefined)} />}
+      {result && readable && (
+        <ResultDialog
+          scope={props}
+          pr={{ repo: result.repo, number: result.number }}
+          review={!!result.review}
+          close={() => openResult(undefined)}
+        />
+      )}
+      {dialog === 'help' && <Help close={() => setDialog(undefined)} />}
+      {dialog === 'search' && (
+        <Palette board={board} loaded={loaded.current} go={reach} close={() => setDialog(undefined)} />
+      )}
+      {absent && (
+        <p role="status" className="mb-4">
+          Absent du dernier relevé
+        </p>
+      )}
       {decision && d.decisions && (
         <Decision
           key={decision}
@@ -227,33 +376,38 @@ export function Workspace(props: Props) {
       <section hidden={space !== 'feed'} aria-label="Fil">
         {d.dialogue && summary}
         {pending && !decision && (
-          <button className="inline" onClick={() => decide(pending)}>
+          <Button variant="outline" className="my-2" onClick={() => decide(pending)}>
             Vérifier l’envoi des réponses
-          </button>
+          </Button>
         )}
         <Feed
           decide={decide}
           {...props}
           active={space === 'feed'}
           discuss={discuss}
+          talk={() => go('talk')}
           context={context}
           retry={retry}
+          picked={picked}
+          pick={pick}
         />
         {d.dialogue && archive}
       </section>
       <section hidden={space !== 'talk'} aria-label="Avec Fleet">
-        <button className="inline" onClick={back}>
-          ←{' '}
-          {
+        {origin && (
+          <Button variant="ghost" className="my-2 -ml-2.5" onClick={back}>
+            ←{' '}
             {
-              feed: 'Retour au Fil',
-              fleet: 'Retour à la Flotte',
-              personal: 'Retour à Mes PR',
-              reviews: 'Retour aux Reviews',
-              talk: 'Retour à Avec Fleet',
-            }[origin]
-          }
-        </button>
+              {
+                feed: 'Retour au Fil',
+                fleet: 'Retour à la Flotte',
+                personal: 'Retour à Mes PR',
+                reviews: 'Retour aux Reviews',
+                talk: 'Retour à Avec Fleet',
+              }[origin]
+            }
+          </Button>
+        )}
         <h1>{(d.dialogue ? subject?.label : mission?.name) || subject?.label || 'Avec Fleet'}</h1>
         {d.decisions &&
           mission &&
@@ -263,21 +417,42 @@ export function Workspace(props: Props) {
                 q.actionable && q.id && (q.members ?? [q.id]).some((id) => mission.decisions.includes(id)),
             )
             .map((q) => (
-              <button key={q.id} className="inline" onClick={() => decide(q.id)}>
+              <Button
+                key={q.id}
+                variant="outline"
+                className="my-1 flex text-left wrap-anywhere"
+                onClick={() => decide(q.id)}
+              >
                 Répondre · {q.text}
-              </button>
+              </Button>
             ))}
         {d.planning && space === 'talk' && (
-          <Planning inspect={inspect} key={cleaned} scope={props} decide={d.decisions ? decide : undefined} />
+          // A mission conversation has one subject. The panel keeps what was typed for the way back.
+          <div hidden={!!subject}>
+            <Planning
+              inspect={inspect}
+              key={cleaned}
+              scope={props}
+              decide={d.decisions ? decide : undefined}
+              opened={plan}
+              asked={asked}
+            />
+          </div>
         )}
         {d.dialogue ? (
           space === 'talk' && (
             <Conversation
               inspect={inspect}
+              consult={consult}
               key={subject?.saved ?? subject?.id ?? 'global'}
               scope={props}
               subject={subject}
+              main={!planning || !!subject}
               open={(topic) => go('talk', topic)}
+              deferred={deferred}
+              settle={() => defer(false)}
+              around={around}
+              take={d.planning && !subject ? (ticket) => ask({ ticket }) : undefined}
               clearDecisions={() => {
                 props.drafts.clear();
                 clear((n) => n + 1);
@@ -285,26 +460,9 @@ export function Workspace(props: Props) {
             />
           )
         ) : (
-          <p>Lecture seule · Les messages ne sont pas encore disponibles.</p>
-        )}
-        {subject?.saved ? null : subject ? (
           <>
-            <h2>Contexte de la mission</h2>
-            <p>{mission?.fact ?? 'Mission hors du relevé actuel.'}</p>
-            {mission?.members.map((m) => (
-              <p key={m.id}>
-                {m.slug} · {m.note || m.fact}
-              </p>
-            ))}
-          </>
-        ) : (
-          <>
-            <h2>Missions</h2>
-            {d.missions.map((m) => (
-              <button data-item className="line" key={m.id} onClick={() => discuss(m.id, m.name)}>
-                {m.name}
-              </button>
-            ))}
+            <p>Lecture seule · Les messages ne sont pas encore disponibles.</p>
+            {around([])}
           </>
         )}
       </section>
@@ -312,76 +470,18 @@ export function Workspace(props: Props) {
         <Fleet board={board} discuss={discuss} />
       </section>
       <section hidden={space !== 'personal'} aria-label="Mes PR">
-        <Personal board={board} inspect={inspect} />
+        <Personal
+          {...props}
+          active={space === 'personal' && !result}
+          recent={recent}
+          setRecent={setRecent}
+          inspect={inspect}
+          consult={consult}
+        />
       </section>
       <section hidden={space !== 'reviews'} aria-label="Reviews">
-        <Reviews {...props} active={space === 'reviews'} />
+        <Reviews {...props} active={space === 'reviews'} loaded={loaded} />
       </section>
-      <dialog
-        ref={modal}
-        onCancel={() => setDialog(undefined)}
-        aria-label={dialog === 'help' ? 'Raccourcis' : 'Rechercher'}
-      >
-        <div className="subject">
-          <h1>{dialog === 'help' ? 'Raccourcis' : 'Rechercher'}</h1>
-          <button onClick={() => setDialog(undefined)}>Fermer</button>
-        </div>
-        {dialog === 'help' ? (
-          <div className="guide">
-            <p>1 Fil · 2 Avec Fleet · 3 Flotte · 4 Reviews · P Mes PR</p>
-            <p>J / K · Parcourir les sujets</p>
-            <p>Entrée · Ouvrir le détail</p>
-            <p>/ · En parler</p>
-            <p>Échap · Revenir</p>
-            <p>⌘ ou Ctrl K · Rechercher</p>
-          </div>
-        ) : (
-          dialog === 'search' && (
-            <>
-              <input
-                type="search"
-                value={query}
-                aria-label="Rechercher une mission"
-                placeholder="Projet, mission ou espace"
-                onChange={(e) => setQuery(e.currentTarget.value)}
-              />
-              {(Object.keys(spaces) as Space[])
-                .filter((s) => spaces[s].toLowerCase().includes(query.toLowerCase()))
-                .map((s) => (
-                  <button
-                    key={s}
-                    className="line"
-                    onClick={() => {
-                      setDialog(undefined);
-                      go(s);
-                    }}
-                  >
-                    {spaces[s]}
-                  </button>
-                ))}
-              {d.missions
-                .filter((m) =>
-                  [m.name, m.fact, ...m.members.map((t) => t.project)]
-                    .join(' ')
-                    .toLowerCase()
-                    .includes(query.toLowerCase()),
-                )
-                .map((m) => (
-                  <button
-                    className="line"
-                    key={m.id}
-                    onClick={() => {
-                      setDialog(undefined);
-                      discuss(m.id, m.name);
-                    }}
-                  >
-                    {m.name}
-                  </button>
-                ))}
-            </>
-          )
-        )}
-      </dialog>
     </div>
   );
 }

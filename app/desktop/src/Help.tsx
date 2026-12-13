@@ -1,0 +1,73 @@
+import { Dialog } from '#components/ui/dialog';
+import { Kbd } from '#components/ui/kbd';
+
+const groups: [string, [string[], string][]][] = [
+  [
+    'Espaces',
+    [
+      [['1'], 'Fil'],
+      [['2'], 'Avec Fleet'],
+      [['3'], 'Flotte'],
+      [['4'], 'Reviews'],
+      [['P'], 'Mes PR'],
+    ],
+  ],
+  [
+    'Lire',
+    [
+      [['J', 'K'], 'Sujet suivant, sujet précédent'],
+      [['Entrée'], 'Ouvrir le détail'],
+      [['Échap'], 'Fermer ou revenir'],
+      [['H'], 'Dans Mes PR, dernière heure seulement'],
+    ],
+  ],
+  [
+    'Agir',
+    [
+      [['/'], 'Parler du sujet à Fleet'],
+      [['Ctrl/⌘ Entrée'], 'Envoyer le message'],
+      [['Ctrl/⌘ K'], 'Rechercher'],
+      [['?'], 'Afficher cette aide'],
+    ],
+  ],
+  [
+    'Taille du texte',
+    [
+      [['Ctrl/⌘ +'], 'Agrandir'],
+      [['Ctrl/⌘ -'], 'Réduire'],
+      [['Ctrl/⌘ 0'], 'Revenir à 100 %'],
+    ],
+  ],
+];
+
+export function Help({ close }: { close: () => void }) {
+  return (
+    <Dialog
+      label="Raccourcis"
+      header={<h1 className="m-0 text-[0.9375rem]/5 font-semibold">Raccourcis</h1>}
+      close={close}
+      className="w-[min(94vw,40rem)]"
+    >
+      <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,15rem),1fr))] gap-x-8 gap-y-5">
+        {groups.map(([title, rows]) => (
+          <section key={title}>
+            <h2 className="m-0 mb-1 text-xs/5">{title}</h2>
+            <dl className="text-[0.8125rem]/5">
+              {rows.map(([keys, action]) => (
+                <div key={action} className="flex items-start justify-between gap-3 py-1">
+                  {/* Read before the action they trigger, shown after it. */}
+                  <dt className="order-last flex shrink-0 gap-1">
+                    {keys.map((key) => (
+                      <Kbd key={key}>{key}</Kbd>
+                    ))}
+                  </dt>
+                  <dd className="min-w-0">{action}</dd>
+                </div>
+              ))}
+            </dl>
+          </section>
+        ))}
+      </div>
+    </Dialog>
+  );
+}

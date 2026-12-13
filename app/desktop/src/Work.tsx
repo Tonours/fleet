@@ -1,91 +1,186 @@
-import { useLayoutEffect, useRef, useState } from 'react';
-import { invoke } from '@tauri-apps/api/core';
-import { dateLabel, failureOf, failures } from './board';
+import { Fragment, type ReactNode } from 'react';
+import { CopyButton } from '#components/copy-button';
+import { Disclosure } from '#components/disclosure';
+import { StatusLabel, type BadgeTone } from '#components/status-label';
+import { Button } from '#components/ui/button';
+import { Kbd } from '#components/ui/kbd';
+import { cn } from '#lib/utils';
+import { dateLabel } from './board';
+import type { ReviewResult } from './proofs';
+import { Requests } from './ExistingRequests';
+import { identity } from './requests';
 import {
   label,
-  type Attempt,
+  missionOf,
+  pullKey,
   type Discuss,
-  type HistoryPage,
+  type Member,
+  type Mission,
   type Reading,
   type Scope,
-  type Watch,
 } from './desktop';
+
+/** The second line of a row. */
+export const sentence = 'block text-[0.8125rem]/5 text-muted-foreground';
+
+const tones: Record<string, BadgeTone> = { blocked: 'warning', failed: 'destructive', error: 'destructive' };
+
+/** A state in words. Trouble alone takes a badge and its icon, so it stands out of the list. */
+function State({ value, children }: { value: string; children?: ReactNode }) {
+  const tone: BadgeTone | undefined = tones[value];
+  return (
+    <StatusLabel tone={tone} badge={!!tone} className={tone ? undefined : 'text-xs/5 text-muted-foreground'}>
+      {label(value)}
+      {children}
+    </StatusLabel>
+  );
+}
+
+type Row = { board: Reading; mission: Mission; member: Member; last: boolean; discuss: Discuss };
+function Agent({ board, mission, member, last, discuss }: Row) {
+  const thread = board.threads.items.find((t) => t.id === member.id);
+  const estimate = thread?.progress?.estimate;
+  return (
+    <Disclosure
+      data-anchor
+      data-target={'member:' + member.id}
+      item
+      className={last ? 'border-0' : undefined}
+      summary={
+        <>
+          <span className="flex flex-wrap items-baseline justify-between gap-x-5">
+            <strong>{member.pane?.agent || member.slug}</strong>
+            <State value={tones[member.state] ? member.state : member.stage}>
+              {estimate && (estimate.late ? ' · Estimation dépassée' : ' · ≈ ' + estimate.percent + ' %')}
+            </State>
+          </span>
+          <span className={sentence}>{member.note || member.fact}</span>
+        </>
+      }
+    >
+      <p>
+        {member.project} · {label(member.state)} · {label(member.stage)}
+        {member.wake && ' · ' + member.wake}
+      </p>
+      {member.activity?.at && (
+        <p>
+          {member.activity.tool} · {dateLabel(member.activity.at, board.at)}
+          {member.activity.stalled && ' · Sans activité récente'}
+        </p>
+      )}
+      {thread?.noteAt && <p>Dernière note · {dateLabel(thread.noteAt, board.at)}</p>}
+      {estimate && <p>Estimation fondée sur {thread.progress?.sample} tâches comparables.</p>}
+      {member.session && <Session id={member.session} harness={member.pane?.harness} />}
+      <Button data-action="discuss" variant="outline" onClick={() => discuss(mission.id, mission.name)}>
+        En parler
+      </Button>
+    </Disclosure>
+  );
+}
+
+function Session({ id, harness }: { id: string; harness?: string }) {
+  return (
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+      <p>
+        Session {id}
+        {harness && ' · ' + harness}
+      </p>
+      <CopyButton value={id} label="Copier l’ID" />
+    </div>
+  );
+}
+
+export const heading = 'mt-6 mb-1 text-[0.8125rem]/5 font-semibold text-foreground';
 
 export function Fleet({ board, discuss }: { board: Reading; discuss: Discuss }) {
   const { agents, missions, others, moreLive } = board.desktop;
-  const threads = new Map(board.threads.items.map((t) => [t.id, t]));
   return (
     <>
       <h1 data-anchor>Flotte</h1>
       {moreLive > 0 && <p data-anchor>{moreLive} sujets actifs ou tickets hors du relevé.</p>}
-      {missions.flatMap((m) =>
-        m.members.map((member) => {
-          const t = threads.get(member.id);
-          const estimate = t?.progress?.estimate;
-          return (
-            <details data-anchor key={member.id}>
-              <summary data-item>
-                <span className="subject">
-                  <strong>{member.pane?.agent || member.slug}</strong>
-                  <span>
-                    {label(member.stage)}
-                    {estimate &&
-                      (estimate.late ? ' · Estimation dépassée' : ' · ≈ ' + estimate.percent + ' %')}
-                  </span>
-                </span>
-                <span className="change">
-                  {m.name} · {member.note || member.fact}
-                </span>
-              </summary>
-              <p>
-                {member.project} · {label(member.state)}
-                {member.wake && ' · ' + member.wake}
-              </p>
-              {member.session && (
-                <p>
-                  Session {member.session} · {member.pane?.harness}
-                </p>
-              )}
-              {member.activity?.at && (
-                <p>
-                  {member.activity.tool} · {dateLabel(member.activity.at, board.at)}
-                  {member.activity.stalled && ' · Sans activité récente'}
-                </p>
-              )}
-              {t?.noteAt && <p>Dernière note · {dateLabel(t.noteAt, board.at)}</p>}
-              {estimate && <p>Estimation fondée sur {t.progress?.sample} tâches comparables.</p>}
-              <button className="inline" onClick={() => discuss(m.id, m.name)}>
+      {/* Every row stays a direct child of the space: scroll anchoring relies on it. */}
+      {missions.map((m) => (
+        <Fragment key={m.id}>
+          <div
+            data-anchor
+            data-mission={m.id}
+            className="flex flex-wrap items-baseline justify-between gap-x-4"
+          >
+            <h2 data-target={'mission:' + m.id} tabIndex={-1} className={heading}>
+              {m.name}
+            </h2>
+            {!m.members.length && (
+              <Button data-item data-action="discuss" variant="outline" onClick={() => discuss(m.id, m.name)}>
                 En parler
-              </button>
-            </details>
-          );
-        }),
+              </Button>
+            )}
+          </div>
+          {!m.members.length && <p data-anchor>{m.fact || 'Aucun agent sur cette mission.'}</p>}
+          {m.members.map((member, i) => (
+            <Agent
+              key={member.id}
+              board={board}
+              mission={m}
+              member={member}
+              last={i === m.members.length - 1}
+              discuss={discuss}
+            />
+          ))}
+        </Fragment>
+      ))}
+      {others.length > 0 && (
+        <h2 data-anchor className={heading}>
+          Sessions sans mission
+        </h2>
       )}
       {others.map((p) => (
-        <details data-anchor key={p.session}>
-          <summary data-item>
-            {p.name} · {label(p.state)}
-          </summary>
-          <p>Session {p.session}</p>
-        </details>
+        <Disclosure
+          data-anchor
+          item
+          key={p.session}
+          data-target={'session:' + p.session}
+          summary={
+            <span className="flex flex-wrap items-baseline justify-between gap-x-5">
+              <strong>{p.name}</strong>
+              <State value={p.state} />
+            </span>
+          }
+        >
+          <Session id={p.session} />
+        </Disclosure>
       ))}
-      <h2 data-anchor>
+      <h2 data-anchor className={heading}>
         {agents.length} agent{agents.length === 1 ? '' : 's'} dans le relevé
       </h2>
       {agents.map((a) => (
-        <details data-anchor key={JSON.stringify([a.project, a.name])}>
-          <summary data-item>
-            <span className="subject">
-              <strong>{a.name}</strong>
-              <span>{label(a.state)}</span>
-            </span>
-            {a.project}
-          </summary>
+        <Disclosure
+          data-anchor
+          item
+          key={JSON.stringify([a.project, a.name])}
+          data-target={'agent:' + JSON.stringify([a.project, a.name])}
+          summary={
+            <>
+              <span className="flex flex-wrap items-baseline justify-between gap-x-5">
+                <strong>{a.name}</strong>
+                <State value={a.state} />
+              </span>
+              <span className={sentence}>
+                {[a.project, missionOf(missions, a)?.name ?? 'Sans mission'].filter(Boolean).join(' · ')}
+              </span>
+            </>
+          }
+        >
           <p>{a.fact}</p>
-        </details>
+        </Disclosure>
       ))}
     </>
   );
+}
+
+/** When GitHub last answered. Fleet reads it again by itself, so there is nothing to retry here. */
+export function githubDate(board: Reading) {
+  const at = board.prs?.readAt ?? board.sources.find((s) => s.name.toLowerCase() === 'github')?.readAt;
+  return at ? 'Dernière lecture · ' + dateLabel(at, board.at) : 'Dernière lecture · date inconnue';
 }
 
 const actions: Record<string, string> = {
@@ -97,311 +192,102 @@ const actions: Record<string, string> = {
   progress: 'En cours',
 };
 
-export function Personal({ board, inspect }: { board: Reading; inspect?: import('./proofs').ReviewResult }) {
-  const [recent, setRecent] = useState(false);
+/** Moved in the last hour, or at an unknown date. */
+export function isRecent(pr: { updatedAt: string | null }, board: Reading) {
+  const age = Date.parse(board.at) - Date.parse(pr.updatedAt ?? '');
+  return !Number.isFinite(age) || age <= 3600000;
+}
+
+type PersonalProps = Scope & {
+  active: boolean;
+  /** Show only what moved in the last hour. */
+  recent: boolean;
+  setRecent: (recent: boolean) => void;
+  inspect?: ReviewResult;
+  /** Open the request of a pull request, whatever GitHub says. */
+  consult?: ReviewResult;
+};
+export function Personal({ active, recent, setRecent, inspect, consult, ...scope }: PersonalProps) {
+  const { board } = scope;
   const { prs } = board;
+  const groups = (prs?.groups ?? []).map((group) => ({
+    ...group,
+    items: group.items.filter((pr) => !recent || isRecent(pr, board)),
+  }));
+  // A row hidden by the filter leads nowhere: its request has to stay in the other list.
+  const listed = inspect ? groups.flatMap((group) => group.items) : [];
+  const requests = consult && (
+    <Requests scope={scope} active={active} listed={listed} consult={consult} />
+  );
   if (!prs)
     return (
       <>
         <h1>Mes PR</h1>
-        <p>Lecture GitHub indisponible.</p>
+        <StatusLabel as="p" tone="warning">
+          Lecture GitHub indisponible · {githubDate(board)}
+        </StatusLabel>
+        {requests}
       </>
     );
-  const now = Date.parse(board.at);
-  const groups = (prs.groups ?? []).map((group) => ({
-    ...group,
-    items: group.items.filter((pr) => {
-      const age = now - Date.parse(pr.updatedAt ?? '');
-      return !recent || !Number.isFinite(age) || age <= 3600000;
-    }),
-  }));
   return (
     <>
-      <div data-anchor className="subject">
+      <div data-anchor className="flex flex-wrap items-center justify-between gap-x-5">
         <h1>Mes PR</h1>
-        <label>
-          <input type="checkbox" checked={recent} onChange={(e) => setRecent(e.currentTarget.checked)} />{' '}
+        <label className="flex cursor-pointer items-center gap-1.5 text-[0.8125rem] text-muted-foreground">
+          <input
+            type="checkbox"
+            className="m-0 accent-foreground"
+            aria-keyshortcuts="H"
+            checked={recent}
+            onChange={(e) => setRecent(e.currentTarget.checked)}
+          />
           Dernière heure
+          <Kbd aria-hidden>H</Kbd>
         </label>
       </div>
       <p data-anchor>
         {prs.read} PR lues sur {prs.total}
         {prs.readAt && ' · ' + dateLabel(prs.readAt, board.at)}
       </p>
+      {requests}
       {!groups.some((g) => g.items.length) && <p>Aucune PR dans cette sélection.</p>}
       {groups
         .filter((g) => g.items.length)
         .map((g) => (
           <section key={g.key} data-anchor>
-            <h2>{actions[g.key] || g.key}</h2>
+            <h2 className={heading}>{actions[g.key] || g.key}</h2>
             {g.items.map((pr) => (
-              <details key={pr.repo + '#' + pr.number}>
-                <summary data-item>
-                  <span className="subject">
-                    <strong>
-                      {pr.repo} #{pr.number}
-                    </strong>
-                    <time>{pr.updatedAt ? dateLabel(pr.updatedAt, board.at) : 'Date inconnue'}</time>
-                  </span>
-                  {pr.title}
-                </summary>
-                <p>
-                  {pr.fact}
-                  {pr.forYou && ' · Pour toi'}
-                </p>
-                {pr.head && <p>Révision {pr.head}</p>}
+              <Disclosure
+                item
+                key={pr.repo + '#' + pr.number}
+                data-target={pullKey('personal', pr)}
+                data-pull={identity(pr)}
+                summary={
+                  <>
+                    <span className="flex flex-wrap items-baseline justify-between gap-x-5">
+                      <strong>{pr.title}</strong>
+                      <time>{pr.updatedAt ? dateLabel(pr.updatedAt, board.at) : 'Date inconnue'}</time>
+                    </span>
+                    <span className={cn(sentence, 'flex flex-wrap gap-x-3')}>
+                      <span>
+                        {pr.repo} #{pr.number}
+                      </span>
+                      <span>{pr.fact}</span>
+                      {pr.forYou && <StatusLabel badge>Pour toi</StatusLabel>}
+                    </span>
+                  </>
+                }
+              >
+                <p>Révision {pr.head ?? 'inconnue'}</p>
                 {inspect && (
-                  <button
-                    className="result-link"
-                    onClick={() => inspect({ repo: pr.repo, number: pr.number })}
-                  >
+                  <Button variant="outline" onClick={() => inspect({ repo: pr.repo, number: pr.number })}>
                     Voir le résultat
-                  </button>
+                  </Button>
                 )}
-              </details>
+              </Disclosure>
             ))}
           </section>
         ))}
-    </>
-  );
-}
-
-interface ReviewGroup {
-  title: string;
-  requested?: string;
-  runs: Attempt[];
-  observations: Watch[];
-}
-
-function grouped(board: Reading, history: Attempt[]) {
-  const groups = new Map<string, ReviewGroup>();
-  function get(row: { repo: string; number: number }) {
-    const key = row.repo.toLowerCase() + '#' + row.number;
-    if (!groups.has(key))
-      groups.set(key, { title: row.repo + ' #' + row.number, runs: [], observations: [] });
-    return groups.get(key)!;
-  }
-  for (const w of board.desktop.watch) get(w).observations.push(w);
-  const unique = new Map<string, Attempt>();
-  for (const a of [...history, ...board.desktop.history.items]) unique.set(a.id, a);
-  for (const a of [...unique.values()].sort((a, b) => b.at.localeCompare(a.at) || b.id.localeCompare(a.id)))
-    get(a).runs.push(a);
-  for (const pr of board.prs?.requests ?? []) get(pr).requested = pr.title ?? 'Review demandée';
-  return [...groups.values()];
-}
-
-const verdicts: Record<string, string> = {
-  'changes-requested': 'Modifications demandées',
-  commented: 'Commentaire',
-  inconclusive: 'Sans conclusion',
-  failed: 'Échec',
-  approve: 'Favorable',
-  comment: 'Commentaire',
-  'request-changes': 'Modifications demandées',
-};
-
-function Outcome({ run, latest }: { run: Attempt; latest?: string }) {
-  const local = run.attempts !== null;
-  const evidence = run.approved
-    ? 'Approbation GitHub confirmée'
-    : run.verifying
-      ? 'Vérification en cours'
-      : run.verdict
-        ? (local ? 'Avis local · ' : 'Avis rapporté · ') + (verdicts[run.verdict] || run.verdict)
-        : 'Aucune approbation confirmée';
-  return (
-    <div className="outcome">
-      <strong>
-        {run.head}
-        {latest && run.head !== latest && ' · Ancienne révision'}
-      </strong>
-      <time> · {dateLabel(run.at)}</time>
-      <p>
-        {evidence}
-        {run.state && ' · ' + label(run.state)}
-      </p>
-      {local && (
-        <p>
-          {run.attempts} tentative{run.attempts === 1 ? '' : 's'} · Dernière note uniquement
-          {run.note && ' · ' + run.note}
-        </p>
-      )}
-      {!local && (
-        <p>
-          {run.delivery === null
-            ? 'Aucune publication Slack prévue'
-            : (run.posted ? 'Message Slack publié' : 'Publication Slack non confirmée') +
-              (run.delivery === 'unavailable'
-                ? ' · Réactions indisponibles'
-                : run.delivery === 'done'
-                  ? ' · Réactions livrées'
-                  : ' · Réactions en attente')}
-        </p>
-      )}
-    </div>
-  );
-}
-
-function Review({ group, at, partial }: { group: ReviewGroup; at: string; partial: boolean }) {
-  const heads = [
-    ...group.observations.map((w) => ({ head: w.seenSha, at: w.seenAt })),
-    ...group.runs.map((r) => ({ head: r.head, at: r.at })),
-  ]
-    .filter((x) => x.head && x.at)
-    .sort((a, b) => b.at!.localeCompare(a.at!));
-  const latest = heads[0];
-  // A watcher's transition time cannot establish the order of pushes.
-  const candidates = new Set<string>();
-  for (const h of heads) if (h.at === latest.at && h.head) candidates.add(h.head);
-  for (const watch of group.observations) {
-    if (watch.sha) candidates.add(watch.sha);
-    if (!watch.seenAt && watch.seenSha) candidates.add(watch.seenSha);
-  }
-  const current = group.runs.filter((r) => candidates.has(r.head));
-  const short = (sha: string) =>
-    [...candidates].some((other) => other !== sha && other.slice(0, 9) === sha.slice(0, 9))
-      ? sha
-      : sha.slice(0, 9);
-  const revisions = [...candidates].map(
-    (sha) =>
-      short(sha) + (current.some((r) => r.head === sha && r.approved) ? ' · Approuvée sur GitHub' : ''),
-  );
-  return (
-    <details data-anchor>
-      <summary data-item>
-        <span className="subject">
-          <strong>{group.title}</strong>
-          {latest && <time>{dateLabel(latest.at!, at)}</time>}
-        </span>
-        <span className="change">
-          {revisions.length > 1
-            ? 'Ordre inconnu · ' + revisions.join(' / ')
-            : revisions.length
-              ? 'Révision observée · ' + revisions[0]
-              : 'Révision inconnue'}
-          {partial && ' · Historique partiel'}
-          {group.runs.some((r) => r.delivery === 'unavailable') && ' · Incident Slack'}
-        </span>
-      </summary>
-      {group.requested && <p>{group.requested}</p>}
-      {group.observations.map((w, i) => (
-        <p key={i}>
-          Observation · {label(w.state)} · {w.sha || 'Révision inconnue'}
-        </p>
-      ))}
-      {current.map((r) => (
-        <Outcome key={r.id} run={r} />
-      ))}
-      {group.runs.length > current.length && (
-        <details>
-          <summary data-item>Essais précédents</summary>
-          {group.runs
-            .filter((r) => !candidates.has(r.head))
-            .map((run) => (
-              <Outcome key={run.id} run={run} latest={latest?.head ?? undefined} />
-            ))}
-        </details>
-      )}
-    </details>
-  );
-}
-
-export function Reviews({
-  board,
-  target,
-  disabled,
-  stop,
-  retry,
-  active,
-}: Scope & { retry: () => void; active: boolean }) {
-  const d = board.desktop;
-  const [pages, setPages] = useState<HistoryPage[]>([]);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
-  const pending = useRef(false);
-  const live = useRef(true);
-  const rotation = useRef(0);
-  const boundary = d.history.next;
-  const key = JSON.stringify(boundary);
-  const previous = useRef(key);
-  // Never stitch pages to a different continuation, even on a large burst.
-  const archive = previous.current === key ? pages : [];
-  const next = (archive.at(-1) ?? d.history).next;
-  const requests = board.prs?.requests;
-  const groups = grouped(
-    board,
-    archive.flatMap((page) => page.items),
-  );
-  useLayoutEffect(() => {
-    live.current = true;
-    return () => {
-      live.current = false;
-    };
-  }, []);
-  async function load(index: number) {
-    const before = index === 0 ? boundary : archive[index - 1]?.next;
-    if (pending.current || disabled || !before) return;
-    pending.current = true;
-    setBusy(true);
-    try {
-      const page = await invoke<HistoryPage>('reviews', { target, before });
-      if (!live.current || previous.current !== key) return;
-      if (page.reset || page.epoch !== d.history.epoch) {
-        setPages([]);
-        setError('Historique modifié. Actualise le relevé.');
-        retry();
-        return;
-      }
-      const rest =
-        JSON.stringify(page.next) === JSON.stringify(archive[index]?.next) ? archive.slice(index + 1) : [];
-      setPages([...archive.slice(0, index), page, ...rest]);
-      setError('');
-    } catch (reason) {
-      if (!live.current) return;
-      const failure = failureOf(reason);
-      if (failure === 'refused') stop(failure);
-      else if (failure === 'incompatible') retry();
-      else setError(failures[failure]);
-    } finally {
-      setBusy(false);
-      pending.current = false;
-    }
-  }
-  useLayoutEffect(() => {
-    if (previous.current !== key) {
-      previous.current = key;
-      setPages([]);
-      if (pages.length) setError('Historique actualisé · Rouvre les anciens essais.');
-    } else if (active && pages.length && !pending.current && !disabled) {
-      // Bound background traffic to one visible archive page per snapshot.
-      void load(rotation.current++ % pages.length);
-    }
-  }, [d.history, active]);
-  return (
-    <>
-      <h1 data-anchor>Reviews</h1>
-      <p data-anchor>
-        {!requests
-          ? 'Demandes GitHub indisponibles'
-          : requests.length >= 50
-            ? '50+ demandes · liste limitée aux 50 plus anciennes'
-            : requests.length +
-              (requests.length === 1 ? ' demande' : ' demandes') +
-              ' parmi les 50 plus anciennes'}
-      </p>
-      {d.watchError && <p data-anchor>Observations indisponibles.</p>}
-      {d.watchMore > 0 && <p data-anchor>{d.watchMore} observations hors du relevé.</p>}
-      {d.requestsMore > 0 && <p data-anchor>{d.requestsMore} demandes hors du tableau de bord.</p>}
-      <h2 data-anchor>{d.history.total} enregistrements conservés</h2>
-      {groups.map((g) => (
-        <Review key={g.title.toLowerCase()} group={g} at={board.at} partial={!!next} />
-      ))}
-      {error && <p role="status">{error}</p>}
-      {next && (
-        <button className="inline" aria-disabled={disabled || busy} onClick={() => void load(archive.length)}>
-          Anciens essais
-        </button>
-      )}
     </>
   );
 }

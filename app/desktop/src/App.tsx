@@ -1,4 +1,8 @@
-import { useMemo } from 'react';
+import { RefreshCw } from 'lucide-react';
+import { useMemo, useState } from 'react';
+import { StatusLabel } from '#components/status-label';
+import { Button } from '#components/ui/button';
+import { NativeSelect } from '#components/ui/native-select';
 import type { Draft } from './decisions';
 import { Workspace } from './Workspace';
 import logo from '../src-tauri/icons/icon.png';
@@ -30,12 +34,16 @@ function Board({ board, disconnected }: { board: Snapshot; disconnected: boolean
   const reviews = board.prs?.requests?.length;
   return (
     <>
-      {stale.length > 0 && <p className="warning">{`Données à actualiser · ${stale.join(', ')}`}</p>}
+      {stale.length > 0 && (
+        <StatusLabel as="p" tone="warning" className="mb-5">
+          {`Données à actualiser · ${stale.join(', ')}`}
+        </StatusLabel>
+      )}
       {priority ? (
-        <section className="priority">
-          <p>
-            <i />À examiner · {priority.label}
-          </p>
+        <section>
+          <StatusLabel as="p" tone="attention">
+            À examiner · {priority.label}
+          </StatusLabel>
           <h1>{priority.text}</h1>
           {attention > 1 && (
             <p>
@@ -47,25 +55,27 @@ function Board({ board, disconnected }: { board: Snapshot; disconnected: boolean
         <h1>{stale.length || disconnected ? 'Dernier état connu' : 'Aucune décision en attente'}</h1>
       )}
 
-      <dl>
-        <div>
-          <dt>Mes PR</dt>
-          <dd>{board.prs?.total ?? 'Indisponible'}</dd>
+      <dl className="mt-5 flex flex-wrap gap-x-6.5 gap-y-1.5 border-b border-border pb-6 text-[0.8125rem]">
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+          <dt className="text-muted-foreground">Mes PR</dt>
+          <dd className="font-semibold">{board.prs?.total ?? 'Indisponible'}</dd>
         </div>
-        <div>
-          <dt>Reviews demandées</dt>
-          <dd>
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+          <dt className="text-muted-foreground">Reviews demandées</dt>
+          <dd className="font-semibold">
             {reviews === undefined ? (
               'Indisponible'
             ) : reviews >= 50 ? (
               <>
                 {`${reviews}+ `}
-                <span>· liste limitée aux 50 plus anciennes</span>
+                <span className="font-normal text-muted-foreground">
+                  · liste limitée aux 50 plus anciennes
+                </span>
               </>
             ) : (
               <>
                 {`${reviews} `}
-                <span>parmi les 50 plus anciennes</span>
+                <span className="font-normal text-muted-foreground">parmi les 50 plus anciennes</span>
               </>
             )}
           </dd>
@@ -77,10 +87,11 @@ function Board({ board, disconnected }: { board: Snapshot; disconnected: boolean
 
       <h2>Dernières nouvelles</h2>
       {threads.map((thread) => (
-        <article key={thread.id}>
-          <div className="subject">
+        <article key={thread.id} className="mb-6.5">
+          <div className="mb-1 flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
             <h3>
-              {thread.project} <span>/</span> {thread.slug}
+              {thread.project} <span className="mx-0.5 font-normal text-muted-foreground">/</span>{' '}
+              {thread.slug}
             </h3>
             <time dateTime={thread.date}>{dateLabel(thread.date, board.at)}</time>
           </div>
@@ -93,44 +104,53 @@ function Board({ board, disconnected }: { board: Snapshot; disconnected: boolean
   );
 }
 
+const names: Record<Target, string> = { local: 'Ce poste', 'macbook-work': 'macbook-work' };
+
 export default function App() {
   const { board, target, setTarget, loading, error, retry, feed, context, generation, stop, denyPrivate } =
     useSnapshot();
+  const [space, announce] = useState<string>();
   // Rebuilding the feed for a cursor reset must not throw away quota drafts.
   const drafts = useMemo(() => new Map<string, Draft>(), [target, board?.desktop?.feed.cursor.epoch]);
   return (
     <>
-      <header>
-        <div className="brand">
-          <img src={logo} alt="" width="22" height="22" /> Fleet
+      <header className="@container flex flex-wrap items-center gap-x-2 border-b border-border px-[clamp(0.625rem,2.5vw,1.375rem)]">
+        <div className="mr-auto flex shrink-0 items-center gap-2 text-sm font-semibold tracking-tight">
+          <img src={logo} alt="" width="20" height="20" className="rounded-md" />
+          <span className="sr-only @min-[18rem]:not-sr-only">Fleet</span>
         </div>
-        <div id="spaces" />
-        <div className="connection">
-          <select
+        <div id="spaces" className="contents" />
+        <div className="flex items-center gap-1 py-2">
+          <NativeSelect
+            className="w-auto max-w-[65vw] @min-[15rem]:max-w-[30vw]"
             aria-label="Source Fleet"
             value={target}
             onChange={(event) => setTarget(event.currentTarget.value as Target)}
           >
-            <option value="local">Ce poste</option>
-            <option value="macbook-work">macbook-work</option>
-          </select>
-          <button aria-label="Actualiser" title="Actualiser" aria-disabled={loading} onClick={retry}>
-            <svg
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.7"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              aria-hidden="true"
-            >
-              <path d="M20 5v6h-6M20 11a8 8 0 1 0-1.6 6" />
-            </svg>
-          </button>
+            {(Object.keys(names) as Target[]).map((id) => (
+              <option key={id} value={id}>
+                {names[id]}
+              </option>
+            ))}
+          </NativeSelect>
+          <Button
+            variant="ghost"
+            size="icon"
+            aria-label="Actualiser"
+            title="Actualiser"
+            aria-disabled={loading}
+            onClick={retry}
+          >
+            <RefreshCw className="size-4" />
+          </Button>
         </div>
       </header>
-      <div className="status">
-        <span role="status" className={error || board?.paused ? 'warning' : undefined}>
+      {/* It never scrolls. It reserves the gutter of the scroller below so both share their edges. */}
+      <div
+        data-part="status"
+        className="column flex shrink-0 flex-wrap items-center justify-between gap-1 overflow-hidden pt-3 pb-1 text-xs text-muted-foreground tabular-nums [scrollbar-gutter:stable] [scrollbar-width:thin]"
+      >
+        <StatusLabel role="status" tone={error || board?.paused ? 'warning' : undefined}>
           {error
             ? failures[error]
             : board?.paused
@@ -140,15 +160,21 @@ export default function App() {
                   ? 'Connecté'
                   : 'Lecture seule'
                 : 'Connexion…'}
-        </span>
+        </StatusLabel>
+        {board && error && <span>Nouvel essai automatique</span>}
         {board && !board.desktop && <span>Aperçu limité</span>}
         {board && (
           <time
             dateTime={board.at}
-          >{`${error ? 'Dernière lecture' : 'Relevé du'} ${dateLabel(board.at)}`}</time>
+          >{`${error ? 'Dernière lecture' : 'Relevé'} · ${dateLabel(board.at)}`}</time>
         )}
       </div>
-      <main ref={feed} tabIndex={0} aria-label="Activité Fleet">
+      <main
+        ref={feed}
+        tabIndex={0}
+        aria-label={board?.desktop && space ? 'Fleet · ' + space : 'Activité Fleet'}
+        className="column min-h-0 flex-1 has-[[data-part=newer]]:scroll-pt-14 has-[[data-part=composer]]:scroll-pb-44 has-[[data-part=composer]]:pb-0 overflow-y-auto pt-2.5 pb-11 wrap-anywhere focus-visible:outline-1 focus-visible:-outline-offset-1 [overflow-anchor:none] [scrollbar-color:var(--border)_transparent] [scrollbar-gutter:stable] [scrollbar-width:thin]"
+      >
         {board?.desktop ? (
           <Workspace
             drafts={drafts}
@@ -157,6 +183,7 @@ export default function App() {
             target={target}
             disabled={!!error}
             main={feed}
+            announce={announce}
             context={context}
             stop={stop}
             denyPrivate={denyPrivate}
@@ -165,15 +192,20 @@ export default function App() {
         ) : board ? (
           <Board board={board} disconnected={!!error} />
         ) : (
-          error && (
-            <section className="empty">
-              <h1>{target === 'local' ? 'Ce poste' : 'macbook-work'}</h1>
-              <p>{guidance(error, target)}</p>
-              <button aria-disabled={loading} onClick={retry}>
-                Réessayer
-              </button>
-            </section>
-          )
+          <section data-part="empty" className="mt-12 max-w-[46ch]">
+            <h1>{error ? failures[error] : `Connexion à ${names[target]}…`}</h1>
+            {error ? (
+              <>
+                <p>Source · {names[target]}</p>
+                <p className="mt-2">{guidance(error, target)}</p>
+                <Button variant="default" className="mt-4.5" aria-disabled={loading} onClick={retry}>
+                  Réessayer
+                </Button>
+              </>
+            ) : (
+              <p>Si l’attente dure, choisis une autre source dans le menu.</p>
+            )}
+          </section>
         )}
       </main>
     </>

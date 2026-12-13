@@ -1,0 +1,471 @@
+import { expect, type Locator, type Page } from '@playwright/test';
+import { readFile } from 'node:fs/promises';
+import { dialogue, scenario, type Query } from './scenario';
+import type { Reading } from '../src/desktop';
+
+type Rpc = (name: string, query: Query) => unknown;
+
+export const talk = (page: Page) => page.getByRole('region', { name: 'Avec Fleet' });
+
+export function seedMessages(chat: ReturnType<typeof dialogue>, count: number) {
+  for (let i = 0; i < count; i++)
+    chat.handle({
+      message: {
+        message: 'Tour ' + i,
+        conversation: 'global',
+        epoch: 'test',
+        operation: 'op' + i,
+        previous: i,
+      },
+    });
+}
+
+export async function open(
+  page: Page,
+  adjust?: (board: Reading) => void,
+  privateApi = false,
+  decisions = false,
+) {
+  const chat = dialogue();
+  const demo = scenario();
+  const options = { failPage: false, legacy: false, refuse: false };
+  const delayed = new Map<string, () => Promise<unknown>>();
+  function holdRequest(method: string) {
+    let resolve!: (reason: unknown) => void;
+    const promise = new Promise<unknown>((done) => {
+      resolve = done;
+    });
+    let calls = 0;
+    delayed.set(method, () => {
+      calls++;
+      return promise;
+    });
+    return {
+      waiting: () => calls > 0,
+      calls: () => calls,
+      release: (reason: unknown = 'refused') => {
+        delayed.delete(method);
+        resolve(reason);
+      },
+    };
+  }
+  const rpc: Rpc = (method, query) => {
+    const key = method === 'exchange' ? Object.keys((query as { request: object }).request)[0] : method;
+    const hold = delayed.get(key);
+    if (hold) return hold();
+    if (demo.state.offline) return 'offline';
+    if (method === 'exchange' && privateApi && options.refuse) return 'refused';
+    if (method === 'exchange' && privateApi)
+      return chat.handle((query as { request: Parameters<typeof chat.handle>[0] }).request);
+    if (method === 'reviews') return demo.reviews();
+    if (method === 'feed' && options.legacy) return 'incompatible';
+    if (method === 'feed')
+      return options.refuse ? 'refused' : options.failPage ? 'timeout' : demo.page(query);
+    if (method !== 'snapshot') throw new Error(method);
+    const board = demo.snapshot(query);
+    board.desktop.dialogue = privateApi;
+    if (decisions) chat.decisions.adapt(board);
+    adjust?.(board);
+    return options.legacy ? { ...board, desktop: null } : board;
+  };
+  // Use a secure origin for the same Web Crypto image checks as the native client.
+  await page.route('https://fleet.test/**', async (route) => {
+    const path = new URL(route.request().url()).pathname;
+    const asset = path === '/' ? '/index.html' : path;
+    const contentType = asset.endsWith('.js')
+      ? 'text/javascript'
+      : asset.endsWith('.css')
+        ? 'text/css'
+        : 'text/html';
+    await route.fulfill({ contentType, body: await readFile('dist' + asset) });
+  });
+  await page.exposeFunction('rpc', rpc);
+  await page.addInitScript(() => {
+    const native = window as Window & typeof globalThis & { rpc: Rpc; __TAURI_INTERNALS__: { invoke: Rpc } };
+    native.__TAURI_INTERNALS__ = {
+      async invoke(name, query) {
+        const result = await native.rpc(name, query);
+        if (typeof result === 'string') throw result;
+        return result;
+      },
+    };
+  });
+  await page.goto('https://fleet.test');
+  await expect(page.getByRole('navigation')).toBeVisible();
+  const refresh = async () => {
+    const button = page.getByRole('button', { name: 'Actualiser' });
+    await button.click();
+    await expect(button).toHaveAttribute('aria-disabled', 'false');
+  };
+  return { ...demo, refresh, options, chat, holdRequest };
+}
+
+export async function draftChoices(page: Page) {
+  const dialog = page.getByRole('dialog', { name: 'Décision' });
+  await page
+    .locator('[data-part=priority]')
+    .getByRole('button', { name: /Répondre/ })
+    .click();
+  await expect(dialog.getByText('Exporter sans permission · 1/3')).toBeVisible();
+  await expect(dialog.getByRole('radio', { checked: true })).toHaveCount(0);
+  await expect(dialog.getByRole('button', { name: 'Continuer' })).toBeDisabled();
+  await dialog.getByText('Comparer les options').click();
+  await expect(dialog.getByText(/reste visible/)).toBeVisible();
+  await dialog.getByRole('radio', { name: /Griser/ }).check();
+  await dialog.getByRole('textbox').fill('Même présentation');
+  await dialog.getByRole('button', { name: 'Continuer' }).click();
+  await dialog.getByRole('textbox').fill('Infobulle');
+  await dialog.getByRole('button', { name: 'Continuer' }).click();
+  return dialog;
+}
+
+export async function reviewChoices(page: Page) {
+  const d = await draftChoices(page);
+  await d.getByRole('checkbox', { name: 'Contacts' }).check();
+  await d.getByRole('checkbox', { name: 'Dossiers' }).check();
+  await d.getByText('Relire', { exact: true }).click();
+  await expect(d.getByText('Relis tes réponses')).toBeVisible();
+  return d;
+}
+
+export async function result(page: Page) {
+  const rig = await open(page, undefined, true, true);
+  await page.keyboard.press('p');
+  await page.getByText('Affiner les droits').click();
+  const entry = page.getByRole('button', { name: 'Voir le résultat' });
+  await entry.focus();
+  await page.keyboard.press('Enter');
+  const dialog = page.getByRole('dialog', { name: 'Résultat de la PR' });
+  await expect(dialog.getByText('Exporter un contact sans permission')).toBeVisible();
+  return { ...rig, dialog, entry, peer: rig.chat.proofs };
+}
+
+export async function invitation(page: Page) {
+  const rig = await result(page);
+  const { dialog } = rig;
+  const panel = dialog.getByRole('region', { name: 'Première demande de review' });
+  await dialog.getByText('Demander une review').click();
+  await panel.getByLabel('Destinataire Slack').selectOption('dm:lea');
+  await panel.getByLabel('Message de review').fill('Peux-tu vérifier les droits ?');
+  await panel.getByText('Relire la demande').click();
+  await expect(panel.getByText('Message privé à Léa Martin')).toBeVisible();
+  return { ...rig, panel, send: panel.getByText('Confirmer l’envoi dans Slack') };
+}
+
+/** Answer yes to the open question. `name` is the label of its button. */
+export const confirm = (page: Page, name: string) =>
+  page.getByRole('alertdialog').getByRole('button', { name, exact: true }).click();
+
+/**
+ * The second press of a double click, on the button that has just taken the place
+ * of the first one. The browser counts it as such, whatever it lands on.
+ */
+export async function secondClick(page: Page, button: Locator) {
+  const box = (await button.boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down({ clickCount: 2 });
+  await page.mouse.up({ clickCount: 2 });
+  await page.waitForTimeout(200);
+}
+
+/** Every request sent to the private daemon methods, in order. */
+export function journal(chat: ReturnType<typeof dialogue>) {
+  const calls: Parameters<typeof chat.handle>[0][] = [];
+  const original = chat.handle;
+  chat.handle = (q) => {
+    calls.push(q);
+    return original(q);
+  };
+  return calls;
+}
+
+type Visit = (name: string, main?: string | null) => Promise<void>;
+
+/**
+ * Walk the spaces and dialog steps. `main` names the one filled action expected
+ * there, `null` means none, and no value means the caller decides.
+ */
+export async function tour(page: Page, visit: Visit) {
+  const rig = await open(page, undefined, true, true);
+  const dialog = page.getByRole('dialog');
+  const box = page.getByRole('region', { name: 'Missions Linear' });
+  await expect(page.locator('[data-part=return]')).toBeVisible();
+  await visit('Fil', 'Répondre · 3 questions');
+  for (const [key, name] of [
+    ['3', 'Flotte'],
+    ['p', 'Mes PR'],
+    ['4', 'Reviews'],
+  ]) {
+    await page.keyboard.press(key);
+    await visit(name, null);
+  }
+  for (const key of ['?', 'Control+k']) {
+    await page.keyboard.press(key);
+    await visit(key === '?' ? 'Aide' : 'Recherche', null);
+    await page.keyboard.press('Escape');
+  }
+
+  await page.keyboard.press('2');
+  await expect(page.getByRole('textbox', { name: 'Message à Fleet' })).toBeEditable();
+  await visit('Avec Fleet', 'Envoyer');
+  await page.getByText('Ce que je suis pour toi').click();
+  await visit('Veilles', 'Envoyer');
+  await box.getByText('Confier ou retrouver une mission').click();
+  await expect(box.getByText('Lecture en cours…')).toHaveCount(0);
+  await visit('Missions · liste', 'Retrouver le ticket');
+  await box.getByText('Partir d’une idée').click();
+  for (const name of ['Titre', 'Problème', 'Critères de réussite', 'Périmètre'])
+    await box.getByLabel(name).fill(name);
+  await visit('Missions · idée', 'Relire le ticket');
+  await box.getByText('Relire le ticket').click();
+  await visit('Missions · aperçu', 'Créer le ticket');
+  await box.getByText('Annuler').click();
+  await box.getByText('Toutes les missions').click();
+  await box.getByLabel('Lien ou identifiant Linear').fill('ENG-42');
+  await box.getByText('Retrouver le ticket').click();
+  await visit('Missions · autorisation', 'Autoriser la prise en charge Linear');
+  await box.getByText('Autoriser la prise en charge Linear').click();
+  await expect(box.getByText('Préparer le plan')).toBeVisible();
+  await visit('Missions · plan absent', 'Préparer le plan');
+  await box.getByText('Préparer le plan').click();
+  await expect(box.getByText('Valider le plan · version 1')).toBeVisible();
+  await visit('Missions · plan prêt', 'Valider le plan · version 1');
+  await box.getByText('Modifier').click();
+  await visit('Missions · modification', 'Demander une nouvelle version');
+  await box.getByText('Annuler').click();
+  await box.getByText('Valider le plan · version 1').click();
+  await expect(box.getByText('Activité des agents')).toBeVisible();
+  await visit('Missions · en cours', null);
+  await box.getByText('Fermer les missions').click();
+
+  await page.keyboard.press('1');
+  await page.locator('[data-part=priority] [data-action=decide]').click();
+  await expect(dialog.getByText(/1\/3/)).toBeVisible();
+  await visit('Décision · étape', 'Continuer');
+  await dialog.getByRole('radio').first().check();
+  await visit('Décision · option choisie', 'Continuer');
+  await dialog.getByText('Continuer').click();
+  await dialog.getByRole('textbox').fill('Infobulle');
+  await dialog.getByText('Continuer').click();
+  await dialog.getByRole('checkbox').first().check();
+  await visit('Décision · dernière étape', 'Relire');
+  await dialog.getByText('Relire', { exact: true }).click();
+  await visit('Décision · relecture', 'Envoyer les 3 réponses');
+  rig.chat.decisions.flags.change = 'replace';
+  await dialog.getByText('Envoyer les 3 réponses').click();
+  await expect(dialog.getByText('Ouvrir la version actuelle')).toBeVisible();
+  await visit('Décision · conflit', 'Ouvrir la version actuelle');
+  rig.chat.decisions.flags.change = 'none';
+  await dialog.getByText('Fermer').click();
+  await rig.refresh();
+  await page.locator('[data-part=priority] [data-action=decide]').click();
+  await dialog.getByText('Envoyer les 3 réponses').click();
+  await expect(dialog.getByText('Réponses enregistrées')).toBeVisible();
+  await visit('Décision · reçu', 'Décision suivante');
+  await dialog.getByText('Fermer').click();
+
+  await page.keyboard.press('p');
+  await page.getByText('Affiner les droits').click();
+  await visit('Mes PR · détail', null);
+  await page.getByRole('button', { name: 'Voir le résultat' }).click();
+  await expect(dialog.getByText('Exporter un contact sans permission')).toBeVisible();
+  await visit('Résultat', 'Préparer la section Vérifications');
+  await dialog.getByText('Compléter', { exact: true }).click();
+  await visit('Résultat · observation', 'Enregistrer mon observation');
+  await dialog.getByText('Plus tard').click();
+  await dialog.getByText('Demander une correction').click();
+  await visit('Résultat · correction', 'Envoyer à l’agent');
+  await dialog.getByText('Plus tard').click();
+  await dialog.getByText('Voir les captures').click();
+  await dialog.getByText('Préparer le partage des captures').click();
+  await visit('Résultat · partage', 'Partager ces deux captures');
+  await dialog.getByText('Retour').click();
+  await dialog.getByText('Préparer la section Vérifications').click();
+  await visit('Résultat · publication', 'Publier sur la PR');
+  rig.chat.proofs.flags.verified = true;
+  await dialog.getByText('Publier sur la PR').click();
+  await expect(dialog.getByRole('status')).toContainText('Publication confirmée');
+  await visit('Résultat · publié', 'Demander une review');
+  await dialog.getByText('Demander une review').click();
+  await dialog.getByLabel('Destinataire Slack').selectOption('dm:lea');
+  await visit('Review · formulaire', 'Relire la demande');
+  await dialog.getByText('Relire la demande').click();
+  await visit('Review · relecture', 'Confirmer l’envoi dans Slack');
+  await dialog.getByText('Confirmer l’envoi dans Slack').click();
+  await visit('Review · confirmation', 'Envoyer la demande');
+  await confirm(page, 'Envoyer la demande');
+  await expect(dialog.getByText('Retirer le suivi')).toBeVisible();
+  await visit('Review · livrée', null);
+  rig.chat.proofs.push();
+  await dialog.getByText('Recharger le résultat').click();
+  await expect(dialog.getByText(/Aucun scénario vérifié/)).toBeVisible();
+  await dialog.getByText('Retour au résultat').click();
+  await visit('Résultat · révision sans preuve', 'Ajouter une vérification');
+  rig.chat.proofs.flags.offline = true;
+  await page.keyboard.press('Escape');
+  await page.getByRole('button', { name: 'Voir le résultat' }).click();
+  await expect(dialog.getByText(/Impossible de vérifier cette PR/)).toBeVisible();
+  await visit('Résultat · indisponible', null);
+  await page.keyboard.press('Escape');
+  return rig;
+}
+
+/** Labels of the filled buttons in the top dialog, or else in the visible space. */
+export async function filled(page: Page) {
+  await page.mouse.move(0, 0);
+  return page.evaluate(() => {
+    const dialogs = document.querySelectorAll('[role=dialog], [role=alertdialog]');
+    const ink = getComputedStyle(document.body).color;
+    return [...(dialogs[dialogs.length - 1] ?? document.querySelector('main')!).querySelectorAll('button')]
+      .filter((b) => b.getClientRects().length && getComputedStyle(b).backgroundColor === ink)
+      .map((b) => b.textContent);
+  });
+}
+
+/**
+ * What falls short of the contrast it needs in the top surface: 3:1 for the outline
+ * of a control, 4.5:1 for a text or the hint of an empty field, against what is drawn
+ * behind it. Without a dialog, the controls of the header count too.
+ */
+export function faint(page: Page, what: 'outlines' | 'texts' = 'outlines') {
+  return page.evaluate((what) => {
+    const canvas = document.createElement('canvas').getContext('2d', { willReadFrequently: true })!;
+    // The canvas resolves every colour syntax the browser may report.
+    function over(colors: string[], opacity = 1) {
+      canvas.globalCompositeOperation = 'copy';
+      canvas.fillStyle = 'white';
+      canvas.fillRect(0, 0, 1, 1);
+      canvas.globalCompositeOperation = 'source-over';
+      colors.forEach((color, i) => {
+        // The opacity fades the ink, the last layer, on top of its own alpha.
+        canvas.globalAlpha = i === colors.length - 1 ? opacity : 1;
+        canvas.fillStyle = color;
+        canvas.fillRect(0, 0, 1, 1);
+      });
+      canvas.globalAlpha = 1;
+      return [...canvas.getImageData(0, 0, 1, 1).data].slice(0, 3);
+    }
+    const light = (rgb: number[]) =>
+      rgb
+        .map((v) => v / 255)
+        .map((v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4))
+        .reduce((sum, v, i) => sum + v * [0.2126, 0.7152, 0.0722][i], 0);
+    function ratio(a: number[], b: number[]) {
+      const [low, high] = [light(a), light(b)].sort((x, y) => x - y);
+      return (high + 0.05) / (low + 0.05);
+    }
+    function backdrop(el: Element | null): string[] {
+      return el ? [...backdrop(el.parentElement), getComputedStyle(el).backgroundColor] : [];
+    }
+    const dialogs = document.querySelectorAll('[role=dialog], [role=alertdialog]');
+    const top = dialogs[dialogs.length - 1];
+    if (what === 'texts') {
+      const surface = top ?? document.body;
+      const hints = [...surface.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>('input, textarea')]
+        .filter((el) => el.placeholder.trim() && el.matches(':placeholder-shown:not(:disabled)'))
+        .filter((el) => el.checkVisibility({ visibilityProperty: true }))
+        .flatMap((el) => {
+          const around = backdrop(el);
+          const { color, opacity } = getComputedStyle(el, '::placeholder');
+          const value = ratio(over([...around, color], parseFloat(opacity)), over(around));
+          return value < 4.5 ? [el.placeholder + ' · ' + value.toFixed(2)] : [];
+        });
+      const texts = [...surface.querySelectorAll<HTMLElement>('*')]
+        .filter((el) => [...el.childNodes].some((n) => n.nodeType === 3 && n.textContent!.trim()))
+        .filter((el) => el.checkVisibility({ visibilityProperty: true }) && !el.matches('.sr-only, option'))
+        .filter((el) => !el.closest(':disabled, [aria-disabled=true]'))
+        .flatMap((el) => {
+          const around = backdrop(el);
+          const value = ratio(over([...around, getComputedStyle(el).color]), over(around));
+          return value < 4.5 ? [el.textContent!.slice(0, 40) + ' · ' + value.toFixed(2)] : [];
+        });
+      return [...hints, ...texts];
+    }
+    const surfaces = top ? [top] : [...document.querySelectorAll('header, main')];
+    const fields =
+      'input:not([type=checkbox], [type=radio], [type=file]), textarea, select, button[data-variant=outline]';
+    return surfaces.flatMap((surface) =>
+      [...surface.querySelectorAll<HTMLElement>(fields)]
+        .filter((el) => el.getClientRects().length && !el.matches(':disabled, [aria-disabled=true]'))
+        .flatMap((el) => {
+          // A composer draws the outline around its field, not on it.
+          let box: HTMLElement | null = el;
+          while (box && box !== surface && !parseFloat(getComputedStyle(box).borderTopWidth))
+            box = box.parentElement;
+          const name = el.getAttribute('aria-label') || el.textContent || el.tagName;
+          if (!box || box === surface) return [name + ' · aucun contour'];
+          const around = backdrop(box.parentElement);
+          const value = ratio(over([...around, getComputedStyle(box).borderTopColor]), over(around));
+          return value < 3 ? [name + ' · ' + value.toFixed(2)] : [];
+        }),
+    );
+  }, what);
+}
+
+/** Controls of the top surface that take keyboard focus without an outline in the text colour. */
+export function unmarked(page: Page) {
+  return page.evaluate(() => {
+    const dialogs = document.querySelectorAll('[role=dialog], [role=alertdialog]');
+    const surface = dialogs[dialogs.length - 1] ?? document.body;
+    const ink = getComputedStyle(document.body).color;
+    const before = document.activeElement as HTMLElement;
+    const top = document.querySelector('main')!.scrollTop;
+    const bare = [...surface.querySelectorAll<HTMLElement>('button, input, textarea, select, summary, main')]
+      .filter((el) => el.checkVisibility() && !el.matches(':disabled'))
+      .filter((el) => {
+        el.focus({ preventScroll: true });
+        // A composer draws the outline around its field, not on it.
+        return ![el, el.parentElement!].some((box) => {
+          const { outlineStyle, outlineWidth, outlineColor } = getComputedStyle(box);
+          return outlineStyle === 'solid' && parseFloat(outlineWidth) >= 1 && outlineColor === ink;
+        });
+      })
+      .map((el) => el.getAttribute('aria-label') || el.textContent || el.tagName);
+    before.focus({ preventScroll: true });
+    document.querySelector('main')!.scrollTop = top;
+    return bare;
+  });
+}
+
+/** Text of the visible elements drawn with the attention colour. */
+export function attention(page: Page) {
+  return page.evaluate(() => {
+    const probe = document.body.appendChild(document.createElement('i'));
+    probe.style.color = 'var(--attention)';
+    const orange = getComputedStyle(probe).color;
+    probe.remove();
+    return [...document.querySelectorAll('body *')]
+      .filter((el) => el.checkVisibility() && !el.closest('svg'))
+      .filter((el) => {
+        const s = getComputedStyle(el);
+        return (
+          s.color === orange ||
+          s.backgroundColor === orange ||
+          (s.borderTopColor === orange && s.borderTopWidth !== '0px') ||
+          (s.outlineColor === orange && s.outlineStyle !== 'none')
+        );
+      })
+      .map((el) => (el.matches('[data-part=dot]') ? 'pastille' : (el.textContent ?? '')));
+  });
+}
+
+/**
+ * Visible elements painted with the warm surface: how many are the pending decision
+ * itself, and the text of any other one, its children included.
+ */
+export function warm(page: Page) {
+  return page.evaluate(() => {
+    const probe = document.body.appendChild(document.createElement('i'));
+    probe.style.backgroundColor = 'var(--attention-soft)';
+    const surface = getComputedStyle(probe).backgroundColor;
+    probe.remove();
+    const found = [...document.querySelectorAll('body, body *')].filter(
+      (el) => el.checkVisibility() && getComputedStyle(el).backgroundColor === surface,
+    );
+    const others = found.filter((el) => !el.matches('[data-part=priority]'));
+    return {
+      priority: found.length - others.length,
+      others: others.map((el) => el.tagName + ' · ' + (el.textContent ?? '').slice(0, 40)),
+    };
+  });
+}

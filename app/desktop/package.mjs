@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { cpSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
+import { cpSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { resolve } from 'node:path';
 
 process.chdir(import.meta.dirname);
@@ -35,6 +35,15 @@ try {
     const app = resolve(output, 'Fleet Desktop.app');
     if (readdirSync(resolve(app, 'Contents/MacOS')).join() !== 'fleet-desktop') {
       throw new Error('Unexpected executables in the application');
+    }
+    const { bundle } = JSON.parse(readFileSync('src-tauri/tauri.conf.json', 'utf8'));
+    const minimum = execFileSync(
+      'plutil',
+      ['-extract', 'LSMinimumSystemVersion', 'raw', resolve(app, 'Contents/Info.plist')],
+      { encoding: 'utf8' },
+    ).trim();
+    if (minimum !== bundle.macOS.minimumSystemVersion) {
+      throw new Error('Unexpected minimum macOS version ' + minimum);
     }
     execFileSync('codesign', ['--force', '--sign', '-', app], { stdio: 'inherit' });
     execFileSync('codesign', ['--verify', '--strict', app], { stdio: 'inherit' });

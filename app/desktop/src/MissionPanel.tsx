@@ -1,7 +1,15 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { Disclosure } from '#components/disclosure';
+import { CopyButton } from '#components/copy-button';
+import { StatusLabel } from '#components/status-label';
+import { AlertDialog } from '#components/ui/alert-dialog';
+import { Button } from '#components/ui/button';
+import { Input } from '#components/ui/input';
+import { NativeSelect } from '#components/ui/native-select';
+import { Textarea } from '#components/ui/textarea';
 import { cachePrefix, exchange, operationId } from './dialogue';
 import { dateLabel } from './board';
-import type { Scope } from './desktop';
+import { label as stateLabel, type Scope } from './desktop';
 import {
   emptyIdea,
   phases,
@@ -21,20 +29,29 @@ const keys = Object.keys(fields) as (keyof typeof fields)[];
 const valid = (value: string, max: number) =>
   value.trim() !== '' && new TextEncoder().encode(value).length <= max;
 const label = (s: string) => phases[s] ?? s;
-const when = (date: string) => new Date(date).toLocaleString('fr-FR');
 
-function Proposal({ plan: p }: { plan: Plan }) {
+const row = 'mt-2.5 mb-3.5 flex flex-wrap items-end gap-2';
+const entry = 'mt-2.5 block min-w-0 flex-[1_1_11rem] text-[0.8125rem] text-muted-foreground';
+const title = 'mt-4 mb-1 text-base font-semibold text-foreground';
+const heading = 'mt-5 mb-1 text-sm font-semibold text-foreground';
+const prose = 'my-1.5 text-sm/5 whitespace-pre-wrap text-foreground';
+
+/** A title taken from the first sentence. It is never cut inside a word. */
+function suggest(problem: string) {
+  let title = problem.trim().split(/[.?!\n]/)[0];
+  while (title && !valid(title, 240)) title = title.slice(0, Math.max(0, title.lastIndexOf(' ')));
+  return title;
+}
+
+function Content({ plan: p, at }: { plan: Plan; at: string }) {
   const c = p.content;
   return (
-    <article>
-      <h3>
-        Plan · version {p.revision} <span>{label(p.state)}</span>
-      </h3>
+    <>
       {p.feedback && <p>Modification demandée · {p.feedback}</p>}
       {c && (
         <>
-          <p>{c.result}</p>
-          <dl>
+          <p className={prose}>{c.result}</p>
+          <dl className="grid gap-2.5">
             {[
               ['Périmètre', c.scope],
               ['Risques', c.risks],
@@ -42,26 +59,37 @@ function Proposal({ plan: p }: { plan: Plan }) {
               ['À vérifier', c.unknowns],
             ].map(([field, text]) => (
               <div key={field}>
-                <dt>{field}</dt>
-                <dd>{text}</dd>
+                <dt className="text-xs text-muted-foreground">{field}</dt>
+                <dd className={prose}>{text}</dd>
               </div>
             ))}
           </dl>
-          <details>
-            <summary>Plan complet</summary>
-            <p>{c.detail}</p>
-            <small>
+          <Disclosure summary="Plan complet">
+            <p className={prose}>{c.detail}</p>
+            <small className="block">
               {p.repo} · {p.branch} · {p.destination ?? 'Coordination Fleet'}
               <br />
               Empreinte · {p.fingerprint}
             </small>
-          </details>
+          </Disclosure>
           <small>
             Plan préparé sans inspection du dépôt.
-            {p.approved && ' Validé par le propriétaire le ' + when(p.approved) + '.'}
+            {p.approved && ' Validé par le propriétaire · ' + dateLabel(p.approved, at)}
           </small>
         </>
       )}
+    </>
+  );
+}
+
+function Proposal({ plan: p, at }: { plan: Plan; at: string }) {
+  return (
+    <article>
+      <h3 className={heading}>
+        Plan · version {p.revision}{' '}
+        <span className="ml-1 font-normal text-muted-foreground">{label(p.state)}</span>
+      </h3>
+      <Content plan={p} at={at} />
     </article>
   );
 }
@@ -73,14 +101,14 @@ function Work({ view, decide, inspect }: { view: View; decide?: Decide } & Inspe
   for (const w of view.workers ?? []) if (w.pr) prs.set(w.pr.url, w.pr);
   return (
     <>
-      {!!(view.workers?.length || view.queued?.length) && <h3>Activité des agents</h3>}
+      {!!(view.workers?.length || view.queued?.length) && <h3 className={heading}>Activité des agents</h3>}
       {view.workers?.map((w) => (
-        <div className="line" key={w.thread}>
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 py-1.5" key={w.thread}>
           <strong>{label(w.role)}</strong> {w.label} · {w.state ? label(w.state) : 'Historique incomplet'}
           {w.decision && decide && (
-            <button className="inline" onClick={() => decide(w.decision!)}>
+            <Button variant="outline" onClick={() => decide(w.decision!)}>
               Décider
-            </button>
+            </Button>
           )}
         </div>
       ))}
@@ -89,35 +117,40 @@ function Work({ view, decide, inspect }: { view: View; decide?: Decide } & Inspe
           {name} · {view.mission?.paused ? 'Retenu par la pause' : 'En attente d’une place'}
         </p>
       ))}
-      {prs.size > 0 && <h3>PR liées</h3>}
+      {prs.size > 0 && <h3 className={heading}>PR liées</h3>}
       {[...prs.values()].map((pr) => (
-        <p key={pr.url}>
-          #{pr.number} · {pr.state} · {pr.url}
-          {inspect && /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+$/.test(pr.url) && (
-            <button
-              className="result-link"
-              onClick={() => inspect({ repo: pr.url.split('/').slice(3, 5).join('/'), number: pr.number })}
-            >
-              Voir le résultat
-            </button>
-          )}
-        </p>
+        <div key={pr.url} data-part="pull" className="mb-2">
+          <p>
+            #{pr.number} · {stateLabel(pr.state)} · {pr.url}
+          </p>
+          <div className="flex flex-wrap items-center gap-2">
+            {inspect && /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+$/.test(pr.url) && (
+              <Button
+                variant="outline"
+                onClick={() => inspect({ repo: pr.url.split('/').slice(3, 5).join('/'), number: pr.number })}
+              >
+                Voir le résultat
+              </Button>
+            )}
+            <CopyButton value={pr.url} label="Copier le lien" />
+          </div>
+        </div>
       ))}
     </>
   );
 }
 
+/** The fields of an idea. The title belongs to the heading above them. */
 function IdeaPreview({ idea, team }: { idea: Idea; team?: Team }) {
   return (
     <>
-      <h3>{idea.title}</h3>
       {team && (
         <p>
           {team.key} · {team.project} · {team.state} · assigné à ton compte Linear
         </p>
       )}
       {keys.slice(1).map((k) => (
-        <p key={k}>
+        <p key={k} className={prose}>
           <strong>{fields[k]}</strong>
           <br />
           {idea[k]}
@@ -127,7 +160,19 @@ function IdeaPreview({ idea, team }: { idea: Idea; team?: Team }) {
   );
 }
 
-export function Planning({ scope, decide, inspect }: { scope: Scope; decide?: Decide } & Inspect) {
+export function Planning({
+  scope,
+  decide,
+  inspect,
+  opened,
+  asked,
+}: {
+  scope: Scope;
+  decide?: Decide;
+  opened: (open: boolean) => void;
+  /** A ticket to import, chosen from the message being written. Each click makes a new object. */
+  asked?: { ticket: string };
+} & Inspect) {
   const prefix = cachePrefix(scope) + 'mission:';
   const epoch = scope.board.desktop.feed.cursor.epoch;
   const receipt = prefix + 'pending';
@@ -155,6 +200,11 @@ export function Planning({ scope, decide, inspect }: { scope: Scope; decide?: De
       alive.current = false;
     };
   }, []);
+  const closed = mode === 'closed';
+  useLayoutEffect(() => {
+    opened(!closed);
+    return () => opened(false);
+  }, [closed]);
   const m = view?.mission;
   const ticket = view?.ticket;
   const p = view?.plan;
@@ -265,6 +315,8 @@ export function Planning({ scope, decide, inspect }: { scope: Scope; decide?: De
     }
   }
 
+  const importTicket = (id: string) =>
+    send({ ticket: { epoch, action: 'import', id, operation: operationId() } });
   const list = () => {
     show('list');
     void send({ ticket: { epoch, action: 'list' } });
@@ -304,74 +356,109 @@ export function Planning({ scope, decide, inspect }: { scope: Scope; decide?: De
       };
     }
   }, [mode, view, pending, changing, abandon, problem, busy, scope.disabled]);
+  const toggle = useRef<HTMLButtonElement>(null);
+  const served = useRef(asked);
+  useEffect(() => {
+    if (!asked || served.current === asked) return;
+    served.current = asked;
+    enter(asked.ticket);
+    show('list');
+    toggle.current?.focus();
+    // An operation still to be checked goes first. The field keeps the ticket for later.
+    if (!blocked) void importTicket(asked.ticket);
+  }, [asked]);
   const receiptId = pending && ('ticket' in pending ? pending.ticket : pending.plan).operation;
+  // Authorizing comes first: until then the plan actions stay secondary.
+  const rest = m?.delivery === 'observed' && view?.go ? 'outline' : 'default';
   const ended = ticket && ['done', 'stopped', 'stopping', 'failed', 'skipped'].includes(ticket.state);
   return (
-    <section className="planning" aria-label="Missions Linear">
-      <button
-        className="inline"
-        disabled={mode === 'closed' && busy}
-        aria-expanded={mode !== 'closed'}
-        onClick={() => (mode === 'closed' ? list() : show('closed'))}
+    <section aria-label="Missions Linear" className="mt-2 mb-4 wrap-anywhere">
+      <Button
+        ref={toggle}
+        variant="outline"
+        disabled={closed && busy}
+        aria-expanded={!closed}
+        onClick={() => (closed ? list() : show('closed'))}
       >
-        {mode === 'closed' ? 'Confier ou retrouver une mission' : 'Fermer les missions'}
-      </button>
-      {mode !== 'closed' && (
+        {closed ? 'Confier ou retrouver une mission' : 'Fermer les missions'}
+      </Button>
+      {!closed && (
         <>
-          {problem && <p role="alert">{problem}</p>}
-          {busy && <small role="status">Lecture en cours…</small>}
+          {problem && (
+            <StatusLabel as="p" tone="warning" role="alert">
+              {problem}
+            </StatusLabel>
+          )}
+          {busy && (
+            <small className="ml-2" role="status">
+              Lecture en cours…
+            </small>
+          )}
           {pending && (
-            <div className="actions">
+            <div className={row}>
               <strong>Opération à vérifier</strong>
-              <button
+              <Button
+                variant="outline"
                 disabled={disabled}
                 onClick={() => send({ ticket: { epoch, action: 'operation', operation: receiptId } })}
               >
                 Vérifier le résultat
-              </button>
+              </Button>
               {absent && (
-                <button disabled={disabled || scope.board.paused} onClick={() => send(pending)}>
+                <Button
+                  variant="outline"
+                  disabled={disabled || scope.board.paused}
+                  onClick={() => send(pending)}
+                >
                   Réessayer la même opération
-                </button>
+                </Button>
               )}
             </div>
           )}
           {mode !== 'list' && (
-            <button disabled={disabled} onClick={list}>
+            <Button variant="ghost" className="mt-2.5" disabled={disabled} onClick={list}>
               ← Toutes les missions
-            </button>
+            </Button>
           )}
           {mode === 'list' && (
             <>
               <form
-                className="actions"
+                className={row}
                 onSubmit={(e) => {
                   e.preventDefault();
-                  if (!blocked && ref.trim())
-                    void send({
-                      ticket: { epoch, action: 'import', id: ref.trim(), operation: operationId() },
-                    });
+                  if (!blocked && ref.trim()) void importTicket(ref.trim());
                 }}
               >
-                <label>
+                <label className={entry}>
                   Lien ou identifiant Linear
-                  <input placeholder="ENG-42" value={ref} onChange={(e) => enter(e.target.value)} />
+                  <Input
+                    className="mt-1"
+                    placeholder="ENG-42"
+                    value={ref}
+                    onChange={(e) => enter(e.target.value)}
+                  />
                 </label>
-                <button className="primary" disabled={blocked || !ref.trim()}>
+                <Button type="submit" variant="default" disabled={blocked || !ref.trim()}>
                   Retrouver le ticket
-                </button>
-                <button
-                  type="button"
+                </Button>
+                <Button
+                  variant="outline"
                   disabled={disabled}
                   onClick={() => send({ ticket: { epoch, action: 'teams' } })}
                 >
                   Partir d’une idée
-                </button>
+                </Button>
               </form>
               {view?.missions?.map((entry) => (
-                <button className="line" key={entry.id} disabled={disabled} onClick={() => detail(entry.id)}>
+                <Button
+                  variant="ghost"
+                  size="row"
+                  key={entry.id}
+                  disabled={disabled}
+                  onClick={() => detail(entry.id)}
+                >
                   {entry.identifier ?? 'Création à vérifier'} · {entry.title ?? 'Voir la mission'}
-                </button>
+                </Button>
               ))}
               {view?.missions?.length === 100 && (
                 <small>100 missions les plus récentes. Recherche les autres par leur identifiant.</small>
@@ -380,9 +467,10 @@ export function Planning({ scope, decide, inspect }: { scope: Scope; decide?: De
           )}
           {mode === 'idea' && (
             <>
-              <label>
+              <label className={entry}>
                 Équipe et projet
-                <select
+                <NativeSelect
+                  className="mt-1"
                   value={selected?.token ?? ''}
                   onChange={(e) => save({ ...idea, team: e.target.value })}
                 >
@@ -392,61 +480,65 @@ export function Planning({ scope, decide, inspect }: { scope: Scope; decide?: De
                       {t.key} · {t.project} · {t.state}
                     </option>
                   ))}
-                </select>
+                </NativeSelect>
               </label>
               {keys.map((k) => (
-                <label key={k}>
+                <label key={k} className={entry}>
                   {fields[k]}
-                  <textarea
-                    rows={k === 'title' ? 1 : 2}
+                  <Textarea
+                    className="mt-1"
+                    rows={k === 'title' ? Math.min(4, 1 + Math.floor(idea.title.length / 60)) : 2}
                     value={idea[k]}
                     onChange={(e) => save({ ...idea, [k]: e.target.value })}
                     onBlur={() => {
                       if (k === 'problem' && !idea.title.trim() && idea.problem.trim()) {
-                        const title = Array.from(idea.problem.trim().split(/[.?!\n]/)[0])
-                          .slice(0, 60)
-                          .join('');
-                        if (title) save({ ...idea, title });
+                        const found = suggest(idea.problem);
+                        if (found) save({ ...idea, title: found });
                       }
                     }}
                   />
                 </label>
               ))}
               <small>Titre limité à 240 octets, autres champs à 4 096 octets chacun.</small>
-              {unsaved && <p role="alert">Brouillon en mémoire uniquement. Reste dans cet espace.</p>}
-              <div className="actions">
-                <button
-                  className="primary"
+              {unsaved && (
+                <StatusLabel as="p" tone="warning" role="alert">
+                  Brouillon en mémoire uniquement. Reste dans cet espace.
+                </StatusLabel>
+              )}
+              <div className={row}>
+                <Button
+                  variant="default"
                   disabled={!selected || !keys.every((k) => valid(idea[k], k === 'title' ? 240 : 4096))}
                   onClick={() => show('preview')}
                 >
                   Relire le ticket
-                </button>
+                </Button>
               </div>
             </>
           )}
           {mode === 'preview' && (
             <>
+              <h2 className={title}>{idea.title}</h2>
               <IdeaPreview idea={idea} team={selected} />
-              <div className="actions">
-                <button onClick={() => show('idea')} disabled={busy}>
+              <div className={row}>
+                <Button variant="ghost" onClick={() => show('idea')} disabled={busy}>
                   Annuler
-                </button>
-                <button
-                  className="primary"
+                </Button>
+                <Button
+                  variant="default"
                   disabled={blocked}
                   onClick={() =>
                     send({ ticket: { epoch, action: 'create', operation: operationId(), idea } })
                   }
                 >
                   Créer le ticket
-                </button>
+                </Button>
               </div>
             </>
           )}
           {mode === 'detail' && m && view && (
             <>
-              <h2>
+              <h2 className={title}>
                 {ticket?.identifier ?? m.identifier} {ticket?.title ?? m.creation?.title}
               </h2>
               {ticket && (
@@ -455,20 +547,29 @@ export function Planning({ scope, decide, inspect }: { scope: Scope; decide?: De
                     {ticket.team} · {ticket.project} · {label(ticket.state)}
                     {m.paused && !m.abandoned ? ' · En pause' : ''}
                   </p>
-                  <small>
+                  <small className="block">
                     {ticket.url} · {dateLabel(ticket.updated, scope.board.at)}
                   </small>
-                  {ticket.stale && <p className="warning">Données du ticket à actualiser.</p>}
+                  <div className="my-1.5">
+                    <CopyButton value={ticket.url} label="Copier le lien" />
+                  </div>
+                  {ticket.stale && (
+                    <StatusLabel as="p" tone="warning">
+                      Données du ticket à actualiser.
+                    </StatusLabel>
+                  )}
                   {ticket.note && <p>{ticket.note}</p>}
                 </>
               )}
               {m.observed && m.status && (
                 <p>
-                  Linear · {m.status} · relevé du {when(m.observed)}
+                  Linear · {m.status} · relevé · {dateLabel(m.observed, scope.board.at)}
                 </p>
               )}
               {!ticket && m.delivery === 'observed' && !m.abandoned && (
-                <p className="warning">{problems.unsupported}</p>
+                <StatusLabel as="p" tone="warning">
+                  {problems.unsupported}
+                </StatusLabel>
               )}
               {m.delivery !== 'observed' && (
                 <>
@@ -488,20 +589,22 @@ export function Planning({ scope, decide, inspect }: { scope: Scope; decide?: De
                   {m.creation && <IdeaPreview idea={m.creation} />}
                 </>
               )}
-              <div className="actions">
-                <button disabled={disabled} onClick={() => detail(m.id)}>
+              <div className={row}>
+                <Button variant="ghost" disabled={disabled} onClick={() => detail(m.id)}>
                   Recharger la mission
-                </button>
-                <button
+                </Button>
+                <Button
+                  variant="ghost"
                   disabled={blocked}
                   onClick={() =>
                     send({ ticket: { epoch, id: m.id, action: 'check', operation: operationId() } })
                   }
                 >
                   Vérifier dans Linear
-                </button>
+                </Button>
                 {m.delivery === 'notFound' && m.creation && !ticket && !m.abandoned && (
-                  <button
+                  <Button
+                    variant="outline"
                     disabled={blocked}
                     onClick={() =>
                       send({
@@ -517,25 +620,40 @@ export function Planning({ scope, decide, inspect }: { scope: Scope; decide?: De
                     }
                   >
                     Réessayer avec le même identifiant
-                  </button>
+                  </Button>
                 )}
               </div>
               {!m.managed && <p>Mission déjà engagée · suivi en lecture seule.</p>}
               {m.abandoned && <p>Mission abandonnée.</p>}
-              {p && <Proposal plan={p} />}
+              {p?.state === 'approved' ? (
+                // Once approved, the work comes first. The plan stays one click away.
+                <>
+                  <Work view={view} decide={decide} inspect={inspect} />
+                  <Disclosure
+                    data-part="plan"
+                    className="mt-3"
+                    summary={`Plan validé · version ${p.revision}`}
+                  >
+                    <Content plan={p} at={scope.board.at} />
+                  </Disclosure>
+                </>
+              ) : (
+                p && <Proposal plan={p} at={scope.board.at} />
+              )}
               {m.managed && !m.abandoned && !ended && (
                 <>
                   {m.delivery === 'observed' && view.go && (
                     <>
                       <p>{view.go.text}</p>
                       <small>Empreinte de la demande · {view.go.seen.slice(0, 12)}</small>
-                      <div className="actions">
-                        <button
+                      <div className={row}>
+                        <Button
+                          variant="default"
                           disabled={blocked || m.paused}
                           onClick={() => action('authorize', view.go?.seen)}
                         >
                           Autoriser la prise en charge Linear
-                        </button>
+                        </Button>
                       </div>
                       <small>Le développement attendra la validation du plan.</small>
                     </>
@@ -546,10 +664,10 @@ export function Planning({ scope, decide, inspect }: { scope: Scope; decide?: De
                         ['failed', 'interrupted', 'superseded'].includes(p.state) ||
                         p.ticketRevision !== ticket.revision ||
                         p.start !== ticket.starts + 1) && (
-                        <div className="actions">
-                          <button className="primary" disabled={blocked} onClick={() => action('propose')}>
+                        <div className={row}>
+                          <Button variant={rest} disabled={blocked} onClick={() => action('propose')}>
                             Préparer le plan
-                          </button>
+                          </Button>
                         </div>
                       )}
                       {p &&
@@ -558,61 +676,74 @@ export function Planning({ scope, decide, inspect }: { scope: Scope; decide?: De
                         ['approved', 'ready'].includes(p.state) &&
                         (changing ? (
                           <>
-                            <label>
+                            <label className={entry}>
                               Changements demandés
-                              <textarea rows={3} value={feedback} onChange={(e) => comment(e.target.value)} />
+                              <Textarea
+                                className="mt-1"
+                                rows={3}
+                                value={feedback}
+                                onChange={(e) => comment(e.target.value)}
+                              />
                             </label>
-                            <div className="actions">
-                              <button disabled={busy} onClick={() => change(false)}>
+                            <div className={row}>
+                              <Button variant="ghost" disabled={busy} onClick={() => change(false)}>
                                 Annuler
-                              </button>
-                              <button
-                                className="primary"
+                              </Button>
+                              <Button
+                                variant={rest}
                                 disabled={blocked || !valid(feedback, 4096)}
                                 onClick={() => action('modify', feedback)}
                               >
                                 Demander une nouvelle version
-                              </button>
+                              </Button>
                             </div>
                           </>
                         ) : (
-                          <div className="actions">
+                          <div className={row}>
                             {p.state === 'ready' && (
-                              <button
-                                className="primary"
-                                disabled={blocked}
-                                onClick={() => action('approve')}
-                              >
+                              <Button variant={rest} disabled={blocked} onClick={() => action('approve')}>
                                 Valider le plan · version {p.revision}
-                              </button>
+                              </Button>
                             )}
-                            <button disabled={blocked} onClick={() => change(true)}>
+                            <Button variant="outline" disabled={blocked} onClick={() => change(true)}>
                               Modifier
-                            </button>
+                            </Button>
                           </div>
                         ))}
                     </>
                   )}
-                  <div className="actions">
+                  <div className={row}>
                     {ticket && m.delivery === 'observed' && (
-                      <button disabled={blocked} onClick={() => action(m.paused ? 'resume' : 'pause')}>
+                      <Button
+                        variant="outline"
+                        disabled={blocked}
+                        onClick={() => action(m.paused ? 'resume' : 'pause')}
+                      >
                         {m.paused ? 'Reprendre la mission' : 'Mettre la mission en pause'}
-                      </button>
+                      </Button>
                     )}
-                    {abandon ? (
-                      <>
-                        <button disabled={busy} onClick={() => confirmAbandon(false)}>
-                          Annuler
-                        </button>
-                        <button disabled={blocked} onClick={() => action('abandon')}>
-                          Confirmer l’abandon
-                        </button>
-                      </>
-                    ) : (
-                      <button disabled={blocked} onClick={() => confirmAbandon(true)}>
-                        Abandonner
-                      </button>
-                    )}
+                    <AlertDialog
+                      trigger={
+                        <Button variant="ghost" disabled={blocked}>
+                          Abandonner
+                        </Button>
+                      }
+                      title={`Abandonner « ${ticket?.identifier ?? m.creation?.title ?? m.identifier} » ?`}
+                      action="Confirmer l’abandon"
+                      disabled={blocked}
+                      toggled={confirmAbandon}
+                      confirm={() => action('abandon')}
+                    >
+                      <p>
+                        Fleet ne lancera plus aucun travail pour cette mission. Cet abandon est définitif.
+                        {!ticket && ' Un ticket créé dans Linear y restera.'}
+                      </p>
+                      {!!view.workers?.length && (
+                        <p className="mt-2">
+                          Les agents en cours seront arrêtés et leur décision en attente retirée.
+                        </p>
+                      )}
+                    </AlertDialog>
                   </div>
                   <small>
                     {ticket
@@ -621,19 +752,22 @@ export function Planning({ scope, decide, inspect }: { scope: Scope; decide?: De
                   </small>
                 </>
               )}
-              <Work view={view} decide={decide} inspect={inspect} />
+              {p?.state !== 'approved' && <Work view={view} decide={decide} inspect={inspect} />}
               {!!view.history?.length && (
-                <details>
-                  <summary>Versions précédentes</summary>
+                <Disclosure summary="Versions précédentes">
                   {view.history.map((old) => (
-                    <Proposal key={old.revision} plan={old} />
+                    <Proposal key={old.revision} plan={old} at={scope.board.at} />
                   ))}
                   {view.history.at(-1)!.revision > 1 && (
-                    <button disabled={disabled} onClick={() => detail(m.id, view.history!.at(-1)!.revision)}>
+                    <Button
+                      variant="outline"
+                      disabled={disabled}
+                      onClick={() => detail(m.id, view.history!.at(-1)!.revision)}
+                    >
                       Versions plus anciennes
-                    </button>
+                    </Button>
                   )}
-                </details>
+                </Disclosure>
               )}
             </>
           )}

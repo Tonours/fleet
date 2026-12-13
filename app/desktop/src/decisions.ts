@@ -80,6 +80,57 @@ export function ready(q: Prompt, a: Answer) {
 export function display(q: Prompt, a: Answer) {
   return [...a.keys.map((k) => q.options.find((o) => o.key === k)?.label), a.text].filter(Boolean).join('\n');
 }
+/** What the free text of an answer is, named the same way while writing and while reviewing. */
+export function nature(q: Prompt, a: Answer) {
+  if (q.mode === 'text' || !q.options.length) return 'Ta réponse';
+  return q.mode === 'multiple' || a.keys.length ? 'Précision' : 'Autre réponse';
+}
+
+export function recommendation(q: Prompt) {
+  return q.options.find((o) => o.key === q.recommended)?.label ?? q.recommendedText;
+}
+
+export type Change = {
+  id: string;
+  label: string;
+  before?: Prompt;
+  now?: Prompt;
+};
+
+/** What the person reads of a question and what bounds its answer. */
+const shown = (q: Prompt) =>
+  JSON.stringify([
+    ...[q.text, q.mode, q.min, q.max],
+    // Two options may share a label: the advice is also which one.
+    ...[q.recommended, recommendation(q)],
+    q.options.map((o) => [o.key, o.label]),
+  ]);
+
+/** Pair two versions of a decision by question id, never by position or wording. */
+export function compare(before: Prompt[] | undefined, now: Prompt[]): Change[] {
+  const rows = now.map((q): Change => {
+    const old = before?.find((x) => x.id === q.id);
+    const label = q.answer
+      ? 'Répondue ailleurs'
+      : q.status === 'withdrawn'
+        ? 'Retirée'
+        : q.status !== 'open'
+          ? 'Indisponible'
+          : q.canReview === false
+            ? 'Reprise par les agents'
+            : !before
+              ? 'Encore ouverte'
+              : !old
+                ? 'Ajoutée'
+                : shown(old) === shown(q)
+                  ? 'Inchangée'
+                  : 'Modifiée';
+    return { id: q.id, label, before: old, now: q };
+  });
+  const gone = (before ?? []).filter((q) => !now.some((x) => x.id === q.id));
+  return [...rows, ...gone.map((q) => ({ id: q.id, label: 'Retirée', before: q }))];
+}
+
 function matches(a: Prompt, b: Prompt) {
   return (
     a.id === b.id &&
@@ -91,10 +142,54 @@ function matches(a: Prompt, b: Prompt) {
   );
 }
 
+/** Every text of a kept version is a text, every key list an array of strings, and every answer matches its question. */
+function legible(part: { questions?: unknown; answers?: unknown }) {
+  const { questions, answers } = part;
+  if (!Array.isArray(questions) || !Array.isArray(answers) || answers.length !== questions.length)
+    return false;
+  return questions.every((q, i) => {
+    const a = answers[i];
+    if (!q || typeof q !== 'object' || !a || typeof a !== 'object') return false;
+    const { keys, text, id } = a as Answer;
+    const prompt = q as Prompt;
+    if (!Array.isArray(keys) || !Array.isArray(prompt.options)) return false;
+    return (
+      id === prompt.id &&
+      [prompt.id, prompt.text, prompt.recommendedText ?? '', text ?? '', ...keys].every(
+        (v) => typeof v === 'string',
+      ) &&
+      prompt.options.every(
+        (o) => !!o && typeof o === 'object' && typeof o.key === 'string' && typeof o.label === 'string',
+      ) &&
+      [prompt.min ?? 0, prompt.max ?? 0].every((v) => typeof v === 'number')
+    );
+  });
+}
+
+/** The draft in local storage. A malformed one throws here rather than while rendering. */
+function stored(scope: Scope, id: string) {
+  const draft = JSON.parse(localStorage.getItem(slot(scope, id) + ':draft') ?? 'null') as Draft | null;
+  if (!draft) return;
+  if (typeof draft !== 'object' || !draft.detail || typeof draft.detail !== 'object') throw Error('draft');
+  const { detail, answers, previous, step } = draft;
+  if (!legible({ questions: detail.questions, answers })) throw Error('draft');
+  if (typeof step !== 'number' || !Number.isInteger(step) || step < 0 || step > detail.questions.length)
+    throw Error('draft');
+  if (previous && (typeof previous !== 'object' || !legible(previous))) throw Error('draft');
+  return draft;
+}
+
+/** The draft kept for a decision, only to show it. An unreadable one is ignored and left in place. */
+export function peek(scope: Scope, id: string, memory: Map<string, Draft>): Draft | undefined {
+  try {
+    return memory.get(id) ?? stored(scope, id);
+  } catch {
+    return;
+  }
+}
+
 export function resume(scope: Scope, detail: Detail, memory: Map<string, Draft>): Draft {
-  const read = (id: string) =>
-    memory.get(id) ??
-    (JSON.parse(localStorage.getItem(slot(scope, id) + ':draft') ?? 'null') as Draft | null);
+  const read = (id: string) => memory.get(id) ?? stored(scope, id);
   const lineage = detail.ancestors?.length ? detail.ancestors : detail.replaces ? [detail.replaces] : [];
   const own = read(detail.id);
   const ids = new Set([...lineage, ...detail.questions.map((q) => q.id)]);

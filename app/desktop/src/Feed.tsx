@@ -5,6 +5,7 @@ import { Disclosure } from '#components/disclosure';
 import { StatusLabel } from '#components/status-label';
 import { Button } from '#components/ui/button';
 import { dateLabel, dayLabel, failureOf, failures, type Question } from './board';
+import { sentence } from './Work';
 import {
   bySeq,
   groupEntries,
@@ -217,7 +218,7 @@ function News({
                 <time dateTime={row.at}>{dateLabel(row.at, board.at)}</time>
               </span>
             </span>
-            <span className="block text-[0.8125rem]/5 text-muted-foreground">
+            <span className={sentence}>
               {subject}
               {incomplete && <small> · Contexte de mission incomplet</small>}
             </span>
@@ -406,7 +407,10 @@ export function Feed({
         return (
           <Fragment key={group.entries[0].seq}>
             {day !== before && (
-              <h3 data-part="day" className="mt-5 mb-1 text-xs font-medium text-muted-foreground">
+              <h3
+                data-part="day"
+                className={`${i === 0 ? 'mt-0' : 'mt-5'} mb-1 text-xs font-medium text-muted-foreground`}
+              >
                 {day}
               </h3>
             )}

@@ -122,7 +122,7 @@ export default function App() {
         <div id="spaces" className="contents" />
         <div className="flex items-center gap-1 py-2">
           <NativeSelect
-            className="w-auto max-w-[30vw]"
+            className="w-auto max-w-[65vw] @min-[15rem]:max-w-[30vw]"
             aria-label="Source Fleet"
             value={target}
             onChange={(event) => setTarget(event.currentTarget.value as Target)}

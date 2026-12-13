@@ -172,6 +172,15 @@ test(
     const large = await header(page);
     expect(large.height).toBeLessThanOrEqual(313);
     expect(large.target).toBeGreaterThanOrEqual(24);
+    const fits = await page.getByLabel('Source Fleet').evaluate((el: HTMLSelectElement) => {
+      const style = getComputedStyle(el);
+      const canvas = document.createElement('canvas').getContext('2d')!;
+      canvas.font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+      const label = el.options[el.selectedIndex]?.text ?? '';
+      const inner = el.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+      return inner >= canvas.measureText(label).width;
+    });
+    expect(fits).toBe(true);
   },
 );
 

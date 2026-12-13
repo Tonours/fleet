@@ -172,7 +172,7 @@ export function useReturn(
     problem || preview?.summary ? (
       <div
         data-part={problem ? 'return-error' : 'return'}
-        className="-mx-3 mb-3 flex flex-wrap items-center justify-between gap-3 rounded-lg bg-surface-subtle py-2 pr-2 pl-3"
+        className="-mx-3 mb-3 flex flex-wrap items-center gap-3 rounded-lg bg-surface-subtle py-2 pr-2 pl-3"
       >
         {/* A narrow base: with large text the button goes under the words before they break up. */}
         <div className="min-w-0 flex-[1_1_7rem]">

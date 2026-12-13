@@ -2394,3 +2394,31 @@ test('G5 · the count of a row stands before its time', { tag: '@flow' }, async 
   expect(Math.abs(gap.between - 12)).toBeLessThanOrEqual(1);
   expect(Math.abs(gap.end)).toBeLessThanOrEqual(1);
 });
+
+test('G5 · a yesterday heading stays close to the activity title', { tag: '@flow' }, async ({ page }) => {
+  await open(
+    page,
+    (board) => {
+      const yesterday = new Date(Date.parse(board.at) - 24 * 60 * 60 * 1000).toISOString();
+      board.desktop.feed.events = board.desktop.feed.events.map((entry) => ({ ...entry, at: yesterday }));
+    },
+    true,
+    true,
+  );
+  await expect(page.locator('[data-part=day]').first()).toHaveText('Hier');
+  const at = await page.evaluate(() => {
+    const box = (el: Element) => el.getBoundingClientRect();
+    const feed = document.querySelector('[data-part=priority]')!.parentElement!;
+    const title = [...feed.children].find((el) => el.textContent === 'Activité récente')!;
+    const day = feed.querySelector('[data-part=day]')!;
+    const row = feed.querySelector('[data-seq]')!;
+    return {
+      above: box(title).top - box(feed.querySelector('[data-part=priority]')!).bottom,
+      toDay: box(day).top - box(title).bottom,
+      toRow: box(row).top - box(day).bottom,
+    };
+  });
+  expect(at.toDay).toBeGreaterThan(0);
+  expect(at.above / at.toDay).toBeGreaterThanOrEqual(3);
+  expect(at.toRow).toBeLessThanOrEqual(8);
+});

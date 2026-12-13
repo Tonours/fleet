@@ -1,13 +1,15 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Disclosure } from '#components/disclosure';
+import { CopyButton } from '#components/copy-button';
 import { StatusLabel } from '#components/status-label';
+import { AlertDialog } from '#components/ui/alert-dialog';
 import { Button } from '#components/ui/button';
 import { Input } from '#components/ui/input';
 import { NativeSelect } from '#components/ui/native-select';
 import { Textarea } from '#components/ui/textarea';
 import { cachePrefix, exchange, operationId } from './dialogue';
 import { dateLabel } from './board';
-import type { Scope } from './desktop';
+import { label as stateLabel, type Scope } from './desktop';
 import {
   emptyIdea,
   phases,
@@ -28,33 +30,43 @@ const valid = (value: string, max: number) =>
   value.trim() !== '' && new TextEncoder().encode(value).length <= max;
 const label = (s: string) => phases[s] ?? s;
 
-function Proposal({ plan: p, at }: { plan: Plan; at: string }) {
+const row = 'mt-2.5 mb-3.5 flex flex-wrap items-end gap-2';
+const entry = 'mt-2.5 block min-w-0 flex-[1_1_11rem] text-[0.8125rem] text-muted-foreground';
+const title = 'mt-4 mb-1 text-base font-semibold text-foreground';
+const heading = 'mt-5 mb-1 text-sm font-semibold text-foreground';
+const prose = 'my-1.5 text-sm/5 whitespace-pre-wrap text-foreground';
+
+/** A title taken from the first sentence. It is never cut inside a word. */
+function suggest(problem: string) {
+  let title = problem.trim().split(/[.?!\n]/)[0];
+  while (title && !valid(title, 240)) title = title.slice(0, Math.max(0, title.lastIndexOf(' ')));
+  return title;
+}
+
+function Content({ plan: p, at }: { plan: Plan; at: string }) {
   const c = p.content;
   return (
-    <article>
-      <h3>
-        Plan · version {p.revision} <span>{label(p.state)}</span>
-      </h3>
+    <>
       {p.feedback && <p>Modification demandée · {p.feedback}</p>}
       {c && (
         <>
-          <p>{c.result}</p>
-          <dl>
+          <p className={prose}>{c.result}</p>
+          <dl className="m-0 grid gap-2.5 border-0 p-0">
             {[
               ['Périmètre', c.scope],
               ['Risques', c.risks],
               ['Tests prévus', c.checks],
               ['À vérifier', c.unknowns],
             ].map(([field, text]) => (
-              <div key={field}>
-                <dt>{field}</dt>
-                <dd>{text}</dd>
+              <div key={field} className="block">
+                <dt className="text-xs">{field}</dt>
+                <dd className={prose + ' m-0 font-normal'}>{text}</dd>
               </div>
             ))}
           </dl>
           <Disclosure summary="Plan complet">
-            <p>{c.detail}</p>
-            <small>
+            <p className={prose}>{c.detail}</p>
+            <small className="block">
               {p.repo} · {p.branch} · {p.destination ?? 'Coordination Fleet'}
               <br />
               Empreinte · {p.fingerprint}
@@ -66,6 +78,17 @@ function Proposal({ plan: p, at }: { plan: Plan; at: string }) {
           </small>
         </>
       )}
+    </>
+  );
+}
+
+function Proposal({ plan: p, at }: { plan: Plan; at: string }) {
+  return (
+    <article className="m-0">
+      <h3 className={heading}>
+        Plan · version {p.revision} <span>{label(p.state)}</span>
+      </h3>
+      <Content plan={p} at={at} />
     </article>
   );
 }
@@ -77,9 +100,9 @@ function Work({ view, decide, inspect }: { view: View; decide?: Decide } & Inspe
   for (const w of view.workers ?? []) if (w.pr) prs.set(w.pr.url, w.pr);
   return (
     <>
-      {!!(view.workers?.length || view.queued?.length) && <h3>Activité des agents</h3>}
+      {!!(view.workers?.length || view.queued?.length) && <h3 className={heading}>Activité des agents</h3>}
       {view.workers?.map((w) => (
-        <div className="line" key={w.thread}>
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 py-1.5" key={w.thread}>
           <strong>{label(w.role)}</strong> {w.label} · {w.state ? label(w.state) : 'Historique incomplet'}
           {w.decision && decide && (
             <Button variant="outline" onClick={() => decide(w.decision!)}>
@@ -93,35 +116,40 @@ function Work({ view, decide, inspect }: { view: View; decide?: Decide } & Inspe
           {name} · {view.mission?.paused ? 'Retenu par la pause' : 'En attente d’une place'}
         </p>
       ))}
-      {prs.size > 0 && <h3>PR liées</h3>}
+      {prs.size > 0 && <h3 className={heading}>PR liées</h3>}
       {[...prs.values()].map((pr) => (
-        <p key={pr.url}>
-          #{pr.number} · {pr.state} · {pr.url}{' '}
-          {inspect && /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+$/.test(pr.url) && (
-            <Button
-              variant="outline"
-              onClick={() => inspect({ repo: pr.url.split('/').slice(3, 5).join('/'), number: pr.number })}
-            >
-              Voir le résultat
-            </Button>
-          )}
-        </p>
+        <div key={pr.url} data-part="pull" className="mb-2">
+          <p>
+            #{pr.number} · {stateLabel(pr.state)} · {pr.url}
+          </p>
+          <div className="flex flex-wrap items-center gap-2">
+            {inspect && /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+$/.test(pr.url) && (
+              <Button
+                variant="outline"
+                onClick={() => inspect({ repo: pr.url.split('/').slice(3, 5).join('/'), number: pr.number })}
+              >
+                Voir le résultat
+              </Button>
+            )}
+            <CopyButton value={pr.url} label="Copier le lien" />
+          </div>
+        </div>
       ))}
     </>
   );
 }
 
+/** The fields of an idea. The title belongs to the heading above them. */
 function IdeaPreview({ idea, team }: { idea: Idea; team?: Team }) {
   return (
     <>
-      <h3>{idea.title}</h3>
       {team && (
         <p>
           {team.key} · {team.project} · {team.state} · assigné à ton compte Linear
         </p>
       )}
       {keys.slice(1).map((k) => (
-        <p key={k}>
+        <p key={k} className={prose}>
           <strong>{fields[k]}</strong>
           <br />
           {idea[k]}
@@ -323,7 +351,7 @@ export function Planning({
   const rest = m?.delivery === 'observed' && view?.go ? 'outline' : 'default';
   const ended = ticket && ['done', 'stopped', 'stopping', 'failed', 'skipped'].includes(ticket.state);
   return (
-    <section className="planning" aria-label="Missions Linear">
+    <section aria-label="Missions Linear" className="my-3.5 border-y border-border pb-2.5 wrap-anywhere">
       <Button
         variant="outline"
         className="mt-2.5"
@@ -340,9 +368,9 @@ export function Planning({
               {problem}
             </StatusLabel>
           )}
-          {busy && <small role="status">Lecture en cours…</small>}
+          {busy && <small className="ml-2" role="status">Lecture en cours…</small>}
           {pending && (
-            <div className="actions">
+            <div className={row}>
               <strong>Opération à vérifier</strong>
               <Button
                 variant="outline"
@@ -370,7 +398,7 @@ export function Planning({
           {mode === 'list' && (
             <>
               <form
-                className="actions"
+                className={row}
                 onSubmit={(e) => {
                   e.preventDefault();
                   if (!blocked && ref.trim())
@@ -379,7 +407,7 @@ export function Planning({
                     });
                 }}
               >
-                <label>
+                <label className={entry}>
                   Lien ou identifiant Linear
                   <Input
                     className="mt-1"
@@ -417,7 +445,7 @@ export function Planning({
           )}
           {mode === 'idea' && (
             <>
-              <label>
+              <label className={entry}>
                 Équipe et projet
                 <NativeSelect
                   className="mt-1"
@@ -433,19 +461,17 @@ export function Planning({
                 </NativeSelect>
               </label>
               {keys.map((k) => (
-                <label key={k}>
+                <label key={k} className={entry}>
                   {fields[k]}
                   <Textarea
                     className="mt-1"
-                    rows={k === 'title' ? 1 : 2}
+                    rows={k === 'title' ? Math.min(4, 1 + Math.floor(idea.title.length / 60)) : 2}
                     value={idea[k]}
                     onChange={(e) => save({ ...idea, [k]: e.target.value })}
                     onBlur={() => {
                       if (k === 'problem' && !idea.title.trim() && idea.problem.trim()) {
-                        const title = Array.from(idea.problem.trim().split(/[.?!\n]/)[0])
-                          .slice(0, 60)
-                          .join('');
-                        if (title) save({ ...idea, title });
+                        const found = suggest(idea.problem);
+                        if (found) save({ ...idea, title: found });
                       }
                     }}
                   />
@@ -457,7 +483,7 @@ export function Planning({
                   Brouillon en mémoire uniquement. Reste dans cet espace.
                 </StatusLabel>
               )}
-              <div className="actions">
+              <div className={row}>
                 <Button
                   variant="default"
                   disabled={!selected || !keys.every((k) => valid(idea[k], k === 'title' ? 240 : 4096))}
@@ -470,8 +496,9 @@ export function Planning({
           )}
           {mode === 'preview' && (
             <>
+              <h2 className={title}>{idea.title}</h2>
               <IdeaPreview idea={idea} team={selected} />
-              <div className="actions">
+              <div className={row}>
                 <Button variant="ghost" onClick={() => show('idea')} disabled={busy}>
                   Annuler
                 </Button>
@@ -489,7 +516,7 @@ export function Planning({
           )}
           {mode === 'detail' && m && view && (
             <>
-              <h2>
+              <h2 className={title}>
                 {ticket?.identifier ?? m.identifier} {ticket?.title ?? m.creation?.title}
               </h2>
               {ticket && (
@@ -498,9 +525,12 @@ export function Planning({
                     {ticket.team} · {ticket.project} · {label(ticket.state)}
                     {m.paused && !m.abandoned ? ' · En pause' : ''}
                   </p>
-                  <small>
+                  <small className="block">
                     {ticket.url} · {dateLabel(ticket.updated, scope.board.at)}
                   </small>
+                  <div className="my-1.5">
+                    <CopyButton value={ticket.url} label="Copier le lien" />
+                  </div>
                   {ticket.stale && (
                     <StatusLabel as="p" tone="warning">
                       Données du ticket à actualiser.
@@ -537,12 +567,12 @@ export function Planning({
                   {m.creation && <IdeaPreview idea={m.creation} />}
                 </>
               )}
-              <div className="actions">
-                <Button variant="outline" disabled={disabled} onClick={() => detail(m.id)}>
+              <div className={row}>
+                <Button variant="ghost" disabled={disabled} onClick={() => detail(m.id)}>
                   Recharger la mission
                 </Button>
                 <Button
-                  variant="outline"
+                  variant="ghost"
                   disabled={blocked}
                   onClick={() =>
                     send({ ticket: { epoch, id: m.id, action: 'check', operation: operationId() } })
@@ -573,14 +603,28 @@ export function Planning({
               </div>
               {!m.managed && <p>Mission déjà engagée · suivi en lecture seule.</p>}
               {m.abandoned && <p>Mission abandonnée.</p>}
-              {p && <Proposal plan={p} at={scope.board.at} />}
+              {p?.state === 'approved' ? (
+                // Once approved, the work comes first. The plan stays one click away.
+                <>
+                  <Work view={view} decide={decide} inspect={inspect} />
+                  <Disclosure
+                    data-part="plan"
+                    className="mt-3"
+                    summary={`Plan validé · version ${p.revision}`}
+                  >
+                    <Content plan={p} at={scope.board.at} />
+                  </Disclosure>
+                </>
+              ) : (
+                p && <Proposal plan={p} at={scope.board.at} />
+              )}
               {m.managed && !m.abandoned && !ended && (
                 <>
                   {m.delivery === 'observed' && view.go && (
                     <>
                       <p>{view.go.text}</p>
                       <small>Empreinte de la demande · {view.go.seen.slice(0, 12)}</small>
-                      <div className="actions">
+                      <div className={row}>
                         <Button
                           variant="default"
                           disabled={blocked || m.paused}
@@ -598,7 +642,7 @@ export function Planning({
                         ['failed', 'interrupted', 'superseded'].includes(p.state) ||
                         p.ticketRevision !== ticket.revision ||
                         p.start !== ticket.starts + 1) && (
-                        <div className="actions">
+                        <div className={row}>
                           <Button variant={rest} disabled={blocked} onClick={() => action('propose')}>
                             Préparer le plan
                           </Button>
@@ -610,7 +654,7 @@ export function Planning({
                         ['approved', 'ready'].includes(p.state) &&
                         (changing ? (
                           <>
-                            <label>
+                            <label className={entry}>
                               Changements demandés
                               <Textarea
                                 className="mt-1"
@@ -619,7 +663,7 @@ export function Planning({
                                 onChange={(e) => comment(e.target.value)}
                               />
                             </label>
-                            <div className="actions">
+                            <div className={row}>
                               <Button variant="ghost" disabled={busy} onClick={() => change(false)}>
                                 Annuler
                               </Button>
@@ -633,7 +677,7 @@ export function Planning({
                             </div>
                           </>
                         ) : (
-                          <div className="actions">
+                          <div className={row}>
                             {p.state === 'ready' && (
                               <Button variant={rest} disabled={blocked} onClick={() => action('approve')}>
                                 Valider le plan · version {p.revision}
@@ -646,7 +690,7 @@ export function Planning({
                         ))}
                     </>
                   )}
-                  <div className="actions">
+                  <div className={row}>
                     {ticket && m.delivery === 'observed' && (
                       <Button
                         variant="outline"
@@ -656,20 +700,28 @@ export function Planning({
                         {m.paused ? 'Reprendre la mission' : 'Mettre la mission en pause'}
                       </Button>
                     )}
-                    {abandon ? (
-                      <>
-                        <Button variant="ghost" disabled={busy} onClick={() => confirmAbandon(false)}>
-                          Annuler
+                    <AlertDialog
+                      trigger={
+                        <Button variant="ghost" disabled={blocked}>
+                          Abandonner
                         </Button>
-                        <Button variant="destructive" disabled={blocked} onClick={() => action('abandon')}>
-                          Confirmer l’abandon
-                        </Button>
-                      </>
-                    ) : (
-                      <Button variant="ghost" disabled={blocked} onClick={() => confirmAbandon(true)}>
-                        Abandonner
-                      </Button>
-                    )}
+                      }
+                      title={`Abandonner « ${ticket?.identifier ?? m.creation?.title ?? m.identifier} » ?`}
+                      action="Confirmer l’abandon"
+                      disabled={blocked}
+                      toggled={confirmAbandon}
+                      confirm={() => action('abandon')}
+                    >
+                      <p>
+                        Fleet ne lancera plus aucun travail pour cette mission. Cet abandon est définitif.
+                        {!ticket && ' Un ticket créé dans Linear y restera.'}
+                      </p>
+                      {!!view.workers?.length && (
+                        <p className="mt-2">
+                          Les agents en cours seront arrêtés et leur décision en attente retirée.
+                        </p>
+                      )}
+                    </AlertDialog>
                   </div>
                   <small>
                     {ticket
@@ -678,7 +730,7 @@ export function Planning({
                   </small>
                 </>
               )}
-              <Work view={view} decide={decide} inspect={inspect} />
+              {p?.state !== 'approved' && <Work view={view} decide={decide} inspect={inspect} />}
               {!!view.history?.length && (
                 <Disclosure summary="Versions précédentes">
                   {view.history.map((old) => (

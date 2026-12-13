@@ -1430,7 +1430,7 @@ test(
     await expect(box.getByText('Vérification · Retenu par la pause')).toBeVisible();
     await box.getByText('Reprendre la mission').click();
     await box.getByRole('button', { name: 'Abandonner' }).click();
-    await box.getByText('Confirmer l’abandon').click();
+    await page.getByRole('alertdialog').getByText('Confirmer l’abandon').click();
     await expect(box.getByText('Mission abandonnée.')).toBeVisible();
     expect(await box.evaluate((e) => e.scrollWidth <= e.clientWidth + 1)).toBe(true);
   },
@@ -1454,7 +1454,7 @@ test(
     await box.getByText('Relire le ticket').click();
     await box.getByText('Créer le ticket').click();
     await box.getByRole('button', { name: 'Abandonner' }).click();
-    await box.getByText('Confirmer l’abandon').click();
+    await page.getByRole('alertdialog').getByText('Confirmer l’abandon').click();
     await expect(box.getByText('Mission abandonnée.')).toBeVisible();
     expect(chat.planning.flags.creates).toBe(1);
     expect(chat.planning.flags.starts).toBe(0);

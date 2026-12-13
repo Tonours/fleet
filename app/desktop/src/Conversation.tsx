@@ -69,6 +69,7 @@ function WatchLine({
           }
           title={`Arrêter le suivi de « ${item.label} » ?`}
           action="Arrêter le suivi"
+          disabled={busy}
           confirm={stop}
         >
           <p>

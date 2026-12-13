@@ -11,6 +11,8 @@ export function AlertDialog({
   title,
   action,
   confirm,
+  disabled,
+  toggled,
   children,
 }: {
   trigger: ReactElement;
@@ -18,11 +20,14 @@ export function AlertDialog({
   /** The label of the confirming button. */
   action: string;
   confirm: () => void;
+  /** The action became impossible while the question was open. */
+  disabled?: boolean;
+  toggled?: (open: boolean) => void;
   /** What happens, and what does not. */
   children: ReactNode;
 }) {
   return (
-    <Base.Root>
+    <Base.Root onOpenChange={toggled}>
       <Base.Trigger render={trigger} />
       <Base.Portal>
         <Base.Backdrop className="fixed inset-0 z-50 bg-black/35" />
@@ -35,7 +40,7 @@ export function AlertDialog({
           </div>
           <div className="flex flex-wrap justify-end gap-2 border-t border-border p-4">
             <Base.Close render={<Button variant="outline" />}>Annuler</Base.Close>
-            <Base.Close render={<Button variant="destructive" />} onClick={confirm}>
+            <Base.Close render={<Button variant="destructive" disabled={disabled} />} onClick={confirm}>
               {action}
             </Base.Close>
           </div>

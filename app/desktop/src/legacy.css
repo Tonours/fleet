@@ -54,16 +54,6 @@ time { white-space: nowrap }
 }
 
 
-.planning { border-block: 1px solid var(--border); margin-block: .875rem; padding-bottom: .525rem; overflow-wrap: anywhere }
-.planning h2, .planning h3 { margin-top: .875rem }
-.planning .actions { margin: .525rem 0 .875rem; align-items: end }
-.planning label { display: block; flex: 1 1 11.375rem; font-size: .805rem; color: var(--muted-foreground); margin-top: .65625rem }
-.planning p, .planning dd { white-space: pre-wrap; margin: .4375rem 0 }
-.planning dl, .planning dl div { display: block; margin: 0 }
-.planning dt { margin-top: .875rem; color: var(--muted-foreground) }
-.planning dd { font-size: inherit; font-weight: normal }
-.planning .line { flex-wrap: wrap }
-.planning small { color: var(--muted-foreground) }
 
 .workspace dialog.results { width: min(94vw, 48.125rem); overflow-wrap: anywhere; scroll-padding: 1.3125rem }
 .results h1:focus { outline: none }

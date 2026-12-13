@@ -20,7 +20,7 @@ The macOS application requires macOS 13.3 or later. On Linux the window uses the
 
 The window uses React and TypeScript. Vite compiles the TSX and embeds the resulting assets through Tauri. Use Node 24, npm and stable Rust. On macOS install the Xcode command line tools. On Linux use a graphical session with WebKitGTK 4.1, GTK 3 and their development files. The [desktop CI job](../.github/workflows/desktop.yml) lists the Ubuntu packages. The desktop has its own Cargo workspace and lockfile, leaving the Fleet CLI build independent of the windowing stack.
 
-The adopted direction for the interface is a Fleet design system on Tailwind CSS v4 and shadcn/ui with Base UI. [ADR 0046](adr/0046-fleet-desktop-owns-a-tailwind-and-shadcn-design-system.md) records the choice and its rules. Screens still use the hand-written stylesheet until they are migrated one at a time.
+The adopted direction for the interface is a Fleet design system on Tailwind CSS v4 and shadcn/ui with Base UI. [ADR 0046](adr/0046-fleet-desktop-owns-a-tailwind-and-shadcn-design-system.md) records the choice and its rules. Colour tokens and layer order live in `app/desktop/src/style.css`. Sizes use `rem`. Screens not migrated yet keep the older rules in `src/legacy.css`, one layer below the utilities.
 
 From the repo root, start with the synthetic demo.
 

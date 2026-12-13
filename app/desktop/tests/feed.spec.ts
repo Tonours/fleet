@@ -141,7 +141,7 @@ test('keyboard, return focus, narrow type and unavailable facts', { tag: '@flow'
     b.desktop.requestsMore = 3;
     b.prs = null;
   });
-  await page.addStyleTag({ content: ':root {font-size:19px}' });
+  await page.addStyleTag({ content: ':root {font-size:22px}' });
   await page.keyboard.press('j');
   const row = page.locator('[data-seq] summary').first();
   await expect(row).toBeFocused();
@@ -2232,7 +2232,7 @@ test(
     await page.clock.install();
     await page.setViewportSize({ width: 350, height: 640 });
     const { state, refresh, chat } = await open(page, undefined, true);
-    await page.addStyleTag({ content: ':root {font-size:20px}' });
+    await page.addStyleTag({ content: ':root {font-size:23px}' });
     const draft = 'Zendesk · garde ce brouillon pendant la journée';
     const composer = page.getByRole('textbox', { name: 'Message à Fleet' });
     await page.keyboard.press('2');

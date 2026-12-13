@@ -1,0 +1,180 @@
+* { box-sizing: border-box }
+body, h1, h2, h3, p, dl, dd { margin: 0 }
+#app { height: 100vh; display: flex; flex-direction: column }
+header, .brand, .connection, .status, .subject, dl, dl div { display: flex; align-items: center }
+header, .status, .subject { justify-content: space-between }
+header { padding: .6875rem 1.375rem; border-bottom: 1px solid var(--border) }
+.brand { font-size: .9375rem; font-weight: 630; gap: .5rem; letter-spacing: -.025rem }
+.brand img { border-radius: .375rem }
+.connection { gap: .5625rem }
+button, select { font: inherit; color: inherit; font-size: .8125rem; background: transparent; padding: .375rem; border: 0; border-radius: .375rem; cursor: pointer }
+/* The reset clears these browser margins; keep them until a component replaces each one. */
+blockquote { margin: 1em 2.5rem }
+input:is([type=checkbox],[type=radio]) { margin: .1875rem .1875rem .1875rem .25rem }
+option { color: var(--foreground); background: var(--background) }
+button:hover, select:hover { background: var(--border) }
+button[aria-disabled="true"] { opacity: .48; cursor: wait }
+button svg { width: 1.0625rem; display: block }
+:focus-visible { outline: 2px solid var(--attention); outline-offset: 1px }
+.status, main { width: min(100%, 43.875rem); padding: 0 1.5625rem; margin: 0 auto }
+.status, time, p, dt, h2 { color: var(--muted-foreground) }
+time, .status { font-size: .75rem; font-variant-numeric: tabular-nums }
+.status { padding-block: 1.5rem .75rem; gap: .3125rem; flex-wrap: wrap }
+main { overflow-y: auto; overflow-anchor: none; padding-block: .875rem 2.75rem; scrollbar-width: thin; scrollbar-color: var(--border) transparent; overflow-wrap: anywhere }
+main:focus-visible { outline: 1px solid var(--border); outline-offset: -1px }
+.warning { color: var(--attention) }
+main > .warning { margin-bottom: 1.25rem }
+.priority p { font-size: .8125rem }
+i { display: inline-block; height: .375rem; width: .375rem; margin-right: .4375rem; background: var(--attention); border-radius: 50%; vertical-align: 2px }
+h1 { font-size: clamp(1.125rem, 3vw, 1.375rem); line-height: 1.4; font-weight: 590; letter-spacing: -.03125rem; margin: .4375rem 0 }
+dl { gap: .375rem 1.625rem; flex-wrap: wrap; margin-top: 1.3125rem; padding-bottom: 1.5625rem; border-bottom: 1px solid var(--border); font-size: .8125rem }
+dl div { gap: .25rem .5rem; flex-wrap: wrap }
+dd { font-weight: 570 }
+dd span { color: var(--muted-foreground); font-weight: 400 }
+h2 { font-size: .8125rem; font-weight: 480; margin: 1.625rem 0 1.1875rem }
+h3 { font-size: .875rem; font-weight: 580 }
+h3 span { color: var(--muted-foreground); margin-inline: .1875rem; font-weight: 400 }
+article { margin-block: 0 1.6875rem }
+.subject { gap: .9375rem; margin-bottom: .25rem; align-items: baseline }
+time { white-space: nowrap }
+.empty { margin-top: 3.125rem; max-width: 46ch }
+.empty button { background: var(--foreground); color: var(--background); padding: .4375rem .875rem; margin-top: 1.125rem }
+@media (max-width: 520px) {
+  header, main, .status { padding-inline: 1rem }
+  .status { padding-top: 1rem }
+  .subject { gap: .375rem; flex-wrap: wrap }
+}
+
+/* The header stays put while the reading column scrolls independently. */
+#spaces:empty { display: none }
+#spaces, nav, .actions, .line { display: flex; align-items: center }
+#spaces { gap: .2625rem; justify-content: center }
+nav { gap: .525rem }
+nav button { color: var(--muted-foreground); font-weight: 500; border-radius: 0; padding: .525rem .39375rem }
+nav button[aria-current] { color: var(--foreground); box-shadow: inset 0 -2px var(--foreground) }
+#spaces > button { color: var(--muted-foreground) }
+#spaces > button:last-child { padding-inline: .6125rem }
+header:has(nav) { flex-wrap: wrap; gap: .4375rem .875rem }
+main:has(.workspace), #app:has(.workspace) .status { width: min(100%, 47.25rem) }
+main:has(.workspace) { padding-top: .56875rem; scrollbar-gutter: stable both-edges }
+.workspace { --soft: color-mix(in srgb,var(--foreground) 4%,var(--background)); padding-bottom: 1.575rem }
+.workspace [hidden] { display: none }
+.workspace h1 { font-size: 1.35625rem; margin-block: .35rem .7rem }
+.workspace h2 { font-size: .805rem; color: var(--muted-foreground); font-weight: 550; margin: 1.75rem 0 .74375rem }
+.workspace button, .workspace time, nav button { font-size: .81375rem }
+.workspace time, .workspace small { font-size: .7525rem; font-weight: 400; color: var(--muted-foreground) }
+.workspace p { margin: .21875rem 0; font-size: .84rem }
+.workspace .stale { font-size: .7875rem; margin: 0 0 1.05rem }
+.workspace .priority { padding: .30625rem 0 1.4rem; border-bottom: 1px solid var(--border) }
+.priority .advice { font-size: .875rem; color: var(--foreground); max-width: 62ch }
+.actions { margin-top: .875rem; gap: .525rem; flex-wrap: wrap }
+.actions button, .more, .inline { padding: .42rem .65625rem; color: var(--muted-foreground) }
+.actions .primary { color: var(--background); background: var(--foreground); font-weight: 530 }
+.actions .primary:hover { opacity: .85 }
+.workspace .line { width: 100%; gap: .6125rem; text-align: left; padding: .65625rem 0 }
+.workspace details { border-bottom: 1px solid var(--border); padding-block: .105rem }
+.workspace details[open] { padding-bottom: .875rem }
+.workspace details > p, .outcome, .workspace details > details { margin: .4375rem 0 .4375rem 1.00625rem }
+.workspace details > details { border: 0 }
+.workspace summary { cursor: pointer; list-style: none; padding: .74375rem 0; color: var(--foreground); border-radius: .175rem }
+.workspace summary::-webkit-details-marker { display: none }
+.workspace summary:hover, .workspace .line:hover { background: var(--soft); box-shadow: .525rem 0 var(--soft), -.525rem 0 var(--soft) }
+.workspace strong { font-weight: 570 }
+.workspace .subject { display: flex; gap: .4375rem 1.3125rem; flex-wrap: wrap; align-items: baseline; margin-bottom: .13125rem }
+.workspace .change { color: var(--muted-foreground) }
+.workspace .news { margin: 0 }
+.workspace .news details { border-bottom: 0 }
+.workspace .news summary { padding: .7rem 0 .83125rem }
+.workspace .news .change { color: color-mix(in srgb,var(--foreground) 82%,var(--background)) }
+.workspace .more { position: sticky; top: .21875rem; display: block; margin-inline: auto; border: 1px solid var(--border); background: var(--background); color: var(--foreground) }
+.workspace .inline { text-decoration: underline; text-underline-offset: .1925rem; text-decoration-color: var(--muted-foreground); margin-block: .525rem }
+.workspace .end { margin-top: 1.05rem; font-size: .77rem }
+.workspace label { font-size: .81375rem; color: var(--muted-foreground) }
+.workspace dialog { width: min(90vw,29.75rem); border: 1px solid var(--border); background: var(--background); color: var(--foreground); padding: 1.18125rem; border-radius: .7rem; max-height: 77vh }
+.workspace dialog::backdrop { background: #10111355 }
+.workspace dialog h1 { font-size: .9625rem }
+.workspace input[type=search] { font: inherit; margin: .4375rem 0 .875rem; padding: .56875rem; border-radius: .39375rem; color: inherit; border: 1px solid var(--border); width: 100%; background: var(--soft) }
+@media (max-width: 850px) {
+  #spaces { order: 3; width: 100%; flex-wrap: wrap }
+  nav { flex-wrap: wrap; justify-content: center; gap: .175rem }
+  nav button { padding: .39375rem .28rem }
+  .status { padding-block: .7875rem .2625rem }
+}
+@media (max-width: 520px) {
+  header:has(nav) { padding: .39375rem .6125rem }
+  .workspace h1 { font-size: 1.1375rem }
+  main:has(.workspace) { scrollbar-gutter: auto }
+  .workspace .subject { gap: .2625rem .525rem }
+  .workspace .subject time { white-space: normal }
+}
+
+.welcome { display: flex; align-items: baseline; justify-content: space-between; gap: .65625rem; margin-bottom: 1.1375rem }
+.welcome button, .conversation .inline { color: var(--muted-foreground) }
+.conversation { margin-block: 1.00625rem }
+.conversation article { margin: .875rem 0 1.3125rem }
+.conversation label { display: block; margin-block: .74375rem }
+.conversation input:not([type=checkbox]) { display: block; color: inherit; background: var(--soft); width: 100%; padding: .525rem; margin-top: .30625rem; font: inherit; border: 1px solid var(--border); border-radius: .375rem }
+.conversation .tracking { border: 0; margin-bottom: .74375rem }
+.transcript { max-height: 43vh; overflow-y: auto; scrollbar-width: thin; padding-right: .35rem }
+.transcript h3 { margin-top: 1.09375rem }
+.transcript time { margin-left: .4375rem }
+.transcript p { white-space: pre-wrap; color: var(--foreground); font-size: .875rem }
+.transcript h3:first-child + p { color: var(--muted-foreground) }
+.composer { border: 1px solid var(--border); border-radius: .65625rem; padding: .7rem .875rem; margin-block: 1.05rem }
+.composer:focus-within { border-color: var(--muted-foreground) }
+.composer textarea { display: block; font: inherit; color: inherit; background: none; border: 0; resize: vertical; width: 100%; min-height: 2.625rem; max-height: 45vh; padding: 0; outline: none }
+.composer .actions { justify-content: space-between; margin-top: .21875rem }
+.composer .actions small { flex: 1 1 12.25rem }
+.workspace button:disabled { opacity: .48; cursor: default }
+
+
+.conversation summary::after, .recaps summary::after { content: '›'; padding-left: .48125rem; display: inline-block; color: var(--muted-foreground) }
+.conversation details[open] > summary::after, .recaps[open] summary::after { content: '⌄' }
+.conversation > button.inline { margin: 0 .65625rem 0 0; padding: 0 }
+.conversation > button.inline + .tracking { display: inline-block }
+.conversation > button.inline + .tracking[open] { display: block }
+
+.workspace dialog.decision { width: min(94vw, 34.125rem); max-height: 88vh; padding: clamp(1rem, 4vw, 1.875rem); scrollbar-width: thin }
+.decision .subject { overflow-wrap: anywhere; justify-content: space-between; margin-bottom: 1.25rem; font-size: .8125rem; outline: none }
+.decision :is(p, h1, h3, .choice span) { white-space: pre-wrap; overflow-wrap: anywhere }
+.decision :is(h1, p, details) { margin: 0 0 .875rem }
+.decision label { display: block; padding-block: .625rem }
+.decision .choice { display: flex; align-items: baseline; gap: .625rem; cursor: pointer; border-top: 1px solid var(--border) }
+.decision .choice input { width: .9375rem; flex: 0 0 auto; margin: 0; accent-color: var(--foreground) }
+.decision textarea { display: block; width: 100%; margin-top: .4375rem; color: inherit; background: transparent; border: 1px solid var(--border); border-radius: .375rem; padding: .5rem; resize: vertical; font: inherit }
+.decision section { border-top: 1px solid var(--border); padding-block: .75rem }
+.decision section p { color: var(--foreground); margin: .3125rem 0 }
+.decision button:disabled, .decision button[aria-disabled="true"] { opacity: .48; cursor: default }
+.decision .actions { justify-content: flex-end; flex-wrap: wrap }
+
+.planning { border-block: 1px solid var(--border); margin-block: .875rem; padding-bottom: .525rem; overflow-wrap: anywhere }
+.workspace .planning > .inline { color: var(--attention); margin: .21875rem 0 0; padding-left: 0 }
+.planning h2, .planning h3 { margin-top: .875rem }
+.planning .actions { margin: .525rem 0 .875rem; align-items: end }
+.planning label { display: block; flex: 1 1 11.375rem; font-size: .805rem; color: var(--muted-foreground); margin-top: .65625rem }
+.planning :is(input,textarea,select) { display: block; width: 100%; color: var(--foreground); background: var(--background); padding: .48125rem; margin-top: .21875rem; border: 1px solid var(--border); border-radius: .375rem; font: inherit; resize: vertical }
+.planning p, .planning dd { white-space: pre-wrap; margin: .4375rem 0 }
+.planning dl, .planning dl div { display: block; margin: 0 }
+.planning dt { margin-top: .875rem; color: var(--muted-foreground) }
+.planning dd { font-size: inherit; font-weight: normal }
+.planning .line { flex-wrap: wrap }
+.planning summary { cursor: pointer; font-weight: 550; margin-block: .875rem }
+.planning small { color: var(--muted-foreground) }
+
+.workspace dialog.results { width: min(94vw, 48.125rem); overflow-wrap: anywhere; scroll-padding: 1.3125rem }
+.results h1:focus { outline: none }
+.results > small { display: block; margin-bottom: 1.05rem }
+.results .proof-title, .results .result-actions { display: flex; flex-wrap: wrap; align-items: baseline; gap: .525rem }
+.results .proof-title { justify-content: space-between; font-size: .805rem }
+.results .pass { color: var(--success) }
+.results .comparison { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,14.875rem),1fr)); gap: .74375rem; margin-block: .7875rem }
+.results figure { margin: 0; min-width: 0 }
+.results figcaption { color: var(--muted-foreground); font-size: .77rem; font-weight: 560; margin-bottom: .30625rem }
+.results img { display: block; width: 100%; height: auto; border: 1px solid var(--border); border-radius: .35rem }
+.results pre { background: var(--soft); border-radius: .39375rem; padding: .7rem; font-size: .77rem; white-space: pre-wrap; overflow-wrap: anywhere; margin: .35rem 0 }
+.results .result-actions { margin: .7rem 0; gap: .48125rem }
+.results .result-actions button, .workspace .result-link { border: 1px solid var(--border); border-radius: .42rem; padding: .35rem .7rem; text-wrap: balance }
+.results .result-actions button:last-child { background: var(--foreground); color: var(--background) }
+.results label :is(input:not([type=checkbox]),select) { display: block; width: 100%; color: var(--foreground); background: var(--background); padding: .4375rem; border: 1px solid var(--border); border-radius: .375rem; margin-top: .4375rem; font: inherit }
+.results > [role=status] { background: var(--background); padding: .525rem 0; color: var(--attention) }
+.results fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }

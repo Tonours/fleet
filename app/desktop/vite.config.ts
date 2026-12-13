@@ -1,3 +1,4 @@
+import tailwindcss from '@tailwindcss/vite';
 import { defineConfig } from 'vite';
 
-export default defineConfig({ build: { target: 'es2022' } });
+export default defineConfig({ plugins: [tailwindcss()], build: { target: 'es2022' } });

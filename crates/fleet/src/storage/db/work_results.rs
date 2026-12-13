@@ -65,7 +65,10 @@ impl Storage {
             query_one(
                 c,
                 "SELECT source,reference,revision,label,completed,observed FROM work_results
-              WHERE thread IN (SELECT ?1 UNION ALL SELECT id FROM threads WHERE ?3 AND parent=?1)
+              WHERE thread IN (SELECT ?1 UNION ALL SELECT id FROM threads WHERE ?3 AND parent=?1
+                AND (state IN ('resolved','failed') OR EXISTS (
+                  SELECT 1 FROM threads coordinator WHERE coordinator.id=?1
+                  AND coordinator.state NOT IN ('resolved','failed'))))
               AND observed<=?2 ORDER BY coalesce(completed,observed) DESC, rowid DESC LIMIT 1",
                 params![thread, now, family],
                 |r| {
@@ -236,10 +239,12 @@ impl Storage {
               AND (t.state='sleeping' OR NOT EXISTS (SELECT 1 FROM sessions WHERE id=w.session AND ended_at IS NOT NULL))",
                 [thread],|r|Ok(WorkActivity{phase:r.get(0)?,next_step:r.get(1)?,correction:r.get(2)?,observed:r.get(3)?,dependencies:vec![]}))?;
             if let Some(status)=&mut work {
-                status.dependencies=query_all(c,"SELECT d.kind,d.target,d.reason,d.since,coalesce(t.state='failed',0)
-                  FROM work_dependencies d LEFT JOIN threads t ON d.kind='agent' AND t.id=d.target WHERE d.thread=?
+                status.dependencies=query_all(c,"SELECT CASE WHEN d.kind='owner' AND q.escalated_at IS NULL THEN 'internal' ELSE d.kind END,
+                  d.target,d.reason,d.since,coalesce(t.state='failed',0)
+                  FROM work_dependencies d LEFT JOIN threads t ON d.kind='agent' AND t.id=d.target
+                  LEFT JOIN questions q ON d.kind='owner' AND q.id=d.target AND q.from_thread=d.thread WHERE d.thread=?
                   AND (d.kind!='agent' OR t.state!='resolved')
-                  AND (d.kind!='owner' OR EXISTS (SELECT 1 FROM questions WHERE id=d.target AND from_thread=d.thread AND status='open'))
+                  AND (d.kind!='owner' OR q.status='open')
                   ORDER BY d.since,d.kind,d.target",
                     [thread],|r|Ok(Dependency{kind:r.get(0)?,target:r.get(1)?,reason:r.get(2)?,since:r.get(3)?,failed:r.get(4)?}))?;
             }
@@ -357,7 +362,11 @@ fn the_owner_wait_ends_on_answer_or_withdrawal() {
         .unwrap();
         let update:WorkUpdate=serde_json::from_value(serde_json::json!({"phase":"waiting","nextStep":"Run CI","dependencies":[{"kind":"owner","target":state,"reason":"Choose flow"}]})).unwrap();
         db.replace_work("t", &update, 100).unwrap();
-        assert!(db.work_activity("t").unwrap().is_some());
+        let work = || db.work_activity("t").unwrap().unwrap();
+        assert_eq!(work().dependencies[0].kind, "internal");
+        db.escalate_question(state, "Release?", None, "2026")
+            .unwrap();
+        assert_eq!(work().dependencies[0].kind, "owner");
         if state == "withdrawn" {
             assert!(db.withdraw_question(state).unwrap());
         } else {

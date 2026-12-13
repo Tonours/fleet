@@ -175,6 +175,11 @@ fn r03_the_socket_and_herdr_read_the_same_decisions_and_work() {
             .unwrap();
         raw.execute("UPDATE threads SET parent='t20' WHERE id='t25'", [])
             .unwrap();
+        raw.execute_batch(
+            "UPDATE threads SET parent='t20' WHERE id='t26';
+            INSERT INTO work_results VALUES ('t26','check','tests','rev','Tests',1,1);",
+        )
+        .unwrap();
         raw.execute("UPDATE threads SET state='resolved' WHERE id='t20'", [])
             .unwrap();
         raw.execute("INSERT INTO tickets (id,identifier,team,team_id,project,title,url,state,seen_updated_at,thread,created_at,updated_at) VALUES ('T','T-42','ABC','abc','p0','Read','url','started','2026','t10','2026','2026')", []).unwrap();
@@ -268,10 +273,14 @@ fn r03_the_socket_and_herdr_read_the_same_decisions_and_work() {
                 assert_eq!(member["success"]["label"], "Export");
                 assert_eq!(member["success"]["revision"], "rev");
                 assert!(member["success"]["completed"].is_null());
-            } else {
+            } else if member["id"] != "t26" {
                 assert!(member["success"].is_null());
             }
         }
+        let missions = d["missions"].as_array().unwrap();
+        let latest = |id: &str| &missions.iter().find(|m| m["id"] == id).unwrap()["success"];
+        assert!(latest("thread:t25").is_null());
+        assert_eq!(latest("thread:t26")["label"], "Tests");
         assert_eq!(d["missionActivity"], true);
         assert_eq!(d["moreLive"], cli["moreLive"]);
         assert_eq!(d["agents"], cli["agents"]);

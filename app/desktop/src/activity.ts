@@ -52,6 +52,7 @@ export function activeMissions(missions: Mission[], now: number) {
 }
 
 export function waitingFor(mission: Mission, dep: WorkActivity['dependencies'][number]) {
+  if (dep.kind === 'internal') return 'Attend une décision interne';
   if (dep.kind === 'owner') return 'Attend ta réponse';
   if (dep.kind === 'external') return 'Attend ' + dep.target;
   const target = mission.members.find((m) => m.id === dep.target);

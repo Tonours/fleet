@@ -192,9 +192,8 @@ pub(super) fn attach(
         // successes still belong to the live coordinator's work.
         let mut family_success = None;
         if let Some(id) = members.first().and_then(|m| m["id"].as_str()) {
-            if let Some(thread) = storage.thread(id)? {
-                family_success =
-                    storage.latest_family_result(thread.parent.as_deref().unwrap_or(id), now)?;
+            if let Some(root) = mission(storage, id)?["root"].as_str() {
+                family_success = storage.latest_family_result(root, now)?;
             }
         }
         for member in &mut members {

@@ -229,8 +229,9 @@ async function capture(browser, dist, label) {
         let snapshots = 0;
         await open(
           page,
-          () => {
+          (board) => {
             snapshots++;
+            board.desktop.missionActivity = true;
           },
           true,
           true,

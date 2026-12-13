@@ -155,16 +155,20 @@ test('An incomplete live roster does not advance to the mission desk', { tag: '@
 });
 
 test('An agent awaiting the owner prevents an all-clear', { tag: '@flow' }, async ({ page }) => {
-  await open(
+  let escalated = false;
+  const rig = await open(
     page,
     (b) => {
       activity(b, false);
       b.desktop.missions[1].members[0].work!.dependencies = [
-        { kind: 'owner', target: 'q0', reason: 'Valider la livraison', since: Date.parse(b.at) },
+        { kind: escalated ? 'owner' : 'internal', target: 'q0', reason: 'Valider la livraison', since: Date.parse(b.at) },
       ];
     },
     true,
   );
+  await expect(page.getByRole('region', { name: 'Missions en cours' })).toContainText('Attend une décision interne');
+  escalated = true;
+  await rig.refresh();
   await expect(page.getByText('Aucune décision en attente', { exact: false })).toHaveCount(0);
   await page.getByText('1 point à vérifier dans Fleet').click();
   await expect(page.getByText('Tickets · Zendesk · Valider la livraison', { exact: true })).toBeVisible();

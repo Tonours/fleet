@@ -87,7 +87,8 @@ function Question({
   const advice = recommendation(q);
   const advised = q.options.some((o) => o.key === q.recommended);
   const field = useRef<HTMLTextAreaElement>(null);
-  const [expanded, expand] = useState(!desk || !q.options.length || !!answer.text);
+  const [writingDetail, expand] = useState(false);
+  const expanded = writingDetail || !desk || !q.options.length || !!answer.text;
   const writing = useRef(false);
   const kind = nature(q, answer);
   useLayoutEffect(() => {
@@ -214,6 +215,7 @@ function Question({
           {kind === 'Précision' ? 'Précision (facultative)' : kind}
           <Textarea
             ref={field}
+            onFocus={() => expand(true)}
             maxLength={4096}
             rows={2}
             value={answer.text ?? ''}
@@ -393,7 +395,16 @@ function Offline({ sent, draft }: { sent: boolean; draft?: Draft }) {
   );
 }
 
+export interface DeskReturn {
+  id: string;
+  draft?: Draft;
+  conflict?: Detail;
+  refused: string;
+}
+
 interface Props {
+  returned?: DeskReturn;
+  onCommit?: (id: string) => void;
   idle?: boolean;
   memory: Map<string, Draft>;
   scope: Scope;
@@ -402,15 +413,18 @@ interface Props {
 }
 type Presentation =
   | { inline: string; close?: never; refresh?: never }
-  | { inline?: undefined; close: () => void; refresh: () => void };
+  | { inline?: undefined; close: (state: DeskReturn) => void; refresh: () => void };
 
-export function Decision({ memory, scope, id, open, close, refresh, inline, idle }: Props & Presentation) {
+export function Decision({
+  memory, scope, id, open, close, refresh, inline, idle, returned, onCommit,
+}: Props & Presentation) {
   const body = useRef<HTMLDivElement>(null);
   const heading = useRef<HTMLElement>(null);
   const inlineHeading = useRef<HTMLHeadingElement>(null);
   const moveFocus = useRef(false);
   const live = useRef(false);
   const running = useRef(false);
+  const reading = useRef(0);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState('');
   const [unsaved, setUnsaved] = useState(false);
@@ -421,7 +435,8 @@ export function Decision({ memory, scope, id, open, close, refresh, inline, idle
   const key = slot(scope, id);
   const pending = key + ':pending';
   const cache = key + ':draft';
-  const [operation, setOperation] = useState(() => localStorage.getItem(pending));
+  // Workspace owns pending recovery. Only a dialog can query its receipt.
+  const [operation, setOperation] = useState(() => inline === undefined ? localStorage.getItem(pending) : null);
   const [refused, setRefused] = useState('');
   const view = draft?.detail;
   const context = conflict ?? view;
@@ -475,16 +490,18 @@ export function Decision({ memory, scope, id, open, close, refresh, inline, idle
     memory.delete(id);
     localStorage.removeItem(cache);
     setReceipt(r);
+    onCommit?.(id);
   }
   async function load() {
     if (idle || running.current || scope.disabled) return;
+    const request = ++reading.current;
     running.current = true;
     setBusy(true);
     setProblem('');
     try {
       const op = operation ?? receipt?.operation;
       const result = await exchange(scope, 'decision', op ? { epoch, operation: op } : { epoch, id });
-      if (!live.current) return;
+      if (!live.current || request !== reading.current) return;
       if (result.state === 'committed') confirm(result);
       else if (result.state === 'absent' && op) {
         forget(op);
@@ -492,9 +509,11 @@ export function Decision({ memory, scope, id, open, close, refresh, inline, idle
       } else if (result.state === 'conflict') setConflict(result);
       else if (result.state === 'open') {
         setConflict(undefined);
-        if (result.revision !== view?.revision) {
+        const current = returned?.id === id && returned.draft ? returned.draft.detail : view;
+        if (result.revision !== current?.revision) {
           // Preserve the decoded comparison and its open zoom across a change in timing alone.
-          if (view && JSON.stringify(view.questions) === JSON.stringify(result.questions)) result.questions = view.questions;
+          if (current && JSON.stringify(current.questions) === JSON.stringify(result.questions))
+            result.questions = current.questions;
           const restored = resume(scope, result, memory);
           // Browsing decisions is read-only until the owner actually edits one.
           if (inline !== undefined) {
@@ -504,10 +523,12 @@ export function Decision({ memory, scope, id, open, close, refresh, inline, idle
         }
       }
     } catch {
-      if (live.current) setProblem('Lecture impossible. Ton brouillon est conservé.');
+      if (live.current && request === reading.current) setProblem('Lecture impossible. Ton brouillon est conservé.');
     } finally {
-      running.current = false;
-      if (live.current) setBusy(false);
+      if (request === reading.current) {
+        running.current = false;
+        if (live.current) setBusy(false);
+      }
     }
   }
 
@@ -518,12 +539,23 @@ export function Decision({ memory, scope, id, open, close, refresh, inline, idle
     };
   }, []);
   useLayoutEffect(() => {
-    // A dialog can change the local draft even when the daemon is offline.
-    if (idle === false && view) {
-      setDraft(resume(scope, view, memory));
-      setUnsaved(memory.has(id));
+    if (idle) {
+      // Ignore any private read started before the dialog took over.
+      reading.current++;
+      running.current = false;
+      setBusy(false);
     }
-  }, [idle]);
+    if (returned?.id !== id) return;
+    // The dialog has seen a possibly newer revision, including its private images.
+    const latest = returned.draft;
+    if (latest) {
+      setDraft(view?.revision === latest.detail.revision ? { ...latest, detail: view } : latest);
+      setUnsaved(memory.has(id));
+      setProblem('');
+    }
+    setConflict(returned.conflict);
+    setRefused(returned.refused);
+  }, [idle, returned]);
   useLayoutEffect(() => {
     if (!receipt || receipt.recipients.some((r) => r.state === 'pending')) void load();
   }, [scope.board, scope.disabled, idle]);
@@ -637,6 +669,7 @@ export function Decision({ memory, scope, id, open, close, refresh, inline, idle
             Brouillon en mémoire uniquement. Garde cette fenêtre ouverte.
           </StatusLabel>
         )}
+        {refused && <StatusLabel as="p" tone="warning" role="status">{refused}</StatusLabel>}
         {current && draft ? (
           <>
             <div data-part="decision-context" className="mb-5 grid gap-1 text-[0.9375rem]/5">
@@ -773,7 +806,7 @@ export function Decision({ memory, scope, id, open, close, refresh, inline, idle
     <Dialog
       label="Décision"
       dismiss={receipt || conflict ? 'Fermer' : 'Plus tard'}
-      close={close}
+      close={() => close({ id, draft, conflict, refused })}
       focus={heading}
       body={body}
       className="h-[min(88vh,38rem)] max-h-none w-[min(94vw,34rem)]"

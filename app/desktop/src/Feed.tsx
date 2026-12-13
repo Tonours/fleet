@@ -5,7 +5,7 @@ import { Disclosure } from '#components/disclosure';
 import { StatusLabel } from '#components/status-label';
 import { Button } from '#components/ui/button';
 import { compareQuestions, dateLabel, dayLabel, failureOf, failures, type Question } from './board';
-import { Decision, decisionTitle } from './Decision';
+import { Decision, decisionTitle, type DeskReturn } from './Decision';
 import type { Draft } from './decisions';
 import { DecisionDesk } from './DecisionDesk';
 import { sentence } from './Work';
@@ -28,7 +28,13 @@ function memberIds(q: Question) {
 type Decide = (id: string) => void;
 type Choice = {
   summary?: ReactNode;
-  editor?: { idle: boolean; scope: Scope; memory: Map<string, Draft> };
+  editor?: {
+    returned?: DeskReturn;
+    committed?: string;
+    idle: boolean;
+    scope: Scope;
+    memory: Map<string, Draft>;
+  };
   /** The decision shown first, kept through refreshes. */
   picked?: Question;
   pick: (q?: Question) => void;
@@ -61,7 +67,8 @@ function Priority({
   const mission = board.desktop.missions.find(
     (m) => first?.id && memberIds(first).some((id) => m.decisions.includes(id)),
   );
-  const answerable = !!(first?.actionable && first.id && board.desktop.decisions);
+  const recorded = !!first?.id && first.id === editor?.committed;
+  const answerable = !!(!recorded && first?.actionable && first.id && board.desktop.decisions);
   const advice = first?.options?.find((o) => o.key === first.recommended)?.label || first?.recommendedText;
   const remaining = [
     ...unknown.items.map((item) => 'Résultat à vérifier · ' + item.summary),
@@ -82,7 +89,7 @@ function Priority({
         <DecisionDesk
           summary={summary}
           interactive={!!board.desktop.decisions}
-          editing={!!(answerable && editor)}
+          editing={recorded || !!(answerable && editor)}
           items={items}
           more={questions.more}
           selected={first}
@@ -90,7 +97,9 @@ function Priority({
           mission={mission}
           at={board.at}
         >
-          {answerable && editor ? (
+          {recorded ? (
+            <h1 className={decisionTitle}>Réponses enregistrées</h1>
+          ) : answerable && editor ? (
             <Decision key={first.id} {...editor} id={first.id!} open={decide} inline={first.text} />
           ) : (
             <>

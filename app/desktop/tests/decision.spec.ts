@@ -559,3 +559,112 @@ for (const reason of ['withdrawn', 'rejected', 'deadline'] as const) {
     expect(pending.calls()).toBe(1);
   });
 }
+
+test('Return from the dialog keeps the latest wording and precision offline', { tag: '@flow' }, async ({ page }) => {
+  const rig = await open(page, undefined, true, true, { compare: true });
+  const desk = page.locator('[data-part=inline-decision]');
+  await desk.getByRole('radio').first().check();
+  rewrite(rig.chat, detail => {
+    detail.revision = 'r2';
+    Object.assign(detail.questions[0], { seen: 'v2', text: 'Exporter le registre ?' });
+  });
+  await reply(page).click();
+  const dialog = decision(page);
+  await expect(dialog.getByText('Exporter le registre ?', { exact: true }).last()).toBeVisible();
+  await dialog.getByRole('radio').nth(1).check();
+  await dialog.getByRole('textbox').fill('Limiter aux administrateurs');
+  rig.state.offline = true;
+  await expect(dialog.getByText('Hors connexion · Envoi suspendu')).toBeVisible({ timeout: 9000 });
+  await dialog.getByText('Plus tard').click();
+  await expect(desk.getByRole('heading').first()).toHaveText('Exporter le registre ?');
+  await expect(desk.getByRole('radio').nth(1)).toBeChecked();
+  await expect(desk.getByRole('textbox')).toHaveValue('Limiter aux administrateurs');
+});
+
+test('Return from a new step keeps the opener at its reading position', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 900, height: 720 });
+  await open(page, undefined, true, true, { compare: true });
+  await expect(page.getByRole('button', { name: /Agrandir.*Griser/ })).toBeVisible();
+  const top = () => reply(page).evaluate(el => el.getBoundingClientRect().top);
+  await reply(page).evaluate(el => el.scrollIntoView({ block: 'start' }));
+  const before = await top();
+  const dialog = await reviewChoices(page);
+  await dialog.getByText('Plus tard').click();
+  await expect(reply(page)).toBeFocused();
+  await expect.poll(async () => Math.abs(await top() - before)).toBeLessThan(1);
+});
+
+test('Return after a committed answer never edits the stale question', { tag: '@flow' }, async ({ page }) => {
+  const rig = await open(page, undefined, true, true);
+  const dialog = await reviewChoices(page);
+  const handle = rig.chat.handle;
+  rig.chat.handle = q => {
+    const result = handle(q);
+    if (q.answer) rig.state.offline = true;
+    return result;
+  };
+  await dialog.getByText('Envoyer les 3 réponses').click();
+  await expect(dialog.getByText('Réponses enregistrées')).toBeVisible();
+  await dialog.getByText('Fermer').click();
+  await expect(page.locator('[data-part=priority]')).toContainText('Réponses enregistrées');
+  await expect(reply(page)).toHaveCount(0);
+  await expect(page.locator('[data-part=priority] input')).toHaveCount(0);
+  expect(rig.chat.decisions.calls).toHaveLength(1);
+});
+
+test('Return after an absent operation never queries that operation again', { tag: '@flow' }, async ({ page }) => {
+  const rig = await open(page, undefined, true, true);
+  const dialog = await reviewChoices(page);
+  const pending = rig.holdRequest('answer');
+  await dialog.getByText('Envoyer les 3 réponses').click();
+  await expect.poll(pending.waiting).toBe(true);
+  pending.release('timeout');
+  await expect(dialog.getByText(/Réception à vérifier/)).toBeVisible();
+  await dialog.getByText('Plus tard').click();
+  const calls = journal(rig.chat);
+  await page.getByText('Vérifier l’envoi des réponses').click();
+  await dialog.getByRole('button', { name: 'Recharger' }).click();
+  await expect(dialog.getByText('Relis tes réponses')).toBeVisible();
+  await dialog.getByText('Plus tard').click();
+  await expect(page.locator('[data-part=inline-decision]')).toContainText('Infobulle');
+  expect(calls.filter(q => q.decision && 'operation' in q.decision)).toHaveLength(1);
+});
+
+test('Return to the same step shows the precision and lets the owner replace it', { tag: '@flow' }, async ({ page }) => {
+  await open(page, undefined, true, true);
+  const desk = page.locator('[data-part=inline-decision]');
+  await desk.getByRole('radio').first().check();
+  await reply(page).click();
+  const dialog = decision(page);
+  await dialog.getByRole('radio').nth(1).check();
+  await dialog.getByRole('textbox').fill('Masquer pour les invités');
+  await dialog.getByText('Plus tard').click();
+  await expect(desk.getByRole('radio').nth(1)).toBeChecked();
+  const text = desk.getByRole('textbox');
+  await expect(text).toHaveValue('Masquer pour les invités');
+  await text.fill('');
+  await expect(text).toBeFocused();
+  await page.keyboard.type('Seulement sur mobile');
+  await expect(text).toHaveValue('Seulement sur mobile');
+});
+
+test('Return from another tab never rolls the offline desk back to a stored draft', { tag: '@flow' }, async ({ page }) => {
+  const rig = await open(page, undefined, true, true);
+  const desk = page.locator('[data-part=inline-decision]');
+  await desk.getByRole('radio').first().check();
+  rewrite(rig.chat, detail => {
+    detail.revision = 'r2';
+    Object.assign(detail.questions[0], { seen: 'v2', text: 'Exporter le registre ?' });
+  });
+  await rig.refresh();
+  await expect(desk.locator('[data-part=change]').first()).toContainText('Exporter le registre ?');
+  const before = await desk.innerText();
+  rig.state.offline = true;
+  await rig.refresh();
+  await page.keyboard.press('3');
+  await expect(page.getByRole('main', { name: 'Fleet · Flotte' })).toBeVisible();
+  await page.keyboard.press('1');
+  await expect(desk).toContainText('Exporter le registre ?');
+  await expect(desk.locator('[data-part=change]').first()).toContainText(/Maintenant.*Exporter le registre/);
+  expect(before).toContain('Exporter le registre');
+});

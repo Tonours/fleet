@@ -6,7 +6,7 @@ import { Button } from '#components/ui/button';
 import { Kbd } from '#components/ui/kbd';
 import { dateLabel, type Question } from './board';
 import { type Cursor, type Scope, type Space, keyOf, pullKey, shortcuts, spaces } from './desktop';
-import { Decision } from './Decision';
+import { Decision, type DeskReturn } from './Decision';
 import { Help } from './Help';
 import { type Draft, pendingId } from './decisions';
 import { behindModal, focusTitle } from './modal';
@@ -72,6 +72,13 @@ export function Workspace(props: Props) {
   // Where `Avec Fleet` was reached from. Its tab and the palette are no detour to come back from.
   const [origin, setOrigin] = useState<Space>();
   const [decision, decide] = useState<string>();
+  const [returned, handBack] = useState<DeskReturn>();
+  const [committed, markCommitted] = useState<string>();
+  // Only keep the private dialog contents for the commit that restores the desk.
+  useLayoutEffect(() => {
+    if (returned) handBack(undefined);
+    if (committed && !board.needsYou.questions.items.some((q) => q.id === committed)) markCommitted(undefined);
+  }, [returned, committed, board]);
   // `review` opens the request panel at once, without waiting for GitHub.
   const [result, openResult] = useState<Pull & { review?: boolean }>();
   const inspect = d.proofs ? (pr: Pull) => openResult(pr) : undefined;
@@ -383,7 +390,11 @@ export function Workspace(props: Props) {
           scope={props}
           id={decision}
           open={decide}
-          close={() => decide(undefined)}
+          onCommit={markCommitted}
+          close={(state) => {
+            handBack(state);
+            decide(undefined);
+          }}
           refresh={retry}
         />
       )}
@@ -397,7 +408,9 @@ export function Workspace(props: Props) {
         <Feed
           summary={d.dialogue && inMission && summary}
           editor={
-            pending && !decision ? undefined : { scope: props, memory: props.drafts, idle: space !== 'feed' || !!decision }
+            pending && !decision
+              ? undefined
+              : { scope: props, memory: props.drafts, returned, committed, idle: space !== 'feed' || !!decision }
           }
           decide={decide}
           {...props}
@@ -432,7 +445,7 @@ export function Workspace(props: Props) {
           board.needsYou.questions.items
             .filter(
               (q) =>
-                q.actionable && q.id && (q.members ?? [q.id]).some((id) => mission.decisions.includes(id)),
+                q.actionable && q.id && q.id !== committed && (q.members ?? [q.id]).some((id) => mission.decisions.includes(id)),
             )
             .map((q) => (
               <Button

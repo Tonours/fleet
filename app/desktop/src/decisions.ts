@@ -148,7 +148,7 @@ function renderVersion(q: Prompt) {
 }
 
 // A conflict or a question reopened on its own may omit the pair entirely.
-function compatibleImages(a: Prompt, b: Prompt) {
+export function compatibleImages(a: Prompt, b: Prompt) {
   return !b.renders || renderVersion(a) === renderVersion(b);
 }
 
@@ -232,7 +232,13 @@ export function resume(scope: Scope, detail: Detail, memory: Map<string, Draft>)
   const sources = detail.questions.map((q) => entries.find((entry) => matches(entry.q, q)));
   const imported = sources.some((s) => s && s.draft !== own && s.time > 0);
   const edits = sources.map((s) => s?.time ?? 0);
-  if (own?.detail.revision === detail.revision && !imported) return { ...own, detail, edits };
+  // Waiting threads and deadlines change the send guard, not the answer being edited.
+  const content = (d: Detail) => JSON.stringify([d.id, d.title, d.cost, d.questions],
+    (key, value) => key === 'png' ? undefined : value);
+  if (own && !imported && (own.detail.revision === detail.revision || content(own.detail) === content(detail))) {
+    const checkedRevision = own.checkedRevision === own.detail.revision ? detail.revision : own.checkedRevision;
+    return { ...own, detail, edits, checkedRevision };
+  }
   const answers = detail.questions.map((q, i) => sources[i]?.a ?? { id: q.id, keys: [] });
   const first = detail.questions.findIndex((q, i) => !ready(q, answers[i]));
   const old = entries.filter((entry, i) => i === entries.findIndex((e) => e.q.id === entry.q.id));

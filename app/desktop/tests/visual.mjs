@@ -306,7 +306,8 @@ async function capture(browser, dist, label) {
             async (name) => {
               const scene = prefix + '-' + name;
               (redesign ? prototypeScenes : scenes).add(scene);
-              await page.mouse.move(0, 0);
+              if (name === 'compare') await settle(page);
+              else await page.mouse.move(0, 0);
               await page.screenshot({
                 path: join(dir, scene + '.png'),
                 animations: 'disabled',

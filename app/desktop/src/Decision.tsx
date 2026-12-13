@@ -10,6 +10,7 @@ import { Textarea } from '#components/ui/textarea';
 import { exchange, operationId } from './dialogue';
 import {
   compare,
+  compatibleImages,
   display,
   nature,
   peek,
@@ -236,6 +237,7 @@ function Compared({ row: { label, before, now }, typed }: { row: Change; typed?:
       </StatusLabel>
       {label === 'Modifiée' && before && now ? (
         <>
+          {!compatibleImages(before, now) && <p className={note}>Les aperçus ont changé.</p>}
           <Version name="Avant" q={before} />
           <Version name="Maintenant" q={now} />
         </>
@@ -288,6 +290,7 @@ function Conflict({
     <>
       {changed}
       <h1 className={title}>Envoi suspendu</h1>
+      {view.waiting && <p className={note}>Le contexte de la décision a changé. Vérifie les agents en attente et l’échéance.</p>}
       {view.questions.length === 0 && <p className={note}>Cette décision n’est plus disponible.</p>}
       <Changes now={view.questions} old={old} />
       {!view.successor &&
@@ -402,10 +405,14 @@ export function Decision({ memory, scope, id, open, close, refresh, inline }: Pr
   const count = view?.questions.length ?? 0;
   const reviewing = step === count;
   const items = scope.board.needsYou.questions.items;
+  const previousProject = view?.questions[0]?.project;
   const next =
     receipt && !scope.disabled && !items.some((q) => q.id === id)
       ? [...items].sort(compareQuestions).find((q) => q.actionable && q.id)
       : undefined;
+
+  const other = next && items.filter(q => q.actionable && q.id && q.project === previousProject).sort(compareQuestions)[0];
+  const tied = other && (other.priority ?? 2) === (next?.priority ?? 2);
 
   function save(d: Draft) {
     if (inline !== undefined && draft && draft.step !== d.step) moveFocus.current = true;
@@ -458,6 +465,8 @@ export function Decision({ memory, scope, id, open, close, refresh, inline }: Pr
       else if (result.state === 'open') {
         setConflict(undefined);
         if (result.revision !== view?.revision) {
+          // Preserve the decoded comparison and its open zoom across a change in timing alone.
+          if (view && JSON.stringify(view.questions) === JSON.stringify(result.questions)) result.questions = view.questions;
           const restored = resume(scope, result, memory);
           // Browsing decisions is read-only until the owner actually edits one.
           if (inline !== undefined) {
@@ -549,7 +558,7 @@ export function Decision({ memory, scope, id, open, close, refresh, inline }: Pr
 
   const question = draft && view && !reviewing && (
     <Question
-      key={view.revision + ':' + draft.step}
+      key={view.questions[draft.step].id + view.questions[draft.step].seen + ':' + draft.step}
       desk={inline !== undefined}
       q={view.questions[draft.step]}
       answer={draft.answers[draft.step]}
@@ -590,13 +599,13 @@ export function Decision({ memory, scope, id, open, close, refresh, inline }: Pr
         {current && draft ? (
           <>
             <p className="mb-4 text-[0.9375rem]/6">
-              {view?.cost ??
-                (waiting.length
+              {waiting.length
                   ? waiting.join(', ') +
                     (waiting.length === 1
                       ? ' attend ta réponse pour continuer.'
                       : ' attendent ta réponse pour continuer.')
-                  : current.asker + ' demande ton avis. La suite du travail n’est pas précisée.')}
+                  : !view?.cost && current.asker + ' demande ton avis. La suite du travail n’est pas précisée.'}
+              {view?.cost && ' ' + view.cost}
               {view?.deadline != null && <> Échéance · {dateLabel(view.deadline, scope.board.at)}</>}
             </p>
             {question}
@@ -767,10 +776,13 @@ export function Decision({ memory, scope, id, open, close, refresh, inline }: Pr
         {receipt ? (
           <>
             <Confirmation receipt={receipt} />
-            {next?.project && next.project !== view?.questions[0]?.project && (
+            {previousProject && next?.project && next.project !== previousProject && (
               <p>
                 {next.project} passe en premier{' '}
-                {next.priorityReason === 'deadline'
+                {!other ? 'car aucune autre réponse n’est possible ici pour le moment.' :
+                  tied ? (next.createdAt && other.createdAt && next.createdAt !== other.createdAt
+                    ? 'car sa demande est plus ancienne à priorité égale.' : 'selon l’ordre des demandes de même priorité.') :
+                  next.priorityReason === 'deadline'
                   ? 'en raison de son échéance.'
                   : next.priorityReason === 'blocked'
                     ? 'pour débloquer un agent.'

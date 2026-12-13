@@ -186,7 +186,7 @@ export function Workspace(props: Props) {
     function key(e: KeyboardEvent) {
       if (e.isComposing || e.defaultPrevented || e.altKey || !(e.target instanceof HTMLElement)) return;
       if (behindModal(e)) return;
-      if (e.target.closest('input, textarea, select, [contenteditable=true]')) return;
+      if (e.target.closest('input:not([type=radio],[type=checkbox]), textarea, select, [contenteditable=true]')) return;
       const key = e.key.toLowerCase();
       if (e.metaKey || e.ctrlKey) {
         if (key === 'k') {

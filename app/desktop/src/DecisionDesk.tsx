@@ -231,12 +231,12 @@ export function DecisionDesk({
       </div>
       {(mission || summary) && (
         <aside
-          aria-label="Mission"
+          aria-label={mission ? "Mission" : "Depuis ta dernière lecture"}
           className="shrink-0 border-border min-[64rem]:px-[clamp(1rem,2vw,2.5rem)] pb-6 max-[64rem]:border-t min-[64rem]:w-[clamp(260px,21vw,370px)] min-[64rem]:border-l"
         >
           <div className="flex min-h-14 items-center gap-2 text-[0.8125rem] text-muted-foreground">
             <PanelRight className="size-4" />
-            Mission
+            {mission ? 'Mission' : 'Depuis ta dernière lecture'}
           </div>
           {mission && (
             <>

@@ -19,6 +19,8 @@ const { state, page, snapshot, reviews } = scenario(Date.now());
 const chat = dialogue();
 const methods = [
   'conversation',
+  'advice',
+  'approve-advice',
   'operation',
   'message',
   'watch',
@@ -39,7 +41,10 @@ const server = createServer((client) => {
   createInterface({ input: client }).on('line', (line) => {
     const { id, method, params } = JSON.parse(line);
     const board = chat.decisions.adapt(snapshot(params));
-    if (missions) activity(board, false);
+    if (missions) {
+      activity(board, false);
+      board.desktop.missions[0].root = 'Navigation';
+    }
     const results = {
       hello: {
         protocol: 1,

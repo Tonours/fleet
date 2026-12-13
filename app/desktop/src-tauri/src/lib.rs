@@ -202,6 +202,10 @@ async fn read_board(
         && conversation::METHODS
             .iter()
             .all(|m| hello["methods"][*m] == "owner-terminal");
+    let advice = dialogue
+        && conversation::ADVICE
+            .iter()
+            .all(|m| hello["methods"][*m] == "owner-terminal");
     let decisions = supported
         && decisions::METHODS
             .iter()
@@ -218,6 +222,7 @@ async fn read_board(
     if (method == review_request::METHOD && !review)
         || (proofs::METHODS.contains(&method) && !proofs)
         || (missions::METHODS.contains(&method) && !missions)
+        || (conversation::ADVICE.contains(&method) && !advice)
         || (conversation::METHODS.contains(&method) && !dialogue)
         || (decisions::METHODS.contains(&method) && !decisions)
     {
@@ -234,6 +239,7 @@ async fn read_board(
             return Err(Failure::Incompatible);
         }
         if method == "desktop-snapshot" {
+            result["desktop"]["advice"] = json!(advice);
             result["desktop"]["dialogue"] = json!(dialogue);
             result["desktop"]["decisions"] = json!(decisions);
             result["desktop"]["planning"] = json!(missions);
@@ -297,6 +303,7 @@ async fn request(
             Some("forbidden" | "refused") => Failure::Refused,
             Some("invalid")
                 if conversation::METHODS.contains(&method)
+                    || conversation::ADVICE.contains(&method)
                     || decisions::METHODS.contains(&method)
                     || method == review_request::METHOD
                     || proofs::METHODS.contains(&method)
@@ -352,6 +359,35 @@ mod tests {
         );
         assert!(reply["history"][1]["earlierChoice"].is_null());
         assert_eq!(reply["history"][1]["operation"], "first");
+    }
+
+    #[tokio::test]
+    async fn advice_needs_both_methods_and_preserves_legacy_dialogue() {
+        let mut methods = json!({"status":"public","board":"any","desktop-snapshot":"any","desktop-feed":"any","desktop-reviews":"any"});
+        for name in conversation::METHODS {
+            methods[name] = json!("owner-terminal");
+        }
+        for available in 0..=2 {
+            if available > 0 {
+                methods[conversation::ADVICE[available - 1]] = json!("owner-terminal");
+            }
+            let replies = format!(
+                "{}\n{}\n{}\n",
+                json!({"id":"hello","ok":true,"result":{"protocol":1,"methods":methods}}),
+                json!({"id":"status","ok":true,"result":{"pid":1,"paused":false}}),
+                json!({"id":"desktop-snapshot","ok":true,"result":{"daemon":{"pid":1},"desktop":{"version":1}}})
+            );
+            let board = read_board(
+                replies.as_bytes(),
+                Vec::new(),
+                "desktop-snapshot",
+                json!({}),
+            )
+            .await
+            .unwrap();
+            assert_eq!(board["desktop"]["dialogue"], true);
+            assert_eq!(board["desktop"]["advice"], available == 2);
+        }
     }
 
     #[tokio::test]

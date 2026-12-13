@@ -58,6 +58,12 @@ export type Message = {
   message: string;
   epoch: string;
 };
+export type Advice = {
+  turn: Turn | null;
+  mission?: string | null;
+  proposal?: { revision: string; instruction: string; effect: string; targets: string[] } | null;
+  deliveries?: Record<string, string> | null;
+};
 export type API = import('./ReviewRequest').ReviewAPI &
   import('./proofs').ProofAPI &
   import('./planning').PlanningAPI &
@@ -73,7 +79,9 @@ export type API = import('./ReviewRequest').ReviewAPI &
       Page,
     ];
     message: [Message, { turn: Turn | null }];
-    operation: [{ epoch: string; operation: string }, { turn: Turn | null }];
+    advice: [{ epoch: string; thread: string; mission: string; operation: string }, Advice];
+    'approve-advice': [{ epoch: string; operation: string; revision: string }, Advice];
+    operation: [{ epoch: string; operation: string }, Advice];
     read: [{ cursor: Cursor; space: Space; mark: boolean; from?: number }, Return];
     watch: [{ epoch: string; change: Change }, Attention];
   };

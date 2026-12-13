@@ -104,6 +104,7 @@ export interface Member {
   pr: { number: number; state: string; url: string | null } | null;
 }
 export interface Mission {
+  root?: string | null;
   success?: WorkResult | null;
   id: string;
   name: string;
@@ -123,6 +124,7 @@ export interface Personal {
 export interface Desktop {
   missionActivity?: boolean;
   dialogue?: boolean;
+  advice?: boolean;
   decisions?: boolean;
   planning?: boolean;
   proofs?: boolean;

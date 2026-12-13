@@ -190,12 +190,16 @@ pub(super) fn attach(
         let mut members = topic["members"].as_array().cloned().unwrap_or_default();
         // The board only retains recently finished workers. Their earlier
         // successes still belong to the live coordinator's work.
-        let mut family_success = None;
-        if let Some(id) = members.first().and_then(|m| m["id"].as_str()) {
-            if let Some(root) = mission(storage, id)?["root"].as_str() {
-                family_success = storage.latest_family_result(root, now)?;
-            }
-        }
+        let root = members
+            .first()
+            .and_then(|m| m["id"].as_str())
+            .map(|id| mission(storage, id))
+            .transpose()?
+            .and_then(|m| m["root"].as_str().map(str::to_owned));
+        let family_success = match root.as_deref() {
+            Some(id) => storage.latest_family_result(id, now)?,
+            None => None,
+        };
         for member in &mut members {
             if let Some(id) = member["id"].as_str() {
                 feed["links"][id] = json!({"id":topic["workId"],"incomplete":false});
@@ -205,7 +209,7 @@ pub(super) fn attach(
                 member["success"] = json!(result);
             }
         }
-        missions.push(json!({"id":topic["workId"],"name":topic["name"],"fact":topic["fact"],
+        missions.push(json!({"root":root,"id":topic["workId"],"name":topic["name"],"fact":topic["fact"],
             "members":members,"success":family_success,"decisions":topic["decisions"].as_array().into_iter().flatten().map(|d|&d["id"]).collect::<Vec<_>>()}));
     }
     let links = feed["links"].take();

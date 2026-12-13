@@ -10,6 +10,8 @@ pub struct Desktop {
     #[serde(default)]
     pub dialogue: bool,
     #[serde(default)]
+    pub advice: bool,
+    #[serde(default)]
     pub decisions: bool,
     #[serde(default)]
     pub planning: bool,
@@ -123,6 +125,7 @@ pub struct Watch {
 
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Mission {
+    pub root: Option<String>,
     pub success: Option<WorkResult>,
     pub id: String,
     pub name: String,

@@ -40,7 +40,7 @@ function Board({ board, disconnected }: { board: Snapshot; disconnected: boolean
         </StatusLabel>
       )}
       {priority ? (
-        <section className="priority">
+        <section>
           <StatusLabel as="p" tone="attention">
             À examiner · {priority.label}
           </StatusLabel>
@@ -55,25 +55,27 @@ function Board({ board, disconnected }: { board: Snapshot; disconnected: boolean
         <h1>{stale.length || disconnected ? 'Dernier état connu' : 'Aucune décision en attente'}</h1>
       )}
 
-      <dl>
-        <div>
-          <dt>Mes PR</dt>
-          <dd>{board.prs?.total ?? 'Indisponible'}</dd>
+      <dl className="mt-5 flex flex-wrap gap-x-6.5 gap-y-1.5 border-b border-border pb-6 text-[0.8125rem]">
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+          <dt className="text-muted-foreground">Mes PR</dt>
+          <dd className="font-semibold">{board.prs?.total ?? 'Indisponible'}</dd>
         </div>
-        <div>
-          <dt>Reviews demandées</dt>
-          <dd>
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+          <dt className="text-muted-foreground">Reviews demandées</dt>
+          <dd className="font-semibold">
             {reviews === undefined ? (
               'Indisponible'
             ) : reviews >= 50 ? (
               <>
                 {`${reviews}+ `}
-                <span>· liste limitée aux 50 plus anciennes</span>
+                <span className="font-normal text-muted-foreground">
+                  · liste limitée aux 50 plus anciennes
+                </span>
               </>
             ) : (
               <>
                 {`${reviews} `}
-                <span>parmi les 50 plus anciennes</span>
+                <span className="font-normal text-muted-foreground">parmi les 50 plus anciennes</span>
               </>
             )}
           </dd>
@@ -85,10 +87,11 @@ function Board({ board, disconnected }: { board: Snapshot; disconnected: boolean
 
       <h2>Dernières nouvelles</h2>
       {threads.map((thread) => (
-        <article key={thread.id}>
-          <div className="subject">
+        <article key={thread.id} className="mb-6.5">
+          <div className="mb-1 flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
             <h3>
-              {thread.project} <span>/</span> {thread.slug}
+              {thread.project} <span className="mx-0.5 font-normal text-muted-foreground">/</span>{' '}
+              {thread.slug}
             </h3>
             <time dateTime={thread.date}>{dateLabel(thread.date, board.at)}</time>
           </div>

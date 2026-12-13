@@ -273,7 +273,7 @@ export function ReviewRequest({
           (examined === earlier.preview ? (
             <div>
               <p>Question d’une demande précédente</p>
-              <blockquote className="mx-0 my-2 border-l-2 border-border bg-secondary py-2 pr-2.5 pl-3 text-sm whitespace-pre-wrap">
+              <blockquote className="my-2 border-l-2 border-border bg-secondary py-2 pr-2.5 pl-3 text-sm whitespace-pre-wrap">
                 {earlier.text}
               </blockquote>
               <p>

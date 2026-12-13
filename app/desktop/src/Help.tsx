@@ -51,15 +51,15 @@ export function Help({ close }: { close: () => void }) {
       {groups.map(([title, rows]) => (
         <section key={title} className="mb-3 last:mb-0">
           <h2 className="mt-0 mb-1.5 text-xs font-medium text-muted-foreground">{title}</h2>
-          <dl className="m-0 grid grid-cols-[minmax(6.5rem,auto)_1fr] items-baseline gap-x-4 gap-y-1.5 border-0 p-0 text-[0.8125rem]/5">
+          <dl className="grid grid-cols-[minmax(6.5rem,auto)_1fr] items-baseline gap-x-4 gap-y-1.5 text-[0.8125rem]/5">
             {rows.map(([keys, action]) => (
               <Fragment key={action}>
-                <dt className="flex flex-wrap gap-1">
+                <dt className="flex flex-wrap gap-1 text-muted-foreground">
                   {keys.map((key) => (
                     <Kbd key={key}>{key}</Kbd>
                   ))}
                 </dt>
-                <dd className="m-0 font-normal">{action}</dd>
+                <dd>{action}</dd>
               </Fragment>
             ))}
           </dl>

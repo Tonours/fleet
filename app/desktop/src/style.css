@@ -1,7 +1,4 @@
-/* Unlayered rules beat every utility: the hand-written stylesheet stays in its own layer until its last screen moves. */
-@layer theme, base, legacy, components, utilities;
 @import "tailwindcss";
-@import "./legacy.css" layer(legacy);
 
 @source not "../tests";
 @source not "../src-tauri";
@@ -102,6 +99,4 @@
   }
   /* One neutral focus for every control. `--attention` never marks it. */
   :focus-visible { outline: 2px solid var(--ring); outline-offset: 2px }
-  /* The reset drops the margin that centres a native dialog. Leaves with the last one. */
-  dialog { margin: auto }
 }

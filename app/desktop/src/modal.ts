@@ -1,6 +1,6 @@
 import { useLayoutEffect, useState } from 'react';
 
-const layers = 'dialog[open], [role=dialog][data-open], [role=alertdialog][data-open]';
+const layers = '[role=dialog][data-open], [role=alertdialog][data-open]';
 const shielded = new WeakSet<Event>();
 
 // Base UI closes its layer before an event bubbles up to the page, so each event
@@ -19,7 +19,7 @@ export const behindModal = (e: Event) => shielded.has(e);
 
 /** Last resort for focus: the title of the visible space. */
 export function focusTitle() {
-  const title = document.querySelector<HTMLElement>('.workspace > section:not([hidden]) h1');
+  const title = document.querySelector<HTMLElement>('[data-part=workspace] > section:not([hidden]) h1');
   if (title) title.tabIndex = -1;
   title?.focus();
 }
@@ -49,14 +49,4 @@ function holdFocus() {
 export function useReturnFocus() {
   const [restore] = useState(holdFocus);
   useLayoutEffect(() => restore, []);
-}
-
-/** Open a native dialog. The returned function closes it and gives the focus back. */
-export function openModal(node: HTMLDialogElement) {
-  const restore = holdFocus();
-  node.showModal();
-  return () => {
-    node.close();
-    restore();
-  };
 }

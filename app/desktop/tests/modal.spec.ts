@@ -42,6 +42,8 @@ const touch = (page: Page, selector: string) =>
 for (const [name, space, show] of dialogs)
   test(`T10 · ${name} shields the page behind it`, { tag: '@flow' }, async ({ page }) => {
     const rig = await open(page, undefined, true, true);
+    // The first reading of the news is over, so `unread` can tell what is left.
+    await expect(page.locator('[data-part=return]')).toBeVisible();
     await show(page);
     const dialog = page.getByRole('dialog', { name });
     await expect(dialog).toBeVisible();
@@ -58,7 +60,7 @@ for (const [name, space, show] of dialogs)
     await page.mouse.wheel(0, 120);
     await page.mouse.move(20, 400);
     await page.mouse.wheel(0, 120);
-    await touch(page, 'dialog[open], [role=dialog]');
+    await touch(page, '[role=dialog]');
     for (const key of ['Tab', 'Tab', 'Tab', 'Shift+Tab']) {
       await page.keyboard.press(key);
       // Base UI sends focus back from its guard on the next frame.
@@ -66,7 +68,7 @@ for (const [name, space, show] of dialogs)
         .poll(() =>
           page.evaluate(() => {
             const el = document.activeElement!;
-            return el === document.body || !!el.closest('dialog[open], [role=dialog]');
+            return el === document.body || !!el.closest('[role=dialog]');
           }),
         )
         .toBe(true);

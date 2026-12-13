@@ -11,6 +11,8 @@ export function NativeSelect({ className, ...props }: ComponentProps<'select'>) 
         className={cn(
           field,
           'cursor-pointer appearance-none truncate pr-8 hover:bg-accent disabled:cursor-default',
+          // Linux draws the list from the page, not from the system.
+          '[&_option]:bg-background [&_option]:text-foreground',
         )}
         {...props}
       />

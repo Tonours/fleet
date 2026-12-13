@@ -81,13 +81,18 @@ function Priority({
         </h1>
       )}
       {first && (
-        <section data-anchor data-part="priority" data-target={'question:' + first.id} className="priority">
+        <section
+          data-anchor
+          data-part="priority"
+          data-target={'question:' + first.id}
+          className="border-b border-border pt-1 pb-5.5"
+        >
           <StatusLabel as="p" tone="attention">
             À décider · {first.project || first.asker}
           </StatusLabel>
           <h1>{first.text}</h1>
-          {advice && <p className="advice">Je recommande « {advice} ».</p>}
-          <div className="actions">
+          {advice && <p className="max-w-[62ch] text-sm text-foreground">Je recommande « {advice} ».</p>}
+          <div className="mt-3.5 flex flex-wrap items-center gap-2">
             {answerable && (
               <Button data-action="decide" variant="default" onClick={() => decide(first.id!)}>
                 Répondre{(first.members?.length ?? 0) > 1 ? ' · ' + first.members!.length + ' questions' : ''}
@@ -199,17 +204,17 @@ function News({
       ? kinds[row.kind]
       : eventText(row) || kinds[row.kind] || row.kind;
   return (
-    <article data-anchor data-seq={row.seq} className="news">
+    <article data-anchor data-seq={row.seq}>
       <Disclosure
         className="border-0"
         item
         summary={
           <>
-            <span className="subject">
+            <span className="mb-0.5 flex flex-wrap items-baseline justify-between gap-x-5 gap-y-1">
               <strong>{title}</strong>
               <time dateTime={row.at}>{dateLabel(row.at, board.at)}</time>
             </span>
-            <span className="change">
+            <span className="text-foreground/80">
               {subject}
               {incomplete && <small> · Contexte de mission incomplet</small>}
               {entries.length > 1 && <small> · {entries.length} événements</small>}
@@ -419,7 +424,7 @@ export function Feed({
           {pending ? 'Lecture…' : 'Afficher la suite'}
         </Button>
       ) : (
-        <p className="end">
+        <p className="mt-4 text-xs">
           {truncated
             ? 'Début des données conservées · historique incomplet'
             : rows.length

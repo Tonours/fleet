@@ -758,7 +758,7 @@ export function ResultDialog({
                 <label className="mt-3.5 flex items-start gap-2">
                   <input
                     type="checkbox"
-                    className="mt-1"
+                    className="mt-1 accent-foreground"
                     checked={c.kind === 'ui'}
                     onChange={(e) => {
                       inputs.current = inputs.current.map((n) => n + 1);

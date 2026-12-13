@@ -302,7 +302,7 @@ export async function tour(page: Page, visit: Visit) {
 export async function filled(page: Page) {
   await page.mouse.move(0, 0);
   return page.evaluate(() => {
-    const dialogs = document.querySelectorAll('dialog[open], [role=dialog], [role=alertdialog]');
+    const dialogs = document.querySelectorAll('[role=dialog], [role=alertdialog]');
     const ink = getComputedStyle(document.body).color;
     return [...(dialogs[dialogs.length - 1] ?? document.querySelector('main')!).querySelectorAll('button')]
       .filter((b) => b.getClientRects().length && getComputedStyle(b).backgroundColor === ink)
@@ -310,9 +310,12 @@ export async function filled(page: Page) {
   });
 }
 
-/** Controls of the top surface whose outline is below 3:1 against what surrounds it. */
-export function faint(page: Page) {
-  return page.evaluate(() => {
+/**
+ * What falls short of the contrast it needs in the top surface: 3:1 for the outline
+ * of a control, 4.5:1 for a text, against what is drawn behind it.
+ */
+export function faint(page: Page, what: 'outlines' | 'texts' = 'outlines') {
+  return page.evaluate((what) => {
     const canvas = document.createElement('canvas').getContext('2d', { willReadFrequently: true })!;
     // The canvas resolves every colour syntax the browser may report.
     function over(colors: string[]) {
@@ -338,8 +341,21 @@ export function faint(page: Page) {
     function backdrop(el: Element | null): string[] {
       return el ? [...backdrop(el.parentElement), getComputedStyle(el).backgroundColor] : [];
     }
-    const dialogs = document.querySelectorAll('dialog[open], [role=dialog], [role=alertdialog]');
-    const surface = dialogs[dialogs.length - 1] ?? document.querySelector('main')!;
+    const dialogs = document.querySelectorAll('[role=dialog], [role=alertdialog]');
+    const top = dialogs[dialogs.length - 1];
+    if (what === 'texts') {
+      const surface = top ?? document.body;
+      return [...surface.querySelectorAll<HTMLElement>('*')]
+        .filter((el) => [...el.childNodes].some((n) => n.nodeType === 3 && n.textContent!.trim()))
+        .filter((el) => el.checkVisibility({ visibilityProperty: true }) && !el.matches('.sr-only, option'))
+        .filter((el) => !el.closest(':disabled, [aria-disabled=true]'))
+        .flatMap((el) => {
+          const around = backdrop(el);
+          const value = ratio(over([...around, getComputedStyle(el).color]), over(around));
+          return value < 4.5 ? [el.textContent!.slice(0, 40) + ' · ' + value.toFixed(2)] : [];
+        });
+    }
+    const surface = top ?? document.querySelector('main')!;
     const fields =
       'input:not([type=checkbox], [type=radio], [type=file]), textarea, select, button[data-variant=outline]';
     return [...surface.querySelectorAll<HTMLElement>(fields)]
@@ -355,13 +371,13 @@ export function faint(page: Page) {
         const value = ratio(over([...around, getComputedStyle(box).borderTopColor]), over(around));
         return value < 3 ? [name + ' · ' + value.toFixed(2)] : [];
       });
-  });
+  }, what);
 }
 
 /** Controls of the top surface that take keyboard focus without an outline in the text colour. */
 export function unmarked(page: Page) {
   return page.evaluate(() => {
-    const dialogs = document.querySelectorAll('dialog[open], [role=dialog], [role=alertdialog]');
+    const dialogs = document.querySelectorAll('[role=dialog], [role=alertdialog]');
     const surface = dialogs[dialogs.length - 1] ?? document.body;
     const ink = getComputedStyle(document.body).color;
     const before = document.activeElement as HTMLElement;

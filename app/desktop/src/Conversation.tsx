@@ -192,6 +192,7 @@ function Tracking({
             <label className="block">
               <input
                 type="checkbox"
+                className="mr-1 accent-foreground"
                 checked={page.quiet}
                 disabled={disabled}
                 onChange={() => change({ kind: 'policy', quiet: !page.quiet })}
@@ -211,8 +212,13 @@ function Tracking({
             Je vérifie la fin de cette mission. Tu retrouveras le résultat dans « Ce que je suis pour toi ».
           </p>
           <label>
-            <input type="checkbox" checked={dated} onChange={(e) => setDated(e.target.checked)} /> Ajouter une
-            échéance
+            <input
+              type="checkbox"
+              className="mr-1 accent-foreground"
+              checked={dated}
+              onChange={(e) => setDated(e.target.checked)}
+            />{' '}
+            Ajouter une échéance
           </label>
           {dated && (
             <>

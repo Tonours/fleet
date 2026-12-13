@@ -51,16 +51,16 @@ function Content({ plan: p, at }: { plan: Plan; at: string }) {
       {c && (
         <>
           <p className={prose}>{c.result}</p>
-          <dl className="m-0 grid gap-2.5 border-0 p-0">
+          <dl className="grid gap-2.5">
             {[
               ['Périmètre', c.scope],
               ['Risques', c.risks],
               ['Tests prévus', c.checks],
               ['À vérifier', c.unknowns],
             ].map(([field, text]) => (
-              <div key={field} className="block">
-                <dt className="text-xs">{field}</dt>
-                <dd className={prose + ' m-0 font-normal'}>{text}</dd>
+              <div key={field}>
+                <dt className="text-xs text-muted-foreground">{field}</dt>
+                <dd className={prose}>{text}</dd>
               </div>
             ))}
           </dl>
@@ -84,9 +84,10 @@ function Content({ plan: p, at }: { plan: Plan; at: string }) {
 
 function Proposal({ plan: p, at }: { plan: Plan; at: string }) {
   return (
-    <article className="m-0">
+    <article>
       <h3 className={heading}>
-        Plan · version {p.revision} <span>{label(p.state)}</span>
+        Plan · version {p.revision}{' '}
+        <span className="ml-1 font-normal text-muted-foreground">{label(p.state)}</span>
       </h3>
       <Content plan={p} at={at} />
     </article>

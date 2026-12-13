@@ -39,9 +39,9 @@ function remember(main: HTMLElement, focus?: HTMLElement): Position {
   const anchor =
     bounds && bounds.bottom > top && bounds.top < main.getBoundingClientRect().bottom
       ? focus
-      : [...main.querySelectorAll<HTMLElement>('.workspace > :not([hidden]) > [data-anchor]')].find(
-          (el) => el.getBoundingClientRect().bottom > top,
-        );
+      : [
+          ...main.querySelectorAll<HTMLElement>('[data-part=workspace] > :not([hidden]) > [data-anchor]'),
+        ].find((el) => el.getBoundingClientRect().bottom > top);
   return { top: main.scrollTop, focus, anchor, offset: anchor && anchor.getBoundingClientRect().top - top };
 }
 
@@ -155,7 +155,7 @@ export function Workspace(props: Props) {
   useLayoutEffect(() => {
     if (!goal || !main.current) return;
     aim(undefined);
-    const section = main.current.querySelector('.workspace > section:not([hidden])');
+    const section = main.current.querySelector('[data-part=workspace] > section:not([hidden])');
     const found =
       goal.target && section?.querySelector<HTMLElement>(`[data-target="${CSS.escape(goal.target)}"]`);
     const row = found && (found.querySelector<HTMLElement>(':scope > :is(summary, h1)') ?? found);
@@ -256,7 +256,7 @@ export function Workspace(props: Props) {
   }
 
   return (
-    <div className="workspace">
+    <div data-part="workspace" className="pb-6">
       {nav &&
         createPortal(
           <>

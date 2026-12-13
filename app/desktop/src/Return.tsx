@@ -7,7 +7,7 @@ import { cn } from '#lib/utils';
 import { dateLabel } from './board';
 import { exchange, type Return } from './dialogue';
 import type { Scope, Space, Cursor } from './desktop';
-import { behindModal } from './modal';
+import { behindModal, modalOpen } from './modal';
 
 /** `read` keeps an acknowledged summary in place, so reading on never moves the page. */
 type Preview = Return & { cursor: Cursor; read?: boolean };
@@ -26,7 +26,8 @@ export function useReturn(
   const positions = useRef(new Map<Space, Preview>());
   const pending = useRef(new Set<Space>());
   // `Lu` was pressed: the confirmation removes the summary, even when reading had already sent the mark.
-  const leaving = useRef(false);
+  // It holds what had the focus then, which is not `Lu` where a click does not focus a button.
+  const leaving = useRef<Element>(null);
   const here = useRef(space);
   const alive = useRef(false);
   const current = useRef(scope);
@@ -90,7 +91,7 @@ export function useReturn(
     const saved = positions.current.get(space);
     if (!enabled || scope.board.paused || !saved || (saved.from === saved.cursor.seq && !saved.summary))
       return;
-    if (leave) leaving.current = true;
+    if (leave) leaving.current = document.activeElement ?? document.body;
     if (pending.current.has(space)) return;
     pending.current.add(space);
     exchange(scope, 'read', { cursor: saved.cursor, space, mark: true, from: saved.from })
@@ -102,7 +103,11 @@ export function useReturn(
           const el = main.current;
           const anchor = el?.querySelector<HTMLElement>('[aria-label="Fil"]:not([hidden]) > [data-anchor]');
           const y = anchor?.getBoundingClientRect().top;
-          if (el?.querySelector('[data-part=return] button:focus')) el.focus({ preventScroll: true });
+          const active = document.activeElement ?? document.body;
+          // The column takes the focus, unless it went elsewhere since `Lu` was pressed.
+          const free = leaving.current && (active === leaving.current || active === document.body);
+          if (here.current === 'feed' && !modalOpen() && (free || active.closest('[data-part=return]')))
+            el?.focus({ preventScroll: true });
           const keep = !leaving.current && here.current === 'feed';
           flushSync(() => {
             setPreview(keep ? { ...done, summary: saved.summary, read: true } : done);
@@ -120,7 +125,7 @@ export function useReturn(
       })
       .finally(() => {
         pending.current.delete(space);
-        if (space === 'feed') leaving.current = false;
+        if (space === 'feed') leaving.current = null;
       });
   }
   useEffect(() => {

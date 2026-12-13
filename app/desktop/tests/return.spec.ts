@@ -75,6 +75,7 @@ for (const [where, at] of places) {
       },
     );
 
+  // A click may leave the focus where it was, as WebKit does: only the keyboard starts from `Lu`.
   for (const by of ['click', 'Enter', 'Space', 'click during a pending mark'])
     test(`T14 · Lu by ${by} gives its height back, from ${where}`, { tag: '@flow' }, async ({ page }) => {
       const { marks, confirm, height } = await start(page);
@@ -84,7 +85,8 @@ for (const [where, at] of places) {
         await page.keyboard.press('j');
         await expect.poll(() => marks.length).toBe(1);
       }
-      await lu(page).evaluate((el) => el.focus({ preventScroll: true }));
+      if (by.startsWith('click')) await expect(lu(page)).not.toBeFocused();
+      else await lu(page).evaluate((el) => el.focus({ preventScroll: true }));
       const before = await measure(page);
       if (by.startsWith('click')) await lu(page).evaluate((el: HTMLElement) => el.click());
       else await page.keyboard.press(by);
@@ -100,6 +102,25 @@ for (const [where, at] of places) {
       expect(marks).toHaveLength(1);
     });
 }
+
+for (const [name, act, focused] of [
+  ['a dialog opened', (page) => page.keyboard.press('?'), '[role=dialog] button'],
+  ['another row reached', (page) => page.locator('[data-seq] summary').nth(1).focus(), 'summary'],
+  ['another space opened', (page) => page.keyboard.press('3'), undefined],
+] as [string, (page: Page) => Promise<void>, string | undefined][])
+  test(`T14 · Lu leaves the focus to ${name} since`, { tag: '@flow' }, async ({ page }) => {
+    const { marks, confirm, chat } = await start(page);
+    await lu(page).evaluate((el: HTMLElement) => el.click());
+    await expect.poll(() => marks.length).toBe(1);
+    await act(page);
+    const held = () => page.evaluateHandle(() => document.activeElement!);
+    const before = await held();
+    if (focused) expect(await before.evaluate((el, css) => el.matches(css), focused)).toBe(true);
+    confirm();
+    await expect(block(page)).toHaveCount(0);
+    expect(chat.reads.get('feed')).toBe(1200);
+    expect(await before.evaluate((el) => el === document.activeElement)).toBe(true);
+  });
 
 test(
   'T14 · a read block leaves with the space and a failure never marks it',

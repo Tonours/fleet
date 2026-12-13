@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import type { Attempt, Watch } from '../src/desktop';
 import { open } from './rig';
 
@@ -266,4 +266,78 @@ test('a full page of requests says it is limited', { tag: '@flow' }, async ({ pa
   await page.keyboard.press('4');
   await expect(reviews(page).getByText('50+ demandes · liste limitée aux 50 plus anciennes')).toBeVisible();
   await expect(reviews(page).locator('summary').filter({ hasText: 'atelier/lot' })).toHaveCount(50);
+});
+
+// --- G7: a tinted badge is an exception ---------------------------------------
+
+/** The surface and the icon behind a word, named by the token that paints it. */
+const badge = (word: Locator) =>
+  word.evaluate((el) => {
+    const probe = document.body.appendChild(document.createElement('i'));
+    const paint = (token: string) => {
+      probe.style.color = `var(--${token})`;
+      return getComputedStyle(probe).color;
+    };
+    const { backgroundColor, color } = getComputedStyle(el);
+    const named = (value: string, tokens: string[]) =>
+      tokens.find((token) => paint(token) === value) ?? value;
+    const found = {
+      surface:
+        backgroundColor === 'rgba(0, 0, 0, 0)'
+          ? null
+          : named(backgroundColor, ['secondary', 'warning-soft', 'destructive-soft', 'attention-soft']),
+      ink: named(color, ['foreground', 'muted-foreground', 'warning', 'destructive', 'attention']),
+      icon: !!el.querySelector('svg'),
+    };
+    probe.remove();
+    return found;
+  });
+
+test('G7 · only an exception takes a tinted badge in Flotte', { tag: '@flow' }, async ({ page }) => {
+  await open(page, (b) => {
+    const agent = (name: string, state: string) => ({ name, project: 'MCP', state, fact: name });
+    b.desktop.agents = ['blocked', 'failed', 'running', 'done'].map((state) =>
+      agent('Agent ' + state, state),
+    );
+    b.desktop.others = [{ session: 'pane-9', name: 'Essai libre', state: 'idle' }];
+    const [mcp] = b.desktop.missions;
+    mcp.members.push({ ...mcp.members[0], id: 'twin', slug: 'relecture', pane: null });
+  });
+  await page.keyboard.press('3');
+  const word = (row: string, text: string) =>
+    fleet(page).locator('summary').filter({ hasText: row }).getByText(text, { exact: true });
+  const warning = { surface: 'warning-soft', ink: 'warning', icon: true };
+  const plain = { surface: null, ink: 'muted-foreground', icon: false };
+  expect(await badge(word('Agent blocked', 'Bloqué'))).toEqual(warning);
+  expect(await badge(word('Agent failed', 'En échec'))).toEqual({
+    surface: 'destructive-soft',
+    ink: 'destructive',
+    icon: true,
+  });
+  expect(await badge(word('Agent running', 'En cours'))).toEqual(plain);
+  expect(await badge(word('Agent done', 'Terminé'))).toEqual(plain);
+  expect(await badge(word('Essai libre', 'Disponible'))).toEqual(plain);
+
+  // A rule separates two agents, the space separates two missions.
+  const rules = await fleet(page).evaluate((section) => {
+    const rows = [...section.children];
+    const title = rows.findIndex((el) => el.matches('[data-mission]'));
+    return rows.slice(title + 1, title + 3).map((el) => getComputedStyle(el).borderBottomWidth);
+  });
+  expect(rules).toEqual(['1px', '0px']);
+});
+
+test('G7 · a pull request for you is neutral, an incident is not', { tag: '@flow' }, async ({ page }) => {
+  await openReviews(page, [{ number: 1, delivery: 'unavailable' }]);
+  expect(await badge(reviews(page).getByText('Incident Slack', { exact: true }))).toEqual({
+    surface: 'warning-soft',
+    ink: 'warning',
+    icon: true,
+  });
+  await page.keyboard.press('p');
+  expect(await badge(own(page).getByText('Pour toi', { exact: true }).first())).toEqual({
+    surface: 'secondary',
+    ink: 'foreground',
+    icon: false,
+  });
 });

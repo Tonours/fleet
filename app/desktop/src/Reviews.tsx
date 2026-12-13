@@ -14,7 +14,7 @@ import {
   type Watch,
 } from './desktop';
 import type { Loaded } from './Palette';
-import { githubDate, heading } from './Work';
+import { githubDate, heading, sentence } from './Work';
 
 interface ReviewGroup {
   pull: string;
@@ -146,11 +146,14 @@ function Review({ item, at }: { item: ReturnType<typeof assess>; at: string }) {
             <strong>{title ?? group.pull}</strong>
             {latest && <time>{dateLabel(latest.at!, at)}</time>}
           </span>
-          {title && <span className="mr-4 text-muted-foreground">{group.pull}</span>}
-          <span className="text-muted-foreground">
+          <span className={sentence}>
+            {title && <span className="mr-3">{group.pull}</span>}
             {causes.length > 0 && (
               <>
-                <StatusLabel tone="warning">{causes.join(' · ')}</StatusLabel> ·{' '}
+                <StatusLabel badge tone="warning">
+                  {causes.join(' · ')}
+                </StatusLabel>{' '}
+                ·{' '}
               </>
             )}
             {revisions.length > 1

@@ -1,9 +1,10 @@
 import { Fragment, type ReactNode } from 'react';
 import { CopyButton } from '#components/copy-button';
 import { Disclosure } from '#components/disclosure';
-import { StatusLabel, type Tone } from '#components/status-label';
+import { StatusLabel, type BadgeTone } from '#components/status-label';
 import { Button } from '#components/ui/button';
 import { Kbd } from '#components/ui/kbd';
+import { cn } from '#lib/utils';
 import { dateLabel } from './board';
 import type { ReviewResult } from './proofs';
 import { Requests } from './ExistingRequests';
@@ -19,20 +20,24 @@ import {
   type Scope,
 } from './desktop';
 
-const tones: Record<string, Tone> = { blocked: 'warning', failed: 'destructive', error: 'destructive' };
+/** The second line of a row. */
+export const sentence = 'block text-[0.8125rem]/5 text-muted-foreground';
 
-/** A state in words. Trouble also carries its icon. */
+const tones: Record<string, BadgeTone> = { blocked: 'warning', failed: 'destructive', error: 'destructive' };
+
+/** A state in words. Trouble alone takes a badge and its icon, so it stands out of the list. */
 function State({ value, children }: { value: string; children?: ReactNode }) {
+  const tone: BadgeTone | undefined = tones[value];
   return (
-    <StatusLabel tone={tones[value]}>
+    <StatusLabel tone={tone} badge={!!tone} className={tone ? undefined : 'text-xs/5 text-muted-foreground'}>
       {label(value)}
       {children}
     </StatusLabel>
   );
 }
 
-type Row = { board: Reading; mission: Mission; member: Member; discuss: Discuss };
-function Agent({ board, mission, member, discuss }: Row) {
+type Row = { board: Reading; mission: Mission; member: Member; last: boolean; discuss: Discuss };
+function Agent({ board, mission, member, last, discuss }: Row) {
   const thread = board.threads.items.find((t) => t.id === member.id);
   const estimate = thread?.progress?.estimate;
   return (
@@ -40,6 +45,7 @@ function Agent({ board, mission, member, discuss }: Row) {
       data-anchor
       data-target={'member:' + member.id}
       item
+      className={last ? 'border-0' : undefined}
       summary={
         <>
           <span className="flex flex-wrap items-baseline justify-between gap-x-5">
@@ -48,7 +54,7 @@ function Agent({ board, mission, member, discuss }: Row) {
               {estimate && (estimate.late ? ' · Estimation dépassée' : ' · ≈ ' + estimate.percent + ' %')}
             </State>
           </span>
-          <span className="text-muted-foreground">{member.note || member.fact}</span>
+          <span className={sentence}>{member.note || member.fact}</span>
         </>
       }
     >
@@ -84,7 +90,7 @@ function Session({ id, harness }: { id: string; harness?: string }) {
   );
 }
 
-export const heading = 'mt-7 mb-1 text-[0.8125rem] font-semibold text-foreground';
+export const heading = 'mt-6 mb-1 text-[0.8125rem]/5 font-semibold text-foreground';
 
 export function Fleet({ board, discuss }: { board: Reading; discuss: Discuss }) {
   const { agents, missions, others, moreLive } = board.desktop;
@@ -110,8 +116,15 @@ export function Fleet({ board, discuss }: { board: Reading; discuss: Discuss }) 
             )}
           </div>
           {!m.members.length && <p data-anchor>{m.fact || 'Aucun agent sur cette mission.'}</p>}
-          {m.members.map((member) => (
-            <Agent key={member.id} board={board} mission={m} member={member} discuss={discuss} />
+          {m.members.map((member, i) => (
+            <Agent
+              key={member.id}
+              board={board}
+              mission={m}
+              member={member}
+              last={i === m.members.length - 1}
+              discuss={discuss}
+            />
           ))}
         </Fragment>
       ))}
@@ -151,7 +164,7 @@ export function Fleet({ board, discuss }: { board: Reading; discuss: Discuss }) 
                 <strong>{a.name}</strong>
                 <State value={a.state} />
               </span>
-              <span className="text-muted-foreground">
+              <span className={sentence}>
                 {[a.project, missionOf(missions, a)?.name ?? 'Sans mission'].filter(Boolean).join(' · ')}
               </span>
             </>
@@ -255,12 +268,12 @@ export function Personal({ active, recent, setRecent, inspect, consult, ...scope
                       <strong>{pr.title}</strong>
                       <time>{pr.updatedAt ? dateLabel(pr.updatedAt, board.at) : 'Date inconnue'}</time>
                     </span>
-                    <span className="flex flex-wrap gap-x-4 text-muted-foreground">
+                    <span className={cn(sentence, 'flex flex-wrap gap-x-3')}>
                       <span>
                         {pr.repo} #{pr.number}
                       </span>
                       <span>{pr.fact}</span>
-                      {pr.forYou && <span className="font-medium text-foreground">Pour toi</span>}
+                      {pr.forYou && <StatusLabel badge>Pour toi</StatusLabel>}
                     </span>
                   </>
                 }

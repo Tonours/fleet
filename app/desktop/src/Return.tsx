@@ -5,6 +5,7 @@ import { StatusLabel } from '#components/status-label';
 import { Button } from '#components/ui/button';
 import { exchange, stamp, type Return } from './dialogue';
 import type { Scope, Space, Cursor } from './desktop';
+import { behindModal } from './modal';
 
 type Preview = Return & { cursor: Cursor };
 
@@ -111,27 +112,34 @@ export function useReturn(
   }
   useEffect(() => {
     const el = main.current;
+    // Reading the column acknowledges. A shortcut, a zoom or a dialog above it does not.
+    function reading(e: Event) {
+      const { ctrlKey, metaKey, altKey } = e as MouseEvent | KeyboardEvent | TouchEvent;
+      return !behindModal(e) && !ctrlKey && !metaKey && !altKey;
+    }
     function key(e: KeyboardEvent) {
-      if (e.target instanceof HTMLElement && e.target.closest('input,textarea,select,dialog')) return;
+      if (!reading(e) || e.isComposing) return;
+      if (e.target instanceof Element && e.target.closest('input,textarea,select')) return;
       if (['j', 'k', 'PageDown', 'PageUp', 'ArrowDown', 'ArrowUp', 'End', 'Home'].includes(e.key))
         acknowledge();
     }
     function click(e: Event) {
-      if (
-        e.target instanceof Element &&
-        !e.target.closest('[data-part=recaps],[data-part=return-error],dialog')
-      )
-        acknowledge();
+      // The scroller also covers the empty margins beside the column.
+      if (!reading(e) || !(e.target instanceof Element) || e.target === el) return;
+      if (!e.target.closest('[data-part=recaps],[data-part=return-error]')) acknowledge();
+    }
+    function scroll(e: Event) {
+      if (reading(e)) acknowledge();
     }
     if (!enabled) return;
     el?.addEventListener('click', click, true);
-    el?.addEventListener('wheel', acknowledge);
-    el?.addEventListener('touchmove', acknowledge);
+    el?.addEventListener('wheel', scroll);
+    el?.addEventListener('touchmove', scroll);
     document.addEventListener('keydown', key);
     return () => {
       el?.removeEventListener('click', click, true);
-      el?.removeEventListener('wheel', acknowledge);
-      el?.removeEventListener('touchmove', acknowledge);
+      el?.removeEventListener('wheel', scroll);
+      el?.removeEventListener('touchmove', scroll);
       document.removeEventListener('keydown', key);
     };
   });

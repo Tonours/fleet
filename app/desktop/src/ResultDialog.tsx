@@ -9,6 +9,7 @@ import { ReviewRequest } from './ReviewRequest';
 import { read, useProofReceipts } from './useProofReceipts';
 import { cachePrefix, exchange, operationId, stamp } from './dialogue';
 import type { Scope } from './desktop';
+import { openModal } from './modal';
 import {
   asPng,
   picture,
@@ -290,13 +291,12 @@ export function ResultDialog({ scope, pr, close }: { scope: Scope; pr: Pull; clo
     }
   }
   useLayoutEffect(() => {
-    const node = modal.current!;
     alive.current = true;
-    node.showModal();
+    const shut = openModal(modal.current!);
     void run();
     return () => {
       alive.current = false;
-      node.close();
+      shut();
     };
   }, []);
   useLayoutEffect(() => {

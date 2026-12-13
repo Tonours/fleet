@@ -16,6 +16,7 @@ import {
   type Detail,
 } from './decisions';
 import type { Scope } from './desktop';
+import { openModal } from './modal';
 
 function recommendation(q: Prompt) {
   return q.options.find((o) => o.key === q.recommended)?.label ?? q.recommendedText;
@@ -278,11 +279,10 @@ export function Decision({ memory, scope, id, open, close, refresh }: Props) {
 
   useLayoutEffect(() => {
     live.current = true;
-    const node = dialog.current!;
-    node.showModal();
+    const shut = openModal(dialog.current!);
     return () => {
       live.current = false;
-      node.close();
+      shut();
     };
   }, []);
   useLayoutEffect(() => {

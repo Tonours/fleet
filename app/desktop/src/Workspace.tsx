@@ -8,6 +8,7 @@ import { dateLabel } from './board';
 import { type Cursor, type Scope, type Space, shortcuts, spaces } from './desktop';
 import { Decision } from './Decision';
 import { type Draft, pendingId } from './decisions';
+import { behindModal, openModal } from './modal';
 import { ResultDialog } from './ResultDialog';
 import type { Pull } from './proofs';
 import { Planning } from './MissionPanel';
@@ -117,18 +118,17 @@ export function Workspace(props: Props) {
   }, [space, main]);
 
   useLayoutEffect(() => {
-    if (dialog) {
-      modal.current?.showModal();
-      modal.current?.querySelector('input')?.focus();
-    } else modal.current?.close();
+    if (!dialog || !modal.current) return;
+    const close = openModal(modal.current);
+    modal.current.querySelector('input')?.focus();
+    return close;
   }, [dialog]);
 
   useLayoutEffect(() => {
     function key(e: KeyboardEvent) {
-      if (decision || result) return;
       if (e.isComposing || e.defaultPrevented || e.altKey || !(e.target instanceof HTMLElement)) return;
-      if (dialog) {
-        if (e.key === 'Escape') {
+      if (behindModal(e)) {
+        if (dialog && e.key === 'Escape') {
           e.preventDefault();
           setDialog(undefined);
         }

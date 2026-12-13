@@ -1,6 +1,6 @@
 import { expect, type Locator, type Page } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
-import { dialogue, scenario, type Query } from './scenario';
+import { dialogue, scenario, type Query } from './scenario.ts';
 import type { Reading } from '../src/desktop';
 
 type Rpc = (name: string, query: Query) => unknown;
@@ -25,9 +25,10 @@ export async function open(
   adjust?: (board: Reading) => void,
   privateApi = false,
   decisions = false,
+  { dist = 'dist', now }: { dist?: string; now?: number } = {},
 ) {
-  const chat = dialogue();
-  const demo = scenario();
+  const chat = dialogue(now);
+  const demo = scenario(now);
   const options = { failPage: false, legacy: false, refuse: false };
   const delayed = new Map<string, () => Promise<unknown>>();
   function holdRequest(method: string) {
@@ -77,7 +78,7 @@ export async function open(
       : asset.endsWith('.css')
         ? 'text/css'
         : 'text/html';
-    await route.fulfill({ contentType, body: await readFile('dist' + asset) });
+    await route.fulfill({ contentType, body: await readFile(dist + asset) });
   });
   await page.exposeFunction('rpc', rpc);
   await page.addInitScript(() => {

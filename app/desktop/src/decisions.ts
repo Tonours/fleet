@@ -80,6 +80,52 @@ export function ready(q: Prompt, a: Answer) {
 export function display(q: Prompt, a: Answer) {
   return [...a.keys.map((k) => q.options.find((o) => o.key === k)?.label), a.text].filter(Boolean).join('\n');
 }
+/** What the free text of an answer is, named the same way while writing and while reviewing. */
+export function nature(q: Prompt, a: Answer) {
+  if (q.mode === 'text' || !q.options.length) return 'Ta réponse';
+  return q.mode === 'multiple' || a.keys.length ? 'Précision' : 'Autre réponse';
+}
+
+export function recommendation(q: Prompt) {
+  return q.options.find((o) => o.key === q.recommended)?.label ?? q.recommendedText;
+}
+
+export type Change = {
+  id: string;
+  label: string;
+  before?: Prompt;
+  now?: Prompt;
+};
+
+/** What the person reads of a question and what bounds its answer. */
+const shown = (q: Prompt) =>
+  JSON.stringify([q.text, q.mode, q.min, q.max, recommendation(q), q.options.map((o) => [o.key, o.label])]);
+
+/** Pair two versions of a decision by question id, never by position or wording. */
+export function compare(before: Prompt[] | undefined, now: Prompt[]): Change[] {
+  const rows = now.map((q): Change => {
+    const old = before?.find((x) => x.id === q.id);
+    const label = q.answer
+      ? 'Répondue ailleurs'
+      : q.status === 'withdrawn'
+        ? 'Retirée'
+        : q.status !== 'open'
+          ? 'Indisponible'
+          : q.canReview === false
+            ? 'Reprise par les agents'
+            : !before
+              ? 'Encore ouverte'
+              : !old
+                ? 'Ajoutée'
+                : shown(old) === shown(q)
+                  ? 'Inchangée'
+                  : 'Modifiée';
+    return { id: q.id, label, before: old, now: q };
+  });
+  const gone = (before ?? []).filter((q) => !now.some((x) => x.id === q.id));
+  return [...rows, ...gone.map((q) => ({ id: q.id, label: 'Retirée', before: q }))];
+}
+
 function matches(a: Prompt, b: Prompt) {
   return (
     a.id === b.id &&

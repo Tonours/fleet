@@ -195,6 +195,7 @@ function News({
   return (
     <article data-anchor data-seq={row.seq} className="news">
       <Disclosure
+        className="border-0"
         item
         summary={
           <>

@@ -36,17 +36,11 @@ time { white-space: nowrap }
 .priority .advice { font-size: .875rem; color: var(--foreground); max-width: 62ch }
 .actions { margin-top: .875rem; gap: .525rem; flex-wrap: wrap }
 .workspace .line { width: 100%; gap: .6125rem; text-align: left; padding: .65625rem 0 }
-.workspace details { border-bottom: 1px solid var(--border); padding-block: .105rem }
-.workspace details[open] { padding-bottom: .875rem }
-.workspace summary { cursor: pointer; list-style: none; padding: .74375rem 0; color: var(--foreground); border-radius: .175rem }
-.workspace summary::-webkit-details-marker { display: none }
-.workspace summary:hover, .workspace .line:hover { background: var(--soft); box-shadow: .525rem 0 var(--soft), -.525rem 0 var(--soft) }
+.workspace .line:hover { background: var(--soft); box-shadow: .525rem 0 var(--soft), -.525rem 0 var(--soft) }
 .workspace strong { font-weight: 570 }
 .workspace .subject { display: flex; gap: .4375rem 1.3125rem; flex-wrap: wrap; align-items: baseline; margin-bottom: .13125rem }
 .workspace .change { color: var(--muted-foreground) }
 .workspace .news { margin: 0 }
-.workspace .news details { border-bottom: 0 }
-.workspace .news summary { padding: .7rem 0 .83125rem }
 .workspace .news .change { color: color-mix(in srgb,var(--foreground) 82%,var(--background)) }
 .workspace .end { margin-top: 1.05rem; font-size: .77rem }
 .workspace label { font-size: .81375rem; color: var(--muted-foreground) }
@@ -74,18 +68,6 @@ time { white-space: nowrap }
 .composer .actions { justify-content: space-between; margin-top: .21875rem }
 .composer .actions small { flex: 1 1 12.25rem }
 
-
-.workspace dialog.decision { width: min(94vw, 34.125rem); max-height: 88vh; padding: clamp(1rem, 4vw, 1.875rem); scrollbar-width: thin }
-.decision .subject { overflow-wrap: anywhere; justify-content: space-between; margin-bottom: 1.25rem; font-size: .8125rem; outline: none }
-.decision :is(p, h1, h3, .choice span) { white-space: pre-wrap; overflow-wrap: anywhere }
-.decision :is(h1, p, details) { margin: 0 0 .875rem }
-.decision label { display: block; padding-block: .625rem }
-.decision .choice { display: flex; align-items: baseline; gap: .625rem; cursor: pointer; border-top: 1px solid var(--border) }
-.decision .choice input { width: .9375rem; flex: 0 0 auto; margin: 0; accent-color: var(--foreground) }
-.decision section { border-top: 1px solid var(--border); padding-block: .75rem }
-.decision section p { color: var(--foreground); margin: .3125rem 0 }
-.decision .actions { justify-content: flex-end; flex-wrap: wrap }
-
 .planning { border-block: 1px solid var(--border); margin-block: .875rem; padding-bottom: .525rem; overflow-wrap: anywhere }
 .planning h2, .planning h3 { margin-top: .875rem }
 .planning .actions { margin: .525rem 0 .875rem; align-items: end }
@@ -95,7 +77,6 @@ time { white-space: nowrap }
 .planning dt { margin-top: .875rem; color: var(--muted-foreground) }
 .planning dd { font-size: inherit; font-weight: normal }
 .planning .line { flex-wrap: wrap }
-.planning summary { cursor: pointer; font-weight: 550; margin-block: .875rem }
 .planning small { color: var(--muted-foreground) }
 
 .workspace dialog.results { width: min(94vw, 48.125rem); overflow-wrap: anywhere; scroll-padding: 1.3125rem }

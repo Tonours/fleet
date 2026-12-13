@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
-import { draftChoices, journal, open } from './rig';
+import type { Detail, Prompt } from '../src/decisions';
+import { draftChoices, journal, open, reviewChoices } from './rig';
 
 const decision = (page: Page) => page.getByRole('dialog', { name: 'Décision' });
 const reply = (page: Page) => page.locator('[data-action=decide]');
@@ -123,3 +124,253 @@ test('T28 · a pending answer is announced offline, not checked', { tag: '@flow'
   await expect(dialog.getByText('Vérification de l’envoi…')).toHaveCount(0);
   expect(calls).toEqual([]);
 });
+
+type Chat = Awaited<ReturnType<typeof open>>['chat'];
+
+/** Change what the daemon answers when the decision is read. */
+function rewrite(chat: Chat, change: (detail: Detail) => void) {
+  const original = chat.handle;
+  chat.handle = (q) => {
+    const reply = original(q);
+    if (!q.decision || !('id' in q.decision) || !reply || typeof reply !== 'object') return reply;
+    const detail = structuredClone(reply) as unknown as Detail;
+    change(detail);
+    return detail as unknown as typeof reply;
+  };
+}
+
+const footer = (page: Page) => decision(page).getByRole('button', { name: /^(Continuer|Relire|Envoyer.*)$/ });
+
+for (const [width, height] of [
+  [900, 720],
+  [360, 520],
+] as const)
+  test(`T19 · S1 · only the body scrolls at ${width} px`, { tag: '@component' }, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    const rig = await open(page, undefined, true, true);
+    rewrite(rig.chat, (d) => {
+      for (const q of d.questions) q.comparison = 'Une ligne de comparaison.\n'.repeat(40);
+    });
+    const dialog = decision(page);
+    await reply(page).click();
+    const frame = () =>
+      dialog.evaluate((el) => {
+        const body = [...el.children].find((c) => getComputedStyle(c).overflowY === 'auto')!;
+        const box = (c: Element) => [c.getBoundingClientRect().top, c.getBoundingClientRect().bottom];
+        return {
+          still: [box(el), box(el.firstElementChild!), box(el.lastElementChild!)],
+          popup: el.scrollTop,
+          body: body.scrollTop,
+          inside: el.getBoundingClientRect().bottom <= innerHeight && el.getBoundingClientRect().top >= 0,
+        };
+      });
+    const step = async (count: string) => {
+      await expect(dialog.getByText(count)).toBeVisible();
+      const top = await frame();
+      expect(top).toMatchObject({ popup: 0, body: 0, inside: true });
+      await dialog.getByText('Comparer les options').click();
+      await dialog.getByText('Une ligne de comparaison').hover();
+      await page.mouse.wheel(0, 300);
+      await expect.poll(async () => (await frame()).body).toBeGreaterThan(100);
+      const scrolled = await frame();
+      expect(scrolled.still).toEqual(top.still);
+      expect(scrolled.popup).toBe(0);
+      await expect(footer(page)).toBeInViewport({ ratio: 1 });
+      await expect(dialog.getByRole('button', { name: 'Plus tard' })).toBeInViewport({ ratio: 1 });
+      return top.still;
+    };
+    const first = await step('Exporter sans permission · 1/3');
+    await dialog.getByRole('radio', { name: /Griser/ }).check();
+    await footer(page).click();
+    expect(await step('Exporter sans permission · 2/3')).toEqual(first);
+    await dialog.getByRole('textbox').fill('Infobulle');
+    await footer(page).click();
+    expect(await step('Exporter sans permission · 3/3')).toEqual(first);
+    await dialog.getByRole('checkbox', { name: 'Contacts' }).check();
+    await footer(page).click();
+    await expect(dialog.getByText('Exporter sans permission · Relecture')).toBeVisible();
+    // A long title may take a second line: the dialog and its footer still keep their place.
+    const last = (await frame()).still;
+    expect([last[0], last[2]]).toEqual([first[0], first[2]]);
+    expect((await frame()).body).toBe(0);
+    await footer(page).click();
+    await expect(dialog.getByText('Réponses enregistrées')).toBeVisible();
+    expect(rig.chat.decisions.calls.map((c) => c.answers)).toEqual([
+      [
+        { id: 'q0', keys: ['grey'], text: null },
+        { id: 'hint', keys: [], text: 'Infobulle' },
+        { id: 'screens', keys: ['contacts'], text: null },
+      ],
+    ]);
+  });
+
+test(
+  'S1 · the options show the advice, the choice and keep reason and cost',
+  { tag: '@component' },
+  async ({ page }) => {
+    await open(page, undefined, true, true);
+    const dialog = decision(page);
+    await reply(page).click();
+    const option = dialog.locator('[data-part=option]');
+    await expect(option.first()).toContainText('Recommandé');
+    await expect(option.last()).not.toContainText('Recommandé');
+    await expect(
+      dialog.getByText('Pourquoi cette recommandation · Contacts et Dossiers font déjà ce choix.'),
+    ).toBeVisible();
+    await expect(dialog.getByText('Deux agents attendent cette règle.')).toBeVisible();
+    await expect(option.locator('svg:visible')).toHaveCount(0);
+    await dialog.getByRole('radio', { name: /Masquer/ }).check();
+    await expect(option.last().locator('svg')).toBeVisible();
+    await expect(option.first().locator('svg')).toBeHidden();
+    const look = (i: number) =>
+      option.nth(i).evaluate((el) => {
+        const s = getComputedStyle(el);
+        return { ink: s.color === getComputedStyle(document.body).color, edge: s.borderColor === s.color };
+      });
+    expect(await look(0)).toEqual({ ink: true, edge: false });
+    expect(await look(1)).toEqual({ ink: true, edge: true });
+
+    // A click beside the dialog never closes it.
+    await page.mouse.click(3, 300);
+    await expect(dialog.getByRole('radio', { name: /Masquer/ })).toBeChecked();
+  },
+);
+
+test('T20 · every kind of answer keeps its nature and its payload', { tag: '@flow' }, async ({ page }) => {
+  const rig = await open(page, undefined, true, true);
+  const dialog = decision(page);
+  const field = (name: string) => dialog.getByRole('textbox', { name, exact: true });
+  const next = dialog.getByRole('button', { name: /^(Continuer|Relire)$/ });
+  const only = async (name: string, value: string) => {
+    await expect(dialog.getByRole('textbox')).toHaveCount(1);
+    await expect(field(name)).toHaveValue(value);
+  };
+  await reply(page).click();
+
+  // A single choice without an option: the text is the answer, a blank one is not.
+  await only('Autre réponse', '');
+  await field('Autre réponse').fill('   ');
+  await expect(next).toBeDisabled();
+  await field('Autre réponse').fill('Selon le rôle');
+  await expect(next).toBeEnabled();
+  await dialog.getByRole('radio', { name: /Griser/ }).check();
+  await only('Précision (facultative)', 'Selon le rôle');
+  await dialog.getByRole('radio', { name: /Masquer/ }).check();
+  await only('Précision (facultative)', 'Selon le rôle');
+
+  // Another answer drops the option, keeps the text and puts the cursor in it.
+  await dialog.getByRole('button', { name: 'Répondre autrement' }).click();
+  await only('Autre réponse', 'Selon le rôle');
+  await expect(field('Autre réponse')).toBeFocused();
+  await expect(dialog.getByRole('radio', { checked: true })).toHaveCount(0);
+  await expect(dialog.getByRole('button', { name: 'Répondre autrement' })).toHaveCount(0);
+
+  // A text question, then back and forth, closed and opened again.
+  await next.click();
+  await only('Ta réponse', '');
+  await expect(next).toBeDisabled();
+  await field('Ta réponse').fill('Infobulle\navec un lien');
+  await dialog.getByRole('button', { name: 'Retour' }).click();
+  await only('Autre réponse', 'Selon le rôle');
+  await dialog.getByRole('button', { name: 'Plus tard' }).click();
+  await reply(page).click();
+  await only('Autre réponse', 'Selon le rôle');
+  await next.click();
+  await only('Ta réponse', 'Infobulle\navec un lien');
+  await next.click();
+
+  // Several choices: the text alone is never enough, the order is the one of the clicks.
+  await field('Précision (facultative)').fill('  ');
+  await expect(next).toBeDisabled();
+  await field('Précision (facultative)').fill('Sauf les archives');
+  await expect(next).toBeDisabled();
+  await dialog.getByRole('checkbox', { name: 'Dossiers' }).check();
+  await expect(dialog.getByText('Choisis entre 1 et 2 options · 1 choisie')).toBeVisible();
+  await dialog.getByRole('checkbox', { name: 'Contacts' }).check();
+  await next.click();
+
+  // The review names every text.
+  const natures = dialog.locator('section small');
+  await expect(natures).toHaveText(['Autre réponse', 'Ta réponse', 'Précision']);
+  await dialog.getByRole('button', { name: 'Modifier la réponse 3' }).click();
+  await field('Précision (facultative)').fill('   ');
+  await next.click();
+  await expect(natures).toHaveText(['Autre réponse', 'Ta réponse']);
+  await footer(page).dblclick();
+  await expect(dialog.getByText('Réponses enregistrées')).toBeVisible();
+  expect(rig.chat.decisions.calls.map((c) => c.answers)).toEqual([
+    [
+      { id: 'q0', keys: [], text: 'Selon le rôle' },
+      { id: 'hint', keys: [], text: 'Infobulle\navec un lien' },
+      { id: 'screens', keys: ['files', 'contacts'], text: null },
+    ],
+  ]);
+});
+
+test('T21 · S2 · a conflict is told question by question', { tag: '@flow' }, async ({ page }) => {
+  const rig = await open(page, undefined, true, true);
+  const dialog = decision(page);
+  await reviewChoices(page);
+  const added: Prompt = {
+    id: 'added',
+    text: 'Faut-il prévenir les équipes ?',
+    seen: 'v9',
+    opened: 0,
+    status: 'open',
+    asker: 'API',
+    thread: 't1',
+    mode: 'text',
+    options: [],
+  };
+  // Another order, so that a comparison by position is wrong everywhere.
+  rewrite(rig.chat, (d) => {
+    const [export_, hint, screens] = d.questions;
+    d.state = 'conflict';
+    d.revision = 'rev-2';
+    d.questions = [
+      added,
+      { ...screens, max: 1, seen: 'v8' },
+      { ...export_, status: 'answered', by: 'Léa', answer: { key: 'hide', at: '2026-09-27T09:12:00Z' } },
+    ];
+    expect(hint.id).toBe('hint');
+  });
+  await expect(dialog.getByRole('heading', { name: 'Envoi suspendu' })).toBeVisible({ timeout: 15000 });
+  const rows = dialog.locator('[data-part=change]');
+  await expect(rows).toHaveCount(4);
+  await expect(rows.nth(0)).toHaveText('AjoutéeFaut-il prévenir les équipes ?');
+  await expect(rows.nth(1)).toContainText('Modifiée');
+  await expect(rows.nth(1).locator('div', { hasText: 'Avant' })).toContainText('Entre 1 et 2 options');
+  await expect(rows.nth(1).locator('div', { hasText: 'Maintenant' })).toContainText('Entre 1 et 1 options');
+  await expect(rows.nth(1)).toContainText('Ancienne saisie · Contacts');
+  await expect(rows.nth(2)).toContainText('Répondue ailleurs');
+  await expect(rows.nth(2)).toContainText('Réponse enregistrée · Léa · Masquer le bouton');
+  await expect(rows.nth(2)).toContainText('Ancienne saisie · Griser le bouton Exporter');
+  await expect(rows.nth(3)).toContainText('Retirée');
+  await expect(rows.nth(3)).toContainText('Comment expliquer la restriction ?');
+  await expect(rows.nth(3)).toContainText('Ancienne saisie · Infobulle');
+  await expect(dialog.getByRole('button', { name: /Envoyer/ })).toHaveCount(0);
+  expect(rig.chat.decisions.calls).toEqual([]);
+});
+
+for (const [name, change] of Object.entries<(q: Prompt) => void>({
+  text: (q) => (q.text += ' (bis)'),
+  options: (q) => (q.options[1].label = 'Retirer le bouton'),
+  recommendation: (q) => (q.recommended = 'hide'),
+  mode: (q) => Object.assign(q, { mode: 'multiple', min: 1, max: 2 }),
+  nothing: () => undefined,
+}))
+  test(`T21 · a question with a new version of its ${name}`, { tag: '@flow' }, async ({ page }) => {
+    const rig = await open(page, undefined, true, true);
+    const dialog = decision(page);
+    await reviewChoices(page);
+    rewrite(rig.chat, (d) => {
+      d.state = 'conflict';
+      d.revision = 'rev-2';
+      change(d.questions[0]);
+    });
+    const rows = dialog.locator('[data-part=change]');
+    await expect(rows.first()).toContainText(name === 'nothing' ? 'Inchangée' : 'Modifiée', {
+      timeout: 15000,
+    });
+    await expect(rows.filter({ hasText: 'Inchangée' })).toHaveCount(name === 'nothing' ? 3 : 2);
+  });

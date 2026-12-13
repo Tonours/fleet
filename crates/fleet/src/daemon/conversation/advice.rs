@@ -19,10 +19,17 @@ fn evidence(db: &Storage, root: &str) -> CallResult<Value> {
             ThreadState::Working | ThreadState::Sleeping | ThreadState::Blocked
         ) && (row.id == root || !db.is_orphan(&row)?)
         {
+            // Repeating the same activity changes its observation time only.
+            let work = db.work_activity(&row.id)?.map(|w| {
+                json!({
+                    "phase":w.phase,"nextStep":w.next_step,"correction":w.correction,
+                    "dependencies":w.dependencies
+                })
+            });
             agents.insert(
                 row.id.clone(),
                 json!({"state":row.state,"task":compact(&row.task,500),"step":row.step,
-                "work":db.work_activity(&row.id)?,"success":db.latest_work_result(&row.id,now)?}),
+                "work":work,"success":db.latest_work_result(&row.id,now)?}),
             );
         }
     }
@@ -41,7 +48,7 @@ pub(super) fn response(db: &Storage, op: &str) -> CallResult<Value> {
                     .map_err(|_| CallError::other("Unreadable advice"))?;
             }
         }
-        result["mission"] = json!(record.mission);
+        result["root"] = json!(record.root);
     }
     Ok(result)
 }
@@ -49,7 +56,6 @@ pub(super) fn response(db: &Storage, op: &str) -> CallResult<Value> {
 pub(super) fn request(
     db: &Storage,
     thread: String,
-    mission: String,
     operation: String,
     available: bool,
 ) -> CallResult<(Value, Option<Dispatch>)> {
@@ -61,13 +67,16 @@ pub(super) fn request(
                 .all(|b| b.is_ascii_alphanumeric() || b == b'-'),
     )?;
     if let Some(record) = db.advice(&operation)? {
-        check(record.mission == mission && record.root == thread)?;
+        check(record.root == thread)?;
         return Ok((response(db, &operation)?, None));
     }
     writable(db)?;
     check(available && db.desktop_operation(&operation)?.is_none())?;
     let identity = super::super::desktop::mission(db, &thread)?;
-    check(identity["root"] == thread && identity["id"] == mission)?;
+    check(identity["root"] == thread)?;
+    let mission = identity["id"]
+        .as_str()
+        .ok_or_else(|| CallError::range("Unknown mission"))?;
     let facts = evidence(db, &thread)?;
     check(facts.get(&thread).is_some() && facts.to_string().len() <= 32000)?;
     let id = open_conversation(
@@ -75,7 +84,7 @@ pub(super) fn request(
         Open {
             root: Some(thread.clone()),
             thread: None,
-            key: mission.clone(),
+            key: mission.into(),
         },
     )?;
     let history = db.desktop_turns(&id, i64::MAX)?;
@@ -90,7 +99,7 @@ pub(super) fn request(
         INTERLOCUTOR,
         now_ms(),
     )?;
-    db.start_advice(&operation, &mission, &thread, &facts.to_string())?;
+    db.start_advice(&operation, mission, &thread, &facts.to_string())?;
     Ok((
         response(db, &operation)?,
         Some(Dispatch { operation, prompt }),
@@ -123,15 +132,25 @@ pub(super) fn finish(
     let Some(raw) = answer else {
         return db.end_turn(op, None, session);
     };
-    let parsed = serde_json::from_str::<Value>(raw).unwrap_or_default();
+    let parsed = super::super::linear::json_object(raw).unwrap_or_default();
+    if !parsed["reply"].is_string()
+        && (parsed.is_object()
+            || raw.trim_start().starts_with(['{', '['])
+            || raw.contains("```json"))
+    {
+        return db.end_turn(op, None, session);
+    }
     let reply = parsed["reply"].as_str().unwrap_or(raw).trim();
     if reply.is_empty() {
         return db.end_turn(op, None, session);
     }
     if parsed["reply"].is_string()
-        && let Ok(p) = serde_json::from_value::<Proposal>(parsed["proposal"].clone())
+        && let Ok(mut p) = serde_json::from_value::<Proposal>(parsed["proposal"].clone())
     {
         let facts = serde_json::from_str::<Value>(&record.evidence).unwrap_or_default();
+        if !p.targets.is_empty() && !p.targets.contains(&record.root) {
+            p.targets.insert(0, record.root.clone());
+        }
         if !p.instruction.trim().is_empty()
             && p.instruction.len() <= 2048
             && !p.effect.trim().is_empty()

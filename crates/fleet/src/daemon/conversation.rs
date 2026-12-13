@@ -32,7 +32,6 @@ enum Request {
     Advice {
         epoch: String,
         thread: String,
-        mission: String,
         operation: String,
     },
     ApproveAdvice {
@@ -305,11 +304,8 @@ fn apply(db: &Storage, req: Request, available: bool) -> CallResult<(Value, Opti
     let mut launch = None;
     let value = match req {
         Request::Advice {
-            thread,
-            mission,
-            operation,
-            ..
-        } => return advice::request(db, thread, mission, operation, available),
+            thread, operation, ..
+        } => return advice::request(db, thread, operation, available),
         Request::ApproveAdvice {
             operation,
             revision,
@@ -812,6 +808,34 @@ mod advice_tests {
     use rusqlite::{Connection, params};
 
     #[test]
+    fn incomplete_advice_is_never_shown_as_source_or_actionable() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Storage::open(dir.path().join("db")).unwrap();
+        for (i, body) in [
+            r#"{"reply":"truncated"#,
+            r#"{"proposal":{}}"#,
+            "Un simple conseil.",
+        ]
+        .iter()
+        .enumerate()
+        {
+            let op = format!("tip-{i}");
+            db.start_turn(&op, "global", i as i64, "Conseil", INTERLOCUTOR, now_ms())
+                .unwrap();
+            db.start_advice(&op, "m", "root", "{}").unwrap();
+            advice::finish(&db, &op, Some(body), None).unwrap();
+            let result = advice::response(&db, &op).unwrap();
+            assert!(result["proposal"].is_null());
+            if i < 2 {
+                assert_eq!(result["turn"]["state"], "failed");
+                assert!(result["turn"]["reply"].is_null());
+            } else {
+                assert_eq!(result["turn"]["reply"], *body);
+            }
+        }
+    }
+
+    #[test]
     fn coordination_requires_current_advice_and_one_owner_approval() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("db");
@@ -827,14 +851,17 @@ mod advice_tests {
                 Request::Advice {
                     epoch: epoch.clone(),
                     thread: "root".into(),
-                    mission: "thread:root".into(),
                     operation: "tip-1".into(),
                 },
                 true,
             )
             .unwrap()
         };
+        raw.execute("INSERT INTO work_activity(thread,phase,next_step,observed) VALUES('root','tests','run',1)", []).unwrap();
+        raw.execute("INSERT INTO tickets (id,identifier,team,team_id,project,title,url,state,seen_updated_at,thread,created_at,updated_at) VALUES ('T','T-42','ABC','abc','api','Read','url','started','2026','child','2026','2026')", []).unwrap();
         let (first, launch) = ask();
+        assert_eq!(first["root"], "root");
+        assert_eq!(db.advice("tip-1").unwrap().unwrap().mission, "thread:root");
         assert!(launch.is_some());
         assert_eq!(first["turn"]["state"], "pending");
         assert!(ask().1.is_none());
@@ -843,12 +870,17 @@ mod advice_tests {
                 .unwrap()
         };
         assert_eq!(count(), 0);
-        let suggestion = json!({"reply":"Les tests attendent un exemple.","proposal":{"instruction":"Reproduire le raccourci isolément.","effect":"Localiser la panne.","targets":["root","child"]}});
-        finish(&db, "tip-1", Some(&suggestion.to_string()), None, &|e| {
-            panic!("{e:?}")
-        });
+        let suggestion = json!({"reply":"Les tests attendent un exemple.","proposal":{"instruction":"Reproduire le raccourci isolément.","effect":"Localiser la panne.","targets":["child"]}});
+        finish(
+            &db,
+            "tip-1",
+            Some(&format!("Voici le conseil.\n```json\n{suggestion}\n```")),
+            None,
+            &|e| panic!("{e:?}"),
+        );
         let response = ask().0;
         assert_eq!(response["turn"]["reply"], "Les tests attendent un exemple.");
+        assert_eq!(response["proposal"]["targets"], json!(["root", "child"]));
         let version = response["proposal"]["revision"].as_str().unwrap();
         let approve = |version: &str| {
             transact(
@@ -868,6 +900,8 @@ mod advice_tests {
         assert!(approve(version).is_err());
         assert_eq!(count(), 0);
         raw.execute("UPDATE threads SET task='read' WHERE id='root'", [])
+            .unwrap();
+        raw.execute("UPDATE work_activity SET observed=2", [])
             .unwrap();
         // An interruption before the second enqueue commits neither recipient.
         raw.execute_batch("CREATE TRIGGER interrupt_second BEFORE INSERT ON asks WHEN NEW.to_agent='thread:child' BEGIN SELECT RAISE(ABORT,'interrupted'); END;").unwrap();

@@ -14,6 +14,7 @@ export async function missionScene(page, dist, now, file, settle, advice = false
       activity(board, false);
       if (advice) {
         board.desktop.advice = true;
+        board.desktop.approveAdvice = true;
         board.desktop.missions[0].root = 'Navigation';
       }
     },

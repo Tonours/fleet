@@ -211,7 +211,7 @@ Check the revision before relying on an earlier result.
 
 Agents [report their phase and dependencies](cli.md#fleet-activity---json-report).
 Select a mission to see its next steps, or expand an agent in **Flotte** to see who is waiting
-for whom and why. A question remains internal until the coordinator or decider asks you to resolve it.
+for whom and why.
 
 ### Mission advice
 
@@ -222,12 +222,14 @@ You can read the reply in Fil or reopen the conversation in **Avec Fleet**.
 With older daemons, **En parler avec Fleet** opens the conversation directly.
 
 If Fleet suggests coordinating work, read the instruction, expected effect and recipients.
+You can ask again without approving. When approval is disabled, advice remains available.
 **Approuver la recommandation** shares that instruction with the mission lead and named
 workers. This is a regular coordination message, visible wherever Fleet exposes worker
 instructions. It grants no additional permission to publish, send Slack messages or start a plan.
 **En file** confirms queueing only. **Indisponible** identifies a worker who left the mission.
-If the connection drops, **Vérifier le reçu** checks the original operation. A changed
-proposal requires a fresh decision.
+If the connection drops, **Vérifier le reçu** checks the original operation. If that
+check returns before the request arrives, **Réessayer la même demande** reuses its ID.
+While Fleet is paused you can check receipts. A changed proposal requires a fresh decision.
 
 ## Missions and plans
 

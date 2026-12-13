@@ -125,6 +125,7 @@ export interface Desktop {
   missionActivity?: boolean;
   dialogue?: boolean;
   advice?: boolean;
+  approveAdvice?: boolean;
   decisions?: boolean;
   planning?: boolean;
   proofs?: boolean;

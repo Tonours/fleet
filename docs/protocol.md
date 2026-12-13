@@ -96,11 +96,12 @@ A progress note, an attempt or a correction does not establish a successful resu
 ## Mission advice
 
 Both private advice methods require the journal epoch and a client operation ID.
-`desktop-advice` binds a mission and its current root thread to an operation in the
-mission conversation. Query `desktop-operation` to recover the turn, mission ID,
+`desktop-advice` resolves the mission from its root thread independently of the
+board's ticket window. Query `desktop-operation` to recover the turn, root thread,
 optional proposal (revision, instruction, effect and targets) and any deliveries.
 Only `desktop-approve-advice` with that revision may enqueue instructions. The
 operation must still be the latest turn and active workers must match the evidence.
+Repeating an identical activity report leaves the proposal current.
 The daemon records deliveries and queue entries atomically. Replaying a receipt
 returns the original per-thread outcome (`queued` or `unavailable`).
 
@@ -156,7 +157,7 @@ version. Parameters below are required unless marked optional. Use the
 | `group-questions` | `any` | [Registration](cli.md#linked-questions) with current question tokens | Group id and current state. Owner, open chief or live coordinator in its own mission only | `internal` |
 | `desktop-conversation` | `owner-terminal` | Optional outgoing PR watches in the general page. Epoch, optional conversation id or explicit open with key and thread, before, offset | Private turn page and index, provider availability, watches and policy | `internal` |
 | `desktop-message` | `owner-terminal` | Epoch, conversation, operation, previous sequence and message | Durable user turn and Fleet reply status | `internal` |
-| `desktop-advice` | `owner-terminal` | Epoch, mission, root thread and operation | Private advice turn and optional proposal | `internal` |
+| `desktop-advice` | `owner-terminal` | Epoch, root thread and operation | Private advice turn and optional proposal | `internal` |
 | `desktop-approve-advice` | `owner-terminal` | Epoch, operation and proposal revision | Coordination receipt by thread | `internal` |
 | `desktop-operation` | `owner-terminal` | Epoch and operation | Recorded turn or null | `internal` |
 | `desktop-read` | `owner-terminal` | Space, cursor, mark flag and starting sequence for acknowledgement | Bounded return summary and archive | `internal` |

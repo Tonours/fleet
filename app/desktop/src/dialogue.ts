@@ -60,7 +60,7 @@ export type Message = {
 };
 export type Advice = {
   turn: Turn | null;
-  mission?: string | null;
+  root?: string | null;
   proposal?: { revision: string; instruction: string; effect: string; targets: string[] } | null;
   deliveries?: Record<string, string> | null;
 };
@@ -79,7 +79,7 @@ export type API = import('./ReviewRequest').ReviewAPI &
       Page,
     ];
     message: [Message, { turn: Turn | null }];
-    advice: [{ epoch: string; thread: string; mission: string; operation: string }, Advice];
+    advice: [{ epoch: string; thread: string; operation: string }, Advice];
     'approve-advice': [{ epoch: string; operation: string; revision: string }, Advice];
     operation: [{ epoch: string; operation: string }, Advice];
     read: [{ cursor: Cursor; space: Space; mark: boolean; from?: number }, Return];

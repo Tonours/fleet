@@ -50,7 +50,6 @@ pub enum Request {
     Advice {
         epoch: String,
         thread: String,
-        mission: String,
         operation: String,
     },
     #[serde(rename = "approve-advice")]
@@ -173,7 +172,7 @@ pub struct Proposal {
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Outcome {
     pub proposal: Option<Proposal>,
-    pub mission: Option<String>,
+    pub root: Option<String>,
     pub deliveries: Option<std::collections::BTreeMap<String, String>>,
     pub turn: Option<Turn>,
 }

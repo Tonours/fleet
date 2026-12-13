@@ -202,10 +202,9 @@ async fn read_board(
         && conversation::METHODS
             .iter()
             .all(|m| hello["methods"][*m] == "owner-terminal");
-    let advice = dialogue
-        && conversation::ADVICE
-            .iter()
-            .all(|m| hello["methods"][*m] == "owner-terminal");
+    let [ask_method, approve_method] = conversation::ADVICE;
+    let advice = dialogue && hello["methods"][ask_method] == "owner-terminal";
+    let approve_advice = advice && hello["methods"][approve_method] == "owner-terminal";
     let decisions = supported
         && decisions::METHODS
             .iter()
@@ -222,7 +221,8 @@ async fn read_board(
     if (method == review_request::METHOD && !review)
         || (proofs::METHODS.contains(&method) && !proofs)
         || (missions::METHODS.contains(&method) && !missions)
-        || (conversation::ADVICE.contains(&method) && !advice)
+        || (method == ask_method && !advice)
+        || (method == approve_method && !approve_advice)
         || (conversation::METHODS.contains(&method) && !dialogue)
         || (decisions::METHODS.contains(&method) && !decisions)
     {
@@ -240,6 +240,7 @@ async fn read_board(
         }
         if method == "desktop-snapshot" {
             result["desktop"]["advice"] = json!(advice);
+            result["desktop"]["approveAdvice"] = json!(approve_advice);
             result["desktop"]["dialogue"] = json!(dialogue);
             result["desktop"]["decisions"] = json!(decisions);
             result["desktop"]["planning"] = json!(missions);
@@ -362,7 +363,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn advice_needs_both_methods_and_preserves_legacy_dialogue() {
+    async fn advice_remains_readable_without_approval_and_preserves_legacy_dialogue() {
         let mut methods = json!({"status":"public","board":"any","desktop-snapshot":"any","desktop-feed":"any","desktop-reviews":"any"});
         for name in conversation::METHODS {
             methods[name] = json!("owner-terminal");
@@ -386,7 +387,8 @@ mod tests {
             .await
             .unwrap();
             assert_eq!(board["desktop"]["dialogue"], true);
-            assert_eq!(board["desktop"]["advice"], available == 2);
+            assert_eq!(board["desktop"]["advice"], available > 0);
+            assert_eq!(board["desktop"]["approveAdvice"], available == 2);
         }
     }
 

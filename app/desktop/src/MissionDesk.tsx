@@ -192,7 +192,7 @@ export function MissionDesk({
         {scope?.board.desktop.advice && mission.root ? (
           <>
             <MissionAdvice
-              key={JSON.stringify([mission.id, mission.root])}
+              key={mission.root}
               scope={scope}
               mission={mission}
               root={mission.root}

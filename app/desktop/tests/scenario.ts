@@ -310,7 +310,8 @@ export function dialogue(now = Date.now()) {
     const operation = q.advice?.operation ?? approval?.operation ?? q.operation?.operation;
     if (operation && (q.advice || approval || advice.has(operation))) {
       if (q.advice && !advice.has(operation)) {
-        const { mission, thread } = q.advice;
+        const { thread } = q.advice;
+        const mission = thread === 'Navigation' ? 'a' : 'thread:' + thread;
         const turn: Turn = {
           operation, conversation: mission, seq: turns.length + 1, previous: 0,
           recipient: 'chief-of-staff', sent: now, finished: now, state: 'answered',
@@ -319,7 +320,7 @@ export function dialogue(now = Date.now()) {
         };
         turns.push(turn);
         index.set(mission, 'Simplifier les menus');
-        advice.set(operation, { mission, turn, proposal: {
+        advice.set(operation, { root: thread, turn, proposal: {
           revision: 'r1', instruction: 'Isoler le test de la flèche haut.',
           effect: 'Libérer les trois autres tests.', targets: [thread, 'Tests'],
         } });

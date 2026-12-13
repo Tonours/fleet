@@ -4,10 +4,14 @@ import { Button, firstClick } from '#components/ui/button';
 import { cachePrefix, exchange, operationId, type Advice } from './dialogue';
 import type { Mission, Scope } from './desktop';
 
-type Action = 'ask' | 'read' | 'approve';
+type Action = 'retry' | 'ask' | 'read' | 'approve';
 
 export function MissionAdvice({ scope, mission, root }: { scope: Scope; mission: Mission; root: string }) {
-  const key = cachePrefix(scope) + 'advice:' + JSON.stringify([mission.id, root]);
+  const key = cachePrefix(scope) + 'advice:' + root;
+  const [notice, inform] = useState('');
+  const paused = scope.board.paused;
+  const [missing, markMissing] = useState(false);
+  const [declined, markDeclined] = useState(false);
   const epoch = scope.board.desktop.feed.cursor.epoch;
   const [operation, remember] = useState(() => {
     try {
@@ -22,11 +26,11 @@ export function MissionAdvice({ scope, mission, root }: { scope: Scope; mission:
   const sending = useRef(false);
 
   async function run(action: Action) {
-    if (sending.current || scope.disabled) return;
+    if (sending.current || scope.disabled || (paused && action !== 'read')) return;
     const id = action === 'ask' ? operationId() : operation;
     if (!id) return;
     const revision = result?.proposal?.revision;
-    if (action === 'approve' && !revision) return;
+    if (action === 'approve' && (!revision || !scope.board.desktop.approveAdvice)) return;
     if (action === 'ask') {
       try {
         localStorage.setItem(key, id);
@@ -40,23 +44,33 @@ export function MissionAdvice({ scope, mission, root }: { scope: Scope; mission:
     sending.current = true;
     setBusy(true);
     warn('');
+    inform('');
+    markMissing(false);
+    markDeclined(false);
     const params = { epoch, operation: id };
     try {
-      const reading = await (action === 'ask'
-        ? exchange(scope, 'advice', { ...params, mission: mission.id, thread: root })
+      const reading = await (action === 'ask' || action === 'retry'
+        ? exchange(scope, 'advice', { ...params, thread: root })
         : action === 'approve'
           ? exchange(scope, 'approve-advice', { ...params, revision: revision! })
           : exchange(scope, 'operation', params));
       if (!reading.turn) {
-        warn('Aucune demande enregistrée.');
-        remember(null);
-        if (localStorage.getItem(key) === id) localStorage.removeItem(key);
+        warn('Demande introuvable pour le moment. Vérifie le reçu ou réessaie la même demande.');
+        markMissing(true);
         return;
       }
-      if (reading.turn.operation !== id || reading.mission !== mission.id) throw new Error();
+      if (reading.turn.operation !== id || reading.root !== root) throw new Error();
       show(reading);
     } catch (reason) {
-      if (reason === 'rejected') {
+      if (reason === 'rejected' && action === 'ask' && operation && result) {
+        remember(operation);
+        show(result);
+        inform('Nouvelle demande refusée. Conseil précédent conservé.');
+        if (localStorage.getItem(key) === id) localStorage.setItem(key, operation);
+      } else if (reason === 'rejected' && action === 'approve') {
+        markDeclined(true);
+        warn('Approbation refusée. Vérifie le reçu ou demande un nouveau conseil.');
+      } else if (reason === 'rejected') {
         warn('La mission a changé ou Fleet est indisponible. Demande un nouveau conseil.');
         remember(null);
         if (localStorage.getItem(key) === id) localStorage.removeItem(key);
@@ -81,7 +95,7 @@ export function MissionAdvice({ scope, mission, root }: { scope: Scope; mission:
   const action =
     operation && (error || pending || !result)
       ? 'read'
-      : operation && proposal && !result?.deliveries
+      : operation && proposal && !result?.deliveries && scope.board.desktop.approveAdvice
         ? 'approve'
         : 'ask';
   return (
@@ -115,11 +129,13 @@ export function MissionAdvice({ scope, mission, root }: { scope: Scope; mission:
         {result?.turn && ['failed', 'interrupted'].includes(result.turn.state) && (
           <p>Conseil interrompu. Aucune consigne envoyée.</p>
         )}
+        {notice && <p>{notice}</p>}
         {error && <p>{error}</p>}
       </div>
+      {paused && <p>Fleet en pause · Envoi suspendu.</p>}
       <Button
         variant="default"
-        disabled={busy || (pending && !error)}
+        disabled={busy || (pending && !error) || (paused && action !== 'read')}
         onClick={firstClick(() => void run(action))}
       >
         <MessageCircle className="size-4" />
@@ -129,8 +145,20 @@ export function MissionAdvice({ scope, mission, root }: { scope: Scope; mission:
             ? 'Vérifier le reçu'
             : action === 'approve'
               ? 'Approuver la recommandation'
-              : 'Demander conseil à Fleet'}
+              : proposal && !result?.deliveries
+                ? 'Demander un nouveau conseil'
+                : 'Demander conseil à Fleet'}
       </Button>
+      {(action === 'approve' || declined) && (
+        <Button variant="ghost" disabled={busy || paused} onClick={firstClick(() => void run('ask'))}>
+          Demander un nouveau conseil
+        </Button>
+      )}
+      {missing && (
+        <Button variant="ghost" disabled={busy || paused} onClick={firstClick(() => void run('retry'))}>
+          Réessayer la même demande
+        </Button>
+      )}
     </section>
   );
 }

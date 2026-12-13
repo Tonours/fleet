@@ -12,6 +12,8 @@
   --popover-foreground: var(--foreground);
   --primary: var(--foreground);
   --primary-foreground: var(--background);
+  --surface-subtle: #f7f7f4; /* a quiet block on the page */
+  --surface-strong: #eaeae7; /* the active element of a list */
   --secondary: #f2f2f0;
   --secondary-foreground: var(--foreground);
   --muted: var(--secondary);
@@ -19,13 +21,19 @@
   --accent: var(--secondary);
   --accent-foreground: var(--foreground);
   --border: #e4e4e1; /* decorative hairlines */
-  --input: #8a8c88; /* control outlines, 3:1 or more */
+  --input: #7c7e7a; /* control outlines, 3:1 or more */
   --ring: var(--foreground);
   --attention: #a94e16; /* a choice waits for the person, nothing else */
+  --attention-soft: #faf0e8; /* the surface of that choice, once per screen */
   --warning: #7a5200;
+  --warning-soft: #f8f0da;
   --destructive: #b3261e;
+  --destructive-soft: #fbebe9;
   --destructive-foreground: var(--background);
   --success: #24653f;
+  --success-soft: #e6f2ea;
+  --shadow-color: 30 30 26;
+  --shadow-strength: 0.16;
   --radius: 0.5rem;
 }
 
@@ -33,14 +41,22 @@
   :root {
     --background: #1d1e20;
     --foreground: #e8e8e6;
+    --surface-subtle: #222326;
+    --surface-strong: #323336;
     --secondary: #27282a;
     --muted-foreground: #a4a5a4;
     --border: #36373a;
-    --input: #757779;
+    --input: #85878a;
     --attention: #ffae75;
+    --attention-soft: #33271f;
     --warning: #f0c060;
+    --warning-soft: #312a1b;
     --destructive: #ff9a90;
+    --destructive-soft: #382423;
     --success: #83dba9;
+    --success-soft: #1f2f26;
+    --shadow-color: 0 0 0;
+    --shadow-strength: 0.55;
   }
 }
 
@@ -52,6 +68,8 @@
   --color-popover-foreground: var(--popover-foreground);
   --color-primary: var(--primary);
   --color-primary-foreground: var(--primary-foreground);
+  --color-surface-subtle: var(--surface-subtle);
+  --color-surface-strong: var(--surface-strong);
   --color-secondary: var(--secondary);
   --color-secondary-foreground: var(--secondary-foreground);
   --color-muted: var(--muted);
@@ -62,10 +80,16 @@
   --color-input: var(--input);
   --color-ring: var(--ring);
   --color-attention: var(--attention);
+  --color-attention-soft: var(--attention-soft);
   --color-warning: var(--warning);
+  --color-warning-soft: var(--warning-soft);
   --color-destructive: var(--destructive);
+  --color-destructive-soft: var(--destructive-soft);
   --color-destructive-foreground: var(--destructive-foreground);
   --color-success: var(--success);
+  --color-success-soft: var(--success-soft);
+  /* Dialogs only: they stand above the page, nothing else does. */
+  --shadow-overlay: 0 1px 2px rgb(var(--shadow-color) / 0.08), 0 16px 40px -8px rgb(var(--shadow-color) / var(--shadow-strength));
   --radius-sm: calc(var(--radius) - 0.25rem);
   --radius-md: calc(var(--radius) - 0.125rem);
   --radius-lg: var(--radius);
@@ -86,14 +110,14 @@
     -webkit-font-smoothing: antialiased;
   }
   /* Plain text in its place: a title, a sentence, a detail. Components say the rest. */
-  h1 { margin-block: 0.35rem 0.7rem; font-size: 1.35625rem; line-height: 1.4; font-weight: 590; letter-spacing: -0.03125rem }
-  h2 { margin: 1.75rem 0 0.75rem; font-size: 0.8125rem; font-weight: 550; color: var(--muted-foreground) }
-  h3 { font-size: 0.875rem; font-weight: 580 }
-  p { margin: 0.21875rem 0; font-size: 0.84rem; color: var(--muted-foreground) }
+  h1 { margin-block: 0.25rem 0.5rem; font-size: 1.25rem; line-height: 1.75rem; font-weight: 600; letter-spacing: -0.0125rem }
+  h2 { margin: 2rem 0 0.5rem; font-size: 0.8125rem; line-height: 1.25rem; font-weight: 600; color: var(--muted-foreground) }
+  h3 { font-size: 0.875rem; line-height: 1.25rem; font-weight: 600 }
+  p { margin: 0.25rem 0; font-size: 0.8125rem; line-height: 1.25rem; color: var(--muted-foreground) }
   small, time { font-size: 0.75rem; font-weight: 400; color: var(--muted-foreground) }
   time { font-variant-numeric: tabular-nums; white-space: nowrap }
   label { font-size: 0.8125rem; color: var(--muted-foreground) }
-  strong { font-weight: 570 }
+  strong { font-weight: 600 }
   @media (max-width: 520px) {
     h1 { font-size: 1.1375rem }
   }

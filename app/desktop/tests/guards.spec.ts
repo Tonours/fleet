@@ -11,6 +11,7 @@ import {
   talk,
   tour,
   unmarked,
+  warm,
 } from './rig';
 
 // Rules that hold on every surface.
@@ -257,6 +258,17 @@ for (const colorScheme of ['light', 'dark'] as const)
           .toEqual([]);
         if (name === 'Fil') expect(orange.length).toBeGreaterThan(0);
       });
+    },
+  );
+
+for (const colorScheme of ['light', 'dark'] as const)
+  test(
+    `G2 · only the pending decision may take the warm surface, ${colorScheme}`,
+    { tag: '@flow' },
+    async ({ page }) => {
+      test.setTimeout(60000);
+      await page.emulateMedia({ colorScheme });
+      await tour(page, async (name) => expect.soft((await warm(page)).others, name).toEqual([]));
     },
   );
 

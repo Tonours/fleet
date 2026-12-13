@@ -47,22 +47,25 @@ export function Dialog({
           initialFocus={focus}
           finalFocus={false}
           className={cn(
-            'fixed inset-0 z-40 m-auto flex h-fit max-h-[min(94vh,48rem)] w-[min(94vw,30rem)] flex-col overflow-y-auto rounded-lg border border-border bg-popover wrap-anywhere text-popover-foreground',
+            'fixed inset-0 z-40 m-auto flex h-fit max-h-[min(94vh,48rem)] w-[min(94vw,30rem)] flex-col overflow-y-auto rounded-lg border border-border bg-popover wrap-anywhere shadow-overlay text-popover-foreground',
             className,
           )}
         >
           <div
             className={cn('flex flex-wrap items-start justify-between gap-x-3 border-b border-border py-2.5', inset)}
           >
-            <div className="min-w-0 flex-[1_1_9rem] py-1">{header}</div>
+            <div className="min-w-0 flex-[1_1_9rem] py-1.5">{header}</div>
             <Base.Close render={<Button variant="ghost" className="ml-auto shrink-0" />}>{dismiss}</Base.Close>
           </div>
-          <div ref={body} className={cn('min-h-16 flex-1 overflow-y-auto py-3.5 [scrollbar-width:thin]', inset)}>
+          <div ref={body} className={cn('min-h-16 flex-1 overflow-y-auto py-4 [scrollbar-width:thin]', inset)}>
             {children}
           </div>
           {footer && (
             <div
-              className={cn('flex flex-wrap items-center justify-end gap-2 border-t border-border py-3', inset)}
+              className={cn(
+                'flex flex-wrap items-center justify-end gap-2 border-t border-border bg-surface-subtle py-3',
+                inset,
+              )}
             >
               {footer}
             </div>

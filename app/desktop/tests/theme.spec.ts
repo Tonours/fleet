@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { faint, filled, open, tour } from './rig';
+import { faint, filled, open, tour, warm } from './rig';
 
 /** The colours the system and the top layer really use. */
 const paint = (page: Page) =>
@@ -51,6 +51,8 @@ for (const colorScheme of ['light', 'dark'] as const) {
       const look = async (name: string) => {
         expect.soft(await faint(page, 'texts'), name).toEqual([]);
         expect.soft(await faint(page), name).toEqual([]);
+        // G2: the limited board asks nothing it can answer, so nothing is warm.
+        expect.soft(await warm(page), name).toEqual({ priority: 0, others: [] });
         expect
           .soft(await paint(page), name)
           .toEqual({ scheme: 'light dark', system, page: true, layer: true });

@@ -45,7 +45,7 @@ export function Help({ close }: { close: () => void }) {
   return (
     <Dialog
       label="Raccourcis"
-      header={<h1 className="m-0 text-[0.9375rem] font-semibold">Raccourcis</h1>}
+      header={<h1 className="m-0 text-[0.9375rem]/5 font-semibold">Raccourcis</h1>}
       close={close}
     >
       {groups.map(([title, rows]) => (

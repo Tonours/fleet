@@ -17,14 +17,14 @@ export function Disclosure({
     >
       <summary
         data-item={item ? '' : undefined}
-        className="cursor-pointer list-none rounded-sm py-3 text-foreground hover:bg-accent hover:shadow-[0.5rem_0_var(--accent),-0.5rem_0_var(--accent)] [&::-webkit-details-marker]:hidden"
+        className="cursor-pointer list-none rounded-sm py-2 text-foreground hover:bg-accent hover:shadow-[0.75rem_0_var(--accent),-0.75rem_0_var(--accent)] [&::-webkit-details-marker]:hidden"
       >
-        <span className="flex items-baseline gap-1.5">
-          <ChevronRight className="size-3.5 shrink-0 translate-y-0.5 text-muted-foreground" />
-          <span className="min-w-0 flex-1">{summary}</span>
+        <span className="flex items-start gap-1.5">
+          <ChevronRight className="my-0.75 size-3.5 shrink-0 text-muted-foreground" />
+          <span className="min-w-0 flex-1 text-sm/5">{summary}</span>
         </span>
       </summary>
-      <div className="mb-1.75 ml-5 *:my-1.75 [&>details]:border-0">{children}</div>
+      <div className="mb-1 ml-5 *:my-2 [&>details]:border-0">{children}</div>
     </details>
   );
 }

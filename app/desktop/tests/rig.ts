@@ -448,3 +448,24 @@ export function attention(page: Page) {
       .map((el) => (el.matches('[data-part=dot]') ? 'pastille' : (el.textContent ?? '')));
   });
 }
+
+/**
+ * Visible elements painted with the warm surface: how many are the pending decision
+ * itself, and the text of any other one, its children included.
+ */
+export function warm(page: Page) {
+  return page.evaluate(() => {
+    const probe = document.body.appendChild(document.createElement('i'));
+    probe.style.backgroundColor = 'var(--attention-soft)';
+    const surface = getComputedStyle(probe).backgroundColor;
+    probe.remove();
+    const found = [...document.querySelectorAll('body, body *')].filter(
+      (el) => el.checkVisibility() && getComputedStyle(el).backgroundColor === surface,
+    );
+    const others = found.filter((el) => !el.matches('[data-part=priority]'));
+    return {
+      priority: found.length - others.length,
+      others: others.map((el) => el.tagName + ' · ' + (el.textContent ?? '').slice(0, 40)),
+    };
+  });
+}

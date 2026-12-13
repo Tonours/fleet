@@ -18,7 +18,7 @@ const styles = cva(
         default: 'gap-1.5 px-2.5 py-1.25',
         icon: 'size-8 shrink-0 p-0',
         // One line of a list: it carries foreign text, so it may break anywhere.
-        row: 'w-full justify-start gap-2.5 rounded-sm px-0 py-2 text-left font-normal text-wrap wrap-anywhere text-foreground hover:shadow-[0.5rem_0_var(--accent),-0.5rem_0_var(--accent)]',
+        row: 'w-full justify-start gap-2.5 rounded-sm px-0 py-2 text-left font-normal text-wrap wrap-anywhere text-foreground hover:shadow-[0.75rem_0_var(--accent),-0.75rem_0_var(--accent)]',
       },
     },
     defaultVariants: { size: 'default' },

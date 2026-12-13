@@ -159,7 +159,7 @@ export function Palette({
   return (
     <Dialog
       label="Rechercher"
-      header={<h1 className="m-0 text-[0.9375rem] font-semibold">Rechercher</h1>}
+      header={<h1 className="m-0 text-[0.9375rem]/5 font-semibold">Rechercher</h1>}
       close={close}
       focus={input}
       className="h-[min(80vh,34rem)] max-h-none w-[min(94vw,36rem)]"

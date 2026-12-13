@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { confirm, filled, invitation, journal, open, result, secondClick } from './rig';
+import { confirm, faint, filled, invitation, journal, open, result, secondClick } from './rig';
 
 const question = (page: Page) => page.getByRole('alertdialog');
 
@@ -277,3 +277,24 @@ test('T3 · a form frozen by an outage has no main action', { tag: '@flow' }, as
   await outage('ok');
   expect(await filled(page)).toEqual(['Relire la demande']);
 });
+
+for (const colorScheme of ['light', 'dark'] as const)
+  test(
+    `G1 · the hint of the Slack timestamp reads well, ${colorScheme}`,
+    { tag: '@flow' },
+    async ({ page }) => {
+      await page.emulateMedia({ colorScheme });
+      const { send, panel, peer } = await invitation(page);
+      peer.sending.unknown = true;
+      await send.click();
+      await confirm(page, 'Envoyer la demande');
+      const field = panel.getByLabel(/Horodatage Slack/);
+      await expect(field).toHaveAttribute('placeholder', '1234567890.123456');
+      await expect(field).toHaveValue('');
+      expect(await faint(page, 'texts')).toEqual([]);
+      expect(await faint(page)).toEqual([]);
+      // The hint is measured, not skipped.
+      await page.addStyleTag({ content: 'input::placeholder {opacity: 0.6 !important}' });
+      expect(await faint(page, 'texts')).toEqual([expect.stringContaining('1234567890.123456')]);
+    },
+  );

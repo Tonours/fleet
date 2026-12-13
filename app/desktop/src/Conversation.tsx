@@ -674,7 +674,7 @@ export function Conversation({
                 }}
               >
                 <textarea
-                  className="block max-h-[30vh] min-h-11 w-full resize-y border-0 bg-transparent p-0 outline-none"
+                  className="block max-h-[30vh] min-h-11 w-full resize-y border-0 bg-transparent p-0 outline-none placeholder:text-muted-foreground placeholder:opacity-100"
                   aria-label="Message à Fleet"
                   aria-keyshortcuts="Control+Enter Meta+Enter"
                   placeholder={subject ? 'Parler de cette mission…' : 'Écrire à Fleet…'}

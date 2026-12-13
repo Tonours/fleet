@@ -324,21 +324,25 @@ export async function filled(page: Page) {
 
 /**
  * What falls short of the contrast it needs in the top surface: 3:1 for the outline
- * of a control, 4.5:1 for a text, against what is drawn behind it.
+ * of a control, 4.5:1 for a text or the hint of an empty field, against what is drawn
+ * behind it. Without a dialog, the controls of the header count too.
  */
 export function faint(page: Page, what: 'outlines' | 'texts' = 'outlines') {
   return page.evaluate((what) => {
     const canvas = document.createElement('canvas').getContext('2d', { willReadFrequently: true })!;
     // The canvas resolves every colour syntax the browser may report.
-    function over(colors: string[]) {
+    function over(colors: string[], opacity = 1) {
       canvas.globalCompositeOperation = 'copy';
       canvas.fillStyle = 'white';
       canvas.fillRect(0, 0, 1, 1);
       canvas.globalCompositeOperation = 'source-over';
-      for (const color of colors) {
+      colors.forEach((color, i) => {
+        // The opacity fades the ink, the last layer, on top of its own alpha.
+        canvas.globalAlpha = i === colors.length - 1 ? opacity : 1;
         canvas.fillStyle = color;
         canvas.fillRect(0, 0, 1, 1);
-      }
+      });
+      canvas.globalAlpha = 1;
       return [...canvas.getImageData(0, 0, 1, 1).data].slice(0, 3);
     }
     const light = (rgb: number[]) =>
@@ -357,7 +361,16 @@ export function faint(page: Page, what: 'outlines' | 'texts' = 'outlines') {
     const top = dialogs[dialogs.length - 1];
     if (what === 'texts') {
       const surface = top ?? document.body;
-      return [...surface.querySelectorAll<HTMLElement>('*')]
+      const hints = [...surface.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>('input, textarea')]
+        .filter((el) => el.placeholder.trim() && el.matches(':placeholder-shown:not(:disabled)'))
+        .filter((el) => el.checkVisibility({ visibilityProperty: true }))
+        .flatMap((el) => {
+          const around = backdrop(el);
+          const { color, opacity } = getComputedStyle(el, '::placeholder');
+          const value = ratio(over([...around, color], parseFloat(opacity)), over(around));
+          return value < 4.5 ? [el.placeholder + ' · ' + value.toFixed(2)] : [];
+        });
+      const texts = [...surface.querySelectorAll<HTMLElement>('*')]
         .filter((el) => [...el.childNodes].some((n) => n.nodeType === 3 && n.textContent!.trim()))
         .filter((el) => el.checkVisibility({ visibilityProperty: true }) && !el.matches('.sr-only, option'))
         .filter((el) => !el.closest(':disabled, [aria-disabled=true]'))
@@ -366,23 +379,26 @@ export function faint(page: Page, what: 'outlines' | 'texts' = 'outlines') {
           const value = ratio(over([...around, getComputedStyle(el).color]), over(around));
           return value < 4.5 ? [el.textContent!.slice(0, 40) + ' · ' + value.toFixed(2)] : [];
         });
+      return [...hints, ...texts];
     }
-    const surface = top ?? document.querySelector('main')!;
+    const surfaces = top ? [top] : [...document.querySelectorAll('header, main')];
     const fields =
       'input:not([type=checkbox], [type=radio], [type=file]), textarea, select, button[data-variant=outline]';
-    return [...surface.querySelectorAll<HTMLElement>(fields)]
-      .filter((el) => el.getClientRects().length && !el.matches(':disabled, [aria-disabled=true]'))
-      .flatMap((el) => {
-        // A composer draws the outline around its field, not on it.
-        let box: HTMLElement | null = el;
-        while (box && box !== surface && !parseFloat(getComputedStyle(box).borderTopWidth))
-          box = box.parentElement;
-        const name = el.getAttribute('aria-label') || el.textContent || el.tagName;
-        if (!box || box === surface) return [name + ' · aucun contour'];
-        const around = backdrop(box.parentElement);
-        const value = ratio(over([...around, getComputedStyle(box).borderTopColor]), over(around));
-        return value < 3 ? [name + ' · ' + value.toFixed(2)] : [];
-      });
+    return surfaces.flatMap((surface) =>
+      [...surface.querySelectorAll<HTMLElement>(fields)]
+        .filter((el) => el.getClientRects().length && !el.matches(':disabled, [aria-disabled=true]'))
+        .flatMap((el) => {
+          // A composer draws the outline around its field, not on it.
+          let box: HTMLElement | null = el;
+          while (box && box !== surface && !parseFloat(getComputedStyle(box).borderTopWidth))
+            box = box.parentElement;
+          const name = el.getAttribute('aria-label') || el.textContent || el.tagName;
+          if (!box || box === surface) return [name + ' · aucun contour'];
+          const around = backdrop(box.parentElement);
+          const value = ratio(over([...around, getComputedStyle(box).borderTopColor]), over(around));
+          return value < 3 ? [name + ' · ' + value.toFixed(2)] : [];
+        }),
+    );
   }, what);
 }
 

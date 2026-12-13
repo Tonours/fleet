@@ -114,15 +114,15 @@ export default function App() {
   const drafts = useMemo(() => new Map<string, Draft>(), [target, board?.desktop?.feed.cursor.epoch]);
   return (
     <>
-      <header className="@container flex flex-wrap items-center gap-x-2 gap-y-1.5 border-b border-border px-[clamp(0.625rem,2.5vw,1.375rem)] py-2">
-        <div className="mr-auto flex shrink-0 items-center gap-2 text-[0.9375rem] font-semibold tracking-tight">
-          <img src={logo} alt="" width="22" height="22" className="rounded-md" />
+      <header className="@container flex flex-wrap items-center gap-x-2 border-b border-border px-[clamp(0.625rem,2.5vw,1.375rem)]">
+        <div className="mr-auto flex shrink-0 items-center gap-2 text-sm font-semibold tracking-tight">
+          <img src={logo} alt="" width="20" height="20" className="rounded-md" />
           <span className="sr-only @min-[18rem]:not-sr-only">Fleet</span>
         </div>
         <div id="spaces" className="contents" />
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-1 py-2">
           <NativeSelect
-            className="w-[clamp(6rem,30vw,9.5rem)]"
+            className="w-auto max-w-[30vw]"
             aria-label="Source Fleet"
             value={target}
             onChange={(event) => setTarget(event.currentTarget.value as Target)}
@@ -148,7 +148,7 @@ export default function App() {
       {/* It never scrolls. It reserves the gutter of the scroller below so both share their edges. */}
       <div
         data-part="status"
-        className="column flex shrink-0 flex-wrap items-center justify-between gap-1 overflow-hidden pt-3.5 pb-2 text-xs text-muted-foreground tabular-nums [scrollbar-gutter:stable] [scrollbar-width:thin]"
+        className="column flex shrink-0 flex-wrap items-center justify-between gap-1 overflow-hidden pt-3 pb-1 text-xs text-muted-foreground tabular-nums [scrollbar-gutter:stable] [scrollbar-width:thin]"
       >
         <StatusLabel role="status" tone={error || board?.paused ? 'warning' : undefined}>
           {error

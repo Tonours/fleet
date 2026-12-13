@@ -272,12 +272,12 @@ export function Workspace(props: Props) {
                     {id === 'reviews' && (
                       <span
                         data-part="rule"
-                        className="mx-0.5 my-1.5 w-px shrink-0 bg-border @min-[50rem]:mx-1.5"
+                        className="mx-0.5 my-auto hidden h-4 w-px shrink-0 bg-border @min-[20rem]:block @min-[50rem]:mx-2"
                       />
                     )}
                     <Button
                       variant="ghost"
-                      className="relative shrink-0 gap-1 rounded-none px-1 text-xs/5 @min-[34rem]:px-1.5 @min-[34rem]:text-[0.8125rem]/5 aria-[current]:text-foreground aria-[current]:shadow-[inset_0_-2px_var(--foreground)]"
+                      className="h-8 min-w-6 shrink-0 gap-2 rounded-none px-1 text-xs/5 hover:bg-transparent @min-[20rem]:h-10 @min-[34rem]:px-2 @min-[34rem]:text-[0.8125rem]/5 @min-[50rem]:h-12 aria-[current]:text-foreground aria-[current]:shadow-[inset_0_-2px_var(--foreground)]"
                       aria-current={space === id ? 'page' : undefined}
                       aria-keyshortcuts={key}
                       aria-describedby={id === 'feed' && waiting ? 'waiting' : undefined}
@@ -286,14 +286,17 @@ export function Workspace(props: Props) {
                         setOrigin(undefined);
                       }}
                     >
-                      {spaces[id]}
-                      {id === 'feed' && waiting && (
-                        <span
-                          aria-hidden
-                          data-part="dot"
-                          className="absolute top-0.5 right-0 size-1.5 rounded-full bg-attention"
-                        />
-                      )}
+                      {/* The mark belongs to the word, not to the key beside it. */}
+                      <span className="relative">
+                        {spaces[id]}
+                        {id === 'feed' && waiting && (
+                          <span
+                            aria-hidden
+                            data-part="dot"
+                            className="absolute top-0.5 -right-1.5 size-1.5 rounded-full bg-attention"
+                          />
+                        )}
+                      </span>
                       <Kbd aria-hidden className="hidden @min-[50rem]:inline-block">
                         {key}
                       </Kbd>

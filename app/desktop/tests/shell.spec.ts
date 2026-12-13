@@ -89,6 +89,85 @@ test('the header keeps two lines with large text', { tag: '@flow' }, async ({ pa
   }
 });
 
+// --- The tabs stand on the rule of the header ---------------------------------
+
+/** Edges of the header, its tabs, the waiting mark and the smallest target, in pixels. */
+const header = (page: Page) =>
+  page.evaluate(() => {
+    const head = document.querySelector('header')!;
+    const tabs = [...head.querySelectorAll('nav button')];
+    const active = head.querySelector('nav [aria-current=page]')!;
+    const fil = tabs[0];
+    const dot = head.querySelector('[data-part=dot]')!.getBoundingClientRect();
+    const range = document.createRange();
+    const texts = document.createTreeWalker(fil, NodeFilter.SHOW_TEXT);
+    range.selectNodeContents(texts.nextNode()!);
+    const key = fil.querySelector('kbd')!.getBoundingClientRect();
+    const rule = head.getBoundingClientRect().bottom - parseFloat(getComputedStyle(head).borderBottomWidth);
+    const sizes = [...head.querySelectorAll('button, select')].map((el) => el.getBoundingClientRect());
+    return {
+      rows: new Set(tabs.map((el) => Math.round(el.getBoundingClientRect().top))).size,
+      mark: getComputedStyle(active).boxShadow,
+      toRule: Math.abs(rule - active.getBoundingClientRect().bottom),
+      toWord: dot.left - range.getBoundingClientRect().right,
+      toKey: key.width ? key.left - dot.right : null,
+      target: Math.min(...sizes.flatMap((r) => [r.width, r.height])),
+      height: head.getBoundingClientRect().height,
+    };
+  });
+
+test(
+  'G3 · the active tab meets the rule and the mark stays by its word',
+  { tag: '@flow' },
+  async ({ page }) => {
+    await open(page);
+    await page.keyboard.press('3');
+    await expect(nav(page).locator('[data-part=dot]')).toBeVisible();
+    for (const width of [360, 420, 900, 1440]) {
+      await page.setViewportSize({ width, height: 720 });
+      const at = await header(page);
+      expect.soft(at.rows, width + ' px').toBe(1);
+      expect.soft(at.mark, width + ' px').toContain('-2px');
+      expect.soft(at.toRule, width + ' px').toBeLessThanOrEqual(1);
+      // Beside the word: neither over it nor away from it.
+      expect.soft(at.toWord, width + ' px').toBeGreaterThanOrEqual(-1);
+      expect.soft(at.toWord, width + ' px').toBeLessThanOrEqual(2);
+      expect.soft(at.toKey !== null, width + ' px').toBe(width >= 900);
+      if (at.toKey !== null) {
+        expect.soft(at.toKey, width + ' px').toBeGreaterThanOrEqual(0);
+        expect.soft(at.toKey, width + ' px').toBeGreaterThan(Math.max(0, at.toWord));
+      }
+      expect.soft(at.target, width + ' px').toBeGreaterThanOrEqual(24);
+    }
+    await page.setViewportSize({ width: 420, height: 720 });
+    await zoom(page, 32);
+    const large = await header(page);
+    expect(large.height).toBeLessThanOrEqual(313);
+    expect(large.target).toBeGreaterThanOrEqual(24);
+  },
+);
+
+test('G4 · the column shows its focus to the keyboard only', { tag: '@flow' }, async ({ page }) => {
+  await open(page);
+  const main = page.getByRole('main');
+  const outline = () =>
+    main.evaluate((el) => {
+      const { outlineStyle, outlineWidth, outlineColor } = getComputedStyle(el);
+      return {
+        visible: el.matches(':focus-visible'),
+        style: outlineStyle,
+        drawn: parseFloat(outlineWidth) >= 1,
+        ink: outlineColor === getComputedStyle(document.body).color,
+      };
+    });
+  await page.keyboard.press('3');
+  await expect(main).toBeFocused();
+  expect(await outline()).toEqual({ visible: true, style: 'solid', drawn: true, ink: true });
+  await nav(page).getByRole('button', { name: 'Reviews', exact: true }).click();
+  await expect(main).toBeFocused();
+  expect(await outline()).toMatchObject({ visible: false, style: 'none' });
+});
+
 test('the status line shares both edges of the column', { tag: '@flow' }, async ({ page }) => {
   await open(page);
   for (const width of [360, 900, 1440]) {

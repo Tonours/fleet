@@ -357,7 +357,9 @@ test('R05 · pinned returns, explicit read and independent archive', { tag: '@fl
   await page.reload();
   await expect(welcome).toContainText('3 nouvelles');
   await page.keyboard.press('j');
-  await expect(welcome).toHaveCount(0);
+  await expect(welcome.getByText('Marqué comme lu')).toHaveCSS('visibility', 'visible');
+  await expect(welcome.getByRole('button', { name: 'Lu', exact: true })).toHaveCount(0);
+  expect(chat.reads.get('feed')).toBe(1203);
   await page.reload();
   await page.getByText('Reprises précédentes').click();
   await expect(welcome).toHaveCount(0);

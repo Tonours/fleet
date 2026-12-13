@@ -1,13 +1,16 @@
-import { useEffect, useRef, useState, type RefObject } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { flushSync } from 'react-dom';
 import { Disclosure } from '#components/disclosure';
 import { StatusLabel } from '#components/status-label';
 import { Button } from '#components/ui/button';
-import { exchange, stamp, type Return } from './dialogue';
+import { cn } from '#lib/utils';
+import { dateLabel } from './board';
+import { exchange, type Return } from './dialogue';
 import type { Scope, Space, Cursor } from './desktop';
 import { behindModal } from './modal';
 
-type Preview = Return & { cursor: Cursor };
+/** `read` keeps an acknowledged summary in place, so reading on never moves the page. */
+type Preview = Return & { cursor: Cursor; read?: boolean };
 
 // Freeze each return at the snapshot that prompted it. Background refresh never marks a read.
 export function useReturn(
@@ -22,6 +25,9 @@ export function useReturn(
   const [visit, again] = useState(0);
   const positions = useRef(new Map<Space, Preview>());
   const pending = useRef(new Set<Space>());
+  // `Lu` was pressed: the confirmation removes the summary, even when reading had already sent the mark.
+  const leaving = useRef(false);
+  const here = useRef(space);
   const alive = useRef(false);
   const current = useRef(scope);
   current.current = scope;
@@ -42,6 +48,10 @@ export function useReturn(
       document.removeEventListener('visibilitychange', enter);
     };
   }, []);
+  useLayoutEffect(() => {
+    here.current = space;
+    if (space !== 'feed') setPreview((p) => (p?.read ? { ...p, summary: null, read: false } : p));
+  }, [space]);
   useEffect(() => {
     if (!enabled) {
       if (!current.current.board.desktop.dialogue) {
@@ -63,7 +73,9 @@ export function useReturn(
         positions.current.set(space, reading);
         if (space === 'feed') {
           setProblem(false);
-          setPreview(reading);
+          setPreview((p) =>
+            p?.read && !reading.summary ? { ...reading, summary: p.summary, read: true } : reading,
+          );
         }
       })
       .catch((error) => {
@@ -74,16 +86,12 @@ export function useReturn(
     };
   }, [enabled, space, visit, waiting]);
 
-  function acknowledge() {
+  function acknowledge(leave = false) {
     const saved = positions.current.get(space);
-    if (
-      !enabled ||
-      scope.board.paused ||
-      !saved ||
-      (saved.from === saved.cursor.seq && !saved.summary) ||
-      pending.current.has(space)
-    )
+    if (!enabled || scope.board.paused || !saved || (saved.from === saved.cursor.seq && !saved.summary))
       return;
+    if (leave) leaving.current = true;
+    if (pending.current.has(space)) return;
     pending.current.add(space);
     exchange(scope, 'read', { cursor: saved.cursor, space, mark: true, from: saved.from })
       .then((result) => {
@@ -95,11 +103,13 @@ export function useReturn(
           const anchor = el?.querySelector<HTMLElement>('[aria-label="Fil"]:not([hidden]) > [data-anchor]');
           const y = anchor?.getBoundingClientRect().top;
           if (el?.querySelector('[data-part=return] button:focus')) el.focus({ preventScroll: true });
+          const keep = !leaving.current && here.current === 'feed';
           flushSync(() => {
-            setPreview(done);
+            setPreview(keep ? { ...done, summary: saved.summary, read: true } : done);
             setProblem(false);
           });
-          if (el && anchor && y !== undefined && el.scrollTop > 0)
+          // Give back the height of a removed summary. Near the top the page can only rise by what is left.
+          if (el && anchor && y !== undefined && here.current === 'feed')
             el.scrollTop += anchor.getBoundingClientRect().top - y;
         }
       })
@@ -108,7 +118,10 @@ export function useReturn(
         positions.current.delete(space);
         if (space === 'feed') setProblem(true);
       })
-      .finally(() => pending.current.delete(space));
+      .finally(() => {
+        pending.current.delete(space);
+        if (space === 'feed') leaving.current = false;
+      });
   }
   useEffect(() => {
     const el = main.current;
@@ -126,7 +139,11 @@ export function useReturn(
     function click(e: Event) {
       // The scroller also covers the empty margins beside the column.
       if (!reading(e) || !(e.target instanceof Element) || e.target === el) return;
-      if (!e.target.closest('[data-part=recaps],[data-part=return-error],[data-part=requests]'))
+      if (
+        !e.target.closest(
+          '[data-part=recaps],[data-part=return-error],[data-part=requests],[data-action=read]',
+        )
+      )
         acknowledge();
     }
     function scroll(e: Event) {
@@ -145,28 +162,49 @@ export function useReturn(
     };
   });
 
-  const summary = problem ? (
-    <StatusLabel as="p" tone="warning" role="status" data-part="return-error">
-      Reprise à vérifier.{' '}
-      <Button variant="outline" onClick={() => again((n) => n + 1)}>
-        Recharger
-      </Button>
-    </StatusLabel>
-  ) : (
-    preview?.summary && (
-      <div data-part="return" className="welcome">
-        <p>{preview.summary}</p>
-        <Button variant="outline" disabled={!enabled || scope.board.paused} onClick={acknowledge}>
-          Lu
-        </Button>
+  const read = !!preview?.read;
+  const summary =
+    problem || preview?.summary ? (
+      <div
+        data-part={problem ? 'return-error' : 'return'}
+        className="mb-4.5 flex items-baseline justify-between gap-2.5"
+      >
+        <div>
+          {preview?.summary && <p>{preview.summary}</p>}
+          {problem && (
+            <StatusLabel as="p" tone="warning" role="status">
+              Reprise à vérifier.
+            </StatusLabel>
+          )}
+        </div>
+        {problem ? (
+          <Button variant="outline" onClick={() => again((n) => n + 1)}>
+            Recharger
+          </Button>
+        ) : (
+          // Both labels hold the same cell, so the block keeps its size once read.
+          <div className="grid shrink-0 items-center justify-items-end *:[grid-area:1/1]">
+            <Button
+              data-action="read"
+              variant="outline"
+              className={read ? 'invisible' : undefined}
+              disabled={!enabled || scope.board.paused}
+              onClick={() => acknowledge(true)}
+            >
+              Lu
+            </Button>
+            <span aria-live="polite" className={cn('text-xs text-muted-foreground', !read && 'invisible')}>
+              Marqué comme lu
+            </span>
+          </div>
+        )}
       </div>
-    )
-  );
+    ) : null;
   const archive = preview?.archive.length ? (
     <Disclosure data-part="recaps" summary="Reprises précédentes">
       {preview.archive.map((item, i) => (
         <p key={i}>
-          <time>{stamp(item.at)}</time> · {item.text}
+          <time>{dateLabel(item.at, scope.board.at)}</time> · {item.text}
         </p>
       ))}
     </Disclosure>

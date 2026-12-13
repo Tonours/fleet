@@ -24,8 +24,9 @@ const dialogs: [string, Key, (page: Page) => Promise<void>][] = [
 async function unread({ chat }: Rig, page: Page, space: Key) {
   const calls = journal(chat);
   const marks = () => calls.filter((q) => q.read?.mark).length;
-  // Feed keeps its return block until something acknowledges it.
-  if (await page.locator('[data-part=return]').count()) return marks;
+  // Opening the dialog from the column may already have marked Fil as read.
+  if (await page.getByRole('button', { name: 'Lu', exact: true, includeHidden: true }).isVisible())
+    return marks;
   chat.reads.set(space, 1);
   await page.evaluate(() => window.dispatchEvent(new Event('focus')));
   await expect.poll(() => calls.filter((q) => q.read?.space === space).length).toBe(1);

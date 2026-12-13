@@ -27,9 +27,8 @@ const keys = Object.keys(fields) as (keyof typeof fields)[];
 const valid = (value: string, max: number) =>
   value.trim() !== '' && new TextEncoder().encode(value).length <= max;
 const label = (s: string) => phases[s] ?? s;
-const when = (date: string) => new Date(date).toLocaleString('fr-FR');
 
-function Proposal({ plan: p }: { plan: Plan }) {
+function Proposal({ plan: p, at }: { plan: Plan; at: string }) {
   const c = p.content;
   return (
     <article>
@@ -63,7 +62,7 @@ function Proposal({ plan: p }: { plan: Plan }) {
           </Disclosure>
           <small>
             Plan préparé sans inspection du dépôt.
-            {p.approved && ' Validé par le propriétaire le ' + when(p.approved) + '.'}
+            {p.approved && ' Validé par le propriétaire · ' + dateLabel(p.approved, at)}
           </small>
         </>
       )}
@@ -512,7 +511,7 @@ export function Planning({
               )}
               {m.observed && m.status && (
                 <p>
-                  Linear · {m.status} · relevé du {when(m.observed)}
+                  Linear · {m.status} · relevé · {dateLabel(m.observed, scope.board.at)}
                 </p>
               )}
               {!ticket && m.delivery === 'observed' && !m.abandoned && (
@@ -574,7 +573,7 @@ export function Planning({
               </div>
               {!m.managed && <p>Mission déjà engagée · suivi en lecture seule.</p>}
               {m.abandoned && <p>Mission abandonnée.</p>}
-              {p && <Proposal plan={p} />}
+              {p && <Proposal plan={p} at={scope.board.at} />}
               {m.managed && !m.abandoned && !ended && (
                 <>
                   {m.delivery === 'observed' && view.go && (
@@ -683,7 +682,7 @@ export function Planning({
               {!!view.history?.length && (
                 <Disclosure summary="Versions précédentes">
                   {view.history.map((old) => (
-                    <Proposal key={old.revision} plan={old} />
+                    <Proposal key={old.revision} plan={old} at={scope.board.at} />
                   ))}
                   {view.history.at(-1)!.revision > 1 && (
                     <Button

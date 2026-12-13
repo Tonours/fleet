@@ -4,7 +4,8 @@ import { StatusLabel } from '#components/status-label';
 import { Button } from '#components/ui/button';
 import { Input } from '#components/ui/input';
 import { NativeSelect } from '#components/ui/native-select';
-import { exchange, operationId, stamp } from './dialogue';
+import { dateLabel } from './board';
+import { exchange, operationId } from './dialogue';
 import type { Scope } from './desktop';
 import { visibility, type Pull, type ResultView } from './proofs';
 import { ActivityLog, Followup, type Activity, type ReviewWatch } from './Followup';
@@ -226,7 +227,7 @@ export function ReviewRequest({
     const earlier = row.earlierChoice;
     return (
       <>
-        <Followup watch={row.watch} />
+        <Followup watch={row.watch} at={scope.board.at} />
         {row === last &&
           active &&
           earlier &&
@@ -291,6 +292,7 @@ export function ReviewRequest({
           ))}
         {!!row.activity?.length && (
           <ActivityLog
+            at={scope.board.at}
             key={row.operation + row.activity[0].id}
             items={row.activity}
             audience={row.proposal.audience.name}
@@ -677,8 +679,8 @@ export function ReviewRequest({
               key={x.operation}
               summary={
                 <>
-                  {stamp(x.confirmed)} · {x.proposal.audience.name} · {x.proposal.head.slice(0, 8)} ·{' '}
-                  {x.revoked ? 'Suivi retiré · ' : ''}
+                  {dateLabel(x.confirmed, scope.board.at)} · {x.proposal.audience.name} ·{' '}
+                  {x.proposal.head.slice(0, 8)} · {x.revoked ? 'Suivi retiré · ' : ''}
                   {receiptStatus(x)}
                 </>
               }

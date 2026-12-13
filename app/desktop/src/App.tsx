@@ -145,7 +145,7 @@ export default function App() {
       {/* It never scrolls. It reserves the gutter of the scroller below so both share their edges. */}
       <div
         data-part="status"
-        className="column flex shrink-0 flex-wrap items-center justify-between gap-x-1.5 gap-y-1 overflow-hidden pt-3.5 pb-2 text-xs text-muted-foreground tabular-nums [scrollbar-gutter:stable] [scrollbar-width:thin]"
+        className="column flex shrink-0 flex-wrap items-center justify-between gap-1 overflow-hidden pt-3.5 pb-2 text-xs text-muted-foreground tabular-nums [scrollbar-gutter:stable] [scrollbar-width:thin]"
       >
         <StatusLabel role="status" tone={error || board?.paused ? 'warning' : undefined}>
           {error
@@ -163,14 +163,14 @@ export default function App() {
         {board && (
           <time
             dateTime={board.at}
-          >{`${error ? 'Dernière lecture' : 'Relevé du'} ${dateLabel(board.at)}`}</time>
+          >{`${error ? 'Dernière lecture' : 'Relevé'} · ${dateLabel(board.at)}`}</time>
         )}
       </div>
       <main
         ref={feed}
         tabIndex={0}
         aria-label={board?.desktop && space ? 'Fleet · ' + space : 'Activité Fleet'}
-        className="column min-h-0 flex-1 overflow-y-auto pt-2.5 pb-11 wrap-anywhere focus-visible:outline-1 focus-visible:-outline-offset-1 [overflow-anchor:none] [scrollbar-color:var(--border)_transparent] [scrollbar-gutter:stable] [scrollbar-width:thin]"
+        className="column min-h-0 flex-1 has-[[data-part=newer]]:scroll-pt-14 overflow-y-auto pt-2.5 pb-11 wrap-anywhere focus-visible:outline-1 focus-visible:-outline-offset-1 [overflow-anchor:none] [scrollbar-color:var(--border)_transparent] [scrollbar-gutter:stable] [scrollbar-width:thin]"
       >
         {board?.desktop ? (
           <Workspace

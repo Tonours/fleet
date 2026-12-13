@@ -7,7 +7,8 @@ import { NativeSelect } from '#components/ui/native-select';
 import { Textarea } from '#components/ui/textarea';
 import { ReviewRequest, type Offer } from './ReviewRequest';
 import { read, useProofReceipts } from './useProofReceipts';
-import { cachePrefix, exchange, operationId, stamp } from './dialogue';
+import { dateLabel } from './board';
+import { cachePrefix, exchange, operationId } from './dialogue';
 import type { Scope } from './desktop';
 import { openModal } from './modal';
 import {
@@ -44,7 +45,7 @@ const blank: Editor = {
   check: { title: '', scenario: '', kind: 'manual', result: 'passed', steps: '' },
   request: '',
 };
-function Observation({ proof, pair }: { proof: Proof; pair?: Pair }) {
+function Observation({ proof, pair, at }: { proof: Proof; pair?: Pair; at: string }) {
   const c = proof.check;
   return (
     <>
@@ -53,7 +54,7 @@ function Observation({ proof, pair }: { proof: Proof; pair?: Pair }) {
         <StatusLabel tone={tone[c.result]}>{label[c.result]}</StatusLabel>
       </div>
       <small>
-        {by[proof.role]} · {stamp(Date.parse(proof.at))} · {proof.head.slice(0, 8)}
+        {by[proof.role]} · {dateLabel(proof.at, at)} · {proof.head.slice(0, 8)}
       </small>
       {c.kind === 'ui' && (c.before || c.after) && (
         <div className="comparison">
@@ -365,7 +366,7 @@ export function ResultDialog({
   function row(p: Proof, past = false) {
     return (
       <section key={p.id}>
-        <Observation proof={p} pair={pairs[p.id]} />
+        <Observation proof={p} pair={pairs[p.id]} at={scope.board.at} />
         <div className="result-actions">
           {p.images && !pairs[p.id] && (
             <Button variant="outline" disabled={busy || scope.disabled} onClick={() => loadPair(p)}>
@@ -459,7 +460,7 @@ export function ResultDialog({
       )}
       {shown && standing === 'stale' && (
         <StatusLabel as="p" tone="warning">
-          Dernière lecture du {stamp(readAt)} · consultation seule
+          Dernière lecture du résultat · {dateLabel(readAt, scope.board.at)} · consultation seule
         </StatusLabel>
       )}
       {scope.disabled ? (
@@ -531,7 +532,7 @@ export function ResultDialog({
         <section>
           {preview.proof ? (
             <>
-              <Observation proof={preview.proof} pair={preview.pair} />
+              <Observation proof={preview.proof} pair={preview.pair} at={scope.board.at} />
               <p>
                 Les deux captures entreront dans l’historique Git de {pr.repo}. Elles pourront y rester après
                 suppression de la branche et déclencher la CI.

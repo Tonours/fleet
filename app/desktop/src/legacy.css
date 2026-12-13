@@ -59,7 +59,6 @@ time { white-space: nowrap }
   .workspace .subject time { white-space: normal }
 }
 
-.welcome { display: flex; align-items: baseline; justify-content: space-between; gap: .65625rem; margin-bottom: 1.1375rem }
 .conversation { margin-block: 1.00625rem }
 .conversation article { margin: .875rem 0 1.3125rem }
 .conversation label { display: block; margin-block: .74375rem }

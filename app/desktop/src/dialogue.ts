@@ -94,13 +94,6 @@ export function exchange<K extends keyof API>(
 
 export const operationId = () => crypto.getRandomValues(new Uint32Array(4)).join('-');
 
-export const stamp = (time: number) =>
-  new Date(time).toLocaleString('fr-FR', {
-    day: 'numeric',
-    month: 'short',
-    hour: '2-digit',
-    minute: '2-digit',
-  });
 export const cachePrefix = (scope: Scope) =>
   'fleet:dialogue:' + scope.target + ':' + scope.board.desktop.feed.cursor.epoch + ':';
 

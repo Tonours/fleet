@@ -10,13 +10,13 @@ import {
   clearDrafts,
   exchange,
   operationId,
-  stamp,
   type Change,
   type Message,
   type Page,
   type Subject,
   type Watch,
 } from './dialogue';
+import { dateLabel } from './board';
 import type { Scope } from './desktop';
 
 import { Followup } from './Followup';
@@ -33,13 +33,13 @@ type Props = {
 
 function WatchLine({
   item,
-  observedAt,
+  at,
   stop,
   busy,
   quiet,
 }: {
   item: Watch;
-  observedAt: number;
+  at: string;
   quiet: boolean;
   stop: () => void;
   busy: boolean;
@@ -61,23 +61,23 @@ function WatchLine({
             : 'Je vérifie la fin de la mission et je la signale ici.'}
       </StatusLabel>
       <p>
-        Dernière vérification <time>{stamp(item.checked)}</time>
+        Dernière vérification <time>{dateLabel(item.checked, at)}</time>
         {broken && (
           <>
             {' '}
-            · Dernier succès <time>{stamp(item.success)}</time>
+            · Dernier succès <time>{dateLabel(item.success, at)}</time>
           </>
         )}
       </p>
       {item.deadline != null && (
         <p>
-          Échéance <time>{stamp(item.deadline)}</time> · {item.source} · {item.action}
+          Échéance <time>{dateLabel(item.deadline, at)}</time> · {item.source} · {item.action}
         </p>
       )}
       {item.deadline != null &&
         item.state === 'active' &&
         !item.alert &&
-        (item.checked > item.deadline || observedAt > item.deadline ? (
+        (item.checked > item.deadline || Date.parse(at) > item.deadline ? (
           <p>Échéance dépassée</p>
         ) : (
           !quiet && <p>Alerte inactive · Active le silence coordonné dans « Avec Fleet ».</p>
@@ -91,14 +91,14 @@ function Tracking({
   inspect,
   consult,
   page,
-  observedAt,
+  at,
   disabled,
   change,
 }: {
   inspect?: Props['inspect'];
   consult?: Props['consult'];
   page: Page;
-  observedAt: number;
+  at: string;
   disabled: boolean;
   change: (c: Change) => void;
 }) {
@@ -146,7 +146,7 @@ function Tracking({
         <WatchLine
           key={item.conversation}
           item={item}
-          observedAt={observedAt}
+          at={at}
           quiet={page.quiet}
           stop={() => change({ kind: 'stop', conversation: item.conversation })}
           busy={disabled}
@@ -155,7 +155,7 @@ function Tracking({
       {global && (
         <>
           {page.reviews?.map((w) => (
-            <Followup key={w.request} watch={w} inspect={inspect} consult={consult} />
+            <Followup key={w.request} watch={w} at={at} inspect={inspect} consult={consult} />
           ))}
           {!watches.length && !page.reviews?.length && <p>Aucun suivi en cours.</p>}
           <label>
@@ -470,7 +470,7 @@ export function Conversation({ inspect, consult, scope, subject, main, open, cle
             inspect={inspect}
             consult={consult}
             page={page}
-            observedAt={Date.parse(scope.board.at)}
+            at={scope.board.at}
             disabled={disabled}
             change={change}
           />
@@ -504,10 +504,10 @@ export function Conversation({ inspect, consult, scope, subject, main, open, cle
             {page.turns.map((t) => (
               <article key={t.operation} data-part="message">
                 <h3>
-                  Toi <time>{stamp(t.sent)}</time>
+                  Toi <time>{dateLabel(t.sent, scope.board.at)}</time>
                 </h3>
                 <p>{t.message}</p>
-                <h3>Fleet {t.finished && <time>{stamp(t.finished)}</time>}</h3>
+                <h3>Fleet {t.finished && <time>{dateLabel(t.finished, scope.board.at)}</time>}</h3>
                 <p>
                   {t.state === 'pending'
                     ? 'Je regarde…'

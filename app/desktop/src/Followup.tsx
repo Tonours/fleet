@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Disclosure } from '#components/disclosure';
 import { StatusLabel } from '#components/status-label';
 import { Button } from '#components/ui/button';
-import { stamp } from './dialogue';
+import { dateLabel } from './board';
 import type { Pull, ReviewResult } from './proofs';
 
 export type ReviewWatch = Pull & {
@@ -81,10 +81,13 @@ const outcomes: Record<string, string> = {
 
 export function Followup({
   watch: w,
+  at,
   inspect,
   consult,
 }: {
   watch: ReviewWatch;
+  /** The snapshot the dates are read against. */
+  at: string;
   inspect?: ReviewResult;
   consult?: ReviewResult;
 }) {
@@ -105,9 +108,10 @@ export function Followup({
       </StatusLabel>
       {w.detail && <p>{w.detail}</p>}
       <small>
-        {w.observed ? 'Dernière lecture réussie le ' + stamp(w.observed) : 'Aucune lecture confirmée.'}
-        {w.attempted ? ' · Tentative du ' + stamp(w.attempted) : ''}
-        {running && (w.due ? ' · Prochaine lecture prévue le ' + stamp(w.due) : ' · Première lecture prévue')}
+        {w.observed ? 'Dernière lecture réussie · ' + dateLabel(w.observed, at) : 'Aucune lecture confirmée.'}
+        {w.attempted ? ' · Tentative · ' + dateLabel(w.attempted, at) : ''}
+        {running &&
+          (w.due ? ' · Prochaine lecture prévue · ' + dateLabel(w.due, at) : ' · Première lecture prévue')}
       </small>
       {show && (
         <Button
@@ -123,10 +127,12 @@ export function Followup({
 }
 
 export function ActivityLog({
+  at,
   items,
   audience,
   older,
 }: {
+  at: string;
   items: Activity[];
   audience: string;
   older: (before: number) => Promise<Activity[]>;
@@ -157,7 +163,8 @@ export function ActivityLog({
           {a.kind === 'reminder' && ' · ' + audience}
           <br />
           <small>
-            {stamp(a.at)} · {a.head} {a.reference && a.reference !== a.head ? ' · ' + a.reference : ''}
+            {dateLabel(a.at, at)} · {a.head}{' '}
+            {a.reference && a.reference !== a.head ? ' · ' + a.reference : ''}
           </small>
         </p>
       ))}

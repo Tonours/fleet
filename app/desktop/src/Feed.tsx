@@ -1,10 +1,10 @@
-import { useLayoutEffect, useRef, useState, type RefObject } from 'react';
+import { Fragment, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { flushSync } from 'react-dom';
 import { invoke } from '@tauri-apps/api/core';
 import { Disclosure } from '#components/disclosure';
 import { StatusLabel } from '#components/status-label';
 import { Button } from '#components/ui/button';
-import { dateLabel, failureOf, failures, type Question } from './board';
+import { dateLabel, dayLabel, failureOf, failures, type Question } from './board';
 import {
   bySeq,
   groupEntries,
@@ -279,7 +279,7 @@ export function Feed({
   const initial = useRef(head.cursor.seq);
   const highest = rows[0]?.seq ?? initial.current;
   const newCount = head.events.length ? Math.max(0, head.cursor.seq - highest) : 0;
-  const links = head.links;
+  const groups = groupEntries(rows, head.links);
   useLayoutEffect(() => {
     alive.current = true;
     return () => {
@@ -362,20 +362,33 @@ export function Feed({
         <p data-anchor>{board.desktop.moreWork} sujets hors du relevé actuel.</p>
       )}
       {newCount > 0 && (
-        <Button
-          variant="outline"
-          className="sticky top-1 mx-auto flex"
-          aria-disabled={disabled || pending}
-          onClick={() => void load('after')}
+        // An opaque band across the column: rows end at its edge instead of showing around the button.
+        <div
+          data-part="newer"
+          className="sticky top-0 z-10 -mx-3 flex justify-center border-b border-border bg-background py-1.5"
         >
-          {head.truncated
-            ? 'Afficher les événements plus récents'
-            : newCount + (newCount > 1 ? ' événements plus récents' : ' événement plus récent')}
-        </Button>
+          <Button variant="outline" aria-disabled={disabled || pending} onClick={() => void load('after')}>
+            {head.truncated
+              ? 'Afficher les événements plus récents'
+              : newCount + (newCount > 1 ? ' événements plus récents' : ' événement plus récent')}
+          </Button>
+        </div>
       )}
-      {groupEntries(rows, links).map((group) => (
-        <News key={group.entries[0].seq} {...group} board={board} discuss={discuss} />
-      ))}
+      {groups.map((group, i) => {
+        const day = dayLabel(group.entries[0].at, board.at);
+        // A heading stands between two days. The rows stay direct children: scroll anchoring relies on it.
+        const before = i ? dayLabel(groups[i - 1].entries[0].at, board.at) : 'Aujourd’hui';
+        return (
+          <Fragment key={group.entries[0].seq}>
+            {day !== before && (
+              <h3 data-part="day" className="mt-5 mb-1 text-xs font-medium text-muted-foreground">
+                {day}
+              </h3>
+            )}
+            <News {...group} board={board} discuss={discuss} />
+          </Fragment>
+        );
+      })}
       {message && <p role="status">{message}</p>}
       {older ? (
         <Button

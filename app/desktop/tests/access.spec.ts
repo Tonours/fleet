@@ -91,7 +91,7 @@ for (const detail of ['unlinked', 'ambiguous', 'unavailable'])
       // The proofs follow the state of the reading.
       const proof = dialog.getByText('Exporter un contact sans permission');
       if (detail === 'unavailable') {
-        await expect(dialog.getByText(/Dernière lecture du/)).toBeVisible();
+        await expect(dialog.getByText(/Dernière lecture du résultat/)).toBeVisible();
         await expect(proof).toBeVisible();
         for (const action of ['Compléter', 'Ajouter une vérification', 'Préparer la section Vérifications'])
           await expect(dialog.getByRole('button', { name: action, exact: true })).toBeDisabled();
@@ -171,7 +171,7 @@ for (const outage of ['unavailable', 'changed', 'transport'])
       if (outage === 'transport') peer.flags.failRefresh = true;
       else peer.flags.detail = outage;
       await dialog.getByText('Recharger le résultat').click();
-      await expect(dialog.getByText(/Dernière lecture du/)).toBeVisible();
+      await expect(dialog.getByText(/Dernière lecture du résultat/)).toBeVisible();
       await expect(text).toHaveValue('Peux-tu vérifier les droits ?');
       await expect(text).toBeDisabled();
       await expect(panel.getByLabel('Destinataire Slack')).toHaveValue('dm:lea');
@@ -220,7 +220,7 @@ test(
     await expect(panel.getByText('Relire la demande')).toBeVisible();
     peer.flags.detail = 'unavailable';
     await dialog.getByText('Recharger le résultat').click();
-    await expect(dialog.getByText(/Dernière lecture du/)).toBeVisible();
+    await expect(dialog.getByText(/Dernière lecture du résultat/)).toBeVisible();
     await expect(panel.getByText('Relire la demande')).toBeDisabled();
     await dialog.getByText('Masquer la demande').click();
     await dialog.getByText('Consulter la demande existante').click();
@@ -251,7 +251,7 @@ test('T13 · a prepared message never survives an outage', { tag: '@flow' }, asy
   const { dialog, panel, send, peer } = await invitation(page);
   peer.flags.detail = 'unavailable';
   await dialog.getByText('Recharger le résultat').click();
-  await expect(dialog.getByText(/Dernière lecture du/)).toBeVisible();
+  await expect(dialog.getByText(/Dernière lecture du résultat/)).toBeVisible();
   await expect(send).toHaveCount(0);
   peer.flags.detail = 'ok';
   await dialog.getByText('Recharger le résultat').click();

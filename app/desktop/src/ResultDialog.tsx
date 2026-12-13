@@ -1,6 +1,6 @@
-import { useLayoutEffect, useRef, useState } from 'react';
+import { Fragment, useLayoutEffect, useRef, useState } from 'react';
 import { Disclosure } from '#components/disclosure';
-import { StatusLabel, type Tone } from '#components/status-label';
+import { StatusLabel, type BadgeTone } from '#components/status-label';
 import { CopyButton } from '#components/copy-button';
 import { AlertDialog } from '#components/ui/alert-dialog';
 import { Button, firstClick } from '#components/ui/button';
@@ -25,10 +25,10 @@ import {
   type ResultView,
   type Preview,
 } from './proofs';
-import { tally } from './tally';
+import { parts } from './tally';
 
 const label = { passed: 'Réussi', failed: 'Échec', blocked: 'Bloqué', untested: 'À vérifier' };
-const tone: Record<keyof typeof label, Tone> = {
+const tone: Record<keyof typeof label, BadgeTone> = {
   passed: 'success',
   failed: 'destructive',
   blocked: 'warning',
@@ -43,7 +43,7 @@ type Pair = [string, string];
 type Editor = { editId?: string; slot: string; action: 'record' | 'correct'; check: Check; request: string };
 type Screen = Preview & { proof?: Proof; pair?: Pair; textOnly?: boolean };
 const field = 'mt-3 block';
-const entry = 'border-t border-border py-3.5';
+const entry = 'border-t border-border py-4';
 const sides = 'my-3 grid grid-cols-[repeat(auto-fit,minmax(min(100%,14.875rem),1fr))] gap-3';
 const side = 'mb-1 text-xs font-medium text-muted-foreground';
 const blank: Editor = {
@@ -58,7 +58,7 @@ function Observation({ proof, pair, at, past }: { proof: Proof; pair?: Pair; at:
     <>
       <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
         <h3>{c.title}</h3>
-        <StatusLabel tone={tone[c.result]} className="text-[0.8125rem]">
+        <StatusLabel badge tone={tone[c.result]}>
           {label[c.result]}
         </StatusLabel>
       </div>
@@ -69,7 +69,7 @@ function Observation({ proof, pair, at, past }: { proof: Proof; pair?: Pair; at:
       {c.kind === 'ui' && (c.before || c.after) && (
         <div className={sides}>
           {(['Avant', 'Après'] as const).map((name, i) => (
-            <figure key={name} className="min-w-0">
+            <figure key={name} className="min-w-0 rounded-md bg-surface-subtle p-3">
               <figcaption className={side}>{name}</figcaption>
               {pair && (
                 <img
@@ -632,8 +632,18 @@ export function ResultDialog({
       )}
       {busy && <p role="status">Vérification en cours…</p>}
       {proofs && (home || requesting) && (shown || standing) && (
-        <p data-part="tally" className="my-2 text-sm font-medium text-foreground">
-          {shown ? tally(shown) : 'Bilan inconnu'}
+        <p data-part="tally" className="my-2 flex flex-wrap gap-1.5 text-sm font-medium text-foreground">
+          {shown
+            ? parts(shown).map((part, i) => (
+                <Fragment key={part.text}>
+                  {/* Read, not shown. At its own width, so that it never overflows a hidden box. */}
+                  {i > 0 && <span className="sr-only w-auto"> · </span>}
+                  <StatusLabel badge tone={part.tone}>
+                    {part.text}
+                  </StatusLabel>
+                </Fragment>
+              ))
+            : 'Bilan inconnu'}
         </p>
       )}
       {proofs &&

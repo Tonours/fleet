@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
-import { filled, journal, open, result, secondClick } from './rig';
+import type { ResultView } from '../src/proofs';
+import { faint, filled, journal, open, result, secondClick } from './rig';
 
 const tally = (page: Page) => page.locator('[data-part=tally]');
 const top = async (page: Page, text: string) =>
@@ -182,3 +183,70 @@ test('T3 · an observation frozen by an outage has no main action', { tag: '@flo
   await expect(dialog.getByText('Envoyer à l’agent')).toBeDisabled();
   expect(await filled(page)).toEqual([]);
 });
+
+/** The tones of the counts, and whether each one has a surface. */
+const tones = (page: Page) =>
+  tally(page)
+    .locator('[data-tone]')
+    .evaluateAll((all) =>
+      all.map((el) => [
+        el.getAttribute('data-tone'),
+        getComputedStyle(el).backgroundColor !== 'rgba(0, 0, 0, 0)',
+      ]),
+    );
+
+for (const colorScheme of ['light', 'dark'] as const)
+  test(
+    `G11 · the balance shows each count in its tone, ${colorScheme}`,
+    { tag: '@flow' },
+    async ({ page }) => {
+      await page.emulateMedia({ colorScheme });
+      const { dialog, chat } = await result(page);
+      await expect(tally(page)).toHaveText('2 réussis · 1 bloqué');
+      expect(await tones(page)).toEqual([
+        ['success', true],
+        ['warning', true],
+      ]);
+      // A hidden separator keeps the sentence whole without a box that overflows.
+      expect(
+        await tally(page)
+          .locator('.sr-only')
+          .evaluateAll((all) => all.map((el) => el.scrollWidth - el.clientWidth)),
+      ).toEqual([0]);
+
+      const original = chat.handle;
+      chat.handle = (q) => {
+        const reply = original(q);
+        if (!q.proof || !reply || typeof reply !== 'object' || !('current' in reply)) return reply;
+        const view = structuredClone(reply) as unknown as ResultView;
+        view.current[1].check.result = 'failed';
+        return view as unknown as typeof reply;
+      };
+      await dialog.getByText('Recharger le résultat').click();
+      await expect(tally(page)).toHaveText('1 réussi · 1 en échec · 1 bloqué');
+      expect((await tones(page)).map(([tone]) => tone)).toEqual(['success', 'destructive', 'warning']);
+      const failure = dialog.locator('section [data-tone=destructive]');
+      await expect(failure).toHaveText('Échec');
+      expect(await faint(page, 'texts')).toEqual([]);
+    },
+  );
+
+test(
+  'G11 · an observation and the help of a field keep their distance',
+  { tag: '@flow' },
+  async ({ page }) => {
+    const { dialog } = await result(page);
+    const before = dialog.locator('figure').filter({ hasText: 'Action absente du menu.' });
+    await expect(before).toHaveCSS('padding-top', '12px');
+    expect(await before.evaluate((el) => getComputedStyle(el).backgroundColor)).not.toBe('rgba(0, 0, 0, 0)');
+    await dialog.getByText('Demander une review').click();
+    await expect(dialog.getByRole('button', { name: 'Actualiser la demande' })).toHaveAttribute(
+      'data-variant',
+      'ghost',
+    );
+    const field = (await dialog.getByLabel('Message de review').boundingBox())!;
+    const help = (await dialog.getByText(/Une ligne de 1 200 octets/).boundingBox())!;
+    expect(help.y - field.y - field.height).toBeGreaterThanOrEqual(4);
+    expect(help.y - field.y - field.height).toBeLessThanOrEqual(8);
+  },
+);

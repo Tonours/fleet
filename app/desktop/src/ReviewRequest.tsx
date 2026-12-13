@@ -584,7 +584,7 @@ export function ReviewRequest({
         {busy ? 'Vérification en cours…' : active && note === status(last.state) ? '' : note}
       </p>
       <div className={actions}>
-        <Button variant="outline" disabled={blocked} onClick={() => run({ action: 'detail' })}>
+        <Button variant="ghost" disabled={blocked} onClick={() => run({ action: 'detail' })}>
           Actualiser la demande
         </Button>
         {pending && (
@@ -746,7 +746,7 @@ export function ReviewRequest({
                 onChange={(e) => change({ text: e.target.value })}
               />
             </label>
-            <small>
+            <small className="mt-1 block text-xs/5">
               Une ligne de 1 200 octets maximum, sans barre oblique ni barre inversée. Écris par exemple «
               avant et après ». Évite les mentions et les liens. Fleet ajoute les deux liens GitHub.
             </small>

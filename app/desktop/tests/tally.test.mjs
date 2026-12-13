@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { tally } from '../src/tally.ts';
+import { parts, tally } from '../src/tally.ts';
 
 const proofs = (...results) => results.map((result) => ({ check: { result } }));
 const repeat = (n) => Array(n).fill({});
@@ -21,4 +21,27 @@ test('the balance counts what was received and nothing else', () => {
   ])
     assert.equal(tally({ current: proofs(...current), repeat: repeat(again) }), expected);
   assert.equal(tally({ current: proofs('passed') }), '1 réussi');
+});
+
+test('G11 · each count carries the tone of what it counts', () => {
+  const view = {
+    current: proofs('untested', 'failed', 'blocked', 'passed', 'passed'),
+    repeat: repeat(2),
+  };
+  assert.deepEqual(parts(view), [
+    { text: '2 réussis', tone: 'success' },
+    { text: '1 en échec', tone: 'destructive' },
+    { text: '1 bloqué', tone: 'warning' },
+    { text: '1 à vérifier', tone: 'muted' },
+    { text: '2 à rejouer', tone: 'muted' },
+  ]);
+  assert.deepEqual(parts({ current: [], repeat: [] }), [
+    { text: 'Aucun scénario vérifié sur cette révision', tone: 'muted' },
+  ]);
+  assert.equal(
+    tally(view),
+    parts(view)
+      .map((part) => part.text)
+      .join(' · '),
+  );
 });

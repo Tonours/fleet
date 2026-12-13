@@ -47,7 +47,8 @@ export function Dialog({
           initialFocus={focus}
           finalFocus={false}
           className={cn(
-            'fixed inset-0 z-40 m-auto flex h-fit max-h-[min(94vh,48rem)] w-[min(94vw,30rem)] flex-col overflow-y-auto rounded-lg border border-border bg-popover wrap-anywhere shadow-overlay text-popover-foreground',
+            // Its parts follow its width in rem. A media query would ignore the size of the text.
+            '@container fixed inset-0 z-40 m-auto flex h-fit max-h-[min(94vh,48rem)] w-[min(94vw,30rem)] flex-col overflow-y-auto rounded-lg border border-border bg-popover wrap-anywhere shadow-overlay text-popover-foreground',
             className,
           )}
         >

@@ -24,7 +24,7 @@ import {
 } from './decisions';
 import type { Scope } from './desktop';
 
-const title = 'm-0 text-base/6 font-semibold whitespace-pre-wrap text-foreground';
+const title = 'm-0 text-base/6 font-semibold @max-[20rem]:text-sm/5 whitespace-pre-wrap text-foreground';
 const note = 'm-0 text-[0.8125rem]/5 whitespace-pre-wrap text-muted-foreground';
 const card = 'grid gap-1 rounded-md border border-border px-3 py-2.5';
 

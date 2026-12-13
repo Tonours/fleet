@@ -244,3 +244,14 @@ test('the first connection names its source', { tag: '@flow' }, async ({ page })
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('Connexion à macbook-work…');
   await expect(page.getByText(/choisis une autre source/)).toBeVisible();
 });
+
+test('G12 · the header leaves most of a small window to the column', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 420, height: 720 });
+  await open(page);
+  await page.keyboard.press('3');
+  await zoom(page, 32);
+  const at = await header(page);
+  expect(at.height).toBeLessThanOrEqual(313);
+  expect(at.target).toBeGreaterThanOrEqual(24);
+  expect((await page.getByRole('main').boundingBox())!.height).toBeGreaterThan(at.height);
+});

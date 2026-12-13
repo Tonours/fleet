@@ -496,3 +496,21 @@ test('G9 · F20 · an option keeps its words and the ink of its title', { tag: '
   await advised.hover();
   await expect(advised).toHaveCSS('background-color', chosen);
 });
+
+test('G12 · a narrow dialog shortens its title, not a narrow window', { tag: '@flow' }, async ({ page }) => {
+  await open(page, undefined, true, true);
+  await reply(page).click();
+  const title = decision(page).getByRole('heading', { level: 1 });
+  await expect(title).toBeVisible();
+  for (const [width, height, root, size, line] of [
+    [900, 720, 16, 16, 24],
+    [360, 640, 16, 16, 24],
+    [420, 720, 32, 28, 40],
+  ]) {
+    await page.setViewportSize({ width, height });
+    await page.evaluate((px) => (document.documentElement.style.fontSize = px + 'px'), root);
+    const at = width + ' px · ' + root + ' px';
+    await expect.soft(title, at).toHaveCSS('font-size', size + 'px');
+    await expect.soft(title, at).toHaveCSS('line-height', line + 'px');
+  }
+});

@@ -517,9 +517,9 @@ Report the current work from a working or blocked thread's open pane. Each repor
 fleet activity --json '{"phase":"tests","nextStep":"Verify the export","dependencies":[]}'
 ```
 
-Choose `code`, `tests`, `review` or `waiting`. Include a nonempty `nextStep`. Use `correction` only for a failure you are actively fixing. Each dependency has a `kind` (agent, owner or external), a `target` (another live thread ID in this mission, the literal owner, or the external party) and a `reason`. Include at most 12 distinct pairs of kind and target. Waiting requires at least one dependency. Keep each string to one line of up to 240 bytes.
+Choose `code`, `tests`, `review` or `waiting`. Include a nonempty `nextStep`. Use `correction` only for a failure you are actively fixing. Each dependency has a `kind` (agent, owner or external), a `target` (a thread ID in this mission, your own question ID, or the external party) and a `reason`. Include at most 12 distinct pairs of kind and target. Waiting requires at least one dependency. Keep each string to one line of up to 240 bytes.
 
-After a check passes, include `success` with its stable run `reference`, exact `revision`, readable `label` and actual completion time `completed` in Unix milliseconds, between thread creation and the report. Keep the evidence available at the reference. Reusing the same reference on the same revision keeps the first result. Omit success for edits, failed attempts, progress messages or an unknown completion time.
+After a check passes, include `success` with its stable run `reference`, exact `revision`, readable `label` and actual completion time `completed` in Unix milliseconds, between thread creation and the report. Keep the evidence available at the reference. A repeated reading with the same revision, reference and completion time keeps the first observation. Use a distinct run reference for a rerun. Omit success for edits, failed attempts, progress messages or an unknown completion time.
 
 ### fleet note (--text \<text\> | --clear)
 

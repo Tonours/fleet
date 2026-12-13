@@ -24,7 +24,7 @@ pub(super) fn record(conn: &Connection, thread: &str, result: &WorkResult) -> Re
     execute(
         conn,
         "INSERT INTO work_results(thread,source,reference,revision,label,completed,observed)
-        VALUES(?,?,?,?,?,?,?) ON CONFLICT(thread,source,revision,reference) DO NOTHING",
+        VALUES(?,?,?,?,?,?,?) ON CONFLICT DO NOTHING",
         params![
             thread,
             result.source,
@@ -44,13 +44,41 @@ impl Storage {
         thread: &str,
         now: i64,
     ) -> Result<Option<WorkResult>, StorageError> {
+        self.work_result(thread, now, false)
+    }
+
+    pub(crate) fn latest_family_result(
+        &self,
+        root: &str,
+        now: i64,
+    ) -> Result<Option<WorkResult>, StorageError> {
+        self.work_result(root, now, true)
+    }
+
+    fn work_result(
+        &self,
+        thread: &str,
+        now: i64,
+        family: bool,
+    ) -> Result<Option<WorkResult>, StorageError> {
         self.with("read last verified result", |c| {
-            query_one(c,"SELECT source,reference,revision,label,completed,observed FROM work_results
-              WHERE thread=? AND observed<=? ORDER BY coalesce(completed,observed) DESC, rowid DESC LIMIT 1",
-              params![thread,now], |r| Ok(WorkResult {
-                  source:r.get(0)?, reference:r.get(1)?, revision:r.get(2)?, label:r.get(3)?,
-                  completed:r.get(4)?, observed:r.get(5)?,
-              }))
+            query_one(
+                c,
+                "SELECT source,reference,revision,label,completed,observed FROM work_results
+              WHERE thread IN (SELECT ?1 UNION ALL SELECT id FROM threads WHERE ?3 AND parent=?1)
+              AND observed<=?2 ORDER BY coalesce(completed,observed) DESC, rowid DESC LIMIT 1",
+                params![thread, now, family],
+                |r| {
+                    Ok(WorkResult {
+                        source: r.get(0)?,
+                        reference: r.get(1)?,
+                        revision: r.get(2)?,
+                        label: r.get(3)?,
+                        completed: r.get(4)?,
+                        observed: r.get(5)?,
+                    })
+                },
+            )
         })
     }
 }
@@ -156,6 +184,8 @@ pub(crate) struct Dependency {
     pub reason: String,
     #[serde(skip_deserializing)]
     pub since: i64,
+    #[serde(skip_deserializing)]
+    pub failed: bool,
 }
 
 #[derive(Serialize)]
@@ -176,8 +206,9 @@ impl Storage {
         now: i64,
     ) -> Result<(), StorageError> {
         self.with("replace declared activity", |c| {
-            execute(c,"INSERT INTO work_activity(thread,phase,next_step,correction,observed) VALUES(?,?,?,?,?)
-            ON CONFLICT(thread) DO UPDATE SET phase=excluded.phase,next_step=excluded.next_step,
+            execute(c,"INSERT INTO work_activity(thread,phase,next_step,correction,observed,session)
+            VALUES(?1,?2,?3,?4,?5,(SELECT session_id FROM threads WHERE id=?1))
+            ON CONFLICT(thread) DO UPDATE SET session=excluded.session,phase=excluded.phase,next_step=excluded.next_step,
               correction=excluded.correction, observed=excluded.observed",
               params![thread,update.phase,update.next_step,update.correction,now])?;
             execute(c,"DELETE FROM work_dependencies WHERE thread=?1 AND NOT EXISTS
@@ -199,13 +230,149 @@ impl Storage {
 
     pub(crate) fn work_activity(&self, thread: &str) -> Result<Option<WorkActivity>, StorageError> {
         self.with("read declared activity", |c|{
-            let mut work=query_one(c,"SELECT phase,next_step,correction,observed FROM work_activity WHERE thread=?",
+            let mut work=query_one(c,"SELECT phase,next_step,correction,observed FROM work_activity w
+              JOIN threads t ON t.id=w.thread AND t.session_id IS w.session
+              WHERE w.thread=? AND t.state NOT IN ('failed','resolved')
+              AND (t.state='sleeping' OR NOT EXISTS (SELECT 1 FROM sessions WHERE id=w.session AND ended_at IS NOT NULL))",
                 [thread],|r|Ok(WorkActivity{phase:r.get(0)?,next_step:r.get(1)?,correction:r.get(2)?,observed:r.get(3)?,dependencies:vec![]}))?;
             if let Some(status)=&mut work {
-                status.dependencies=query_all(c,"SELECT kind,target,reason,since FROM work_dependencies WHERE thread=? ORDER BY since,kind,target",
-                    [thread],|r|Ok(Dependency{kind:r.get(0)?,target:r.get(1)?,reason:r.get(2)?,since:r.get(3)?}))?;
+                status.dependencies=query_all(c,"SELECT d.kind,d.target,d.reason,d.since,coalesce(t.state='failed',0)
+                  FROM work_dependencies d LEFT JOIN threads t ON d.kind='agent' AND t.id=d.target WHERE d.thread=?
+                  AND (d.kind!='agent' OR t.state!='resolved')
+                  AND (d.kind!='owner' OR EXISTS (SELECT 1 FROM questions WHERE id=d.target AND from_thread=d.thread AND status='open'))
+                  ORDER BY d.since,d.kind,d.target",
+                    [thread],|r|Ok(Dependency{kind:r.get(0)?,target:r.get(1)?,reason:r.get(2)?,since:r.get(3)?,failed:r.get(4)?}))?;
             }
-            Ok(work)
+            Ok(work.filter(|w| w.phase != "waiting" || !w.dependencies.is_empty()))
         })
+    }
+}
+
+#[test]
+fn activity_ends_with_the_session_and_a_finished_target_releases_the_wait() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = Storage::open(dir.path().join("activity.db")).unwrap();
+    db.with("threads", |c| {
+        c.execute("INSERT INTO daemon_runs(id,pid,started_at) VALUES (1,1,'2026')",[])?;
+        for id in ["a","b","new"] {
+            c.execute("INSERT INTO sessions(id,run_id,kind,harness,started_at) VALUES (?1,1,'pane','codex','2026')",[id])?;
+        }
+        for id in ["a","b"] {
+            c.execute("INSERT INTO threads (id,project,slug,dir,task,state,created_by,created_at,updated_at,session_id) VALUES (?1,'api',?1,'/tmp','read','working','owner','2026','2026',?1)", [id])?;
+        }
+        Ok(())
+    }).unwrap();
+    let update:WorkUpdate=serde_json::from_value(serde_json::json!({"phase":"waiting","nextStep":"Run CI","dependencies":[{"kind":"agent","target":"b","reason":"Tests"}],"success":{"reference":"test","revision":"a","label":"A","completed":50}})).unwrap();
+    db.replace_work("a", &update, 100).unwrap();
+    assert_eq!(
+        db.work_activity("a").unwrap().unwrap().dependencies.len(),
+        1
+    );
+    db.with("sleep", |c| {
+        c.execute("UPDATE threads SET state='sleeping' WHERE id='a'", [])?;
+        c.execute("UPDATE threads SET state='failed' WHERE id='b'", [])?;
+        Ok(())
+    })
+    .unwrap();
+    assert!(db.work_activity("a").unwrap().unwrap().dependencies[0].failed);
+    db.with("resolve", |c| {
+        c.execute("UPDATE threads SET state='working' WHERE id='a'", [])?;
+        c.execute("UPDATE threads SET state='resolved' WHERE id='b'", [])?;
+        Ok(())
+    })
+    .unwrap();
+    assert!(db.work_activity("a").unwrap().is_none());
+    let active: WorkUpdate = serde_json::from_value(
+        serde_json::json!({"phase":"tests","nextStep":"Run CI","dependencies":[]}),
+    )
+    .unwrap();
+    db.replace_work("a", &active, 200).unwrap();
+    assert!(db.work_activity("a").unwrap().is_some());
+    db.with("rotate", |c| {
+        c.execute("UPDATE threads SET session_id='new' WHERE id='a'", [])?;
+        Ok(())
+    })
+    .unwrap();
+    assert!(db.work_activity("a").unwrap().is_none());
+    assert_eq!(db.latest_work_result("a", 300).unwrap().unwrap().at(), 50);
+}
+
+#[test]
+fn mission_results_include_a_finished_child_even_outside_the_recent_window() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = Storage::open(dir.path().join("activity.db")).unwrap();
+    db.with("thread family", |c| {
+        for (id,parent,state) in [("root",None,"working"),("child",Some("root"),"resolved"),("other",None,"working")] {
+            c.execute("INSERT INTO threads (id,project,slug,dir,task,state,created_by,created_at,updated_at,parent) VALUES (?1,'api',?1,'/tmp','read',?2,'owner','2026','2026',?3)", params![id,state,parent])?;
+        }
+        for (id,at) in [("root",1),("child",2),("other",3),("root",4)] {
+            record(c,id,&WorkResult{source:"check".into(),reference:at.to_string(),revision:"one".into(),label:id.into(),completed:Some(at),observed:at})?;
+        }
+        Ok(())
+    }).unwrap();
+    assert_eq!(
+        db.latest_family_result("root", 3).unwrap().unwrap().label,
+        "child"
+    );
+    assert_eq!(db.latest_family_result("root", 4).unwrap().unwrap().at(), 4);
+    assert_eq!(db.latest_work_result("root", 3).unwrap().unwrap().at(), 1);
+}
+
+#[test]
+fn a_rerun_at_the_same_revision_keeps_both_dated_successes() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = Storage::open(dir.path().join("activity.db")).unwrap();
+    db.with("thread", |c| {
+        c.execute("INSERT INTO threads (id,project,slug,dir,task,state,created_by,created_at,updated_at) VALUES ('t','api','t','/tmp','read','working','owner','2026','2026')", [])?;
+        for (completed,observed) in [(100,110),(900,910),(900,1000),(300,1500)] {
+            record(c,"t",&WorkResult{source:"ci".into(),reference:"Export".into(),revision:"one".into(),label:"Export".into(),completed:Some(completed),observed})?;
+        }
+        Ok(())
+    }).unwrap();
+    assert_eq!(db.latest_work_result("t", 905).unwrap().unwrap().at(), 100);
+    let latest = db.latest_work_result("t", 1600).unwrap().unwrap();
+    assert_eq!((latest.at(), latest.observed), (900, 910));
+}
+
+#[test]
+fn the_owner_wait_ends_on_answer_or_withdrawal() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = Storage::open(dir.path().join("activity.db")).unwrap();
+    db.with("thread", |c| {
+        c.execute("INSERT INTO threads (id,project,slug,dir,task,state,created_by,created_at,updated_at) VALUES ('t','api','t','/tmp','read','working','owner','2026','2026')", [])?;
+        Ok(())
+    }).unwrap();
+    for state in ["withdrawn", "answered"] {
+        db.record_question(&NewQuestion {
+            id: state.into(),
+            from: QuestionFrom::Thread("t".into()),
+            project: Some("api".into()),
+            chain: "a".into(),
+            digest: state.into(),
+            session_id: None,
+            text: "Release?".into(),
+            options: vec![],
+            created_at: "2026".into(),
+        })
+        .unwrap();
+        let update:WorkUpdate=serde_json::from_value(serde_json::json!({"phase":"waiting","nextStep":"Run CI","dependencies":[{"kind":"owner","target":state,"reason":"Choose flow"}]})).unwrap();
+        db.replace_work("t", &update, 100).unwrap();
+        assert!(db.work_activity("t").unwrap().is_some());
+        if state == "withdrawn" {
+            assert!(db.withdraw_question(state).unwrap());
+        } else {
+            assert!(
+                db.answer_question(
+                    state,
+                    &QuestionAnswer {
+                        key: None,
+                        text: Some("yes".into()),
+                        at: "2026".into()
+                    }
+                )
+                .unwrap()
+            );
+        }
+        assert!(db.work_activity("t").unwrap().is_none());
     }
 }

@@ -1400,6 +1400,7 @@ pub fn answer_event(question: &QuestionRecord) -> String {
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct GhCheck {
+    pub completed_at: Option<String>,
     pub status: Option<String>,
     pub state: Option<String>,
     pub conclusion: Option<String>,
@@ -1512,6 +1513,7 @@ fn parse_check(issues: &mut Issues, path: &str, value: &Value) -> GhCheck {
     };
     let mut field = |name: &str| issues.nullish_string(&format!("{path}.{name}"), map.get(name));
     GhCheck {
+        completed_at: field("completedAt"),
         status: field("status"),
         state: field("state"),
         conclusion: field("conclusion"),

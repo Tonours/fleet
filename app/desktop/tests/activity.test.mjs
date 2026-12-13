@@ -66,3 +66,9 @@ test('Within a displayed minute, use the actual completion time before the stabl
     ['z', 'a'],
   );
 });
+
+test('The timestamp includes the family result after a completed worker leaves the live window', () => {
+  const active = mission('root', member('code', 47));
+  active.success = member('tests', 22).success;
+  assert.equal(activeMissions([active], now)[0].minutes, 22);
+});

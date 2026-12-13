@@ -66,7 +66,7 @@ function Agent({ board, mission, member, last, discuss }: Row) {
       {member.work && (
         <>
           {member.work.dependencies.map(dep => (
-            <p key={dep.kind + ':' + dep.target}>Attend {waitingFor(mission, dep)} · {dep.reason}</p>
+            <p key={dep.kind + ':' + dep.target}>{waitingFor(mission, dep)} · {dep.reason} · {dateLabel(dep.since, board.at)}</p>
           ))}
           {member.work.correction && <p>En correction · {member.work.correction}</p>}
           <p>Prochaine étape · {member.work.nextStep}</p>

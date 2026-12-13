@@ -146,7 +146,6 @@ index|sqlite_autoindex_watchdog_reports_1|watchdog_reports|
 index|sqlite_autoindex_watched_repos_1|watched_repos|
 index|sqlite_autoindex_work_activity_1|work_activity|
 index|sqlite_autoindex_work_dependencies_1|work_dependencies|
-index|sqlite_autoindex_work_results_1|work_results|
 index|subscriptions_source|subscriptions|CREATE INDEX subscriptions_source ON subscriptions (source, source_key)
 index|thread_steps_thread|thread_steps|CREATE INDEX thread_steps_thread ON thread_steps (thread, seq)
 index|threads_state|threads|CREATE INDEX threads_state ON threads (state, created_at)
@@ -158,6 +157,7 @@ index|wakes_pending|wakes|CREATE INDEX wakes_pending ON wakes (thread) WHERE sta
 index|wakes_rule|wakes|CREATE INDEX wakes_rule ON wakes (thread, rule, created_at)
 index|wakes_started|wakes|CREATE INDEX wakes_started ON wakes (started_at)
 index|work_latest|work_results|CREATE INDEX work_latest ON work_results(thread,coalesce(completed,observed) DESC)
+index|work_run|work_results|CREATE UNIQUE INDEX work_run ON work_results(thread,source,revision,reference,coalesce(completed,0))
 table|ahead_jobs|ahead_jobs|CREATE TABLE ahead_jobs (
         id TEXT PRIMARY KEY,
         event TEXT NOT NULL UNIQUE REFERENCES source_events(id),
@@ -868,6 +868,7 @@ table|watched_repos|watched_repos|CREATE TABLE watched_repos (
 	)
 table|work_activity|work_activity|CREATE TABLE work_activity (
     thread TEXT PRIMARY KEY REFERENCES threads(id) ON DELETE CASCADE,
+    session TEXT,
     phase TEXT NOT NULL CHECK(phase IN ('code','tests','review','waiting')),
     next_step TEXT NOT NULL,
     correction TEXT,
@@ -890,8 +891,7 @@ table|work_results|work_results|CREATE TABLE work_results (
     label TEXT NOT NULL,
     completed INTEGER,
     observed INTEGER NOT NULL,
-    PRIMARY KEY(thread,source,revision,reference),
-    CHECK(completed IS NULL OR completed <= observed)
+    CHECK(completed IS NULL OR (completed > 0 AND completed <= observed))
 )
 trigger|decision_changed|questions|CREATE TRIGGER decision_changed AFTER UPDATE OF status,opened,escalation,recommended,recommended_text,options,text,plan,chain,from_thread ON questions
 WHEN OLD.status <> NEW.status OR OLD.opened <> NEW.opened OR OLD.escalation IS NOT NEW.escalation

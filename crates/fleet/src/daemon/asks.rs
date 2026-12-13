@@ -1335,14 +1335,18 @@ impl Asks {
                 match dep.kind.as_str() {
                     "agent" if dep.target != thread.id => {
                         let other = self.storage.thread(&dep.target)?.ok_or_else(invalid)?;
-                        if matches!(other.state, ThreadState::Resolved | ThreadState::Failed)
-                            || super::desktop::mission(&self.storage, &thread.id)?["id"]
-                                != super::desktop::mission(&self.storage, &other.id)?["id"]
+                        if super::desktop::mission(&self.storage, &thread.id)?["id"]
+                            != super::desktop::mission(&self.storage, &other.id)?["id"]
                         {
                             return Err(invalid());
                         }
                     }
-                    "owner" if dep.target == "owner" => {}
+                    "owner" => {
+                        let question = self.storage.question(&dep.target)?.ok_or_else(invalid)?;
+                        if question.from != QuestionFrom::Thread(thread.id.clone()) {
+                            return Err(invalid());
+                        }
+                    }
                     "external" => {}
                     _ => return Err(invalid()),
                 }

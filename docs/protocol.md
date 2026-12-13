@@ -82,7 +82,10 @@ When `desktop.missionActivity` is true, each mission member may include `work` a
 Both may be null. Older projections omit the flag. The last activity report supplies
 `phase`, `nextStep`, `correction`, `observed` and the complete list of `dependencies`.
 Each dependency includes `kind`, `target`, `reason` and `since`. The time is the start
-of the uninterrupted wait for that target and reason.
+of the uninterrupted wait for that target and reason. A failed worker sets `failed`.
+Resolved workers and answered or withdrawn owner questions leave the dependency list.
+An owner target identifies the reporting thread's question. A session change invalidates
+the old activity. The mission's own `success` also covers workers outside the live window.
 
 The last successful result identifies its `source` (`ci` or `check`), `reference`,
 `revision` and `label`. Use `completed` when available. Otherwise identify `observed`

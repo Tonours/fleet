@@ -166,7 +166,7 @@ pub(super) fn attach(
     let Some(w) = request else { return Ok(raw) };
     let snapshot = Snapshot::from_value(raw.clone()).map_err(CallError::other)?;
     let shared = board_json(&snapshot, None).map_err(CallError::other)?;
-    let now = crate::time::now_ms();
+    let now = crate::time::parse_ms(&snapshot.at).unwrap_or_default();
     let mut missions = Vec::new();
     let mut feed = page(storage, w)?;
     let mut others = shared["others"].as_array().cloned().unwrap_or_default();
@@ -188,6 +188,15 @@ pub(super) fn attach(
         // The CLI is authoritative for displayed topics. Its ticket window
         // is smaller than the journal's historical lookup.
         let mut members = topic["members"].as_array().cloned().unwrap_or_default();
+        // The board only retains recently finished workers. Their earlier
+        // successes still belong to the live coordinator's work.
+        let mut family_success = None;
+        if let Some(id) = members.first().and_then(|m| m["id"].as_str()) {
+            if let Some(thread) = storage.thread(id)? {
+                family_success =
+                    storage.latest_family_result(thread.parent.as_deref().unwrap_or(id), now)?;
+            }
+        }
         for member in &mut members {
             if let Some(id) = member["id"].as_str() {
                 feed["links"][id] = json!({"id":topic["workId"],"incomplete":false});
@@ -198,7 +207,7 @@ pub(super) fn attach(
             }
         }
         missions.push(json!({"id":topic["workId"],"name":topic["name"],"fact":topic["fact"],
-            "members":members,"decisions":topic["decisions"].as_array().into_iter().flatten().map(|d|&d["id"]).collect::<Vec<_>>()}));
+            "members":members,"success":family_success,"decisions":topic["decisions"].as_array().into_iter().flatten().map(|d|&d["id"]).collect::<Vec<_>>()}));
     }
     let links = feed["links"].take();
     if let Some(events) = feed["events"].as_array_mut() {

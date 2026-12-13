@@ -23,7 +23,7 @@ export function activeMissions(missions: Mission[], now: number) {
       // A worker can finish while its verification is still the latest result of the mission.
       let success: WorkResult | undefined;
       let latest = 0;
-      for (const { success: result } of mission.members) {
+      for (const { success: result } of [mission, ...mission.members]) {
         if (!result) continue;
         const at = timestamp(result, now);
         if (at && at > latest) {
@@ -52,8 +52,9 @@ export function activeMissions(missions: Mission[], now: number) {
 }
 
 export function waitingFor(mission: Mission, dep: WorkActivity['dependencies'][number]) {
-  if (dep.kind === 'owner') return 'ta réponse';
-  if (dep.kind === 'external') return dep.target;
+  if (dep.kind === 'owner') return 'Attend ta réponse';
+  if (dep.kind === 'external') return 'Attend ' + dep.target;
   const target = mission.members.find((m) => m.id === dep.target);
-  return target?.pane?.agent || target?.slug || dep.target;
+  const name = target?.pane?.agent || target?.slug || dep.target;
+  return dep.failed ? 'Échec de ' + name : 'Attend ' + name;
 }

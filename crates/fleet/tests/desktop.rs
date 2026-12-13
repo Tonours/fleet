@@ -188,7 +188,10 @@ fn r03_the_socket_and_herdr_read_the_same_decisions_and_work() {
                 "rev",
                 fleet::storage::db::CiChecks::Running,
                 "2026-01-02T00:00:00Z",
-                &["Export".into()],
+                &fleet::storage::db::CiResults {
+                    terminal: false,
+                    checks: vec![("Export".into(), None)],
+                },
             )
             .unwrap();
         drop(raw);

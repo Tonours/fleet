@@ -74,7 +74,14 @@ function Priority({
   const recorded = !!first?.id && committed.includes(first.id);
   const answerable = !!(!recorded && first?.actionable && first.id && board.desktop.decisions);
   const advice = first?.options?.find((o) => o.key === first.recommended)?.label || first?.recommendedText;
+  const missions = board.desktop.missionActivity
+    ? activeMissions(board.desktop.missions, Date.parse(board.at))
+    : [];
   const remaining = [
+    ...missions.flatMap(({ mission, active }) => active.flatMap((agent) =>
+      (agent.work?.dependencies ?? []).filter((dep) => dep.kind === 'owner' && !items.some((q) => memberIds(q).includes(dep.target)))
+        .map((dep) => mission.name + ' · ' + (agent.pane?.agent || agent.slug) + ' · ' + dep.reason),
+    )),
     ...unknown.items.map((item) => 'Résultat à vérifier · ' + item.summary),
     ...proposals.items.map((item) => item.agent + ' · ' + item.summary),
     ...blocked.items.map((item) => item.name + ' attend ton aide'),
@@ -84,13 +91,11 @@ function Priority({
     (board.desktop.missionActivity && board.desktop.moreLive > 0);
   const attention = remaining.length > 0 || board.desktop.hidden > 0 ||
     [unknown, proposals, blocked, trust].some(page => page.more > 0);
-  const rows = board.desktop.missionActivity && !first && !incomplete && !attention
-    ? activeMissions(board.desktop.missions, Date.parse(board.at))
-    : [];
+  const rows = !first && !incomplete && !attention ? missions : [];
   return (
     <>
       {!first && !rows.length && summary}
-      {rows.length > 0 && <MissionDesk at={board.at} rows={rows} discuss={discuss} summary={summary} />}
+      <MissionDesk at={board.at} rows={rows} discuss={discuss} summary={summary} />
       {!first && !rows.length && (
         <h1 data-anchor>
           {incomplete ? 'Dernier état connu' : attention ? 'À vérifier' : 'Aucune décision en attente'}

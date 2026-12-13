@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react';
+import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import {
   ArrowDownWideNarrow,
   CheckCircle2,
@@ -36,6 +36,9 @@ function Line({ row }: { row: Rows[number] }) {
           'Heure inconnue'
         ) : (
           <>
+            {row.success?.completed == null && (
+              <span className="text-xs text-muted-foreground">Observé · </span>
+            )}
             <strong className="text-lg">{minutes}</strong> min
           </>
         )}
@@ -53,7 +56,7 @@ function Line({ row }: { row: Rows[number] }) {
         {waiting && (
           <span className="flex items-center gap-1">
             <Clock3 className="size-4" />
-            {dependency ? 'Attend ' + waitingFor(mission, dependency) : 'En attente'}
+            {dependency ? waitingFor(mission, dependency) : 'En attente'}
           </span>
         )}
         {!waiting && !current.length && 'Étape inconnue'}
@@ -79,9 +82,19 @@ export function MissionDesk({
   summary?: ReactNode;
   at: string;
 }) {
-  const [picked, pick] = useState(rows[0].mission.id);
+  const [picked, pick] = useState<string>();
   const [hidden, hide] = useState(false);
   const selected = rows.find((row) => row.mission.id === picked) ?? rows[0];
+  const list = useRef<HTMLElement>(null);
+  const position = useRef(0);
+  const visible = !!selected && !hidden;
+  useLayoutEffect(() => {
+    if (visible && list.current) list.current.scrollTop = position.current;
+  }, [visible]);
+  useLayoutEffect(() => {
+    if (selected) pick(selected.mission.id);
+  }, [selected?.mission.id]);
+  if (!selected) return null;
   const { mission, active, success, lastSuccess, minutes } = selected;
   const steps = [...new Set(active.map((m) => m.work?.nextStep).filter(Boolean))];
   return (
@@ -92,6 +105,10 @@ export function MissionDesk({
       className="decision-desk border-b border-border min-[64rem]:flex"
     >
       <section
+        ref={list}
+        onScroll={(event) => {
+          position.current = event.currentTarget.scrollTop;
+        }}
         hidden={hidden}
         aria-label="Missions en cours"
         className="max-h-[42dvh] shrink-0 overflow-y-auto border-border bg-surface-subtle min-[64rem]:max-h-[calc(100dvh-6.5rem)] px-5 py-7 min-[64rem]:w-[clamp(23rem,39vw,48rem)] min-[64rem]:border-r"
@@ -193,7 +210,7 @@ export function MissionDesk({
                 <p>{m.note || m.fact}</p>
                 {m.work?.dependencies.map((dep) => (
                   <p key={dep.kind + ':' + dep.target}>
-                    Attend {waitingFor(mission, dep)} · {dep.reason}
+                    {waitingFor(mission, dep)} · {dep.reason} · {dateLabel(dep.since, at)}
                   </p>
                 ))}
               </div>

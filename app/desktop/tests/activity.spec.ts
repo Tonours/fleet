@@ -153,3 +153,111 @@ test('An incomplete live roster does not advance to the mission desk', { tag: '@
   await expect(page.getByRole('region', { name: 'Missions en cours' })).toHaveCount(0);
   await expect(page.getByRole('heading', { name: 'Dernier état connu' })).toBeVisible();
 });
+
+test('An agent awaiting the owner prevents an all-clear', { tag: '@flow' }, async ({ page }) => {
+  await open(
+    page,
+    (b) => {
+      activity(b, false);
+      b.desktop.missions[1].members[0].work!.dependencies = [
+        { kind: 'owner', target: 'q0', reason: 'Valider la livraison', since: Date.parse(b.at) },
+      ];
+    },
+    true,
+  );
+  await expect(page.getByText('Aucune décision en attente', { exact: false })).toHaveCount(0);
+  await page.getByText('1 point à vérifier dans Fleet').click();
+  await expect(page.getByText('Tickets · Zendesk · Valider la livraison', { exact: true })).toBeVisible();
+});
+
+test(
+  'After a partial reading the selected mission, collapsed list and scroll position return',
+  { tag: '@flow' },
+  async ({ page }) => {
+    let partial = false;
+    await page.setViewportSize({ width: 1280, height: 800 });
+    const rig = await open(
+      page,
+      (b) => {
+        activity(b, false);
+        b.desktop.moreLive = partial ? 1 : 0;
+        const base = b.desktop.missions[0];
+        b.desktop.missions = Array.from({ length: 24 }, (_, i) => ({
+          ...base,
+          id: 'm' + i,
+          name: 'Mission ' + i,
+        }));
+      },
+      true,
+    );
+    const list = page.getByRole('region', { name: 'Missions en cours' });
+    const last = list.getByRole('button').last();
+    await last.click();
+    const top = await list.evaluate((el) => el.scrollTop);
+    await page.getByRole('button', { name: 'Masquer la liste' }).click();
+    partial = true;
+    await rig.refresh();
+    await expect(page.getByText('Dernier état connu', { exact: true })).toBeVisible();
+    partial = false;
+    await rig.refresh();
+    await page.getByRole('button', { name: 'Afficher la liste' }).click({ timeout: 2000 });
+    await expect(last).toHaveAttribute('aria-current', 'true');
+    expect(await list.evaluate((el) => el.scrollTop)).toBe(top);
+  },
+);
+
+test('An observed CI success is qualified in both list and detail', { tag: '@flow' }, async ({ page }) => {
+  await open(
+    page,
+    (b) => {
+      activity(b, false);
+      const members = b.desktop.missions[0].members;
+      const check = members[1].success!;
+      check.observed = check.completed!;
+      check.completed = null;
+    },
+    true,
+  );
+  await expect(
+    page.getByRole('region', { name: 'Missions en cours' }).getByRole('button').first(),
+  ).toContainText('Observé');
+  await expect(page.getByText(/Succès observé il y a 22 min/)).toBeVisible();
+});
+
+test('When a mission ends, its replacement stays selected on reorder', { tag: '@flow' }, async ({ page }) => {
+  let stage = 0;
+  const rig = await open(
+    page,
+    (b) => {
+      activity(b, stage === 2);
+      if (stage) b.desktop.missions = b.desktop.missions.filter((m) => m.id !== 'd');
+    },
+    true,
+  );
+  const list = page.getByRole('region', { name: 'Missions en cours' });
+  await list.getByRole('button', { name: /Filtres/ }).click();
+  stage = 1;
+  await rig.refresh();
+  const nav = list.getByRole('button', { name: /Simplifier les menus/ });
+  await expect(nav).toHaveAttribute('aria-current', 'true');
+  stage = 2;
+  await rig.refresh();
+  await expect(nav).toHaveAttribute('aria-current', 'true');
+});
+
+test('An indexed owner question is shown only once', { tag: '@flow' }, async ({ page }) => {
+  await open(
+    page,
+    (b) => {
+      const question = b.needsYou.questions.items[0];
+      activity(b, false);
+      b.needsYou.questions.items = [{ ...question, id: 'q0', text: 'Envoyer la version ?' }];
+      b.desktop.missions[1].members[0].work!.dependencies = [
+        { kind: 'owner', target: 'q0', reason: 'Version', since: Date.parse(b.at) },
+      ];
+    },
+    true,
+  );
+  await expect(page.getByRole('heading', { name: 'Envoyer la version ?' })).toBeVisible();
+  await expect(page.getByText('1 point à vérifier dans Fleet')).toHaveCount(0);
+});

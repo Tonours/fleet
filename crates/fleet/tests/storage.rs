@@ -10370,8 +10370,18 @@ fn work_results_keep_first_observation_across_rereads_and_restart() {
     db.record_thread(&new_thread("t1")).unwrap();
     let head = "a".repeat(40);
     let observe = |status, at, names: &[String]| {
-        db.observe_ci_results("t1", "one/app#7", &head, status, at, names)
-            .unwrap();
+        db.observe_ci_results(
+            "t1",
+            "one/app#7",
+            &head,
+            status,
+            at,
+            &fleet::storage::db::CiResults {
+                terminal: false,
+                checks: names.iter().map(|n| (n.clone(), None)).collect(),
+            },
+        )
+        .unwrap();
     };
     let tests = ["Tests".to_owned()];
     let first = "2026-10-01T09:00:00Z";
@@ -10391,7 +10401,10 @@ fn work_results_keep_first_observation_across_rereads_and_restart() {
         &head,
         CiChecks::Passed,
         "2026-10-01T09:04:00Z",
-        &tests,
+        &fleet::storage::db::CiResults {
+            terminal: false,
+            checks: vec![(tests[0].clone(), None)],
+        },
     )
     .unwrap();
     let raw = Connection::open(path).unwrap();

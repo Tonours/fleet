@@ -85,7 +85,7 @@ export interface WorkActivity {
   nextStep: string;
   correction: string | null;
   observed: number;
-  dependencies: { kind: 'agent' | 'owner' | 'external'; target: string; reason: string; since: number }[];
+  dependencies: { failed?: boolean; kind: 'agent' | 'owner' | 'external'; target: string; reason: string; since: number }[];
 }
 export interface Member {
   work?: WorkActivity | null;
@@ -104,6 +104,7 @@ export interface Member {
   pr: { number: number; state: string; url: string | null } | null;
 }
 export interface Mission {
+  success?: WorkResult | null;
   id: string;
   name: string;
   fact: string;

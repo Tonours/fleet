@@ -390,55 +390,63 @@ impl Threads {
             return Ok(());
         }
         use crate::storage::db::CiChecks;
-        let observed = found
-            .as_ref()
-            .filter(|pr| pr.state == PrState::Open)
-            .and_then(|pr| {
-                let (number, repo) = pr_ref(&pr.url)?;
-                let repo = repo?;
-                if number != pr.number
-                    || !matches!(pr.head_ref_oid.len(), 40 | 64)
-                    || !pr.head_ref_oid.bytes().all(|b| b.is_ascii_hexdigit())
-                {
-                    return None;
-                }
-                let checks = if !failed_where(pr, |why| why != "CANCELLED").is_empty() {
-                    CiChecks::Failed
-                } else if waiting_of(pr).as_deref() == Some("checks running") {
-                    CiChecks::Running
-                } else if pr.status_check_rollup.as_ref().is_some_and(|checks| {
-                    !checks.is_empty()
-                        && checks.iter().all(|c| {
-                            c.state.as_deref() == Some("SUCCESS")
-                                || matches!(
-                                    c.conclusion.as_deref(),
-                                    Some("SUCCESS" | "NEUTRAL" | "SKIPPED")
-                                )
-                        })
-                }) {
-                    CiChecks::Passed
-                } else {
-                    CiChecks::Unknown
-                };
-                let successes: Vec<_> = pr
-                    .status_check_rollup
-                    .iter()
-                    .flatten()
-                    .filter(|check| {
-                        check.state.as_deref() == Some("SUCCESS")
-                            || check.conclusion.as_deref() == Some("SUCCESS")
+        let observed = found.as_ref().and_then(|pr| {
+            let (number, repo) = pr_ref(&pr.url)?;
+            let repo = repo?;
+            if number != pr.number
+                || !matches!(pr.head_ref_oid.len(), 40 | 64)
+                || !pr.head_ref_oid.bytes().all(|b| b.is_ascii_hexdigit())
+            {
+                return None;
+            }
+            let checks = if !failed_where(pr, |why| why != "CANCELLED").is_empty() {
+                CiChecks::Failed
+            } else if waiting_of(pr).as_deref() == Some("checks running") {
+                CiChecks::Running
+            } else if pr.status_check_rollup.as_ref().is_some_and(|checks| {
+                !checks.is_empty()
+                    && checks.iter().all(|c| {
+                        c.state.as_deref() == Some("SUCCESS")
+                            || matches!(
+                                c.conclusion.as_deref(),
+                                Some("SUCCESS" | "NEUTRAL" | "SKIPPED")
+                            )
                     })
-                    .filter_map(|check| check.name.as_ref().or(check.context.as_ref()))
-                    .filter(|name| !name.trim().is_empty() && name.len() <= 256)
-                    .cloned()
-                    .collect();
-                Some((
-                    format!("{repo}#{number}"),
-                    pr.head_ref_oid.as_str(),
-                    checks,
-                    successes,
-                ))
-            });
+            }) {
+                CiChecks::Passed
+            } else {
+                CiChecks::Unknown
+            };
+            let successes: Vec<_> = pr
+                .status_check_rollup
+                .iter()
+                .flatten()
+                .filter(|check| {
+                    check.state.as_deref() == Some("SUCCESS")
+                        || check.conclusion.as_deref() == Some("SUCCESS")
+                })
+                .filter_map(|check| {
+                    let name = check.name.as_ref().or(check.context.as_ref())?;
+                    if name.trim().is_empty() || name.len() > 256 {
+                        return None;
+                    }
+                    let completed = match &check.completed_at {
+                        Some(value) => Some(parse_ms(value)?),
+                        None => None,
+                    };
+                    Some((crate::board::render::clean(name), completed))
+                })
+                .collect();
+            Some((
+                format!("{repo}#{number}"),
+                pr.head_ref_oid.as_str(),
+                checks,
+                crate::storage::db::CiResults {
+                    terminal: pr.state != PrState::Open,
+                    checks: successes,
+                },
+            ))
+        });
         match observed {
             Some((key, head, checks, successes)) => self
                 .storage

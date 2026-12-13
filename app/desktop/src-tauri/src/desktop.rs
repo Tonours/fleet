@@ -123,6 +123,7 @@ pub struct Watch {
 
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Mission {
+    pub success: Option<WorkResult>,
     pub id: String,
     pub name: String,
     pub fact: String,
@@ -160,6 +161,8 @@ pub struct WorkActivity {
 
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Dependency {
+    #[serde(default)]
+    pub failed: bool,
     pub kind: String,
     pub target: String,
     pub reason: String,

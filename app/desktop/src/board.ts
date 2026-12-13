@@ -110,6 +110,16 @@ export function dateLabel(value: string | number, reference?: string): string {
   return `${day} ${time}${reference ? '' : ':' + pad(date.getSeconds())}`;
 }
 
+/** A chosen moment read back with its timezone, so a clock change shows before it matters. */
+export function momentLabel(value: string): string {
+  const date = new Date(value);
+  if (!Number.isFinite(date.getTime())) return '';
+  const { timeZone } = Intl.DateTimeFormat().resolvedOptions();
+  const offset = -date.getTimezoneOffset();
+  const gap = `UTC${offset < 0 ? '-' : '+'}${pad(Math.trunc(Math.abs(offset) / 60))}:${pad(Math.abs(offset) % 60)}`;
+  return `${dateLabel(value).slice(0, 16)} · ${timeZone} (${gap})`;
+}
+
 /** The heading of one day in a list. */
 export function dayLabel(value: string, reference: string): string {
   const date = new Date(value);

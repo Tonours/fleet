@@ -119,6 +119,7 @@ test.describe('T5 · three forms submit on purpose', { tag: '@flow' }, () => {
     await expect(page.getByText('Arrêter le suivi')).toBeVisible();
     expect(sent()).toBe(1);
     await page.getByRole('button', { name: 'Arrêter le suivi' }).click();
+    await page.getByRole('alertdialog').getByRole('button', { name: 'Arrêter le suivi' }).click();
     await page.getByRole('checkbox', { name: 'Ajouter une échéance' }).uncheck();
     await page.getByRole('button', { name: 'Activer le suivi' }).click();
     await expect(page.getByText('Arrêter le suivi')).toBeVisible();

@@ -61,7 +61,8 @@ export function Workspace(props: Props) {
   const [space, setSpace] = useState<Space>('feed');
   const [selected, setSubject] = useState<Subject>();
   const subject = !d.dialogue && selected?.saved ? undefined : selected;
-  const [origin, setOrigin] = useState<Space>('feed');
+  // Where `Avec Fleet` was reached from. Its tab and the palette are no detour to come back from.
+  const [origin, setOrigin] = useState<Space>();
   const [decision, decide] = useState<string>();
   // `review` opens the request panel at once, without waiting for GitHub.
   const [result, openResult] = useState<Pull & { review?: boolean }>();
@@ -129,6 +130,7 @@ export function Workspace(props: Props) {
   function reach(to: Goal) {
     const open = to.space === 'talk' && space === 'talk' && !subject;
     go(to.space, undefined, open ? deferred : to.space === 'talk');
+    setOrigin(undefined);
     setDialog(undefined);
     if (to.question) pick(to.question);
     const pr = board.prs?.groups?.flatMap((g) => g.items).find((x) => pullKey('personal', x) === to.target);
@@ -140,7 +142,7 @@ export function Workspace(props: Props) {
     go('talk', { id, label, thread, root });
   }
   function back() {
-    go(space === 'talk' ? origin : 'feed');
+    go((space === 'talk' && origin) || 'feed');
   }
 
   useLayoutEffect(() => announce(spaces[space]), [space, announce]);
@@ -212,6 +214,46 @@ export function Workspace(props: Props) {
     return () => document.removeEventListener('keydown', key);
   });
 
+  /** The mission of this conversation, or the missions that have none yet. */
+  function around(listed: string[]) {
+    if (subject?.saved) return null;
+    if (subject)
+      return (
+        <section>
+          <h2>Contexte de la mission</h2>
+          <p>{mission?.fact ?? 'Mission hors du relevé actuel.'}</p>
+          {mission?.members.map((m) => (
+            <p key={m.id}>
+              {m.slug} · {m.note || m.fact}
+            </p>
+          ))}
+        </section>
+      );
+    // The history already leads to these. A name used twice proves nothing, so it stays.
+    const others = d.missions.filter(
+      (m) => !listed.includes(m.name) || d.missions.filter((x) => x.name === m.name).length > 1,
+    );
+    if (!others.length) return null;
+    return (
+      <section data-part="missions">
+        <h2>{others.length < d.missions.length ? 'Autres missions' : 'Missions'}</h2>
+        <div className="-mx-1.5 flex flex-wrap gap-1">
+          {others.map((m) => (
+            <Button
+              data-item
+              variant="ghost"
+              className="px-1.5 text-left text-foreground wrap-anywhere"
+              key={m.id}
+              onClick={() => discuss(m.id, m.name)}
+            >
+              {m.name}
+            </Button>
+          ))}
+        </div>
+      </section>
+    );
+  }
+
   return (
     <div className="workspace">
       {nav &&
@@ -238,7 +280,10 @@ export function Workspace(props: Props) {
                       aria-current={space === id ? 'page' : undefined}
                       aria-keyshortcuts={key}
                       aria-describedby={id === 'feed' && waiting ? 'waiting' : undefined}
-                      onClick={() => go(id)}
+                      onClick={() => {
+                        go(id);
+                        setOrigin(undefined);
+                      }}
                     >
                       {spaces[id]}
                       {id === 'feed' && waiting && (
@@ -344,18 +389,20 @@ export function Workspace(props: Props) {
         {d.dialogue && archive}
       </section>
       <section hidden={space !== 'talk'} aria-label="Avec Fleet">
-        <Button variant="ghost" className="my-2 -ml-2.5" onClick={back}>
-          ←{' '}
-          {
+        {origin && (
+          <Button variant="ghost" className="my-2 -ml-2.5" onClick={back}>
+            ←{' '}
             {
-              feed: 'Retour au Fil',
-              fleet: 'Retour à la Flotte',
-              personal: 'Retour à Mes PR',
-              reviews: 'Retour aux Reviews',
-              talk: 'Retour à Avec Fleet',
-            }[origin]
-          }
-        </Button>
+              {
+                feed: 'Retour au Fil',
+                fleet: 'Retour à la Flotte',
+                personal: 'Retour à Mes PR',
+                reviews: 'Retour aux Reviews',
+                talk: 'Retour à Avec Fleet',
+              }[origin]
+            }
+          </Button>
+        )}
         <h1>{(d.dialogue ? subject?.label : mission?.name) || subject?.label || 'Avec Fleet'}</h1>
         {d.decisions &&
           mission &&
@@ -375,13 +422,16 @@ export function Workspace(props: Props) {
               </Button>
             ))}
         {d.planning && space === 'talk' && (
-          <Planning
-            inspect={inspect}
-            key={cleaned}
-            scope={props}
-            decide={d.decisions ? decide : undefined}
-            opened={plan}
-          />
+          // A mission conversation has one subject. The panel keeps what was typed for the way back.
+          <div hidden={!!subject}>
+            <Planning
+              inspect={inspect}
+              key={cleaned}
+              scope={props}
+              decide={d.decisions ? decide : undefined}
+              opened={plan}
+            />
+          </div>
         )}
         {d.dialogue ? (
           space === 'talk' && (
@@ -391,10 +441,11 @@ export function Workspace(props: Props) {
               key={subject?.saved ?? subject?.id ?? 'global'}
               scope={props}
               subject={subject}
-              main={!(d.planning && planning)}
+              main={!planning || !!subject}
               open={(topic) => go('talk', topic)}
               deferred={deferred}
               settle={() => defer(false)}
+              around={around}
               clearDecisions={() => {
                 props.drafts.clear();
                 clear((n) => n + 1);
@@ -402,26 +453,9 @@ export function Workspace(props: Props) {
             />
           )
         ) : (
-          <p>Lecture seule · Les messages ne sont pas encore disponibles.</p>
-        )}
-        {subject?.saved ? null : subject ? (
           <>
-            <h2>Contexte de la mission</h2>
-            <p>{mission?.fact ?? 'Mission hors du relevé actuel.'}</p>
-            {mission?.members.map((m) => (
-              <p key={m.id}>
-                {m.slug} · {m.note || m.fact}
-              </p>
-            ))}
-          </>
-        ) : (
-          <>
-            <h2>Missions</h2>
-            {d.missions.map((m) => (
-              <Button data-item variant="ghost" size="row" key={m.id} onClick={() => discuss(m.id, m.name)}>
-                {m.name}
-              </Button>
-            ))}
+            <p>Lecture seule · Les messages ne sont pas encore disponibles.</p>
+            {around([])}
           </>
         )}
       </section>

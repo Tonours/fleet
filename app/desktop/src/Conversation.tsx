@@ -1,10 +1,11 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { Disclosure } from '#components/disclosure';
 import { StatusLabel } from '#components/status-label';
 import { AlertDialog } from '#components/ui/alert-dialog';
 import { Button } from '#components/ui/button';
 import { Input } from '#components/ui/input';
 import { Kbd } from '#components/ui/kbd';
+import { cn } from '#lib/utils';
 import {
   cachePrefix,
   clearDrafts,
@@ -16,9 +17,8 @@ import {
   type Subject,
   type Watch,
 } from './dialogue';
-import { dateLabel } from './board';
+import { dateLabel, momentLabel } from './board';
 import type { Scope } from './desktop';
-
 import { Followup } from './Followup';
 type Props = {
   inspect?: import('./proofs').ReviewResult;
@@ -32,7 +32,11 @@ type Props = {
   /** The palette led here: show a pending message without checking it, until a person asks. */
   deferred: boolean;
   settle: () => void;
+  /** What stands between the tracking and the messages. It knows which conversations are already listed. */
+  around: (listed: string[]) => ReactNode;
 };
+
+const said = 'm-0 text-sm whitespace-pre-wrap text-foreground';
 
 function WatchLine({
   item,
@@ -47,25 +51,42 @@ function WatchLine({
   stop: () => void;
   busy: boolean;
 }) {
-  const broken = item.state === 'missing' || item.state === 'failed';
+  const trouble =
+    item.state === 'missing'
+      ? 'Suivi à vérifier · Mission introuvable dans Fleet'
+      : item.state === 'failed'
+        ? 'Suivi à vérifier · Mission en échec'
+        : undefined;
   return (
-    <article>
-      <div className="subject">
+    <article className="mb-4">
+      <div className="flex flex-wrap items-baseline justify-between gap-x-5 gap-y-1">
         <h3>{item.label}</h3>
-        <Button variant="outline" disabled={busy} onClick={stop}>
-          Arrêter le suivi
-        </Button>
+        <AlertDialog
+          trigger={
+            <Button variant="outline" disabled={busy}>
+              Arrêter le suivi
+            </Button>
+          }
+          title={`Arrêter le suivi de « ${item.label} » ?`}
+          action="Arrêter le suivi"
+          confirm={stop}
+        >
+          <p>
+            Fleet ne vérifiera plus la fin de cette mission et ne te la signalera plus.
+            {item.deadline != null && ' Son échéance et son alerte sont aussi abandonnées.'}
+          </p>
+          <p className="mt-2">La mission continue. Aucun suivi ne reprend tout seul.</p>
+        </AlertDialog>
       </div>
-      <StatusLabel as="p" tone={broken ? 'warning' : undefined}>
-        {broken
-          ? 'Suivi à vérifier'
-          : item.state === 'complete'
+      <StatusLabel as="p" tone={trouble && 'warning'}>
+        {trouble ??
+          (item.state === 'complete'
             ? 'Mission terminée'
-            : 'Je vérifie la fin de la mission et je la signale ici.'}
+            : 'Je vérifie la fin de la mission et je la signale ici.')}
       </StatusLabel>
       <p>
         Dernière vérification <time>{dateLabel(item.checked, at)}</time>
-        {broken && (
+        {trouble && (
           <>
             {' '}
             · Dernier succès <time>{dateLabel(item.success, at)}</time>
@@ -106,6 +127,7 @@ function Tracking({
   change: (c: Change) => void;
 }) {
   const [dated, setDated] = useState(false);
+  const [due, setDue] = useState('');
   const global = page.id === 'global';
   const watches = page.watches.filter((w) => global || w.conversation === page.id);
   function start(e: FormEvent<HTMLFormElement>) {
@@ -128,7 +150,7 @@ function Tracking({
   return (
     <Disclosure
       data-part="tracking"
-      className="tracking"
+      className="mb-3 border-0"
       summary={
         <>
           {global
@@ -139,7 +161,7 @@ function Tracking({
           {doubtful && (
             <>
               {' '}
-              <StatusLabel tone="warning">· Suivi à vérifier</StatusLabel>
+              · <StatusLabel tone="warning">Suivi à vérifier</StatusLabel>
             </>
           )}
         </>
@@ -161,23 +183,26 @@ function Tracking({
             <Followup key={w.request} watch={w} at={at} inspect={inspect} consult={consult} />
           ))}
           {!watches.length && !page.reviews?.length && <p>Aucun suivi en cours.</p>}
-          <label>
-            <input
-              type="checkbox"
-              checked={page.quiet}
-              disabled={disabled}
-              onChange={() => change({ kind: 'policy', quiet: !page.quiet })}
-            />{' '}
-            Silence coordonné avec Herdr et Slack
-          </label>
-          <p>
-            Active-le après mise à jour du mod Herdr. Les alertes d’exploitation restent actives. En le
-            désactivant, tu peux recevoir les demandes encore ouvertes.
-          </p>
+          {/* A setting for every watch: a rule keeps it apart from the last one listed. */}
+          <section data-part="silence" aria-label="Alertes" className="border-t border-border pt-3.5">
+            <label className="block">
+              <input
+                type="checkbox"
+                checked={page.quiet}
+                disabled={disabled}
+                onChange={() => change({ kind: 'policy', quiet: !page.quiet })}
+              />{' '}
+              Silence coordonné avec Herdr et Slack
+            </label>
+            <p>
+              Active-le après mise à jour du mod Herdr. Les alertes d’exploitation restent actives. En le
+              désactivant, tu peux recevoir les demandes encore ouvertes.
+            </p>
+          </section>
         </>
       )}
       {!global && !watches.length && (
-        <form onSubmit={start}>
+        <form onSubmit={start} className="[&_label]:my-3 [&_label]:block">
           <p>
             Je vérifie la fin de cette mission. Tu retrouveras le résultat dans « Ce que je suis pour toi ».
           </p>
@@ -189,8 +214,18 @@ function Tracking({
             <>
               <label>
                 Échéance locale
-                <Input className="mt-1" name="deadline" type="datetime-local" required />
+                <Input
+                  className="mt-1"
+                  name="deadline"
+                  type="datetime-local"
+                  required
+                  aria-describedby="deadline-echo"
+                  onChange={(e) => setDue(e.target.value)}
+                />
               </label>
+              <p id="deadline-echo" data-part="deadline" aria-live="polite">
+                {momentLabel(due)}
+              </p>
               <label>
                 Source de l’échéance
                 <Input
@@ -231,6 +266,7 @@ export function Conversation({
   clearDecisions,
   deferred,
   settle,
+  around,
 }: Props) {
   const epoch = scope.board.desktop.feed.cursor.epoch;
   const prefix = cachePrefix(scope);
@@ -246,6 +282,7 @@ export function Conversation({
   const [feedback, setFeedback] = useState('');
   const [notRecorded, setNotRecorded] = useState(false);
   const transcript = useRef<HTMLDivElement>(null);
+  const scroller = () => transcript.current?.closest('main') ?? undefined;
   const [storageIssue, setStorageIssue] = useState(false);
   const alive = useRef(true);
   const sequence = useRef(0);
@@ -253,11 +290,19 @@ export function Conversation({
   const paused = scope.board.paused;
   const disabled = scope.disabled || paused || busy;
   const last = page?.turns.at(-1);
-  // Reveal the latest response on entry and after sending. Never move a reader browsing older turns.
-  const follow = useRef(true);
-  useEffect(() => {
-    const el = transcript.current;
+  // Reveal the latest response on entry and after sending. Never move a reader who scrolled up.
+  // The answer is measured just before the page changes: a panel can grow above without a scroll.
+  const follow = useRef(false);
+  const sent = useRef(false);
+  // The message at the top of the view, held in place when the oldest one leaves the page.
+  const held = useRef<{ el: Element; top: number }>(undefined);
+  useLayoutEffect(() => {
+    const el = scroller();
     if (el && follow.current && !before.length) el.scrollTop = el.scrollHeight;
+    else if (el && held.current?.el.isConnected)
+      el.scrollTop += held.current.el.getBoundingClientRect().top - held.current.top;
+    follow.current = false;
+    held.current = undefined;
   }, [last?.seq, last?.state, before]);
   useEffect(
     () => () => {
@@ -303,6 +348,18 @@ export function Conversation({
       if (id.current && data.id !== id.current) throw 'invalid';
       id.current = data.id;
       const key = prefix + data.id;
+      const el = scroller();
+      const next = data.turns.at(-1);
+      if (next?.seq !== last?.seq || next?.state !== last?.state) {
+        const end = !!el && el.scrollHeight - el.scrollTop - el.clientHeight < 16;
+        follow.current = page ? sent.current || end : main;
+        sent.current = false;
+        const view = el?.getBoundingClientRect().top ?? 0;
+        const top = [...(transcript.current?.children ?? [])].find(
+          (x) => x.getBoundingClientRect().bottom > view,
+        );
+        held.current = top && { el: top, top: top.getBoundingClientRect().top };
+      }
       setPage({ ...data, loadedBefore: before.at(-1) });
       setError('');
       let pending: string | null;
@@ -377,7 +434,7 @@ export function Conversation({
     }
     setFeedback('');
     setNotRecorded(false);
-    follow.current = true;
+    sent.current = true;
     const message: Message = {
       epoch,
       operation: operationId(),
@@ -447,7 +504,7 @@ export function Conversation({
   const paging = page?.loadedBefore !== before.at(-1);
   const waiting = page?.turns.at(-1)?.state === 'pending';
   return (
-    <div className="conversation">
+    <div className="mt-4">
       {error && (
         <StatusLabel as="p" tone="warning" role="alert">
           {error}{' '}
@@ -488,6 +545,61 @@ export function Conversation({
             disabled={disabled}
             change={change}
           />
+          {!subject && (
+            <Disclosure className="border-0" summary="Historique des missions">
+              {!page.index.length && <p>Aucune conversation de mission.</p>}
+              {page.index.map((item) => (
+                <Button key={item.id} variant="ghost" size="row" onClick={() => history(item.id, item.label)}>
+                  {item.label}
+                </Button>
+              ))}
+              {offset > 0 && (
+                <Button variant="ghost" onClick={() => setOffset((n) => n - 20)}>
+                  Précédentes
+                </Button>
+              )}
+              {page.moreIndex && (
+                <Button variant="ghost" onClick={() => setOffset((n) => n + 20)}>
+                  Suivantes
+                </Button>
+              )}
+              <AlertDialog
+                trigger={
+                  <Button variant="outline" className="mt-2" disabled={busy}>
+                    Effacer les brouillons de ce poste pour cette instance
+                  </Button>
+                }
+                title="Effacer les brouillons ?"
+                action="Effacer les brouillons"
+                confirm={() => {
+                  clearDecisions();
+                  clearDrafts(scope);
+                  save('');
+                }}
+              >
+                <p>
+                  Pour la source « {scope.target === 'local' ? 'Ce poste' : scope.target} » et son instance
+                  actuelle, tu perds définitivement :
+                </p>
+                <ul className="my-2 list-disc pl-5">
+                  <li>messages à Fleet</li>
+                  <li>réponses aux décisions</li>
+                  <li>idée de mission Linear</li>
+                  <li>vérifications et corrections de PR</li>
+                  <li>messages de demande de review</li>
+                </ul>
+                <p>
+                  Les saisies en cours du panneau Missions seront aussi perdues. Les envois à vérifier restent
+                  consultables.
+                </p>
+              </AlertDialog>
+            </Disclosure>
+          )}
+        </>
+      )}
+      {around(subject ? [] : (page?.index.map((item) => item.label) ?? []))}
+      {page && (
+        <>
           {page.more && (
             <Button
               variant="link"
@@ -500,29 +612,19 @@ export function Conversation({
               Messages précédents
             </Button>
           )}
-          {feedback && (
-            <StatusLabel as="p" tone="warning" role="alert">
-              {feedback}
-            </StatusLabel>
-          )}
-          <div
-            data-part="transcript"
-            className="transcript"
-            ref={transcript}
-            onScroll={(e) => {
-              const el = e.currentTarget;
-              follow.current = el.scrollHeight - el.scrollTop - el.clientHeight < 16;
-            }}
-            aria-live="polite"
-          >
+          <div data-part="transcript" ref={transcript} aria-live="polite">
             {page.turns.map((t) => (
-              <article key={t.operation} data-part="message">
-                <h3>
-                  Toi <time>{dateLabel(t.sent, scope.board.at)}</time>
+              <article key={t.operation} data-part="message" className="mt-4 mb-6">
+                <div className="rounded-md bg-secondary px-3 py-2">
+                  <h3 className="text-xs text-muted-foreground">
+                    Toi <time>{dateLabel(t.sent, scope.board.at)}</time>
+                  </h3>
+                  <p className={said}>{t.message}</p>
+                </div>
+                <h3 className="mt-3 text-xs text-muted-foreground">
+                  Fleet {t.finished && <time>{dateLabel(t.finished, scope.board.at)}</time>}
                 </h3>
-                <p>{t.message}</p>
-                <h3>Fleet {t.finished && <time>{dateLabel(t.finished, scope.board.at)}</time>}</h3>
-                <p>
+                <p className={said}>
                   {t.state === 'pending'
                     ? 'Je regarde…'
                     : t.state === 'answered'
@@ -539,15 +641,28 @@ export function Conversation({
               Messages suivants
             </Button>
           ) : paging ? null : (
-            <>
+            // Always in reach: it stays at the bottom of the window unless the window is too short for it.
+            <div
+              data-part="composer"
+              className={cn(
+                'bg-background pt-2 pb-3',
+                main && 'bottom-0 z-10 [@media(min-height:30rem)]:sticky',
+              )}
+            >
+              {feedback && (
+                <StatusLabel as="p" tone="warning" role="alert">
+                  {feedback}
+                </StatusLabel>
+              )}
               <form
-                className="composer"
+                className="rounded-lg border border-input px-3 py-2.5 has-[textarea:focus-visible]:outline-2 has-[textarea:focus-visible]:outline-offset-1 has-[textarea:focus-visible]:outline-ring"
                 onSubmit={(e) => {
                   e.preventDefault();
                   void send();
                 }}
               >
                 <textarea
+                  className="block max-h-[30vh] min-h-11 w-full resize-y border-0 bg-transparent p-0 outline-none"
                   aria-label="Message à Fleet"
                   aria-keyshortcuts="Control+Enter Meta+Enter"
                   placeholder={subject ? 'Parler de cette mission…' : 'Écrire à Fleet…'}
@@ -562,8 +677,8 @@ export function Conversation({
                     }
                   }}
                 />
-                <div className="actions">
-                  <small>
+                <div className="mt-1 flex flex-wrap items-center gap-2">
+                  <small className="flex-[1_1_12rem]">
                     {page.available
                       ? 'Conseil uniquement · Aucun travail lancé'
                       : 'Dialogue indisponible · Configure un profil Claude ou Pi pour le coordinateur.'}
@@ -602,64 +717,7 @@ export function Conversation({
                   </Button>
                 </StatusLabel>
               )}
-            </>
-          )}
-          {!subject && (
-            <>
-              <Disclosure summary="Historique des missions">
-                {!page.index.length && <p>Aucune conversation de mission.</p>}
-                {page.index.map((item) => (
-                  <Button
-                    key={item.id}
-                    variant="ghost"
-                    size="row"
-                    onClick={() => history(item.id, item.label)}
-                  >
-                    {item.label}
-                  </Button>
-                ))}
-                {offset > 0 && (
-                  <Button variant="ghost" onClick={() => setOffset((n) => n - 20)}>
-                    Précédentes
-                  </Button>
-                )}
-                {page.moreIndex && (
-                  <Button variant="ghost" onClick={() => setOffset((n) => n + 20)}>
-                    Suivantes
-                  </Button>
-                )}
-                <AlertDialog
-                  trigger={
-                    <Button variant="outline" className="mt-2" disabled={busy}>
-                      Effacer les brouillons de ce poste pour cette instance
-                    </Button>
-                  }
-                  title="Effacer les brouillons ?"
-                  action="Effacer les brouillons"
-                  confirm={() => {
-                    clearDecisions();
-                    clearDrafts(scope);
-                    save('');
-                  }}
-                >
-                  <p>
-                    Pour la source « {scope.target === 'local' ? 'Ce poste' : scope.target} » et son instance
-                    actuelle, tu perds définitivement :
-                  </p>
-                  <ul className="my-2 list-disc pl-5">
-                    <li>messages à Fleet</li>
-                    <li>réponses aux décisions</li>
-                    <li>idée de mission Linear</li>
-                    <li>vérifications et corrections de PR</li>
-                    <li>messages de demande de review</li>
-                  </ul>
-                  <p>
-                    Les saisies en cours du panneau Missions seront aussi perdues. Les envois à vérifier
-                    restent consultables.
-                  </p>
-                </AlertDialog>
-              </Disclosure>
-            </>
+            </div>
           )}
         </>
       )}

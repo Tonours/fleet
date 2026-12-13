@@ -53,20 +53,6 @@ time { white-space: nowrap }
   .workspace .subject time { white-space: normal }
 }
 
-.conversation { margin-block: 1.00625rem }
-.conversation article { margin: .875rem 0 1.3125rem }
-.conversation label { display: block; margin-block: .74375rem }
-.conversation .tracking { border: 0; margin-bottom: .74375rem }
-.transcript { max-height: 43vh; overflow-y: auto; scrollbar-width: thin; padding-right: .35rem }
-.transcript h3 { margin-top: 1.09375rem }
-.transcript time { margin-left: .4375rem }
-.transcript p { white-space: pre-wrap; color: var(--foreground); font-size: .875rem }
-.transcript h3:first-child + p { color: var(--muted-foreground) }
-.composer { border: 1px solid var(--input); border-radius: .65625rem; padding: .7rem .875rem; margin-block: 1.05rem }
-.composer:has(textarea:focus-visible) { outline: 2px solid var(--ring); outline-offset: 1px }
-.composer textarea { display: block; font: inherit; color: inherit; background: none; border: 0; resize: vertical; width: 100%; min-height: 2.625rem; max-height: 45vh; padding: 0; outline: none }
-.composer .actions { justify-content: space-between; margin-top: .21875rem }
-.composer .actions small { flex: 1 1 12.25rem }
 
 .planning { border-block: 1px solid var(--border); margin-block: .875rem; padding-bottom: .525rem; overflow-wrap: anywhere }
 .planning h2, .planning h3 { margin-top: .875rem }

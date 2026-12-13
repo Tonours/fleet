@@ -491,6 +491,7 @@ test(
       ),
     ).toBe(true);
     await page.getByText('Arrêter le suivi').click();
+    await page.getByRole('alertdialog').getByRole('button', { name: 'Arrêter le suivi' }).click();
     await expect(page.getByText('Aucun suivi en cours.')).toBeVisible();
   },
 );

@@ -2304,6 +2304,14 @@ fn r07_a_due_or_overdue_choice_stays_urgent_only_with_evidence() {
             item["priority"].as_i64().unwrap()
         };
         assert_eq!(priority(0), 1);
+        let epoch = db.journal_epoch().unwrap();
+        let private = || {
+            fleet::daemon::decisions::read(db, Some(json!({"epoch":epoch,"id":group["id"]})))
+                .unwrap()
+        };
+        let initial = private();
+        assert_eq!(initial["waiting"], json!(["root", "child"]));
+        assert!(initial["deadline"].is_null());
         raw.execute_batch(
             "INSERT INTO desktop_watches
             (conversation,thread,label,deadline,source,action,checked,success,state)
@@ -2314,6 +2322,11 @@ fn r07_a_due_or_overdue_choice_stays_urgent_only_with_evidence() {
         let waiting = &index(db, 0).unwrap()["items"][0];
         assert_eq!(waiting["priorityReason"], "blocked");
         assert_eq!(waiting["deadline"], 3600001);
+        let due = private();
+        assert_eq!(due["deadline"], 3600001);
+        assert_ne!(due["revision"], initial["revision"]);
+        assert!(due.get("priority").is_none());
+        assert!(due.get("priorityReason").is_none());
         assert_eq!(priority(1), 0);
         assert_eq!(priority(3600002), 0);
         assert_eq!(
@@ -2486,8 +2499,18 @@ fn option_renders_belong_to_one_version_and_never_appear_in_the_index() {
         assert_eq!(current["questions"][0]["renders"][1]["png"], a);
         assert!(current["questions"][1].get("renders").is_none());
         let q = id_of(&input["members"][0]);
+        let stale = json!({"epoch":epoch,"id":group["id"],"revision":"old","operation":"stale","answers":[{"id":q,"keys":["a"]}]});
+        let rejected =
+            fleet::daemon::decisions::submit(db, Some(stale), |_, _| panic!("stale delivery"))
+                .unwrap();
+        assert_eq!(rejected["state"], "conflict");
+        assert!(!rejected.to_string().contains(&a));
         withdraw(&t, "s1", &q).unwrap();
         let conflict = detail();
+        assert_eq!(
+            conflict["questions"][0]["renders"][0]["digest"],
+            current["questions"][0]["renders"][0]["digest"]
+        );
         assert_eq!(conflict["state"], "conflict");
         assert!(!conflict.to_string().contains(&a));
         assert_ne!(conflict["revision"], current["revision"]);

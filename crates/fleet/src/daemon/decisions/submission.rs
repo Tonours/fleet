@@ -96,23 +96,17 @@ fn detail(db: &Storage, id: &str) -> CallResult<Detail> {
         let mission = eligible(db, &q)?;
         let seen = question_seen(&q);
         active &= mission.is_some() && (scope.is_none() || scope == mission) && m.seen == seen;
-        let item = json!({"id":q.id,"canReview":mission.is_some(),"seen":seen,"opened":q.opened,"status":q.status,"asker":db.asker_label(&q.from)?,
+        let mut item = json!({"id":q.id,"canReview":mission.is_some(),"seen":seen,"opened":q.opened,"status":q.status,"asker":db.asker_label(&q.from)?,
             "thread":source(&q),"project":q.project,"text":q.escalation.as_ref().unwrap_or(&q.text),"options":q.options,
             "recommended":q.recommended,"recommendedText":q.recommended_text,"answer":q.answer,"by":q.answered_by,
             "mode":m.mode,"min":m.min,"max":m.max,"reason":m.reason,"comparison":m.comparison});
+        if let Some(pair) = &m.renders {
+            item["renders"] = json!(pair.each_ref().map(|r| json!({
+                "key":r.key,"png":r.png,"digest":sha256_hex(&r.png)
+            })));
+        }
         questions.push(item);
         rows.push((m, q));
-    }
-    // Visuals are private to the current decision. A conflict can include
-    // superseded members, so attach neither image until all tokens match.
-    if active {
-        for (item, (member, _)) in questions.iter_mut().zip(&rows) {
-            if let Some(pair) = &member.renders {
-                item["renders"] = json!(pair.each_ref().map(|r| json!({
-                    "key":r.key,"png":r.png,"digest":sha256_hex(&r.png)
-                })));
-            }
-        }
     }
     let mut view = json!({"version":1,"id":id,"state":if active{"open"}else{"conflict"},"title":title,"cost":cost,"questions":questions,"replaces":previous,"successor":successor});
     // Only explicit predecessors are eligible for local draft recovery.
@@ -126,8 +120,37 @@ fn detail(db: &Storage, id: &str) -> CallResult<Detail> {
         }
     }
     view["ancestors"] = json!(ancestors);
+    if active {
+        let (waiting, deadline) = waiting_on(
+            db,
+            rows.iter().map(|(m, _)| m.id.as_str()),
+            &db.desktop_watches()?,
+        )?;
+        view["waiting"] = json!(waiting);
+        view["deadline"] = json!(deadline);
+    } else {
+        view = conflict(view);
+    }
     view["revision"] = json!(sha256_hex(&js_stringify(&view)));
     Ok(Detail { view, rows })
+}
+
+// A conflict can include superseded questions. Keep only the keys and
+// digests needed to reconcile a draft, even when only the revision changed.
+fn conflict(mut view: Value) -> Value {
+    view["state"] = json!("conflict");
+    if let Some(items) = view.get_mut("questions").and_then(Value::as_array_mut) {
+        for item in items {
+            if let Some(pair) = item.get_mut("renders").and_then(Value::as_array_mut) {
+                for render in pair {
+                    if let Some(fields) = render.as_object_mut() {
+                        fields.remove("png");
+                    }
+                }
+            }
+        }
+    }
+    view
 }
 
 pub fn read(db: &Storage, input: Option<Value>) -> CallResult<Value> {
@@ -234,10 +257,9 @@ pub fn submit(
         if db.paused()? {
             return Err(CallError::range("fleet paused"));
         }
-        let Detail { mut view, rows } = detail(db, &req.id)?;
+        let Detail { view, rows } = detail(db, &req.id)?;
         if view["state"] != "open" || view["revision"] != req.revision {
-            view["state"] = json!("conflict");
-            return Ok(view);
+            return Ok(conflict(view));
         }
         if rows.len() != req.answers.len() {
             return Err(invalid());
@@ -267,11 +289,7 @@ pub fn submit(
     });
     let receipt = match result {
         Err(CallError::Other(s)) if s == CHANGED => {
-            return db.read_snapshot(|| {
-                let mut view = detail(db, &req.id)?.view;
-                view["state"] = json!("conflict");
-                Ok(view)
-            });
+            return db.read_snapshot(|| Ok(conflict(detail(db, &req.id)?.view)));
         }
         other => other?,
     };

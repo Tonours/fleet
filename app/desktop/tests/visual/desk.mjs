@@ -86,6 +86,7 @@ export async function compareDesk(page, expected, save, record) {
   await button.click();
   await page.clock.runFor(64);
   await expect(page.getByRole('dialog').getByRole('img')).toBeVisible();
+  await expect(page.getByRole('dialog').getByRole('img')).toBeInViewport({ ratio: 1 });
   await save('zoom');
   await page.keyboard.press('Escape');
   await page.clock.runFor(64);

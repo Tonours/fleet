@@ -42,7 +42,8 @@ struct Item {
 struct OptionRender {
     key: String,
     digest: String,
-    png: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    png: Option<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -68,6 +69,8 @@ pub struct ResultView {
     revision: Option<String>,
     title: Option<String>,
     cost: Option<String>,
+    waiting: Option<Vec<String>>,
+    deadline: Option<i64>,
     replaces: Option<String>,
     successor: Option<String>,
     #[serde(default)]
@@ -86,7 +89,7 @@ fn option_renders_survive_only_on_the_detail_that_supplied_them() {
         {"key":"b","png":"first","digest":"one"},
         {"key":"a","png":"second","digest":"two"}
     ]);
-    let raw = json!({"state":"open","id":"g","revision":"rev","questions":[
+    let raw = json!({"state":"open","id":"g","revision":"rev","deadline":3600001,"waiting":["root","child"],"questions":[
         {"id":"q1","status":"open","renders":renders},
         {"id":"q2","status":"open"}
     ]});
@@ -95,4 +98,13 @@ fn option_renders_survive_only_on_the_detail_that_supplied_them() {
     assert_eq!(value["questions"][0]["renders"], renders);
     assert!(value["questions"][1]["renders"].is_null());
     assert_eq!(value["revision"], "rev");
+    assert_eq!(value["waiting"], json!(["root", "child"]));
+    assert_eq!(value["deadline"], 3600001);
+    let mut stale = value;
+    stale["state"] = json!("conflict");
+    for r in stale["questions"][0]["renders"].as_array_mut().unwrap() {
+        r.as_object_mut().unwrap().remove("png");
+    }
+    let view: ResultView = serde_json::from_value(stale.clone()).unwrap();
+    assert_eq!(serde_json::to_value(view).unwrap(), stale);
 }

@@ -167,7 +167,10 @@ export function Workspace(props: Props) {
     const section = main.current.querySelector('[data-part=workspace] > section:not([hidden])');
     const found =
       goal.target && section?.querySelector<HTMLElement>(`[data-target="${CSS.escape(goal.target)}"]`);
-    const row = found && (found.querySelector<HTMLElement>(':scope > :is(summary, h1)') ?? found);
+    const row =
+      found &&
+      (found.querySelector<HTMLElement>(':scope > :is(summary, h1), :scope[data-part=decision-detail] h1') ??
+        found);
     if (row) {
       if (!row.matches('summary')) row.tabIndex = -1;
       row.scrollIntoView({ block: 'center' });
@@ -393,8 +396,9 @@ export function Workspace(props: Props) {
         )}
         <Feed
           summary={d.dialogue && inMission && summary}
-          editor={space === 'feed' && !decision && !pending && !props.disabled
-            ? { scope: props, memory: props.drafts } : undefined}
+          editor={
+            space === 'feed' && !decision && !pending ? { scope: props, memory: props.drafts } : undefined
+          }
           decide={decide}
           {...props}
           active={space === 'feed'}

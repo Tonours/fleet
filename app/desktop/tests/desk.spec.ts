@@ -61,6 +61,9 @@ test(
     await expect(detail.getByRole('textbox')).toHaveValue('Même présentation');
     await detail.getByRole('button', { name: 'Continuer', exact: true }).click();
     await expect(detail.getByRole('heading', { level: 1 })).toHaveText('Comment expliquer la restriction ?');
+    await expect(detail.getByRole('heading', { level: 1 })).toBeFocused();
+    await detail.getByRole('button', { name: 'Retour' }).click();
+    await expect(detail.getByRole('heading', { level: 1 })).toBeFocused();
     expect(rig.chat.decisions.calls).toEqual([]);
   },
 );
@@ -69,6 +72,7 @@ test(
   'Comparison uses option keys and enlarges without choosing or storing images',
   { tag: '@flow' },
   async ({ page }) => {
+    await page.setViewportSize({ width: 1920, height: 1080 });
     const rig = await open(page, undefined, true, true, { compare: true });
     const detail = page.locator('[data-part=decision-detail]');
     const zoom = detail.getByRole('button', { name: /Agrandir.*Griser/ });
@@ -77,6 +81,7 @@ test(
     await zoom.click();
     const dialog = page.getByRole('dialog', { name: /Griser/ });
     await expect(dialog.getByRole('img')).toBeVisible();
+    await expect(dialog.getByRole('img')).toBeInViewport({ ratio: 1 });
     await page.keyboard.press('Escape');
     await expect(zoom).toBeFocused();
     await expect(detail.getByRole('radio', { checked: true })).toHaveCount(0);
@@ -111,6 +116,7 @@ test(
       true,
       true,
     );
+    rig.chat.decisions.flags.deadline = Date.now() + 60_000;
     const dialog = await reviewChoices(page);
     await dialog.getByText('Envoyer les 3 réponses').click();
     await expect(dialog.getByText(/Zendesk.*échéance/)).toBeVisible();
@@ -118,5 +124,41 @@ test(
     await expect(page.locator('[data-part=projects] [aria-current]')).toContainText('livraisons');
     await expect(page.locator('[data-part=decision-detail]')).toContainText('Échéance');
     expect(rig.chat.decisions.calls).toHaveLength(1);
+  },
+);
+
+test(
+  'A deferred review keeps the answers visible and one way back to review',
+  { tag: '@flow' },
+  async ({ page }) => {
+    const rig = await open(page, undefined, true, true);
+    const dialog = await reviewChoices(page);
+    await dialog.getByText('Plus tard').click();
+    const detail = page.locator('[data-part=inline-decision]');
+    await expect(detail).toContainText('Même présentation');
+    await expect(detail).toContainText('Infobulle');
+    await expect(detail).toContainText('Contacts');
+    await detail.getByRole('button', { name: 'Reprendre la relecture' }).click();
+    await expect(dialog.getByText('Relis tes réponses')).toBeVisible();
+    expect(rig.chat.decisions.calls).toEqual([]);
+  },
+);
+
+test(
+  'An outage keeps the focused draft editable without dispatching shortcuts',
+  { tag: '@flow' },
+  async ({ page }) => {
+    const rig = await open(page, undefined, true, true);
+    const detail = page.locator('[data-part=inline-decision]');
+    await detail.getByRole('radio', { name: /Griser/ }).check();
+    await detail.getByRole('button', { name: 'Ajouter une précision' }).click();
+    const field = detail.getByRole('textbox');
+    await field.fill('Test ');
+    rig.state.offline = true;
+    await expect(page.locator('[data-part=status]')).toContainText('Nouvel essai', { timeout: 8000 });
+    await expect(field).toBeFocused();
+    await page.keyboard.type('p3');
+    await expect(field).toHaveValue('Test p3');
+    expect(rig.chat.decisions.calls).toEqual([]);
   },
 );

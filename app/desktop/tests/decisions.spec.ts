@@ -89,7 +89,10 @@ for (const [name, spoil] of Object.entries(malformed))
   });
 
 test('Changed image invalidates the choice even with identical labels', { tag: '@component' }, () => {
-  const renders = [{ key: 'a', digest: 'first' }, { key: 'b', digest: 'second' }];
+  const renders = [
+    { key: 'a', digest: 'first' },
+    { key: 'b', digest: 'second' },
+  ];
   const previous = question({ renders });
   store({ ...draft, detail: { ...detail, questions: [previous] } });
   const next = question({ renders: [renders[0], { key: 'b', digest: 'changed' }] });
@@ -98,3 +101,26 @@ test('Changed image invalidates the choice even with identical labels', { tag: '
   expect(restored.previous?.answers[0].keys).toEqual(['a']);
   expect(compare([previous], [next])[0].label).toBe('Modifiée');
 });
+
+test(
+  'A text-only reopening keeps the draft but cannot pass it on to another visual',
+  { tag: '@component' },
+  () => {
+    const pair = [
+      { key: 'a', digest: 'first' },
+      { key: 'b', digest: 'second' },
+    ];
+    const a = question({ renders: pair });
+    const b = question();
+    store({ ...draft, detail: { ...detail, questions: [a] } });
+    const text = resume(scope, { ...detail, revision: 'text', questions: [b] }, new Map());
+    expect(text.answers[0].keys).toEqual(['a']);
+    expect(compare([a], [b])[0].label).toBe('Inchangée');
+    store(text);
+    const c = question({ renders: [pair[0], { key: 'b', digest: 'another' }] });
+    expect(resume(scope, { ...detail, revision: 'new', questions: [c] }, new Map()).answers[0].keys).toEqual(
+      [],
+    );
+    expect(compare([a], [question({ renders: [pair[1], pair[0]] })])[0].label).toBe('Inchangée');
+  },
+);

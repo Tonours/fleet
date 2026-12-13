@@ -88,7 +88,7 @@ export function OptionPreview({
           close={() => show(false)}
           className="w-[min(94vw,76rem)]"
         >
-          <img alt={label} src={src} className="mx-auto max-h-[75dvh] w-full object-contain" />
+          <img alt={label} src={src} className="mx-auto max-h-[min(75dvh,41rem)] w-full object-contain" />
         </Dialog>
       )}
     </>

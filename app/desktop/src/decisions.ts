@@ -40,6 +40,8 @@ export interface Detail {
   revision: string;
   title?: string;
   cost?: string;
+  waiting?: string[] | null;
+  deadline?: number | null;
   replaces?: string;
   ancestors?: string[];
   successor?: string;
@@ -66,6 +68,7 @@ export type DecisionAPI = {
 export interface Draft {
   detail: Detail;
   edits?: number[];
+  checkedRevision?: string;
   step: number;
   answers: Answer[];
   previous?: { questions: Prompt[]; answers: Answer[] };
@@ -111,7 +114,6 @@ const shown = (q: Prompt) =>
     // Two options may share a label: the advice is also which one.
     ...[q.recommended, recommendation(q)],
     q.options.map((o) => [o.key, o.label]),
-    renderVersion(q),
   ]);
 
 /** Pair two versions of a decision by question id, never by position or wording. */
@@ -130,7 +132,7 @@ export function compare(before: Prompt[] | undefined, now: Prompt[]): Change[] {
               ? 'Encore ouverte'
               : !old
                 ? 'Ajoutée'
-                : shown(old) === shown(q)
+                : shown(old) === shown(q) && compatibleImages(old, q)
                   ? 'Inchangée'
                   : 'Modifiée';
     return { id: q.id, label, before: old, now: q };
@@ -140,13 +142,20 @@ export function compare(before: Prompt[] | undefined, now: Prompt[]): Change[] {
 }
 
 function renderVersion(q: Prompt) {
-  return JSON.stringify(q.renders?.map(r => [r.key, r.digest]) ?? []);
+  return JSON.stringify(
+    q.renders?.map((r) => [r.key, r.digest]).sort(([a], [b]) => a.localeCompare(b)) ?? [],
+  );
+}
+
+// A conflict or a question reopened on its own may omit the pair entirely.
+function compatibleImages(a: Prompt, b: Prompt) {
+  return !b.renders || renderVersion(a) === renderVersion(b);
 }
 
 function matches(a: Prompt, b: Prompt) {
   return (
     a.id === b.id &&
-    renderVersion(a) === renderVersion(b) &&
+    compatibleImages(a, b) &&
     a.seen === b.seen &&
     a.opened === b.opened &&
     a.mode === b.mode &&
@@ -168,9 +177,9 @@ function legible(part: { questions?: unknown; answers?: unknown }) {
     if (!Array.isArray(keys) || !Array.isArray(prompt.options)) return false;
     return (
       id === prompt.id &&
-      (prompt.renders == null || (Array.isArray(prompt.renders) && prompt.renders.every(
-        r => r && typeof r.key === 'string' && typeof r.digest === 'string'
-      ))) &&
+      (prompt.renders == null ||
+        (Array.isArray(prompt.renders) &&
+          prompt.renders.every((r) => r && typeof r.key === 'string' && typeof r.digest === 'string'))) &&
       [prompt.id, prompt.text, prompt.recommendedText ?? '', text ?? '', ...keys].every(
         (v) => typeof v === 'string',
       ) &&

@@ -1,5 +1,5 @@
 import { OptionPreview, useOptionImages } from './OptionPreview';
-import { compareQuestions } from './board';
+import { compareQuestions, dateLabel } from './board';
 import { Check, MessageCircle } from 'lucide-react';
 import { useLayoutEffect, useRef, useState } from 'react';
 import { Disclosure } from '#components/disclosure';
@@ -382,6 +382,8 @@ type Presentation =
 export function Decision({ memory, scope, id, open, close, refresh, inline }: Props & Presentation) {
   const body = useRef<HTMLDivElement>(null);
   const heading = useRef<HTMLElement>(null);
+  const inlineHeading = useRef<HTMLHeadingElement>(null);
+  const moveFocus = useRef(false);
   const live = useRef(false);
   const running = useRef(false);
   const [busy, setBusy] = useState(false);
@@ -406,6 +408,16 @@ export function Decision({ memory, scope, id, open, close, refresh, inline }: Pr
       : undefined;
 
   function save(d: Draft) {
+    if (inline !== undefined && draft && draft.step !== d.step) moveFocus.current = true;
+    if (
+      inline === undefined &&
+      d.previous &&
+      d !== draft &&
+      draft &&
+      draft.detail.revision === d.detail.revision
+    ) {
+      d = { ...d, checkedRevision: d.detail.revision };
+    }
     setDraft(d);
     try {
       localStorage.setItem(
@@ -448,8 +460,10 @@ export function Decision({ memory, scope, id, open, close, refresh, inline }: Pr
         if (result.revision !== view?.revision) {
           const restored = resume(scope, result, memory);
           // Browsing decisions is read-only until the owner actually edits one.
-          if (inline !== undefined) setDraft(restored);
-          else save(restored);
+          if (inline !== undefined) {
+            setDraft(restored);
+            setUnsaved(memory.has(id));
+          } else save(restored);
         }
       }
     } catch {
@@ -472,6 +486,10 @@ export function Decision({ memory, scope, id, open, close, refresh, inline }: Pr
   useLayoutEffect(() => {
     if (body.current) body.current.scrollTop = 0;
     heading.current?.focus();
+    if (moveFocus.current) {
+      inlineHeading.current?.focus();
+      moveFocus.current = false;
+    }
   }, [step, conflict?.revision, receipt?.operation]);
 
   async function send() {
@@ -546,22 +564,42 @@ export function Decision({ memory, scope, id, open, close, refresh, inline }: Pr
   );
 
   if (inline !== undefined) {
+    const waiting = [
+      ...new Set(view?.questions.filter((q) => view.waiting?.includes(q.thread)).map((q) => q.asker)),
+    ];
+    const changed = draft?.previous && draft.checkedRevision !== view?.revision;
     const current =
-      draft && !reviewing && !conflict && !problem && !operation && !draft.previous
+      draft && !reviewing && !conflict && !operation && !changed
         ? draft.detail.questions[draft.step]
         : undefined;
     return (
       <div data-part="inline-decision" aria-busy={busy}>
-        <h1 className={decisionTitle}>{current?.text ?? inline}</h1>
+        <h1 ref={inlineHeading} tabIndex={-1} className={decisionTitle}>
+          {current?.text ?? inline}
+        </h1>
+        {draft && (problem || scope.disabled) && (
+          <StatusLabel as="p" tone="warning" role="status">
+            {problem || 'Hors connexion · Envoi suspendu'}
+          </StatusLabel>
+        )}
+        {unsaved && (
+          <StatusLabel as="p" tone="warning">
+            Brouillon en mémoire uniquement. Garde cette fenêtre ouverte.
+          </StatusLabel>
+        )}
         {current && draft ? (
           <>
-            {view?.cost && <p className="mb-4 text-[0.9375rem]/6">{view.cost}</p>}
+            <p className="mb-4 text-[0.9375rem]/6">
+              {view?.cost ??
+                (waiting.length
+                  ? waiting.join(', ') +
+                    (waiting.length === 1
+                      ? ' attend ta réponse pour continuer.'
+                      : ' attendent ta réponse pour continuer.')
+                  : current.asker + ' demande ton avis. La suite du travail n’est pas précisée.')}
+              {view?.deadline != null && <> Échéance · {dateLabel(view.deadline, scope.board.at)}</>}
+            </p>
             {question}
-            {unsaved && (
-              <StatusLabel as="p" tone="warning">
-                Brouillon en mémoire uniquement. Garde cette fenêtre ouverte.
-              </StatusLabel>
-            )}
             <div className="mt-4 flex flex-wrap items-center gap-3">
               <Button
                 variant="default"
@@ -584,6 +622,32 @@ export function Decision({ memory, scope, id, open, close, refresh, inline }: Pr
               </span>
             </div>
           </>
+        ) : draft && !operation && (reviewing || changed || conflict) ? (
+          <div className="grid gap-3">
+            <p role="status">
+              {conflict || changed
+                ? 'La question a changé. Vérifie la nouvelle version.'
+                : 'Brouillon à relire'}
+            </p>
+            {conflict || changed ? (
+              <Changes
+                now={conflict?.questions ?? draft.detail.questions}
+                old={draft.previous ?? { questions: draft.detail.questions, answers: draft.answers }}
+              />
+            ) : (
+              draft.detail.questions.map((q, i) => (
+                <section key={q.id} className="grid gap-1 border-b border-border pb-3">
+                  <h3 className="text-sm font-semibold">{q.text}</h3>
+                  <Response q={q} answer={draft.answers[i]} />
+                </section>
+              ))
+            )}
+            <div>
+              <Button variant="default" onClick={() => open(id)}>
+                {conflict || changed ? 'Vérifier la version' : 'Reprendre la relecture'}
+              </Button>
+            </div>
+          </div>
         ) : (
           <p role="status">
             {problem ||
@@ -710,7 +774,9 @@ export function Decision({ memory, scope, id, open, close, refresh, inline }: Pr
                   ? 'en raison de son échéance.'
                   : next.priorityReason === 'blocked'
                     ? 'pour débloquer un agent.'
-                    : 'dans la file des décisions.'}
+                    : next.createdAt
+                      ? 'car sa demande est la plus ancienne à priorité égale.'
+                      : 'selon l’ordre des demandes en attente.'}
               </p>
             )}
           </>

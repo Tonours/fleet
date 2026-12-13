@@ -129,6 +129,7 @@ export function DecisionDesk({
   children,
   summary,
   interactive,
+  editing,
 }: {
   items: Question[];
   selected: Question;
@@ -138,6 +139,7 @@ export function DecisionDesk({
   children: ReactNode;
   summary?: ReactNode;
   interactive: boolean;
+  editing: boolean;
 }) {
   const [hidden, hide] = useState(() => !matchMedia('(min-width: 64rem)').matches);
   const toggle = useRef<HTMLButtonElement>(null);
@@ -212,7 +214,7 @@ export function DecisionDesk({
           </div>
         </div>
         <div className="mx-auto w-full max-w-[calc(65rem-6.2vw)] flex-1 pt-[3.8dvh] pb-10 min-[109.375rem]:pt-[5dvh] [@media(max-height:820px)]:pt-2">
-          {selected.priorityReason && (
+          {!editing && selected.priorityReason && (
             <p className="mb-3 text-[0.9375rem]/6">
               {reason[selected.priorityReason]}{' '}
               {selected.deadline != null && <>Échéance · {dateLabel(selected.deadline, at)}</>}

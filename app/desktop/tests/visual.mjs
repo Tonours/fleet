@@ -145,9 +145,15 @@ async function photograph(page, dir, label, key) {
   const { height, viewport } = geometry;
   if (!viewport) throw new Error(id + ' empty viewport');
   geometry.offsets = {};
-  // Both panels may have different lengths during the redesign. Keep the
-  // final viewport on the shorter side so the entire journal is recorded.
-  const minimum = redesign && key.endsWith('-0') ? 4 : 1;
+  // A taller header can push an extra strip of the same content below the fold.
+  // Match that final viewport on the old build too. The new feed is longer.
+  const minimum = !redesign
+    ? 1
+    : key.endsWith('-0')
+      ? 4
+      : height > viewport && label !== 'head'
+        ? Math.ceil(height / (viewport - 13))
+        : 1;
   for (let n = 0; n < minimum || n * viewport < height; n++) {
     const scene = n ? key + '-' + n : key;
     scenes.add(scene);

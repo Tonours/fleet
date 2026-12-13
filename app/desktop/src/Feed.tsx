@@ -82,6 +82,7 @@ function Priority({
         <DecisionDesk
           summary={summary}
           interactive={!!board.desktop.decisions}
+          editing={!!(answerable && editor)}
           items={items}
           selected={first}
           select={pick}

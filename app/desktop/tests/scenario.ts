@@ -345,6 +345,7 @@ function decisionPeer() {
     change: 'none' as 'none' | 'replace' | 'outside' | 'withdraw',
     lost: false,
     skipped: false,
+    deadline: undefined as number | undefined,
   };
   const item: Prompt = {
     id: 'q0',
@@ -436,6 +437,7 @@ function decisionPeer() {
       state: 'open',
       revision: 'rev-' + id,
       replaces: single ? 'group' : undefined,
+      deadline: id === 'q2' ? flags.deadline : undefined,
       questions: [
         single
           ? {

@@ -82,7 +82,9 @@ The Desktop decision index may add `priorityReason` (`deadline`, `blocked`, `esc
 `deadline` (earliest evidenced active watch in Unix milliseconds, or null). It omits the watch
 text and images. Only the private open `desktop-decision` result includes a member's optional
 `renders` pair. Each entry contains an option `key`, base64 `png` and lowercase hex `digest`
-(SHA-256 of that base64 string). The revision covers the pair. Conflicts omit both images.
+(SHA-256 of that base64 string). The revision covers the pair, the blocked source thread ids in `waiting` and the
+documented `deadline`. Crossing the one-hour threshold only changes the index rank.
+Conflicts keep option keys and digests for draft reconciliation but omit PNG data.
 
 ## Methods
 

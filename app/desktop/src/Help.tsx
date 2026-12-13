@@ -1,4 +1,3 @@
-import { Fragment } from 'react';
 import { Dialog } from '#components/ui/dialog';
 import { Kbd } from '#components/ui/kbd';
 
@@ -47,24 +46,28 @@ export function Help({ close }: { close: () => void }) {
       label="Raccourcis"
       header={<h1 className="m-0 text-[0.9375rem]/5 font-semibold">Raccourcis</h1>}
       close={close}
+      className="w-[min(94vw,40rem)]"
     >
-      {groups.map(([title, rows]) => (
-        <section key={title} className="mb-3 last:mb-0">
-          <h2 className="mt-0 mb-1.5 text-xs font-medium text-muted-foreground">{title}</h2>
-          <dl className="grid grid-cols-[minmax(6.5rem,auto)_1fr] items-baseline gap-x-4 gap-y-1.5 text-[0.8125rem]/5">
-            {rows.map(([keys, action]) => (
-              <Fragment key={action}>
-                <dt className="flex flex-wrap gap-1 text-muted-foreground">
-                  {keys.map((key) => (
-                    <Kbd key={key}>{key}</Kbd>
-                  ))}
-                </dt>
-                <dd>{action}</dd>
-              </Fragment>
-            ))}
-          </dl>
-        </section>
-      ))}
+      <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,15rem),1fr))] gap-x-8 gap-y-5">
+        {groups.map(([title, rows]) => (
+          <section key={title}>
+            <h2 className="m-0 mb-1 text-xs/5">{title}</h2>
+            <dl className="text-[0.8125rem]/5">
+              {rows.map(([keys, action]) => (
+                <div key={action} className="flex items-start justify-between gap-3 py-1">
+                  {/* Read before the action they trigger, shown after it. */}
+                  <dt className="order-last flex shrink-0 gap-1">
+                    {keys.map((key) => (
+                      <Kbd key={key}>{key}</Kbd>
+                    ))}
+                  </dt>
+                  <dd className="min-w-0">{action}</dd>
+                </div>
+              ))}
+            </dl>
+          </section>
+        ))}
+      </div>
     </Dialog>
   );
 }

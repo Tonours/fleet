@@ -404,3 +404,95 @@ test('9A-1 · a double click on `Relire` never sends', { tag: '@flow' }, async (
   await expect(dialog.getByText('Réponses enregistrées')).toBeVisible();
   expect(calls.filter((q) => q.answer)).toHaveLength(1);
 });
+
+// --- G9: what helps to choose stays in view and in ink ------------------------
+
+test('G9 · a chosen option leaves its detail field in view', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 900, height: 720 });
+  await open(page, undefined, true, true);
+  const dialog = decision(page);
+  await reply(page).click();
+  await dialog.getByRole('radio', { name: /Griser/ }).check();
+  const field = dialog.getByRole('textbox', { name: 'Précision (facultative)' });
+  await expect(field).toBeVisible();
+  const at = await field.evaluate((el) => {
+    let body = el.parentElement!;
+    while (getComputedStyle(body).overflowY !== 'auto') body = body.parentElement!;
+    const [view, label] = [body, el.closest('label')!].map((x) => x.getBoundingClientRect());
+    return { scrolled: body.scrollTop, above: label.top - view.top, below: view.bottom - label.bottom };
+  });
+  expect(at.scrolled).toBe(0);
+  expect(at.above).toBeGreaterThanOrEqual(0);
+  expect(at.below).toBeGreaterThanOrEqual(0);
+});
+
+test('G9 · F20 · an option keeps its words and the ink of its title', { tag: '@flow' }, async ({ page }) => {
+  const long =
+    'Griser le bouton Exporter dans tous les écrans où la permission manque, même quand une autre action reste disponible à côté de lui';
+  const detailed = 'Masquer le bouton\nLe menu reste plus court';
+  const rig = await open(page, undefined, true, true);
+  rewrite(rig.chat, (d) => {
+    d.questions[0].options = [
+      { key: 'grey', label: long },
+      { key: 'hide', label: detailed },
+      { key: 'ask', label: 'Demander' },
+    ];
+    d.questions[0].recommended = 'ask';
+  });
+  const dialog = decision(page);
+  await reply(page).click();
+  const label = (i: number) =>
+    dialog
+      .locator('[data-part=option]')
+      .nth(i)
+      .locator('input + span > span:first-child')
+      .evaluate((el) => {
+        const probe = document.body.appendChild(document.createElement('i'));
+        const paint = (token: string) => {
+          probe.style.color = `var(--${token})`;
+          return getComputedStyle(probe).color;
+        };
+        const names = new Map(['foreground', 'muted-foreground'].map((t) => [paint(t), t]));
+        probe.remove();
+        const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+        const parts: [string, string][] = [];
+        while (walk.nextNode()) {
+          const { color } = getComputedStyle(walk.currentNode.parentElement!);
+          parts.push([walk.currentNode.textContent!, names.get(color) ?? color]);
+        }
+        const range = document.createRange();
+        range.selectNodeContents(el);
+        const lines = new Set([...range.getClientRects()].map((r) => Math.round(r.bottom))).size;
+        return { text: el.textContent, lines, parts };
+      });
+
+  // A long title that wraps is a title on each of its lines.
+  const first = await label(0);
+  expect(first.text).toBe(long);
+  expect(first.lines).toBeGreaterThan(1);
+  expect(first.parts).toEqual([[long, 'foreground']]);
+  // Only what follows the first line break is a description.
+  const second = await label(1);
+  expect(second.text).toBe(detailed);
+  expect(second.parts).toEqual([
+    ['Masquer le bouton', 'foreground'],
+    ['\nLe menu reste plus court', 'muted-foreground'],
+  ]);
+
+  // The advice stands by the label it is about, without an outline of its own.
+  const advised = dialog.locator('[data-part=option]').nth(2);
+  const word = (await advised.getByText('Demander', { exact: true }).boundingBox())!;
+  const badge = advised.getByText('Recommandé', { exact: true });
+  const mark = (await badge.boundingBox())!;
+  expect(mark.x - word.x - word.width).toBeGreaterThan(0);
+  expect(mark.x - word.x - word.width).toBeLessThanOrEqual(8.5);
+  await expect(badge).toHaveCSS('border-top-width', '0px');
+  await expect(badge).not.toHaveAttribute('data-tone');
+
+  // Pointing at the chosen option does not make it look less chosen.
+  await advised.getByRole('radio').check();
+  await page.mouse.move(0, 0);
+  const chosen = await advised.evaluate((el) => getComputedStyle(el).backgroundColor);
+  await advised.hover();
+  await expect(advised).toHaveCSS('background-color', chosen);
+});

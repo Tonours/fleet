@@ -24,9 +24,23 @@ import {
 } from './decisions';
 import type { Scope } from './desktop';
 
-const title = 'm-0 text-[1.0625rem]/6 font-semibold whitespace-pre-wrap text-foreground';
+const title = 'm-0 text-base/6 font-semibold whitespace-pre-wrap text-foreground';
 const note = 'm-0 text-[0.8125rem]/5 whitespace-pre-wrap text-muted-foreground';
 const card = 'grid gap-1 rounded-md border border-border px-3 py-2.5';
+
+/**
+ * The words of an option, unchanged. What follows the first line break describes it;
+ * a long title that wraps stays a title, which `first-line:` would not know.
+ */
+function Label({ text }: { text: string }) {
+  const end = text.indexOf('\n');
+  return (
+    <span className="min-w-0 whitespace-pre-wrap">
+      {end < 0 ? text : text.slice(0, end)}
+      {end >= 0 && <span className="text-[0.8125rem]/5 text-muted-foreground">{text.slice(end)}</span>}
+    </span>
+  );
+}
 
 function Question({ q, answer, change }: { q: Prompt; answer: Answer; change: (a: Answer) => void }) {
   const multiple = q.mode === 'multiple';
@@ -72,7 +86,7 @@ function Question({ q, answer, change }: { q: Prompt; answer: Answer; change: (a
               <label
                 key={o.key}
                 data-part="option"
-                className="flex cursor-pointer items-start gap-2.5 rounded-md border border-border px-3 py-2.5 text-sm/5 text-foreground hover:bg-accent has-checked:border-foreground has-checked:bg-secondary"
+                className="flex cursor-pointer items-start gap-2.5 rounded-md border border-border px-3 py-2.5 text-sm/5 text-foreground hover:bg-surface-subtle has-checked:border-foreground has-checked:bg-secondary"
               >
                 <input
                   type={multiple ? 'checkbox' : 'radio'}
@@ -90,12 +104,12 @@ function Question({ q, answer, change }: { q: Prompt; answer: Answer; change: (a
                     })
                   }
                 />
-                <span className="flex min-w-0 flex-1 flex-wrap items-start justify-between gap-x-2.5 gap-y-1">
-                  <span className="min-w-0 flex-[1_1_8rem] whitespace-pre-wrap">{o.label}</span>
+                <span className="flex min-w-0 flex-1 flex-wrap items-start gap-x-2 gap-y-1">
+                  <Label text={o.label} />
                   {o.key === q.recommended && (
-                    <span className="shrink-0 rounded-sm border border-input bg-background px-1.5 text-xs/4.5">
+                    <StatusLabel badge className="shrink-0 bg-surface-strong">
                       Recommandé
-                    </span>
+                    </StatusLabel>
                   )}
                 </span>
                 <Check className={'mt-0.5 size-4 shrink-0' + (checked ? '' : ' invisible')} />

@@ -264,3 +264,55 @@ test(
     await expect(row).toBeFocused();
   },
 );
+
+for (const colorScheme of ['light', 'dark'] as const)
+  test(
+    `G10 · one mark for the active entry, one for the field, ${colorScheme}`,
+    { tag: '@flow' },
+    async ({ page }) => {
+      await page.emulateMedia({ colorScheme });
+      await open(page, adjust, true, true);
+      await page.keyboard.press('Control+k');
+      await expect(box(page)).toBeFocused();
+      const ink = await page.evaluate(() => getComputedStyle(document.body).color);
+      const rows = await palette(page)
+        .getByRole('option')
+        .evaluateAll((all) =>
+          all.map((el) => {
+            const bar = getComputedStyle(el, '::before');
+            const range = document.createRange();
+            range.selectNodeContents(el.firstElementChild!);
+            return {
+              active: el.getAttribute('aria-selected') === 'true',
+              outline: getComputedStyle(el).outlineStyle,
+              filled: getComputedStyle(el).backgroundColor !== 'rgba(0, 0, 0, 0)',
+              bar: bar.content === 'none' ? null : [bar.position, bar.width, bar.backgroundColor],
+              text: range.getBoundingClientRect().left,
+            };
+          }),
+        );
+      const active = rows.filter((row) => row.active);
+      const others = rows.filter((row) => !row.active);
+      expect(active).toHaveLength(1);
+      expect(others.length).toBeGreaterThan(3);
+      expect(active[0]).toMatchObject({ outline: 'none', filled: true, bar: ['absolute', '2px', ink] });
+      for (const row of others) {
+        expect(row).toMatchObject({ outline: 'none', filled: false });
+        expect(row.bar?.[2]).not.toBe(ink);
+        expect(Math.abs(row.text - active[0].text)).toBeLessThanOrEqual(0.5);
+      }
+      // The border and the outline of the field touch and share the ink: one line of 2 px.
+      const field = await box(page).evaluate((el) => {
+        const s = getComputedStyle(el);
+        return [
+          s.borderTopColor,
+          s.borderTopWidth,
+          s.outlineColor,
+          s.outlineWidth,
+          s.outlineOffset,
+          s.outlineStyle,
+        ];
+      });
+      expect(field).toEqual([ink, '1px', ink, '1px', '0px', 'solid']);
+    },
+  );

@@ -60,6 +60,34 @@ test('help lists every shortcut that works', { tag: '@flow' }, async ({ page }) 
   await expect(page.getByRole('region', { name: 'Avec Fleet' }).getByText('Ctrl/⌘ Entrée')).toBeVisible();
 });
 
+test('G9 · help reads the keys first and shows them last', { tag: '@flow' }, async ({ page }) => {
+  await open(page, undefined, true);
+  await page.keyboard.press('?');
+  const help = page.getByRole('dialog', { name: 'Raccourcis' });
+  const pairs = await help.locator('dt').evaluateAll((terms) =>
+    terms.map((dt) => {
+      const dd = dt.nextElementSibling!;
+      const [keys, action] = [dt, dd].map((el) => el.getBoundingClientRect());
+      return {
+        order: [dt.tagName, dd.tagName],
+        keys: dt.querySelectorAll('kbd').length > 0 && !dd.querySelector('kbd'),
+        // The eye finds the action on the left, the keys on the right.
+        shown: action.left < keys.left,
+      };
+    }),
+  );
+  expect(pairs).toHaveLength(16);
+  for (const pair of pairs) expect(pair).toEqual({ order: ['DT', 'DD'], keys: true, shown: true });
+  await expect(help.locator('dd')).toContainText(['Fil', 'Avec Fleet', 'Flotte', 'Reviews', 'Mes PR']);
+  const columns = () =>
+    help
+      .locator('section')
+      .evaluateAll((all) => new Set(all.map((el) => el.getBoundingClientRect().left)).size);
+  expect(await columns()).toBe(2);
+  await page.setViewportSize({ width: 360, height: 640 });
+  expect(await columns()).toBe(1);
+});
+
 test('the header keeps two lines with large text', { tag: '@flow' }, async ({ page }) => {
   await page.setViewportSize({ width: 420, height: 720 });
   await open(page);

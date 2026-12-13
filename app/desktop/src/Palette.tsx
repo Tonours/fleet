@@ -188,7 +188,7 @@ export function Palette({
             aria-labelledby={undefined}
             aria-expanded={undefined}
             placeholder="Espace, mission, décision, PR ou agent"
-            className="sticky top-0 z-10"
+            className="sticky top-0 z-10 focus-visible:border-foreground focus-visible:outline-1 focus-visible:outline-offset-0"
           />
         </Command.Input>
         <Command.List label="Destinations" className="mt-2">
@@ -203,7 +203,7 @@ export function Palette({
                   key={entry.id}
                   value={entry.id}
                   onSelect={() => go(entry)}
-                  className="flex cursor-pointer scroll-my-12 items-baseline gap-3 rounded-md px-2 py-1.5 text-sm/5 text-foreground data-[selected=true]:bg-secondary data-[selected=true]:outline data-[selected=true]:outline-foreground"
+                  className="relative flex cursor-pointer scroll-my-12 items-baseline gap-3 rounded-md px-2 py-1.5 text-sm/5 text-foreground before:absolute before:inset-y-2 before:left-0 before:w-0.5 before:rounded-full data-[selected=true]:bg-surface-strong data-[selected=true]:before:bg-foreground"
                 >
                   <span className="min-w-0 flex-1">{entry.name}</span>
                   {entry.detail && (

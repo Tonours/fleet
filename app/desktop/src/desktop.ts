@@ -174,6 +174,14 @@ export const labels: Record<string, string> = {
   quiet: 'Au repos',
   ready: 'Prêt',
   stopped: 'Arrêté',
+  triage: 'À trier',
+  unknown: 'État inconnu',
+  none: 'Jamais exécuté',
+  ok: 'Dernier passage réussi',
+  error: 'Dernier passage en échec',
+  OPEN: 'Ouverte',
+  MERGED: 'Fusionnée',
+  CLOSED: 'Fermée',
 };
 export function label(value: string) {
   return Object.hasOwn(labels, value) ? labels[value] : value;

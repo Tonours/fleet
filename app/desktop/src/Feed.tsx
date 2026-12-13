@@ -8,6 +8,7 @@ import { dateLabel, dayLabel, failureOf, failures, type Question } from './board
 import {
   bySeq,
   groupEntries,
+  label,
   type Cursor,
   type Discuss,
   type Entry,
@@ -220,7 +221,7 @@ function News({
             {m.pr && (
               <>
                 {' '}
-                · PR #{m.pr.number} · {m.pr.state}
+                · PR #{m.pr.number} · {label(m.pr.state)}
               </>
             )}
           </p>

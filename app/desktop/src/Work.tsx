@@ -1,6 +1,8 @@
-import { useLayoutEffect, useRef, useState } from 'react';
+import { Fragment, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { invoke } from '@tauri-apps/api/core';
+import { CopyButton } from '#components/copy-button';
 import { Disclosure } from '#components/disclosure';
+import { StatusLabel, type Tone } from '#components/status-label';
 import { Button } from '#components/ui/button';
 import { dateLabel, failureOf, failures } from './board';
 import type { ReviewResult } from './proofs';
@@ -10,78 +12,132 @@ import {
   type Attempt,
   type Discuss,
   type HistoryPage,
+  type Member,
+  type Mission,
   type Reading,
   type Scope,
   type Watch,
 } from './desktop';
 
+const tones: Record<string, Tone> = { blocked: 'warning', failed: 'destructive', error: 'destructive' };
+
+/** A state in words. Trouble also carries its icon. */
+function State({ value, children }: { value: string; children?: ReactNode }) {
+  return (
+    <StatusLabel tone={tones[value]}>
+      {label(value)}
+      {children}
+    </StatusLabel>
+  );
+}
+
+type Row = { board: Reading; mission: Mission; member: Member; discuss: Discuss };
+function Agent({ board, mission, member, discuss }: Row) {
+  const thread = board.threads.items.find((t) => t.id === member.id);
+  const estimate = thread?.progress?.estimate;
+  return (
+    <Disclosure
+      data-anchor
+      item
+      summary={
+        <>
+          <span className="flex flex-wrap items-baseline justify-between gap-x-5">
+            <strong>{member.pane?.agent || member.slug}</strong>
+            <State value={tones[member.state] ? member.state : member.stage}>
+              {estimate && (estimate.late ? ' · Estimation dépassée' : ' · ≈ ' + estimate.percent + ' %')}
+            </State>
+          </span>
+          <span className="text-muted-foreground">{member.note || member.fact}</span>
+        </>
+      }
+    >
+      <p>
+        {member.project} · {label(member.state)} · {label(member.stage)}
+        {member.wake && ' · ' + member.wake}
+      </p>
+      {member.activity?.at && (
+        <p>
+          {member.activity.tool} · {dateLabel(member.activity.at, board.at)}
+          {member.activity.stalled && ' · Sans activité récente'}
+        </p>
+      )}
+      {thread?.noteAt && <p>Dernière note · {dateLabel(thread.noteAt, board.at)}</p>}
+      {estimate && <p>Estimation fondée sur {thread.progress?.sample} tâches comparables.</p>}
+      {member.session && <Session id={member.session} harness={member.pane?.harness} />}
+      <Button data-action="discuss" variant="outline" onClick={() => discuss(mission.id, mission.name)}>
+        En parler
+      </Button>
+    </Disclosure>
+  );
+}
+
+function Session({ id, harness }: { id: string; harness?: string }) {
+  return (
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+      <p>
+        Session {id}
+        {harness && ' · ' + harness}
+      </p>
+      <CopyButton value={id} label="Copier l’ID" />
+    </div>
+  );
+}
+
+const heading = 'mt-7 mb-1 text-[0.8125rem] font-semibold text-foreground';
+
 export function Fleet({ board, discuss }: { board: Reading; discuss: Discuss }) {
   const { agents, missions, others, moreLive } = board.desktop;
-  const threads = new Map(board.threads.items.map((t) => [t.id, t]));
+  /** An agent already shown at work names its mission. */
+  const busy = (agent: (typeof agents)[number]) =>
+    missions.find((m) =>
+      m.members.some((x) => x.pane?.agent === agent.name && (!agent.project || x.project === agent.project)),
+    )?.name;
   return (
     <>
       <h1 data-anchor>Flotte</h1>
       {moreLive > 0 && <p data-anchor>{moreLive} sujets actifs ou tickets hors du relevé.</p>}
-      {missions.flatMap((m) =>
-        m.members.map((member) => {
-          const t = threads.get(member.id);
-          const estimate = t?.progress?.estimate;
-          return (
-            <Disclosure
-              data-anchor
-              item
-              key={member.id}
-              summary={
-                <>
-                  <span className="subject">
-                    <strong>{member.pane?.agent || member.slug}</strong>
-                    <span>
-                      {label(member.stage)}
-                      {estimate &&
-                        (estimate.late ? ' · Estimation dépassée' : ' · ≈ ' + estimate.percent + ' %')}
-                    </span>
-                  </span>
-                  <span className="change">
-                    {m.name} · {member.note || member.fact}
-                  </span>
-                </>
-              }
-            >
-              <p>
-                {member.project} · {label(member.state)}
-                {member.wake && ' · ' + member.wake}
-              </p>
-              {member.session && (
-                <p>
-                  Session {member.session} · {member.pane?.harness}
-                </p>
-              )}
-              {member.activity?.at && (
-                <p>
-                  {member.activity.tool} · {dateLabel(member.activity.at, board.at)}
-                  {member.activity.stalled && ' · Sans activité récente'}
-                </p>
-              )}
-              {t?.noteAt && <p>Dernière note · {dateLabel(t.noteAt, board.at)}</p>}
-              {estimate && <p>Estimation fondée sur {t.progress?.sample} tâches comparables.</p>}
-              <Button
-                data-action="discuss"
-                variant="outline"
-                className="mt-2 ml-5"
-                onClick={() => discuss(m.id, m.name)}
-              >
+      {/* Every row stays a direct child of the space: scroll anchoring relies on it. */}
+      {missions.map((m) => (
+        <Fragment key={m.id}>
+          <div
+            data-anchor
+            data-mission={m.id}
+            className="flex flex-wrap items-baseline justify-between gap-x-4"
+          >
+            <h2 className={heading}>{m.name}</h2>
+            {!m.members.length && (
+              <Button data-item data-action="discuss" variant="outline" onClick={() => discuss(m.id, m.name)}>
                 En parler
               </Button>
-            </Disclosure>
-          );
-        }),
+            )}
+          </div>
+          {!m.members.length && <p data-anchor>{m.fact || 'Aucun agent sur cette mission.'}</p>}
+          {m.members.map((member) => (
+            <Agent key={member.id} board={board} mission={m} member={member} discuss={discuss} />
+          ))}
+        </Fragment>
+      ))}
+      {others.length > 0 && (
+        <h2 data-anchor className={heading}>
+          Sessions sans mission
+        </h2>
       )}
       {others.map((p) => (
-        <Disclosure data-anchor item key={p.session} summary={p.name + ' · ' + label(p.state)}>
-          <p>Session {p.session}</p>
+        <Disclosure
+          data-anchor
+          item
+          key={p.session}
+          summary={
+            <span className="flex flex-wrap items-baseline justify-between gap-x-5">
+              <strong>{p.name}</strong>
+              <State value={p.state} />
+            </span>
+          }
+        >
+          <Session id={p.session} />
         </Disclosure>
       ))}
-      <h2 data-anchor>
+      <h2 data-anchor className={heading}>
         {agents.length} agent{agents.length === 1 ? '' : 's'} dans le relevé
       </h2>
       {agents.map((a) => (
@@ -91,11 +147,13 @@ export function Fleet({ board, discuss }: { board: Reading; discuss: Discuss }) 
           key={JSON.stringify([a.project, a.name])}
           summary={
             <>
-              <span className="subject">
+              <span className="flex flex-wrap items-baseline justify-between gap-x-5">
                 <strong>{a.name}</strong>
-                <span>{label(a.state)}</span>
+                <State value={a.state} />
               </span>
-              {a.project}
+              <span className="text-muted-foreground">
+                {[a.project, busy(a) ?? 'Sans mission'].filter(Boolean).join(' · ')}
+              </span>
             </>
           }
         >

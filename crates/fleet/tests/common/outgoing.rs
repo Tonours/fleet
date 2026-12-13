@@ -550,18 +550,21 @@ fn a_delivery_storage_error_propagates_and_the_claim_survives() {
 #[test]
 fn slack_rejections_and_ambiguous_responses_have_distinct_receipts() {
     run(async {
-        for ambiguous in ["request_timeout", "ratelimited"] {
+        for (refusal, ambiguous) in [
+            ("invalid_auth", "request_timeout"),
+            ("missing_scope", "ratelimited"),
+            ("restricted_action", "internal_error"),
+            ("access_denied", "fatal_error"),
+        ] {
             let c = ready().await;
-            for refusal in ["invalid_auth", "missing_scope"] {
-                c.mode(refusal);
-                let req = c.confirm("channel", refusal).await;
-                assert_eq!(c.call(req).await["state"], "refused");
-            }
+            c.mode(refusal);
+            let req = c.confirm("channel", refusal).await;
+            assert_eq!(c.call(req).await["state"], "refused", "{refusal}");
             c.mode(ambiguous);
             let req = c.confirm("channel", "send").await;
             assert_eq!(c.call(req).await["state"], "unknown");
             assert_eq!(c.call(c.preview("channel")).await["state"], "active");
-            assert_eq!(c.posts().len(), 3);
+            assert_eq!(c.posts().len(), 2);
         }
     });
 }

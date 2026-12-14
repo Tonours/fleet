@@ -1,3 +1,4 @@
+import { missionTitle, questionLabel, statusText, watchdog } from './Titles';
 import { ChevronDown, ChevronLeft, ChevronRight, Clock3, PanelLeft, PanelRight } from 'lucide-react';
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { Button } from '#components/ui/button';
@@ -91,7 +92,7 @@ function Projects({
                 <ChevronDown
                   className={'size-3.5 shrink-0 text-muted-foreground' + (open ? '' : ' -rotate-90')}
                 />
-                <span className="min-w-0 wrap-anywhere">{name}</span>
+                <span className="min-w-0 wrap-anywhere">{missionTitle(name)}</span>
                 <span className="ml-auto text-xs font-normal text-muted-foreground tabular-nums">
                   {rows.length}
                 </span>
@@ -107,7 +108,7 @@ function Projects({
                     onClick={() => select(q)}
                     title={q.text}
                   >
-                    <span className="line-clamp-2 min-w-0 flex-1 text-wrap wrap-anywhere">{q.text}</span>
+                    <span className="line-clamp-2 min-w-0 flex-1 text-wrap wrap-anywhere">{questionLabel(q.text)}</span>
                     {q.deadline != null && (
                       <time className="flex items-center gap-1">
                         <Clock3 className="size-3.5" />
@@ -195,7 +196,7 @@ export function DecisionDesk({
           {name && (
             <>
               <ChevronRight className="size-3" />
-              <span className="text-foreground">{name}</span>
+              <span className="text-foreground">{missionTitle(name)}</span>
             </>
           )}
           <div className="ml-auto flex items-center gap-1 tabular-nums">
@@ -222,7 +223,7 @@ export function DecisionDesk({
           </div>
         </div>
         <div className="mx-auto w-full max-w-[calc(65rem-6.2vw)] flex-1 pt-[3.8dvh] pb-10 min-[109.375rem]:pt-[5dvh] [@media(max-height:820px)]:pt-2">
-          {!editing && selected.priorityReason && (
+          {!editing && selected.priorityReason && !(selected.priorityReason === 'escalated' && watchdog(selected.text)) && (
             <p className="mb-3 text-[0.9375rem]/6">
               {reason[selected.priorityReason]}{' '}
               {selected.deadline != null && <>Échéance · {dateLabel(selected.deadline, at)}</>}
@@ -249,15 +250,15 @@ export function DecisionDesk({
           {mission && (
             <>
               <h2 className="mt-3 mb-1 text-[1.1875rem]/6 font-semibold tracking-tight text-foreground">
-                {name || label}
+                {missionTitle(name || label)}
               </h2>
               {mission.members.every((m) => (m.note || m.fact) !== mission.fact) && (
-                <p className="text-sm">{mission.fact}</p>
+                <p className="text-sm">{statusText(mission.fact)}</p>
               )}
               {mission.members.map((member) => (
                 <div key={member.id} className="mt-5 border-t border-border pt-4">
-                  <strong>{member.pane?.agent || member.slug}</strong>
-                  <p className="text-sm">{member.note || member.fact}</p>
+                  <strong>{member.pane?.agent || missionTitle(member.slug)}</strong>
+                  <p className="text-sm">{member.note || statusText(member.fact)}</p>
                 </div>
               ))}
             </>

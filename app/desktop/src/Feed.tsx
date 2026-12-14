@@ -1,3 +1,4 @@
+import { decisionTitle, missionTitle, QuestionHeading, statusText, watchdog } from './Titles';
 import { MissionDesk } from './MissionDesk';
 import { activeMissions, kinds } from './activity';
 import { Fragment, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
@@ -7,7 +8,7 @@ import { Disclosure } from '#components/disclosure';
 import { StatusLabel } from '#components/status-label';
 import { Button } from '#components/ui/button';
 import { compareQuestions, dateLabel, dayLabel, failureOf, failures, type Question } from './board';
-import { Decision, decisionTitle, questionTitle, type DeskReturn } from './Decision';
+import { Decision, type DeskReturn } from './Decision';
 import type { Draft } from './decisions';
 import { DecisionDesk } from './DecisionDesk';
 import { sentence } from './Work';
@@ -125,9 +126,9 @@ function Priority({
           ) : (
             <>
               <StatusLabel as="p" tone="attention" className="m-0 font-semibold">
-                À décider
+                {watchdog(first.text) ? 'À vérifier' : 'À décider'}
               </StatusLabel>
-              <h1 className={questionTitle(first.text)}>{first.text}</h1>
+              <QuestionHeading text={first.text} />
               {advice && <p className="max-w-[62ch] text-sm text-foreground">Je recommande « {advice} ».</p>}
             </>
           )}
@@ -221,7 +222,7 @@ function News({
         summary={
           <>
             <span className="flex flex-wrap items-baseline justify-between gap-x-5 gap-y-1">
-              <strong>{title}</strong>
+              <strong>{missionTitle(title)}</strong>
               <span className="flex items-baseline gap-3 text-xs/4 tabular-nums">
                 {entries.length > 1 && <small>{entries.length} événements</small>}
                 <time dateTime={row.at}>{dateLabel(row.at, board.at)}</time>
@@ -241,7 +242,7 @@ function News({
         ))}
         {mission?.members.map((m) => (
           <p key={m.id}>
-            {m.pane?.agent || m.slug} · {m.note || m.fact}
+            {m.pane?.agent || missionTitle(m.slug)} · {m.note || statusText(m.fact)}
             {m.pr && (
               <>
                 {' '}

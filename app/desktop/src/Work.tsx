@@ -1,3 +1,4 @@
+import { missionTitle, PullTitle, statusText } from './Titles';
 import { PersonalDetail } from './PersonalDetail';
 import { Fragment, useLayoutEffect, useState, type ReactNode } from 'react';
 import { CopyButton } from '#components/copy-button';
@@ -52,12 +53,12 @@ function Agent({ board, mission, member, last, discuss, writeAgent }: Row) {
       summary={
         <>
           <span className="flex flex-wrap items-baseline justify-between gap-x-5">
-            <strong>{member.pane?.agent || member.slug}</strong>
+            <strong>{member.pane?.agent || missionTitle(member.slug)}</strong>
             <State value={tones[member.state] ? member.state : member.stage}>
               {estimate && (estimate.late ? ' · Estimation dépassée' : ' · ≈ ' + estimate.percent + ' %')}
             </State>
           </span>
-          <span className={sentence}>{member.note || member.fact}</span>
+          <span className={sentence}>{member.note || statusText(member.fact)}</span>
         </>
       }
     >
@@ -85,7 +86,7 @@ function Agent({ board, mission, member, last, discuss, writeAgent }: Row) {
       {member.session && <Session id={member.session} harness={member.pane?.harness} />}
       {writeAgent && member.generation && mission.root && (
         <Button variant="outline" onClick={() => writeAgent(mission, member)}>
-          Fil privé de {member.pane?.agent || member.slug}
+          Fil privé de {member.pane?.agent || missionTitle(member.slug)}
         </Button>
       )}
       <Button data-action="discuss" variant="outline" onClick={() => discuss(mission.id, mission.name)}>
@@ -130,7 +131,7 @@ export function Fleet({
             className="flex flex-wrap items-baseline justify-between gap-x-4"
           >
             <h2 data-target={'mission:' + m.id} tabIndex={-1} className={heading}>
-              {m.name}
+              {missionTitle(m.name)}
             </h2>
             {!m.members.length && (
               <Button data-item data-action="discuss" variant="outline" onClick={() => discuss(m.id, m.name)}>
@@ -138,7 +139,7 @@ export function Fleet({
               </Button>
             )}
           </div>
-          {!m.members.length && <p data-anchor>{m.fact || 'Aucun agent sur cette mission.'}</p>}
+          {!m.members.length && <p data-anchor>{statusText(m.fact) || 'Aucun agent sur cette mission.'}</p>}
           {m.members.map((member, i) => (
             <Agent
               key={member.id}
@@ -320,9 +321,9 @@ export function Personal({ active, recent, setRecent, inspect, consult, ...scope
                     <span className={sentence}>
                       {pr.repo} #{pr.number} {pr.forYou && '· Pour toi'}
                     </span>
-                    <strong>{pr.title}</strong>
+                    <PullTitle text={pr.title} />
                     <span className={sentence}>
-                      {pr.fact} · {pr.updatedAt ? dateLabel(pr.updatedAt, board.at) : 'Date inconnue'}
+                      {statusText(pr.fact)} · {pr.updatedAt ? dateLabel(pr.updatedAt, board.at) : 'Date inconnue'}
                     </span>
                   </Button>
                 ))}
@@ -364,14 +365,14 @@ export function Personal({ active, recent, setRecent, inspect, consult, ...scope
                 summary={
                   <>
                     <span className="flex flex-wrap items-baseline justify-between gap-x-5">
-                      <strong>{pr.title}</strong>
+                      <PullTitle text={pr.title} />
                       <time>{pr.updatedAt ? dateLabel(pr.updatedAt, board.at) : 'Date inconnue'}</time>
                     </span>
                     <span className={cn(sentence, 'flex flex-wrap gap-x-3')}>
                       <span>
                         {pr.repo} #{pr.number}
                       </span>
-                      <span>{pr.fact}</span>
+                      <span>{statusText(pr.fact)}</span>
                       {pr.forYou && <StatusLabel badge>Pour toi</StatusLabel>}
                     </span>
                   </>

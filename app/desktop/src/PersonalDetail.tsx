@@ -1,3 +1,4 @@
+import { PullTitle, statusText } from './Titles';
 import { PrDescription } from './PrDescription';
 import { useState, useEffect, useLayoutEffect, useRef } from 'react';
 import { Button } from '#components/ui/button';
@@ -232,7 +233,7 @@ export function PersonalDetail({
         <p className="text-muted-foreground">
           {pr.repo} / #{pr.number}
         </p>
-        <h2 className="text-2xl font-semibold">{pr.title}</h2>
+        <PullTitle text={pr.title} detail />
         <p className="text-xs text-muted-foreground">Révision {pr.head ?? 'inconnue'}</p>
         {!valid && <p>Lecture détaillée indisponible sans révision complète.</p>}
         {(detail || problem) && (
@@ -412,7 +413,7 @@ export function PersonalDetail({
         className="space-y-4 border-border px-6 py-7 min-[64rem]:border-l wrap-anywhere"
       >
         <h2>État de la PR</h2>
-        <p>{pr.fact}</p>
+        <p>{statusText(pr.fact)}</p>
         <h3>CI GitHub</h3>
         <p>
           {detail?.checks.partial

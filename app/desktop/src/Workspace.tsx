@@ -1,3 +1,4 @@
+import { missionTitle, questionLabel, statusText } from './Titles';
 import { GitPullRequest, Inbox, ListChecks, MessageCircle, Search, UsersRound } from 'lucide-react';
 import { Fragment, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
@@ -283,10 +284,10 @@ export function Workspace(props: Props) {
       return (
         <section>
           <h2>Contexte de la mission</h2>
-          <p>{mission?.fact ?? 'Mission hors du relevé actuel.'}</p>
+          <p>{mission ? statusText(mission.fact) : 'Mission hors du relevé actuel.'}</p>
           {mission?.members.map((m) => (
             <p key={m.id}>
-              {m.slug} · {m.note || m.fact}
+              {missionTitle(m.slug)} · {m.note || statusText(m.fact)}
             </p>
           ))}
         </section>
@@ -308,7 +309,7 @@ export function Workspace(props: Props) {
               key={m.id}
               onClick={() => discuss(m.id, m.name)}
             >
-              {m.name}
+              {missionTitle(m.name)}
             </Button>
           ))}
         </div>
@@ -483,7 +484,7 @@ export function Workspace(props: Props) {
             }
           </Button>
         )}
-        <h1>{(d.dialogue ? subject?.label : mission?.name) || subject?.label || 'Avec Fleet'}</h1>
+        <h1>{missionTitle((d.dialogue ? subject?.label : mission?.name) || subject?.label || 'Avec Fleet')}</h1>
         {d.decisions &&
           mission &&
           board.needsYou.questions.items
@@ -498,7 +499,7 @@ export function Workspace(props: Props) {
                 className="my-1 flex text-left wrap-anywhere"
                 onClick={() => decide(q.id)}
               >
-                Répondre · {q.text}
+                Répondre · {questionLabel(q.text)}
               </Button>
             ))}
         {d.planning && space === 'talk' && (

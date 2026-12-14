@@ -34,9 +34,15 @@ for (const actionable of [false, true])
         await expect(page.locator('[data-part=inline-decision]')).toBeVisible();
       }
       const title = page.getByRole('heading', { level: 1 }).first();
-      await expect(title).toHaveText(text);
+      await expect(title).toHaveText('Question de l’agent');
+      const body = title
+        .locator('..')
+        .locator('p')
+        .filter({ hasText: text.slice(0, 20) })
+        .first();
+      await expect(body).toHaveText(text);
+      expect(await body.evaluate((e) => parseFloat(getComputedStyle(e).fontSize))).toBeLessThanOrEqual(16);
       expect(await title.evaluate((e) => e.scrollHeight <= e.clientHeight + 1)).toBe(true);
-      expect(await title.evaluate((e) => parseFloat(getComputedStyle(e).fontSize))).toBeLessThanOrEqual(26);
     },
   );
 
@@ -62,3 +68,67 @@ test(
     await expect(panel.locator('img,iframe,script,details')).toHaveCount(0);
   },
 );
+
+test('Fleet separates a watchdog alert from the original report', { tag: '@flow' }, async ({ page }) => {
+  const text =
+    'Watchdog: prd-42-export (abc) needs attention. Both observations are identical. The agent reports it is done and waiting on an external re-review from alex, with no code left to write. Inspect its task and current session before deciding how to continue.';
+  await open(
+    page,
+    (board) => {
+      const first = board.needsYou.questions.items[0];
+      board.needsYou.questions.items = [
+        { ...first, text, actionable: false, options: [], recommended: undefined },
+      ];
+      const mission = board.desktop.missions[0];
+      mission.name = 'prd-42-export';
+      mission.fact = 'Answer question';
+    },
+    true,
+    true,
+  );
+  await expect(page.getByRole('heading', { name: 'Relecture externe en attente' })).toBeVisible();
+  await expect(page.getByText(/L’agent.*alex/)).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Export · PRD-42' })).toBeVisible();
+  await expect(page.getByText('Réponse attendue')).toBeVisible();
+  await expect(page.getByText(text, { exact: true })).not.toBeVisible();
+  await page.getByText('Rapport technique').click();
+  await expect(page.getByText(text, { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'En parler' }).click();
+  await expect(page.getByRole('heading', { name: 'Export · PRD-42' })).toBeVisible();
+});
+
+test('PR headings distinguish the change from its scope', { tag: '@flow' }, async ({ page }) => {
+  await open(
+    page,
+    (b) => {
+      personal(b);
+      b.prs!.groups![0].items[0].title = 'fix(auth): Refresh expired sessions';
+      b.prs!.requests![0].title = 'feat(api): Add filters';
+    },
+    true,
+    true,
+  );
+  await page.keyboard.press('p');
+  await expect(page.getByRole('heading', { name: 'Refresh expired sessions', exact: true })).toBeVisible();
+  await expect(page.getByText('Correction · auth').first()).toBeVisible();
+  await page.keyboard.press('4');
+  await expect(page.getByText('Add filters')).toBeVisible();
+});
+
+test('An ordinary question keeps the agent’s wording and context', { tag: '@flow' }, async ({ page }) => {
+  const context = 'Le journal mentionne Watchdog: les vérifications ne sont pas terminées. '.repeat(3).trim();
+  const question = 'Faut-il attendre les résultats ?';
+  await open(
+    page,
+    (b) => {
+      b.needsYou.questions.items = [
+        { ...b.needsYou.questions.items[0], text: context + '\n' + question, actionable: false },
+      ];
+    },
+    true,
+    true,
+  );
+  await expect(page.getByRole('heading', { name: question })).toBeVisible();
+  await expect(page.locator('p').filter({ hasText: context })).toBeVisible();
+  await expect(page.getByText('Rapport technique')).toHaveCount(0);
+});

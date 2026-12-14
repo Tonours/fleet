@@ -1,3 +1,4 @@
+import { missionTitle, statusText } from './Titles';
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import {
   ArrowDownWideNarrow,
@@ -31,7 +32,7 @@ function Line({ row }: { row: Rows[number] }) {
   return (
     <span className="grid w-full min-w-0 grid-cols-[1fr_auto] items-center gap-x-3 gap-y-1">
       <span className="col-start-1 text-xs text-muted-foreground">{active[0].project}</span>
-      <strong className="col-start-1 text-base/5">{mission.name}</strong>
+      <strong className="col-start-1 text-base/5">{missionTitle(mission.name)}</strong>
       <span className="col-start-2 row-start-2 tabular-nums">
         {minutes == null ? (
           'Heure inconnue'
@@ -155,7 +156,7 @@ export function MissionDesk({
           >
             <PanelLeft className="size-4" />
           </Button>
-          {active[0].project} · {mission.name}
+          {active[0].project} · {missionTitle(mission.name)}
         </div>
         <p className="mt-9 flex items-center gap-2">
           <History className="size-4" />
@@ -170,7 +171,7 @@ export function MissionDesk({
           )}
         </p>
         <h2 className="mt-3 text-3xl font-semibold tracking-tight text-foreground">
-          {success?.label ?? mission.fact}
+          {success?.label ?? statusText(mission.fact)}
         </h2>
         {success && (
           <p>
@@ -229,8 +230,8 @@ export function MissionDesk({
                 <Icon className="size-4" />
               </span>
               <div>
-                <strong>{m.pane?.agent || m.slug}</strong>
-                <p>{m.note || m.fact}</p>
+                <strong>{m.pane?.agent || missionTitle(m.slug)}</strong>
+                <p>{m.note || statusText(m.fact)}</p>
                 {m.work?.dependencies.map((dep) => (
                   <p key={dep.kind + ':' + dep.target}>
                     {waitingFor(mission, dep)} · {dep.reason} · {dateLabel(dep.since, at)}

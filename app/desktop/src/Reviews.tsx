@@ -1,3 +1,4 @@
+import { PullTitle } from './Titles';
 import { Fragment, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { Disclosure } from '#components/disclosure';
@@ -143,7 +144,7 @@ function Review({ item, at }: { item: ReturnType<typeof assess>; at: string }) {
       summary={
         <>
           <span className="flex flex-wrap items-baseline justify-between gap-x-5">
-            <strong>{title ?? group.pull}</strong>
+            <PullTitle text={title ?? group.pull} />
             {latest && <time>{dateLabel(latest.at!, at)}</time>}
           </span>
           <span className={sentence}>

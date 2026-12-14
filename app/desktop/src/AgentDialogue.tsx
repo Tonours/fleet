@@ -1,3 +1,4 @@
+import { missionTitle } from './Titles';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ArrowLeft, Send, PanelLeft, Clock3 } from 'lucide-react';
 import { Button, firstClick } from '#components/ui/button';
@@ -96,7 +97,7 @@ export function AgentArchive({ scope, select }: { scope: Scope; select: (contact
             size="row"
             onClick={() => select({ target: { root, thread, generation }, name, mission: label })}
           >
-            {name} · {label} · {dateLabel(sent, scope.board.at)}
+            {missionTitle(name)} · {missionTitle(label)} · {dateLabel(sent, scope.board.at)}
           </Button>
         );
       })}
@@ -421,7 +422,7 @@ export function AgentDialogue({ scope, contact, active, offsets, agents, back, w
         <h1 className="my-4">Flotte</h1>
         {board.desktop.missions.map((m) => (
           <div key={m.id} className="mb-4">
-            <h2 className="mb-1">{m.name}</h2>
+            <h2 className="mb-1">{missionTitle(m.name)}</h2>
             {m.members
               .filter((a) => a.generation && m.root)
               .map((a) => (
@@ -435,7 +436,7 @@ export function AgentDialogue({ scope, contact, active, offsets, agents, back, w
                   }
                   onClick={() => writeAgent(m, a)}
                 >
-                  <span>{a.pane?.agent || a.slug}</span>
+                  <span>{a.pane?.agent || missionTitle(a.slug)}</span>
                   <strong>{a.work?.correction || a.work?.nextStep || a.note}</strong>
                 </Button>
               ))}
@@ -459,9 +460,9 @@ export function AgentDialogue({ scope, contact, active, offsets, agents, back, w
           >
             <PanelLeft className="size-4" />
           </Button>
-          <p>{contact.mission} · Fil privé</p>
+          <p>{missionTitle(contact.mission)} · Fil privé</p>
         </div>
-        <h2 className="my-3 text-2xl">{name}</h2>
+        <h2 className="my-3 text-2xl">{missionTitle(name)}</h2>
         {worker?.note && <p className="mb-4">{worker.note}</p>}
         <div
           ref={list}
@@ -576,7 +577,7 @@ export function AgentDialogue({ scope, contact, active, offsets, agents, back, w
       </section>
       <aside aria-label="Mission de l’agent" className="border-border px-6 py-7 min-[64rem]:border-l">
         <p>Mission</p>
-        <h2 className="mt-2 text-xl">{mission?.name ?? contact.mission}</h2>
+        <h2 className="mt-2 text-xl">{missionTitle(mission?.name ?? contact.mission)}</h2>
         {worker?.work?.dependencies.map((dep) => (
           <div key={dep.kind + dep.target} className="mt-5">
             <h3>{mission && waitingFor(mission, dep)}</h3>
@@ -610,7 +611,7 @@ export function AgentDialogue({ scope, contact, active, offsets, agents, back, w
               .filter((m) => m.id !== target.thread && m.generation)
               .map((m) => (
                 <Button key={m.id} variant="link" onClick={() => writeAgent(mission, m)}>
-                  {m.pane?.agent || m.slug}
+                  {m.pane?.agent || missionTitle(m.slug)}
                 </Button>
               ))}
           </div>

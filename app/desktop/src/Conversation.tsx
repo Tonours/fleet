@@ -1,3 +1,4 @@
+import { missionTitle } from './Titles';
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { Disclosure } from '#components/disclosure';
 import { StatusLabel } from '#components/status-label';
@@ -63,7 +64,7 @@ function WatchLine({
   return (
     <article className="mb-4">
       <div className="flex flex-wrap items-baseline justify-between gap-x-5 gap-y-1">
-        <h3>{item.label}</h3>
+        <h3>{missionTitle(item.label)}</h3>
         <AlertDialog
           trigger={
             <Button variant="outline" disabled={busy}>
@@ -563,7 +564,7 @@ export function Conversation({
               {!page.index.length && <p>Aucune conversation de mission.</p>}
               {page.index.map((item) => (
                 <Button key={item.id} variant="ghost" size="row" onClick={() => history(item.id, item.label)}>
-                  {item.label}
+                  {missionTitle(item.label)}
                 </Button>
               ))}
               {offset > 0 && (

@@ -1,3 +1,4 @@
+import { QuestionHeading } from './Titles';
 import { OptionPreview, previewHeight, useOptionImages } from './OptionPreview';
 import { compareQuestions, dateLabel } from './board';
 import { Check, Clock3, CornerDownRight, MessageCircle } from 'lucide-react';
@@ -28,14 +29,6 @@ import {
 } from './decisions';
 import type { Scope } from './desktop';
 
-export function questionTitle(text: string) {
-  return text.length > 180
-    ? 'mt-3 mb-4 text-xl/7 min-[64rem]:text-2xl/8 font-semibold whitespace-pre-wrap'
-    : decisionTitle;
-}
-
-export const decisionTitle =
-  'mt-3 mb-4 text-[clamp(1.625rem,2.1vw,2.5625rem)] leading-[1.18] font-semibold tracking-[-0.035em] text-balance';
 const title = 'm-0 text-base/6 font-semibold @max-[20rem]:text-sm/5 whitespace-pre-wrap text-foreground';
 const note = 'm-0 text-[0.8125rem]/5 whitespace-pre-wrap text-muted-foreground';
 const card = 'grid gap-1 rounded-md border border-border px-3 py-2.5';
@@ -109,7 +102,7 @@ function Question({
           <p className={note}>
             {q.project} · {q.asker}
           </p>
-          <h1 className={title}>{q.text}</h1>
+          <QuestionHeading text={q.text} compact />
         </div>
       )}
       {desk && advice && (
@@ -676,9 +669,7 @@ export function Decision({
     return (
       <div data-part="inline-decision" aria-busy={busy}>
         <DecisionTiming deadline={current ? view?.deadline : undefined} at={scope.board.at} />
-        <h1 ref={inlineHeading} tabIndex={-1} className={questionTitle(current?.text ?? inline)}>
-          {current?.text ?? inline}
-        </h1>
+        <QuestionHeading heading={inlineHeading} text={current?.text ?? inline} />
         {draft && (problem || scope.disabled) && (
           <StatusLabel as="p" tone="warning" role="status">
             {problem || 'Hors connexion · Envoi suspendu'}

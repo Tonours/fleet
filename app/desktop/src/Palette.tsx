@@ -1,3 +1,4 @@
+import { missionTitle, pullHeading, questionLabel } from './Titles';
 import { Command } from 'cmdk';
 import { useRef, useState } from 'react';
 import { Dialog } from '#components/ui/dialog';
@@ -35,14 +36,15 @@ function list(board: Reading, loaded: Loaded[]): [string, Entry[]][] {
   const d = board.desktop;
   const pull = (space: 'personal' | 'reviews', pr: Loaded): Entry => {
     const target = pullKey(space, pr);
+    const {subject, context} = pullHeading(pr.title ?? "");
     const at = pr.repo + ' #' + pr.number;
     return {
       id: target,
       space,
       target,
-      name: pr.title ?? at,
-      detail: (pr.title ? at + ' · ' : '') + spaces[space],
-      also: pr.repo + '#' + pr.number,
+      name: subject || at,
+      detail: [context, pr.title && at, spaces[space]].filter(Boolean).join(' · '),
+      also: [pr.repo + '#' + pr.number, pr.title].join(' '),
     };
   };
   return [
@@ -56,7 +58,8 @@ function list(board: Reading, loaded: Loaded[]): [string, Entry[]][] {
           space: 'feed',
           target: 'question:' + q.id,
           question: q,
-          name: q.text,
+          name: questionLabel(q.text),
+          also: q.text,
           detail: q.project ?? q.asker,
         })),
     ],
@@ -66,8 +69,8 @@ function list(board: Reading, loaded: Loaded[]): [string, Entry[]][] {
         id: 'mission:' + m.id,
         space: 'fleet',
         target: 'mission:' + m.id,
-        name: m.name,
-        also: [m.fact, ...m.members.map((x) => x.project)].join(' '),
+        name: missionTitle(m.name),
+        also: [m.name, m.fact, ...m.members.map((x) => x.project)].join(' '),
       })),
     ],
     [
@@ -83,13 +86,13 @@ function list(board: Reading, loaded: Loaded[]): [string, Entry[]][] {
         ...d.missions.flatMap((m) =>
           m.members.map((x): Entry => {
             const target = 'member:' + x.id;
-            const name = x.pane?.agent || x.slug;
+            const name = x.pane?.agent || missionTitle(x.slug);
             return {
               id: target,
               space: 'fleet',
               target,
               name,
-              detail: m.name,
+              detail: missionTitle(m.name),
               also: x.slug + ' ' + x.project,
             };
           }),

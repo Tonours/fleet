@@ -4365,6 +4365,31 @@ fn puts_an_interrupted_working_or_blocked_thread_to_sleep_with_its_resume_wake_i
 
 // it: records a thread's wakes once per key, lists the waking threads, stamps their session and finishes them
 #[test]
+fn inserting_review_wakes_keeps_the_first_head_on_duplicate_delivery() {
+    let dir = temp_dir();
+    let path = db_path(&dir);
+    let storage = open(&path);
+    record(&storage, "t");
+    let mut change = wake(
+        "t:review-commented:r",
+        WakeRuleName::ReviewCommented,
+        "feedback",
+    );
+    for head in ["first", "second"] {
+        change.head = some(head);
+        storage
+            .record_wakes("t", std::slice::from_ref(&change))
+            .unwrap();
+    }
+    let head: String = raw(&path)
+        .query_row("SELECT head FROM wakes WHERE key=?1", [change.key], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    assert_eq!(head, "first");
+}
+
+#[test]
 fn records_a_threads_wakes_once_per_key_lists_the_waking_threads_stamps_their_session_and_finishes_them()
  {
     let dir = temp_dir();
@@ -10615,29 +10640,4 @@ fn record_ask_range_predicate_isolates_colon_prefix_and_preserves_full_sync_and_
             "missing index {expected}"
         );
     }
-}
-
-#[test]
-fn inserting_review_wakes_keeps_the_first_head_on_duplicate_delivery() {
-    let dir = temp_dir();
-    let path = db_path(&dir);
-    let storage = open(&path);
-    record(&storage, "t");
-    let mut change = wake(
-        "t:review-commented:r",
-        WakeRuleName::ReviewCommented,
-        "feedback",
-    );
-    for head in ["first", "second"] {
-        change.head = some(head);
-        storage
-            .record_wakes("t", std::slice::from_ref(&change))
-            .unwrap();
-    }
-    let head: String = raw(&path)
-        .query_row("SELECT head FROM wakes WHERE key=?1", [change.key], |r| {
-            r.get(0)
-        })
-        .unwrap();
-    assert_eq!(head, "first");
 }

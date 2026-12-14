@@ -303,3 +303,81 @@ impl RoutineWatch {
         }
     }
 }
+
+pub(super) type Published = (Option<Routines>, std::sync::Arc<Vec<RoutineRow>>);
+
+/// Own the last successful rows separately from the published read. An
+/// unreadable directory must reset incident timing without losing handoff data.
+pub(super) struct Poller {
+    dir: String,
+    timezone: String,
+    previous: std::sync::Arc<Vec<RoutineRow>>,
+    published: tokio::sync::watch::Sender<Published>,
+}
+
+impl Poller {
+    pub fn new(
+        dir: String,
+        timezone: String,
+        published: tokio::sync::watch::Sender<Published>,
+    ) -> Self {
+        Self {
+            dir,
+            timezone,
+            previous: Default::default(),
+            published,
+        }
+    }
+
+    pub async fn refresh(&mut self) {
+        use crate::sources::routines::{Reading, kernel_birth, launch_agents_dir, read_routines};
+        let dir = self.dir.clone();
+        let timezone = self.timezone.clone();
+        let previous = self.previous.clone();
+        let read = tokio::task::spawn_blocking(move || {
+            read_routines(
+                &Reading {
+                    dir: &dir,
+                    timezone: &timezone,
+                    launch_agents: &launch_agents_dir(),
+                    births: &kernel_birth,
+                },
+                &previous,
+                now_ms(),
+            )
+        })
+        .await
+        .unwrap_or_else(|e| Routines::Failed {
+            dir: self.dir.clone(),
+            error: e.to_string(),
+        });
+        if let Routines::Reading { rows, .. } = &read {
+            std::sync::Arc::make_mut(&mut self.previous).clone_from(rows);
+        }
+        self.published
+            .send_replace((Some(read), self.previous.clone()));
+    }
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn routine_cache_publishes_failures_without_losing_previous_rows() {
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path().join("routines");
+    std::fs::create_dir_all(dir.join("job")).unwrap();
+    std::fs::write(dir.join("job/routine.json"), "invalid").unwrap();
+    let (tx, rx) = tokio::sync::watch::channel(Default::default());
+    let mut poller = Poller::new(dir.to_string_lossy().into(), "UTC".into(), tx);
+    poller.refresh().await;
+    let first = rx.borrow().clone();
+    assert_eq!(poller.previous.len(), 1);
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert_eq!(*rx.borrow(), first);
+    poller.refresh().await;
+    assert!(matches!(&rx.borrow().0, Some(Routines::Failed { .. })));
+    assert_eq!(poller.previous[0].name, "job");
+    assert_eq!(rx.borrow().1[0].name, "job");
+    std::fs::create_dir(&dir).unwrap();
+    poller.refresh().await;
+    assert!(poller.previous.is_empty());
+    assert!(matches!(&rx.borrow().0,Some(Routines::Reading{rows,..}) if rows.is_empty()));
+}

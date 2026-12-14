@@ -163,6 +163,8 @@ pub struct ProcessScanner {
     timer: RefCell<Option<JoinHandle<()>>>,
     worker: RefCell<Option<ScanWorker>>,
     flight: RefCell<Option<ScanFlight>>,
+    waiting_callers: Cell<usize>,
+    discovery_failed: Cell<bool>,
 }
 
 #[derive(Clone, Copy)]
@@ -220,6 +222,8 @@ impl ProcessScanner {
             timer: RefCell::new(None),
             worker: RefCell::new(None),
             flight: RefCell::new(None),
+            waiting_callers: Cell::new(0),
+            discovery_failed: Cell::new(false),
         })
     }
 
@@ -242,7 +246,11 @@ impl ProcessScanner {
                     let Some(scanner) = weak.upgrade() else {
                         break;
                     };
-                    let _ = scanner.refresh(None).await;
+                    // An overdue tick must not start another scan before
+                    // callers woken by the previous publication can resume.
+                    if scanner.waiting_callers.get() == 0 {
+                        let _ = scanner.refresh(None).await;
+                    }
                 }
             });
             *self.timer.borrow_mut() = Some(handle);
@@ -320,6 +328,9 @@ impl ProcessScanner {
             result,
         };
         *flight = Some(request.clone());
+        // Fail closed on cancellation or unwind as well as native errors.
+        // Only a published full scan restores discovery for active trackers.
+        self.discovery_failed.set(true);
 
         // The read and completion belong to the scanner, so one dropped
         // socket request cannot cause a duplicate in-flight read.
@@ -327,11 +338,10 @@ impl ProcessScanner {
         let admitted = request.admitted;
         let started = request.started;
         tokio::task::spawn_local(async move {
-            let result = flight
-                .0
-                .read()
-                .await
-                .map(|snapshot| flight.0.apply(admitted, started, &snapshot));
+            let result = flight.0.read().await.map(|snapshot| {
+                flight.0.apply(admitted, started, &snapshot);
+                flight.0.discovery_failed.set(false);
+            });
             drop(flight);
             send.send_replace(Some(result));
         });
@@ -359,6 +369,64 @@ impl ProcessScanner {
                 return result;
             }
         }
+    }
+
+    /// Publish any older evidence before walking the caller's current
+    /// ancestry. A parent seen by the worker may already have exited.
+    pub(crate) async fn join_pending(&self) -> ScanResult {
+        let Some(mut flight) = self.flight.borrow().clone() else {
+            return self.check_discovery();
+        };
+        struct Waiting<'a>(&'a Cell<usize>);
+        impl Drop for Waiting<'_> {
+            fn drop(&mut self) {
+                self.0.set(self.0.get() - 1);
+            }
+        }
+        self.waiting_callers.set(self.waiting_callers.get() + 1);
+        let _waiting = Waiting(&self.waiting_callers);
+        let outcome = flight
+            .result
+            .wait_for(Option::is_some)
+            .await
+            .map_err(|_| NativeError("process scan cancelled".into()))?;
+        outcome.as_ref().expect("completed scan").clone()
+    }
+
+    fn check_discovery(&self) -> ScanResult {
+        if self.discovery_failed.get() && !self.trackers.borrow().is_empty() {
+            return Err(NativeError("process discovery has not recovered".into()));
+        }
+        Ok(())
+    }
+
+    /// Only read the reverse closure of the caller. Missing session leaders
+    /// are significant, but processes outside the closure were never probed.
+    pub fn caller_snapshot(&self, peer: i32) -> Result<Snapshot, NativeError> {
+        if self.flight.borrow().is_some() {
+            return Err(NativeError("caller discovery still pending".into()));
+        }
+        self.check_discovery()?;
+        let mut pending = VecDeque::from([peer]);
+        let mut visited = std::collections::HashSet::new();
+        let mut table = Snapshot::new();
+        while let Some(pid) = pending.pop_front() {
+            if pid <= 1 || !visited.insert(pid) {
+                continue;
+            }
+            if visited.len() > 2 * crate::peer::caller::MAX_ANCESTRY_DEPTH {
+                return Err(NativeError("caller ancestry exceeds scan limit".into()));
+            }
+            if let Some(info) = self.table.process_info(pid) {
+                pending.extend([info.ppid, info.sid]);
+                table.insert(pid, info);
+            }
+        }
+        let index = SnapshotIndex::build(&table);
+        for (_, tracker) in self.trackers.borrow().iter() {
+            tracker.fold(&table, &index, visited.iter().copied());
+        }
+        Ok(table)
     }
 
     fn apply(&self, admitted: u64, started: Instant, snapshot: &Snapshot) {
@@ -519,6 +587,12 @@ impl Tracker {
             .is_some_and(|tracked| tracked.started_at_ms == started_at_ms)
     }
 
+    pub(crate) fn matches_group(&self, pid: i32, info: &ProcessInfo) -> bool {
+        self.tracked.borrow().get(&pid).is_some_and(|entry| {
+            entry.started_at_ms == info.started_at_ms && entry.pgid == info.pgid
+        })
+    }
+
     /// Fold `snapshot` (the process table when `None`) into the tracked set.
     pub fn scan(&self, snapshot: Option<&Snapshot>) {
         let started = Instant::now();
@@ -544,11 +618,15 @@ impl Tracker {
             return;
         }
         self.last_scan.set(Some(started));
+        let pids: Vec<_> = self.tracked.borrow().keys().copied().collect();
+        self.fold(table, index, pids);
+    }
+
+    fn fold(&self, table: &Snapshot, index: &SnapshotIndex, pids: impl IntoIterator<Item = i32>) {
         let mut tracked = self.tracked.borrow_mut();
         let mut leaders: HashMap<i32, f64> = HashMap::new();
         let mut parent_queue: VecDeque<(i32, f64)> = VecDeque::new();
         let mut leader_queue: VecDeque<(i32, f64)> = VecDeque::new();
-        let pids: Vec<i32> = tracked.keys().copied().collect();
         for pid in pids {
             let Some(entry) = tracked.get(&pid).copied() else {
                 continue;

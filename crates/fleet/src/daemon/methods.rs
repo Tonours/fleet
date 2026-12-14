@@ -36,6 +36,7 @@ pub(super) struct MethodDeps<'a> {
     pub asks: Rc<super::asks::Asks>,
     pub automations_slot: Rc<Slot<super::automations::Automations>>,
     pub board_deps: Rc<BoardDeps>,
+    pub routine_detail: tokio::sync::watch::Receiver<super::routines::Published>,
     pub config: &'a FleetConfig,
     pub config_slot: Rc<Slot<super::config_files::ConfigFiles>>,
     pub core: Rc<Core>,
@@ -157,6 +158,7 @@ pub(super) fn socket_methods(deps: MethodDeps<'_>) -> Methods {
         asks,
         automations_slot,
         board_deps,
+        routine_detail,
         config,
         config_slot,
         core,
@@ -408,9 +410,14 @@ pub(super) fn socket_methods(deps: MethodDeps<'_>) -> Methods {
         let dir = config.sources.routines.clone();
         methods.insert(
             "schedule-list".into(),
-            sync_method(Access::Any, move |params, ctx| {
-                super::exchange::owner_or_session(&deps.storage, &(ctx.caller)(), "schedule-list")?;
-                super::schedules::page(&deps, dir.as_deref(), params.as_ref())
+            async_method(Access::Any, move |params, ctx| {
+                let deps = Rc::clone(&deps);
+                let dir = dir.clone();
+                let caller = (ctx.caller)();
+                async move {
+                    super::exchange::owner_or_session(&deps.storage, &caller, "schedule-list")?;
+                    super::schedules::page(&deps, dir.as_deref(), params.as_ref()).await
+                }
             }),
         );
     }
@@ -422,11 +429,14 @@ pub(super) fn socket_methods(deps: MethodDeps<'_>) -> Methods {
             "schedule-show".into(),
             async_method(Access::Owner, move |params, ctx| {
                 let deps = Rc::clone(&deps);
+                let previous = routine_detail.borrow().1.clone();
                 let files = slot.get();
                 let dir = dir.clone();
                 let caller = (ctx.caller)();
                 async move {
-                    let mut detail = super::schedules::show(&deps, params.as_ref())?;
+                    let mut detail =
+                        super::schedules::show_with_previous(&deps, params.as_ref(), previous)
+                            .await?;
                     let task = &detail["task"];
                     let id = task["id"]
                         .as_str()
@@ -435,12 +445,19 @@ pub(super) fn socket_methods(deps: MethodDeps<'_>) -> Methods {
                     let editor = if !matches!(caller, Caller::Owner) {
                         Err(CallError::refused("Only the owner can edit this schedule."))
                     } else if external {
-                        match super::schedules::producer_for(
-                            dir.as_deref(),
-                            id,
-                            &deps.fleet.timezone,
-                            Path::new(&homedir()),
-                        ) {
+                        let timezone = deps.fleet.timezone.clone();
+                        let name = id.to_owned();
+                        let producer = tokio::task::spawn_blocking(move || {
+                            super::schedules::producer_for(
+                                dir.as_deref(),
+                                &name,
+                                &timezone,
+                                Path::new(&homedir()),
+                            )
+                        })
+                        .await
+                        .map_err(|e| CallError::other(e.to_string()))?;
+                        match producer {
                             Ok(producer) => producer.invoke(None).await,
                             Err(error) => Err(error),
                         }
@@ -901,12 +918,16 @@ pub(super) fn socket_methods(deps: MethodDeps<'_>) -> Methods {
                     {
                         let (id, rev, changes) =
                             super::schedules::producer::edit_args(params.as_ref())?;
-                        let producer = super::schedules::producer_for(
-                            dir.as_deref(),
-                            &id,
-                            &timezone,
-                            Path::new(&homedir()),
-                        )?;
+                        let producer = tokio::task::spawn_blocking(move || {
+                            super::schedules::producer_for(
+                                dir.as_deref(),
+                                &id,
+                                &timezone,
+                                Path::new(&homedir()),
+                            )
+                        })
+                        .await
+                        .map_err(|e| CallError::other(e.to_string()))??;
                         return producer.invoke(Some((rev, changes))).await;
                     }
                     files

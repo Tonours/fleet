@@ -724,7 +724,12 @@ pub(crate) fn valid_name(name: &str) -> bool {
 }
 
 /// An explicit selection can inspect a registration outside the periodic board's first page.
-pub(crate) fn selected(reading: &Reading, name: &str, now: i64) -> Result<RoutineRow, String> {
+pub(crate) fn selected(
+    reading: &Reading,
+    name: &str,
+    previous: &[RoutineRow],
+    now: i64,
+) -> Result<RoutineRow, String> {
     use std::io::Read;
     use std::os::unix::fs::OpenOptionsExt;
     if !valid_name(name) {
@@ -750,7 +755,7 @@ pub(crate) fn selected(reading: &Reading, name: &str, now: i64) -> Result<Routin
         String::from_utf8(bytes).map_err(std::io::Error::other)
     })()
     .map_err(|err| format!("Cannot read registered routine {name}: {err}"))?;
-    Ok(row_of(reading, root, name, &source, &[], now))
+    Ok(row_of(reading, root, name, &source, previous, now))
 }
 
 /// Read the routines folder at time `now` (ms since the epoch). `previous` is

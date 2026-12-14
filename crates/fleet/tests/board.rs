@@ -4581,7 +4581,7 @@ fn scheduled_tasks_show_only_the_selected_history_and_keep_fleet_rows_when_routi
     assert_eq!(snapshot["routines"]["error"], "source offline");
     let app = board_json(&snap(&snapshot), None).unwrap();
     assert_eq!(app["scheduledTasks"], snapshot["scheduledTasks"]);
-    let agent = show(&board, Some(&json!({"id":"agent:alpha:brief"}))).unwrap();
+    let agent = run(show(&board, Some(&json!({"id":"agent:alpha:brief"})))).unwrap();
     assert_eq!(agent["task"]["state"], "admitted");
     assert_eq!(agent["task"]["next"], "2026-10-19T06:15:00.000Z");
     assert!(
@@ -4602,17 +4602,17 @@ fn scheduled_tasks_show_only_the_selected_history_and_keep_fleet_rows_when_routi
         "a reused pane's lifetime is not the tick's duration"
     );
     assert_eq!(agent["history"]["partial"], true);
-    let sibling = show(&board, Some(&json!({"id":"agent:beta:brief"}))).unwrap();
+    let sibling = run(show(&board, Some(&json!({"id":"agent:beta:brief"})))).unwrap();
     assert_eq!(sibling["history"]["runs"], json!([]));
     assert_eq!(sibling["task"]["state"], "never");
-    let recap = show(&board, Some(&json!({"id":"recap:prs"}))).unwrap();
+    let recap = run(show(&board, Some(&json!({"id":"recap:prs"})))).unwrap();
     assert_eq!(recap["task"]["next"], "2026-10-19T07:00:00.000Z");
     assert_eq!(recap["history"]["runs"][0]["state"], "generated");
     storage.set_paused(true).unwrap();
-    let paused = show(&board, Some(&json!({"id":"agent:alpha:brief"}))).unwrap();
+    let paused = run(show(&board, Some(&json!({"id":"agent:alpha:brief"})))).unwrap();
     assert_eq!(paused["task"]["state"], "paused");
     assert!(paused["task"]["next"].is_null());
-    assert!(show(&board, Some(&json!({"id":"routine:../bogus"}))).is_err());
+    assert!(run(show(&board, Some(&json!({"id":"routine:../bogus"})))).is_err());
 }
 
 #[test]

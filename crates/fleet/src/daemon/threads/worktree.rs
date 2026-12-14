@@ -274,12 +274,10 @@ fn is_object_id(oid: &str) -> bool {
     matches!(oid.len(), 40 | 64) && oid.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
-static CACHE_TRASH: std::sync::Mutex<()> = std::sync::Mutex::new(());
+static CACHE_TRASH: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
-fn trash_lock() -> std::sync::MutexGuard<'static, ()> {
-    CACHE_TRASH
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
+fn trash_lock() -> tokio::sync::MutexGuard<'static, ()> {
+    CACHE_TRASH.blocking_lock()
 }
 
 fn sweep_cache_trash(path: &Path) -> std::io::Result<()> {
@@ -336,8 +334,7 @@ fn sweep_cache_trash(path: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
-fn detach_cache(root: &Path, trash: &Path, cache: &Cache) -> std::io::Result<()> {
-    let _sweeping = trash_lock();
+fn cache_receipt(trash: &Path, cache: &Cache) -> std::io::Result<PathBuf> {
     let id = ulid(now_ms()).to_ascii_lowercase();
     let mark = trash.join(format!("{id}.owned"));
     let mut proof = fs::OpenOptions::new()
@@ -354,7 +351,7 @@ fn detach_cache(root: &Path, trash: &Path, cache: &Cache) -> std::io::Result<()>
             .ok_or_else(|| Error::other("cache trash has no parent"))?,
     )?
     .sync_all()?;
-    fs::rename(root.join(&cache.path), trash.join(id))
+    Ok(trash.join(id))
 }
 
 impl Threads {
@@ -390,24 +387,36 @@ impl Threads {
             }
             let stage = open_dir(&stage_path.to_string_lossy())
                 .map_err(|_| "cannot open environment staging directory")?;
-            let mut failed = false;
-            for name in policy
-                .env_files
-                .iter()
-                .filter(|name| source.contains(*name) && target.contains(*name))
-            {
-                match env_bytes(&repo_root, name) {
-                    Ok(bytes) => failed |= publish_env(&stage, &worktree, name, &bytes).is_err(),
-                    Err(error) if error.kind() == ErrorKind::NotFound => {}
-                    Err(_) => failed = true,
+            let files = policy.env_files.clone();
+            let repo = repo.to_owned();
+            let dir = thread.dir.clone();
+            tokio::task::spawn_blocking(move || {
+                if !same_directory(&repo, &repo_root) || !same_directory(&dir, &worktree) {
+                    let _ = fs::remove_dir(stage_path);
+                    return Err("environment directory moved".into());
                 }
-            }
-            let _ = fs::remove_dir(stage_path);
-            if failed {
-                Err("cannot safely prepare all environment files".into())
-            } else {
-                Ok(())
-            }
+                let mut failed = false;
+                for name in files
+                    .iter()
+                    .filter(|name| source.contains(*name) && target.contains(*name))
+                {
+                    match env_bytes(&repo_root, name) {
+                        Ok(bytes) => {
+                            failed |= publish_env(&stage, &worktree, name, &bytes).is_err()
+                        }
+                        Err(error) if error.kind() == ErrorKind::NotFound => {}
+                        Err(_) => failed = true,
+                    }
+                }
+                let _ = fs::remove_dir(stage_path);
+                if failed {
+                    Err("cannot safely prepare all environment files".into())
+                } else {
+                    Ok(())
+                }
+            })
+            .await
+            .map_err(|e| e.to_string())?
         }
         .await;
         if result.is_err() {
@@ -724,22 +733,26 @@ impl Threads {
         {
             return Ok(());
         }
-        if self.halted()
-            || self.storage.paused()?
-            || !self.storage.thread(&thread.id)?.is_some_and(|current| {
-                current.state == ThreadState::Sleeping
-                    && current.dir == thread.dir
-                    && current.handover_from.is_none()
-            })
-            || self
-                .storage
-                .thread_sessions(&thread.id)?
-                .iter()
-                .any(|session| session.ended_at.is_none() || self.panes.has_survivors(&session.id))
-            || !self.storage.pending_wakes(&thread.id)?.is_empty()
-            || self.storage.waiting_handover(&thread.id)?.is_some()
-            || jobs.busy_in(&thread.id, &canonical)
-        {
+        let busy = || -> CallResult<bool> {
+            Ok(self.halted()
+                || self.storage.paused()?
+                || !self.storage.thread(&thread.id)?.is_some_and(|current| {
+                    current.state == ThreadState::Sleeping
+                        && current.dir == thread.dir
+                        && current.handover_from.is_none()
+                })
+                || self
+                    .storage
+                    .thread_sessions(&thread.id)?
+                    .iter()
+                    .any(|session| {
+                        session.ended_at.is_none() || self.panes.has_survivors(&session.id)
+                    })
+                || !self.storage.pending_wakes(&thread.id)?.is_empty()
+                || self.storage.waiting_handover(&thread.id)?.is_some()
+                || jobs.busy_in(&thread.id, &canonical))
+        };
+        if busy()? {
             return Ok(());
         }
         let path = trash_path(&thread.dir);
@@ -750,18 +763,57 @@ impl Threads {
             ));
             return Ok(());
         }
-        if jobs.mark_cache_purged(&thread.id).is_err() {
+        let Ok(trash_dir) = open_dir(&path.to_string_lossy()) else {
+            return Ok(());
+        };
+        let Ok(mut marker) = jobs.mark_cache_purged(&thread.id).await else {
             self.log(&format!(
                 "thread {}: could not record that setup is required",
                 thread.id
             ));
             return Ok(());
-        }
-        for cache in caches.into_iter().filter(|cache| cache.still_at(root)) {
-            if detach_cache(root, &path, &cache).is_err() {
-                self.log(&format!("thread {}: could not detach a cache", thread.id));
+        };
+        // A sweep must not discard a receipt between fsync and rename.
+        // Transfer the guard back to the daemon to recheck live state with
+        // no suspension between that check and the directory moves.
+        let trash = path.clone();
+        let prepared = tokio::task::spawn_blocking(move || {
+            let guard = trash_lock();
+            let targets = caches
+                .into_iter()
+                .map(|cache| {
+                    let target = cache_receipt(&trash, &cache)?;
+                    Ok::<_, Error>((cache, target))
+                })
+                .collect::<Vec<_>>();
+            (guard, targets)
+        })
+        .await
+        .map_err(|e| CallError::other(e.to_string()))?;
+        let (guard, targets) = prepared;
+        if !busy()?
+            && same_directory(&path.to_string_lossy(), &trash_dir)
+            && safe_dir(&path)
+            && jobs.needs_cache_setup(&thread.id)
+            && fs::canonicalize(root).is_ok_and(|p| p == canonical)
+            && !contains_mount(&canonical)
+        {
+            for target in targets {
+                if target
+                    .and_then(|(cache, dest)| {
+                        if cache.still_at(root) {
+                            fs::rename(root.join(cache.path), dest)?;
+                            marker.keep();
+                        }
+                        Ok(())
+                    })
+                    .is_err()
+                {
+                    self.log(&format!("thread {}: could not detach a cache", thread.id));
+                }
             }
         }
+        drop(guard);
         self.delete_cache_trash(path);
         Ok(())
     }
@@ -804,6 +856,28 @@ mod tests {
         assert!(Cache::new(temp.path(), "packages/app/node_modules").is_some());
     }
 
+    #[tokio::test(flavor = "current_thread")]
+    async fn the_blocking_receipt_holds_the_trash_lock_until_the_daemon_renames() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let trash = root.join("trash");
+        fs::create_dir(&trash).unwrap();
+        fs::create_dir(root.join("target")).unwrap();
+        let cache = Cache::new(root, "target").unwrap();
+        let (guard, dest) = tokio::task::spawn_blocking(move || {
+            let guard = trash_lock();
+            (guard, cache_receipt(&trash, &cache).unwrap())
+        })
+        .await
+        .unwrap();
+        assert!(CACHE_TRASH.try_lock().is_err());
+        assert!(dest.with_extension("owned").exists());
+        assert!(!dest.exists());
+        fs::rename(root.join("target"), &dest).unwrap();
+        drop(guard);
+        assert!(dest.is_dir());
+    }
+
     #[test]
     fn recovered_cache_trash_only_deletes_the_original_detached_entry() {
         let temp = tempfile::tempdir().unwrap();
@@ -815,9 +889,17 @@ mod tests {
         let trash = temp.path().join("worktree.fleet-cache-trash");
         fs::DirBuilder::new().mode(0o700).create(&trash).unwrap();
         let cache = Cache::new(&root, "target").unwrap();
-        detach_cache(&root, &trash, &cache).unwrap();
+        fs::rename(
+            root.join(&cache.path),
+            cache_receipt(&trash, &cache).unwrap(),
+        )
+        .unwrap();
         let swapped = Cache::new(&root, "node_modules").unwrap();
-        detach_cache(&root, &trash, &swapped).unwrap();
+        fs::rename(
+            root.join(&swapped.path),
+            cache_receipt(&trash, &swapped).unwrap(),
+        )
+        .unwrap();
         let original = fs::read_dir(&trash)
             .unwrap()
             .flatten()

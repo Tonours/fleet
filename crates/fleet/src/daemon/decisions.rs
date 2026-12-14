@@ -246,32 +246,23 @@ pub fn register(db: &Storage, caller: &Caller, input: Option<Value>) -> CallResu
 
 // The revision includes the facts, not the clock-dependent urgency band.
 fn waiting_on<'a>(
-    db: &Storage,
+    sources: &BTreeMap<String, crate::storage::db::board_rows::QuestionInfo>,
     members: impl Iterator<Item = &'a str>,
     watches: &[crate::storage::db::DesktopWatch],
-) -> Result<(Vec<String>, Option<i64>), StorageError> {
+) -> (Vec<String>, Option<i64>) {
     let mut waiting = Vec::new();
     let mut deadline = None;
     for member in members {
-        if let Some(record) = db.question(member)?
-            && let Some(t) = source(&record)
-            && let Some(thread) = db.thread(t)?
-            && thread.state == ThreadState::Blocked
+        if let Some(info) = sources.get(member)
+            && let Some(t) = info.blocked.as_deref()
         {
             if !waiting.iter().any(|id| id == t) {
                 waiting.push(t.to_owned());
             }
-            let mission = if db.has_open_coordinator(&thread)? {
-                thread.parent
-            } else {
-                None
-            };
-            // A later member can have an earlier deadline. Never send the
-            // private watch text, only the time backed by source and action.
             deadline = watches
                 .iter()
                 .filter(|w| {
-                    (w.thread == t || mission.as_deref() == Some(w.thread.as_str()))
+                    (w.thread == t || info.coordinator.as_deref() == Some(w.thread.as_str()))
                         && w.state == "active"
                         && w.source.is_some()
                         && w.action.is_some()
@@ -281,16 +272,63 @@ fn waiting_on<'a>(
                 .min();
         }
     }
-    Ok((waiting, deadline))
+    (waiting, deadline)
 }
 
 /// Collapse before paging, keeping ordinary questions in the same queue.
 pub fn index(db: &Storage, at: i64) -> Result<Value, StorageError> {
-    let watches = db.desktop_watches()?;
+    Ok(question_views(db, Some(at), 0)?.1)
+}
+
+/// Topics use individual questions even when the desktop queue collapses a group.
+pub(super) fn question_views(
+    db: &Storage,
+    at: Option<i64>,
+    take: usize,
+) -> Result<(Value, Value), StorageError> {
+    let mut questions = db.escalated_questions()?;
+    let total = questions.len();
+    if at.is_none() {
+        questions.truncate(take);
+    }
+    let mut ids: Vec<_> = questions.iter().map(|q| q.id.as_str()).collect();
+    let groups = db.memberships(&ids)?;
+    if at.is_some() {
+        ids.extend(
+            groups
+                .values()
+                .filter(|g| g.active)
+                .flat_map(|g| g.definition.members.iter().map(|m| m.id.as_str())),
+        );
+    }
+    let sources = db.question_info(&ids)?;
+    let watches = if at.is_some() {
+        db.desktop_watches()?
+    } else {
+        vec![]
+    };
+    let mut topics = Vec::new();
     let mut rows = Vec::new();
     let mut added = HashSet::new();
-    for q in db.escalated_questions()? {
-        let group = db.membership(&q.id)?.filter(|g| g.active);
+    for q in &questions {
+        let group = groups.get(&q.id).filter(|g| g.active);
+        let info = sources.get(&q.id);
+        let asker = match &q.from {
+            QuestionFrom::Agent(name) => name.clone(),
+            QuestionFrom::Thread(id) => info
+                .and_then(|s| s.label.clone())
+                .unwrap_or_else(|| id.clone()),
+        };
+        let mut item = super::board::question_fields(q, asker, group.is_some());
+        if topics.len() < take {
+            if at.is_none() {
+                topics.push(item);
+                continue;
+            }
+            topics.push(json!({"id":q.id,"from":q.from,"text":item["text"],"asker":item["asker"],
+                "options":[],"status":q.status,"createdAt":q.created_at,"escalatedAt":q.escalated_at}));
+        }
+        let Some(at) = at else { continue };
         let id = group.as_ref().map_or(&q.id, |g| &g.id);
         if !added.insert(id.clone()) {
             continue;
@@ -304,7 +342,8 @@ pub fn index(db: &Storage, at: i64) -> Result<Value, StorageError> {
                 .collect::<Vec<_>>(),
             None => vec![q.id.clone()],
         };
-        let (waiting, deadline) = waiting_on(db, members.iter().map(String::as_str), &watches)?;
+        let (waiting, deadline) =
+            waiting_on(&sources, members.iter().map(String::as_str), &watches);
         let (priority, reason) = if deadline.is_some_and(|due| due <= at.saturating_add(3_600_000))
         {
             (0, "deadline")
@@ -313,9 +352,8 @@ pub fn index(db: &Storage, at: i64) -> Result<Value, StorageError> {
         } else {
             (2, "escalated")
         };
-        let mut item = super::board::question_json(db, &q)?;
         item["members"] = json!(members);
-        item["actionable"] = json!(eligible(db, &q)?.is_some());
+        item["actionable"] = json!(info.is_some_and(|s| s.actionable));
         item["priority"] = json!(priority);
         item["priorityReason"] = json!(reason);
         item["deadline"] = json!(deadline);
@@ -330,7 +368,11 @@ pub fn index(db: &Storage, at: i64) -> Result<Value, StorageError> {
     }
     rows.sort_by(|a, b| a.0.cmp(&b.0));
     let more = rows.len().saturating_sub(100);
-    Ok(json!({"items":rows.into_iter().take(100).map(|(_,q)|q).collect::<Vec<_>>(),"more":more}))
+    let omitted = total - topics.len();
+    Ok((
+        json!({"items":topics,"more":omitted}),
+        json!({"items":rows.into_iter().take(100).map(|(_,q)|q).collect::<Vec<_>>(),"more":more}),
+    ))
 }
 
 mod submission;

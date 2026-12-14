@@ -18,6 +18,7 @@ mod ci_recovery;
 pub(crate) mod work_results;
 pub use ci_recovery::{CiChecks, CiIncident, CiResults};
 mod specialist_pr;
+pub(crate) use specialist_pr::FollowupRead;
 pub use specialist_pr::{Checkout, Followup, SpecialistStart};
 mod attention;
 pub use attention::DesktopWatch;
@@ -238,6 +239,7 @@ macro_rules! string_enum {
 }
 
 mod asks;
+pub(crate) mod board_rows;
 mod events;
 mod migrations;
 mod proposals;
@@ -2649,6 +2651,39 @@ impl Storage {
     }
 
     /// `guarded(what, body)` over the live connection.
+    // SQLite accepts a function pointer for its busy callback. The main
+    // connection lives on this thread. The worker alone owns the strong token,
+    // so cancellation or panic cannot strand a writer waiting for the runtime.
+    pub(crate) fn prune_wait(
+        &self,
+        worker: Option<std::sync::Weak<()>>,
+    ) -> Result<(), StorageError> {
+        thread_local! {
+            static LAST_PRUNE: std::cell::Cell<i32> = const { std::cell::Cell::new(0) };
+            static WORKER: RefCell<std::sync::Weak<()>> = const { RefCell::new(std::sync::Weak::new()) };
+        }
+        fn wait(attempt: i32) -> bool {
+            // Leave a full busy timeout for the next writer after prune commits.
+            if attempt == 0 || WORKER.with(|w| w.borrow().strong_count() != 0) {
+                LAST_PRUNE.set(attempt);
+            }
+            if attempt - LAST_PRUNE.get() >= 400 {
+                return false;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            true
+        }
+        self.with("prune contention", |conn| {
+            if let Some(worker) = worker {
+                WORKER.with(|w| *w.borrow_mut() = worker);
+                conn.busy_handler(Some(wait))?;
+            } else {
+                conn.busy_timeout(std::time::Duration::from_secs(2))?;
+            }
+            Ok(())
+        })
+    }
+
     fn with<T>(
         &self,
         what: &str,

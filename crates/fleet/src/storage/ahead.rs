@@ -254,7 +254,7 @@ impl Storage {
         })
     }
     pub fn record_ahead_process(&self, process: &AheadProcess) -> Result<(), StorageError> {
-        self.with("record shadow process", |conn| { execute(conn,"INSERT OR IGNORE INTO ahead_processes(lease,tag,pid,started,pgid) VALUES (?,?,?,?,?)",params![process.lease,process.tag,process.pid,process.started,process.pgid])?;Ok(()) })
+        self.with("record shadow process", |conn| { execute(conn,"INSERT INTO ahead_processes(lease,tag,pid,started,pgid) VALUES (?,?,?,?,?) ON CONFLICT(lease,pid,started) DO UPDATE SET pgid=excluded.pgid",params![process.lease,process.tag,process.pid,process.started,process.pgid])?;Ok(()) })
     }
     pub fn clear_ahead_processes(&self, lease: &str) -> Result<(), StorageError> {
         self.with("clear shadow process lease", |conn| {

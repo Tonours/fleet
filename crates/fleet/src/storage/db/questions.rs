@@ -286,7 +286,7 @@ impl Storage {
         at: &str,
     ) -> Result<Vec<String>, StorageError> {
         self.with("remind plan questions", |conn| {
-            transaction(conn, false, || {
+            transaction(conn, true, || {
                 let ids: Vec<String> = query_all(
                     conn,
                     "SELECT id FROM questions WHERE status = 'open' AND plan = 1 AND escalated_at IS NOT NULL AND escalated_at <= ? AND reminded_at IS NULL ORDER BY created_at, rowid",

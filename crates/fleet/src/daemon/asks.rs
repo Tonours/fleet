@@ -197,27 +197,31 @@ fn options(value: Option<&Value>) -> CallResult<Vec<QuestionOption>> {
 }
 
 pub fn thread_view(storage: &Storage, thread: &ThreadRecord) -> CallResult<Value> {
-    thread_view_inner(storage, thread, true)
-}
-
-pub(super) fn thread_view_without_relay(
-    storage: &Storage,
-    thread: &ThreadRecord,
-) -> CallResult<Value> {
-    thread_view_inner(storage, thread, false)
-}
-
-fn thread_view_inner(
-    storage: &Storage,
-    thread: &ThreadRecord,
-    include_relay: bool,
-) -> CallResult<Value> {
     let open = match &thread.session_id {
         Some(id) => storage
             .session(id)?
             .is_some_and(|session| session.ended_at.is_none()),
         None => false,
     };
+    let ticket = super::linear::thread_ticket_or_parent(storage, thread)?;
+    let parent = if storage.is_orphan(thread)? {
+        None
+    } else {
+        thread.parent.as_deref()
+    };
+    let mut view = thread_fields(thread, open, parent, ticket.as_ref());
+    if let Some(relay) = storage.relay(&thread.id)? {
+        view["relay"] = super::threads::relay_view(&relay);
+    }
+    Ok(view)
+}
+
+pub(super) fn thread_fields(
+    thread: &ThreadRecord,
+    open: bool,
+    parent: Option<&str>,
+    ticket: Option<&crate::storage::db::TicketRecord>,
+) -> Value {
     let mut view = Map::new();
     view.insert("id".into(), json!(thread.id));
     view.insert("project".into(), json!(thread.project));
@@ -251,14 +255,7 @@ fn thread_view_inner(
     if let Some(reason) = &thread.resolve_reason {
         view.insert("resolveReason".into(), json!(reason));
     }
-    view.insert(
-        "parent".into(),
-        if storage.is_orphan(thread)? {
-            Value::Null
-        } else {
-            json!(thread.parent)
-        },
-    );
+    view.insert("parent".into(), json!(parent));
     view.insert("profile".into(), json!(thread.profile));
     if let Some(until) = &thread.limited_until {
         view.insert("limitedUntil".into(), json!(until));
@@ -267,16 +264,13 @@ fn thread_view_inner(
         view.insert("harness".into(), json!(harness.as_str()));
     }
     view.insert("createdAt".into(), json!(thread.created_at));
-    if include_relay && let Some(relay) = storage.relay(&thread.id)? {
-        view.insert("relay".into(), super::threads::relay_view(&relay));
-    }
-    if let Some(ticket) = super::linear::thread_ticket_or_parent(storage, thread)? {
+    if let Some(ticket) = ticket {
         view.insert(
             "ticket".into(),
             json!({ "identifier": ticket.identifier, "title": ticket.title, "url": crate::board::model::linear_issue_url(&ticket.url) }),
         );
     }
-    Ok(Value::Object(view))
+    Value::Object(view)
 }
 
 pub async fn thread_activity(
@@ -380,14 +374,16 @@ pub(super) fn activity_target(storage: &Storage, id: &str) -> CallResult<Option<
     else {
         return Ok(None);
     };
-    let since = parse_ms(&session.started_at).map_or(f64::NAN, |ms| ms as f64);
-    let marker = thread_marker(&thread.id, &thread.project, &thread.slug, thread.kind);
-    Ok(Some(ActivityTarget {
-        harness: session.harness,
-        dir: thread.dir,
-        since,
-        marker,
-    }))
+    Ok(Some(target_for(&thread, &session)))
+}
+
+pub(super) fn target_for(thread: &ThreadRecord, session: &SessionRecord) -> ActivityTarget {
+    ActivityTarget {
+        harness: session.harness.clone(),
+        dir: thread.dir.clone(),
+        since: parse_ms(&session.started_at).map_or(f64::NAN, |ms| ms as f64),
+        marker: thread_marker(&thread.id, &thread.project, &thread.slug, thread.kind),
+    }
 }
 
 pub(super) fn activity_json(
@@ -2042,11 +2038,15 @@ impl Asks {
         if let Some(thread) = thread_id {
             // Its workers in every project: a project's context lists only its own.
             let mut workers = Vec::new();
-            for child in self.storage.child_threads()? {
-                if child.parent.as_deref() == Some(thread)
-                    && !matches!(child.state, ThreadState::Resolved | ThreadState::Failed)
-                {
-                    workers.push(thread_view(&self.storage, &child)?);
+            if self
+                .storage
+                .thread(thread)?
+                .is_some_and(|t| !matches!(t.state, ThreadState::Resolved | ThreadState::Failed))
+            {
+                for child in self.storage.thread_children(thread)? {
+                    if !matches!(child.state, ThreadState::Resolved | ThreadState::Failed) {
+                        workers.push(thread_view(&self.storage, &child)?);
+                    }
                 }
             }
             view.insert("workers".into(), Value::Array(workers));

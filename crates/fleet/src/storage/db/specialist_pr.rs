@@ -81,6 +81,16 @@ pub(super) fn specialist_assignment(
     )
 }
 
+#[derive(Serialize)]
+pub(crate) struct FollowupRead<'a> {
+    pub repo: &'a str,
+    pub number: i64,
+    pub head: &'a str,
+    pub branch: &'a str,
+    pub red: bool,
+    pub conflict: bool,
+}
+
 impl Storage {
     /// An event assignment survives roster changes. Old installations could
     /// prune the tick row and leave only its id on the event.
@@ -136,54 +146,52 @@ impl Storage {
         conflict: bool,
         checkouts: &[Checkout],
     ) -> Result<Option<(Followup, bool)>, StorageError> {
-        // A conflict is followed up apart from red CI and feedback: the one that
-        // still needs the owner wins, so a handled event never hides the other.
-        let pr = (repo, number, head, branch);
-        let review = self.pr_followup_of(pr, true, red, false, checkouts)?;
-        let conflict = self.pr_followup_of(pr, false, false, conflict, checkouts)?;
-        let rank = |status: Followup| match status {
-            Followup::Missing => 0,
-            Followup::Unknown => 1,
-            Followup::Busy => 2,
-            Followup::Queued => 3,
-            Followup::InTick => 4,
-            Followup::Handled => 5,
-        };
-        Ok(match (review, conflict) {
-            (Some(a), Some(b)) => Some(if rank(b.0) < rank(a.0) { b } else { a }),
-            (a, b) => a.or(b),
-        })
+        Ok(self.specialist_pr_followups(
+            &[FollowupRead {
+                repo,
+                number,
+                head,
+                branch,
+                red,
+                conflict,
+            }],
+            checkouts,
+        )?[0])
     }
 
-    fn pr_followup_of(
+    pub(crate) fn specialist_pr_followups(
         &self,
-        (repo, number, head, branch): (&str, i64, &str, &str),
-        feedback: bool,
-        red: bool,
-        conflict: bool,
+        prs: &[FollowupRead<'_>],
         checkouts: &[Checkout],
-    ) -> Result<Option<(Followup, bool)>, StorageError> {
-        if !(feedback || red || conflict) {
-            return Ok(None);
-        }
-        self.with("read specialist PR follow-up", |conn| {
-            let row = query_one(
-                conn,
-                "SELECT e.*,
-                        EXISTS(SELECT 1 FROM slack_posts p WHERE p.kind='event' AND p.item=e.id AND p.generation='' AND p.closed_at IS NULL) AS posted
-                 FROM owner_events e LEFT JOIN ticks t ON e.tick=t.id AND t.trigger='events'
-                 WHERE e.subject=? COLLATE NOCASE AND e.closed_at IS NULL AND ((e.kind='feedback' AND ?) OR (e.kind='red' AND ?) OR (e.kind='conflict' AND ?))
-                 AND json_extract(e.body,'$.repo')=? COLLATE NOCASE AND json_extract(e.body,'$.number')=?
-                 AND json_extract(e.body,'$.head')=? AND json_extract(e.body,'$.branch')=?
-                 ORDER BY (e.tick IS NOT NULL) DESC, (t.ended_at IS NOT NULL) DESC, posted DESC, e.created_at DESC,e.rowid DESC LIMIT 1",
-                params![format!("{repo}#{number}"),feedback,red,conflict,repo,number,head,branch],
-                |row| Ok((event_row(row)?, row.get::<_,bool>("posted")?)),
-            )?;
-            let Some((event,posted)) = row else {return Ok(None)};
-            let Some(owner) = specialist_assignment(conn,&event.id)? else {return Ok(None)};
-            let Some(agent)=owner.agent else {return Ok(Some((Followup::Unknown,false)))};
-            let status = SpecialistStart::for_event(&event,owner.tick.as_deref(),&agent,checkouts).status_on(conn,false)?;
-            Ok(Some((status,posted)))
+    ) -> Result<Vec<Option<(Followup, bool)>>, StorageError> {
+        self.with("read specialist PR follow-ups",|conn|{
+            // Rank conflicts separately. A handled review must never hide an open conflict.
+            let rows=query_all(conn,
+            "WITH candidates AS (
+              SELECT k.key AS idx,e.*,e.rowid AS seq,t.ended_at AS ended,
+               EXISTS(SELECT 1 FROM slack_posts p WHERE p.kind='event' AND p.item=e.id AND p.generation='' AND p.closed_at IS NULL) AS posted
+              FROM json_each(?1) k JOIN owner_events e ON e.subject=((k.value->>'repo')||'#'||(k.value->>'number')) COLLATE NOCASE
+              LEFT JOIN ticks t ON e.tick=t.id AND t.trigger='events'
+              WHERE e.closed_at IS NULL AND (e.kind='feedback' OR (e.kind='red' AND k.value->>'red') OR (e.kind='conflict' AND k.value->>'conflict'))
+               AND e.body->>'repo'=k.value->>'repo' COLLATE NOCASE AND e.body->>'number'=k.value->>'number'
+               AND e.body->>'head'=k.value->>'head' AND e.body->>'branch'=k.value->>'branch'
+            ), ranked AS (
+             SELECT *,row_number() OVER (PARTITION BY idx,kind='conflict'
+             ORDER BY (tick IS NOT NULL) DESC,(ended IS NOT NULL) DESC,posted DESC,created_at DESC,seq DESC) AS priority FROM candidates
+            ) SELECT * FROM ranked WHERE priority=1 ORDER BY idx,kind='conflict'",
+            [json_text(prs)?],|r|Ok((r.get::<_,u32>("idx")? as usize,event_row(r)?,r.get::<_,bool>("posted")?)))?;
+            let mut results=vec![None;prs.len()];
+            let rank=|status:Followup|match status{
+                Followup::Missing=>0,Followup::Unknown=>1,Followup::Busy=>2,Followup::Queued=>3,Followup::InTick=>4,Followup::Handled=>5,
+            };
+            for (idx,event,posted) in rows{
+                let Some(owner)=specialist_assignment(conn,&event.id)? else{continue};
+                let choice=if let Some(agent)=owner.agent{
+                    (SpecialistStart::for_event(&event,owner.tick.as_deref(),&agent,checkouts).status_on(conn,false)?,posted)
+                }else{(Followup::Unknown,false)};
+                if results[idx].is_none_or(|(status,_)|rank(choice.0)<rank(status)){results[idx]=Some(choice);}
+            }
+            Ok(results)
         })
     }
 }

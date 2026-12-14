@@ -95,20 +95,32 @@ fn page(storage: &Storage, w: &Window) -> CallResult<Value> {
     } = window;
     let first = events.first().map(|e| e.seq);
     let last = events.last().map(|e| e.seq);
-    let mut links = BTreeMap::new();
-    for id in w
+    let ids: Vec<_> = w
         .threads
         .iter()
         .chain(events.iter().filter_map(|e| e.thread.as_ref()))
-    {
-        if !links.contains_key(id) {
-            links.insert(id, mission(storage, id)?);
-        }
+        .map(String::as_str)
+        .collect();
+    let threads = storage.threads_by_id(&ids)?;
+    let relations = storage.thread_links(threads.values())?;
+    let mut links = BTreeMap::new();
+    for id in ids {
+        let link = if let Some(t) = threads.get(id) {
+            let root = relations.parent(t).unwrap_or(id);
+            let key = relations.ticket(t).map_or_else(
+                || format!("thread:{root}"),
+                |ticket| format!("ticket:{}", ticket.id),
+            );
+            json!({"id":key,"root":root,"incomplete":false})
+        } else {
+            json!({"id":format!("thread:{id}"),"incomplete":true})
+        };
+        links.insert(id, link);
     }
     let rows = events
         .iter()
         .map(|e| {
-            let link = e.thread.as_ref().and_then(|id| links.get(id));
+            let link = e.thread.as_ref().and_then(|id| links.get(id.as_str()));
             json!({"seq":e.seq,"at":e.at,"kind":e.kind,"thread":e.thread,
             "project":e.project,"slug":e.slug,"mission":link.map(|l|&l["id"]),
             "root":link.map(|l|&l["root"]),
@@ -158,10 +170,20 @@ pub fn reviews(storage: &Storage, params: Option<&Value>) -> CallResult<Value> {
     storage.read_snapshot(|| history(storage, &h))
 }
 
-pub(super) fn attach(storage: &Storage, raw: Value, request: Option<&Window>) -> CallResult<Value> {
+pub(super) struct BoardData {
+    pub decisions: Value,
+    pub records: Vec<crate::storage::db::ThreadRecord>,
+    pub relations: crate::storage::db::board_rows::ThreadLinks,
+}
+pub(super) fn attach(
+    storage: &Storage,
+    raw: Value,
+    request: Option<&Window>,
+    data: BoardData,
+) -> CallResult<Value> {
     let Some(w) = request else { return Ok(raw) };
     let projection = project(&raw)?;
-    attach_projection(storage, raw, w, projection)
+    attach_projection(storage, raw, w, projection, data)
 }
 
 pub(super) struct Projection {
@@ -171,7 +193,7 @@ pub(super) struct Projection {
 }
 
 pub(super) fn project(raw: &Value) -> CallResult<Projection> {
-    let snapshot = Snapshot::from_value(raw.clone()).map_err(CallError::other)?;
+    let snapshot = Snapshot::deserialize(raw).map_err(|e| CallError::other(e.to_string()))?;
     let shared = board_json(&snapshot, None).map_err(CallError::other)?;
     let now = crate::time::parse_ms(&snapshot.at).unwrap_or_default();
     Ok(Projection {
@@ -186,17 +208,41 @@ pub(super) fn attach_projection(
     mut raw: Value,
     w: &Window,
     projection: Projection,
+    BoardData {
+        decisions,
+        records,
+        relations,
+    }: BoardData,
 ) -> CallResult<Value> {
     let Projection { shared, now, more } = projection;
     let mut missions = Vec::new();
     let mut feed = page(storage, w)?;
     let mut others = shared["others"].as_array().cloned().unwrap_or_default();
-    for topic in shared["stages"]
+    let threads: BTreeMap<_, _> = records.iter().map(|t| (t.id.as_str(), t)).collect();
+    let root_of = |id: &str| {
+        threads
+            .get(id)
+            .map(|t| relations.parent(t).unwrap_or(&t.id))
+    };
+    let topics: Vec<_> = shared["stages"]
         .as_array()
         .into_iter()
         .flatten()
         .flat_map(|stage| stage["topics"].as_array().into_iter().flatten())
-    {
+        .collect();
+    let ids: Vec<_> = topics
+        .iter()
+        .flat_map(|t| t["members"].as_array().into_iter().flatten())
+        .filter_map(|m| m["id"].as_str())
+        .collect();
+    let roots: Vec<_> = topics
+        .iter()
+        .filter_map(|t| t["members"][0]["id"].as_str().and_then(root_of))
+        .collect();
+    let families = storage.work_results(&roots, now, true)?;
+    let results = storage.work_results(&ids, now, false)?;
+    let activities = storage.work_activities(&ids)?;
+    for topic in topics {
         if topic["kind"] == "blocked" {
             others.push(json!({"session":topic["id"], "name":topic["name"], "state":"blocked"}));
         }
@@ -214,22 +260,17 @@ pub(super) fn attach_projection(
         let root = members
             .first()
             .and_then(|m| m["id"].as_str())
-            .map(|id| mission(storage, id))
-            .transpose()?
-            .and_then(|m| m["root"].as_str().map(str::to_owned));
-        let family_success = match root.as_deref() {
-            Some(id) => storage.latest_family_result(id, now)?,
-            None => None,
-        };
+            .and_then(root_of);
+        let family_success = root.and_then(|id| families.get(id));
         for member in &mut members {
             if let Some(id) = member["id"].as_str() {
                 feed["links"][id] = json!({"id":topic["workId"],"incomplete":false});
-                let result = storage.latest_work_result(id, now)?;
-                let work = storage.work_activity(id)?;
-                if let Some(thread) = storage.thread(id)? {
+                let result = results.get(id);
+                let work = activities.get(id);
+                if let Some(&thread) = threads.get(id) {
                     use super::conversation::agent;
-                    member["generation"] = json!(agent::generation(&thread));
-                    member["privateRoot"] = json!(agent::private_root(&thread));
+                    member["generation"] = json!(agent::generation(thread));
+                    member["privateRoot"] = json!(agent::private_root(thread));
                 }
                 member["work"] = json!(work);
                 member["success"] = json!(result);
@@ -247,7 +288,7 @@ pub(super) fn attach_projection(
         }
     }
     feed["links"] = links;
-    raw["needsYou"]["questions"] = super::decisions::index(storage, crate::time::now_ms())?;
+    raw["needsYou"]["questions"] = decisions;
     // The CLI counts omitted questions. Desktop first collapses them into decisions.
     let hidden = shared["hidden"]
         .as_u64()
@@ -261,5 +302,160 @@ pub(super) fn attach_projection(
         "moreLive":shared["moreLive"],"moreWork":shared["moreWork"],"hidden":hidden,
         "watch":shared["reviewDetails"]["watched"],"watchError":shared["reviewDetails"]["error"].is_string(),
         "watchMore":shared["reviewDetails"]["more"],"requestsMore":shared["reviewDetails"]["requestsMore"]});
+    retain_fields(
+        &mut raw,
+        &[
+            "desktop", "at", "paused", "sources", "needsYou", "threads", "prs", "daemon",
+        ],
+    );
+    retain_fields(&mut raw["daemon"], &["pid"]);
+    retain_fields(
+        &mut raw["needsYou"],
+        &["questions", "unknown", "blocked", "trust", "proposals"],
+    );
+    for (name, fields) in [
+        ("unknown", &["agent", "summary"][..]),
+        ("proposals", &["agent", "summary"]),
+        ("blocked", &["name"]),
+        ("trust", &["project"]),
+        (
+            "questions",
+            &[
+                "actionable",
+                "members",
+                "priority",
+                "priorityReason",
+                "deadline",
+                "id",
+                "createdAt",
+                "project",
+                "recommendedText",
+                "recommended",
+                "options",
+                "text",
+                "asker",
+            ],
+        ),
+    ] {
+        for item in raw["needsYou"][name]["items"]
+            .as_array_mut()
+            .into_iter()
+            .flatten()
+        {
+            retain_fields(item, fields);
+        }
+    }
+    for source in raw["sources"].as_array_mut().into_iter().flatten() {
+        retain_fields(source, &["name", "stale", "readAt"]);
+    }
+    if raw["prs"].is_object() {
+        let prs = &mut raw["prs"];
+        retain_fields(prs, &["groups", "readAt", "total", "read", "requests"]);
+        for request in prs["requests"].as_array_mut().into_iter().flatten() {
+            retain_fields(request, &["title", "author", "repo", "number"]);
+        }
+        for group in prs["groups"].as_array_mut().into_iter().flatten() {
+            retain_fields(group, &["key", "items"]);
+            for item in group["items"].as_array_mut().into_iter().flatten() {
+                retain_fields(
+                    item,
+                    &[
+                        "repo",
+                        "number",
+                        "title",
+                        "fact",
+                        "head",
+                        "updatedAt",
+                        "forYou",
+                    ],
+                );
+            }
+        }
+    }
+    for thread in raw["threads"]["items"].as_array_mut().into_iter().flatten() {
+        if let Some(progress) = thread.get_mut("progress") {
+            retain_fields(progress, &["estimate", "sample"]);
+        }
+        retain_fields(
+            thread,
+            &[
+                "progress",
+                "id",
+                "project",
+                "slug",
+                "state",
+                "note",
+                "noteAt",
+                "createdAt",
+            ],
+        );
+    }
     Ok(raw)
+}
+
+fn retain_fields(value: &mut Value, fields: &[&str]) {
+    if let Some(map) = value.as_object_mut() {
+        map.retain(|key, _| fields.contains(&key.as_str()));
+    }
+}
+
+#[test]
+fn desktop_keeps_mission_links_and_pid_without_cli_details() {
+    use crate::storage::db::{NewQuestion, QuestionFrom};
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("fleet.db");
+    let db = Storage::open(&path).unwrap();
+    let raw = rusqlite::Connection::open(path).unwrap();
+    raw.execute_batch(
+        "INSERT INTO threads (id,project,slug,dir,task,state,created_by,created_at,updated_at)
+      VALUES ('t','api','work','/private','read','blocked','owner','2026','2026');
+      INSERT INTO work_results VALUES ('t','check','tests','rev','Tests',1,1);
+      INSERT INTO work_activity(thread,phase,next_step,observed) VALUES('t','tests','run',1);",
+    )
+    .unwrap();
+    db.record_question(&NewQuestion {
+        id: "q".into(),
+        from: QuestionFrom::Thread("t".into()),
+        project: Some("api".into()),
+        chain: "t".into(),
+        digest: "q".into(),
+        session_id: None,
+        text: "Choose?".into(),
+        options: vec![],
+        created_at: "2026".into(),
+    })
+    .unwrap();
+    db.escalate_question("q", "Choose?", None, "2026").unwrap();
+    let thread = db.thread("t").unwrap().unwrap();
+    let rows = db.board_rows(&[&thread]).unwrap();
+    let (topics, decisions) = super::decisions::question_views(&db, Some(20), 100).unwrap();
+    let page = json!({"items":[],"more":0});
+    let board = json!({"at":"2026-01-02T00:00:00Z","timezone":"UTC","paused":false,"daemon":{"pid":42,"rssBytes":0},
+      "needsYou":{"questions":topics,"unknown":page,"blocked":page,"proposals":page,"trust":page,"kept":page},
+      "panes":[],"agents":[],"sources":[],"threads":{"items":[super::asks::thread_fields(&thread,false,None,None)],"more":0},
+      "scheduledTasks":[],"decided":[],"oneShots":page,"brief":null});
+    let result = attach(
+        &db,
+        board,
+        Some(&Window::default()),
+        BoardData {
+            decisions,
+            records: vec![thread.clone()],
+            relations: rows.links,
+        },
+    )
+    .unwrap();
+    assert_eq!(result["daemon"], json!({"pid":42}));
+    for field in ["scheduledTasks", "decided", "oneShots", "brief", "mode"] {
+        assert!(result.get(field).is_none());
+    }
+    assert!(result["threads"]["items"][0].get("dir").is_none());
+    let q = &result["needsYou"]["questions"]["items"][0];
+    assert_eq!(q["actionable"], true);
+    assert_eq!(q["priorityReason"], "blocked");
+    assert_eq!(q["asker"], "api/work");
+    let mission = &result["desktop"]["missions"][0];
+    assert_eq!(mission["decisions"], json!(["q"]));
+    assert_eq!(mission["success"]["label"], "Tests");
+    assert_eq!(mission["members"][0]["work"]["phase"], "tests");
 }

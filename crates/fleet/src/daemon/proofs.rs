@@ -73,6 +73,7 @@ fn active(t: &ThreadRecord) -> bool {
 }
 
 pub struct Proofs {
+    files: std::cell::RefCell<std::collections::VecDeque<media::Verified>>,
     db: Rc<Storage>,
     threads: Rc<Threads>,
     asks: Rc<Asks>,
@@ -105,6 +106,7 @@ impl Proofs {
             threads,
             asks,
             gh,
+            files: Default::default(),
             confirming: Default::default(),
             publishing: Default::default(),
         }

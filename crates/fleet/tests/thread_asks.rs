@@ -791,3 +791,35 @@ fn chief_requests_keep_idle_delivery_and_do_not_steer_a_working_thread() {
         assert_eq!(typed(&t).len(), 1);
     });
 }
+
+#[test]
+fn private_wakes_only_direct_the_recipient_to_the_inbox() {
+    run(async {
+        for sleeping in [false, true] {
+            let t = rig();
+            thread(&t, "t1", (!sleeping).then_some("s1"), "codex");
+            if sleeping {
+                t.env
+                    .storage
+                    .set_thread_state("t1", ThreadState::Sleeping, &ThreadFields::default())
+                    .unwrap();
+            } else {
+                pane(&t, &["s1"], PaneStatus::Agent(AgentStatus::Idle), "›");
+            }
+            let request = "Read and reply with fleet inbox op";
+            let asked = ask(&t, "t1", request).await.unwrap();
+            let id = asked["id"].as_str().unwrap();
+            let db = rusqlite::Connection::open(format!("{}/fleet.sqlite", t.env.dir)).unwrap();
+            db.execute("INSERT INTO desktop_agent_messages(operation,wake,mission,thread,generation,message,sent)
+                        VALUES ('op',?1,'t1','t1','v1','Private body',1)", [id]).unwrap();
+            t.env.threads.sweep().await.unwrap();
+            if sleeping {
+                let wakes = t.env.storage.pending_wakes("t1").unwrap();
+                assert_eq!(wakes.len(), 1);
+                assert_eq!(wakes[0].event, request);
+            } else {
+                assert_eq!(typed(&t), vec![("s1".into(), request.into())]);
+            }
+        }
+    });
+}

@@ -58,6 +58,21 @@ export type Message = {
   message: string;
   epoch: string;
 };
+export type AgentTarget = { thread: string; generation: string; root: string };
+export type AgentEvent = Pick<import('./desktop').Entry, 'seq'|'at'|'kind'|'subject'|'text'>;
+export type AgentThread = AgentTarget & { seq: number; sent: number };
+export type AgentMessage = {
+  seq: number;
+  operation: string;
+  mission: string;
+  thread: string;
+  generation: string;
+  message: string;
+  sent: number;
+  received: number | null;
+  reply: string | null;
+  answered: number | null;
+};
 export type Advice = {
   turn: Turn | null;
   root?: string | null;
@@ -68,6 +83,14 @@ export type API = import('./ReviewRequest').ReviewAPI &
   import('./proofs').ProofAPI &
   import('./planning').PlanningAPI &
   import('./decisions').DecisionAPI & {
+    'agent-history': [
+      { epoch: string; target?: AgentTarget; before?: number;eventBefore?:number },
+      { threads?: AgentThread[]; events?: AgentEvent[]; earlier?:boolean; messages: AgentMessage[]; more: boolean; live: boolean },
+    ];
+    'agent-message': [
+      { epoch: string; target: AgentTarget; operation: string; message?: string },
+      { message: AgentMessage | null },
+    ];
     conversation: [
       {
         epoch: string;

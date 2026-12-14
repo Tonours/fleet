@@ -1086,6 +1086,11 @@ impl Asks {
         if ask.to.starts_with(THREAD_ASK) {
             self.thread_caller(session_id, &[ThreadState::Working, ThreadState::Blocked])?;
         }
+        if let Some(operation) = self.storage.private_operation(&id)? {
+            return Err(CallError::refused(format!(
+                "Reply through fleet inbox {operation} --file <path>"
+            )));
+        }
         bytes_between(&answer, MAX_ASK_BYTES, "answer")?;
         let recorded = self.storage.snapshot(true, || -> CallResult<bool> {
             let recorded = self
@@ -1291,6 +1296,52 @@ impl Asks {
                 "session {session_id} is not the open session of a thread"
             ))),
         }
+    }
+
+    pub fn private_inbox(&self, session_id: &str, params: Option<&Value>) -> CallResult<Value> {
+        #[derive(serde::Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Input {
+            operation: String,
+            reply: Option<String>,
+        }
+        let refused = || CallError::refused("Private message unavailable");
+        let input: Input =
+            serde_json::from_value(params.cloned().unwrap_or_default()).map_err(|_| refused())?;
+        self.storage.snapshot(true, || {
+            let (_, thread) =
+                self.thread_caller(session_id, &[ThreadState::Working, ThreadState::Blocked])?;
+            let db = &self.storage;
+            let turn = db.agent_message(&input.operation)?.ok_or_else(refused)?;
+            if thread.id != turn.thread
+                || super::conversation::agent::generation(&thread) != turn.generation
+                || super::conversation::agent::private_root(&thread) != turn.mission
+            {
+                return Err(refused());
+            }
+            if let Some(reply) = input.reply {
+                if turn.received.is_none()
+                    || reply.trim().is_empty()
+                    || reply.len() > 8192
+                    || turn
+                        .reply
+                        .as_ref()
+                        .is_some_and(|previous| previous != &reply)
+                {
+                    return Err(refused());
+                }
+                db.answer_agent_message(&turn.operation, &reply, now_ms())?;
+                db.answer_ask(
+                    &turn.wake,
+                    "Answered privately",
+                    session_id,
+                    &self.iso_now(),
+                )?;
+                return Ok(json!({"answered":true}));
+            }
+            db.receive_agent_message(&turn.operation, now_ms())?;
+            Ok(json!({"message":turn.message,"reply":turn.reply}))
+        })
     }
 
     pub fn report_work(&self, session_id: &str, params: Option<&Value>) -> CallResult<Value> {

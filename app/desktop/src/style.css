@@ -129,10 +129,10 @@
    reading measure and account for the actual native scrollbar width. */
 @layer utilities {
   @media (min-width: 64rem) {
-  main.column:has([aria-label="Fil"]:not([hidden]) > .decision-desk) {
+  main.column:has(:is([aria-label="Fil"],[aria-label="Flotte"]):not([hidden]) > .decision-desk) {
     padding-inline: 0;
   }
-  main:has([aria-label="Fil"]:not([hidden]) > .decision-desk) > [data-part="workspace"] {
+  main:has(:is([aria-label="Fil"],[aria-label="Flotte"]):not([hidden]) > .decision-desk) > [data-part="workspace"] {
     --reading-inset: max(clamp(1rem, 4vw, 1.5625rem), calc((100vw - 44.125rem) / 2));
     padding-inline: var(--reading-inset);
   }
@@ -140,12 +140,12 @@
     margin-inline: calc(-1 * var(--reading-inset));
   }
   .decision-desk { min-height: calc(100dvh - 6.5rem) }
-  #app:has([aria-label="Fil"]:not([hidden]) > .decision-desk[data-interactive=true]) > [data-part=status] {
+  #app:has(:is([aria-label="Fil"],[aria-label="Flotte"]):not([hidden]) > .decision-desk[data-interactive=true]) > [data-part=status] {
     order: 1;
     border-top: 1px solid var(--border);
     padding: 0.5rem 1.5rem;
   }
-  main.column:has([aria-label="Fil"]:not([hidden]) > .decision-desk[data-interactive=true]) { padding-top: 0 }
+  main.column:has(:is([aria-label="Fil"],[aria-label="Flotte"]):not([hidden]) > .decision-desk[data-interactive=true]) { padding-top: 0 }
 
   }
 }

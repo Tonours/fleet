@@ -124,6 +124,8 @@ export function useSnapshot() {
             desktop: {
               ...board.desktop,
               dialogue: false,
+              agentDialogue: false,
+              agentSend: false,
               advice: false,
               approveAdvice: false,
               decisions: false,

@@ -1,6 +1,7 @@
 //! Owner-only desktop exchange. A turn is committed before the model runs.
 //! No worker session or chat response can approve work or create a watch.
 mod advice;
+pub(super) mod agent;
 use super::daemon::{Core, DaemonOneShotResult, OneShotRequest};
 use super::event_router::{EmptyDir, inspection_profile};
 use super::exchange::INTERLOCUTOR;
@@ -29,6 +30,19 @@ struct Open {
     deny_unknown_fields
 )]
 enum Request {
+    AgentHistory {
+        epoch: String,
+        target: Option<agent::Target>,
+        #[serde(rename = "eventBefore")]
+        event_before: Option<i64>,
+        before: Option<i64>,
+    },
+    AgentMessage {
+        epoch: String,
+        target: agent::Target,
+        operation: String,
+        message: Option<String>,
+    },
     Advice {
         epoch: String,
         thread: String,
@@ -72,7 +86,8 @@ enum Request {
 impl Request {
     fn writes(&self) -> bool {
         match self {
-            Self::Operation { .. } => false,
+            Self::Operation { .. } | Self::AgentHistory { .. } => false,
+            Self::AgentMessage { message, .. } => message.is_some(),
             Self::Conversation { open, .. } => open.is_some(),
             Self::Read { mark, .. } => *mark,
             Self::Advice { .. }
@@ -292,7 +307,9 @@ fn context(db: &Storage, id: &str, history: &[Turn], message: &str) -> CallResul
 
 fn apply(db: &Storage, req: Request, available: bool) -> CallResult<(Value, Option<Dispatch>)> {
     let epoch = match &req {
-        Request::Advice { epoch, .. }
+        Request::AgentMessage { epoch, .. }
+        | Request::AgentHistory { epoch, .. }
+        | Request::Advice { epoch, .. }
         | Request::ApproveAdvice { epoch, .. }
         | Request::Conversation { epoch, .. }
         | Request::Message { epoch, .. }
@@ -303,6 +320,18 @@ fn apply(db: &Storage, req: Request, available: bool) -> CallResult<(Value, Opti
     check(epoch == &db.journal_epoch()?)?;
     let mut launch = None;
     let value = match req {
+        Request::AgentHistory {
+            target,
+            before,
+            event_before,
+            ..
+        } => agent::history(db, target, before, event_before)?,
+        Request::AgentMessage {
+            target,
+            operation,
+            message,
+            ..
+        } => agent::send(db, target, operation, message)?,
         Request::Advice {
             thread, operation, ..
         } => return advice::request(db, thread, operation, available),

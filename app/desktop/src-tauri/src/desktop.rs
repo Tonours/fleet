@@ -12,6 +12,10 @@ pub struct Desktop {
     #[serde(default)]
     pub advice: bool,
     #[serde(default)]
+    pub agent_dialogue: bool,
+    #[serde(default)]
+    pub agent_send: bool,
+    #[serde(default)]
     pub approve_advice: bool,
     #[serde(default)]
     pub decisions: bool,
@@ -138,6 +142,9 @@ pub struct Mission {
 
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Member {
+    pub generation: Option<String>,
+    #[serde(rename = "privateRoot")]
+    pub private_root: Option<String>,
     pub id: String,
     pub slug: String,
     pub project: String,

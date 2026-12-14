@@ -222,13 +222,20 @@ impl Threads {
         };
         let session = self.open_session(&thread)?;
         let key = format!("{id}:asked:{}", ask.id);
+        // Only the inbox command can answer these wakes. Never append the
+        // normal reply instructions or put the reply on the shared ask.
+        let private = self.storage.private_operation(&ask.id)?.is_some();
         let Some(session) = session.filter(|_| thread.state != ThreadState::Sleeping) else {
             self.storage.record_wakes(
                 id,
                 &[NewWake {
                     key,
                     rule: WakeRuleName::Asked,
-                    event: ask_wake(&ask.id, &self.asker_label(&ask.from)?),
+                    event: if private {
+                        ask.request.clone()
+                    } else {
+                        ask_wake(&ask.id, &self.asker_label(&ask.from)?)
+                    },
                     cause: None,
                     question_id: None,
                     session_id: None,
@@ -279,7 +286,11 @@ impl Threads {
                 .panes
                 .prompt(
                     session.id.clone(),
-                    ask_prompt(&ask.id, &self.asker_label(&ask.from)?, &ask.request),
+                    if private {
+                        ask.request.clone()
+                    } else {
+                        ask_prompt(&ask.id, &self.asker_label(&ask.from)?, &ask.request)
+                    },
                     HANDOFF_TIMEOUT_MS,
                     Some(false),
                 )

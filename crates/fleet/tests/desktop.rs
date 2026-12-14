@@ -199,6 +199,7 @@ fn r03_the_socket_and_herdr_read_the_same_decisions_and_work() {
                 },
             )
             .unwrap();
+        raw.execute("INSERT INTO desktop_agent_messages(wake,operation,mission,thread,generation,message,sent,received,reply,answered) VALUES ('private-ask','opaque','t10','t10','unit','Private body',1,2,'Private reply',3)",[]).unwrap();
         drop(raw);
         store.close().unwrap();
         let daemon = start_daemon(setup.options()).await.unwrap();
@@ -207,6 +208,18 @@ fn r03_the_socket_and_herdr_read_the_same_decisions_and_work() {
         assert_eq!(desktop["ok"], true, "{desktop}");
         let board = call(socket, json!({"method":"board"})).await;
         let cli = feed_json(Ok(board["result"].clone()), None);
+        let topo = fleet::board::render::topo_text(board["result"].clone(), None, 120, None)
+            .unwrap()
+            .unwrap_or_default()
+            .join("\n");
+        for surface in [
+            topo,
+            cli.to_string(),
+            desktop.to_string(),
+            board.to_string(),
+        ] {
+            assert!(!surface.contains("Private body") && !surface.contains("Private reply"));
+        }
         let d = &desktop["result"]["desktop"];
         assert_eq!(d["version"], 1);
         assert!(board["result"].get("desktop").is_none());

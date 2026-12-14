@@ -1,5 +1,5 @@
 import { MissionDesk } from './MissionDesk';
-import { activeMissions } from './activity';
+import { activeMissions, kinds } from './activity';
 import { Fragment, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { flushSync } from 'react-dom';
 import { invoke } from '@tauri-apps/api/core';
@@ -29,6 +29,7 @@ function memberIds(q: Question) {
 
 type Decide = (id: string) => void;
 type Choice = {
+  writeAgent?: import('./AgentDialogue').WriteAgent;
   committed: string[];
   summary?: ReactNode;
   editor?: {
@@ -51,6 +52,7 @@ function Priority({
   picked,
   summary,
   editor,
+  writeAgent,
   committed,
   pick,
 }: {
@@ -95,7 +97,7 @@ function Priority({
   return (
     <>
       {!first && !rows.length && summary}
-      <MissionDesk scope={editor?.scope} at={board.at} rows={rows} discuss={discuss} summary={summary} />
+      <MissionDesk writeAgent={writeAgent} scope={editor?.scope} at={board.at} rows={rows} discuss={discuss} summary={summary} />
       {!first && !rows.length && (
         <h1 data-anchor>
           {incomplete ? 'Dernier état connu' : attention ? 'À vérifier' : 'Aucune décision en attente'}
@@ -173,17 +175,6 @@ function Priority({
     </>
   );
 }
-
-const kinds: Record<string, string> = {
-  source: 'Mise à jour',
-  session: 'Session',
-  wake: 'Reprise',
-  ci: 'Vérifications',
-  question: 'Décision',
-  event: 'Changement',
-  relay: 'Relais',
-  tick: 'Exécution',
-};
 
 const events: Record<string, string> = {
   approved: 'PR approuvée',
@@ -300,6 +291,7 @@ export function Feed({
   picked,
   summary,
   editor,
+  writeAgent,
   committed,
   pick,
 }: FeedProps) {
@@ -421,6 +413,7 @@ export function Feed({
         discuss={discuss}
         summary={summary}
         editor={editor}
+        writeAgent={writeAgent}
         committed={committed}
         picked={picked}
         pick={pick}

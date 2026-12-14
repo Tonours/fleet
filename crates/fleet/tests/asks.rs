@@ -2561,3 +2561,95 @@ fn refuses_a_seen_from_before_the_question_was_reopened() {
     assert_ne!(fresh, old);
     answer_question(&unit, json!({"id": "REOPEN", "text": "Yes", "seen": fresh})).expect("fresh");
 }
+
+#[test]
+fn private_agent_inbox_tracks_the_work_and_records_one_explicit_reply() {
+    let setup = thread_unit();
+    let unit = &setup.unit;
+    let raw = rusqlite::Connection::open(&unit.path).unwrap();
+    let worker = unit.storage.thread("w1").unwrap().unwrap();
+    let generation = fleet::json::sha256_hex(
+        &json!([worker.id, worker.created_at, worker.project, worker.parent]).to_string(),
+    );
+    raw.execute("INSERT INTO desktop_agent_messages(wake,operation,mission,thread,generation,message,sent) VALUES ('private-ask','op','t1','w1',?,'Private body',1)",[generation]).unwrap();
+    raw.execute("INSERT INTO asks(id,from_agent,to_agent,chain,stack,request,status,created_at,deadline_at) VALUES ('private-ask','owner','thread:w1','event:private','[]','Private owner message. Read with fleet inbox op.','open','2026','9999')",[]).unwrap();
+    assert!(
+        unit.asks
+            .answer(
+                "sw1",
+                Some(&json!({"id":"private-ask","answer":"Private reply"}))
+            )
+            .is_err()
+    );
+    let read = json!({"operation":"op"});
+    let answer = json!({"operation":"op","reply":"Private reply"});
+    let inbox = |session, request: &Value| unit.asks.private_inbox(session, Some(request));
+    for other in ["s1", "s2", "s3", "gamma"] {
+        assert!(inbox(other, &read).is_err());
+        assert!(inbox(other, &answer).is_err());
+    }
+    assert!(inbox("sw1", &answer).is_err());
+    assert_eq!(inbox("sw1", &read).unwrap()["message"], "Private body");
+    assert!(
+        unit.storage
+            .ask("private-ask")
+            .unwrap()
+            .unwrap()
+            .answer
+            .is_none()
+    );
+    unit.storage
+        .begin_session(
+            "rotated",
+            unit.storage.session("sw1").unwrap().unwrap().run_id,
+            "claude",
+            Some(&PaneFields {
+                agent_name: "w1".into(),
+                cwd: "/w/p1/threads/w1".into(),
+                thread: Some("w1".into()),
+            }),
+            None,
+            None,
+            None,
+        )
+        .unwrap();
+    unit.storage
+        .set_thread_state(
+            "w1",
+            ThreadState::Working,
+            &ThreadFields {
+                session_id: Some("rotated".into()),
+                error: None,
+            },
+        )
+        .unwrap();
+    assert!(inbox("sw1", &read).is_err());
+    assert!(inbox("sw1", &answer).is_err());
+    assert_eq!(inbox("rotated", &read).unwrap()["message"], "Private body");
+    raw.execute("UPDATE threads SET state='resolved' WHERE id='t1'", [])
+        .unwrap();
+    assert_eq!(inbox("rotated", &read).unwrap()["message"], "Private body");
+    for _ in 0..2 {
+        assert_eq!(inbox("rotated", &answer).unwrap()["answered"], true);
+    }
+    assert!(inbox("rotated", &json!({"operation":"op","reply":"changed"})).is_err());
+    assert_eq!(inbox("rotated", &read).unwrap()["reply"], "Private reply");
+    let closed = unit.storage.ask("private-ask").unwrap().unwrap();
+    assert_eq!(closed.answer.as_deref(), Some("Answered privately"));
+    let public = context(unit, &Caller::Owner, json!({})).unwrap();
+    let journal = fleet::daemon::desktop::feed(&unit.storage, Some(&json!({}))).unwrap();
+    let denied = inbox("s1", &read).unwrap_err();
+    for surface in [
+        journal.to_string(),
+        public.to_string(),
+        denied.message().to_string(),
+    ] {
+        assert!(!surface.contains("Private body") && !surface.contains("Private reply"));
+    }
+    raw.execute(
+        "UPDATE threads SET created_at='different' WHERE id='w1'",
+        [],
+    )
+    .unwrap();
+    assert!(inbox("rotated", &read).is_err());
+}

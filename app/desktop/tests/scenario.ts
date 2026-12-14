@@ -229,7 +229,7 @@ export function scenario(now = Date.parse(fixture.at)) {
   return { state, page, snapshot, reviews };
 }
 
-import type { API, Turn, Watch as Commitment } from '../src/dialogue';
+import type { AgentMessage, API, Turn, Watch as Commitment } from '../src/dialogue';
 
 type PrivateRequest = { [K in keyof API]?: API[K][0] };
 
@@ -239,6 +239,8 @@ export function dialogue(now = Date.now()) {
   const planning = missionPeer();
   const proofs = proofPeer();
   const turns: Turn[] = [];
+  const direct: AgentMessage[] = [];
+  const activity: (import('../src/dialogue').AgentEvent & {thread:string})[]=[];
   const advice = new Map<string, API['advice'][1]>();
   const archive: API['read'][1]['archive'] = [];
   const reads = new Map<string, number>([['feed', 1153]]);
@@ -247,6 +249,27 @@ export function dialogue(now = Date.now()) {
   const index = new Map<string, string>();
   function handle(q: PrivateRequest) {
     if (state.refuse) return 'refused';
+    if (q['agent-history']) {
+      const { target, before, eventBefore } = q['agent-history'];
+      if (!target) {
+        const byThread = new Map(direct.map(({thread,generation,mission:root,seq,sent})=>[JSON.stringify([thread,generation,root]),{thread,generation,root,seq,sent}]));
+        const threads = Array.from(byThread.values()).filter(row=>!before||row.seq<before).sort((a,b)=>b.seq-a.seq);
+        return { version:1, threads: threads.slice(0,20), messages:[], more:threads.length>20, live:false };
+      }
+      const messages = direct.filter(m => m.mission === target.root && m.thread === target.thread && m.generation === target.generation && (!before || m.seq < before));
+      const events=activity.filter(e=>e.thread===target.thread&&(!eventBefore||e.seq<eventBefore));
+      return {version:1,live:true,events: events.slice(-40),earlier:events.length>40,messages:messages.slice(-20), more:messages.length > 20};
+    }
+    if (q['agent-message']) {
+      const { target, operation, message } = q['agent-message'];
+      let row = direct.find(m => m.operation === operation);
+      if (!row && message) {
+        row = {thread:target.thread, mission:target.root, generation:target.generation, operation, message, seq:direct.length+1, sent:now, received:null, reply:null,answered:null};
+        direct.push(row);
+        if (state.failAck) return 'timeout';
+      }
+      return {version:1, message:row ?? null};
+    }
     if (q.review) return proofs.review(q.review);
     if (q.proof || q['proof-file']) return proofs.handle(q);
     if (q.ticket || q.plan) return planning.handle(q.ticket ?? q.plan!);
@@ -359,7 +382,7 @@ export function dialogue(now = Date.now()) {
     }
     return { version: 1, turn: turn ?? null };
   }
-  return { handle, decisions, planning, proofs, state, turns, reads, archive, watches };
+  return { handle, decisions, planning, proofs, state, turns, reads, archive, watches, direct, activity };
 }
 
 import type { Detail, Receipt, Prompt } from '../src/decisions';

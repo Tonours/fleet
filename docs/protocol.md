@@ -105,6 +105,34 @@ Repeating an identical activity report leaves the proposal current.
 The daemon records deliveries and queue entries atomically. Replaying a receipt
 returns the original per-thread outcome (`queued` or `unavailable`).
 
+## Private agent messages
+
+Owner requests carry the journal epoch and a target with the thread ID,
+work generation and mission root. The generation identifies the work across
+session rotations. Use the member's `privateRoot` (original parent or the
+thread itself) for the private target. It stays fixed even if the worker
+continues alone after its coordinator stops. A change of agent name alone
+never redirects a message.
+Sending requires a current target and a nonempty message of at most 8192
+bytes. Reuse the operation ID to recover its receipt by omitting the message.
+A missing receipt permits retry with the same operation and the original text.
+
+The private store keeps the message, receipt time and one correlated reply.
+The queue carries a reference and retrieval instructions. A private reply
+closes that wake with a fixed acknowledgement. The normal answer command
+rejects these wakes. The recipient
+must still work on the same thread, generation and mission when reading
+or replying. History uses a sequence cursor and returns up to 20 messages
+in chronological order. A finished thread remains readable by the owner.
+The first message page also includes up to 40 retained journal events for
+the thread. Pass the oldest event sequence as `eventBefore` to read earlier
+activity while `earlier` is true. New or changed dependency declarations
+record their target and reason in that shared journal. Private messages
+and replies stay out of it.
+Omit the target on a history read to page through past recipients by latest
+message sequence. Each entry identifies the original thread, generation and
+root, with no message text.
+
 ## Decision data
 
 The Desktop decision index may add `priorityReason` (`deadline`, `blocked`, `escalated`) and
@@ -157,6 +185,8 @@ version. Parameters below are required unless marked optional. Use the
 | `group-questions` | `any` | [Registration](cli.md#linked-questions) with current question tokens | Group id and current state. Owner, open chief or live coordinator in its own mission only | `internal` |
 | `desktop-conversation` | `owner-terminal` | Optional outgoing PR watches in the general page. Epoch, optional conversation id or explicit open with key and thread, before, offset | Private turn page and index, provider availability, watches and policy | `internal` |
 | `desktop-message` | `owner-terminal` | Epoch, conversation, operation, previous sequence and message | Durable user turn and Fleet reply status | `internal` |
+| `desktop-agent-history` | `owner-terminal` | Epoch, optional target, optional before and eventBefore sequences | Threads or messages and events, more, earlier and live | `internal` |
+| `desktop-agent-message` | `owner-terminal` | Epoch, target, operation, optional message | Operation receipt or null | `internal` |
 | `desktop-advice` | `owner-terminal` | Epoch, root thread and operation | Private advice turn and optional proposal | `internal` |
 | `desktop-approve-advice` | `owner-terminal` | Epoch, operation and proposal revision | Coordination receipt by thread | `internal` |
 | `desktop-operation` | `owner-terminal` | Epoch and operation | Recorded turn or null | `internal` |
@@ -178,6 +208,7 @@ version. Parameters below are required unless marked optional. Use the
 | `metrics` | `any` | Optional duration string `since` (default `7d`) | Metrics for the time window | `internal` |
 | `mode` | `public` | None | `mode` running (`null` = base), `pending`, `modes`, `modeError`, `stale` (open sessions still to move onto the running mode), `moves` (per other mode, the open sessions a switch to it would move). The `board` snapshot carries the same object as `mode`. | `internal` |
 | `mode-set` | `owner-terminal` | `name`, optional boolean `force`, optional `from` (the mode the caller saw running, `null` for the base config; refused when another runs) | `mode`, `status`: `restarting`, `restart-pending` or `unchanged` | `internal` |
+| `agent-inbox` | `session` | Operation and optional reply | Recipient's message or reply acknowledgement | `internal` |
 | `work-report` | `session` | [Current phase, next step, dependencies and optional result](cli.md#fleet-activity---json-report) | Calling thread and observation time in milliseconds | `internal` |
 | `note` | `session` | `text` or `clear: true` | `thread`, `note`, and `at` for a saved note | `internal` |
 | `pause` | `owner` | None | `paused: true` | `internal` |

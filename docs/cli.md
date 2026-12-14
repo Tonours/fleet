@@ -509,6 +509,10 @@ Replace the placeholder ids and tokens. Use `text` for questions without options
 
 Asks a question, with optional option keys: 1 to 8 lowercase letters or digits, such as `a`, `b` or `safe` (`server-safe` is refused). A thread that asks becomes `blocked` until it is answered ([Threads](threads.md#questions)). A worker's question goes to its coordinator, which answers or escalates it, or to the decider once the coordinator is resolved or failed ([Threads](threads.md#questions-for-the-coordinator)); `--coordinator` is accepted and changes nothing. Another question goes to the [decider](interlocutor.md#the-decider) and reaches you only if it is escalated. The interlocutor's and a discussion's questions are escalated at once. `--plan`, only from a thread started with `--plan`, escalates the question to you at once ([Threads](threads.md#the-plan-gate)).
 
+### fleet inbox &lt;operation&gt; [--file &lt;reply-file&gt;]
+
+Run `fleet inbox <operation>` from the recipient's active pane to read a private message and acknowledge receipt. Use the operation reference from the wake. To reply, run `fleet inbox <operation> --file <reply-file>` with a nonempty UTF-8 reply of at most 8192 bytes. Repeating the same reply is safe. A different second reply is refused. Keep both texts out of shared activity reports and notes.
+
 ### fleet activity --json \<report\>
 
 Report the current work from a working or blocked thread's open pane. Each report replaces the phase, next step, current correction and complete list of waits. Send an empty list to release all waits.

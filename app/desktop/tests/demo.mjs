@@ -6,7 +6,7 @@ import { createInterface } from 'node:readline';
 import { once } from 'node:events';
 import { parseArgs } from 'node:util';
 
-import { activity } from './activity.ts';
+import { contacts } from './activity.ts';
 import { scenario, dialogue } from './scenario.ts';
 
 // `--app <path>` opens a packaged window against the same simulated daemon.
@@ -20,6 +20,8 @@ const chat = dialogue();
 const methods = [
   'conversation',
   'advice',
+  'agent-history',
+  'agent-message',
   'approve-advice',
   'operation',
   'message',
@@ -42,7 +44,7 @@ const server = createServer((client) => {
     const { id, method, params } = JSON.parse(line);
     const board = chat.decisions.adapt(snapshot(params));
     if (missions) {
-      activity(board, false);
+      contacts(board);
       board.desktop.missions[0].root = 'Navigation';
     }
     const results = {

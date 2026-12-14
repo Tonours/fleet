@@ -37,6 +37,8 @@ const introducingActivity = tree(values.base) === '32868c60787358630884f20dd988f
   tree(values.head) !== tree(values.base);
 const introducingAdvice = tree(values.base) === '3bf9a7c41460d01c990c3ac7267b12afde39d806' &&
   tree(values.head) !== tree(values.base);
+const introducingAgent = tree(values.base) === '6ac024d1ca6e7f0c0e2f6bcdf244be6cacff8a7f' &&
+  tree(values.head) !== tree(values.base);
 const prototypeScenes = new Set();
 const spaces = ['Fil', 'Avec Fleet', 'Flotte', 'Mes PR', 'Reviews'];
 const sizes = [
@@ -339,7 +341,7 @@ async function capture(browser, dist, label) {
           await agents.close();
         }
         // Keep all existing scenes strict. Only the new mission view lacks a witness on the parent.
-        for (const [name, introduced] of [['work', introducingActivity], ['advice', introducingAdvice]]) {
+        for (const [name, introduced] of [['work', introducingActivity], ['advice', introducingAdvice], ['agent', introducingAgent]]) {
           if (introduced && label !== 'head') continue;
           key = prefix + '-' + name;
           (introduced ? prototypeScenes : scenes).add(key);
@@ -347,7 +349,7 @@ async function capture(browser, dist, label) {
           mission.setDefaultTimeout(5000);
           mission.on('pageerror', report);
           try {
-            const box = await missionScene(mission, dist, now, join(dir, key + '.png'), settle, name === 'advice');
+            const box = await missionScene(mission, dist, now, join(dir, key + '.png'), settle, name);
             manifest.geometry[label + '/' + key] = box;
             if (introduced) {
               const ref = await browser.newPage({ ...options, viewport: { width, height }, colorScheme });

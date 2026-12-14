@@ -209,7 +209,7 @@ function UserMessageBubble({ raw, sent, at }: { raw: string; sent: number; at: s
           </div>
         )}
         {parsed.attachments.length > 0 && (
-          <div className={cn('flex flex-wrap gap-2', parsed.text && 'mb-2')}>
+          <div className={cn('flex flex-wrap items-start gap-2', parsed.text && 'mb-2')}>
             {parsed.attachments.map((item, idx) => (
               <SentAttachmentChip key={`${item.path}-${idx}`} item={item} />
             ))}
@@ -1081,7 +1081,7 @@ export function Conversation({
               Messages précédents
             </Button>
           )}
-          <div data-part="transcript" ref={transcript} aria-live="polite" className="flex-1 pt-4 pb-8">
+          <div data-part="transcript" ref={transcript} aria-live="polite" className="flex-1 pt-4 pb-10">
             {page.turns.map((t) => (
               <article key={t.operation} data-part="message" className="mt-7 first:mt-2">
                 <UserMessageBubble raw={t.message} sent={t.sent} at={scope.board.at} />
@@ -1145,7 +1145,7 @@ export function Conversation({
             <div
               data-part="composer"
               className={cn(
-                'mt-auto bg-gradient-to-t from-background via-background/95 to-transparent pt-5 pb-4',
+                'mt-auto bg-background pt-3 pb-4',
                 main && 'bottom-0 z-10 [@media(min-height:30rem)]:sticky',
               )}
             >

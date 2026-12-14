@@ -153,9 +153,10 @@ pub fn request(socket_path: &Path, body: &Value, timeout_ms: u64) -> Result<Valu
         if read == 0 {
             return Err(ClientError::Failed("connection closed".to_string()));
         }
+        let start = buffer.len();
         buffer.extend_from_slice(&chunk[..read]);
-        if let Some(end) = buffer.iter().position(|byte| *byte == b'\n') {
-            let line = String::from_utf8_lossy(&buffer[..end]);
+        if let Some(offset) = chunk[..read].iter().position(|byte| *byte == b'\n') {
+            let line = String::from_utf8_lossy(&buffer[..start + offset]);
             return serde_json::from_str(&line)
                 .map_err(|error| ClientError::Failed(error.to_string()));
         }

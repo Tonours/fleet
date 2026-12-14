@@ -126,3 +126,25 @@ fn resource_exhaustion_does_not_mean_down() {
     assert!(!error.is_unreachable(), "resource failure: {error:?}");
     assert!(format!("{error:?}").starts_with("Failed("), "{error:?}");
 }
+
+#[test]
+fn multi_chunk_replies_parse_only_up_to_the_first_newline() {
+    let payload = "x".repeat(64 * 1024);
+    let reply = format!("{{\"ok\":true,\"data\":\"{payload}\"}}\n{{\"ignored\":true}}\n");
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("large.sock");
+    let listener = UnixListener::bind(&path).expect("bind");
+    let server = std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().expect("accept");
+        let mut chunk = [0; 64];
+        assert!(stream.read(&mut chunk).expect("request") > 0);
+        // Send across multiple writes so the client loops past several 8 KiB reads.
+        for part in reply.as_bytes().chunks(4096) {
+            stream.write_all(part).expect("reply chunk");
+        }
+    });
+    let result = request(&path, &json!({}), 2000).expect("multi-chunk reply");
+    server.join().expect("server");
+    assert_eq!(result["ok"], json!(true));
+    assert_eq!(result["data"].as_str().map(str::len), Some(64 * 1024));
+}

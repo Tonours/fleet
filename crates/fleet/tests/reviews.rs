@@ -1565,3 +1565,25 @@ fn skips_pr_view_when_graphql_includes_additions_and_deletions() {
         );
     });
 }
+
+#[test]
+fn a_rate_limit_in_the_first_group_keeps_unread_heads_waiting() {
+    run(async {
+        let t = setup(&[]);
+        let prs = (1..=6)
+            .map(|n| Pr::new(n, sha(n as usize)))
+            .collect::<Vec<_>>();
+        t.gh.set(&gh_state(&prs));
+        t.reviews.poll().await;
+        let before = t.rows();
+        assert_eq!(before.len(), 6);
+        let mut routes = vec![
+            json!({"argv":["pr","view","1"],"stderr":"gh: API rate limit already exceeded for user ID 1.","exit":1}),
+        ];
+        routes.extend(gh_routes(&prs));
+        t.gh.set(&json!({"routes":routes}));
+        t.reviews.poll().await;
+        assert_eq!(t.rows(), before);
+        t.reviews.stop().await;
+    });
+}

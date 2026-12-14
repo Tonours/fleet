@@ -21,7 +21,7 @@ The owner started each ticket's thread and drove its four steps (plan, Pi securi
 - Amended 2026-12-09: a failed move is retried at later polls, up to three attempts in all, and only while the issue is still unstarted.
 - ADR 0004's push exception grows: a worker may open its own branch's PR as a draft, edit its body and mark it ready. It never merges, approves, requests reviewers or posts a review. Only instructions and branch protection hold it there, since sessions still reach GitHub with the owner's `gh` login.
 - The triage one-shot runs with no tool and no MCP server: the ticket text is untrusted data. The coordinator and the worker are ordinary threads that read it too, under the threat model of ADR 0004.
-- The key lives in the Keychain and in one poll's memory; curl reads it from stdin with `.curlrc` off and a bare environment. Any process of the owner's user can still read the Keychain item.
+- The key lives in the Keychain and in daemon memory until a failed request or restart; curl reads it from stdin with `.curlrc` off and a bare environment. Any process of the owner's user can still read the Keychain item.
 - At most 2 triages run at once and 4 tickets live at once. These are concurrency caps, not budgets (ADR 0006): spend stays recorded, and the existing breakers stop a looping thread.
 - An owner question with no session, a ticket's trust question as well as a thread or tick breaker, now notifies like a pane question.
 

@@ -209,6 +209,11 @@ pub struct PaneProcesses {
     pub processes: Vec<PaneProcess>,
 }
 
+pub struct ReapInventory {
+    pub workspaces: Vec<WorkspaceEntry>,
+    pub panes: std::collections::HashMap<String, Vec<PaneEntry>>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PaneEntry {
     pub pane_id: String,
@@ -271,6 +276,14 @@ pub struct PaneObservation {
 
 /// Operations Fleet uses to manage panes and communicate with their agents.
 pub trait PaneRuntime {
+    fn reap_inventory(&self) -> LocalFuture<'_, Result<ReapInventory, RuntimeError>> {
+        Box::pin(async move {
+            Ok(ReapInventory {
+                workspaces: self.workspace_list().await?,
+                panes: Default::default(),
+            })
+        })
+    }
     /// The value of `runtime` in `fleet.toml` and of `sessions.runtime`.
     fn name(&self) -> &'static str;
     fn capabilities(&self) -> Capabilities;

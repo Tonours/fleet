@@ -15,6 +15,7 @@ const fail = code => { throw new Error(code); };
 const CONTEXT_LABELS = Object.freeze({ 'System prompt': 'systemPrompt', 'System tools': 'systemTools',
   'MCP tools': 'mcpTools', 'MCP server instructions': 'mcpInstructions', 'Custom agents': 'agents',
   'Memory files': 'memory', Skills: 'skills', Messages: 'messages', 'Autocompact buffer': 'autoCompactBuffer' });
+const CONTEXT_PATTERNS = Object.entries(CONTEXT_LABELS).map(([label, key]) => [key, new RegExp(label + ':\\s*(\\d+(?:\\.\\d+)?[km]?)\\s+tokens\\b', 'gi')]);
 function contextSnapshot(content) {
   if (typeof content !== 'string') return null;
   const text = content.replace(/\x1b\[[0-9;]*m/g, '');
@@ -31,8 +32,8 @@ function contextSnapshot(content) {
   const totalRoundedTokens = amount(total[1]), windowTokens = amount(total[2]);
   if (totalRoundedTokens === null || !windowTokens || totalRoundedTokens > windowTokens) return null;
   const categories = {};
-  for (const [label, key] of Object.entries(CONTEXT_LABELS)) {
-    const pattern = new RegExp(label + ':\\s*(\\d+(?:\\.\\d+)?[km]?)\\s+tokens\\b', 'gi');
+  for (const [key, pattern] of CONTEXT_PATTERNS) {
+    pattern.lastIndex = 0;
     const match = pattern.exec(text);
     if (!match || pattern.exec(text)) return null;
     const n = amount(match[1]);
@@ -188,25 +189,31 @@ function snapshot(path, expected, limits, onLine, issue) {
     const st = fstatSync(fd); const size = expected?.bytes ?? st.size;
     if (!st.isFile() || st.size < size || size > limits.fileBytes || (expected && (!Number.isSafeInteger(size) || size < 0))) fail('unsafe-source');
     const hash = createHash('sha256'); const chunk = Buffer.alloc(64 * 1024);
-    let position = 0, prefixBytes = 0, pending = Buffer.alloc(0), oversized = false, lineStart = 0;
+    let position = 0, prefixBytes = 0, pending = [], pendingLen = 0, oversized = false, lineStart = 0;
     while (position < size) {
       const n = readSync(fd, chunk, 0, Math.min(chunk.length, size - position), position);
       if (!n) fail('short-source');
       const part = chunk.subarray(0, n); position += n;
-      let start = 0;
-      for (let at = 0; at < n; at++) if (part[at] === 10) {
+      let start = 0, at;
+      while ((at = part.indexOf(10, start)) !== -1) {
         const piece = part.subarray(start, at + 1);
-        hash.update(pending); hash.update(piece);
-        if (!oversized && pending.length + piece.length <= limits.lineBytes) onLine(Buffer.concat([pending, piece]), lineStart);
-        else issue('lineLimit');
+        if (pending.length) { for (const b of pending) hash.update(b); }
+        if (!oversized && pendingLen + piece.length <= limits.lineBytes) {
+          const line = pending.length ? Buffer.concat([...pending, piece], pendingLen + piece.length) : piece;
+          onLine(line, lineStart);
+        } else issue('lineLimit');
         prefixBytes = position - n + at + 1; lineStart = prefixBytes;
-        pending = Buffer.alloc(0); oversized = false; start = at + 1;
+        pending = []; pendingLen = 0; oversized = false; start = at + 1;
       }
+      if (start > 0) hash.update(part.subarray(0, start));
       const rest = part.subarray(start);
-      if (pending.length + rest.length > limits.lineBytes) {
-        // Keep hashing an oversized line without retaining it.
-        hash.update(pending); hash.update(rest); pending = Buffer.alloc(0); oversized = true;
-      } else pending = Buffer.concat([pending, rest]);
+      if (rest.length > 0) {
+        if (oversized || pendingLen + rest.length > limits.lineBytes) {
+          // Keep hashing an oversized line without retaining it.
+          for (const b of pending) hash.update(b);
+          hash.update(rest); pending = []; pendingLen = 0; oversized = true;
+        } else { pending.push(Buffer.from(rest)); pendingLen += rest.length; }
+      }
     }
     if (oversized) fail('oversized-incomplete-tail');
     const sha256 = hash.digest('hex');
@@ -286,8 +293,10 @@ export function analyze(options) {
         if (entry.requestId !== undefined && entry.requestId !== null && !request) { call.conflict = true; issue('invalidRequestId'); }
         if (request && call.request && request !== call.request) call.conflict = true;
         if (request) call.request = request;
-        const model = typeof message.model === 'string' ? digest(message.model) : null;
-        if (!model || (call.model && call.model !== model)) call.conflict = true;
+        const model = typeof message.model === 'string'
+          ? (message.model.length <= 128 ? 'r:' + message.model.toWellFormed() : 'h:' + digest(message.model))
+          : null;
+        if (model === null || (call.model !== null && call.model !== model)) call.conflict = true;
         call.model = model;
         call.modelName = MODELS.has(message.model) ? message.model : 'other';
         const usage = object(message.usage) ? BUCKETS.map(k => message.usage[k]) : [];
@@ -307,7 +316,7 @@ export function analyze(options) {
         const info = { ...toolOf(block.name, block.input), parent: key, conflict: false };
         const old = tools.get(toolId);
         if (old) {
-          if (old.parent !== key || old.category !== info.category || JSON.stringify(old.marks) !== JSON.stringify(info.marks)) old.conflict = true;
+          if (old.parent !== key || old.category !== info.category || old.marks.length !== info.marks.length || old.marks.some((m, i) => m !== info.marks[i])) old.conflict = true;
         } else put(tools, toolId, info);
       }
     } else if (at < to) {
@@ -316,7 +325,8 @@ export function analyze(options) {
           const toolId = id(block.tool_use_id);
           if (!toolId) { issue('missingResultId'); continue; }
           const serialized = typeof block.content === 'string' ? block.content : JSON.stringify(block.content ?? null);
-          const value = { bytes: Buffer.byteLength(serialized), hash: digest(serialized), conflict: false };
+          const buf = Buffer.from(serialized);
+          const value = { bytes: buf.length, hash: digest(buf), conflict: false };
           const old = results.get(toolId);
           if (old) { if (old.hash !== value.hash) old.conflict = true; } else put(results, toolId, value);
         }
@@ -342,11 +352,12 @@ export function analyze(options) {
   let scanned = 0;
   for (const file of list) {
     const path = file.path;
-    if (scanned + (replay ? file.bytes : lstatSync(path).size) > limits.bytes) {
+    const fileSize = replay ? file.bytes : lstatSync(path).size;
+    if (scanned + fileSize > limits.bytes) {
       if (replay) fail('replay-byte-limit');
       enumeration.byteLimit = (enumeration.byteLimit ?? 0) + 1; continue;
     }
-    if (!replay && lstatSync(path).size > limits.fileBytes) { enumeration.sourceTooLarge = (enumeration.sourceTooLarge ?? 0) + 1; continue; }
+    if (!replay && fileSize > limits.fileBytes) { enumeration.sourceTooLarge = (enumeration.sourceTooLarge ?? 0) + 1; continue; }
     // Mid-read failure aborts: parsed records must never survive without their pinned source.
     const value = snapshot(path, replay ? file : null, { ...limits, fileBytes: Math.min(limits.fileBytes, limits.bytes - scanned) }, (bytes, offset) => parse(bytes, file.relative + '\u0000' + String(offset).padStart(16, '0')), issue);
     scanned += replay ? file.bytes : value.initialBytes;

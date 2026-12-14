@@ -670,5 +670,17 @@ test(
     await page.keyboard.press('Enter');
     await expect(toggle).toBeFocused();
     await expect(page.getByRole('heading', { name: 'PR sujet 2' })).toBeVisible();
+
+    // Below 64rem with list collapsed, jumping via palette from Fil or Mes PR focuses the new PR heading (never body/main).
+    for (const startKey of ['1', 'p'] as const) {
+      await page.keyboard.press(startKey);
+      const targetName = startKey === '1' ? 'PR sujet 5' : 'PR sujet 6';
+      await page.keyboard.press('Control+k');
+      await page.getByRole('searchbox', { name: 'Rechercher une destination' }).fill(targetName);
+      await page.getByRole('option', { name: new RegExp(targetName) }).first().click();
+      const targetHeading = page.getByRole('heading', { name: targetName });
+      await expect(targetHeading).toBeVisible();
+      await expect(targetHeading).toBeFocused();
+    }
   },
 );

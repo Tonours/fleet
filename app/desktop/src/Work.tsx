@@ -334,6 +334,8 @@ type PersonalProps = Scope & {
   recent: boolean;
   setRecent: (recent: boolean) => void;
   resetFilter?: number;
+  /** Synchronously select a PR before layout focus runs (e.g. from the palette on compact screens). */
+  jump?: { pull: string; seq: number };
   inspect?: ReviewResult;
   /** Open the request of a pull request, whatever GitHub says. */
   consult?: ReviewResult;
@@ -343,6 +345,7 @@ export function Personal({
   recent,
   setRecent,
   resetFilter = 0,
+  jump,
   inspect,
   consult,
   ...scope
@@ -356,6 +359,11 @@ export function Personal({
   if (lastReset !== resetFilter) {
     setLastReset(resetFilter);
     setPrQuery('');
+  }
+  const [lastJump, setLastJump] = useState(jump?.seq ?? 0);
+  if (jump && jump.seq !== lastJump) {
+    setLastJump(jump.seq);
+    if (picked !== jump.pull) pick(jump.pull);
   }
   const toggleRef = useRef<HTMLButtonElement>(null);
   const collapsedByPick = useRef(false);

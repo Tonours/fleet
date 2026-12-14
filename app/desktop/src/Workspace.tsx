@@ -1,7 +1,7 @@
 import { missionTitle, questionLabel, statusText } from './Titles';
 import { CircleHelp, GitPullRequest, Inbox, ListChecks, MessageCircle, Search, UsersRound } from 'lucide-react';
 import { Fragment, useLayoutEffect, useRef, useState, type RefObject } from 'react';
-import { createPortal, flushSync } from 'react-dom';
+import { createPortal } from 'react-dom';
 import { StatusLabel } from '#components/status-label';
 import { Button } from '#components/ui/button';
 import { Kbd } from '#components/ui/kbd';
@@ -14,6 +14,7 @@ import { behindModal, focusTitle } from './modal';
 import { Palette, type Goal, type Loaded } from './Palette';
 import { ResultDialog } from './ResultDialog';
 import type { Pull } from './proofs';
+import { identity } from './requests';
 import { Planning } from './MissionPanel';
 import { Conversation } from './Conversation';
 import { useReturn } from './Return';
@@ -138,6 +139,7 @@ export function Workspace(props: Props) {
   const [dialog, setDialog] = useState<'help' | 'search'>();
   const [recent, setRecent] = useState(false);
   const [filterReset, resetFilters] = useState({ fleet: 0, personal: 0, reviews: 0 });
+  const [personalJump, setPersonalJump] = useState<{ pull: string; seq: number }>();
   const [notice, setNotice] = useState(d.feed.reset);
   const positions = useRef<Partial<Record<Space, Position>>>({});
   const move = useRef(false);
@@ -200,6 +202,9 @@ export function Workspace(props: Props) {
     if (to.question) pick(to.question);
     const pr = board.prs?.groups?.flatMap((g) => g.items).find((x) => pullKey('personal', x) === to.target);
     if (pr && !isRecent(pr, board)) setRecent(false);
+    if (to.space === 'personal' && pr) {
+      setPersonalJump((prev) => ({ pull: identity(pr), seq: (prev?.seq ?? 0) + 1 }));
+    }
     aim(to);
   }
   function discuss(id: string, label: string, thread?: string, root?: string) {
@@ -229,8 +234,7 @@ export function Workspace(props: Props) {
       null;
     if (row) {
       const isPersonalRow = row.matches('[data-part="personal-desk"] button[data-pull]');
-      if (isPersonalRow) flushSync(() => row.click());
-      else if (!row.matches('summary')) row.tabIndex = -1;
+      if (!isPersonalRow && !row.matches('summary')) row.tabIndex = -1;
       const target =
         isPersonalRow && !row.getClientRects().length
           ? section?.querySelector<HTMLElement>('[aria-label="Détail GitHub"] h2') ?? row
@@ -610,6 +614,7 @@ export function Workspace(props: Props) {
           recent={recent}
           setRecent={setRecent}
           resetFilter={filterReset.personal}
+          jump={personalJump}
           inspect={inspect}
           consult={consult}
         />

@@ -98,6 +98,9 @@ const checks: Record<string, string> = {
   PENDING: 'En attente',
   IN_PROGRESS: 'En cours',
   QUEUED: 'En file',
+  WAITING: 'En attente',
+  REQUESTED: 'Demandé',
+  EXPECTED: 'Attendu',
   CANCELLED: 'Annulé',
   SKIPPED: 'Ignoré',
   TIMED_OUT: 'Délai dépassé',
@@ -118,6 +121,9 @@ const checkRank = (status: string) => {
     case 'IN_PROGRESS':
     case 'QUEUED':
     case 'PENDING':
+    case 'WAITING':
+    case 'REQUESTED':
+    case 'EXPECTED':
       return 1;
     case 'SUCCESS':
       return 2;
@@ -142,6 +148,9 @@ function CheckIcon({ status }: { status: string }) {
     case 'IN_PROGRESS':
     case 'QUEUED':
     case 'PENDING':
+    case 'WAITING':
+    case 'REQUESTED':
+    case 'EXPECTED':
       return <Clock3 aria-hidden className="size-4 shrink-0 text-warning" />;
     case 'SUCCESS':
       return <CircleCheck aria-hidden className="size-4 shrink-0 text-success" />;

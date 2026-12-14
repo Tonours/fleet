@@ -18,6 +18,7 @@ mod ci_recovery;
 pub(crate) mod work_results;
 pub use ci_recovery::{CiChecks, CiIncident, CiResults};
 mod specialist_pr;
+pub(crate) use specialist_pr::FollowupRead;
 pub use specialist_pr::{Checkout, Followup, SpecialistStart};
 mod attention;
 pub use attention::DesktopWatch;
@@ -238,6 +239,7 @@ macro_rules! string_enum {
 }
 
 mod asks;
+pub(crate) mod board_rows;
 mod events;
 mod migrations;
 mod proposals;

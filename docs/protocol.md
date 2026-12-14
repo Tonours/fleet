@@ -215,7 +215,7 @@ version. Parameters below are required unless marked optional. Use the
 | `desktop-watch` | `owner-terminal` | Epoch and change (start, stop or policy) | Recorded watches and silence policy | `internal` |
 | `desktop-feed` | `any` | Optional journal cursor and exclusive `before` or `after`, limit 1 to 100 | Ordered journal window with bounds and reset signal | `internal` |
 | `desktop-reviews` | `any` | Optional `before` key and limit 1 to 100 | Retained attempts, total and next key | `internal` |
-| `desktop-snapshot` | `any` | Optional journal cursor, thread ids and limit | Board with [desktop](desktop.md) projection v1, journal and review heads | `internal` |
+| `desktop-snapshot` | `any` | Optional journal cursor, thread ids and limit | [Desktop](desktop.md) v1 fields only, plus `daemon.pid`, journal and review heads. Use `board` for the full snapshot. | `internal` |
 | `followup-add` | `any` | `text`, `at` or `on` (`checks`, `resolved`), optional `thread` | Follow-up record | `internal` |
 | `followup-cancel` | `any` | `id` | `id`, `outcome` | `internal` |
 | `followup-list` | `any` | None | Open `followups`, oldest first | `internal` |

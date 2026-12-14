@@ -2,7 +2,7 @@
 //!
 //! Keep local pane observations on the daemon and render durable state on a worker.
 
-use super::asks::{record, text, thread_activity_cached, thread_view_without_relay, to_json};
+use super::asks::{board_activity, record, text, thread_fields, to_json};
 use super::panes::{PaneStateFn, PaneStatus};
 use super::pr_overview::{PrFeed, PrRead, overview_json};
 use super::progress::{Phase, progress};
@@ -17,6 +17,7 @@ use crate::health::{Outcome, Recorder, Span};
 use crate::runtime::AgentStatus;
 use crate::sources::review_watch::ReviewWatch;
 use crate::sources::routines::Routines;
+use crate::storage::db::board_rows::BoardRows;
 use crate::storage::db::{
     OneShotRow, Page, PrState, ProposalRecord, ProposalStatus, QuestionRecord, ReviewRecord,
     STEP_SAMPLE, SampleKey, SessionKind, SessionRecord, SlackReviewStatus, Storage, StorageError,
@@ -296,6 +297,7 @@ fn expire(storage: &Storage, at: &str) -> CallResult<()> {
 }
 
 struct BoardInput {
+    window: Option<super::desktop::Window>,
     now: i64,
     at: String,
     pid: u32,
@@ -357,26 +359,31 @@ fn ticket_json(ticket: &TicketRecord) -> Value {
     })
 }
 
-fn board_thread_view(storage: &Storage, thread: &ThreadRecord) -> CallResult<Value> {
-    let mut view = thread_view_without_relay(storage, thread)?;
-    let incidents = storage.ci_incidents(&thread.id)?;
-    if !incidents.is_empty() {
-        view["ciHistory"] = to_json(&incidents);
+fn board_thread_view(rows: &BoardRows, thread: &ThreadRecord) -> Value {
+    let mut view = thread_fields(
+        thread,
+        rows.session(thread).is_some(),
+        rows.links.parent(thread),
+        rows.links.ticket(thread),
+    );
+    if let Some(incidents) = rows.incidents.get(&thread.id) {
+        view["ciHistory"] = to_json(incidents);
     }
-    Ok(view)
+    view
 }
 
 /// The additive `progress` of each thread row that has recorded steps. The
 /// sample of comparable resolved threads is read once per group key.
 fn add_progress(
     storage: &Storage,
+    rows: &BoardRows,
     records: &[ThreadRecord],
     views: &mut [Value],
     samples: &mut HashMap<SampleKey, Vec<Vec<ThreadStep>>>,
     now: i64,
 ) -> CallResult<()> {
     for (thread, view) in records.iter().zip(views.iter_mut()) {
-        let steps = storage.thread_steps(&thread.id)?;
+        let steps = rows.steps.get(&thread.id).map_or(&[][..], Vec::as_slice);
         let resolved = thread.state == ThreadState::Resolved;
         let sample: &[Vec<ThreadStep>] = if resolved || steps.is_empty() {
             &[]
@@ -404,7 +411,7 @@ fn add_progress(
         } else {
             Phase::Open
         };
-        if let Some(progress) = progress(&steps, sample, now, phase) {
+        if let Some(progress) = progress(steps, sample, now, phase) {
             view["progress"] = to_json(&progress);
         }
     }
@@ -438,21 +445,24 @@ fn one_shot_json(shot: &OneShotRow) -> Value {
 /// Longest proposal args the snapshot carries, in characters.
 const ARGS_CHARS: usize = 4000;
 
-fn queued(page: Page<ProposalRecord>) -> Value {
+fn queued(page: Page<ProposalRecord>, desktop: bool) -> Value {
     listed(
         page.items
             .iter()
             .map(|proposal| {
-                let args = format!("{:#}", proposal.args);
-                json!({
-                    "args": (args.chars().count() <= ARGS_CHARS).then_some(args),
+                let mut row = json!({
                     "project": proposal.project,
                     "id": proposal.id,
                     "agent": proposal.agent,
                     "tool": proposal.tool,
                     "summary": proposal.summary,
                     "expiresAt": proposal.expires_at,
-                })
+                });
+                if !desktop {
+                    let args = format!("{:#}", proposal.args);
+                    row["args"] = json!((args.chars().count() <= ARGS_CHARS).then_some(args));
+                }
+                row
             })
             .collect(),
         page.total,
@@ -507,8 +517,9 @@ pub(super) async fn snapshot_with_window(
 ) -> CallResult<Value> {
     let health = deps.storage.health_recorder();
     let mut phase = health.as_ref().map(|health| health.board("sessions"));
+    let desktop = window.is_some();
     let mut result = snapshot_phases(deps, &mut phase, health.as_ref(), window).await;
-    if let (Ok(snapshot), Some(mode)) = (&mut result, &deps.mode) {
+    if !desktop && let (Ok(snapshot), Some(mode)) = (&mut result, &deps.mode) {
         snapshot["mode"] = mode()?;
     }
     if let Some(phase) = phase {
@@ -613,6 +624,7 @@ async fn snapshot_phases(
         deps.storage.note_read("watcher", now);
     }
     let mut input = BoardInput {
+        window,
         now,
         at,
         panes,
@@ -675,7 +687,6 @@ async fn snapshot_phases(
                                 turns,
                                 &mut next,
                             )
-                            .and_then(|raw| super::desktop::attach(storage, raw, window.as_ref()))
                         })
                     }
                 };
@@ -706,6 +717,7 @@ async fn snapshot_phases(
     }
     next_phase(phase, health, "threads");
     input.routines = deps.routines.as_ref().and_then(|read| read());
+    let desktop = input.window.is_some();
     let read = || {
         render_snapshot(
             &deps.storage,
@@ -716,9 +728,8 @@ async fn snapshot_phases(
             &mut deps.turns.borrow_mut(),
             &mut |name| next_phase(phase, health, name),
         )
-        .and_then(|raw| super::desktop::attach(&deps.storage, raw, window.as_ref()))
     };
-    if window.is_some() {
+    if desktop {
         deps.storage.read_snapshot(read)
     } else {
         read()
@@ -735,6 +746,7 @@ fn render_snapshot(
     phase: &mut impl FnMut(&'static str),
 ) -> CallResult<Value> {
     let BoardInput {
+        window,
         now,
         at,
         panes,
@@ -749,6 +761,7 @@ fn render_snapshot(
         prs,
         sources,
     } = input;
+    let desktop = window.is_some();
     let threads = storage.live_threads(None, LIMIT)?;
     let mut claude_repos: Vec<(String, String)> = Vec::new();
     for project in fleet.projects.snapshot().iter() {
@@ -779,7 +792,20 @@ fn render_snapshot(
         .collect();
     let kept = storage.kept_threads(LIMIT)?;
     let asks = storage.open_ask_counts()?;
-    let brief = storage.latest_brief()?;
+    let brief = if desktop {
+        None
+    } else {
+        storage.latest_brief()?
+    };
+    let since = iso_string(now - DECIDED_MS);
+    let recent = storage.recent_families(&since, LIMIT)?;
+    let records = threads
+        .items
+        .iter()
+        .chain(&recent.items)
+        .chain(&kept.items)
+        .collect::<Vec<_>>();
+    let rows = storage.board_rows(&records)?;
     let blocked_total = i64::try_from(blocked.len()).unwrap_or(0);
     let trust_total = i64::try_from(trust.len()).unwrap_or(0);
     let take = LIMIT as usize;
@@ -794,7 +820,7 @@ fn render_snapshot(
     };
     let mut kept_items = Vec::new();
     for thread in &kept.items {
-        let mut view = board_thread_view(storage, thread)?;
+        let mut view = board_thread_view(&rows, thread);
         view["relay"] = relay_of(&thread.id);
         kept_items.push(view);
     }
@@ -802,15 +828,15 @@ fn render_snapshot(
     let mut thread_items = Vec::new();
     turns.begin();
     for thread in &threads.items {
-        let mut view = board_thread_view(storage, thread)?;
-        add_signals(storage, homes, turns, thread, &mut view, &panes, now)?;
+        let mut view = board_thread_view(&rows, thread);
+        add_signals(&rows, homes, turns, thread, &mut view, &panes, now);
         view["relay"] = relay_of(&thread.id);
         if matches!(
             thread.state,
             ThreadState::Working | ThreadState::Blocked | ThreadState::Sleeping
         ) {
             view["nextActor"] = thread_actor(
-                storage,
+                &rows,
                 fleet,
                 thread,
                 prs.as_ref().map(|(read, _)| read),
@@ -821,24 +847,37 @@ fn render_snapshot(
     }
     turns.finish();
     phase("progress");
-    let since = iso_string(now - DECIDED_MS);
-    let recent = storage.recent_families(&since, LIMIT)?;
     let mut recent_items = Vec::new();
     for thread in &recent.items {
-        let mut view = board_thread_view(storage, thread)?;
+        let mut view = board_thread_view(&rows, thread);
         view["relay"] = relay_of(&thread.id);
         recent_items.push(view);
     }
     let mut samples = HashMap::new();
     add_progress(
         storage,
+        &rows,
         &threads.items,
         &mut thread_items,
         &mut samples,
         now,
     )?;
-    add_progress(storage, &recent.items, &mut recent_items, &mut samples, now)?;
-    add_progress(storage, &kept.items, &mut kept_items, &mut samples, now)?;
+    add_progress(
+        storage,
+        &rows,
+        &recent.items,
+        &mut recent_items,
+        &mut samples,
+        now,
+    )?;
+    add_progress(
+        storage,
+        &rows,
+        &kept.items,
+        &mut kept_items,
+        &mut samples,
+        now,
+    )?;
     phase("rest");
     let mut agents = Vec::new();
     for agent in &fleet.agents {
@@ -882,20 +921,23 @@ fn render_snapshot(
             "openAsks": asks.get(&agent.name).copied().unwrap_or(0),
         }));
     }
-    let escalated = storage.escalated_questions()?;
-    let escalated_total = i64::try_from(escalated.len()).unwrap_or(0);
-    let questions = listed(
-        escalated
-            .iter()
-            .take(take)
-            .map(|question| question_json(storage, question))
-            .collect::<Result<_, _>>()?,
-        escalated_total,
-    );
+    let (questions, decisions) =
+        super::decisions::question_views(storage, desktop.then_some(now), take)?;
     let review_requests = storage.recent_slack_reviews(&since, LIMIT)?;
-    let decided = storage.decided_since(&since)?;
+    let decided = if desktop {
+        vec![]
+    } else {
+        storage.decided_since(&since)?
+    };
     let tickets = storage.board_tickets(&OPEN_TICKETS, &CLOSED_TICKETS, &since, LIMIT)?;
-    let one_shots = storage.recent_one_shots(&iso_string(now - ONE_SHOT_MS), LIMIT)?;
+    let shot_since = iso_string(now - ONE_SHOT_MS);
+    let one_shots = if desktop {
+        let omitted = (storage.recent_shot_count(&shot_since)? - LIMIT).max(0);
+        listed(vec![], omitted)
+    } else {
+        let shots = storage.recent_one_shots(&shot_since, LIMIT)?;
+        listed(shots.items.iter().map(one_shot_json).collect(), shots.total)
+    };
     let prs = match prs {
         Some((read, channel)) => {
             let projects = super::prs::project_repos(&fleet.projects.snapshot());
@@ -904,7 +946,18 @@ fn render_snapshot(
         None => Value::Null,
     };
     let paused = storage.paused()?;
-    let tasks = super::schedules::list(storage, fleet, &recap_at, routines.as_ref(), now, paused)?;
+    let tasks = if desktop {
+        Value::Null
+    } else {
+        to_json(&super::schedules::list(
+            storage,
+            fleet,
+            &recap_at,
+            routines.as_ref(),
+            now,
+            paused,
+        )?)
+    };
     let mut snapshot = json!({
         "at": at,
         "scheduledTasks":tasks,
@@ -916,8 +969,8 @@ fn render_snapshot(
             "rssBytes": rss_bytes,
         },
         "needsYou": {
-            "unknown": queued(storage.owner_queue(ProposalStatus::Unknown, LIMIT)?),
-            "proposals": queued(storage.owner_queue(ProposalStatus::Pending, LIMIT)?),
+            "unknown": queued(storage.owner_queue(ProposalStatus::Unknown, LIMIT)?, desktop),
+            "proposals": queued(storage.owner_queue(ProposalStatus::Pending, LIMIT)?, desktop),
             "questions": questions,
             "blocked": listed(blocked.into_iter().take(take).collect(), blocked_total),
             "kept": listed(kept_items, kept.total),
@@ -932,7 +985,7 @@ fn render_snapshot(
         "panes": panes,
         "threads": listed(thread_items, threads.total),
         "agents": agents,
-        "oneShots": listed(one_shots.items.iter().map(one_shot_json).collect(), one_shots.total),
+        "oneShots": one_shots,
         "sources": sources,
         "reviews": watch.map_or(Value::Null, |watch| to_json(&watch)),
         "prReviews": pr_reviews.map_or(Value::Null, |records| to_json(&records)),
@@ -954,20 +1007,23 @@ fn render_snapshot(
     if let Some(routines) = routines {
         snapshot["routines"] = to_json(&routines);
     }
-    Ok(snapshot)
+    match window {
+        Some(w) => super::desktop::attach(storage, snapshot, &w, decisions, &records, &rows.links),
+        None => Ok(snapshot),
+    }
 }
 
 /// The live signals of a thread row: last tool and stall (`activity`), the
 /// pending wake's cause, and the PR's checks and review state.
 fn add_signals(
-    storage: &Storage,
+    rows: &BoardRows,
     homes: Option<&Homes>,
     turns: &mut TurnCache,
     thread: &ThreadRecord,
     view: &mut Value,
     panes: &[Value],
     now: i64,
-) -> CallResult<()> {
+) {
     let pane = view["session"]
         .as_str()
         .and_then(|session| panes.iter().find(|pane| pane["session"] == session))
@@ -975,11 +1031,9 @@ fn add_signals(
         .unwrap_or("gone");
     if let Some(homes) = homes
         && pane == "working"
+        && let Some(session) = rows.session(thread)
     {
-        let mut activity =
-            thread_activity_cached(storage, homes, &thread.id, &json!(pane), now, Some(turns))
-                // One row's activity failing to read leaves that row without it, not the board.
-                .unwrap_or(Value::Null);
+        let mut activity = board_activity(homes, thread, session, now, turns);
         // The tool's name only: its input (a command, a path, a prompt) can
         // hold secrets and the board is public.
         if let Some(tool) = activity["tool"].as_str() {
@@ -999,7 +1053,7 @@ fn add_signals(
             .as_ref()
             .filter(|_| live && thread.note.is_some())
     );
-    view["wake"] = match storage.pending_wakes(&thread.id)?.first() {
+    view["wake"] = match rows.wakes.get(&thread.id) {
         Some(wake) => json!(wake_label(wake.rule, wake.cause.as_deref())),
         None => Value::Null,
     };
@@ -1016,32 +1070,32 @@ fn add_signals(
         Some("approved, waiting for a merge") => json!("approved"),
         _ => Value::Null,
     };
-    Ok(())
 }
 
 /// Report the current recipient without publishing the text of an internal question.
 fn thread_actor(
-    storage: &Storage,
+    rows: &BoardRows,
     fleet: &FleetSpec,
     thread: &ThreadRecord,
     read: Option<&PrRead>,
     now: i64,
 ) -> CallResult<Value> {
-    if let Some(q) = storage.board_thread_question(&thread.id)? {
-        let id = q.id;
-        if let Some(at) = q.escalated_at {
+    if let Some(q) = rows.questions.get(&thread.id) {
+        let id = &q.id;
+        if let Some(at) = &q.escalated_at {
             return Ok(
                 json!({"actor":"owner","label":"You","reason":format!("Open question {id} escalated to you"),"at":at}),
             );
         }
         if q.coordinator {
             let controller = match &thread.parent {
-                Some(parent) if storage.has_open_coordinator(thread)? => {
+                Some(parent) if rows.links.parent(thread).is_some() => {
                     Some(format!("Coordinator {parent}"))
                 }
-                None => storage
-                    .session(&thread.created_by)?
-                    .and_then(|s| s.agent)
+                None => rows
+                    .sessions
+                    .get(&thread.created_by)
+                    .and_then(|s| s.agent.clone())
                     .filter(|name| {
                         fleet
                             .agents
@@ -1069,12 +1123,12 @@ fn thread_actor(
                 && thread.branch.as_deref() == Some(current.branch.as_str())
         })
         && matches!(current.rollup.as_deref(), Some("PENDING" | "EXPECTED"))
-        && storage.ci_allows_pending(
+        && rows.allows_pending(
             &thread.id,
             &format!("{}#{}", current.repo, current.number),
             &current.head,
             &iso_string(read.read_at),
-        )?
+        )
     {
         return Ok(
             json!({"actor":"ci","label":"CI","reason":format!("Checks running on {}#{}",current.repo,current.number),"at":iso_string(read.read_at)}),
@@ -1087,16 +1141,24 @@ pub(super) fn question_json(
     storage: &Storage,
     question: &QuestionRecord,
 ) -> Result<Value, StorageError> {
+    Ok(question_fields(
+        question,
+        storage.asker_label(&question.from)?,
+        storage.membership(&question.id)?.is_some_and(|g| g.active),
+    ))
+}
+
+pub(super) fn question_fields(question: &QuestionRecord, asker: String, grouped: bool) -> Value {
     let mut value = to_json(question);
     if let Some(escalation) = &question.escalation {
         value["text"] = Value::String(escalation.clone());
     }
-    value["asker"] = Value::String(storage.asker_label(&question.from)?);
-    if storage.membership(&question.id)?.is_some_and(|g| g.active) {
+    value["asker"] = Value::String(asker);
+    if grouped {
         value["grouped"] = Value::Bool(true);
     }
     value["seen"] = Value::String(question_seen(question));
-    Ok(value)
+    value
 }
 
 /// `boardItem`: one proposal or question by id.

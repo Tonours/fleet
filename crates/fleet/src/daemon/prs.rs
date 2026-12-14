@@ -709,9 +709,20 @@ pub fn branch_owner<'a>(
     branch: &str,
     pr: Option<(i64, &str)>,
 ) -> Result<Option<ThreadRecord>, StorageError> {
+    let candidates = storage.branch_threads(&[branch])?;
+    Ok(select_owner(&candidates, watched, repo, branch, pr).cloned())
+}
+
+pub(super) fn select_owner<'a, 'b>(
+    candidates: &'b crate::storage::db::board_rows::BranchThreads,
+    watched: impl Iterator<Item = (&'a str, &'a str)> + Clone,
+    repo: &str,
+    branch: &str,
+    pr: Option<(i64, &str)>,
+) -> Option<&'b ThreadRecord> {
     let repo = repo.to_lowercase();
     let mut unassigned = None;
-    for thread in storage.threads_on_branch(branch)? {
+    for (thread, target) in candidates.get(branch)? {
         if !live(thread.state)
             || !watched
                 .clone()
@@ -720,19 +731,19 @@ pub fn branch_owner<'a>(
             continue;
         }
         let Some((number, url)) = pr else {
-            return Ok(Some(thread));
+            return Some(thread);
         };
-        if let Some(target) = storage.thread_pr_target(&thread.id)? {
+        if let Some(target) = target {
             if target.eq_ignore_ascii_case(url) {
-                return Ok(Some(thread));
+                return Some(thread);
             }
-        } else if tracks_pr(&thread, number, url) {
-            return Ok(Some(thread));
+        } else if tracks_pr(thread, number, url) {
+            return Some(thread);
         } else if thread.pr.is_none() && unassigned.is_none() {
             unassigned = Some(thread);
         }
     }
-    Ok(unassigned)
+    unassigned
 }
 
 pub fn safe_branch(branch: &str) -> bool {

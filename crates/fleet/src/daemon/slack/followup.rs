@@ -20,31 +20,52 @@ pub(super) fn is_run(request_ts: &str) -> bool {
 
 impl Slack {
     pub(super) async fn follow_reviews(&self) -> Result<(), StorageError> {
-        for followup in self.storage.open_review_followups()? {
-            self.follow_review(followup).await?;
+        let followups = self.storage.open_review_followups()?;
+        for chunk in followups.chunks(4) {
+            if self.stopped.get() || super::super::gh::paused() {
+                break;
+            }
+            let reads = futures_util::future::join_all(
+                chunk
+                    .iter()
+                    .map(|f| (self.actions.review_activity)(f.repo.clone(), f.number)),
+            )
+            .await;
+            for (followup, activity) in chunk.iter().zip(reads) {
+                if self.stopped.get() {
+                    return Ok(());
+                }
+                if self.storage.followup_current(followup)? {
+                    self.follow_review(followup, activity).await?;
+                }
+            }
         }
         Ok(())
     }
 
-    async fn follow_review(&self, mut followup: ReviewFollowup) -> Result<(), StorageError> {
+    async fn follow_review(
+        &self,
+        original: &ReviewFollowup,
+        activity: Result<crate::daemon::prs::ReviewActivity, String>,
+    ) -> Result<(), StorageError> {
+        let mut followup = original.clone();
         let read_key = format!("review-followup:{}:read", followup.id);
         let start_key = format!("review-followup:{}:start", followup.id);
         let pr = format!("{}#{}", followup.repo, followup.number);
         let now = (self.now)();
-        let activity =
-            match (self.actions.review_activity)(followup.repo.clone(), followup.number).await {
-                Ok(activity) => activity,
-                Err(_) if now - followup.last_event_at > LIFETIME_MS => {
-                    return self.close_followup(&followup, "expired");
-                }
-                Err(error) => {
-                    self.once(
-                        &read_key,
-                        &format!("slack: review follow-up {pr} cannot read the PR: {error}"),
-                    );
-                    return Ok(());
-                }
-            };
+        let activity = match activity {
+            Ok(activity) => activity,
+            Err(_) if now - followup.last_event_at > LIFETIME_MS => {
+                return self.close_followup(&followup, "expired");
+            }
+            Err(error) => {
+                self.once(
+                    &read_key,
+                    &format!("slack: review follow-up {pr} cannot read the PR: {error}"),
+                );
+                return Ok(());
+            }
+        };
         self.forget(&read_key);
         if !activity.open {
             return self.close_followup(&followup, "merged or closed");
@@ -67,7 +88,10 @@ impl Slack {
         let changed =
             followup.head != followup.verified_head || followup.replied_at > followup.verified_at;
         if running || !changed || now - followup.last_event_at < QUIET_MS {
-            return self.storage.save_review_followup(&followup);
+            if &followup != original {
+                self.storage.save_review_followup(&followup)?;
+            }
+            return Ok(());
         }
         if followup.runs >= MAX_RUNS {
             (self.log)(&format!(
@@ -89,7 +113,10 @@ impl Slack {
                     &start_key,
                     &format!("slack: review follow-up {pr} did not start: {error}"),
                 );
-                return self.storage.save_review_followup(&followup);
+                if &followup != original {
+                    self.storage.save_review_followup(&followup)?;
+                }
+                return Ok(());
             }
         };
         self.forget(&start_key);

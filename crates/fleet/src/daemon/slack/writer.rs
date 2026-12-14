@@ -993,20 +993,32 @@ impl Slack {
         thread: Option<&str>,
         generation: &str,
     ) -> Result<(), StorageError> {
+        self.post_outcome(kind, item, thread, generation)
+            .await
+            .map(|_| ())
+    }
+
+    pub(super) async fn post_outcome(
+        &self,
+        kind: SlackKind,
+        item: &str,
+        thread: Option<&str>,
+        generation: &str,
+    ) -> Result<PostOutcome, StorageError> {
         let label = format!("post {kind} {item}");
         if self
             .storage
             .slack_post_of(kind, item, generation)?
             .is_some()
         {
-            return Ok(());
+            return Ok(PostOutcome::Continue);
         }
         if let Some(sending) = self.storage.slack_sending(kind, item, generation)? {
             match self
                 .reconcile(kind, item, thread, generation, &sending)
                 .await?
             {
-                Reconciled::Adopted | Reconciled::Unknown => return Ok(()),
+                Reconciled::Adopted | Reconciled::Unknown => return Ok(PostOutcome::Continue),
                 Reconciled::Absent => {
                     self.storage.end_slack_sending(kind, item, generation)?;
                     self.drop_check(kind, item, generation);
@@ -1015,10 +1027,10 @@ impl Slack {
         }
         if kind == SlackKind::Review {
             if !generation.is_empty() && generation != super::reviews::DIAGNOSTIC {
-                return Ok(());
+                return Ok(PostOutcome::Continue);
             }
             if generation.is_empty() && !self.prepare_review_post(item).await? {
-                return Ok(());
+                return Ok(PostOutcome::Deferred);
             }
         }
         let channel = if kind == SlackKind::Review {
@@ -1040,7 +1052,7 @@ impl Slack {
             self.target().await?
         };
         let Some(channel) = channel else {
-            return Ok(());
+            return Ok(PostOutcome::Continue);
         };
         let build = || {
             let built = self.build_post(kind, item, thread, generation, &channel)?;
@@ -1087,7 +1099,7 @@ impl Slack {
                     (response["channel"].as_str(), response["ts"].as_str())
                 else {
                     (self.log)(&format!("slack: {label} dropped: no ts"));
-                    return Ok(());
+                    return Ok(PostOutcome::Continue);
                 };
                 self.storage.insert_slack_post(&NewSlackPost {
                     channel: channel.to_string(),
@@ -1098,7 +1110,7 @@ impl Slack {
                     generation: generation.to_string(),
                     posted_at: sent_at.clone(),
                 })?;
-                if kind == SlackKind::Progress {
+                if kind == SlackKind::Progress && !built.closed {
                     self.rendered
                         .borrow_mut()
                         .insert((channel.to_string(), ts.to_string()), hash);
@@ -1138,7 +1150,7 @@ impl Slack {
                 }
             }
         }
-        Ok(())
+        Ok(PostOutcome::Continue)
     }
 
     /// Checks the unresolved attempt of the notice `item` against Slack. `Some` when the
@@ -1269,7 +1281,11 @@ impl Slack {
                     self.storage.slack_set_unsure(channel, ts, &sent_at)?;
                 }
                 let post = self.storage.slack_post(channel, ts)?;
-                if post
+                if built.closed {
+                    self.rendered
+                        .borrow_mut()
+                        .remove(&(channel.into(), ts.into()));
+                } else if post
                     .as_ref()
                     .is_some_and(|post| post.kind == SlackKind::Progress)
                 {
@@ -1282,6 +1298,9 @@ impl Slack {
                 }
             }
             Delivery::Failed(SlackError::Gone(_)) => {
+                self.rendered
+                    .borrow_mut()
+                    .remove(&(channel.into(), ts.into()));
                 if let Some(post) = self.storage.slack_post(channel, ts)? {
                     let at = iso_string((self.now)());
                     self.storage
@@ -1629,7 +1648,7 @@ impl Slack {
             Request::Digest => self.digest().await,
             Request::Home => self.home().await,
             Request::Watch => self.watch().await,
-            Request::FollowReviews => self.follow_reviews().await,
+            Request::FollowReviews => unreachable!("review queue only"),
             Request::TechPr => self.sync_tech_pr().await,
             Request::FixedNotice {
                 repo,
@@ -1663,7 +1682,10 @@ impl Slack {
             if let Err(error) = self.handle(&request).await {
                 self.fatal(&error);
             }
-            if let Some(key) = request.key() {
+            if matches!(request, Request::Review { .. }) {
+                self.prepared.borrow_mut().take();
+                self.review_done.notify_one();
+            } else if let Some(key) = request.key() {
                 self.pending.borrow_mut().remove(&key);
             }
             self.in_flight.set(false);
@@ -1712,6 +1734,12 @@ fn pop_prioritized(
     }
     *consecutive_interactive = 0;
     queue.pop_front()
+}
+
+pub(super) enum PostOutcome {
+    Continue,
+    // Pending evidence must prevent settlement even if the Slack root is gone.
+    Deferred,
 }
 
 #[cfg(test)]

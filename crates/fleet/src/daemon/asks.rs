@@ -32,6 +32,7 @@ use serde_json::{Map, Value, json};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::sync::Notify;
 
@@ -277,6 +278,56 @@ pub async fn thread_activity(
     let working = pane == "working";
     super::tasks::read_harness_files(move || activity_json(&homes, target, working, now, None))
         .await
+}
+
+/// Batch-read thread activities in a single blocking task using a shared
+/// [`TurnCache`]. When `prune` is true (full thread listing), drops entries not
+/// visited in this pass; when false (filtered listing), caps cache growth.
+pub async fn thread_activities(
+    storage: &Storage,
+    homes: &Homes,
+    items: &[(String, Value)],
+    now: i64,
+    cache: Arc<Mutex<TurnCache>>,
+    prune: bool,
+) -> CallResult<Vec<Value>> {
+    const MAX_UNPRUNED_ENTRIES: usize = 512;
+    let mut targets = Vec::with_capacity(items.len());
+    for (id, pane) in items {
+        targets.push((activity_target(storage, id)?, pane == "working"));
+    }
+    if targets.iter().all(|(target, _)| target.is_none()) {
+        if prune && let Ok(mut turns) = cache.try_lock() {
+            turns.begin();
+            turns.finish();
+        }
+        return Ok(vec![Value::Null; targets.len()]);
+    }
+    let homes = homes.clone();
+    super::tasks::read_harness_files(move || {
+        let mut turns = cache
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if prune {
+            turns.begin();
+        }
+        let out = targets
+            .into_iter()
+            .map(|(target, working)| {
+                target.map_or(Value::Null, |target| {
+                    activity_json(&homes, target, working, now, Some(&mut turns))
+                })
+            })
+            .collect();
+        if prune {
+            turns.finish();
+        } else if turns.len() > MAX_UNPRUNED_ENTRIES {
+            turns.begin();
+            turns.finish();
+        }
+        out
+    })
+    .await
 }
 
 /// Read a transcript only when the cache has not seen it in its present state.

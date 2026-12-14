@@ -1,6 +1,6 @@
 //! The daemon's socket methods: each name, its access and its handler.
 
-use super::asks::{optional_text, record, text, thread_activity, to_json};
+use super::asks::{optional_text, record, text, thread_activities, to_json};
 use super::board::{BoardDeps, board_item, board_snapshot};
 use super::daemon::{
     Core, DaemonOptions, async_method, config_applied, context_pane_states, no_params, sync_method,
@@ -14,7 +14,7 @@ use super::tasks::Slot;
 use super::threads::cost::Cost;
 use crate::config::checks::check_start_in;
 use crate::config::schema::FleetConfig;
-use crate::harness::transcripts::{Budget, homedir};
+use crate::harness::transcripts::{Budget, TurnCache, homedir};
 use crate::peer::caller::Caller;
 use crate::storage::db::{RunRecord, Storage};
 use crate::time::{iso_string, now_ms, parse_ms};
@@ -24,6 +24,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::Path;
 use std::rc::Rc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 /// Emoji names a `react` call may list, per list.
@@ -571,6 +572,7 @@ pub(super) fn socket_methods(deps: MethodDeps<'_>) -> Methods {
         let core = Rc::clone(&core);
         let jobs = Rc::clone(&jobs);
         let starts = Rc::clone(&threads);
+        let context_turns = Arc::new(Mutex::new(TurnCache::default()));
         methods.insert(
             "context".into(),
             async_method(Access::Any, move |params, ctx| {
@@ -580,6 +582,7 @@ pub(super) fn socket_methods(deps: MethodDeps<'_>) -> Methods {
                 let core = Rc::clone(&core);
                 let jobs = Rc::clone(&jobs);
                 let starts = Rc::clone(&starts);
+                let context_turns = Arc::clone(&context_turns);
                 async move {
                     // A late scan may hide a session: refuse (retryable)
                     // rather than answer it with the reduced view.
@@ -603,17 +606,40 @@ pub(super) fn socket_methods(deps: MethodDeps<'_>) -> Methods {
                         _ => Vec::new(),
                     };
                     let states = context_pane_states(&listed, &pane_state).await?;
-                    let mut threads = Vec::new();
-                    for (thread, pane) in listed.into_iter().zip(states) {
-                        let mut thread = thread;
+                    let activity_items: Vec<(String, Value)> = listed
+                        .iter()
+                        .zip(&states)
+                        .map(|(thread, pane)| {
+                            let id = thread
+                                .as_object()
+                                .and_then(|map| map.get("id"))
+                                .and_then(Value::as_str)
+                                .unwrap_or_default()
+                                .to_string();
+                            (id, pane.clone())
+                        })
+                        .collect();
+                    let full_listing =
+                        ids.is_none() && context.get("project").is_none_or(Value::is_null);
+                    let activities = thread_activities(
+                        &storage,
+                        &core.homes,
+                        &activity_items,
+                        now_ms(),
+                        context_turns,
+                        full_listing,
+                    )
+                    .await?;
+                    let mut threads = Vec::with_capacity(listed.len());
+                    for ((mut thread, pane), activity) in
+                        listed.into_iter().zip(states).zip(activities)
+                    {
                         if let Value::Object(map) = &mut thread {
                             let id = map
                                 .get("id")
                                 .and_then(Value::as_str)
                                 .unwrap_or_default()
                                 .to_string();
-                            let activity =
-                                thread_activity(&storage, &core.homes, &id, &pane, now_ms()).await?;
                             map.insert("activity".into(), activity);
                             map.insert("jobs".into(), Value::Array(jobs.listed(&id)));
                             map.insert("pane".into(), pane);

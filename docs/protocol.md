@@ -204,8 +204,8 @@ version. Parameters below are required unless marked optional. Use the
 | `desktop-decision` | `owner-terminal` | Journal epoch and exactly one of `id` or `operation` | Ordered clarification with opaque revision and optional option images, conflict, committed receipt or absent operation | `internal` |
 | `desktop-answer` | `owner-terminal` | Epoch, id, revision, operation and all answers in order | One [decision receipt](desktop.md#decisions) or a conflict with current facts | `internal` |
 | `group-questions` | `any` | [Registration](cli.md#linked-questions) with current question tokens | Group id and current state. Owner, open chief or live coordinator in its own mission only | `internal` |
-| `desktop-conversation` | `owner-terminal` | Optional outgoing PR watches in the general page. Epoch, optional conversation id or explicit open with key and thread, before, offset | Private turn page and index, provider availability, watches and policy | `internal` |
-| `desktop-message` | `owner-terminal` | Epoch, conversation, operation, previous sequence and message | Durable user turn and Fleet reply status | `internal` |
+| `desktop-conversation` | `owner-terminal` | Optional outgoing PR watches in the general page. Epoch, optional conversation id or explicit open with key and thread, before, offset | Private turn page, index, watches, policy and versioned `messageCapability` for the default and each profile | `internal` |
+| `desktop-message` | `owner-terminal` | Epoch, conversation, operation, previous sequence, message and optional profile ID | Matching v92 retries recover the stored turn. New ineligible sends return `invalid` without creating a turn | `internal` |
 | `desktop-agent-history` | `owner-terminal` | Epoch, optional target, optional before and eventBefore sequences | Threads or messages and events, more, earlier and live | `internal` |
 | `desktop-agent-message` | `owner-terminal` | Epoch, target, operation, optional message | Operation receipt or null | `internal` |
 | `desktop-advice` | `owner-terminal` | Epoch, root thread and operation | Private advice turn and optional proposal | `internal` |

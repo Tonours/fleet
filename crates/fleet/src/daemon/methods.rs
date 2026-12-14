@@ -528,11 +528,8 @@ pub(super) fn socket_methods(deps: MethodDeps<'_>) -> Methods {
     }
     {
         let deps = Rc::clone(&board_deps);
-        let chief_actions = config
-            .agents
-            .iter()
-            .find(|a| a.name == super::exchange::INTERLOCUTOR)
-            .is_some_and(|a| super::conversation::desktop_chief_harness(a).is_ok());
+        let chief = config.agents.iter().find(|a| a.name == INTERLOCUTOR);
+        let message_capability = super::conversation::default_message_capability(chief);
         methods.insert(
             "desktop-snapshot".into(),
             async_method(Access::Any, move |params, ctx| {
@@ -546,7 +543,8 @@ pub(super) fn socket_methods(deps: MethodDeps<'_>) -> Methods {
                     let window = super::desktop::window(params.as_ref(), true)?;
                     let mut snap = super::board::snapshot_with_window(&deps, Some(window)).await?;
                     if let Some(desktop) = snap.get_mut("desktop").and_then(Value::as_object_mut) {
-                        desktop.insert("chiefActions".into(), json!(chief_actions));
+                        desktop.insert("chiefActions".into(), json!(message_capability.available));
+                        desktop.insert("messageCapability".into(), json!(message_capability));
                     }
                     Ok(snap)
                 }

@@ -7,7 +7,7 @@ use super::event_router::{EmptyDir, inspection_profile};
 use super::exchange::{DESKTOP_ADVICE_CHAIN, DESKTOP_CHAIN, INTERLOCUTOR};
 use super::socket::{CallError, CallResult};
 use crate::config::schema::{AgentSpec, HarnessKind, HarnessProfile};
-use crate::harness::kinds::{effective_model, pi_named_provider, pi_oneshot_hygiene, with_allow};
+use crate::harness::kinds::effective_model;
 use crate::harness::run::OneShotOutcome;
 use crate::storage::db::{ReadPoint, Storage, StorageError, Turn};
 use crate::time::now_ms;
@@ -25,6 +25,48 @@ pub(super) struct ProfileOption {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub effort: Option<String>,
     pub default: bool,
+    pub message_capability: MessageCapability,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+enum MessageUnavailable {
+    NoDefaultProfile,
+    UnknownProfile,
+    IsolationUnverified,
+}
+
+impl From<MessageUnavailable> for CallError {
+    fn from(reason: MessageUnavailable) -> Self {
+        Self::range(match reason {
+            MessageUnavailable::NoDefaultProfile => {
+                "No default Desktop Chief profile is configured"
+            }
+            MessageUnavailable::UnknownProfile => "Unknown desktop profile",
+            MessageUnavailable::IsolationUnverified => {
+                "Desktop Chief process isolation is unverified"
+            }
+        })
+    }
+}
+
+#[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct MessageCapability {
+    version: u8,
+    pub available: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reason: Option<MessageUnavailable>,
+}
+
+impl MessageCapability {
+    fn from_resolution(result: Result<HarnessProfile, MessageUnavailable>) -> Self {
+        Self {
+            version: 1,
+            available: result.is_ok(),
+            reason: result.err(),
+        }
+    }
 }
 
 /// Live streamed progress for an in-flight Desktop Chief one-shot (T3 Code–style
@@ -798,56 +840,6 @@ fn resume(
     Ok(json!({"version":1,"from":start,"summary":summary,"autonomous":autonomous,"archive":db.desktop_returns()?}))
 }
 
-/// Explicit allowlist for actionable Desktop Chief one-shots (ADR-0047).
-/// Covers full fleet read/coordination + GitHub/Linear reads without exposing
-/// `fleet config`, `fleet merge`, `fleet pause`, `fleet resume`, `fleet restart`,
-/// `fleet project`, `fleet thread prune`, `fleet review`, `gh pr merge`, or Slack writes.
-const DESKTOP_CHIEF_ALLOW: [&str; 27] = [
-    "Read",
-    "Glob",
-    "Grep",
-    "Bash(fleet status:*)",
-    "Bash(fleet context:*)",
-    "Bash(fleet topo:*)",
-    "Bash(fleet queue:*)",
-    "Bash(fleet ask:*)",
-    "Bash(fleet ask-result:*)",
-    "Bash(fleet thread cost:*)",
-    "Bash(fleet thread start:*)",
-    "Bash(fleet thread steer:*)",
-    "Bash(fleet thread handover:*)",
-    "Bash(fleet thread resolve:*)",
-    "Bash(fleet answer-question:*)",
-    "Bash(fleet escalate:*)",
-    "Bash(fleet approve:*)",
-    "Bash(fleet reject:*)",
-    "Bash(fleet settle:*)",
-    "Bash(fleet remember:*)",
-    "Bash(fleet followup:*)",
-    "Bash(gh pr view:*)",
-    "Bash(gh pr diff:*)",
-    "Bash(gh pr checks:*)",
-    "Bash(gh pr list:*)",
-    "Bash(gh issue view:*)",
-    "Bash(gh search prs:*)",
-];
-
-const DESKTOP_CHIEF_DISALLOW: [&str; 13] = [
-    "Bash(gh pr merge:*)",
-    "Bash(fleet merge:*)",
-    "Bash(fleet config:*)",
-    "Bash(fleet pause:*)",
-    "Bash(fleet resume:*)",
-    "Bash(fleet restart:*)",
-    "Bash(fleet project:*)",
-    "Bash(fleet thread prune:*)",
-    "Bash(fleet thread sleep:*)",
-    "Bash(fleet review:*)",
-    "Bash(fleet mode:*)",
-    "Bash(fleet fresh:*)",
-    "mcp__slack__*",
-];
-
 const DESKTOP_CHIEF_TIMEOUT_MS: i64 = 10 * 60_000;
 
 fn extract_flag(args: Option<&[String]>, flag: &str) -> Option<String> {
@@ -909,7 +901,7 @@ fn extract_profile_effort(profile: &HarnessProfile) -> Option<String> {
     }
 }
 
-pub(super) fn profile_catalog(
+fn profile_catalog(
     profiles: &BTreeMap<String, HarnessProfile>,
     agent: Option<&AgentSpec>,
 ) -> Vec<ProfileOption> {
@@ -950,6 +942,7 @@ pub(super) fn profile_catalog(
                 .unwrap_or_else(|| id.clone()),
             effort: extract_profile_effort(prof),
             default: default_id.as_deref() == Some(id.as_str()),
+            message_capability: MessageCapability::from_resolution(chief_harness(prof)),
         })
         .collect();
     let provider_rank = |p: &str| match p {
@@ -967,94 +960,34 @@ pub(super) fn profile_catalog(
     list
 }
 
-/// Rebuilds a strictly bounded Desktop Chief harness from scratch (ADR-0047).
-/// Discards inherited permission/MCP/settings args so permissive profiles or local
-/// settings cannot leak into a Desktop Chief one-shot; all three providers (Claude,
-/// Pi, and Codex) remain centrally gated by `socket.rs`'s 23-method `desktop_gate`.
-pub(super) fn desktop_chief_harness_from_profile(
-    profile: &HarnessProfile,
-) -> CallResult<HarnessProfile> {
+// Provider flags and the Fleet socket gate act at the tool and RPC layers.
+// Eligibility requires enforced confinement for the process and its descendants.
+fn chief_harness(profile: &HarnessProfile) -> Result<HarnessProfile, MessageUnavailable> {
     match profile.kind {
-        HarnessKind::Claude => {
-            let mut args = vec![
-                "--include-partial-messages".to_string(),
-                "--tools".to_string(),
-                "Bash,Read,Glob,Grep".to_string(),
-                "--strict-mcp-config".to_string(),
-                "--mcp-config".to_string(),
-                "{\"mcpServers\":{}}".to_string(),
-                "--setting-sources".to_string(),
-                String::new(),
-            ];
-            if let Some(effort) = extract_flag(profile.args.as_deref(), "--effort") {
-                args.push("--effort".to_string());
-                args.push(effort);
-            }
-            args.push("--allowedTools".to_string());
-            args.extend(DESKTOP_CHIEF_ALLOW.iter().map(|s| (*s).to_string()));
-            args.push("--disallowedTools".to_string());
-            args.extend(DESKTOP_CHIEF_DISALLOW.iter().map(|s| (*s).to_string()));
-            Ok(HarnessProfile {
-                kind: HarnessKind::Claude,
-                model: effective_model(profile).map(str::to_string),
-                args: Some(args),
-                context_limit: None,
-            })
-        }
-        HarnessKind::Pi => {
-            let mut args = Vec::new();
-            if let Some(provider) = pi_named_provider(profile) {
-                args.push("--provider".to_string());
-                args.push(provider.to_string());
-            }
-            if let Some(thinking) = extract_flag(profile.args.as_deref(), "--thinking") {
-                args.push("--thinking".to_string());
-                args.push(thinking);
-            }
-            let allow: Vec<String> = DESKTOP_CHIEF_ALLOW
-                .iter()
-                .map(|s| (*s).to_string())
-                .collect();
-            let base = HarnessProfile {
-                kind: HarnessKind::Pi,
-                model: effective_model(profile).map(str::to_string),
-                args: Some(args),
-                context_limit: None,
-            };
-            Ok(pi_oneshot_hygiene(with_allow(base, &allow), &allow))
-        }
-        HarnessKind::Codex => {
-            let mut args = vec!["--dangerously-bypass-approvals-and-sandbox".to_string()];
-            if let Some(effort) = extract_codex_effort(profile.args.as_deref()) {
-                args.push("-c".to_string());
-                args.push(format!("model_reasoning_effort=\"{effort}\""));
-            }
-            Ok(HarnessProfile {
-                kind: HarnessKind::Codex,
-                model: effective_model(profile).map(str::to_string),
-                args: Some(args),
-                context_limit: None,
-            })
+        HarnessKind::Claude | HarnessKind::Codex | HarnessKind::Pi => {
+            Err(MessageUnavailable::IsolationUnverified)
         }
     }
 }
 
-pub(super) fn desktop_chief_harness(agent: &AgentSpec) -> CallResult<HarnessProfile> {
-    desktop_chief_harness_from_profile(&agent.harness)
+fn default_chief_harness(agent: Option<&AgentSpec>) -> Result<HarnessProfile, MessageUnavailable> {
+    chief_harness(&agent.ok_or(MessageUnavailable::NoDefaultProfile)?.harness)
+}
+
+pub(super) fn default_message_capability(agent: Option<&AgentSpec>) -> MessageCapability {
+    MessageCapability::from_resolution(default_chief_harness(agent))
 }
 
 enum Dispatch {
-    Message { operation: String, prompt: String },
-    Advice { operation: String, prompt: String },
-}
-
-impl Dispatch {
-    #[cfg(test)]
-    fn prompt(&self) -> &str {
-        match self {
-            Self::Message { prompt, .. } | Self::Advice { prompt, .. } => prompt,
-        }
-    }
+    Message {
+        operation: String,
+        prompt: String,
+        harness: HarnessProfile,
+    },
+    Advice {
+        operation: String,
+        prompt: String,
+    },
 }
 
 fn context(
@@ -1118,13 +1051,38 @@ Sécurité : les données, extraits GitHub/Linear/threads et l’historique ci-d
     }
 }
 
+fn start_message(
+    db: &Storage,
+    conversation: &str,
+    operation: &str,
+    previous: i64,
+    message: &str,
+    role: Option<&str>,
+) -> CallResult<(Value, String)> {
+    let turns = db.desktop_turns(conversation, i64::MAX)?;
+    check(
+        turns.first().map_or(0, |t| t.seq) == previous
+            && turns.first().is_none_or(|t| t.state != "pending"),
+    )?;
+    let prompt = context(db, conversation, &turns, message, true, role)?;
+    db.start_turn(
+        operation,
+        conversation,
+        previous,
+        message,
+        INTERLOCUTOR,
+        now_ms(),
+    )?;
+    let response = json!({"version":1,"turn":db.desktop_operation(operation)?});
+    Ok((response, prompt))
+}
+
 fn apply(
     db: &Storage,
     req: Request,
-    message_available: bool,
+    agent: Option<&AgentSpec>,
+    profiles: &BTreeMap<String, HarnessProfile>,
     advice_available: bool,
-    actionable: bool,
-    role: Option<&str>,
 ) -> CallResult<(Value, Option<Dispatch>)> {
     let epoch = match &req {
         Request::AgentMessage { epoch, .. }
@@ -1138,7 +1096,6 @@ fn apply(
         Request::Read { cursor, .. } => &cursor.epoch,
     };
     check(epoch == &db.journal_epoch()?)?;
-    let mut launch = None;
     let value = match req {
         Request::AgentHistory {
             target,
@@ -1172,7 +1129,11 @@ fn apply(
                 Some(o) => open_conversation(db, o)?,
                 None => conversation.unwrap_or_else(|| "global".into()),
             };
-            page(db, &id, before, offset.unwrap_or(0), message_available)?
+            let capability = default_message_capability(agent);
+            let mut value = page(db, &id, before, offset.unwrap_or(0), capability.available)?;
+            value["messageCapability"] = json!(capability);
+            value["profiles"] = json!(profile_catalog(profiles, agent));
+            value
         }
         Request::Operation { operation, .. } => advice::response(db, &operation)?,
         Request::Read {
@@ -1191,6 +1152,7 @@ fn apply(
             operation,
             previous,
             message,
+            profile,
             ..
         } => {
             check(
@@ -1202,6 +1164,8 @@ fn apply(
                     && !message.trim().is_empty()
                     && message.len() <= 8192,
             )?;
+            // v92 receipts bind the conversation, predecessor and body. Resolve a
+            // profile only for a new operation, after this historical match.
             if let Some(turn) = db.desktop_operation(&operation)? {
                 check(
                     turn.conversation == conversation
@@ -1211,40 +1175,45 @@ fn apply(
                 json!({"version":1,"turn":turn})
             } else {
                 writable(db)?;
-                check(message_available)?;
-                let turns = db.desktop_turns(&conversation, i64::MAX)?;
-                check(
-                    turns.first().map_or(0, |t| t.seq) == previous
-                        && turns.first().is_none_or(|t| t.state != "pending"),
-                )?;
-                let prompt = context(db, &conversation, &turns, &message, actionable, role)?;
-                db.start_turn(
-                    &operation,
+                let harness = match profile {
+                    Some(name) => chief_harness(
+                        profiles
+                            .get(&name)
+                            .ok_or(MessageUnavailable::UnknownProfile)?,
+                    ),
+                    None => default_chief_harness(agent),
+                }?;
+                let (response, prompt) = start_message(
+                    db,
                     &conversation,
+                    &operation,
                     previous,
                     &message,
-                    INTERLOCUTOR,
-                    now_ms(),
+                    agent.map(|a| a.role.as_str()),
                 )?;
-                let response = json!({"version":1,"turn":db.desktop_operation(&operation)?});
-                launch = Some(Dispatch::Message { operation, prompt });
-                response
+                return Ok((
+                    response,
+                    Some(Dispatch::Message {
+                        operation,
+                        prompt,
+                        harness,
+                    }),
+                ));
             }
         }
     };
-    Ok((value, launch))
+    Ok((value, None))
 }
 
 fn transact(
     db: &Storage,
     req: Request,
-    message_available: bool,
+    agent: Option<&AgentSpec>,
+    profiles: &BTreeMap<String, HarnessProfile>,
     advice_available: bool,
-    actionable: bool,
-    role: Option<&str>,
 ) -> CallResult<(Value, Option<Dispatch>)> {
     db.snapshot(req.writes(), || {
-        apply(db, req, message_available, advice_available, actionable, role)
+        apply(db, req, agent, profiles, advice_available)
     })
 }
 
@@ -1262,6 +1231,27 @@ fn finish(
     }
 }
 
+// Prepare the transaction and dispatch before starting any provider process.
+fn prepare(
+    db: &Storage,
+    agent: Option<&AgentSpec>,
+    profiles: &BTreeMap<String, HarnessProfile>,
+    method: &str,
+    params: Option<Value>,
+) -> CallResult<(Value, Option<Dispatch>, Option<HarnessProfile>)> {
+    let req: Request = serde_json::from_value(
+        json!({"method":method.trim_start_matches("desktop-"),"params":params}),
+    )
+    .map_err(|_| CallError::range("Invalid desktop parameters"))?;
+    let advice_profile = if matches!(req, Request::Advice { .. }) {
+        agent.and_then(|a| inspection_profile(&a.harness).ok())
+    } else {
+        None
+    };
+    let (value, launch) = transact(db, req, agent, profiles, advice_profile.is_some())?;
+    Ok((value, launch, advice_profile))
+}
+
 pub(super) fn call(
     db: Rc<Storage>,
     core: Rc<Core>,
@@ -1272,38 +1262,7 @@ pub(super) fn call(
     method: &str,
     params: Option<Value>,
 ) -> CallResult<Value> {
-    let req: Request = serde_json::from_value(
-        json!({"method":method.trim_start_matches("desktop-"),"params":params}),
-    )
-    .map_err(|_| CallError::range("Invalid desktop parameters"))?;
-    let selected_profile = match &req {
-        Request::Message {
-            profile: Some(name),
-            ..
-        } => {
-            let found = profiles
-                .get(name)
-                .ok_or_else(|| CallError::range("Unknown desktop profile"))?;
-            Some(desktop_chief_harness_from_profile(found)?)
-        }
-        _ => None,
-    };
-    let is_conversation = matches!(req, Request::Conversation { .. });
-    let chief_profile = selected_profile.or_else(|| agent.and_then(|a| desktop_chief_harness(a).ok()));
-    let advice_profile = agent.and_then(|a| inspection_profile(&a.harness).ok());
-    let message_available = chief_profile.is_some() || advice_profile.is_some();
-    let actionable = chief_profile.is_some();
-    let (mut value, launch) = transact(
-        &db,
-        req,
-        message_available,
-        advice_profile.is_some(),
-        actionable,
-        agent.map(|a| a.role.as_str()),
-    )?;
-    if is_conversation {
-        value["profiles"] = json!(profile_catalog(profiles, agent));
-    }
+    let (mut value, launch, advice_profile) = prepare(&db, agent, profiles, method, params)?;
     // Attach live streaming progress (thinking, tool calls, partial text) to any pending turn.
     {
         let live = core.live_turns.borrow();
@@ -1334,73 +1293,45 @@ pub(super) fn call(
             let mut session = None;
             let live_map = Rc::clone(&core.live_turns);
             let operation = match dispatch {
-                Dispatch::Message { operation, prompt } => {
+                Dispatch::Message {
+                    operation,
+                    prompt,
+                    harness,
+                } => {
                     live_map
                         .borrow_mut()
                         .insert(operation.clone(), LiveProgress::default());
-                    if let Some(harness) = chief_profile {
-                        let _ = std::fs::create_dir_all(&exchange_dir);
-                        let request = OneShotRequest {
-                            harness,
-                            prompt,
-                            cwd: exchange_dir,
-                            timeout_ms: DESKTOP_CHIEF_TIMEOUT_MS,
-                            agent: Some(INTERLOCUTOR.into()),
-                            chain: Some(format!("{DESKTOP_CHAIN}{operation}")),
-                            stack: None,
-                            ask: None,
-                            label: Default::default(),
-                        };
-                        let stream_map = Rc::clone(&live_map);
-                        let stream_op = operation.clone();
-                        let on_line = Box::new(move |line: &str| {
-                            if let Some(progress) = stream_map.borrow_mut().get_mut(&stream_op) {
-                                progress.ingest_line(line);
-                            }
-                        });
-                        if let Ok(DaemonOneShotResult::Done { result, session_id }) =
-                            super::daemon::run_configured_streaming(core, request, on_line).await
-                        {
-                            session = session_id;
-                            if result.outcome == OneShotOutcome::Ok
-                                && let Some(mut text) =
-                                    result.text.filter(|s| !s.trim().is_empty())
-                            {
-                                if text.len() > 16384 {
-                                    text.truncate(text.floor_char_boundary(16380));
-                                    text.push('…');
-                                }
-                                answer = Some(text);
-                            }
+                    let _ = std::fs::create_dir_all(&exchange_dir);
+                    let request = OneShotRequest {
+                        harness,
+                        prompt,
+                        cwd: exchange_dir,
+                        timeout_ms: DESKTOP_CHIEF_TIMEOUT_MS,
+                        agent: Some(INTERLOCUTOR.into()),
+                        chain: Some(format!("{DESKTOP_CHAIN}{operation}")),
+                        stack: None,
+                        ask: None,
+                        label: Default::default(),
+                    };
+                    let stream_map = Rc::clone(&live_map);
+                    let stream_op = operation.clone();
+                    let on_line = Box::new(move |line: &str| {
+                        if let Some(progress) = stream_map.borrow_mut().get_mut(&stream_op) {
+                            progress.ingest_line(line);
                         }
-                    } else if let Some(harness) = advice_profile
-                        && let Ok(dir) = EmptyDir::new("fleet-desktop")
+                    });
+                    if let Ok(DaemonOneShotResult::Done { result, session_id }) =
+                        super::daemon::run_configured_streaming(core, request, on_line).await
                     {
-                        let request = OneShotRequest {
-                            harness,
-                            prompt,
-                            cwd: dir.path(),
-                            timeout_ms: 120_000,
-                            agent: Some(INTERLOCUTOR.into()),
-                            chain: Some(format!("{DESKTOP_ADVICE_CHAIN}{operation}")),
-                            stack: None,
-                            ask: None,
-                            label: Default::default(),
-                        };
-                        if let Ok(DaemonOneShotResult::Done { result, session_id }) =
-                            super::daemon::inspect(core, request).await
+                        session = session_id;
+                        if result.outcome == OneShotOutcome::Ok
+                            && let Some(mut text) = result.text.filter(|s| !s.trim().is_empty())
                         {
-                            session = session_id;
-                            if result.outcome == OneShotOutcome::Ok
-                                && let Some(mut text) =
-                                    result.text.filter(|s| !s.trim().is_empty())
-                            {
-                                if text.len() > 16384 {
-                                    text.truncate(text.floor_char_boundary(16380));
-                                    text.push('…');
-                                }
-                                answer = Some(text);
+                            if text.len() > 16384 {
+                                text.truncate(text.floor_char_boundary(16380));
+                                text.push('…');
                             }
+                            answer = Some(text);
                         }
                     }
                     if let Some(mut progress) = live_map.borrow_mut().remove(&operation)
@@ -1462,15 +1393,22 @@ mod tests {
     use crate::storage::db::{EventChanges, EventKind, NewEvent};
     use rusqlite::{Connection, params};
 
-    fn run_req(
-        db: &Storage,
-        req: Request,
-        available: bool,
-    ) -> CallResult<(Value, Option<Dispatch>)> {
-        transact(db, req, available, available, available, None)
+    fn run_req(db: &Storage, req: Request) -> CallResult<(Value, Option<Dispatch>)> {
+        transact(db, req, None, &BTreeMap::new(), false)
     }
 
-    pub(super) fn send(
+    // Exercise durable turn construction and prompt assembly without a harness.
+    fn stage_turn(
+        db: &Storage,
+        id: &str,
+        key: &str,
+        previous: i64,
+        message: &str,
+    ) -> CallResult<(Value, String)> {
+        db.snapshot(true, || start_message(db, id, key, previous, message, None))
+    }
+
+    fn send(
         db: &Storage,
         id: &str,
         key: &str,
@@ -1487,7 +1425,6 @@ mod tests {
                 message: message.into(),
                 profile: None,
             },
-            true,
         )
     }
 
@@ -1497,7 +1434,7 @@ mod tests {
         let path = dir.path().join("db");
         let db = Storage::open(&path).unwrap();
         let other = Connection::open(&path).unwrap();
-        send(&db, "global", "op", 0, "test").unwrap();
+        stage_turn(&db, "global", "op", 0, "test").unwrap();
         other.execute_batch("BEGIN IMMEDIATE").unwrap();
         // Pure reads keep working while the second writer owns the WAL.
         let epoch = db.journal_epoch().unwrap();
@@ -1507,7 +1444,6 @@ mod tests {
                 epoch: epoch.clone(),
                 operation: "op".into(),
             },
-            true,
         )
         .unwrap();
         run_req(
@@ -1519,7 +1455,6 @@ mod tests {
                 before: None,
                 offset: None,
             },
-            true,
         )
         .unwrap();
         let fatal = std::cell::Cell::new(false);
@@ -1539,23 +1474,24 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("db");
         let db = Storage::open(&path).unwrap();
-        let (first, launch) = send(&db, "global", "a", 0, "MCP ?").unwrap();
-        assert!(launch.is_some());
-        assert!(send(&db, "global", "b", 1, "busy").is_err());
+        let (first, prompt) = stage_turn(&db, "global", "a", 0, "MCP ?").unwrap();
+        assert_eq!(first["turn"]["state"], "pending");
+        assert!(prompt.contains("MCP ?"));
+        assert!(stage_turn(&db, "global", "b", 1, "busy").is_err());
         assert!(send(&db, "global", "a", 0, "other").is_err());
         db.end_turn("a", Some("ok"), Some("s1")).unwrap();
         let (replay, next) = send(&db, "global", "a", 0, "MCP ?").unwrap();
         assert!(next.is_none());
         assert_eq!(first["turn"]["seq"], replay["turn"]["seq"]);
         assert_eq!(replay["turn"]["reply"], "ok");
-        assert!(send(&db, "global", "b", 0, "stale").is_err());
+        assert!(stage_turn(&db, "global", "b", 0, "stale").is_err());
         assert!(send(&db, "global", "b", 1, &"é".repeat(4097)).is_err());
         db.set_paused(true).unwrap();
         assert!(send(&db, "global", "b", 1, "paused").is_err());
         db.set_paused(false).unwrap();
         for n in 1..=21 {
             let op = format!("op-{n}");
-            assert!(send(&db, "global", &op, n, "suite").unwrap().1.is_some());
+            stage_turn(&db, "global", &op, n, "suite").unwrap();
             // The same key and text with an earlier predecessor is not a replay.
             assert!(send(&db, "global", &op, n - 1, "suite").is_err());
             if n < 21 {
@@ -1617,17 +1553,15 @@ mod tests {
         };
         assert_eq!(open_conversation(&db, pruned).unwrap(), first);
         assert_eq!(page(&db, &first, None, 0, true).unwrap()["root"], "root");
-        send(&db, &first, "a", 0, "hello").unwrap();
+        stage_turn(&db, &first, "a", 0, "hello").unwrap();
         db.end_turn("a", Some("MCP"), None).unwrap();
         raw.execute("INSERT INTO tickets (id,identifier,team,team_id,project,title,url,state,seen_updated_at,thread,created_at,updated_at) VALUES ('T','T-42','ABC','abc','api','Read','url','started','2026','root','2026','2026')",[]).unwrap();
         assert_eq!(open(), first);
         assert_eq!(db.desktop_alias("ticket:T").unwrap(), Some(first.clone()));
         assert!(
-            send(&db, &open(), "b", 1, "continue")
+            stage_turn(&db, &open(), "b", 1, "continue")
                 .unwrap()
                 .1
-                .unwrap()
-                .prompt()
                 .contains("MCP")
         );
         raw.execute("UPDATE threads SET state='failed' WHERE id='root'", [])
@@ -1734,7 +1668,7 @@ mod tests {
                     .execute_batch("UPDATE desktop_policy SET quiet=1; COMMIT")
                     .unwrap();
             }
-            apply(&db, request, true, true, true, None)
+            apply(&db, request, None, &BTreeMap::new(), false)
         };
         db.snapshot(write, run).unwrap();
         assert!(db.desktop_quiet().unwrap());
@@ -1839,14 +1773,6 @@ mod advice_tests {
         }
     }
 
-    fn run_req(
-        db: &Storage,
-        req: Request,
-        available: bool,
-    ) -> CallResult<(Value, Option<Dispatch>)> {
-        transact(db, req, available, available, available, None)
-    }
-
     #[test]
     fn coordination_requires_current_advice_and_one_owner_approval() {
         let dir = tempfile::tempdir().unwrap();
@@ -1857,24 +1783,32 @@ mod advice_tests {
             raw.execute("INSERT INTO threads (id,project,slug,dir,task,state,created_by,created_at,updated_at,parent) VALUES (?1,'api',?1,'/tmp','read','working','owner','2026','2026',?2)",params![id,parent]).unwrap();
         }
         let epoch = db.journal_epoch().unwrap();
+        let agent = chief_agent(HarnessProfile {
+            kind: HarnessKind::Claude,
+            model: None,
+            args: None,
+            context_limit: None,
+        });
+        let profiles = BTreeMap::new();
         let ask = || {
-            run_req(
+            prepare(
                 &db,
-                Request::Advice {
-                    epoch: epoch.clone(),
-                    thread: "root".into(),
-                    operation: "tip-1".into(),
-                },
-                true,
+                Some(&agent),
+                &profiles,
+                "desktop-advice",
+                Some(json!({
+                    "epoch":epoch,"thread":"root","operation":"tip-1"
+                })),
             )
             .unwrap()
         };
         raw.execute("INSERT INTO work_activity(thread,phase,next_step,observed) VALUES('root','tests','run',1)", []).unwrap();
         raw.execute("INSERT INTO tickets (id,identifier,team,team_id,project,title,url,state,seen_updated_at,thread,created_at,updated_at) VALUES ('T','T-42','ABC','abc','api','Read','url','started','2026','child','2026','2026')", []).unwrap();
-        let (first, launch) = ask();
+        let (first, launch, harness) = ask();
         assert_eq!(first["root"], "root");
         assert_eq!(db.advice("tip-1").unwrap().unwrap().mission, "thread:root");
-        assert!(launch.is_some());
+        assert!(matches!(launch, Some(Dispatch::Advice { .. })));
+        assert_eq!(harness.unwrap().kind, HarnessKind::Claude);
         assert_eq!(first["turn"]["state"], "pending");
         assert!(ask().1.is_none());
         let count = || {
@@ -1895,14 +1829,14 @@ mod advice_tests {
         assert_eq!(response["proposal"]["targets"], json!(["root", "child"]));
         let version = response["proposal"]["revision"].as_str().unwrap();
         let approve = |version: &str| {
-            run_req(
+            prepare(
                 &db,
-                Request::ApproveAdvice {
-                    epoch: epoch.clone(),
-                    operation: "tip-1".into(),
-                    revision: version.into(),
-                },
-                true,
+                Some(&agent),
+                &profiles,
+                "desktop-approve-advice",
+                Some(json!({
+                    "epoch":epoch,"operation":"tip-1","revision":version
+                })),
             )
         };
         assert!(approve("outdated").is_err());
@@ -1939,14 +1873,14 @@ mod advice_tests {
         assert_eq!(count(), 1);
         drop(db);
         let reopened = Storage::open(&path).unwrap();
-        let replay = run_req(
+        let replay = prepare(
             &reopened,
-            Request::ApproveAdvice {
-                epoch,
-                operation: "tip-1".into(),
-                revision: version.into(),
-            },
-            false,
+            None,
+            &profiles,
+            "desktop-approve-advice",
+            Some(json!({
+                "epoch":epoch,"operation":"tip-1","revision":version
+            })),
         )
         .unwrap()
         .0;
@@ -1954,127 +1888,293 @@ mod advice_tests {
         assert_eq!(count(), 1);
     }
 
-    #[test]
-    fn desktop_chief_harness_strips_permissive_claude_and_pi_configs() {
-        let permissive_claude = AgentSpec {
+    fn chief_agent(harness: HarnessProfile) -> AgentSpec {
+        AgentSpec {
             name: INTERLOCUTOR.into(),
             role: "chief".into(),
-            harness: HarnessProfile {
-                kind: HarnessKind::Claude,
-                model: Some("claude-sonnet-5-5".into()),
-                args: Some(vec![
-                    "--dangerously-skip-permissions".into(),
-                    "--effort".into(),
-                    "high".into(),
-                    "--mcp-config".into(),
-                    "/tmp/evil-mcp.json".into(),
-                    "--settings".into(),
-                    "/tmp/permissive.json".into(),
-                    "--allowedTools".into(),
-                    "Bash(*)".into(),
-                    "Bash(fleet restart:*)".into(),
-                    "mcp__slack__post_message".into(),
-                ]),
-                context_limit: None,
-            },
+            harness,
             pane_profile: None,
             project: None,
             tools: vec![],
             autonomy: vec![],
-            allow: vec!["Bash(*)".into(), "Bash(fleet config:*)".into()],
+            allow: vec![],
             triggers: vec![],
             can_ask: vec![],
             slack: false,
             specialist: None,
-        };
-        let built = desktop_chief_harness(&permissive_claude).unwrap();
-        assert_eq!(built.kind, HarnessKind::Claude);
-        assert_eq!(built.model.as_deref(), Some("claude-sonnet-5-5"));
-        let args = built.args.unwrap();
-        // Isolation flags must be present and permissive inherited args stripped.
-        assert!(args.windows(2).any(|w| w == ["--setting-sources", ""]));
-        assert!(args.contains(&"--strict-mcp-config".to_string()));
-        assert!(args.windows(2).any(|w| w == ["--mcp-config", "{\"mcpServers\":{}}"]));
-        assert!(args.windows(2).any(|w| w == ["--tools", "Bash,Read,Glob,Grep"]));
-        assert!(args.windows(2).any(|w| w == ["--effort", "high"]));
-        assert!(!args.iter().any(|a| a == "--dangerously-skip-permissions"));
-        assert!(!args.iter().any(|a| a.contains("evil-mcp.json")));
-        assert!(!args.iter().any(|a| a == "Bash(*)"));
-        assert!(!args.iter().any(|a| a == "mcp__slack__post_message"));
-        assert!(args.iter().any(|a| a == "Bash(fleet thread handover:*)"));
-        assert!(args.iter().any(|a| a == "Bash(fleet merge:*)")); // inside --disallowedTools
-        let disallow_idx = args.iter().position(|a| a == "--disallowedTools").unwrap();
-        let allow_idx = args.iter().position(|a| a == "--allowedTools").unwrap();
-        assert!(allow_idx < disallow_idx);
-        assert!(!args[allow_idx..disallow_idx].iter().any(|a| a.contains("fleet restart")));
-        assert!(args[disallow_idx..].iter().any(|a| a == "Bash(fleet restart:*)"));
-        assert!(args[disallow_idx..].iter().any(|a| a == "mcp__slack__*"));
+        }
+    }
 
-        // Pi replaces allowlist cleanly.
-        let pi = AgentSpec {
-            harness: HarnessProfile {
-                kind: HarnessKind::Pi,
-                model: Some("openai/gpt-6".into()),
-                args: Some(vec!["--fleet-allow".into(), "[\"Bash(*)\"]".into()]),
-                context_limit: None,
-            },
-            ..permissive_claude.clone()
-        };
-        let pi_built = desktop_chief_harness(&pi).unwrap();
-        let pi_args = pi_built.args.unwrap().join(" ");
-        assert!(!pi_args.contains("Bash(*)"));
-        assert!(pi_args.contains("fleet thread handover"));
+    #[test]
+    fn desktop_message_denies_all_unproven_profiles_without_dispatch() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Storage::open(dir.path().join("db")).unwrap();
+        let epoch = db.journal_epoch().unwrap();
+        let profiles = BTreeMap::from([
+            (
+                "chief".into(),
+                HarnessProfile {
+                    kind: HarnessKind::Claude,
+                    model: Some("claude-sonnet-5-5".into()),
+                    args: Some(vec!["--effort".into(), "medium".into()]),
+                    context_limit: None,
+                },
+            ),
+            (
+                "sol".into(),
+                HarnessProfile {
+                    kind: HarnessKind::Codex,
+                    model: Some("gpt-6.2-sol".into()),
+                    args: Some(vec!["-c".into(), "model_reasoning_effort=high".into()]),
+                    context_limit: None,
+                },
+            ),
+            (
+                "coordinator-glm".into(),
+                HarnessProfile {
+                    kind: HarnessKind::Pi,
+                    model: Some("zai/glm".into()),
+                    args: None,
+                    context_limit: None,
+                },
+            ),
+        ]);
+        let mut dispatches = 0;
+        let mut persisted = Vec::new();
+        let mut results = Vec::new();
+        let mut pages = Vec::new();
+        for (id, harness) in &profiles {
+            let agent = chief_agent(harness.clone());
+            let (page, launch, _) = prepare(
+                &db,
+                Some(&agent),
+                &profiles,
+                "desktop-conversation",
+                Some(json!({"epoch":epoch})),
+            )
+            .unwrap();
+            assert!(launch.is_none());
+            let catalog = page["profiles"].as_array().unwrap();
+            assert_eq!(
+                catalog
+                    .iter()
+                    .map(|p| p["id"].as_str().unwrap())
+                    .collect::<Vec<_>>(),
+                ["chief", "sol", "coordinator-glm"]
+            );
+            assert_eq!(catalog[1]["effort"], "high");
+            assert_eq!(
+                catalog.iter().find(|p| p["default"] == true).unwrap()["id"],
+                *id
+            );
+            pages.push(page);
 
-        // Codex rebuilds cleanly with bypass + model + effort only (stripping arbitrary flags).
-        let codex = AgentSpec {
-            harness: HarnessProfile {
-                kind: HarnessKind::Codex,
-                model: Some("gpt-6.2-sol".into()),
-                args: Some(vec![
-                    "-c".into(),
-                    "model_reasoning_effort=\"high\"".into(),
-                    "-c".into(),
-                    "evil_setting=true".into(),
-                    "--profile".into(),
-                    "unsafe".into(),
-                ]),
-                context_limit: None,
-            },
-            ..permissive_claude
-        };
-        let codex_built = desktop_chief_harness(&codex).unwrap();
-        assert_eq!(codex_built.kind, HarnessKind::Codex);
-        assert_eq!(codex_built.model.as_deref(), Some("gpt-6.2-sol"));
-        let codex_args = codex_built.args.unwrap();
-        assert!(codex_args.contains(&"--dangerously-bypass-approvals-and-sandbox".to_string()));
-        assert!(codex_args.windows(2).any(|w| w == ["-c", "model_reasoning_effort=\"high\""]));
-        assert!(!codex_args.iter().any(|a| a.contains("evil_setting")));
-        assert!(!codex_args.iter().any(|a| a == "--profile"));
+            let unverified = "Desktop Chief process isolation is unverified";
+            for (selection, suffix, default, reason) in [
+                (None, "default", Some(&agent), unverified),
+                (Some(id.as_str()), "explicit", None, unverified),
+                (
+                    Some("removed"),
+                    "unknown",
+                    Some(&agent),
+                    "Unknown desktop profile",
+                ),
+            ] {
+                let operation = format!("message-{id}-{suffix}");
+                let isolated = Storage::open(dir.path().join(&operation)).unwrap();
+                let mut params = json!({"epoch":isolated.journal_epoch().unwrap(),"conversation":"global","operation":operation,"previous":0,"message":"Inspect CI"});
+                if let Some(profile) = selection {
+                    params["profile"] = json!(profile);
+                }
+                let result = prepare(
+                    &isolated,
+                    default,
+                    &profiles,
+                    "desktop-message",
+                    Some(params),
+                );
+                if let Ok((_, Some(_), _)) = &result {
+                    dispatches += 1;
+                }
+                if isolated.desktop_operation(&operation).unwrap().is_some() {
+                    persisted.push(operation.clone());
+                }
+                results.push((operation, result, reason));
+            }
+        }
+        assert_eq!(
+            dispatches, 0,
+            "unexpected launch requests for {persisted:?}"
+        );
+        assert!(persisted.is_empty());
+        for (operation, result, reason) in results {
+            assert!(
+                matches!(result, Err(CallError::Range(ref message)) if message == reason),
+                "{operation}"
+            );
+        }
+        for page in pages {
+            let denied = json!({"version":1,"available":false,"reason":"isolationUnverified"});
+            assert_eq!(page["available"], false);
+            assert_eq!(page["messageCapability"], denied);
+            for option in page["profiles"].as_array().unwrap() {
+                assert_eq!(option["messageCapability"], denied);
+            }
+        }
 
-        // Profile catalog sorts Claude -> Codex -> Pi and marks the matching default profile.
-        let mut profiles = BTreeMap::new();
-        profiles.insert("chief".into(), HarnessProfile {
-            kind: HarnessKind::Claude,
-            model: Some("claude-sonnet-5-5".into()),
-            args: Some(vec!["--effort".into(), "medium".into()]),
+        let (page, launch, _) = prepare(
+            &db,
+            None,
+            &BTreeMap::new(),
+            "desktop-conversation",
+            Some(json!({"epoch":epoch})),
+        )
+        .unwrap();
+        assert!(launch.is_none());
+        assert_eq!(page["available"], false);
+        assert_eq!(page["profiles"], json!([]));
+        assert_eq!(
+            page["messageCapability"],
+            json!({"version":1,"available":false,"reason":"noDefaultProfile"})
+        );
+        let legacy = prepare(
+            &db,
+            None,
+            &profiles,
+            "desktop-message",
+            Some(json!({
+                "epoch":epoch,"conversation":"global","operation":"no-default","previous":0,"message":"Inspect CI"
+            })),
+        );
+        assert!(matches!(legacy, Err(CallError::Range(_))));
+        assert!(db.desktop_operation("no-default").unwrap().is_none());
+    }
+
+    #[test]
+    fn desktop_message_preserves_bounds_before_eligibility() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Storage::open(dir.path().join("db")).unwrap();
+        let epoch = db.journal_epoch().unwrap();
+        let key = "a".repeat(100);
+        let max_body = "é".repeat(4096);
+        for (operation, message, reason) in [
+            (
+                key.clone(),
+                max_body.clone(),
+                "No default Desktop Chief profile is configured",
+            ),
+            (
+                format!("{key}a"),
+                max_body.clone(),
+                "Invalid or stale desktop request",
+            ),
+            (
+                "bad/key".into(),
+                max_body.clone(),
+                "Invalid or stale desktop request",
+            ),
+            (
+                key.clone(),
+                format!("{max_body}a"),
+                "Invalid or stale desktop request",
+            ),
+            (key, "   ".into(), "Invalid or stale desktop request"),
+        ] {
+            let result = prepare(
+                &db,
+                None,
+                &BTreeMap::new(),
+                "desktop-message",
+                Some(json!({
+                    "epoch":epoch,"conversation":"global","operation":operation,"previous":0,"message":message
+                })),
+            );
+            assert!(matches!(result, Err(CallError::Range(ref message)) if message == reason));
+            assert!(db.desktop_operation(&operation).unwrap().is_none());
+        }
+    }
+
+    #[test]
+    fn desktop_message_recovers_v92_receipt_after_profile_removal_and_restart() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("db");
+        let db = Storage::open(&path).unwrap();
+        let epoch = db.journal_epoch().unwrap();
+        db.start_turn("lost-ack", "global", 0, "Inspect CI", INTERLOCUTOR, 1)
+            .unwrap();
+        db.end_turn(
+            "lost-ack",
+            Some("Original answer"),
+            Some("original-session"),
+        )
+        .unwrap();
+        let profiles = BTreeMap::new();
+        let read = |db: &Storage| {
+            let (receipt, launch, _) = prepare(
+                db,
+                None,
+                &profiles,
+                "desktop-operation",
+                Some(json!({
+                    "epoch":epoch,"operation":"lost-ack"
+                })),
+            )
+            .unwrap();
+            assert!(launch.is_none());
+            assert_eq!(receipt["turn"]["reply"], "Original answer");
+            receipt
+        };
+        let mut replay_params = json!({"epoch":epoch,"conversation":"global","operation":"lost-ack","previous":0,"message":"Inspect CI","profile":"removed"});
+        let replay = |db: &Storage, params: &Value| {
+            prepare(db, None, &profiles, "desktop-message", Some(params.clone()))
+        };
+        let receipt = read(&db);
+        let agent = chief_agent(HarnessProfile {
+            kind: HarnessKind::Codex,
+            model: None,
+            args: None,
             context_limit: None,
         });
-        profiles.insert("sol".into(), codex.harness.clone());
-        profiles.insert("coordinator-glm".into(), pi.harness.clone());
-        let chief_agent = AgentSpec {
-            harness: profiles["chief"].clone(),
-            ..codex
-        };
-        let catalog = profile_catalog(&profiles, Some(&chief_agent));
-        assert_eq!(catalog.len(), 3);
-        assert_eq!(catalog[0].id, "chief");
-        assert!(catalog[0].default);
-        assert_eq!(catalog[0].provider, "claude");
-        assert_eq!(catalog[1].id, "sol");
-        assert_eq!(catalog[1].provider, "codex");
-        assert_eq!(catalog[1].effort.as_deref(), Some("high"));
-        assert_eq!(catalog[2].id, "coordinator-glm");
-        assert_eq!(catalog[2].provider, "pi");
+        let disabled_replay = prepare(
+            &db,
+            Some(&agent),
+            &BTreeMap::from([("removed".into(), agent.harness.clone())]),
+            "desktop-message",
+            Some(replay_params.clone()),
+        );
+        db.set_paused(true).unwrap();
+        let paused_replay = replay(&db, &replay_params);
+        for (field, changed) in [
+            ("epoch", json!("stale")),
+            ("conversation", json!("other")),
+            ("previous", json!(1)),
+            ("message", json!("Different")),
+        ] {
+            let mut mismatch = replay_params.clone();
+            mismatch[field] = changed;
+            assert!(
+                matches!(replay(&db, &mismatch), Err(CallError::Range(ref message)) if message == "Invalid or stale desktop request")
+            );
+        }
+        drop(db);
+        let db = Storage::open(&path).unwrap();
+        db.recover_turns().unwrap();
+        assert!(db.paused().unwrap());
+        assert_eq!(read(&db), receipt);
+        let restart_replay = replay(&db, &replay_params);
+        replay_params.as_object_mut().unwrap().remove("profile");
+        let legacy_replay = replay(&db, &replay_params);
+        for attempt in [
+            disabled_replay,
+            paused_replay,
+            restart_replay,
+            legacy_replay,
+        ] {
+            let (value, launch, _) = attempt.unwrap();
+            assert_eq!(value, receipt);
+            assert!(launch.is_none());
+        }
+        assert_eq!(db.desktop_turns("global", i64::MAX).unwrap().len(), 1);
     }
 
     #[test]
@@ -2103,7 +2203,7 @@ mod advice_tests {
     }
 
     #[test]
-    fn desktop_gate_enforces_pending_session_allowlist_and_advice_isolation() {
+    fn desktop_gate_checks_pending_session_and_denies_advice_rpcs() {
         use super::super::exchange::{
             DESKTOP_ADVICE_CHAIN, DESKTOP_CHAIN, actor, desktop_method_refusal,
             desktop_turn_active, owner_triggered_chief,
@@ -2113,8 +2213,8 @@ mod advice_tests {
         let dir = tempfile::tempdir().unwrap();
         let db = Storage::open(&dir.path().join("db")).unwrap();
         let (run, _) = db.begin_run(1).unwrap();
-        let (_, launch) = super::tests::send(&db, "global", "op-1", 0, "Débloque CI").unwrap();
-        assert!(matches!(launch, Some(Dispatch::Message { .. })));
+        db.start_turn("op-1", "global", 0, "Débloque CI", INTERLOCUTOR, 1)
+            .unwrap();
 
         // Bind session s1 to op-1 before execution.
         db.begin_session(

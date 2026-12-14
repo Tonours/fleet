@@ -1,4 +1,5 @@
 //! Versioned allowlist for the desktop projection and its two cursors.
+use crate::conversation::MessageCapability;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -11,6 +12,8 @@ pub struct Desktop {
     pub dialogue: bool,
     #[serde(default)]
     pub chief_actions: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message_capability: Option<MessageCapability>,
     #[serde(default)]
     pub advice: bool,
     #[serde(default)]

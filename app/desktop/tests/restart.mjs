@@ -140,7 +140,7 @@ function recoverIndividually() {
     run('answer-question', id, '--text', 'A and B');
     assert.equal(JSON.parse(run('context', '--question', id)).question.status, 'answered');
   }
-  assert.equal(readFileSync(home + '/calls', 'utf8'), 'launch\n');
+  assert.equal(existsSync(home + '/calls'), false, 'no unverified provider launch');
   console.log('R16 CLI recovery after closing Desktop, no repeated dispatch');
 }
 
@@ -148,16 +148,23 @@ async function exchange(restarted) {
   const socket = createConnection(data + '/fleet.sock');
   socket.setTimeout(30000, () => socket.destroy(new Error('timeout')));
   const lines = createInterface({ input: socket })[Symbol.asyncIterator]();
-  async function rpc(method, params = {}) {
+  async function request(method, params = {}) {
     socket.write(JSON.stringify({ id: method, method, params }) + '\n');
-    const reply = JSON.parse((await lines.next()).value);
+    return JSON.parse((await lines.next()).value);
+  }
+  async function rpc(method, params) {
+    const reply = await request(method, params);
     assert.equal(reply.ok, true, JSON.stringify(reply));
     return reply.result;
   }
   try {
     assert.equal((await rpc('hello')).methods['desktop-message'], 'owner-terminal');
     await rpc('status');
-    const { cursor } = (await rpc('desktop-snapshot')).desktop.feed;
+    const { desktop } = await rpc('desktop-snapshot');
+    const { cursor } = desktop.feed;
+    const unavailable = { version: 1, available: false, reason: 'isolationUnverified' };
+    assert.deepEqual(desktop.messageCapability, unavailable);
+    assert.equal(desktop.chiefActions, false);
     const { epoch } = cursor;
     for (const method of ['desktop-ticket', 'desktop-plan']) {
       assert.equal((await rpc('hello')).methods[method], 'owner-terminal');
@@ -226,21 +233,20 @@ async function exchange(restarted) {
       return;
     }
     const page = await rpc('desktop-conversation', { epoch, open: { key: 'thread:t', thread: 't' } });
-    assert.equal(page.available, true);
+    assert.equal(page.available, false);
+    assert.deepEqual(page.messageCapability, unavailable);
+    assert.equal(page.turns.length, 1);
+    const fresh = { epoch, operation: 'new-turn', conversation: page.id, message: 'New', previous: page.turns[0].seq };
+    const refusal = await request('desktop-message', fresh);
+    assert.equal(refusal.ok, false);
+    assert.equal(refusal.code, 'invalid');
+    assert.equal((await rpc('desktop-operation', { epoch, operation: fresh.operation })).turn, null);
     const operation = 'r05';
     const message = { epoch, operation, conversation: page.id, message: 'MCP ?', previous: 0 };
     if (!restarted) {
       const reading = await rpc('desktop-read', { cursor, space: 'feed', mark: false });
       assert.match(reading.summary, /1200/);
       await rpc('desktop-read', { cursor, space: 'feed', mark: true, from: reading.from });
-      await rpc('desktop-message', message);
-      let turn;
-      for (let n = 0; n < 40; n++) {
-        turn = (await rpc('desktop-operation', { epoch, operation })).turn;
-        if (turn.state !== 'pending') break;
-        await sleep(100);
-      }
-      assert.equal(turn.reply, 'Réponse simulée', JSON.stringify(turn));
       await rpc('desktop-watch', { epoch, change: { kind: 'start', conversation: page.id, thread: 't' } });
     } else {
       assert.equal(page.turns[0].reply, 'Réponse simulée');
@@ -251,11 +257,18 @@ async function exchange(restarted) {
       await rpc('desktop-watch', { epoch, change: { kind: 'stop', conversation: page.id } });
       await decisions(rpc, epoch, false);
     }
-    const replay = await rpc('desktop-message', message);
-    assert.equal(replay.turn.state, 'answered');
-    assert.equal(readFileSync(home + '/calls', 'utf8'), 'launch\n');
+    const original = (await rpc('desktop-operation', { epoch, operation })).turn;
+    assert.equal(original.reply, 'Réponse simulée');
+    assert.equal(original.state, 'answered');
+    for (const retry of [message, { ...message, profile: 'removed' }]) {
+      assert.deepEqual((await rpc('desktop-message', retry)).turn, original);
+    }
+    const mismatch = await request('desktop-message', { ...message, message: 'Other' });
+    assert.equal(mismatch.ok, false);
+    assert.equal(mismatch.code, 'invalid');
+    assert.equal(existsSync(home + '/calls'), false, 'no unverified provider launch');
     console.log(
-      restarted ? 'R05 history, read point and R06 watch survived restart' : 'R05 one dispatch on replay',
+      restarted ? 'R05 history, read point and R06 watch survived restart' : 'R05 legacy receipt recovered with zero extra dispatches',
     );
   } finally {
     socket.destroy();
@@ -300,6 +313,11 @@ try {
   db.exec(`
     INSERT INTO threads (id,project,slug,dir,task,state,created_by,created_at,updated_at)
       VALUES ('t','api','read','/tmp','read','sleeping','owner','2026-01-01T00:00:00Z','2026-01-01T00:00:00Z');
+    -- A v92 conversation whose original reply was committed before the client disconnected.
+    INSERT INTO desktop_conversations (id,label,root,created) VALUES ('old-chat','read','t',1);
+    INSERT INTO desktop_aliases (alias,conversation) VALUES ('thread:t','old-chat');
+    INSERT INTO desktop_turns (operation,conversation,previous,message,recipient,sent,state,reply,finished)
+      VALUES ('r05','old-chat',0,'MCP ?','chief-of-staff',1,'answered','Réponse simulée',2);
     INSERT INTO desktop_missions VALUES('proof','D-7','{"id":"proof","managed":true,"paused":false,"abandoned":false,"revision":0,"delivery":"observed"}','today');
     INSERT INTO mission_prs VALUES('proof','t','https://github.com/demo/api/pull/7',7,'OPEN');
     WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<1200)

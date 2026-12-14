@@ -248,6 +248,25 @@ pub struct Watch {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
+pub enum MessageUnavailable {
+    NoDefaultProfile,
+    UnknownProfile,
+    IsolationUnverified,
+    #[serde(other)]
+    Unknown,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct MessageCapability {
+    pub version: u8,
+    pub available: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<MessageUnavailable>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
 pub struct ProfileOption {
     pub id: String,
     pub provider: String,
@@ -256,6 +275,8 @@ pub struct ProfileOption {
     pub effort: Option<String>,
     #[serde(default)]
     pub default: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message_capability: Option<MessageCapability>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -266,6 +287,8 @@ pub struct Page {
     root: Option<String>,
     parent: Option<String>,
     available: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message_capability: Option<MessageCapability>,
     pub turns: Vec<Turn>,
     more: bool,
     index: Vec<Topic>,
@@ -409,7 +432,8 @@ mod tests {
         let mut raw = json!({
             "version": 1,
             "dialogue": true,
-            "chiefActions": true,
+            "chiefActions": false,
+            "messageCapability": { "version": 1, "available": false, "reason": "noDefaultProfile" },
             "feed": {
                 "version": 1,
                 "cursor": { "epoch": "e1", "seq": 1, "witness": null },
@@ -436,13 +460,28 @@ mod tests {
         });
         let parsed: crate::desktop::Desktop =
             serde_json::from_value(raw.clone()).expect("desktop deserializes");
-        assert!(parsed.chief_actions);
-        assert_eq!(serde_json::to_value(&parsed).unwrap()["chiefActions"], true);
+        assert!(!parsed.chief_actions);
+        let encoded = serde_json::to_value(&parsed).unwrap();
+        assert_eq!(encoded["chiefActions"], false);
+        assert_eq!(encoded["messageCapability"], raw["messageCapability"]);
+
+        raw.as_object_mut().unwrap().remove("messageCapability");
+        raw["chiefActions"] = json!(true);
+        let old_daemon: crate::desktop::Desktop = serde_json::from_value(raw.clone())
+            .expect("legacy daemon can still advertise chiefActions");
+        assert!(old_daemon.chief_actions);
+        assert!(old_daemon.message_capability.is_none());
 
         raw.as_object_mut().unwrap().remove("chiefActions");
         let legacy: crate::desktop::Desktop =
             serde_json::from_value(raw).expect("legacy desktop deserializes");
         assert!(!legacy.chief_actions);
+        assert!(
+            serde_json::to_value(&legacy)
+                .unwrap()
+                .get("messageCapability")
+                .is_none()
+        );
     }
 
     #[test]
@@ -461,12 +500,13 @@ mod tests {
         let encoded = serde_json::to_value(&req).unwrap();
         assert_eq!(encoded["message"]["profile"], "sol");
 
-        let page: Page = serde_json::from_value(json!({
+        let mut raw = json!({
             "id": "global",
             "label": "Fleet",
             "root": null,
             "parent": null,
-            "available": true,
+            "available": false,
+            "messageCapability": { "version": 1, "available": false, "reason": "isolationUnverified" },
             "turns": [],
             "more": false,
             "index": [],
@@ -476,12 +516,29 @@ mod tests {
             "reviews": [],
             "profiles": [
                 { "id": "chief", "provider": "claude", "model": "claude-sonnet-5-5", "effort": "medium", "default": true },
-                { "id": "sol", "provider": "codex", "model": "gpt-6.2-sol", "effort": "high", "default": false }
+                { "id": "sol", "provider": "codex", "model": "gpt-6.2-sol", "effort": "high", "default": false,
+                  "messageCapability": { "version": 1, "available": false, "reason": "isolationUnverified" } }
             ]
-        }))
-        .expect("page with profiles deserializes");
+        });
+        let page: Page =
+            serde_json::from_value(raw.clone()).expect("page with profiles deserializes");
         assert_eq!(page.profiles.len(), 2);
         assert_eq!(page.profiles[1].id, "sol");
         assert_eq!(page.profiles[1].provider, "codex");
+        let encoded = serde_json::to_value(&page).unwrap();
+        assert_eq!(encoded["messageCapability"], raw["messageCapability"]);
+        assert_eq!(encoded["profiles"], raw["profiles"]);
+
+        raw.as_object_mut().unwrap().remove("messageCapability");
+        raw["available"] = json!(true);
+        raw["profiles"][1]
+            .as_object_mut()
+            .unwrap()
+            .remove("messageCapability");
+        let legacy: Page = serde_json::from_value(raw.clone()).expect("legacy page deserializes");
+        let encoded = serde_json::to_value(&legacy).unwrap();
+        assert!(encoded.get("messageCapability").is_none());
+        assert_eq!(encoded["available"], true);
+        assert_eq!(encoded["profiles"], raw["profiles"]);
     }
 }

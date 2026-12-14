@@ -14,8 +14,11 @@ use desktop::{Cursor, Feed, History, HistoryKey};
 pub use board::Snapshot;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::path::PathBuf;
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 use tokio::io::{
     AsyncBufRead, AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader,
@@ -137,6 +140,99 @@ async fn call(target: Target, method: &str, params: Value) -> Result<Value, Fail
         .map_err(|_| Failure::Timeout)?
 }
 
+// Only the remote shell resolves the Mac's Fleet paths. No webview input
+// becomes part of either the command or the destination.
+const BRIDGE: &str = r#"exec /usr/bin/nc -U "${FLEET_SOCKET:-${FLEET_DATA_DIR:-$HOME/Library/Application Support/fleet}/fleet.sock}""#;
+
+struct ControlDir {
+    path: PathBuf,
+    dev: u64,
+    ino: u64,
+    uid: u32,
+}
+
+static SSH_CONTROL_DIR: Mutex<Option<ControlDir>> = Mutex::new(None);
+static SSH_DIR_SEQ: AtomicU64 = AtomicU64::new(0);
+
+fn same_private_dir(saved: &ControlDir) -> bool {
+    std::fs::symlink_metadata(&saved.path).is_ok_and(|meta| {
+        meta.is_dir()
+            && meta.dev() == saved.dev
+            && meta.ino() == saved.ino
+            && meta.uid() == saved.uid
+            && (meta.permissions().mode() & 0o777) == 0o700
+    })
+}
+
+fn create_private_control_dir(base: &Path) -> Option<ControlDir> {
+    let pid = std::process::id();
+    for _ in 0..16 {
+        let seq = SSH_DIR_SEQ.fetch_add(1, Ordering::Relaxed);
+        let candidate = base.join(format!("fssh-{pid}-{seq}"));
+        let text = candidate.to_str()?;
+        // Keep `<dir>/m` + OpenSSH's 17-char temporary suffix well under macOS's
+        // 104-byte Unix socket sun_path limit, and reject '%' token expansion.
+        if text.len() + 2 > 80 || text.contains('%') {
+            return None;
+        }
+        if std::fs::DirBuilder::new()
+            .mode(0o700)
+            .create(&candidate)
+            .is_ok()
+            && let Ok(meta) = std::fs::symlink_metadata(&candidate)
+            && meta.is_dir()
+            && (meta.permissions().mode() & 0o777) == 0o700
+        {
+            return Some(ControlDir {
+                path: candidate,
+                dev: meta.dev(),
+                ino: meta.ino(),
+                uid: meta.uid(),
+            });
+        }
+    }
+    None
+}
+
+fn ssh_control_dir() -> Option<PathBuf> {
+    let mut slot = SSH_CONTROL_DIR
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if let Some(saved) = slot.as_ref()
+        && same_private_dir(saved)
+    {
+        return Some(saved.path.clone());
+    }
+    *slot = create_private_control_dir(Path::new("/tmp"));
+    slot.as_ref().map(|saved| saved.path.clone())
+}
+
+fn ssh_args(control_dir: Option<&Path>) -> Vec<String> {
+    let mut args = vec![
+        "-T".to_string(),
+        "-oBatchMode=yes".to_string(),
+        "-oConnectTimeout=5".to_string(),
+        "-oStrictHostKeyChecking=yes".to_string(),
+        "-oClearAllForwardings=yes".to_string(),
+        "-oServerAliveInterval=5".to_string(),
+        "-oServerAliveCountMax=2".to_string(),
+    ];
+    if let Some(dir) = control_dir
+        && let Some(text) = dir.to_str()
+        && text.len() + 2 <= 80
+        && !text.contains('%')
+    {
+        args.push("-oControlMaster=auto".to_string());
+        args.push("-oControlPersist=60s".to_string());
+        args.push(format!("-oControlPath={text}/m"));
+    } else {
+        args.push("-oControlMaster=no".to_string());
+    }
+    args.push("macbook-work".to_string());
+    args.push(BRIDGE.to_string());
+    args
+}
+
 async fn connect(target: Target, method: &str, params: Value) -> Result<Value, Failure> {
     if let Target::Local = target {
         let mut stream = UnixStream::connect(local_socket()?).await?;
@@ -148,19 +244,10 @@ async fn connect(target: Target, method: &str, params: Value) -> Result<Value, F
         return Err(Failure::Refused);
     }
 
-    // Only the remote shell resolves the Mac's Fleet paths. No webview input
-    // becomes part of either the command or the destination.
-    const BRIDGE: &str = r#"exec /usr/bin/nc -U "${FLEET_SOCKET:-${FLEET_DATA_DIR:-$HOME/Library/Application Support/fleet}/fleet.sock}""#;
+    let control = ssh_control_dir();
+    let args = ssh_args(control.as_deref());
     let mut ssh = Command::new("/usr/bin/ssh")
-        .args([
-            "-T",
-            "-oBatchMode=yes",
-            "-oConnectTimeout=5",
-            "-oStrictHostKeyChecking=yes",
-            "-oClearAllForwardings=yes",
-            "macbook-work",
-            BRIDGE,
-        ])
+        .args(&args)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -601,5 +688,39 @@ mod tests {
             assert_eq!(result, Err(Failure::Incompatible));
             assert_eq!(String::from_utf8(sent).unwrap().lines().count(), 2);
         }
+    }
+
+    #[test]
+    fn ssh_args_enable_control_master_on_private_short_path_and_fall_back_safely() {
+        let root = tempfile::Builder::new().tempdir_in("/var/tmp").unwrap();
+        let created = create_private_control_dir(root.path()).expect("control dir");
+        assert!(same_private_dir(&created));
+        let mode = std::fs::symlink_metadata(&created.path)
+            .unwrap()
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o077, 0);
+
+        let args = ssh_args(Some(&created.path));
+        assert!(args.iter().any(|a| a == "-oBatchMode=yes"));
+        assert!(args.iter().any(|a| a == "-oStrictHostKeyChecking=yes"));
+        assert!(args.iter().any(|a| a == "-oClearAllForwardings=yes"));
+        assert!(args.iter().any(|a| a == "-oControlMaster=auto"));
+        assert!(args.iter().any(|a| a == "-oControlPersist=60s"));
+        let control_path = args
+            .iter()
+            .find_map(|a| a.strip_prefix("-oControlPath="))
+            .expect("control path");
+        assert!(control_path.ends_with("/m"));
+        assert!(control_path.len() <= 80);
+        assert_eq!(args[args.len() - 2], "macbook-work");
+        assert_eq!(args[args.len() - 1], BRIDGE);
+
+        let fallback = ssh_args(None);
+        assert!(fallback.iter().any(|a| a == "-oControlMaster=no"));
+        assert!(!fallback.iter().any(|a| a.starts_with("-oControlPath=")));
+
+        let with_percent = ssh_args(Some(Path::new("/tmp/bad%path")));
+        assert!(with_percent.iter().any(|a| a == "-oControlMaster=no"));
     }
 }

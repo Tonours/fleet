@@ -357,8 +357,10 @@ export function Fleet({
                           onClick={() => setSelectedKey(key)}
                         >
                           <span className="flex items-baseline justify-between gap-2">
-                            <span className="truncate text-xs text-muted-foreground">{agentName}</span>
-                            <State value={status} alert={alert} />
+                            <span className="min-w-0 truncate text-xs text-muted-foreground">{agentName}</span>
+                            <span className="shrink-0 whitespace-nowrap">
+                              <State value={status} alert={alert} />
+                            </span>
                           </span>
                           <strong className="mt-0.5 block line-clamp-2 text-[0.8125rem]/5 font-semibold text-foreground">
                             {member.work?.correction || member.work?.nextStep || member.note || statusText(member.fact)}
@@ -422,7 +424,14 @@ export function Fleet({
               </div>
               <div className="pt-3 pb-5">
                 <h2 className="m-0 text-[clamp(1.625rem,2vw,2.25rem)] leading-tight font-semibold tracking-[-0.03em] text-foreground">
-                  {chosenMember ? chosenMember.pane?.agent || missionTitle(chosenMember.slug) : chosenInfo.title}
+                  {(() => {
+                    if (!chosenMember) return chosenInfo.title;
+                    const memberName = chosenMember.pane?.agent || missionTitle(chosenMember.slug);
+                    return plain(memberName) === plain(chosenMission.name) &&
+                      plain(chosenInfo.title) !== plain(chosenMission.name)
+                      ? chosenInfo.title
+                      : memberName;
+                  })()}
                 </h2>
                 <p className="mt-2 mb-0 max-w-[65ch] text-[0.9375rem]/6 text-muted-foreground">
                   {chosenMember

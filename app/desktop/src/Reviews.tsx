@@ -373,8 +373,9 @@ export function Reviews({
   }, [d.history, active]);
   // Desktop 3-pane workspace matching Fleet-Desktop.html (`proto-4-reviews.png`).
   if (desktop && d.dialogue && items.length > 0) {
+    const ordered = sections.flatMap(([, list]) => list);
     const selected =
-      filtered.find((item) => item.group.pull.toLowerCase() === selectedPull) ?? filtered[0] ?? items[0];
+      ordered.find((item) => item.group.pull.toLowerCase() === selectedPull) ?? ordered[0] ?? items[0];
     const group = selected.group;
     const latestSha = selected.latest?.head ?? selected.candidates[0];
     const shortSha = latestSha ? latestSha.slice(0, 9) : undefined;

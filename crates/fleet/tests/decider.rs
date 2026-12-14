@@ -323,13 +323,25 @@ fn falls_back_after_a_failed_or_timed_out_run() {
         rig.ask("q1", 1);
         rig.acts(|_, _| Err(CallError::Other("spawn refused".into())));
         let decider = rig.decider(Some(chief()));
+        // Attempts 1 & 2 retry without escalating (persisted across a fresh decider instance).
         decider.sweep().await;
+        assert!(rig.question("q1").escalated_at.is_none());
+        let restarted = rig.decider(Some(chief()));
+        restarted.sweep().await;
+        assert!(rig.question("q1").escalated_at.is_none());
+        // Attempt 3 exhausts transient retries and escalates.
+        restarted.sweep().await;
         assert!(rig.question("q1").escalated_at.is_some());
         assert!(
             rig.has_line("decider: question q1 escalated: the chief's run failed: spawn refused")
         );
+
         rig.ask("q2", 2);
         rig.acts(|_, _| ended(OneShotOutcome::Timeout));
+        decider.sweep().await;
+        assert!(rig.question("q2").escalated_at.is_none());
+        decider.sweep().await;
+        assert!(rig.question("q2").escalated_at.is_none());
         decider.sweep().await;
         assert!(rig.question("q2").escalated_at.is_some());
         assert!(rig.has_line("decider: question q2 escalated: the chief's run ended timeout"));
@@ -849,5 +861,88 @@ fn fresh_decider_finds_surviving_members_after_replacement() {
             let rows = decisions::index(&r.storage, now_ms()).unwrap();
             assert_eq!(rows["items"][0]["members"], json!(["one", new]), "{rows}");
         }
+    });
+}
+
+#[test]
+fn groups_identical_failed_threads_without_mutating_threads_decider_at() {
+    run(async {
+        let rig = rig();
+        for i in 1..=5 {
+            let id = format!("tf{i}");
+            let slug = format!("spawn-fail-{i}");
+            rig.storage
+                .record_thread(&NewThread {
+                    id: id.clone(),
+                    project: "alpha".into(),
+                    slug,
+                    repo: None,
+                    dir: "/tmp/alpha".into(),
+                    task: "fix ci".into(),
+                    created_by: "owner".into(),
+                    kind: None,
+                    parent: None,
+                    model: None,
+                    effort: None,
+                    harness: None,
+                    profile: None,
+                    done_when: None,
+                })
+                .expect("create failed thread");
+            let db = rusqlite::Connection::open(&rig.path).expect("db");
+            db.execute(
+                "UPDATE threads SET state='failed', error=?1, updated_at='2026-10-16T00:10:00.000Z' WHERE id=?2",
+                rusqlite::params!["spawn-failed: worktree lock busy", id],
+            )
+            .expect("set failed");
+        }
+        rig.acts(|_, req| {
+            let items: Vec<serde_json::Value> = req
+                .prompt
+                .lines()
+                .filter_map(|l| serde_json::from_str(l).ok())
+                .collect();
+            // All 5 failed threads collapse into 1 grouped decider item.
+            assert_eq!(items.len(), 1, "expected 1 grouped item, got {items:?}");
+            assert_eq!(items[0]["kind"], "failed threads");
+            assert_eq!(items[0]["count"], 5);
+            ended(OneShotOutcome::Ok)
+        });
+        let decider = rig.decider(Some(chief()));
+        decider.sweep().await;
+        // One single grouped escalated question is created; threads.decider_at stays NULL.
+        let escalated = rig.storage.escalated_questions().expect("escalated");
+        assert_eq!(escalated.len(), 1);
+        assert!(escalated[0].text.contains("5 threads en échec"));
+        for i in 1..=5 {
+            let t = rig.storage.thread(&format!("tf{i}")).unwrap().unwrap();
+            assert_eq!(t.decider_at, None, "threads.decider_at must remain untouched");
+        }
+        // Next sweep does not re-queue the already handled group.
+        decider.sweep().await;
+        assert_eq!(rig.prompts.borrow().len(), 1);
+    });
+}
+
+#[test]
+fn retrying_question_is_excluded_from_waiting_interruptions_until_exhausted() {
+    run(async {
+        let rig = rig();
+        rig.ask("q-retry", 1);
+        rig.acts(|_, _| ended(OneShotOutcome::Timeout));
+        let decider = rig.decider(Some(chief()));
+        decider.sweep().await;
+        assert!(
+            rig.storage
+                .question_retrying_in_decider("q-retry", 0)
+                .expect("retrying")
+        );
+        // Simulate 20 minutes passing: interruptions::select must NOT alert while retrying.
+        let future = fleet::time::parse_ms("2026-10-16T00:25:00.000Z").unwrap();
+        let selected = fleet::daemon::interruptions::select(&rig.storage, future).unwrap();
+        assert!(
+            !selected.questions.iter().any(|q| q.id == "q-retry"),
+            "retrying question must not fire premature waiting alert"
+        );
     });
 }

@@ -7,13 +7,15 @@ use super::ticks::RunOneShot;
 use crate::config::schema::AgentSpec;
 use crate::harness::kinds::pi_oneshot_hygiene;
 use crate::harness::run::OneShotOutcome;
+use crate::json::sha256_hex;
 use crate::storage::db::{
-    ProposalRecord, ProposalStatus, QuestionRecord, QuestionStatus, Storage, StorageError,
-    ThreadRecord,
+    NewQuestion, ProposalRecord, ProposalStatus, QuestionFrom, QuestionRecord, QuestionStatus,
+    Storage, StorageError, ThreadRecord, ThreadState,
 };
 use crate::time::{iso_string, now_ms};
 use serde_json::{Value, json};
 use std::cell::{Cell, RefCell};
+use std::collections::BTreeMap;
 use std::rc::Rc;
 use std::time::Duration;
 use tokio::task::JoinHandle;
@@ -22,6 +24,7 @@ const DEFAULT_SWEEP_MS: u64 = 30_000;
 const DEFAULT_TIMEOUT_MS: i64 = 10 * 60_000;
 pub const MAX_ITEMS: usize = 10;
 pub const PROMPT_BUDGET: usize = 24 * 1024;
+pub const MAX_TRANSIENT_ATTEMPTS: i64 = 3;
 const SUMMARY_CHARS: usize = 300;
 
 pub struct DeciderDeps {
@@ -43,30 +46,82 @@ pub struct Decider {
 }
 
 enum Item {
-    Question(QuestionRecord, Vec<Value>),
+    Question(QuestionRecord, Option<String>, Vec<Value>),
     Proposal(ProposalRecord),
     Kept(Box<ThreadRecord>),
+    FailedGroup {
+        project: String,
+        signature: String,
+        threads: Vec<ThreadRecord>,
+    },
+}
+
+fn failure_signature(error: Option<&str>) -> String {
+    let raw = error.unwrap_or("").lines().next().unwrap_or("").trim();
+    if raw.is_empty() {
+        return "failed".to_string();
+    }
+    raw.chars().take(120).collect()
+}
+
+fn group_generation(threads: &[ThreadRecord]) -> String {
+    let mut parts: Vec<String> = threads
+        .iter()
+        .map(|t| format!("{}@{}", t.id, t.updated_at))
+        .collect();
+    parts.sort();
+    sha256_hex(&parts.join(","))[..16].to_string()
 }
 
 impl Item {
     fn created_at(&self) -> &str {
         match self {
-            Item::Question(question, _) => &question.created_at,
+            Item::Question(question, _, _) => &question.created_at,
             Item::Proposal(proposal) => &proposal.created_at,
             Item::Kept(thread) => thread.resolved_at.as_deref().unwrap_or(&thread.updated_at),
+            Item::FailedGroup { threads, .. } => threads
+                .iter()
+                .map(|t| t.updated_at.as_str())
+                .min()
+                .unwrap_or(""),
+        }
+    }
+
+    fn incident_key(&self) -> (&'static str, String, String) {
+        match self {
+            Item::Question(q, _, _) => ("question", q.id.clone(), q.opened.to_string()),
+            Item::Proposal(p) => ("proposal", p.id.clone(), p.created_at.clone()),
+            Item::Kept(t) => ("kept", t.id.clone(), t.kept_attempts.to_string()),
+            Item::FailedGroup {
+                project,
+                signature,
+                threads,
+            } => (
+                "failed-group",
+                format!("{project}:{signature}"),
+                group_generation(threads),
+            ),
         }
     }
 
     fn whole(&self) -> Value {
         match self {
-            Item::Question(question, decisions) => json!({
-                "decisions": decisions,
-                "kind": "question",
-                "id": question.id,
-                "project": question.project,
-                "text": question.text,
-                "options": question.options,
-            }),
+            Item::Question(question, chain, decisions) => {
+                let thread = match &question.from {
+                    QuestionFrom::Thread(id) => Some(id.as_str()),
+                    QuestionFrom::Agent(_) => None,
+                };
+                json!({
+                    "decisions": decisions,
+                    "kind": "question",
+                    "id": question.id,
+                    "chain": chain,
+                    "thread": thread,
+                    "project": question.project,
+                    "text": question.text,
+                    "options": question.options,
+                })
+            }
             Item::Proposal(proposal) => json!({
                 "kind": if proposal.status == ProposalStatus::Unknown {
                     "unknown effect"
@@ -90,6 +145,22 @@ impl Item {
                 "kept": thread.kept,
                 "attempts": thread.kept_attempts,
             }),
+            Item::FailedGroup {
+                project,
+                signature,
+                threads,
+            } => json!({
+                "kind": "failed threads",
+                "project": project,
+                "signature": signature,
+                "count": threads.len(),
+                "threads": threads.iter().take(10).map(|t| json!({
+                    "id": t.id,
+                    "slug": t.slug,
+                    "error": t.error,
+                    "hasWorktree": t.prepared_at.is_some(),
+                })).collect::<Vec<_>>(),
+            }),
         }
     }
 
@@ -100,9 +171,10 @@ impl Item {
             return text;
         }
         let head = match self {
-            Item::Question(question, _) => &question.text,
+            Item::Question(question, _, _) => &question.text,
             Item::Proposal(proposal) => &proposal.summary,
             Item::Kept(thread) => thread.kept.as_deref().unwrap_or_default(),
+            Item::FailedGroup { signature, .. } => signature.as_str(),
         };
         let cut = match self {
             Item::Kept(thread) => format!(
@@ -115,10 +187,17 @@ impl Item {
                 text.len(),
                 proposal.id
             ),
-            Item::Question(question, _) => format!(
+            Item::Question(question, _, _) => format!(
                 "{} bytes, too large here: read it whole in `fleet context --question {}`",
                 text.len(),
                 question.id
+            ),
+            Item::FailedGroup { project, threads, .. } => format!(
+                "{} bytes ({} failed threads in {}): inspect via `fleet context --project {}`",
+                text.len(),
+                threads.len(),
+                project,
+                project
             ),
         };
         let render = |start: &str, keep_meta: bool| -> String {
@@ -167,7 +246,8 @@ fn prompt_with_budget(agent: &str, items: &[Item], budget: usize) -> String {
         format!("You are {agent}, deciding for the owner in one run, alone."),
         "Decide each item below with what fleet, your memory, Linear, GitHub and the code tell you. Read the fleet state with `fleet context`, or a truncated item whole with `fleet context --proposal <id>`, `fleet context --question <id>` or `fleet context --thread <id>`.".to_string(),
         "- a question: `fleet answer-question <id> --key <key>` or `--text <text>`;".to_string(),
-        "- a question from fleet (chains `ladder`, `done`, `report`, `followup`): `ladder`, a thread went idle and a nudge and a fresh session did not restart it: act with `fleet thread handover <id> --step <text>` or `fleet thread resolve <id>`; `done`, a thread says its work is done: check its evidence, then `fleet thread resolve <id> --reason done`; `report`, an idle discussion has a report: resolve it the same way; `followup`, a reminder the chief or a thread set comes due: act on its text (hand over, resolve or answer the thread). Then answer it, or answer it with what the thread needs (the answer is typed into its pane);".to_string(),
+        "- a question from fleet (chains `ladder`, `done`, `report`, `followup`, `watchdog`): `ladder`/`watchdog`, a thread went idle, stalled, or failed: inspect it, act with `fleet thread handover <id> --step <text>` or `fleet thread resolve <id>`, then answer the diagnostic question; `done`, a thread says its work is done: check its evidence, then `fleet thread resolve <id> --reason done`; `report`, an idle discussion has a report: resolve it the same way; `followup`, a reminder the chief or a thread set comes due: act on its text (hand over, resolve or answer the thread).".to_string(),
+        "- failed threads (`kind: \"failed threads\"`): threads grouped by project and failure signature. Inspect why they failed; recover prepared threads with `fleet thread handover <id> --step <text>` or clean up obsolete ones with `fleet thread resolve <id>`. Leave them failed only if infrastructure/credentials require the owner (the daemon will escalate once for the whole group).".to_string(),
         "- a proposal: read its arguments, then `fleet approve <id>` or `fleet reject <id> --reason <wrong|unneeded|style|other> [--note <text>]`;".to_string(),
         "- an unknown effect: check its source, then `fleet settle <id> done` or `fleet settle <id> failed`;".to_string(),
         "- a kept worktree: the daemon could not clean up a resolved thread; fix the cause when it is safe (never drop uncommitted work or commits on no branch), then `fleet thread resolve <id>` to clean again.".to_string(),
@@ -199,7 +279,7 @@ pub fn decider_prompt_with_budget(
     let items: Vec<Item> = questions
         .iter()
         .cloned()
-        .map(|q| Item::Question(q, vec![]))
+        .map(|q| Item::Question(q, None, vec![]))
         .chain(proposals.iter().cloned().map(Item::Proposal))
         .collect();
     prompt_with_budget(agent, &items, budget)
@@ -225,13 +305,23 @@ impl Decider {
 
     fn items(&self) -> Result<Vec<Item>, StorageError> {
         let limit = MAX_ITEMS as i64;
+        let mut failed_groups: BTreeMap<(String, String), Vec<ThreadRecord>> = BTreeMap::new();
+        for thread in self.storage().failed_threads_for_decider()? {
+            let sig = failure_signature(thread.error.as_deref());
+            failed_groups
+                .entry((thread.project.clone(), sig))
+                .or_default()
+                .push(thread);
+        }
         let mut items: Vec<Item> = self
             .storage()
             .decider_questions(limit)?
             .into_iter()
             .map(|q| {
+                let chain = self.storage().question_chain(&q.id)?;
                 Ok(Item::Question(
                     q.clone(),
+                    chain,
                     super::decisions::context(self.storage(), &q)?,
                 ))
             })
@@ -254,10 +344,50 @@ impl Decider {
                     })
                     .map(|thread| Item::Kept(Box::new(thread))),
             )
+            .chain(
+                failed_groups
+                    .into_iter()
+                    .map(|((project, signature), threads)| Item::FailedGroup {
+                        project,
+                        signature,
+                        threads,
+                    }),
+            )
             .collect();
         items.sort_by(|a, b| a.created_at().cmp(b.created_at()));
         items.truncate(MAX_ITEMS);
         Ok(items)
+    }
+
+    fn item_still_open(&self, item: &Item) -> Result<bool, StorageError> {
+        Ok(match item {
+            Item::Question(q, _, _) => self
+                .storage()
+                .question(&q.id)?
+                .is_some_and(|open| open.status == QuestionStatus::Open && open.escalated_at.is_none()),
+            Item::Proposal(p) => self.storage().proposal(&p.id)?.is_some_and(|open| {
+                matches!(open.status, ProposalStatus::Pending | ProposalStatus::Unknown)
+            }),
+            Item::Kept(t) => self
+                .storage()
+                .thread(&t.id)?
+                .and_then(|still| still.kept)
+                .is_some(),
+            Item::FailedGroup { threads, .. } => {
+                let mut any = false;
+                for t in threads {
+                    if self
+                        .storage()
+                        .thread(&t.id)?
+                        .is_some_and(|cur| cur.state == ThreadState::Failed && cur.updated_at == t.updated_at)
+                    {
+                        any = true;
+                        break;
+                    }
+                }
+                any
+            }
+        })
     }
 
     fn fall_back(&self, items: &[Item], why: &str) -> Result<(), StorageError> {
@@ -265,8 +395,10 @@ impl Decider {
         let mut left = Vec::new();
         let mut kept = Vec::new();
         for item in items {
+            let (ikind, ikey, igen) = item.incident_key();
+            self.storage().clear_incident(ikind, &ikey, &igen)?;
             match item {
-                Item::Question(question, _) => {
+                Item::Question(question, _, _) => {
                     let open = self.storage().question(&question.id)?.filter(|open| {
                         open.status == QuestionStatus::Open && open.escalated_at.is_none()
                     });
@@ -306,6 +438,78 @@ impl Decider {
                         kept.push(thread.id.clone());
                     }
                 }
+                Item::FailedGroup {
+                    project,
+                    signature,
+                    threads,
+                } => {
+                    let mut remaining = Vec::new();
+                    for t in threads {
+                        if let Some(cur) = self.storage().thread(&t.id)?
+                            && cur.state == ThreadState::Failed
+                            && cur.updated_at == t.updated_at
+                        {
+                            remaining.push(cur);
+                        }
+                    }
+                    if remaining.is_empty() {
+                        continue;
+                    }
+                    let slugs: Vec<&str> = remaining.iter().map(|t| t.slug.as_str()).collect();
+                    let sample = slugs.iter().take(5).copied().collect::<Vec<_>>().join(", ");
+                    let extra = remaining.len().saturating_sub(5);
+                    let suffix = if extra > 0 {
+                        format!(" (+{extra} autres)")
+                    } else {
+                        String::new()
+                    };
+                    let body = if remaining.len() == 1 {
+                        format!(
+                            "Échec sur {project}/{} : {signature}. Le Chief n’a pas pu relancer ce thread ({why}).",
+                            remaining[0].slug
+                        )
+                    } else {
+                        format!(
+                            "{} threads en échec sur {project} ({sample}{suffix}) : {signature}. Le Chief n’a pas pu résoudre cette panne groupée ({why}).",
+                            remaining.len()
+                        )
+                    };
+                    let digest = format!(
+                        "fg-{}",
+                        &sha256_hex(&format!("{project}:{signature}:{}", group_generation(&remaining)))[..16]
+                    );
+                    let qid = format!("q{digest}");
+                    let (question, _) = self.storage().record_question(&NewQuestion {
+                        id: qid.clone(),
+                        from: QuestionFrom::Agent(super::exchange::INTERLOCUTOR.into()),
+                        project: Some(project.clone()),
+                        chain: "failed-group".into(),
+                        digest,
+                        session_id: None,
+                        text: body.clone(),
+                        options: vec![],
+                        created_at: at.clone(),
+                    })?;
+                    if question.escalated_at.is_none() {
+                        self.storage()
+                            .escalate_question(&question.id, &body, None, &at)?;
+                    }
+                    for cur in &remaining {
+                        self.storage().mark_incident_handled(
+                            "failed-thread",
+                            &cur.id,
+                            &cur.updated_at,
+                            Some(&question.id),
+                            &at,
+                        )?;
+                    }
+                    self.log(&format!(
+                        "decider: failed-group {} ({} threads in {}) escalated: {why}",
+                        question.id,
+                        remaining.len(),
+                        project
+                    ));
+                }
             }
         }
         self.storage().mark_decider(&[], &left, &kept, &at)
@@ -338,20 +542,49 @@ impl Decider {
             chain: Some("decider".to_string()),
             stack: None,
         };
-        let why = match (self.deps.run_one_shot)(request).await {
+        let (transient, why) = match (self.deps.run_one_shot)(request).await {
             Ok(DaemonOneShotResult::Paused) => return Ok(()),
             Ok(DaemonOneShotResult::Done { result, .. }) => match result.outcome {
                 OneShotOutcome::Interrupted => return Ok(()),
-                OneShotOutcome::Ok => "the chief left it open".to_string(),
-                outcome => format!("the chief's run ended {}", outcome_name(outcome)),
+                OneShotOutcome::Ok => (false, "the chief left it open".to_string()),
+                outcome => (
+                    true,
+                    format!("the chief's run ended {}", outcome_name(outcome)),
+                ),
             },
             Err(CallError::Storage(error)) => return Err(error),
-            Err(error) => format!("the chief's run failed: {}", error.message()),
+            Err(error) => (true, format!("the chief's run failed: {}", error.message())),
         };
         if self.stopped.get() {
             return Ok(());
         }
-        self.fall_back(&items, &why)
+        if !transient {
+            return self.fall_back(&items, &why);
+        }
+        let at = iso_string(now_ms());
+        let mut exhausted = Vec::new();
+        for item in items {
+            if !self.item_still_open(&item)? {
+                let (ikind, ikey, igen) = item.incident_key();
+                self.storage().clear_incident(ikind, &ikey, &igen)?;
+                continue;
+            }
+            let (ikind, ikey, igen) = item.incident_key();
+            let attempts = self
+                .storage()
+                .bump_incident_attempt(ikind, &ikey, &igen, &at)?;
+            if attempts >= MAX_TRANSIENT_ATTEMPTS {
+                exhausted.push(item);
+            } else {
+                self.log(&format!(
+                    "decider: retrying {ikind} {ikey} after transient failure ({attempts}/{MAX_TRANSIENT_ATTEMPTS}): {why}"
+                ));
+            }
+        }
+        if exhausted.is_empty() {
+            return Ok(());
+        }
+        self.fall_back(&exhausted, &why)
     }
 
     pub async fn sweep(self: &Rc<Self>) {

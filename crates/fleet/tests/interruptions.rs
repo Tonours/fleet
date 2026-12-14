@@ -339,6 +339,7 @@ fn rig_full(
             }))
         },
         spend,
+        has_interlocutor: false,
     });
     Rig {
         notifier,

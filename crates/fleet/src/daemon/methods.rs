@@ -665,6 +665,10 @@ pub(super) fn socket_methods(deps: MethodDeps<'_>) -> Methods {
         let core = Rc::clone(&core);
         let threads = Rc::clone(&threads);
         let policy = config.superagent.watchdog.clone();
+        let has_interlocutor = config
+            .agents
+            .iter()
+            .any(|agent| agent.name == super::exchange::INTERLOCUTOR);
         let inspection = config
             .agents
             .iter()
@@ -716,7 +720,7 @@ pub(super) fn socket_methods(deps: MethodDeps<'_>) -> Methods {
                         }
                         Ok(snapshot)
                     } else {
-                        super::watchdog::report(
+                        super::watchdog::report_for_daemon(
                             &storage,
                             &panes,
                             &core.homes,
@@ -724,6 +728,7 @@ pub(super) fn socket_methods(deps: MethodDeps<'_>) -> Methods {
                             &policy,
                             &(ctx.caller)(),
                             params.as_ref(),
+                            has_interlocutor,
                         )
                         .await
                     }

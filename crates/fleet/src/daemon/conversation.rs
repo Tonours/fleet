@@ -11,9 +11,390 @@ use crate::harness::kinds::{effective_model, pi_named_provider, pi_oneshot_hygie
 use crate::harness::run::OneShotOutcome;
 use crate::storage::db::{ReadPoint, Storage, StorageError, Turn};
 use crate::time::now_ms;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::rc::Rc;
+
+/// Live streamed progress for an in-flight Desktop Chief one-shot (T3 Code–style
+/// thinking blocks, tool execution steps, and streamed partial response text).
+#[derive(Debug, Clone, Serialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct LiveStep {
+    pub id: String,
+    pub kind: String,
+    pub title: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+    pub status: String,
+}
+
+#[derive(Debug, Clone, Serialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct LiveProgress {
+    pub steps: Vec<LiveStep>,
+    pub text: String,
+    #[serde(skip)]
+    active_block_kind: Option<String>,
+    #[serde(skip)]
+    active_tool_id: Option<String>,
+    #[serde(skip)]
+    active_input_buf: String,
+    #[serde(skip)]
+    seq: usize,
+}
+
+fn summarize_tool_title(name: &str, input: &Value) -> (String, Option<String>) {
+    if name == "Bash" {
+        if let Some(cmd) = input.get("command").and_then(Value::as_str) {
+            let clean = cmd.trim();
+            return (format!("$ {}", compact(clean, 84)), Some(compact(clean, 400)));
+        }
+    }
+    if matches!(name, "Read" | "Grep" | "Glob") {
+        let arg = input
+            .get("file_path")
+            .or_else(|| input.get("path"))
+            .or_else(|| input.get("pattern"))
+            .and_then(Value::as_str);
+        if let Some(arg) = arg {
+            return (format!("{name} {}", compact(arg, 72)), None);
+        }
+    }
+    (name.to_string(), None)
+}
+
+impl LiveProgress {
+    pub(super) fn ingest_line(&mut self, line: &str) {
+        let Ok(v) = serde_json::from_str::<Value>(line) else {
+            return;
+        };
+        let kind = v.get("type").and_then(Value::as_str).unwrap_or("");
+        match kind {
+            // Claude Code `--output-format stream-json --include-partial-messages`
+            "stream_event" => {
+                let Some(ev) = v.get("event") else { return };
+                match ev.get("type").and_then(Value::as_str).unwrap_or("") {
+                    "content_block_start" => {
+                        let Some(cb) = ev.get("content_block") else {
+                            return;
+                        };
+                        match cb.get("type").and_then(Value::as_str).unwrap_or("") {
+                            "thinking" => {
+                                self.active_block_kind = Some("thinking".into());
+                                self.seq += 1;
+                                self.steps.push(LiveStep {
+                                    id: format!("think-{}", self.seq),
+                                    kind: "thinking".into(),
+                                    title: "Réflexion".into(),
+                                    detail: Some(String::new()),
+                                    status: "running".into(),
+                                });
+                            }
+                            "tool_use" => {
+                                self.active_block_kind = Some("tool".into());
+                                self.active_input_buf.clear();
+                                let id = cb
+                                    .get("id")
+                                    .and_then(Value::as_str)
+                                    .map(str::to_string)
+                                    .unwrap_or_else(|| {
+                                        self.seq += 1;
+                                        format!("tool-{}", self.seq)
+                                    });
+                                let name = cb
+                                    .get("name")
+                                    .and_then(Value::as_str)
+                                    .unwrap_or("Outil");
+                                self.active_tool_id = Some(id.clone());
+                                if !self.steps.iter().any(|s| s.id == id) {
+                                    self.steps.push(LiveStep {
+                                        id,
+                                        kind: "tool".into(),
+                                        title: name.to_string(),
+                                        detail: None,
+                                        status: "running".into(),
+                                    });
+                                }
+                            }
+                            "text" => {
+                                self.active_block_kind = Some("text".into());
+                            }
+                            _ => {
+                                self.active_block_kind = None;
+                            }
+                        }
+                    }
+                    "content_block_delta" => {
+                        let Some(delta) = ev.get("delta") else {
+                            return;
+                        };
+                        match delta.get("type").and_then(Value::as_str).unwrap_or("") {
+                            "thinking_delta" => {
+                                if let Some(chunk) = delta.get("thinking").and_then(Value::as_str)
+                                    && let Some(step) = self
+                                        .steps
+                                        .iter_mut()
+                                        .rev()
+                                        .find(|s| s.kind == "thinking" && s.status == "running")
+                                {
+                                    let buf = step.detail.get_or_insert_with(String::new);
+                                    if buf.len() < 4000 {
+                                        buf.push_str(chunk);
+                                    }
+                                }
+                            }
+                            "text_delta" => {
+                                if let Some(chunk) = delta.get("text").and_then(Value::as_str)
+                                    && self.text.len() < 16384
+                                {
+                                    self.text.push_str(chunk);
+                                }
+                            }
+                            "input_json_delta" => {
+                                if let Some(chunk) =
+                                    delta.get("partial_json").and_then(Value::as_str)
+                                    && self.active_input_buf.len() < 2048
+                                {
+                                    self.active_input_buf.push_str(chunk);
+                                    if let Ok(parsed) =
+                                        serde_json::from_str::<Value>(&self.active_input_buf)
+                                        && let Some(tid) = self.active_tool_id.as_deref()
+                                        && let Some(step) =
+                                            self.steps.iter_mut().find(|s| s.id == tid)
+                                    {
+                                        let base_name = step
+                                            .title
+                                            .split_whitespace()
+                                            .next()
+                                            .unwrap_or(&step.title)
+                                            .to_string();
+                                        let (t, d) = summarize_tool_title(&base_name, &parsed);
+                                        step.title = t;
+                                        if d.is_some() {
+                                            step.detail = d;
+                                        }
+                                    }
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
+                    "content_block_stop" => {
+                        if self.active_block_kind.as_deref() == Some("thinking")
+                            && let Some(step) = self
+                                .steps
+                                .iter_mut()
+                                .rev()
+                                .find(|s| s.kind == "thinking" && s.status == "running")
+                        {
+                            step.status = "done".into();
+                        }
+                        self.active_block_kind = None;
+                        self.active_tool_id = None;
+                        self.active_input_buf.clear();
+                    }
+                    _ => {}
+                }
+            }
+            // Claude Code full assistant message (ensures complete thinking/tool titles even without partial events)
+            "assistant" => {
+                let Some(content) = v
+                    .get("message")
+                    .and_then(|m| m.get("content"))
+                    .and_then(Value::as_array)
+                else {
+                    return;
+                };
+                for block in content {
+                    match block.get("type").and_then(Value::as_str).unwrap_or("") {
+                        "thinking" => {
+                            if let Some(txt) = block.get("thinking").and_then(Value::as_str) {
+                                let trimmed = txt.trim();
+                                if trimmed.is_empty() {
+                                    continue;
+                                }
+                                if let Some(last) = self
+                                    .steps
+                                    .iter_mut()
+                                    .rev()
+                                    .find(|s| s.kind == "thinking")
+                                {
+                                    last.detail = Some(compact(trimmed, 4000));
+                                    last.status = "done".into();
+                                } else {
+                                    self.seq += 1;
+                                    self.steps.push(LiveStep {
+                                        id: format!("think-{}", self.seq),
+                                        kind: "thinking".into(),
+                                        title: "Réflexion".into(),
+                                        detail: Some(compact(trimmed, 4000)),
+                                        status: "done".into(),
+                                    });
+                                }
+                            }
+                        }
+                        "tool_use" => {
+                            let id = block
+                                .get("id")
+                                .and_then(Value::as_str)
+                                .map(str::to_string)
+                                .unwrap_or_else(|| {
+                                    self.seq += 1;
+                                    format!("tool-{}", self.seq)
+                                });
+                            let name = block
+                                .get("name")
+                                .and_then(Value::as_str)
+                                .unwrap_or("Outil");
+                            let input = block.get("input").unwrap_or(&Value::Null);
+                            let (title, detail) = summarize_tool_title(name, input);
+                            if let Some(step) = self.steps.iter_mut().find(|s| s.id == id) {
+                                step.title = title;
+                                if detail.is_some() {
+                                    step.detail = detail;
+                                }
+                            } else {
+                                self.steps.push(LiveStep {
+                                    id,
+                                    kind: "tool".into(),
+                                    title,
+                                    detail,
+                                    status: "running".into(),
+                                });
+                            }
+                        }
+                        "text" => {
+                            if let Some(txt) = block.get("text").and_then(Value::as_str)
+                                && !txt.is_empty()
+                            {
+                                self.text = compact(txt, 16384);
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            // Claude Code tool_result blocks mark tools done/error
+            "user" => {
+                let Some(content) = v
+                    .get("message")
+                    .and_then(|m| m.get("content"))
+                    .and_then(Value::as_array)
+                else {
+                    return;
+                };
+                for block in content {
+                    if block.get("type").and_then(Value::as_str) == Some("tool_result")
+                        && let Some(id) = block.get("tool_use_id").and_then(Value::as_str)
+                        && let Some(step) = self.steps.iter_mut().find(|s| s.id == id)
+                    {
+                        let is_err = block
+                            .get("is_error")
+                            .and_then(Value::as_bool)
+                            .unwrap_or(false);
+                        step.status = if is_err { "error" } else { "done" }.into();
+                    }
+                }
+            }
+            // Pi `--mode json` streaming events
+            "message_update" => {
+                if let Some(ev) = v.get("assistantMessageEvent") {
+                    match ev.get("type").and_then(Value::as_str).unwrap_or("") {
+                        "text_delta" => {
+                            if let Some(d) = ev.get("delta").and_then(Value::as_str)
+                                && self.text.len() < 16384
+                            {
+                                self.text.push_str(d);
+                            }
+                        }
+                        "thinking_delta" => {
+                            if let Some(d) = ev.get("delta").and_then(Value::as_str) {
+                                if let Some(step) = self
+                                    .steps
+                                    .iter_mut()
+                                    .rev()
+                                    .find(|s| s.kind == "thinking" && s.status == "running")
+                                {
+                                    let buf = step.detail.get_or_insert_with(String::new);
+                                    if buf.len() < 4000 {
+                                        buf.push_str(d);
+                                    }
+                                } else {
+                                    self.seq += 1;
+                                    self.steps.push(LiveStep {
+                                        id: format!("think-{}", self.seq),
+                                        kind: "thinking".into(),
+                                        title: "Réflexion".into(),
+                                        detail: Some(compact(d, 4000)),
+                                        status: "running".into(),
+                                    });
+                                }
+                            }
+                        }
+                        "thinking_end" => {
+                            if let Some(step) = self
+                                .steps
+                                .iter_mut()
+                                .rev()
+                                .find(|s| s.kind == "thinking" && s.status == "running")
+                            {
+                                step.status = "done".into();
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            "tool_execution_start" => {
+                let id = v
+                    .get("toolCallId")
+                    .and_then(Value::as_str)
+                    .map(str::to_string)
+                    .unwrap_or_else(|| {
+                        self.seq += 1;
+                        format!("tool-{}", self.seq)
+                    });
+                let name = v.get("toolName").and_then(Value::as_str).unwrap_or("Outil");
+                let input = v.get("args").unwrap_or(&Value::Null);
+                let (title, detail) = summarize_tool_title(name, input);
+                self.steps.push(LiveStep {
+                    id,
+                    kind: "tool".into(),
+                    title,
+                    detail,
+                    status: "running".into(),
+                });
+            }
+            "tool_execution_end" => {
+                if let Some(id) = v.get("toolCallId").and_then(Value::as_str)
+                    && let Some(step) = self.steps.iter_mut().find(|s| s.id == id)
+                {
+                    let is_err = v.get("isError").and_then(Value::as_bool).unwrap_or(false);
+                    step.status = if is_err { "error" } else { "done" }.into();
+                }
+            }
+            _ => {}
+        }
+        if self.steps.len() > 60 {
+            let cut = self.steps.len() - 60;
+            self.steps.drain(..cut);
+        }
+    }
+
+    pub(super) fn finalize_steps(&mut self) -> Option<String> {
+        for step in &mut self.steps {
+            if step.status == "running" {
+                step.status = "done".into();
+            }
+        }
+        if self.steps.is_empty() {
+            return None;
+        }
+        serde_json::to_string(&self.steps)
+            .ok()
+            .filter(|s| s.len() <= 32768)
+    }
+}
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -198,8 +579,9 @@ fn resume(
 ) -> CallResult<Value> {
     check(matches!(
         space,
-        "feed" | "talk" | "fleet" | "reviews" | "personal"
+        "chief" | "feed" | "talk" | "fleet" | "reviews" | "personal"
     ))?;
+    let space = if space == "chief" { "feed" } else { space };
     let window = db.journal_window(None, None, 1)?;
     check(
         cursor.seq >= 0
@@ -218,13 +600,23 @@ fn resume(
         }
     }
     check(cursor.seq >= start)?;
-    let (total, questions, updates) = db.changes_since(start, cursor.seq)?;
+    let (total, questions, updates, autonomous) = db.changes_since(start, cursor.seq)?;
     let gap = reset || total < cursor.seq - start;
     let mut summary = None;
-    if space == "feed" && (gap || questions + updates > 0) {
+    if space == "feed" && (gap || questions + updates + autonomous > 0) {
         let mut parts = Vec::new();
         if gap {
             parts.push("historique incomplet".to_owned());
+        }
+        if autonomous > 0 {
+            parts.push(format!(
+                "{autonomous} {} par Fleet",
+                if autonomous == 1 {
+                    "souci réglé"
+                } else {
+                    "soucis réglés"
+                }
+            ));
         }
         if questions > 0 {
             parts.push(format!(
@@ -248,7 +640,7 @@ fn resume(
         }
         summary = Some(format!(
             "Depuis ta dernière lecture, {}.",
-            parts.join(" et ")
+            parts.join(" · ")
         ));
     }
     if mark {
@@ -258,7 +650,7 @@ fn resume(
             db.mark_point(space, &cursor, summary.as_deref(), now_ms())?;
         }
     }
-    Ok(json!({"version":1,"from":start,"summary":summary,"archive":db.desktop_returns()?}))
+    Ok(json!({"version":1,"from":start,"summary":summary,"autonomous":autonomous,"archive":db.desktop_returns()?}))
 }
 
 /// Explicit allowlist for actionable Desktop Chief one-shots (ADR-0047).
@@ -337,6 +729,7 @@ pub(super) fn desktop_chief_harness(agent: &AgentSpec) -> CallResult<HarnessProf
     match agent.harness.kind {
         HarnessKind::Claude => {
             let mut args = vec![
+                "--include-partial-messages".to_string(),
                 "--tools".to_string(),
                 "Bash,Read,Glob,Grep".to_string(),
                 "--strict-mcp-config".to_string(),
@@ -624,7 +1017,7 @@ pub(super) fn call(
     let advice_profile = agent.and_then(|a| inspection_profile(&a.harness).ok());
     let message_available = chief_profile.is_some() || advice_profile.is_some();
     let actionable = chief_profile.is_some();
-    let (value, launch) = transact(
+    let (mut value, launch) = transact(
         &db,
         req,
         message_available,
@@ -632,13 +1025,40 @@ pub(super) fn call(
         actionable,
         agent.map(|a| a.role.as_str()),
     )?;
+    // Attach live streaming progress (thinking, tool calls, partial text) to any pending turn.
+    {
+        let live = core.live_turns.borrow();
+        if let Some(turns) = value.get_mut("turns").and_then(Value::as_array_mut) {
+            for t in turns {
+                if t.get("state").and_then(Value::as_str) == Some("pending")
+                    && let Some(op) = t.get("operation").and_then(Value::as_str)
+                    && let Some(progress) = live.get(op)
+                    && let Ok(live_val) = serde_json::to_value(progress)
+                {
+                    t["live"] = live_val;
+                }
+            }
+        }
+        if let Some(t) = value.get_mut("turn")
+            && t.get("state").and_then(Value::as_str) == Some("pending")
+            && let Some(op) = t.get("operation").and_then(Value::as_str)
+            && let Some(progress) = live.get(op)
+            && let Ok(live_val) = serde_json::to_value(progress)
+        {
+            t["live"] = live_val;
+        }
+    }
     if let Some(dispatch) = launch {
         let exchange_dir = exchange_dir.to_string();
         super::tasks::spawn_eager(async move {
             let mut answer = None;
             let mut session = None;
+            let live_map = Rc::clone(&core.live_turns);
             let operation = match dispatch {
                 Dispatch::Message { operation, prompt } => {
+                    live_map
+                        .borrow_mut()
+                        .insert(operation.clone(), LiveProgress::default());
                     if let Some(harness) = chief_profile {
                         let _ = std::fs::create_dir_all(&exchange_dir);
                         let request = OneShotRequest {
@@ -652,8 +1072,15 @@ pub(super) fn call(
                             ask: None,
                             label: Default::default(),
                         };
+                        let stream_map = Rc::clone(&live_map);
+                        let stream_op = operation.clone();
+                        let on_line = Box::new(move |line: &str| {
+                            if let Some(progress) = stream_map.borrow_mut().get_mut(&stream_op) {
+                                progress.ingest_line(line);
+                            }
+                        });
                         if let Ok(DaemonOneShotResult::Done { result, session_id }) =
-                            super::daemon::run_configured(core, request).await
+                            super::daemon::run_configured_streaming(core, request, on_line).await
                         {
                             session = session_id;
                             if result.outcome == OneShotOutcome::Ok
@@ -696,6 +1123,11 @@ pub(super) fn call(
                                 answer = Some(text);
                             }
                         }
+                    }
+                    if let Some(mut progress) = live_map.borrow_mut().remove(&operation)
+                        && let Some(steps_json) = progress.finalize_steps()
+                    {
+                        let _ = db.save_turn_steps(&operation, &steps_json);
                     }
                     operation
                 }
@@ -1424,5 +1856,67 @@ mod advice_tests {
         assert!(desktop_method_refusal(&db, "s-adv", "context").unwrap().is_some());
         assert!(desktop_method_refusal(&db, "s-adv", "thread-start").unwrap().is_some());
         assert!(actor(&db, &Caller::Session { session_id: "s-adv".into() }, "act", "acts").is_err());
+    }
+
+    #[test]
+    fn live_progress_parses_claude_and_pi_thinking_tools_and_text() {
+        let mut p = LiveProgress::default();
+        // Claude stream-json partial messages: thinking -> tool_use -> tool_result -> text_delta
+        p.ingest_line(r#"{"type":"stream_event","event":{"type":"content_block_start","content_block":{"type":"thinking"}}}"#);
+        p.ingest_line(r#"{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"thinking_delta","thinking":"Vérification des threads..."}}}"#);
+        p.ingest_line(r#"{"type":"stream_event","event":{"type":"content_block_stop"}}"#);
+        p.ingest_line(r#"{"type":"stream_event","event":{"type":"content_block_start","content_block":{"type":"tool_use","id":"t1","name":"Bash"}}}"#);
+        p.ingest_line(r#"{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"fleet topo"}}]}}"#);
+        p.ingest_line(r#"{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1","is_error":false}]}}"#);
+        p.ingest_line(r#"{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"Tout est "}}}"#);
+        p.ingest_line(r#"{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"vert."}}}"#);
+        assert_eq!(p.steps.len(), 2);
+        assert_eq!(p.steps[0].kind, "thinking");
+        assert_eq!(p.steps[0].status, "done");
+        assert!(p.steps[0].detail.as_deref().unwrap().contains("Vérification"));
+        assert_eq!(p.steps[1].kind, "tool");
+        assert_eq!(p.steps[1].title, "$ fleet topo");
+        assert_eq!(p.steps[1].status, "done");
+        assert_eq!(p.text, "Tout est vert.");
+
+        // Pi json streaming
+        let mut pi = LiveProgress::default();
+        pi.ingest_line(r#"{"type":"tool_execution_start","toolCallId":"p1","toolName":"Bash","args":{"command":"fleet context"}}"#);
+        pi.ingest_line(r#"{"type":"tool_execution_end","toolCallId":"p1","isError":false}"#);
+        pi.ingest_line(r#"{"type":"message_update","assistantMessageEvent":{"type":"text_delta","delta":"OK"}}"#);
+        assert_eq!(pi.steps.len(), 1);
+        assert_eq!(pi.steps[0].title, "$ fleet context");
+        assert_eq!(pi.steps[0].status, "done");
+        assert_eq!(pi.text, "OK");
+    }
+
+    #[test]
+    fn resume_normalizes_chief_space_and_counts_confirmed_autonomous_transitions() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Storage::open(&dir.path().join("db")).unwrap();
+        // Record a confirmed autonomous resolution (deduplicated)
+        db.record_autonomous("thread", "t1", "resolved", Some("t1"), Some("api"), Some("fix"), "Résolu")
+            .unwrap();
+        db.record_autonomous("thread", "t1", "resolved", Some("t1"), Some("api"), Some("fix"), "Résolu")
+            .unwrap();
+        let seq = db.journal_window(None, None, 1).unwrap().newest;
+        let cursor = ReadPoint {
+            epoch: db.journal_epoch().unwrap(),
+            seq,
+            witness: db.journal_witness(seq).unwrap(),
+        };
+        let res = resume(&db, cursor.clone(), "chief", false, None).unwrap();
+        assert_eq!(res["autonomous"], 1);
+        assert!(
+            res["summary"]
+                .as_str()
+                .unwrap()
+                .contains("1 souci réglé par Fleet"),
+            "{res}"
+        );
+        // Mark as read via "chief" and confirm "feed" reads the same normalized point.
+        resume(&db, cursor.clone(), "chief", true, Some(0)).unwrap();
+        let after = resume(&db, cursor, "feed", false, None).unwrap();
+        assert!(after["summary"].is_null(), "{after}");
     }
 }

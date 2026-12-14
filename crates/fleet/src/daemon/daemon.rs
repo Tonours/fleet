@@ -370,8 +370,10 @@ pub(super) struct Core {
     homes_env: Vec<(String, String)>,
     pub(super) homes: Homes,
     bin_dir: PathBuf,
-    socket_path: PathBuf,
+    pub(super) socket_path: PathBuf,
     base_env: Vec<(String, String)>,
+    pub(super) live_turns:
+        Rc<RefCell<HashMap<String, super::conversation::LiveProgress>>>,
 }
 
 impl Core {
@@ -487,17 +489,33 @@ pub(super) async fn inspect(
     run_one_shot(core, request, OneShotAccess::Inspection).await
 }
 
-pub(super) async fn run_configured(
+pub(super) async fn run_configured_streaming(
     core: Rc<Core>,
     request: OneShotRequest,
+    on_stdout_line: Box<dyn Fn(&str)>,
 ) -> CallResult<DaemonOneShotResult> {
-    run_one_shot(core, request, OneShotAccess::Configured).await
+    run_one_shot_stream(
+        core,
+        request,
+        OneShotAccess::Configured,
+        Some(on_stdout_line),
+    )
+    .await
 }
 
 async fn run_one_shot(
     core: Rc<Core>,
     request: OneShotRequest,
     access: OneShotAccess,
+) -> CallResult<DaemonOneShotResult> {
+    run_one_shot_stream(core, request, access, None).await
+}
+
+async fn run_one_shot_stream(
+    core: Rc<Core>,
+    request: OneShotRequest,
+    access: OneShotAccess,
+    on_stdout_line: Option<Box<dyn Fn(&str)>>,
 ) -> CallResult<DaemonOneShotResult> {
     if request.prompt.len() > MAX_PROMPT_BYTES {
         return Err(CallError::range(format!(
@@ -641,6 +659,7 @@ async fn run_one_shot(
                 )
                 .map_err(|error| error.message().to_string())
         })),
+        on_stdout_line,
     };
     let result = match access {
         OneShotAccess::Configured | OneShotAccess::Inspection => run_harness(options).await,
@@ -1192,6 +1211,7 @@ pub async fn start_daemon(options: DaemonOptions) -> Result<Daemon, StartupError
             .environment
             .clone()
             .unwrap_or_else(|| std::env::vars().collect()),
+        live_turns: Rc::new(RefCell::new(HashMap::new())),
     });
     let native_notifier = options.native_notifier.and_then(|install| {
         match install(&options.data_dir) {
@@ -1889,6 +1909,10 @@ pub async fn start_daemon(options: DaemonOptions) -> Result<Daemon, StartupError
             budget: Budget::default(),
             lock: Rc::clone(&spend_lock),
         }),
+        has_interlocutor: config
+            .agents
+            .iter()
+            .any(|agent| agent.name == INTERLOCUTOR),
     });
     let ladder = super::ladder::create_ladder(super::ladder::LadderDeps {
         storage: Rc::clone(&storage),

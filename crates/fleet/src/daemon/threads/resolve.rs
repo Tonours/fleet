@@ -90,8 +90,25 @@ impl Threads {
                 .ok_or_else(|| CallError::range(format!("unknown thread {}", thread.id)))?;
             super::super::routing::check_resolve_target(&self.storage, &caller_role()?, &thread)?;
         }
-        self.resolve_record(thread, no_report, reason, discard)
-            .await
+        let is_chief = matches!(role, Actor::Exchange(_));
+        let thread_id = thread.id.clone();
+        let thread_project = thread.project.clone();
+        let thread_slug = thread.slug.clone();
+        let res = self
+            .resolve_record(thread, no_report, reason, discard)
+            .await?;
+        if is_chief && !res.already {
+            let _ = self.storage.record_autonomous(
+                "thread",
+                &thread_id,
+                "resolved",
+                Some(&thread_id),
+                Some(&thread_project),
+                Some(&thread_slug),
+                "Thread résolu par Fleet",
+            );
+        }
+        Ok(res)
     }
 
     pub async fn resolve(

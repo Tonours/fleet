@@ -1684,6 +1684,26 @@ impl Asks {
         let Some(answered) = self.storage.question(&id)? else {
             return Err(CallError::other(format!("question {id} is gone")));
         };
+        if by == "interlocutor"
+            && !self
+                .storage
+                .question_chain(&id)?
+                .is_some_and(|chain| matches!(chain.as_str(), "watchdog" | "failed-group"))
+        {
+            let thread = match &answered.from {
+                QuestionFrom::Thread(t) => Some(t.as_str()),
+                QuestionFrom::Agent(_) => None,
+            };
+            let _ = self.storage.record_autonomous(
+                "question",
+                &id,
+                "answered",
+                thread,
+                answered.project.as_deref(),
+                None,
+                "Question réglée par Fleet",
+            );
+        }
         if let (QuestionFrom::Thread(thread), Some(hook)) = (&answered.from, &self.on_thread_answer)
         {
             hook(thread, &answered)?;

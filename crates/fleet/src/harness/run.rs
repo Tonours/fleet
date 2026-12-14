@@ -121,6 +121,9 @@ pub struct OneShotOptions {
     /// tree and fails the run.
     #[allow(clippy::type_complexity)]
     pub on_spawn: Option<Box<dyn Fn(&Rc<Tracker>) -> Result<(), String>>>,
+    /// Optional line-by-line stdout observer for live progress streaming.
+    #[allow(clippy::type_complexity)]
+    pub on_stdout_line: Option<Box<dyn Fn(&str)>>,
 }
 
 pub type Snapshot = native::ProcessSnapshot;
@@ -849,6 +852,7 @@ async fn run_command(
     }));
 
     let mut chunks: Vec<u8> = Vec::new();
+    let mut line_buf: Vec<u8> = Vec::new();
     let mut stdout_bytes = 0usize;
     let mut stderr_tail: Vec<u8> = Vec::new();
     let (mut out_open, mut err_open) = (true, true);
@@ -896,7 +900,20 @@ async fn run_command(
                                 format!("stdout exceeded {MAX_STDOUT_BYTES} bytes"),
                             );
                         } else if stopper.aborted.is_none() {
-                            chunks.extend_from_slice(&out_chunk[..read]);
+                            let slice = &out_chunk[..read];
+                            chunks.extend_from_slice(slice);
+                            if let Some(on_line) = &options.on_stdout_line {
+                                line_buf.extend_from_slice(slice);
+                                while let Some(pos) = line_buf.iter().position(|&b| b == b'\n') {
+                                    let raw_line: Vec<u8> = line_buf.drain(..=pos).collect();
+                                    if let Ok(text) = std::str::from_utf8(&raw_line) {
+                                        let trimmed = text.trim();
+                                        if !trimmed.is_empty() {
+                                            on_line(trimmed);
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                     _ => out_open = false,

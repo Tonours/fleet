@@ -267,6 +267,107 @@ impl Storage {
         })
     }
 
+    pub fn incident_attempts(
+        &self,
+        kind: &str,
+        item_key: &str,
+        generation: &str,
+    ) -> Result<i64, StorageError> {
+        self.with("read decider incident attempts", |conn| {
+            Ok(query_one(
+                conn,
+                "SELECT attempts FROM decider_incidents WHERE kind = ? AND item_key = ? AND generation = ?",
+                params![kind, item_key, generation],
+                |row| row.get::<_, i64>(0),
+            )?
+            .unwrap_or(0))
+        })
+    }
+
+    pub fn bump_incident_attempt(
+        &self,
+        kind: &str,
+        item_key: &str,
+        generation: &str,
+        at: &str,
+    ) -> Result<i64, StorageError> {
+        self.with("bump decider incident attempt", |conn| {
+            conn.execute(
+                "INSERT INTO decider_incidents (kind, item_key, generation, attempts, updated_at)
+                 VALUES (?1, ?2, ?3, 1, ?4)
+                 ON CONFLICT(kind, item_key, generation) DO UPDATE SET
+                   attempts = attempts + 1,
+                   updated_at = excluded.updated_at",
+                params![kind, item_key, generation, at],
+            )?;
+            let count: i64 = conn.query_row(
+                "SELECT attempts FROM decider_incidents WHERE kind = ? AND item_key = ? AND generation = ?",
+                params![kind, item_key, generation],
+                |row| row.get(0),
+            )?;
+            Ok(count)
+        })
+    }
+
+    pub fn mark_incident_handled(
+        &self,
+        kind: &str,
+        item_key: &str,
+        generation: &str,
+        question_id: Option<&str>,
+        at: &str,
+    ) -> Result<(), StorageError> {
+        self.with("mark decider incident handled", |conn| {
+            conn.execute(
+                "INSERT INTO decider_incidents (kind, item_key, generation, attempts, handled_at, question_id, updated_at)
+                 VALUES (?1, ?2, ?3, 0, ?5, ?4, ?5)
+                 ON CONFLICT(kind, item_key, generation) DO UPDATE SET
+                   handled_at = excluded.handled_at,
+                   question_id = COALESCE(excluded.question_id, decider_incidents.question_id),
+                   updated_at = excluded.updated_at",
+                params![kind, item_key, generation, question_id, at],
+            )?;
+            Ok(())
+        })
+    }
+
+    pub fn clear_incident(
+        &self,
+        kind: &str,
+        item_key: &str,
+        generation: &str,
+    ) -> Result<(), StorageError> {
+        self.with("clear decider incident", |conn| {
+            execute(
+                conn,
+                "DELETE FROM decider_incidents WHERE kind = ? AND item_key = ? AND generation = ?",
+                params![kind, item_key, generation],
+            )?;
+            Ok(())
+        })
+    }
+
+    /// True while a question has an active transient-retry incident in decider
+    /// (between 1 and 2 failed attempts, not yet handled/escalated).
+    pub fn question_retrying_in_decider(
+        &self,
+        question_id: &str,
+        opened: i64,
+    ) -> Result<bool, StorageError> {
+        let generation = opened.to_string();
+        self.with("check question retrying in decider", |conn| {
+            Ok(query_one(
+                conn,
+                "SELECT 1 FROM decider_incidents
+                 WHERE kind = 'question' AND item_key = ? AND generation = ?
+                   AND attempts > 0 AND attempts < 3 AND handled_at IS NULL",
+                params![question_id, generation],
+                |_| Ok(()),
+            )?
+            .is_some())
+        })
+    }
+
     pub fn escalated_questions(&self) -> Result<Vec<QuestionRecord>, StorageError> {
         self.with("read escalated questions", |conn| {
             query_all(

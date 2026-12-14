@@ -21,9 +21,13 @@ pub struct Turn {
     pub state: String,
     pub reply: Option<String>,
     pub finished: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub steps: Option<Value>,
 }
 
 fn turn(row: &Row<'_>) -> rusqlite::Result<Turn> {
+    let steps_raw: Option<String> = row.get("steps")?;
+    let steps = steps_raw.and_then(|s| serde_json::from_str::<Value>(&s).ok());
     Ok(Turn {
         seq: row.get("seq")?,
         operation: row.get("operation")?,
@@ -35,6 +39,7 @@ fn turn(row: &Row<'_>) -> rusqlite::Result<Turn> {
         state: row.get("state")?,
         reply: row.get("reply")?,
         finished: row.get("finished")?,
+        steps,
     })
 }
 
@@ -176,6 +181,16 @@ impl Storage {
         })
     }
 
+    pub(crate) fn save_turn_steps(&self, op: &str, steps_json: &str) -> Result<(), StorageError> {
+        self.with("save desktop turn steps", |c| {
+            c.execute(
+                "UPDATE desktop_turns SET steps=? WHERE operation=?",
+                params![steps_json, op],
+            )?;
+            Ok(())
+        })
+    }
+
     pub(crate) fn end_turn(
         &self,
         op: &str,
@@ -252,22 +267,56 @@ impl Storage {
         })
     }
 
+    /// Records a confirmed autonomous business transition in `journal`,
+    /// deduplicated by `(entity_kind, entity_id, transition)` so retries or
+    /// diagnostic-only Q&A never inflate the autonomous return count.
+    pub fn record_autonomous(
+        &self,
+        entity_kind: &str,
+        entity_id: &str,
+        transition: &str,
+        thread: Option<&str>,
+        _project: Option<&str>,
+        _slug: Option<&str>,
+        text: &str,
+    ) -> Result<(), StorageError> {
+        let subject = format!("{entity_kind}:{entity_id}:{transition}");
+        let at = crate::time::iso_string(now_ms());
+        self.with("record autonomous resolution", |c| {
+            let exists: Option<i64> = query_one(
+                c,
+                "SELECT seq FROM journal WHERE kind='autonomous' AND subject=? ORDER BY seq DESC LIMIT 1",
+                [&subject],
+                |r| r.get(0),
+            )?;
+            if exists.is_some() {
+                return Ok(());
+            }
+            c.execute(
+                "INSERT INTO journal(at,kind,thread,subject,text) VALUES (?1,'autonomous',?2,?3,?4)",
+                params![at, thread, subject, text],
+            )?;
+            Ok(())
+        })
+    }
+
     // Scan the full interval, not just the visible journal page.
     pub(crate) fn changes_since(
         &self,
         start: i64,
         end: i64,
-    ) -> Result<(i64, i64, i64), StorageError> {
+    ) -> Result<(i64, i64, i64, i64), StorageError> {
         self.with("count journal changes", |c| {
             Ok(c.query_row(
                 "SELECT count(*), count(*) FILTER(WHERE kind='question'),
              count(*) FILTER(WHERE kind='event' OR (kind='wake' AND
                  text NOT GLOB 'dropped *' AND text NOT GLOB 'rotated*' AND
                  text NOT GLOB 'resumed*' AND
-                 text NOT GLOB 'handover*'))
+                 text NOT GLOB 'handover*')),
+             count(*) FILTER(WHERE kind='autonomous')
              FROM journal WHERE seq>? AND seq<=?",
                 params![start, end],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
             )?)
         })
     }

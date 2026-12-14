@@ -1,3 +1,5 @@
+import { localStore } from './localKeys';
+import { usePoll } from './pollClock';
 import { OptionPreview, previewHeight, useOptionImages } from './OptionPreview';
 import { compareQuestions, dateLabel } from './board';
 import { Check, Clock3, CornerDownRight, MessageCircle } from 'lucide-react';
@@ -477,7 +479,7 @@ export function Decision({
     }
     setDraft(d);
     try {
-      localStorage.setItem(
+      localStore.setItem(
         cache,
         JSON.stringify(d, (key, value) => (key === 'png' ? undefined : value)),
       );
@@ -489,7 +491,7 @@ export function Decision({
     }
   }
   function forget(op: string) {
-    if (localStorage.getItem(pending) === op) localStorage.removeItem(pending);
+    if (localStorage.getItem(pending) === op) localStore.removeItem(pending);
     setOperation(null);
   }
   function confirm(r: Receipt) {
@@ -502,7 +504,7 @@ export function Decision({
     setRefused('');
     forget(r.operation);
     memory.delete(id);
-    localStorage.removeItem(cache);
+    localStore.removeItem(cache);
     setReceipt(r);
     onCommit?.(id);
   }
@@ -570,9 +572,10 @@ export function Decision({
     setConflict(returned.conflict);
     setRefused(returned.refused);
   }, [idle, returned]);
+  const poll = usePoll();
   useLayoutEffect(() => {
     if (!receipt || receipt.recipients.some((r) => r.state === 'pending')) void load();
-  }, [scope.board, scope.disabled, idle]);
+  }, [scope.board, poll, scope.disabled, idle]);
   useLayoutEffect(() => {
     if (body.current) body.current.scrollTop = 0;
     heading.current?.focus();
@@ -599,7 +602,7 @@ export function Decision({
     if (!draft.detail.questions.every((q, i) => ready(q, draft.answers[i]))) return;
     const op = operationId();
     try {
-      localStorage.setItem(pending, op);
+      localStore.setItem(pending, op);
     } catch {
       setProblem('Envoi impossible. Libère de l’espace local pour enregistrer le suivi de cet envoi.');
       return;
@@ -669,7 +672,7 @@ export function Decision({
         : undefined;
     return (
       <div data-part="inline-decision" aria-busy={busy}>
-        <DecisionTiming deadline={current ? view?.deadline : undefined} at={scope.board.at} />
+        <DecisionTiming deadline={current ? view?.deadline : undefined} at={poll.at} />
         <h1 ref={inlineHeading} tabIndex={-1} className={decisionTitle}>
           {current?.text ?? inline}
         </h1>

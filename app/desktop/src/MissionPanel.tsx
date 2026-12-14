@@ -1,3 +1,4 @@
+import { localStore } from './localKeys';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Disclosure } from '#components/disclosure';
 import { CopyButton } from '#components/copy-button';
@@ -215,7 +216,7 @@ export function Planning({
   function save(next: Idea) {
     edit(next);
     try {
-      localStorage.setItem(draftKey, JSON.stringify(next));
+      localStore.setItem(draftKey, JSON.stringify(next));
       quota(false);
     } catch {
       quota(true);
@@ -239,7 +240,7 @@ export function Planning({
     if (writing) {
       if (scope.board.paused) return;
       try {
-        localStorage.setItem(receipt, JSON.stringify(command));
+        localStore.setItem(receipt, JSON.stringify(command));
       } catch {
         warn('Stockage local plein. Aucune action envoyée.');
         return;
@@ -254,7 +255,7 @@ export function Planning({
       if (!q.operation) return;
       const saved = readLocal<Command>(receipt);
       if (saved && ('plan' in saved ? saved.plan : saved.ticket).operation === q.operation)
-        localStorage.removeItem(receipt);
+        localStore.removeItem(receipt);
       hold(undefined);
     }
     try {

@@ -1,3 +1,5 @@
+import { localStore } from './localKeys';
+import { usePoll } from './pollClock';
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { Disclosure } from '#components/disclosure';
 import { StatusLabel } from '#components/status-label';
@@ -332,8 +334,8 @@ export function Conversation({
   function save(value: string) {
     setDraft(value);
     try {
-      if (value) localStorage.setItem(prefix + id.current + ':draft', value);
-      else localStorage.removeItem(prefix + id.current + ':draft');
+      if (value) localStore.setItem(prefix + id.current + ':draft', value);
+      else localStore.removeItem(prefix + id.current + ':draft');
       setStorageIssue(false);
     } catch {
       setStorageIssue(true);
@@ -404,7 +406,7 @@ export function Conversation({
       )
         throw 'invalid';
       if (localStorage.getItem(key + ':pending') !== pending) return;
-      localStorage.removeItem(key + ':pending');
+      localStore.removeItem(key + ':pending');
       if (localStorage.getItem(key + ':draft') === request.message) save('');
       setUncertain(false);
     }
@@ -423,9 +425,10 @@ export function Conversation({
   }, [revision, offset, before, scope.disabled, busy, paused, deferred]);
 
   // A slow operation lookup must finish even when snapshots arrive faster.
+  const poll = usePoll();
   useEffect(() => {
     if (!loading.current && !scope.disabled && !busy) reload((n) => n + 1);
-  }, [scope.board.at]);
+  }, [poll.at]);
 
   async function send() {
     if (
@@ -454,7 +457,7 @@ export function Conversation({
     };
     const key = prefix + page.id;
     try {
-      localStorage.setItem(key + ':pending', JSON.stringify(message));
+      localStore.setItem(key + ':pending', JSON.stringify(message));
     } catch {
       setStorageIssue(true);
       return;
@@ -474,7 +477,7 @@ export function Conversation({
         throw 'invalid';
       if (!alive.current) return;
       if (localStorage.getItem(key + ':pending') === JSON.stringify(message)) {
-        localStorage.removeItem(key + ':pending');
+        localStore.removeItem(key + ':pending');
         if (localStorage.getItem(key + ':draft') === message.message) save('');
         else setDraft(localStorage.getItem(key + ':draft') ?? '');
       }
@@ -482,7 +485,7 @@ export function Conversation({
       sent.current = false;
       if (reason === 'rejected' || reason === 'refused') {
         if (localStorage.getItem(key + ':pending') === JSON.stringify(message))
-          localStorage.removeItem(key + ':pending');
+          localStore.removeItem(key + ':pending');
         if (alive.current && reason === 'rejected')
           setFeedback('Envoi refusé. Vérifie la dernière réponse avant de réessayer.');
       } else if (alive.current) setUncertain(true);
@@ -554,7 +557,7 @@ export function Conversation({
             inspect={inspect}
             consult={consult}
             page={page}
-            at={scope.board.at}
+            at={poll.at}
             disabled={disabled}
             change={change}
           />
@@ -728,7 +731,7 @@ export function Conversation({
                     variant="outline"
                     disabled={disabled || !notRecorded}
                     onClick={() => {
-                      localStorage.removeItem(prefix + page.id + ':pending');
+                      localStore.removeItem(prefix + page.id + ':pending');
                       setUncertain(false);
                     }}
                   >

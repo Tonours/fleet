@@ -1,4 +1,5 @@
-import { Fragment, useLayoutEffect, useRef, useState, type RefObject } from 'react';
+import { usePoll } from './pollClock';
+import { Fragment, useMemo, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { Disclosure } from '#components/disclosure';
 import { StatusLabel } from '#components/status-label';
@@ -208,6 +209,7 @@ export function Reviews({
   const pending = useRef(false);
   const live = useRef(true);
   const rotation = useRef(0);
+  const poll = usePoll(active && pages.length > 0);
   const boundary = d.history.next;
   const key = JSON.stringify(boundary);
   const previous = useRef(key);
@@ -215,17 +217,17 @@ export function Reviews({
   const archive = previous.current === key ? pages : [];
   const next = (archive.at(-1) ?? d.history).next;
   const requests = board.prs?.requests;
-  const items = grouped(
+  const items = useMemo(() => grouped(
     board,
     archive.flatMap((page) => page.items),
-  ).map(assess);
+  ).map(assess), [board, archive]);
   useLayoutEffect(() => {
     loaded.current = items.map(({ group }) => ({
       repo: group.repo,
       number: group.number,
       title: group.requested?.title,
     }));
-  });
+  }, [items, loaded]);
   const sections: [string, typeof items][] = [
     ['À vérifier', items.filter((item) => item.causes.length > 0)],
     ['Suivies par Fleet', items.filter((item) => item.causes.length === 0)],
@@ -281,7 +283,7 @@ export function Reviews({
       // Bound background traffic to one visible archive page per snapshot.
       void load(rotation.current++ % pages.length);
     }
-  }, [d.history, active]);
+  }, [d.history, active, poll]);
   return (
     <>
       <h1 data-anchor>Reviews</h1>

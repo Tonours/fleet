@@ -1,5 +1,6 @@
+import { PollClock } from './pollClock';
 import { GitPullRequest, Inbox, ListChecks, MessageCircle, Search, UsersRound } from 'lucide-react';
-import { Fragment, useLayoutEffect, useRef, useState, type RefObject } from 'react';
+import { Fragment, memo, useContext, useEffectEvent, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import { StatusLabel } from '#components/status-label';
 import { Button } from '#components/ui/button';
@@ -27,6 +28,13 @@ import {
 import { Feed } from './Feed';
 import { Reviews } from './Reviews';
 import { Fleet, isRecent, Personal } from './Work';
+
+// Keep native disclosure state and scroll anchors mounted while hidden.
+// Always render both visibility transitions, including the latest callbacks.
+const Tab = memo(
+  ({ children }: { active: boolean; children: React.ReactNode; access: string }) => <>{children}</>,
+  (prev, next) => !prev.active && !next.active && prev.access === next.access,
+);
 
 interface Props extends Scope {
   drafts: Map<string, Draft>;
@@ -73,6 +81,7 @@ const spaceIcons = {
 export function Workspace(props: Props) {
   const { board, main, retry, context, announce } = props;
   const d = board.desktop;
+  const clock = useContext(PollClock);
   const [space, setSpace] = useState<Space>('feed');
   const [selected, setSubject] = useState<Subject>();
   const subject = !d.dialogue && selected?.saved ? undefined : selected;
@@ -191,7 +200,7 @@ export function Workspace(props: Props) {
     if (to.space === 'fleet' && to.target) selectContact(undefined);
     if (to.question) pick(to.question);
     const pr = board.prs?.groups?.flatMap((g) => g.items).find((x) => pullKey('personal', x) === to.target);
-    if (pr && !isRecent(pr, board)) setRecent(false);
+    if (pr && !isRecent(pr, clock.read().at)) setRecent(false);
     aim(to);
   }
   function discuss(id: string, label: string, thread?: string, root?: string) {
@@ -230,51 +239,51 @@ export function Workspace(props: Props) {
     } else if (!main.current.contains(document.activeElement)) focusTitle();
   }, [goal, main]);
 
-  useLayoutEffect(() => {
-    function key(e: KeyboardEvent) {
-      if (e.isComposing || e.defaultPrevented || e.altKey || !(e.target instanceof HTMLElement)) return;
-      if (behindModal(e)) return;
-      if (e.target.closest('input:not([type=radio],[type=checkbox]), textarea, select, [contenteditable=true]')) return;
-      const key = e.key.toLowerCase();
-      if (e.metaKey || e.ctrlKey) {
-        if (key === 'k') {
-          e.preventDefault();
-          search();
-        }
-        return;
+  const key = useEffectEvent((e: KeyboardEvent) => {
+    if (e.isComposing || e.defaultPrevented || e.altKey || !(e.target instanceof HTMLElement)) return;
+    if (behindModal(e)) return;
+    if (e.target.closest('input:not([type=radio],[type=checkbox]), textarea, select, [contenteditable=true]')) return;
+    const key = e.key.toLowerCase();
+    if (e.metaKey || e.ctrlKey) {
+      if (key === 'k') {
+        e.preventDefault();
+        search();
       }
-      const item = e.target.closest<HTMLElement>('[data-item]');
-      if (key === '?') setDialog('help');
-      else if (Object.hasOwn(shortcuts, key)) go(shortcuts[key]);
-      else if (key === 'h' && space === 'personal') setRecent(!recent);
-      else if (key === 'escape') {
-        const open = e.target.closest('details[open]');
-        if (open instanceof HTMLDetailsElement) {
-          open.open = false;
-          open.querySelector('summary')?.focus();
-        } else back();
-      } else if (key === 'j' || key === 'k') {
-        const items = [...(main.current?.querySelectorAll<HTMLElement>('[data-item]') ?? [])].filter(
-          (el) => el.getClientRects().length && !el.matches('details:not([open]) details > summary'),
-        );
-        const index = item ? items.indexOf(item) : -1;
-        const next = index === -1 ? (key === 'j' ? 0 : items.length - 1) : index + (key === 'j' ? 1 : -1);
-        items[next]?.focus();
-      } else if (key === '/') {
-        const button =
-          (item?.matches('button[data-action=discuss]') ? (item as HTMLButtonElement) : null) ??
-          item?.closest('details')?.querySelector<HTMLButtonElement>('[data-action=discuss]') ??
-          (space === 'feed' && !item
-            ? main.current?.querySelector<HTMLButtonElement>('[data-part=priority] [data-action=discuss]')
-            : null);
-        if (button) button.click();
-        else go('talk');
-      } else return;
-      e.preventDefault();
+      return;
     }
+    const item = e.target.closest<HTMLElement>('[data-item]');
+    if (key === '?') setDialog('help');
+    else if (Object.hasOwn(shortcuts, key)) go(shortcuts[key]);
+    else if (key === 'h' && space === 'personal') setRecent(!recent);
+    else if (key === 'escape') {
+      const open = e.target.closest('details[open]');
+      if (open instanceof HTMLDetailsElement) {
+        open.open = false;
+        open.querySelector('summary')?.focus();
+      } else back();
+    } else if (key === 'j' || key === 'k') {
+      const items = [...(main.current?.querySelectorAll<HTMLElement>('[data-item]') ?? [])].filter(
+        (el) => el.getClientRects().length && !el.matches('details:not([open]) details > summary'),
+      );
+      const index = item ? items.indexOf(item) : -1;
+      const next = index === -1 ? (key === 'j' ? 0 : items.length - 1) : index + (key === 'j' ? 1 : -1);
+      items[next]?.focus();
+    } else if (key === '/') {
+      const button =
+        (item?.matches('button[data-action=discuss]') ? (item as HTMLButtonElement) : null) ??
+        item?.closest('details')?.querySelector<HTMLButtonElement>('[data-action=discuss]') ??
+        (space === 'feed' && !item
+          ? main.current?.querySelector<HTMLButtonElement>('[data-part=priority] [data-action=discuss]')
+          : null);
+      if (button) button.click();
+      else go('talk');
+    } else return;
+    e.preventDefault();
+  });
+  useLayoutEffect(() => {
     document.addEventListener('keydown', key);
     return () => document.removeEventListener('keydown', key);
-  });
+  }, []);
 
   /** The mission of this conversation, or the missions that have none yet. */
   function around(listed: string[]) {
@@ -560,22 +569,27 @@ export function Workspace(props: Props) {
         </section>
       )}
       <section hidden={space !== 'fleet' || (!!contact && !!writeAgent)} aria-label={contact && writeAgent ? undefined : "Flotte"}>
-        <Fleet
-          board={board}
-          discuss={discuss}
-          writeAgent={writeAgent}
-          archive={writeAgent && <AgentArchive scope={props} select={openAgent} />}
-        />
+        <Tab active={space === 'fleet'} access={JSON.stringify([props.disabled, d.agentDialogue, d.agentSend])}>
+          <Fleet
+            board={board}
+            discuss={discuss}
+            writeAgent={writeAgent}
+            archive={writeAgent && <AgentArchive scope={props} select={openAgent} />}
+          />
+        </Tab>
       </section>
       <section hidden={space !== 'personal'} aria-label="Mes PR">
-        <Personal
-          {...props}
-          active={space === 'personal' && !result}
-          recent={recent}
-          setRecent={setRecent}
-          inspect={inspect}
-          consult={consult}
-        />
+        <Tab active={space === 'personal'} access={JSON.stringify([props.disabled, d.dialogue, d.personalDetail, d.proofs, d.reviewRequest])}>
+          <Personal
+            visible={space === 'personal'}
+            {...props}
+            active={space === 'personal' && !result}
+            recent={recent}
+            setRecent={setRecent}
+            inspect={inspect}
+            consult={consult}
+          />
+        </Tab>
       </section>
       <section hidden={space !== 'reviews'} aria-label="Reviews">
         <Reviews {...props} active={space === 'reviews'} loaded={loaded} />

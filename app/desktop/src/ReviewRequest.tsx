@@ -1,3 +1,4 @@
+import { localStore } from './localKeys';
 import { useEffect, useRef, useState } from 'react';
 import { Disclosure } from '#components/disclosure';
 import { StatusLabel } from '#components/status-label';
@@ -393,7 +394,7 @@ export function ReviewRequest({
     preview(undefined);
     notify('');
     try {
-      localStorage.setItem(draftKey, JSON.stringify(next));
+      localStore.setItem(draftKey, JSON.stringify(next));
       warn(false);
     } catch {
       warn(true);
@@ -409,10 +410,10 @@ export function ReviewRequest({
   }
   function settle(claim: Pending, outcome: string, revoked?: number) {
     if (outcome === 'delivered' && read<Draft>(draftKey)?.edit === claim.edit)
-      localStorage.removeItem(draftKey);
+      localStore.removeItem(draftKey);
     // Keep the receipt until something else can lead back to an active request.
     if ((outcome === 'unknown' || (outcome === 'delivered' && !revoked)) && !record(true)) return;
-    if (read<Pending>(receiptKey)?.operation === claim.operation) localStorage.removeItem(receiptKey);
+    if (read<Pending>(receiptKey)?.operation === claim.operation) localStore.removeItem(receiptKey);
     remember(undefined);
   }
   async function refresh(before?: number) {
@@ -482,7 +483,7 @@ export function ReviewRequest({
       if (cmd.action === 'confirm') {
         const claim = { operation: operationId(), edit: draft.edit };
         try {
-          localStorage.setItem(receiptKey, JSON.stringify(claim));
+          localStore.setItem(receiptKey, JSON.stringify(claim));
         } catch {
           notify('Impossible de conserver le reçu. Aucun envoi.');
           return;

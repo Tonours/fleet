@@ -276,3 +276,66 @@ test('Closing review returns to the visible reply button after previews load', {
   await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   expect(Math.abs(await top() - before)).toBeLessThan(1);
 });
+
+for (const change of ['pause', 'offline'] as const) {
+  test(`Snapshot change (${change}) growing the priority desk anchors the journal only once`, { tag: '@flow' }, async ({ page }) => {
+    let paused = false;
+    await page.setViewportSize({ width: 900, height: 640 });
+    const rig = await open(page, (board) => { board.paused = paused; }, true, true);
+    await page.addStyleTag({ content:
+      'body:has([data-part=status] [data-tone=warning]) [data-part=priority]::after { content: ""; display: block; height: 150px }',
+    });
+    const desk = page.locator('[data-part=priority]');
+    await expect(page.getByRole('radio').first()).toBeVisible();
+    const height = (await desk.boundingBox())!.height;
+    const row = page.locator('[data-seq]').nth(5);
+    await row.evaluate((el) => el.scrollIntoView({ block: 'start' }));
+    const y = (await row.boundingBox())!.y;
+    paused = change === 'pause';
+    rig.state.offline = change === 'offline';
+    await rig.refresh();
+    await expect(page.getByRole('status').first()).toHaveText(paused ? 'Fleet en pause' : 'Connexion interrompue');
+    await page.evaluate(() => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
+    expect((await desk.boundingBox())!.height).toBeGreaterThan(height + 100);
+    expect(Math.abs((await row.boundingBox())!.y - y)).toBeLessThan(2);
+  });
+}
+
+test('a clock-only priority resize anchors the journal once', { tag: '@flow' }, async ({ page }) => {
+  await page.clock.install();
+  await page.setViewportSize({ width: 900, height: 640 });
+  const now = Date.parse('2026-03-10T12:00:00Z');
+  let at = new Date(now).toISOString();
+  await open(page, (board) => { board.at = at; }, true, true, { now });
+  await expect(page.getByRole('radio').first()).toBeVisible();
+  const desk = page.locator('[data-part=priority]');
+  const row = page.locator('[data-seq]').nth(5);
+  const height = (await desk.boundingBox())!.height;
+  at = new Date(now + 5000).toISOString();
+  await page.addStyleTag({ content:
+    `body:has([data-part=status] time[datetime="${at}"]) [data-part=priority]::after { content: ""; display: block; height: 150px }`,
+  });
+  await row.evaluate((el) => el.scrollIntoView({ block: 'start' }));
+  const y = (await row.boundingBox())!.y;
+  await page.clock.fastForward(5000);
+  await expect(page.locator('[data-part=status] time')).toHaveAttribute('datetime', at);
+  await page.clock.runFor(64);
+  expect((await desk.boundingBox())!.height).toBeGreaterThan(height + 100);
+  expect(Math.abs((await row.boundingBox())!.y - y)).toBeLessThan(2);
+});
+
+test('a timezone change refreshes journal dates on an otherwise identical poll', { tag: '@flow' }, async ({ page }) => {
+  const session = await page.context().newCDPSession(page);
+  await session.send('Emulation.setTimezoneOverride', { timezoneId: 'Europe/Paris' });
+  await page.clock.install();
+  const now = Date.parse('2026-08-03T10:00:00Z');
+  await open(page, (board) => {
+    board.at = new Date(now).toISOString();
+    board.desktop.feed.events = board.desktop.feed.events.map((entry) => ({ ...entry, at: '2026-03-10T23:30:00Z' }));
+  }, false, false, { now });
+  const day = page.locator('[data-part=day]').first();
+  await expect(day).toHaveText('mercredi 11/03/2026');
+  await session.send('Emulation.setTimezoneOverride', { timezoneId: 'America/New_York' });
+  await page.clock.fastForward(5000);
+  await expect(day).toHaveText('mardi 10/03/2026', { timeout: 1500 });
+});

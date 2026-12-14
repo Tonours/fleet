@@ -1,7 +1,9 @@
 //! The `l` view of the cockpit: the tail of the daemon log.
 
+use std::cell::RefCell;
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
 /// The most bytes one repaint reads from the end of the log.
@@ -15,14 +17,44 @@ pub fn default_path() -> PathBuf {
     crate::service::daemon_log(&home)
 }
 
-/// The last `rows` lines of the file, read from its end at each call, so a
-/// truncated or replaced file shows its new content from the start.
+#[derive(PartialEq)]
+struct Stamp {
+    dev: u64,
+    inode: u64,
+    modified: (i64, i64),
+    changed: (i64, i64),
+    length: u64,
+    rows: usize,
+}
+
+thread_local! {
+    static LAST: RefCell<Option<(Stamp, Vec<String>)>> = const { RefCell::new(None) };
+}
+
+/// Only reuse a successful tail while the open file and requested height match.
 pub fn tail(path: &Path, rows: usize) -> Vec<String> {
     File::open(path)
         .ok()
         .and_then(|mut file| {
-            let length = file.metadata().ok()?.len();
-            tail_of(&mut file, length, rows)
+            let info = file.metadata().ok()?;
+            let key = Stamp {
+                dev: info.dev(),
+                inode: info.ino(),
+                modified: (info.mtime(), info.mtime_nsec()),
+                changed: (info.ctime(), info.ctime_nsec()),
+                length: info.len(),
+                rows,
+            };
+            LAST.with(|last| {
+                if let Some((stamp, lines)) = &*last.borrow()
+                    && stamp == &key
+                {
+                    return Some(lines.clone());
+                }
+                let lines = tail_of(&mut file, info.len(), rows)?;
+                last.replace(Some((key, lines.clone())));
+                Some(lines)
+            })
         })
         .unwrap_or_else(|| vec![format!("no daemon log at {}", path.display())])
 }
@@ -31,10 +63,35 @@ pub fn tail(path: &Path, rows: usize) -> Vec<String> {
 /// control characters. The cut first line of the window is dropped unless it
 /// is the only one.
 pub fn tail_of(file: &mut File, length: u64, rows: usize) -> Option<Vec<String>> {
-    let start = length.saturating_sub(WINDOW_BYTES);
+    read_tail(file, length, rows, true)
+}
+
+fn read_tail(file: &mut File, length: u64, rows: usize, retry: bool) -> Option<Vec<String>> {
+    if rows == 0 {
+        return Some(Vec::new());
+    }
+    let floor = length.saturating_sub(WINDOW_BYTES);
+    let mut start = length;
+    let mut breaks = 0;
     let mut bytes = Vec::new();
-    file.seek(SeekFrom::Start(start)).ok()?;
-    file.take(length - start).read_to_end(&mut bytes).ok()?;
+    while start > floor && breaks <= rows {
+        let count = (start - floor).min(4096);
+        start -= count;
+        file.seek(SeekFrom::Start(start)).ok()?;
+        let offset = bytes.len();
+        bytes.resize(offset + count as usize, 0);
+        let chunk = &mut bytes[offset..];
+        if let Err(error) = file.read_exact(chunk) {
+            if retry && error.kind() == std::io::ErrorKind::UnexpectedEof {
+                let current = file.metadata().ok()?.len();
+                return read_tail(file, current.min(length), rows, false);
+            }
+            return None;
+        }
+        breaks += chunk.iter().filter(|&&b| b == b'\n').count();
+        chunk.reverse();
+    }
+    bytes.reverse();
     let text = String::from_utf8_lossy(&bytes);
     let mut lines: Vec<&str> = text.lines().collect();
     if start > 0 && lines.len() > 1 {

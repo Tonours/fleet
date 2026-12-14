@@ -1,3 +1,4 @@
+import { localKeys, localStore } from './localKeys';
 import { invoke } from '@tauri-apps/api/core';
 import type { Scope, Space, Cursor } from './desktop';
 
@@ -130,7 +131,7 @@ export const cachePrefix = (scope: Scope) =>
   'fleet:dialogue:' + scope.target + ':' + scope.board.desktop.feed.cursor.epoch + ':';
 
 export function clearDrafts(scope: Scope) {
-  for (const key of Object.keys(localStorage)) {
-    if (key.startsWith(cachePrefix(scope)) && key.endsWith(':draft')) localStorage.removeItem(key);
+  for (const key of localKeys()) {
+    if (key.startsWith(cachePrefix(scope)) && key.endsWith(':draft')) localStore.removeItem(key);
   }
 }

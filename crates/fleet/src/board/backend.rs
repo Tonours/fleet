@@ -48,6 +48,9 @@ impl FleetBackend {
     pub fn take(&mut self) -> String {
         self.set_look(PLAIN);
         self.last = None;
+        if self.out.is_empty() {
+            return String::new();
+        }
         format!("{BEGIN}{}{END}", std::mem::take(&mut self.out))
     }
 

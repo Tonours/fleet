@@ -5483,3 +5483,23 @@ fn inbox_keeps_its_thread_hint_visible_when_paging_a_long_text_question() {
         assert_restored(&s, 0).await;
     });
 }
+
+#[test]
+fn log_tail_crosses_blocks_and_invalidates_on_height_and_rotation() {
+    use fleet::control::log::tail;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("log");
+    let line = "x".repeat(4200);
+    std::fs::write(&path, format!("old\n{line}\nend\n")).unwrap();
+    assert_eq!(tail(&path, 1), ["end"]);
+    assert_eq!(tail(&path, 2), [line, "end".to_string()]);
+    std::fs::rename(&path, dir.path().join("old")).unwrap();
+    std::fs::write(&path, "new\nlast").unwrap();
+    assert_eq!(tail(&path, 2), ["new", "last"]);
+    let mut file = std::fs::File::open(&path).unwrap();
+    // The length observed before a concurrent truncation.
+    assert_eq!(
+        fleet::control::log::tail_of(&mut file, 9000, 2).unwrap(),
+        ["new", "last"]
+    );
+}

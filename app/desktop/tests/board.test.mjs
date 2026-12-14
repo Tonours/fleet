@@ -63,3 +63,38 @@ test('only recognized errors are shown and timestamps have sensible fallbacks', 
   assert.ok(dateLabel(fixture.at).length > same.length);
   assert.ok(dateLabel(fixture.at, '2026-10-10').length > same.length);
 });
+
+test('storage selections rescan after same-window writes and external key swaps', async () => {
+  const prior = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+  const storage = Object.create({
+    get length() { return Object.keys(this).length; },
+    setItem(key, value) { this[key] = value; },
+    removeItem(key) { delete this[key]; },
+  });
+  const window = new EventTarget();
+  Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: storage });
+  globalThis.window = window;
+  try {
+    const { keySelection, localStore } = await import('../src/localKeys.ts');
+    let scans = 0;
+    const find = keySelection((keys, prefix) => {
+      scans++;
+      return keys.find((key) => key.startsWith(prefix));
+    });
+    localStore.setItem('pending:a', 'a');
+    assert.equal(find('pending:'), 'pending:a');
+    assert.equal(find('pending:'), 'pending:a');
+    assert.equal(scans, 1);
+    localStore.removeItem('pending:a');
+    localStore.setItem('pending:b', 'b');
+    assert.equal(find('pending:'), 'pending:b');
+    storage.removeItem('pending:b');
+    storage.setItem('pending:c', 'c');
+    window.dispatchEvent(new Event('storage'));
+    assert.equal(find('pending:'), 'pending:c');
+  } finally {
+    delete globalThis.window;
+    if (prior) Object.defineProperty(globalThis, 'localStorage', prior);
+    else delete globalThis.localStorage;
+  }
+});

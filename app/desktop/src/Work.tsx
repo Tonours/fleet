@@ -241,11 +241,15 @@ export function Personal({ active, recent, setRecent, inspect, consult, ...scope
   }));
   // A row hidden by the filter leads nowhere: its request has to stay in the other list.
   const rows = groups.flatMap((group) => group.items);
-  const selected = rows.find((row) => identity(row) === picked) ?? rows[0];
+  const [last, remember] = useState<(typeof rows)[number]>();
+  const selected = prs ? rows.find((row) => identity(row) === picked) ?? rows[0] : last;
   const selection = selected && identity(selected);
   useLayoutEffect(() => {
-    if (active && board.desktop.personalDetail && selection) pick(selection);
-  }, [active, board.desktop.personalDetail, selection]);
+    if (active && board.desktop.personalDetail && prs) {
+      remember(selected);
+      if (selection && (!picked || prs.read >= prs.total)) pick(selection);
+    }
+  }, [active, board.desktop.personalDetail, prs, selected, selection, picked]);
   const listed = inspect ? rows : [];
   const requests = consult && (
     <Requests scope={scope} active={active} listed={listed} consult={consult} />
@@ -324,11 +328,11 @@ export function Personal({ active, recent, setRecent, inspect, consult, ...scope
         </aside>
         {selected ? (
           <PersonalDetail
-            key={identity(selected) + '@' + selected.head}
+            key={identity(selected)}
             scope={scope}
             pr={selected}
             active={active}
-            inspect={inspect}
+            inspect={prs ? inspect : undefined}
           />
         ) : (
           prs && <p className="p-6">Aucune PR dans cette sélection.</p>

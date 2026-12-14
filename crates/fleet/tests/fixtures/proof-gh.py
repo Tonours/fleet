@@ -24,6 +24,11 @@ if call == "pr":
     send([pull] if pull["headRefName"] in sys.argv else [])
 assert call == "api"
 if path == "graphql":
+    if (root/"large").exists() and "query Personal(" in body["query"]:
+        size = 60000
+        if "--jq" in sys.argv and "[:2001]" in sys.argv[sys.argv.index("--jq")+1]:
+            size = 2001
+        pull["comments"] = {"nodes":[{"body":"a"*size} for _ in range(20)],"pageInfo":{"hasPreviousPage":False}}
     if (root/"barrier1").exists():
         (root/"barrier1").rename(root/"barrier2")
     elif (root/"barrier2").exists():
@@ -57,6 +62,8 @@ if path == "pulls/7/files?per_page=20&page=1":
     if (root / "push").exists():
         pull["headRefOid"] = "e" * 40
         (root / "pull").write_text(json.dumps(pull))
+    if (root/"large").exists() and "--jq" not in sys.argv:
+        send([dict(filename="menu.tsx", status="modified", patch="é"*250000)])
     send([dict(filename="menu.tsx", status="modified", patch="é" * 4001),
           dict(filename="icon.png", status="added")])
 if path == "pulls/7":

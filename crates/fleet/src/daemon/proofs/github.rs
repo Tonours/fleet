@@ -30,10 +30,23 @@ pub(super) const READ: &str = "query Evidence($owner:String!,$name:String!,$numb
 
 impl Proofs {
     pub(super) async fn api(&self, path: &str, method: &str, body: Option<Value>) -> Option<Value> {
+        self.filtered_api(path, method, body, None).await
+    }
+
+    pub(super) async fn filtered_api(
+        &self,
+        path: &str,
+        method: &str,
+        body: Option<Value>,
+        filter: Option<&str>,
+    ) -> Option<Value> {
         if gh::paused() || self.threads.halted() {
             return None;
         }
         let mut args = vec!["api".into(), path.into(), "--method".into(), method.into()];
+        if let Some(filter) = filter {
+            args.extend(["--jq".into(), filter.into()]);
+        }
         if body.is_some() {
             args.extend(["--input".into(), "-".into()]);
         }
@@ -57,14 +70,34 @@ impl Proofs {
         self.read_pull(k, READ).await.map(|p| p.0)
     }
     pub(super) async fn read_pull(&self, k: &Pull, query: &str) -> Option<(Remote, Value)> {
+        let (remote, pr) = self.viewer_pull(k, query, None).await?;
+        // Proofs and review actions require the branch in the same repository.
+        if !(pr["headRepository"].is_null()
+            && matches!(pr["state"].as_str(), Some("CLOSED" | "MERGED"))
+            || pr["headRepository"]["nameWithOwner"]
+                .as_str()?
+                .eq_ignore_ascii_case(&k.repo))
+        {
+            return None;
+        }
+        Some((remote, pr))
+    }
+
+    pub(super) async fn viewer_pull(
+        &self,
+        k: &Pull,
+        query: &str,
+        filter: Option<&str>,
+    ) -> Option<(Remote, Value)> {
         let (owner, name) = k.repo.split_once('/')?;
         let reply = self
-            .api(
+            .filtered_api(
                 "graphql",
                 "POST",
                 Some(json!({"query":query,"variables":{
                     "owner":owner,"name":name,"number":k.number
                 }})),
+                filter,
             )
             .await?;
         if !reply["errors"].is_null() {
@@ -82,11 +115,6 @@ impl Proofs {
             || !repo["nameWithOwner"]
                 .as_str()?
                 .eq_ignore_ascii_case(&k.repo)
-            || !(pr["headRepository"].is_null()
-                && matches!(pr["state"].as_str(), Some("CLOSED" | "MERGED"))
-                || pr["headRepository"]["nameWithOwner"]
-                    .as_str()?
-                    .eq_ignore_ascii_case(&k.repo))
         {
             return None;
         }

@@ -269,8 +269,10 @@ Select a row in **Mes PR** to read its GitHub description and revision.
 resolved or outdated discussions. **CI** reports GitHub checks separately
 from Fleet proofs. A partial list cannot establish an overall pass.
 **Fichiers** loads excerpts in pages of 20. **Démo** looks for a successful
-preview of this exact commit. Copy the link or check the captures in Fleet
-when available. A push invalidates the displayed detail. If a read fails,
+preview of this exact commit. It also distinguishes a pending, failed or
+inactive deployment. Copy the link or check the captures in Fleet when
+available. You can read your own PR from a fork. A push keeps the selected
+section and replaces the previous revision's detail. If a read fails,
 check its date and refresh before requesting another section. Older daemons
 keep the summary and any linked proofs.
 

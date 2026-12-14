@@ -169,6 +169,7 @@ export function ResultDialog({
   const preview = shown && previewed;
   const release = shown && releasable;
   const [notice, notify] = useState('');
+  const acknowledged = useRef('');
   const [quota, warn] = useState(false);
   const [busy, wait] = useState(false);
   const [asking, ask] = useState(asked);
@@ -193,7 +194,7 @@ export function ResultDialog({
     // A snapshot can invalidate a result. Only the private read can restore it.
     era.current++;
     if (v) stand('stale');
-    else due.current = true;
+    if (!v || running.current) due.current = true;
   }, [local?.head, proofs, v]);
   const inputs = useRef([0, 0]);
 
@@ -244,7 +245,8 @@ export function ResultDialog({
     notify('');
     let stored: ReturnType<typeof reserve> | undefined;
     let deferred: ReturnType<typeof reserve> | undefined;
-    let note = '';
+    let note = acknowledged.current;
+    acknowledged.current = '';
     let candidate: typeof releasable;
     let reading = false;
     const started = era.current;
@@ -361,6 +363,8 @@ export function ResultDialog({
           : [note, message(String(error))].filter(Boolean).join(' · '),
       );
     } finally {
+      // Carry a write receipt across the scheduled reread, never a stale read error.
+      if (started !== era.current && note) acknowledged.current = note;
       running.current = false;
       if (alive.current) wait(false);
     }

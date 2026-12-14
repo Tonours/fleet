@@ -54,25 +54,34 @@ const DEMO: &str = "query Preview($owner:String!,$name:String!,$number:Int!) {
   }
 }";
 
-fn preview<'a>(pr: &'a Value, head: &str) -> Option<&'a str> {
+fn preview<'a>(pr: &'a Value, head: &str) -> (Option<&'a str>, Option<&'static str>) {
     let commit = &pr["commits"]["nodes"][0]["commit"];
     let dep = &commit["deployments"]["nodes"][0];
     let last = &dep["latestStatus"];
-    if commit["oid"] != head
-        || dep["commitOid"] != head
-        || dep["state"] != "ACTIVE"
-        || last["state"] != "SUCCESS"
-    {
-        return None;
+    if commit["oid"] != head || dep["commitOid"] != head {
+        return (None, None);
     }
-    last["environmentUrl"]
-        .as_str()
-        .filter(|u| u.starts_with("https://") && bounded(u, 2048))
+    let status = match dep["state"].as_str() {
+        Some("ACTIVE") if last["state"] == "SUCCESS" => {
+            let url = last["environmentUrl"]
+                .as_str()
+                .filter(|u| u.starts_with("https://") && bounded(u, 2048));
+            return (url, None);
+        }
+        Some("PENDING" | "QUEUED" | "WAITING" | "IN_PROGRESS") => Some("pending"),
+        Some("FAILURE" | "ERROR") => Some("failed"),
+        Some("INACTIVE" | "ABANDONED" | "DESTROYED") => Some("inactive"),
+        _ => None,
+    };
+    (None, status)
 }
 
 fn checks(pr: &Value, head: &str) -> Value {
     let commit = &pr["commits"]["nodes"][0]["commit"];
     let roll = &commit["statusCheckRollup"];
+    if commit["oid"] == head && commit.get("statusCheckRollup") == Some(&Value::Null) {
+        return json!({"summary":null,"items":[],"partial":false});
+    }
     let contexts = &roll["contexts"];
     let mut partial = contexts["pageInfo"]["hasNextPage"] != false;
     let mut items = Vec::new();
@@ -176,14 +185,18 @@ impl Proofs {
             repo: r.repo,
             number: r.number,
         };
-        let query = if r.files.is_some() {
-            github::READ
+        let read = if r.files.is_some() {
+            self.viewer_pull(&k, github::READ, None).await
         } else if r.demo == Some(true) {
-            DEMO
+            self.viewer_pull(&k, DEMO, None).await
         } else {
-            DETAIL
+            // Bound gh output before the command buffer. The extra character
+            // lets comments() distinguish a full body from an excerpt.
+            self.viewer_pull(&k, DETAIL, Some(
+                "(.data.repository.pullRequest | (.comments.nodes[]?.body, .reviewThreads.nodes[]?.comments.nodes[]?.body)) |= .[:2001]"
+            )).await
         };
-        let Some((remote, pr)) = self.read_pull(&k, query).await else {
+        let Some((remote, pr)) = read else {
             return Ok(state("unavailable"));
         };
         if r.head != remote.head || r.base.as_ref().is_some_and(|b| b != &remote.base) {
@@ -198,13 +211,21 @@ impl Proofs {
                 "repos/{}/pulls/{}/files?per_page=20&page={page}",
                 k.repo, k.number
             );
-            let Some(data) = self.api(&path, "GET", None).await else {
+            let Some(data) = self
+                .filtered_api(
+                    &path,
+                    "GET",
+                    None,
+                    Some("map({filename, status, patch: (.patch[:4001])})"),
+                )
+                .await
+            else {
                 return Ok(state("unavailable"));
             };
             let Some(list) = data.as_array().and_then(|rows| files(rows)) else {
                 return Ok(state("unavailable"));
             };
-            let Some(after) = self.remote(&k).await else {
+            let Some((after, _)) = self.viewer_pull(&k, github::READ, None).await else {
                 return Ok(state("unavailable"));
             };
             if remote.head != after.head || remote.base != after.base || remote.pull != after.pull {
@@ -212,7 +233,9 @@ impl Proofs {
             }
             out["files"] = Value::Array(list);
         } else if r.demo == Some(true) {
-            out["demo"] = json!(preview(&pr, &remote.head));
+            let (url, availability) = preview(&pr, &remote.head);
+            out["demo"] = json!(url);
+            out["availability"] = json!(availability);
         } else {
             out["detail"] = detail(&pr, &remote);
         }
@@ -240,18 +263,30 @@ mod tests {
     }
 
     #[test]
+    fn null_rollup_is_complete_only_for_the_requested_commit() {
+        let pr = json!({"commits":{"nodes":[{"commit":{"oid":"a","statusCheckRollup":null}}]}});
+        assert_eq!(
+            checks(&pr, "a"),
+            json!({"summary":null,"partial":false,"items":[]})
+        );
+        assert_eq!(checks(&pr, "b")["partial"], true);
+    }
+
+    #[test]
     fn preview_requires_a_successful_deployment_of_the_same_commit() {
         let mut pr = json!({"commits":{"nodes":[{"commit":{"oid":"a","deployments":{"nodes":[{"commitOid":"a","state":"ACTIVE","latestStatus":{"state":"SUCCESS","environmentUrl":"https://demo.example.org"}}]}}}]}});
-        assert_eq!(preview(&pr, "a"), Some("https://demo.example.org"));
-        assert_eq!(preview(&pr, "b"), None);
+        assert_eq!(preview(&pr, "a"), (Some("https://demo.example.org"), None));
+        assert_eq!(preview(&pr, "b"), (None, None));
         let deployment = |p: &mut Value, key: &str, value: &str| {
             p["commits"]["nodes"][0]["commit"]["deployments"]["nodes"][0][key] = json!(value);
         };
         deployment(&mut pr, "commitOid", "b");
-        assert_eq!(preview(&pr, "a"), None);
+        assert_eq!(preview(&pr, "a"), (None, None));
         deployment(&mut pr, "commitOid", "a");
         deployment(&mut pr, "state", "INACTIVE");
-        assert_eq!(preview(&pr, "a"), None);
+        assert_eq!(preview(&pr, "a"), (None, Some("inactive")));
+        deployment(&mut pr, "state", "IN_PROGRESS");
+        assert_eq!(preview(&pr, "a"), (None, Some("pending")));
     }
 
     #[test]

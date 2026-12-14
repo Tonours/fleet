@@ -22,6 +22,7 @@ pub struct View {
     detail: Option<Detail>,
     files: Option<Vec<File>>,
     demo: Option<String>,
+    availability: Option<String>,
 }
 #[derive(Debug, Serialize, Deserialize)]
 struct File {

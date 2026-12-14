@@ -136,17 +136,21 @@ root, with no message text.
 ## Personal pull requests
 
 `desktop-personal` reads a pull request authored by the authenticated viewer
-in its own repository. It requires no Fleet mission and performs no write.
+including a branch from a fork. It requires no Fleet mission and performs no write.
+Proof and review operations retain their same-repository requirement.
 The default response includes the description, last 20 comments, first
 20 review threads with up to 5 comments each and first 50 check contexts.
 Comments are limited to 2,000 characters. Partial sections report their
-coverage. An incomplete check list has no overall success label.
+coverage. The CLI bounds comment and file excerpts before returning
+its output to Fleet. An incomplete check list has no overall success label.
 
 A file request reads 20 paths per page and up to 4,000 characters of patch
 per path, checking both revisions before and after the read. A missing patch
 is distinct from an empty file. The demo lookup considers the last deployment
 of this commit in Preview, preview, Demo or demo. It offers an HTTPS link only
-for an active deployment with a successful latest status. A changed revision
+for an active deployment with a successful latest status. Otherwise
+`availability` distinguishes pending, failed and inactive deployments when
+known for this revision. A changed revision
 returns `changed` without details. An unavailable source returns `unavailable`.
 
 ## Decision data

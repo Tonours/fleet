@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useLayoutEffect, useRef } from 'react';
 import { Button } from '#components/ui/button';
 import { CopyButton } from '#components/copy-button';
 import { Disclosure } from '#components/disclosure';
@@ -43,6 +43,7 @@ type Page = {
   detail?: Detail;
   files?: ChangedFile[];
   demo?: string | null;
+  availability?: 'pending' | 'failed' | 'inactive' | null;
 };
 export type PersonalRead = [
   {
@@ -117,11 +118,37 @@ export function PersonalDetail({
   const [problem, warn] = useState('');
   const now = scope.board.at;
   const stale =
-    scope.disabled || scope.board.sources.some((s) => s.name.toLowerCase() === 'github' && s.stale);
-  const detail = page?.detail;
+    !scope.board.prs ||
+    scope.disabled ||
+    scope.board.sources.some((s) => s.name.toLowerCase() === 'github' && s.stale);
+  const focused = useRef<HTMLElement | null>(null);
+  const tabs = useRef<HTMLDivElement>(null);
+  const generation = useRef(0);
+  const revision = useRef(pr.head);
+  useLayoutEffect(() => {
+    if (revision.current === pr.head) return;
+    revision.current = pr.head;
+    generation.current++;
+    if (
+      active &&
+      focused.current &&
+      !focused.current.isConnected &&
+      document.activeElement === document.body
+    ) {
+      tabs.current?.querySelector<HTMLElement>('[aria-pressed=true]')?.focus({ preventScroll: true });
+    }
+    setPage(undefined);
+    list([]);
+    stamp('');
+    preview(undefined);
+    warn('');
+    wait(false);
+  }, [pr.head]);
+  const detail = page?.head === pr.head ? page?.detail : undefined;
   const blocked = busy || stale || !!problem;
   async function load(section: 'detail' | 'files' | 'demo') {
     if (busy || !pr.head || stale) return;
+    const started = generation.current;
     wait(true);
     try {
       const result = await exchange(scope, 'personal', {
@@ -136,12 +163,14 @@ export function PersonalDetail({
             ? { demo: true }
             : {}),
       });
+      if (started !== generation.current) return;
       if (result.state === 'changed') {
         setPage(undefined);
         list([]);
         preview(undefined);
         stamp('');
-        warn('La révision a changé. Actualise Mes PR.');
+        // A retargeted base needs fresh detail even when the listed head stays the same.
+        warn(section === 'detail' ? 'La révision a changé. Actualise Mes PR.' : '');
         return;
       }
       if (
@@ -166,9 +195,10 @@ export function PersonalDetail({
       } else preview(result);
       warn('');
     } catch {
+      if (started !== generation.current) return;
       warn('Lecture GitHub incomplète. Actualise le détail avant de poursuivre.');
     } finally {
-      wait(false);
+      if (started === generation.current) wait(false);
     }
   }
   const valid = !!pr.head && /^[0-9a-f]{40}$/i.test(pr.head);
@@ -182,6 +212,9 @@ export function PersonalDetail({
     >
       <section
         aria-label="Détail GitHub"
+        onFocusCapture={(event) => {
+          focused.current = event.target;
+        }}
         className="min-w-0 space-y-4 wrap-anywhere px-[clamp(1rem,3vw,4rem)] py-7"
       >
         <p className="text-muted-foreground">
@@ -198,31 +231,39 @@ export function PersonalDetail({
         {busy && <p role="status">Lecture en cours…</p>}
         {(problem || stale) && (
           <StatusLabel as="p" tone="warning">
-            {problem || 'Dernière lecture disponible · Hors connexion ou données anciennes'}
+            {problem ||
+              (detail
+                ? 'Dernière lecture disponible · Hors connexion ou données anciennes'
+                : 'Aucune lecture disponible pour cette PR.')}
           </StatusLabel>
         )}
         {detail && page?.at && (
+          <p>
+            {detail.author} · {detail.branch} → {detail.baseBranch} · GitHub lu le {dateLabel(page.at, now)}
+          </p>
+        )}
+        {valid && (
+          <div
+            ref={tabs}
+            role="group"
+            aria-label="Sections GitHub"
+            className="flex flex-wrap gap-1 border-b border-border pb-2"
+          >
+            {sections.map((name) => (
+              <Button
+                variant="ghost"
+                key={name}
+                aria-pressed={section === name}
+                className="aria-pressed:bg-accent aria-pressed:text-foreground"
+                onClick={() => select(name)}
+              >
+                {name}
+              </Button>
+            ))}
+          </div>
+        )}
+        {detail && (
           <>
-            <p>
-              {detail.author} · {detail.branch} → {detail.baseBranch} · GitHub lu le {dateLabel(page.at, now)}
-            </p>
-            <div
-              role="group"
-              aria-label="Sections GitHub"
-              className="flex flex-wrap gap-1 border-b border-border pb-2"
-            >
-              {sections.map((name) => (
-                <Button
-                  variant="ghost"
-                  key={name}
-                  aria-pressed={section === name}
-                  className="aria-pressed:bg-accent aria-pressed:text-foreground"
-                  onClick={() => select(name)}
-                >
-                  {name}
-                </Button>
-              ))}
-            </div>
             {section === 'Description' && (
               <>
                 <h3>Description</h3>
@@ -297,7 +338,16 @@ export function PersonalDetail({
                     {demo.demo?.startsWith('https://') ? (
                       <CopyButton label="Copier le lien de la démo" value={demo.demo} />
                     ) : (
-                      'Aucune démo confirmée. Consulte les captures dans les preuves Fleet si elles sont disponibles.'
+                      <>
+                        {demo.availability === 'pending'
+                          ? 'Déploiement en cours.'
+                          : demo.availability === 'failed'
+                            ? 'Échec du déploiement.'
+                            : demo.availability === 'inactive'
+                              ? 'Démo inactive.'
+                              : 'Aucune démo confirmée.'}{' '}
+                        Consulte les captures dans les preuves Fleet si elles sont disponibles.
+                      </>
                     )}
                   </p>
                 )}

@@ -193,3 +193,214 @@ test('Two file pages and a demo stay bound to the displayed revision', { tag: '@
   demo.release({ ...personalPage({ head, demo: true }, Date.now()), demo: 'https://demo.example.test/42' });
   await expect(button('Copier le lien de la démo')).toBeVisible();
 });
+
+test('An unavailable list keeps the dated detail and pauses reads', { tag: '@flow' }, async ({ page }) => {
+  let available = true;
+  const rig = await open(
+    page,
+    (b) => {
+      personal(b);
+      if (!available) b.prs = null;
+    },
+    true,
+  );
+  await page.keyboard.press('p');
+  await page.getByRole('button', { name: /Affiner les droits/ }).click();
+  await page.getByRole('button', { name: 'Fichiers', exact: true }).click();
+  available = false;
+  await rig.refresh();
+  await expect(page.getByText(/GitHub lu le/)).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Lire les fichiers' })).toBeDisabled();
+  available = true;
+  await rig.refresh();
+  await expect(page.getByRole('button', { name: 'Lire les fichiers' })).toBeEnabled();
+});
+
+test(
+  'The focused section survives a push without retaining the old detail',
+  { tag: '@flow' },
+  async ({ page }) => {
+    let head = 'a'.repeat(40);
+    const rig = await open(
+      page,
+      (b) => {
+        personal(b);
+        b.prs!.groups![0].items[0].head = head;
+      },
+      true,
+    );
+    await page.keyboard.press('p');
+    await page.getByRole('button', { name: /Affiner les droits/ }).click();
+    const comments = page.getByRole('button', { name: 'Commentaires', exact: true });
+    await comments.click();
+    const held = rig.holdRequest('personal');
+    head = 'b'.repeat(40);
+    await page
+      .getByRole('button', { name: 'Actualiser', exact: true })
+      .evaluate((button) => (button as HTMLElement).click());
+    await expect.poll(held.calls).toBe(1);
+    await expect(page.getByText('Faut-il aussi masquer le raccourci ?')).toHaveCount(0);
+    await expect(comments).toBeFocused();
+    held.release(personalPage({ head }, Date.now()));
+    await expect(page.getByText('Faut-il aussi masquer le raccourci ?')).toBeVisible();
+    await expect(comments).toBeFocused();
+  },
+);
+
+test('A snapshot during proof reload schedules a fresh reading', { tag: '@flow' }, async ({ page }) => {
+  let head = 'a'.repeat(40);
+  const rig = await open(
+    page,
+    (b) => {
+      personal(b);
+      b.desktop.proofs = true;
+      b.prs!.groups![0].items[0].head = head;
+    },
+    true,
+    true,
+  );
+  await page.keyboard.press('p');
+  await page.getByRole('button', { name: 'Voir le résultat' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Résultat de la PR' });
+  const hold = rig.holdRequest('proof');
+  await dialog.getByText('Recharger le résultat').click();
+  await expect.poll(hold.calls).toBe(1);
+  rig.chat.proofs.push();
+  head = 'c'.repeat(40);
+  await expect(dialog.getByText(/consultation seule/)).toBeVisible({ timeout: 8000 });
+  hold.release('timeout');
+  await expect(dialog.getByText(/Révision cccccccc/)).toBeVisible();
+  await expect(dialog.getByText(/consultation seule/)).toHaveCount(0);
+});
+
+test('Pending deployment is distinct from a missing preview', { tag: '@flow' }, async ({ page }) => {
+  const rig = await open(page, personal, true);
+  await page.keyboard.press('p');
+  await page.getByRole('button', { name: 'Démo', exact: true }).click();
+  const hold = rig.holdRequest('personal');
+  await page.getByRole('button', { name: 'Chercher une démo' }).click();
+  await expect.poll(hold.calls).toBe(1);
+  hold.release({
+    ...personalPage({ head: 'a'.repeat(40), demo: true }, Date.now()),
+    availability: 'pending',
+  });
+  await expect(page.getByText(/Déploiement en cours/)).toBeVisible();
+});
+
+test(
+  'A removed file control returns focus to the files section on push',
+  { tag: '@flow' },
+  async ({ page }) => {
+    let head = 'a'.repeat(40);
+    await open(
+      page,
+      (b) => {
+        personal(b);
+        b.prs!.groups![0].items[0].head = head;
+      },
+      true,
+    );
+    await page.keyboard.press('p');
+    const files = page.getByRole('button', { name: 'Fichiers', exact: true });
+    await files.click();
+    await page.getByRole('button', { name: 'Lire les fichiers' }).click();
+    await page.getByText('icon.png · Modifié').click();
+    head = 'b'.repeat(40);
+    await page
+      .getByRole('button', { name: 'Actualiser', exact: true })
+      .evaluate((button) => (button as HTMLElement).click());
+    await expect(page.getByText('Révision ' + head)).toBeVisible();
+    await expect(files).toBeFocused();
+  },
+);
+
+test('A partial list cannot replace the chosen PR permanently', { tag: '@flow' }, async ({ page }) => {
+  let partial = false;
+  const rig = await open(
+    page,
+    (b) => {
+      personal(b);
+      const rows = b.prs!.groups![0].items;
+      if (!partial) rows.push({ ...rows[0], number: 999, title: 'Ma sélection' });
+      else b.prs!.total = b.prs!.read + 1;
+    },
+    true,
+  );
+  await page.keyboard.press('p');
+  await page.getByRole('button', { name: /Ma sélection/ }).click();
+  partial = true;
+  await rig.refresh();
+  await expect(page.getByRole('button', { name: /Ma sélection/ })).toHaveCount(0);
+  partial = false;
+  await rig.refresh();
+  await expect(page.getByRole('heading', { name: 'Ma sélection' })).toBeVisible();
+});
+
+test('A base-only change rereads the detail once', { tag: '@flow' }, async ({ page }) => {
+  const rig = await open(page, personal, true);
+  await page.keyboard.press('p');
+  await page.getByRole('button', { name: 'Fichiers', exact: true }).click();
+  const hold = rig.holdRequest('personal');
+  await page.getByRole('button', { name: 'Lire les fichiers' }).click();
+  await expect.poll(hold.calls).toBe(1);
+  hold.release({ version: 1, state: 'changed' });
+  await expect(page.getByRole('button', { name: 'Lire les fichiers' })).toBeEnabled();
+  await expect(page.getByText(/GitHub lu le/)).toBeVisible();
+});
+
+test('Restoring proofs clears an old GitHub error', { tag: '@flow' }, async ({ page }) => {
+  let proofs = true;
+  const rig = await open(
+    page,
+    (b) => {
+      personal(b);
+      b.desktop.proofs = proofs;
+    },
+    true,
+    true,
+  );
+  rig.chat.proofs.flags.detail = 'unavailable';
+  await page.keyboard.press('p');
+  await page.getByRole('button', { name: 'Voir le résultat' }).click();
+  const dialog = page.getByRole('dialog');
+  const error = dialog.getByText(/Impossible de vérifier cette PR sur GitHub/);
+  await expect(error).toBeVisible();
+  proofs = false;
+  await expect(dialog.getByRole('heading', { name: 'Demande de review' })).toBeVisible({ timeout: 8000 });
+  rig.chat.proofs.flags.detail = 'ok';
+  proofs = true;
+  await expect(dialog.getByText('Demander une correction')).toBeVisible({ timeout: 8000 });
+  await expect(error).toHaveCount(0);
+});
+
+test(
+  'A correction acknowledged across a push stays visible after reload',
+  { tag: '@flow' },
+  async ({ page }) => {
+    let head = 'a'.repeat(40);
+    const rig = await open(
+      page,
+      (b) => {
+        personal(b);
+        b.desktop.proofs = true;
+        b.prs!.groups![0].items[0].head = head;
+      },
+      true,
+      true,
+    );
+    await page.keyboard.press('p');
+    await page.getByRole('button', { name: 'Voir le résultat' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Résultat de la PR' });
+    await dialog.getByText('Demander une correction').click();
+    await dialog.getByLabel('Ce qui doit changer').fill('Corriger le bouton');
+    const hold = rig.holdRequest('proof');
+    await dialog.getByText('Envoyer à l’agent').click();
+    await expect.poll(hold.calls).toBe(1);
+    rig.chat.proofs.push();
+    head = 'c'.repeat(40);
+    await expect(dialog.getByText(/consultation seule/)).toBeVisible({ timeout: 8000 });
+    hold.release({ version: 1, state: 'waiting', action: 'correct' });
+    await expect(dialog.getByText(/Révision cccccccc/)).toBeVisible();
+    await expect(dialog.getByText(/Correction enregistrée/)).toBeVisible();
+  },
+);

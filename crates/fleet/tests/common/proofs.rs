@@ -739,6 +739,8 @@ fn personal_detail_reads_unlinked_work_and_discards_files_across_a_push() {
     run(async {
         let (f, _l, _e, api) = setup().await;
         let mut pr = read(&f);
+        pr["headRepository"]["nameWithOwner"] = json!("Alice/App");
+        fs::write(f.bin.join("large"), "").unwrap();
         pr["baseRefName"] = json!("main");
         pr["changedFiles"] = json!(2);
         write(&f, &pr);
@@ -746,6 +748,19 @@ fn personal_detail_reads_unlinked_work_and_discards_files_across_a_push() {
         let get = |q| api.call("desktop-personal", None, Some(q));
         let v = get(req.clone()).await.unwrap();
         assert_eq!(v["detail"]["body"], pr["body"]);
+        assert_eq!(
+            v["detail"]["comments"]["items"].as_array().unwrap().len(),
+            20
+        );
+        assert_eq!(
+            v["detail"]["comments"]["items"][0]["text"],
+            "a".repeat(2000)
+        );
+        assert_eq!(v["detail"]["comments"]["partial"], true);
+        let mut demo = req.clone();
+        demo["demo"] = json!(true);
+        assert_eq!(get(demo).await.unwrap()["state"], "ok");
+        assert_eq!(v["detail"]["partial"], true);
         assert_eq!(v["detail"]["checks"]["partial"], true);
         req["files"] = json!(1);
         assert!(get(req.clone()).await.is_err());
@@ -764,5 +779,21 @@ fn personal_detail_reads_unlinked_work_and_discards_files_across_a_push() {
         let changed = get(req).await.unwrap();
         assert_eq!(changed["state"], "changed");
         assert!(changed.get("files").is_none());
+    });
+}
+
+#[test]
+fn a_fork_cannot_back_a_linked_proof() {
+    run(async {
+        let (f, _l, _e, api) = setup().await;
+        assert_eq!(report_ui(&api, "linked").await["state"], "recorded");
+        detail(&f, &api).await;
+        let mut pr = read(&f);
+        pr["headRepository"]["nameWithOwner"] = json!("Alice/App");
+        write(&f, &pr);
+        assert_eq!(
+            owner_call(&f, &api, request("detail")).await["state"],
+            "unavailable"
+        );
     });
 }

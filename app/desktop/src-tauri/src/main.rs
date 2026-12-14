@@ -36,5 +36,11 @@ async fn exchange(
 fn main() -> tauri::Result<()> {
     tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![snapshot, feed, reviews, exchange])
-        .run(tauri::generate_context!())
+        .build(tauri::generate_context!())?
+        .run(|_, event| {
+            if matches!(event, tauri::RunEvent::Exit) {
+                fleet_desktop::close_idle_sessions();
+            }
+        });
+    Ok(())
 }

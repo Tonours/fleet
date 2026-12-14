@@ -4,6 +4,12 @@ use std::process::ExitCode;
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> ExitCode {
+    let code = probe().await;
+    fleet_desktop::close_idle_sessions();
+    code
+}
+
+async fn probe() -> ExitCode {
     let target = match std::env::args().nth(1).as_deref() {
         Some("local") => Target::Local,
         Some("macbook-work") => Target::MacbookWork,

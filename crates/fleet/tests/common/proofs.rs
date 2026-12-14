@@ -198,6 +198,28 @@ fn managed_checks_start_before_the_poll_and_keep_the_actual_head_and_provenance(
         file["digest"] = data()[0]["digest"].clone();
         let image = owner_call(&f, &api, file.clone()).await;
         assert_eq!(image["bytes"], data()[0]["bytes"]);
+        assert_eq!(owner_call(&f, &api, file.clone()).await, image);
+        let db = rusqlite::Connection::open(format!("{}/fleet.sqlite", e.dir)).unwrap();
+        let id = p["id"].as_i64().unwrap();
+        let original: Vec<u8> = db
+            .query_row(
+                "SELECT png FROM proof_files WHERE proof=? AND side='before'",
+                [id],
+                |row| row.get(0),
+            )
+            .unwrap();
+        db.execute(
+            "UPDATE proof_files SET png=x'00' WHERE proof=? AND side='before'",
+            [id],
+        )
+        .unwrap();
+        assert_eq!(owner_call(&f, &api, file.clone()).await["state"], "corrupt");
+        db.execute(
+            "UPDATE proof_files SET png=? WHERE proof=? AND side='before'",
+            rusqlite::params![original, id],
+        )
+        .unwrap();
+        assert_eq!(owner_call(&f, &api, file.clone()).await, image);
         file["digest"] = data()[1]["digest"].clone();
         assert_eq!(owner_call(&f, &api, file).await["state"], "absent");
         let v = cli(&api, "s2", request("detail"), false).await;

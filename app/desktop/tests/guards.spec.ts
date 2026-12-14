@@ -229,7 +229,7 @@ for (const colorScheme of ['light', 'dark'] as const)
 
 for (const colorScheme of ['light', 'dark'] as const)
   test(
-    `T9 · focus rings stay absent and orange marks a pending choice, ${colorScheme}`,
+    `T9 · only pending choices use orange during keyboard navigation, ${colorScheme}`,
     { tag: '@flow' },
     async ({ page }) => {
       test.setTimeout(60000);

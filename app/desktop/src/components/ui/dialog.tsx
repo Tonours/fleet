@@ -25,6 +25,7 @@ export function Dialog({
 }: {
   /** The accessible name. */
   label: string;
+  /** Pass null when the body includes its own close button, as in the search bar. */
   header: ReactNode;
   footer?: ReactNode;
   /** The label of the closing button. */
@@ -41,30 +42,38 @@ export function Dialog({
   return (
     <Base.Root open onOpenChange={(open) => !open && close()} disablePointerDismissal>
       <Base.Portal>
-        <Base.Backdrop className="fixed inset-0 z-40 bg-black/35" />
+        <Base.Backdrop className="fixed inset-0 z-40 bg-black/35 backdrop-blur-[2px]" />
         <Base.Popup
           aria-label={label}
           initialFocus={focus}
           finalFocus={false}
           className={cn(
             // Its parts follow its width in rem. A media query would ignore the size of the text.
-            '@container fixed inset-0 z-40 m-auto flex h-fit max-h-[min(94vh,48rem)] w-[min(94vw,30rem)] flex-col overflow-y-auto rounded-lg border border-border bg-popover wrap-anywhere shadow-overlay text-popover-foreground',
+            '@container fixed inset-0 z-40 m-auto flex h-fit max-h-[min(94vh,48rem)] w-[min(94vw,30rem)] flex-col overflow-y-auto rounded-2xl border border-border bg-background wrap-anywhere shadow-overlay text-foreground',
             className,
           )}
         >
+          {header != null && (
+            <div className={cn('flex flex-wrap items-start justify-between gap-x-3 py-2.5', inset)}>
+              <div className="min-w-0 flex-[1_1_9rem] py-1.5">{header}</div>
+              <Base.Close render={<Button variant="ghost" className="ml-auto shrink-0" />}>{dismiss}</Base.Close>
+            </div>
+          )}
           <div
-            className={cn('flex flex-wrap items-start justify-between gap-x-3 border-b border-border py-2.5', inset)}
+            ref={body}
+            className={cn(
+              'min-h-16 flex-1 overflow-y-auto pb-4',
+              // A header inside the scroller stays still as its results change.
+              header == null ? 'rounded-t-2xl [scrollbar-gutter:stable]' : 'pt-4',
+              inset,
+            )}
           >
-            <div className="min-w-0 flex-[1_1_9rem] py-1.5">{header}</div>
-            <Base.Close render={<Button variant="ghost" className="ml-auto shrink-0" />}>{dismiss}</Base.Close>
-          </div>
-          <div ref={body} className={cn('min-h-16 flex-1 overflow-y-auto py-4 [scrollbar-width:thin]', inset)}>
             {children}
           </div>
           {footer && (
             <div
               className={cn(
-                'flex flex-wrap items-center justify-end gap-2 border-t border-border bg-surface-subtle py-3',
+                'flex flex-wrap items-center justify-end gap-2 rounded-b-2xl bg-surface-subtle py-3',
                 inset,
               )}
             >

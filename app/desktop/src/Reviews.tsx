@@ -415,7 +415,7 @@ export function Reviews({
       >
         <aside
           aria-label="Liste des reviews"
-          className="sticky top-0 flex h-[calc(100dvh-6.625rem)] flex-col border-r border-border bg-surface-subtle px-3.5 pb-4"
+          className="sticky top-0 flex h-[calc(100dvh-6.625rem)] flex-col bg-surface-subtle px-3.5 pb-4"
         >
           <div className="flex h-14 shrink-0 items-center justify-between gap-2 px-2">
             <h1 className="m-0 text-[1.0625rem] font-semibold tracking-[-0.02em] text-foreground">Reviews</h1>
@@ -495,7 +495,7 @@ export function Reviews({
                           variant="ghost"
                           size="row"
                           aria-current={activeRow ? 'true' : undefined}
-                          className="mb-1 block rounded-lg px-2.5 py-2.5 hover:bg-secondary hover:shadow-none aria-[current=true]:bg-surface-strong"
+                          className="desk-row"
                           onClick={() => setSelectedPull(key)}
                         >
                           <span className="flex items-baseline justify-between gap-2 text-xs text-muted-foreground">
@@ -535,7 +535,7 @@ export function Reviews({
             {error && <p role="status">{error}</p>}
             {next && (
               <Button
-                variant="outline"
+                variant="soft"
                 className="mt-2 h-8 text-xs"
                 aria-disabled={disabled || busy}
                 onClick={() => void load(archive.length)}
@@ -653,7 +653,7 @@ export function Reviews({
         </section>
         <aside
           aria-label="PR d’un collègue"
-          className="sticky top-0 h-[calc(100dvh-6.625rem)] overflow-y-auto overscroll-contain border-l border-border px-[clamp(1.25rem,1.8vw,2.25rem)] pb-8"
+          className="sticky top-0 h-[calc(100dvh-6.625rem)] overflow-y-auto overscroll-contain bg-surface-subtle px-[clamp(1.25rem,1.8vw,2.25rem)] pb-8"
         >
           <div className="flex h-14 items-center gap-2 text-xs text-muted-foreground">
             <GitPullRequest aria-hidden className="size-4" />
@@ -666,16 +666,16 @@ export function Reviews({
             </div>
           )}
           {group.requested?.author && (
-            <div className="mt-5 border-t border-border pt-4">
+            <div className="mt-5 pt-1">
               <h3 className="text-sm font-semibold text-foreground">Auteur</h3>
               <p className="mt-1 text-sm text-muted-foreground">{group.requested.author}</p>
             </div>
           )}
-          <div className="mt-5 border-t border-border pt-4">
+          <div className="mt-5 pt-1">
             <h3 className="text-sm font-semibold text-foreground">Dernier commit</h3>
             <p className="mt-1 font-mono text-xs text-muted-foreground">{shortSha ?? 'Inconnu'}</p>
           </div>
-          <div className="mt-5 border-t border-border pt-4">
+          <div className="mt-5 pt-1">
             <h3 className="text-sm font-semibold text-foreground">Intervention</h3>
             <p className="mt-1 text-sm text-muted-foreground">
               {selected.causes.length > 0
@@ -684,10 +684,10 @@ export function Reviews({
             </p>
           </div>
           {talkAbout && (
-            <div className="mt-5 border-t border-border pt-4">
+            <div className="mt-5 pt-1">
               <h3 className="text-sm font-semibold text-foreground">Chief of Staff</h3>
               <Button
-                variant="outline"
+                variant="soft"
                 className="mt-2.5"
                 onClick={() =>
                   talkAbout({

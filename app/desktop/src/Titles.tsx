@@ -167,7 +167,7 @@ export function QuestionHeading({
         tabIndex={heading ? -1 : undefined}
         className={
           compact
-            ? 'm-0 text-base/6 font-semibold @max-[20rem]:text-sm/5 whitespace-pre-wrap text-foreground'
+            ? 'm-0 text-[1.1875rem]/6 font-semibold tracking-[-0.025em] @max-[20rem]:text-base/6 whitespace-pre-wrap text-foreground'
             : decisionTitle
         }
       >

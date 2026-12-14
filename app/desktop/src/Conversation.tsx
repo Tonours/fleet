@@ -330,7 +330,7 @@ function ProfilePicker({
           <Select.Popup
             data-part="profile-list"
             aria-label="Profils Fleet"
-            className="max-h-[min(28rem,var(--available-height))] w-[23rem] max-w-[var(--available-width)] overflow-y-auto overscroll-contain rounded-xl border bg-popover p-1.5 shadow-[var(--shadow-overlay)]"
+            className="picker-list w-[23rem]"
           >
             {staleProfileId && (
               <Select.Item value="" className="cursor-pointer rounded-md px-2.5 py-2 text-xs font-medium data-highlighted:bg-secondary">
@@ -375,7 +375,7 @@ function UserMessageBubble({ raw, sent, at }: { raw: string; sent: number; at: s
   const parsed = parseUserMessage(raw);
   return (
     <div className="ml-auto flex w-fit max-w-[84%] flex-col items-end gap-1">
-      <div className="w-full rounded-2xl rounded-br-[5px] bg-secondary/90 px-4 py-2.5">
+      <div className="w-full rounded-[1.125rem] bg-secondary px-4 py-2.5">
         <h3 className="sr-only">Toi</h3>
         {parsed.ref && (
           <div className="mb-1.5 inline-flex max-w-full items-center gap-1.5 rounded-md bg-background/60 px-2 py-0.5 text-[11px] font-medium text-muted-foreground">
@@ -1322,7 +1322,7 @@ export function Conversation({
   const ticket = take && !uncertain && !busy ? linearTicket(draft) : undefined;
   return (
     <div
-      className="relative mt-4 flex flex-1 flex-col"
+      className="relative flex flex-1 flex-col"
       onDragEnter={onDragEnter}
       onDragOver={onDragOver}
       onDragLeave={onDragLeave}
@@ -1440,7 +1440,7 @@ export function Conversation({
               Messages précédents
             </Button>
           )}
-          <div data-part="transcript" ref={transcript} aria-live="polite" className="flex-1 pt-4 pb-10">
+          <div data-part="transcript" ref={transcript} aria-live="polite" className="flex-1 not-empty:pt-8 not-empty:pb-10">
             {page.turns.map((t) => (
               <article key={t.operation} data-part="message" className="mt-7 first:mt-2">
                 <UserMessageBubble raw={t.message} sent={t.sent} at={scope.board.at} />
@@ -1500,11 +1500,10 @@ export function Conversation({
               Messages suivants
             </Button>
           ) : paging ? null : (
-            // T3 Code–style elevated composer docked cleanly at the bottom with soft fade.
             <div
               data-part="composer"
               className={cn(
-                'mt-auto bg-background pt-3 pb-4',
+                'mt-auto bg-background pt-3 pb-4 short:py-2',
                 main && 'bottom-0 z-10 [@media(min-height:30rem)]:sticky',
               )}
             >
@@ -1516,10 +1515,8 @@ export function Conversation({
               <form
                 data-dragging={dragging ? 'true' : undefined}
                 className={cn(
-                  'relative rounded-2xl border bg-surface-subtle/90 shadow-[0_2px_12px_rgb(var(--shadow-color)/0.07)] transition-colors',
-                  dragging
-                    ? 'border-dashed border-foreground/50 bg-secondary/80'
-                    : 'border-border focus-within:border-foreground/25',
+                  'composer-box relative transition-colors',
+                  dragging && 'border-dashed border-foreground/50 bg-secondary/80',
                 )}
                 onSubmit={(e) => {
                   e.preventDefault();

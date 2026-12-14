@@ -895,7 +895,7 @@ export function Personal({
   ) : (
     <>
       <div data-anchor className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
-        <h1 className="m-0">Mes PR</h1>
+        <h1 className="m-0 text-[1.0625rem] tracking-tight">Mes PR</h1>
         <label className="flex cursor-pointer items-center gap-1.5 text-xs text-muted-foreground">
           <input
             type="checkbox"
@@ -942,7 +942,7 @@ export function Personal({
       >
         <aside
           aria-label="Liste des PR"
-          className="border-b border-border bg-surface-subtle px-3.5 py-4 min-[64rem]:sticky min-[64rem]:top-0 min-[64rem]:h-[calc(100dvh-6.625rem)] min-[64rem]:max-h-[calc(100dvh-6.625rem)] min-[64rem]:overflow-y-auto min-[64rem]:border-r min-[64rem]:border-b-0 overscroll-contain"
+          className="border-b border-border bg-surface-subtle px-3.5 py-4 min-[64rem]:sticky min-[64rem]:top-0 min-[64rem]:h-[calc(100dvh-6.625rem)] min-[64rem]:max-h-[calc(100dvh-6.625rem)] min-[64rem]:overflow-y-auto min-[64rem]:border-b-0 overscroll-contain"
         >
           {header}
           {collapsible && (
@@ -985,7 +985,7 @@ export function Personal({
                         }
                       }}
                       aria-current={selected === pr ? 'true' : undefined}
-                      className="mb-1 block rounded-lg px-3 py-2.5 hover:bg-secondary hover:shadow-none aria-[current=true]:bg-surface-strong"
+                      className="desk-row"
                     >
                       <span className="flex items-baseline justify-between gap-2 text-xs text-muted-foreground">
                         <span className="truncate">

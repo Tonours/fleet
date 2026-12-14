@@ -74,8 +74,16 @@ for (const [width, height] of [
       expect(Math.abs((await read.boundingBox())!.y - y)).toBeLessThan(2);
       await expect(turns.last()).not.toBeInViewport();
       await expect(composer(page)).toBeInViewport({ ratio: 1 });
-      const bottom = await page.locator('[data-part=composer]').evaluate((el) => el.getBoundingClientRect());
-      expect(Math.abs(bottom.bottom - height)).toBeLessThan(1.5);
+      const bottom = await page.locator('[data-part=composer]').evaluate((el) => el.getBoundingClientRect().bottom);
+      const mainBottom = await page.getByRole('main').evaluate((el) => el.getBoundingClientRect().bottom);
+      expect(Math.abs(bottom - mainBottom)).toBeLessThan(1.5);
+      if (width === 900) {
+        const status = await page.locator('[data-part=status]').boundingBox();
+        expect(Math.abs(bottom - status!.y)).toBeLessThan(1.5);
+        expect(Math.abs(status!.y + status!.height - height)).toBeLessThan(1.5);
+      } else {
+        expect(Math.abs(bottom - height)).toBeLessThan(1.5);
+      }
 
       // Enter sends directly; Shift+Enter adds a newline.
       await composer(page).fill('Première ligne');

@@ -376,7 +376,7 @@ export function PersonalDetail({
           )}
         </div>
         <PullTitle text={pr.title} detail />
-        <div className="min-h-5 space-y-1 text-xs text-muted-foreground">
+        <div className="flex min-h-5 flex-col gap-1.5 pt-1.5 text-xs text-muted-foreground">
           {detail && page?.at ? (
             <p className="m-0 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
               <GitBranch aria-hidden className="size-3.5 shrink-0" />
@@ -391,7 +391,9 @@ export function PersonalDetail({
               Lecture en cours…
             </p>
           ) : null}
-          <p className="m-0 font-mono text-xs text-muted-foreground">Révision {pr.head ?? 'inconnue'}</p>
+          <p className="m-0 text-xs text-muted-foreground">
+            Révision <code className="select-all">{pr.head ?? 'inconnue'}</code>
+          </p>
         </div>
         {!valid && <p>Lecture détaillée indisponible sans révision complète.</p>}
         {busy && detail && (
@@ -414,7 +416,7 @@ export function PersonalDetail({
             ref={tabs}
             role="group"
             aria-label="Sections GitHub"
-            className="flex flex-wrap gap-x-5 gap-y-1 border-b border-border"
+            className="flex flex-wrap gap-1"
           >
             {sections.map((name) => {
               const count = tabCount(name);
@@ -423,7 +425,7 @@ export function PersonalDetail({
                   variant="ghost"
                   key={name}
                   aria-pressed={section === name}
-                  className="-mb-px rounded-none border-0 border-b-2 border-b-transparent px-0.5 pt-1.5 pb-2.5 text-sm font-normal text-muted-foreground hover:bg-transparent hover:text-foreground aria-pressed:border-b-foreground aria-pressed:font-semibold aria-pressed:text-foreground"
+                  className="rounded-lg border-0 px-2.5 py-1.5 text-[0.8125rem] font-medium aria-pressed:bg-secondary aria-pressed:font-semibold aria-pressed:text-foreground"
                   onClick={() => select(name)}
                 >
                   {name}
@@ -598,14 +600,14 @@ export function PersonalDetail({
       </section>
       <aside
         aria-label="État de la PR"
-        className="space-y-5 border-border px-[clamp(1.25rem,1.8vw,2.25rem)] pb-8 min-[64rem]:sticky min-[64rem]:top-0 min-[64rem]:h-[calc(100dvh-6.625rem)] min-[64rem]:max-h-[calc(100dvh-6.625rem)] min-[64rem]:overflow-y-auto min-[64rem]:border-l overscroll-contain wrap-anywhere"
+        className="flex flex-col gap-5 px-[clamp(1.25rem,1.8vw,2.25rem)] pb-8 min-[64rem]:sticky min-[64rem]:top-0 min-[64rem]:h-[calc(100dvh-6.625rem)] min-[64rem]:max-h-[calc(100dvh-6.625rem)] min-[64rem]:overflow-y-auto min-[64rem]:bg-surface-subtle overscroll-contain wrap-anywhere"
       >
-        <div className="flex h-14 items-center gap-2 text-xs text-muted-foreground">
+        <div className="flex h-14 shrink-0 items-center gap-2 text-xs text-muted-foreground">
           <GitPullRequest aria-hidden className="size-4" />
           <h2 className="m-0 text-xs font-medium text-muted-foreground">État de la PR</h2>
         </div>
         <p className="m-0 text-base font-semibold tracking-tight text-foreground">{statusText(pr.fact)}</p>
-        <div className="border-t border-border pt-4">
+        <div className="pt-1">
           <div className="flex items-baseline justify-between gap-2">
             <h3 className="text-sm font-semibold text-foreground">CI GitHub</h3>
             {ciCounts && <span className="text-xs text-muted-foreground tabular-nums">{ciCounts}</span>}
@@ -641,7 +643,7 @@ export function PersonalDetail({
           )}
         </div>
         {linkedMission && (
-          <div className="border-t border-border pt-4">
+          <div className="pt-1">
             <h3 className="text-sm font-semibold text-foreground">Mission liée</h3>
             <p className="mt-1 text-xs text-muted-foreground">
               {missionDisplay(linkedMission, scope.board).title} · {statusText(linkedMission.fact)}
@@ -649,10 +651,10 @@ export function PersonalDetail({
           </div>
         )}
         {(talkAbout || (discuss && linkedMission)) && (
-          <div className="border-t border-border pt-4">
+          <div className="pt-1">
             <h3 className="text-sm font-semibold text-foreground">Chief of Staff</h3>
             <Button
-              variant="outline"
+              variant="soft"
               className="mt-2.5"
               onClick={() =>
                 talkAbout
@@ -669,10 +671,10 @@ export function PersonalDetail({
           </div>
         )}
         {inspect && (
-          <div className="border-t border-border pt-4">
+          <div className="pt-1">
             <h3 className="text-sm font-semibold text-foreground">Vérifications Fleet</h3>
             <Button
-              variant="outline"
+              variant="soft"
               className="mt-2.5"
               onClick={() => inspect({ repo: pr.repo, number: pr.number })}
             >

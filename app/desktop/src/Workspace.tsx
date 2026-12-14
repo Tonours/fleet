@@ -1,7 +1,8 @@
 import { QuestionHeading, questionLabel } from './Titles';
-import { CircleHelp, GitPullRequest, ListChecks, MessageCircle, Search } from 'lucide-react';
+import { ChevronRight, CircleHelp, GitPullRequest, ListChecks, MessageCircle, Search } from 'lucide-react';
 import { Fragment, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
+import { DecisionPicker, questionKey } from '#components/decision-picker';
 import { Disclosure } from '#components/disclosure';
 import { StatusLabel } from '#components/status-label';
 import { Button } from '#components/ui/button';
@@ -110,7 +111,7 @@ export function Workspace(props: Props) {
   const sortedQuestions = [...board.needsYou.questions.items].sort(compareQuestions);
   const visibleQuestions = sortedQuestions.filter((q) => !q.id || !committed.includes(q.id));
   const selectedQuestion =
-    visibleQuestions.find((q) => q.id && q.id === picked?.id) ??
+    visibleQuestions.find((q) => picked && questionKey(q) === questionKey(picked)) ??
     visibleQuestions.find((q) => picked && memberIds(q).some((id) => memberIds(picked).includes(id))) ??
     visibleQuestions[0];
   const waiting = space !== 'chief' && visibleQuestions.length > 0;
@@ -257,7 +258,9 @@ export function Workspace(props: Props) {
         return;
       }
       // Global shortcuts never fire inside inputs (including radios/checkboxes), textareas, or inline AskDecisionCard.
-      if (e.target.closest('input, textarea, select, [role=combobox], [role=listbox], [contenteditable=true], [data-part=ask-decision]')) return;
+      if (e.target.closest(
+        'input, textarea, select, [role=combobox]:not([data-part=decision-picker]), [role=listbox], [contenteditable=true], [data-part=ask-decision]',
+      )) return;
       const item = e.target.closest<HTMLElement>('[data-item]');
       if (key === '?') setDialog('help');
       else if (Object.hasOwn(shortcuts, key)) go(shortcuts[key]);
@@ -297,7 +300,7 @@ export function Workspace(props: Props) {
           <>
             <nav
               aria-label="Espaces"
-              className="order-last flex w-full min-w-0 flex-wrap justify-center gap-0.5 @min-[67rem]:gap-2 @min-[50rem]:order-none @min-[50rem]:w-auto @min-[50rem]:flex-1"
+              className="order-last flex w-full min-w-0 flex-wrap items-center justify-center gap-0.5 pb-1.5 @min-[50rem]:pb-0 @min-[67rem]:gap-1 @min-[50rem]:order-none @min-[50rem]:w-auto @min-[50rem]:flex-1"
             >
               {(Object.keys(spaces) as Space[]).map((id) => {
                 const key = keyOf(id);
@@ -312,7 +315,7 @@ export function Workspace(props: Props) {
                     )}
                     <Button
                       variant="ghost"
-                      className="h-8 min-w-6 shrink-0 gap-2 rounded-none px-1 text-xs/5 hover:bg-transparent @min-[20rem]:h-10 @min-[34rem]:px-2 @min-[34rem]:text-[0.8125rem]/5 @min-[50rem]:h-12 aria-[current]:text-foreground @max-[67rem]:aria-[current]:shadow-[inset_0_-2px_var(--foreground)] @min-[67rem]:h-[2.1875rem] @min-[67rem]:rounded-md @min-[67rem]:px-3 @min-[67rem]:text-sm @min-[67rem]:hover:bg-secondary @min-[67rem]:aria-[current]:bg-secondary @min-[67rem]:aria-[current]:font-semibold"
+                      className="h-8 min-w-6 shrink-0 gap-2 rounded-[0.625rem] px-1 text-xs/5 hover:bg-secondary aria-[current]:bg-surface-strong aria-[current]:font-semibold aria-[current]:text-foreground @min-[34rem]:px-2 @min-[34rem]:text-[0.8125rem]/5 @min-[50rem]:h-[2.1875rem] @min-[67rem]:px-3 @min-[67rem]:text-sm"
                       aria-current={space === id ? 'page' : undefined}
                       aria-keyshortcuts={key}
                       aria-describedby={id === 'chief' && waiting ? 'waiting' : undefined}
@@ -400,41 +403,25 @@ export function Workspace(props: Props) {
       )}
 
       <section hidden={space !== 'chief'} aria-label="Fleet" className="flex min-h-[calc(100dvh-7.5rem)] flex-col">
-        <div data-anchor className="flex min-h-12 flex-wrap items-center justify-between gap-2 pb-1">
-          <h1 className="m-0 text-lg font-semibold tracking-tight text-foreground">Fleet</h1>
-          <span className="text-xs text-muted-foreground">
-            {d.dialogue
-              ? (conversationAvailable ?? isDesktopMessageAvailable(d))
-                ? 'Chief of Staff · actions actives'
-                : 'Chief of Staff'
-              : 'Lecture seule'}
-          </span>
+        <div data-anchor className="mb-2 flex min-h-11 flex-wrap items-center justify-between gap-1 short:mb-1.5 short:min-h-8">
+          <div className="flex items-center gap-2 text-[0.8125rem] text-muted-foreground">
+            <h1 className="m-0 text-sm font-medium tracking-tight">Fleet</h1>
+            <ChevronRight className="size-3.5 opacity-60" aria-hidden />
+            <span className="font-medium text-foreground">
+              {d.dialogue
+                ? (conversationAvailable ?? isDesktopMessageAvailable(d))
+                  ? 'Chief of Staff · actions actives'
+                  : 'Chief of Staff'
+                : 'Lecture seule'}
+            </span>
+          </div>
+          {!pending && !showingPinned && visibleQuestions.length > 1 && selectedQuestion && (
+            <DecisionPicker questions={visibleQuestions} current={selectedQuestion} onPick={pick} />
+          )}
         </div>
 
         {(activeDecision || showReadOnlyCard) && (
-          <section data-anchor data-part="priority" aria-label="À décider" className="mb-4 grid gap-2.5">
-            {!pending && !showingPinned && visibleQuestions.length > 1 && (
-              <div className="flex flex-wrap items-center gap-1.5">
-                <span className="mr-1 text-xs font-medium text-muted-foreground tabular-nums">
-                  {visibleQuestions.length} décisions en attente
-                </span>
-                {visibleQuestions.map((q, i) => {
-                  const active = q === selectedQuestion;
-                  return (
-                    <Button
-                      key={q.id ?? `${q.project}:${i}`}
-                      variant="ghost"
-                      aria-current={active ? 'true' : undefined}
-                      className="h-7 max-w-56 truncate rounded-full border border-border px-2.5 text-xs aria-[current=true]:border-foreground aria-[current=true]:bg-secondary aria-[current=true]:font-semibold aria-[current=true]:text-foreground"
-                      onClick={() => pick(q)}
-                    >
-                      {questionLabel(q.text)}
-                    </Button>
-                  );
-                })}
-              </div>
-            )}
-
+          <section data-anchor data-part="priority" aria-label="À décider" className="mb-2 grid gap-2.5 short:mb-1">
             {activeDecision && (
               <div data-target={'question:' + activeDecision.id}>
                 <Decision
@@ -463,7 +450,7 @@ export function Workspace(props: Props) {
               <article
                 data-part="readonly-decision"
                 data-target={selectedQuestion.id ? 'question:' + selectedQuestion.id : undefined}
-                className="grid gap-2 rounded-xl border border-border bg-surface-subtle/60 p-4"
+                className="decision-surface grid gap-2"
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <StatusLabel as="p" tone="attention" className="m-0 font-semibold">
@@ -517,7 +504,7 @@ export function Workspace(props: Props) {
             {remaining.length > 0 && (
               <Disclosure
                 item
-                className="rounded-xl border border-border bg-surface-subtle/60 px-3.5 py-0.5 open:pb-2.5"
+                className="rounded-xl bg-surface-subtle px-3.5 py-0.5 open:pb-2.5"
                 summary={`${remaining.length} point${remaining.length > 1 ? 's' : ''} à vérifier dans Fleet`}
               >
                 {remaining.map((v, i) => (

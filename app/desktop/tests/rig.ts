@@ -405,6 +405,8 @@ export function faint(page: Page, what: 'outlines' | 'texts' = 'outlines') {
           (el) =>
             el.getClientRects().length &&
             !el.matches(':disabled, [aria-disabled=true]') &&
+            // Base UI Select adds a clipped form proxy beside the visible trigger.
+            !el.matches('input[aria-hidden=true][tabindex="-1"]') &&
             !el.closest('[data-part=composer]'),
         )
         .flatMap((el) => {

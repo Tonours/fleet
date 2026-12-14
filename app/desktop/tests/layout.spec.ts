@@ -456,3 +456,113 @@ test(
     }
   },
 );
+
+test('Fleet keeps long decision queues in one keyboard-accessible selector', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 900, height: 720 });
+  const rig = await open(page, personal, true, true);
+  const card = page.locator('[data-part=ask-decision]');
+  await expect(card).toBeVisible();
+  const picker = page.getByRole('combobox', { name: /décisions en attente/ });
+  await expect(picker).toBeVisible({ timeout: 2000 });
+  await expect(picker).toContainText('8 décisions en attente');
+  const input = page.getByRole('textbox', { name: 'Message à Fleet' });
+  await input.fill('Mon brouillon');
+  await picker.focus();
+  await page.keyboard.press('Enter');
+  const options = page.getByRole('listbox', { name: 'Décisions en attente' }).getByRole('option');
+  await expect(options).toHaveCount(8);
+  await page.keyboard.press('End');
+  await expect(options.last()).toBeFocused();
+  await expect(options.last()).toBeInViewport({ ratio: 0.99 });
+  await page.keyboard.press('Escape');
+  await expect(picker).toBeFocused();
+  const choice = card.getByRole('radio').first();
+  await choice.check();
+  await picker.click();
+  await options.last().click();
+  await expect(page.locator('[data-part=readonly-decision]')).toContainText('Autoriser une synchronisation manuelle');
+  await picker.click();
+  await options.first().click();
+  await expect(choice).toBeChecked();
+  await expect(input).toHaveValue('Mon brouillon');
+  expect(rig.chat.decisions.calls).toHaveLength(0);
+  expect(rig.chat.state.dispatches).toBe(0);
+});
+
+for (const [width, height] of [[900, 720], [1280, 820]]) {
+  test(`Decision and empty composer fit together at ${width} × ${height}`, { tag: '@flow' }, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    await open(page, personal, true, true, { eligible: false });
+    await expect(page.locator('[data-part=ask-decision]')).toBeInViewport({ ratio: 1 });
+    await expect(page.locator('[data-part=message-unavailable]')).toBeInViewport({ ratio: 1 });
+    expect(await page.locator('main').evaluate((main) => main.scrollTop)).toBe(0);
+  });
+}
+
+for (const colorScheme of ['light', 'dark'] as const) {
+  test(`Keyboard focus stays visible in the PR and review lists, ${colorScheme}`, { tag: '@flow' }, async ({ page }) => {
+    await page.emulateMedia({ colorScheme });
+    await open(page, personal, true, true);
+    for (const key of ['p', '2']) {
+      await page.locator('nav [aria-keyshortcuts="' + key + '" i]').click();
+      await page.keyboard.press('j');
+      const row = page.locator('aside [data-item]:focus-visible');
+      await expect(row).toBeVisible({ timeout: 2000 });
+      expect(await row.evaluate((el) => {
+        const s = getComputedStyle(el);
+        return s.outlineStyle === 'solid' && parseFloat(s.outlineWidth) >= 1 && s.outlineColor !== s.backgroundColor;
+      })).toBe(true);
+    }
+  });
+}
+
+test('Search keeps one scroll area and one search row at large text sizes', { tag: '@flow' }, async ({ page }) => {
+  await open(page, personal, true, true);
+  await page.keyboard.press('Control+k');
+  const dialog = page.getByRole('dialog', { name: 'Rechercher' });
+  const input = dialog.getByRole('searchbox');
+  await expect(input).toBeFocused();
+  for (const [width, height, size] of [[1280, 820, 16], [360, 640, 32], [900, 320, 24]]) {
+    await page.setViewportSize({ width, height });
+    await page.evaluate((px) => { document.documentElement.style.fontSize = px + 'px'; }, size);
+    const scrollers = await dialog.evaluate((d) => [d, ...d.querySelectorAll('*')].filter(
+      (el) => /auto|scroll/.test(getComputedStyle(el).overflowY) && el.scrollHeight > el.clientHeight + 1,
+    ).length);
+    expect.soft(scrollers).toBe(1);
+    const dismiss = await dialog.getByRole('button', { name: 'Fermer' }).boundingBox();
+    const search = await input.boundingBox();
+    expect.soft(Math.abs(dismiss!.y + dismiss!.height / 2 - search!.y - search!.height / 2)).toBeLessThan(2);
+  }
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+});
+
+test('A closed decision selector leaves navigation shortcuts to Fleet', { tag: '@flow' }, async ({ page }) => {
+  await open(page, personal, true, true);
+  const picker = page.getByRole('combobox', { name: /décisions en attente/ });
+  await picker.focus();
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('End');
+  await page.keyboard.press('Enter');
+  await expect(picker).toBeFocused();
+  const question = page.locator('[data-part=readonly-decision]');
+  await expect(question).toContainText('Autoriser une synchronisation manuelle');
+  await page.keyboard.press('p');
+  await expect(page.locator('nav [aria-current]')).toHaveAccessibleName('Mes PR');
+  await page.getByRole('main').focus();
+  await page.keyboard.press('1');
+  await expect(question).toContainText('Autoriser une synchronisation manuelle');
+});
+
+test('Keyboard focus changes the composer border without a second outline', { tag: '@flow' }, async ({ page }) => {
+  await open(page, personal, true, true);
+  const form = page.locator('[data-part=composer] form');
+  const input = page.getByRole('textbox', { name: 'Message à Fleet' });
+  await page.getByRole('main').focus();
+  const rest = await form.evaluate(el => getComputedStyle(el).borderTopColor);
+  await input.focus();
+  const ink = await page.evaluate(() => getComputedStyle(document.body).color);
+  expect(rest).not.toBe(ink);
+  await expect(form).toHaveCSS('border-top-color', ink);
+  await expect(input).toHaveCSS('outline-style', 'none');
+});

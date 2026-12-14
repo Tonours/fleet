@@ -304,6 +304,32 @@ for (const colorScheme of ['light', 'dark'] as const)
           s.outlineStyle,
         ];
       });
-      expect(field).toEqual([ink, '1px', ink, '1px', '0px', 'solid']);
+      expect(field).toEqual([ink, '1px', ink, '1px', '-1px', 'solid']);
     },
   );
+
+test('Enter on the search close button leaves the current space intact', { tag: '@flow' }, async ({ page }) => {
+  await open(page, adjust, true, true);
+  await page.keyboard.press('p');
+  await find(page, 'Reviews');
+  await palette(page).getByRole('button', { name: 'Fermer' }).focus();
+  await page.keyboard.press('Enter');
+  await expect(palette(page)).toHaveCount(0);
+  await expect(here(page)).toHaveAccessibleName('Mes PR');
+});
+
+test('Moving back up keeps each result below the sticky search field', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 900, height: 420 });
+  await open(page, adjust, true, true);
+  await find(page, '');
+  const rows = palette(page).getByRole('option');
+  const selected = palette(page).locator('[role=option][aria-selected=true]');
+  const total = await rows.count();
+  expect(total).toBeGreaterThan(5);
+  for (let i = total - 1; i > 0; i--) {
+    await page.keyboard.press('ArrowUp');
+    await expect(rows.nth(i)).toHaveAttribute('aria-selected', 'true');
+    const field = await box(page).boundingBox();
+    expect((await selected.boundingBox())!.y).toBeGreaterThanOrEqual(field!.y + field!.height);
+  }
+});

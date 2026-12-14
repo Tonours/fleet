@@ -154,15 +154,14 @@ test(
       await page.setViewportSize({ width, height: 720 });
       const at = await header(page);
       expect.soft(at.rows, width + ' px').toBe(1);
+      expect(at.activeFill).not.toBe(at.inactiveFill);
+      expect(at.mark).toBe('none');
       if (width >= 1120) {
         expect(at.height).toBe(62);
-        expect(at.activeFill).not.toBe(at.inactiveFill);
-        expect(at.mark).toBe('none');
         expect(at.toRule).toBe(13);
         await expect(nav(page).locator('button > svg:visible')).toHaveCount(3);
       } else {
-        expect.soft(at.mark, width + ' px').toContain('-2px');
-        expect.soft(at.toRule, width + ' px').toBeLessThanOrEqual(1);
+        expect(at.toRule).toBeGreaterThanOrEqual(4);
       }
       expect.soft(at.toWord, width + ' px').toBeGreaterThanOrEqual(-1);
       expect.soft(at.toWord, width + ' px').toBeLessThanOrEqual(2);
@@ -268,4 +267,18 @@ test('G12 · the header leaves most of a small window to the column', { tag: '@f
   expect(at.height).toBeLessThanOrEqual(313);
   expect(at.target).toBeGreaterThanOrEqual(24);
   expect((await page.getByRole('main').boundingBox())!.height).toBeGreaterThan(at.height);
+});
+
+test('Filtering the palette keeps the search and close controls still', { tag: '@flow' }, async ({ page }) => {
+  await open(page, undefined, true, true);
+  await page.keyboard.press('Control+k');
+  const dialog = page.getByRole('dialog', { name: 'Rechercher' });
+  const input = dialog.getByRole('searchbox');
+  const close = dialog.getByRole('button', { name: 'Fermer' });
+  await expect(input).toBeFocused();
+  const bounds = () => Promise.all([input.boundingBox(), close.boundingBox()]);
+  const before = await bounds();
+  await input.fill('aucune-destination-correspondante');
+  await expect(dialog.getByText(/Aucun résultat/)).toBeVisible();
+  expect(await bounds()).toEqual(before);
 });

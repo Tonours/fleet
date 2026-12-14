@@ -121,7 +121,7 @@ export function useReturn(scope: Scope, space: Space) {
   const recap = hasContent ? (
     <div
       data-part={problem ? 'return-error' : preview?.summary ? 'return' : 'recaps-bar'}
-      className="mb-3 rounded-xl border border-border bg-surface-subtle/70 px-3.5 py-2"
+      className="mb-3 rounded-xl px-2.5 py-1.5 hover:bg-surface-subtle short:mb-1 short:py-0.5"
     >
       <div className="flex flex-wrap items-center gap-2">
         <div className="min-w-0 flex-1">
@@ -156,14 +156,14 @@ export function useReturn(scope: Scope, space: Space) {
           </Disclosure>
         </div>
         {problem ? (
-          <Button variant="outline" className="h-7 px-2.5 text-xs" onClick={() => again((n) => n + 1)}>
+          <Button variant="ghost" className="h-7 px-2.5 text-xs" onClick={() => again((n) => n + 1)}>
             Recharger
           </Button>
         ) : preview?.summary ? (
           <div className="grid shrink-0 items-center justify-items-end *:[grid-area:1/1]">
             <Button
               data-action="read"
-              variant="outline"
+              variant="ghost"
               className={cn('h-7 px-2.5 text-xs', read && 'invisible')}
               disabled={!enabled || scope.board.paused}
               onClick={acknowledge}

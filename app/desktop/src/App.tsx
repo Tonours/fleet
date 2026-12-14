@@ -114,9 +114,9 @@ export default function App() {
   const drafts = useMemo(() => new Map<string, Draft>(), [target, board?.desktop?.feed.cursor.epoch]);
   return (
     <>
-      <header className="@container flex min-[70rem]:min-h-[3.875rem] flex-wrap items-center gap-x-2 border-b border-border px-[clamp(0.625rem,2.5vw,1.375rem)]">
-        <div className="mr-auto flex shrink-0 items-center gap-2 text-sm font-semibold tracking-tight @min-[67rem]:text-[1.1875rem] @min-[67rem]:tracking-[-0.035em]">
-          <img src={logo} alt="" width="20" height="20" className="rounded-md @min-[67rem]:size-[1.625rem]" />
+      <header className="@container flex min-[70rem]:min-h-[3.875rem] flex-wrap items-center gap-x-2 border-b border-border bg-surface-subtle px-[clamp(0.625rem,2.5vw,1.375rem)]">
+        <div className="mr-auto flex shrink-0 items-center gap-2 text-sm font-semibold tracking-tight @min-[67rem]:text-[1.0625rem] @min-[67rem]:tracking-[-0.035em]">
+          <img src={logo} alt="" width="20" height="20" className="rounded-md @min-[67rem]:size-6" />
           <span className="sr-only @min-[18rem]:not-sr-only">Fleet</span>
         </div>
         <div id="spaces" className="contents" />
@@ -150,7 +150,10 @@ export default function App() {
         data-part="status"
         className="column flex shrink-0 flex-wrap items-center justify-between gap-1 overflow-hidden pt-3 pb-1 text-xs text-muted-foreground tabular-nums [scrollbar-gutter:stable] [scrollbar-width:thin]"
       >
-        <StatusLabel role="status" tone={error || board?.paused ? 'warning' : undefined}>
+        <StatusLabel className="flex items-center gap-2" role="status" tone={error || board?.paused ? 'warning' : undefined}>
+          {!error && board?.desktop?.dialogue && !board.paused && (
+            <span aria-hidden className="size-1.5 rounded-full bg-success" />
+          )}
           {error
             ? failures[error]
             : board?.paused
@@ -173,7 +176,7 @@ export default function App() {
         ref={feed}
         tabIndex={0}
         aria-label={board?.desktop && space ? 'Fleet · ' + space : 'Activité Fleet'}
-        className="column min-h-0 flex-1 has-[[data-part=composer]]:scroll-pb-44 has-[[data-part=composer]]:pb-0 overflow-y-auto pt-2.5 pb-11 wrap-anywhere focus-visible:outline-1 focus-visible:-outline-offset-1 [overflow-anchor:none] [scrollbar-color:var(--border)_transparent] [scrollbar-gutter:stable] [scrollbar-width:thin]"
+        className="column min-h-0 flex-1 has-[[data-part=composer]]:scroll-pb-44 has-[[data-part=composer]]:pb-0 overflow-y-auto pt-2.5 pb-11 wrap-anywhere focus-visible:outline-1 focus-visible:-outline-offset-1 [overflow-anchor:none] [scrollbar-gutter:stable] [scrollbar-width:thin]"
       >
         {board?.desktop ? (
           <Workspace

@@ -211,7 +211,7 @@ function Question({
   }
 
   return (
-    <div className="grid gap-3" onKeyDown={handleKeyDown}>
+    <div className="grid gap-3 short:gap-1.5" onKeyDown={handleKeyDown}>
       {!desk && (
         <div className="grid gap-1">
           <p className={note}>
@@ -246,7 +246,7 @@ function Question({
           className={
             images !== undefined
               ? 'grid grid-cols-1 gap-4 min-[64rem]:grid-cols-2'
-              : 'grid gap-1.5'
+              : 'grid gap-2'
           }
         >
           {ordered.map(({ option: o, image }, index) => {
@@ -259,17 +259,17 @@ function Question({
                 <label
                   data-part="option"
                   className={cn(
-                    'flex cursor-pointer items-start gap-2.5 rounded-lg border border-border px-3 py-2.5 text-sm/5 text-foreground hover:bg-surface-subtle has-checked:border-foreground has-checked:bg-secondary',
-                    desk && 'py-2.5 text-[0.9375rem]/5',
+                    'choice-row relative flex cursor-pointer items-start gap-3 px-3 py-2.5 text-sm/5 text-foreground short:py-1.5',
+                    desk && 'text-[0.9375rem]/5',
                   )}
                 >
                   <span
                     aria-hidden
                     className={cn(
-                      'mt-0.5 inline-flex size-5 shrink-0 items-center justify-center rounded border text-[0.6875rem] font-semibold tabular-nums',
+                      'inline-flex size-5 shrink-0 items-center justify-center rounded-md text-xs font-medium tabular-nums',
                       checked
-                        ? 'border-foreground bg-foreground text-background'
-                        : 'border-border bg-surface-subtle text-muted-foreground',
+                        ? 'bg-foreground text-background'
+                        : 'bg-secondary text-muted-foreground',
                     )}
                   >
                     {index + 1}
@@ -279,19 +279,21 @@ function Question({
                     name={choice}
                     data-option-input=""
                     data-option-key={o.key}
-                    className="m-0 mt-1 size-4 shrink-0 accent-foreground"
+                    className={multiple
+                      ? 'mt-0.5 size-4 shrink-0 cursor-pointer accent-foreground'
+                      : 'absolute inset-0 m-0 size-full cursor-pointer opacity-0'}
                     checked={checked}
                     onChange={() => toggleOption(o.key)}
                   />
                   <span className="flex min-w-0 flex-1 flex-wrap items-start gap-x-2 gap-y-1 font-medium">
                     <Label text={o.label} />
                     {isRecommended && (
-                      <StatusLabel badge className="shrink-0 bg-surface-strong text-[0.6875rem]">
+                      <StatusLabel badge className="shrink-0 rounded-full bg-secondary px-2 text-[0.6875rem] text-muted-foreground">
                         Recommandé
                       </StatusLabel>
                     )}
                   </span>
-                  <Check className={'mt-0.5 size-4 shrink-0' + (checked ? '' : ' invisible')} />
+                  {!multiple && <Check aria-hidden className={'mt-0.5 size-4 shrink-0' + (checked ? '' : ' invisible')} />}
                 </label>
               </div>
             );
@@ -300,23 +302,23 @@ function Question({
             <div
               data-part="option-other"
               className={cn(
-                'rounded-lg border transition-colors',
+                'rounded-xl transition-colors',
                 images !== undefined && 'min-[64rem]:col-span-2',
                 isCustomActive
-                  ? 'border-foreground bg-secondary/50 p-3'
-                  : 'border-dashed border-border hover:bg-surface-subtle',
+                  ? 'bg-background p-3'
+                  : 'hover:bg-background/70',
               )}
             >
               {!isCustomActive ? (
                 <button
                   type="button"
                   data-option-other=""
-                  className="flex w-full cursor-pointer items-center gap-2.5 px-3 py-2.5 text-left text-sm/5 text-muted-foreground hover:text-foreground"
+                  className="flex w-full cursor-pointer items-center gap-2.5 px-3 py-2.5 text-left text-sm/5 text-muted-foreground hover:text-foreground short:py-1.5"
                   onClick={openCustom}
                 >
                   <span
                     aria-hidden
-                    className="inline-flex size-5 shrink-0 items-center justify-center rounded border border-border bg-surface-subtle text-[0.6875rem] font-semibold tabular-nums"
+                    className="inline-flex size-5 shrink-0 items-center justify-center rounded-md bg-secondary text-xs font-medium tabular-nums"
                   >
                     {ordered.length + 1}
                   </span>
@@ -883,7 +885,7 @@ export function Decision({
       <div
         data-part="ask-decision"
         aria-busy={busy}
-        className="rounded-xl border border-border bg-background p-4 shadow-[0_1px_2px_rgb(var(--shadow-color)/0.05)]"
+        className="decision-surface"
       >
         {!receipt && (
           <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
@@ -898,7 +900,7 @@ export function Decision({
         {!receipt && !conflict && (
           <QuestionHeading as="h2" heading={inlineHeading} text={current?.text ?? inline} compact />
         )}
-        <div className="mt-2.5 grid gap-3">
+        <div className="mt-2.5 grid gap-3 short:mt-1.5 short:gap-1.5">
           {scope.disabled && view && !operation && (
             <StatusLabel as="p" tone="warning" role="status">
               Hors connexion · Envoi suspendu

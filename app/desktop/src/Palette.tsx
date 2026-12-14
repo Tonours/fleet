@@ -1,5 +1,7 @@
 import { pullHeading, questionLabel } from './Titles';
 import { Command } from 'cmdk';
+import { Search, X } from 'lucide-react';
+import { Button } from '#components/ui/button';
 import { useRef, useState } from 'react';
 import { Dialog } from '#components/ui/dialog';
 import { Input } from '#components/ui/input';
@@ -114,7 +116,7 @@ export function Palette({
   return (
     <Dialog
       label="Rechercher"
-      header={<h1 className="m-0 text-[0.9375rem]/5 font-semibold">Rechercher</h1>}
+      header={null}
       close={close}
       focus={input}
       className="h-[min(80vh,34rem)] max-h-none w-[min(94vw,36rem)]"
@@ -133,20 +135,37 @@ export function Palette({
       }
     >
       <Command label="Destinations" shouldFilter={false} loop vimBindings={false}>
-        {/* `asChild` keeps a real search box: the library would announce a combobox. */}
-        <Command.Input value={query} onValueChange={setQuery} asChild>
-          <Input
-            ref={input}
-            type="search"
-            role="searchbox"
-            aria-label="Rechercher une destination"
-            aria-labelledby={undefined}
-            aria-expanded={undefined}
-            placeholder="Espace, mission, décision, PR ou agent"
-            className="sticky top-0 z-10 focus-visible:border-foreground focus-visible:outline-1 focus-visible:outline-offset-0"
-          />
-        </Command.Input>
-        <Command.List label="Destinations" className="mt-2">
+        <div className="sticky top-0 z-10 flex items-center gap-2 bg-background pt-3.5 pb-2">
+          <div className="relative min-w-0 flex-1">
+            <Search aria-hidden className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" />
+            {/* `asChild` keeps a real search box: the library would announce a combobox. */}
+            <Command.Input value={query} onValueChange={setQuery} asChild>
+              <Input
+                ref={input}
+                type="search"
+                role="searchbox"
+                aria-label="Rechercher une destination"
+                aria-labelledby={undefined}
+                aria-expanded={undefined}
+                placeholder="Espace, mission, décision, PR ou agent"
+                className="rounded-xl bg-surface-subtle py-2.5 pl-9 text-sm focus-visible:border-foreground focus-visible:outline-1 focus-visible:-outline-offset-1"
+              />
+            </Command.Input>
+          </div>
+          <Button
+            variant="ghost"
+            size="icon"
+            aria-label="Fermer"
+            onClick={close}
+            onKeyDown={(event) => {
+              // cmdk would open the highlighted destination on Enter.
+              if (event.key === 'Enter') event.stopPropagation();
+            }}
+          >
+            <X className="size-4" aria-hidden />
+          </Button>
+        </div>
+        <Command.List label="Destinations">
           {shown.map(([name, entries]) => (
             <Command.Group
               key={name}
@@ -158,7 +177,7 @@ export function Palette({
                   key={entry.id}
                   value={entry.id}
                   onSelect={() => go(entry)}
-                  className="relative flex cursor-pointer scroll-my-12 items-baseline gap-3 rounded-md px-2 py-1.5 text-sm/5 text-foreground before:absolute before:inset-y-2 before:left-0 before:w-0.5 before:rounded-full data-[selected=true]:bg-surface-strong data-[selected=true]:before:bg-foreground"
+                  className="relative flex cursor-pointer scroll-mt-18 scroll-mb-12 items-baseline gap-3 rounded-lg px-2.5 py-2 text-sm/5 text-foreground before:absolute before:inset-y-2 before:left-0 before:w-0.5 before:rounded-full data-[selected=true]:bg-surface-strong data-[selected=true]:before:bg-foreground"
                 >
                   <span className="min-w-0 flex-1">{entry.name}</span>
                   {entry.detail && (

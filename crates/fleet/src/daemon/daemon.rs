@@ -922,6 +922,15 @@ fn pane_state_of(panes: &Rc<Panes>) -> PaneStateFn {
     })
 }
 
+fn pane_observe_of(panes: &Rc<Panes>) -> PaneStateFn {
+    let panes = Rc::clone(panes);
+    Rc::new(move |id: &str| {
+        let panes = Rc::clone(&panes);
+        let id = id.to_string();
+        Box::pin(async move { panes.observe(&id).await })
+    })
+}
+
 pub struct Daemon {
     pub socket_path: PathBuf,
     pub run: RunRecord,
@@ -1949,6 +1958,7 @@ pub async fn start_daemon(options: DaemonOptions) -> Result<Daemon, StartupError
             }))
         })
     };
+    let pane_observe = pane_observe_of(&panes);
     let board_deps = Rc::new(BoardDeps {
         storage: Rc::clone(&storage),
         worker: Some(BoardWorker::new(
@@ -1957,14 +1967,7 @@ pub async fn start_daemon(options: DaemonOptions) -> Result<Daemon, StartupError
             reviewer.is_some(),
         )),
         fleet: fleet.clone(),
-        pane_state: {
-            let panes = Rc::clone(&panes);
-            Rc::new(move |id| {
-                let panes = Rc::clone(&panes);
-                let id = id.to_string();
-                Box::pin(async move { panes.observe(&id).await })
-            })
-        },
+        pane_state: Rc::clone(&pane_observe),
         blocked_since: {
             let interruptions = Rc::clone(&interruptions);
             Rc::new(move |id: &str| interruptions.blocked_since(id))
@@ -2083,7 +2086,7 @@ pub async fn start_daemon(options: DaemonOptions) -> Result<Daemon, StartupError
         mode_fn: Rc::clone(&mode_fn),
         options: &options,
         panes: Rc::clone(&panes),
-        pane_state: Rc::clone(&pane_state),
+        pane_state: Rc::clone(&pane_observe),
         pause_fn: Rc::clone(&pause_fn),
         projects_slot: Rc::clone(&projects_slot),
         proposals: Rc::clone(&proposals),

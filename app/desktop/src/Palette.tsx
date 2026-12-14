@@ -1,11 +1,11 @@
-import { missionTitle, pullHeading, questionLabel, statusText } from './Titles';
+import { pullHeading, questionLabel } from './Titles';
 import { Command } from 'cmdk';
 import { useRef, useState } from 'react';
 import { Dialog } from '#components/ui/dialog';
 import { Input } from '#components/ui/input';
 import { Kbd } from '#components/ui/kbd';
 import type { Question } from './board';
-import { keyOf, label, missionOf, pullKey, spaces, type Reading, type Space } from './desktop';
+import { keyOf, pullKey, spaces, type Reading, type Space } from './desktop';
 
 /** Where the palette leads: a space, and the row or the card to reach in it. */
 export interface Goal {
@@ -33,7 +33,6 @@ interface Entry extends Goal {
 }
 
 function list(board: Reading, loaded: Loaded[]): [string, Entry[]][] {
-  const d = board.desktop;
   const pull = (space: 'personal' | 'reviews', pr: Loaded): Entry => {
     const target = pullKey(space, pr);
     const {subject, context} = pullHeading(pr.title ?? "");
@@ -55,7 +54,7 @@ function list(board: Reading, loaded: Loaded[]): [string, Entry[]][] {
         .filter((q) => q.id)
         .map((q) => ({
           id: 'question:' + q.id,
-          space: 'feed',
+          space: 'chief',
           target: 'question:' + q.id,
           question: q,
           name: questionLabel(q.text),
@@ -64,57 +63,10 @@ function list(board: Reading, loaded: Loaded[]): [string, Entry[]][] {
         })),
     ],
     [
-      'Missions',
-      d.missions.map((m) => ({
-        id: 'mission:' + m.id,
-        space: 'fleet',
-        target: 'mission:' + m.id,
-        name: missionTitle(m.name),
-        also: [m.name, m.fact, statusText(m.fact), ...m.members.map((x) => x.project)].join(' '),
-      })),
-    ],
-    [
       'PR',
       [
         ...(board.prs?.groups ?? []).flatMap((g) => g.items).map((pr) => pull('personal', pr)),
         ...loaded.map((pr) => pull('reviews', pr)),
-      ],
-    ],
-    [
-      'Agents',
-      [
-        ...d.missions.flatMap((m) =>
-          m.members.map((x): Entry => {
-            const target = 'member:' + x.id;
-            const name = x.pane?.agent || missionTitle(x.slug);
-            return {
-              id: target,
-              space: 'fleet',
-              target,
-              name,
-              detail: missionTitle(m.name),
-              also: [x.slug, x.project, m.name].join(' '),
-            };
-          }),
-        ),
-        ...d.others.map((p): Entry => {
-          const target = 'session:' + p.session;
-          return {
-            id: target,
-            space: 'fleet',
-            target,
-            name: p.name,
-            detail: label(p.state),
-            also: p.session,
-          };
-        }),
-        ...d.agents
-          .filter((a) => !missionOf(d.missions, a))
-          .map((a): Entry => {
-            const target = 'agent:' + JSON.stringify([a.project, a.name]);
-            const detail = [a.project, 'Sans mission'].filter(Boolean).join(' · ');
-            return { id: target, space: 'fleet', target, name: a.name, detail };
-          }),
       ],
     ],
   ];
@@ -127,8 +79,8 @@ const plain = (text: string) =>
     .replace(/\p{Diacritic}/gu, '')
     .toLowerCase();
 
-/** A long list says nothing before a first word: pull requests and agents wait for it. */
-const brief = new Set(['Espaces', 'Décisions', 'Missions']);
+/** A long list says nothing before a first word: pull requests wait for it. */
+const brief = new Set(['Espaces', 'Décisions']);
 
 /**
  * Choose a place, nothing else: no command, no conversation, no draft. The list is

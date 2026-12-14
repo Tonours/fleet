@@ -24,6 +24,7 @@ function onlyReads(calls: ReturnType<typeof journal>) {
   for (const call of calls) {
     expect(Object.keys(call)).toHaveLength(1);
     if (call.read) expect(call.read.mark).toBe(false);
+    else if (call.decision) expect('id' in call.decision && call.decision.id).toBeTruthy();
     else {
       expect(Object.keys(call)).toEqual(['conversation']);
       expect(call.conversation?.open).toBeUndefined();
@@ -31,7 +32,7 @@ function onlyReads(calls: ReturnType<typeof journal>) {
   }
 }
 
-/** Two pull requests numbered 42, a late one, an idle agent and a decision without answer here. */
+/** Two pull requests numbered 42, a late one, and an inert decision. */
 function adjust(board: Reading) {
   const pr = board.prs!.groups![0].items[0];
   board.prs!.groups![0].items = [
@@ -45,7 +46,6 @@ function adjust(board: Reading) {
     },
   ];
   board.prs!.requests = [{ repo: 'atelier/docs', number: 42, title: 'Guide relu', author: 'lea' }];
-  board.desktop.agents.push({ name: 'vigie', project: null, state: 'idle', fact: 'Rien en cours' });
 }
 
 const pendingMessage = {
@@ -58,13 +58,13 @@ const pendingMessage = {
 /** A message the daemon has recorded but whose receipt never came back. */
 async function unsettled(page: Page) {
   let tick = 0;
-  // Each snapshot is later than the one before, so the open conversation is read again.
   const later = (b: Reading) => {
     adjust(b);
     b.at = new Date(Date.parse(b.at) + 1000 * ++tick).toISOString();
   };
   const rig = await open(page, later, true, true);
   seedMessages(rig.chat, 2);
+  await page.keyboard.press('p');
   const { epoch } = rig.state;
   const message = { ...pendingMessage, epoch, previous: rig.chat.turns.at(-1)!.seq };
   rig.chat.handle({ message });
@@ -79,31 +79,27 @@ async function unsettled(page: Page) {
 }
 
 for (const [name, words, option, space, target] of [
-  ['a mission', 'droits', /^MCP|Droits/, 'Flotte', /^mission:/],
   ['an owner PR', '#42 réécrire', /Réécrire le guide/, 'Mes PR', /^personal:atelier\/docs#42$/],
   ['a review', 'atelier/docs#42 relu', /Guide relu/, 'Reviews', /^reviews:atelier\/docs#42$/],
-  ['an idle agent', 'vigie', /vigie/, 'Flotte', /^agent:\[null,"vigie"\]$/],
-  ['an inert decision', 'zendesk', /./, 'Fil', /^question:/],
+  ['an inert decision', 'zendesk', /./, 'Fleet', /^question:/],
 ] as const)
   test(`T22 · S9 · the palette reaches ${name} and writes nothing`, { tag: '@flow' }, async ({ page }) => {
     const rig = await open(page, adjust, true, true);
-    await page.keyboard.press('3');
+    await page.keyboard.press('p');
     const before = await storage(page);
     const calls = journal(rig.chat);
     await find(page, words);
-    const group = name.includes('mission')
-      ? palette(page).getByRole('group', { name: 'Missions' }).getByRole('option').first()
-      : name.includes('decision')
-        ? palette(page).getByRole('group', { name: 'Décisions' }).getByRole('option').first()
-        : entry(page, option);
+    const group = name.includes('decision')
+      ? palette(page).getByRole('group', { name: 'Décisions' }).getByRole('option').first()
+      : entry(page, option);
     await group.click();
     await expect(palette(page)).toHaveCount(0);
     await expect(here(page)).toHaveAccessibleName(space);
     await expect.poll(() => focused(page)).toMatch(target);
     if (name.includes('decision')) {
-      const card = page.locator('[data-part=priority]');
+      const card = page.locator('[data-part=readonly-decision]');
       await expect(card).toContainText('Zendesk');
-      await expect(card.locator('[data-action=decide]')).toHaveCount(0);
+      await expect(page.locator('[data-part=ask-decision]')).toHaveCount(0);
     }
     await expect(page.getByRole('dialog')).toHaveCount(0);
     await rig.refresh();
@@ -135,8 +131,7 @@ test('S9 · the hour filter gives way to the row it hides', { tag: '@flow' }, as
 
 for (const [name, words, space, forget] of [
   ['PR', 'réécrire', 'Mes PR', (b: Reading) => b.prs!.groups!.forEach((g) => (g.items = []))],
-  ['decision', 'zendesk', 'Fil', (b: Reading) => (b.needsYou.questions.items = [])],
-  ['agent', 'vigie', 'Flotte', (b: Reading) => (b.desktop.agents = [])],
+  ['decision', 'zendesk', 'Fleet', (b: Reading) => (b.needsYou.questions.items = [])],
 ] as const)
   test(`S9 · a ${name} gone since is told on the title`, { tag: '@flow' }, async ({ page }) => {
     let gone = false;
@@ -156,14 +151,13 @@ for (const [name, words, space, forget] of [
     const option = palette(page).getByRole('option').first();
     await expect(option).toBeVisible();
     gone = true;
-    // The list keeps still under the cursor while the page behind it refreshes.
     await expect.poll(() => after, { timeout: 15000 }).toBeGreaterThan(1);
     await expect(option).toBeVisible();
     await option.click();
     await expect(here(page)).toHaveAccessibleName(space);
     await expect(page.getByText('Absent du dernier relevé')).toBeInViewport();
     await expect(page.locator('h1:visible').first()).toBeFocused();
-    await page.keyboard.press('3');
+    await page.keyboard.press('p');
     await page.keyboard.press('1');
     await expect(page.getByText('Absent du dernier relevé')).toHaveCount(0);
   });
@@ -171,9 +165,9 @@ for (const [name, words, space, forget] of [
 async function deferred(page: Page, rig: Rig) {
   const calls = journal(rig.chat);
   const before = await storage(page);
-  await find(page, 'avec fleet');
+  await find(page, 'fleet');
   await page.keyboard.press('Enter');
-  await expect(here(page)).toHaveAccessibleName('Avec Fleet');
+  await expect(here(page)).toHaveAccessibleName('Fleet');
   await expect(talk(page).getByText('Envoi à vérifier')).toBeVisible();
   await expect(page.getByRole('textbox', { name: 'Message à Fleet' })).toHaveValue(pendingMessage.message);
   await expect(talk(page).getByRole('button', { name: 'Envoyer', exact: true })).toBeDisabled();
@@ -201,27 +195,25 @@ test('T22 · S9a · a pending message waits for a click', { tag: '@flow' }, asyn
   await settled(page, calls);
 });
 
-for (const from of ['inside Avec Fleet', 'from another space'])
-  test(`T22 · S9b · the key 2 checks a pending message, ${from}`, { tag: '@flow' }, async ({ page }) => {
+for (const from of ['inside Fleet', 'from another space'])
+  test(`T22 · S9b · the key 1 checks a pending message, ${from}`, { tag: '@flow' }, async ({ page }) => {
     const rig = await unsettled(page);
     const calls = await deferred(page, rig);
-    if (from !== 'inside Avec Fleet') await page.keyboard.press('3');
+    if (from !== 'inside Fleet') await page.keyboard.press('p');
     else await page.getByRole('main').focus();
-    await page.keyboard.press('2');
+    await page.keyboard.press('1');
     await settled(page, calls);
   });
 
 test('C2 · an open general conversation keeps its mode', { tag: '@flow' }, async ({ page }) => {
   const rig = await open(page, adjust, true, true);
-  await page.keyboard.press('2');
   const message = page.getByRole('textbox', { name: 'Message à Fleet' });
   await message.fill('Brouillon en cours');
   await page.getByRole('main').focus();
-  await find(page, 'avec fleet');
+  await find(page, 'fleet');
   await page.keyboard.press('Enter');
-  await expect(page.getByRole('heading', { level: 1, name: 'Avec Fleet' })).toBeFocused();
+  await expect(page.getByRole('heading', { level: 1, name: 'Fleet' })).toBeFocused();
   await expect(message).toHaveValue('Brouillon en cours');
-  // Not deferred: a message that loses its receipt is still checked without a click.
   rig.chat.state.failAck = true;
   await message.focus();
   await page.keyboard.press('Control+Enter');
@@ -233,11 +225,11 @@ test(
   { tag: '@component' },
   async ({ page }) => {
     await open(page, adjust, true, true);
-    const row = page.locator('[data-seq] summary').first();
-    await row.focus();
+    const trigger = page.getByRole('button', { name: 'Rechercher', exact: true });
+    await trigger.focus();
     await page.keyboard.press('Control+k');
     const groups = palette(page).locator('[cmdk-group-heading]');
-    await expect(groups).toHaveText(['Espaces', 'Décisions', 'Missions']);
+    await expect(groups).toHaveText(['Espaces', 'Décisions']);
     await expect(palette(page).getByRole('option', { name: 'Mes PR' }).locator('kbd')).toHaveText('P');
     await expect(palette(page).getByText(/Écris un mot/)).toBeVisible();
     await box(page).fill('REVIEWS  introuvable');
@@ -249,9 +241,9 @@ test(
     await expect(palette(page).getByRole('option')).toHaveCount(1);
     await box(page).fill('');
     const selected = palette(page).locator('[aria-selected=true]');
-    await expect(selected).toHaveText(/^Fil/);
+    await expect(selected).toHaveText(/^Fleet/);
     await page.keyboard.press('ArrowDown');
-    await expect(selected).toHaveText(/^Avec Fleet/);
+    await expect(selected).toHaveText(/^Mes PR/);
 
     // While a word is being composed, Enter belongs to the input method.
     await box(page).dispatchEvent('keydown', { key: 'Enter', isComposing: true });
@@ -261,7 +253,7 @@ test(
     await expect(palette(page)).toBeVisible();
     await page.keyboard.press('Escape');
     await expect(palette(page)).toHaveCount(0);
-    await expect(row).toBeFocused();
+    await expect(trigger).toBeFocused();
   },
 );
 
@@ -294,14 +286,13 @@ for (const colorScheme of ['light', 'dark'] as const)
       const active = rows.filter((row) => row.active);
       const others = rows.filter((row) => !row.active);
       expect(active).toHaveLength(1);
-      expect(others.length).toBeGreaterThan(3);
+      expect(others.length).toBeGreaterThan(2);
       expect(active[0]).toMatchObject({ outline: 'none', filled: true, bar: ['absolute', '2px', ink] });
       for (const row of others) {
         expect(row).toMatchObject({ outline: 'none', filled: false });
         expect(row.bar?.[2]).not.toBe(ink);
         expect(Math.abs(row.text - active[0].text)).toBeLessThanOrEqual(0.5);
       }
-      // The border and the outline of the field touch and share the ink: one line of 2 px.
       const field = await box(page).evaluate((el) => {
         const s = getComputedStyle(el);
         return [

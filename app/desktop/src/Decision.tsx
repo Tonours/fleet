@@ -1,13 +1,15 @@
 import { QuestionHeading } from './Titles';
 import { OptionPreview, previewHeight, useOptionImages } from './OptionPreview';
 import { compareQuestions, dateLabel } from './board';
-import { Check, Clock3, CornerDownRight, MessageCircle } from 'lucide-react';
-import { useId, useLayoutEffect, useRef, useState } from 'react';
+import { Check, Clock3, CornerDownRight, MessageCircle, PenLine } from 'lucide-react';
+import { useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { Disclosure } from '#components/disclosure';
 import { StatusLabel } from '#components/status-label';
 import { Button, firstClick } from '#components/ui/button';
 import { Dialog } from '#components/ui/dialog';
+import { Kbd } from '#components/ui/kbd';
 import { Textarea } from '#components/ui/textarea';
+import { cn } from '#lib/utils';
 import { exchange, operationId } from './dialogue';
 import {
   compare,
@@ -45,9 +47,9 @@ function DecisionTiming({ deadline, at }: { deadline?: number | null; at: string
     <time
       dateTime={new Date(deadline).toISOString()}
       data-tone="attention"
-      className="flex items-center gap-2 text-[1.0625rem]/6 font-semibold whitespace-normal text-attention"
+      className="flex items-center gap-2 text-[0.9375rem]/5 font-semibold whitespace-normal text-attention"
     >
-      <Clock3 aria-hidden className="size-5 shrink-0" />
+      <Clock3 aria-hidden className="size-4 shrink-0" />
       {deadline <= Date.parse(at) ? 'Échéance dépassée · ' : 'À décider avant '}
       {dateLabel(deadline, at)}
     </time>
@@ -70,33 +72,137 @@ function Label({ text }: { text: string }) {
   );
 }
 
+function orderedOptions(q: Prompt, images: ReturnType<typeof useOptionImages>) {
+  // Always pair each option with its decoded render by stable option key BEFORE reordering.
+  const entries = q.options.map((option, originalIndex) => ({
+    option,
+    image: images ? images[originalIndex] : undefined,
+  }));
+  if (!q.recommended) return entries;
+  const preferred = entries.filter((entry) => entry.option.key === q.recommended);
+  if (!preferred.length) return entries;
+  return [...preferred, ...entries.filter((entry) => entry.option.key !== q.recommended)];
+}
+
 function Question({
   q,
   answer,
   change,
   desk,
+  onSubmitShortcut,
 }: {
   desk?: boolean;
   q: Prompt;
   answer: Answer;
   change: (a: Answer) => void;
+  onSubmitShortcut?: () => void;
 }) {
   const choice = useId();
   const images = useOptionImages(q);
+  const ordered = orderedOptions(q, images);
   const multiple = q.mode === 'multiple';
   const advice = recommendation(q);
   const advised = q.options.some((o) => o.key === q.recommended);
   const field = useRef<HTMLTextAreaElement>(null);
-  const [writingDetail, expand] = useState(false);
-  const expanded = writingDetail || !desk || !q.options.length || !!answer.text;
+  const groupRef = useRef<HTMLDivElement>(null);
+  const [customOpen, setCustomOpen] = useState(
+    () => !multiple && q.options.length > 0 && answer.keys.length === 0 && !!answer.text,
+  );
+  const [noteOpen, setNoteOpen] = useState(
+    () => (multiple || answer.keys.length > 0) && !!answer.text,
+  );
   const writing = useRef(false);
   const kind = nature(q, answer);
+  const isCustomActive = !multiple && q.options.length > 0 && (customOpen || (answer.keys.length === 0 && !!answer.text));
+  const showDetailField = q.options.length === 0 || (!desk && !isCustomActive) || noteOpen || (answer.keys.length > 0 && !!answer.text);
+
   useLayoutEffect(() => {
     if (writing.current) field.current?.focus();
     writing.current = false;
-  }, [kind, expanded]);
+  }, [kind, isCustomActive, showDetailField]);
+
+  function toggleOption(key: string) {
+    const checked = answer.keys.includes(key);
+    if (!multiple) setCustomOpen(false);
+    change({
+      ...answer,
+      keys: multiple
+        ? checked
+          ? answer.keys.filter((k) => k !== key)
+          : [...answer.keys, key]
+        : [key],
+    });
+  }
+
+  function openCustom() {
+    writing.current = true;
+    setCustomOpen(true);
+    setNoteOpen(false);
+    if (answer.keys.length > 0) change({ ...answer, keys: [] });
+  }
+
+  function handleKeyDown(e: KeyboardEvent<HTMLDivElement>) {
+    if (e.nativeEvent.isComposing || e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey) return;
+    if (!(e.target instanceof HTMLElement)) return;
+    if (e.target.closest('textarea, input[type=text], input[type=search], [contenteditable=true]')) return;
+
+    if (desk && /^[1-9]$/.test(e.key) && ordered.length > 0) {
+      const idx = Number(e.key) - 1;
+      if (idx < ordered.length) {
+        e.preventDefault();
+        e.stopPropagation();
+        toggleOption(ordered[idx].option.key);
+        const inputs = groupRef.current?.querySelectorAll<HTMLInputElement>('input[data-option-input]');
+        inputs?.[idx]?.focus();
+        return;
+      }
+      if (!multiple && idx === ordered.length) {
+        e.preventDefault();
+        e.stopPropagation();
+        openCustom();
+        return;
+      }
+    }
+
+    if (desk && (e.key === 'ArrowDown' || e.key === 'ArrowUp') && ordered.length > 0) {
+      const focusables = [
+        ...(groupRef.current?.querySelectorAll<HTMLElement>(
+          'input[data-option-input], button[data-option-other]',
+        ) ?? []),
+      ];
+      if (!focusables.length) return;
+      const currentIdx = focusables.indexOf(e.target);
+      const delta = e.key === 'ArrowDown' ? 1 : -1;
+      const nextIdx =
+        currentIdx === -1
+          ? delta > 0
+            ? 0
+            : focusables.length - 1
+          : (currentIdx + delta + focusables.length) % focusables.length;
+      e.preventDefault();
+      e.stopPropagation();
+      const target = focusables[nextIdx];
+      target.focus();
+      if (!multiple) {
+        const optionKey = target.getAttribute('data-option-key');
+        if (optionKey) toggleOption(optionKey);
+        else if (target.hasAttribute('data-option-other')) openCustom();
+      }
+      return;
+    }
+
+    if (desk && e.key === 'Enter' && onSubmitShortcut) {
+      if (e.target.closest('button, a, summary')) return;
+      if (ready(q, answer)) {
+        e.preventDefault();
+        e.stopPropagation();
+        onSubmitShortcut();
+      }
+    }
+  }
+
   return (
-    <div className="grid gap-3.5">
+    <div className="grid gap-3" onKeyDown={handleKeyDown}>
       {!desk && (
         <div className="grid gap-1">
           <p className={note}>
@@ -107,7 +213,8 @@ function Question({
       )}
       {desk && advice && (
         <p className="m-0 text-sm/6 text-foreground">
-          <strong>Je recommande « {advice} ».</strong> {q.reason}
+          <strong>Recommandation · {advice.split('\n')[0]}</strong>
+          {q.reason ? ` — ${q.reason}` : ''}
         </p>
       )}
       {!desk && advice && !advised && <p className={note}>Recommandation · {advice}</p>}
@@ -118,56 +225,59 @@ function Question({
       )}
       {multiple && (
         <p className={note} aria-live="polite">
-          Choisis entre {q.min} et {q.max} options · {answer.keys.length} choisie
+          Choisis entre {q.min ?? 1} et {q.max ?? q.options.length} options · {answer.keys.length} choisie
           {answer.keys.length > 1 ? 's' : ''}
         </p>
       )}
-      {q.options.length > 0 && (
+      {ordered.length > 0 && (
         <div
+          ref={groupRef}
           role={multiple ? 'group' : 'radiogroup'}
           aria-label={q.text}
           className={
             images !== undefined
-              ? 'grid grid-cols-1 gap-5 min-[64rem]:grid-cols-2'
-              : desk
-                ? 'grid divide-y divide-border border-y border-border'
-                : 'grid gap-2'
+              ? 'grid grid-cols-1 gap-4 min-[64rem]:grid-cols-2'
+              : 'grid gap-1.5'
           }
         >
-          {q.options.map((o, index) => {
+          {ordered.map(({ option: o, image }, index) => {
             const checked = answer.keys.includes(o.key);
+            const isRecommended = o.key === q.recommended;
             return (
               <div key={o.key} className="min-w-0">
                 {images === null && <div aria-hidden className={previewHeight} />}
-                {images && <OptionPreview {...images[index]} label={o.label.split('\n')[0]} />}
+                {image && <OptionPreview {...image} label={o.label.split('\n')[0]} />}
                 <label
                   data-part="option"
-                  className={
-                    desk
-                      ? 'flex cursor-pointer items-start gap-3 px-1 py-3.5 text-[0.9375rem]/5 font-semibold text-foreground hover:bg-surface-subtle has-checked:bg-secondary'
-                      : 'flex cursor-pointer items-start gap-2.5 rounded-md border border-border px-3 py-2.5 text-sm/5 text-foreground hover:bg-surface-subtle has-checked:border-foreground has-checked:bg-secondary'
-                  }
+                  className={cn(
+                    'flex cursor-pointer items-start gap-2.5 rounded-lg border border-border px-3 py-2.5 text-sm/5 text-foreground hover:bg-surface-subtle has-checked:border-foreground has-checked:bg-secondary',
+                    desk && 'py-2.5 text-[0.9375rem]/5',
+                  )}
                 >
+                  <span
+                    aria-hidden
+                    className={cn(
+                      'mt-0.5 inline-flex size-5 shrink-0 items-center justify-center rounded border text-[0.6875rem] font-semibold tabular-nums',
+                      checked
+                        ? 'border-foreground bg-foreground text-background'
+                        : 'border-border bg-surface-subtle text-muted-foreground',
+                    )}
+                  >
+                    {index + 1}
+                  </span>
                   <input
                     type={multiple ? 'checkbox' : 'radio'}
                     name={choice}
-                    className="m-0 mt-0.5 size-4 shrink-0 accent-foreground"
+                    data-option-input=""
+                    data-option-key={o.key}
+                    className="m-0 mt-1 size-4 shrink-0 accent-foreground"
                     checked={checked}
-                    onChange={() =>
-                      change({
-                        ...answer,
-                        keys: multiple
-                          ? checked
-                            ? answer.keys.filter((k) => k !== o.key)
-                            : [...answer.keys, o.key]
-                          : [o.key],
-                      })
-                    }
+                    onChange={() => toggleOption(o.key)}
                   />
-                  <span className="flex min-w-0 flex-1 flex-wrap items-start gap-x-2 gap-y-1">
+                  <span className="flex min-w-0 flex-1 flex-wrap items-start gap-x-2 gap-y-1 font-medium">
                     <Label text={o.label} />
-                    {!desk && o.key === q.recommended && (
-                      <StatusLabel badge className="shrink-0 bg-surface-strong">
+                    {isRecommended && (
+                      <StatusLabel badge className="shrink-0 bg-surface-strong text-[0.6875rem]">
                         Recommandé
                       </StatusLabel>
                     )}
@@ -177,6 +287,57 @@ function Question({
               </div>
             );
           })}
+          {!multiple && (
+            <div
+              data-part="option-other"
+              className={cn(
+                'rounded-lg border transition-colors',
+                images !== undefined && 'min-[64rem]:col-span-2',
+                isCustomActive
+                  ? 'border-foreground bg-secondary/50 p-3'
+                  : 'border-dashed border-border hover:bg-surface-subtle',
+              )}
+            >
+              {!isCustomActive ? (
+                <button
+                  type="button"
+                  data-option-other=""
+                  className="flex w-full cursor-pointer items-center gap-2.5 px-3 py-2.5 text-left text-sm/5 text-muted-foreground hover:text-foreground"
+                  onClick={openCustom}
+                >
+                  <span
+                    aria-hidden
+                    className="inline-flex size-5 shrink-0 items-center justify-center rounded border border-border bg-surface-subtle text-[0.6875rem] font-semibold tabular-nums"
+                  >
+                    {ordered.length + 1}
+                  </span>
+                  <PenLine aria-hidden className="size-4 shrink-0" />
+                  <span className="font-medium">Autre…</span>
+                  <span className="text-xs text-muted-foreground">Répondre librement</span>
+                </button>
+              ) : (
+                <label className="grid gap-1.5 text-[0.8125rem] font-medium text-foreground">
+                  <span className="flex items-center gap-2">
+                    <span
+                      aria-hidden
+                      className="inline-flex size-5 shrink-0 items-center justify-center rounded border border-foreground bg-foreground text-[0.6875rem] font-semibold text-background tabular-nums"
+                    >
+                      {ordered.length + 1}
+                    </span>
+                    <span>Autre réponse</span>
+                  </span>
+                  <Textarea
+                    ref={field}
+                    maxLength={4096}
+                    rows={2}
+                    placeholder="Écris ta réponse…"
+                    value={answer.text ?? ''}
+                    onChange={(e) => change({ ...answer, keys: [], text: e.currentTarget.value })}
+                  />
+                </label>
+              )}
+            </div>
+          )}
         </div>
       )}
       {q.comparison && (
@@ -184,46 +345,37 @@ function Question({
           <p className={note}>{q.comparison}</p>
         </Disclosure>
       )}
-      {answer.keys.length > 0 && !multiple && expanded && (
-        <div>
-          <Button
-            variant="outline"
-            onClick={() => {
-              writing.current = true;
-              change({ ...answer, keys: [] });
-            }}
-          >
-            Répondre autrement
-          </Button>
-        </div>
-      )}
-      {/* One element per nature: the meaning of a field never changes under the cursor. */}
-      {!expanded ? (
-        <div>
-          <Button
-            variant="ghost"
-            onClick={() => {
-              writing.current = true;
-              expand(true);
-            }}
-          >
-            <MessageCircle className="size-4" />
-            {kind === 'Précision' ? 'Ajouter une précision' : 'Proposer une autre réponse'}
-          </Button>
-        </div>
-      ) : (
-        <label key={kind} className="grid gap-1.5 text-[0.8125rem] text-muted-foreground">
-          {kind === 'Précision' ? 'Précision (facultative)' : kind}
-          <Textarea
-            ref={field}
-            onFocus={() => expand(true)}
-            maxLength={4096}
-            rows={2}
-            value={answer.text ?? ''}
-            onChange={(e) => change({ ...answer, text: e.currentTarget.value })}
-          />
-        </label>
-      )}
+      {/* Optional precision for multiple-select or selected single option, or free-text answer when no options exist. */}
+      {!isCustomActive &&
+        (showDetailField ? (
+          <label key={kind} className="grid gap-1.5 text-[0.8125rem] text-muted-foreground">
+            {kind === 'Précision' ? 'Précision (facultative)' : kind}
+            <Textarea
+              ref={field}
+              onFocus={() => setNoteOpen(true)}
+              maxLength={4096}
+              rows={2}
+              value={answer.text ?? ''}
+              onChange={(e) => change({ ...answer, text: e.currentTarget.value })}
+            />
+          </label>
+        ) : (
+          (multiple || answer.keys.length > 0) && (
+            <div>
+              <Button
+                variant="ghost"
+                className="-ml-2 h-7 px-2 text-xs text-muted-foreground"
+                onClick={() => {
+                  writing.current = true;
+                  setNoteOpen(true);
+                }}
+              >
+                <MessageCircle className="size-3.5" />
+                Ajouter une précision
+              </Button>
+            </div>
+          )
+        ))}
     </div>
   );
 }
@@ -296,7 +448,7 @@ function Changes({ now, old }: { now: Prompt[]; old?: Draft['previous'] }) {
   );
 }
 
-const changed = (
+const changedBanner = (
   <StatusLabel as="p" tone="warning" role="status">
     La décision a changé. Vérifie les réponses avant tout nouvel envoi.
   </StatusLabel>
@@ -306,15 +458,18 @@ function Conflict({
   view,
   old,
   open,
+  headingLevel = 'h1',
 }: {
   view: Detail;
   old?: Draft['previous'];
   open: (id: string) => void;
+  headingLevel?: 'h1' | 'h2';
 }) {
+  const Heading = headingLevel;
   return (
     <>
-      {changed}
-      <h1 className={title}>Envoi suspendu</h1>
+      {changedBanner}
+      <Heading className={title}>Envoi suspendu</Heading>
       {view.questions.length === 0 && <p className={note}>Cette décision n’est plus disponible.</p>}
       <Changes now={view.questions} old={old} />
       {!view.successor &&
@@ -331,12 +486,13 @@ function Conflict({
   );
 }
 
-function Confirmation({ receipt }: { receipt: Receipt }) {
+function Confirmation({ receipt, headingLevel = 'h1' }: { receipt: Receipt; headingLevel?: 'h1' | 'h2' }) {
+  const Heading = headingLevel;
   return (
     <>
-      <h1 role="status" className={title}>
+      <Heading role="status" className={title}>
         Réponses enregistrées
-      </h1>
+      </Heading>
       {receipt.recipients.map((r) => (
         <p key={r.thread} className={note}>
           {r.label ?? 'Agent'} ·{' '}
@@ -407,6 +563,8 @@ interface Props {
   returned?: DeskReturn;
   committed?: string[];
   onCommit?: (id: string) => void;
+  onConflict?: (id: string) => void;
+  onDismiss?: () => void;
   idle?: boolean;
   memory: Map<string, Draft>;
   scope: Scope;
@@ -414,11 +572,23 @@ interface Props {
   open: (id: string) => void;
 }
 type Presentation =
-  | { inline: string; close?: never; refresh?: never }
+  | { inline: string; close?: never; refresh?: () => void }
   | { inline?: undefined; close: (state: DeskReturn, next?: string) => void; refresh: () => void };
 
 export function Decision({
-  memory, scope, id, open: show, close, refresh, inline, idle, returned, onCommit, committed,
+  memory,
+  scope,
+  id,
+  open: show,
+  close,
+  refresh,
+  inline,
+  idle,
+  returned,
+  onCommit,
+  onConflict,
+  onDismiss,
+  committed,
 }: Props & Presentation) {
   const body = useRef<HTMLDivElement>(null);
   const heading = useRef<HTMLElement>(null);
@@ -437,8 +607,8 @@ export function Decision({
   const key = slot(scope, id);
   const pending = key + ':pending';
   const cache = key + ':draft';
-  // Workspace owns pending recovery. Only a dialog can query its receipt.
-  const [operation, setOperation] = useState(() => inline === undefined ? localStorage.getItem(pending) : null);
+  // Both inline AskDecisionCard and modal dialog own pending recovery for their decision id.
+  const [operation, setOperation] = useState(() => localStorage.getItem(pending));
   const [refused, setRefused] = useState('');
   const view = draft?.detail;
   const context = conflict ?? view;
@@ -455,18 +625,21 @@ export function Decision({
       ? [...items].sort(compareQuestions).find((q) => q.actionable && q.id)
       : undefined;
 
-  const other = next && items.filter(q => q.actionable && q.id && q.project === previousProject).sort(compareQuestions)[0];
+  const other =
+    next &&
+    items
+      .filter((q) => q.actionable && q.id && q.project === previousProject)
+      .sort(compareQuestions)[0];
   const tied = other && (other.priority ?? 2) === (next?.priority ?? 2);
 
-  function open(next: string) {
-    if (close) close({ id, draft, conflict, refused }, next);
-    else show(next);
+  function open(nextId: string) {
+    if (close) close({ id, draft, conflict, refused }, nextId);
+    else show(nextId);
   }
 
   function save(d: Draft) {
     if (inline !== undefined && draft && draft.step !== d.step) moveFocus.current = true;
     if (
-      inline === undefined &&
       d.previous &&
       d !== draft &&
       draft &&
@@ -519,8 +692,10 @@ export function Decision({
       else if (result.state === 'absent' && op) {
         forget(op);
         setProblem('Aucun envoi enregistré. Recharge le brouillon pour le relire.');
-      } else if (result.state === 'conflict') setConflict(result);
-      else if (result.state === 'open') {
+      } else if (result.state === 'conflict') {
+        setConflict(result);
+        onConflict?.(id);
+      } else if (result.state === 'open') {
         setConflict(undefined);
         const current = returned?.id === id && returned.draft ? returned.draft.detail : view;
         if (result.revision !== current?.revision) {
@@ -536,7 +711,8 @@ export function Decision({
         }
       }
     } catch {
-      if (live.current && request === reading.current) setProblem('Lecture impossible. Ton brouillon est conservé.');
+      if (live.current && request === reading.current)
+        setProblem('Lecture impossible. Ton brouillon est conservé.');
     } finally {
       if (request === reading.current) {
         running.current = false;
@@ -553,13 +729,12 @@ export function Decision({
   }, []);
   useLayoutEffect(() => {
     if (idle) {
-      // Ignore any private read started before the dialog took over.
+      // Ignore any private read started before another view took over.
       reading.current++;
       running.current = false;
       setBusy(false);
     }
     if (returned?.id !== id || (!returned.draft && !returned.conflict)) return;
-    // The dialog has seen a possibly newer revision, including its private images.
     const latest = returned.draft;
     if (latest) {
       setDraft(view?.revision === latest.detail.revision ? { ...latest, detail: view } : latest);
@@ -582,10 +757,15 @@ export function Decision({
   }, [step, conflict?.revision, receipt?.operation]);
 
   async function send() {
-    if (inline !== undefined) return;
+    const canSendInlineSingle =
+      inline !== undefined &&
+      draft &&
+      count === 1 &&
+      !reviewing &&
+      !(draft.previous && draft.checkedRevision !== draft.detail.revision);
     if (
       !draft ||
-      !reviewing ||
+      (!reviewing && !canSendInlineSingle) ||
       running.current ||
       scope.board.paused ||
       scope.disabled ||
@@ -619,7 +799,7 @@ export function Decision({
       if (!live.current) return;
       if (response.state === 'committed') {
         confirm(response);
-        refresh();
+        refresh?.();
       } else {
         forget(op);
         // Inactive conflicts omit these facts. Absence is not a new deadline or an empty queue.
@@ -627,9 +807,12 @@ export function Decision({
           response.waiting != null &&
           ((response.deadline ?? null) !== (draft.detail.deadline ?? null) ||
             JSON.stringify(response.waiting) !== JSON.stringify(draft.detail.waiting ?? []));
-        setRefused(changed ? 'Envoi non effectué. Le contexte a changé. Relis tes réponses.' : 'Envoi non effectué.');
+        setRefused(
+          changed ? 'Envoi non effectué. Le contexte a changé. Relis tes réponses.' : 'Envoi non effectué.',
+        );
         setConflict(response);
-        refresh();
+        onConflict?.(id);
+        refresh?.();
       }
     } catch (error) {
       if (!live.current) return;
@@ -643,12 +826,24 @@ export function Decision({
     }
   }
 
+  function advanceInline() {
+    if (!draft || !view) return;
+    const current = view.questions[draft.step];
+    if (!current || !ready(current, draft.answers[draft.step])) return;
+    if (count === 1) {
+      void send();
+    } else {
+      save({ ...draft, step: draft.step + 1 });
+    }
+  }
+
   const question = draft && view && !reviewing && (
     <Question
       key={view.questions[draft.step].id + view.questions[draft.step].seen + ':' + draft.step}
       desk={inline !== undefined}
       q={view.questions[draft.step]}
       answer={draft.answers[draft.step]}
+      onSubmitShortcut={inline !== undefined ? advanceInline : undefined}
       change={(a) => {
         setRefused('');
         const answers = draft.answers.slice();
@@ -660,106 +855,246 @@ export function Decision({
     />
   );
 
+  const retryButton = (problem || operation) && !scope.disabled && (
+    <Button variant="outline" disabled={busy} onClick={load}>
+      {operation ? 'Vérifier l’envoi' : 'Recharger'}
+    </Button>
+  );
+
   if (inline !== undefined) {
-    const changed = draft?.previous && draft.checkedRevision !== view?.revision;
+    const hasChanges = !!(draft?.previous && draft.checkedRevision !== view?.revision);
     const current =
-      draft && !reviewing && !conflict && !operation && !changed
+      draft && !reviewing && !conflict && !operation && !receipt && !hasChanges
         ? draft.detail.questions[draft.step]
         : undefined;
+    const sendDisabled = busy || scope.disabled || scope.board.paused || !!problem;
     return (
-      <div data-part="inline-decision" aria-busy={busy}>
-        <DecisionTiming deadline={current ? view?.deadline : undefined} at={scope.board.at} />
-        <QuestionHeading heading={inlineHeading} text={current?.text ?? inline} />
-        {draft && (problem || scope.disabled) && (
-          <StatusLabel as="p" tone="warning" role="status">
-            {problem || 'Hors connexion · Envoi suspendu'}
-          </StatusLabel>
+      <div
+        data-part="ask-decision"
+        aria-busy={busy}
+        className="rounded-xl border border-border bg-background p-4 shadow-[0_1px_2px_rgb(var(--shadow-color)/0.05)]"
+      >
+        <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+          <DecisionTiming deadline={current ? view?.deadline : context?.deadline} at={scope.board.at} />
+          {draft && !conflict && !receipt && !operation && count > 1 && (
+            <span className="text-xs font-medium text-muted-foreground tabular-nums">
+              {reviewing ? `Relecture · ${count} questions` : `Question ${draft.step + 1} sur ${count}`}
+            </span>
+          )}
+        </div>
+        {!receipt && !conflict && (
+          <QuestionHeading as="h2" heading={inlineHeading} text={current?.text ?? inline} compact />
         )}
-        {unsaved && (
-          <StatusLabel as="p" tone="warning">
-            Brouillon en mémoire uniquement. Garde cette fenêtre ouverte.
-          </StatusLabel>
-        )}
-        {refused && <StatusLabel as="p" tone="warning" role="status">{refused}</StatusLabel>}
-        {current && draft ? (
-          <>
-            <div data-part="decision-context" className="mb-5 grid gap-1 text-[0.9375rem]/5">
-              {waiting.length > 0 ? (
-                <p className="m-0 text-[0.9375rem]/5 text-muted-foreground">
-                  {new Intl.ListFormat('fr').format(waiting)}
-                  {waiting.length === 1 ? ' attend ton choix' : ' attendent ton choix'}
-                </p>
-              ) : !view?.cost && (
-                <p className="m-0 text-muted-foreground">
-                  {current.asker} demande ton avis. La suite du travail n’est pas précisée.
+        <div className="mt-2.5 grid gap-3">
+          {scope.disabled && view && !operation && (
+            <StatusLabel as="p" tone="warning" role="status">
+              Hors connexion · Envoi suspendu
+            </StatusLabel>
+          )}
+          {scope.board.paused && (
+            <StatusLabel as="p" tone="warning" role="status">
+              Fleet en pause · Envoi suspendu
+            </StatusLabel>
+          )}
+          {unsaved && !receipt && (
+            <StatusLabel as="p" tone="warning" role="status">
+              Brouillon en mémoire uniquement. Garde cette fenêtre ouverte.
+            </StatusLabel>
+          )}
+          {problem && (
+            <StatusLabel as="p" tone="warning" role="status">
+              {problem}
+            </StatusLabel>
+          )}
+          {refused && (
+            <StatusLabel as="p" tone="warning" role="status">
+              {refused}
+            </StatusLabel>
+          )}
+
+          {receipt ? (
+            <div className="grid gap-2.5">
+              <Confirmation receipt={receipt} headingLevel="h2" />
+              {previousProject && next?.project && next.project !== previousProject && (
+                <p className={note}>
+                  {next.project} passe en premier{' '}
+                  {!other
+                    ? 'selon l’ordre des demandes visibles.'
+                    : tied
+                      ? next.createdAt && other.createdAt && next.createdAt !== other.createdAt
+                        ? 'car sa demande est plus ancienne à priorité égale.'
+                        : 'selon l’ordre des demandes de même priorité.'
+                      : next.priorityReason === 'deadline'
+                        ? 'en raison de son échéance.'
+                        : next.priorityReason === 'blocked'
+                          ? 'pour débloquer un agent.'
+                          : 'car sa demande a une priorité supérieure.'}
                 </p>
               )}
-              {view?.cost && (
-                <p className="m-0 flex items-start gap-2 text-[0.9375rem]/5 font-semibold text-foreground">
-                  <CornerDownRight aria-hidden className="size-5 shrink-0" />
-                  <span>{view.cost}</span>
-                </p>
-              )}
+              <div className="flex flex-wrap items-center gap-2">
+                {next && (
+                  <Button variant="default" onClick={() => open(next.id!)}>
+                    Décision suivante
+                  </Button>
+                )}
+                {onDismiss && (
+                  <Button variant="outline" onClick={onDismiss}>
+                    Fermer
+                  </Button>
+                )}
+              </div>
             </div>
-            {question}
-            <div className="mt-4 flex flex-wrap items-center gap-3">
-              <Button
-                variant="default"
-                disabled={!ready(current, draft.answers[draft.step])}
-                onClick={() => {
-                  const step = draft.step + 1;
-                  save({ ...draft, step });
-                  if (step === count) open(id);
-                }}
-              >
-                {draft.step + 1 === count ? 'Relire' : 'Continuer'}
-              </Button>
-              {draft.step > 0 && (
-                <Button variant="ghost" onClick={() => save({ ...draft, step: draft.step - 1 })}>
+          ) : conflict ? (
+            <div className="grid gap-3">
+              <Conflict
+                headingLevel="h2"
+                view={conflict}
+                old={draft && { questions: draft.detail.questions, answers: draft.answers }}
+                open={(target) => (target === id ? void load() : open(target))}
+              />
+              <div className="flex flex-wrap items-center gap-2">
+                {retryButton}
+                {conflict.successor && (
+                  <Button variant="default" onClick={() => open(conflict.successor!)}>
+                    Ouvrir la version actuelle
+                  </Button>
+                )}
+                {onDismiss && (
+                  <Button variant="outline" onClick={onDismiss}>
+                    Fermer
+                  </Button>
+                )}
+              </div>
+            </div>
+          ) : scope.disabled && (operation || !view) ? (
+            <Offline sent={!!operation} draft={peek(scope, id, memory)} />
+          ) : operation ? (
+            <div className="flex flex-wrap items-center gap-3">
+              <p role="status" className={note}>
+                Vérification de l’envoi…
+              </p>
+              {retryButton}
+            </div>
+          ) : hasChanges && draft && view ? (
+            <div className="grid gap-3">
+              {changedBanner}
+              <Changes now={view.questions} old={draft.previous} />
+              <div className="flex flex-wrap items-center gap-2">
+                {retryButton}
+                <Button
+                  variant="default"
+                  onClick={() => save({ ...draft, checkedRevision: view.revision })}
+                >
+                  Vérifier et continuer
+                </Button>
+              </div>
+            </div>
+          ) : reviewing && draft && view ? (
+            <div className="grid gap-3">
+              <h2 className={title}>Relis tes réponses</h2>
+              {view.questions.map((q, i) => (
+                <section key={q.id} className={card}>
+                  <h3 className="m-0 text-sm/5 font-medium whitespace-pre-wrap">{q.text}</h3>
+                  <Response q={q} answer={draft.answers[i]} />
+                  <div className="mt-1">
+                    <Button
+                      variant="outline"
+                      className="h-7 px-2.5 text-xs"
+                      aria-label={'Modifier la réponse ' + (i + 1)}
+                      onClick={() => save({ ...draft, step: i })}
+                    >
+                      Modifier
+                    </Button>
+                  </div>
+                </section>
+              ))}
+              <div className="flex flex-wrap items-center gap-2 pt-1">
+                {retryButton}
+                <Button
+                  variant="default"
+                  aria-disabled={sendDisabled}
+                  onClick={firstClick(() => void send())}
+                >
+                  {count === 1 ? 'Envoyer la réponse' : 'Envoyer les ' + count + ' réponses'}
+                </Button>
+                <Button variant="ghost" onClick={() => save({ ...draft, step: Math.max(0, count - 1) })}>
                   Retour
                 </Button>
+              </div>
+            </div>
+          ) : current && draft ? (
+            <>
+              <div data-part="decision-context" className="grid gap-1 text-[0.875rem]/5">
+                {waiting.length > 0 ? (
+                  <p className="m-0 text-[0.875rem]/5 text-muted-foreground">
+                    {new Intl.ListFormat('fr').format(waiting)}
+                    {waiting.length === 1 ? ' attend ton choix' : ' attendent ton choix'}
+                  </p>
+                ) : (
+                  !view?.cost && (
+                    <p className="m-0 text-muted-foreground">
+                      {current.project ? `${current.project} · ` : ''}
+                      {current.asker} demande ton choix.
+                    </p>
+                  )
+                )}
+                {view?.cost && (
+                  <p className="m-0 flex items-start gap-2 text-[0.875rem]/5 font-medium text-foreground">
+                    <CornerDownRight aria-hidden className="mt-0.5 size-4 shrink-0" />
+                    <span>{view.cost}</span>
+                  </p>
+                )}
+              </div>
+              {draft.previous && (
+                <Disclosure summary="Voir les changements">
+                  <Changes now={view!.questions} old={draft.previous} />
+                </Disclosure>
               )}
-              <span className="text-[0.8125rem] text-muted-foreground">
-                Question {draft.step + 1} sur {count}
-              </span>
+              {question}
+              <div className="mt-1 flex flex-wrap items-center gap-2.5">
+                {retryButton}
+                {count === 1 ? (
+                  <Button
+                    variant="default"
+                    disabled={!ready(current, draft.answers[draft.step])}
+                    aria-disabled={sendDisabled || !ready(current, draft.answers[draft.step])}
+                    onClick={firstClick(() => void send())}
+                  >
+                    Envoyer la réponse
+                  </Button>
+                ) : (
+                  <Button
+                    variant="default"
+                    disabled={!ready(current, draft.answers[draft.step])}
+                    onClick={() => save({ ...draft, step: draft.step + 1 })}
+                  >
+                    {draft.step + 1 === count ? 'Relire' : 'Continuer'}
+                  </Button>
+                )}
+                {draft.step > 0 && (
+                  <Button variant="ghost" onClick={() => save({ ...draft, step: draft.step - 1 })}>
+                    Retour
+                  </Button>
+                )}
+                {current.options.length > 0 && (
+                  <span className="ml-auto hidden items-center gap-1.5 text-xs text-muted-foreground sm:inline-flex">
+                    <Kbd aria-hidden>1–{current.options.length + (current.mode === 'single' ? 1 : 0)}</Kbd>
+                    <span>choisir</span>
+                    <Kbd aria-hidden>Entrée</Kbd>
+                    <span>valider</span>
+                  </span>
+                )}
+              </div>
+            </>
+          ) : (
+            <div className="flex flex-wrap items-center gap-3">
+              <p role="status" className={note}>
+                {problem || (busy ? 'Lecture en cours…' : 'Décision en attente de chargement.')}
+              </p>
+              {retryButton}
             </div>
-          </>
-        ) : draft && !operation && (reviewing || changed || conflict) ? (
-          <div className="grid gap-3">
-            <p role="status">
-              {conflict || changed
-                ? 'La question a changé. Vérifie la nouvelle version.'
-                : 'Brouillon à relire'}
-            </p>
-            {conflict || changed ? (
-              <Changes
-                now={conflict?.questions ?? draft.detail.questions}
-                old={draft.previous ?? { questions: draft.detail.questions, answers: draft.answers }}
-              />
-            ) : (
-              draft.detail.questions.map((q, i) => (
-                <section key={q.id} className="grid gap-1 border-b border-border pb-3">
-                  <h3 className="text-sm font-semibold">{q.text}</h3>
-                  <Response q={q} answer={draft.answers[i]} />
-                </section>
-              ))
-            )}
-            <div>
-              <Button variant="default" onClick={() => open(id)}>
-                {conflict || changed ? 'Vérifier la version' : 'Reprendre la relecture'}
-              </Button>
-            </div>
-          </div>
-        ) : (
-          <p role="status">
-            {problem ||
-              (busy
-                ? 'Lecture en cours…'
-                : reviewing
-                  ? 'Brouillon à relire'
-                  : 'Ouvre la décision pour vérifier sa version.')}
-          </p>
-        )}
+          )}
+        </div>
       </div>
     );
   }
@@ -807,11 +1142,6 @@ export function Decision({
             </Button>
           </>
         ));
-  const retry = (problem || operation) && !scope.disabled && (
-    <Button variant="outline" disabled={busy} onClick={load}>
-      {operation ? 'Vérifier l’envoi' : 'Recharger'}
-    </Button>
-  );
 
   return (
     <Dialog
@@ -836,9 +1166,9 @@ export function Decision({
         </strong>
       }
       footer={
-        (primary || retry) && (
+        (primary || retryButton) && (
           <>
-            {retry}
+            {retryButton}
             {primary}
           </>
         )
@@ -883,14 +1213,17 @@ export function Decision({
             {previousProject && next?.project && next.project !== previousProject && (
               <p>
                 {next.project} passe en premier{' '}
-                {!other ? 'selon l’ordre des demandes visibles.' :
-                  tied ? (next.createdAt && other.createdAt && next.createdAt !== other.createdAt
-                    ? 'car sa demande est plus ancienne à priorité égale.' : 'selon l’ordre des demandes de même priorité.') :
-                  next.priorityReason === 'deadline'
-                  ? 'en raison de son échéance.'
-                  : next.priorityReason === 'blocked'
-                    ? 'pour débloquer un agent.'
-                    : 'car sa demande a une priorité supérieure.'}
+                {!other
+                  ? 'selon l’ordre des demandes visibles.'
+                  : tied
+                    ? next.createdAt && other.createdAt && next.createdAt !== other.createdAt
+                      ? 'car sa demande est plus ancienne à priorité égale.'
+                      : 'selon l’ordre des demandes de même priorité.'
+                    : next.priorityReason === 'deadline'
+                      ? 'en raison de son échéance.'
+                      : next.priorityReason === 'blocked'
+                        ? 'pour débloquer un agent.'
+                        : 'car sa demande a une priorité supérieure.'}
               </p>
             )}
           </>
@@ -908,7 +1241,7 @@ export function Decision({
           <>
             {draft.previous && (
               <>
-                {changed}
+                {changedBanner}
                 <Disclosure summary="Voir les changements">
                   <Changes now={view.questions} old={draft.previous} />
                 </Disclosure>

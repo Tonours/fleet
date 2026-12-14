@@ -19,7 +19,20 @@ impl Threads {
                 .held(&id, self.try_hand_over(&id, next.clone(), &project))
                 .await?;
             match done {
-                Ok(done) => return Ok(HandoverReply::Done(done)),
+                Ok(done) => {
+                    if matches!(by, Actor::Exchange(_)) {
+                        let _ = self.storage.record_autonomous(
+                            "thread",
+                            &id,
+                            "handover",
+                            Some(&id),
+                            Some(&project.slug),
+                            None,
+                            &format!("Relance autonome du thread {id}"),
+                        );
+                    }
+                    return Ok(HandoverReply::Done(done));
+                }
                 Err(wait) => wait,
             }
         };
@@ -422,6 +435,17 @@ impl Threads {
         match done {
             Ok(Ok(_)) => {
                 self.log(&format!("thread {id} handover {} applied", row.id));
+                if row.author_kind == "chief" {
+                    let _ = self.storage.record_autonomous(
+                        "thread",
+                        id,
+                        "handover",
+                        Some(id),
+                        Some(&project.slug),
+                        None,
+                        &format!("Relance autonome du thread {id}"),
+                    );
+                }
                 Ok(())
             }
             Ok(Err(wait)) => {

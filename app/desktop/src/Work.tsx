@@ -1,5 +1,6 @@
 import { missionDisplay, missionTitle, PullTitle, statusText } from './Titles';
 import { PersonalDetail } from './PersonalDetail';
+import type { ChatReference } from './Conversation';
 import {
   ArrowUpRight,
   ChevronDown,
@@ -807,6 +808,7 @@ type PersonalProps = Scope & {
   /** Open the request of a pull request, whatever GitHub says. */
   consult?: ReviewResult;
   discuss?: Discuss;
+  talkAbout?: (ref: ChatReference) => void;
 };
 export function Personal({
   active,
@@ -817,6 +819,7 @@ export function Personal({
   inspect,
   consult,
   discuss,
+  talkAbout,
   ...scope
 }: PersonalProps) {
   const { board } = scope;
@@ -1018,6 +1021,7 @@ export function Personal({
             active={active}
             inspect={missing ? undefined : inspect}
             discuss={discuss}
+            talkAbout={talkAbout}
           />
         ) : (
           prs && <p className="p-6">Aucune PR dans cette sélection.</p>
@@ -1058,11 +1062,26 @@ export function Personal({
                 }
               >
                 <p>Révision {pr.head ?? 'inconnue'}</p>
-                {inspect && (
-                  <Button variant="outline" onClick={() => inspect({ repo: pr.repo, number: pr.number })}>
-                    Voir le résultat
-                  </Button>
-                )}
+                <div className="flex flex-wrap gap-2">
+                  {inspect && (
+                    <Button variant="outline" onClick={() => inspect({ repo: pr.repo, number: pr.number })}>
+                      Voir le résultat
+                    </Button>
+                  )}
+                  {talkAbout && (
+                    <Button
+                      variant="outline"
+                      onClick={() =>
+                        talkAbout({
+                          label: `PR #${pr.number} · ${pr.repo}`,
+                          canonical: `pr:${pr.repo}#${pr.number}`,
+                        })
+                      }
+                    >
+                      En parler à Fleet
+                    </Button>
+                  )}
+                </div>
               </Disclosure>
             ))}
           </section>

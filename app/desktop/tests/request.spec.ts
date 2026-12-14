@@ -225,10 +225,18 @@ test('T18 · links of the result are copied, never printed', { tag: '@flow' }, a
 });
 
 test('a follow-up outside the dialog still names its PR', { tag: '@flow' }, async ({ page }) => {
-  const { chat } = await open(page, undefined, true, true);
+  let tick = 0;
+  const { chat, refresh } = await open(
+    page,
+    (b) => {
+      b.at = new Date(Date.parse(b.at) + 1000 * ++tick).toISOString();
+    },
+    true,
+    true,
+  );
   chat.proofs.request('delivered');
   chat.proofs.follow('inspect');
-  await page.keyboard.press('2');
+  await refresh();
   await page.getByText('Ce que je suis pour toi').click();
   const watch = page.locator('[data-part=followup]');
   await expect(watch).toContainText('atelier/portail #42');

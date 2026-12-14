@@ -142,10 +142,12 @@ export function QuestionHeading({
   text,
   heading,
   compact = false,
+  as: Tag = 'h1',
 }: {
   text: string;
   heading?: Ref<HTMLHeadingElement>;
   compact?: boolean;
+  as?: 'h1' | 'h2';
 }) {
   const notice = watchdog(text);
   const full = text.trim();
@@ -160,7 +162,7 @@ export function QuestionHeading({
   const body = notice?.body ?? (long ? context.trim() : '');
   return (
     <>
-      <h1
+      <Tag
         ref={heading}
         tabIndex={heading ? -1 : undefined}
         className={
@@ -170,7 +172,7 @@ export function QuestionHeading({
         }
       >
         {title}
-      </h1>
+      </Tag>
       {body && (
         <p className="mb-3 max-w-[65ch] text-[0.9375rem]/6 whitespace-pre-wrap text-foreground">{body}</p>
       )}

@@ -1,6 +1,6 @@
 import { Reply } from './Markdown';
 import { missionTitle } from './Titles';
-import { ArrowUp, MessageCircle } from 'lucide-react';
+import { ArrowUp, Brain, Check, CircleAlert, Loader2, MessageCircle, Terminal, X } from 'lucide-react';
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { Disclosure } from '#components/disclosure';
 import { StatusLabel } from '#components/status-label';
@@ -15,6 +15,7 @@ import {
   exchange,
   operationId,
   type Change,
+  type LiveStep,
   type Message,
   type Page,
   type Subject,
@@ -24,13 +25,16 @@ import { dateLabel, momentLabel } from './board';
 import { linearTicket } from './planning';
 import type { Scope } from './desktop';
 import { Followup } from './Followup';
+
+export type ChatReference = { label: string; canonical: string };
+
 type Props = {
   inspect?: import('./proofs').ReviewResult;
   consult?: import('./proofs').ReviewResult;
   clearDecisions: () => void;
   scope: Scope;
   subject?: Subject;
-  /** Sending is the main action of the space while the missions panel stays closed. */
+  /** Sending is the main filled CTA only when no actionable decision is pinned above it (ADR 0046). */
   main: boolean;
   open: (topic?: Subject) => void;
   /** The palette led here: show a pending message without checking it, until a person asks. */
@@ -40,9 +44,84 @@ type Props = {
   around: (listed: string[]) => ReactNode;
   /** Import a Linear ticket as a mission. The message stays where it is. */
   take?: (ticket: string) => void;
+  /** Optional PR / review / escalation reference attached from another surface. */
+  reference?: ChatReference | null;
+  onClearReference?: () => void;
+  /** Unified Chief-of-Staff home mode: hides legacy mission history noise. */
+  chiefHome?: boolean;
 };
 
 const said = 'm-0 text-[0.9375rem]/[1.65] whitespace-pre-wrap text-foreground';
+
+/** T3 Code–style live thinking & tool execution steps timeline. */
+function TurnSteps({ steps, active }: { steps: LiveStep[]; active: boolean }) {
+  if (!steps.length) return null;
+  const rows = (
+    <div data-part="turn-steps" className="space-y-1.5 py-1">
+      {steps.map((step) => {
+        const isThinking = step.kind === 'thinking';
+        const isRunning = step.status === 'running';
+        const isError = step.status === 'error';
+        return (
+          <div
+            key={step.id}
+            data-step-kind={step.kind}
+            data-step-status={step.status}
+            className="rounded-lg border border-border/80 bg-surface-subtle/60 px-3 py-2 text-xs"
+          >
+            <div className="flex items-center gap-2 text-muted-foreground">
+              {isRunning ? (
+                <Loader2 aria-hidden className="size-3.5 shrink-0 animate-spin text-foreground" />
+              ) : isError ? (
+                <CircleAlert aria-hidden className="size-3.5 shrink-0 text-destructive" />
+              ) : isThinking ? (
+                <Brain aria-hidden className="size-3.5 shrink-0" />
+              ) : (
+                <Check aria-hidden className="size-3.5 shrink-0 text-success" />
+              )}
+              {!isThinking && !isRunning && <Terminal aria-hidden className="size-3 shrink-0 opacity-70" />}
+              <span
+                className={cn(
+                  'min-w-0 truncate',
+                  isThinking ? 'font-medium text-foreground' : 'font-mono text-[0.75rem] text-foreground',
+                )}
+              >
+                {isThinking && isRunning ? 'Réflexion en cours…' : step.title}
+              </span>
+            </div>
+            {step.detail && (
+              <p
+                className={cn(
+                  'mt-1.5 mb-0 max-h-40 overflow-y-auto whitespace-pre-wrap wrap-anywhere text-[0.75rem]/5 text-muted-foreground',
+                  !isThinking && 'font-mono text-[0.6875rem]/4',
+                )}
+              >
+                {step.detail}
+              </p>
+            )}
+          </div>
+        );
+      })}
+    </div>
+  );
+  if (active) return <div className="mb-3">{rows}</div>;
+  const tools = steps.filter((s) => s.kind === 'tool').length;
+  const thoughts = steps.filter((s) => s.kind === 'thinking').length;
+  const parts = [
+    thoughts > 0 && `${thoughts} réflexion${thoughts > 1 ? 's' : ''}`,
+    tools > 0 && `${tools} action${tools > 1 ? 's' : ''}`,
+  ].filter(Boolean);
+  return (
+    <div className="mb-2.5">
+      <Disclosure
+        className="border-0 py-0 text-xs text-muted-foreground"
+        summary={`Étapes · ${parts.join(' · ') || `${steps.length}`}`}
+      >
+        {rows}
+      </Disclosure>
+    </div>
+  );
+}
 
 function WatchLine({
   item,
@@ -281,6 +360,9 @@ export function Conversation({
   settle,
   around,
   take,
+  reference,
+  onClearReference,
+  chiefHome,
 }: Props) {
   const epoch = scope.board.desktop.feed.cursor.epoch;
   const prefix = cachePrefix(scope);
@@ -296,6 +378,10 @@ export function Conversation({
   const [feedback, setFeedback] = useState('');
   const [notRecorded, setNotRecorded] = useState(false);
   const transcript = useRef<HTMLDivElement>(null);
+  const composerInput = useRef<HTMLTextAreaElement>(null);
+  useEffect(() => {
+    if (reference) composerInput.current?.focus({ preventScroll: true });
+  }, [reference]);
   const scroller = () => transcript.current?.closest('main') ?? undefined;
   const [storageIssue, setStorageIssue] = useState(false);
   const alive = useRef(true);
@@ -377,9 +463,9 @@ export function Conversation({
       const el = scroller();
       const next = data.turns.at(-1);
       if (next?.seq !== last?.seq || next?.state !== last?.state) {
-        const end = !!el && el.scrollHeight - el.scrollTop - el.clientHeight < 16;
+        const end = !!el && el.scrollHeight - el.scrollTop - el.clientHeight < 48;
         justSent.current = sent.current;
-        follow.current = page ? sent.current || end : main;
+        follow.current = page?.turns.length ? sent.current || end : main;
         sent.current = false;
         const view = el?.getBoundingClientRect().top ?? 0;
         const top = [...(transcript.current?.children ?? [])].find(
@@ -421,7 +507,11 @@ export function Conversation({
         throw 'invalid';
       if (localStorage.getItem(key + ':pending') !== pending) return;
       localStorage.removeItem(key + ':pending');
-      if (localStorage.getItem(key + ':draft') === request.message) save('');
+      const savedDraft = localStorage.getItem(key + ':draft');
+      if (savedDraft && (savedDraft === request.message || request.message.endsWith('\n\n' + savedDraft))) {
+        save('');
+        onClearReference?.();
+      }
       setUncertain(false);
     }
     loading.current = true;
@@ -443,6 +533,16 @@ export function Conversation({
     if (!loading.current && !scope.disabled && !busy) reload((n) => n + 1);
   }, [scope.board.at]);
 
+  const isPending = page?.turns.at(-1)?.state === 'pending';
+  // Stream live thinking/tool steps and partial text while a turn is running.
+  useEffect(() => {
+    if (!isPending || scope.disabled || busy || paused) return;
+    const timer = window.setInterval(() => {
+      if (!loading.current) reload((n) => n + 1);
+    }, 350);
+    return () => window.clearInterval(timer);
+  }, [isPending, scope.disabled, busy, paused]);
+
   async function send() {
     if (
       !page ||
@@ -455,7 +555,8 @@ export function Conversation({
       page.turns.at(-1)?.state === 'pending'
     )
       return;
-    if (new TextEncoder().encode(draft).length > 8192) {
+    const body = reference ? `Réf : ${reference.canonical}\n\n${draft}` : draft;
+    if (new TextEncoder().encode(body).length > 8192) {
       setFeedback('Message trop long. Limite de 8 Kio.');
       return;
     }
@@ -465,7 +566,7 @@ export function Conversation({
       epoch,
       operation: operationId(),
       conversation: page.id,
-      message: draft,
+      message: body,
       previous: page.turns.at(-1)?.seq ?? 0,
     };
     const key = prefix + page.id;
@@ -491,9 +592,11 @@ export function Conversation({
       if (!alive.current) return;
       if (localStorage.getItem(key + ':pending') === JSON.stringify(message)) {
         localStorage.removeItem(key + ':pending');
-        if (localStorage.getItem(key + ':draft') === message.message) save('');
+        if (localStorage.getItem(key + ':draft') === draft) save('');
         else setDraft(localStorage.getItem(key + ':draft') ?? '');
+        onClearReference?.();
       }
+      reload((n) => n + 1);
     } catch (reason) {
       sent.current = false;
       if (reason === 'rejected' || reason === 'refused') {
@@ -578,15 +681,17 @@ export function Conversation({
               Conversation du coordinateur
             </Button>
           )}
-          <Tracking
-            inspect={inspect}
-            consult={consult}
-            page={page}
-            at={scope.board.at}
-            disabled={disabled}
-            change={change}
-          />
-          {!subject && (
+          {(!chiefHome || page.watches.length > 0 || (page.reviews?.length ?? 0) > 0) && (
+            <Tracking
+              inspect={inspect}
+              consult={consult}
+              page={page}
+              at={scope.board.at}
+              disabled={disabled}
+              change={change}
+            />
+          )}
+          {!subject && !chiefHome && (
             <Disclosure className="border-0" summary="Historique des missions">
               {!page.index.length && <p>Aucune conversation de mission.</p>}
               {page.index.map((item) => (
@@ -682,14 +787,35 @@ export function Conversation({
                     )}
                   </h3>
                   {t.state === 'answered' ? (
-                    <Reply body={t.reply ?? ''} />
+                    <>
+                      {t.steps && t.steps.length > 0 && <TurnSteps steps={t.steps} active={false} />}
+                      <Reply body={t.reply ?? ''} />
+                    </>
+                  ) : t.state === 'pending' ? (
+                    <>
+                      {t.live?.steps && t.live.steps.length > 0 && (
+                        <TurnSteps steps={t.live.steps} active />
+                      )}
+                      {t.live?.text ? (
+                        <Reply body={t.live.text} />
+                      ) : (
+                        <p className={cn(said, 'mt-1.5 flex items-center gap-2 text-muted-foreground')}>
+                          <Loader2 aria-hidden className="size-3.5 animate-spin" />
+                          <span>
+                            {t.live?.steps?.length
+                              ? 'Fleet exécute…'
+                              : scope.board.desktop.chiefActions
+                                ? 'Fleet examine la situation…'
+                                : 'Je regarde…'}
+                          </span>
+                        </p>
+                      )}
+                    </>
                   ) : (
                     <p className={cn(said, 'mt-1.5 text-muted-foreground')}>
-                      {t.state === 'pending'
-                        ? 'Je regarde…'
-                        : t.state === 'interrupted'
-                          ? 'Réponse interrompue au redémarrage.'
-                          : 'Fleet n’a pas pu répondre.'}
+                      {t.state === 'interrupted'
+                        ? 'Réponse interrompue au redémarrage.'
+                        : 'Fleet n’a pas pu répondre.'}
                     </p>
                   )}
                 </div>
@@ -718,11 +844,36 @@ export function Conversation({
                   void send();
                 }}
               >
+                {reference && (
+                  <div
+                    data-part="reference-chip"
+                    className="mb-2 inline-flex max-w-full items-center gap-1.5 rounded-md border border-border bg-surface-subtle px-2.5 py-1 text-xs text-foreground"
+                  >
+                    <span className="truncate font-medium">Réf · {reference.label}</span>
+                    {onClearReference && (
+                      <button
+                        type="button"
+                        aria-label="Retirer la référence"
+                        onClick={onClearReference}
+                        className="inline-flex size-4 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-secondary hover:text-foreground"
+                      >
+                        <X aria-hidden className="size-3" />
+                      </button>
+                    )}
+                  </div>
+                )}
                 <textarea
+                  ref={composerInput}
                   className="block max-h-[30vh] min-h-11 w-full resize-y border-0 bg-transparent p-0 text-[0.9375rem]/6 text-foreground outline-none placeholder:text-muted-foreground placeholder:opacity-100"
                   aria-label="Message à Fleet"
                   aria-keyshortcuts="Enter Control+Enter Meta+Enter"
-                  placeholder={subject ? 'Parler de cette mission…' : 'Écrire à Fleet…'}
+                  placeholder={
+                    reference
+                      ? `Demander à Fleet à propos de ${reference.label}…`
+                      : subject
+                        ? 'Parler de cette mission…'
+                        : 'Parler au Chief of Staff…'
+                  }
                   rows={2}
                   readOnly={busy || uncertain}
                   value={draft}
@@ -739,8 +890,13 @@ export function Conversation({
                     <MessageCircle aria-hidden className="size-3.5 shrink-0" />
                     <span>
                       {page.available
-                        ? (subject ? missionTitle(subject.label) : 'Conversation générale') +
-                          ' · Maj+Entrée pour une ligne'
+                        ? (chiefHome
+                            ? scope.board.desktop.chiefActions
+                              ? 'Chief of Staff · actions techniques actives'
+                              : 'Chief of Staff · conseil'
+                            : subject
+                              ? missionTitle(subject.label)
+                              : 'Conversation générale') + ' · Maj+Entrée pour une ligne'
                         : 'Dialogue indisponible · Configure un profil Claude ou Pi pour le coordinateur.'}
                     </span>
                   </small>

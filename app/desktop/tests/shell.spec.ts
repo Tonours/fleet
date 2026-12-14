@@ -11,13 +11,11 @@ const zoom = (page: Page, px: number) => page.addStyleTag({ content: `:root {fon
 
 test('each space shows its key and names the scroller', { tag: '@flow' }, async ({ page }) => {
   await open(page);
-  await expect(nav(page).locator('kbd')).toHaveText(['1', '2', '3', 'P', '4']);
+  await expect(nav(page).locator('kbd')).toHaveText(['1', 'P', '2']);
   for (const [name, key] of [
-    ['Avec Fleet', '2'],
-    ['Flotte', '3'],
     ['Mes PR', 'P'],
-    ['Reviews', '4'],
-    ['Fil', '1'],
+    ['Reviews', '2'],
+    ['Fleet', '1'],
   ]) {
     const tab = nav(page).getByRole('button', { name, exact: true });
     await expect(tab).toHaveAttribute('aria-keyshortcuts', key);
@@ -25,18 +23,21 @@ test('each space shows its key and names the scroller', { tag: '@flow' }, async 
     await expect(tab).toHaveAttribute('aria-current', 'page');
     await expect(page.getByRole('main', { name: 'Fleet · ' + name })).toBeVisible();
   }
+  // Legacy alias `4` still opens Reviews.
+  await page.keyboard.press('4');
+  await expect(nav(page).getByRole('button', { name: 'Reviews', exact: true })).toHaveAttribute('aria-current', 'page');
   await expect(nav(page).locator('[data-part=rule] + button')).toHaveAccessibleName('Reviews');
 });
 
-test('a waiting decision marks Fil from the other spaces', { tag: '@flow' }, async ({ page }) => {
+test('a waiting decision marks Fleet from the other spaces', { tag: '@flow' }, async ({ page }) => {
   let waiting = true;
   const { refresh } = await open(page, (board) => {
     if (!waiting) board.needsYou.questions.items = [];
   });
-  const tab = nav(page).getByRole('button', { name: 'Fil', exact: true });
+  const tab = nav(page).getByRole('button', { name: 'Fleet', exact: true });
   const dot = nav(page).locator('[data-part=dot]');
   await expect(dot).toHaveCount(0);
-  await page.keyboard.press('3');
+  await page.keyboard.press('p');
   await expect(dot).toBeVisible();
   await expect(tab).toHaveAccessibleDescription('Décisions en attente');
   waiting = false;
@@ -50,14 +51,13 @@ test('help lists every shortcut that works', { tag: '@flow' }, async ({ page }) 
   await page.keyboard.press('?');
   const help = page.getByRole('dialog', { name: 'Raccourcis' });
   await expect(help.locator('kbd')).toHaveText([
-    ...['1', '2', '3', '4', 'P'],
-    ...['J', 'K', 'Entrée', 'Échap', 'H'],
-    ...['/', 'Entrée', 'Maj Entrée', 'Ctrl/⌘ K', '?'],
+    ...['1', 'P', '2'],
+    ...['1–9', '↑', '↓', 'Entrée', 'Échap'],
+    ...['Entrée', 'Maj Entrée', 'Ctrl/⌘ K', 'H', '?'],
     ...['Ctrl/⌘ +', 'Ctrl/⌘ -', 'Ctrl/⌘ 0'],
   ]);
   await help.getByRole('button', { name: 'Fermer' }).click();
-  await page.keyboard.press('2');
-  await expect(page.getByRole('region', { name: 'Avec Fleet' }).getByText('Entrée', { exact: true })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Fleet' }).getByText('Entrée', { exact: true })).toBeVisible();
 });
 
 test('G9 · help reads the keys first and shows them last', { tag: '@flow' }, async ({ page }) => {
@@ -71,14 +71,13 @@ test('G9 · help reads the keys first and shows them last', { tag: '@flow' }, as
       return {
         order: [dt.tagName, dd.tagName],
         keys: dt.querySelectorAll('kbd').length > 0 && !dd.querySelector('kbd'),
-        // The eye finds the action on the left, the keys on the right.
         shown: action.left < keys.left,
       };
     }),
   );
-  expect(pairs).toHaveLength(17);
+  expect(pairs).toHaveLength(15);
   for (const pair of pairs) expect(pair).toEqual({ order: ['DT', 'DD'], keys: true, shown: true });
-  await expect(help.locator('dd')).toContainText(['Fil', 'Avec Fleet', 'Flotte', 'Reviews', 'Mes PR']);
+  await expect(help.locator('dd')).toContainText(['Fleet', 'Mes PR', 'Reviews']);
   const columns = () =>
     help
       .locator('section')
@@ -91,7 +90,7 @@ test('G9 · help reads the keys first and shows them last', { tag: '@flow' }, as
 test('the header keeps two lines with large text', { tag: '@flow' }, async ({ page }) => {
   await page.setViewportSize({ width: 420, height: 720 });
   await open(page);
-  await page.keyboard.press('3'); // the waiting mark is on screen
+  await page.keyboard.press('p');
   await zoom(page, 24);
   const lines = await page.locator('header').evaluate(
     (el) =>
@@ -117,27 +116,25 @@ test('the header keeps two lines with large text', { tag: '@flow' }, async ({ pa
   }
 });
 
-// --- The active tab has a neutral surface on wide screens ---------------------------------
-
 /** Edges of the header, its tabs, the waiting mark and the smallest target, in pixels. */
 const header = (page: Page) =>
   page.evaluate(() => {
     const head = document.querySelector('header')!;
     const tabs = [...head.querySelectorAll('nav button')];
     const active = head.querySelector('nav [aria-current=page]')!;
-    const fil = tabs[0];
+    const first = tabs[0];
     const dot = head.querySelector('[data-part=dot]')!.getBoundingClientRect();
     const range = document.createRange();
-    const texts = document.createTreeWalker(fil, NodeFilter.SHOW_TEXT);
+    const texts = document.createTreeWalker(first, NodeFilter.SHOW_TEXT);
     range.selectNodeContents(texts.nextNode()!);
-    const key = fil.querySelector('kbd')!.getBoundingClientRect();
+    const key = first.querySelector('kbd')!.getBoundingClientRect();
     const rule = head.getBoundingClientRect().bottom - parseFloat(getComputedStyle(head).borderBottomWidth);
     const sizes = [...head.querySelectorAll('button, select')].map((el) => el.getBoundingClientRect());
     return {
       rows: new Set(tabs.map((el) => Math.round(el.getBoundingClientRect().top))).size,
       mark: getComputedStyle(active).boxShadow,
       activeFill: getComputedStyle(active).backgroundColor,
-      inactiveFill: getComputedStyle(fil).backgroundColor,
+      inactiveFill: getComputedStyle(first).backgroundColor,
       toRule: Math.abs(rule - active.getBoundingClientRect().bottom),
       toWord: dot.left - range.getBoundingClientRect().right,
       toKey: key.width ? key.left - dot.right : null,
@@ -151,7 +148,7 @@ test(
   { tag: '@flow' },
   async ({ page }) => {
     await open(page);
-    await page.keyboard.press('3');
+    await page.keyboard.press('p');
     await expect(nav(page).locator('[data-part=dot]')).toBeVisible();
     for (const width of [360, 420, 900, 1440]) {
       await page.setViewportSize({ width, height: 720 });
@@ -162,12 +159,11 @@ test(
         expect(at.activeFill).not.toBe(at.inactiveFill);
         expect(at.mark).toBe('none');
         expect(at.toRule).toBe(13);
-        await expect(nav(page).locator('button > svg:visible')).toHaveCount(5);
+        await expect(nav(page).locator('button > svg:visible')).toHaveCount(3);
       } else {
         expect.soft(at.mark, width + ' px').toContain('-2px');
         expect.soft(at.toRule, width + ' px').toBeLessThanOrEqual(1);
       }
-      // Beside the word: neither over it nor away from it.
       expect.soft(at.toWord, width + ' px').toBeGreaterThanOrEqual(-1);
       expect.soft(at.toWord, width + ' px').toBeLessThanOrEqual(2);
       expect.soft(at.toKey !== null, width + ' px').toBe(width >= 900);
@@ -207,7 +203,7 @@ test('G4 · the column shows its focus to the keyboard only', { tag: '@flow' }, 
         ink: outlineColor === getComputedStyle(document.body).color,
       };
     });
-  await page.keyboard.press('3');
+  await page.keyboard.press('p');
   await expect(main).toBeFocused();
   expect(await outline()).toEqual({ visible: true, style: 'solid', drawn: true, ink: true });
   await nav(page).getByRole('button', { name: 'Reviews', exact: true }).click();
@@ -215,19 +211,8 @@ test('G4 · the column shows its focus to the keyboard only', { tag: '@flow' }, 
   expect(await outline()).toMatchObject({ visible: false, style: 'none' });
 });
 
-test('the status line shares both edges of the column on compact screens and anchors at the bottom on desktop', { tag: '@flow' }, async ({ page }) => {
+test('the status bar anchors at the bottom on desktop', { tag: '@flow' }, async ({ page }) => {
   await open(page);
-  for (const width of [360, 900]) {
-    await page.setViewportSize({ width, height: 720 });
-    const gaps = await page.evaluate(() => {
-      const box = (q: string) => document.querySelector(q)!.getBoundingClientRect();
-      return [
-        box('[role=status]').left - box('[data-seq] summary').left,
-        box('[data-part=status] time').right - box('[data-seq] time').right,
-      ];
-    });
-    for (const gap of gaps) expect(Math.abs(gap), width + ' px').toBeLessThanOrEqual(1);
-  }
   await page.setViewportSize({ width: 1440, height: 720 });
   const bar = await page.evaluate(() => {
     const status = document.querySelector('[data-part=status]')!;
@@ -241,7 +226,7 @@ test('the status line shares both edges of the column on compact screens and anc
   expect(bar).toEqual({ order: '1', belowMain: true, fullWidth: true });
 });
 
-test('an empty screen says what happens and what to do next', { tag: '@flow' }, async ({ page }) => {
+test('an empty read-only screen says what happens and recovers from offline', { tag: '@flow' }, async ({ page }) => {
   let bare = false;
   const { state, refresh, options } = await open(page, (board) => {
     if (!bare) return;
@@ -261,9 +246,8 @@ test('an empty screen says what happens and what to do next', { tag: '@flow' }, 
   state.offline = false;
   bare = true;
   await page.getByRole('button', { name: 'Réessayer' }).click();
-  await expect(title).toHaveText('Aucune décision en attente');
-  await page.getByRole('button', { name: 'Confier une mission dans Avec Fleet' }).click();
-  await expect(page.getByRole('main', { name: 'Fleet · Avec Fleet' })).toBeVisible();
+  await expect(title).toHaveText('Fleet');
+  await expect(page.getByText('Aucune décision en attente.')).toBeVisible();
   expect(options.refuse).toBe(false);
 });
 
@@ -278,7 +262,7 @@ test('the first connection names its source', { tag: '@flow' }, async ({ page })
 test('G12 · the header leaves most of a small window to the column', { tag: '@flow' }, async ({ page }) => {
   await page.setViewportSize({ width: 420, height: 720 });
   await open(page);
-  await page.keyboard.press('3');
+  await page.keyboard.press('p');
   await zoom(page, 32);
   const at = await header(page);
   expect(at.height).toBeLessThanOrEqual(313);

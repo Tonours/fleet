@@ -6,7 +6,7 @@ import type { Reading } from '../src/desktop';
 
 type Rpc = (name: string, query: Query) => unknown;
 
-export const talk = (page: Page) => page.getByRole('region', { name: 'Avec Fleet' });
+export const talk = (page: Page) => page.getByRole('region', { name: 'Fleet' });
 
 export function seedMessages(chat: ReturnType<typeof dialogue>, count: number) {
   for (let i = 0; i < count; i++)
@@ -70,8 +70,8 @@ export async function open(
     const hold = delayed.get(key);
     if (hold) return hold();
     if (demo.state.offline) return 'offline';
-    if (method === 'exchange' && privateApi && options.refuse) return 'refused';
-    if (method === 'exchange' && privateApi)
+    if (method === 'exchange' && (privateApi || decisions) && options.refuse) return 'refused';
+    if (method === 'exchange' && (privateApi || decisions))
       return chat.handle((query as { request: Parameters<typeof chat.handle>[0] }).request);
     if (method === 'reviews') return demo.reviews();
     if (method === 'feed' && options.legacy) return 'incompatible';
@@ -117,22 +117,19 @@ export async function open(
 }
 
 export async function draftChoices(page: Page) {
-  const dialog = page.getByRole('dialog', { name: 'Décision' });
-  await page
-    .locator('[data-part=priority]')
-    .getByRole('button', { name: /Répondre/ })
-    .click();
-  await expect(dialog.getByText('Exporter sans permission · 1/3')).toBeVisible();
-  await expect(dialog.getByRole('radio', { checked: true })).toHaveCount(0);
-  await expect(dialog.getByRole('button', { name: 'Continuer' })).toBeDisabled();
-  await dialog.getByText('Comparer les options').click();
-  await expect(dialog.getByText(/reste visible/)).toBeVisible();
-  await dialog.getByRole('radio', { name: /Griser/ }).check();
-  await dialog.getByRole('textbox').fill('Même présentation');
-  await dialog.getByRole('button', { name: 'Continuer' }).click();
-  await dialog.getByRole('textbox').fill('Infobulle');
-  await dialog.getByRole('button', { name: 'Continuer' }).click();
-  return dialog;
+  const card = page.locator('[data-part=ask-decision]');
+  await expect(card.getByText('Question 1 sur 3')).toBeVisible();
+  await expect(card.getByRole('radio', { checked: true })).toHaveCount(0);
+  await expect(card.getByRole('button', { name: 'Continuer' })).toBeDisabled();
+  await card.getByText('Comparer les options').click();
+  await expect(card.getByText(/reste visible/)).toBeVisible();
+  await card.getByRole('radio', { name: /Griser/ }).check();
+  await card.getByRole('button', { name: 'Ajouter une précision' }).click();
+  await card.getByRole('textbox').fill('Même présentation');
+  await card.getByRole('button', { name: 'Continuer' }).click();
+  await card.getByRole('textbox').fill('Infobulle');
+  await card.getByRole('button', { name: 'Continuer' }).click();
+  return card;
 }
 
 export async function reviewChoices(page: Page) {
@@ -204,14 +201,42 @@ type Visit = (name: string, main?: string | null) => Promise<void>;
 export async function tour(page: Page, visit: Visit) {
   const rig = await open(page, undefined, true, true);
   const dialog = page.getByRole('dialog');
-  const box = page.getByRole('region', { name: 'Missions Linear' });
+  const card = page.locator('[data-part=ask-decision]');
   await expect(page.locator('[data-part=return]')).toBeVisible();
-  await expect(page.locator('[data-part=inline-decision]').getByRole('radio').first()).toBeVisible();
-  await visit('Fil', 'Continuer');
+  await expect(card.getByRole('radio').first()).toBeVisible();
+  await visit('Fleet · décision', 'Continuer');
+
+  await card.getByRole('radio').first().check();
+  await visit('Décision · option choisie', 'Continuer');
+  await card.getByRole('button', { name: 'Continuer' }).click();
+  await card.getByRole('textbox').fill('Infobulle');
+  await card.getByRole('button', { name: 'Continuer' }).click();
+  await card.getByRole('checkbox').first().check();
+  await visit('Décision · dernière étape', 'Relire');
+  await card.getByRole('button', { name: 'Relire', exact: true }).click();
+  await visit('Décision · relecture', 'Envoyer les 3 réponses');
+  rig.chat.decisions.flags.change = 'replace';
+  await card.getByRole('button', { name: 'Envoyer les 3 réponses' }).click();
+  await expect(card.getByText('Ouvrir la version actuelle')).toBeVisible();
+  await visit('Décision · conflit', 'Ouvrir la version actuelle');
+  await card.getByRole('button', { name: 'Ouvrir la version actuelle' }).click();
+  await expect(card.getByRole('button', { name: 'Vérifier et continuer' })).toBeVisible();
+  await card.getByRole('button', { name: 'Vérifier et continuer' }).click();
+  await card.getByRole('radio').first().check();
+  await card.getByRole('button', { name: 'Continuer' }).click();
+  await card.getByRole('button', { name: 'Continuer' }).click();
+  await card.getByRole('button', { name: 'Relire', exact: true }).click();
+  await expect(card.getByRole('button', { name: 'Envoyer les 3 réponses' })).toBeVisible();
+  await card.getByRole('button', { name: 'Envoyer les 3 réponses' }).click();
+  await expect(card.getByText('Réponses enregistrées')).toBeVisible();
+  await visit('Décision · reçu', 'Décision suivante');
+  rig.chat.decisions.flags.change = 'none';
+  await card.getByRole('button', { name: 'Fermer' }).click();
+
+  await page.getByRole('main').focus();
   for (const [key, name] of [
-    ['3', 'Flotte'],
     ['p', 'Mes PR'],
-    ['4', 'Reviews'],
+    ['2', 'Reviews'],
   ]) {
     await page.keyboard.press(key);
     await visit(name, null);
@@ -221,65 +246,6 @@ export async function tour(page: Page, visit: Visit) {
     await visit(key === '?' ? 'Aide' : 'Recherche', null);
     await page.keyboard.press('Escape');
   }
-
-  await page.keyboard.press('2');
-  await expect(page.getByRole('textbox', { name: 'Message à Fleet' })).toBeEditable();
-  await visit('Avec Fleet', 'Envoyer');
-  await page.getByText('Ce que je suis pour toi').click();
-  await visit('Veilles', 'Envoyer');
-  await box.getByText('Confier ou retrouver une mission').click();
-  await expect(box.getByText('Lecture en cours…')).toHaveCount(0);
-  await visit('Missions · liste', 'Retrouver le ticket');
-  await box.getByText('Partir d’une idée').click();
-  for (const name of ['Titre', 'Problème', 'Critères de réussite', 'Périmètre'])
-    await box.getByLabel(name).fill(name);
-  await visit('Missions · idée', 'Relire le ticket');
-  await box.getByText('Relire le ticket').click();
-  await visit('Missions · aperçu', 'Créer le ticket');
-  await box.getByText('Annuler').click();
-  await box.getByText('Toutes les missions').click();
-  await box.getByLabel('Lien ou identifiant Linear').fill('ENG-42');
-  await box.getByText('Retrouver le ticket').click();
-  await visit('Missions · autorisation', 'Autoriser la prise en charge Linear');
-  await box.getByText('Autoriser la prise en charge Linear').click();
-  await expect(box.getByText('Préparer le plan')).toBeVisible();
-  await visit('Missions · plan absent', 'Préparer le plan');
-  await box.getByText('Préparer le plan').click();
-  await expect(box.getByText('Valider le plan · version 1')).toBeVisible();
-  await visit('Missions · plan prêt', 'Valider le plan · version 1');
-  await box.getByText('Modifier').click();
-  await visit('Missions · modification', 'Demander une nouvelle version');
-  await box.getByText('Annuler').click();
-  await box.getByText('Valider le plan · version 1').click();
-  await expect(box.getByText('Activité des agents')).toBeVisible();
-  await visit('Missions · en cours', null);
-  await box.getByText('Fermer les missions').click();
-
-  await page.keyboard.press('1');
-  await page.locator('[data-part=priority] [data-action=decide]').click();
-  await expect(dialog.getByText(/1\/3/)).toBeVisible();
-  await visit('Décision · étape', 'Continuer');
-  await dialog.getByRole('radio').first().check();
-  await visit('Décision · option choisie', 'Continuer');
-  await dialog.getByText('Continuer').click();
-  await dialog.getByRole('textbox').fill('Infobulle');
-  await dialog.getByText('Continuer').click();
-  await dialog.getByRole('checkbox').first().check();
-  await visit('Décision · dernière étape', 'Relire');
-  await dialog.getByText('Relire', { exact: true }).click();
-  await visit('Décision · relecture', 'Envoyer les 3 réponses');
-  rig.chat.decisions.flags.change = 'replace';
-  await dialog.getByText('Envoyer les 3 réponses').click();
-  await expect(dialog.getByText('Ouvrir la version actuelle')).toBeVisible();
-  await visit('Décision · conflit', 'Ouvrir la version actuelle');
-  rig.chat.decisions.flags.change = 'none';
-  await dialog.getByText('Fermer').click();
-  await rig.refresh();
-  await page.locator('[data-part=priority] [data-action=decide]').click();
-  await dialog.getByText('Envoyer les 3 réponses').click();
-  await expect(dialog.getByText('Réponses enregistrées')).toBeVisible();
-  await visit('Décision · reçu', 'Décision suivante');
-  await dialog.getByText('Fermer').click();
 
   await page.keyboard.press('p');
   await page.getByText('Affiner les droits').click();

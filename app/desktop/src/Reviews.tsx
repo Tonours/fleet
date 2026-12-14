@@ -1,5 +1,6 @@
 import { PullTitle } from './Titles';
 import {
+  ArrowUpRight,
   ChevronRight,
   CircleCheck,
   CircleDashed,
@@ -24,6 +25,7 @@ import {
   type Watch,
 } from './desktop';
 import type { Loaded } from './Palette';
+import type { ChatReference } from './Conversation';
 import { githubDate, heading, sentence } from './Work';
 
 const plain = (s: string) => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
@@ -184,7 +186,15 @@ function assess(group: ReviewGroup) {
   return { group, latest, candidates: [...candidates], current, causes };
 }
 
-function Review({ item, at }: { item: ReturnType<typeof assess>; at: string }) {
+function Review({
+  item,
+  at,
+  talkAbout,
+}: {
+  item: ReturnType<typeof assess>;
+  at: string;
+  talkAbout?: (ref: ChatReference) => void;
+}) {
   const { group, latest, candidates, current, causes } = item;
   const short = (sha: string) =>
     candidates.some((other) => other !== sha && other.slice(0, 9) === sha.slice(0, 9))
@@ -248,6 +258,21 @@ function Review({ item, at }: { item: ReturnType<typeof assess>; at: string }) {
             ))}
         </Disclosure>
       )}
+      {talkAbout && (
+        <div className="mt-2">
+          <Button
+            variant="outline"
+            onClick={() =>
+              talkAbout({
+                label: `Review ${group.pull}`,
+                canonical: `review:${group.repo}#${group.number}`,
+              })
+            }
+          >
+            En parler à Fleet
+          </Button>
+        </div>
+      )}
     </Disclosure>
   );
 }
@@ -261,12 +286,14 @@ export function Reviews({
   active,
   loaded,
   resetFilter = 0,
+  talkAbout,
 }: Scope & {
   retry: () => void;
   active: boolean;
   /** What this space currently lists, for the palette. */
   loaded: RefObject<Loaded[]>;
   resetFilter?: number;
+  talkAbout?: (ref: ChatReference) => void;
 }) {
   const desktop = useDesktop();
   const d = board.desktop;
@@ -656,6 +683,24 @@ export function Reviews({
                 : 'Aucune action de ta part. Fleet poursuit le suivi.'}
             </p>
           </div>
+          {talkAbout && (
+            <div className="mt-5 border-t border-border pt-4">
+              <h3 className="text-sm font-semibold text-foreground">Chief of Staff</h3>
+              <Button
+                variant="outline"
+                className="mt-2.5"
+                onClick={() =>
+                  talkAbout({
+                    label: `Review ${group.pull}`,
+                    canonical: `review:${group.repo}#${group.number}`,
+                  })
+                }
+              >
+                En parler à Fleet
+                <ArrowUpRight aria-hidden className="size-3.5" />
+              </Button>
+            </div>
+          )}
         </aside>
       </div>
     );
@@ -729,7 +774,7 @@ export function Reviews({
                 {name}
               </h2>
               {rows.map((item) => (
-                <Review key={item.group.pull.toLowerCase()} item={item} at={board.at} />
+                <Review key={item.group.pull.toLowerCase()} item={item} at={board.at} talkAbout={talkAbout} />
               ))}
             </Fragment>
           ),

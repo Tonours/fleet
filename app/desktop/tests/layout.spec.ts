@@ -5,7 +5,7 @@ import { personal, personalPage } from './personal';
 test('Wide windows keep a readable column after switching desks', { tag: '@flow' }, async ({ page }) => {
   await page.setViewportSize({ width: 2560, height: 1382 });
   await open(page, personal, true, true);
-  for (const key of ['1', '2', '1', '3', 'p', '4']) {
+  for (const key of ['1', 'p', '1', '2']) {
     await page.locator(`nav [aria-keyshortcuts="${key}" i]`).click();
     const section = page.locator('[data-part=workspace] > section:not([hidden])');
     expect(await section.evaluate((e) => e.clientWidth)).toBeGreaterThan(650);
@@ -31,9 +31,9 @@ for (const actionable of [false, true])
       if (actionable) {
         rig.chat.decisions.item.text = text;
         await page.reload();
-        await expect(page.locator('[data-part=inline-decision]')).toBeVisible();
+        await expect(page.locator('[data-part=ask-decision]')).toBeVisible();
       }
-      const title = page.getByRole('heading', { level: 1 }).first();
+      const title = page.locator('[data-part=priority] h2').first();
       await expect(title).toHaveText('Question de l’agent');
       const body = title
         .locator('..')
@@ -79,22 +79,17 @@ test('Fleet separates a watchdog alert from the original report', { tag: '@flow'
       board.needsYou.questions.items = [
         { ...first, text, actionable: false, options: [], recommended: undefined },
       ];
-      const mission = board.desktop.missions[0];
-      mission.name = 'prd-42-export';
-      mission.fact = 'Answer question';
     },
     true,
     true,
   );
   await expect(page.getByRole('heading', { name: 'Relecture externe en attente' })).toBeVisible();
   await expect(page.getByText(/L’agent.*alex/)).toBeVisible();
-  await expect(page.getByRole('heading', { name: 'Export · PRD-42' })).toBeVisible();
-  await expect(page.getByText('Réponse attendue')).toBeVisible();
   await expect(page.getByText(text, { exact: true })).not.toBeVisible();
   await page.getByText('Rapport technique').click();
   await expect(page.getByText(text, { exact: true })).toBeVisible();
-  await page.getByRole('button', { name: 'En parler' }).click();
-  await expect(page.getByRole('heading', { name: 'Export · PRD-42' })).toBeVisible();
+  await page.getByRole('button', { name: 'En parler au Chief' }).click();
+  await expect(page.locator('[data-part=reference-chip]')).toContainText('Relecture externe en attente');
 });
 
 test('PR headings distinguish the change from its scope', { tag: '@flow' }, async ({ page }) => {
@@ -111,7 +106,7 @@ test('PR headings distinguish the change from its scope', { tag: '@flow' }, asyn
   await page.keyboard.press('p');
   await expect(page.getByRole('heading', { name: 'Refresh expired sessions', exact: true })).toBeVisible();
   await expect(page.getByText('Correction · auth').first()).toBeVisible();
-  await page.keyboard.press('4');
+  await page.keyboard.press('2');
   await expect(page.getByText('Add filters').first()).toBeVisible();
   await page.keyboard.press('Control+k');
   await page.getByRole('searchbox', { name: 'Rechercher une destination' }).fill('fix(auth):');
@@ -154,16 +149,15 @@ for (const reason of [
             actionable: false,
           },
         ];
-        b.desktop.missions[0].name = 'utf-8-support';
       },
       true,
       true,
     );
     await expect(page.getByRole('heading', { name: 'Activité de l’agent à vérifier' })).toBeVisible();
-    await expect(page.getByRole('heading', { name: 'utf-8-support' })).toBeVisible();
     await expect(page.getByText(reason, { exact: true })).toBeVisible();
   });
 }
+
 test('A numbered option is never promoted to a decision', { tag: '@flow' }, async ({ page }) => {
   const text = 'Que faire de la PR ?\n1. Fusionner maintenant ?\n2. Attendre la revue ?';
   await open(
@@ -178,29 +172,6 @@ test('A numbered option is never promoted to a decision', { tag: '@flow' }, asyn
   await expect(page.locator('p').filter({ hasText: text })).toBeVisible();
 });
 
-test(
-  'Mission search still matches the raw slug and the translated status',
-  { tag: '@flow' },
-  async ({ page }) => {
-    await open(
-      page,
-      (b) => {
-        b.desktop.missions[0].name = 'prd-42-export';
-        b.desktop.missions[0].fact = 'Answer question';
-      },
-      true,
-      true,
-    );
-    await page.keyboard.press('Control+k');
-    const box = page.getByRole('searchbox', { name: 'Rechercher une destination' });
-    await box.fill('prd-42-export');
-    await expect(page.getByRole('group', { name: 'Agents' }).getByRole('option').first()).toBeVisible();
-    await box.fill('Réponse attendue');
-    await expect(
-      page.getByRole('group', { name: 'Missions' }).getByRole('option', { name: /Export/ }),
-    ).toBeVisible();
-  },
-);
 test(
   'A long PR keeps both sidebars visible and switching PRs resets only the detail',
   { tag: '@flow' },
@@ -245,85 +216,25 @@ test(
   },
 );
 
-test(
-  'A short decision leaves room for recent activity on a large display',
-  { tag: '@flow' },
-  async ({ page }) => {
-    await page.setViewportSize({ width: 2560, height: 1382 });
-    await open(
-      page,
-      (b) => {
-        b.needsYou.questions.items = [
-          { ...b.needsYou.questions.items[0], text: 'Comment poursuivre ?', actionable: false },
-        ];
-      },
-      true,
-      true,
-    );
-    await expect(page.getByRole('heading', { name: 'Activité récente' })).toBeInViewport();
-    const gap = await page
-      .locator('[data-part=decision-detail]')
-      .evaluate(
-        (el) =>
-          el.querySelector('time')!.getBoundingClientRect().top -
-          el.querySelector('[data-action=discuss]')!.getBoundingClientRect().bottom,
-      );
-    expect(gap).toBeLessThan(80);
-  },
-);
-
-test(
-  'A large mission directory keeps the conversation reachable and filters locally',
-  { tag: '@flow' },
-  async ({ page }) => {
-    await page.setViewportSize({ width: 1920, height: 900 });
-    await open(
-      page,
-      (b) => {
-        const m = b.desktop.missions[0];
-        b.desktop.missions = Array.from({ length: 50 }, (_, i) => ({
-          ...m,
-          id: 'thread:t' + i,
-          name: 'prd-' + (i + 1) + '-export',
-          members: [{ ...m.members[0], id: 't' + i, pane: null, slug: 'prd-' + (i + 1) + '-export' }],
-        }));
-      },
-      true,
-      true,
-    );
-    await page.keyboard.press('2');
-    const field = page.getByRole('searchbox', { name: 'Filtrer les missions' });
-    const message = page.getByLabel('Message à Fleet');
-    await expect(field).toBeVisible();
-    await expect(message).toBeInViewport();
-    expect((await field.boundingBox())!.x).toBeLessThan((await message.boundingBox())!.x);
-    await message.fill('Brouillon');
-    await field.fill('prd-49-export');
-    const rows = page.locator('[data-part=missions] button[data-item]');
-    await expect(rows).toHaveCount(1);
-    await expect(rows.first()).toHaveText(/Export · PRD-49/);
-    await page.locator('nav [aria-keyshortcuts="3"]').click();
-    await expect(page.locator('[aria-label="Flotte"] [data-mission]')).toHaveCount(50);
-    expect(await page.evaluate(() => document.documentElement.scrollHeight)).toBe(900);
-    await page.locator('nav [aria-keyshortcuts="2"]').click();
-    await expect(field).toHaveValue('prd-49-export');
-    await page.setViewportSize({ width: 900, height: 720 });
-    await expect(message).toHaveValue('Brouillon');
-    await expect(message).toBeInViewport();
-    await expect(field).toBeHidden();
-    await page.getByRole('button', { name: /Missions · 50/ }).click();
-    await expect(field).toHaveValue('prd-49-export');
-    await rows.first().click();
-    await expect(page.getByRole('heading', { name: 'Export · PRD-49' })).toBeVisible();
-  },
-);
-
 test('Fleet formats replies while keeping the original request literal', { tag: '@flow' }, async ({ page }) => {
-  const { chat } = await open(page, undefined, true, true);
-  chat.handle({ message: {
-    conversation: 'global', epoch: 'test', operation: 'format', previous: 0,
-    message: '**Où en est-on ?**',
-  } });
+  let tick = 0;
+  const { chat, refresh } = await open(
+    page,
+    (b) => {
+      b.at = new Date(Date.parse(b.at) + 1000 * ++tick).toISOString();
+    },
+    true,
+    true,
+  );
+  chat.handle({
+    message: {
+      conversation: 'global',
+      epoch: 'test',
+      operation: 'format',
+      previous: 0,
+      message: '**Où en est-on ?**',
+    },
+  });
   chat.turns[0].reply = [
     '**Où on en est :** la mission `prd-42-export` avance.',
     '**Recommandation :** ouvrir **Suivre cette mission**.',
@@ -333,7 +244,7 @@ test('Fleet formats replies while keeping the original request literal', { tag: 
     '---',
     '<img src="/external">\n\n![image](https://example.org/a) [lien](https://example.org)',
   ].join('\n\n');
-  await page.keyboard.press('2');
+  await refresh();
   const message = page.locator('[data-part=message]');
   await expect(message.getByText('**Où en est-on ?**', { exact: true })).toBeVisible();
   await expect(message.locator('strong')).toHaveText(['Où on en est :', 'Recommandation :', 'Suivre cette mission']);
@@ -346,12 +257,12 @@ test('Fleet formats replies while keeping the original request literal', { tag: 
 });
 
 test(
-  'Desktop keeps a constant bottom status bar across all 5 spaces and hides focus ring on pointer clicks',
+  'Desktop keeps a constant bottom status bar across all 3 spaces and hides focus ring on pointer clicks',
   { tag: '@flow' },
   async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await open(page, personal, true, true);
-    for (const key of ['1', '2', '3', 'p', '4']) {
+    for (const key of ['1', 'p', '2']) {
       await page.locator(`nav [aria-keyshortcuts="${key}" i]`).click();
       const state = await page.evaluate(() => {
         const status = document.querySelector('[data-part=status]')!;
@@ -370,7 +281,7 @@ test(
         outlineStyle: 'none',
       });
     }
-    await page.keyboard.press('3');
+    await page.keyboard.press('p');
     const kb = await page.evaluate(() => {
       const main = document.querySelector('main')!;
       const before = {
@@ -378,7 +289,6 @@ test(
         focusVisible: main.matches(':focus-visible'),
         outlineStyle: getComputedStyle(main).outlineStyle,
       };
-      // Prove the utilities-layer rule suppresses focus-visible even when WebKit matches :focus-visible on pointer click.
       main.setAttribute('data-pointer-focus', '');
       const suppressed = {
         focusVisible: main.matches(':focus-visible'),
@@ -470,28 +380,21 @@ test(
 );
 
 test(
-  'Flotte and Reviews filter cleanly at scale and Flotte keeps dividers between single-member missions',
+  'Reviews filter cleanly at scale and compact PR selection keeps keyboard focus',
   { tag: '@flow' },
   async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await open(
       page,
       (b) => {
-        const m = b.desktop.missions[0];
-        b.desktop.missions = Array.from({ length: 10 }, (_, i) => ({
-          ...m,
-          id: 'thread:m' + i,
-          name: i === 0 ? 'MCP' : 'prd-' + i + '-task',
-          members: [
-            {
-              ...m.members[0],
-              id: 'm' + i,
-              project: i === 0 ? 'MCP' : 'Portail',
-              slug: i === 0 ? 'MCP' : 'prd-' + i + '-task',
-              state: i === 1 ? 'failed' : 'running',
-              pane: null,
-            },
-          ],
+        personal(b);
+        const group = b.prs!.groups![0];
+        b.prs!.read = 8;
+        b.prs!.total = 20;
+        group.items = Array.from({ length: 8 }, (_, i) => ({
+          ...group.items[0],
+          number: 50 + i,
+          title: 'PR sujet ' + i,
         }));
         b.prs!.requests = Array.from({ length: 8 }, (_, i) => ({
           repo: 'atelier/app',
@@ -512,16 +415,7 @@ test(
       true,
       true,
     );
-    await page.keyboard.press('3');
-    const fleetSection = page.getByRole('region', { name: 'Flotte' });
-    await expect(fleetSection.locator('[data-part=fleet-desk]')).toBeVisible();
-    await fleetSection.getByRole('button', { name: /À vérifier/ }).click();
-    await expect(fleetSection.locator('[data-mission]')).toHaveCount(1);
-    await fleetSection.getByRole('button', { name: /Toutes/ }).click();
-    await fleetSection.getByRole('searchbox', { name: 'Filtrer la flotte' }).fill('prd-7');
-    await expect(fleetSection.locator('[data-mission]')).toHaveCount(1);
-
-    await page.locator('nav [aria-keyshortcuts="4"]').click();
+    await page.locator('nav [aria-keyshortcuts="2"]').click();
     const reviewsSection = page.getByRole('region', { name: 'Reviews' });
     await expect(reviewsSection.locator('[data-part=reviews-desk]')).toBeVisible();
     await reviewsSection.getByRole('button', { name: /À vérifier/ }).click();
@@ -529,138 +423,15 @@ test(
     await reviewsSection.getByRole('button', { name: /Toutes/ }).click();
     await reviewsSection.getByRole('searchbox', { name: 'Filtrer les reviews' }).fill('collegue 5');
     await expect(reviewsSection.locator('[data-item]')).toHaveCount(1);
-  },
-);
 
-test(
-  'MissionDirectory omits identical project subtitles, Feed avoids duplicate Session lines, and Avec Fleet keeps its title on 900x720',
-  { tag: '@flow' },
-  async ({ page }) => {
-    await page.setViewportSize({ width: 1440, height: 900 });
-    const { chat } = await open(
-      page,
-      (b) => {
-        const m = b.desktop.missions[0];
-        b.desktop.missions = Array.from({ length: 8 }, (_, i) => ({
-          ...m,
-          id: 'thread:d' + i,
-          name: i === 0 ? 'MCP' : 'mission-' + i,
-          members: [
-            {
-              ...m.members[0],
-              id: 'd' + i,
-              project: i === 0 ? 'MCP' : 'AutreProjet',
-              slug: i === 0 ? 'MCP' : 'mission-' + i,
-              pane: null,
-            },
-          ],
-        }));
-        b.desktop.feed.events = [
-          {
-            seq: 99,
-            at: b.at,
-            kind: 'session',
-            mission: null,
-            thread: null,
-            root: null,
-            slug: null,
-            project: null,
-            subject: '',
-            text: '',
-            incomplete: false,
-          },
-        ];
-      },
-      true,
-      true,
-    );
-    const sessionRow = page.locator('[data-seq="99"] summary');
-    await expect(sessionRow).toBeVisible();
-    expect((await sessionRow.textContent())!.match(/Session/g)?.length).toBe(1);
-
-    chat.handle({
-      message: {
-        conversation: 'global',
-        epoch: 'test',
-        operation: 'short-1',
-        previous: 0,
-        message: 'Bonjour',
-      },
-    });
-    await page.keyboard.press('2');
-    await expect(page.getByText('Bonjour', { exact: true })).toBeVisible();
-    const mcpButton = page.locator('[data-part=missions] button[data-item]').first();
-    await expect(mcpButton).toHaveText('MCP');
-
-    await page.setViewportSize({ width: 900, height: 720 });
-    await page.keyboard.press('1');
-    await page.keyboard.press('2');
-    await expect(page.getByText('Bonjour', { exact: true })).toBeVisible();
-    await expect(page.getByRole('heading', { level: 1, name: 'Avec Fleet' })).toBeInViewport();
-  },
-);
-
-test(
-  'Filters stay clearable after refreshes, palette clears active filters, and compact PR selection keeps keyboard focus',
-  { tag: '@flow' },
-  async ({ page }) => {
-    await page.setViewportSize({ width: 1440, height: 900 });
-    let count = 8;
-    const rig = await open(
-      page,
-      (b) => {
-        personal(b);
-        const m = b.desktop.missions[0];
-        b.desktop.missions = Array.from({ length: count }, (_, i) => ({
-          ...m,
-          id: 'thread:f' + i,
-          name: 'mission-filter-' + i,
-          members: [
-            {
-              ...m.members[0],
-              id: 'f' + i,
-              slug: 'mission-filter-' + i,
-              pane: null,
-            },
-          ],
-        }));
-        const group = b.prs!.groups![0];
-        b.prs!.read = count;
-        b.prs!.total = 20;
-        group.items = Array.from({ length: count }, (_, i) => ({
-          ...group.items[0],
-          number: 50 + i,
-          title: 'PR sujet ' + i,
-        }));
-      },
-      true,
-      true,
-    );
-    // Filter Flotte, shrink below threshold on refresh, ensure filter input stays visible to clear.
-    await page.keyboard.press('3');
-    const fleetSearch = page.getByRole('searchbox', { name: 'Filtrer la flotte' });
-    await fleetSearch.fill('mission-filter-7');
-    count = 4;
-    await rig.refresh();
-    await expect(fleetSearch).toBeVisible();
-    await expect(page.getByText('Aucune mission ne correspond à ce filtre.')).toBeVisible();
-    // Palette jump to an existing mission clears the Flotte filter instead of reporting absent.
-    await page.keyboard.press('Control+k');
-    await page.getByRole('searchbox', { name: 'Rechercher une destination' }).fill('mission-filter-2');
-    await page.getByRole('option', { name: /mission-filter-2/ }).first().click();
-    await expect(page.getByText('Absent du dernier relevé')).toHaveCount(0);
-    await expect(fleetSearch).toHaveCount(0);
-
-    // Partial read + PR filter never triggers false "PR absente du relevé partiel" or drops selection.
-    count = 8;
-    await rig.refresh();
-    await page.keyboard.press('p');
+    // Partial read + PR filter never triggers false "PR absente du relevé partiel".
+    await page.locator('nav [aria-keyshortcuts="P"]').click();
     const prSearch = page.getByRole('searchbox', { name: 'Filtrer mes PR' });
     await prSearch.fill('PR sujet 5');
     await expect(page.getByText(/PR absente du relevé partiel/)).toHaveCount(0);
     await expect(page.getByRole('heading', { name: 'PR sujet 0' })).toBeVisible();
 
-    // Below 64rem, picking a PR via keyboard returns focus to the list toggle (never body).
+    // Below 64rem, picking a PR via keyboard returns focus to the list toggle.
     await prSearch.fill('');
     await page.setViewportSize({ width: 900, height: 720 });
     const toggle = page.getByRole('button', { name: /Liste des PR/ });
@@ -671,8 +442,9 @@ test(
     await expect(toggle).toBeFocused();
     await expect(page.getByRole('heading', { name: 'PR sujet 2' })).toBeVisible();
 
-    // Below 64rem with list collapsed, jumping via palette from Fil or Mes PR focuses the new PR heading (never body/main).
+    // Below 64rem with list collapsed, jumping via palette from Fleet or Mes PR focuses the new PR heading.
     for (const startKey of ['1', 'p'] as const) {
+      await page.getByRole('main').focus();
       await page.keyboard.press(startKey);
       const targetName = startKey === '1' ? 'PR sujet 5' : 'PR sujet 6';
       await page.keyboard.press('Control+k');
@@ -682,91 +454,5 @@ test(
       await expect(targetHeading).toBeVisible();
       await expect(targetHeading).toBeFocused();
     }
-  },
-);
-
-test(
-  'Resolved missions stay out of À vérifier, PR titles cross-link, spawn-failed surfaces, and Enter sends',
-  { tag: '@flow' },
-  async ({ page }) => {
-    await page.setViewportSize({ width: 1440, height: 900 });
-    await open(
-      page,
-      (b) => {
-        personal(b);
-        const m0 = b.desktop.missions[0];
-        const linkedPr = b.prs!.groups![0].items[0];
-        linkedPr.title = 'feat(navigation-bar): switch environment from the account menu';
-        linkedPr.number = 10519;
-        b.desktop.missions = [
-          {
-            ...m0,
-            id: 'thread:live0',
-            name: 'forestadmin-10519-ci',
-            members: [
-              {
-                ...m0.members[0],
-                id: 'live0',
-                project: 'product',
-                slug: 'forestadmin-10519-ci',
-                state: 'working',
-                stage: 'progress',
-                pane: null,
-                pr: { number: 10519, state: 'OPEN', url: null },
-              },
-            ],
-          },
-          ...Array.from({ length: 7 }, (_, i) => ({
-            ...m0,
-            id: 'thread:done' + i,
-            name: 'resolved-task-' + i,
-            members: [
-              {
-                ...m0.members[0],
-                id: 'done' + i,
-                project: 'offload',
-                slug: 'resolved-task-' + i,
-                state: 'resolved',
-                stage: 'failed',
-                pane: null,
-                pr: null,
-              },
-            ],
-          })),
-        ];
-        b.desktop.feed.events = [
-          {
-            ...b.desktop.feed.events.at(-1)!,
-            kind: 'session',
-            text: 'ended spawn-failed',
-          },
-        ];
-      },
-      true,
-      true,
-    );
-    // spawn-failed surfaces as destructive badge instead of generic "Session".
-    await expect(page.locator('[data-seq] [data-tone=destructive]').first()).toContainText('Session en échec');
-    // Fil promotes linked PR human title over raw slug.
-    await expect(page.getByText('switch environment from the account menu').first()).toBeVisible();
-
-    // Flotte defaults to En cours (hiding the 7 resolved-only missions) and reports 0 À vérifier.
-    await page.keyboard.press('3');
-    const fleet = page.getByRole('region', { name: 'Flotte' });
-    await expect(fleet.locator('[data-mission]')).toHaveCount(1);
-    await expect(fleet.getByRole('button', { name: 'À vérifier (0)' })).toBeVisible();
-    await expect(fleet.getByRole('button', { name: 'Terminées (7)' })).toBeVisible();
-    await expect(fleet.getByText('switch environment from the account menu').first()).toBeVisible();
-
-    // Avec Fleet: Shift+Enter adds a newline, Enter sends the message.
-    await page.keyboard.press('2');
-    const box = page.getByRole('textbox', { name: 'Message à Fleet' });
-    await box.fill('Ligne 1');
-    await box.press('Shift+Enter');
-    await box.type('Ligne 2');
-    await expect(box).toHaveValue('Ligne 1\nLigne 2');
-    await box.press('Enter');
-    await expect(page.locator('[data-part=message]').last()).toContainText('Ligne 1');
-    await expect(box).toHaveValue('');
   },
 );

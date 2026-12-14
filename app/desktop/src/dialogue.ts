@@ -2,6 +2,17 @@ import { invoke } from '@tauri-apps/api/core';
 import type { Scope, Space, Cursor } from './desktop';
 
 export type Subject = { id: string; label: string; thread?: string; root?: string; saved?: string };
+export type LiveStep = {
+  id: string;
+  kind: 'thinking' | 'tool' | 'text';
+  title: string;
+  detail?: string | null;
+  status: 'running' | 'done' | 'error';
+};
+export type LiveProgress = {
+  steps: LiveStep[];
+  text: string;
+};
 export type Turn = {
   operation: string;
   conversation: string;
@@ -13,6 +24,8 @@ export type Turn = {
   state: 'pending' | 'answered' | 'failed' | 'interrupted';
   reply: string | null;
   finished: number | null;
+  live?: LiveProgress | null;
+  steps?: LiveStep[] | null;
 };
 export type Watch = {
   conversation: string;
@@ -39,7 +52,12 @@ export type Page = Attention & {
   index: { id: string; label: string }[];
   moreIndex: boolean;
 };
-export type Return = { from: number; summary: string | null; archive: { at: number; text: string }[] };
+export type Return = {
+  from: number;
+  summary: string | null;
+  autonomous?: number;
+  archive: { at: number; text: string }[];
+};
 export type Change =
   | { kind: 'policy'; quiet: boolean }
   | { kind: 'stop'; conversation: string }
@@ -79,6 +97,7 @@ export type Advice = {
   proposal?: { revision: string; instruction: string; effect: string; targets: string[] } | null;
   deliveries?: Record<string, string> | null;
 };
+export type WireSpace = 'feed' | 'personal' | 'reviews';
 export type API = import('./ReviewRequest').ReviewAPI &
   import('./proofs').ProofAPI &
   import('./planning').PlanningAPI &
@@ -106,7 +125,7 @@ export type API = import('./ReviewRequest').ReviewAPI &
     advice: [{ epoch: string; thread: string; operation: string }, Advice];
     'approve-advice': [{ epoch: string; operation: string; revision: string }, Advice];
     operation: [{ epoch: string; operation: string }, Advice];
-    read: [{ cursor: Cursor; space: Space; mark: boolean; from?: number }, Return];
+    read: [{ cursor: Cursor; space: WireSpace; mark: boolean; from?: number }, Return];
     watch: [{ epoch: string; change: Change }, Attention];
   };
 

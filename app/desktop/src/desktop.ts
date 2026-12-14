@@ -124,6 +124,7 @@ export interface Personal {
   forYou: boolean;
 }
 export interface Desktop {
+  chiefActions?: boolean;
   missionActivity?: boolean;
   dialogue?: boolean;
   agentDialogue?: boolean;
@@ -160,19 +161,16 @@ export type Scope = {
 export type Discuss = (id: string, label: string, thread?: string, root?: string) => void;
 
 export const spaces = {
-  feed: 'Fil',
-  talk: 'Avec Fleet',
-  fleet: 'Flotte',
+  chief: 'Fleet',
   personal: 'Mes PR',
   reviews: 'Reviews',
 };
 export type Space = keyof typeof spaces;
 export const shortcuts: Record<string, Space> = {
-  '1': 'feed',
-  '2': 'talk',
-  '3': 'fleet',
-  '4': 'reviews',
+  '1': 'chief',
   p: 'personal',
+  '2': 'reviews',
+  '4': 'reviews',
 };
 /** The key that opens a space, as printed on the keyboard. */
 export const keyOf = (space: Space) =>

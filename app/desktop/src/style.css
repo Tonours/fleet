@@ -134,7 +134,7 @@
      Lives in @layer utilities so it overrides Tailwind's focus-visible:outline-1 on <main>. */
   main[data-pointer-focus]:focus-visible { outline: none }
   @media (min-width: 64rem) {
-    /* Consistent bottom status bar across all 5 desktop spaces (matches the prototype footer). */
+    /* Consistent bottom status bar across all 3 desktop spaces (Fleet, Mes PR, Reviews). */
     [data-part=status]:has(+ main > [data-part="workspace"]) {
       order: 1;
       border-top: 1px solid var(--border);
@@ -142,7 +142,10 @@
       min-height: 2.75rem;
       padding: 0.5rem 1.375rem;
     }
-    main.column:has(:is([aria-label="Fil"],[aria-label="Avec Fleet"],[aria-label="Flotte"],[aria-label="Mes PR"],[aria-label="Reviews"]):not([hidden]) > .decision-desk) {
+    main.column:has([aria-label="Fleet"]:not([hidden])) {
+      padding-inline: max(clamp(1.25rem, 4vw, 2rem), calc((100% - 50rem) / 2));
+    }
+    main.column:has(:is([aria-label="Mes PR"],[aria-label="Reviews"]):not([hidden]) > .decision-desk) {
       padding-inline: 0;
       padding-top: 0;
       padding-bottom: 0;
@@ -150,10 +153,10 @@
          Switch both insets on main so they cannot accumulate. */
       --reading-inset: max(clamp(1rem, 4vw, 1.5625rem), calc((100vw - 44.125rem) / 2));
     }
-    main.column:has(:is([aria-label="Fil"],[aria-label="Avec Fleet"],[aria-label="Flotte"],[aria-label="Mes PR"],[aria-label="Reviews"]):not([hidden]) > .decision-desk) > [data-part="workspace"] {
+    main.column:has(:is([aria-label="Mes PR"],[aria-label="Reviews"]):not([hidden]) > .decision-desk) > [data-part="workspace"] {
       padding-bottom: 0;
     }
-    main.column:has(:is([aria-label="Fil"],[aria-label="Avec Fleet"],[aria-label="Flotte"],[aria-label="Mes PR"],[aria-label="Reviews"]):not([hidden]) > .decision-desk) > [data-part="workspace"] > p {
+    main.column:has(:is([aria-label="Mes PR"],[aria-label="Reviews"]):not([hidden]) > .decision-desk) > [data-part="workspace"] > p {
       padding-inline: 1.5rem;
     }
     main > [data-part="workspace"] {

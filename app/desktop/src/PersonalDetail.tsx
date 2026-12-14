@@ -18,6 +18,7 @@ import { Disclosure } from '#components/disclosure';
 import { StatusLabel } from '#components/status-label';
 import { dateLabel } from './board';
 import type { Discuss, Personal, Scope } from './desktop';
+import type { ChatReference } from './Conversation';
 import type { ReviewResult } from './proofs';
 import { identity } from './requests';
 import { exchange } from './dialogue';
@@ -192,6 +193,7 @@ export function PersonalDetail({
   active,
   inspect,
   discuss,
+  talkAbout,
   omitted,
 }: {
   scope: Scope;
@@ -200,6 +202,7 @@ export function PersonalDetail({
   omitted: boolean;
   inspect?: ReviewResult;
   discuss?: Discuss;
+  talkAbout?: (ref: ChatReference) => void;
 }) {
   const [section, select] = useState<(typeof sections)[number]>('Description');
 
@@ -643,16 +646,26 @@ export function PersonalDetail({
             <p className="mt-1 text-xs text-muted-foreground">
               {missionDisplay(linkedMission, scope.board).title} · {statusText(linkedMission.fact)}
             </p>
-            {discuss && (
-              <Button
-                variant="ghost"
-                className="mt-2 -ml-2 h-8 px-2 text-xs font-medium text-foreground"
-                onClick={() => discuss(linkedMission.id, linkedMission.name)}
-              >
-                En parler à Fleet
-                <ArrowUpRight aria-hidden className="size-3.5" />
-              </Button>
-            )}
+          </div>
+        )}
+        {(talkAbout || (discuss && linkedMission)) && (
+          <div className="border-t border-border pt-4">
+            <h3 className="text-sm font-semibold text-foreground">Chief of Staff</h3>
+            <Button
+              variant="outline"
+              className="mt-2.5"
+              onClick={() =>
+                talkAbout
+                  ? talkAbout({
+                      label: `PR #${pr.number} · ${pr.repo}`,
+                      canonical: `pr:${pr.repo}#${pr.number}`,
+                    })
+                  : linkedMission && discuss?.(linkedMission.id, linkedMission.name)
+              }
+            >
+              En parler à Fleet
+              <ArrowUpRight aria-hidden className="size-3.5" />
+            </Button>
           </div>
         )}
         {inspect && (

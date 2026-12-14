@@ -2,7 +2,7 @@ import { expect, test, type Locator, type Page } from '@playwright/test';
 import type { Attempt, Watch } from '../src/desktop';
 import { open } from './rig';
 
-const fleet = (page: Page) => page.getByRole('region', { name: 'Flotte' });
+const own = (page: Page) => page.getByRole('region', { name: 'Mes PR' });
 
 /** Text of the space rows in order: headings, then the first words of each line. */
 const outline = (page: Page, name: string) =>
@@ -13,77 +13,6 @@ const outline = (page: Page, name: string) =>
         (el) => el.querySelector('h2, strong')?.textContent ?? el.textContent!.trim(),
       ),
     );
-
-test('Flotte groups agents by mission, then lists what has none', { tag: '@flow' }, async ({ page }) => {
-  await open(page, (b) => {
-    const d = b.desktop;
-    const [mcp, navigation] = d.missions;
-    mcp.members[0].state = 'failed';
-    mcp.members.push({ ...navigation.members[0], pane: null, slug: 'relecture' });
-    d.missions = [mcp, { ...navigation, name: 'Sans agent', fact: 'Ticket à préparer', members: [] }];
-    d.agents = [
-      { name: 'Agent 1', project: 'MCP', state: 'running', fact: 'Contrôle' },
-      { name: 'Veilleur', project: null, state: 'error', fact: 'Délai dépassé' },
-    ];
-    d.others = [{ session: 'pane-9', name: 'Essai libre', state: 'idle' }];
-  });
-  await page.keyboard.press('3');
-  expect(await outline(page, 'Flotte')).toEqual([
-    'Flotte',
-    ...['MCP', 'Agent 1', 'relecture'],
-    ...['Sans agent', 'Ticket à préparer'],
-    ...['Sessions sans mission', 'Essai libre'],
-    ...['2 agents dans le relevé', 'Agent 1', 'Veilleur'],
-  ]);
-  const row = (text: string) => fleet(page).locator('summary').filter({ hasText: text });
-  await expect(row('Agent 1').first().locator('[data-tone=destructive]')).toHaveText('En échec');
-  await expect(row('relecture')).toContainText('En cours');
-  await expect(row('Essai libre')).toContainText('Disponible');
-  await expect(row('Agent 1').last()).toContainText('MCP · MCP');
-  await expect(row('Veilleur')).toContainText('Sans mission');
-  await expect(row('Veilleur')).toContainText('Dernier passage en échec');
-  // A mission without agents is still on the J and K path and can be discussed.
-  await fleet(page).getByRole('button', { name: 'En parler' }).click();
-  await expect(page.getByRole('heading', { level: 1, name: 'Sans agent' })).toBeVisible();
-});
-
-for (const ok of [true, false])
-  test(
-    `T18 · a session id is copied ${ok ? 'and said so afterwards' : 'or shown when refused'}`,
-    {
-      tag: '@flow',
-    },
-    async ({ page }) => {
-      await open(page);
-      await page.evaluate((ok) => {
-        const held = window as unknown as { settle: () => void; text: string };
-        Object.defineProperty(navigator, 'clipboard', {
-          value: {
-            writeText: (text: string) =>
-              new Promise<void>((done, fail) => {
-                held.text = text;
-                held.settle = () => (ok ? done() : fail(new Error('denied')));
-              }),
-          },
-        });
-      }, ok);
-      await page.keyboard.press('3');
-      await fleet(page).locator('summary').first().click();
-      const copy = fleet(page).locator('[data-part=copy]').first();
-      await copy.getByRole('button', { name: 'Copier l’ID' }).click();
-      expect(await page.evaluate(() => (window as unknown as { text: string }).text)).toBe('s0');
-      await page.waitForTimeout(100);
-      await expect(copy).toHaveText('Copier l’ID');
-      await page.evaluate(() => (window as unknown as { settle: () => void }).settle());
-      if (ok) await expect(copy).toContainText('Copié');
-      else {
-        await expect(copy).toContainText('Copie impossible. Sélectionne ce texte : s0');
-        await expect(copy).not.toContainText('Copié');
-      }
-    },
-  );
-
-const own = (page: Page) => page.getByRole('region', { name: 'Mes PR' });
 
 test(
   'Mes PR shows the title, the fact and who is expected without opening a row',
@@ -121,7 +50,7 @@ test('H toggles the last hour in Mes PR and nowhere else', { tag: '@flow' }, asy
   await page.keyboard.press('Escape');
   await page.keyboard.press('Control+h');
   await expect(box).toBeChecked();
-  await page.keyboard.press('2');
+  await page.keyboard.press('1');
   await page.getByRole('textbox', { name: 'Message à Fleet' }).pressSequentially('hh');
   await page.keyboard.press('Escape');
   await page.getByRole('button', { name: 'Mes PR', exact: true }).click();
@@ -292,40 +221,6 @@ const badge = (word: Locator) =>
     probe.remove();
     return found;
   });
-
-test('G7 · only an exception takes a tinted badge in Flotte', { tag: '@flow' }, async ({ page }) => {
-  await open(page, (b) => {
-    const agent = (name: string, state: string) => ({ name, project: 'MCP', state, fact: name });
-    b.desktop.agents = ['blocked', 'failed', 'running', 'done'].map((state) =>
-      agent('Agent ' + state, state),
-    );
-    b.desktop.others = [{ session: 'pane-9', name: 'Essai libre', state: 'idle' }];
-    const [mcp] = b.desktop.missions;
-    mcp.members.push({ ...mcp.members[0], id: 'twin', slug: 'relecture', pane: null });
-  });
-  await page.keyboard.press('3');
-  const word = (row: string, text: string) =>
-    fleet(page).locator('summary').filter({ hasText: row }).getByText(text, { exact: true });
-  const warning = { surface: 'warning-soft', ink: 'warning', icon: true };
-  const plain = { surface: null, ink: 'muted-foreground', icon: false };
-  expect(await badge(word('Agent blocked', 'Bloqué'))).toEqual(warning);
-  expect(await badge(word('Agent failed', 'En échec'))).toEqual({
-    surface: 'destructive-soft',
-    ink: 'destructive',
-    icon: true,
-  });
-  expect(await badge(word('Agent running', 'En cours'))).toEqual(plain);
-  expect(await badge(word('Agent done', 'Terminé'))).toEqual(plain);
-  expect(await badge(word('Essai libre', 'Disponible'))).toEqual(plain);
-
-  // A rule separates two agents, the space separates two missions.
-  const rules = await fleet(page).evaluate((section) => {
-    const rows = [...section.children];
-    const title = rows.findIndex((el) => el.matches('[data-mission]'));
-    return rows.slice(title + 1, title + 3).map((el) => getComputedStyle(el).borderBottomWidth);
-  });
-  expect(rules).toEqual(['1px', '0px']);
-});
 
 test('G7 · a pull request for you is neutral, an incident is not', { tag: '@flow' }, async ({ page }) => {
   await openReviews(page, [{ number: 1, delivery: 'unavailable' }]);

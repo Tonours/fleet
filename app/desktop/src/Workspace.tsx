@@ -1,23 +1,14 @@
-import { missionDisplay, missionTitle, questionLabel, statusText } from './Titles';
-import {
-  ArrowUpRight,
-  CircleHelp,
-  Clock3,
-  GitPullRequest,
-  Inbox,
-  ListChecks,
-  MessageCircle,
-  Search,
-  UsersRound,
-} from 'lucide-react';
+import { QuestionHeading, questionLabel } from './Titles';
+import { CircleHelp, GitPullRequest, ListChecks, MessageCircle, Search } from 'lucide-react';
 import { Fragment, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
+import { Disclosure } from '#components/disclosure';
 import { StatusLabel } from '#components/status-label';
 import { Button } from '#components/ui/button';
 import { Kbd } from '#components/ui/kbd';
-import { dateLabel, type Question } from './board';
+import { compareQuestions, dateLabel, type Question } from './board';
 import { type Cursor, type Scope, type Space, keyOf, pullKey, shortcuts, spaces } from './desktop';
-import { Decision, type DeskReturn } from './Decision';
+import { Decision } from './Decision';
 import { Help } from './Help';
 import { type Draft, pendingId } from './decisions';
 import { behindModal, focusTitle } from './modal';
@@ -25,21 +16,10 @@ import { Palette, type Goal, type Loaded } from './Palette';
 import { ResultDialog } from './ResultDialog';
 import type { Pull } from './proofs';
 import { identity } from './requests';
-import { Planning } from './MissionPanel';
-import { Conversation } from './Conversation';
+import { Conversation, type ChatReference } from './Conversation';
 import { useReturn } from './Return';
-import type { Subject } from './dialogue';
-import {
-  AgentArchive,
-  AgentDialogue,
-  type AgentContact,
-  type AgentPosition,
-  type WriteAgent,
-} from './AgentDialogue';
-import { MissionDirectory } from './MissionDirectory';
-import { Feed } from './Feed';
 import { Reviews } from './Reviews';
-import { Fleet, isRecent, Personal } from './Work';
+import { isRecent, Personal } from './Work';
 
 interface Props extends Scope {
   drafts: Map<string, Draft>;
@@ -52,16 +32,16 @@ interface Props extends Scope {
 
 type Position = { top: number; focus?: HTMLElement; anchor?: HTMLElement; offset?: number };
 
+function memberIds(q: Question) {
+  return q.members?.length ? q.members : q.id ? [q.id] : [];
+}
+
 function remember(main: HTMLElement, focus?: HTMLElement): Position {
   const top = main.getBoundingClientRect().top;
   const bounds = focus?.getBoundingClientRect();
-  // A changed line above a focused control can reflow even within one event.
-  const columnAnchors = main.querySelectorAll<HTMLElement>(
-    '[data-part=workspace] > :not([hidden]) [data-part=feed-column] > [data-anchor]',
+  const candidates = main.querySelectorAll<HTMLElement>(
+    '[data-part=workspace] > :not([hidden]) [data-anchor]',
   );
-  const candidates = columnAnchors.length
-    ? columnAnchors
-    : main.querySelectorAll<HTMLElement>('[data-part=workspace] > :not([hidden]) > [data-anchor]');
   const anchor =
     bounds && bounds.bottom > top && bounds.top < main.getBoundingClientRect().bottom
       ? focus
@@ -80,31 +60,22 @@ function restore(main: HTMLElement, position?: Position) {
 }
 
 const spaceIcons = {
-  feed: Inbox,
-  talk: MessageCircle,
-  fleet: UsersRound,
+  chief: MessageCircle,
   personal: GitPullRequest,
   reviews: ListChecks,
 };
 
 export function Workspace(props: Props) {
-  const { board, main, retry, context, announce } = props;
+  const { board, main, retry, announce } = props;
   const d = board.desktop;
-  const [space, setSpace] = useState<Space>('feed');
-  const [selected, setSubject] = useState<Subject>();
-  const subject = !d.dialogue && selected?.saved ? undefined : selected;
-  // Where `Avec Fleet` was reached from. Its tab and the palette are no detour to come back from.
-  const [origin, setOrigin] = useState<Space>();
-  const [decision, decide] = useState<string>();
-  const [returned, handBack] = useState<DeskReturn>();
+  const [space, setSpace] = useState<Space>('chief');
   const [committed, setCommitted] = useState<string[]>([]);
+  const [pinnedDecision, setPinnedDecision] = useState<{ id: string; text: string; kind: 'receipt' | 'conflict' }>();
+  const [chatRef, setChatRef] = useState<ChatReference | null>(null);
   function markCommitted(id: string) {
-    setCommitted(ids => ids.includes(id) ? ids : [...ids, id]);
+    setCommitted((ids) => (ids.includes(id) ? ids : [...ids, id]));
   }
-  // Only keep the private dialog contents for the commit that restores the desk.
-  useLayoutEffect(() => {
-    if (returned) handBack(undefined);
-  }, [returned]);
+
   // `review` opens the request panel at once, without waiting for GitHub.
   const [result, openResult] = useState<Pull & { review?: boolean }>();
   const inspect = d.proofs ? (pr: Pull) => openResult(pr) : undefined;
@@ -113,46 +84,11 @@ export function Workspace(props: Props) {
   useLayoutEffect(() => {
     if (!readable) openResult(undefined);
   }, [readable]);
-  const [contact, selectContact] = useState<AgentContact>();
-  const agents = useRef({top:0,collapsed:false});
-  const agentOffsets = useRef(new Map<string, AgentPosition>());
-  const fleetList = useRef<Position | undefined>(undefined);
-  function openAgent(next: AgentContact) {
-    if (!contact)
-      fleetList.current =
-        space === 'fleet' && main.current
-          ? remember(
-              main.current,
-              document.activeElement instanceof HTMLElement ? document.activeElement : undefined,
-            )
-          : positions.current.fleet;
-    selectContact(next);
-    go('fleet');
-  }
-  const writeAgent: WriteAgent | undefined = d.agentDialogue
-    ? (mission, member) => {
-        if (!mission.root || !member.generation) return;
-        openAgent({
-          target: {
-            root: member.privateRoot ?? mission.root,
-            thread: member.id,
-            generation: member.generation,
-          },
-          name: member.pane?.agent || member.slug,
-          mission: mission.name,
-        });
-      }
-    : undefined;
-  const [cleaned, clear] = useState(0);
-  const [planning, plan] = useState(false);
-  const [asked, ask] = useState<{ ticket: string }>();
+
   const pending = d.decisions ? pendingId(props) : undefined;
-  useLayoutEffect(() => {
-    if (!d.decisions) decide(undefined);
-  }, [d.decisions]);
   const [dialog, setDialog] = useState<'help' | 'search'>();
   const [recent, setRecent] = useState(false);
-  const [filterReset, resetFilters] = useState({ fleet: 0, personal: 0, reviews: 0 });
+  const [filterReset, resetFilters] = useState({ personal: 0, reviews: 0 });
   const [personalJump, setPersonalJump] = useState<{ pull: string; seq: number }>();
   const [notice, setNotice] = useState(d.feed.reset);
   const positions = useRef<Partial<Record<Space, Position>>>({});
@@ -165,28 +101,48 @@ export function Workspace(props: Props) {
   const [absent, setAbsent] = useState(false);
   // A general conversation reached through the palette checks no pending message by itself.
   const [deferred, defer] = useState(false);
-  const { summary, archive } = useReturn(props, space, main);
-  const inMission = d.missionActivity || (d.decisions && board.needsYou.questions.items.length > 0);
+  const { summary } = useReturn(props, space);
   const nav = document.getElementById('spaces');
-  const link = subject?.thread ? d.feed.links[subject.thread] : undefined;
-  const root = link?.root ?? subject?.root;
-  const mission =
-    d.missions.find((m) => m.id === (link && !link.incomplete ? link.id : subject?.id)) ??
-    d.missions.find((m) => m.members.some((member) => member.id === subject?.thread)) ??
-    d.missions.find(
-      (m) => root && (m.id === 'thread:' + root || m.members.some((member) => member.id === root)),
-    );
   const stale = board.sources.filter((s) => s.stale);
-  const waiting = space !== 'feed' && board.needsYou.questions.items.length > 0;
 
-  function go(to: Space, topic?: Subject, quiet = false) {
-    // Coming here directly lifts the delay, even when the space is already open.
+  const sortedQuestions = [...board.needsYou.questions.items].sort(compareQuestions);
+  const visibleQuestions = sortedQuestions.filter((q) => !q.id || !committed.includes(q.id));
+  const selectedQuestion =
+    visibleQuestions.find((q) => q.id && q.id === picked?.id) ??
+    visibleQuestions.find((q) => picked && memberIds(q).some((id) => memberIds(picked).includes(id))) ??
+    visibleQuestions[0];
+  const waiting = space !== 'chief' && visibleQuestions.length > 0;
+
+  const { questions, blocked, trust, proposals, unknown } = board.needsYou;
+  const remaining = [
+    ...unknown.items.map((item) => 'Résultat à vérifier · ' + item.summary),
+    ...proposals.items.map((item) => item.agent + ' · ' + item.summary),
+    ...blocked.items.map((item) => item.name + ' attend ton aide'),
+    ...trust.items.map((item) => item.project + ' · Accès à vérifier'),
+  ];
+
+  const hasAnotherActionable = visibleQuestions.some((q) => q.actionable && q.id);
+  const activeDecision =
+    pending && d.decisions
+      ? { id: pending, text: selectedQuestion?.id === pending ? selectedQuestion.text : 'Envoi en attente' }
+      : pinnedDecision && d.decisions
+        ? pinnedDecision
+        : selectedQuestion && selectedQuestion.actionable && selectedQuestion.id && d.decisions
+          ? { id: selectedQuestion.id, text: selectedQuestion.text }
+          : undefined;
+  const showReadOnlyCard = !activeDecision && !!selectedQuestion;
+  const showingReceipt = !!(
+    pinnedDecision?.kind === 'receipt' &&
+    activeDecision?.id === pinnedDecision.id &&
+    !pending
+  );
+  const showingPinned = !!(pinnedDecision && activeDecision?.id === pinnedDecision.id && !pending);
+  // ADR 0046: at most one filled (variant="default") CTA visible across `main`.
+  const hasFilledDecisionCta = !!activeDecision && (!showingReceipt || hasAnotherActionable);
+
+  function go(to: Space, quiet = false) {
     defer(quiet);
     setAbsent(false);
-    if (to === 'talk') {
-      setSubject(topic);
-      if (space !== 'talk') setOrigin(space);
-    }
     if (to === space || !main.current) return;
     const active = dialog === 'search' ? before.current : document.activeElement;
     const focus =
@@ -197,23 +153,45 @@ export function Workspace(props: Props) {
     move.current = true;
     setSpace(to);
   }
+
+  function talkAbout(ref: ChatReference) {
+    setChatRef(ref);
+    go('chief');
+  }
+
+  function selectDecisionById(id: string) {
+    setPinnedDecision(undefined);
+    const found = visibleQuestions.find((q) => q.id === id || memberIds(q).includes(id));
+    if (found) pick(found);
+    else {
+      // Follow successor / review target even if it hasn't landed in the snapshot list yet.
+      pick({
+        id,
+        project: selectedQuestion?.project ?? '',
+        asker: selectedQuestion?.asker ?? 'Fleet',
+        text: selectedQuestion?.text ?? 'Décision',
+        createdAt: board.at,
+        actionable: true,
+      });
+    }
+  }
+
   function search() {
     before.current = document.activeElement;
     setDialog('search');
   }
+
   /** Follow the palette. It only moves the view and the focus. */
   function reach(to: Goal) {
-    const open = to.space === 'talk' && space === 'talk' && !subject;
-    go(to.space, undefined, open ? deferred : to.space === 'talk');
-    setOrigin(undefined);
+    const stayInChief = to.space === 'chief' && space === 'chief' && !to.question;
+    go(to.space, stayInChief ? deferred : to.space === 'chief' && !to.question);
     setDialog(undefined);
-    if (to.space === 'fleet') {
-      if (to.target) selectContact(undefined);
-      resetFilters((r) => ({ ...r, fleet: r.fleet + 1 }));
-    }
     if (to.space === 'personal') resetFilters((r) => ({ ...r, personal: r.personal + 1 }));
     if (to.space === 'reviews') resetFilters((r) => ({ ...r, reviews: r.reviews + 1 }));
-    if (to.question) pick(to.question);
+    if (to.question) {
+      setPinnedDecision(undefined);
+      pick(to.question);
+    }
     const pr = board.prs?.groups?.flatMap((g) => g.items).find((x) => pullKey('personal', x) === to.target);
     if (pr && !isRecent(pr, board)) setRecent(false);
     if (to.space === 'personal' && pr) {
@@ -221,19 +199,12 @@ export function Workspace(props: Props) {
     }
     aim(to);
   }
-  function discuss(id: string, label: string, thread?: string, root?: string) {
-    thread ??= d.missions.find((m) => m.id === id)?.members[0]?.id;
-    go('talk', { id, label, thread, root });
-  }
-  function back() {
-    go((space === 'talk' && origin) || 'feed');
-  }
 
   useLayoutEffect(() => announce(spaces[space]), [space, announce]);
   useLayoutEffect(() => {
     if (move.current && main.current) restore(main.current, positions.current[space]);
     move.current = false;
-  }, [space, main, contact]);
+  }, [space, main]);
 
   useLayoutEffect(() => {
     if (!goal || !main.current) return;
@@ -250,7 +221,7 @@ export function Workspace(props: Props) {
     }
     const row: HTMLElement | null =
       (found &&
-        (found.querySelector<HTMLElement>(':scope > :is(summary, h1), :scope[data-part=decision-detail] h1') ??
+        (found.querySelector<HTMLElement>(':scope > :is(summary, h1, h2), :scope [data-part=ask-decision] h1, :scope [data-part=ask-decision] h2') ??
           found)) ||
       null;
     if (row) {
@@ -275,7 +246,6 @@ export function Workspace(props: Props) {
       main.current?.removeAttribute('data-pointer-focus');
       if (e.isComposing || e.defaultPrevented || e.altKey || !(e.target instanceof HTMLElement)) return;
       if (behindModal(e)) return;
-      if (e.target.closest('input:not([type=radio],[type=checkbox]), textarea, select, [contenteditable=true]')) return;
       const key = e.key.toLowerCase();
       if (e.metaKey || e.ctrlKey) {
         if (key === 'k') {
@@ -284,6 +254,8 @@ export function Workspace(props: Props) {
         }
         return;
       }
+      // Global shortcuts never fire inside inputs (including radios/checkboxes), textareas, or inline AskDecisionCard.
+      if (e.target.closest('input, textarea, select, [contenteditable=true], [data-part=ask-decision]')) return;
       const item = e.target.closest<HTMLElement>('[data-item]');
       if (key === '?') setDialog('help');
       else if (Object.hasOwn(shortcuts, key)) go(shortcuts[key]);
@@ -293,7 +265,7 @@ export function Workspace(props: Props) {
         if (open instanceof HTMLDetailsElement) {
           open.open = false;
           open.querySelector('summary')?.focus();
-        } else back();
+        } else go('chief');
       } else if (key === 'j' || key === 'k') {
         const items = [...(main.current?.querySelectorAll<HTMLElement>('[data-item]') ?? [])].filter(
           (el) => el.getClientRects().length && !el.matches('details:not([open]) details > summary'),
@@ -302,14 +274,9 @@ export function Workspace(props: Props) {
         const next = index === -1 ? (key === 'j' ? 0 : items.length - 1) : index + (key === 'j' ? 1 : -1);
         items[next]?.focus();
       } else if (key === '/') {
-        const button =
-          (item?.matches('button[data-action=discuss]') ? (item as HTMLButtonElement) : null) ??
-          item?.closest('details')?.querySelector<HTMLButtonElement>('[data-action=discuss]') ??
-          (space === 'feed' && !item
-            ? main.current?.querySelector<HTMLButtonElement>('[data-part=priority] [data-action=discuss]')
-            : null);
-        if (button) button.click();
-        else go('talk');
+        go('chief');
+        const box = main.current?.querySelector<HTMLTextAreaElement>('[data-part=composer] textarea');
+        box?.focus();
       } else return;
       e.preventDefault();
     }
@@ -317,75 +284,12 @@ export function Workspace(props: Props) {
     return () => document.removeEventListener('keydown', key);
   });
 
-  const directory = d.missions.length > 0;
-  const [missionQuery, setMissionQuery] = useState('');
-  const [rail, setRail] = useState<HTMLDivElement | null>(null);
-  const liveMissions = d.missions.filter(
-    (m) => m.members.length === 0 || m.members.some((a) => a.state !== 'resolved'),
-  );
-  const openPersonalPr = (pr: { repo: string; number: number }) => {
-    const found = board.prs?.groups?.flatMap((g) => g.items).find((p) => p.repo === pr.repo && p.number === pr.number);
-    if (!found) return;
-    if (!isRecent(found, board)) setRecent(false);
-    setPersonalJump((prev) => ({ pull: identity(found), seq: (prev?.seq ?? 0) + 1 }));
-    go('personal');
-  };
-
-  /** The mission of this conversation, or the missions that have none yet. */
-  function around(listed: string[]) {
-    if (subject?.saved) return null;
-    if (subject)
-      return (
-        <section className="min-[64rem]:hidden">
-          <h2>Contexte de la mission</h2>
-          <p>{mission ? statusText(mission.fact) : 'Mission hors du relevé actuel.'}</p>
-          {mission?.members.map((m) => (
-            <p key={m.id}>
-              {missionTitle(m.slug)} · {m.note || statusText(m.fact)}
-            </p>
-          ))}
-        </section>
-      );
-    // The history already leads to these. A name used twice proves nothing, so it stays.
-    const others = d.missions.filter(
-      (m) => !listed.includes(m.name) || d.missions.filter((x) => x.name === m.name).length > 1,
-    );
-    if (!others.length) return null;
-    if (directory && rail)
-      return createPortal(
-        <MissionDirectory
-          board={board}
-          missions={others}
-          discuss={discuss}
-          openGeneral={() => go('talk')}
-          query={missionQuery}
-          setQuery={setMissionQuery}
-          title={others.length < d.missions.length ? 'Autres missions' : 'Missions'}
-        />,
-        rail,
-      );
-    return (
-      <section data-part="missions">
-        <h2>{others.length < d.missions.length ? 'Autres missions' : 'Missions'}</h2>
-        <div className="flex flex-wrap gap-1.5">
-          {others.map((m) => (
-            <Button
-              data-item
-              variant="ghost"
-              className="bg-secondary px-2 py-0.75 text-left text-foreground wrap-anywhere hover:bg-surface-strong"
-              key={m.id}
-              onClick={() => discuss(m.id, m.name)}
-            >
-              {missionTitle(m.name)}
-            </Button>
-          ))}
-        </div>
-      </section>
-    );
-  }
+  const selectedAdvice =
+    selectedQuestion?.options?.find((o) => o.key === selectedQuestion.recommended)?.label ||
+    selectedQuestion?.recommendedText;
 
   return (
-    <div data-part="workspace" className="pb-6">
+    <div data-part="workspace" className={space === 'chief' ? '' : 'pb-6'}>
       {nav &&
         createPortal(
           <>
@@ -398,7 +302,6 @@ export function Workspace(props: Props) {
                 const Icon = spaceIcons[id];
                 return (
                   <Fragment key={id}>
-                    {/* The first four spaces are the owner's work. Reviews is about someone else's. */}
                     {id === 'reviews' && (
                       <span
                         data-part="rule"
@@ -410,19 +313,18 @@ export function Workspace(props: Props) {
                       className="h-8 min-w-6 shrink-0 gap-2 rounded-none px-1 text-xs/5 hover:bg-transparent @min-[20rem]:h-10 @min-[34rem]:px-2 @min-[34rem]:text-[0.8125rem]/5 @min-[50rem]:h-12 aria-[current]:text-foreground @max-[67rem]:aria-[current]:shadow-[inset_0_-2px_var(--foreground)] @min-[67rem]:h-[2.1875rem] @min-[67rem]:rounded-md @min-[67rem]:px-3 @min-[67rem]:text-sm @min-[67rem]:hover:bg-secondary @min-[67rem]:aria-[current]:bg-secondary @min-[67rem]:aria-[current]:font-semibold"
                       aria-current={space === id ? 'page' : undefined}
                       aria-keyshortcuts={key}
-                      aria-describedby={id === 'feed' && waiting ? 'waiting' : undefined}
+                      aria-describedby={id === 'chief' && waiting ? 'waiting' : undefined}
                       onClick={(e) => {
                         if (e.detail > 0) main.current?.setAttribute('data-pointer-focus', '');
                         else main.current?.removeAttribute('data-pointer-focus');
                         go(id);
-                        setOrigin(undefined);
                       }}
                     >
                       <Icon aria-hidden className="hidden size-4 stroke-[1.6] @min-[67rem]:block" />
                       {/* The mark belongs to the word, not to the key beside it. */}
                       <span className="relative">
                         {spaces[id]}
-                        {id === 'feed' && waiting && (
+                        {id === 'chief' && waiting && (
                           <span
                             aria-hidden
                             data-part="dot"
@@ -494,252 +396,175 @@ export function Workspace(props: Props) {
           Absent du dernier relevé
         </p>
       )}
-      {decision && d.decisions && (
-        <Decision
-          key={decision}
-          memory={props.drafts}
-          scope={props}
-          id={decision}
-          open={decide}
-          committed={committed}
-          onCommit={markCommitted}
-          close={(state, next) => {
-            handBack(state);
-            decide(next);
-          }}
-          refresh={retry}
-        />
-      )}
-      <section hidden={space !== 'feed'} aria-label="Fil">
-        {d.dialogue && !inMission && summary}
-        {pending && !decision && (
-          <Button variant="outline" className="my-2" onClick={() => decide(pending)}>
-            Vérifier l’envoi des réponses
-          </Button>
-        )}
-        <Feed
-          writeAgent={writeAgent}
-          committed={committed}
-          summary={d.dialogue && inMission && summary}
-          archive={d.dialogue && archive}
-          editor={
-            pending && !decision
-              ? undefined
-              : { scope: props, memory: props.drafts, returned, cleaned, idle: space !== 'feed' || !!decision }
-          }
-          decide={decide}
-          {...props}
-          active={space === 'feed'}
-          discuss={discuss}
-          talk={() => go('talk')}
-          context={context}
-          retry={retry}
-          picked={picked}
-          pick={pick}
-        />
-      </section>
-      <section hidden={space !== 'talk'} aria-label="Avec Fleet" data-directory={directory || undefined}>
-        <div ref={setRail} className="mission-rail empty:hidden">
-          {subject && directory && (
-            <MissionDirectory
-              board={board}
-              missions={d.missions}
-              discuss={discuss}
-              openGeneral={() => go('talk')}
-              currentId={subject.id}
-              query={missionQuery}
-              setQuery={setMissionQuery}
-              title="Conversations de mission"
-            />
-          )}
+
+      <section hidden={space !== 'chief'} aria-label="Fleet" className="flex min-h-[calc(100dvh-7.5rem)] flex-col">
+        <div data-anchor className="flex min-h-12 flex-wrap items-center justify-between gap-2 pb-1">
+          <h1 className="m-0 text-lg font-semibold tracking-tight text-foreground">Fleet</h1>
+          <span className="text-xs text-muted-foreground">
+            {d.dialogue
+              ? d.chiefActions
+                ? 'Chief of Staff · actions actives'
+                : 'Chief of Staff'
+              : 'Lecture seule'}
+          </span>
         </div>
-        <div data-part="talk-center" className="min-w-0">
-        {origin && (
-          <Button variant="ghost" className="mt-2 self-start -ml-2.5" onClick={back}>
-            ←{' '}
-            {
-              {
-                feed: 'Retour au Fil',
-                fleet: 'Retour à la Flotte',
-                personal: 'Retour à Mes PR',
-                reviews: 'Retour aux Reviews',
-                talk: 'Retour à Avec Fleet',
-              }[origin]
-            }
-          </Button>
-        )}
-        <div className="flex min-h-14 flex-wrap items-center justify-between gap-2">
-          <h1 className="m-0 text-lg font-semibold tracking-tight text-foreground">
-            {missionTitle((d.dialogue ? subject?.label : mission?.name) || subject?.label || 'Avec Fleet')}
-          </h1>
-          {d.dialogue && (
-            <span className="hidden text-xs text-muted-foreground min-[64rem]:inline">Conversation privée</span>
-          )}
-        </div>
-        {d.decisions &&
-          mission &&
-          board.needsYou.questions.items
-            .filter(
-              (q) =>
-                q.actionable && q.id && !committed.includes(q.id) && (q.members ?? [q.id]).some((id) => mission.decisions.includes(id)),
-            )
-            .map((q) => (
-              <Button
-                key={q.id}
-                variant="outline"
-                className="my-1 flex text-left wrap-anywhere"
-                onClick={() => decide(q.id)}
-              >
-                Répondre · {questionLabel(q.text)}
-              </Button>
-            ))}
-        {d.planning && space === 'talk' && (
-          // A mission conversation has one subject. The panel keeps what was typed for the way back.
-          <div hidden={!!subject}>
-            <Planning
-              inspect={inspect}
-              key={cleaned}
-              scope={props}
-              decide={d.decisions ? decide : undefined}
-              opened={plan}
-              asked={asked}
-            />
-          </div>
-        )}
-        {d.dialogue ? (
-          space === 'talk' && (
-            <Conversation
-              inspect={inspect}
-              consult={consult}
-              key={subject?.saved ?? subject?.id ?? 'global'}
-              scope={props}
-              subject={subject}
-              main={!planning || !!subject}
-              open={(topic) => go('talk', topic)}
-              deferred={deferred}
-              settle={() => defer(false)}
-              around={around}
-              take={d.planning && !subject ? (ticket) => ask({ ticket }) : undefined}
-              clearDecisions={() => {
-                props.drafts.clear();
-                clear((n) => n + 1);
-              }}
-            />
-          )
-        ) : (
-          <>
-            <p>Lecture seule · Les messages ne sont pas encore disponibles.</p>
-            {around([])}
-          </>
-        )}
-        </div>
-        {directory && space === 'talk' && (
-          <aside data-part="talk-inspector" aria-label={subject ? 'Mission' : 'En cours'} className="hidden min-[64rem]:block">
-            <div className="flex h-14 items-center gap-2 text-xs text-muted-foreground">
-              <Clock3 aria-hidden className="size-4" />
-              <span>{subject ? 'Mission' : 'En cours'}</span>
-            </div>
-            {subject ? (
-              <section>
-                <h2 className="mt-2 mb-1 text-xs font-semibold text-muted-foreground">Contexte de la mission</h2>
-                {mission && (
-                  <p className="mt-1 mb-1 text-base font-semibold tracking-tight text-foreground">
-                    {missionDisplay(mission, board).title}
-                  </p>
-                )}
-                <p className="text-sm text-muted-foreground">
-                  {mission ? statusText(mission.fact) : 'Mission hors du relevé actuel.'}
-                </p>
-                {mission && missionDisplay(mission, board).pr && (
-                  <Button
-                    variant="ghost"
-                    className="mt-3 -ml-2 h-8 px-2 text-xs font-medium text-foreground"
-                    onClick={() => openPersonalPr(missionDisplay(mission, board).pr!)}
-                  >
-                    Voir la PR #{missionDisplay(mission, board).pr!.number}
-                    <ArrowUpRight aria-hidden className="size-3.5" />
-                  </Button>
-                )}
-                {mission?.members.map((m) => (
-                  <div key={m.id} className="mt-4 border-t border-border pt-3.5">
-                    <strong className="block text-sm font-medium text-foreground">
-                      {m.pane?.agent || missionTitle(m.slug)}
-                    </strong>
-                    <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
-                      {m.note || statusText(m.fact)}
-                    </p>
-                  </div>
-                ))}
-              </section>
-            ) : (
-              <div>
-                <h2 className="mt-2 mb-1 text-lg font-semibold tracking-tight text-foreground">
-                  {liveMissions.length} mission{liveMissions.length > 1 ? 's' : ''}
-                </h2>
-                {board.needsYou.questions.items.length > 0 ? (
-                  <p className="text-sm text-muted-foreground">
-                    {board.needsYou.questions.items.length} décision
-                    {board.needsYou.questions.items.length > 1 ? 's' : ''} en attente.
-                  </p>
-                ) : board.needsYou.questions.more > 0 ? (
-                  <p className="text-sm text-muted-foreground">Relevé partiel des décisions.</p>
-                ) : (
-                  <p className="text-sm text-muted-foreground">Suivi en direct.</p>
-                )}
-                {liveMissions.slice(0, 6).map((m) => {
-                  const info = missionDisplay(m, board);
+
+        {(activeDecision || showReadOnlyCard) && (
+          <section data-anchor data-part="priority" aria-label="À décider" className="mb-4 grid gap-2.5">
+            {!pending && !showingPinned && visibleQuestions.length > 1 && (
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="mr-1 text-xs font-medium text-muted-foreground tabular-nums">
+                  {visibleQuestions.length} décisions en attente
+                </span>
+                {visibleQuestions.map((q, i) => {
+                  const active = q === selectedQuestion;
                   return (
-                    <div key={m.id} className="mt-5 border-t border-border pt-4">
-                      <h3 className="text-sm font-semibold text-foreground">{info.title}</h3>
-                      <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
-                        {m.members[0]?.note || statusText(m.fact)}
-                      </p>
-                      <Button
-                        variant="ghost"
-                        aria-label={'Ouvrir la conversation · ' + info.title}
-                        className="mt-2 -ml-2 h-8 px-2 text-xs font-medium text-foreground"
-                        onClick={() => discuss(m.id, m.name)}
-                      >
-                        Ouvrir la conversation
-                        <ArrowUpRight aria-hidden className="size-3.5" />
-                      </Button>
-                    </div>
+                    <Button
+                      key={q.id ?? `${q.project}:${i}`}
+                      variant="ghost"
+                      aria-current={active ? 'true' : undefined}
+                      className="h-7 max-w-56 truncate rounded-full border border-border px-2.5 text-xs aria-[current=true]:border-foreground aria-[current=true]:bg-secondary aria-[current=true]:font-semibold aria-[current=true]:text-foreground"
+                      onClick={() => pick(q)}
+                    >
+                      {questionLabel(q.text)}
+                    </Button>
                   );
                 })}
               </div>
             )}
-          </aside>
+
+            {activeDecision && (
+              <div data-target={'question:' + activeDecision.id}>
+                <Decision
+                  key={activeDecision.id}
+                  inline={activeDecision.text}
+                  memory={props.drafts}
+                  scope={props}
+                  id={activeDecision.id}
+                  open={selectDecisionById}
+                  committed={committed}
+                  onCommit={(cid) => {
+                    markCommitted(cid);
+                    setPinnedDecision({ id: activeDecision.id, text: activeDecision.text, kind: 'receipt' });
+                  }}
+                  onConflict={() => {
+                    setPinnedDecision({ id: activeDecision.id, text: activeDecision.text, kind: 'conflict' });
+                  }}
+                  onDismiss={() => setPinnedDecision(undefined)}
+                  idle={space !== 'chief'}
+                  refresh={retry}
+                />
+              </div>
+            )}
+
+            {showReadOnlyCard && selectedQuestion && (
+              <article
+                data-part="readonly-decision"
+                data-target={selectedQuestion.id ? 'question:' + selectedQuestion.id : undefined}
+                className="grid gap-2 rounded-xl border border-border bg-surface-subtle/60 p-4"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <StatusLabel as="p" tone="attention" className="m-0 font-semibold">
+                    {selectedQuestion.actionable ? 'À décider' : 'À vérifier'}
+                  </StatusLabel>
+                  {selectedQuestion.createdAt && (
+                    <time className="text-xs text-muted-foreground">
+                      {dateLabel(selectedQuestion.createdAt, board.at)}
+                    </time>
+                  )}
+                </div>
+                <QuestionHeading as="h2" text={selectedQuestion.text} compact />
+                <p className="m-0 text-xs text-muted-foreground">
+                  {[selectedQuestion.project, selectedQuestion.asker].filter(Boolean).join(' · ')}
+                </p>
+                {selectedAdvice && (
+                  <p className="m-0 text-sm text-foreground">
+                    <strong>Recommandation · {selectedAdvice.split('\n')[0]}</strong>
+                  </p>
+                )}
+                {d.dialogue && (
+                  <div className="pt-1">
+                    <Button
+                      variant="outline"
+                      className="h-8 px-3 text-xs"
+                      onClick={() =>
+                        talkAbout({
+                          label: questionLabel(selectedQuestion.text),
+                          canonical: selectedQuestion.id
+                            ? `question:${selectedQuestion.id}`
+                            : `question:${selectedQuestion.project}:${questionLabel(selectedQuestion.text)}`,
+                        })
+                      }
+                    >
+                      En parler au Chief
+                    </Button>
+                  </div>
+                )}
+              </article>
+            )}
+          </section>
+        )}
+
+        {(questions.more > 0 || remaining.length > 0) && (
+          <div data-anchor className="mb-3 grid gap-1.5">
+            {questions.more > 0 && (
+              <p className="m-0 text-xs text-muted-foreground">
+                {questions.more} autres décisions dans Fleet.
+              </p>
+            )}
+            {remaining.length > 0 && (
+              <Disclosure
+                item
+                className="rounded-xl border border-border bg-surface-subtle/60 px-3.5 py-0.5 open:pb-2.5"
+                summary={`${remaining.length} point${remaining.length > 1 ? 's' : ''} à vérifier dans Fleet`}
+              >
+                {remaining.map((v, i) => (
+                  <p key={i} className="text-sm text-foreground">
+                    {v}
+                  </p>
+                ))}
+              </Disclosure>
+            )}
+          </div>
+        )}
+
+        {d.dialogue && summary}
+
+        {d.dialogue ? (
+          space === 'chief' && (
+            <Conversation
+              chiefHome
+              inspect={inspect}
+              consult={consult}
+              key="global"
+              scope={props}
+              main={!hasFilledDecisionCta}
+              open={() => go('chief')}
+              deferred={deferred}
+              settle={() => defer(false)}
+              around={() => null}
+              reference={chatRef}
+              onClearReference={() => setChatRef(null)}
+              clearDecisions={() => props.drafts.clear()}
+            />
+          )
+        ) : (
+          <div
+            data-anchor
+            className="mt-2 rounded-xl border border-border bg-surface-subtle/60 p-4 text-sm text-muted-foreground"
+          >
+            <p className="m-0 text-foreground">
+              {d.decisions
+                ? 'Lecture seule · La conversation avec Fleet n’est pas activée sur ce poste.'
+                : 'Mode lecture seule · Les décisions et la conversation ne sont pas disponibles sur cette source.'}
+            </p>
+            {!visibleQuestions.length && !pending && (
+              <p className="mt-1.5 mb-0">Aucune décision en attente.</p>
+            )}
+          </div>
         )}
       </section>
-      {contact && writeAgent && (
-        <section hidden={space !== 'fleet'} aria-label="Flotte">
-          <AgentDialogue
-            key={JSON.stringify([contact.target, cleaned])}
-            contact={contact}
-            scope={props}
-            active={space === 'fleet'}
-            agents={agents.current}
-            offsets={agentOffsets.current}
-            back={() => {
-              positions.current.fleet = fleetList.current;
-              move.current = true;
-              selectContact(undefined);
-            }}
-            writeAgent={writeAgent}
-            openPr={openPersonalPr}
-          />
-        </section>
-      )}
-      <section className="relative" hidden={space !== 'fleet' || (!!contact && !!writeAgent)} aria-label={contact && writeAgent ? undefined : "Flotte"}>
-        <Fleet
-          board={board}
-          discuss={discuss}
-          writeAgent={writeAgent}
-          openPr={openPersonalPr}
-          resetFilter={filterReset.fleet}
-          archive={writeAgent && <AgentArchive scope={props} select={openAgent} />}
-        />
-      </section>
+
       <section hidden={space !== 'personal'} aria-label="Mes PR">
         <Personal
           {...props}
@@ -750,11 +575,18 @@ export function Workspace(props: Props) {
           jump={personalJump}
           inspect={inspect}
           consult={consult}
-          discuss={discuss}
+          talkAbout={d.dialogue ? talkAbout : undefined}
         />
       </section>
+
       <section hidden={space !== 'reviews'} aria-label="Reviews">
-        <Reviews {...props} active={space === 'reviews'} loaded={loaded} resetFilter={filterReset.reviews} />
+        <Reviews
+          {...props}
+          active={space === 'reviews'}
+          loaded={loaded}
+          resetFilter={filterReset.reviews}
+          talkAbout={d.dialogue ? talkAbout : undefined}
+        />
       </section>
     </div>
   );

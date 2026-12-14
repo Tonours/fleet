@@ -1644,6 +1644,7 @@ test(
     const stored = await key();
     const operation = () => page.evaluate((k) => JSON.parse(localStorage.getItem(k!)!).operation, stored);
     const first = await operation();
+    expect(first).toBeTruthy();
     stalled.release('timeout');
     await dialog.getByText('Consulter l’opération').click();
     await expect(dialog.getByText(/Aucune trace/)).toBeVisible();
@@ -1655,6 +1656,15 @@ test(
       retry.release({ state });
       await expect(dialog.getByText('Revérifier cette demande')).toBeVisible({ timeout: 2000 });
       expect(await operation()).toBe(first);
+      if (state === 'unlinked' || state === 'ambiguous') {
+        await expect(dialog.getByLabel('Ce qui doit changer')).toHaveCount(0);
+        await expect(dialog.getByText('Envoyer à l’agent')).toHaveCount(0);
+        await dialog.getByText('Recharger le résultat').click();
+        await expect(dialog.getByLabel('Ce qui doit changer')).toHaveValue('Corriger la saisie');
+        await expect(dialog.getByText('Envoyer à l’agent')).toBeEnabled();
+        expect(await operation()).toBe(first);
+        expect(peer.flags.correct).toBe(0);
+      }
     }
     const timeout = holdRequest('proof');
     const send = dialog.getByText('Envoyer à l’agent');

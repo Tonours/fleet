@@ -16,7 +16,7 @@ export function MissionAdvice({ scope, mission, root }: { scope: Scope; mission:
   const epoch = scope.board.desktop.feed.cursor.epoch;
   // Persist the two identifiers together. A renewal can be refused after
   // a timeout and remount, before the daemon has created the next turn.
-  const [receipt, remember] = useState<{ id: string; previous?: string; pending?: boolean }>(() => {
+  function readReceipt(): { id: string; previous?: string; pending?: boolean } {
     try {
       const stored = JSON.parse(localStorage.getItem(key) ?? 'null');
       if (typeof stored?.id === 'string') {
@@ -30,7 +30,8 @@ export function MissionAdvice({ scope, mission, root }: { scope: Scope; mission:
       // A new request must still be able to save its receipt before dispatch.
     }
     return { id: '' };
-  });
+  }
+  const [receipt, remember] = useState(readReceipt);
   const operation = receipt.id;
   const [result, show] = useState<Advice>();
   const [error, warn] = useState('');
@@ -40,6 +41,20 @@ export function MissionAdvice({ scope, mission, root }: { scope: Scope; mission:
   async function run(action: Action) {
     if (sending.current || scope.disabled || (paused && action !== 'read')) return;
     if (starting && (action === 'ask' || action === 'retry')) return;
+    // A previous visit may have received confirmation since this panel
+    // restored an older proposal after a rejected retry.
+    if (action === 'ask' || action === 'approve') {
+      const current = readReceipt();
+      if (current.id && current.id !== operation) {
+        remember(current);
+        show(undefined);
+        markMissing(false);
+        markDeclined(false);
+        warn('');
+        inform('Un autre reçu est arrivé. Vérifie le conseil avant de poursuivre.');
+        return;
+      }
+    }
     const next =
       action === 'ask' ? { id: operationId(), pending: true, previous: operation || undefined } : receipt;
     const { id, previous } = next;
@@ -94,6 +109,8 @@ export function MissionAdvice({ scope, mission, root }: { scope: Scope; mission:
         show(result?.turn?.operation === previous ? result : undefined);
         inform('Nouvelle demande refusée. Conseil précédent conservé.');
         keep(previous);
+      } else if (reason === 'rejected' && action === 'retry') {
+        warn('Nouvel essai refusé. Vérifie le reçu de la première demande.');
       } else if (reason === 'rejected' && action === 'approve') {
         markDeclined(true);
         warn('Approbation refusée. Vérifie le reçu ou demande un nouveau conseil.');

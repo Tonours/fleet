@@ -317,46 +317,54 @@ test(
   },
 );
 
-test(
-  'An acknowledgement after remount clears only the delivered draft',
-  { tag: '@flow' },
-  async ({ page }) => {
-    const rig = await open(page, contacts, true);
-    await page.getByRole('button', { name: 'Écrire à Tests' }).click();
-    const field = page.getByRole('textbox', { name: 'Message direct à Tests' });
-    await field.fill('Réponse en vol');
-    const held = rig.holdRequest('agent-message');
-    await page.getByRole('button', { name: 'Envoyer à Tests' }).click();
-    await expect.poll(held.calls).toBe(1);
-    const operation = await page.evaluate(() =>
-      localStorage.getItem(Object.keys(localStorage).find((k) => k.endsWith(':pending'))!)!,
-    );
-    const agents = page.getByRole('complementary', { name: 'Agents de la flotte' });
-    await agents.getByRole('button', { name: 'Navigation' }).click();
-    await agents.getByRole('button', { name: 'Tests' }).click();
-    await expect(page.getByText('Envoi à vérifier.')).toBeVisible();
-    const message = {
-      thread: 'Tests',
-      mission: 'Navigation',
-      generation: 'v1',
-      operation,
-      seq: 1,
-      message: 'Réponse en vol',
-      sent: Date.now(),
-      received: null,
-      answered: null,
-      reply: null,
-    };
-    rig.chat.direct.push(message);
-    held.release({ message });
-    await expect
-      .poll(() => page.evaluate(() => Object.keys(localStorage).some((k) => k.endsWith(':pending'))))
-      .toBe(false);
-    await rig.refresh();
-    await expect(field).toHaveValue('');
-    await expect(page.getByText('Envoi à vérifier.')).toHaveCount(0);
-  },
-);
+for (const reused of [false, true])
+  test(
+    'An acknowledgement after remount clears only the delivered draft, same text reused ' + reused,
+    { tag: '@flow' },
+    async ({ page }) => {
+      const rig = await open(page, contacts, true);
+      await page.getByRole('button', { name: 'Écrire à Tests' }).click();
+      const field = page.getByRole('textbox', { name: 'Message direct à Tests' });
+      await field.fill('Réponse en vol');
+      const held = rig.holdRequest('agent-message');
+      await page.getByRole('button', { name: 'Envoyer à Tests' }).click();
+      await expect.poll(held.calls).toBe(1);
+      const operation = await page.evaluate(() =>
+        localStorage.getItem(Object.keys(localStorage).find((k) => k.endsWith(':pending'))!)!,
+      );
+      const agents = page.getByRole('complementary', { name: 'Agents de la flotte' });
+      await agents.getByRole('button', { name: 'Navigation' }).click();
+      await agents.getByRole('button', { name: 'Tests' }).click();
+      await expect(page.getByText('Envoi à vérifier.')).toBeVisible();
+      const message = {
+        thread: 'Tests',
+        mission: 'Navigation',
+        generation: 'v1',
+        operation,
+        seq: 1,
+        message: 'Réponse en vol',
+        sent: Date.now(),
+        received: null,
+        answered: null,
+        reply: null,
+      };
+      rig.chat.direct.push(message);
+      if (reused) {
+        await rig.refresh();
+        await expect(field).toHaveValue('');
+        await field.fill(message.message);
+      }
+      held.release({ message });
+      await expect
+        .poll(() => page.evaluate(() => Object.keys(localStorage).some((k) => k.endsWith(':pending'))))
+        .toBe(false);
+      await rig.refresh();
+      await agents.getByRole('button', { name: 'Navigation' }).click();
+      await agents.getByRole('button', { name: 'Tests' }).click();
+      await expect(field).toHaveValue(reused ? message.message : '', { timeout: 1500 });
+      await expect(page.getByText('Envoi à vérifier.')).toHaveCount(0);
+    },
+  );
 
 test('Switching recipients keeps the shared rail and its visibility', { tag: '@flow' }, async ({ page }) => {
   await page.setViewportSize({ width: 900, height: 720 });
@@ -402,11 +410,13 @@ for (const refused of ['original', 'retry'])
     await expect.poll(retry.calls).toBe(1);
     const [failed, accepted] = refused === 'original' ? [held, retry] : [retry, held];
     failed.release('rejected');
-    if (refused === 'original')
-      await expect
-        .poll(() => page.evaluate(() => Object.keys(localStorage).some((k) => k.endsWith(':pending'))))
-        .toBe(false);
-    else await expect(page.getByText('Envoi à vérifier.')).toBeVisible();
+    if (refused === 'original') {
+      retry.release('timeout');
+      await expect(page.getByText('Confirmation indisponible. Vérifie le reçu.')).toBeVisible();
+      await agents.getByRole('button', { name: 'Navigation' }).click();
+      await agents.getByRole('button', { name: 'Tests' }).click();
+    }
+    await expect(page.getByText('Envoi à vérifier.')).toBeVisible({ timeout: 1500 });
     await expect(field).not.toBeEditable();
     const message = {
       thread: 'Tests',
@@ -421,8 +431,54 @@ for (const refused of ['original', 'retry'])
       reply: null,
     };
     rig.chat.direct.push(message);
-    accepted.release({ message });
+    if (refused === 'retry') accepted.release({ message });
     await rig.refresh();
     await expect(field).toHaveValue('');
     await expect(page.getByText('Envoi à vérifier.')).toHaveCount(0);
   });
+
+test('Older activity is still fetched when a message page is pending', { tag: '@flow' }, async ({ page }) => {
+  const rig = await open(page, contacts, true);
+  for (let seq = 1; seq <= 41; seq++)
+    rig.chat.activity.push({
+      thread: 'Tests',
+      seq,
+      at: new Date(Date.now() - 100000 + seq).toISOString(),
+      kind: 'dependency',
+      subject: 'Interface',
+      text: 'Attente ' + seq,
+    });
+  const now = Date.now() - 400000;
+  for (let seq = 1; seq <= 30; seq++)
+    rig.chat.direct.push({
+      thread: 'Tests',
+      mission: 'Navigation',
+      generation: 'v1',
+      operation: 'test-' + seq,
+      seq,
+      message: 'Message numéro ' + seq,
+      sent: now + seq * 10000,
+      received: null,
+      answered: null,
+      reply: null,
+    });
+  await page.getByRole('button', { name: 'Écrire à Tests' }).click();
+
+  const older = page.getByRole('button', { name: 'Messages précédents' });
+  await expect(older).toBeVisible();
+  const held = rig.holdRequest('agent-history');
+  await older.click();
+  await expect.poll(held.calls).toBe(1);
+  const activity = page.getByRole('button', { name: 'Activité précédente' });
+  await activity.click();
+  await expect.poll(held.calls).toBe(2);
+  held.release({
+    messages: rig.chat.direct.slice(0, 10),
+    live: true,
+    more: false,
+  });
+  await expect(page.getByText('Message numéro 1', { exact: true })).toBeAttached();
+  await expect(page.getByText('Interface · Attente 1', { exact: true })).toBeAttached();
+  await expect(older).toHaveCount(0);
+  await expect(activity).toHaveCount(0);
+});

@@ -320,40 +320,65 @@ for (const refused of ['original', 'retry']) {
         turn: { operation, state: 'answered', reply: 'Deuxième conseil' },
       });
       await expect.poll(stored).toBe(operation);
+      if (refused === 'retry') {
+        await expect(section.getByRole('button', { name: 'Demander un nouveau conseil' })).toBeVisible();
+        const lookup = rig.holdRequest('operation');
+        await section.getByRole('button', { name: 'Demander un nouveau conseil' }).click();
+        await expect.poll(lookup.calls, { timeout: 1500 }).toBe(1);
+        lookup.release({
+          root: 'Navigation',
+          turn: { operation, state: 'answered', reply: 'Deuxième conseil' },
+        });
+        await expect(section.getByText('Deuxième conseil')).toBeVisible();
+        expect(await stored()).toBe(operation);
+      }
     },
   );
 }
 
-test('A late refusal cannot erase an accepted first advice retry', { tag: '@flow' }, async ({ page }) => {
-  const rig = await open(
-    page,
-    (b) => {
-      activity(b, false);
-      b.desktop.advice = true;
-      b.desktop.approveAdvice = true;
-      b.desktop.missions[0].root = 'Navigation';
-    },
-    true,
-  );
-  const section = page.getByRole('region', { name: 'Conseil de Fleet' });
-  const held = rig.holdRequest('advice');
-  await section.getByRole('button', { name: 'Demander conseil à Fleet' }).click();
-  await expect.poll(held.calls).toBe(1);
-  const rows = page.getByRole('region', { name: 'Missions en cours' }).getByRole('button');
-  await rows.nth(1).click();
-  await rows.first().click();
-  const second = rig.holdRequest('advice');
-  await section.getByRole('button', { name: 'Réessayer la même demande' }).click();
-  await expect.poll(second.calls).toBe(1);
-  const contents = () =>
-    page.evaluate(() => localStorage.getItem(Object.keys(localStorage).find((k) => k.includes(':advice:'))!));
-  const { id: operation } = JSON.parse((await contents())!);
-  second.release({
-    root: 'Navigation',
-    turn: { operation, state: 'answered', reply: 'Premier conseil accepté' },
+for (const original of [true, false])
+  test('First advice survives refusal, original ' + original, { tag: '@flow' }, async ({ page }) => {
+    const rig = await open(
+      page,
+      (b) => {
+        activity(b, false);
+        b.desktop.advice = true;
+        b.desktop.approveAdvice = true;
+        b.desktop.missions[0].root = 'Navigation';
+      },
+      true,
+    );
+    const section = page.getByRole('region', { name: 'Conseil de Fleet' });
+    const held = rig.holdRequest('advice');
+    await section.getByRole('button', { name: 'Demander conseil à Fleet' }).click();
+    await expect.poll(held.calls).toBe(1);
+    const rows = page.getByRole('region', { name: 'Missions en cours' }).getByRole('button');
+    await rows.nth(1).click();
+    await rows.first().click();
+    const second = rig.holdRequest('advice');
+    await section.getByRole('button', { name: 'Réessayer la même demande' }).click();
+    await expect.poll(second.calls).toBe(1);
+    const contents = () =>
+      page.evaluate(() =>
+        localStorage.getItem(Object.keys(localStorage).find((k) => k.includes(':advice:'))!),
+      );
+    const { id: operation } = JSON.parse((await contents())!);
+    if (!original) {
+      second.release('rejected');
+      await expect(section.getByRole('button', { name: 'Vérifier le reçu' })).toBeVisible({ timeout: 1500 });
+      held.release({
+        root: 'Navigation',
+        turn: { operation, state: 'answered', reply: 'Premier conseil accepté' },
+      });
+      await expect.poll(async () => JSON.parse((await contents()) ?? '{}').id).toBe(operation);
+      return;
+    }
+    second.release({
+      root: 'Navigation',
+      turn: { operation, state: 'answered', reply: 'Premier conseil accepté' },
+    });
+    await expect(section.getByText('Premier conseil accepté')).toBeVisible();
+    held.release('rejected');
+    await rig.refresh();
+    expect(JSON.parse((await contents()) ?? '{}').id).toBe(operation);
   });
-  await expect(section.getByText('Premier conseil accepté')).toBeVisible();
-  held.release('rejected');
-  await rig.refresh();
-  expect(JSON.parse((await contents()) ?? '{}').id).toBe(operation);
-});

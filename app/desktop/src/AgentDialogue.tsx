@@ -27,6 +27,12 @@ function saved(key: string) {
   }
 }
 
+// A retry shares its operation with the first send. Mark it locally so a
+// delayed refusal of that first send cannot erase an outstanding retry.
+function pendingOperation(key: string) {
+  return saved(key)?.replace(/^retry:/, '') ?? null;
+}
+
 type Props = {
   scope: Scope;
   contact: AgentContact;
@@ -134,7 +140,7 @@ export function AgentDialogue({ scope, contact, active, offsets, agents, back, w
   const [eventBefore, olderEvents] = useState<number>();
   const [before, older] = useState<number>();
   const [text, change] = useState(() => saved(draft) ?? '');
-  const [pending, remember] = useState(() => saved(receipt));
+  const [pending, remember] = useState(() => pendingOperation(receipt));
   const [missing, markMissing] = useState(false);
   const [unsaved, markUnsaved] = useState(false);
   const mission = board.desktop.missions.find((m) =>
@@ -268,7 +274,7 @@ export function AgentDialogue({ scope, contact, active, offsets, agents, back, w
     });
   }
   function forget(operation: string) {
-    if (localStorage.getItem(receipt) === operation) localStorage.removeItem(receipt);
+    if (pendingOperation(receipt) === operation) localStorage.removeItem(receipt);
     remember(null);
     markMissing(false);
   }
@@ -285,8 +291,7 @@ export function AgentDialogue({ scope, contact, active, offsets, agents, back, w
   }
   function settle(message: AgentMessage) {
     const operation = message.operation;
-    const stored = saved(receipt);
-    if ((!stored || stored === operation) && message.message === text && saved(draft) === text) edit('');
+    if (pendingOperation(receipt) === operation && message.message === text && saved(draft) === text) edit('');
     else change(saved(draft) ?? '');
     forget(operation);
     warn('');
@@ -306,11 +311,11 @@ export function AgentDialogue({ scope, contact, active, offsets, agents, back, w
     const operation = pending ?? operationId();
     if (!check) {
       try {
-        if (saved(draft) !== text || saved(receipt) !== pending) {
+        if (saved(draft) !== text || pendingOperation(receipt) !== pending) {
           warn('Ce brouillon a changé sur ce poste. Rouvre le fil avant de poursuivre.');
           return;
         }
-        localStorage.setItem(receipt, operation);
+        localStorage.setItem(receipt, pending ? 'retry:' + operation : operation);
       } catch {
         warn('Reçu impossible à conserver. Rien envoyé.');
         return;
@@ -338,13 +343,15 @@ export function AgentDialogue({ scope, contact, active, offsets, agents, back, w
       offsets.delete(key);
       restore.current = true;
     } catch (reason) {
-      if (reason === 'rejected' && !check && !pending) {
+      if (reason === 'rejected' && !check && !pending && saved(receipt) === operation) {
         warn('Envoi refusé. Vérifie le destinataire.');
         try {
           forget(operation);
         } catch {
           warn('Envoi refusé. Reçu local indisponible.');
         }
+      } else if (reason === 'rejected' && !check) {
+        warn('Nouvel essai refusé. Vérifie le reçu du premier envoi.');
       } else warn('Confirmation indisponible. Vérifie le reçu.');
     } finally {
       sending.current = false;

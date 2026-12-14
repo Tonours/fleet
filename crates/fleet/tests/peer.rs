@@ -1294,3 +1294,51 @@ fn refuses_new_requests_while_stopping_and_drains_pending_responses_first() {
         served.close();
     });
 }
+
+#[test]
+fn skip_caller_scan_avoids_prepare_without_claim_and_still_verifies_claims() {
+    run(async {
+        let prepares = Rc::new(Cell::new(0usize));
+        let mut methods = Methods::new();
+        methods.insert(
+            "hello".into(),
+            sync_method(Access::Any, |_| Ok(json!("hi"))),
+        );
+        methods.insert(
+            "look".into(),
+            sync_method(Access::Any, |_| Ok(json!("looked"))),
+        );
+        let mut options = SocketServerOptions::new(owner_caller(), Rc::new(|_| {}));
+        let count = Rc::clone(&prepares);
+        options.prepare_caller = Some(Rc::new(move || {
+            count.set(count.get() + 1);
+            Box::pin(async { Ok(()) })
+        }));
+        options.skip_caller_scan.insert("hello".into());
+        let socket = create_socket_server(methods, options);
+        let dir = temp_dir();
+        let path = dir.path().join("s.sock");
+        socket.listen(&path).expect("listen");
+
+        let reply = try_call(&path, json!({"method": "hello"}))
+            .await
+            .expect("hello");
+        assert_eq!(reply, json!({"ok": true, "result": "hi"}));
+        assert_eq!(prepares.get(), 0);
+
+        let claimed = try_call(&path, json!({"method": "hello", "session": "s1"}))
+            .await
+            .expect("claimed hello");
+        assert_eq!(claimed["ok"], json!(false));
+        assert_eq!(prepares.get(), 1);
+
+        let looked = try_call(&path, json!({"method": "look"}))
+            .await
+            .expect("look");
+        assert_eq!(looked, json!({"ok": true, "result": "looked"}));
+        assert_eq!(prepares.get(), 2);
+
+        socket.destroy_connections();
+        socket.close();
+    });
+}

@@ -598,7 +598,9 @@ impl Inner {
             None => None,
         };
         let mut late = false;
-        let unknown = if (entry.access != Access::Public || claim.is_some())
+        let check_caller =
+            entry.access != Access::Public || claim.is_some() || method_name == "mode";
+        let unknown = if check_caller
             && let Some(prepare) = &self.options.prepare_caller
         {
             prepare().await.err().map(|error| {
@@ -649,7 +651,8 @@ impl Inner {
         {
             return unverified(refused, "claim", Some(caller()));
         }
-        if method_name != "hello"
+        if check_caller
+            && method_name != "hello"
             && method_name != "status"
             && let Caller::Session { session_id } = caller()
             && let Some(error) = (self.options.desktop_gate)(&session_id, method_name)

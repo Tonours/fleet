@@ -508,8 +508,10 @@ fn writable(db: &Storage) -> CallResult<()> {
     check(!db.paused()?)
 }
 
-fn compact(text: &str, n: usize) -> String {
-    text.chars().take(n).collect()
+fn compact(text: &str, max_bytes: usize) -> String {
+    let mut out = String::new();
+    push_bounded(&mut out, text, max_bytes);
+    out
 }
 
 fn open_conversation(db: &Storage, input: Open) -> CallResult<String> {

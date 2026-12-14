@@ -403,6 +403,10 @@ impl Storage {
                         "SELECT 1 FROM threads t
                          WHERE t.id = ?1 AND t.state = 'failed' AND t.updated_at = ?2
                            AND NOT EXISTS (
+                             SELECT 1 FROM questions q
+                             WHERE q.from_thread = t.id AND q.status = 'open'
+                           )
+                           AND NOT EXISTS (
                              SELECT 1 FROM decider_incidents di
                              WHERE di.kind = 'failed-thread'
                                AND di.item_key = t.id

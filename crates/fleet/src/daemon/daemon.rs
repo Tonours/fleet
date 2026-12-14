@@ -2056,7 +2056,7 @@ pub async fn start_daemon(options: DaemonOptions) -> Result<Daemon, StartupError
             core.storage.set_paused(true)?;
             // Synchronously revoke active desktop turns before returning so a rapid
             // pause -> resume can never re-authorize an interrupted Desktop Chief process.
-            let _ = core.storage.recover_turns();
+            core.storage.recover_turns()?;
             core.live_turns.borrow_mut().clear();
             for (_, entry) in core.running.borrow().iter() {
                 if entry.reason.get().is_none() {

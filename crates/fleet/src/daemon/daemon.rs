@@ -1938,7 +1938,7 @@ pub async fn start_daemon(options: DaemonOptions) -> Result<Daemon, StartupError
             Rc<super::modes::ModeConfigs>,
             Vec<String>,
         );
-        const MODE_CACHE_TTL: Duration = Duration::from_secs(5);
+        const MODE_CACHE_TTL: Duration = Duration::from_secs(60);
         let stamp_file = |label: String, path: &Path| -> Option<EntryStamp> {
             let meta = std::fs::metadata(path).ok()?;
             Some((

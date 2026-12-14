@@ -1,7 +1,19 @@
 import { personalPage } from './personal.ts';
 import fixture from './board.json' with { type: 'json' };
-import type { Attempt, Entry, FeedPage, Reading } from '../src/desktop';
+import type { Attempt, Entry, FeedPage, MessageCapability, Reading } from '../src/desktop';
 import type { Question } from '../src/board';
+
+export const unverifiedMessageCapability: MessageCapability = {
+  version: 1,
+  available: false,
+  reason: 'isolationUnverified',
+};
+
+/** Explicit opt-in capability for synthetic positive-sending fixtures only. */
+export const syntheticEligibleCapability: MessageCapability = {
+  version: 1,
+  available: true,
+};
 
 export type Query = {
   before?: number | null;
@@ -194,6 +206,8 @@ export function scenario(now = Date.parse(fixture.at)) {
       },
       desktop: {
         version: 1,
+        chiefActions: false,
+        messageCapability: unverifiedMessageCapability,
         feed: page(query),
         history: {
           version: 1,
@@ -235,7 +249,7 @@ import type { AgentMessage, API, Turn, Watch as Commitment } from '../src/dialog
 type PrivateRequest = { [K in keyof API]?: API[K][0] };
 
 // Shared by the browser and the native test peer. Nothing leaves this process.
-export function dialogue(now = Date.now()) {
+export function dialogue(now = Date.now(), { eligible = false }: { eligible?: boolean } = {}) {
   const decisions = decisionPeer();
   const planning = missionPeer();
   const proofs = proofPeer();
@@ -246,7 +260,17 @@ export function dialogue(now = Date.now()) {
   const archive: API['read'][1]['archive'] = [];
   const reads = new Map<string, number>([['feed', 1153]]);
   const watches: Commitment[] = [];
-  const state = { quiet: false, failAck: false, drop: false, dispatches: 0, refuse: false, available: true };
+  const state = {
+    quiet: false,
+    failAck: false,
+    drop: false,
+    dispatches: 0,
+    refuse: false,
+    available: eligible,
+    messageCapability: (eligible
+      ? syntheticEligibleCapability
+      : unverifiedMessageCapability) as MessageCapability | undefined,
+  };
   const index = new Map<string, string>();
   function handle(q: PrivateRequest) {
     if (state.refuse) return 'refused';
@@ -304,6 +328,7 @@ export function dialogue(now = Date.now()) {
         root,
         parent: null,
         available: state.available,
+        ...(state.messageCapability !== undefined ? { messageCapability: state.messageCapability } : {}),
         turns: history.slice(-20),
         more: history.length > 20,
         moreIndex: false,

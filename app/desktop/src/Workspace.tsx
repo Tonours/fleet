@@ -8,6 +8,7 @@ import { Button } from '#components/ui/button';
 import { Kbd } from '#components/ui/kbd';
 import { compareQuestions, dateLabel, type Question } from './board';
 import { type Cursor, type Scope, type Space, keyOf, pullKey, shortcuts, spaces } from './desktop';
+import { isDesktopMessageAvailable } from './dialogueState';
 import { Decision } from './Decision';
 import { Help } from './Help';
 import { type Draft, pendingId } from './decisions';
@@ -72,6 +73,7 @@ export function Workspace(props: Props) {
   const [committed, setCommitted] = useState<string[]>([]);
   const [pinnedDecision, setPinnedDecision] = useState<{ id: string; text: string; kind: 'receipt' | 'conflict' }>();
   const [chatRef, setChatRef] = useState<ChatReference | null>(null);
+  const [conversationAvailable, setConversationAvailable] = useState<boolean>();
   function markCommitted(id: string) {
     setCommitted((ids) => (ids.includes(id) ? ids : [...ids, id]));
   }
@@ -255,7 +257,7 @@ export function Workspace(props: Props) {
         return;
       }
       // Global shortcuts never fire inside inputs (including radios/checkboxes), textareas, or inline AskDecisionCard.
-      if (e.target.closest('input, textarea, select, [contenteditable=true], [data-part=ask-decision]')) return;
+      if (e.target.closest('input, textarea, select, [role=combobox], [role=listbox], [contenteditable=true], [data-part=ask-decision]')) return;
       const item = e.target.closest<HTMLElement>('[data-item]');
       if (key === '?') setDialog('help');
       else if (Object.hasOwn(shortcuts, key)) go(shortcuts[key]);
@@ -402,7 +404,7 @@ export function Workspace(props: Props) {
           <h1 className="m-0 text-lg font-semibold tracking-tight text-foreground">Fleet</h1>
           <span className="text-xs text-muted-foreground">
             {d.dialogue
-              ? d.chiefActions
+              ? isDesktopMessageAvailable(d) && conversationAvailable !== false
                 ? 'Chief of Staff · actions actives'
                 : 'Chief of Staff'
               : 'Lecture seule'}
@@ -545,6 +547,7 @@ export function Workspace(props: Props) {
               around={() => null}
               reference={chatRef}
               onClearReference={() => setChatRef(null)}
+              onMessageAvailabilityChange={setConversationAvailable}
               clearDecisions={() => props.drafts.clear()}
             />
           )

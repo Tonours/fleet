@@ -1,7 +1,13 @@
 import { expect, type Locator, type Page } from '@playwright/test';
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
-import { dialogue, scenario, type Query } from './scenario.ts';
+import {
+  dialogue,
+  scenario,
+  syntheticEligibleCapability,
+  unverifiedMessageCapability,
+  type Query,
+} from './scenario.ts';
 import type { Reading } from '../src/desktop';
 
 type Rpc = (name: string, query: Query) => unknown;
@@ -26,9 +32,15 @@ export async function open(
   adjust?: (board: Reading) => void,
   privateApi = false,
   decisions = false,
-  { dist = 'dist', now, compare, due }: { dist?: string; now?: number; compare?: boolean; due?: number } = {},
+  {
+    dist = 'dist',
+    now,
+    compare,
+    due,
+    eligible = privateApi,
+  }: { dist?: string; now?: number; compare?: boolean; due?: number; eligible?: boolean } = {},
 ) {
-  const chat = dialogue(now);
+  const chat = dialogue(now, { eligible });
   if (due != null) {
     chat.decisions.flags.context = {
       waiting: ['t0', 't1'],
@@ -45,6 +57,7 @@ export async function open(
   }
   const demo = scenario(now);
   const options = { failPage: false, legacy: false, refuse: false };
+  const attachmentsSaved: Array<{ operation: string; files: { name: string; mime: string; data: string }[] }> = [];
   const delayed = new Map<string, () => Promise<unknown>>();
   function holdRequest(method: string) {
     let resolve!: (reason: unknown) => void;
@@ -82,6 +95,7 @@ export async function open(
         operation: string;
         files: { name: string; mime: string; data: string }[];
       };
+      attachmentsSaved.push({ operation, files });
       return files.map((file, i) => ({
         name: file.name,
         mime: file.mime,
@@ -95,6 +109,9 @@ export async function open(
     if (method !== 'snapshot') throw new Error(method);
     const board = demo.snapshot(query);
     board.desktop.dialogue = privateApi;
+    board.desktop.chiefActions = privateApi && eligible;
+    board.desktop.messageCapability =
+      privateApi && eligible ? syntheticEligibleCapability : unverifiedMessageCapability;
     if (decisions) chat.decisions.adapt(board);
     adjust?.(board);
     return options.legacy ? { ...board, desktop: null } : board;
@@ -128,7 +145,7 @@ export async function open(
     await button.click();
     await expect(button).toHaveAttribute('aria-disabled', 'false');
   };
-  return { ...demo, refresh, options, chat, holdRequest };
+  return { ...demo, refresh, options, chat, holdRequest, attachmentsSaved };
 }
 
 export async function draftChoices(page: Page) {

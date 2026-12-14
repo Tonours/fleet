@@ -136,6 +136,8 @@
   [data-part=composer] textarea:focus,
   [data-part=composer] textarea:focus-visible,
   [data-part=composer] button:focus-visible { outline: none; box-shadow: none }
+  [data-part=composer] [data-part=profile-picker] button:focus-visible,
+  [data-part=profile-list] [role=option]:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px }
   @media (min-width: 64rem) {
     /* Consistent bottom status bar across all 3 desktop spaces (Fleet, Mes PR, Reviews). */
     [data-part=status]:has(+ main > [data-part="workspace"]) {

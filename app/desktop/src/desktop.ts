@@ -1,4 +1,6 @@
 import type { Snapshot } from './board';
+import type { MessageCapability } from './dialogueState';
+export type { MessageCapability } from './dialogueState';
 
 export interface Cursor {
   epoch: string;
@@ -125,6 +127,7 @@ export interface Personal {
 }
 export interface Desktop {
   chiefActions?: boolean;
+  messageCapability?: MessageCapability | null;
   missionActivity?: boolean;
   dialogue?: boolean;
   agentDialogue?: boolean;

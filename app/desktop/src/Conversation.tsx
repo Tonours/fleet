@@ -1,3 +1,4 @@
+import { Select } from '@base-ui/react/select';
 import { Reply } from './Markdown';
 import { missionTitle } from './Titles';
 import {
@@ -44,6 +45,15 @@ import {
   type Subject,
   type Watch,
 } from './dialogue';
+import {
+  type EvaluatedCapability,
+  type StoredPendingMessage,
+  isDesktopMessageAvailable,
+  matchRecoveredDraft,
+  profileUnavailableCopy,
+  resolveConversationCapability,
+  unavailableReasonCopy,
+} from './dialogueState';
 import { dateLabel, momentLabel } from './board';
 import { linearTicket } from './planning';
 import type { Scope } from './desktop';
@@ -72,6 +82,8 @@ type Props = {
   onClearReference?: () => void;
   /** Unified Chief-of-Staff home mode: hides legacy mission history noise. */
   chiefHome?: boolean;
+  /** Report resolved composer availability so the space header never contradicts the composer. */
+  onMessageAvailabilityChange?: (available: boolean) => void;
 };
 
 const said = 'm-0 text-[0.9375rem]/[1.6] whitespace-pre-wrap text-foreground';
@@ -216,39 +228,22 @@ function shortModelName(model: string): string {
 
 function ProfilePicker({
   profiles,
+  profileStates,
   selected,
+  staleProfileId,
   onSelect,
+  onClearSelection,
   disabled,
 }: {
   profiles: ProfileOption[];
+  profileStates: Map<string, EvaluatedCapability>;
   selected?: ProfileOption;
+  staleProfileId?: string;
   onSelect: (id: string) => void;
+  onClearSelection: () => void;
   disabled: boolean;
 }) {
-  const [open, setOpen] = useState(false);
-  const root = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    if (!open) return;
-    const onPointer = (e: MouseEvent) => {
-      if (root.current && !root.current.contains(e.target as Node)) setOpen(false);
-    };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.stopPropagation();
-        setOpen(false);
-      }
-    };
-    window.addEventListener('mousedown', onPointer);
-    window.addEventListener('keydown', onKey, true);
-    return () => {
-      window.removeEventListener('mousedown', onPointer);
-      window.removeEventListener('keydown', onKey, true);
-    };
-  }, [open]);
-
-  if (!profiles.length) return null;
-  const active = selected ?? profiles.find((p) => p.default) ?? profiles[0];
+  if (!profiles.length && !staleProfileId) return null;
   const groups: Array<{ provider: string; items: ProfileOption[] }> = [];
   for (const item of profiles) {
     let group = groups.find((g) => g.provider === item.provider);
@@ -260,81 +255,76 @@ function ProfilePicker({
   }
 
   return (
-    <div ref={root} data-part="profile-picker" className="relative">
-      <button
-        type="button"
-        aria-label="Choisir le provider et le modèle"
-        aria-haspopup="listbox"
-        aria-expanded={open}
-        disabled={disabled}
-        onClick={() => setOpen((v) => !v)}
-        className="inline-flex h-7 max-w-64 items-center gap-1.5 rounded-lg px-2 text-xs text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground disabled:pointer-events-none disabled:opacity-40"
-      >
-        <span className="shrink-0 font-medium text-foreground">{providerLabel(active.provider)}</span>
-        <span aria-hidden className="text-muted-foreground/60">
-          ·
-        </span>
-        <span className="truncate">{shortModelName(active.model)}</span>
-        {active.effort && (
-          <span className="shrink-0 rounded bg-secondary px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
-            {active.effort}
-          </span>
-        )}
-        <ChevronDown aria-hidden className={cn('size-3 shrink-0 transition-transform', open && 'rotate-180')} />
-      </button>
-      {open && (
-        <div
-          role="listbox"
-          aria-label="Profils Fleet"
-          className="absolute bottom-full left-0 z-30 mb-2 max-h-80 w-[23rem] max-w-[calc(100vw-3rem)] overflow-y-auto rounded-2xl border border-border bg-popover p-1.5 shadow-[var(--shadow-overlay)]"
+    <Select.Root
+      disabled={disabled}
+      value={selected?.id ?? null}
+      onValueChange={(id) => {
+        if (id === '') onClearSelection();
+        else if (id) onSelect(id);
+      }}
+    >
+      <div data-part="profile-picker" className="min-w-0">
+        <Select.Trigger
+          aria-label="Choisir le profil et le modèle"
+          className="flex h-7 max-w-full items-center gap-1.5 rounded-lg px-2 text-xs text-muted-foreground hover:bg-secondary disabled:opacity-50"
         >
-          {groups.map((group, gi) => (
-            <div key={group.provider} className={cn(gi > 0 && 'mt-1.5 border-t border-border/70 pt-1.5')}>
-              <div className="px-2.5 py-1 text-[11px] font-semibold tracking-wide text-muted-foreground uppercase">
-                {providerLabel(group.provider)}
-              </div>
-              {group.items.map((item) => {
-                const isSelected = item.id === active.id;
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    role="option"
-                    aria-selected={isSelected}
-                    onClick={() => {
-                      onSelect(item.id);
-                      setOpen(false);
-                    }}
-                    className={cn(
-                      'flex w-full items-center justify-between gap-2 rounded-xl px-2.5 py-1.5 text-left text-xs transition-colors',
-                      isSelected ? 'bg-secondary text-foreground' : 'text-foreground hover:bg-secondary/60',
-                    )}
-                  >
-                    <span className="min-w-0 flex-1">
-                      <span className="block truncate font-medium">{item.model}</span>
-                      <span className="mt-0.5 flex items-center gap-1.5 text-[11px] text-muted-foreground">
-                        <span className="truncate font-mono">{item.id}</span>
-                        {item.effort && (
-                          <span className="rounded bg-background/80 px-1.5 py-0.25 text-[10px]">
-                            {item.effort}
-                          </span>
-                        )}
-                        {item.default && (
-                          <span className="rounded bg-background/80 px-1.5 py-0.25 text-[10px]">
-                            Défaut
-                          </span>
+          {selected ? (
+            <>
+              <span className="shrink-0 font-medium text-foreground">{providerLabel(selected.provider)}</span>
+              <span aria-hidden>·</span>
+              <span className="truncate">{shortModelName(selected.model)}</span>
+              {selected.effort && <span className="shrink-0">{selected.effort}</span>}
+            </>
+          ) : (
+            <span className="truncate">{staleProfileId ?? 'Choisir un profil'}</span>
+          )}
+          <ChevronDown aria-hidden className="size-3 shrink-0" />
+        </Select.Trigger>
+      </div>
+      <Select.Portal>
+        <Select.Positioner side="top" sideOffset={8} align="start" alignItemWithTrigger={false} className="z-30">
+          <Select.Popup
+            data-part="profile-list"
+            aria-label="Profils Fleet"
+            className="max-h-[min(20rem,var(--available-height))] w-[23rem] max-w-[var(--available-width)] overflow-y-auto overscroll-contain rounded-xl border bg-popover p-1.5 shadow-[var(--shadow-overlay)]"
+          >
+            {staleProfileId && (
+              <Select.Item value="" className="cursor-pointer rounded-md px-2.5 py-2 text-xs font-medium data-highlighted:bg-secondary">
+                {profiles.some((p) => p.default) ? 'Revenir au profil par défaut' : 'Oublier le profil introuvable'}
+              </Select.Item>
+            )}
+            {groups.map(({ provider, items }) => (
+              <Select.Group key={provider} className="not-first:mt-1.5 not-first:border-t not-first:pt-1.5">
+                <Select.GroupLabel className="px-2.5 py-1 text-xs font-semibold text-muted-foreground">
+                  {providerLabel(provider)}
+                </Select.GroupLabel>
+                {items.map((item) => {
+                  const state = profileStates.get(item.id);
+                  return (
+                    <Select.Item
+                      key={item.id}
+                      value={item.id}
+                      className="flex cursor-pointer items-center justify-between gap-2 rounded-md px-2.5 py-2 text-xs text-foreground data-highlighted:bg-secondary"
+                    >
+                      <span className="min-w-0 flex-1 wrap-anywhere">
+                        <Select.ItemText className="block font-medium">{item.model}</Select.ItemText>
+                        <span className="block text-muted-foreground">
+                          {[item.id, item.effort, item.default && 'Par défaut'].filter(Boolean).join(' · ')}
+                        </span>
+                        {state && !state.available && (
+                          <span className="block text-muted-foreground">{profileUnavailableCopy(state.reason)}</span>
                         )}
                       </span>
-                    </span>
-                    {isSelected && <Check aria-hidden className="size-3.5 shrink-0 text-foreground" />}
-                  </button>
-                );
-              })}
-            </div>
-          ))}
-        </div>
-      )}
-    </div>
+                      <Select.ItemIndicator><Check aria-hidden className="size-4" /></Select.ItemIndicator>
+                    </Select.Item>
+                  );
+                })}
+              </Select.Group>
+            ))}
+          </Select.Popup>
+        </Select.Positioner>
+      </Select.Portal>
+    </Select.Root>
   );
 }
 
@@ -676,6 +666,7 @@ export function Conversation({
   reference,
   onClearReference,
   chiefHome,
+  onMessageAvailabilityChange,
 }: Props) {
   const epoch = scope.board.desktop.feed.cursor.epoch;
   const prefix = cachePrefix(scope);
@@ -688,6 +679,7 @@ export function Conversation({
   const [error, setError] = useState('');
   const [draft, setDraft] = useState('');
   const [attachments, setAttachments] = useState<PendingAttachment[]>([]);
+  const pendingAttachmentIds = useRef<string[]>([]);
   const [dragging, setDragging] = useState(false);
   const dragDepth = useRef(0);
   const fileInput = useRef<HTMLInputElement>(null);
@@ -707,14 +699,32 @@ export function Conversation({
     }
   }, [profileStorageKey]);
   const profiles = page?.profiles ?? [];
-  const activeProfile =
-    profiles.find((p) => p.id === selectedProfileId) ??
-    profiles.find((p) => p.default) ??
-    profiles[0];
+  const resolvedCapability = page
+    ? resolveConversationCapability({ desktop: scope.board.desktop, page, selectedProfileId })
+    : {
+        available: false,
+        reason: 'missingCapability' as const,
+        activeProfile: undefined,
+        staleProfileId: undefined,
+        profileStates: new Map<string, EvaluatedCapability>(),
+      };
+  const messageAvailable = resolvedCapability.available;
+  const activeProfile = resolvedCapability.activeProfile;
+  useEffect(() => {
+    if (page) onMessageAvailabilityChange?.(messageAvailable);
+  }, [page, messageAvailable, onMessageAvailabilityChange]);
   function selectProfile(id: string) {
     setSelectedProfileId(id);
     try {
       localStorage.setItem(profileStorageKey, id);
+    } catch {
+      // ignore storage errors
+    }
+  }
+  function clearProfileSelection() {
+    setSelectedProfileId(undefined);
+    try {
+      localStorage.removeItem(profileStorageKey);
     } catch {
       // ignore storage errors
     }
@@ -843,7 +853,7 @@ export function Conversation({
       }
       setUncertain(true);
       if (deferred) return;
-      const request = JSON.parse(pending) as Message;
+      const request = JSON.parse(pending) as StoredPendingMessage;
       const { turn } = await exchange(scope, 'operation', { epoch, operation: request.operation });
       if (!active()) return;
       if (!turn) {
@@ -860,16 +870,24 @@ export function Conversation({
       if (localStorage.getItem(key + ':pending') !== pending) return;
       localStorage.removeItem(key + ':pending');
       const savedDraft = localStorage.getItem(key + ':draft');
-      if (
-        savedDraft &&
-        (savedDraft === request.message ||
-          request.message.endsWith('\n\n' + savedDraft) ||
-          request.message.includes(savedDraft))
-      ) {
+      const recovered = matchRecoveredDraft(request, savedDraft);
+      if (recovered.clearDraft) {
         save('');
+      } else if (savedDraft !== null) {
+        setDraft(savedDraft);
+      }
+      if (recovered.clearReference && reference && reference.canonical === recovered.reference) {
         onClearReference?.();
       }
+      if (pendingAttachmentIds.current.length > 0) {
+        const sentIds = new Set(pendingAttachmentIds.current);
+        setAttachments((prev) => prev.filter((item) => !sentIds.has(item.id)));
+        pendingAttachmentIds.current = [];
+      }
       setUncertain(false);
+      if (!before.length && !data.turns.some((t) => t.operation === turn.operation)) {
+        reload((n) => n + 1);
+      }
     }
     loading.current = true;
     load()
@@ -891,6 +909,20 @@ export function Conversation({
   }, [scope.board.at]);
 
   const isPending = page?.turns.at(-1)?.state === 'pending';
+  const canStageFiles =
+    !!page &&
+    !disabled &&
+    !uncertain &&
+    messageAvailable &&
+    before.length === 0 &&
+    page.loadedBefore === undefined &&
+    !isPending;
+  useEffect(() => {
+    if (!canStageFiles && dragging) {
+      dragDepth.current = 0;
+      setDragging(false);
+    }
+  }, [canStageFiles, dragging]);
   // Stream live thinking/tool steps and partial text while a turn is running.
   useEffect(() => {
     if (!isPending || scope.disabled || busy || paused) return;
@@ -901,6 +933,7 @@ export function Conversation({
   }, [isPending, scope.disabled, busy, paused]);
 
   async function addFiles(list: FileList | File[]) {
+    if (!canStageFiles) return;
     const files = Array.from(list);
     if (!files.length) return;
     setFeedback('');
@@ -952,6 +985,7 @@ export function Conversation({
   function onDragEnter(e: DragEvent) {
     if (!hasFilePayload(e)) return;
     e.preventDefault();
+    if (!canStageFiles) return;
     dragDepth.current++;
     setDragging(true);
   }
@@ -959,12 +993,17 @@ export function Conversation({
   function onDragOver(e: DragEvent) {
     if (!hasFilePayload(e)) return;
     e.preventDefault();
-    if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
+    if (e.dataTransfer) e.dataTransfer.dropEffect = canStageFiles ? 'copy' : 'none';
   }
 
   function onDragLeave(e: DragEvent) {
     if (!hasFilePayload(e)) return;
     e.preventDefault();
+    if (!canStageFiles) {
+      dragDepth.current = 0;
+      setDragging(false);
+      return;
+    }
     dragDepth.current = Math.max(0, dragDepth.current - 1);
     if (dragDepth.current === 0) setDragging(false);
   }
@@ -974,6 +1013,7 @@ export function Conversation({
     e.preventDefault();
     dragDepth.current = 0;
     setDragging(false);
+    if (!canStageFiles) return;
     if (e.dataTransfer?.files?.length) void addFiles(e.dataTransfer.files);
   }
 
@@ -981,6 +1021,7 @@ export function Conversation({
     const files = Array.from(e.clipboardData?.files ?? []);
     if (files.length > 0) {
       e.preventDefault();
+      if (!canStageFiles) return;
       void addFiles(files);
     }
   }
@@ -992,7 +1033,7 @@ export function Conversation({
       disabled ||
       uncertain ||
       !hasContent ||
-      !page.available ||
+      !messageAvailable ||
       before.length ||
       page.loadedBefore !== undefined ||
       page.turns.at(-1)?.state === 'pending'
@@ -1052,14 +1093,21 @@ export function Conversation({
       previous: page.turns.at(-1)?.seq ?? 0,
       ...(activeProfile ? { profile: activeProfile.id } : {}),
     };
+    const pendingRecord: StoredPendingMessage = {
+      ...message,
+      draft,
+      ...(reference ? { reference: reference.canonical } : {}),
+    };
+    const pendingJson = JSON.stringify(pendingRecord);
     const key = prefix + page.id;
     try {
-      localStorage.setItem(key + ':pending', JSON.stringify(message));
+      localStorage.setItem(key + ':pending', pendingJson);
     } catch {
       setBusy(false);
       setStorageIssue(true);
       return;
     }
+    pendingAttachmentIds.current = pendingFiles.map((item) => item.id);
     sent.current = true;
     sequence.current++;
     setBusy(true);
@@ -1074,19 +1122,24 @@ export function Conversation({
       )
         throw 'invalid';
       if (!alive.current) return;
-      if (localStorage.getItem(key + ':pending') === JSON.stringify(message)) {
+      if (localStorage.getItem(key + ':pending') === pendingJson) {
         localStorage.removeItem(key + ':pending');
         if (localStorage.getItem(key + ':draft') === draft) save('');
         else setDraft(localStorage.getItem(key + ':draft') ?? '');
-        setAttachments([]);
-        onClearReference?.();
+        const sentIds = new Set(pendingFiles.map((item) => item.id));
+        setAttachments((prev) => prev.filter((item) => !sentIds.has(item.id)));
+        pendingAttachmentIds.current = [];
+        if (reference && pendingRecord.reference === reference.canonical) {
+          onClearReference?.();
+        }
       }
       reload((n) => n + 1);
     } catch (reason) {
       sent.current = false;
       if (reason === 'rejected' || reason === 'refused') {
-        if (localStorage.getItem(key + ':pending') === JSON.stringify(message))
+        if (localStorage.getItem(key + ':pending') === pendingJson)
           localStorage.removeItem(key + ':pending');
+        pendingAttachmentIds.current = [];
         if (alive.current && reason === 'rejected')
           setFeedback('Envoi refusé. Vérifie la dernière réponse avant de réessayer.');
       } else if (alive.current) setUncertain(true);
@@ -1288,7 +1341,7 @@ export function Conversation({
                           <span>
                             {t.live?.steps?.length
                               ? 'Fleet exécute…'
-                              : scope.board.desktop.chiefActions
+                              : isDesktopMessageAvailable(scope.board.desktop)
                                 ? 'Fleet examine la situation…'
                                 : 'Je regarde…'}
                           </span>
@@ -1440,10 +1493,11 @@ export function Conversation({
                   ref={fileInput}
                   type="file"
                   multiple
+                  disabled={!canStageFiles}
                   aria-label="Sélectionner des fichiers à joindre"
                   className="sr-only"
                   onChange={(e) => {
-                    if (e.target.files?.length) void addFiles(e.target.files);
+                    if (canStageFiles && e.target.files?.length) void addFiles(e.target.files);
                     e.target.value = '';
                   }}
                 />
@@ -1453,31 +1507,32 @@ export function Conversation({
                       type="button"
                       aria-label="Joindre un fichier"
                       title="Joindre des images ou fichiers (ou glisser-déposer)"
-                      disabled={disabled || uncertain || !page.available}
+                      disabled={!canStageFiles}
                       onClick={() => fileInput.current?.click()}
                       className="inline-flex size-7 shrink-0 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground disabled:pointer-events-none disabled:opacity-40"
                     >
                       <Paperclip aria-hidden className="size-4" />
                     </button>
-                    {profiles.length > 0 && page.available && (
+                    {(profiles.length > 0 || !!resolvedCapability.staleProfileId) && (
                       <ProfilePicker
                         profiles={profiles}
+                        profileStates={resolvedCapability.profileStates}
                         selected={activeProfile}
+                        staleProfileId={resolvedCapability.staleProfileId}
                         onSelect={selectProfile}
-                        disabled={disabled || uncertain}
+                        onClearSelection={clearProfileSelection}
+                        disabled={busy || uncertain}
                       />
                     )}
-                    <small className="truncate text-xs text-muted-foreground">
-                      {page.available
-                        ? chiefHome
-                          ? scope.board.desktop.chiefActions
-                            ? 'Chief of Staff · actions techniques actives'
-                            : 'Chief of Staff · conseil'
+                    {messageAvailable && (
+                      <small className="truncate text-xs text-muted-foreground">
+                        {chiefHome
+                          ? 'Chief of Staff · actions techniques actives'
                           : subject
                             ? missionTitle(subject.label)
-                            : 'Conversation générale'
-                        : 'Dialogue indisponible · Configure un profil Claude, Codex ou Pi pour le coordinateur.'}
-                    </small>
+                            : 'Conversation générale'}
+                      </small>
+                    )}
                   </div>
                   <Button
                     type="submit"
@@ -1489,7 +1544,7 @@ export function Conversation({
                       disabled ||
                       uncertain ||
                       waiting ||
-                      !page.available ||
+                      !messageAvailable ||
                       (!draft.trim() && attachments.length === 0)
                     }
                   >
@@ -1498,6 +1553,15 @@ export function Conversation({
                   </Button>
                 </div>
               </form>
+              {!messageAvailable && (
+                <p
+                  data-part="message-unavailable"
+                  role="status"
+                  className="mt-2 mb-0 px-1 text-xs leading-5 wrap-anywhere text-muted-foreground"
+                >
+                  {unavailableReasonCopy(resolvedCapability.reason, resolvedCapability.staleProfileId)}
+                </p>
+              )}
               {ticket && (
                 <p data-part="import" className="mt-2 mb-0 flex flex-wrap items-center gap-x-3 gap-y-1">
                   <span>Ticket Linear reconnu. L’importer laisse ton message en brouillon.</span>

@@ -1,6 +1,6 @@
 import { invoke } from '@tauri-apps/api/core';
 import type { Scope, Space, Cursor } from './desktop';
-
+import type { MessageCapability } from './dialogueState';
 export type Subject = { id: string; label: string; thread?: string; root?: string; saved?: string };
 export type LiveStep = {
   id: string;
@@ -46,6 +46,7 @@ export type ProfileOption = {
   model: string;
   effort?: string | null;
   default?: boolean;
+  messageCapability?: MessageCapability | null;
 };
 export type Page = Attention & {
   reviews?: import('./Followup').ReviewWatch[];
@@ -55,6 +56,7 @@ export type Page = Attention & {
   root: string | null;
   parent: string | null;
   available: boolean;
+  messageCapability?: MessageCapability | null;
   turns: Turn[];
   more: boolean;
   index: { id: string; label: string }[];

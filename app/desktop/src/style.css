@@ -124,8 +124,8 @@
   @media (max-width: 520px) {
     h1 { font-size: 1.1375rem }
   }
-  /* One neutral focus for every control. `--attention` never marks it. */
-  :focus-visible { outline: 2px solid var(--ring); outline-offset: 2px }
+  /* Calm, ring-free focus: controls communicate focus via border/surface tone rather than bright outlines. */
+  :focus-visible { outline: none }
 }
 
 /* Full-bleed desks span the viewport while keeping the event journal on its reading measure. */
@@ -133,6 +133,9 @@
   /* Programmatic focus on <main> after a pointer click on WebKit must not frame the whole viewport.
      Lives in @layer utilities so it overrides Tailwind's focus-visible:outline-1 on <main>. */
   main[data-pointer-focus]:focus-visible { outline: none }
+  [data-part=composer] textarea:focus,
+  [data-part=composer] textarea:focus-visible,
+  [data-part=composer] button:focus-visible { outline: none; box-shadow: none }
   @media (min-width: 64rem) {
     /* Consistent bottom status bar across all 3 desktop spaces (Fleet, Mes PR, Reviews). */
     [data-part=status]:has(+ main > [data-part="workspace"]) {

@@ -143,6 +143,21 @@ export function exchange<K extends keyof API>(
   );
 }
 
+export type AttachmentUpload = { name: string; mime: string; data: string };
+export type SavedAttachment = { name: string; mime: string; size: number; path: string };
+
+export function saveAttachments(
+  scope: Scope,
+  operation: string,
+  files: AttachmentUpload[],
+): Promise<SavedAttachment[]> {
+  return invoke<SavedAttachment[]>('save_attachments', { target: scope.target, operation, files });
+}
+
+export function readAttachmentPreview(path: string): Promise<string> {
+  return invoke<string>('read_attachment_preview', { path });
+}
+
 export const operationId = () => crypto.getRandomValues(new Uint32Array(4)).join('-');
 
 export const cachePrefix = (scope: Scope) =>

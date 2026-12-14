@@ -256,3 +256,77 @@ test('Live streaming displays thinking and tool steps while pending and collapse
   await summary.click();
   await expect(page.locator('[data-part=turn-steps]')).toContainText('$ fleet topo');
 });
+
+test(
+  'T3 Code composer · zero focus rings, auto-grow without resize handle, file upload & drag-and-drop',
+  { tag: '@flow' },
+  async ({ page }) => {
+    await open(
+      page,
+      (b) => {
+        b.needsYou.questions.items = [];
+        b.desktop.chiefActions = true;
+      },
+      true,
+      true,
+    );
+    const input = composer(page);
+    await input.click();
+    await page.keyboard.press('Tab');
+    await input.focus();
+
+    const styles = await page.evaluate(() => {
+      const form = document.querySelector('[data-part=composer] form')!;
+      const ta = document.querySelector('[data-part=composer] textarea')!;
+      const fs = getComputedStyle(form);
+      const ts = getComputedStyle(ta);
+      return {
+        formOutline: fs.outlineStyle,
+        taOutline: ts.outlineStyle,
+        resize: ts.resize,
+      };
+    });
+    expect(styles).toEqual({ formOutline: 'none', taOutline: 'none', resize: 'none' });
+
+    // Attach files via the file picker input (image + log file).
+    const fileInput = page.locator('input[type=file]');
+    const tinyPng = Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
+      'base64',
+    );
+    await fileInput.setInputFiles([
+      { name: 'capture.png', mimeType: 'image/png', buffer: tinyPng },
+      { name: 'debug.log', mimeType: 'text/plain', buffer: Buffer.from('error: timeout') },
+    ]);
+
+    const chips = page.locator('[data-part=attachment-chip]');
+    await expect(chips).toHaveCount(2);
+    await expect(chips.nth(0).locator('img')).toBeVisible();
+    await expect(chips.nth(1)).toContainText('debug.log');
+
+    // Drag-and-drop another file onto the composer area.
+    await page.evaluate(() => {
+      const dt = new DataTransfer();
+      dt.items.add(new File(['console.log(1)'], 'snippet.ts', { type: 'text/plain' }));
+      const form = document.querySelector('[data-part=composer] form')!;
+      form.dispatchEvent(new DragEvent('dragenter', { bubbles: true, cancelable: true, dataTransfer: dt }));
+      form.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt }));
+    });
+    await expect(chips).toHaveCount(3);
+    await expect(chips.nth(2)).toContainText('snippet.ts');
+
+    // Remove one attachment chip.
+    await page.getByRole('button', { name: 'Retirer snippet.ts' }).click();
+    await expect(chips).toHaveCount(2);
+
+    // Send with text + 2 attachments -> renders clean attachment chips in user bubble without raw paths.
+    await input.fill('Regarde cette capture et ce log.');
+    await input.press('Enter');
+    const bubble = page.locator('[data-part=message]').last();
+    await expect(bubble).toContainText('Regarde cette capture et ce log.');
+    await expect(bubble.locator('[data-part=sent-attachment]')).toHaveCount(2);
+    await expect(bubble.locator('[data-part=sent-attachment] img')).toBeVisible();
+    await expect(bubble).toContainText('debug.log');
+    await expect(bubble).not.toContainText('/tmp/fleet-test-attachments');
+  },
+);

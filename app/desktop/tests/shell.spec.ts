@@ -57,7 +57,7 @@ test('help lists every shortcut that works', { tag: '@flow' }, async ({ page }) 
     ...['Ctrl/⌘ +', 'Ctrl/⌘ -', 'Ctrl/⌘ 0'],
   ]);
   await help.getByRole('button', { name: 'Fermer' }).click();
-  await expect(page.getByRole('region', { name: 'Fleet' }).getByText('Entrée', { exact: true })).toBeVisible();
+  await expect(page.getByRole('textbox', { name: 'Message à Fleet' })).toHaveAttribute('aria-keyshortcuts', /Enter/);
 });
 
 test('G9 · help reads the keys first and shows them last', { tag: '@flow' }, async ({ page }) => {

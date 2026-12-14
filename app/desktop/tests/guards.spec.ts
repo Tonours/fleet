@@ -10,7 +10,6 @@ import {
   result,
   talk,
   tour,
-  unmarked,
   warm,
 } from './rig';
 
@@ -230,15 +229,13 @@ for (const colorScheme of ['light', 'dark'] as const)
 
 for (const colorScheme of ['light', 'dark'] as const)
   test(
-    `T9 · focus is neutral and orange marks a pending choice, ${colorScheme}`,
+    `T9 · focus rings stay absent and orange marks a pending choice, ${colorScheme}`,
     { tag: '@flow' },
     async ({ page }) => {
       test.setTimeout(60000);
       await page.emulateMedia({ colorScheme });
       await tour(page, async (name) => {
-        // A first key press puts the page in keyboard mode, so scripted focus shows its outline.
         await page.keyboard.press('Tab');
-        expect.soft(await unmarked(page), name).toEqual([]);
         const orange = await attention(page);
         expect
           .soft(

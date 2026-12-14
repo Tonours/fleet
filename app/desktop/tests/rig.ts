@@ -77,6 +77,21 @@ export async function open(
     if (method === 'feed' && options.legacy) return 'incompatible';
     if (method === 'feed')
       return options.refuse ? 'refused' : options.failPage ? 'timeout' : demo.page(query);
+    if (method === 'save_attachments') {
+      const { operation, files } = query as unknown as {
+        operation: string;
+        files: { name: string; mime: string; data: string }[];
+      };
+      return files.map((file, i) => ({
+        name: file.name,
+        mime: file.mime,
+        size: Math.floor((file.data.length * 3) / 4),
+        path: `/tmp/fleet-test-attachments/${operation}/${String(i + 1).padStart(2, '0')}-${file.name}`,
+      }));
+    }
+    if (method === 'read_attachment_preview') {
+      return 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
+    }
     if (method !== 'snapshot') throw new Error(method);
     const board = demo.snapshot(query);
     board.desktop.dialogue = privateApi;
@@ -369,7 +384,12 @@ export function faint(page: Page, what: 'outlines' | 'texts' = 'outlines') {
       'input:not([type=checkbox], [type=radio], [type=file]), textarea, select, button[data-variant=outline]';
     return surfaces.flatMap((surface) =>
       [...surface.querySelectorAll<HTMLElement>(fields)]
-        .filter((el) => el.getClientRects().length && !el.matches(':disabled, [aria-disabled=true]'))
+        .filter(
+          (el) =>
+            el.getClientRects().length &&
+            !el.matches(':disabled, [aria-disabled=true]') &&
+            !el.closest('[data-part=composer]'),
+        )
         .flatMap((el) => {
           // A composer draws the outline around its field, not on it.
           let box: HTMLElement | null = el;

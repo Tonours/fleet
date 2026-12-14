@@ -1014,7 +1014,7 @@ export function Decision({
                       variant="outline"
                       className="h-7 px-2.5 text-xs"
                       aria-label={'Modifier la réponse ' + (i + 1)}
-                      onClick={() => save({ ...draft, step: i })}
+                      onClick={firstClick(() => save({ ...draft, step: i }))}
                     >
                       Modifier
                     </Button>

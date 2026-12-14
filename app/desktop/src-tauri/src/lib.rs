@@ -1,6 +1,7 @@
 //! Fleet desktop reads a bounded projection of the protocol 1 board.
 //! Both the shell and the diagnostic probe use this exact transport.
 
+pub mod attachments;
 mod board;
 pub mod conversation;
 pub mod decisions;
@@ -59,6 +60,22 @@ impl From<std::io::Error> for Failure {
     }
 }
 
+pub(crate) fn local_data_dir() -> Result<PathBuf, Failure> {
+    let dir = |name| {
+        std::env::var_os(name)
+            .filter(|s| !s.is_empty())
+            .map(PathBuf::from)
+    };
+    if let Some(socket) = dir("FLEET_SOCKET")
+        && let Some(parent) = socket.parent()
+    {
+        return Ok(parent.to_path_buf());
+    }
+    dir("FLEET_DATA_DIR")
+        .or_else(|| std::env::home_dir().map(|home| home.join("Library/Application Support/fleet")))
+        .ok_or(Failure::Offline)
+}
+
 fn local_socket() -> Result<PathBuf, Failure> {
     let dir = |name| {
         std::env::var_os(name)
@@ -68,10 +85,7 @@ fn local_socket() -> Result<PathBuf, Failure> {
     if let Some(socket) = dir("FLEET_SOCKET") {
         return Ok(socket);
     }
-    dir("FLEET_DATA_DIR")
-        .or_else(|| std::env::home_dir().map(|home| home.join("Library/Application Support/fleet")))
-        .map(|dir| dir.join("fleet.sock"))
-        .ok_or(Failure::Offline)
+    local_data_dir().map(|dir| dir.join("fleet.sock"))
 }
 
 pub async fn snapshot(target: Target) -> Result<Snapshot, Failure> {

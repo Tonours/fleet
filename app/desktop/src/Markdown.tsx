@@ -16,7 +16,7 @@ function content(tokens: Token[] = []): ReactNode {
         );
       case 'blockquote':
         return (
-          <blockquote key={i} className="my-3 border-l-2 pl-4">
+          <blockquote key={i} className="my-3 border-l-2 border-border pl-4 text-muted-foreground">
             {content(token.tokens)}
           </blockquote>
         );
@@ -45,13 +45,13 @@ function content(tokens: Token[] = []): ReactNode {
         return token.tokens ? content(token.tokens) : token.text;
       case 'codespan':
         return (
-          <code key={i} className="rounded bg-secondary px-1.5 py-0.5 text-foreground">
+          <code key={i} className="rounded-md bg-secondary/90 px-1.5 py-0.5 font-mono text-[0.8125rem] text-foreground">
             {token.text}
           </code>
         );
       case 'code':
         return (
-          <pre key={i} className="overflow-auto rounded-lg border border-border/70 bg-surface-subtle p-3.5 text-[0.8125rem]/5">
+          <pre key={i} className="overflow-auto rounded-xl border border-border/70 bg-surface-subtle px-4 py-3 font-mono text-[0.8125rem]/[1.55]">
             {token.text}
           </pre>
         );
@@ -107,7 +107,7 @@ function content(tokens: Token[] = []): ReactNode {
 }
 
 const prose =
-  'min-w-0 space-y-3 text-sm/6 text-foreground [&_p]:m-0 [&_p]:text-sm/6 [&_p]:text-foreground [&_p+p]:mt-3 [&_p+pre]:mt-3 [&_code]:text-[0.875em] [&_h4]:text-foreground [&_h4:first-child]:mt-0';
+  'min-w-0 space-y-3 text-[0.9375rem]/[1.65] text-foreground [&_p]:m-0 [&_p]:text-[0.9375rem]/[1.65] [&_p]:text-foreground [&_p+p]:mt-3 [&_p+pre]:mt-3 [&_code]:text-[0.875em] [&_h4]:text-foreground [&_h4:first-child]:mt-0';
 
 export const Markdown = memo(function Markdown({ body, className }: { body: string; className?: string }) {
   try {

@@ -33,8 +33,29 @@ async fn exchange(
     fleet_desktop::conversation::exchange(target, request).await
 }
 
+#[tauri::command]
+async fn save_attachments(
+    target: Target,
+    operation: String,
+    files: Vec<fleet_desktop::attachments::AttachmentUpload>,
+) -> Result<Vec<fleet_desktop::attachments::SavedAttachment>, Failure> {
+    fleet_desktop::attachments::save_attachments(target, &operation, files)
+}
+
+#[tauri::command]
+async fn read_attachment_preview(path: String) -> Result<String, Failure> {
+    fleet_desktop::attachments::read_attachment_preview(&path)
+}
+
 fn main() -> tauri::Result<()> {
     tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![snapshot, feed, reviews, exchange])
+        .invoke_handler(tauri::generate_handler![
+            snapshot,
+            feed,
+            reviews,
+            exchange,
+            save_attachments,
+            read_attachment_preview
+        ])
         .run(tauri::generate_context!())
 }

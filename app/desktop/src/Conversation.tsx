@@ -1,19 +1,40 @@
 import { Reply } from './Markdown';
 import { missionTitle } from './Titles';
-import { ArrowUp, Brain, Check, CircleAlert, Loader2, MessageCircle, Terminal, X } from 'lucide-react';
-import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import {
+  ArrowUp,
+  Brain,
+  Check,
+  CircleAlert,
+  FileText,
+  Loader2,
+  Paperclip,
+  Terminal,
+  Upload,
+  X,
+} from 'lucide-react';
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ClipboardEvent,
+  type DragEvent,
+  type FormEvent,
+  type ReactNode,
+} from 'react';
 import { Disclosure } from '#components/disclosure';
 import { StatusLabel } from '#components/status-label';
 import { AlertDialog } from '#components/ui/alert-dialog';
 import { Button } from '#components/ui/button';
 import { Input } from '#components/ui/input';
-import { Kbd } from '#components/ui/kbd';
 import { cn } from '#lib/utils';
 import {
   cachePrefix,
   clearDrafts,
   exchange,
   operationId,
+  readAttachmentPreview,
+  saveAttachments,
   type Change,
   type LiveStep,
   type Message,
@@ -51,7 +72,158 @@ type Props = {
   chiefHome?: boolean;
 };
 
-const said = 'm-0 text-[0.9375rem]/[1.65] whitespace-pre-wrap text-foreground';
+const said = 'm-0 text-[0.9375rem]/[1.6] whitespace-pre-wrap text-foreground';
+
+const MAX_ATTACHMENTS = 8;
+const MAX_ATTACHMENT_BYTES = 15 * 1024 * 1024;
+const MAX_TOTAL_ATTACHMENT_BYTES = 30 * 1024 * 1024;
+
+type PendingAttachment = {
+  id: string;
+  name: string;
+  mime: string;
+  size: number;
+  base64: string;
+  previewUrl?: string;
+};
+
+type ParsedAttachment = {
+  name: string;
+  mime: string;
+  sizeLabel: string;
+  path: string;
+};
+
+const attachmentPreviewCache = new Map<string, string>();
+
+function formatFileSize(bytes: number): string {
+  if (bytes < 1024) return `${bytes} o`;
+  if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} Ko`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} Mo`;
+}
+
+function readFileAsBase64(file: File): Promise<{ base64: string; dataUrl: string }> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('read-failed'));
+    reader.onload = () => {
+      const dataUrl = typeof reader.result === 'string' ? reader.result : '';
+      const comma = dataUrl.indexOf(',');
+      resolve({ base64: comma >= 0 ? dataUrl.slice(comma + 1) : '', dataUrl });
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
+const ATTACHMENT_LINE = /^\[Pièce jointe : (.+?) \(([^,]+), ([^)]+)\) -> (.+)\]$/;
+
+function parseUserMessage(raw: string): {
+  ref?: string;
+  attachments: ParsedAttachment[];
+  text: string;
+} {
+  let rest = raw;
+  let ref: string | undefined;
+  if (rest.startsWith('Réf : ')) {
+    const sep = rest.indexOf('\n\n');
+    if (sep >= 0) {
+      ref = rest.slice(6, sep).trim();
+      rest = rest.slice(sep + 2);
+    }
+  }
+  const lines = rest.split('\n');
+  const attachments: ParsedAttachment[] = [];
+  const kept: string[] = [];
+  for (const line of lines) {
+    const match = ATTACHMENT_LINE.exec(line.trim());
+    if (match) {
+      attachments.push({
+        name: match[1],
+        mime: match[2],
+        sizeLabel: match[3],
+        path: match[4],
+      });
+    } else {
+      kept.push(line);
+    }
+  }
+  return { ref, attachments, text: kept.join('\n').trim() };
+}
+
+function SentAttachmentChip({ item }: { item: ParsedAttachment }) {
+  const isImage = item.mime.startsWith('image/');
+  const [src, setSrc] = useState<string | undefined>(() => attachmentPreviewCache.get(item.path));
+  useEffect(() => {
+    if (!isImage || src) return;
+    let active = true;
+    readAttachmentPreview(item.path)
+      .then((url) => {
+        if (!active) return;
+        attachmentPreviewCache.set(item.path, url);
+        setSrc(url);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [isImage, item.path, src]);
+
+  if (isImage && src) {
+    return (
+      <figure
+        data-part="sent-attachment"
+        className="m-0 overflow-hidden rounded-xl border border-border/70 bg-background/60"
+      >
+        <img
+          src={src}
+          alt={item.name}
+          className="block max-h-40 max-w-52 object-cover"
+        />
+        <figcaption className="max-w-52 truncate px-2 py-1 text-[11px] text-muted-foreground">
+          {item.name}
+        </figcaption>
+      </figure>
+    );
+  }
+  return (
+    <span
+      data-part="sent-attachment"
+      className="inline-flex max-w-full items-center gap-1.5 rounded-lg border border-border/70 bg-background/70 px-2.5 py-1 text-xs text-foreground"
+    >
+      <FileText aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
+      <span className="truncate font-medium">{item.name}</span>
+      <span className="shrink-0 text-[11px] text-muted-foreground">{item.sizeLabel}</span>
+    </span>
+  );
+}
+
+function UserMessageBubble({ raw, sent, at }: { raw: string; sent: number; at: string }) {
+  const parsed = parseUserMessage(raw);
+  return (
+    <div className="ml-auto flex w-fit max-w-[84%] flex-col items-end gap-1">
+      <div className="w-full rounded-2xl rounded-br-[5px] bg-secondary/90 px-4 py-2.5">
+        <h3 className="sr-only">Toi</h3>
+        {parsed.ref && (
+          <div className="mb-1.5 inline-flex max-w-full items-center gap-1.5 rounded-md bg-background/60 px-2 py-0.5 text-[11px] font-medium text-muted-foreground">
+            <span className="truncate">Réf · {parsed.ref}</span>
+          </div>
+        )}
+        {parsed.attachments.length > 0 && (
+          <div className={cn('flex flex-wrap gap-2', parsed.text && 'mb-2')}>
+            {parsed.attachments.map((item, idx) => (
+              <SentAttachmentChip key={`${item.path}-${idx}`} item={item} />
+            ))}
+          </div>
+        )}
+        {parsed.text && <p className={said}>{parsed.text}</p>}
+      </div>
+      <time className="pr-1 text-[11px] text-muted-foreground/80">
+        {' '}
+        {dateLabel(sent, at)}
+      </time>
+    </div>
+  );
+}
 
 /** T3 Code–style live thinking & tool execution steps timeline. */
 function TurnSteps({ steps, active }: { steps: LiveStep[]; active: boolean }) {
@@ -374,6 +546,10 @@ export function Conversation({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [draft, setDraft] = useState('');
+  const [attachments, setAttachments] = useState<PendingAttachment[]>([]);
+  const [dragging, setDragging] = useState(false);
+  const dragDepth = useRef(0);
+  const fileInput = useRef<HTMLInputElement>(null);
   const [uncertain, setUncertain] = useState(false);
   const [feedback, setFeedback] = useState('');
   const [notRecorded, setNotRecorded] = useState(false);
@@ -382,6 +558,13 @@ export function Conversation({
   useEffect(() => {
     if (reference) composerInput.current?.focus({ preventScroll: true });
   }, [reference]);
+  // Auto-grow the borderless textarea cleanly like T3 Code (single line up to 220px).
+  useLayoutEffect(() => {
+    const el = composerInput.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = `${Math.min(el.scrollHeight, 220)}px`;
+  }, [draft]);
   const scroller = () => transcript.current?.closest('main') ?? undefined;
   const [storageIssue, setStorageIssue] = useState(false);
   const alive = useRef(true);
@@ -508,7 +691,12 @@ export function Conversation({
       if (localStorage.getItem(key + ':pending') !== pending) return;
       localStorage.removeItem(key + ':pending');
       const savedDraft = localStorage.getItem(key + ':draft');
-      if (savedDraft && (savedDraft === request.message || request.message.endsWith('\n\n' + savedDraft))) {
+      if (
+        savedDraft &&
+        (savedDraft === request.message ||
+          request.message.endsWith('\n\n' + savedDraft) ||
+          request.message.includes(savedDraft))
+      ) {
         save('');
         onClearReference?.();
       }
@@ -543,28 +731,153 @@ export function Conversation({
     return () => window.clearInterval(timer);
   }, [isPending, scope.disabled, busy, paused]);
 
+  async function addFiles(list: FileList | File[]) {
+    const files = Array.from(list);
+    if (!files.length) return;
+    setFeedback('');
+    const currentTotal = attachments.reduce((sum, item) => sum + item.size, 0);
+    let runningCount = attachments.length;
+    let runningTotal = currentTotal;
+    const accepted: PendingAttachment[] = [];
+    for (const file of files) {
+      if (runningCount >= MAX_ATTACHMENTS) {
+        setFeedback(`Maximum ${MAX_ATTACHMENTS} fichiers par message.`);
+        break;
+      }
+      if (file.size > MAX_ATTACHMENT_BYTES) {
+        setFeedback(`« ${file.name} » dépasse la limite de 15 Mo.`);
+        continue;
+      }
+      if (runningTotal + file.size > MAX_TOTAL_ATTACHMENT_BYTES) {
+        setFeedback('Taille totale des pièces jointes limitée à 30 Mo.');
+        break;
+      }
+      try {
+        const { base64, dataUrl } = await readFileAsBase64(file);
+        const mime = file.type || 'application/octet-stream';
+        accepted.push({
+          id: operationId(),
+          name: file.name || 'capture.png',
+          mime,
+          size: file.size,
+          base64,
+          previewUrl: mime.startsWith('image/') ? dataUrl : undefined,
+        });
+        runningCount++;
+        runningTotal += file.size;
+      } catch {
+        setFeedback(`Impossible de lire « ${file.name} ».`);
+      }
+    }
+    if (accepted.length && alive.current) {
+      setAttachments((prev) => [...prev, ...accepted]);
+      composerInput.current?.focus({ preventScroll: true });
+    }
+  }
+
+  function hasFilePayload(e: DragEvent): boolean {
+    const types = e.dataTransfer?.types;
+    return !!types && Array.from(types).includes('Files');
+  }
+
+  function onDragEnter(e: DragEvent) {
+    if (!hasFilePayload(e)) return;
+    e.preventDefault();
+    dragDepth.current++;
+    setDragging(true);
+  }
+
+  function onDragOver(e: DragEvent) {
+    if (!hasFilePayload(e)) return;
+    e.preventDefault();
+    if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
+  }
+
+  function onDragLeave(e: DragEvent) {
+    if (!hasFilePayload(e)) return;
+    e.preventDefault();
+    dragDepth.current = Math.max(0, dragDepth.current - 1);
+    if (dragDepth.current === 0) setDragging(false);
+  }
+
+  function onDrop(e: DragEvent) {
+    if (!hasFilePayload(e)) return;
+    e.preventDefault();
+    dragDepth.current = 0;
+    setDragging(false);
+    if (e.dataTransfer?.files?.length) void addFiles(e.dataTransfer.files);
+  }
+
+  function onPaste(e: ClipboardEvent<HTMLTextAreaElement>) {
+    const files = Array.from(e.clipboardData?.files ?? []);
+    if (files.length > 0) {
+      e.preventDefault();
+      void addFiles(files);
+    }
+  }
+
   async function send() {
+    const hasContent = !!draft.trim() || attachments.length > 0;
     if (
       !page ||
       disabled ||
       uncertain ||
-      !draft.trim() ||
+      !hasContent ||
       !page.available ||
       before.length ||
       page.loadedBefore !== undefined ||
       page.turns.at(-1)?.state === 'pending'
     )
       return;
-    const body = reference ? `Réf : ${reference.canonical}\n\n${draft}` : draft;
+    setFeedback('');
+    setNotRecorded(false);
+    const op = operationId();
+    const pendingFiles = attachments;
+    let attachmentLines = '';
+    if (pendingFiles.length > 0) {
+      setBusy(true);
+      try {
+        const saved = await saveAttachments(
+          scope,
+          op,
+          pendingFiles.map((item) => ({ name: item.name, mime: item.mime, data: item.base64 })),
+        );
+        saved.forEach((item, idx) => {
+          const preview = pendingFiles[idx]?.previewUrl;
+          if (preview) attachmentPreviewCache.set(item.path, preview);
+        });
+        attachmentLines = saved
+          .map((item) => `[Pièce jointe : ${item.name} (${item.mime}, ${formatFileSize(item.size)}) -> ${item.path}]`)
+          .join('\n');
+      } catch (reason) {
+        if (alive.current) {
+          setBusy(false);
+          setFeedback(
+            reason === 'refused'
+              ? 'Les pièces jointes sont disponibles uniquement en local (« Ce poste »).'
+              : reason === 'tooLarge'
+                ? 'Pièce jointe trop volumineuse (15 Mo max par fichier).'
+                : 'Impossible d’enregistrer les pièces jointes.',
+          );
+        }
+        return;
+      }
+    }
+    const textPart = draft.trim() ? draft : 'Analyse les pièces jointes.';
+    const parts = [
+      reference ? `Réf : ${reference.canonical}` : '',
+      textPart,
+      attachmentLines,
+    ].filter(Boolean);
+    const body = parts.join('\n\n');
     if (new TextEncoder().encode(body).length > 8192) {
+      setBusy(false);
       setFeedback('Message trop long. Limite de 8 Kio.');
       return;
     }
-    setFeedback('');
-    setNotRecorded(false);
     const message: Message = {
       epoch,
-      operation: operationId(),
+      operation: op,
       conversation: page.id,
       message: body,
       previous: page.turns.at(-1)?.seq ?? 0,
@@ -573,6 +886,7 @@ export function Conversation({
     try {
       localStorage.setItem(key + ':pending', JSON.stringify(message));
     } catch {
+      setBusy(false);
       setStorageIssue(true);
       return;
     }
@@ -594,6 +908,7 @@ export function Conversation({
         localStorage.removeItem(key + ':pending');
         if (localStorage.getItem(key + ':draft') === draft) save('');
         else setDraft(localStorage.getItem(key + ':draft') ?? '');
+        setAttachments([]);
         onClearReference?.();
       }
       reload((n) => n + 1);
@@ -647,7 +962,13 @@ export function Conversation({
   const waiting = page?.turns.at(-1)?.state === 'pending';
   const ticket = take && !uncertain && !busy ? linearTicket(draft) : undefined;
   return (
-    <div className="mt-4 flex flex-1 flex-col">
+    <div
+      className="relative mt-4 flex flex-1 flex-col"
+      onDragEnter={onDragEnter}
+      onDragOver={onDragOver}
+      onDragLeave={onDragLeave}
+      onDrop={onDrop}
+    >
       <div>
       {error && (
         <StatusLabel as="p" tone="warning" role="alert">
@@ -760,19 +1081,12 @@ export function Conversation({
               Messages précédents
             </Button>
           )}
-          <div data-part="transcript" ref={transcript} aria-live="polite" className="flex-1 pt-4 pb-6">
+          <div data-part="transcript" ref={transcript} aria-live="polite" className="flex-1 pt-4 pb-8">
             {page.turns.map((t) => (
-              <article key={t.operation} data-part="message" className="mt-6 first:mt-2">
-                <div className="relative ml-auto w-fit max-w-[88%] rounded-[14px_14px_3px_14px] bg-secondary px-4.5 py-3">
-                  <h3 className="sr-only">Toi</h3>
-                  <p className={said}>{t.message}</p>
-                  <time className="mt-1 block text-right text-xs text-muted-foreground">
-                    {' '}
-                    {dateLabel(t.sent, scope.board.at)}
-                  </time>
-                </div>
-                <div className="mt-6">
-                  <h3 className="mb-2 flex items-center gap-2 text-sm font-semibold text-foreground">
+              <article key={t.operation} data-part="message" className="mt-7 first:mt-2">
+                <UserMessageBubble raw={t.message} sent={t.sent} at={scope.board.at} />
+                <div className="mt-5">
+                  <h3 className="mb-2.5 flex items-center gap-2 text-sm font-semibold text-foreground">
                     <span
                       aria-hidden
                       className="inline-flex size-5 items-center justify-center rounded-[5px] bg-secondary font-mono text-[11px] font-bold tracking-tight text-foreground"
@@ -781,7 +1095,7 @@ export function Conversation({
                     </span>
                     <span>Fleet</span>
                     {t.finished && (
-                      <time className="text-xs font-normal text-muted-foreground">
+                      <time className="text-xs font-normal text-muted-foreground/80">
                         {dateLabel(t.finished, scope.board.at)}
                       </time>
                     )}
@@ -827,57 +1141,124 @@ export function Conversation({
               Messages suivants
             </Button>
           ) : paging ? null : (
-            // Always in reach: it stays at the bottom of the window unless the window is too short for it.
+            // T3 Code–style elevated composer docked cleanly at the bottom with soft fade.
             <div
               data-part="composer"
-              className={cn('mt-auto bg-background pt-3 pb-5', main && 'bottom-0 z-10 [@media(min-height:30rem)]:sticky')}
+              className={cn(
+                'mt-auto bg-gradient-to-t from-background via-background/95 to-transparent pt-5 pb-4',
+                main && 'bottom-0 z-10 [@media(min-height:30rem)]:sticky',
+              )}
             >
               {feedback && (
-                <StatusLabel as="p" tone="warning" role="alert">
+                <StatusLabel as="p" tone="warning" role="alert" className="mb-2">
                   {feedback}
                 </StatusLabel>
               )}
               <form
-                className="rounded-[14px] border border-input bg-background px-4 pt-3 pb-2.5 shadow-[0_1px_3px_rgb(var(--shadow-color)/0.06)] has-[textarea:focus-visible]:outline-2 has-[textarea:focus-visible]:outline-offset-2 has-[textarea:focus-visible]:outline-ring"
+                data-dragging={dragging ? 'true' : undefined}
+                className={cn(
+                  'relative overflow-hidden rounded-2xl border bg-surface-subtle/90 shadow-[0_2px_12px_rgb(var(--shadow-color)/0.07)] transition-colors',
+                  dragging
+                    ? 'border-dashed border-foreground/50 bg-secondary/80'
+                    : 'border-border focus-within:border-foreground/25',
+                )}
                 onSubmit={(e) => {
                   e.preventDefault();
                   void send();
                 }}
               >
-                {reference && (
+                {dragging && (
                   <div
-                    data-part="reference-chip"
-                    className="mb-2 inline-flex max-w-full items-center gap-1.5 rounded-md border border-border bg-surface-subtle px-2.5 py-1 text-xs text-foreground"
+                    data-part="drop-overlay"
+                    className="pointer-events-none flex items-center justify-center gap-2 border-b border-dashed border-border/80 bg-secondary/60 px-4 py-2 text-xs font-medium text-foreground"
                   >
-                    <span className="truncate font-medium">Réf · {reference.label}</span>
-                    {onClearReference && (
-                      <button
-                        type="button"
-                        aria-label="Retirer la référence"
-                        onClick={onClearReference}
-                        className="inline-flex size-4 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-secondary hover:text-foreground"
+                    <Upload aria-hidden className="size-3.5" />
+                    <span>Déposer des images ou fichiers pour les joindre</span>
+                  </div>
+                )}
+                {(reference || attachments.length > 0) && (
+                  <div className="flex flex-wrap items-center gap-2 px-3.5 pt-3">
+                    {reference && (
+                      <div
+                        data-part="reference-chip"
+                        className="inline-flex max-w-full items-center gap-1.5 rounded-lg border border-border/80 bg-background/80 px-2.5 py-1 text-xs text-foreground"
                       >
-                        <X aria-hidden className="size-3" />
-                      </button>
+                        <span className="truncate font-medium">Réf · {reference.label}</span>
+                        {onClearReference && (
+                          <button
+                            type="button"
+                            aria-label="Retirer la référence"
+                            onClick={onClearReference}
+                            className="inline-flex size-4 shrink-0 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
+                          >
+                            <X aria-hidden className="size-3" />
+                          </button>
+                        )}
+                      </div>
+                    )}
+                    {attachments.map((item) =>
+                      item.previewUrl ? (
+                        <div
+                          key={item.id}
+                          data-part="attachment-chip"
+                          className="group relative size-13 shrink-0 overflow-hidden rounded-xl border border-border/80 bg-background"
+                          title={`${item.name} (${formatFileSize(item.size)})`}
+                        >
+                          <img
+                            src={item.previewUrl}
+                            alt={item.name}
+                            className="size-full object-cover"
+                          />
+                          <button
+                            type="button"
+                            aria-label={`Retirer ${item.name}`}
+                            onClick={() => setAttachments((prev) => prev.filter((a) => a.id !== item.id))}
+                            className="absolute top-1 right-1 inline-flex size-4 items-center justify-center rounded-full bg-background/90 text-foreground shadow-xs transition-colors hover:bg-foreground hover:text-background"
+                          >
+                            <X aria-hidden className="size-2.5" />
+                          </button>
+                        </div>
+                      ) : (
+                        <div
+                          key={item.id}
+                          data-part="attachment-chip"
+                          className="inline-flex max-w-60 items-center gap-1.5 rounded-lg border border-border/80 bg-background/80 px-2.5 py-1 text-xs text-foreground"
+                        >
+                          <FileText aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
+                          <span className="truncate font-medium">{item.name}</span>
+                          <span className="shrink-0 text-[11px] text-muted-foreground">
+                            {formatFileSize(item.size)}
+                          </span>
+                          <button
+                            type="button"
+                            aria-label={`Retirer ${item.name}`}
+                            onClick={() => setAttachments((prev) => prev.filter((a) => a.id !== item.id))}
+                            className="inline-flex size-4 shrink-0 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
+                          >
+                            <X aria-hidden className="size-3" />
+                          </button>
+                        </div>
+                      ),
                     )}
                   </div>
                 )}
                 <textarea
                   ref={composerInput}
-                  className="block max-h-[30vh] min-h-11 w-full resize-y border-0 bg-transparent p-0 text-[0.9375rem]/6 text-foreground outline-none placeholder:text-muted-foreground placeholder:opacity-100"
+                  className="block max-h-[220px] min-h-[42px] w-full resize-none overflow-y-auto border-0 bg-transparent px-4 pt-3.5 pb-1.5 text-[0.9375rem]/[1.55] text-foreground outline-none focus:outline-none focus-visible:outline-none placeholder:text-muted-foreground placeholder:opacity-100"
                   aria-label="Message à Fleet"
                   aria-keyshortcuts="Enter Control+Enter Meta+Enter"
                   placeholder={
                     reference
-                      ? `Demander à Fleet à propos de ${reference.label}…`
+                      ? 'Poser une question sur cet élément…'
                       : subject
                         ? 'Parler de cette mission…'
                         : 'Parler au Chief of Staff…'
                   }
-                  rows={2}
+                  rows={1}
                   readOnly={busy || uncertain}
                   value={draft}
                   onChange={(e) => save(e.target.value)}
+                  onPaste={onPaste}
                   onKeyDown={(e) => {
                     if (e.key === 'Enter' && !e.shiftKey && !e.altKey && !e.nativeEvent.isComposing) {
                       e.preventDefault();
@@ -885,30 +1266,57 @@ export function Conversation({
                     }
                   }}
                 />
-                <div className="mt-2 flex flex-wrap items-center gap-2 pt-1">
-                  <small className="flex flex-[1_1_12rem] items-center gap-1.5 text-xs text-muted-foreground">
-                    <MessageCircle aria-hidden className="size-3.5 shrink-0" />
-                    <span>
+                <input
+                  ref={fileInput}
+                  type="file"
+                  multiple
+                  aria-label="Sélectionner des fichiers à joindre"
+                  className="sr-only"
+                  onChange={(e) => {
+                    if (e.target.files?.length) void addFiles(e.target.files);
+                    e.target.value = '';
+                  }}
+                />
+                <div className="flex items-center justify-between gap-2 px-3 pt-1 pb-2.5">
+                  <div className="flex min-w-0 items-center gap-2">
+                    <button
+                      type="button"
+                      aria-label="Joindre un fichier"
+                      title="Joindre des images ou fichiers (ou glisser-déposer)"
+                      disabled={disabled || uncertain || !page.available}
+                      onClick={() => fileInput.current?.click()}
+                      className="inline-flex size-7 shrink-0 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground disabled:pointer-events-none disabled:opacity-40"
+                    >
+                      <Paperclip aria-hidden className="size-4" />
+                    </button>
+                    <small className="truncate text-xs text-muted-foreground">
                       {page.available
-                        ? (chiefHome
-                            ? scope.board.desktop.chiefActions
-                              ? 'Chief of Staff · actions techniques actives'
-                              : 'Chief of Staff · conseil'
-                            : subject
-                              ? missionTitle(subject.label)
-                              : 'Conversation générale') + ' · Maj+Entrée pour une ligne'
+                        ? chiefHome
+                          ? scope.board.desktop.chiefActions
+                            ? 'Chief of Staff · actions techniques actives'
+                            : 'Chief of Staff · conseil'
+                          : subject
+                            ? missionTitle(subject.label)
+                            : 'Conversation générale'
                         : 'Dialogue indisponible · Configure un profil Claude ou Pi pour le coordinateur.'}
-                    </span>
-                  </small>
-                  <Kbd aria-hidden>Entrée</Kbd>
+                    </small>
+                  </div>
                   <Button
                     type="submit"
                     variant={main ? 'default' : 'outline'}
-                    className="h-8 gap-1.5 rounded-[9px] px-3 text-xs font-medium"
-                    disabled={disabled || uncertain || waiting || !page.available || !draft.trim()}
+                    aria-label="Envoyer"
+                    title="Envoyer (Entrée · Maj+Entrée pour une ligne)"
+                    className="size-8 shrink-0 rounded-full p-0"
+                    disabled={
+                      disabled ||
+                      uncertain ||
+                      waiting ||
+                      !page.available ||
+                      (!draft.trim() && attachments.length === 0)
+                    }
                   >
-                    <ArrowUp aria-hidden className="size-3.5" />
-                    Envoyer
+                    <ArrowUp aria-hidden className="size-4" />
+                    <span className="sr-only">Envoyer</span>
                   </Button>
                 </div>
               </form>

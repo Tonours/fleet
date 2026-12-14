@@ -52,12 +52,12 @@ test('help lists every shortcut that works', { tag: '@flow' }, async ({ page }) 
   await expect(help.locator('kbd')).toHaveText([
     ...['1', '2', '3', '4', 'P'],
     ...['J', 'K', 'Entrée', 'Échap', 'H'],
-    ...['/', 'Ctrl/⌘ Entrée', 'Ctrl/⌘ K', '?'],
+    ...['/', 'Entrée', 'Maj Entrée', 'Ctrl/⌘ K', '?'],
     ...['Ctrl/⌘ +', 'Ctrl/⌘ -', 'Ctrl/⌘ 0'],
   ]);
   await help.getByRole('button', { name: 'Fermer' }).click();
   await page.keyboard.press('2');
-  await expect(page.getByRole('region', { name: 'Avec Fleet' }).getByText('Ctrl/⌘ Entrée')).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Avec Fleet' }).getByText('Entrée', { exact: true })).toBeVisible();
 });
 
 test('G9 · help reads the keys first and shows them last', { tag: '@flow' }, async ({ page }) => {
@@ -76,7 +76,7 @@ test('G9 · help reads the keys first and shows them last', { tag: '@flow' }, as
       };
     }),
   );
-  expect(pairs).toHaveLength(16);
+  expect(pairs).toHaveLength(17);
   for (const pair of pairs) expect(pair).toEqual({ order: ['DT', 'DD'], keys: true, shown: true });
   await expect(help.locator('dd')).toContainText(['Fil', 'Avec Fleet', 'Flotte', 'Reviews', 'Mes PR']);
   const columns = () =>

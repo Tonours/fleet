@@ -25,7 +25,8 @@ const groups: [string, [string[], string][]][] = [
     'Agir',
     [
       [['/'], 'Parler du sujet à Fleet'],
-      [['Ctrl/⌘ Entrée'], 'Envoyer le message'],
+      [['Entrée'], 'Envoyer le message'],
+      [['Maj Entrée'], 'Sauter une ligne'],
       [['Ctrl/⌘ K'], 'Rechercher'],
       [['?'], 'Afficher cette aide'],
     ],

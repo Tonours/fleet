@@ -1,13 +1,23 @@
-import { PullTitle, statusText } from './Titles';
+import { missionDisplay, PullTitle, statusText } from './Titles';
 import { Markdown, Reply } from './Markdown';
-import { CircleCheck, CircleDashed, CircleX, Clock3, GitBranch, RefreshCw } from 'lucide-react';
+import {
+  ArrowUpRight,
+  ChevronRight,
+  CircleCheck,
+  CircleDashed,
+  CircleX,
+  Clock3,
+  GitBranch,
+  GitPullRequest,
+  RefreshCw,
+} from 'lucide-react';
 import { useState, useEffect, useLayoutEffect, useRef } from 'react';
 import { Button } from '#components/ui/button';
 import { CopyButton } from '#components/copy-button';
 import { Disclosure } from '#components/disclosure';
 import { StatusLabel } from '#components/status-label';
 import { dateLabel } from './board';
-import type { Scope, Personal } from './desktop';
+import type { Discuss, Personal, Scope } from './desktop';
 import type { ReviewResult } from './proofs';
 import { identity } from './requests';
 import { exchange } from './dialogue';
@@ -181,6 +191,7 @@ export function PersonalDetail({
   pr,
   active,
   inspect,
+  discuss,
   omitted,
 }: {
   scope: Scope;
@@ -188,6 +199,7 @@ export function PersonalDetail({
   active: boolean;
   omitted: boolean;
   inspect?: ReviewResult;
+  discuss?: Discuss;
 }) {
   const [section, select] = useState<(typeof sections)[number]>('Description');
 
@@ -326,9 +338,12 @@ export function PersonalDetail({
     if (name === 'Fichiers') return detail.changed ? String(detail.changed) : '';
     return '';
   };
+  const linkedMission = scope.board.desktop.missions.find((m) =>
+    m.members.some((a) => a.pr?.number === pr.number),
+  );
   return (
     <div
-      className="min-w-0 min-[64rem]:grid min-[64rem]:grid-cols-[minmax(0,1fr)_clamp(270px,21.5vw,418px)]"
+      className="min-w-0 min-[64rem]:grid min-[64rem]:grid-cols-[minmax(0,1fr)_clamp(270px,21.5vw,390px)]"
       onFocusCapture={(event) => {
         focused.current = event.target;
         trigger.current = null;
@@ -337,11 +352,13 @@ export function PersonalDetail({
     >
       <section
         aria-label="Détail GitHub"
-        className="min-w-0 space-y-4 wrap-anywhere px-[clamp(1rem,3vw,3.5rem)] py-6"
+        className="min-w-0 space-y-4 wrap-anywhere px-[clamp(1.25rem,3vw,4rem)] pb-8"
       >
-        <div className="flex min-h-8 flex-wrap items-center justify-between gap-2 text-[0.8125rem] text-muted-foreground">
-          <span>
-            {pr.repo} / #{pr.number}
+        <div className="flex h-14 flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
+          <span className="flex items-center gap-1.5">
+            <span>{pr.repo}</span>
+            <ChevronRight aria-hidden className="size-3.5" />
+            <span className="font-medium text-foreground">#{pr.number}</span>
           </span>
           {(detail || problem) && (
             <Button
@@ -578,12 +595,13 @@ export function PersonalDetail({
       </section>
       <aside
         aria-label="État de la PR"
-        className="space-y-5 border-border px-6 py-6 min-[64rem]:sticky min-[64rem]:top-0 min-[64rem]:max-h-[calc(100dvh-6.125rem)] min-[64rem]:overflow-y-auto min-[64rem]:border-l overscroll-contain wrap-anywhere"
+        className="space-y-5 border-border px-[clamp(1.25rem,1.8vw,2.25rem)] pb-8 min-[64rem]:sticky min-[64rem]:top-0 min-[64rem]:h-[calc(100dvh-6.625rem)] min-[64rem]:max-h-[calc(100dvh-6.625rem)] min-[64rem]:overflow-y-auto min-[64rem]:border-l overscroll-contain wrap-anywhere"
       >
-        <div>
-          <h2 className="m-0 text-xs font-semibold text-muted-foreground">État de la PR</h2>
-          <p className="mt-1.5 text-base font-semibold text-foreground">{statusText(pr.fact)}</p>
+        <div className="flex h-14 items-center gap-2 text-xs text-muted-foreground">
+          <GitPullRequest aria-hidden className="size-4" />
+          <h2 className="m-0 text-xs font-medium text-muted-foreground">État de la PR</h2>
         </div>
+        <p className="m-0 text-base font-semibold tracking-tight text-foreground">{statusText(pr.fact)}</p>
         <div className="border-t border-border pt-4">
           <div className="flex items-baseline justify-between gap-2">
             <h3 className="text-sm font-semibold text-foreground">CI GitHub</h3>
@@ -619,6 +637,24 @@ export function PersonalDetail({
             </Button>
           )}
         </div>
+        {linkedMission && (
+          <div className="border-t border-border pt-4">
+            <h3 className="text-sm font-semibold text-foreground">Mission liée</h3>
+            <p className="mt-1 text-xs text-muted-foreground">
+              {missionDisplay(linkedMission, scope.board).title} · {statusText(linkedMission.fact)}
+            </p>
+            {discuss && (
+              <Button
+                variant="ghost"
+                className="mt-2 -ml-2 h-8 px-2 text-xs font-medium text-foreground"
+                onClick={() => discuss(linkedMission.id, linkedMission.name)}
+              >
+                En parler à Fleet
+                <ArrowUpRight aria-hidden className="size-3.5" />
+              </Button>
+            )}
+          </div>
+        )}
         {inspect && (
           <div className="border-t border-border pt-4">
             <h3 className="text-sm font-semibold text-foreground">Vérifications Fleet</h3>

@@ -307,15 +307,15 @@ test.describe('T5 · three forms submit on purpose', { tag: '@flow' }, () => {
     const composer = page.getByRole('textbox', { name: 'Message à Fleet' });
     const turns = page.locator('[data-part=message]');
     await composer.fill('Premier');
-    await page.keyboard.press('Enter');
+    await page.keyboard.press('Shift+Enter');
     await expect(composer).toHaveValue('Premier\n');
     await composer.evaluate((el) =>
       el.dispatchEvent(
-        new KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true, isComposing: true, bubbles: true }),
+        new KeyboardEvent('keydown', { key: 'Enter', isComposing: true, bubbles: true }),
       ),
     );
     expect(chat.state.dispatches).toBe(0);
-    await page.keyboard.press('Control+Enter');
+    await page.keyboard.press('Enter');
     await expect(turns).toHaveCount(1);
     await composer.fill('Deuxième');
     await page.keyboard.press('Meta+Enter');

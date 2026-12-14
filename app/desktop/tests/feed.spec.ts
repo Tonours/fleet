@@ -27,9 +27,10 @@ test(
     await page.keyboard.press('1');
     await expect(anchor).toBeFocused();
     expect(Math.abs((await anchor.boundingBox())!.y - offset)).toBeLessThan(2);
-    await expect(page.getByRole('button', { name: /47 événements/ })).toBeAttached();
+    await expect(page.locator('[data-part=newer]')).toHaveCount(0);
+    await expect(page.locator('[data-seq]').first()).toHaveAttribute('data-seq', '1247');
     const seen = new Set<number>();
-    for (let n = 0; n < 24; n++) {
+    for (let n = 0; n < 26; n++) {
       const seqs = await page
         .locator('[data-event]')
         .evaluateAll((els) => els.map((el) => Number(el.getAttribute('data-event'))).sort((a, b) => b - a));
@@ -43,7 +44,7 @@ test(
         .poll(async () => Number(await page.locator('[data-event]').last().getAttribute('data-event')))
         .toBeLessThan(last);
     }
-    expect([...seen].sort((a, b) => a - b)).toEqual(Array.from({ length: 1200 }, (_, i) => i + 1));
+    expect([...seen].sort((a, b) => a - b)).toEqual(Array.from({ length: 1247 }, (_, i) => i + 1));
     await expect(page.getByText('Début du journal')).toBeVisible();
     state.epoch = 'replacement';
     state.latest = 15;
@@ -56,15 +57,13 @@ test(
 );
 
 test(
-  'R02 · multiple newer pages only move on request, fallback clears stale pages',
+  'R02 · multiple newer pages pop live without manual click, fallback clears stale pages',
   { tag: '@flow' },
   async ({ page }) => {
     const { state, refresh, options } = await open(page);
     state.latest += 87;
     await refresh();
-    await expect(page.locator('[data-seq]').first()).toHaveAttribute('data-seq', '1200');
-    await page.getByRole('button', { name: /87 événements/ }).click();
-    await page.getByRole('button', { name: /37 événements/ }).click();
+    await expect(page.locator('[data-part=newer]')).toHaveCount(0);
     await expect(page.locator('[data-seq]').first()).toHaveAttribute('data-seq', '1287');
     options.legacy = true;
     await page.getByRole('main').evaluate((el) => (el.scrollTop = el.scrollHeight));
@@ -88,7 +87,7 @@ test(
         });
     });
     await expect(page.getByRole('heading', { level: 1 })).toHaveText(/d’export/);
-    await expect(page.locator('[data-part=priority] [data-item]')).toHaveCount(8);
+    await expect(page.locator('[data-part=projects] [data-item]')).toHaveCount(8);
     inserted = true;
     await refresh();
     await expect(page.getByRole('heading', { level: 1 })).toHaveText(/d’export/);
@@ -297,7 +296,6 @@ test('R02 · pruned interval and late ticket changes stay explicit', { tag: '@fl
   state.floor = 1220;
   state.latest = 1240;
   await refresh();
-  await page.getByText('Afficher les événements plus récents').click();
   await expect(page.locator('[data-event]')).toHaveCount(21);
   await expect(page.getByText(/historique incomplet/)).toBeVisible();
 });
@@ -686,7 +684,7 @@ test('R05 · automatic private refusal leaves the feed usable', { tag: '@flow' }
   chat.state.refuse = false;
   state.latest++;
   await refresh();
-  await expect(page.getByText('1 événement plus récent', { exact: true })).toBeVisible();
+  await expect(page.locator('[data-seq]').first()).toHaveAttribute('data-seq', '1201');
   await page.keyboard.press('2');
   await expect(page.getByText(/Lecture seule · Les messages/)).toBeVisible();
   expect(privateCalls).toBe(1);
@@ -1059,7 +1057,7 @@ for (const change of ['replace', 'outside', 'withdraw'] as const) {
       await page.locator('[data-part=priority] [data-action=decide]').click();
       await expect(d.getByRole('textbox')).toHaveValue('Infobulle');
       await d.getByText('Plus tard').click();
-      await page.locator('[data-part=priority] [data-item]').filter({ hasText: 'écrans' }).click();
+      await page.locator('[data-part=projects] [data-item]').filter({ hasText: 'écrans' }).click();
       await page.locator('[data-part=priority] [data-action=decide]').click();
       await expect(d.getByRole('radio', { checked: true })).toHaveCount(0);
       await d.getByText('Voir les changements').click();
@@ -1314,7 +1312,7 @@ test('R07 · the selected question stays first when grouped', { tag: '@flow' }, 
     true,
   );
   await page
-    .locator('[data-part=priority] [data-item]')
+    .locator('[data-part=projects] [data-item]')
     .filter({ hasText: 'Exporter sans permission' })
     .click();
   chat.decisions.flags.change = 'outside';

@@ -1,5 +1,6 @@
 import { Reply } from './Markdown';
 import { missionTitle } from './Titles';
+import { ArrowUp, MessageCircle } from 'lucide-react';
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { Disclosure } from '#components/disclosure';
 import { StatusLabel } from '#components/status-label';
@@ -41,7 +42,7 @@ type Props = {
   take?: (ticket: string) => void;
 };
 
-const said = 'm-0 text-sm whitespace-pre-wrap text-foreground';
+const said = 'm-0 text-[0.9375rem]/[1.65] whitespace-pre-wrap text-foreground';
 
 function WatchLine({
   item,
@@ -528,6 +529,17 @@ export function Conversation({
     open({ id, label, saved: id });
   }
 
+  const [desktop, setDesktop] = useState(() =>
+    typeof matchMedia === 'function' ? matchMedia('(min-width: 64rem)').matches : false,
+  );
+  useEffect(() => {
+    if (typeof matchMedia !== 'function') return;
+    const mq = matchMedia('(min-width: 64rem)');
+    const sync = () => setDesktop(mq.matches);
+    sync();
+    mq.addEventListener('change', sync);
+    return () => mq.removeEventListener('change', sync);
+  }, []);
   const paging = page?.loadedBefore !== before.at(-1);
   const waiting = page?.turns.at(-1)?.state === 'pending';
   const ticket = take && !uncertain && !busy ? linearTicket(draft) : undefined;
@@ -552,7 +564,7 @@ export function Conversation({
       )}
       {page && (
         <>
-          {subject && (
+          {subject && (!desktop || scope.board.desktop.missions.length === 0) && (
             <Button variant="link" className="mr-3 px-0" onClick={() => open()}>
               Conversation générale
             </Button>
@@ -643,29 +655,44 @@ export function Conversation({
               Messages précédents
             </Button>
           )}
-          <div data-part="transcript" ref={transcript} aria-live="polite" className="flex-1">
+          <div data-part="transcript" ref={transcript} aria-live="polite" className="flex-1 pt-4 pb-6">
             {page.turns.map((t) => (
-              <article key={t.operation} data-part="message" className="mt-4 mb-6">
-                <div className="rounded-md bg-secondary px-3 py-2">
-                  <h3 className="text-xs text-muted-foreground">
-                    Toi <time>{dateLabel(t.sent, scope.board.at)}</time>
-                  </h3>
+              <article key={t.operation} data-part="message" className="mt-6 first:mt-2">
+                <div className="relative ml-auto w-fit max-w-[88%] rounded-[14px_14px_3px_14px] bg-secondary px-4.5 py-3">
+                  <h3 className="sr-only">Toi</h3>
                   <p className={said}>{t.message}</p>
+                  <time className="mt-1 block text-right text-xs text-muted-foreground">
+                    {' '}
+                    {dateLabel(t.sent, scope.board.at)}
+                  </time>
                 </div>
-                <h3 className="mt-3 text-xs text-muted-foreground">
-                  Fleet {t.finished && <time>{dateLabel(t.finished, scope.board.at)}</time>}
-                </h3>
-                {t.state === 'answered' ? (
-                  <Reply body={t.reply ?? ''} />
-                ) : (
-                  <p className={said}>
-                    {t.state === 'pending'
-                      ? 'Je regarde…'
-                      : t.state === 'interrupted'
-                        ? 'Réponse interrompue au redémarrage.'
-                        : 'Fleet n’a pas pu répondre.'}
-                  </p>
-                )}
+                <div className="mt-6">
+                  <h3 className="mb-2 flex items-center gap-2 text-sm font-semibold text-foreground">
+                    <span
+                      aria-hidden
+                      className="inline-flex size-5 items-center justify-center rounded-[5px] bg-secondary font-mono text-[11px] font-bold tracking-tight text-foreground"
+                    >
+                      f_
+                    </span>
+                    <span>Fleet</span>
+                    {t.finished && (
+                      <time className="text-xs font-normal text-muted-foreground">
+                        {dateLabel(t.finished, scope.board.at)}
+                      </time>
+                    )}
+                  </h3>
+                  {t.state === 'answered' ? (
+                    <Reply body={t.reply ?? ''} />
+                  ) : (
+                    <p className={cn(said, 'mt-1.5 text-muted-foreground')}>
+                      {t.state === 'pending'
+                        ? 'Je regarde…'
+                        : t.state === 'interrupted'
+                          ? 'Réponse interrompue au redémarrage.'
+                          : 'Fleet n’a pas pu répondre.'}
+                    </p>
+                  )}
+                </div>
               </article>
             ))}
           </div>
@@ -677,7 +704,7 @@ export function Conversation({
             // Always in reach: it stays at the bottom of the window unless the window is too short for it.
             <div
               data-part="composer"
-              className={cn('mt-auto bg-background py-3', main && 'bottom-0 z-10 [@media(min-height:30rem)]:sticky')}
+              className={cn('mt-auto bg-background pt-3 pb-5', main && 'bottom-0 z-10 [@media(min-height:30rem)]:sticky')}
             >
               {feedback && (
                 <StatusLabel as="p" tone="warning" role="alert">
@@ -685,40 +712,46 @@ export function Conversation({
                 </StatusLabel>
               )}
               <form
-                className="rounded-lg border border-input px-3 pt-2.5 pb-2 has-[textarea:focus-visible]:outline-2 has-[textarea:focus-visible]:outline-offset-1 has-[textarea:focus-visible]:outline-ring"
+                className="rounded-[14px] border border-input bg-background px-4 pt-3 pb-2.5 shadow-[0_1px_3px_rgb(var(--shadow-color)/0.06)] has-[textarea:focus-visible]:outline-2 has-[textarea:focus-visible]:outline-offset-2 has-[textarea:focus-visible]:outline-ring"
                 onSubmit={(e) => {
                   e.preventDefault();
                   void send();
                 }}
               >
                 <textarea
-                  className="block max-h-[30vh] min-h-11 w-full resize-y border-0 bg-transparent p-0 outline-none placeholder:text-muted-foreground placeholder:opacity-100"
+                  className="block max-h-[30vh] min-h-11 w-full resize-y border-0 bg-transparent p-0 text-[0.9375rem]/6 text-foreground outline-none placeholder:text-muted-foreground placeholder:opacity-100"
                   aria-label="Message à Fleet"
-                  aria-keyshortcuts="Control+Enter Meta+Enter"
+                  aria-keyshortcuts="Enter Control+Enter Meta+Enter"
                   placeholder={subject ? 'Parler de cette mission…' : 'Écrire à Fleet…'}
                   rows={2}
                   readOnly={busy || uncertain}
                   value={draft}
                   onChange={(e) => save(e.target.value)}
                   onKeyDown={(e) => {
-                    if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !e.nativeEvent.isComposing) {
+                    if (e.key === 'Enter' && !e.shiftKey && !e.altKey && !e.nativeEvent.isComposing) {
                       e.preventDefault();
                       void send();
                     }
                   }}
                 />
-                <div className="mt-1 flex flex-wrap items-center gap-2">
-                  <small className="flex-[1_1_12rem]">
-                    {page.available
-                      ? 'Conseil uniquement · Aucun travail lancé'
-                      : 'Dialogue indisponible · Configure un profil Claude ou Pi pour le coordinateur.'}
+                <div className="mt-2 flex flex-wrap items-center gap-2 pt-1">
+                  <small className="flex flex-[1_1_12rem] items-center gap-1.5 text-xs text-muted-foreground">
+                    <MessageCircle aria-hidden className="size-3.5 shrink-0" />
+                    <span>
+                      {page.available
+                        ? (subject ? missionTitle(subject.label) : 'Conversation générale') +
+                          ' · Maj+Entrée pour une ligne'
+                        : 'Dialogue indisponible · Configure un profil Claude ou Pi pour le coordinateur.'}
+                    </span>
                   </small>
-                  <Kbd aria-hidden>Ctrl/⌘ Entrée</Kbd>
+                  <Kbd aria-hidden>Entrée</Kbd>
                   <Button
                     type="submit"
                     variant={main ? 'default' : 'outline'}
+                    className="h-8 gap-1.5 rounded-[9px] px-3 text-xs font-medium"
                     disabled={disabled || uncertain || waiting || !page.available || !draft.trim()}
                   >
+                    <ArrowUp aria-hidden className="size-3.5" />
                     Envoyer
                   </Button>
                 </div>

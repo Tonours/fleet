@@ -45,13 +45,13 @@ function content(tokens: Token[] = []): ReactNode {
         return token.tokens ? content(token.tokens) : token.text;
       case 'codespan':
         return (
-          <code key={i} className="rounded bg-secondary px-1 text-foreground">
+          <code key={i} className="rounded bg-secondary px-1.5 py-0.5 text-foreground">
             {token.text}
           </code>
         );
       case 'code':
         return (
-          <pre key={i} className="overflow-auto rounded bg-secondary p-3 text-xs">
+          <pre key={i} className="overflow-auto rounded-lg border border-border/70 bg-surface-subtle p-3.5 text-[0.8125rem]/5">
             {token.text}
           </pre>
         );
@@ -65,7 +65,7 @@ function content(tokens: Token[] = []): ReactNode {
           <List
             key={i}
             start={typeof token.start === 'number' ? token.start : undefined}
-            className="my-2 list-disc space-y-1 pl-5 text-sm marker:text-muted-foreground [&:is(ol)]:list-decimal"
+            className="my-2.5 list-disc space-y-1.5 pl-5 marker:text-muted-foreground [&:is(ol)]:list-decimal"
           >
             {token.items.map((item: Tokens.ListItem, j: number) => (
               <li key={j}>{content(item.tokens)}</li>
@@ -118,5 +118,10 @@ export const Markdown = memo(function Markdown({ body, className }: { body: stri
 });
 
 export function Reply({ body }: { body: string }) {
-  return <Markdown body={body} className="mt-1 wrap-anywhere" />;
+  return (
+    <Markdown
+      body={body}
+      className="mt-1.5 space-y-3.5 text-[0.9375rem]/[1.65] wrap-anywhere [&_p]:text-[0.9375rem]/[1.65] [&_p+pre]:mt-3"
+    />
+  );
 }

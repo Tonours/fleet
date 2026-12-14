@@ -50,7 +50,7 @@ view.loadHTMLString("""
     <section aria-label="Avec Fleet" data-directory="true" hidden><div class="mission-rail">Missions</div><div>Avec Fleet</div></section>
     <section aria-label="Flotte" hidden>Flotte</section>
     <section aria-label="Mes PR" hidden><div class="decision-desk" data-interactive="true">Mes PR</div></section>
-    <section aria-label="Reviews" hidden>Reviews</section>
+    <section aria-label="Reviews" hidden><h1 data-reviews-wide>Reviews</h1></section>
   </div></main>
 </div>
 """, baseURL: nil)

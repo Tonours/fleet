@@ -181,7 +181,10 @@ test('T15 · days stand between rows that stay anchors of the space', { tag: '@f
   await expect(days).toHaveText(['Hier', /^\p{L}+ \d{2}\/\d{2}\/\d{4}$/u, /^\p{L}+ \d{2}\/\d{2}\/\d{4}$/u]);
   const { stray, anchored } = await page.evaluate(() => ({
     stray: [...document.querySelectorAll('[data-seq]')].filter(
-      (el) => el.parentElement!.getAttribute('aria-label') !== 'Fil' || !el.matches('[data-anchor]'),
+      (el) =>
+        (el.parentElement!.getAttribute('aria-label') !== 'Fil' &&
+          el.parentElement!.getAttribute('data-part') !== 'feed-column') ||
+        !el.matches('[data-anchor]'),
     ).length,
     anchored: document.querySelectorAll('[data-part=day][data-anchor]').length,
   }));
@@ -189,43 +192,27 @@ test('T15 · days stand between rows that stay anchors of the space', { tag: '@f
 });
 
 for (const width of [360, 900])
-  test(`newer events wait in a band that hides no text, ${width} px`, { tag: '@flow' }, async ({ page }) => {
+  test(`newer events pop live while keeping scroll anchored, ${width} px`, { tag: '@flow' }, async ({ page }) => {
     await page.setViewportSize({ width, height: 640 });
     const { state, refresh } = await open(page);
-    await scroll(page, 300);
+    await scroll(page, 900);
+    const before = await page.evaluate(() => {
+      const main = document.querySelector('main')!;
+      const top = main.getBoundingClientRect().top;
+      const anchor = [...main.querySelectorAll<HTMLElement>('[data-seq]')].find(
+        (el) => el.getBoundingClientRect().bottom > top,
+      )!;
+      return { seq: anchor.dataset.seq, y: anchor.getBoundingClientRect().top };
+    });
     state.latest += 47;
     await refresh();
-    const band = page.locator('[data-part=newer]');
-    await expect(band.getByRole('button', { name: '47 événements plus récents' })).toBeVisible();
-    const start = await band.evaluate(el => el.getBoundingClientRect().top -
-      document.querySelector('main')!.getBoundingClientRect().top + document.querySelector('main')!.scrollTop);
-    for (const delta of [20, 33, 47, 61]) {
-      await scroll(page, start + delta);
-      const leaks = await band.evaluate((el) => {
-        const { top, bottom } = el.getBoundingClientRect();
-        const column = document.querySelector('[data-seq] summary')!.getBoundingClientRect();
-        const found: string[] = [];
-        for (let x = column.left; x < column.right; x += 12)
-          for (let y = top + 1; y < bottom; y += 6) {
-            const hit = document.elementFromPoint(x, y)!;
-            if (!el.contains(hit)) found.push(hit.tagName + ' ' + hit.textContent!.slice(0, 20));
-          }
-        return found.concat(
-          getComputedStyle(el).backgroundColor === getComputedStyle(document.body).backgroundColor
-            ? []
-            : ['transparent'],
-        );
-      });
-      expect(leaks).toEqual([]);
-    }
-    // A row reached from the keyboard is not hidden behind the band.
-    await page.locator('[data-seq] summary').nth(8).focus();
-    for (let i = 0; i < 7; i++) await page.keyboard.press('k');
-    const [focused, edge] = await page.evaluate(() => [
-      document.activeElement!.getBoundingClientRect().top,
-      document.querySelector('[data-part=newer]')!.getBoundingClientRect().bottom,
-    ]);
-    expect(focused).toBeGreaterThanOrEqual(edge - 1);
+    await expect(page.locator('[data-part=newer]')).toHaveCount(0);
+    await expect(page.locator('[data-seq]').first()).toHaveAttribute('data-seq', '1247');
+    const afterY = await page.evaluate(
+      (seq) => document.querySelector<HTMLElement>(`[data-seq="${seq}"]`)!.getBoundingClientRect().top,
+      before.seq,
+    );
+    expect(Math.abs(afterY - before.y)).toBeLessThanOrEqual(2);
   });
 
 test('G6 · the block keeps its size once read, with large text', { tag: '@flow' }, async ({ page }) => {

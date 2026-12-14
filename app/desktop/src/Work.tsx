@@ -1,13 +1,23 @@
-import { missionTitle, PullTitle, statusText } from './Titles';
+import { missionDisplay, missionTitle, PullTitle, statusText } from './Titles';
 import { PersonalDetail } from './PersonalDetail';
-import { ChevronDown, Search } from 'lucide-react';
-import { Fragment, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import {
+  ArrowUpRight,
+  ChevronDown,
+  ChevronRight,
+  CircleCheck,
+  Clock3,
+  MessageCircle,
+  Search,
+  UsersRound,
+} from 'lucide-react';
+import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { CopyButton } from '#components/copy-button';
 import { Disclosure } from '#components/disclosure';
 import { StatusLabel, type BadgeTone } from '#components/status-label';
 import { Button } from '#components/ui/button';
 import { Input } from '#components/ui/input';
 import { Kbd } from '#components/ui/kbd';
+import { NativeSelect } from '#components/ui/native-select';
 import { cn } from '#lib/utils';
 import { waitingFor } from './activity';
 import { dateLabel } from './board';
@@ -31,6 +41,31 @@ export const sentence = 'block text-[0.8125rem]/5 text-muted-foreground';
 const tones: Record<string, BadgeTone> = { blocked: 'warning', failed: 'destructive', error: 'destructive' };
 
 const plain = (s: string) => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
+
+const memberStateValue = (a: Member) =>
+  a.state === 'resolved' ? 'resolved' : tones[a.state] ? a.state : a.stage;
+
+const memberNeedsAttention = (a: Member) =>
+  a.state !== 'resolved' &&
+  (Boolean(tones[a.state]) || Boolean(tones[a.stage]) || /checks failed|contrôles en échec/i.test(a.fact));
+
+const isResolvedOnlyMission = (m: Mission) =>
+  m.members.length > 0 && m.members.every((a) => a.state === 'resolved');
+
+function useDesktop() {
+  const [desktop, setDesktop] = useState(() =>
+    typeof matchMedia === 'function' ? matchMedia('(min-width: 64rem)').matches : false,
+  );
+  useEffect(() => {
+    if (typeof matchMedia !== 'function') return;
+    const mq = matchMedia('(min-width: 64rem)');
+    const sync = () => setDesktop(mq.matches);
+    sync();
+    mq.addEventListener('change', sync);
+    return () => mq.removeEventListener('change', sync);
+  }, []);
+  return desktop;
+}
 
 /** A state in words. Trouble alone takes a badge and its icon, so it stands out of the list. */
 function State({ value, alert = false, children }: { value: string; alert?: boolean; children?: ReactNode }) {
@@ -58,8 +93,8 @@ function Agent({ board, mission, member, last, discuss, writeAgent }: Row) {
         <span className="agent-summary">
           <strong>{member.pane?.agent || missionTitle(member.slug)}</strong>
           <State
-            value={tones[member.state] ? member.state : member.stage}
-            alert={/checks failed|contrôles en échec/i.test(member.fact)}
+            value={memberStateValue(member)}
+            alert={member.state !== 'resolved' && /checks failed|contrôles en échec/i.test(member.fact)}
           >
             {estimate && (estimate.late ? ' · Estimation dépassée' : ' · ≈ ' + estimate.percent + ' %')}
           </State>
@@ -128,36 +163,52 @@ export function Fleet({
   board,
   discuss,
   writeAgent,
+  openPr,
   archive,
   resetFilter = 0,
-}: Contact & { archive?: ReactNode; board: Reading; discuss: Discuss; resetFilter?: number }) {
+}: Contact & {
+  archive?: ReactNode;
+  board: Reading;
+  discuss: Discuss;
+  openPr?: (pr: { repo: string; number: number }) => void;
+  resetFilter?: number;
+}) {
+  const desktop = useDesktop();
   const { agents, missions, others, moreLive } = board.desktop;
+  const resolvedOnlyCount = missions.filter(isResolvedOnlyMission).length;
+  const liveCount = missions.length - resolvedOnlyCount;
+  const defaultFilter: 'all' | 'live' | 'attention' | 'active' | 'resolved' =
+    missions.length > 6 && resolvedOnlyCount > 0 && liveCount > 0 ? 'live' : 'all';
   const [query, setQuery] = useState('');
-  const [filter, setFilter] = useState<'all' | 'attention' | 'active'>('all');
+  const [filter, setFilter] = useState<'all' | 'live' | 'attention' | 'active' | 'resolved'>(defaultFilter);
+  const [projectFilter, setProjectFilter] = useState('');
+  const [selectedKey, setSelectedKey] = useState('');
   const [lastReset, setLastReset] = useState(resetFilter);
   if (lastReset !== resetFilter) {
     setLastReset(resetFilter);
     setQuery('');
     setFilter('all');
+    setProjectFilter('');
   }
+  const projects = [...new Set(missions.flatMap((m) => m.members.map((a) => a.project)).filter(Boolean))].sort();
   const words = plain(query).split(/\s+/).filter(Boolean);
-  const needsAttention = (m: Mission) =>
-    m.members.some(
-      (a) =>
-        tones[a.state] ||
-        tones[a.stage] ||
-        /checks failed|contrôles en échec/i.test(a.fact),
-    );
+  const needsAttention = (m: Mission) => m.members.some(memberNeedsAttention);
   const isActive = (m: Mission) =>
     m.members.some((a) => ['working', 'blocked', 'starting', 'queued'].includes(a.state));
   const filteredMissions = missions.filter((m) => {
+    if (filter === 'live' && isResolvedOnlyMission(m)) return false;
+    if (filter === 'resolved' && !isResolvedOnlyMission(m)) return false;
     if (filter === 'attention' && !needsAttention(m)) return false;
     if (filter === 'active' && !isActive(m)) return false;
+    if (projectFilter && !m.members.some((a) => a.project === projectFilter)) return false;
     if (!words.length) return true;
+    const info = missionDisplay(m, board);
     const text = plain(
       [
         m.name,
         missionTitle(m.name),
+        info.title,
+        info.subtitle ?? '',
         m.fact,
         ...m.members.flatMap((a) => [a.slug, a.project, a.pane?.agent ?? '', a.note ?? '', a.fact]),
       ].join(' '),
@@ -166,6 +217,398 @@ export function Fleet({
   });
   const attentionCount = missions.filter(needsAttention).length;
   const activeCount = missions.filter(isActive).length;
+  const showFilters = missions.length > 6 || query.length > 0 || filter !== 'all' || projectFilter.length > 0;
+  const stateChips = (
+    [
+      ...(resolvedOnlyCount > 0 && liveCount > 0 ? ([['live', `En cours (${liveCount})`]] as const) : []),
+      ['all', `Toutes (${missions.length})`],
+      ['attention', `À vérifier (${attentionCount})`],
+      ['active', `Actives (${activeCount})`],
+      ...(resolvedOnlyCount > 0 ? ([['resolved', `Terminées (${resolvedOnlyCount})`]] as const) : []),
+    ] as const
+  );
+
+  // Desktop 3-pane workspace matching Fleet-Desktop.html (`proto-2-flotte.png`) when connected to a full daemon.
+  if (desktop && board.desktop.dialogue && missions.length > 0) {
+    const entries = filteredMissions.flatMap((m) =>
+      m.members.length
+        ? m.members.map((member) => ({ key: 'member:' + member.id, mission: m, member }))
+        : [{ key: 'mission:' + m.id, mission: m, member: undefined as Member | undefined }],
+    );
+    const chosen = entries.find((e) => e.key === selectedKey) ?? entries[0];
+    const chosenMission = chosen?.mission;
+    const chosenMember = chosen?.member;
+    const chosenInfo = chosenMission ? missionDisplay(chosenMission, board) : undefined;
+    const chosenThread = chosenMember ? board.threads.items.find((t) => t.id === chosenMember.id) : undefined;
+    const chosenEstimate = chosenThread?.progress?.estimate;
+    const chosenStage = chosenMember ? label(memberStateValue(chosenMember)) : undefined;
+    return (
+      <div
+        data-anchor
+        data-part="fleet-desk"
+        data-interactive="true"
+        className="decision-desk grid grid-cols-[clamp(292px,23vw,400px)_minmax(0,1fr)_clamp(260px,21vw,360px)]"
+      >
+        <aside
+          aria-label="Liste de la flotte"
+          className="sticky top-0 flex h-[calc(100dvh-6.625rem)] flex-col border-r border-border bg-surface-subtle px-3.5 pb-4"
+        >
+          <div className="flex h-14 shrink-0 items-center justify-between gap-2 px-2">
+            <h1 className="m-0 text-[1.0625rem] font-semibold tracking-[-0.02em] text-foreground">Flotte</h1>
+            {archive}
+          </div>
+          {showFilters && (
+            <div className="mb-2 shrink-0 space-y-2 px-1">
+              <div className="relative">
+                <Search
+                  aria-hidden
+                  className="pointer-events-none absolute top-2 left-2.5 size-4 text-muted-foreground"
+                />
+                <Input
+                  type="search"
+                  aria-label="Filtrer la flotte"
+                  placeholder="Filtrer missions, agents, PR…"
+                  className="bg-background pl-8"
+                  value={query}
+                  onChange={(e) => setQuery(e.currentTarget.value)}
+                />
+              </div>
+              {projects.length > 1 && missions.length > 6 && (
+                <NativeSelect
+                  aria-label="Filtrer par projet"
+                  className="w-full bg-background text-xs"
+                  value={projectFilter}
+                  onChange={(e) => setProjectFilter(e.currentTarget.value)}
+                >
+                  <option value="">Tous les projets ({projects.length})</option>
+                  {projects.map((p) => (
+                    <option key={p} value={p}>
+                      {p}
+                    </option>
+                  ))}
+                </NativeSelect>
+              )}
+              <div role="group" aria-label="Filtre d’état" className="flex flex-wrap gap-1">
+                {stateChips.map(([id, text]) => (
+                  <Button
+                    key={id}
+                    variant="ghost"
+                    aria-pressed={filter === id}
+                    className="h-7 px-2 text-xs aria-pressed:bg-surface-strong aria-pressed:font-semibold aria-pressed:text-foreground"
+                    onClick={() => setFilter(id)}
+                  >
+                    {text}
+                  </Button>
+                ))}
+              </div>
+            </div>
+          )}
+          <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-0.5">
+            {moreLive > 0 && <p className="px-2 text-xs">{moreLive} sujets actifs hors du relevé.</p>}
+            {filteredMissions.length === 0 && (
+              <p role="status" className="px-2 py-3 text-xs">
+                Aucune mission ne correspond à ce filtre.
+              </p>
+            )}
+            {filteredMissions.map((m) => {
+              const info = missionDisplay(m, board);
+              const groupHeading =
+                info.project && plain(info.project) !== plain(info.title)
+                  ? `${info.project} · ${info.title}`
+                  : info.title;
+              return (
+                <div key={m.id} data-mission={m.id} className="mb-3.5">
+                  <h2
+                    data-target={'mission:' + m.id}
+                    tabIndex={-1}
+                    title={m.name}
+                    className="m-0 mt-2 mb-1 flex items-baseline justify-between gap-2 px-2.5 text-xs font-medium text-muted-foreground"
+                  >
+                    <span className="truncate">{groupHeading}</span>
+                    {info.pr && <span className="shrink-0 tabular-nums">#{info.pr.number}</span>}
+                  </h2>
+                  {!m.members.length ? (
+                    <Button
+                      data-item
+                      variant="ghost"
+                      size="row"
+                      aria-current={chosen?.key === 'mission:' + m.id ? 'true' : undefined}
+                      className="mb-0.5 block rounded-lg px-2.5 py-2 hover:bg-secondary hover:shadow-none aria-[current=true]:bg-surface-strong"
+                      onClick={() => setSelectedKey('mission:' + m.id)}
+                    >
+                      <span className="block text-sm font-medium text-foreground">{info.title}</span>
+                      <span className={sentence}>{statusText(m.fact) || 'Aucun agent sur cette mission.'}</span>
+                    </Button>
+                  ) : (
+                    m.members.map((member) => {
+                      const key = 'member:' + member.id;
+                      const agentName = member.pane?.agent || missionTitle(member.slug);
+                      const status = memberStateValue(member);
+                      const alert = member.state !== 'resolved' && /checks failed|contrôles en échec/i.test(member.fact);
+                      return (
+                        <Button
+                          key={member.id}
+                          data-item
+                          data-target={key}
+                          variant="ghost"
+                          size="row"
+                          aria-current={chosen?.key === key ? 'true' : undefined}
+                          className="mb-0.5 block rounded-lg px-2.5 py-2.5 hover:bg-secondary hover:shadow-none aria-[current=true]:bg-surface-strong"
+                          onClick={() => setSelectedKey(key)}
+                        >
+                          <span className="flex items-baseline justify-between gap-2">
+                            <span className="truncate text-xs text-muted-foreground">{agentName}</span>
+                            <State value={status} alert={alert} />
+                          </span>
+                          <strong className="mt-0.5 block line-clamp-2 text-[0.8125rem]/5 font-semibold text-foreground">
+                            {member.work?.correction || member.work?.nextStep || member.note || statusText(member.fact)}
+                          </strong>
+                        </Button>
+                      );
+                    })
+                  )}
+                </div>
+              );
+            })}
+            {others.length > 0 && (
+              <Disclosure className="mt-3 border-t border-b-0 pt-2" summary={`Sessions sans mission (${others.length})`}>
+                {others.map((p) => (
+                  <div key={p.session} data-target={'session:' + p.session} className="py-1.5">
+                    <div className="flex items-baseline justify-between gap-2 text-xs">
+                      <strong className="text-foreground">{p.name}</strong>
+                      <State value={p.state} />
+                    </div>
+                    <Session id={p.session} />
+                  </div>
+                ))}
+              </Disclosure>
+            )}
+            {agents.length > 0 && (
+              <Disclosure
+                className="mt-2 border-t border-b-0 pt-2"
+                summary={`${agents.length} agent${agents.length === 1 ? '' : 's'} dans le relevé`}
+              >
+                {agents.map((a) => (
+                  <div key={JSON.stringify([a.project, a.name])} data-target={'agent:' + JSON.stringify([a.project, a.name])} className="py-1.5">
+                    <div className="flex items-baseline justify-between gap-2 text-xs">
+                      <strong className="text-foreground">{a.name}</strong>
+                      <State value={a.state} />
+                    </div>
+                    <p className="m-0 text-xs">{a.fact}</p>
+                  </div>
+                ))}
+              </Disclosure>
+            )}
+          </div>
+        </aside>
+        <section
+          aria-label="Détail de l’agent"
+          className="min-w-0 px-[clamp(1.5rem,3vw,4rem)] pb-10 min-h-[calc(100dvh-6.625rem)]"
+        >
+          {chosenMission && chosenInfo ? (
+            <div className="mx-auto max-w-[54rem]">
+              <div className="flex h-14 items-center justify-between gap-3 text-xs text-muted-foreground">
+                <div className="flex min-w-0 items-center gap-2">
+                  <span className="truncate">{chosenMember?.project || chosenInfo.project || 'Flotte'}</span>
+                  <ChevronRight aria-hidden className="size-3.5 shrink-0" />
+                  <span className="truncate font-medium text-foreground">
+                    {chosenMember
+                      ? (chosenMember.pane?.agent || missionTitle(chosenMember.slug)) +
+                        (chosenStage ? ' · ' + chosenStage : '')
+                      : chosenInfo.title}
+                  </span>
+                </div>
+                <time className="shrink-0">Relevé à {dateLabel(board.at, board.at)}</time>
+              </div>
+              <div className="pt-3 pb-5">
+                <h2 className="m-0 text-[clamp(1.625rem,2vw,2.25rem)] leading-tight font-semibold tracking-[-0.03em] text-foreground">
+                  {chosenMember ? chosenMember.pane?.agent || missionTitle(chosenMember.slug) : chosenInfo.title}
+                </h2>
+                <p className="mt-2 mb-0 max-w-[65ch] text-[0.9375rem]/6 text-muted-foreground">
+                  {chosenMember
+                    ? chosenMember.note || statusText(chosenMember.fact)
+                    : statusText(chosenMission.fact) || 'Aucun agent sur cette mission.'}
+                </p>
+                {chosenInfo.subtitle && (
+                  <p className="mt-1 mb-0 font-mono text-xs text-muted-foreground">{chosenInfo.subtitle}</p>
+                )}
+              </div>
+              {chosenMember && (
+                <div className="space-y-1 border-t border-border pt-4">
+                  <div className="flex items-center justify-between gap-3 py-2 text-sm">
+                    <span className="flex items-center gap-2 text-muted-foreground">
+                      <CircleCheck aria-hidden className="size-4 shrink-0" />
+                      <span>
+                        {chosenMember.project} · {label(chosenMember.state)} · {label(chosenMember.stage)}
+                        {chosenMember.wake && ' · ' + chosenMember.wake}
+                      </span>
+                    </span>
+                    <State
+                      value={memberStateValue(chosenMember)}
+                      alert={chosenMember.state !== 'resolved' && /checks failed|contrôles en échec/i.test(chosenMember.fact)}
+                    >
+                      {chosenEstimate &&
+                        (chosenEstimate.late ? ' · Estimation dépassée' : ' · ≈ ' + chosenEstimate.percent + ' %')}
+                    </State>
+                  </div>
+                  {chosenMember.work?.dependencies.map((dep) => (
+                    <div
+                      key={dep.kind + ':' + dep.target}
+                      className="flex items-baseline justify-between gap-3 py-2 text-sm text-foreground"
+                    >
+                      <span>
+                        <strong>{waitingFor(chosenMission, dep)}</strong> · {dep.reason}
+                      </span>
+                      <time className="shrink-0 text-xs">{dateLabel(dep.since, board.at)}</time>
+                    </div>
+                  ))}
+                  {chosenMember.work?.correction && (
+                    <div className="py-2 text-sm text-foreground">
+                      <strong>En correction</strong> · {chosenMember.work.correction}
+                    </div>
+                  )}
+                  {chosenMember.work?.nextStep && (
+                    <div className="py-2 text-sm text-muted-foreground">
+                      <strong className="text-foreground">Prochaine étape</strong> · {chosenMember.work.nextStep}
+                    </div>
+                  )}
+                  {chosenMember.activity?.at && (
+                    <div className="flex items-baseline justify-between gap-3 py-2 text-sm text-muted-foreground">
+                      <span>
+                        {chosenMember.activity.tool || 'Activité'}
+                        {chosenMember.activity.stalled && ' · Sans activité récente'}
+                      </span>
+                      <time className="shrink-0 text-xs">{dateLabel(chosenMember.activity.at, board.at)}</time>
+                    </div>
+                  )}
+                  {chosenThread?.noteAt && (
+                    <div className="flex items-baseline justify-between gap-3 py-2 text-sm text-muted-foreground">
+                      <span>Dernière note</span>
+                      <time className="shrink-0 text-xs">{dateLabel(chosenThread.noteAt, board.at)}</time>
+                    </div>
+                  )}
+                  {chosenEstimate && (
+                    <p className="pt-1 text-xs text-muted-foreground">
+                      Estimation fondée sur {chosenThread?.progress?.sample} tâches comparables.
+                    </p>
+                  )}
+                </div>
+              )}
+              <div className="mt-6 flex flex-wrap items-center gap-2.5 border-t border-border pt-5">
+                {chosenMember && writeAgent && chosenMember.generation && chosenMission.root && (
+                  <Button
+                    variant="outline"
+                    onClick={(event) => {
+                      event.currentTarget.focus({ preventScroll: true });
+                      writeAgent(chosenMission, chosenMember);
+                    }}
+                  >
+                    <MessageCircle aria-hidden className="size-4" />
+                    Fil privé de {chosenMember.pane?.agent || missionTitle(chosenMember.slug)}
+                  </Button>
+                )}
+                <Button
+                  data-action="discuss"
+                  variant="outline"
+                  onClick={() => discuss(chosenMission.id, chosenMission.name)}
+                >
+                  En parler avec Fleet
+                </Button>
+                {chosenInfo.pr && openPr && (
+                  <Button variant="ghost" onClick={() => openPr(chosenInfo.pr!)}>
+                    Voir la PR #{chosenInfo.pr.number}
+                    <ArrowUpRight aria-hidden className="size-4" />
+                  </Button>
+                )}
+              </div>
+            </div>
+          ) : (
+            <p className="py-10 text-sm text-muted-foreground">Sélectionne un agent ou une mission dans la liste.</p>
+          )}
+        </section>
+        <aside
+          aria-label="Mission"
+          className="sticky top-0 h-[calc(100dvh-6.625rem)] overflow-y-auto overscroll-contain border-l border-border px-[clamp(1.25rem,1.8vw,2.25rem)] pb-8"
+        >
+          <div className="flex h-14 items-center gap-2 text-xs text-muted-foreground">
+            <UsersRound aria-hidden className="size-4" />
+            <span>Mission</span>
+          </div>
+          {chosenMission && chosenInfo && (
+            <>
+              <h2 className="m-0 mt-2 text-lg font-semibold tracking-tight text-foreground">{chosenInfo.title}</h2>
+              {chosenInfo.project && <p className="mt-1 text-sm text-muted-foreground">{chosenInfo.project}</p>}
+              {chosenInfo.pr && openPr && (
+                <Button
+                  variant="ghost"
+                  className="mt-2 -ml-2 h-8 px-2 text-xs font-medium text-foreground"
+                  onClick={() => openPr(chosenInfo.pr!)}
+                >
+                  PR #{chosenInfo.pr.number} · {statusText(chosenInfo.pr.fact)}
+                  <ArrowUpRight aria-hidden className="size-3.5" />
+                </Button>
+              )}
+              {chosenStage && (
+                <div className="mt-5 border-t border-border pt-4">
+                  <h3 className="text-sm font-semibold text-foreground">Étape</h3>
+                  <p className="mt-1 text-sm text-muted-foreground">{chosenStage}</p>
+                </div>
+              )}
+              {chosenMember?.success && (
+                <div className="mt-5 border-t border-border pt-4">
+                  <h3 className="text-sm font-semibold text-foreground">Dernier succès</h3>
+                  <p className="mt-1 text-sm text-muted-foreground">{chosenMember.success.label}</p>
+                  <p className="mt-0.5 flex items-center gap-1 text-xs text-muted-foreground">
+                    <Clock3 aria-hidden className="size-3.5" />
+                    {dateLabel(chosenMember.success.completed ?? chosenMember.success.observed, board.at)}
+                  </p>
+                </div>
+              )}
+              {chosenMission.members.length > 1 && (
+                <div className="mt-5 border-t border-border pt-4">
+                  <h3 className="text-sm font-semibold text-foreground">Même mission</h3>
+                  <div className="mt-1.5 flex flex-col items-start gap-1">
+                    {chosenMission.members
+                      .filter((m) => m.id !== chosenMember?.id)
+                      .map((m) => (
+                        <Button
+                          key={m.id}
+                          variant="ghost"
+                          className="-ml-2 h-8 px-2 text-sm font-medium text-foreground"
+                          onClick={() => setSelectedKey('member:' + m.id)}
+                        >
+                          {m.pane?.agent || missionTitle(m.slug)}
+                          <ArrowUpRight aria-hidden className="size-3.5" />
+                        </Button>
+                      ))}
+                  </div>
+                </div>
+              )}
+              {chosenMember?.session && (
+                <div className="mt-5 border-t border-border pt-4">
+                  <h3 className="text-sm font-semibold text-foreground">Session</h3>
+                  <div className="mt-1.5">
+                    <Session id={chosenMember.session} harness={chosenMember.pane?.harness} />
+                  </div>
+                </div>
+              )}
+              <div className="mt-5 border-t border-border pt-4">
+                <Button
+                  variant="ghost"
+                  className="-ml-2 h-8 px-2 text-xs font-medium text-foreground"
+                  onClick={() => discuss(chosenMission.id, chosenMission.name)}
+                >
+                  Ouvrir la conversation
+                  <ArrowUpRight aria-hidden className="size-3.5" />
+                </Button>
+              </div>
+            </>
+          )}
+        </aside>
+      </div>
+    );
+  }
+
   return (
     <>
       <div
@@ -176,7 +619,7 @@ export function Fleet({
         <h1>Flotte</h1>
         {archive}
       </div>
-      {(missions.length > 6 || query.length > 0 || filter !== 'all') && (
+      {showFilters && (
         <div data-anchor className="mt-3 mb-2 flex flex-wrap items-center gap-2">
           <div className="relative min-w-48 flex-1 max-w-sm">
             <Search
@@ -192,14 +635,23 @@ export function Fleet({
               onChange={(e) => setQuery(e.currentTarget.value)}
             />
           </div>
+          {projects.length > 1 && missions.length > 6 && (
+            <NativeSelect
+              aria-label="Filtrer par projet"
+              className="w-auto text-xs"
+              value={projectFilter}
+              onChange={(e) => setProjectFilter(e.currentTarget.value)}
+            >
+              <option value="">Tous les projets</option>
+              {projects.map((p) => (
+                <option key={p} value={p}>
+                  {p}
+                </option>
+              ))}
+            </NativeSelect>
+          )}
           <div role="group" aria-label="Filtre d’état" className="flex flex-wrap gap-1">
-            {(
-              [
-                ['all', `Toutes (${missions.length})`],
-                ['attention', `À vérifier (${attentionCount})`],
-                ['active', `Actives (${activeCount})`],
-              ] as const
-            ).map(([id, text]) => (
+            {stateChips.map(([id, text]) => (
               <Button
                 key={id}
                 variant="ghost"
@@ -221,8 +673,11 @@ export function Fleet({
       )}
       {/* Every row stays a direct child of the space: scroll anchoring relies on it. */}
       {filteredMissions.map((m) => {
+        const info = missionDisplay(m, board);
         const hiddenHeading =
-          m.members.length === 1 && (m.members[0].pane?.agent || m.members[0].slug) === m.name;
+          m.members.length === 1 &&
+          (m.members[0].pane?.agent || m.members[0].slug) === m.name &&
+          !info.pr;
         return (
           <Fragment key={m.id}>
             <div
@@ -234,8 +689,11 @@ export function Fleet({
                   : 'flex flex-wrap items-baseline justify-between gap-x-4'
               }
             >
-              <h2 data-target={'mission:' + m.id} tabIndex={-1} className={heading}>
-                {missionTitle(m.name)}
+              <h2 data-target={'mission:' + m.id} tabIndex={-1} className={heading} title={m.name}>
+                {info.title}
+                {info.subtitle && (
+                  <span className="ml-2 font-mono text-xs font-normal text-muted-foreground">{info.subtitle}</span>
+                )}
               </h2>
               {!m.members.length && (
                 <Button data-item data-action="discuss" variant="outline" onClick={() => discuss(m.id, m.name)}>
@@ -339,6 +797,7 @@ type PersonalProps = Scope & {
   inspect?: ReviewResult;
   /** Open the request of a pull request, whatever GitHub says. */
   consult?: ReviewResult;
+  discuss?: Discuss;
 };
 export function Personal({
   active,
@@ -348,6 +807,7 @@ export function Personal({
   jump,
   inspect,
   consult,
+  discuss,
   ...scope
 }: PersonalProps) {
   const { board } = scope;
@@ -470,7 +930,7 @@ export function Personal({
       >
         <aside
           aria-label="Liste des PR"
-          className="border-b border-border bg-surface-subtle p-4 min-[64rem]:sticky min-[64rem]:top-0 min-[64rem]:max-h-[calc(100dvh-6.125rem)] min-[64rem]:overflow-y-auto min-[64rem]:border-r min-[64rem]:border-b-0 overscroll-contain"
+          className="border-b border-border bg-surface-subtle px-3.5 py-4 min-[64rem]:sticky min-[64rem]:top-0 min-[64rem]:h-[calc(100dvh-6.625rem)] min-[64rem]:max-h-[calc(100dvh-6.625rem)] min-[64rem]:overflow-y-auto min-[64rem]:border-r min-[64rem]:border-b-0 overscroll-contain"
         >
           {header}
           {collapsible && (
@@ -513,13 +973,23 @@ export function Personal({
                         }
                       }}
                       aria-current={selected === pr ? 'true' : undefined}
-                      className="mb-0.5 block rounded-md px-3 py-2.5 hover:shadow-none aria-[current=true]:bg-surface-strong"
+                      className="mb-1 block rounded-lg px-3 py-2.5 hover:bg-secondary hover:shadow-none aria-[current=true]:bg-surface-strong"
                     >
-                      <span className={sentence}>
-                        {pr.repo} #{pr.number} {pr.forYou && '· Pour toi'}
+                      <span className="flex items-baseline justify-between gap-2 text-xs text-muted-foreground">
+                        <span className="truncate">
+                          {pr.repo}
+                          {pr.forYou && ' · Pour toi'}
+                        </span>
+                        <span className="shrink-0 tabular-nums">#{pr.number}</span>
                       </span>
                       <PullTitle text={pr.title} />
-                      <span className={sentence}>
+                      <span
+                        className={cn(
+                          sentence,
+                          'mt-1',
+                          /checks failed|contrôles en échec/i.test(pr.fact) && 'text-destructive font-medium',
+                        )}
+                      >
                         {statusText(pr.fact)} · {pr.updatedAt ? dateLabel(pr.updatedAt, board.at) : 'Date inconnue'}
                       </span>
                     </Button>
@@ -538,6 +1008,7 @@ export function Personal({
             pr={selected}
             active={active}
             inspect={missing ? undefined : inspect}
+            discuss={discuss}
           />
         ) : (
           prs && <p className="p-6">Aucune PR dans cette sélection.</p>

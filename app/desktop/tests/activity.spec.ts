@@ -81,13 +81,13 @@ test('Flotte names a dependency only when the agent reports it', { tag: '@flow' 
     true,
   );
   await page.getByRole('button', { name: 'Flotte', exact: true }).click();
-  const agent = page.locator('[data-target="member:Navigation"]');
-  await agent.locator('summary').click();
-  await expect(agent).toContainText('Attend Validation clavier · Confirmer les flèches');
-  await expect(agent).toContainText('Tester les flèches');
+  await page.locator('[data-target="member:Navigation"]').click();
+  const detail = page.getByRole('region', { name: 'Détail de l’agent' });
+  await expect(detail).toContainText('Attend Validation clavier · Confirmer les flèches');
+  await expect(detail).toContainText('Tester les flèches');
   released = true;
   await rig.refresh();
-  await expect(agent).not.toContainText('Confirmer les flèches');
+  await expect(detail).not.toContainText('Confirmer les flèches');
 });
 
 test(

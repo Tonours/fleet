@@ -112,7 +112,7 @@ test('PR headings distinguish the change from its scope', { tag: '@flow' }, asyn
   await expect(page.getByRole('heading', { name: 'Refresh expired sessions', exact: true })).toBeVisible();
   await expect(page.getByText('Correction · auth').first()).toBeVisible();
   await page.keyboard.press('4');
-  await expect(page.getByText('Add filters')).toBeVisible();
+  await expect(page.getByText('Add filters').first()).toBeVisible();
   await page.keyboard.press('Control+k');
   await page.getByRole('searchbox', { name: 'Rechercher une destination' }).fill('fix(auth):');
   await expect(page.getByRole('option', { name: /Refresh expired sessions/ })).toBeVisible();
@@ -514,8 +514,7 @@ test(
     );
     await page.keyboard.press('3');
     const fleetSection = page.getByRole('region', { name: 'Flotte' });
-    const firstBorder = await fleetSection.locator('details').first().evaluate((el) => getComputedStyle(el).borderBottomWidth);
-    expect(firstBorder).toBe('1px');
+    await expect(fleetSection.locator('[data-part=fleet-desk]')).toBeVisible();
     await fleetSection.getByRole('button', { name: /À vérifier/ }).click();
     await expect(fleetSection.locator('[data-mission]')).toHaveCount(1);
     await fleetSection.getByRole('button', { name: /Toutes/ }).click();
@@ -524,11 +523,12 @@ test(
 
     await page.locator('nav [aria-keyshortcuts="4"]').click();
     const reviewsSection = page.getByRole('region', { name: 'Reviews' });
+    await expect(reviewsSection.locator('[data-part=reviews-desk]')).toBeVisible();
     await reviewsSection.getByRole('button', { name: /À vérifier/ }).click();
-    await expect(reviewsSection.locator('summary')).toHaveCount(1);
+    await expect(reviewsSection.locator('[data-item]')).toHaveCount(1);
     await reviewsSection.getByRole('button', { name: /Toutes/ }).click();
     await reviewsSection.getByRole('searchbox', { name: 'Filtrer les reviews' }).fill('collegue 5');
-    await expect(reviewsSection.locator('summary')).toHaveCount(1);
+    await expect(reviewsSection.locator('[data-item]')).toHaveCount(1);
   },
 );
 
@@ -682,5 +682,91 @@ test(
       await expect(targetHeading).toBeVisible();
       await expect(targetHeading).toBeFocused();
     }
+  },
+);
+
+test(
+  'Resolved missions stay out of À vérifier, PR titles cross-link, spawn-failed surfaces, and Enter sends',
+  { tag: '@flow' },
+  async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await open(
+      page,
+      (b) => {
+        personal(b);
+        const m0 = b.desktop.missions[0];
+        const linkedPr = b.prs!.groups![0].items[0];
+        linkedPr.title = 'feat(navigation-bar): switch environment from the account menu';
+        linkedPr.number = 10519;
+        b.desktop.missions = [
+          {
+            ...m0,
+            id: 'thread:live0',
+            name: 'forestadmin-10519-ci',
+            members: [
+              {
+                ...m0.members[0],
+                id: 'live0',
+                project: 'product',
+                slug: 'forestadmin-10519-ci',
+                state: 'working',
+                stage: 'progress',
+                pane: null,
+                pr: { number: 10519, state: 'OPEN', url: null },
+              },
+            ],
+          },
+          ...Array.from({ length: 7 }, (_, i) => ({
+            ...m0,
+            id: 'thread:done' + i,
+            name: 'resolved-task-' + i,
+            members: [
+              {
+                ...m0.members[0],
+                id: 'done' + i,
+                project: 'offload',
+                slug: 'resolved-task-' + i,
+                state: 'resolved',
+                stage: 'failed',
+                pane: null,
+                pr: null,
+              },
+            ],
+          })),
+        ];
+        b.desktop.feed.events = [
+          {
+            ...b.desktop.feed.events.at(-1)!,
+            kind: 'session',
+            text: 'ended spawn-failed',
+          },
+        ];
+      },
+      true,
+      true,
+    );
+    // spawn-failed surfaces as destructive badge instead of generic "Session".
+    await expect(page.locator('[data-seq] [data-tone=destructive]').first()).toContainText('Session en échec');
+    // Fil promotes linked PR human title over raw slug.
+    await expect(page.getByText('switch environment from the account menu').first()).toBeVisible();
+
+    // Flotte defaults to En cours (hiding the 7 resolved-only missions) and reports 0 À vérifier.
+    await page.keyboard.press('3');
+    const fleet = page.getByRole('region', { name: 'Flotte' });
+    await expect(fleet.locator('[data-mission]')).toHaveCount(1);
+    await expect(fleet.getByRole('button', { name: 'À vérifier (0)' })).toBeVisible();
+    await expect(fleet.getByRole('button', { name: 'Terminées (7)' })).toBeVisible();
+    await expect(fleet.getByText('switch environment from the account menu').first()).toBeVisible();
+
+    // Avec Fleet: Shift+Enter adds a newline, Enter sends the message.
+    await page.keyboard.press('2');
+    const box = page.getByRole('textbox', { name: 'Message à Fleet' });
+    await box.fill('Ligne 1');
+    await box.press('Shift+Enter');
+    await box.type('Ligne 2');
+    await expect(box).toHaveValue('Ligne 1\nLigne 2');
+    await box.press('Enter');
+    await expect(page.locator('[data-part=message]').last()).toContainText('Ligne 1');
+    await expect(box).toHaveValue('');
   },
 );

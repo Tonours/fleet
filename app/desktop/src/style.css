@@ -6,53 +6,56 @@
 /* Dark values go through a media query: macOS 13.3 ships Safari 16.4, which lacks the colour function. */
 :root {
   color-scheme: light dark;
-  --background: #fbfbf9;
-  --foreground: #242525;
+  --background: #ffffff;
+  --foreground: #202122;
   --popover: var(--background);
   --popover-foreground: var(--foreground);
   --primary: var(--foreground);
   --primary-foreground: var(--background);
-  --surface-subtle: #f7f7f4; /* a quiet block on the page */
-  --surface-strong: #eaeae7; /* the active element of a list */
-  --secondary: #f2f2f0;
+  --surface-subtle: #f7f8f8; /* left rails, quiet panels, footer */
+  --surface-strong: #e8e9ea; /* the active element of a list */
+  --secondary: #f0f1f1;
   --secondary-foreground: var(--foreground);
   --muted: var(--secondary);
-  --muted-foreground: #676966;
+  --muted-foreground: #5e6265;
   --accent: var(--secondary);
   --accent-foreground: var(--foreground);
-  --border: #e4e4e1; /* decorative hairlines */
+  --border: #e6e7e8; /* decorative hairlines */
   --input: #7c7e7a; /* control outlines, 3:1 or more */
   --ring: var(--foreground);
-  --attention: #a94e16; /* a choice waits for the person, nothing else */
+  --attention: #a74715; /* a choice waits for the person, nothing else */
   --attention-soft: #faf0e8; /* the surface of that choice, once per screen */
   --warning: #7a5200;
   --warning-soft: #f8f0da;
-  --destructive: #b3261e;
+  --destructive: #953f41;
   --destructive-soft: #fbebe9;
-  --destructive-foreground: var(--background);
+  --destructive-foreground: #ffffff;
   --success: #24653f;
   --success-soft: #e6f2ea;
-  --shadow-color: 30 30 26;
-  --shadow-strength: 0.16;
+  --shadow-color: 20 22 26;
+  --shadow-strength: 0.14;
   --radius: 0.5rem;
 }
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --background: #1d1e20;
-    --foreground: #e8e8e6;
-    --surface-subtle: #222326;
-    --surface-strong: #323336;
-    --secondary: #27282a;
-    --muted-foreground: #a4a5a4;
-    --border: #36373a;
+    --background: #1b1c1e;
+    --foreground: #eeefef;
+    --primary: var(--foreground);
+    --primary-foreground: var(--background);
+    --surface-subtle: #17181a;
+    --surface-strong: #323437;
+    --secondary: #27292b;
+    --muted-foreground: #acaeb1;
+    --border: #343638;
     --input: #85878a;
-    --attention: #ffae75;
+    --attention: #ffb380;
     --attention-soft: #33271f;
     --warning: #f0c060;
     --warning-soft: #312a1b;
-    --destructive: #ff9a90;
+    --destructive: #f59e9a;
     --destructive-soft: #382423;
+    --destructive-foreground: #1c1d1f;
     --success: #83dba9;
     --success-soft: #1f2f26;
     --shadow-color: 0 0 0;
@@ -135,20 +138,23 @@
     [data-part=status]:has(+ main > [data-part="workspace"]) {
       order: 1;
       border-top: 1px solid var(--border);
-      padding: 0.5rem 1.5rem;
+      background: var(--surface-subtle);
+      min-height: 2.75rem;
+      padding: 0.5rem 1.375rem;
     }
-    main.column:has(:is([aria-label="Fil"],[aria-label="Flotte"],[aria-label="Mes PR"]):not([hidden]) > .decision-desk) {
+    main.column:has(:is([aria-label="Fil"],[aria-label="Avec Fleet"],[aria-label="Flotte"],[aria-label="Mes PR"],[aria-label="Reviews"]):not([hidden]) > .decision-desk) {
       padding-inline: 0;
       padding-top: 0;
+      padding-bottom: 0;
       /* WKWebView can leave a descendant matched after a space is hidden.
          Switch both insets on main so they cannot accumulate. */
       --reading-inset: max(clamp(1rem, 4vw, 1.5625rem), calc((100vw - 44.125rem) / 2));
     }
-    main.column:has(:is([aria-label="Flotte"],[aria-label="Mes PR"]):not([hidden]) > .decision-desk) {
+    main.column:has(:is([aria-label="Fil"],[aria-label="Avec Fleet"],[aria-label="Flotte"],[aria-label="Mes PR"],[aria-label="Reviews"]):not([hidden]) > .decision-desk) > [data-part="workspace"] {
       padding-bottom: 0;
     }
-    main.column:has(:is([aria-label="Flotte"],[aria-label="Mes PR"]):not([hidden]) > .decision-desk) > [data-part="workspace"] {
-      padding-bottom: 0;
+    main.column:has(:is([aria-label="Fil"],[aria-label="Avec Fleet"],[aria-label="Flotte"],[aria-label="Mes PR"],[aria-label="Reviews"]):not([hidden]) > .decision-desk) > [data-part="workspace"] > p {
+      padding-inline: 1.5rem;
     }
     main > [data-part="workspace"] {
       padding-inline: var(--reading-inset, 0);
@@ -156,7 +162,7 @@
     .decision-desk {
       margin-inline: calc(-1 * var(--reading-inset, 0px));
     }
-    .decision-desk:not([data-part="priority"]) { min-height: calc(100dvh - 6.125rem) }
+    .decision-desk:not([data-part="priority"]) { min-height: calc(100dvh - 6.625rem) }
   }
 }
 
@@ -176,33 +182,49 @@
     }
     [data-directory]:not([hidden]):has(.mission-rail:not(:empty)) {
       display: grid;
-      grid-template-columns: clamp(18rem, 23vw, 24rem) minmax(0, 1fr);
-      min-height: calc(100dvh - 6.125rem);
+      grid-template-columns: clamp(18rem, 22.5vw, 23.5rem) minmax(0, 1fr);
+      min-height: calc(100dvh - 6.625rem);
+    }
+    [data-directory]:not([hidden]):has(.mission-rail:not(:empty)):has([data-part="talk-inspector"]) {
+      grid-template-columns: clamp(18rem, 22.5vw, 23.5rem) minmax(0, 1fr) clamp(16rem, 20.5vw, 22rem);
     }
     .mission-rail:not(:empty) {
       position: sticky;
       top: 0;
       align-self: stretch;
-      max-height: calc(100dvh - 6.125rem);
+      height: calc(100dvh - 6.625rem);
+      max-height: calc(100dvh - 6.625rem);
       margin: 0;
-      padding: 1.25rem;
+      padding: 0 0.875rem 1.25rem;
       border-right: 1px solid var(--border);
       background: var(--surface-subtle);
       display: flex;
       flex-direction: column;
     }
-    [data-directory] > :last-child {
+    [data-directory] > [data-part="talk-center"] {
       width: 100%;
-      max-width: 56rem;
+      max-width: 54rem;
       margin-inline: auto;
-      padding: 1.5rem clamp(1.5rem, 3.5vw, 3.5rem) 0;
+      padding: 0 clamp(1.5rem, 3.5vw, 4rem) 0;
       display: flex;
       flex-direction: column;
-      min-height: calc(100dvh - 6.125rem);
+      min-height: calc(100dvh - 6.625rem);
+    }
+    [data-directory] > [data-part="talk-inspector"] {
+      position: sticky;
+      top: 0;
+      align-self: stretch;
+      height: calc(100dvh - 6.625rem);
+      max-height: calc(100dvh - 6.625rem);
+      overflow-y: auto;
+      overscroll-behavior: contain;
+      border-left: 1px solid var(--border);
+      background: var(--background);
+      padding: 0 clamp(1.25rem, 1.8vw, 2.25rem) 2rem;
     }
     main.column:has([aria-label="Flotte"]:not([hidden]) > [data-fleet-wide]),
     main.column:has([aria-label="Flotte"]:not([hidden]) > [data-mission]),
-    main.column:has([aria-label="Reviews"]:not([hidden])) {
+    main.column:has([aria-label="Reviews"]:not([hidden]) > [data-reviews-wide]) {
       padding-inline: max(2rem, calc((100% - 72rem) / 2));
     }
     .agent-summary {

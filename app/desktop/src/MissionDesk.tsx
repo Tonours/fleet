@@ -79,6 +79,7 @@ export function MissionDesk({
   scope,
   discuss,
   summary,
+  below,
   at,
 }: {
   rows: Rows;
@@ -86,6 +87,7 @@ export function MissionDesk({
   scope?: Scope;
   discuss: Discuss;
   summary?: ReactNode;
+  below?: ReactNode;
   at: string;
 }) {
   const [picked, pick] = useState<string>();
@@ -104,11 +106,9 @@ export function MissionDesk({
   const { mission, active, success, lastSuccess, minutes } = selected;
   const steps = [...new Set(active.map((m) => m.work?.nextStep).filter(Boolean))];
   return (
-    <section
+    <div
       data-anchor
-      data-part="priority"
-      data-interactive="true"
-      className="decision-desk border-b border-border min-[64rem]:flex"
+      className="decision-desk min-[64rem]:flex min-[64rem]:min-h-[calc(100dvh-6.625rem)]"
     >
       <section
         ref={list}
@@ -117,7 +117,7 @@ export function MissionDesk({
         }}
         hidden={hidden}
         aria-label="Missions en cours"
-        className="max-h-[42dvh] shrink-0 overflow-y-auto border-border bg-surface-subtle min-[64rem]:max-h-[min(70dvh,46rem)] px-5 py-7 min-[64rem]:w-[clamp(23rem,39vw,48rem)] min-[64rem]:border-r"
+        className="max-h-[42dvh] shrink-0 overflow-y-auto overscroll-contain border-border bg-surface-subtle px-5 py-7 min-[64rem]:sticky min-[64rem]:top-0 min-[64rem]:h-[calc(100dvh-6.625rem)] min-[64rem]:max-h-none min-[64rem]:w-[clamp(23rem,39vw,48rem)] min-[64rem]:border-r"
       >
         <h1 className="mx-3 text-2xl">
           Missions en cours <span className="font-normal text-muted-foreground">{rows.length}</span>
@@ -145,8 +145,11 @@ export function MissionDesk({
           </div>
         ))}
       </section>
-      <article className="mx-auto min-w-0 flex-1 px-[clamp(1rem,3.8vw,5rem)] py-6 wrap-anywhere">
-        <div className="flex items-center gap-3 text-muted-foreground">
+      <div className="min-w-0 flex-1 px-[clamp(1rem,3.8vw,5rem)] py-6 pb-10 wrap-anywhere">
+        <div data-part="feed-column" className="mx-auto w-full max-w-[54rem]">
+          {summary}
+          <article data-part="priority" data-interactive="true" className="border-b border-border pb-8">
+            <div className="flex items-center gap-3 text-muted-foreground">
           <Button
             size="icon"
             variant="ghost"
@@ -251,8 +254,10 @@ export function MissionDesk({
             </div>
           );
         })}
-        <div className="mt-8">{summary}</div>
-      </article>
-    </section>
+          </article>
+          {below}
+        </div>
+      </div>
+    </div>
   );
 }

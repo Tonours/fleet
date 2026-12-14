@@ -1,7 +1,42 @@
 import type { Ref } from 'react';
+import type { Mission, Personal, Reading } from './desktop';
 
 import { missionTitle } from './activity';
 export { missionTitle };
+
+/** Find a personal PR linked to any member of a mission. */
+export function linkedPr(mission: Mission, board: Reading): Personal | undefined {
+  const numbers = new Set(mission.members.flatMap((m) => (m.pr ? [m.pr.number] : [])));
+  if (!numbers.size) return undefined;
+  return board.prs?.groups?.flatMap((g) => g.items).find((pr) => numbers.has(pr.number));
+}
+
+/**
+ * Human-readable title for a mission. When the mission name is a raw branch/task slug
+ * (e.g. `conflict-10283`, `forestadmin-10519-ci`) and a linked PR carries a full title,
+ * promote the PR subject and keep the slug as a subtle subtitle.
+ */
+export function missionDisplay(mission: Mission, board: Reading) {
+  const fallback = missionTitle(mission.name);
+  const pr = linkedPr(mission, board);
+  const project = mission.members[0]?.project;
+  const rawSlug = !/\s/.test(mission.name.trim()) && /[-_]/.test(mission.name);
+  if (pr && rawSlug) {
+    const { subject } = pullHeading(pr.title);
+    return {
+      title: subject,
+      subtitle: `#${pr.number} · ${fallback}`,
+      pr,
+      project,
+    };
+  }
+  return {
+    title: fallback,
+    subtitle: pr ? `#${pr.number}` : undefined,
+    pr,
+    project,
+  };
+}
 
 const facts = new Map([
   ['Answer question', 'Réponse attendue'],

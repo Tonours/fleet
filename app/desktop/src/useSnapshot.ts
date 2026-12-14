@@ -57,13 +57,19 @@ export function useSnapshot() {
       // A wrapped status or a reordered board can move the first visible
       // block. Commit between measurements so user input cannot interleave.
       const top = main.getBoundingClientRect().top;
+      const columnAnchors = main.querySelectorAll(
+        '[data-part=workspace] > :not([hidden]) [data-part=feed-column] > [data-anchor]',
+      );
+      const candidates = columnAnchors.length
+        ? Array.from(columnAnchors)
+        : Array.from(
+            main.querySelectorAll(
+              ':scope > :not([data-part=workspace]), [data-part=workspace] > :not([hidden]) > [data-anchor]',
+            ),
+          );
       const anchor =
         main.scrollTop > 0
-          ? Array.from(
-              main.querySelectorAll(
-                ':scope > :not([data-part=workspace]), [data-part=workspace] > :not([hidden]) > [data-anchor]',
-              ),
-            ).find((el) => el.getBoundingClientRect().bottom > top)
+          ? candidates.find((el) => el.getBoundingClientRect().bottom > top)
           : undefined;
       const offset = anchor?.getBoundingClientRect().top;
       if (next && main.querySelector('[data-part=empty] button:focus')) main.focus({ preventScroll: true });

@@ -1,12 +1,23 @@
 import { Reply } from './Markdown';
-import { missionTitle } from './Titles';
+import { missionDisplay, missionTitle } from './Titles';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { ArrowLeft, Send, PanelLeft, Clock3 } from 'lucide-react';
+import {
+  ArrowLeft,
+  ArrowUp,
+  ArrowUpRight,
+  ChevronDown,
+  ChevronRight,
+  CircleCheck,
+  Clock3,
+  CodeXml,
+  PanelLeft,
+  UsersRound,
+} from 'lucide-react';
 import { Button, firstClick } from '#components/ui/button';
 import { Kbd } from '#components/ui/kbd';
 import { waitingFor, kinds } from './activity';
 import { dateLabel } from './board';
-import type { Mission, Member, Scope } from './desktop';
+import { label, type Member, type Mission, type Scope } from './desktop';
 import {
   cachePrefix,
   exchange,
@@ -44,6 +55,7 @@ type Props = {
   agents: { top: number; collapsed: boolean };
   back: () => void;
   writeAgent: WriteAgent;
+  openPr?: (pr: { repo: string; number: number }) => void;
 };
 
 function matches(target: AgentTarget, m: AgentMessage) {
@@ -116,7 +128,7 @@ export function AgentArchive({ scope, select }: { scope: Scope; select: (contact
   );
 }
 
-export function AgentDialogue({ scope, contact, active, offsets, agents, back, writeAgent }: Props) {
+export function AgentDialogue({ scope, contact, active, offsets, agents, back, writeAgent, openPr }: Props) {
   const { board, disabled } = scope;
   const { target, name } = contact;
   const epoch = board.desktop.feed.cursor.epoch;
@@ -126,6 +138,7 @@ export function AgentDialogue({ scope, contact, active, offsets, agents, back, w
   const list = useRef<HTMLDivElement>(null);
   const rail = useRef<HTMLElement>(null);
   const [collapsed, collapse] = useState(agents.collapsed);
+  const [showResolved, setShowResolved] = useState(false);
   useLayoutEffect(() => {
     if (active && !collapsed && rail.current) rail.current.scrollTop = agents.top;
   }, [agents, active, collapsed]);
@@ -398,6 +411,19 @@ export function AgentDialogue({ scope, contact, active, offsets, agents, back, w
     });
   }
   lines.sort((a, b) => a.time - b.time);
+  const isResolvedOnly = (m: Mission) =>
+    m.members.length > 0 &&
+    m.members.every((a) => a.state === 'resolved') &&
+    !m.members.some((a) => a.id === target.thread && a.generation === target.generation);
+  const railMissions = board.desktop.missions.filter((m) => m.members.some((a) => a.generation && m.root));
+  const liveRail = railMissions.filter((m) => !isResolvedOnly(m));
+  const resolvedRail = railMissions.filter(isResolvedOnly);
+  const foldRail = railMissions.length > 6 && liveRail.length > 0 && resolvedRail.length > 0;
+  const shownRail = foldRail && !showResolved ? liveRail : railMissions;
+  const missionInfo = mission ? missionDisplay(mission, board) : undefined;
+  const stageLabel = worker
+    ? label(worker.state === 'resolved' ? 'resolved' : worker.work?.phase ?? worker.stage)
+    : undefined;
   return (
     <div
       data-part="agent-dialogue"
@@ -405,8 +431,8 @@ export function AgentDialogue({ scope, contact, active, offsets, agents, back, w
       className={
         'decision-desk min-[64rem]:grid ' +
         (collapsed
-          ? 'min-[64rem]:grid-cols-[minmax(0,1fr)_clamp(270px,21.5vw,418px)]'
-          : 'min-[64rem]:grid-cols-[clamp(292px,23vw,448px)_minmax(0,1fr)_clamp(270px,21.5vw,418px)]')
+          ? 'min-[64rem]:grid-cols-[minmax(0,1fr)_clamp(270px,21vw,380px)]'
+          : 'min-[64rem]:grid-cols-[clamp(292px,23vw,420px)_minmax(0,1fr)_clamp(270px,21vw,380px)]')
       }
     >
       <aside
@@ -416,223 +442,347 @@ export function AgentDialogue({ scope, contact, active, offsets, agents, back, w
         onScroll={(e) => {
           if (active && !collapsed) agents.top = e.currentTarget.scrollTop;
         }}
-        className="max-h-[30dvh] overflow-y-auto border-border bg-surface-subtle p-5 min-[64rem]:max-h-[calc(100dvh-6.125rem)] min-[64rem]:border-r"
+        className="max-h-[30dvh] overflow-y-auto border-border bg-surface-subtle px-3.5 pb-5 min-[64rem]:sticky min-[64rem]:top-0 min-[64rem]:h-[calc(100dvh-6.625rem)] min-[64rem]:max-h-[calc(100dvh-6.625rem)] min-[64rem]:border-r overscroll-contain"
       >
-        <Button variant="ghost" onClick={back}>
-          <ArrowLeft className="size-4" />
-          Toute la flotte
-        </Button>
-        <h1 className="my-4">Flotte</h1>
-        {board.desktop.missions.map((m) => (
-          <div key={m.id} className="mb-4">
-            <h2 className="mb-1">{missionTitle(m.name)}</h2>
-            {m.members
-              .filter((a) => a.generation && m.root)
-              .map((a) => (
-                <Button
-                  key={a.id}
-                  variant="ghost"
-                  size="row"
-                  className="w-full flex-col items-start gap-1 px-3 aria-current:bg-surface-strong"
-                  aria-current={
-                    a.id === target.thread && a.generation === target.generation ? 'true' : undefined
-                  }
-                  onClick={() => writeAgent(m, a)}
-                >
-                  <span>{a.pane?.agent || missionTitle(a.slug)}</span>
-                  <strong>{a.work?.correction || a.work?.nextStep || a.note}</strong>
-                </Button>
-              ))}
-          </div>
-        ))}
+        <div className="flex h-14 items-center justify-between gap-2 px-2">
+          <h1 className="m-0 text-[1.0625rem] font-semibold tracking-[-0.02em] text-foreground">Flotte</h1>
+          <Button variant="ghost" className="h-8 gap-1.5 px-2 text-xs text-muted-foreground" onClick={back}>
+            <ArrowLeft className="size-3.5" />
+            Toute la flotte
+          </Button>
+        </div>
+        {shownRail.map((m) => {
+          const info = missionDisplay(m, board);
+          return (
+            <div key={m.id} className="mb-4">
+              <h2 className="m-0 mt-3 mb-1.5 px-3 text-xs font-medium text-muted-foreground">
+                {info.project && info.project.toLowerCase() !== info.title.toLowerCase()
+                  ? `${info.project} · ${info.title}`
+                  : info.title}
+              </h2>
+              {m.members
+                .filter((a) => a.generation && m.root)
+                .map((a) => {
+                  const agentStage = label(a.state === 'resolved' ? 'resolved' : a.work?.phase ?? a.stage);
+                  return (
+                    <Button
+                      key={a.id}
+                      variant="ghost"
+                      size="row"
+                      className="mb-0.5 block w-full rounded-lg px-3 py-2.5 text-left hover:bg-secondary hover:shadow-none aria-current:bg-surface-strong"
+                      aria-current={
+                        a.id === target.thread && a.generation === target.generation ? 'true' : undefined
+                      }
+                      onClick={() => writeAgent(m, a)}
+                    >
+                      <span className="flex items-baseline justify-between gap-2 text-xs text-muted-foreground">
+                        <span className="truncate font-medium text-foreground">
+                          {a.pane?.agent || missionTitle(a.slug)}
+                        </span>
+                        <span aria-hidden className="shrink-0">{agentStage}</span>
+                      </span>
+                      {(a.work?.correction || a.work?.nextStep || a.note) && (
+                        <strong className="mt-0.5 block line-clamp-2 text-[0.8125rem]/5 font-medium text-foreground">
+                          {a.work?.correction || a.work?.nextStep || a.note}
+                        </strong>
+                      )}
+                    </Button>
+                  );
+                })}
+            </div>
+          );
+        })}
+        {foldRail && (
+          <Button
+            variant="ghost"
+            className="mt-1 w-full justify-between px-3 text-xs text-muted-foreground"
+            aria-expanded={showResolved}
+            onClick={() => setShowResolved(!showResolved)}
+          >
+            <span>{showResolved ? 'Masquer les terminées' : `Missions terminées (${resolvedRail.length})`}</span>
+            <ChevronDown className={showResolved ? 'size-3.5 rotate-180' : 'size-3.5'} />
+          </Button>
+        )}
       </aside>
       <section
         aria-label={'Fil privé de ' + name}
-        className="flex min-w-0 flex-col px-[clamp(1rem,3vw,3.5rem)] py-6 min-[64rem]:h-[calc(100dvh-6.125rem)]"
+        className="flex min-w-0 flex-col px-[clamp(1.25rem,3vw,4rem)] pb-5 min-[64rem]:h-[calc(100dvh-6.625rem)]"
       >
-        <div className="flex items-center gap-2">
-          <Button
-            variant="ghost"
-            size="icon"
-            aria-expanded={!collapsed}
-            aria-label={collapsed ? 'Afficher les agents' : 'Masquer les agents'}
-            onClick={() => {
-              agents.collapsed = !collapsed;
-              collapse(!collapsed);
-            }}
+        <div className="mx-auto flex w-full max-w-[54rem] min-h-0 flex-1 flex-col">
+          <div className="flex h-14 shrink-0 items-center justify-between gap-3 text-xs text-muted-foreground">
+            <div className="flex min-w-0 items-center gap-2">
+              <Button
+                variant="ghost"
+                size="icon"
+                className="-ml-2"
+                aria-expanded={!collapsed}
+                aria-label={collapsed ? 'Afficher les agents' : 'Masquer les agents'}
+                onClick={() => {
+                  agents.collapsed = !collapsed;
+                  collapse(!collapsed);
+                }}
+              >
+                <PanelLeft className="size-4" />
+              </Button>
+              <span className="truncate">{worker?.project || missionTitle(contact.mission)}</span>
+              <ChevronRight aria-hidden className="size-3.5 shrink-0" />
+              <span className="truncate font-medium text-foreground">
+                {missionTitle(name)}
+                {stageLabel ? ' · ' + stageLabel : ''}
+              </span>
+            </div>
+            <time className="shrink-0">Relevé à {dateLabel(board.at, board.at)}</time>
+          </div>
+          <div className="pt-2 pb-4">
+            <h2 className="m-0 text-[clamp(1.625rem,2vw,2.25rem)] leading-tight font-semibold tracking-[-0.03em] text-foreground">
+              {missionTitle(name)}
+            </h2>
+            {worker?.note && <p className="mt-2 mb-0 max-w-[65ch] text-[0.9375rem]/6 text-muted-foreground">{worker.note}</p>}
+          </div>
+          <div
+            ref={list}
+            onScroll={rememberPosition}
+            className="min-h-36 flex-1 overflow-y-auto border-t border-border pt-3 pb-4 max-[64rem]:max-h-[50dvh]"
+            tabIndex={0}
           >
-            <PanelLeft className="size-4" />
-          </Button>
-          <p>{missionTitle(contact.mission)} · Fil privé</p>
-        </div>
-        <h2 className="m-0 my-3 text-2xl font-semibold tracking-tight text-foreground">{missionTitle(name)}</h2>
-        {worker?.note && <p className="mb-4">{worker.note}</p>}
-        <div
-          ref={list}
-          onScroll={rememberPosition}
-          className="min-h-36 flex-1 overflow-y-auto max-[64rem]:max-h-[50dvh]"
-          tabIndex={0}
-        >
-          {more && (
-            <Button variant="outline" onClick={() => older(messages[0]?.seq)}>
-              Messages précédents
-            </Button>
-          )}
-          {earlier && (
-            <Button variant="outline" onClick={() => olderEvents(events[0]?.seq)}>
-              Activité précédente
-            </Button>
-          )}
-          {lines.map((row) => (
-            <article key={row.key} className="border-b border-border py-3">
-              <strong>{row.source}</strong> · {dateLabel(row.time, board.at)} · {row.status}
-              {'reply' in row ? (
-                <Reply body={row.body} />
-              ) : (
-                <p className="mt-1 whitespace-pre-wrap break-words">{row.body}</p>
-              )}
-            </article>
-          ))}
-          {!lines.length && live !== undefined && <p>Aucun échange avec cet agent.</p>}
-        </div>
-        {messages.some((m) => m.answered != null) && (
-          <p className="text-muted-foreground">Une réponse ne garantit pas que le résultat a été vérifié.</p>
-        )}
-        {error && <p role="status">{error}</p>}
-        {readFailed && (
-          <p role="status">
-            Lecture du fil privé impossible.{' '}
-            <Button variant="link" onClick={() => retry((n) => n + 1)}>
-              Actualiser le fil
-            </Button>
-          </p>
-        )}
-        {(live === false || !mission) && <p>Travail terminé ou indisponible · Lecture seule.</p>}
-        {board.paused && <p>Fleet en pause.</p>}
-        {unsaved && <p role="status">Brouillon en mémoire uniquement.</p>}
-        {pending && <p>{missing ? 'Aucun reçu pour le moment.' : 'Envoi à vérifier.'}</p>}
-        <div className="mt-3 rounded-lg border border-input bg-background px-3 pt-2.5 pb-2 has-[textarea:focus-visible]:outline-2 has-[textarea:focus-visible]:outline-offset-1 has-[textarea:focus-visible]:outline-ring">
-          <textarea
-            ref={input}
-            aria-label={'Message direct à ' + name}
-            placeholder={'Question ou consigne pour ' + name + '…'}
-            className="block max-h-[30vh] min-h-14 w-full resize-y border-0 bg-transparent p-0 outline-none placeholder:text-muted-foreground placeholder:opacity-100"
-            rows={2}
-            value={text}
-            readOnly={!!pending || live === false || !mission || !board.desktop.agentSend}
-            aria-keyshortcuts="Control+Enter Meta+Enter"
-            onKeyDown={(e) => {
-              if (
-                e.key === 'Enter' &&
-                (e.ctrlKey || e.metaKey) &&
-                !e.nativeEvent.isComposing &&
-                !pending &&
-                !unsaved
-              ) {
-                e.preventDefault();
-                void send(false);
+            {more && (
+              <Button variant="outline" className="mb-3" onClick={() => older(messages[0]?.seq)}>
+                Messages précédents
+              </Button>
+            )}
+            {earlier && (
+              <Button variant="outline" className="mb-3 ml-2" onClick={() => olderEvents(events[0]?.seq)}>
+                Activité précédente
+              </Button>
+            )}
+            {lines.map((row) => {
+              if (row.source === 'Toi') {
+                return (
+                  <article key={row.key} className="my-4">
+                    <div className="relative ml-auto w-fit max-w-[85%] rounded-[14px_14px_3px_14px] bg-secondary px-4 py-3">
+                      <span className="sr-only">Toi</span>
+                      <p className="m-0 text-[0.9375rem]/[1.6] whitespace-pre-wrap break-words text-foreground">
+                        {row.body}
+                      </p>
+                      <div className="mt-1 flex items-center justify-end gap-1.5 text-xs text-muted-foreground">
+                        <span>{row.status}</span>
+                        <span>·</span>
+                        <time>{dateLabel(row.time, board.at)}</time>
+                      </div>
+                    </div>
+                  </article>
+                );
               }
-            }}
-            onChange={(e) => edit(e.target.value)}
-          />
-          <div className="mt-1.5 flex flex-wrap items-center justify-end gap-2">
-            {!board.desktop.agentSend ? (
-              <p className="m-0 mr-auto text-xs">Envoi indisponible · Lecture seule.</p>
-            ) : pending ? (
-              <div className="flex w-full flex-wrap items-center gap-2">
-                <Button variant="default" disabled={busy || disabled} onClick={firstClick(() => void send(true))}>
-                  Vérifier le reçu
-                </Button>
-                {missing && (!text || live === false || !worker) && (
-                  <>
-                    <p className="m-0 text-xs">
-                      {!text ? 'Le brouillon a été effacé.' : 'Le destinataire est indisponible.'} Un envoi en
-                      cours peut encore arriver.
+              if (row.source === 'Activité') {
+                return (
+                  <article
+                    key={row.key}
+                    className="flex items-baseline gap-2.5 py-2 text-[0.875rem]/5 text-muted-foreground"
+                  >
+                    <CircleCheck aria-hidden className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
+                    <span className="min-w-0 flex-1 break-words">
+                      <span className="sr-only">{row.source} · {row.status} · </span>
+                      <span>{row.body}</span>
+                    </span>
+                    <time className="shrink-0 text-xs">{dateLabel(row.time, board.at)}</time>
+                  </article>
+                );
+              }
+              return (
+                <article key={row.key} className="my-5">
+                  <div className="mb-1.5 flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
+                    <CodeXml aria-hidden className="size-4 text-muted-foreground" />
+                    <strong className="font-semibold text-foreground">{row.source}</strong>
+                    <time className="text-xs">{dateLabel(row.time, board.at)}</time>
+                  </div>
+                  {'reply' in row ? (
+                    <Reply body={row.body} />
+                  ) : (
+                    <p className="m-0 text-[0.9375rem]/[1.65] whitespace-pre-wrap break-words text-foreground">
+                      {row.body}
                     </p>
+                  )}
+                </article>
+              );
+            })}
+            {!lines.length && live !== undefined && <p>Aucun échange avec cet agent.</p>}
+          </div>
+          {messages.some((m) => m.answered != null) && (
+            <p className="text-xs text-muted-foreground">
+              Une réponse ne garantit pas que le résultat a été vérifié.
+            </p>
+          )}
+          {error && <p role="status">{error}</p>}
+          {readFailed && (
+            <p role="status">
+              Lecture du fil privé impossible.{' '}
+              <Button variant="link" onClick={() => retry((n) => n + 1)}>
+                Actualiser le fil
+              </Button>
+            </p>
+          )}
+          {(live === false || !mission) && <p>Travail terminé ou indisponible · Lecture seule.</p>}
+          {board.paused && <p>Fleet en pause.</p>}
+          {unsaved && <p role="status">Brouillon en mémoire uniquement.</p>}
+          {pending && <p>{missing ? 'Aucun reçu pour le moment.' : 'Envoi à vérifier.'}</p>}
+          <div className="mt-3 rounded-[14px] border border-input bg-background px-4 pt-3 pb-2.5 shadow-[0_1px_3px_rgb(var(--shadow-color)/0.06)] has-[textarea:focus-visible]:outline-2 has-[textarea:focus-visible]:outline-offset-2 has-[textarea:focus-visible]:outline-ring">
+            <textarea
+              ref={input}
+              aria-label={'Message direct à ' + name}
+              placeholder={'Question ou consigne pour ' + name + '…'}
+              className="block max-h-[30vh] min-h-12 w-full resize-y border-0 bg-transparent p-0 text-[0.9375rem]/6 text-foreground outline-none placeholder:text-muted-foreground placeholder:opacity-100"
+              rows={2}
+              value={text}
+              readOnly={!!pending || live === false || !mission || !board.desktop.agentSend}
+              aria-keyshortcuts="Enter Control+Enter Meta+Enter"
+              onKeyDown={(e) => {
+                if (
+                  e.key === 'Enter' &&
+                  !e.shiftKey &&
+                  !e.altKey &&
+                  !e.nativeEvent.isComposing &&
+                  !pending &&
+                  !unsaved
+                ) {
+                  e.preventDefault();
+                  void send(false);
+                }
+              }}
+              onChange={(e) => edit(e.target.value)}
+            />
+            <div className="mt-2 flex flex-wrap items-center justify-end gap-2 pt-1">
+              {!board.desktop.agentSend ? (
+                <p className="m-0 mr-auto text-xs">Envoi indisponible · Lecture seule.</p>
+              ) : pending ? (
+                <div className="flex w-full flex-wrap items-center gap-2">
+                  <Button variant="default" disabled={busy || disabled} onClick={firstClick(() => void send(true))}>
+                    Vérifier le reçu
+                  </Button>
+                  {missing && (!text || live === false || !worker) && (
+                    <>
+                      <p className="m-0 text-xs">
+                        {!text ? 'Le brouillon a été effacé.' : 'Le destinataire est indisponible.'} Un envoi en
+                        cours peut encore arriver.
+                      </p>
+                      <Button
+                        variant="ghost"
+                        onClick={() => {
+                          try {
+                            forget(pending);
+                          } catch {
+                            warn('Reçu local indisponible.');
+                          }
+                        }}
+                      >
+                        Quitter la vérification
+                      </Button>
+                    </>
+                  )}
+                  {missing && text && (
                     <Button
                       variant="ghost"
-                      onClick={() => {
-                        try {
-                          forget(pending);
-                        } catch {
-                          warn('Reçu local indisponible.');
-                        }
-                      }}
+                      disabled={locked || !text.trim()}
+                      onClick={firstClick(() => void send(false))}
                     >
-                      Quitter la vérification
+                      Réessayer le même envoi
                     </Button>
-                  </>
-                )}
-                {missing && text && (
+                  )}
+                </div>
+              ) : (
+                <>
+                  <span className="mr-auto text-xs text-muted-foreground">
+                    {missionInfo?.project ?? missionTitle(contact.mission)} · {missionTitle(name)} · Maj+Entrée pour une ligne
+                  </span>
+                  <Kbd aria-hidden>Entrée</Kbd>
                   <Button
-                    variant="ghost"
-                    disabled={locked || !text.trim()}
+                    variant="default"
+                    className="h-8 gap-1.5 rounded-[9px] px-3 text-xs font-medium"
+                    disabled={locked || !text.trim() || unsaved}
                     onClick={firstClick(() => void send(false))}
                   >
-                    Réessayer le même envoi
+                    <ArrowUp aria-hidden className="size-3.5" />
+                    Envoyer à {name}
                   </Button>
-                )}
-              </div>
-            ) : (
-              <>
-                <span className="mr-auto text-xs text-muted-foreground">
-                  {missionTitle(contact.mission)} · {missionTitle(name)}
-                </span>
-                <Kbd aria-hidden>Ctrl/⌘ Entrée</Kbd>
-                <Button
-                  variant="default"
-                  disabled={locked || !text.trim() || unsaved}
-                  onClick={firstClick(() => void send(false))}
-                >
-                  <Send className="size-4" />
-                  Envoyer à {name}
-                </Button>
-              </>
-            )}
+                </>
+              )}
+            </div>
           </div>
         </div>
       </section>
-      <aside aria-label="Mission de l’agent" className="border-border px-6 py-7 min-[64rem]:border-l">
-        <p className="m-0 text-xs font-semibold text-muted-foreground">Mission</p>
-        <h2 className="m-0 mt-1.5 text-lg font-semibold tracking-tight text-foreground">
-          {missionTitle(mission?.name ?? contact.mission)}
+      <aside
+        aria-label="Mission de l’agent"
+        className="border-border px-[clamp(1.25rem,1.8vw,2.25rem)] pb-8 min-[64rem]:sticky min-[64rem]:top-0 min-[64rem]:h-[calc(100dvh-6.625rem)] min-[64rem]:overflow-y-auto min-[64rem]:border-l overscroll-contain"
+      >
+        <div className="flex h-14 items-center gap-2 text-xs text-muted-foreground">
+          <UsersRound aria-hidden className="size-4" />
+          <span>Mission</span>
+        </div>
+        <h2 className="m-0 mt-2 text-lg font-semibold tracking-tight text-foreground">
+          {missionInfo?.title ?? missionTitle(mission?.name ?? contact.mission)}
         </h2>
+        {(missionInfo?.project || worker?.project) && (
+          <p className="mt-1 text-sm text-muted-foreground">{missionInfo?.project ?? worker?.project}</p>
+        )}
+        {missionInfo?.pr && openPr && (
+          <Button
+            variant="ghost"
+            className="mt-2 -ml-2 h-8 px-2 text-xs font-medium text-foreground"
+            onClick={() => openPr(missionInfo.pr!)}
+          >
+            Voir la PR #{missionInfo.pr.number}
+            <ArrowUpRight aria-hidden className="size-3.5" />
+          </Button>
+        )}
+        {stageLabel && (
+          <div className="mt-5 border-t border-border pt-4">
+            <h3 className="text-sm font-semibold text-foreground">Étape</h3>
+            <p className="mt-1 text-sm text-muted-foreground">{stageLabel}</p>
+          </div>
+        )}
         {worker?.work?.dependencies.map((dep) => (
-          <div key={dep.kind + dep.target} className="mt-5">
-            <h3>{mission && waitingFor(mission, dep)}</h3>
-            <p>{dep.reason}</p>
-            <p className="flex items-center gap-1">
-              <Clock3 className="size-4" />
+          <div key={dep.kind + dep.target} className="mt-5 border-t border-border pt-4">
+            <h3 className="text-sm font-semibold text-foreground">{mission && waitingFor(mission, dep)}</h3>
+            <p className="mt-1 text-sm text-muted-foreground">{dep.reason}</p>
+            <p className="mt-1 flex items-center gap-1 text-xs text-muted-foreground">
+              <Clock3 className="size-3.5" />
               Depuis {dateLabel(dep.since, board.at)}
             </p>
           </div>
         ))}
         {worker?.work?.nextStep && (
-          <div className="mt-6">
-            <h3>Prochaine étape</h3>
-            <p>{worker.work.nextStep}</p>
+          <div className="mt-5 border-t border-border pt-4">
+            <h3 className="text-sm font-semibold text-foreground">Prochaine étape</h3>
+            <p className="mt-1 text-sm text-muted-foreground">{worker.work.nextStep}</p>
           </div>
         )}
         {worker?.success && (
-          <div className="mt-6">
-            <h3>Dernier succès</h3>
-            <p>{worker.success.label}</p>
-            <p>
+          <div className="mt-5 border-t border-border pt-4">
+            <h3 className="text-sm font-semibold text-foreground">Dernier succès</h3>
+            <p className="mt-1 text-sm text-muted-foreground">{worker.success.label}</p>
+            <p className="mt-0.5 text-xs text-muted-foreground">
               {worker.success.completed == null ? 'Observé · ' : ''}
               {dateLabel(worker.success.completed ?? worker.success.observed, board.at)}
             </p>
           </div>
         )}
         {mission && mission.members.length > 1 && (
-          <div className="mt-6">
-            <h3>Même mission</h3>
-            {mission.members
-              .filter((m) => m.id !== target.thread && m.generation)
-              .map((m) => (
-                <Button key={m.id} variant="link" onClick={() => writeAgent(mission, m)}>
-                  {m.pane?.agent || missionTitle(m.slug)}
-                </Button>
-              ))}
+          <div className="mt-5 border-t border-border pt-4">
+            <h3 className="text-sm font-semibold text-foreground">Même mission</h3>
+            <div className="mt-1.5 flex flex-col items-start gap-1">
+              {mission.members
+                .filter((m) => m.id !== target.thread && m.generation)
+                .map((m) => (
+                  <Button
+                    key={m.id}
+                    variant="ghost"
+                    className="-ml-2 h-8 px-2 text-sm font-medium text-foreground"
+                    onClick={() => writeAgent(mission, m)}
+                  >
+                    {m.pane?.agent || missionTitle(m.slug)}
+                    <ArrowUpRight aria-hidden className="size-3.5" />
+                  </Button>
+                ))}
+            </div>
           </div>
         )}
       </aside>

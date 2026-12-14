@@ -1,5 +1,15 @@
-import { missionTitle, questionLabel, statusText } from './Titles';
-import { CircleHelp, GitPullRequest, Inbox, ListChecks, MessageCircle, Search, UsersRound } from 'lucide-react';
+import { missionDisplay, missionTitle, questionLabel, statusText } from './Titles';
+import {
+  ArrowUpRight,
+  CircleHelp,
+  Clock3,
+  GitPullRequest,
+  Inbox,
+  ListChecks,
+  MessageCircle,
+  Search,
+  UsersRound,
+} from 'lucide-react';
 import { Fragment, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import { StatusLabel } from '#components/status-label';
@@ -46,12 +56,16 @@ function remember(main: HTMLElement, focus?: HTMLElement): Position {
   const top = main.getBoundingClientRect().top;
   const bounds = focus?.getBoundingClientRect();
   // A changed line above a focused control can reflow even within one event.
+  const columnAnchors = main.querySelectorAll<HTMLElement>(
+    '[data-part=workspace] > :not([hidden]) [data-part=feed-column] > [data-anchor]',
+  );
+  const candidates = columnAnchors.length
+    ? columnAnchors
+    : main.querySelectorAll<HTMLElement>('[data-part=workspace] > :not([hidden]) > [data-anchor]');
   const anchor =
     bounds && bounds.bottom > top && bounds.top < main.getBoundingClientRect().bottom
       ? focus
-      : [
-          ...main.querySelectorAll<HTMLElement>('[data-part=workspace] > :not([hidden]) > [data-anchor]'),
-        ].find((el) => el.getBoundingClientRect().bottom > top);
+      : [...candidates].find((el) => el.getBoundingClientRect().bottom > top);
   return { top: main.scrollTop, focus, anchor, offset: anchor && anchor.getBoundingClientRect().top - top };
 }
 
@@ -227,6 +241,13 @@ export function Workspace(props: Props) {
     const section = main.current.querySelector('[data-part=workspace] > section:not([hidden])');
     const found =
       goal.target && section?.querySelector<HTMLElement>(`[data-target="${CSS.escape(goal.target)}"]`);
+    if (found) {
+      let ancestor = found.closest('details');
+      while (ancestor) {
+        if (!ancestor.open) ancestor.open = true;
+        ancestor = ancestor.parentElement?.closest('details') ?? null;
+      }
+    }
     const row: HTMLElement | null =
       (found &&
         (found.querySelector<HTMLElement>(':scope > :is(summary, h1), :scope[data-part=decision-detail] h1') ??
@@ -296,16 +317,26 @@ export function Workspace(props: Props) {
     return () => document.removeEventListener('keydown', key);
   });
 
-  const directory = !subject && d.missions.length > 6;
+  const directory = d.missions.length > 0;
   const [missionQuery, setMissionQuery] = useState('');
   const [rail, setRail] = useState<HTMLDivElement | null>(null);
+  const liveMissions = d.missions.filter(
+    (m) => m.members.length === 0 || m.members.some((a) => a.state !== 'resolved'),
+  );
+  const openPersonalPr = (pr: { repo: string; number: number }) => {
+    const found = board.prs?.groups?.flatMap((g) => g.items).find((p) => p.repo === pr.repo && p.number === pr.number);
+    if (!found) return;
+    if (!isRecent(found, board)) setRecent(false);
+    setPersonalJump((prev) => ({ pull: identity(found), seq: (prev?.seq ?? 0) + 1 }));
+    go('personal');
+  };
 
   /** The mission of this conversation, or the missions that have none yet. */
   function around(listed: string[]) {
     if (subject?.saved) return null;
     if (subject)
       return (
-        <section>
+        <section className="min-[64rem]:hidden">
           <h2>Contexte de la mission</h2>
           <p>{mission ? statusText(mission.fact) : 'Mission hors du relevé actuel.'}</p>
           {mission?.members.map((m) => (
@@ -320,16 +351,19 @@ export function Workspace(props: Props) {
       (m) => !listed.includes(m.name) || d.missions.filter((x) => x.name === m.name).length > 1,
     );
     if (!others.length) return null;
-    if (directory && rail) return createPortal(
-      <MissionDirectory
-        missions={others}
-        discuss={discuss}
-        query={missionQuery}
-        setQuery={setMissionQuery}
-        title={others.length < d.missions.length ? 'Autres missions' : 'Missions'}
-      />,
-      rail,
-    );
+    if (directory && rail)
+      return createPortal(
+        <MissionDirectory
+          board={board}
+          missions={others}
+          discuss={discuss}
+          openGeneral={() => go('talk')}
+          query={missionQuery}
+          setQuery={setMissionQuery}
+          title={others.length < d.missions.length ? 'Autres missions' : 'Missions'}
+        />,
+        rail,
+      );
     return (
       <section data-part="missions">
         <h2>{others.length < d.missions.length ? 'Autres missions' : 'Missions'}</h2>
@@ -487,6 +521,7 @@ export function Workspace(props: Props) {
           writeAgent={writeAgent}
           committed={committed}
           summary={d.dialogue && inMission && summary}
+          archive={d.dialogue && archive}
           editor={
             pending && !decision
               ? undefined
@@ -502,13 +537,25 @@ export function Workspace(props: Props) {
           picked={picked}
           pick={pick}
         />
-        {d.dialogue && archive}
       </section>
       <section hidden={space !== 'talk'} aria-label="Avec Fleet" data-directory={directory || undefined}>
-        <div ref={setRail} className="mission-rail empty:hidden" />
-        <div className="min-w-0">
+        <div ref={setRail} className="mission-rail empty:hidden">
+          {subject && directory && (
+            <MissionDirectory
+              board={board}
+              missions={d.missions}
+              discuss={discuss}
+              openGeneral={() => go('talk')}
+              currentId={subject.id}
+              query={missionQuery}
+              setQuery={setMissionQuery}
+              title="Conversations de mission"
+            />
+          )}
+        </div>
+        <div data-part="talk-center" className="min-w-0">
         {origin && (
-          <Button variant="ghost" className="my-2 -ml-2.5" onClick={back}>
+          <Button variant="ghost" className="mt-2 self-start -ml-2.5" onClick={back}>
             ←{' '}
             {
               {
@@ -521,7 +568,14 @@ export function Workspace(props: Props) {
             }
           </Button>
         )}
-        <h1>{missionTitle((d.dialogue ? subject?.label : mission?.name) || subject?.label || 'Avec Fleet')}</h1>
+        <div className="flex min-h-14 flex-wrap items-center justify-between gap-2">
+          <h1 className="m-0 text-lg font-semibold tracking-tight text-foreground">
+            {missionTitle((d.dialogue ? subject?.label : mission?.name) || subject?.label || 'Avec Fleet')}
+          </h1>
+          {d.dialogue && (
+            <span className="hidden text-xs text-muted-foreground min-[64rem]:inline">Conversation privée</span>
+          )}
+        </div>
         {d.decisions &&
           mission &&
           board.needsYou.questions.items
@@ -579,6 +633,83 @@ export function Workspace(props: Props) {
           </>
         )}
         </div>
+        {directory && space === 'talk' && (
+          <aside data-part="talk-inspector" aria-label={subject ? 'Mission' : 'En cours'} className="hidden min-[64rem]:block">
+            <div className="flex h-14 items-center gap-2 text-xs text-muted-foreground">
+              <Clock3 aria-hidden className="size-4" />
+              <span>{subject ? 'Mission' : 'En cours'}</span>
+            </div>
+            {subject ? (
+              <section>
+                <h2 className="mt-2 mb-1 text-xs font-semibold text-muted-foreground">Contexte de la mission</h2>
+                {mission && (
+                  <p className="mt-1 mb-1 text-base font-semibold tracking-tight text-foreground">
+                    {missionDisplay(mission, board).title}
+                  </p>
+                )}
+                <p className="text-sm text-muted-foreground">
+                  {mission ? statusText(mission.fact) : 'Mission hors du relevé actuel.'}
+                </p>
+                {mission && missionDisplay(mission, board).pr && (
+                  <Button
+                    variant="ghost"
+                    className="mt-3 -ml-2 h-8 px-2 text-xs font-medium text-foreground"
+                    onClick={() => openPersonalPr(missionDisplay(mission, board).pr!)}
+                  >
+                    Voir la PR #{missionDisplay(mission, board).pr!.number}
+                    <ArrowUpRight aria-hidden className="size-3.5" />
+                  </Button>
+                )}
+                {mission?.members.map((m) => (
+                  <div key={m.id} className="mt-4 border-t border-border pt-3.5">
+                    <strong className="block text-sm font-medium text-foreground">
+                      {m.pane?.agent || missionTitle(m.slug)}
+                    </strong>
+                    <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
+                      {m.note || statusText(m.fact)}
+                    </p>
+                  </div>
+                ))}
+              </section>
+            ) : (
+              <div>
+                <h2 className="mt-2 mb-1 text-lg font-semibold tracking-tight text-foreground">
+                  {liveMissions.length} mission{liveMissions.length > 1 ? 's' : ''}
+                </h2>
+                {board.needsYou.questions.items.length > 0 ? (
+                  <p className="text-sm text-muted-foreground">
+                    {board.needsYou.questions.items.length} décision
+                    {board.needsYou.questions.items.length > 1 ? 's' : ''} en attente.
+                  </p>
+                ) : board.needsYou.questions.more > 0 ? (
+                  <p className="text-sm text-muted-foreground">Relevé partiel des décisions.</p>
+                ) : (
+                  <p className="text-sm text-muted-foreground">Suivi en direct.</p>
+                )}
+                {liveMissions.slice(0, 6).map((m) => {
+                  const info = missionDisplay(m, board);
+                  return (
+                    <div key={m.id} className="mt-5 border-t border-border pt-4">
+                      <h3 className="text-sm font-semibold text-foreground">{info.title}</h3>
+                      <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
+                        {m.members[0]?.note || statusText(m.fact)}
+                      </p>
+                      <Button
+                        variant="ghost"
+                        aria-label={'Ouvrir la conversation · ' + info.title}
+                        className="mt-2 -ml-2 h-8 px-2 text-xs font-medium text-foreground"
+                        onClick={() => discuss(m.id, m.name)}
+                      >
+                        Ouvrir la conversation
+                        <ArrowUpRight aria-hidden className="size-3.5" />
+                      </Button>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </aside>
+        )}
       </section>
       {contact && writeAgent && (
         <section hidden={space !== 'fleet'} aria-label="Flotte">
@@ -595,6 +726,7 @@ export function Workspace(props: Props) {
               selectContact(undefined);
             }}
             writeAgent={writeAgent}
+            openPr={openPersonalPr}
           />
         </section>
       )}
@@ -603,6 +735,7 @@ export function Workspace(props: Props) {
           board={board}
           discuss={discuss}
           writeAgent={writeAgent}
+          openPr={openPersonalPr}
           resetFilter={filterReset.fleet}
           archive={writeAgent && <AgentArchive scope={props} select={openAgent} />}
         />
@@ -617,6 +750,7 @@ export function Workspace(props: Props) {
           jump={personalJump}
           inspect={inspect}
           consult={consult}
+          discuss={discuss}
         />
       </section>
       <section hidden={space !== 'reviews'} aria-label="Reviews">

@@ -92,7 +92,7 @@ function Projects({
                 <ChevronDown
                   className={'size-3.5 shrink-0 text-muted-foreground' + (open ? '' : ' -rotate-90')}
                 />
-                <span className="min-w-0 wrap-anywhere">{missionTitle(name)}</span>
+                <span className="min-w-0 wrap-anywhere">{name}</span>
                 <span className="ml-auto text-xs font-normal text-muted-foreground tabular-nums">
                   {rows.length}
                 </span>

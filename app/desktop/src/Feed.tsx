@@ -83,7 +83,7 @@ function Priority({
   const remaining = [
     ...missions.flatMap(({ mission, active }) => active.flatMap((agent) =>
       (agent.work?.dependencies ?? []).filter((dep) => dep.kind === 'owner' && !items.some((q) => memberIds(q).includes(dep.target)))
-        .map((dep) => mission.name + ' · ' + (agent.pane?.agent || agent.slug) + ' · ' + dep.reason),
+        .map((dep) => missionTitle(mission.name) + ' · ' + (agent.pane?.agent || missionTitle(agent.slug)) + ' · ' + dep.reason),
     )),
     ...unknown.items.map((item) => 'Résultat à vérifier · ' + item.summary),
     ...proposals.items.map((item) => item.agent + ' · ' + item.summary),

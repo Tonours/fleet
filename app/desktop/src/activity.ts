@@ -1,5 +1,14 @@
 import type { Mission, WorkActivity, WorkResult } from './desktop';
 
+// Only change display strings. Routing, drafts and receipts keep their original keys.
+export function missionTitle(name: string) {
+  const match = /^((?:prd|eng|[A-Z][A-Z0-9]{1,9})-\d+)-([a-z0-9]+(?:-[a-z0-9]+)*)$/.exec(name);
+  if (!match) return name;
+  const [, ticket, slug] = match;
+  const words = slug.replaceAll('-', ' ');
+  return words[0].toUpperCase() + words.slice(1) + ' · ' + ticket.toUpperCase();
+}
+
 export const kinds: Record<string, string> = {
   source: 'Mise à jour',
   dependency: 'Attente déclarée',
@@ -68,6 +77,6 @@ export function waitingFor(mission: Mission, dep: WorkActivity['dependencies'][n
   if (dep.kind === 'owner') return 'Attend ta réponse';
   if (dep.kind === 'external') return 'Attend ' + dep.target;
   const target = mission.members.find((m) => m.id === dep.target);
-  const name = target?.pane?.agent || target?.slug || dep.target;
+  const name = target?.pane?.agent || (target ? missionTitle(target.slug) : dep.target);
   return dep.failed ? 'Échec de ' + name : 'Attend ' + name;
 }

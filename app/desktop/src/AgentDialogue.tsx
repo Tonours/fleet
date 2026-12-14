@@ -388,7 +388,7 @@ export function AgentDialogue({ scope, contact, active, offsets, agents, back, w
       key: 'journal' + entry.seq,
       time: Date.parse(entry.at),
       body: dependency
-        ? (other?.pane?.agent || other?.slug || entry.subject) + ' · ' + entry.text
+        ? (other?.pane?.agent || (other ? missionTitle(other.slug) : entry.subject)) + ' · ' + entry.text
         : entry.text,
       source: 'Activité',
       status: kinds[entry.kind] || 'Activité',

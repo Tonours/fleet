@@ -132,3 +132,69 @@ test('An ordinary question keeps the agent’s wording and context', { tag: '@fl
   await expect(page.locator('p').filter({ hasText: context })).toBeVisible();
   await expect(page.getByText('Rapport technique')).toHaveCount(0);
 });
+
+for (const reason of [
+  'CI failed. The agent reports it is done and waiting on an external re-review from alex.',
+  'The agent reports it is done and waiting on an external re-review from alex, but CI is failing.',
+]) {
+  test('Keep the full conflicting watchdog observation: ' + reason, { tag: '@flow' }, async ({ page }) => {
+    await open(
+      page,
+      (b) => {
+        b.needsYou.questions.items = [
+          {
+            ...b.needsYou.questions.items[0],
+            text:
+              'Watchdog: utf-8-support (abc) needs attention. ' +
+              reason +
+              ' Inspect its task and current session before deciding how to continue.',
+            actionable: false,
+          },
+        ];
+        b.desktop.missions[0].name = 'utf-8-support';
+      },
+      true,
+      true,
+    );
+    await expect(page.getByRole('heading', { name: 'Activité de l’agent à vérifier' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'utf-8-support' })).toBeVisible();
+    await expect(page.getByText(reason, { exact: true })).toBeVisible();
+  });
+}
+test('A numbered option is never promoted to a decision', { tag: '@flow' }, async ({ page }) => {
+  const text = 'Que faire de la PR ?\n1. Fusionner maintenant ?\n2. Attendre la revue ?';
+  await open(
+    page,
+    (b) => {
+      b.needsYou.questions.items = [{ ...b.needsYou.questions.items[0], text, actionable: false }];
+    },
+    true,
+    true,
+  );
+  await expect(page.getByRole('heading', { name: 'Question de l’agent' })).toBeVisible();
+  await expect(page.locator('p').filter({ hasText: text })).toBeVisible();
+});
+
+test(
+  'Mission search still matches the raw slug and the translated status',
+  { tag: '@flow' },
+  async ({ page }) => {
+    await open(
+      page,
+      (b) => {
+        b.desktop.missions[0].name = 'prd-42-export';
+        b.desktop.missions[0].fact = 'Answer question';
+      },
+      true,
+      true,
+    );
+    await page.keyboard.press('Control+k');
+    const box = page.getByRole('searchbox', { name: 'Rechercher une destination' });
+    await box.fill('prd-42-export');
+    await expect(page.getByRole('group', { name: 'Agents' }).getByRole('option').first()).toBeVisible();
+    await box.fill('Réponse attendue');
+    await expect(
+      page.getByRole('group', { name: 'Missions' }).getByRole('option', { name: /Export/ }),
+    ).toBeVisible();
+  },
+);

@@ -1,4 +1,4 @@
-import { missionTitle, pullHeading, questionLabel } from './Titles';
+import { missionTitle, pullHeading, questionLabel, statusText } from './Titles';
 import { Command } from 'cmdk';
 import { useRef, useState } from 'react';
 import { Dialog } from '#components/ui/dialog';
@@ -70,7 +70,7 @@ function list(board: Reading, loaded: Loaded[]): [string, Entry[]][] {
         space: 'fleet',
         target: 'mission:' + m.id,
         name: missionTitle(m.name),
-        also: [m.name, m.fact, ...m.members.map((x) => x.project)].join(' '),
+        also: [m.name, m.fact, statusText(m.fact), ...m.members.map((x) => x.project)].join(' '),
       })),
     ],
     [
@@ -93,7 +93,7 @@ function list(board: Reading, loaded: Loaded[]): [string, Entry[]][] {
               target,
               name,
               detail: missionTitle(m.name),
-              also: x.slug + ' ' + x.project,
+              also: [x.slug, x.project, m.name].join(' '),
             };
           }),
         ),

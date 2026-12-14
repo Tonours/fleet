@@ -242,7 +242,7 @@ export function MissionDesk({
                 <Button
                   variant="ghost"
                   className="ml-auto"
-                  aria-label={'Écrire à ' + (m.pane?.agent || m.slug)}
+                  aria-label={'Écrire à ' + (m.pane?.agent || missionTitle(m.slug))}
                   onClick={() => writeAgent(mission, m)}
                 >
                   <MessageCircle className="size-4" /> Écrire

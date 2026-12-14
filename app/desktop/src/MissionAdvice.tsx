@@ -1,3 +1,4 @@
+import { missionTitle } from './activity';
 import { useEffect, useRef, useState } from 'react';
 import { MessageCircle } from 'lucide-react';
 import { Button, firstClick } from '#components/ui/button';
@@ -204,7 +205,7 @@ export function MissionAdvice({ scope, mission, root }: { scope: Scope; mission:
     return () => window.clearTimeout(handle);
   }, [busy, error, operation, scope.disabled, result]);
 
-  const targetName = (id: string) => mission.members.find((m) => m.id === id)?.slug ?? id;
+  const targetName = (id: string) => missionTitle(mission.members.find((m) => m.id === id)?.slug ?? id);
   const proposal = result?.proposal;
   const action =
     operation && (error || pending || !result)

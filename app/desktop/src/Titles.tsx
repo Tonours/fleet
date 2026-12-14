@@ -1,16 +1,16 @@
 import type { Ref } from 'react';
 
-// Only change display strings. Routing, drafts and receipts keep their original keys.
-export function missionTitle(name: string) {
-  const match = /^([a-zA-Z][a-zA-Z0-9]{1,9}-\d+)-([a-z0-9]+(?:-[a-z0-9]+)*)$/.exec(name);
-  if (!match) return name;
-  const [, ticket, slug] = match;
-  const words = slug.replaceAll('-', ' ');
-  return words[0].toUpperCase() + words.slice(1) + ' · ' + ticket.toUpperCase();
-}
+import { missionTitle } from './activity';
+export { missionTitle };
 
 const facts = new Map([
   ['Answer question', 'Réponse attendue'],
+  ['Checks failed', 'Contrôles en échec'],
+  ['Awaiting review', 'En attente de relecture'],
+  ['Ready to merge', 'Prête à fusionner'],
+  ['Draft', 'Brouillon'],
+  ['Conflicts with base', 'Conflits avec la branche de base'],
+  ['Blocked by branch rules', 'Fusion bloquée par les règles de la branche'],
   ['Working', 'En cours'],
   ['Starting', 'Démarrage'],
   ['Queued', 'En file'],
@@ -76,15 +76,17 @@ export function watchdog(text: string) {
     );
   if (!report) return;
   const reason = report[3];
+  // The reason is free text. Only summarize the complete known observation.
   const review =
-    /(?:^|[.!?]\s+)The agent reports it is done and waiting on an external re-review from @?([\w-]+)(?=,|\.$|$)/i.exec(
+    /^(?:Both observations are identical(?: \(same fingerprint, same updatedAt, same screen\))?\. )?The agent reports it is done and waiting on an external re-review from @?([\w-]+)(?:, with no code left to write(?: and the pane idle, so there is no further progress and no running tool to justify a wait)?)?\.$/i.exec(
       reason,
     );
   return review
     ? {
         slug: report[1],
         title: 'Relecture externe en attente',
-        body: 'L’agent indique avoir terminé. Il attend que ' + review[1] + ' relise ses modifications.',
+        body:
+          'L’agent indique avoir terminé. Il attend une nouvelle relecture de la part de ' + review[1] + '.',
       }
     : { slug: report[1], title: 'Activité de l’agent à vérifier', body: reason };
 }
@@ -109,17 +111,24 @@ export function QuestionHeading({
   const notice = watchdog(text);
   const full = text.trim();
   const long = full.length > 140 || full.includes('\n');
-  const lead = full.match(/^[^.!?\n]{1,94}\?(?=\s)/)?.[0];
-  const last = full.match(/(?:[.!][ \t]+|\n)([^.!?\n]{1,94}\?)$/)?.[1];
-  const title = notice?.title ?? (long ? lead || last || 'Question de l’agent' : text);
-  const context = lead ? full.slice(lead.length) : last ? full.slice(0, -last.length) : full;
+  const single = full.indexOf('?') === full.lastIndexOf('?');
+  const lead = single && full.match(/^[^?\n]{1,94}\?(?=\s)/)?.[0];
+  const last = single && full.match(/(?:^|\n)([^?\n]{1,94}\?)$/)?.[1];
+  const question = lead || last;
+  const standalone = question && !/^\s*(?:\d+[.)]|[-*+])\s/.test(question);
+  const title = notice?.title ?? (long ? (standalone ? question : 'Question de l’agent') : text);
+  const context = standalone ? (lead ? full.slice(lead.length) : full.slice(0, -question.length)) : full;
   const body = notice?.body ?? (long ? context.trim() : '');
   return (
     <>
       <h1
         ref={heading}
         tabIndex={heading ? -1 : undefined}
-        className={compact ? 'm-0 text-base/6 font-semibold text-foreground' : decisionTitle}
+        className={
+          compact
+            ? 'm-0 text-base/6 font-semibold @max-[20rem]:text-sm/5 whitespace-pre-wrap text-foreground'
+            : decisionTitle
+        }
       >
         {title}
       </h1>

@@ -190,7 +190,7 @@ export function Fleet({
                 <State value={a.state} />
               </span>
               <span className={sentence}>
-                {[a.project, missionOf(missions, a)?.name ?? 'Sans mission'].filter(Boolean).join(' · ')}
+                {[a.project, missionTitle(missionOf(missions, a)?.name ?? 'Sans mission')].filter(Boolean).join(' · ')}
               </span>
             </>
           }

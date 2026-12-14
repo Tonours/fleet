@@ -22,6 +22,7 @@ index|desktop_agent_history|desktop_agent_messages|CREATE INDEX desktop_agent_hi
 index|desktop_busy|desktop_turns|CREATE UNIQUE INDEX desktop_busy ON desktop_turns(conversation) WHERE state='pending'
 index|desktop_history|desktop_turns|CREATE INDEX desktop_history ON desktop_turns(conversation,seq)
 index|journal_at|journal|CREATE INDEX journal_at ON journal (at)
+index|journal_thread_seq|journal|CREATE INDEX journal_thread_seq ON journal(thread,seq)
 index|memory_owner|memory|CREATE INDEX memory_owner ON memory (scope, owner, created_at)
 index|mission_children|mission_threads|CREATE INDEX mission_children ON mission_threads(issue, grant_id)
 index|mission_identifier|desktop_missions|CREATE INDEX mission_identifier ON desktop_missions(identifier)

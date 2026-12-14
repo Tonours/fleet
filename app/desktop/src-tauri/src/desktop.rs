@@ -143,6 +143,8 @@ pub struct Mission {
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Member {
     pub generation: Option<String>,
+    #[serde(rename = "privateRoot")]
+    pub private_root: Option<String>,
     pub id: String,
     pub slug: String,
     pub project: String,

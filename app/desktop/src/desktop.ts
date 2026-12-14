@@ -89,6 +89,7 @@ export interface WorkActivity {
 }
 export interface Member {
   generation?: string | null;
+  privateRoot?: string | null;
   work?: WorkActivity | null;
   success?: WorkResult | null;
   id: string;

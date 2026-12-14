@@ -14,7 +14,7 @@ test('Private messages use one destination in Fil and Flotte', { tag: '@flow' },
   await expect(field).toHaveValue('Quel raccourci ?');
   rig.chat.state.failAck = true;
   await field.press('Control+Enter');
-  await page.getByRole('button', { name: 'Vérifier le reçu' }).click();
+  await expect(page.getByText('Quel raccourci ?', { exact: true })).toBeVisible();
   await expect(field).toHaveValue('');
   expect(rig.chat.direct).toHaveLength(1);
   expect(rig.chat.turns).toHaveLength(0);
@@ -140,9 +140,22 @@ test(
       reply: null,
     });
     await page.getByRole('navigation').getByRole('button', { name: 'Flotte', exact: true }).click();
+    for (let seq = 1; seq <= 41; seq++)
+      rig.chat.activity.push({
+        thread: 'Ancien',
+        seq,
+        at: new Date(Date.now() - 100000 + seq).toISOString(),
+        kind: 'dependency',
+        subject: 'Interface',
+        text: 'Attente ' + seq,
+      });
     await page.getByRole('button', { name: 'Échanges privés' }).click();
     await page.getByRole('button', { name: /Ancien/ }).click();
     await expect(page.getByText('Question publiée en privé')).toBeVisible();
+    await expect(page.getByText('Interface · Attente 41', { exact: true })).toBeAttached();
+    await page.getByRole('button', { name: 'Activité précédente' }).click();
+    await expect(page.getByText('Interface · Attente 1', { exact: true })).toBeAttached();
+    await expect(page.getByRole('button', { name: 'Activité précédente' })).toHaveCount(0);
     await expect(page.getByRole('textbox', { name: 'Message direct à Ancien' })).not.toBeEditable();
     await expect(page.getByRole('button', { name: 'Envoyer à Ancien' })).toHaveCount(0);
   },
@@ -217,11 +230,130 @@ test(
     await open(page, contacts, true);
     await page.keyboard.press('3');
     await page.locator('[data-target="member:Zendesk"] summary').click();
-    await page.getByRole('button', { name: 'Fil privé de Zendesk' }).click();
+    const opener = page.getByRole('button', { name: 'Fil privé de Zendesk' });
+    await opener.scrollIntoViewIfNeeded();
+    const y = (await opener.boundingBox())!.y;
+    await opener.click();
     const panel = page.getByRole('complementary', { name: 'Mission de l’agent' });
     await expect(panel).toContainText('Attend Produit');
     await expect(panel).toContainText(/Depuis \d+:\d+/);
     await expect(page.getByRole('textbox', { name: 'Message direct à Zendesk' })).toBeEditable();
     expect(await page.locator('main').evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
+    await page.getByRole('button', { name: 'Toute la flotte' }).click();
+    await expect(opener).toBeFocused();
+    expect(Math.abs((await opener.boundingBox())!.y - y)).toBeLessThan(1);
+  },
+);
+
+test(
+  'A slow private read survives a snapshot and Fil focuses the composer',
+  { tag: '@flow' },
+  async ({ page }) => {
+    const rig = await open(page, contacts, true);
+    const held = rig.holdRequest('agent-history');
+    await page.getByRole('button', { name: 'Écrire à Tests' }).click();
+    await expect.poll(held.calls).toBe(1);
+    await expect(page.getByRole('textbox', { name: 'Message direct à Tests' })).toBeFocused();
+    await rig.refresh();
+    held.release({ messages: [], live: true, more: false });
+    const field = page.getByRole('textbox', { name: 'Message direct à Tests' });
+    await expect(field).toBeEditable();
+    expect(held.calls()).toBe(1);
+    await field.fill('é'.repeat(4097));
+    await field.press('Control+Enter');
+    await expect(page.getByText('Message trop long. Limite de 8 Kio.')).toBeVisible();
+    expect(rig.chat.direct).toHaveLength(0);
+  },
+);
+
+test(
+  'Read-only history settles a pending receipt after coordinator closure',
+  { tag: '@flow' },
+  async ({ page }) => {
+    let orphan = false;
+    const rig = await open(
+      page,
+      (b) => {
+        contacts(b);
+        const m = b.desktop.missions[0];
+        m.members[1].privateRoot = 'Navigation';
+        if (orphan) {
+          m.root = 'Tests';
+          m.members.shift();
+          b.desktop.agentSend = false;
+        }
+      },
+      true,
+    );
+    await page.getByRole('button', { name: 'Écrire à Tests' }).click();
+    const field = page.getByRole('textbox', { name: 'Message direct à Tests' });
+    await field.fill('Réponds après la clôture.');
+    const held = rig.holdRequest('agent-message');
+    await page.getByRole('button', { name: 'Envoyer à Tests' }).click();
+    await expect.poll(held.calls).toBe(1);
+    held.release('timeout');
+    await expect(page.getByText('Envoi à vérifier.')).toBeVisible();
+    const operation = await page.evaluate(() =>
+      localStorage.getItem(Object.keys(localStorage).find((k) => k.endsWith(':pending'))!)!,
+    );
+    rig.chat.direct.push({
+      thread: 'Tests',
+      mission: 'Navigation',
+      generation: 'v1',
+      operation,
+      seq: 1,
+      message: 'Réponds après la clôture.',
+      sent: Date.now(),
+      received: null,
+      answered: null,
+      reply: null,
+    });
+    orphan = true;
+    await rig.refresh();
+    await expect(page.getByText('Envoi indisponible · Lecture seule.')).toBeVisible();
+    await expect(field).toHaveValue('');
+    await expect(page.getByText('Envoi à vérifier.')).toHaveCount(0);
+    await expect(page.getByText('Travail terminé ou indisponible · Lecture seule.')).toHaveCount(0);
+  },
+);
+
+test(
+  'An acknowledgement after remount clears only the delivered draft',
+  { tag: '@flow' },
+  async ({ page }) => {
+    const rig = await open(page, contacts, true);
+    await page.getByRole('button', { name: 'Écrire à Tests' }).click();
+    const field = page.getByRole('textbox', { name: 'Message direct à Tests' });
+    await field.fill('Réponse en vol');
+    const held = rig.holdRequest('agent-message');
+    await page.getByRole('button', { name: 'Envoyer à Tests' }).click();
+    await expect.poll(held.calls).toBe(1);
+    const operation = await page.evaluate(() =>
+      localStorage.getItem(Object.keys(localStorage).find((k) => k.endsWith(':pending'))!)!,
+    );
+    const agents = page.getByRole('complementary', { name: 'Agents de la flotte' });
+    await agents.getByRole('button', { name: 'Navigation' }).click();
+    await agents.getByRole('button', { name: 'Tests' }).click();
+    await expect(page.getByText('Envoi à vérifier.')).toBeVisible();
+    const message = {
+      thread: 'Tests',
+      mission: 'Navigation',
+      generation: 'v1',
+      operation,
+      seq: 1,
+      message: 'Réponse en vol',
+      sent: Date.now(),
+      received: null,
+      answered: null,
+      reply: null,
+    };
+    rig.chat.direct.push(message);
+    held.release({ message });
+    await expect
+      .poll(() => page.evaluate(() => Object.keys(localStorage).some((k) => k.endsWith(':pending'))))
+      .toBe(false);
+    await rig.refresh();
+    await expect(field).toHaveValue('');
+    await expect(page.getByText('Envoi à vérifier.')).toHaveCount(0);
   },
 );

@@ -33,6 +33,10 @@ export async function missionScene(page, dist, now, file, settle, name = 'work')
     await expect(page.getByRole('button', { name: 'Approuver la recommandation' })).toBeVisible();
   }
   if (agent) {
+    rig.chat.activity.push({
+      seq: 1, thread: 'Tests', kind: 'dependency', subject: 'Interface',
+      at: new Date(now - 150000).toISOString(), text: 'Correctif de navigation au clavier',
+    });
     rig.chat.direct.push({
       seq: 1, mission: 'Navigation', thread: 'Tests', generation: 'v1', operation: 'one',
       sent: now - 240000, received: now - 180000, answered: now - 120000,

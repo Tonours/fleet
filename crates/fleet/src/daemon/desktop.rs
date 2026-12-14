@@ -205,12 +205,11 @@ pub(super) fn attach(
                 feed["links"][id] = json!({"id":topic["workId"],"incomplete":false});
                 let result = storage.latest_work_result(id, now)?;
                 let work = storage.work_activity(id)?;
-                member["generation"] = json!(
-                    storage
-                        .thread(id)?
-                        .as_ref()
-                        .map(super::conversation::agent::generation)
-                );
+                if let Some(thread) = storage.thread(id)? {
+                    use super::conversation::agent;
+                    member["generation"] = json!(agent::generation(&thread));
+                    member["privateRoot"] = json!(agent::private_root(&thread));
+                }
                 member["work"] = json!(work);
                 member["success"] = json!(result);
             }

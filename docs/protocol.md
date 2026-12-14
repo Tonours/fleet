@@ -109,7 +109,10 @@ returns the original per-thread outcome (`queued` or `unavailable`).
 
 Owner requests carry the journal epoch and a target with the thread ID,
 work generation and mission root. The generation identifies the work across
-session rotations. A change of agent name alone never redirects a message.
+session rotations. Use the member's `privateRoot` (original parent or the
+thread itself) for the private target. It stays fixed even if the worker
+continues alone after its coordinator stops. A change of agent name alone
+never redirects a message.
 Sending requires a current target and a nonempty message of at most 8192
 bytes. Reuse the operation ID to recover its receipt by omitting the message.
 A missing receipt permits retry with the same operation and the original text.
@@ -119,6 +122,11 @@ The queue carries a reference and retrieval instructions. The recipient
 must still work on the same thread, generation and mission when reading
 or replying. History uses a sequence cursor and returns up to 20 messages
 in chronological order. A finished thread remains readable by the owner.
+The first message page also includes up to 40 retained journal events for
+the thread. Pass the oldest event sequence as `eventBefore` to read earlier
+activity while `earlier` is true. New or changed dependency declarations
+record their target and reason in that shared journal. Private messages
+and replies stay out of it.
 Omit the target on a history read to page through past recipients by latest
 message sequence. Each entry identifies the original thread, generation and
 root, with no message text.

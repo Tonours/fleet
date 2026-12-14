@@ -218,6 +218,11 @@ impl Storage {
               (SELECT 1 FROM json_each(?2) WHERE value->>'kind'=kind AND value->>'target'=target)",
               params![thread,json_text(&update.dependencies)?])?;
             for dep in &update.dependencies {
+                let unchanged = c.query_row("SELECT EXISTS(SELECT 1 FROM work_dependencies WHERE thread=? AND kind=? AND target=? AND reason=?)",
+                    params![thread,dep.kind,dep.target,dep.reason], |r| r.get::<_,bool>(0))?;
+                if !unchanged {
+                    journal::journal_in(c,"dependency",Some(thread),&dep.target,&dep.reason)?;
+                }
                 execute(c,"INSERT INTO work_dependencies(thread,kind,target,reason,since) VALUES(?,?,?,?,?)
                     ON CONFLICT(thread,kind,target) DO UPDATE SET reason=excluded.reason,
                     since=CASE WHEN reason=excluded.reason THEN since ELSE excluded.since END",
@@ -269,6 +274,10 @@ fn activity_ends_with_the_session_and_a_finished_target_releases_the_wait() {
     }).unwrap();
     let update:WorkUpdate=serde_json::from_value(serde_json::json!({"phase":"waiting","nextStep":"Run CI","dependencies":[{"kind":"agent","target":"b","reason":"Tests"}],"success":{"reference":"test","revision":"a","label":"A","completed":50}})).unwrap();
     db.replace_work("a", &update, 100).unwrap();
+    db.replace_work("a", &update, 100).unwrap();
+    let events = db.agent_events("a", i64::MAX).unwrap();
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].text, "Tests");
     assert_eq!(
         db.work_activity("a").unwrap().unwrap().dependencies.len(),
         1

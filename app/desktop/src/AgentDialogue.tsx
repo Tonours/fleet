@@ -9,6 +9,7 @@ import {
   exchange,
   operationId,
   type AgentMessage,
+  type AgentEvent,
   type AgentTarget,
   type AgentThread,
 } from './dialogue';
@@ -16,7 +17,7 @@ import {
 export type AgentContact = { target: AgentTarget; name: string; mission: string };
 export type WriteAgent = (mission: Mission, member: Member) => void;
 
-export type AgentPosition = { top: number; oldest?: number; rail: number };
+export type AgentPosition = { top: number; oldest?: number; event?: number; rail: number };
 
 function saved(key: string) {
   try {
@@ -75,8 +76,8 @@ export function AgentArchive({ scope, select }: { scope: Scope; select: (contact
       {error && <p role="status">Liste des échanges indisponible.</p>}
       {threads?.length === 0 && <p>Aucun échange privé.</p>}
       {threads?.map(({ seq, sent, root, thread, generation }) => {
-        const mission = scope.board.desktop.missions.find(
-          (m) => m.root === root && m.members.some((a) => a.id === thread && a.generation === generation),
+        const mission = scope.board.desktop.missions.find((m) =>
+          m.members.some((a) => a.id === thread && a.generation === generation),
         );
         const worker = mission?.members.find((a) => a.id === thread);
         const name = worker?.pane?.agent || worker?.slug || thread;
@@ -124,15 +125,16 @@ export function AgentDialogue({ scope, contact, active, offsets, back, writeAgen
   const [readFailed, failRead] = useState(false);
   const [live, setLive] = useState<boolean>();
   const [more, setMore] = useState(false);
+  const [events, setEvents] = useState<AgentEvent[]>([]);
+  const [earlier, setEarlier] = useState(false);
+  const [eventBefore, olderEvents] = useState<number>();
   const [before, older] = useState<number>();
   const [text, change] = useState(() => saved(draft) ?? '');
   const [pending, remember] = useState(() => saved(receipt));
   const [missing, markMissing] = useState(false);
   const [unsaved, markUnsaved] = useState(false);
-  const mission = board.desktop.missions.find(
-    (m) =>
-      m.root === target.root &&
-      m.members.some((a) => a.id === target.thread && a.generation === target.generation),
+  const mission = board.desktop.missions.find((m) =>
+    m.members.some((a) => a.id === target.thread && a.generation === target.generation),
   );
   const worker = mission?.members.find((a) => a.id === target.thread);
   const locked =
@@ -145,7 +147,7 @@ export function AgentDialogue({ scope, contact, active, offsets, back, writeAgen
     !['working', 'blocked', 'sleeping'].includes(worker.state);
   const restore = useRef(true);
   const marker = useRef<{ node: HTMLElement; top: number } | null>(null);
-  useLayoutEffect(() => {
+  useEffect(() => {
     if (active) input.current?.focus({ preventScroll: true });
   }, [active]);
   useLayoutEffect(() => {
@@ -161,8 +163,17 @@ export function AgentDialogue({ scope, contact, active, offsets, back, writeAgen
     marker.current = null;
   }, [active, live, key, offsets, messages]);
 
+  // Snapshot ticks must not cancel a slow multi-page read over SSH.
+  const reading = useRef(false);
+  const snapshot = useRef(board.desktop);
+  useEffect(() => {
+    if (snapshot.current === board.desktop) return;
+    snapshot.current = board.desktop;
+    if (!reading.current && active && !disabled && !busy) retry((n) => n + 1);
+  }, [board.desktop]);
   useEffect(() => {
     if (!active || disabled || busy) return;
+    reading.current = true;
     let cancelled = false;
     async function read() {
       const items = new Map(messages.map((m) => [m.seq, m]));
@@ -171,22 +182,46 @@ export function AgentDialogue({ scope, contact, active, offsets, back, writeAgen
       const oldest = !messages.length
         ? offsets.get(key)?.oldest
         : (messages.find((m) => m.answered == null)?.seq ?? messages.at(-1)?.seq);
+      const journal = new Map(events.map((e) => [e.seq, e]));
+      const oldestEvent = events[0]?.seq ?? offsets.get(key)?.event;
+      let eventCursor = eventBefore;
+      let previous = earlier;
       let cursor = before;
       let remaining = more;
       let available = false;
       for (;;) {
-        const page = await exchange(scope, 'agent-history', { epoch, target, before: cursor });
+        const page = await exchange(scope, 'agent-history', {
+          epoch,
+          target,
+          before: cursor,
+          eventBefore: eventCursor,
+        });
         if (cancelled) return;
         available = page.live;
         for (const row of page.messages) {
           if (!matches(target, row)) throw new Error();
           items.set(row.seq, row);
         }
+        if (!cursor && page.events) {
+          for (const e of page.events) journal.set(e.seq, e);
+          const firstEvent = page.events[0]?.seq;
+          if (!events.length || !firstEvent || firstEvent <= events[0].seq) previous = !!page.earlier;
+          if (!eventBefore && page.earlier && firstEvent && oldestEvent && firstEvent > oldestEvent) {
+            if (eventCursor && firstEvent >= eventCursor) throw new Error();
+            eventCursor = firstEvent;
+            continue;
+          }
+          eventCursor = undefined;
+        }
         const first = page.messages[0]?.seq;
         if (!messages.length || !first || first <= messages[0].seq) remaining = page.more;
         if (before || !page.more || !first || !oldest || first <= oldest) break;
         if (cursor && first >= cursor) throw new Error();
         cursor = first;
+      }
+      if (pending) {
+        const accepted = Array.from(items.values()).find((row) => row.operation === pending);
+        if (accepted) settle(accepted);
       }
       const node = list.current;
       if (node) {
@@ -197,27 +232,36 @@ export function AgentDialogue({ scope, contact, active, offsets, back, writeAgen
         if (row) marker.current = { node: row, top: row.getBoundingClientRect().top };
       }
       show(Array.from(items.values()).sort((a, b) => a.seq - b.seq));
+      setEvents(Array.from(journal.values()).sort((a, b) => a.seq - b.seq));
+      setEarlier(previous);
+      if (eventBefore) olderEvents(undefined);
       setMore(remaining);
       setLive(available);
       failRead(false);
       if (before) older(undefined);
     }
-    void read().catch(() => {
-      if (!cancelled) {
-        failRead(true);
-        setLive(undefined);
-      }
-    });
+    void read()
+      .catch(() => {
+        if (!cancelled) {
+          failRead(true);
+          setLive(undefined);
+        }
+      })
+      .finally(() => {
+        if (!cancelled) reading.current = false;
+      });
     return () => {
+      reading.current = false;
       cancelled = true;
     };
-  }, [active, disabled, busy, board.desktop, reload, before]);
+  }, [active, disabled, busy, reload, before, eventBefore]);
 
   function rememberPosition() {
     if (!active || restore.current || !list.current) return;
     offsets.set(key, {
       top: list.current.scrollTop,
       oldest: messages[0]?.seq,
+      event: events[0]?.seq,
       rail: rail.current?.scrollTop ?? 0,
     });
   }
@@ -237,6 +281,13 @@ export function AgentDialogue({ scope, contact, active, offsets, back, writeAgen
       markUnsaved(true);
     }
   }
+  function settle(message: AgentMessage) {
+    const operation = message.operation;
+    if (saved(receipt) === operation && message.message === text && saved(draft) === text) edit('');
+    else change(saved(draft) ?? '');
+    forget(operation);
+    warn('');
+  }
   async function send(check: boolean) {
     if (
       !board.desktop.agentSend ||
@@ -245,6 +296,10 @@ export function AgentDialogue({ scope, contact, active, offsets, back, writeAgen
       (check ? !pending : locked || !text.trim() || (!!pending && !missing))
     )
       return;
+    if (!check && new TextEncoder().encode(text).length > 8192) {
+      warn('Message trop long. Limite de 8 Kio.');
+      return;
+    }
     const operation = pending ?? operationId();
     if (!check) {
       try {
@@ -275,8 +330,7 @@ export function AgentDialogue({ scope, contact, active, offsets, back, writeAgen
         return;
       }
       if (!matches(target, message) || message.operation !== operation) throw new Error();
-      if (saved(receipt) === operation && message.message === text && saved(draft) === text) edit('');
-      forget(operation);
+      settle(message);
       show((items) => [...items.filter((m) => m.seq !== message.seq), message].sort((a, b) => a.seq - b.seq));
       offsets.delete(key);
       restore.current = true;
@@ -316,15 +370,15 @@ export function AgentDialogue({ scope, contact, active, offsets, back, writeAgen
         ]
       : [row];
   });
-  for (const entry of board.desktop.feed.events) {
-    if (worker && entry.thread === target.thread)
-      lines.push({
-        key: 'journal' + entry.seq,
-        time: Date.parse(entry.at),
-        body: entry.text,
-        source: 'Activité',
-        status: entry.kind,
-      });
+  for (const entry of events) {
+    const dependency = entry.kind === 'dependency';
+    lines.push({
+      key: 'journal' + entry.seq,
+      time: Date.parse(entry.at),
+      body: dependency ? entry.subject + ' · ' + entry.text : entry.text,
+      source: 'Activité',
+      status: dependency ? 'Attente déclarée' : entry.kind,
+    });
   }
   lines.sort((a, b) => a.time - b.time);
   return (
@@ -402,6 +456,11 @@ export function AgentDialogue({ scope, contact, active, offsets, back, writeAgen
               Messages précédents
             </Button>
           )}
+          {earlier && (
+            <Button variant="outline" onClick={() => olderEvents(events[0]?.seq)}>
+              Activité précédente
+            </Button>
+          )}
           {lines.map((row) => (
             <article key={row.key} className="border-b border-border py-3">
               <strong>{row.source}</strong> · {dateLabel(row.time, board.at)} · {row.status}
@@ -410,6 +469,9 @@ export function AgentDialogue({ scope, contact, active, offsets, back, writeAgen
           ))}
           {!lines.length && live !== undefined && <p>Aucun échange avec cet agent.</p>}
         </div>
+        {messages.some((m) => m.answered != null) && (
+          <p className="text-muted-foreground">Une réponse ne garantit pas que le résultat a été vérifié.</p>
+        )}
         {error && <p role="status">{error}</p>}
         {readFailed && (
           <p role="status">

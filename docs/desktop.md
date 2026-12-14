@@ -239,6 +239,9 @@ Use **Échanges privés** in Flotte to reopen a finished thread.
 The timeline labels activity separately from direct replies. A queue entry
 means Fleet has accepted the message. **Reçu** means the recipient has read
 it. **Répondu** means the recipient has sent a reply to this message.
+A reply alone does not verify a result. Use **Activité précédente** to read
+older events for this worker, including declared waits, as far back as the
+journal retains them. **Messages précédents** loads older private exchanges.
 
 After a lost acknowledgement, check the receipt before retrying. The retry
 uses the original operation. A replacement with the same name does not get

@@ -13,3 +13,4 @@ CREATE TABLE desktop_agent_messages (
     CHECK (answered IS NULL OR received IS NOT NULL)
 );
 CREATE INDEX desktop_agent_history ON desktop_agent_messages(thread,generation,seq);
+CREATE INDEX journal_thread_seq ON journal(thread,seq);

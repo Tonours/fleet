@@ -33,6 +33,8 @@ enum Request {
     AgentHistory {
         epoch: String,
         target: Option<agent::Target>,
+        #[serde(rename = "eventBefore")]
+        event_before: Option<i64>,
         before: Option<i64>,
     },
     AgentMessage {
@@ -318,7 +320,12 @@ fn apply(db: &Storage, req: Request, available: bool) -> CallResult<(Value, Opti
     check(epoch == &db.journal_epoch()?)?;
     let mut launch = None;
     let value = match req {
-        Request::AgentHistory { target, before, .. } => agent::history(db, target, before)?,
+        Request::AgentHistory {
+            target,
+            before,
+            event_before,
+            ..
+        } => agent::history(db, target, before, event_before)?,
         Request::AgentMessage {
             target,
             operation,

@@ -17,6 +17,11 @@ pub(super) struct Target {
     pub root: String,
 }
 
+// A coordinator ending changes the board grouping, not the work's parent.
+pub(in crate::daemon) fn private_root(row: &ThreadRecord) -> &str {
+    row.parent.as_deref().unwrap_or(&row.id)
+}
+
 fn current(db: &Storage, to: &Target) -> CallResult<()> {
     let row = db
         .thread(&to.thread)?
@@ -26,11 +31,17 @@ fn current(db: &Storage, to: &Target) -> CallResult<()> {
             row.state,
             ThreadState::Working | ThreadState::Sleeping | ThreadState::Blocked
         ) && generation(&row) == to.generation
-            && super::super::desktop::mission(db, &row.id)?["root"] == to.root,
+            && private_root(&row) == to.root,
     )
 }
 
-pub(super) fn history(db: &Storage, to: Option<Target>, before: Option<i64>) -> CallResult<Value> {
+pub(super) fn history(
+    db: &Storage,
+    to: Option<Target>,
+    before: Option<i64>,
+    event_before: Option<i64>,
+) -> CallResult<Value> {
+    check(event_before.is_none_or(|s| s > 0))?;
     check(before.is_none_or(|s| s > 0))?;
     let before = before.unwrap_or(i64::MAX);
     let Some(to) = to else {
@@ -43,12 +54,30 @@ pub(super) fn history(db: &Storage, to: Option<Target>, before: Option<i64>) -> 
     let more = messages.len() > 20;
     messages.truncate(20);
     messages.reverse();
+    // A pruned worker can still have messages and retained journal entries.
+    let same_work = match db.thread(&to.thread)? {
+        Some(row) => generation(&row) == to.generation && private_root(&row) == to.root,
+        None => !messages.is_empty(),
+    };
+    let mut events = if same_work && before == i64::MAX {
+        db.agent_events(&to.thread, event_before.unwrap_or(i64::MAX))?
+    } else {
+        vec![]
+    };
+    let earlier = events.len() > 40;
+    events.truncate(40);
+    let events=events.iter().rev().map(|e|{
+        use crate::board::render::clean;
+        json!({"seq":e.seq,"at":e.at,"kind":e.kind,"text":clean(&e.text),"subject":clean(&e.subject)})
+    }).collect::<Vec<_>>();
     let live = match current(db, &to) {
         Ok(()) => true,
         Err(CallError::Range(_)) => false,
         Err(e) => return Err(e),
     };
-    Ok(json!({"version":1,"messages":messages,"more":more,"live":live}))
+    Ok(
+        json!({"version":1,"events":events,"earlier":earlier,"messages":messages,"more":more,"live":live}),
+    )
 }
 
 pub(super) fn send(
@@ -139,9 +168,22 @@ fn replay_queues_one_reference_and_keeps_history_when_the_work_ends() {
     raw.execute("UPDATE threads SET state='resolved' WHERE id='t'", [])
         .unwrap();
     assert!(request("another").is_err());
-    let page = history(&db, Some(target()), None).unwrap();
+    for n in 1..=42 {
+        raw.execute("INSERT INTO journal(at,kind,thread,subject,text) VALUES ('2026','dependency','t','Tests',?)",[n.to_string()]).unwrap();
+    }
+    let page = history(&db, Some(target()), None, None).unwrap();
+    assert_eq!(page["earlier"], true);
+    assert_eq!(page["events"][0]["text"], "3");
+    let older = history(&db, Some(target()), None, page["events"][0]["seq"].as_i64()).unwrap();
+    assert!(
+        older["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|e| e["text"] == "2")
+    );
     assert_eq!(page["live"], false);
-    let index = history(&db, None, None).unwrap();
+    let index = history(&db, None, None, None).unwrap();
     assert_eq!(index["threads"][0]["thread"], "t");
     assert!(!index.to_string().contains("Private body"));
     assert_eq!(page["messages"][0]["message"], "Private body");

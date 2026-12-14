@@ -98,15 +98,31 @@ export function Workspace(props: Props) {
   }, [readable]);
   const [contact, selectContact] = useState<AgentContact>();
   const agentOffsets = useRef(new Map<string, AgentPosition>());
+  const fleetList = useRef<Position | undefined>(undefined);
+  function openAgent(next: AgentContact) {
+    if (!contact)
+      fleetList.current =
+        space === 'fleet' && main.current
+          ? remember(
+              main.current,
+              document.activeElement instanceof HTMLElement ? document.activeElement : undefined,
+            )
+          : positions.current.fleet;
+    selectContact(next);
+    go('fleet');
+  }
   const writeAgent: WriteAgent | undefined = d.agentDialogue
     ? (mission, member) => {
         if (!mission.root || !member.generation) return;
-        selectContact({
-          target: { root: mission.root, thread: member.id, generation: member.generation },
+        openAgent({
+          target: {
+            root: member.privateRoot ?? mission.root,
+            thread: member.id,
+            generation: member.generation,
+          },
           name: member.pane?.agent || member.slug,
           mission: mission.name,
         });
-        go('fleet');
       }
     : undefined;
   const [cleaned, clear] = useState(0);
@@ -189,7 +205,7 @@ export function Workspace(props: Props) {
   useLayoutEffect(() => {
     if (move.current && main.current) restore(main.current, positions.current[space]);
     move.current = false;
-  }, [space, main]);
+  }, [space, main, contact]);
 
   useLayoutEffect(() => {
     if (!goal || !main.current) return;
@@ -523,25 +539,30 @@ export function Workspace(props: Props) {
           </>
         )}
       </section>
-      <section hidden={space !== 'fleet'} aria-label="Flotte">
-        {contact && writeAgent ? (
+      {contact && writeAgent && (
+        <section hidden={space !== 'fleet'} aria-label="Flotte">
           <AgentDialogue
             key={JSON.stringify([contact.target, cleaned])}
             contact={contact}
             scope={props}
             active={space === 'fleet'}
             offsets={agentOffsets.current}
-            back={() => selectContact(undefined)}
+            back={() => {
+              positions.current.fleet = fleetList.current;
+              move.current = true;
+              selectContact(undefined);
+            }}
             writeAgent={writeAgent}
           />
-        ) : (
-          <Fleet
-            board={board}
-            discuss={discuss}
-            writeAgent={writeAgent}
-            archive={writeAgent && <AgentArchive scope={props} select={selectContact} />}
-          />
-        )}
+        </section>
+      )}
+      <section hidden={space !== 'fleet' || (!!contact && !!writeAgent)} aria-label={contact && writeAgent ? undefined : "Flotte"}>
+        <Fleet
+          board={board}
+          discuss={discuss}
+          writeAgent={writeAgent}
+          archive={writeAgent && <AgentArchive scope={props} select={openAgent} />}
+        />
       </section>
       <section hidden={space !== 'personal'} aria-label="Mes PR">
         <Personal

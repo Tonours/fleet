@@ -41,6 +41,23 @@ pub(crate) struct AgentThread {
 }
 
 impl Storage {
+    pub(crate) fn agent_events(
+        &self,
+        thread: &str,
+        before: i64,
+    ) -> Result<Vec<JournalEvent>, StorageError> {
+        self.with("read work journal", |c| {
+            query_all(
+                c,
+                "SELECT j.seq,j.at,j.kind,j.thread,j.subject,j.text,t.slug,t.project
+                FROM journal j LEFT JOIN threads t ON t.id=j.thread
+                WHERE j.thread=? AND j.seq<? ORDER BY j.seq DESC LIMIT 41",
+                params![thread, before],
+                journal::event_row,
+            )
+        })
+    }
+
     pub(crate) fn agent_threads(&self, before: i64) -> Result<Vec<AgentThread>, StorageError> {
         self.with("list private exchanges", |c| {
             query_all(c, "SELECT seq, thread, generation, mission, sent FROM desktop_agent_messages

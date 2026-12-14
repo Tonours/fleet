@@ -1310,7 +1310,7 @@ impl Asks {
             let turn = db.agent_message(&input.operation)?.ok_or_else(refused)?;
             if thread.id != turn.thread
                 || super::conversation::agent::generation(&thread) != turn.generation
-                || super::desktop::mission(db, &thread.id)?["root"] != turn.mission
+                || super::conversation::agent::private_root(&thread) != turn.mission
             {
                 return Err(refused());
             }

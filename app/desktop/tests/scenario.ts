@@ -240,6 +240,7 @@ export function dialogue(now = Date.now()) {
   const proofs = proofPeer();
   const turns: Turn[] = [];
   const direct: AgentMessage[] = [];
+  const activity: (import('../src/dialogue').AgentEvent & {thread:string})[]=[];
   const advice = new Map<string, API['advice'][1]>();
   const archive: API['read'][1]['archive'] = [];
   const reads = new Map<string, number>([['feed', 1153]]);
@@ -249,14 +250,15 @@ export function dialogue(now = Date.now()) {
   function handle(q: PrivateRequest) {
     if (state.refuse) return 'refused';
     if (q['agent-history']) {
-      const { target, before } = q['agent-history'];
+      const { target, before, eventBefore } = q['agent-history'];
       if (!target) {
         const byThread = new Map(direct.map(({thread,generation,mission:root,seq,sent})=>[JSON.stringify([thread,generation,root]),{thread,generation,root,seq,sent}]));
         const threads = Array.from(byThread.values()).filter(row=>!before||row.seq<before).sort((a,b)=>b.seq-a.seq);
         return { version:1, threads: threads.slice(0,20), messages:[], more:threads.length>20, live:false };
       }
       const messages = direct.filter(m => m.mission === target.root && m.thread === target.thread && m.generation === target.generation && (!before || m.seq < before));
-      return {version:1, live:true, messages:messages.slice(-20), more:messages.length > 20};
+      const events=activity.filter(e=>e.thread===target.thread&&(!eventBefore||e.seq<eventBefore));
+      return {version:1,live:true,events: events.slice(-40),earlier:events.length>40,messages:messages.slice(-20), more:messages.length > 20};
     }
     if (q['agent-message']) {
       const { target, operation, message } = q['agent-message'];
@@ -380,7 +382,7 @@ export function dialogue(now = Date.now()) {
     }
     return { version: 1, turn: turn ?? null };
   }
-  return { handle, decisions, planning, proofs, state, turns, reads, archive, watches, direct };
+  return { handle, decisions, planning, proofs, state, turns, reads, archive, watches, direct, activity };
 }
 
 import type { Detail, Receipt, Prompt } from '../src/decisions';

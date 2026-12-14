@@ -36,7 +36,20 @@ pub struct AgentThread {
 }
 
 #[derive(Debug, Serialize, Deserialize)]
+pub struct AgentEvent {
+    seq: u64,
+    at: String,
+    kind: String,
+    subject: String,
+    text: String,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
 pub struct AgentHistory {
+    #[serde(default)]
+    events: Vec<AgentEvent>,
+    #[serde(default)]
+    earlier: bool,
     #[serde(default)]
     threads: Vec<AgentThread>,
     messages: Vec<AgentMessage>,
@@ -66,6 +79,8 @@ pub enum Request {
     AgentHistory {
         epoch: String,
         target: Option<AgentTarget>,
+        #[serde(rename = "eventBefore")]
+        event_before: Option<u64>,
         before: Option<u64>,
     },
     #[serde(rename = "agent-message")]

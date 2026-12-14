@@ -2581,11 +2581,42 @@ fn private_agent_inbox_tracks_the_work_and_records_one_explicit_reply() {
     }
     assert!(inbox("sw1", &answer).is_err());
     assert_eq!(inbox("sw1", &read).unwrap()["message"], "Private body");
+    unit.storage
+        .begin_session(
+            "rotated",
+            unit.storage.session("sw1").unwrap().unwrap().run_id,
+            "claude",
+            Some(&PaneFields {
+                agent_name: "w1".into(),
+                cwd: "/w/p1/threads/w1".into(),
+                thread: Some("w1".into()),
+            }),
+            None,
+            None,
+            None,
+        )
+        .unwrap();
+    unit.storage
+        .set_thread_state(
+            "w1",
+            ThreadState::Working,
+            &ThreadFields {
+                session_id: Some("rotated".into()),
+                error: None,
+            },
+        )
+        .unwrap();
+    assert!(inbox("sw1", &read).is_err());
+    assert!(inbox("sw1", &answer).is_err());
+    assert_eq!(inbox("rotated", &read).unwrap()["message"], "Private body");
+    raw.execute("UPDATE threads SET state='resolved' WHERE id='t1'", [])
+        .unwrap();
+    assert_eq!(inbox("rotated", &read).unwrap()["message"], "Private body");
     for _ in 0..2 {
-        assert_eq!(inbox("sw1", &answer).unwrap()["answered"], true);
+        assert_eq!(inbox("rotated", &answer).unwrap()["answered"], true);
     }
-    assert!(inbox("sw1", &json!({"operation":"op","reply":"changed"})).is_err());
-    assert_eq!(inbox("sw1", &read).unwrap()["reply"], "Private reply");
+    assert!(inbox("rotated", &json!({"operation":"op","reply":"changed"})).is_err());
+    assert_eq!(inbox("rotated", &read).unwrap()["reply"], "Private reply");
     let public = context(unit, &Caller::Owner, json!({})).unwrap();
     let journal = fleet::daemon::desktop::feed(&unit.storage, Some(&json!({}))).unwrap();
     let denied = inbox("s1", &read).unwrap_err();
@@ -2601,5 +2632,5 @@ fn private_agent_inbox_tracks_the_work_and_records_one_explicit_reply() {
         [],
     )
     .unwrap();
-    assert!(inbox("sw1", &read).is_err());
+    assert!(inbox("rotated", &read).is_err());
 }

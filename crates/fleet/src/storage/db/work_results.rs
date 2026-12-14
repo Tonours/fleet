@@ -44,48 +44,41 @@ impl Storage {
         thread: &str,
         now: i64,
     ) -> Result<Option<WorkResult>, StorageError> {
-        self.work_result(thread, now, false)
+        Ok(self.work_results(&[thread], now, false)?.remove(thread))
     }
 
+    #[cfg(test)]
     pub(crate) fn latest_family_result(
         &self,
         root: &str,
         now: i64,
     ) -> Result<Option<WorkResult>, StorageError> {
-        self.work_result(root, now, true)
+        Ok(self.work_results(&[root], now, true)?.remove(root))
     }
 
-    fn work_result(
+    pub(crate) fn work_results(
         &self,
-        thread: &str,
+        ids: &[&str],
         now: i64,
         family: bool,
-    ) -> Result<Option<WorkResult>, StorageError> {
-        self.with("read last verified result", |c| {
-            let sql=if family {
-                "SELECT source,reference,revision,label,completed,observed FROM work_results
-              WHERE thread IN (SELECT ?1 UNION ALL SELECT id FROM threads WHERE parent=?1
-                AND (state IN ('resolved','failed') OR EXISTS (
-                  SELECT 1 FROM threads coordinator WHERE coordinator.id=?1
+    ) -> Result<BTreeMap<String, WorkResult>, StorageError> {
+        self.with("read last verified results",|c|{
+            let sql = if family {
+                "SELECT k.value,w.* FROM json_each(?1) k JOIN work_results w ON w.rowid=(
+                 SELECT rowid FROM work_results WHERE thread IN (SELECT k.value UNION ALL
+                  SELECT id FROM threads WHERE parent=k.value AND (state IN ('resolved','failed') OR EXISTS (
+                  SELECT 1 FROM threads coordinator WHERE coordinator.id=k.value
                   AND coordinator.state NOT IN ('resolved','failed'))))
-              AND observed<=?2 ORDER BY coalesce(completed,observed) DESC, rowid DESC LIMIT 1"
-            }else{
-                "SELECT source,reference,revision,label,completed,observed FROM work_results
-                 WHERE thread=?1 AND observed<=?2 ORDER BY coalesce(completed,observed) DESC,rowid DESC LIMIT 1"
+                 AND observed<=?2 ORDER BY coalesce(completed,observed) DESC,rowid DESC LIMIT 1)"
+            } else {
+                "SELECT k.value,w.* FROM json_each(?1) k JOIN work_results w ON w.rowid=(
+                 SELECT rowid FROM work_results WHERE thread=k.value AND observed<=?2
+                 ORDER BY coalesce(completed,observed) DESC,rowid DESC LIMIT 1)"
             };
-            query_one(c,sql,
-                params![thread, now],
-                |r| {
-                    Ok(WorkResult {
-                        source: r.get(0)?,
-                        reference: r.get(1)?,
-                        revision: r.get(2)?,
-                        label: r.get(3)?,
-                        completed: r.get(4)?,
-                        observed: r.get(5)?,
-                    })
-                },
-            )
+            Ok(query_all(c,sql,params![json_text(ids)?,now],|r|Ok((r.get(0)?,WorkResult{
+              source:r.get("source")?,reference:r.get("reference")?,revision:r.get("revision")?,
+              label:r.get("label")?,completed:r.get("completed")?,observed:r.get("observed")?,
+            })))?.into_iter().collect())
         })
     }
 }
@@ -222,7 +215,7 @@ impl Storage {
               (SELECT 1 FROM json_each(?2) WHERE value->>'kind'=kind AND value->>'target'=target)",
               params![thread,json_text(&update.dependencies)?])?;
             for dep in &update.dependencies {
-                let unchanged = c.prepare_cached("SELECT EXISTS(SELECT 1 FROM work_dependencies WHERE thread=? AND kind=? AND target=? AND reason=?)")?.query_row(
+                let unchanged = c.query_row("SELECT EXISTS(SELECT 1 FROM work_dependencies WHERE thread=? AND kind=? AND target=? AND reason=?)",
                     params![thread,dep.kind,dep.target,dep.reason], |r| r.get::<_,bool>(0))?;
                 if !unchanged {
                     journal::journal_in(c,"dependency",Some(thread),&dep.target,&dep.reason)?;
@@ -241,23 +234,30 @@ impl Storage {
     }
 
     pub(crate) fn work_activity(&self, thread: &str) -> Result<Option<WorkActivity>, StorageError> {
+        Ok(self.work_activities(&[thread])?.remove(thread))
+    }
+
+    pub(crate) fn work_activities(
+        &self,
+        ids: &[&str],
+    ) -> Result<BTreeMap<String, WorkActivity>, StorageError> {
         self.with("read declared activity", |c|{
-            let mut work=query_one(c,"SELECT phase,next_step,correction,observed FROM work_activity w
+            let ids=json_text(ids)?;
+            let mut work:BTreeMap<String,WorkActivity>=query_all(c,"SELECT phase,next_step,correction,observed,w.thread FROM work_activity w
               JOIN threads t ON t.id=w.thread AND t.session_id IS w.session
-              WHERE w.thread=? AND t.state NOT IN ('failed','resolved')
+              WHERE w.thread IN (SELECT value FROM json_each(?)) AND t.state NOT IN ('failed','resolved')
               AND (t.state='sleeping' OR NOT EXISTS (SELECT 1 FROM sessions WHERE id=w.session AND ended_at IS NOT NULL))",
-                [thread],|r|Ok(WorkActivity{phase:r.get(0)?,next_step:r.get(1)?,correction:r.get(2)?,observed:r.get(3)?,dependencies:vec![]}))?;
-            if let Some(status)=&mut work {
-                status.dependencies=query_all(c,"SELECT CASE WHEN d.kind='owner' AND q.escalated_at IS NULL THEN 'internal' ELSE d.kind END,
-                  d.target,d.reason,d.since,coalesce(t.state='failed',0)
+                [&ids],|r|Ok((r.get(4)?,WorkActivity{phase:r.get(0)?,next_step:r.get(1)?,correction:r.get(2)?,observed:r.get(3)?,dependencies:vec![]})))?.into_iter().collect();
+            for (id,dep) in query_all(c,"SELECT CASE WHEN d.kind='owner' AND q.escalated_at IS NULL THEN 'internal' ELSE d.kind END,
+                  d.target,d.reason,d.since,coalesce(t.state='failed',0),d.thread
                   FROM work_dependencies d LEFT JOIN threads t ON d.kind='agent' AND t.id=d.target
-                  LEFT JOIN questions q ON d.kind='owner' AND q.id=d.target AND q.from_thread=d.thread WHERE d.thread=?
+                  LEFT JOIN questions q ON d.kind='owner' AND q.id=d.target AND q.from_thread=d.thread WHERE d.thread IN (SELECT value FROM json_each(?))
                   AND (d.kind!='agent' OR t.state!='resolved')
                   AND (d.kind!='owner' OR q.status='open')
                   ORDER BY d.since,d.kind,d.target",
-                    [thread],|r|Ok(Dependency{kind:r.get(0)?,target:r.get(1)?,reason:r.get(2)?,since:r.get(3)?,failed:r.get(4)?}))?;
+                    [&ids],|r|Ok((r.get::<_,String>(5)?,Dependency{kind:r.get(0)?,target:r.get(1)?,reason:r.get(2)?,since:r.get(3)?,failed:r.get(4)?})))? { if let Some(status)=work.get_mut(&id){status.dependencies.push(dep);}
             }
-            Ok(work.filter(|w| w.phase != "waiting" || !w.dependencies.is_empty()))
+            work.retain(|_,w| w.phase != "waiting" || !w.dependencies.is_empty()); Ok(work)
         })
     }
 }

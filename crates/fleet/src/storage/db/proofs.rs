@@ -214,6 +214,17 @@ impl Storage {
         })
     }
 
+    // data_version changes on commits from other connections, total_changes
+    // covers writes on this one. Neither requires reading the PNG payload.
+    pub(crate) fn proof_generation(&self) -> Result<(i64, u64), StorageError> {
+        self.with("read proof generation", |c| {
+            Ok((
+                c.query_row("PRAGMA data_version", [], |row| row.get(0))?,
+                c.total_changes(),
+            ))
+        })
+    }
+
     pub(crate) fn proof_file(
         &self,
         id: i64,

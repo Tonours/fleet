@@ -2,6 +2,14 @@ use super::*;
 use base64::prelude::*;
 use sha2::{Digest, Sha256};
 
+pub(super) struct Verified {
+    proof: i64,
+    side: String,
+    digest: String,
+    generation: (i64, u64),
+    data: Vec<u8>,
+}
+
 pub(super) fn checksum(bytes: &[u8]) -> String {
     Sha256::digest(bytes)
         .iter()
@@ -123,21 +131,41 @@ impl Proofs {
             .ok_or_else(invalid)?;
         let side = r.side.as_deref().ok_or_else(invalid)?;
         let digest = r.digest.as_deref().ok_or_else(invalid)?;
-        let Some(data) = self.db.proof_file(p.id, side, digest)? else {
-            return Ok(state("absent"));
+        let generation = self.db.proof_generation()?;
+        let mut files = self.files.borrow_mut();
+        let hit = files.iter().position(|f| {
+            f.proof == p.id && f.side == side && f.digest == digest && f.generation == generation
+        });
+        let cached = hit.and_then(|i| files.remove(i));
+        let verified = cached.is_some();
+        let data = match cached {
+            Some(file) => file.data,
+            None => match self.db.proof_file(p.id, side, digest)? {
+                Some(data) => data,
+                None => return Ok(state("absent")),
+            },
         };
         let offset = r
             .offset
             .filter(|n| *n < data.len() && n.is_multiple_of(CHUNK))
             .ok_or_else(invalid)?;
-        if checksum(&data) != digest {
+        if !verified && checksum(&data) != digest {
             return Ok(state("corrupt"));
         }
         let end = (offset + CHUNK).min(data.len());
-        Ok(
-            json!({"version":1,"state":"ok","proof":p.id,"side":side,"offset":offset,"bytes":data.len(),
-            "digest":digest,"chunk":BASE64_STANDARD.encode(&data[offset..end])}),
-        )
+        let reply = json!({"version":1,"state":"ok","proof":p.id,"side":side,"offset":offset,"bytes":data.len(),
+            "digest":digest,"chunk":BASE64_STANDARD.encode(&data[offset..end])});
+        if data.len() <= 300 * 1024 {
+            files.push_front(Verified {
+                proof: p.id,
+                side: side.into(),
+                digest: digest.into(),
+                generation,
+                data,
+            });
+            files.truncate(8);
+        }
+        Ok(reply)
     }
 }
 

@@ -236,6 +236,8 @@ Two known gaps: a daemon down while you work leaves the stored time stale, so th
 
 Agent schedules, registered Mac routines and the weekday PR recap are listed in the `scheduledTasks` of `fleet topo --json`, with the next slot and the latest execution (`lastAt`, `lastState`). Older executions are not in the snapshot: `fleet schedule show <id>` returns the 20 most recent of each in `history.runs` and `history.skips`, with `history.partial` true when records were left out or unreadable. There, generated and delivered recap reports are distinct states and skipped Mac starts are listed apart.
 
+The board and context refresh routine data every five seconds. An edit may take one refresh to appear there. Schedule detail reads the source immediately.
+
 From a shell, `fleet schedule show <id>` returns one task's detail and its recorded executions. The id is in `scheduledTasks`, for example `agent:chief:morning`, `routine:backup` or `recap:prs`. `fleet schedule list <after-routine-name>` browses the Mac routines beyond the first 50. `fleet schedule edit <id> --revision=<sha256> --changes=<json>` changes a registered Mac routine's local times and description ([CLI](cli.md)).
 
 See [Threads and discussions](threads.md) for what each state and fact of a topic means, and [Agents](agents.md#proposals-and-effects) for what happens once you approve.

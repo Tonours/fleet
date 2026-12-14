@@ -59,7 +59,13 @@ impl std::error::Error for NativeError {}
 pub type ProcessSnapshot = HashMap<i32, ProcessInfo>;
 pub type SnapshotReader = fn() -> Result<ProcessSnapshot, NativeError>;
 
+pub type ParentReader = fn() -> Result<std::collections::HashSet<i32>, NativeError>;
+
 pub trait ProcessTable {
+    fn parent_pids(&self) -> Option<ParentReader> {
+        None
+    }
+
     fn process_info(&self, pid: i32) -> Option<ProcessInfo>;
     /// Birth identity, including an owned child that exited but is not reaped.
     fn process_started_at_ms(&self, pid: i32) -> Option<f64> {
@@ -95,6 +101,11 @@ pub fn load_native() -> LibcNative {
 }
 
 impl ProcessTable for LibcNative {
+    #[cfg(target_os = "macos")]
+    fn parent_pids(&self) -> Option<ParentReader> {
+        Some(macos::parent_pids)
+    }
+
     fn process_info(&self, pid: i32) -> Option<ProcessInfo> {
         process_info(pid)
     }

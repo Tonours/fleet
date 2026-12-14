@@ -332,6 +332,8 @@ Applies a configuration change, after checking it. See [Configuration](configura
 
 Without a name, prints the mode the daemon runs (`null` = the base config), `pending` when the mode file names another one (no launchd agent), the `modes` of `fleet.toml` as it is now, `modeError` when the named mode could not load at boot, `stale`, the count of open pane sessions that move at their next wake or rotation, and `moves`, per other mode the count of open sessions a switch to it would move, read from `fleet.toml` as it is now. With a name, owner's terminal only: checks the config and homes under that mode, writes it to `<data dir>/mode` and restarts the daemon (`{"mode":"perso","status":"restarting"}`). The mode the daemon already runs, with no hold, answers `unchanged` and restarts nothing. It is refused while one-shot sessions run, since the restart stops them; `--force` skips that guard. Without the launchd agent it answers `restart-pending`: the mode applies at the next start, and one-shots keep running until that restart stops them. See [Configuration](configuration.md#modes).
 
+The board and `fleet mode` cache successful mode loads for up to 60 seconds. Editing `fleet.toml` invalidates the cache on the next read. Changes to external home directories or executables can take up to 60 seconds to affect the displayed move counts. A mode switch checks the configuration again before applying it.
+
 ### fleet jump [\<session-id\>]
 
 Focuses a pane in herdr. Without an argument: the pane of the oldest open question asked from a pane, else the first pane herdr reports `blocked`. With an id: that open pane session. A pane herdr no longer has is skipped.

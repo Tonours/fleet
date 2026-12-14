@@ -135,17 +135,17 @@ fn issue_view(service: &Linear, m: &Mission, before: Option<i64>) -> CallResult<
             })
         }
     }
+    let ids: Vec<_> = links.iter().take(100).map(|l| l.thread.as_str()).collect();
+    let threads = db.threads_by_id(&ids)?;
+    let questions = db.open_questions_by_thread(&ids)?;
+    let groups = db.memberships(&questions.values().map(String::as_str).collect::<Vec<_>>())?;
     for link in links.iter().take(100) {
-        let th = db.thread(&link.thread)?;
-        let decision = if let Some(q) = db.open_thread_question(&link.thread)? {
-            Some(db.membership(&q)?.filter(|g| g.active).map_or(q, |g| g.id))
-        } else {
-            None
-        };
-        let state = th.as_ref().map(|r| r.state);
-        activity.push(
-            json!({"thread":link.thread,"role":link.role,"state":state,"decision":decision,"label":th.as_ref().map(|t|&t.slug),"pr":th.and_then(|r|r.pr)}),
-        );
+        let th = threads.get(&link.thread);
+        let decision = questions
+            .get(&link.thread)
+            .map(|q| groups.get(q).filter(|g| g.active).map_or(q, |g| &g.id));
+        activity.push(json!({"thread":link.thread,"role":link.role,"state":th.map(|t|t.state),"decision":decision,
+            "label":th.map(|t|&t.slug),"pr":th.and_then(|t|t.pr.as_ref())}));
     }
     let waiting = db
         .queue_waiting()?
@@ -220,8 +220,12 @@ impl Linear {
             match r.action.as_str() {
                 "list" => {
                     let mut entries = Vec::new();
-                    for m in db.missions()? {
-                        let t = db.ticket(&m.id)?;
+                    let missions = db.missions()?;
+                    let tickets = db.tickets_by_id(
+                        &missions.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(),
+                    )?;
+                    for m in missions {
+                        let t = tickets.get(&m.id);
                         let title = m
                             .observed_title
                             .as_ref()

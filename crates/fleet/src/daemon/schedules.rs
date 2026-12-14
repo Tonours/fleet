@@ -122,6 +122,7 @@ impl Definition<'_> {
         timezone: &str,
         now: i64,
         detail: bool,
+        routine_history: Option<History>,
         paused: bool,
     ) -> CallResult<(Value, History)> {
         let limit = if detail { HISTORY_LIMIT + 1 } else { 1 };
@@ -157,7 +158,7 @@ impl Definition<'_> {
                     History::newest(runs),
                 )
             }
-            Self::Routine(row, dir) => {
+            Self::Routine(row, _) => {
                 let cadence = row
                     .slots
                     .iter()
@@ -167,11 +168,8 @@ impl Definition<'_> {
                     })
                     .collect::<Vec<_>>()
                     .join(", ");
-                let history = if detail {
-                    history::read(dir, row)
-                } else {
-                    History::newest(history::latest(row).into_iter().collect())
-                };
+                let history = routine_history
+                    .unwrap_or_else(|| History::newest(history::latest(row).into_iter().collect()));
                 (
                     json!({"source":"routine","name":row.name,"owner":row.source,"label":row.label,"cadence":cadence,
                     "slots":row.slots,"timezone":row.timezone,"description":row.description,"next":row.next,
@@ -260,13 +258,13 @@ pub fn list(
     definitions(fleet, recap_at, routines)
         .into_iter()
         .map(|task| {
-            task.describe(storage, &fleet.timezone, now, false, paused)
+            task.describe(storage, &fleet.timezone, now, false, None, paused)
                 .map(|(row, _)| row)
         })
         .collect()
 }
 
-pub(super) fn page(
+pub(super) async fn page(
     deps: &BoardDeps,
     dir: Option<&str>,
     params: Option<&Value>,
@@ -283,20 +281,31 @@ pub(super) fn page(
     }
     let dir = dir.ok_or_else(|| CallError::range("The routine source is unavailable."))?;
     let now = deps.now.as_ref().map_or_else(now_ms, |now| now());
-    let reading = Reading {
-        dir,
-        timezone: &deps.fleet.timezone,
-        launch_agents: &launch_agents_dir(),
-        births: &kernel_birth,
-    };
-    match read_page(&reading, &[], now, &after) {
+    let root = dir.to_owned();
+    let timezone = deps.fleet.timezone.clone();
+    let page = tokio::task::spawn_blocking(move || {
+        read_page(
+            &Reading {
+                dir: &root,
+                timezone: &timezone,
+                launch_agents: &launch_agents_dir(),
+                births: &kernel_birth,
+            },
+            &[],
+            now,
+            &after,
+        )
+    })
+    .await
+    .map_err(|e| CallError::other(e.to_string()))?;
+    match page {
         Routines::Reading { rows, more, .. } => {
             let cursor = rows.iter().map(|r| r.name.as_str()).max();
             let tasks = rows
                 .iter()
                 .map(|row| {
                     Definition::Routine(row, Path::new(dir))
-                        .describe(&deps.storage, &deps.fleet.timezone, now, false, false)
+                        .describe(&deps.storage, &deps.fleet.timezone, now, false, None, false)
                         .map(|(task, _)| task)
                 })
                 .collect::<CallResult<Vec<_>>>()?;
@@ -306,7 +315,12 @@ pub(super) fn page(
     }
 }
 
-fn selected_routine(dir: &str, timezone: &str, id: &str) -> CallResult<RoutineRow> {
+fn selected_routine(
+    dir: &str,
+    timezone: &str,
+    id: &str,
+    previous: &[RoutineRow],
+) -> CallResult<RoutineRow> {
     use crate::sources::routines::{Reading, kernel_birth, launch_agents_dir, selected};
     let name = id
         .strip_prefix("routine:")
@@ -319,6 +333,7 @@ fn selected_routine(dir: &str, timezone: &str, id: &str) -> CallResult<RoutineRo
             births: &kernel_birth,
         },
         name,
+        previous,
         now_ms(),
     )
     .map_err(CallError::range)
@@ -332,7 +347,7 @@ pub(super) fn producer_for(
 ) -> CallResult<producer::Producer> {
     let dir =
         dir.ok_or_else(|| producer::failure("unsupported", "Configure the routine source first."))?;
-    let row = selected_routine(dir, timezone, id)?;
+    let row = selected_routine(dir, timezone, id, &[])?;
     producer::Producer::registered(
         home,
         Path::new(dir),
@@ -342,7 +357,15 @@ pub(super) fn producer_for(
     )
 }
 
-pub fn show(deps: &BoardDeps, params: Option<&Value>) -> CallResult<Value> {
+pub async fn show(deps: &BoardDeps, params: Option<&Value>) -> CallResult<Value> {
+    show_with_previous(deps, params, Default::default()).await
+}
+
+pub(super) async fn show_with_previous(
+    deps: &BoardDeps,
+    params: Option<&Value>,
+    last: std::sync::Arc<Vec<RoutineRow>>,
+) -> CallResult<Value> {
     let params = record(params)?;
     let id = text(&params, "id")?;
     if params.len() != 1 {
@@ -353,28 +376,72 @@ pub fn show(deps: &BoardDeps, params: Option<&Value>) -> CallResult<Value> {
     } else {
         None
     };
-    if let Some(Routines::Failed { error, .. }) = &routines {
-        return Err(CallError::other(error));
-    }
     let extra;
-    let mut definitions = definitions(&deps.fleet, &deps.recap_at, routines.as_ref());
-    if let Some(Routines::Reading { dir, more, .. }) = &routines
-        && *more > 0
-        && !definitions.iter().any(|d| d.id() == id)
-    {
-        extra = selected_routine(dir, &deps.fleet.timezone, &id)?;
-        definitions.push(Definition::Routine(&extra, Path::new(dir)));
+    let mut definitions = definitions(&deps.fleet, &deps.recap_at, None);
+    let source_dir;
+    if let Some(routines) = routines {
+        let (dir, previous) = match routines {
+            Routines::Reading { dir, rows, .. } => (dir, rows),
+            Routines::Failed { dir, .. } => (dir, last.as_ref().clone()),
+        };
+        let root = dir.clone();
+        let timezone = deps.fleet.timezone.clone();
+        let key = id.clone();
+        extra = tokio::task::spawn_blocking(move || {
+            use crate::sources::routines::{
+                Reading, kernel_birth, launch_agents_dir, read_routines,
+            };
+            let reading = Reading {
+                dir: &root,
+                timezone: &timezone,
+                launch_agents: &launch_agents_dir(),
+                births: &kernel_birth,
+            };
+            match read_routines(&reading, &previous, now_ms()) {
+                Routines::Failed { error, .. } => Err(CallError::other(error)),
+                Routines::Reading { rows, more, .. } => {
+                    if let Some(row) = rows
+                        .into_iter()
+                        .find(|r| Some(r.name.as_str()) == key.strip_prefix("routine:"))
+                    {
+                        Ok(row)
+                    } else if more > 0 {
+                        selected_routine(&root, &timezone, &key, &previous)
+                    } else {
+                        Err(CallError::range(
+                            "schedule is no longer configured or visible",
+                        ))
+                    }
+                }
+            }
+        })
+        .await
+        .map_err(|e| CallError::other(e.to_string()))??;
+        source_dir = dir;
+        definitions.push(Definition::Routine(&extra, Path::new(&source_dir)));
     }
     let definition = definitions
         .into_iter()
         .find(|d| d.id() == id)
         .ok_or_else(|| CallError::range("schedule is no longer configured or visible"))?;
     let now = deps.now.as_ref().map_or_else(now_ms, |now| now());
+    let routine_history = if let Definition::Routine(row, dir) = &definition {
+        let row = (**row).clone();
+        let dir = dir.to_path_buf();
+        Some(
+            tokio::task::spawn_blocking(move || history::read(&dir, &row))
+                .await
+                .map_err(|e| CallError::other(e.to_string()))?,
+        )
+    } else {
+        None
+    };
     let (task, history) = definition.describe(
         &deps.storage,
         &deps.fleet.timezone,
         now,
         true,
+        routine_history,
         deps.storage.paused()?,
     )?;
     let instructions = match definition {

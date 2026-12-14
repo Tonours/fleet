@@ -1614,3 +1614,105 @@ fn turn_cache_isolates_distinct_markers_in_same_directory() {
     assert_eq!(cache.reads, before);
     cache.finish();
 }
+
+#[test]
+fn usage_resumes_at_complete_records_and_resets_after_replacement() {
+    let ctx = homes();
+    let (_dir, cwd) = work_dir();
+    let path = join(&[
+        &codex_dir(&ctx.homes.codex, now_ms()),
+        "rollout-cached.jsonl",
+    ]);
+    let a = "2026-11-14T10:00:00.000Z";
+    let b = "2026-11-14T10:00:01.000Z";
+    let read = || {
+        read_usage(
+            "codex",
+            &cwd,
+            since(),
+            since(),
+            &ctx.homes,
+            &mut Budget::default(),
+        )
+        .unwrap()
+        .entries
+    };
+    let first = codex_rollout(&cwd, "cli", &[(a, 100, 10, 5)]);
+    let both = codex_rollout(&cwd, "cli", &[(a, 100, 10, 5), (b, 130, 12, 8)]);
+    write(&path, &first, now_ms());
+    assert_eq!(read(), [usage(a, 100, 10, 5)]);
+    assert_eq!(read(), [usage(a, 100, 10, 5)]);
+    write(&path, &both, now_ms());
+    assert_eq!(read(), [usage(a, 100, 10, 5), usage(b, 30, 2, 3)]);
+    write(&path, &both[..both.len() - 5], now_ms());
+    assert_eq!(read(), [usage(a, 100, 10, 5)]);
+    write(&path, &both, now_ms());
+    assert_eq!(read().len(), 2);
+    let other = format!("{path}.new");
+    write(
+        &other,
+        &codex_rollout(&cwd, "cli", &[(a, 42, 1, 1)]),
+        now_ms(),
+    );
+    fs::rename(other, path).unwrap();
+    assert_eq!(read(), [usage(a, 42, 1, 1)]);
+}
+
+#[test]
+fn usage_merges_a_claude_call_across_appends_even_after_a_budget_cut() {
+    let ctx = homes();
+    let (_dir, cwd) = work_dir();
+    let path = join(&[&claude_dir(&ctx.homes.claude, &cwd), "cached.jsonl"]);
+    let a = "2026-11-14T10:00:00.000Z";
+    let b = "2026-11-14T10:00:01.000Z";
+    let read = |budget: &mut Budget| {
+        read_usage("claude", &cwd, since(), since(), &ctx.homes, budget).unwrap()
+    };
+    let first = claude_snapshot(&cwd, "one", a, 1, json!({}));
+    write(&path, &jsonl(std::slice::from_ref(&first)), now_ms());
+    assert_eq!(read(&mut Budget::default()).entries[0].output, 1);
+    assert!(
+        read(&mut Budget {
+            file_bytes: 5,
+            ..Budget::default()
+        })
+        .partial
+    );
+    write(
+        &path,
+        &jsonl(&[first, claude_snapshot(&cwd, "one", b, 10, json!({}))]),
+        now_ms(),
+    );
+    assert_eq!(read(&mut Budget::default()).entries, [usage(a, 60, 30, 10)]);
+}
+
+#[test]
+fn claude_usage_follows_session_links_and_ignores_non_directory_subagents() {
+    let ctx = homes();
+    let (_dir, cwd) = work_dir();
+    let folder = claude_dir(&ctx.homes.claude, &cwd);
+    let other = temp_dir();
+    let at = "2026-11-14T10:00:00.000Z";
+    write(
+        &join(&[&text(other.path()), "subagents", "agent-a.jsonl"]),
+        &jsonl(&[claude_snapshot(&cwd, "call", at, 5, json!({}))]),
+        now_ms(),
+    );
+    write(
+        &join(&[&folder, "other", "subagents"]),
+        "regular file",
+        now_ms(),
+    );
+    std::os::unix::fs::symlink(other.path(), join(&[&folder, "linked"])).unwrap();
+    let result = read_usage(
+        "claude",
+        &cwd,
+        since(),
+        since(),
+        &ctx.homes,
+        &mut Budget::default(),
+    )
+    .unwrap();
+    assert!(!result.partial);
+    assert_eq!(result.entries, [usage(at, 60, 30, 5)]);
+}

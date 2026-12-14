@@ -41,7 +41,7 @@ pub(crate) struct Decision {
     pub definition: Registration,
 }
 
-fn group(row: &Row<'_>) -> rusqlite::Result<Decision> {
+pub(super) fn group(row: &Row<'_>) -> rusqlite::Result<Decision> {
     Ok(Decision {
         id: row.get("id")?,
         root: row.get("root")?,

@@ -481,10 +481,14 @@ impl Threads {
             .await
         }
         .await;
-        run.map(drop).map_err(|error| {
-            let _ = fs::remove_dir_all(&clone);
-            CallError::Other(format!("cannot check out PR #{number}: {}", short(&error)))
-        })
+        if let Err(error) = run {
+            let _ = tokio::task::spawn_blocking(move || fs::remove_dir_all(clone)).await;
+            return Err(CallError::Other(format!(
+                "cannot check out PR #{number}: {}",
+                short(&error)
+            )));
+        }
+        Ok(())
     }
 
     async fn free_branch(&self, repo: &str, branch: &str) -> CallResult<()> {

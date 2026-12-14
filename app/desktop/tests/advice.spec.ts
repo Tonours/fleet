@@ -389,9 +389,9 @@ for (const original of [true, false])
   });
 
 for (const renewal of [false, true])
-  for (const inverse of [false, true]) {
+  for (const inverse of renewal ? [false, true, 'accepted during retry'] : [false, true]) {
     test(
-      'Advice timeout after refusal, renewal ' + renewal + ' inverse ' + inverse,
+      'Advice recovery after refusal, renewal ' + renewal + ' inverse ' + inverse,
       { tag: '@flow' },
       async ({ page }) => {
         const rig = await open(
@@ -434,9 +434,35 @@ for (const renewal of [false, true])
           await expect(
             section.getByText('Nouvelle demande refusée. Conseil précédent conservé.'),
           ).toBeVisible();
+        if (inverse && renewal) {
+          const later = rig.holdRequest('advice');
+          await renew.click();
+          await expect.poll(later.calls).toBe(1);
+          const resumed = await stored();
+          if (inverse === 'accepted during retry') {
+            original.release({
+              root: 'Navigation',
+              turn: { operation, state: 'answered', reply: 'Conseil récupéré' },
+            });
+            await expect
+              .poll(() =>
+                page.evaluate(
+                  () =>
+                    JSON.parse(
+                      localStorage.getItem(Object.keys(localStorage).find((k) => k.includes(':advice:'))!)!,
+                    ).attempt,
+                ),
+              )
+              .toBeUndefined();
+          }
+          later.release('rejected');
+          if (inverse === true) await expect(renew).toBeVisible();
+          else await expect(button('Vérifier le reçu')).toBeVisible();
+          expect(resumed).toBe(operation);
+        }
         rig.chat.handle({ advice: { operation, thread: 'Navigation', epoch: 'test' } });
         rig.chat.turns.at(-1)!.reply = 'Conseil récupéré';
-        (inverse ? original : retry).release('timeout');
+        if (inverse !== 'accepted during retry') (inverse ? original : retry).release('timeout');
         if (!inverse || !renewal) await expect(button('Vérifier le reçu')).toBeVisible();
         await rows.nth(1).click();
         await rows.first().click();

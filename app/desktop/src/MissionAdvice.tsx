@@ -105,7 +105,7 @@ export function MissionAdvice({ scope, mission, root }: { scope: Scope; mission:
     // attempt, but success settles every attempt of the same operation.
     const next: Receipt =
       action === 'ask'
-        ? { id: operationId(), attempt: operationId(), previous: operation || undefined }
+        ? { id: receipt.candidate ?? operationId(), attempt: operationId(), previous: operation || undefined }
         : action === 'retry'
           ? { ...receipt, attempt: operationId() }
           : receipt;
@@ -142,7 +142,10 @@ export function MissionAdvice({ scope, mission, root }: { scope: Scope; mission:
           warn('Le reçu a changé. Vérifie le dernier conseil.');
           return;
         }
-        const updated = { id: saved, candidate: action === 'retry' && saved === previous ? id : undefined };
+        const updated = {
+          id: saved,
+          candidate: (action === 'retry' || receipt.candidate === id) && saved === previous ? id : undefined,
+        };
         remember(updated);
         if (saved) localStorage.setItem(key, JSON.stringify(updated));
         else localStorage.removeItem(key);

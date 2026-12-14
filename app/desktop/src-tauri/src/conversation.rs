@@ -91,6 +91,7 @@ pub enum Request {
         message: Option<String>,
     },
     Review(Box<crate::review_request::Request>),
+    Personal(crate::personal::Request),
     Proof(Box<crate::proofs::Request>),
     #[serde(rename = "proof-file")]
     ProofFile(Box<crate::proofs::Request>),
@@ -269,6 +270,7 @@ pub enum Reply {
     AgentHistory(AgentHistory),
     AgentMessage(Box<AgentReceipt>),
     Review(Box<crate::review_request::View>),
+    Personal(Box<crate::personal::View>),
     Proof(Box<crate::proofs::View>),
     ProofFile(crate::proofs::Chunk),
     Mission(Box<crate::missions::View>),
@@ -291,6 +293,7 @@ pub async fn exchange(target: Target, request: Request) -> Result<Reply, Failure
         Request::AgentHistory { .. } => serde_json::from_value(result).map(Reply::AgentHistory),
         Request::AgentMessage { .. } => serde_json::from_value(result).map(Reply::AgentMessage),
         Request::Review(_) => serde_json::from_value(result).map(Reply::Review),
+        Request::Personal(_) => serde_json::from_value(result).map(Reply::Personal),
         Request::Proof(_) => serde_json::from_value(result).map(Reply::Proof),
         Request::ProofFile(_) => serde_json::from_value(result).map(Reply::ProofFile),
         Request::Ticket(_) | Request::Plan(_) => serde_json::from_value(result).map(Reply::Mission),

@@ -19,7 +19,7 @@ pub(super) struct Remote {
     pub body: String,
 }
 
-const READ: &str = "query Evidence($owner:String!,$name:String!,$number:Int!) {
+pub(super) const READ: &str = "query Evidence($owner:String!,$name:String!,$number:Int!) {
     viewer { login } repository(owner:$owner,name:$name) {
         id nameWithOwner visibility pullRequest(number:$number) {
             id isDraft number state body headRefOid baseRefOid headRefName

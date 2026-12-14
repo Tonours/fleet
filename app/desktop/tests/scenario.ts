@@ -1,3 +1,4 @@
+import { personalPage } from './personal.ts';
 import fixture from './board.json' with { type: 'json' };
 import type { Attempt, Entry, FeedPage, Reading } from '../src/desktop';
 import type { Question } from '../src/board';
@@ -270,6 +271,7 @@ export function dialogue(now = Date.now()) {
       }
       return {version:1, message:row ?? null};
     }
+    if (q.personal) return personalPage(q.personal, now);
     if (q.review) return proofs.review(q.review);
     if (q.proof || q['proof-file']) return proofs.handle(q);
     if (q.ticket || q.plan) return planning.handle(q.ticket ?? q.plan!);

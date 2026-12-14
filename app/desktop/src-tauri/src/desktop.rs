@@ -24,6 +24,8 @@ pub struct Desktop {
     #[serde(default)]
     pub proofs: bool,
     #[serde(default)]
+    pub personal_detail: bool,
+    #[serde(default)]
     pub review_request: bool,
     pub version: u32,
     pub feed: Feed,

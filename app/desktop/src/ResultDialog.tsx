@@ -41,6 +41,27 @@ const by = {
 };
 type Pair = [string, string];
 type Editor = { editId?: string; slot: string; action: 'record' | 'correct'; check: Check; request: string };
+// These drafts belong to another commit. They can be read but never
+// become the current correction or take part in an operation retry.
+function previousCorrections(prefix: string, current: string) {
+  try {
+    return Object.keys(localStorage).flatMap((key) => {
+      if (!key.startsWith(prefix)) return [];
+      const head = /^([a-f0-9]{40}):correct:draft$/i.exec(key.slice(prefix.length))?.[1];
+      if (!head || head === current) return [];
+      const old = read<Editor>(key);
+      if (old?.action !== 'correct' || typeof old.request !== 'string' || !old.request.trim()) return [];
+      return [
+        <Disclosure key={head} summary={'Brouillon de correction de la révision ' + head.slice(0, 8)}>
+          <p className="whitespace-pre-wrap">{old.request}</p>
+        </Disclosure>,
+      ];
+    });
+  } catch {
+    return [];
+  }
+}
+
 type Screen = Preview & { proof?: Proof; pair?: Pair; textOnly?: boolean };
 const field = 'mt-3 block';
 const entry = 'border-t border-border py-4';
@@ -163,6 +184,17 @@ export function ResultDialog({
   const local = scope.board.prs?.groups
     ?.flatMap((g) => g.items)
     .find((x) => x.repo.toLowerCase() === pr.repo.toLowerCase() && x.number === pr.number);
+  const listedHead = useRef(local?.head);
+  useLayoutEffect(() => {
+    const head = local?.head;
+    if (!head || !/^[0-9a-f]{40}$/i.test(head) || head === listedHead.current) return;
+    listedHead.current = head;
+    if (!proofs || head === v?.head) return;
+    // A snapshot can invalidate a result. Only the private read can restore it.
+    era.current++;
+    if (v) stand('stale');
+    else due.current = true;
+  }, [local?.head, proofs, v]);
   const inputs = useRef([0, 0]);
 
   function change(next: Editor) {
@@ -861,6 +893,7 @@ export function ResultDialog({
                   {message(v.publication.state)} · {v.publication.head.slice(0, 8)}
                 </p>
               )}
+              {previousCorrections(prefix, v.head)}
               {!v.canCorrect && (
                 <p>Aucun travailleur actif unique. Pour une correction, ouvre un suivi de PR avec Fleet.</p>
               )}

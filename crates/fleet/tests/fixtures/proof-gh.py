@@ -52,6 +52,13 @@ if path in ("issues/7/comments","pulls/7/comments/3100000000/replies"):
     if (root / "loseReply").exists():
         sys.exit(1)
     send(dict(user=author,node_id=note["id"],body=note["body"]))
+if path == "pulls/7/files?per_page=20&page=1":
+    assert sys.argv[4] == "GET"
+    if (root / "push").exists():
+        pull["headRefOid"] = "e" * 40
+        (root / "pull").write_text(json.dumps(pull))
+    send([dict(filename="menu.tsx", status="modified", patch="é" * 4001),
+          dict(filename="icon.png", status="added")])
 if path == "pulls/7":
     assert sys.argv[4] == "PATCH"
     if (root / "reject").exists():

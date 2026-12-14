@@ -1,4 +1,5 @@
-import { Fragment, type ReactNode } from 'react';
+import { PersonalDetail } from './PersonalDetail';
+import { Fragment, useLayoutEffect, useState, type ReactNode } from 'react';
 import { CopyButton } from '#components/copy-button';
 import { Disclosure } from '#components/disclosure';
 import { StatusLabel, type BadgeTone } from '#components/status-label';
@@ -233,26 +234,30 @@ type PersonalProps = Scope & {
 export function Personal({ active, recent, setRecent, inspect, consult, ...scope }: PersonalProps) {
   const { board } = scope;
   const { prs } = board;
+  const [picked, pick] = useState('');
   const groups = (prs?.groups ?? []).map((group) => ({
     ...group,
     items: group.items.filter((pr) => !recent || isRecent(pr, board)),
   }));
   // A row hidden by the filter leads nowhere: its request has to stay in the other list.
-  const listed = inspect ? groups.flatMap((group) => group.items) : [];
+  const rows = groups.flatMap((group) => group.items);
+  const selected = rows.find((row) => identity(row) === picked) ?? rows[0];
+  const selection = selected && identity(selected);
+  useLayoutEffect(() => {
+    if (active && board.desktop.personalDetail && selection) pick(selection);
+  }, [active, board.desktop.personalDetail, selection]);
+  const listed = inspect ? rows : [];
   const requests = consult && (
     <Requests scope={scope} active={active} listed={listed} consult={consult} />
   );
-  if (!prs)
-    return (
-      <>
-        <h1>Mes PR</h1>
-        <StatusLabel as="p" tone="warning">
-          Lecture GitHub indisponible · {githubDate(board)}
-        </StatusLabel>
-        {requests}
-      </>
-    );
-  return (
+  const header = !prs ? (
+    <>
+      <h1>Mes PR</h1>
+      <StatusLabel as="p" tone="warning">
+        Lecture GitHub indisponible · {githubDate(board)}
+      </StatusLabel>
+    </>
+  ) : (
     <>
       <div data-anchor className="flex flex-wrap items-center justify-between gap-x-5">
         <h1>Mes PR</h1>
@@ -272,8 +277,70 @@ export function Personal({ active, recent, setRecent, inspect, consult, ...scope
         {prs.read} PR lues sur {prs.total}
         {prs.readAt && ' · ' + dateLabel(prs.readAt, board.at)}
       </p>
+    </>
+  );
+  if (board.desktop.personalDetail) {
+    return (
+      <div
+        data-anchor
+        data-interactive="true"
+        data-part="personal-desk"
+        className="decision-desk min-[64rem]:grid min-[64rem]:grid-cols-[clamp(292px,23vw,448px)_minmax(0,1fr)]"
+      >
+        <aside
+          aria-label="Liste des PR"
+          className="max-h-[36dvh] overflow-y-auto border-border bg-surface-subtle p-5 min-[64rem]:max-h-[calc(100dvh-6.5rem)] min-[64rem]:border-r"
+        >
+          {header}
+          {groups
+            .filter((group) => group.items.length)
+            .map((group) => (
+              <section key={group.key}>
+                <h2 className={heading}>{actions[group.key] || group.key}</h2>
+                {group.items.map((pr) => (
+                  <Button
+                    variant="ghost"
+                    size="row"
+                    data-item
+                    data-pull={identity(pr)}
+                    data-target={pullKey('personal', pr)}
+                    key={identity(pr)}
+                    onClick={() => pick(identity(pr))}
+                    aria-current={selected === pr ? 'true' : undefined}
+                    className="block p-3 aria-[current=true]:bg-surface-strong"
+                  >
+                    <span className={sentence}>
+                      {pr.repo} #{pr.number} {pr.forYou && '· Pour toi'}
+                    </span>
+                    <strong>{pr.title}</strong>
+                    <span className={sentence}>
+                      {pr.fact} · {pr.updatedAt ? dateLabel(pr.updatedAt, board.at) : 'Date inconnue'}
+                    </span>
+                  </Button>
+                ))}
+              </section>
+            ))}
+          {requests}
+        </aside>
+        {selected ? (
+          <PersonalDetail
+            key={identity(selected) + '@' + selected.head}
+            scope={scope}
+            pr={selected}
+            active={active}
+            inspect={inspect}
+          />
+        ) : (
+          prs && <p className="p-6">Aucune PR dans cette sélection.</p>
+        )}
+      </div>
+    );
+  }
+  return (
+    <>
+      {header}
       {requests}
-      {!groups.some((g) => g.items.length) && <p>Aucune PR dans cette sélection.</p>}
+      {prs && !groups.some((g) => g.items.length) && <p>Aucune PR dans cette sélection.</p>}
       {groups
         .filter((g) => g.items.length)
         .map((g) => (

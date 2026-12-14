@@ -6,6 +6,7 @@ pub mod conversation;
 pub mod decisions;
 pub mod desktop;
 pub mod missions;
+pub mod personal;
 pub mod proofs;
 pub mod review_request;
 use desktop::{Cursor, Feed, History, HistoryKey};
@@ -123,7 +124,10 @@ pub async fn reviews(target: Target, before: HistoryKey) -> Result<History, Fail
 async fn call(target: Target, method: &str, params: Value) -> Result<Value, Failure> {
     // Upload, pinned-file verification and readback can occupy a single
     // request for 165 s. Keep ordinary snapshots on the shorter deadline.
-    let budget = if proofs::METHODS.contains(&method) || method == review_request::METHOD {
+    let budget = if proofs::METHODS.contains(&method)
+        || method == review_request::METHOD
+        || method == personal::METHOD
+    {
         Duration::from_secs(210)
     } else {
         DEADLINE
@@ -220,8 +224,10 @@ async fn read_board(
         && proofs::METHODS
             .iter()
             .all(|m| hello["methods"][*m] == "owner-terminal");
+    let personal = supported && hello["methods"][personal::METHOD] == "owner-terminal";
     let review = supported && hello["methods"][review_request::METHOD] == "owner-terminal";
-    if (method == review_request::METHOD && !review)
+    if (method == personal::METHOD && !personal)
+        || (method == review_request::METHOD && !review)
         || (proofs::METHODS.contains(&method) && !proofs)
         || (missions::METHODS.contains(&method) && !missions)
         || (method == history_method && !agent_dialogue)
@@ -251,6 +257,7 @@ async fn read_board(
             result["desktop"]["dialogue"] = json!(dialogue);
             result["desktop"]["decisions"] = json!(decisions);
             result["desktop"]["planning"] = json!(missions);
+            result["desktop"]["personalDetail"] = json!(personal);
             result["desktop"]["proofs"] = json!(proofs);
             result["desktop"]["reviewRequest"] = json!(review);
         }
@@ -314,6 +321,7 @@ async fn request(
                     || conversation::AGENT.contains(&method)
                     || conversation::ADVICE.contains(&method)
                     || decisions::METHODS.contains(&method)
+                    || method == personal::METHOD
                     || method == review_request::METHOD
                     || proofs::METHODS.contains(&method)
                     || missions::METHODS.contains(&method) =>
@@ -455,6 +463,29 @@ mod tests {
         assert_eq!(board["desktop"]["decisions"], false);
         assert_eq!(board["desktop"]["planning"], false);
         assert_eq!(board["desktop"]["proofs"], false);
+        assert_eq!(board["desktop"]["personalDetail"], false);
+        for wrong in ["any", "session"] {
+            methods[personal::METHOD] = json!(wrong);
+            assert_eq!(
+                read_board(
+                    peer(&methods, json!({})).as_bytes(),
+                    Vec::new(),
+                    personal::METHOD,
+                    json!({})
+                )
+                .await,
+                Err(Failure::Incompatible)
+            );
+        }
+        methods[personal::METHOD] = json!("owner-terminal");
+        let files = peer(
+            &methods,
+            json!({"id":"desktop-personal","ok":true,"result":{"version":1,"state":"ok","files":[]}}),
+        );
+        let result = read_board(files.as_bytes(), Vec::new(), personal::METHOD, json!({}))
+            .await
+            .unwrap();
+        assert_eq!(result["files"], json!([]));
         assert_eq!(board["desktop"]["reviewRequest"], false);
         for wrong in ["any", "session"] {
             methods["desktop-review"] = json!(wrong);

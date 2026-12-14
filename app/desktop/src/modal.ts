@@ -57,7 +57,9 @@ function holdFocus() {
       const lost = !document.activeElement || document.activeElement === document.body;
       if (!lost || (!opener && !pull)) return;
       const moved = pull
-        ? document.querySelectorAll(`${visible}[data-pull="${CSS.escape(pull)}"] :is(summary, button)`)
+        ? document.querySelectorAll(
+            `${visible}:is(button[data-pull="${CSS.escape(pull)}"], [data-pull="${CSS.escape(pull)}"] :is(summary, button))`,
+          )
         : [];
       for (const el of [opener, row, ...moved])
         if (el instanceof HTMLElement && el.isConnected && el.getClientRects().length) {

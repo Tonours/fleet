@@ -131,6 +131,7 @@ export function useSnapshot() {
               decisions: false,
               planning: false,
               proofs: false,
+              personalDetail: false,
               reviewRequest: false,
             },
           }

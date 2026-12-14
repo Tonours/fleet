@@ -133,6 +133,7 @@ export interface Desktop {
   decisions?: boolean;
   planning?: boolean;
   proofs?: boolean;
+  personalDetail?: boolean;
   reviewRequest?: boolean;
   version: 1;
   feed: FeedPage;

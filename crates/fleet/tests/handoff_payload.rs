@@ -31,13 +31,13 @@ fn populated_handoff_bytes() {
             "worker",
             Some("parent"),
             ThreadKind::Thread,
-            "c1ceb9ceba348202ad2d174c33cb3be89462ddcf786257fbcd6e310b9f3495a1",
+            "8482e65d2fdbd1f55eef38d9d0db68251ca073f9ff1ede14dd97cee6e43dd04e",
         ),
         (
             "coordinator",
             None,
             ThreadKind::Thread,
-            "708d308b571f8e7b4e456be1030d7a37ec3ae30d5f3baade1410bdec7b2b6889",
+            "8d3c818cf93b3107b26e7c366b3864e40bb8c11304139875b51f27cfc10e29e9",
         ),
         (
             "discussion",

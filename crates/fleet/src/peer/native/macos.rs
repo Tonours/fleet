@@ -175,11 +175,28 @@ fn process_records() -> Result<Vec<u8>, NativeError> {
 }
 
 pub fn parent_pids() -> Result<std::collections::HashSet<i32>, NativeError> {
-    Ok(process_records()?
-        .chunks_exact(KINFO_PROC_SIZE)
-        .filter(|record| record[STAT_AT] != SZOMB && record_int(record, PID_AT) > 0)
+    let bytes = process_records()?;
+    Ok(decode_parents(bytes.as_chunks::<KINFO_PROC_SIZE>().0))
+}
+
+fn decode_parents(records: &[[u8; KINFO_PROC_SIZE]]) -> std::collections::HashSet<i32> {
+    records
+        .iter()
+        .filter(|&record| record[STAT_AT] != SZOMB && record_int(record, PID_AT) > 0)
         .map(|record| record_int(record, PPID_AT))
-        .collect())
+        .collect()
+}
+
+#[cfg(test)]
+#[test]
+fn parent_read_ignores_zombies_and_empty_slots() {
+    let mut records = [[0; KINFO_PROC_SIZE]; 3];
+    for (record, (pid, parent)) in records.iter_mut().zip([(7_i32, 3_i32), (8, 4), (0, 5)]) {
+        record[PID_AT..PID_AT + 4].copy_from_slice(&pid.to_ne_bytes());
+        record[PPID_AT..PPID_AT + 4].copy_from_slice(&parent.to_ne_bytes());
+    }
+    records[1][STAT_AT] = SZOMB;
+    assert_eq!(decode_parents(&records), [3].into_iter().collect());
 }
 
 pub fn process_snapshot() -> Result<ProcessSnapshot, NativeError> {

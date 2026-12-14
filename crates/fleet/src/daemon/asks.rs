@@ -32,6 +32,7 @@ use serde_json::{Map, Value, json};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::sync::Notify;
 
@@ -196,6 +197,21 @@ fn options(value: Option<&Value>) -> CallResult<Vec<QuestionOption>> {
 }
 
 pub fn thread_view(storage: &Storage, thread: &ThreadRecord) -> CallResult<Value> {
+    thread_view_inner(storage, thread, true)
+}
+
+pub(super) fn thread_view_without_relay(
+    storage: &Storage,
+    thread: &ThreadRecord,
+) -> CallResult<Value> {
+    thread_view_inner(storage, thread, false)
+}
+
+fn thread_view_inner(
+    storage: &Storage,
+    thread: &ThreadRecord,
+    include_relay: bool,
+) -> CallResult<Value> {
     let open = match &thread.session_id {
         Some(id) => storage
             .session(id)?
@@ -251,7 +267,7 @@ pub fn thread_view(storage: &Storage, thread: &ThreadRecord) -> CallResult<Value
         view.insert("harness".into(), json!(harness.as_str()));
     }
     view.insert("createdAt".into(), json!(thread.created_at));
-    if let Some(relay) = storage.relay(&thread.id)? {
+    if include_relay && let Some(relay) = storage.relay(&thread.id)? {
         view.insert("relay".into(), super::threads::relay_view(&relay));
     }
     if let Some(ticket) = super::linear::thread_ticket_or_parent(storage, thread)? {
@@ -277,6 +293,56 @@ pub async fn thread_activity(
     let working = pane == "working";
     super::tasks::read_harness_files(move || activity_json(&homes, target, working, now, None))
         .await
+}
+
+/// Batch-read thread activities in a single blocking task using a shared
+/// [`TurnCache`]. When `prune` is true (full thread listing), drops entries not
+/// visited in this pass; when false (filtered listing), caps cache growth.
+pub async fn thread_activities(
+    storage: &Storage,
+    homes: &Homes,
+    items: &[(String, Value)],
+    now: i64,
+    cache: Arc<Mutex<TurnCache>>,
+    prune: bool,
+) -> CallResult<Vec<Value>> {
+    const MAX_UNPRUNED_ENTRIES: usize = 512;
+    let mut targets = Vec::with_capacity(items.len());
+    for (id, pane) in items {
+        targets.push((activity_target(storage, id)?, pane == "working"));
+    }
+    if targets.iter().all(|(target, _)| target.is_none()) {
+        if prune && let Ok(mut turns) = cache.try_lock() {
+            turns.begin();
+            turns.finish();
+        }
+        return Ok(vec![Value::Null; targets.len()]);
+    }
+    let homes = homes.clone();
+    super::tasks::read_harness_files(move || {
+        let mut turns = cache
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if prune {
+            turns.begin();
+        }
+        let out = targets
+            .into_iter()
+            .map(|(target, working)| {
+                target.map_or(Value::Null, |target| {
+                    activity_json(&homes, target, working, now, Some(&mut turns))
+                })
+            })
+            .collect();
+        if prune {
+            turns.finish();
+        } else if turns.len() > MAX_UNPRUNED_ENTRIES {
+            turns.begin();
+            turns.finish();
+        }
+        out
+    })
+    .await
 }
 
 /// Read a transcript only when the cache has not seen it in its present state.

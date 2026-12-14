@@ -816,3 +816,82 @@ fn hc_observation_works_on_current_thread_without_local_set() {
     assert_eq!(runtime.block_on(hc.observe_panes()).unwrap().len(), 1);
     runtime.block_on(hc.shutdown());
 }
+
+#[test]
+fn sweep_deduplicates_working_pane_state_reads_within_a_single_sweep() {
+    run(async {
+        use fleet::storage::db::{NewThread, ThreadFields, ThreadState};
+        let rig = Rig::new(2).await;
+        let mut state = rig.state();
+        for terminal in state["terminals"].as_array_mut().unwrap() {
+            terminal["status"]["state"] = json!("working");
+        }
+        rig.set(state);
+        for (id, parent, session) in [("p", None, "s0"), ("c", Some("p"), "s1")] {
+            rig.storage
+                .record_thread(&NewThread {
+                    id: id.into(),
+                    project: "p1".into(),
+                    slug: id.into(),
+                    repo: None,
+                    dir: rig.dir.path().to_string_lossy().into_owned(),
+                    task: "do it".into(),
+                    created_by: "owner".into(),
+                    kind: None,
+                    parent: parent.map(str::to_owned),
+                    model: None,
+                    effort: None,
+                    harness: None,
+                    profile: None,
+                    done_when: None,
+                })
+                .unwrap();
+            rig.storage.prepare_thread(id, None).unwrap();
+            rig.storage
+                .set_thread_state(
+                    id,
+                    ThreadState::Working,
+                    &ThreadFields {
+                        session_id: Some(session.into()),
+                        error: None,
+                    },
+                )
+                .unwrap();
+        }
+        let env = support::setup_with(
+            vec![support::project_with(|project| {
+                project.rules.question_answered = Some(true);
+            })],
+            |deps| {
+                deps.storage = rig.storage.clone();
+                deps.panes = Rc::new(rig.panes.clone());
+                deps.sleep_after_ms = Some(0);
+                deps.turn = Some(Rc::new(|_, _, _, _| Box::pin(async { Ok(None) })));
+            },
+        );
+        rig.clear_calls();
+        std::fs::write(rig.dir.path().join("requests"), "").unwrap();
+        env.threads.sweep().await.unwrap();
+        let requests = std::fs::read_to_string(rig.dir.path().join("requests")).unwrap();
+        let t0_gets = requests
+            .lines()
+            .map(|line| serde_json::from_str::<Value>(line).unwrap())
+            .filter(|request| {
+                request["method"] == "terminal.get" && request["params"]["terminal"] == "t0"
+            })
+            .count();
+        let t1_gets = requests
+            .lines()
+            .map(|line| serde_json::from_str::<Value>(line).unwrap())
+            .filter(|request| {
+                request["method"] == "terminal.get" && request["params"]["terminal"] == "t1"
+            })
+            .count();
+        // One `panes.state()` call per working session (2 `terminal.get` RPCs: prove + agent_get),
+        // reused across failed_turn, rotation, workers, and coordinators within the same sweep.
+        assert_eq!(t0_gets, 2, "expected single fresh state read for t0");
+        assert_eq!(t1_gets, 2, "expected single fresh state read for t1");
+        env.threads.stop().await;
+        rig.stop().await;
+    });
+}

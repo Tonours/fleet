@@ -99,19 +99,33 @@ impl Tokens {
         let mut reports = Vec::new();
         let mut open = HashSet::new();
         let runtime = self.herdr.name();
-        for session in self.storage.open_sessions()? {
-            if session.runtime.as_deref() != Some(runtime) {
-                continue;
-            }
-            let (SessionKind::Pane, Some(pane_id), Some(agent_name)) = (
-                session.kind,
-                session.pane_id.clone(),
-                session.agent_name.clone(),
-            ) else {
-                continue;
-            };
-            open.insert(pane_id.clone());
-            let status = match (self.pane_state)(&session.id).await {
+        let candidates: Vec<_> = self
+            .storage
+            .open_sessions()?
+            .into_iter()
+            .filter_map(|session| {
+                if session.runtime.as_deref() != Some(runtime) {
+                    return None;
+                }
+                let (SessionKind::Pane, Some(pane_id), Some(agent_name)) = (
+                    session.kind,
+                    session.pane_id.clone(),
+                    session.agent_name.clone(),
+                ) else {
+                    return None;
+                };
+                open.insert(pane_id.clone());
+                Some((session, pane_id, agent_name))
+            })
+            .collect();
+        let statuses = futures_util::future::join_all(
+            candidates
+                .iter()
+                .map(|(session, _, _)| (self.pane_state)(&session.id)),
+        )
+        .await;
+        for ((session, pane_id, agent_name), status) in candidates.into_iter().zip(statuses) {
+            let status = match status {
                 Ok(status) => status,
                 Err(CallError::Storage(error)) => return Err(error),
                 Err(_) => continue,

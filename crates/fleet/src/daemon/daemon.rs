@@ -922,6 +922,15 @@ fn pane_state_of(panes: &Rc<Panes>) -> PaneStateFn {
     })
 }
 
+fn pane_observe_of(panes: &Rc<Panes>) -> PaneStateFn {
+    let panes = Rc::clone(panes);
+    Rc::new(move |id: &str| {
+        let panes = Rc::clone(&panes);
+        let id = id.to_string();
+        Box::pin(async move { panes.observe(&id).await })
+    })
+}
+
 pub struct Daemon {
     pub socket_path: PathBuf,
     pub run: RunRecord,
@@ -1921,34 +1930,92 @@ pub async fn start_daemon(options: DaemonOptions) -> Result<Daemon, StartupError
 
     let pr_overview: super::pr_overview::PrSlot = Rc::default();
     let mode_fn: Rc<dyn Fn() -> CallResult<Value>> = {
+        use std::os::unix::fs::MetadataExt;
+        type EntryStamp = (String, u64, u64, i64, i64);
+        type ModeCache = (
+            std::time::Instant,
+            Vec<EntryStamp>,
+            Rc<super::modes::ModeConfigs>,
+            Vec<String>,
+        );
+        const MODE_CACHE_TTL: Duration = Duration::from_secs(5);
+        let stamp_file = |label: String, path: &Path| -> Option<EntryStamp> {
+            let meta = std::fs::metadata(path).ok()?;
+            Some((
+                label,
+                meta.ino(),
+                meta.len(),
+                meta.mtime(),
+                meta.mtime_nsec(),
+            ))
+        };
+        let fingerprint = move |dir: &Path| -> Vec<EntryStamp> {
+            let mut stamps = Vec::new();
+            if let Some(stamp) = stamp_file("fleet.toml".into(), &dir.join("fleet.toml")) {
+                stamps.push(stamp);
+            }
+            for sub in ["agents", "projects", "automations"] {
+                let Ok(entries) = std::fs::read_dir(dir.join(sub)) else {
+                    continue;
+                };
+                for entry in entries.flatten() {
+                    let name = entry.file_name().to_string_lossy().into_owned();
+                    if let Some(stamp) = stamp_file(format!("{sub}/{name}"), &entry.path()) {
+                        stamps.push(stamp);
+                    }
+                }
+            }
+            stamps.sort();
+            stamps
+        };
         let moves = Rc::clone(&moves);
         let storage = Rc::clone(&storage);
         let running = config.mode.clone();
         let names: Vec<String> = config.modes.keys().cloned().collect();
         let data_dir = options.data_dir.clone();
         let config_dir = options.config_dir.clone();
+        let mode_cache: RefCell<Option<ModeCache>> = RefCell::new(None);
         Rc::new(move || {
             let hold = storage.mode_hold();
             let pending = hold.is_none()
                 && super::modes::read_mode(&data_dir).is_ok_and(|file| file != running);
-            let configs = Rc::new(super::modes::ModeConfigs::unpinned(&config_dir));
-            let names =
-                crate::config::load::mode_names(&config_dir).unwrap_or_else(|| names.clone());
+            let fp = fingerprint(&config_dir);
+            let taken = mode_cache
+                .borrow_mut()
+                .take()
+                .filter(|(at, old_fp, _, _)| at.elapsed() <= MODE_CACHE_TTL && *old_fp == fp);
+            let (at, configs, active_names, cacheable) = match taken {
+                Some((at, _, configs, cached_names)) => (at, configs, cached_names, true),
+                None => {
+                    let configs = Rc::new(super::modes::ModeConfigs::unpinned(&config_dir));
+                    match crate::config::load::mode_names(&config_dir) {
+                        Some(loaded) => (std::time::Instant::now(), configs, loaded, true),
+                        None => (std::time::Instant::now(), configs, names.clone(), false),
+                    }
+                }
+            };
             let mut moving = serde_json::Map::new();
-            for name in names.iter().filter(|name| running.as_ref() != Some(*name)) {
+            for name in active_names
+                .iter()
+                .filter(|name| running.as_ref() != Some(*name))
+            {
                 let switch = super::modes::Moves::new(Rc::clone(&configs), Some(name.clone()));
                 moving.insert(name.clone(), json!(switch.stale(&storage)?));
+            }
+            if cacheable && !configs.has_failures() {
+                *mode_cache.borrow_mut() = Some((at, fp, configs, active_names.clone()));
             }
             Ok(json!({
                 "mode": running,
                 "pending": pending,
-                "modes": names,
+                "modes": active_names,
                 "modeError": hold,
                 "stale": moves.stale(&storage)?,
                 "moves": moving,
             }))
         })
     };
+    let pane_observe = pane_observe_of(&panes);
     let board_deps = Rc::new(BoardDeps {
         storage: Rc::clone(&storage),
         worker: Some(BoardWorker::new(
@@ -1957,14 +2024,7 @@ pub async fn start_daemon(options: DaemonOptions) -> Result<Daemon, StartupError
             reviewer.is_some(),
         )),
         fleet: fleet.clone(),
-        pane_state: {
-            let panes = Rc::clone(&panes);
-            Rc::new(move |id| {
-                let panes = Rc::clone(&panes);
-                let id = id.to_string();
-                Box::pin(async move { panes.observe(&id).await })
-            })
-        },
+        pane_state: Rc::clone(&pane_observe),
         blocked_since: {
             let interruptions = Rc::clone(&interruptions);
             Rc::new(move |id: &str| interruptions.blocked_since(id))
@@ -2083,7 +2143,7 @@ pub async fn start_daemon(options: DaemonOptions) -> Result<Daemon, StartupError
         mode_fn: Rc::clone(&mode_fn),
         options: &options,
         panes: Rc::clone(&panes),
-        pane_state: Rc::clone(&pane_state),
+        pane_state: Rc::clone(&pane_observe),
         pause_fn: Rc::clone(&pause_fn),
         projects_slot: Rc::clone(&projects_slot),
         proposals: Rc::clone(&proposals),
@@ -2129,6 +2189,9 @@ pub async fn start_daemon(options: DaemonOptions) -> Result<Daemon, StartupError
         Some(health.clone()),
         CALLER_SCAN_TOTAL,
     ));
+    socket_options
+        .skip_caller_scan
+        .extend(["hello".to_string(), "queue".to_string()]);
     socket_options.acts_as_owner = {
         let storage = Rc::clone(&storage);
         let on_fatal = Rc::clone(&on_fatal);

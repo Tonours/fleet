@@ -12,7 +12,7 @@ impl Storage {
         self.with("record ask", |conn| {
             let last = query_one(
                 conn,
-                "SELECT * FROM asks WHERE id = ?1 OR substr(id, 1, length(?1) + 1) = ?1 || ':' ORDER BY created_at DESC, rowid DESC LIMIT 1",
+                "SELECT * FROM asks WHERE id = ?1 OR (id >= ?1 || ':' AND id < ?1 || ';') ORDER BY created_at DESC, rowid DESC LIMIT 1",
                 params![ask.id],
                 ask_row,
             )?;

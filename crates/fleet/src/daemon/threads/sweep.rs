@@ -2,40 +2,24 @@ use super::*;
 
 impl Threads {
     async fn pr_sweep_with(self: &Rc<Self>, gh: &str) -> CallResult<()> {
-        const PR_SWEEP_CONCURRENCY: usize = 4;
         let threads = self.storage.pr_threads()?;
         self.pr_reads
             .borrow_mut()
             .retain(|id, _| threads.iter().any(|thread| &thread.id == id));
-        for chunk in threads.chunks(PR_SWEEP_CONCURRENCY) {
+        for thread in threads {
             if self.halted() || self.storage.paused()? || super::super::gh::paused() {
                 return Ok(());
             }
-            let mut batch = Vec::with_capacity(chunk.len());
-            for thread in chunk {
-                if self.inflight.borrow().contains(&thread.id) {
-                    continue;
-                }
-                let Some(recorded) = thread.branch.clone() else {
-                    continue;
-                };
-                if self.quiet(thread)? {
-                    continue;
-                }
-                batch.push((thread, recorded));
-            }
-            if batch.is_empty() {
+            if self.inflight.borrow().contains(&thread.id) {
                 continue;
             }
-            let results = futures_util::future::join_all(
-                batch
-                    .iter()
-                    .map(|(thread, recorded)| self.refresh_pull(thread, recorded, gh)),
-            )
-            .await;
-            for result in results {
-                result?;
+            let Some(recorded) = thread.branch.clone() else {
+                continue;
+            };
+            if self.quiet(&thread)? {
+                continue;
             }
+            self.refresh_pull(&thread, &recorded, gh).await?;
         }
         Ok(())
     }

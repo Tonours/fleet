@@ -140,6 +140,9 @@ test(
     await page.getByRole('button', { name: 'Fil', exact: true }).click();
     for (const reload of [false, true]) {
       if (reload) await page.reload();
+      const desk = page.locator('[data-part=inline-decision]');
+      await expect(desk.getByRole('radio')).toHaveCount(2);
+      await expect(desk.getByRole('radio', { checked: true })).toHaveCount(0);
       await answer.click();
       await expect(dialog.getByText(/1\/3/)).toBeVisible();
       await expect(dialog.getByRole('radio', { checked: true })).toHaveCount(0);

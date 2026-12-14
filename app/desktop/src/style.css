@@ -124,3 +124,28 @@
   /* One neutral focus for every control. `--attention` never marks it. */
   :focus-visible { outline: 2px solid var(--ring); outline-offset: 2px }
 }
+
+/* The decision desk uses the full scroller. Keep the event journal on its
+   reading measure and account for the actual native scrollbar width. */
+@layer utilities {
+  @media (min-width: 64rem) {
+  main.column:has([aria-label="Fil"]:not([hidden]) > .decision-desk) {
+    padding-inline: 0;
+  }
+  main:has([aria-label="Fil"]:not([hidden]) > .decision-desk) > [data-part="workspace"] {
+    --reading-inset: max(clamp(1rem, 4vw, 1.5625rem), calc((100vw - 44.125rem) / 2));
+    padding-inline: var(--reading-inset);
+  }
+  .decision-desk {
+    margin-inline: calc(-1 * var(--reading-inset));
+  }
+  .decision-desk { min-height: calc(100dvh - 6.5rem) }
+  #app:has([aria-label="Fil"]:not([hidden]) > .decision-desk[data-interactive=true]) > [data-part=status] {
+    order: 1;
+    border-top: 1px solid var(--border);
+    padding: 0.5rem 1.5rem;
+  }
+  main.column:has([aria-label="Fil"]:not([hidden]) > .decision-desk[data-interactive=true]) { padding-top: 0 }
+
+  }
+}

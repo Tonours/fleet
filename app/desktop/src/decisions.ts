@@ -6,7 +6,14 @@ export interface Answer {
   keys: string[];
   text?: string | null;
 }
+export interface OptionRender {
+  key: string;
+  digest: string;
+  /** Present only on the private response, never in the stored draft. */
+  png?: string;
+}
 export interface Prompt {
+  renders?: OptionRender[] | null;
   id: string;
   seen: string;
   opened: number;
@@ -33,6 +40,8 @@ export interface Detail {
   revision: string;
   title?: string;
   cost?: string;
+  waiting?: string[] | null;
+  deadline?: number | null;
   replaces?: string;
   ancestors?: string[];
   successor?: string;
@@ -59,6 +68,7 @@ export type DecisionAPI = {
 export interface Draft {
   detail: Detail;
   edits?: number[];
+  checkedRevision?: string;
   step: number;
   answers: Answer[];
   previous?: { questions: Prompt[]; answers: Answer[] };
@@ -122,7 +132,7 @@ export function compare(before: Prompt[] | undefined, now: Prompt[]): Change[] {
               ? 'Encore ouverte'
               : !old
                 ? 'Ajoutée'
-                : shown(old) === shown(q)
+                : shown(old) === shown(q) && compatibleImages(old, q)
                   ? 'Inchangée'
                   : 'Modifiée';
     return { id: q.id, label, before: old, now: q };
@@ -131,9 +141,21 @@ export function compare(before: Prompt[] | undefined, now: Prompt[]): Change[] {
   return [...rows, ...gone.map((q) => ({ id: q.id, label: 'Retirée', before: q }))];
 }
 
+function renderVersion(q: Prompt) {
+  return JSON.stringify(
+    q.renders?.map((r) => [r.key, r.digest]).sort(([a], [b]) => a.localeCompare(b)) ?? [],
+  );
+}
+
+// A conflict or a question reopened on its own may omit the pair entirely.
+export function compatibleImages(a: Prompt, b: Prompt) {
+  return !b.renders || renderVersion(a) === renderVersion(b);
+}
+
 function matches(a: Prompt, b: Prompt) {
   return (
     a.id === b.id &&
+    compatibleImages(a, b) &&
     a.seen === b.seen &&
     a.opened === b.opened &&
     a.mode === b.mode &&
@@ -155,6 +177,9 @@ function legible(part: { questions?: unknown; answers?: unknown }) {
     if (!Array.isArray(keys) || !Array.isArray(prompt.options)) return false;
     return (
       id === prompt.id &&
+      (prompt.renders == null ||
+        (Array.isArray(prompt.renders) &&
+          prompt.renders.every((r) => r && typeof r.key === 'string' && typeof r.digest === 'string'))) &&
       [prompt.id, prompt.text, prompt.recommendedText ?? '', text ?? '', ...keys].every(
         (v) => typeof v === 'string',
       ) &&
@@ -188,9 +213,15 @@ export function peek(scope: Scope, id: string, memory: Map<string, Draft>): Draf
   }
 }
 
+export function predecessors(detail?: Detail): string[] {
+  if (Array.isArray(detail?.ancestors) && detail.ancestors.length)
+    return detail.ancestors.filter(id => typeof id === 'string');
+  return typeof detail?.replaces === 'string' ? [detail.replaces] : [];
+}
+
 export function resume(scope: Scope, detail: Detail, memory: Map<string, Draft>): Draft {
   const read = (id: string) => memory.get(id) ?? stored(scope, id);
-  const lineage = detail.ancestors?.length ? detail.ancestors : detail.replaces ? [detail.replaces] : [];
+  const lineage = predecessors(detail);
   const own = read(detail.id);
   const ids = new Set([...lineage, ...detail.questions.map((q) => q.id)]);
   ids.delete(detail.id);
@@ -207,7 +238,13 @@ export function resume(scope: Scope, detail: Detail, memory: Map<string, Draft>)
   const sources = detail.questions.map((q) => entries.find((entry) => matches(entry.q, q)));
   const imported = sources.some((s) => s && s.draft !== own && s.time > 0);
   const edits = sources.map((s) => s?.time ?? 0);
-  if (own?.detail.revision === detail.revision && !imported) return { ...own, detail, edits };
+  // Waiting threads and deadlines change the send guard, not the answer being edited.
+  const content = (d: Detail) => JSON.stringify([d.id, d.title, d.cost, d.questions],
+    (key, value) => key === 'png' ? undefined : value);
+  if (own && !imported && (own.detail.revision === detail.revision || content(own.detail) === content(detail))) {
+    const checkedRevision = own.checkedRevision === own.detail.revision ? detail.revision : own.checkedRevision;
+    return { ...own, detail, edits, checkedRevision };
+  }
   const answers = detail.questions.map((q, i) => sources[i]?.a ?? { id: q.id, keys: [] });
   const first = detail.questions.findIndex((q, i) => !ready(q, answers[i]));
   const old = entries.filter((entry, i) => i === entries.findIndex((e) => e.q.id === entry.q.id));

@@ -114,9 +114,9 @@ export default function App() {
   const drafts = useMemo(() => new Map<string, Draft>(), [target, board?.desktop?.feed.cursor.epoch]);
   return (
     <>
-      <header className="@container flex flex-wrap items-center gap-x-2 border-b border-border px-[clamp(0.625rem,2.5vw,1.375rem)]">
-        <div className="mr-auto flex shrink-0 items-center gap-2 text-sm font-semibold tracking-tight">
-          <img src={logo} alt="" width="20" height="20" className="rounded-md" />
+      <header className="@container flex min-[70rem]:min-h-[3.875rem] flex-wrap items-center gap-x-2 border-b border-border px-[clamp(0.625rem,2.5vw,1.375rem)]">
+        <div className="mr-auto flex shrink-0 items-center gap-2 text-sm font-semibold tracking-tight @min-[67rem]:text-[1.1875rem] @min-[67rem]:tracking-[-0.035em]">
+          <img src={logo} alt="" width="20" height="20" className="rounded-md @min-[67rem]:size-[1.625rem]" />
           <span className="sr-only @min-[18rem]:not-sr-only">Fleet</span>
         </div>
         <div id="spaces" className="contents" />

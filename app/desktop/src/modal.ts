@@ -47,6 +47,8 @@ function holdFocus() {
   const active = document.activeElement;
   const raw = active && active !== document.body ? active : clicked;
   const opener = raw?.closest('button, summary, a, input, [tabindex]') ?? raw;
+  const desk = opener?.closest('[data-part=inline-decision], [data-action=decide]')?.closest('main');
+  const top = desk && opener?.getBoundingClientRect().top;
   const row = opener?.closest('details')?.querySelector('summary');
   const pull = opener?.closest('[data-pull]')?.getAttribute('data-pull');
   // The opener can leave the page in the same update as the dialog.
@@ -59,6 +61,9 @@ function holdFocus() {
         : [];
       for (const el of [opener, row, ...moved])
         if (el instanceof HTMLElement && el.isConnected && el.getClientRects().length) {
+          // A deferred answer can change the height above its opener. Restore once.
+          if (el === opener && desk && top != null)
+            desk.scrollTop += el.getBoundingClientRect().top - top;
           el.focus({ preventScroll: true });
           if (document.activeElement === el) return;
         }

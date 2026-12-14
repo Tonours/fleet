@@ -1,4 +1,4 @@
-import { Search } from 'lucide-react';
+import { GitPullRequest, Inbox, ListChecks, MessageCircle, Search, UsersRound } from 'lucide-react';
 import { Fragment, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import { StatusLabel } from '#components/status-label';
@@ -6,7 +6,7 @@ import { Button } from '#components/ui/button';
 import { Kbd } from '#components/ui/kbd';
 import { dateLabel, type Question } from './board';
 import { type Cursor, type Scope, type Space, keyOf, pullKey, shortcuts, spaces } from './desktop';
-import { Decision } from './Decision';
+import { Decision, type DeskReturn } from './Decision';
 import { Help } from './Help';
 import { type Draft, pendingId } from './decisions';
 import { behindModal, focusTitle } from './modal';
@@ -55,6 +55,14 @@ function restore(main: HTMLElement, position?: Position) {
   (element?.isConnected && element.getClientRects().length ? element : main).focus({ preventScroll: true });
 }
 
+const spaceIcons = {
+  feed: Inbox,
+  talk: MessageCircle,
+  fleet: UsersRound,
+  personal: GitPullRequest,
+  reviews: ListChecks,
+};
+
 export function Workspace(props: Props) {
   const { board, main, retry, context, announce } = props;
   const d = board.desktop;
@@ -64,6 +72,15 @@ export function Workspace(props: Props) {
   // Where `Avec Fleet` was reached from. Its tab and the palette are no detour to come back from.
   const [origin, setOrigin] = useState<Space>();
   const [decision, decide] = useState<string>();
+  const [returned, handBack] = useState<DeskReturn>();
+  const [committed, setCommitted] = useState<string[]>([]);
+  function markCommitted(id: string) {
+    setCommitted(ids => ids.includes(id) ? ids : [...ids, id]);
+  }
+  // Only keep the private dialog contents for the commit that restores the desk.
+  useLayoutEffect(() => {
+    if (returned) handBack(undefined);
+  }, [returned]);
   // `review` opens the request panel at once, without waiting for GitHub.
   const [result, openResult] = useState<Pull & { review?: boolean }>();
   const inspect = d.proofs ? (pr: Pull) => openResult(pr) : undefined;
@@ -93,6 +110,7 @@ export function Workspace(props: Props) {
   // A general conversation reached through the palette checks no pending message by itself.
   const [deferred, defer] = useState(false);
   const { summary, archive } = useReturn(props, space, main);
+  const inMission = d.decisions && board.needsYou.questions.items.length > 0;
   const nav = document.getElementById('spaces');
   const link = subject?.thread ? d.feed.links[subject.thread] : undefined;
   const root = link?.root ?? subject?.root;
@@ -158,7 +176,10 @@ export function Workspace(props: Props) {
     const section = main.current.querySelector('[data-part=workspace] > section:not([hidden])');
     const found =
       goal.target && section?.querySelector<HTMLElement>(`[data-target="${CSS.escape(goal.target)}"]`);
-    const row = found && (found.querySelector<HTMLElement>(':scope > :is(summary, h1)') ?? found);
+    const row =
+      found &&
+      (found.querySelector<HTMLElement>(':scope > :is(summary, h1), :scope[data-part=decision-detail] h1') ??
+        found);
     if (row) {
       if (!row.matches('summary')) row.tabIndex = -1;
       row.scrollIntoView({ block: 'center' });
@@ -174,7 +195,7 @@ export function Workspace(props: Props) {
     function key(e: KeyboardEvent) {
       if (e.isComposing || e.defaultPrevented || e.altKey || !(e.target instanceof HTMLElement)) return;
       if (behindModal(e)) return;
-      if (e.target.closest('input, textarea, select, [contenteditable=true]')) return;
+      if (e.target.closest('input:not([type=radio],[type=checkbox]), textarea, select, [contenteditable=true]')) return;
       const key = e.key.toLowerCase();
       if (e.metaKey || e.ctrlKey) {
         if (key === 'k') {
@@ -263,10 +284,11 @@ export function Workspace(props: Props) {
           <>
             <nav
               aria-label="Espaces"
-              className="order-last flex w-full min-w-0 flex-wrap justify-center gap-0.5 @min-[50rem]:order-none @min-[50rem]:w-auto @min-[50rem]:flex-1"
+              className="order-last flex w-full min-w-0 flex-wrap justify-center gap-0.5 @min-[67rem]:gap-2 @min-[50rem]:order-none @min-[50rem]:w-auto @min-[50rem]:flex-1"
             >
               {(Object.keys(spaces) as Space[]).map((id) => {
                 const key = keyOf(id);
+                const Icon = spaceIcons[id];
                 return (
                   <Fragment key={id}>
                     {/* The first four spaces are the owner's work. Reviews is about someone else's. */}
@@ -278,7 +300,7 @@ export function Workspace(props: Props) {
                     )}
                     <Button
                       variant="ghost"
-                      className="h-8 min-w-6 shrink-0 gap-2 rounded-none px-1 text-xs/5 hover:bg-transparent @min-[20rem]:h-10 @min-[34rem]:px-2 @min-[34rem]:text-[0.8125rem]/5 @min-[50rem]:h-12 aria-[current]:text-foreground aria-[current]:shadow-[inset_0_-2px_var(--foreground)]"
+                      className="h-8 min-w-6 shrink-0 gap-2 rounded-none px-1 text-xs/5 hover:bg-transparent @min-[20rem]:h-10 @min-[34rem]:px-2 @min-[34rem]:text-[0.8125rem]/5 @min-[50rem]:h-12 aria-[current]:text-foreground @max-[67rem]:aria-[current]:shadow-[inset_0_-2px_var(--foreground)] @min-[67rem]:h-[2.1875rem] @min-[67rem]:rounded-md @min-[67rem]:px-3 @min-[67rem]:text-sm @min-[67rem]:hover:bg-secondary @min-[67rem]:aria-[current]:bg-secondary @min-[67rem]:aria-[current]:font-semibold"
                       aria-current={space === id ? 'page' : undefined}
                       aria-keyshortcuts={key}
                       aria-describedby={id === 'feed' && waiting ? 'waiting' : undefined}
@@ -287,6 +309,7 @@ export function Workspace(props: Props) {
                         setOrigin(undefined);
                       }}
                     >
+                      <Icon aria-hidden className="hidden size-4 stroke-[1.6] @min-[67rem]:block" />
                       {/* The mark belongs to the word, not to the key beside it. */}
                       <span className="relative">
                         {spaces[id]}
@@ -369,18 +392,30 @@ export function Workspace(props: Props) {
           scope={props}
           id={decision}
           open={decide}
-          close={() => decide(undefined)}
+          committed={committed}
+          onCommit={markCommitted}
+          close={(state, next) => {
+            handBack(state);
+            decide(next);
+          }}
           refresh={retry}
         />
       )}
       <section hidden={space !== 'feed'} aria-label="Fil">
-        {d.dialogue && summary}
+        {d.dialogue && !inMission && summary}
         {pending && !decision && (
           <Button variant="outline" className="my-2" onClick={() => decide(pending)}>
             Vérifier l’envoi des réponses
           </Button>
         )}
         <Feed
+          committed={committed}
+          summary={d.dialogue && inMission && summary}
+          editor={
+            pending && !decision
+              ? undefined
+              : { scope: props, memory: props.drafts, returned, cleaned, idle: space !== 'feed' || !!decision }
+          }
           decide={decide}
           {...props}
           active={space === 'feed'}
@@ -414,7 +449,7 @@ export function Workspace(props: Props) {
           board.needsYou.questions.items
             .filter(
               (q) =>
-                q.actionable && q.id && (q.members ?? [q.id]).some((id) => mission.decisions.includes(id)),
+                q.actionable && q.id && !committed.includes(q.id) && (q.members ?? [q.id]).some((id) => mission.decisions.includes(id)),
             )
             .map((q) => (
               <Button

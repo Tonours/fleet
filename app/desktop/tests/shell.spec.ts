@@ -117,7 +117,7 @@ test('the header keeps two lines with large text', { tag: '@flow' }, async ({ pa
   }
 });
 
-// --- The tabs stand on the rule of the header ---------------------------------
+// --- The active tab has a neutral surface on wide screens ---------------------------------
 
 /** Edges of the header, its tabs, the waiting mark and the smallest target, in pixels. */
 const header = (page: Page) =>
@@ -136,6 +136,8 @@ const header = (page: Page) =>
     return {
       rows: new Set(tabs.map((el) => Math.round(el.getBoundingClientRect().top))).size,
       mark: getComputedStyle(active).boxShadow,
+      activeFill: getComputedStyle(active).backgroundColor,
+      inactiveFill: getComputedStyle(fil).backgroundColor,
       toRule: Math.abs(rule - active.getBoundingClientRect().bottom),
       toWord: dot.left - range.getBoundingClientRect().right,
       toKey: key.width ? key.left - dot.right : null,
@@ -145,7 +147,7 @@ const header = (page: Page) =>
   });
 
 test(
-  'G3 · the active tab meets the rule and the mark stays by its word',
+  'G3 · the active tab stays distinct and the mark stays by its word',
   { tag: '@flow' },
   async ({ page }) => {
     await open(page);
@@ -155,8 +157,16 @@ test(
       await page.setViewportSize({ width, height: 720 });
       const at = await header(page);
       expect.soft(at.rows, width + ' px').toBe(1);
-      expect.soft(at.mark, width + ' px').toContain('-2px');
-      expect.soft(at.toRule, width + ' px').toBeLessThanOrEqual(1);
+      if (width >= 1120) {
+        expect(at.height).toBe(62);
+        expect(at.activeFill).not.toBe(at.inactiveFill);
+        expect(at.mark).toBe('none');
+        expect(at.toRule).toBe(13);
+        await expect(nav(page).locator('button > svg:visible')).toHaveCount(5);
+      } else {
+        expect.soft(at.mark, width + ' px').toContain('-2px');
+        expect.soft(at.toRule, width + ' px').toBeLessThanOrEqual(1);
+      }
       // Beside the word: neither over it nor away from it.
       expect.soft(at.toWord, width + ' px').toBeGreaterThanOrEqual(-1);
       expect.soft(at.toWord, width + ' px').toBeLessThanOrEqual(2);
@@ -212,7 +222,7 @@ test('the status line shares both edges of the column', { tag: '@flow' }, async 
     const gaps = await page.evaluate(() => {
       const box = (q: string) => document.querySelector(q)!.getBoundingClientRect();
       return [
-        box('[role=status]').left - box('main h1').left,
+        box('[role=status]').left - box('[data-seq] summary').left,
         box('[data-part=status] time').right - box('[data-seq] time').right,
       ];
     });

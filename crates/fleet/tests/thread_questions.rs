@@ -2304,6 +2304,14 @@ fn r07_a_due_or_overdue_choice_stays_urgent_only_with_evidence() {
             item["priority"].as_i64().unwrap()
         };
         assert_eq!(priority(0), 1);
+        let epoch = db.journal_epoch().unwrap();
+        let private = || {
+            fleet::daemon::decisions::read(db, Some(json!({"epoch":epoch,"id":group["id"]})))
+                .unwrap()
+        };
+        let initial = private();
+        assert_eq!(initial["waiting"], json!(["root", "child"]));
+        assert!(initial["deadline"].is_null());
         raw.execute_batch(
             "INSERT INTO desktop_watches
             (conversation,thread,label,deadline,source,action,checked,success,state)
@@ -2311,11 +2319,35 @@ fn r07_a_due_or_overdue_choice_stays_urgent_only_with_evidence() {
         )
         .unwrap();
         assert_eq!(priority(0), 1);
+        let waiting = &index(db, 0).unwrap()["items"][0];
+        assert_eq!(waiting["priorityReason"], "blocked");
+        assert_eq!(waiting["deadline"], 3600001);
+        let due = private();
+        assert_eq!(due["deadline"], 3600001);
+        assert_ne!(due["revision"], initial["revision"]);
+        assert!(due.get("priority").is_none());
+        assert!(due.get("priorityReason").is_none());
         assert_eq!(priority(1), 0);
         assert_eq!(priority(3600002), 0);
+        assert_eq!(
+            index(db, 1).unwrap()["items"][0]["priorityReason"],
+            "deadline"
+        );
+        raw.execute_batch(
+            "INSERT INTO desktop_conversations VALUES ('root','Export','root',0);
+            INSERT INTO desktop_watches
+            (conversation,thread,label,deadline,source,action,checked,success,state)
+            VALUES ('root','root','API',3600002,'Planning','Review',0,0,'active')",
+        )
+        .unwrap();
+        // An urgent first member must not hide an earlier deadline on the last one.
+        assert_eq!(index(db, 2).unwrap()["items"][0]["deadline"], 3600001);
         raw.execute("UPDATE desktop_watches SET action=NULL", [])
             .unwrap();
         assert_eq!(priority(3600002), 1);
+        let item = &index(&t.env.storage, 3600002).unwrap()["items"][0];
+        assert_eq!(item["priorityReason"], "blocked");
+        assert!(item["deadline"].is_null());
     });
 }
 
@@ -2406,5 +2438,81 @@ fn r07_a_worker_inherits_only_a_live_coordinators_deadline() {
         assert_eq!(priority(3600002), 0);
         resolve(&t, "root");
         assert_eq!(priority(3600002), 1);
+        let item = &index(&t.env.storage, 3600002).unwrap()["items"][0];
+        assert_eq!(item["priorityReason"], "blocked");
+        assert!(item["deadline"].is_null());
+    });
+}
+
+#[test]
+fn option_renders_belong_to_one_version_and_never_appear_in_the_index() {
+    use base64::prelude::*;
+    use fleet::daemon::decisions::{index, read, register};
+    let pixel = |value| {
+        let mut bytes = vec![];
+        png::Encoder::new(&mut bytes, 1, 1)
+            .write_header()
+            .unwrap()
+            .write_image_data(&[value])
+            .unwrap();
+        BASE64_STANDARD.encode(bytes)
+    };
+    run(async {
+        let t = rig();
+        let db = &t.env.storage;
+        let mut input = linked(&t);
+        let mut solo = input.clone();
+        solo["members"].as_array_mut().unwrap().truncate(1);
+        assert!(register(db, &Caller::Owner, Some(solo.clone())).is_err());
+        let a = pixel(0);
+        let b = pixel(255);
+        input["members"][0]["renders"] = json!([{"key":"b","png":b},{"key":"a","png":a}]);
+        let separate = rig();
+        let mut solo = linked(&separate);
+        solo["members"].as_array_mut().unwrap().truncate(1);
+        solo["members"][0]["renders"] = input["members"][0]["renders"].clone();
+        let single = register(&separate.env.storage, &Caller::Owner, Some(solo)).unwrap();
+        assert_eq!(single["state"], "open");
+        let create = |v| register(db, &Caller::Owner, Some(v));
+        let mut duplicate = input.clone();
+        duplicate["members"][1]["renders"] = input["members"][0]["renders"].clone();
+        assert!(create(duplicate).is_err());
+        for invalid in [
+            json!({"key":"b","png":a}),
+            json!({"key":"unknown","png":a}),
+            json!({"key":"a","png":"xxxx"}),
+        ] {
+            let mut bad = input.clone();
+            bad["members"][0]["renders"][1] = invalid;
+            assert!(create(bad).is_err());
+        }
+        let group = create(input.clone()).unwrap();
+        assert_eq!(create(input.clone()).unwrap(), group);
+        input["members"][0]["renders"][1]["png"] = json!(pixel(127));
+        assert!(create(input.clone()).is_err());
+        let index = index(db, 0).unwrap();
+        assert!(!index.to_string().contains(&a));
+        let epoch = db.journal_epoch().unwrap();
+        let detail = || read(db, Some(json!({"epoch":epoch,"id":group["id"]}))).unwrap();
+        let current = detail();
+        assert_eq!(current["questions"][0]["renders"][0]["key"], "b");
+        assert_eq!(current["questions"][0]["renders"][1]["png"], a);
+        assert!(current["questions"][1].get("renders").is_none());
+        let q = id_of(&input["members"][0]);
+        let stale = json!({"epoch":epoch,"id":group["id"],"revision":"old","operation":"stale","answers":[{"id":q,"keys":["a"]}]});
+        let rejected =
+            fleet::daemon::decisions::submit(db, Some(stale), |_, _| panic!("stale delivery"))
+                .unwrap();
+        assert_eq!(rejected["state"], "conflict");
+        assert!(!rejected.to_string().contains(&a));
+        withdraw(&t, "s1", &q).unwrap();
+        let conflict = detail();
+        assert_eq!(
+            conflict["questions"][0]["renders"][0]["digest"],
+            current["questions"][0]["renders"][0]["digest"]
+        );
+        assert_eq!(conflict["state"], "conflict");
+        assert!(!conflict.to_string().contains(&a));
+        assert_ne!(conflict["revision"], current["revision"]);
     });
 }

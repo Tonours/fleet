@@ -2,6 +2,7 @@
 //! into an external effect, and then only against the reviewed PR head.
 mod github;
 mod media;
+pub(super) use media::decode as decode_png;
 mod observation;
 mod publication;
 mod retirement;

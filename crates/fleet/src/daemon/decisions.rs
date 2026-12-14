@@ -15,7 +15,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashSet};
 
-pub(super) const GUIDE: &str = r#"For related owner choices on the same mission, escalate first. Read each open item with `fleet context --question <id>` for its current seen token. Link 2-10 in order with one command: fleet question --group '{"request":"unique-id","title":"Shared rule","members":[{"id":"...","seen":"...","mode":"single","reason":"..."},{"id":"...","seen":"...","mode":"text"}]}'. Use a fresh request id for each new group. Include cost when waiting has a known consequence and comparison per member when useful. Use mode multiple with min/max for checkboxes. Escape apostrophes as \u0027. When replacing an invalidated group, include its id as replaces from the question's decisions and keep unchanged members. Never group a plan or an authorization."#;
+pub(super) const GUIDE: &str = r#"For related owner choices on the same mission, escalate first. Read each open item with `fleet context --question <id>` for its current seen token. Link 2-10 in order with one command: fleet question --group '{"request":"unique-id","title":"Shared rule","members":[{"id":"...","seen":"...","mode":"single","reason":"..."},{"id":"...","seen":"...","mode":"text"}]}'. Use a fresh request id for each new group. Include cost when waiting has a known consequence and comparison per member when useful. For two visual alternatives on a single-choice member, use fleet question --group-file <path> with the same JSON and a renders array on that member, one {"key":"...","png":"..."} per option (base64 static PNG, 300 KiB each). A single question may be grouped only with this pair. Use mode multiple with min/max for checkboxes. Escape apostrophes as \u0027. When replacing an invalidated group, include its id as replaces from the question's decisions and keep unchanged members. Never group a plan or an authorization."#;
 
 fn bounded(s: &str, n: usize) -> bool {
     !s.trim().is_empty() && s.chars().count() <= n && !s.contains('\0')
@@ -147,7 +147,9 @@ fn minimum(q: &QuestionRecord, m: &Member) -> CallResult<String> {
 pub fn register(db: &Storage, caller: &Caller, input: Option<Value>) -> CallResult<Value> {
     let d: Registration =
         serde_json::from_value(input.unwrap_or_default()).map_err(|_| invalid())?;
-    if !(2..=10).contains(&d.members.len())
+    let visual = d.members.iter().filter(|m| m.renders.is_some()).count();
+    if (!(2..=10).contains(&d.members.len()) && !(d.members.len() == 1 && visual == 1))
+        || visual > 1
         || !bounded(&d.request, 128)
         || !bounded(&d.title, 200)
         || d.cost.as_ref().is_some_and(|s| !bounded(s, 500))
@@ -197,6 +199,17 @@ pub fn register(db: &Storage, caller: &Caller, input: Option<Value>) -> CallResu
             if question_seen(&q) != m.seen || mission.get_or_insert(root.clone()) != &root {
                 return Err(invalid());
             }
+            if let Some(pair) = &m.renders {
+                if m.mode != "single" || q.options.len() != 2 || pair[0].key == pair[1].key {
+                    return Err(invalid());
+                }
+                for render in pair {
+                    if !q.options.iter().any(|o| o.key == render.key) {
+                        return Err(invalid());
+                    }
+                    super::proofs::decode_png(&render.png).map_err(|_| invalid())?;
+                }
+            }
             let thread = source(&q).ok_or_else(invalid)?.to_owned();
             add_line(
                 payloads.entry(thread.clone()).or_default(),
@@ -231,6 +244,46 @@ pub fn register(db: &Storage, caller: &Caller, input: Option<Value>) -> CallResu
     })
 }
 
+// The revision includes the facts, not the clock-dependent urgency band.
+fn waiting_on<'a>(
+    db: &Storage,
+    members: impl Iterator<Item = &'a str>,
+    watches: &[crate::storage::db::DesktopWatch],
+) -> Result<(Vec<String>, Option<i64>), StorageError> {
+    let mut waiting = Vec::new();
+    let mut deadline = None;
+    for member in members {
+        if let Some(record) = db.question(member)?
+            && let Some(t) = source(&record)
+            && let Some(thread) = db.thread(t)?
+            && thread.state == ThreadState::Blocked
+        {
+            if !waiting.iter().any(|id| id == t) {
+                waiting.push(t.to_owned());
+            }
+            let mission = if db.has_open_coordinator(&thread)? {
+                thread.parent
+            } else {
+                None
+            };
+            // A later member can have an earlier deadline. Never send the
+            // private watch text, only the time backed by source and action.
+            deadline = watches
+                .iter()
+                .filter(|w| {
+                    (w.thread == t || mission.as_deref() == Some(w.thread.as_str()))
+                        && w.state == "active"
+                        && w.source.is_some()
+                        && w.action.is_some()
+                })
+                .filter_map(|w| w.deadline)
+                .chain(deadline)
+                .min();
+        }
+    }
+    Ok((waiting, deadline))
+}
+
 /// Collapse before paging, keeping ordinary questions in the same queue.
 pub fn index(db: &Storage, at: i64) -> Result<Value, StorageError> {
     let watches = db.desktop_watches()?;
@@ -251,36 +304,21 @@ pub fn index(db: &Storage, at: i64) -> Result<Value, StorageError> {
                 .collect::<Vec<_>>(),
             None => vec![q.id.clone()],
         };
-        let mut priority = 2;
-        for member in &members {
-            if let Some(record) = db.question(member)?
-                && let Some(t) = source(&record)
-                && let Some(thread) = db.thread(t)?
-                && thread.state == ThreadState::Blocked
-            {
-                priority = 1;
-                let mission = if db.has_open_coordinator(&thread)? {
-                    thread.parent
-                } else {
-                    None
-                };
-                if watches.iter().any(|w| {
-                    (w.thread == t || mission.as_deref() == Some(w.thread.as_str()))
-                        && w.state == "active"
-                        && w.source.is_some()
-                        && w.action.is_some()
-                        && w.deadline
-                            .is_some_and(|due| due <= at.saturating_add(3_600_000))
-                }) {
-                    priority = 0;
-                    break;
-                }
-            }
-        }
+        let (waiting, deadline) = waiting_on(db, members.iter().map(String::as_str), &watches)?;
+        let (priority, reason) = if deadline.is_some_and(|due| due <= at.saturating_add(3_600_000))
+        {
+            (0, "deadline")
+        } else if !waiting.is_empty() {
+            (1, "blocked")
+        } else {
+            (2, "escalated")
+        };
         let mut item = super::board::question_json(db, &q)?;
         item["members"] = json!(members);
         item["actionable"] = json!(eligible(db, &q)?.is_some());
         item["priority"] = json!(priority);
+        item["priorityReason"] = json!(reason);
+        item["deadline"] = json!(deadline);
         if let Some(g) = &group {
             item["id"] = json!(g.id);
             item["text"] = json!(g.definition.title);

@@ -263,14 +263,14 @@ for (const colorScheme of ['light', 'dark'] as const)
 
 for (const colorScheme of ['light', 'dark'] as const)
   test(
-    `G2 · the pending decision alone takes the warm surface, ${colorScheme}`,
+    `G2 · the decision surface and selection stay neutral, ${colorScheme}`,
     { tag: '@flow' },
     async ({ page }) => {
       test.setTimeout(60000);
       await page.emulateMedia({ colorScheme });
       await tour(page, async (name) => {
         const cards = await page.locator('[data-part=priority]:visible').count();
-        expect.soft(await warm(page), name).toEqual({ priority: cards, others: [] });
+        expect.soft(await warm(page), name).toEqual({ priority: 0, others: [] });
         if (name === 'Fil') expect(cards).toBe(1);
       });
     },

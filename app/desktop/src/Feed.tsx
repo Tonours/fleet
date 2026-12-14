@@ -1,10 +1,13 @@
-import { Fragment, useLayoutEffect, useRef, useState, type RefObject } from 'react';
+import { Fragment, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { flushSync } from 'react-dom';
 import { invoke } from '@tauri-apps/api/core';
 import { Disclosure } from '#components/disclosure';
 import { StatusLabel } from '#components/status-label';
 import { Button } from '#components/ui/button';
-import { dateLabel, dayLabel, failureOf, failures, type Question } from './board';
+import { compareQuestions, dateLabel, dayLabel, failureOf, failures, type Question } from './board';
+import { Decision, decisionTitle, type DeskReturn } from './Decision';
+import type { Draft } from './decisions';
+import { DecisionDesk } from './DecisionDesk';
 import { sentence } from './Work';
 import {
   bySeq,
@@ -18,20 +21,21 @@ import {
   type Scope,
 } from './desktop';
 
-function compare(a: Question, b: Question) {
-  return (
-    (a.priority ?? 2) - (b.priority ?? 2) ||
-    (a.createdAt ?? '~').localeCompare(b.createdAt ?? '~') ||
-    (a.id ?? '').localeCompare(b.id ?? '')
-  );
-}
-
 function memberIds(q: Question) {
   return q.members?.length ? q.members : q.id ? [q.id] : [];
 }
 
 type Decide = (id: string) => void;
 type Choice = {
+  committed: string[];
+  summary?: ReactNode;
+  editor?: {
+    returned?: DeskReturn;
+    cleaned: number;
+    idle: boolean;
+    scope: Scope;
+    memory: Map<string, Draft>;
+  };
   /** The decision shown first, kept through refreshes. */
   picked?: Question;
   pick: (q?: Question) => void;
@@ -43,6 +47,9 @@ function Priority({
   discuss,
   decide,
   picked,
+  summary,
+  editor,
+  committed,
   pick,
 }: {
   board: Reading;
@@ -51,8 +58,7 @@ function Priority({
   decide: Decide;
 } & Choice) {
   const { questions, blocked, trust, proposals, unknown } = board.needsYou;
-  const [expanded, expand] = useState(false);
-  const items = [...questions.items].sort(compare);
+  const items = [...questions.items].sort(compareQuestions);
   const first =
     items.find((q) => q.id && q.id === picked?.id) ??
     items.find((q) => picked && memberIds(q).some((id) => memberIds(picked).includes(id))) ??
@@ -63,8 +69,8 @@ function Priority({
   const mission = board.desktop.missions.find(
     (m) => first?.id && memberIds(first).some((id) => m.decisions.includes(id)),
   );
-  const others = items.filter((q) => q !== first);
-  const answerable = !!(first?.actionable && first.id && board.desktop.decisions);
+  const recorded = !!first?.id && committed.includes(first.id);
+  const answerable = !!(!recorded && first?.actionable && first.id && board.desktop.decisions);
   const advice = first?.options?.find((o) => o.key === first.recommended)?.label || first?.recommendedText;
   const remaining = [
     ...unknown.items.map((item) => 'Résultat à vérifier · ' + item.summary),
@@ -82,56 +88,54 @@ function Priority({
         </h1>
       )}
       {first && (
-        <section
-          data-anchor
-          data-part="priority"
-          data-target={'question:' + first.id}
-          className="-mx-3 rounded-lg bg-attention-soft px-3 py-4"
+        <DecisionDesk
+          summary={summary}
+          interactive={!!board.desktop.decisions}
+          editing={recorded || !!(answerable && editor)}
+          items={items}
+          more={questions.more}
+          selected={first}
+          select={pick}
+          mission={mission}
+          at={board.at}
         >
-          <StatusLabel as="p" tone="attention" className="m-0 font-medium">
-            À décider · {first.project || first.asker}
-          </StatusLabel>
-          <h1>{first.text}</h1>
-          {advice && <p className="max-w-[62ch] text-sm text-foreground">Je recommande « {advice} ».</p>}
+          {recorded ? (
+            <>
+              <h1 className={decisionTitle}>Réponses enregistrées pour la version envoyée</h1>
+              <p>Le relevé n’est pas encore à jour. D’autres questions peuvent rester ouvertes.</p>
+            </>
+          ) : answerable && editor ? (
+            <Decision key={editor.cleaned + ':' + first.id} {...editor} id={first.id!} open={decide} inline={first.text} />
+          ) : (
+            <>
+              <StatusLabel as="p" tone="attention" className="m-0 font-semibold">
+                À décider
+              </StatusLabel>
+              <h1 className={decisionTitle}>{first.text}</h1>
+              {advice && <p className="max-w-[62ch] text-sm text-foreground">Je recommande « {advice} ».</p>}
+            </>
+          )}
           <div className="mt-3 flex flex-wrap items-center gap-2">
             {answerable && (
-              <Button data-action="decide" variant="default" onClick={() => decide(first.id!)}>
+              <Button
+                data-action="decide"
+                variant={editor ? 'ghost' : 'default'}
+                onClick={() => decide(first.id!)}
+              >
                 Répondre{(first.members?.length ?? 0) > 1 ? ' · ' + first.members!.length + ' questions' : ''}
               </Button>
             )}
             {mission && (
               <Button
                 data-action="discuss"
-                variant={answerable ? 'outline' : 'default'}
+                variant={answerable ? 'ghost' : 'default'}
                 onClick={() => discuss(mission.id, mission.name)}
               >
                 En parler
               </Button>
             )}
-            {others.length > 0 && (
-              <Button variant="ghost" aria-expanded={expanded} onClick={() => expand(!expanded)}>
-                {others.length} autre{others.length > 1 ? 's' : ''} décision{others.length > 1 ? 's' : ''}
-              </Button>
-            )}
           </div>
-          {expanded &&
-            others.map((q) => (
-              <Button
-                data-item
-                variant="ghost"
-                size="row"
-                key={q.id}
-                onClick={() => {
-                  pick(q);
-                  expand(false);
-                  document.querySelector<HTMLElement>('[data-part=priority] [data-action]')?.focus();
-                }}
-              >
-                <strong>{q.project || q.asker}</strong>
-                {q.text}
-              </Button>
-            ))}
-        </section>
+        </DecisionDesk>
       )}
       {questions.more > 0 && <p data-anchor>{questions.more} autres décisions dans Fleet.</p>}
       {remaining.length > 0 && (
@@ -280,8 +284,29 @@ export function Feed({
   retry,
   active,
   picked,
+  summary,
+  editor,
+  committed,
   pick,
 }: FeedProps) {
+  const journal = useRef<HTMLHeadingElement>(null);
+  // A snapshot anchors the journal during its commit. The private question and
+  // its previews can still grow independently after that commit, including on return.
+  useLayoutEffect(() => {
+    const section = journal.current?.parentElement;
+    const main = section?.closest('main');
+    const desk = section?.querySelector('[data-part=priority]');
+    if (!active || !main || !desk) return;
+    let height = desk.getBoundingClientRect().height;
+    const resize = new ResizeObserver(() => {
+      const box = desk.getBoundingClientRect();
+      if (main.scrollTop > 0 && box.top + height <= main.getBoundingClientRect().top + 1)
+        main.scrollTop += box.height - height;
+      height = box.height;
+    });
+    resize.observe(desk);
+    return () => resize.disconnect();
+  });
   const head = board.desktop.feed;
   const [rows, setRows] = useState(() => bySeq(head.events));
   const [older, setOlder] = useState(head.older);
@@ -380,10 +405,13 @@ export function Feed({
         board={board}
         disabled={disabled}
         discuss={discuss}
+        summary={summary}
+        editor={editor}
+        committed={committed}
         picked={picked}
         pick={pick}
       />
-      <h2 data-anchor>Activité récente</h2>
+      <h2 ref={journal} data-anchor>Activité récente</h2>
       {board.desktop.moreWork > 0 && (
         <p data-anchor>{board.desktop.moreWork} sujets hors du relevé actuel.</p>
       )}

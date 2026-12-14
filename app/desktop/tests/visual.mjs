@@ -9,6 +9,7 @@ import { gunzipSync } from 'node:zlib';
 import { chromium, expect } from '@playwright/test';
 import { open, faint, filled } from './rig.ts';
 import fixture from './board.json' with { type: 'json' };
+import { dialogues, referenceDesk, compareDesk } from './visual/desk.mjs';
 import { pixels, requireMatch } from './visual/pixels.mjs';
 
 const { values } = parseArgs({
@@ -27,24 +28,57 @@ const digest = createHash('sha256').update(reference).digest('hex');
 if (digest !== '07fe2aec6aafd38cf3a6218ee2e0a8ef4226e5dab9ea2f301fa50b2c79c2e49c')
   throw new Error('Unexpected design reference');
 
+// The transition expires as soon as the target includes the new desktop.
+// #156 was squash-merged. Pin its exact tree, shared by both commit ids.
+const tree = (sha) => git('rev-parse', sha + '^{tree}');
+const redesign = tree(values.base) === 'c3ea339660eb695a80ebae0076baefb5a253a507' && tree(values.head) !== tree(values.base);
+const prototypeScenes = new Set();
 const spaces = ['Fil', 'Avec Fleet', 'Flotte', 'Mes PR', 'Reviews'];
-const sizes = [[1280, 800], [1440, 900], [1920, 1080]];
+const sizes = [
+  [1280, 800],
+  [1440, 900],
+  [1920, 1080],
+];
 const themes = ['light', 'dark'];
-const scenes = new Set(sizes.flatMap(([width]) =>
-  themes.flatMap((theme) => spaces.map((_, i) => width + '-' + theme + '-' + i)),
-));
+const scenes = new Set(
+  sizes.flatMap(([width]) => themes.flatMap((theme) => spaces.map((_, i) => width + '-' + theme + '-' + i))),
+);
 const options = { deviceScaleFactor: 1, locale: 'fr-FR', timezoneId: 'Europe/Paris' };
 const flags = [
-  '--force-color-profile=srgb', '--disable-partial-raster', '--disable-checker-imaging',
-  '--run-all-compositor-stages-before-draw', '--num-raster-threads=1',
+  '--force-color-profile=srgb',
+  '--disable-partial-raster',
+  '--disable-checker-imaging',
+  '--run-all-compositor-stages-before-draw',
+  '--num-raster-threads=1',
 ];
 const manifest = {
-  base: values.base, head: values.head, prototype: digest, now: fixture.at, sizes, themes, spaces,
-  options, flags, platform: process.platform, system: version(), release: release(), arch: process.arch, node: process.version,
-  issues: [], baselineNotes: [], geometry: {}, repeat: {}, changes: {},
+  base: values.base,
+  head: values.head,
+  prototype: digest,
+  now: fixture.at,
+  sizes,
+  themes,
+  spaces,
+  options,
+  flags,
+  platform: process.platform,
+  system: version(),
+  release: release(),
+  arch: process.arch,
+  node: process.version,
+  design: {},
+  designChanges: {},
+  issues: [],
+  baselineNotes: [],
+  geometry: {},
+  repeat: {},
+  changes: {},
 };
 if (process.platform === 'linux')
-  manifest.system = (await readFile('/etc/os-release', 'utf8').catch(() => '')).match(/^PRETTY_NAME=(.+)$/m)?.[1] ?? version();
+  manifest.system =
+    (await readFile('/etc/os-release', 'utf8').catch(() => ''))
+      .match(/^PRETTY_NAME=(.+)$/m)?.[1]
+      ?.replace(/^(['"])(.*)\1$/, '$2') ?? version();
 const temp = await mkdtemp(join(tmpdir(), 'fleet-visual-'));
 
 async function build(sha, label) {
@@ -55,7 +89,10 @@ async function build(sha, label) {
     maxBuffer: 64 * 1024 * 1024,
   });
   execFileSync('tar', ['-xf', '-'], { cwd, input });
-  for (const args of [['ci', '--no-audit', '--no-fund'], ['run', 'build']])
+  for (const args of [
+    ['ci', '--no-audit', '--no-fund'],
+    ['run', 'build'],
+  ])
     execFileSync('npm', args, { cwd, stdio: 'inherit' });
   return join(cwd, 'dist');
 }
@@ -71,7 +108,9 @@ async function settle(page) {
   });
   // Flush a hidden frame to avoid partial rasterization without advancing timers.
   await page.screenshot({ clip: { x: 0, y: 0, width: 1, height: 1 } });
-  await page.evaluate((visibility) => { document.documentElement.style.visibility = visibility; }, previous);
+  await page.evaluate((visibility) => {
+    document.documentElement.style.visibility = visibility;
+  }, previous);
 }
 
 async function photograph(page, dir, label, key) {
@@ -80,7 +119,9 @@ async function photograph(page, dir, label, key) {
   const geometry = await page.evaluate(() => {
     const rect = (selector) => document.querySelector(selector).getBoundingClientRect().toJSON();
     return {
-      header: rect('header'), main: rect('main'), font: getComputedStyle(document.body).font,
+      header: rect('header'),
+      main: rect('main'),
+      font: getComputedStyle(document.body).font,
       dark: matchMedia('(prefers-color-scheme: dark)').matches,
       overflow: document.documentElement.scrollWidth - innerWidth,
       height: document.querySelector('main').scrollHeight,
@@ -92,24 +133,36 @@ async function photograph(page, dir, label, key) {
   const notes = label === 'head' ? manifest.issues : manifest.baselineNotes;
   const actions = await filled(page);
   if (actions.length > 1) notes.push(id + ' filled actions: ' + actions.join(', '));
-  const contrast = [...await faint(page, 'texts'), ...await faint(page)];
+  const contrast = [...(await faint(page, 'texts')), ...(await faint(page))];
   if (contrast.length) notes.push(id + ' contrast: ' + contrast.join(', '));
   if (geometry.overflow) notes.push(id + ' horizontal overflow: ' + geometry.overflow);
   if (geometry.dark !== key.includes('-dark-')) manifest.issues.push(id + ' wrong theme');
 
   // Keep the initial feed page intact. A real scroll near the end fetches older rows.
   // The feed interaction suite exercises that pagination separately.
-  if (key.endsWith('-0')) await main.evaluate((element) => {
-    element.addEventListener('scroll', (event) => event.stopImmediatePropagation(), true);
-  });
+  if (key.endsWith('-0'))
+    await main.evaluate((element) => {
+      element.addEventListener('scroll', (event) => event.stopImmediatePropagation(), true);
+    });
   const { height, viewport } = geometry;
   if (!viewport) throw new Error(id + ' empty viewport');
   geometry.offsets = {};
-  for (let n = 0; n * viewport < height; n++) {
+  // A taller header can push an extra strip of the same content below the fold.
+  // Match that final viewport on the old build too. The new feed is longer.
+  const minimum = !redesign
+    ? 1
+    : key.endsWith('-0')
+      ? 4
+      : height > viewport && label !== 'head'
+        ? Math.ceil(height / (viewport - 13))
+        : 1;
+  for (let n = 0; n < minimum || n * viewport < height; n++) {
     const scene = n ? key + '-' + n : key;
     scenes.add(scene);
     const offset = Math.min(n * viewport, height - viewport);
-    await main.evaluate((element, y) => { element.scrollTop = y; }, offset);
+    await main.evaluate((element, y) => {
+      element.scrollTop = y;
+    }, offset);
     await settle(page);
     const actual = await main.evaluate((element) => element.scrollTop);
     geometry.offsets[scene] = actual;
@@ -118,14 +171,50 @@ async function photograph(page, dir, label, key) {
   }
 }
 
+async function unchanged(page, dir, label, key) {
+  // The new bar is 13 CSS pixels taller. Match the available height for a
+  // separate strict capture, leaving all full-frame comparisons untouched.
+  const viewport = page.viewportSize();
+  const top = await page.locator('header').evaluate((el) => el.getBoundingClientRect().bottom);
+  expect(top).toBe(label === 'head' ? 62 : 49);
+  const gap = top === 62 ? null : await page.addStyleTag({ content: '#app > header { margin-bottom:13px }' });
+  try {
+    const main = page.locator('main');
+    const [height, step] = await main.evaluate((el) => [el.scrollHeight, el.clientHeight]);
+    expect(step).toBe(viewport.height - 94);
+    expect((await main.boundingBox()).y).toBe(94);
+    for (let i = 0; i * step < height; i++) {
+      const scene = key + '-content-' + i;
+      scenes.add(scene);
+      await main.evaluate(
+        (el, y) => {
+          el.scrollTop = y;
+        },
+        Math.min(i * step, height - step),
+      );
+      await settle(page);
+      const clip = { x: 0, y: 62, width: viewport.width, height: viewport.height - 62 };
+      await page.screenshot({ path: join(dir, scene + '.png'), clip, caret: 'hide', animations: 'disabled' });
+    }
+    await main.evaluate((el) => {
+      el.scrollTop = 0;
+    });
+  } finally {
+    await gap?.evaluate((el) => el.remove());
+  }
+}
+
 async function capture(browser, dist, label) {
   console.log('Rendering', label);
   const dir = join(out, label);
   await mkdir(dir);
+  const design = join(out, 'prototype');
+  if (redesign && label === 'head') await mkdir(design);
   for (const [width, height] of sizes) {
     for (const colorScheme of themes) {
       const page = await browser.newPage({ ...options, viewport: { width, height }, colorScheme });
       const prefix = width + '-' + colorScheme;
+      page.setDefaultTimeout(5000);
       let key = prefix;
       const report = (error) => manifest.issues.push(label + '/' + key + ' ' + String(error));
       page.on('pageerror', report);
@@ -135,9 +224,22 @@ async function capture(browser, dist, label) {
         await page.clock.install({ time: now - 60_000 });
         await page.clock.pauseAt(now);
         let snapshots = 0;
-        await open(page, () => { snapshots++; }, true, true, { dist, now });
-        await expect(page.getByRole('button', { name: 'Actualiser', exact: true })).toHaveAttribute('aria-disabled', 'false');
+        await open(
+          page,
+          () => {
+            snapshots++;
+          },
+          true,
+          true,
+          { dist, now, compare: true, due: now + 45 * 60_000 },
+        );
+        await expect(page.getByRole('button', { name: 'Actualiser', exact: true })).toHaveAttribute(
+          'aria-disabled',
+          'false',
+        );
         await expect(page.locator('[data-part=priority]')).toBeVisible();
+        const desk = !redesign || label === 'head';
+        if (desk) await expect(page.getByRole('button', { name: /Agrandir.*Griser/ })).toBeVisible();
         if (!manifest.fonts) {
           const session = await page.context().newCDPSession(page);
           await session.send('DOM.enable');
@@ -155,7 +257,9 @@ async function capture(browser, dist, label) {
         }
         for (const [i, name] of spaces.entries()) {
           key = prefix + '-' + i;
-          const tab = page.getByRole('navigation', { name: 'Espaces' }).getByRole('button', { name, exact: true });
+          const tab = page
+            .getByRole('navigation', { name: 'Espaces' })
+            .getByRole('button', { name, exact: true });
           if (i) await tab.click();
           await expect(tab).toHaveAttribute('aria-current', 'page');
           await expect(page.getByRole('main', { name: 'Fleet · ' + name })).toBeVisible();
@@ -163,6 +267,59 @@ async function capture(browser, dist, label) {
           if (name === 'Avec Fleet')
             await expect(page.getByRole('textbox', { name: 'Message à Fleet' })).toBeEditable();
           await photograph(page, dir, label, key);
+          if (i && redesign) await unchanged(page, dir, label, key);
+        }
+        await page.locator('main').evaluate((el) => {
+          el.scrollTop = 0;
+        });
+        await dialogues(page, async (name, box) => {
+          const scene = prefix + '-' + name;
+          scenes.add(scene);
+          manifest.geometry[label + '/' + scene] = box;
+          // Keep the dialog interior, excluding the translucent outer corners.
+          const clip = { x: box.x + 8, y: box.y + 8, width: box.width - 16, height: box.height - 16 };
+          await page.screenshot({
+            path: join(dir, scene + '.png'),
+            clip,
+            animations: 'disabled',
+            caret: 'hide',
+          });
+        });
+        if (desk) {
+          await page
+            .getByRole('navigation', { name: 'Espaces' })
+            .getByRole('button', { name: 'Fil', exact: true })
+            .click();
+          await page.locator('main').evaluate((el) => {
+            el.scrollTop = 0;
+          });
+          if (!manifest.design[prefix]) {
+            const ref = await browser.newPage({ ...options, viewport: { width, height }, colorScheme });
+            try {
+              await mkdir(design, { recursive: true });
+              manifest.design[prefix] = await referenceDesk(ref, reference.toString(), design, prefix);
+            } finally {
+              await ref.close();
+            }
+          }
+          await compareDesk(
+            page,
+            manifest.design[prefix],
+            async (name) => {
+              const scene = prefix + '-' + name;
+              (redesign ? prototypeScenes : scenes).add(scene);
+              if (name === 'compare') await settle(page);
+              else await page.mouse.move(0, 0);
+              await page.screenshot({
+                path: join(dir, scene + '.png'),
+                animations: 'disabled',
+                caret: 'hide',
+              });
+            },
+            (metrics) => {
+              manifest.geometry[label + '/' + prefix + '-compare'] = metrics;
+            },
+          );
         }
         expect(snapshots, prefix).toBe(1);
       } catch (error) {
@@ -179,12 +336,16 @@ async function compare(browser, left, right, counts) {
   await page.addScriptTag({ content: 'window.comparePixels = ' + pixels.toString() });
   const dir = join(out, left + '-vs-' + right);
   await mkdir(dir);
-  const available = await Promise.all([left, right].map(async (label) => new Set(await readdir(join(out, label)))));
-  for (const key of scenes) {
+  const available = await Promise.all(
+    [left, right].map(async (label) => new Set(await readdir(join(out, label)))),
+  );
+  const keys = left === 'prototype' ? prototypeScenes : scenes;
+  for (const key of keys) {
     const file = key + '.png';
     if (!available.every((files) => files.has(file))) continue;
-    const images = await Promise.all([left, right].map(async (label) =>
-      (await readFile(join(out, label, file))).toString('base64')));
+    const images = await Promise.all(
+      [left, right].map(async (label) => (await readFile(join(out, label, file))).toString('base64')),
+    );
     const result = await page.evaluate(async ([a, b]) => {
       async function decode(data) {
         const image = new Image();
@@ -210,7 +371,13 @@ async function compare(browser, left, right, counts) {
   }
   await page.close();
   try {
-    requireMatch([...scenes], counts);
+    for (const key of keys) {
+      if (!(key in counts)) manifest.issues.push(left + '-vs-' + right + ' missing ' + key);
+    }
+    const strict = [...keys].filter(
+      (key) => !redesign || right === 'repeat' || /-(content-\d+|help|search)$/.test(key),
+    );
+    requireMatch(strict, counts);
   } catch (error) {
     manifest.issues.push(left + '-vs-' + right + ' ' + String(error));
   }
@@ -228,6 +395,7 @@ try {
   await compare(browser, 'base', 'repeat', manifest.repeat);
   await capture(browser, head, 'head');
   await compare(browser, 'base', 'head', manifest.changes);
+  if (redesign) await compare(browser, 'prototype', 'head', manifest.designChanges);
 } catch (error) {
   manifest.issues.push(String(error));
   throw error;
@@ -239,4 +407,4 @@ try {
   ]);
 }
 if (manifest.issues.length) throw new AggregateError(manifest.issues, 'Visual comparison failed');
-console.log(scenes.size + ' scenes identical on repeat and head');
+console.log(scenes.size + ' scenes verified');

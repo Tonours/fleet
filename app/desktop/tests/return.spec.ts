@@ -195,8 +195,10 @@ for (const width of [360, 900])
     await refresh();
     const band = page.locator('[data-part=newer]');
     await expect(band.getByRole('button', { name: '47 événements plus récents' })).toBeVisible();
-    for (const top of [320, 333, 347, 361]) {
-      await scroll(page, top);
+    const start = await band.evaluate(el => el.getBoundingClientRect().top -
+      document.querySelector('main')!.getBoundingClientRect().top + document.querySelector('main')!.scrollTop);
+    for (const delta of [20, 33, 47, 61]) {
+      await scroll(page, start + delta);
       const leaks = await band.evaluate((el) => {
         const { top, bottom } = el.getBoundingClientRect();
         const column = document.querySelector('[data-seq] summary')!.getBoundingClientRect();

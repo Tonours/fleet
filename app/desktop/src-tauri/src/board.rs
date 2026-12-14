@@ -46,6 +46,8 @@ pub struct Question {
     #[serde(default)]
     pub members: Vec<String>,
     pub priority: Option<u8>,
+    pub priority_reason: Option<String>,
+    pub deadline: Option<i64>,
     pub id: Option<String>,
     pub created_at: Option<String>,
     pub project: Option<String>,
@@ -115,6 +117,17 @@ pub struct Review {
 mod tests {
     use super::*;
     use serde_json::{Value, json};
+
+    #[test]
+    fn decision_timing_survives_without_private_watch_text() {
+        let wire = json!({"asker":"agent","text":"Export ?","priority":0,
+            "priorityReason":"deadline","deadline":3600001,"source":"private","action":"private"});
+        let question: Question = serde_json::from_value(wire).unwrap();
+        let value = serde_json::to_value(question).unwrap();
+        assert_eq!(value["priorityReason"], "deadline");
+        assert_eq!(value["deadline"], 3600001);
+        assert!(value.get("source").is_none() && value.get("action").is_none());
+    }
 
     #[test]
     fn only_display_fields_reach_the_window() {

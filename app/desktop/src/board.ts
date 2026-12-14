@@ -12,8 +12,18 @@ interface Proposal {
   summary: string;
 }
 
+export function compareQuestions(a: Question, b: Question) {
+  return (
+    (a.priority ?? 2) - (b.priority ?? 2) ||
+    (a.createdAt ?? '~').localeCompare(b.createdAt ?? '~') ||
+    (a.id ?? '').localeCompare(b.id ?? '')
+  );
+}
+
 export interface Question {
   actionable?: boolean; members?: string[]; priority?: number | null;
+  priorityReason?: 'deadline' | 'blocked' | 'escalated' | null;
+  deadline?: number | null;
   asker: string; text: string; project?: string | null; id?: string;
   createdAt?: string; options?: {key: string; label: string}[];
   recommended?: string | null; recommendedText?: string | null;

@@ -9,7 +9,7 @@ pub(super) fn checksum(bytes: &[u8]) -> String {
         .collect()
 }
 
-fn decode(data: &str) -> CallResult<Vec<u8>> {
+pub(in crate::daemon) fn decode(data: &str) -> CallResult<Vec<u8>> {
     if data.len() > 400 * 1024 {
         return Err(invalid());
     }

@@ -4,6 +4,13 @@ use super::*;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+pub(crate) struct OptionRender {
+    pub key: String,
+    pub png: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct Member {
     pub id: String,
     pub seen: String,
@@ -12,6 +19,9 @@ pub(crate) struct Member {
     pub max: Option<usize>,
     pub reason: Option<String>,
     pub comparison: Option<String>,
+    // Omit absent renders to preserve the digest of existing registrations.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub renders: Option<[OptionRender; 2]>,
 }
 
 #[derive(Serialize, Deserialize)]

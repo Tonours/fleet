@@ -15,7 +15,7 @@ with (root / "calls").open("a") as calls:
     print(*sys.argv[1:3], file=calls)
 
 def send(data):
-    print(json.dumps(data))
+    print(json.dumps(data, ensure_ascii=False))
     sys.exit(0)
 
 if call == "pr":
@@ -24,6 +24,19 @@ if call == "pr":
     send([pull] if pull["headRefName"] in sys.argv else [])
 assert call == "api"
 if path == "graphql":
+    if (root/"large").exists() and "query Personal(" in body["query"]:
+        size = 60000
+        if "--jq" in sys.argv and "[:751]" in sys.argv[sys.argv.index("--jq")+1]:
+            size = 751
+        assert "originalLine" in body["query"]
+        def comments(count, flag):
+            return {"nodes": [{"body": "😀" * size} for _ in range(count)], "pageInfo": {flag: False}}
+        pull["reviewThreads"] = {
+            "nodes": [{"path": "app.rs", "line": None, "originalLine": 42, "isOutdated": True,
+                       "comments": comments(5, "hasNextPage")} for _ in range(20)],
+            "pageInfo": {"hasNextPage": False},
+        }
+        pull["comments"] = comments(20, "hasPreviousPage")
     if (root/"barrier1").exists():
         (root/"barrier1").rename(root/"barrier2")
     elif (root/"barrier2").exists():
@@ -52,6 +65,15 @@ if path in ("issues/7/comments","pulls/7/comments/3100000000/replies"):
     if (root / "loseReply").exists():
         sys.exit(1)
     send(dict(user=author,node_id=note["id"],body=note["body"]))
+if path == "pulls/7/files?per_page=20&page=1":
+    assert sys.argv[4] == "GET"
+    if (root / "push").exists():
+        pull["headRefOid"] = "e" * 40
+        (root / "pull").write_text(json.dumps(pull))
+    if (root/"large").exists() and "--jq" not in sys.argv:
+        send([dict(filename="menu.tsx", status="modified", patch="é"*250000)])
+    send([dict(filename="menu.tsx", status="modified", patch="é" * 4001),
+          dict(filename="icon.png", status="added")])
 if path == "pulls/7":
     assert sys.argv[4] == "PATCH"
     if (root / "reject").exists():

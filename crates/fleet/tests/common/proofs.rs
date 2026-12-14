@@ -733,3 +733,74 @@ fn an_unobserved_patch_needs_live_reconciliation_and_a_new_owner_preview() {
 
 #[path = "outgoing.rs"]
 mod outgoing;
+
+#[test]
+fn personal_detail_reads_unlinked_work_and_discards_files_across_a_push() {
+    run(async {
+        let (f, _l, _e, api) = setup().await;
+        let mut pr = read(&f);
+        pr["headRepository"]["nameWithOwner"] = json!("Alice/App");
+        fs::write(f.bin.join("large"), "").unwrap();
+        pr["baseRefName"] = json!("main");
+        pr["changedFiles"] = json!(2);
+        write(&f, &pr);
+        let mut req = json!({"epoch": f.storage.journal_epoch().unwrap(), "repo":"Acme/App", "number":7, "head":pr["headRefOid"]});
+        let get = |q| api.call("desktop-personal", None, Some(q));
+        let v = get(req.clone()).await.unwrap();
+        assert_eq!(v["detail"]["body"], pr["body"]);
+        assert_eq!(
+            v["detail"]["comments"]["items"].as_array().unwrap().len(),
+            20
+        );
+        assert_eq!(v["state"], "ok");
+        assert_eq!(
+            v["detail"]["comments"]["items"][0]["text"],
+            "😀".repeat(750)
+        );
+        assert_eq!(
+            v["detail"]["threads"][19]["discussion"]["items"][4]["text"],
+            "😀".repeat(750)
+        );
+        assert_eq!(v["detail"]["comments"]["partial"], true);
+        assert_eq!(v["detail"]["threads"][0]["originalLine"], 42);
+        assert!(v["detail"]["threads"][0]["line"].is_null());
+        let mut demo = req.clone();
+        demo["demo"] = json!(true);
+        assert_eq!(get(demo).await.unwrap()["state"], "ok");
+        assert_eq!(v["detail"]["partial"], true);
+        assert_eq!(v["detail"]["checks"]["partial"], true);
+        req["files"] = json!(1);
+        assert!(get(req.clone()).await.is_err());
+        req["base"] = v["base"].clone();
+        let page = get(req.clone()).await.unwrap();
+        assert_eq!(page["files"][0]["partial"], true);
+        assert_eq!(
+            page["files"][0]["patch"].as_str().unwrap().chars().count(),
+            4000
+        );
+        assert!(page["files"][1]["patch"].is_null());
+        fs::write(f.bin.join("viewer"), "").unwrap();
+        assert_eq!(get(req.clone()).await.unwrap()["state"], "unavailable");
+        fs::remove_file(f.bin.join("viewer")).unwrap();
+        fs::write(f.bin.join("push"), "").unwrap();
+        let changed = get(req).await.unwrap();
+        assert_eq!(changed["state"], "changed");
+        assert!(changed.get("files").is_none());
+    });
+}
+
+#[test]
+fn a_fork_cannot_back_a_linked_proof() {
+    run(async {
+        let (f, _l, _e, api) = setup().await;
+        assert_eq!(report_ui(&api, "linked").await["state"], "recorded");
+        detail(&f, &api).await;
+        let mut pr = read(&f);
+        pr["headRepository"]["nameWithOwner"] = json!("Alice/App");
+        write(&f, &pr);
+        assert_eq!(
+            owner_call(&f, &api, request("detail")).await["state"],
+            "unavailable"
+        );
+    });
+}

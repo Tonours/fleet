@@ -41,6 +41,27 @@ const by = {
 };
 type Pair = [string, string];
 type Editor = { editId?: string; slot: string; action: 'record' | 'correct'; check: Check; request: string };
+// These drafts belong to another commit. They can be read but never
+// become the current correction or take part in an operation retry.
+function previousCorrections(prefix: string, current: string) {
+  try {
+    return Object.keys(localStorage).flatMap((key) => {
+      if (!key.startsWith(prefix)) return [];
+      const head = /^([a-f0-9]{40}):correct:draft$/i.exec(key.slice(prefix.length))?.[1];
+      if (!head || head === current) return [];
+      const old = read<Editor>(key);
+      if (old?.action !== 'correct' || typeof old.request !== 'string' || !old.request.trim()) return [];
+      return [
+        <Disclosure key={head} summary={'Brouillon de correction de la révision ' + head.slice(0, 8)}>
+          <p className="whitespace-pre-wrap">{old.request}</p>
+        </Disclosure>,
+      ];
+    });
+  } catch {
+    return [];
+  }
+}
+
 type Screen = Preview & { proof?: Proof; pair?: Pair; textOnly?: boolean };
 const field = 'mt-3 block';
 const entry = 'border-t border-border py-4';
@@ -134,7 +155,11 @@ export function ResultDialog({
   const { proofs, reviewRequest } = scope.board.desktop;
   // The last result read. Only `live` may back an action, only `shown` is displayed.
   const [v, set] = useState<ResultView>();
-  const [standing, stand] = useState<Standing>();
+  const [standing, setStanding] = useState<Standing>();
+  // Only a successful private read can restore evidence withdrawn by the daemon.
+  function stand(next?: Standing) {
+    setStanding((current) => (current === 'gone' && next !== 'ok' ? current : next));
+  }
   const [readAt, date] = useState(0);
   const live = proofs && standing === 'ok' ? v : undefined;
   const shown = proofs && standing !== 'gone' ? v : undefined;
@@ -148,6 +173,7 @@ export function ResultDialog({
   const preview = shown && previewed;
   const release = shown && releasable;
   const [notice, notify] = useState('');
+  const acknowledged = useRef('');
   const [quota, warn] = useState(false);
   const [busy, wait] = useState(false);
   const [asking, ask] = useState(asked);
@@ -163,6 +189,17 @@ export function ResultDialog({
   const local = scope.board.prs?.groups
     ?.flatMap((g) => g.items)
     .find((x) => x.repo.toLowerCase() === pr.repo.toLowerCase() && x.number === pr.number);
+  const listedHead = useRef(local?.head);
+  useLayoutEffect(() => {
+    const head = local?.head;
+    if (!head || !/^[0-9a-f]{40}$/i.test(head) || head === listedHead.current) return;
+    listedHead.current = head;
+    if (!proofs || head === v?.head) return;
+    // A snapshot can invalidate a result. Only the private read can restore it.
+    era.current++;
+    if (v) stand('stale');
+    if (!v || running.current) due.current = true;
+  }, [local?.head, proofs, v]);
   const inputs = useRef([0, 0]);
 
   function change(next: Editor) {
@@ -202,7 +239,12 @@ export function ResultDialog({
   function update(fields: Partial<Check>) {
     change({ ...editor!, check: { ...editor!.check, ...fields } });
   }
-  const send = (q: Command) => exchange(scope, 'proof', { repo: pr.repo, number: pr.number, epoch, ...q });
+  async function send(q: Command) {
+    const result = await exchange(scope, 'proof', { repo: pr.repo, number: pr.number, epoch, ...q });
+    // Loss of the mission link applies across revisions, even during a command.
+    if (alive.current && (result.state === 'unlinked' || result.state === 'ambiguous')) stand('gone');
+    return result;
+  }
   async function run(q: Command = { action: 'detail' }) {
     const mutation = ['record', 'correct', 'publish', 'share'].includes(q.action);
     if (scope.disabled || running.current || (mutation && disabled)) return;
@@ -212,7 +254,8 @@ export function ResultDialog({
     notify('');
     let stored: ReturnType<typeof reserve> | undefined;
     let deferred: ReturnType<typeof reserve> | undefined;
-    let note = '';
+    let note = acknowledged.current;
+    acknowledged.current = '';
     let candidate: typeof releasable;
     let reading = false;
     const started = era.current;
@@ -280,7 +323,7 @@ export function ResultDialog({
       const result = await send({ action: 'detail', before: q.before });
       if (!alive.current || started !== era.current) return;
       if (result.state !== 'ok') {
-        stand(result.state === 'unlinked' || result.state === 'ambiguous' ? 'gone' : 'stale');
+        stand('stale');
         notify([note, message(result.state)].filter(Boolean).join(' · '));
         return;
       }
@@ -329,6 +372,8 @@ export function ResultDialog({
           : [note, message(String(error))].filter(Boolean).join(' · '),
       );
     } finally {
+      // Carry a write receipt across the scheduled reread, never a stale read error.
+      if (started !== era.current && note) acknowledged.current = note;
       running.current = false;
       if (alive.current) wait(false);
     }
@@ -861,6 +906,7 @@ export function ResultDialog({
                   {message(v.publication.state)} · {v.publication.head.slice(0, 8)}
                 </p>
               )}
+              {previousCorrections(prefix, v.head)}
               {!v.canCorrect && (
                 <p>Aucun travailleur actif unique. Pour une correction, ouvre un suivi de PR avec Fleet.</p>
               )}

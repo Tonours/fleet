@@ -254,3 +254,20 @@ fn legacy_pr_groups_do_not_require_desktop_fields() {
     replies[2] = reply("board", legacy);
     assert!(probe(&replies, true).0);
 }
+
+#[test]
+fn personal_files_expose_only_the_requested_excerpt() {
+    use fleet_desktop::personal::{Request, View};
+    let read = json!({"epoch":"one","repo":"example/project","number":42,"head":"a".repeat(40),
+        "base":"b".repeat(40),"files":2});
+    let request: Request = serde_json::from_value(read.clone()).unwrap();
+    assert_eq!(serde_json::to_value(request).unwrap()["files"], 2);
+    let mut invalid = read;
+    invalid["publish"] = json!(true);
+    assert!(serde_json::from_value::<Request>(invalid).is_err());
+    let raw = json!({"state":"ok","files":[{"path":"file","status":"removed","partial":true,"other":"hidden"}]});
+    let result: View = serde_json::from_value(raw).unwrap();
+    let output = serde_json::to_value(result).unwrap();
+    assert!(output["files"][0].get("other").is_none());
+    assert_eq!(output["files"][0]["partial"], true);
+}

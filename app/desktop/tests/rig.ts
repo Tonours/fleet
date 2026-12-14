@@ -109,7 +109,7 @@ export async function open(
   await page.goto('https://fleet.test');
   await expect(page.getByRole('navigation')).toBeVisible();
   const refresh = async () => {
-    const button = page.getByRole('button', { name: 'Actualiser' });
+    const button = page.getByRole('button', { name: 'Actualiser', exact: true });
     await button.click();
     await expect(button).toHaveAttribute('aria-disabled', 'false');
   };

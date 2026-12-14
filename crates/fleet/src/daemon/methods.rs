@@ -125,6 +125,7 @@ impl super::proofs::Proofs {
 
     pub fn register(self: &Rc<Self>, methods: &mut Methods) {
         for (name, gate) in [
+            ("desktop-personal", Access::OwnerTerminal),
             ("desktop-proof", Access::OwnerTerminal),
             ("desktop-proof-file", Access::OwnerTerminal),
             ("proof-report", Access::Session),

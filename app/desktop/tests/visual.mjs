@@ -11,6 +11,7 @@ import { open, faint, filled } from './rig.ts';
 import fixture from './board.json' with { type: 'json' };
 import { dialogues, referenceDesk, compareDesk } from './visual/desk.mjs';
 import { missionScene, missionReference, dependencyScene } from './visual/activity.mjs';
+import { personalScenes, personalReference } from './visual/personal.mjs';
 import { pixels, requireMatch } from './visual/pixels.mjs';
 
 const { values } = parseArgs({
@@ -38,6 +39,8 @@ const introducingActivity = tree(values.base) === '32868c60787358630884f20dd988f
 const introducingAdvice = tree(values.base) === '3bf9a7c41460d01c990c3ac7267b12afde39d806' &&
   tree(values.head) !== tree(values.base);
 const introducingAgent = tree(values.base) === '6ac024d1ca6e7f0c0e2f6bcdf244be6cacff8a7f' &&
+  tree(values.head) !== tree(values.base);
+const introducingPersonal = tree(values.base) === 'f4caca296f765062340ab884f776cfd1350246ae' &&
   tree(values.head) !== tree(values.base);
 const prototypeScenes = new Set();
 const spaces = ['Fil', 'Avec Fleet', 'Flotte', 'Mes PR', 'Reviews'];
@@ -363,6 +366,30 @@ async function capture(browser, dist, label) {
             }
           } finally {
             await mission.close();
+          }
+        }
+        if (!introducingPersonal || label === 'head') {
+          const context = { ...options, viewport: { width, height }, colorScheme };
+          const pulls = await browser.newPage(context);
+          pulls.setDefaultTimeout(5000);
+          pulls.on('pageerror', report);
+          try {
+            const rail = await personalScenes(pulls, dist, now, dir, prefix, settle, (scene) =>
+              (introducingPersonal ? prototypeScenes : scenes).add(scene),
+            );
+            manifest.geometry[label + '/' + prefix + '-personal'] = rail;
+            if (introducingPersonal) {
+              const ref = await browser.newPage(context);
+              try {
+                const expected = await personalReference(ref, reference.toString(), design, prefix);
+                manifest.geometry['prototype/' + prefix + '-personal'] = expected;
+                for (const axis of ['x', 'y', 'width']) expect(rail[axis], prefix).toBe(expected[axis]);
+              } finally {
+                await ref.close();
+              }
+            }
+          } finally {
+            await pulls.close();
           }
         }
       } catch (error) {

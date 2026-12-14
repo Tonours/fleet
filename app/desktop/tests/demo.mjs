@@ -31,6 +31,7 @@ const methods = [
   'answer',
   'ticket',
   'plan',
+  'personal',
   'proof',
   'proof-file',
   'review',
@@ -43,6 +44,7 @@ const server = createServer((client) => {
   createInterface({ input: client }).on('line', (line) => {
     const { id, method, params } = JSON.parse(line);
     const board = chat.decisions.adapt(snapshot(params));
+    if (board.prs?.groups?.[0]?.items?.[0]) board.prs.groups[0].items[0].head = 'a'.repeat(40);
     if (missions) {
       contacts(board);
       board.desktop.missions[0].root = 'Navigation';

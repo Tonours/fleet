@@ -264,7 +264,19 @@ Use the isolated demo. Open the idea form, complete it, cancel at review and reo
 
 ## PR results
 
-In **Mes PR**, expand a personal pull request and choose **Voir le résultat**. The same dialog opens from a linked PR in **Avec Fleet**. It needs both private proof methods. The header names the PR and its title from **Mes PR** when it is listed there. The first line counts the checks received for this revision, such as `2 réussis · 1 bloqué`, or says **Bilan inconnu**. After a push without new checks, the scenarios to repeat come first. If the latest reading fails, the dialog keeps the last result with its date for reading only. If the PR is no longer linked to one mission, the result disappears. A PR must belong to the authenticated GitHub viewer in its own repository and link to one mission. Other PRs keep their ordinary read-only details. Older missions can have no checks yet. Ask the implementation worker to [report checks](cli.md#report-a-check) or add a manual observation.
+Select a row in **Mes PR** to read its GitHub description and revision.
+**Commentaires** separates general comments from review threads and marks
+resolved or outdated discussions. **CI** reports GitHub checks separately
+from Fleet proofs. A partial list cannot establish an overall pass.
+**Fichiers** loads excerpts in pages of 20. **Démo** looks for a successful
+preview of this exact commit. It also distinguishes a pending, failed or
+inactive deployment. Copy the link or check the captures in Fleet when
+available. You can read your own PR from a fork. A push keeps the selected
+section and replaces the previous revision's detail. If a read fails,
+check its date and refresh before requesting another section. Older daemons
+keep the summary and any linked proofs.
+
+In **Mes PR**, select a personal pull request and choose **Voir le résultat**. The same dialog opens from a linked PR in **Avec Fleet**. It needs both private proof methods. The header names the PR and its title from **Mes PR** when it is listed there. The first line counts the checks received for this revision, such as `2 réussis · 1 bloqué`, or says **Bilan inconnu**. After a push without new checks, the scenarios to repeat come first. If the latest reading fails, the dialog keeps the last result with its date for reading only. If the PR is no longer linked to one mission, the result disappears. A PR must belong to the authenticated GitHub viewer in its own repository and link to one mission. Other PRs keep their ordinary read-only details. Older missions can have no checks yet. Ask the implementation worker to [report checks](cli.md#report-a-check) or add a manual observation.
 
 The newest observation per scenario counts on its tested head. Each head holds up to twelve scenarios. Earlier observations retain their dates, steps, comparison commits and authors. Reload to check for a push. A moving base tip alone leaves the tested comparison intact. Use **Compléter** for a blocked check or **Tester à nouveau** to record your own result. Choose the files again after reopening a text draft. Only a unique active implementation worker can receive a correction. With no recipient, open an ordinary PR follow-up first. A queued request stays pending until the agent answers. Check the actual fix separately.
 

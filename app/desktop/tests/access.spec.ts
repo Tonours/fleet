@@ -24,7 +24,7 @@ const saturate = (page: Page) =>
 /** Open the app with changing capabilities. GitHub is down unless `prs` is set. */
 async function start(
   page: Page,
-  board: { prs?: boolean; off?: ('proofs' | 'reviewRequest' | 'dialogue')[] },
+  board: { prs?: boolean; personal?: boolean; off?: ('proofs' | 'reviewRequest' | 'dialogue')[] },
 ) {
   const state = { prs: false, off: [] as string[], ...board };
   await page.clock.install();
@@ -32,6 +32,7 @@ async function start(
     page,
     (b: Reading) => {
       if (!state.prs) b.prs = null;
+      if (state.personal) b.desktop.personalDetail = true;
       for (const name of state.off) Object.assign(b.desktop, { [name]: false });
     },
     true,
@@ -630,60 +631,62 @@ test(
   },
 );
 
-for (const gone of [true, false])
+for (const personal of [false, true]) {
+  for (const gone of [true, false])
+    test(
+      `T29 · closing finds the pull request (detail ${personal}) in ${gone ? 'the requests' : 'its row'} when it moved`,
+      { tag: '@flow' },
+      async ({ page }) => {
+        const { state, poll, section, dialog, peer } = await start(page, { prs: gone, personal });
+        peer.request('delivered');
+        // A neighbour, so that the first control of the list is not the right one.
+        peer.request('delivered', { number: 7 });
+        await mine(page);
+        await expect(section).toContainText('#7');
+        const row = page.locator(personal ? 'button[data-pull]' : 'summary', { hasText: 'Affiner les droits' });
+        const asked = section.getByRole('button', { name: /#42$/ });
+        if (gone) {
+          await row.click();
+          await page.getByRole('button', { name: 'Voir le résultat' }).click();
+        } else await asked.click();
+        await expect(dialog).toBeVisible();
+        state.prs = !gone;
+        await poll();
+        await expect(gone ? row : section.getByText('#42')).toHaveCount(0);
+        await expect(section.getByText('#7')).toHaveCount(1);
+        await page.keyboard.press('Escape');
+        await expect(dialog).toHaveCount(0);
+        await expect(gone ? asked : row).toBeFocused();
+      },
+    );
+
   test(
-    `T29 · closing finds the pull request in ${gone ? 'the requests' : 'its row'} when it moved`,
+    `T29 · closing finds the moved pull request even when the click kept focus on body (detail ${personal})`,
     { tag: '@flow' },
     async ({ page }) => {
-      const { state, poll, section, dialog, peer } = await start(page, { prs: gone });
+      const { state, poll, section, dialog, peer } = await start(page, { prs: true, personal });
       peer.request('delivered');
-      // A neighbour, so that the first control of the list is not the right one.
       peer.request('delivered', { number: 7 });
       await mine(page);
       await expect(section).toContainText('#7');
-      const row = page.locator('summary', { hasText: 'Affiner les droits' });
+      const row = page.locator(personal ? 'button[data-pull]' : 'summary', { hasText: 'Affiner les droits' });
       const asked = section.getByRole('button', { name: /#42$/ });
-      if (gone) {
-        await row.click();
-        await page.getByRole('button', { name: 'Voir le résultat' }).click();
-      } else await asked.click();
+      await row.click();
+      // WebKit button clicks can leave document.activeElement on body.
+      await page.getByRole('button', { name: 'Voir le résultat' }).evaluate((el) => {
+        if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+        el.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+      });
       await expect(dialog).toBeVisible();
-      state.prs = !gone;
+      state.prs = false;
       await poll();
-      await expect(gone ? row : section.getByText('#42')).toHaveCount(0);
-      await expect(section.getByText('#7')).toHaveCount(1);
+      await expect(row).toHaveCount(0);
       await page.keyboard.press('Escape');
       await expect(dialog).toHaveCount(0);
-      await expect(gone ? asked : row).toBeFocused();
+      await expect(asked).toBeFocused();
     },
   );
-
-test(
-  'T29 · closing finds the moved pull request even when the click kept focus on body',
-  { tag: '@flow' },
-  async ({ page }) => {
-    const { state, poll, section, dialog, peer } = await start(page, { prs: true });
-    peer.request('delivered');
-    peer.request('delivered', { number: 7 });
-    await mine(page);
-    await expect(section).toContainText('#7');
-    const row = page.locator('summary', { hasText: 'Affiner les droits' });
-    const asked = section.getByRole('button', { name: /#42$/ });
-    await row.click();
-    // WebKit button clicks can leave document.activeElement on body.
-    await page.getByRole('button', { name: 'Voir le résultat' }).evaluate((el) => {
-      if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
-      el.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
-    });
-    await expect(dialog).toBeVisible();
-    state.prs = false;
-    await poll();
-    await expect(row).toHaveCount(0);
-    await page.keyboard.press('Escape');
-    await expect(dialog).toHaveCount(0);
-    await expect(asked).toBeFocused();
-  },
-);
+}
 
 for (const [name, history] of [
   ['E11 · an uncertain answer', false],

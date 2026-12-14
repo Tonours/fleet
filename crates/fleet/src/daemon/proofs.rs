@@ -4,6 +4,7 @@ mod github;
 mod media;
 pub(super) use media::decode as decode_png;
 mod observation;
+mod personal;
 mod publication;
 mod retirement;
 mod review_request;
@@ -127,6 +128,9 @@ impl Proofs {
             .sum::<usize>();
         if raw.len() > 900 * 1024 || raw.len().saturating_sub(image_bytes) > 32 * 1024 {
             return Err(invalid());
+        }
+        if method == "desktop-personal" && session.is_none() {
+            return self.personal(input).await;
         }
         let mut r: Request = serde_json::from_value(input).map_err(|_| invalid())?;
         r.repo.make_ascii_lowercase();

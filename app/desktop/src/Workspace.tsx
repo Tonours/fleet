@@ -219,7 +219,8 @@ export function Workspace(props: Props) {
       (found.querySelector<HTMLElement>(':scope > :is(summary, h1), :scope[data-part=decision-detail] h1') ??
         found);
     if (row) {
-      if (!row.matches('summary')) row.tabIndex = -1;
+      if (row.matches('[data-part="personal-desk"] button[data-pull]')) row.click();
+      else if (!row.matches('summary')) row.tabIndex = -1;
       row.scrollIntoView({ block: 'center' });
       row.focus({ preventScroll: true });
     } else if (goal.target) {

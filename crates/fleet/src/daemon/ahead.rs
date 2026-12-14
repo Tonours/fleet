@@ -24,6 +24,10 @@ use std::fs;
 use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
 use std::time::Duration;
 use tokio::task::JoinHandle;
 
@@ -94,6 +98,112 @@ pub fn sha(value: &str) -> bool {
         && value
             .bytes()
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
+struct Sha1 {
+    state: [u32; 5],
+    buf: [u8; 64],
+    buf_len: usize,
+    total_len: u64,
+}
+
+impl Sha1 {
+    fn new() -> Self {
+        Self {
+            state: [0x67452301, 0xefcdab89, 0x98badcfe, 0x10325476, 0xc3d2e1f0],
+            buf: [0; 64],
+            buf_len: 0,
+            total_len: 0,
+        }
+    }
+
+    fn compress(state: &mut [u32; 5], block: &[u8; 64]) {
+        let mut w = [0u32; 80];
+        let (words, _) = block.as_chunks::<4>();
+        for (slot, chunk) in w[..16].iter_mut().zip(words) {
+            *slot = u32::from_be_bytes(*chunk);
+        }
+        for i in 16..80 {
+            w[i] = (w[i - 3] ^ w[i - 8] ^ w[i - 14] ^ w[i - 16]).rotate_left(1);
+        }
+        let [mut a, mut b, mut c, mut d, mut e] = *state;
+        for (i, &word) in w.iter().enumerate() {
+            let (f, k) = match i {
+                0..20 => ((b & c) | ((!b) & d), 0x5a827999u32),
+                20..40 => (b ^ c ^ d, 0x6ed9eba1u32),
+                40..60 => ((b & c) | (b & d) | (c & d), 0x8f1bbcdcu32),
+                _ => (b ^ c ^ d, 0xca62c1d6u32),
+            };
+            let temp = a
+                .rotate_left(5)
+                .wrapping_add(f)
+                .wrapping_add(e)
+                .wrapping_add(k)
+                .wrapping_add(word);
+            e = d;
+            d = c;
+            c = b.rotate_left(30);
+            b = a;
+            a = temp;
+        }
+        state[0] = state[0].wrapping_add(a);
+        state[1] = state[1].wrapping_add(b);
+        state[2] = state[2].wrapping_add(c);
+        state[3] = state[3].wrapping_add(d);
+        state[4] = state[4].wrapping_add(e);
+    }
+
+    fn update(&mut self, mut data: &[u8]) {
+        self.total_len = self.total_len.wrapping_add(data.len() as u64);
+        if self.buf_len > 0 {
+            let take = (64 - self.buf_len).min(data.len());
+            self.buf[self.buf_len..self.buf_len + take].copy_from_slice(&data[..take]);
+            self.buf_len += take;
+            data = &data[take..];
+            if self.buf_len == 64 {
+                let block = self.buf;
+                Self::compress(&mut self.state, &block);
+                self.buf_len = 0;
+            }
+        }
+        let (blocks, rem) = data.as_chunks::<64>();
+        for block in blocks {
+            Self::compress(&mut self.state, block);
+        }
+        if !rem.is_empty() {
+            self.buf[..rem.len()].copy_from_slice(rem);
+            self.buf_len = rem.len();
+        }
+    }
+
+    fn finalize_hex(mut self) -> String {
+        let bits = self.total_len.wrapping_mul(8);
+        self.buf[self.buf_len] = 0x80;
+        self.buf_len += 1;
+        if self.buf_len > 56 {
+            self.buf[self.buf_len..].fill(0);
+            let block = self.buf;
+            Self::compress(&mut self.state, &block);
+            self.buf_len = 0;
+        }
+        self.buf[self.buf_len..56].fill(0);
+        self.buf[56..64].copy_from_slice(&bits.to_be_bytes());
+        let block = self.buf;
+        Self::compress(&mut self.state, &block);
+        format!(
+            "{:08x}{:08x}{:08x}{:08x}{:08x}",
+            self.state[0], self.state[1], self.state[2], self.state[3], self.state[4]
+        )
+    }
+}
+
+/// Computes `git hash-object --no-filters --stdin` in-process for a SHA-1 blob.
+pub fn git_blob_sha1_hex(bytes: &[u8]) -> String {
+    let header = format!("blob {}\0", bytes.len());
+    let mut sha1 = Sha1::new();
+    sha1.update(header.as_bytes());
+    sha1.update(bytes);
+    sha1.finalize_hex()
 }
 
 fn tree_path(path: &str) -> bool {
@@ -769,38 +879,71 @@ impl Ahead {
     }
     async fn stable_export(
         &self,
-        job: &AheadJob,
-        gitdir: &Path,
         work: &Path,
         tree: &[TreeEntry],
         signal: Rc<AbortSignal>,
     ) -> CallResult<()> {
-        for entry in tree {
-            let bytes =
-                entry_bytes(work, &entry.path, &entry.mode, entry.size).map_err(|error| {
-                    CallError::other(format!("tracked export changed at {}: {error}", entry.path))
-                })?;
-            let hash = self
-                .git(
-                    job,
-                    gitdir,
-                    vec![
-                        "hash-object".into(),
-                        "--no-filters".into(),
-                        "--stdin".into(),
-                    ],
-                    Some(bytes),
-                    Rc::clone(&signal),
-                )
-                .await?;
-            if std::str::from_utf8(&hash).unwrap_or_default().trim() != entry.oid {
-                return Err(CallError::other(format!(
-                    "export differs from pinned tree at {}",
-                    entry.path
-                )));
-            }
+        self.basic_guard()?;
+        if signal.is_aborted() {
+            return Err(CallError::refused("shadow command cancelled"));
         }
-        Ok(())
+        if tree.is_empty() {
+            return Ok(());
+        }
+        let work = work.to_path_buf();
+        let entries = tree.to_vec();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let worker_cancel = Arc::clone(&cancel);
+        let mut task = tokio::task::spawn_blocking(move || -> CallResult<()> {
+            for entry in &entries {
+                if worker_cancel.load(Ordering::Relaxed) {
+                    return Err(CallError::refused("shadow command cancelled"));
+                }
+                let bytes =
+                    entry_bytes(&work, &entry.path, &entry.mode, entry.size).map_err(|error| {
+                        CallError::other(format!(
+                            "tracked export changed at {}: {error}",
+                            entry.path
+                        ))
+                    })?;
+                if git_blob_sha1_hex(&bytes) != entry.oid {
+                    return Err(CallError::other(format!(
+                        "export differs from pinned tree at {}",
+                        entry.path
+                    )));
+                }
+            }
+            Ok(())
+        });
+        let mut guard_error = None;
+        let outcome = loop {
+            tokio::select! {
+                result = &mut task => break result,
+                () = signal.wait_aborted(), if !cancel.load(Ordering::Relaxed) => {
+                    cancel.store(true, Ordering::Relaxed);
+                }
+                () = tokio::time::sleep(Duration::from_millis(50)), if !cancel.load(Ordering::Relaxed) => {
+                    if let Err(error) = self.basic_guard() {
+                        guard_error = Some(error);
+                        cancel.store(true, Ordering::Relaxed);
+                        signal.abort();
+                    }
+                }
+            }
+        };
+        let result = outcome
+            .map_err(|error| CallError::other(format!("tracked export verification: {error}")))?;
+        if let Some(error) = guard_error {
+            return Err(error);
+        }
+        if let Err(error) = self.basic_guard() {
+            signal.abort();
+            return Err(error);
+        }
+        if signal.is_aborted() {
+            return Err(CallError::refused("shadow command cancelled"));
+        }
+        result
     }
     fn sandbox(
         &self,
@@ -946,8 +1089,7 @@ impl Ahead {
             .await?,
             "sandboxed export",
         )?;
-        self.stable_export(job, gitdir, &work, &tree, signal)
-            .await?;
+        self.stable_export(&work, &tree, signal).await?;
         Ok((work, sandbox, tree))
     }
     async fn test(
@@ -1112,7 +1254,7 @@ impl Ahead {
             )
             .await?;
         let reproduction = self.test(job, &rule, &sandbox, Rc::clone(&signal)).await?;
-        self.stable_export(job, &gitdir, &work, &base_tree, Rc::clone(&signal))
+        self.stable_export(&work, &base_tree, Rc::clone(&signal))
             .await?;
         if !reproduction.reproduced(&rule.failure_contains) {
             return Ok((
@@ -1337,8 +1479,7 @@ impl Ahead {
             )
             .await?;
         let verification = self.test(job, &rule, &sandbox, Rc::clone(&signal)).await?;
-        self.stable_export(job, &gitdir, &work, &tree, Rc::clone(&signal))
-            .await?;
+        self.stable_export(&work, &tree, Rc::clone(&signal)).await?;
         if !verification.success() {
             return Ok((
                 "failed".into(),

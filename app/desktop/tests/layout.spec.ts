@@ -373,12 +373,24 @@ test(
     await page.keyboard.press('3');
     const kb = await page.evaluate(() => {
       const main = document.querySelector('main')!;
-      return {
+      const before = {
         pointerFocus: main.hasAttribute('data-pointer-focus'),
+        focusVisible: main.matches(':focus-visible'),
         outlineStyle: getComputedStyle(main).outlineStyle,
       };
+      // Prove the utilities-layer rule suppresses focus-visible even when WebKit matches :focus-visible on pointer click.
+      main.setAttribute('data-pointer-focus', '');
+      const suppressed = {
+        focusVisible: main.matches(':focus-visible'),
+        outlineStyle: getComputedStyle(main).outlineStyle,
+      };
+      main.removeAttribute('data-pointer-focus');
+      return { before, suppressed };
     });
-    expect(kb).toEqual({ pointerFocus: false, outlineStyle: 'solid' });
+    expect(kb).toEqual({
+      before: { pointerFocus: false, focusVisible: true, outlineStyle: 'solid' },
+      suppressed: { focusVisible: true, outlineStyle: 'none' },
+    });
   },
 );
 
@@ -405,12 +417,15 @@ test(
       ],
     };
     reply.detail.checks = {
-      partial: false,
+      partial: true,
       summary: null,
       items: [
         { name: 'Skip A', status: 'SKIPPED' },
         { name: 'Skip B', status: 'SKIPPED' },
         { name: 'Lint', status: 'SUCCESS' },
+        { name: 'Cancelled job', status: 'CANCELLED' },
+        { name: 'Boot failure', status: 'STARTUP_FAILURE' },
+        { name: 'Needs approval', status: 'ACTION_REQUIRED' },
         { name: 'Unit tests', status: 'FAILURE' },
       ],
     };
@@ -437,10 +452,17 @@ test(
     await expect(panel.locator('code', { hasText: 'api.ts' })).toBeVisible();
     await expect(panel.locator('img')).toHaveCount(0);
 
-    await panel.getByRole('button', { name: 'CI', exact: true }).click();
+    const ciTab = panel.getByRole('button', { name: 'CI', exact: true });
+    await expect(ciTab).toContainText('1/5+');
+    await ciTab.click();
     const unitY = (await panel.getByText('Unit tests').boundingBox())!.y;
+    const bootY = (await panel.getByText('Boot failure').boundingBox())!.y;
+    const actionY = (await panel.getByText('Needs approval').boundingBox())!.y;
     const lintY = (await panel.getByText('Lint').boundingBox())!.y;
     expect(unitY).toBeLessThan(lintY);
+    expect(bootY).toBeLessThan(lintY);
+    expect(actionY).toBeLessThan(lintY);
+    await expect(panel.getByText(/3 en échec.*1 réussi.*1 autre.*2 ignorés/)).toBeVisible();
     await expect(panel.getByText('Skip A')).toBeHidden();
     await panel.getByText('2 contrôles ignorés').click();
     await expect(panel.getByText('Skip A')).toBeVisible();
@@ -566,12 +588,87 @@ test(
       },
     });
     await page.keyboard.press('2');
+    await expect(page.getByText('Bonjour', { exact: true })).toBeVisible();
     const mcpButton = page.locator('[data-part=missions] button[data-item]').first();
     await expect(mcpButton).toHaveText('MCP');
 
     await page.setViewportSize({ width: 900, height: 720 });
     await page.keyboard.press('1');
     await page.keyboard.press('2');
+    await expect(page.getByText('Bonjour', { exact: true })).toBeVisible();
     await expect(page.getByRole('heading', { level: 1, name: 'Avec Fleet' })).toBeInViewport();
+  },
+);
+
+test(
+  'Filters stay clearable after refreshes, palette clears active filters, and compact PR selection keeps keyboard focus',
+  { tag: '@flow' },
+  async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    let count = 8;
+    const rig = await open(
+      page,
+      (b) => {
+        personal(b);
+        const m = b.desktop.missions[0];
+        b.desktop.missions = Array.from({ length: count }, (_, i) => ({
+          ...m,
+          id: 'thread:f' + i,
+          name: 'mission-filter-' + i,
+          members: [
+            {
+              ...m.members[0],
+              id: 'f' + i,
+              slug: 'mission-filter-' + i,
+              pane: null,
+            },
+          ],
+        }));
+        const group = b.prs!.groups![0];
+        b.prs!.read = count;
+        b.prs!.total = 20;
+        group.items = Array.from({ length: count }, (_, i) => ({
+          ...group.items[0],
+          number: 50 + i,
+          title: 'PR sujet ' + i,
+        }));
+      },
+      true,
+      true,
+    );
+    // Filter Flotte, shrink below threshold on refresh, ensure filter input stays visible to clear.
+    await page.keyboard.press('3');
+    const fleetSearch = page.getByRole('searchbox', { name: 'Filtrer la flotte' });
+    await fleetSearch.fill('mission-filter-7');
+    count = 4;
+    await rig.refresh();
+    await expect(fleetSearch).toBeVisible();
+    await expect(page.getByText('Aucune mission ne correspond à ce filtre.')).toBeVisible();
+    // Palette jump to an existing mission clears the Flotte filter instead of reporting absent.
+    await page.keyboard.press('Control+k');
+    await page.getByRole('searchbox', { name: 'Rechercher une destination' }).fill('mission-filter-2');
+    await page.getByRole('option', { name: /mission-filter-2/ }).first().click();
+    await expect(page.getByText('Absent du dernier relevé')).toHaveCount(0);
+    await expect(fleetSearch).toHaveCount(0);
+
+    // Partial read + PR filter never triggers false "PR absente du relevé partiel" or drops selection.
+    count = 8;
+    await rig.refresh();
+    await page.keyboard.press('p');
+    const prSearch = page.getByRole('searchbox', { name: 'Filtrer mes PR' });
+    await prSearch.fill('PR sujet 5');
+    await expect(page.getByText(/PR absente du relevé partiel/)).toHaveCount(0);
+    await expect(page.getByRole('heading', { name: 'PR sujet 0' })).toBeVisible();
+
+    // Below 64rem, picking a PR via keyboard returns focus to the list toggle (never body).
+    await prSearch.fill('');
+    await page.setViewportSize({ width: 900, height: 720 });
+    const toggle = page.getByRole('button', { name: /Liste des PR/ });
+    await toggle.click();
+    const prRow = page.getByRole('button', { name: /PR sujet 2/ });
+    await prRow.focus();
+    await page.keyboard.press('Enter');
+    await expect(toggle).toBeFocused();
+    await expect(page.getByRole('heading', { name: 'PR sujet 2' })).toBeVisible();
   },
 );

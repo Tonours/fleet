@@ -123,12 +123,13 @@
   }
   /* One neutral focus for every control. `--attention` never marks it. */
   :focus-visible { outline: 2px solid var(--ring); outline-offset: 2px }
-  /* Programmatic focus on <main> after a pointer click on WebKit must not frame the whole viewport. */
-  main[data-pointer-focus]:focus-visible { outline: none }
 }
 
 /* Full-bleed desks span the viewport while keeping the event journal on its reading measure. */
 @layer utilities {
+  /* Programmatic focus on <main> after a pointer click on WebKit must not frame the whole viewport.
+     Lives in @layer utilities so it overrides Tailwind's focus-visible:outline-1 on <main>. */
+  main[data-pointer-focus]:focus-visible { outline: none }
   @media (min-width: 64rem) {
     /* Consistent bottom status bar across all 5 desktop spaces (matches the prototype footer). */
     [data-part=status]:has(+ main > [data-part="workspace"]) {
@@ -170,6 +171,9 @@
     main.column:has([data-directory]:not([hidden])) > [data-part="workspace"] {
       padding-bottom: 0;
     }
+    main.column:has([data-directory]:not([hidden])) > [data-part="workspace"] > p {
+      padding-inline: 1.5rem;
+    }
     [data-directory]:not([hidden]):has(.mission-rail:not(:empty)) {
       display: grid;
       grid-template-columns: clamp(18rem, 23vw, 24rem) minmax(0, 1fr);
@@ -196,6 +200,7 @@
       flex-direction: column;
       min-height: calc(100dvh - 6.125rem);
     }
+    main.column:has([aria-label="Flotte"]:not([hidden]) > [data-fleet-wide]),
     main.column:has([aria-label="Flotte"]:not([hidden]) > [data-mission]),
     main.column:has([aria-label="Reviews"]:not([hidden])) {
       padding-inline: max(2rem, calc((100% - 72rem) / 2));

@@ -470,7 +470,7 @@ export function AgentDialogue({ scope, contact, active, offsets, agents, back, w
         <div
           ref={list}
           onScroll={rememberPosition}
-          className="min-h-36 flex-1 overflow-y-auto"
+          className="min-h-36 flex-1 overflow-y-auto max-[64rem]:max-h-[50dvh]"
           tabIndex={0}
         >
           {more && (

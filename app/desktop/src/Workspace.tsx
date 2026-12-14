@@ -1,7 +1,7 @@
 import { missionTitle, questionLabel, statusText } from './Titles';
 import { CircleHelp, GitPullRequest, Inbox, ListChecks, MessageCircle, Search, UsersRound } from 'lucide-react';
 import { Fragment, useLayoutEffect, useRef, useState, type RefObject } from 'react';
-import { createPortal } from 'react-dom';
+import { createPortal, flushSync } from 'react-dom';
 import { StatusLabel } from '#components/status-label';
 import { Button } from '#components/ui/button';
 import { Kbd } from '#components/ui/kbd';
@@ -137,6 +137,7 @@ export function Workspace(props: Props) {
   }, [d.decisions]);
   const [dialog, setDialog] = useState<'help' | 'search'>();
   const [recent, setRecent] = useState(false);
+  const [filterReset, resetFilters] = useState({ fleet: 0, personal: 0, reviews: 0 });
   const [notice, setNotice] = useState(d.feed.reset);
   const positions = useRef<Partial<Record<Space, Position>>>({});
   const move = useRef(false);
@@ -190,7 +191,12 @@ export function Workspace(props: Props) {
     go(to.space, undefined, open ? deferred : to.space === 'talk');
     setOrigin(undefined);
     setDialog(undefined);
-    if (to.space === 'fleet' && to.target) selectContact(undefined);
+    if (to.space === 'fleet') {
+      if (to.target) selectContact(undefined);
+      resetFilters((r) => ({ ...r, fleet: r.fleet + 1 }));
+    }
+    if (to.space === 'personal') resetFilters((r) => ({ ...r, personal: r.personal + 1 }));
+    if (to.space === 'reviews') resetFilters((r) => ({ ...r, reviews: r.reviews + 1 }));
     if (to.question) pick(to.question);
     const pr = board.prs?.groups?.flatMap((g) => g.items).find((x) => pullKey('personal', x) === to.target);
     if (pr && !isRecent(pr, board)) setRecent(false);
@@ -216,15 +222,22 @@ export function Workspace(props: Props) {
     const section = main.current.querySelector('[data-part=workspace] > section:not([hidden])');
     const found =
       goal.target && section?.querySelector<HTMLElement>(`[data-target="${CSS.escape(goal.target)}"]`);
-    const row =
-      found &&
-      (found.querySelector<HTMLElement>(':scope > :is(summary, h1), :scope[data-part=decision-detail] h1') ??
-        found);
+    const row: HTMLElement | null =
+      (found &&
+        (found.querySelector<HTMLElement>(':scope > :is(summary, h1), :scope[data-part=decision-detail] h1') ??
+          found)) ||
+      null;
     if (row) {
-      if (row.matches('[data-part="personal-desk"] button[data-pull]')) row.click();
+      const isPersonalRow = row.matches('[data-part="personal-desk"] button[data-pull]');
+      if (isPersonalRow) flushSync(() => row.click());
       else if (!row.matches('summary')) row.tabIndex = -1;
-      row.scrollIntoView({ block: 'center' });
-      row.focus({ preventScroll: true });
+      const target =
+        isPersonalRow && !row.getClientRects().length
+          ? section?.querySelector<HTMLElement>('[aria-label="Détail GitHub"] h2') ?? row
+          : row;
+      if (target !== row) target.tabIndex = -1;
+      target.scrollIntoView({ block: 'center' });
+      target.focus({ preventScroll: true });
     } else if (goal.target) {
       setAbsent(true);
       main.current.scrollTop = 0;
@@ -586,6 +599,7 @@ export function Workspace(props: Props) {
           board={board}
           discuss={discuss}
           writeAgent={writeAgent}
+          resetFilter={filterReset.fleet}
           archive={writeAgent && <AgentArchive scope={props} select={openAgent} />}
         />
       </section>
@@ -595,12 +609,13 @@ export function Workspace(props: Props) {
           active={space === 'personal' && !result}
           recent={recent}
           setRecent={setRecent}
+          resetFilter={filterReset.personal}
           inspect={inspect}
           consult={consult}
         />
       </section>
       <section hidden={space !== 'reviews'} aria-label="Reviews">
-        <Reviews {...props} active={space === 'reviews'} loaded={loaded} />
+        <Reviews {...props} active={space === 'reviews'} loaded={loaded} resetFilter={filterReset.reviews} />
       </section>
     </div>
   );

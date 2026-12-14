@@ -212,11 +212,13 @@ export function Reviews({
   retry,
   active,
   loaded,
+  resetFilter = 0,
 }: Scope & {
   retry: () => void;
   active: boolean;
   /** What this space currently lists, for the palette. */
   loaded: RefObject<Loaded[]>;
+  resetFilter?: number;
 }) {
   const d = board.desktop;
   const [pages, setPages] = useState<HistoryPage[]>([]);
@@ -224,6 +226,12 @@ export function Reviews({
   const [error, setError] = useState('');
   const [query, setQuery] = useState('');
   const [onlyCheck, setOnlyCheck] = useState(false);
+  const [lastReset, setLastReset] = useState(resetFilter);
+  if (lastReset !== resetFilter) {
+    setLastReset(resetFilter);
+    setQuery('');
+    setOnlyCheck(false);
+  }
   const pending = useRef(false);
   const live = useRef(true);
   const rotation = useRef(0);
@@ -335,7 +343,7 @@ export function Reviews({
           Relevé incomplet · {gaps.join(' · ')}
         </p>
       )}
-      {items.length > 6 && (
+      {(items.length > 6 || query.length > 0 || onlyCheck) && (
         <div className="my-4 flex flex-wrap items-center gap-2">
           <div className="relative min-w-[14rem] flex-1 max-w-sm">
             <Search
@@ -351,7 +359,7 @@ export function Reviews({
               onChange={(e) => setQuery(e.target.value)}
             />
           </div>
-          {attentionCount > 0 && (
+          {(attentionCount > 0 || onlyCheck) && (
             <div className="flex flex-wrap items-center gap-1" role="group" aria-label="Filtrer par état">
               <Button
                 variant="ghost"

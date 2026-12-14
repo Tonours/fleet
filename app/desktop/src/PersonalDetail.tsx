@@ -101,6 +101,8 @@ const checks: Record<string, string> = {
   CANCELLED: 'Annulé',
   SKIPPED: 'Ignoré',
   TIMED_OUT: 'Délai dépassé',
+  STARTUP_FAILURE: 'Échec au démarrage',
+  ACTION_REQUIRED: 'Action requise',
   NEUTRAL: 'Neutre',
   ERROR: 'Erreur',
 };
@@ -110,6 +112,8 @@ const checkRank = (status: string) => {
     case 'FAILURE':
     case 'ERROR':
     case 'TIMED_OUT':
+    case 'STARTUP_FAILURE':
+    case 'ACTION_REQUIRED':
       return 0;
     case 'IN_PROGRESS':
     case 'QUEUED':
@@ -132,6 +136,8 @@ function CheckIcon({ status }: { status: string }) {
     case 'FAILURE':
     case 'ERROR':
     case 'TIMED_OUT':
+    case 'STARTUP_FAILURE':
+    case 'ACTION_REQUIRED':
       return <CircleX aria-hidden className="size-4 shrink-0 text-destructive" />;
     case 'IN_PROGRESS':
     case 'QUEUED':
@@ -287,10 +293,12 @@ export function PersonalDetail({
   const failedCount = sortedChecks.filter((c) => checkRank(c.status) === 0).length;
   const runningCount = sortedChecks.filter((c) => checkRank(c.status) === 1).length;
   const passedCount = sortedChecks.filter((c) => c.status === 'SUCCESS').length;
+  const otherCount = activeChecks.length - failedCount - runningCount - passedCount;
   const ciCounts = [
     failedCount > 0 && `${failedCount} en échec`,
     runningCount > 0 && `${runningCount} en cours`,
     passedCount > 0 && `${passedCount} réussi${passedCount > 1 ? 's' : ''}`,
+    otherCount > 0 && `${otherCount} autre${otherCount > 1 ? 's' : ''}`,
     skippedChecks.length > 0 && `${skippedChecks.length} ignoré${skippedChecks.length > 1 ? 's' : ''}`,
   ]
     .filter(Boolean)
@@ -303,7 +311,8 @@ export function PersonalDetail({
     }
     if (name === 'CI') {
       const n = detail.checks.items.length;
-      return n ? (activeChecks.length ? `${passedCount}/${activeChecks.length}` : String(n)) : '';
+      const suffix = detail.checks.partial ? '+' : '';
+      return n ? (activeChecks.length ? `${passedCount}/${activeChecks.length}${suffix}` : `${n}${suffix}`) : '';
     }
     if (name === 'Fichiers') return detail.changed ? String(detail.changed) : '';
     return '';

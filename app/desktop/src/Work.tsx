@@ -1,7 +1,7 @@
 import { missionTitle, PullTitle, statusText } from './Titles';
 import { PersonalDetail } from './PersonalDetail';
 import { ChevronDown, Search } from 'lucide-react';
-import { Fragment, useLayoutEffect, useState, type ReactNode } from 'react';
+import { Fragment, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { CopyButton } from '#components/copy-button';
 import { Disclosure } from '#components/disclosure';
 import { StatusLabel, type BadgeTone } from '#components/status-label';
@@ -129,10 +129,17 @@ export function Fleet({
   discuss,
   writeAgent,
   archive,
-}: Contact & { archive?: ReactNode; board: Reading; discuss: Discuss }) {
+  resetFilter = 0,
+}: Contact & { archive?: ReactNode; board: Reading; discuss: Discuss; resetFilter?: number }) {
   const { agents, missions, others, moreLive } = board.desktop;
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState<'all' | 'attention' | 'active'>('all');
+  const [lastReset, setLastReset] = useState(resetFilter);
+  if (lastReset !== resetFilter) {
+    setLastReset(resetFilter);
+    setQuery('');
+    setFilter('all');
+  }
   const words = plain(query).split(/\s+/).filter(Boolean);
   const needsAttention = (m: Mission) =>
     m.members.some(
@@ -161,11 +168,15 @@ export function Fleet({
   const activeCount = missions.filter(isActive).length;
   return (
     <>
-      <div data-anchor className="flex flex-wrap items-baseline justify-between gap-3">
+      <div
+        data-anchor
+        data-fleet-wide={missions.length > 0 ? '' : undefined}
+        className="flex flex-wrap items-baseline justify-between gap-3"
+      >
         <h1>Flotte</h1>
         {archive}
       </div>
-      {missions.length > 6 && (
+      {(missions.length > 6 || query.length > 0 || filter !== 'all') && (
         <div data-anchor className="mt-3 mb-2 flex flex-wrap items-center gap-2">
           <div className="relative min-w-48 flex-1 max-w-sm">
             <Search
@@ -322,35 +333,67 @@ type PersonalProps = Scope & {
   /** Show only what moved in the last hour. */
   recent: boolean;
   setRecent: (recent: boolean) => void;
+  resetFilter?: number;
   inspect?: ReviewResult;
   /** Open the request of a pull request, whatever GitHub says. */
   consult?: ReviewResult;
 };
-export function Personal({ active, recent, setRecent, inspect, consult, ...scope }: PersonalProps) {
+export function Personal({
+  active,
+  recent,
+  setRecent,
+  resetFilter = 0,
+  inspect,
+  consult,
+  ...scope
+}: PersonalProps) {
   const { board } = scope;
   const { prs } = board;
   const [picked, pick] = useState('');
   const [prQuery, setPrQuery] = useState('');
   const [listOpen, setListOpen] = useState(false);
+  const [lastReset, setLastReset] = useState(resetFilter);
+  if (lastReset !== resetFilter) {
+    setLastReset(resetFilter);
+    setPrQuery('');
+  }
+  const toggleRef = useRef<HTMLButtonElement>(null);
+  const collapsedByPick = useRef(false);
+  useLayoutEffect(() => {
+    if (!listOpen && collapsedByPick.current) {
+      collapsedByPick.current = false;
+      toggleRef.current?.focus({ preventScroll: true });
+    }
+  }, [listOpen]);
   const prWords = plain(prQuery).split(/\s+/).filter(Boolean);
-  const groups = (prs?.groups ?? []).map((group) => ({
+  const recentGroups = (prs?.groups ?? []).map((group) => ({
     ...group,
-    items: group.items.filter((pr) => {
-      if (recent && !isRecent(pr, board)) return false;
-      if (!prWords.length) return true;
-      const text = plain([pr.title, pr.repo, '#' + pr.number, pr.fact, statusText(pr.fact)].join(' '));
-      return prWords.every((w) => text.includes(w));
-    }),
+    items: group.items.filter((pr) => !recent || isRecent(pr, board)),
+  }));
+  const allRows = recentGroups.flatMap((group) => group.items);
+  const groups = recentGroups.map((group) => ({
+    ...group,
+    items: prWords.length
+      ? group.items.filter((pr) => {
+          const text = plain([pr.title, pr.repo, '#' + pr.number, pr.fact, statusText(pr.fact)].join(' '));
+          return prWords.every((w) => text.includes(w));
+        })
+      : group.items,
   }));
   // A row hidden by the filter leads nowhere: its request has to stay in the other list.
   const rows = groups.flatMap((group) => group.items);
   const totalListed = (prs?.groups ?? []).reduce((n, g) => n + g.items.length, 0);
   const [last, remember] = useState<(typeof rows)[number]>();
-  const chosen = rows.find((row) => identity(row) === picked);
+  const chosen = allRows.find((row) => identity(row) === picked);
   // An incomplete poll cannot establish that the selected PR has left the list.
-  const missing = !prs || (prs.read < prs.total && !chosen && last && identity(last) === picked &&
-    (!recent || isRecent(last, board)));
-  const selected = missing ? last : chosen ?? rows[0];
+  const missing =
+    !prs ||
+    (prs.read < prs.total &&
+      !chosen &&
+      last &&
+      identity(last) === picked &&
+      (!recent || isRecent(last, board)));
+  const selected = missing ? last : chosen ?? rows[0] ?? allRows[0];
   const selection = selected && identity(selected);
   useLayoutEffect(() => {
     if (active && board.desktop.personalDetail && prs) {
@@ -389,7 +432,7 @@ export function Personal({ active, recent, setRecent, inspect, consult, ...scope
         {prs.read} PR lues sur {prs.total}
         {prs.readAt && ' · ' + dateLabel(prs.readAt, board.at)}
       </p>
-      {totalListed > 6 && (
+      {(totalListed > 6 || prQuery.length > 0) && (
         <div className="relative mt-3">
           <Search
             aria-hidden
@@ -424,6 +467,7 @@ export function Personal({ active, recent, setRecent, inspect, consult, ...scope
           {header}
           {collapsible && (
             <Button
+              ref={toggleRef}
               variant="outline"
               aria-expanded={listOpen}
               className="mt-3 min-[64rem]:hidden"
@@ -455,7 +499,10 @@ export function Personal({ active, recent, setRecent, inspect, consult, ...scope
                       onClick={(event) => {
                         if (selection !== identity(pr)) event.currentTarget.closest('main')?.scrollTo(0, 0);
                         pick(identity(pr));
-                        setListOpen(false);
+                        if (collapsible && listOpen) {
+                          collapsedByPick.current = true;
+                          setListOpen(false);
+                        }
                       }}
                       aria-current={selected === pr ? 'true' : undefined}
                       className="mb-0.5 block rounded-md px-3 py-2.5 hover:shadow-none aria-[current=true]:bg-surface-strong"
@@ -472,8 +519,8 @@ export function Personal({ active, recent, setRecent, inspect, consult, ...scope
                 </section>
               ))}
             {prs && rows.length === 0 && <p className="px-2 py-3">Aucune PR dans cette sélection.</p>}
-            {requests}
           </div>
+          {requests}
         </aside>
         {selected ? (
           <PersonalDetail

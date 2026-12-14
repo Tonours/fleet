@@ -24,7 +24,8 @@ class LayoutCheck: NSObject, WKNavigationDelegate {
           for (const active of [0, 1, 0, 2, 3, 4]) {
             sections.forEach((s, i) => s.hidden = i !== active);
             const width = sections[active].clientWidth;
-            if (width < 650 || width > (active === 4 ? 1152 : 710) || main.scrollWidth > main.clientWidth ||
+            const max = active === 1 ? 2560 : active === 4 ? 1152 : 710;
+            if (width < 650 || width > max || main.scrollWidth > main.clientWidth ||
                 getComputedStyle(status).order !== '1') {
               throw Error(sections[active].ariaLabel + ' width ' + width + ', scroll ' + main.scrollWidth + ', order ' + getComputedStyle(status).order);
             }
@@ -46,7 +47,7 @@ view.loadHTMLString("""
   <div class="column" data-part="status">OK</div>
   <main class="column overflow-y-auto"><div data-part="workspace">
     <section aria-label="Fil"><div class="decision-desk" data-interactive="true">Fil</div></section>
-    <section aria-label="Avec Fleet" hidden>Avec Fleet</section>
+    <section aria-label="Avec Fleet" data-directory="true" hidden><div class="mission-rail">Missions</div><div>Avec Fleet</div></section>
     <section aria-label="Flotte" hidden>Flotte</section>
     <section aria-label="Mes PR" hidden><div class="decision-desk" data-interactive="true">Mes PR</div></section>
     <section aria-label="Reviews" hidden>Reviews</section>

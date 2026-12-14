@@ -118,7 +118,7 @@ export function Reply({ body }: { body: string }) {
   return (
     <Markdown
       body={body}
-      className="mt-1 min-w-0 space-y-3 text-sm/6 wrap-anywhere text-foreground [&_p]:m-0 [&_p]:text-sm/6 [&_p]:text-foreground [&_p+p]:mt-3 [&_code]:text-[0.875em] [&_h4:first-child]:mt-0"
+      className="mt-1 min-w-0 space-y-3 text-sm/6 wrap-anywhere text-foreground [&_p]:m-0 [&_p]:text-sm/6 [&_p]:text-foreground [&_p+p]:mt-3 [&_p+pre]:mt-3 [&_code]:text-[0.875em] [&_h4:first-child]:mt-0"
     />
   );
 }

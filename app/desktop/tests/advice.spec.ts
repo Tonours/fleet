@@ -26,12 +26,13 @@ test('Advice survives a lost approval reply without sending twice', { tag: '@flo
     turn: { operation: id, state: 'answered', reply: '**Le raccourci échoue.**' },
     proposal: {
       revision: 'rev',
-      instruction: 'Isoler le test.',
+      instruction: '**Isoler le test.**',
       effect: 'Identifier la cause.',
       targets: ['Navigation', 'Tests'],
     },
   };
   ask.release(reply);
+  await expect(page.getByText('**Isoler le test.**', { exact: true })).toBeVisible();
   await expect(page.locator('strong').filter({ hasText: 'Le raccourci échoue.' })).toBeVisible();
   expect(await filled(page)).toEqual(['Approuver la recommandation']);
   const approval = rig.holdRequest('approve-advice');

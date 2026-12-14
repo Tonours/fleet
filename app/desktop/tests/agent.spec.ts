@@ -6,22 +6,22 @@ test('Private messages use one destination in Fil and Flotte', { tag: '@flow' },
   const rig = await open(page, contacts, true);
   await page.getByRole('button', { name: 'Écrire à Tests' }).click();
   const field = page.getByRole('textbox', { name: 'Message direct à Tests' });
-  await field.fill('Quel raccourci ?');
+  await field.fill('**Quel raccourci ?**');
   const agents = page.getByRole('complementary', { name: 'Agents de la flotte' });
   await agents.getByRole('button', { name: 'Navigation' }).click();
   await expect(page.getByRole('textbox', { name: 'Message direct à Navigation' })).toHaveValue('');
   await agents.getByRole('button', { name: 'Tests' }).click();
-  await expect(field).toHaveValue('Quel raccourci ?');
+  await expect(field).toHaveValue('**Quel raccourci ?**');
   await expect(page.getByRole('button', { name: 'Envoyer à Tests' })).toBeEnabled();
   rig.chat.state.failAck = true;
   await field.press('Control+Enter');
-  await expect(page.locator('article').getByText('Quel raccourci ?', { exact: true })).toBeVisible();
+  await expect(page.locator('article').getByText('**Quel raccourci ?**', { exact: true })).toBeVisible();
   await expect(field).toHaveValue('');
   expect(rig.chat.direct).toHaveLength(1);
   expect(rig.chat.turns).toHaveLength(0);
   await page.getByRole('navigation').getByRole('button', { name: 'Fil', exact: true }).click();
   await page.getByRole('button', { name: 'Écrire à Tests' }).click();
-  await expect(page.locator('article').getByText('Quel raccourci ?', { exact: true })).toBeVisible();
+  await expect(page.locator('article').getByText('**Quel raccourci ?**', { exact: true })).toBeVisible();
   expect(rig.chat.direct).toHaveLength(1);
 });
 

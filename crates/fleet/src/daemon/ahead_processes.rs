@@ -1,5 +1,5 @@
 use crate::harness::command::{self, Exit, Options};
-use crate::harness::run::{AbortSignal, ProcessScanner, Subscription, Tracker};
+use crate::harness::run::{AbortSignal, ProcessScanner, Snapshot, Subscription, Tracker};
 use crate::ids::uuid_v4;
 use crate::peer::native::{self, ProcessTable};
 use crate::storage::db::{AheadProcess, Storage, StorageError};
@@ -12,6 +12,7 @@ struct Active {
     lease: String,
     tag: String,
     tracker: Rc<Tracker>,
+    persisted: std::collections::HashMap<i32, (f64, i32)>,
 }
 
 /// The same registry supplies caller classification and durable crash recovery.
@@ -83,20 +84,24 @@ impl ShadowProcesses {
             fatal,
         });
         let weak = Rc::downgrade(&registry);
-        *registry.listener.borrow_mut() = Some(registry.scanner.on_scan(Rc::new(move |_| {
-            if let Some(registry) = weak.upgrade()
-                && let Err(error) = registry.persist()
-            {
-                (registry.fatal)(&error);
-            }
-        })));
+        *registry.listener.borrow_mut() =
+            Some(registry.scanner.on_scan(Rc::new(move |snapshot| {
+                if let Some(registry) = weak.upgrade()
+                    && let Err(error) = registry.persist(snapshot)
+                {
+                    (registry.fatal)(&error);
+                }
+            })));
         registry
     }
 
-    fn persist(&self) -> Result<(), StorageError> {
-        for active in self.active.borrow().iter() {
-            for pid in active.tracker.survivors() {
-                if let Some(info) = self.table.process_info(pid) {
+    pub(super) fn persist(&self, snapshot: &Snapshot) -> Result<(), StorageError> {
+        for active in self.active.borrow_mut().iter_mut() {
+            for (&pid, info) in snapshot {
+                let identity = (info.started_at_ms, info.pgid);
+                if active.tracker.matches_group(pid, info)
+                    && active.persisted.get(&pid) != Some(&identity)
+                {
                     self.storage.record_ahead_process(&AheadProcess {
                         lease: active.lease.clone(),
                         tag: active.tag.clone(),
@@ -104,20 +109,17 @@ impl ShadowProcesses {
                         started: info.started_at_ms,
                         pgid: info.pgid,
                     })?;
+                    active.persisted.insert(pid, identity);
                 }
             }
         }
         Ok(())
     }
 
-    pub fn find(&self, pid: i32, started: f64) -> Option<String> {
+    pub fn find(&self, pid: i32, info: &native::ProcessInfo) -> Option<String> {
+        let started = info.started_at_ms;
         for active in self.active.borrow().iter() {
-            if active.tracker.matches(pid, started)
-                || self
-                    .table
-                    .process_info(pid)
-                    .is_some_and(|info| info.pgid == active.tracker.root())
-            {
+            if active.tracker.matches(pid, started) || info.pgid == active.tracker.root() {
                 return Some(active.tag.clone());
             }
         }
@@ -126,14 +128,11 @@ impl ShadowProcesses {
                 .into_iter()
                 .find(|row| {
                     row.pid == pid && row.started == started
-                        || self
-                            .table
-                            .process_info(row.pid)
-                            .is_some_and(|root| root.started_at_ms == row.started)
+                        || info.pgid == row.pgid
                             && self
                                 .table
-                                .process_info(pid)
-                                .is_some_and(|info| info.pgid == row.pgid)
+                                .process_info(row.pid)
+                                .is_some_and(|root| root.started_at_ms == row.started)
                 })
                 .map(|row| row.tag),
             Err(error) => {
@@ -224,12 +223,16 @@ impl ShadowProcesses {
                     lease: lease.clone(),
                     tag: tag.clone(),
                     tracker: Rc::clone(tracker),
+                    persisted: Default::default(),
                 });
                 *slot.borrow_mut() = Some(Lease {
                     registry: Rc::downgrade(&registry),
                     id: lease.clone(),
                 });
-                if let Err(error) = registry.persist() {
+                let pid = tracker.root();
+                if let Some(info) = registry.table.process_info(pid)
+                    && let Err(error) = registry.persist(&Snapshot::from([(pid, info)]))
+                {
                     (registry.fatal)(&error);
                     return Err(error.message().into());
                 }
@@ -240,4 +243,40 @@ impl ShadowProcesses {
         drop(held);
         result
     }
+}
+
+#[cfg(test)]
+#[test]
+fn persistence_skips_unchanged_identities_and_updates_changed_groups() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("fleet.sqlite");
+    let storage = Rc::new(Storage::open(&path).unwrap());
+    let table: Rc<dyn ProcessTable> = Rc::new(native::load_native());
+    let registry = ShadowProcesses::new(storage.clone(), table.clone(), Rc::new(|_| panic!()));
+    let pid = std::process::id() as i32;
+    let mut info = table.process_info(pid).unwrap();
+    registry.active.borrow_mut().push(Active {
+        lease: "lease".into(),
+        tag: "tag".into(),
+        tracker: Rc::new(Tracker::new(table, pid)),
+        persisted: Default::default(),
+    });
+    registry.persist(&Snapshot::from([(pid, info)])).unwrap();
+    let db = rusqlite::Connection::open(path).unwrap();
+    db.execute_batch(
+        "CREATE TRIGGER reject_repeat BEFORE INSERT ON ahead_processes
+        WHEN EXISTS (SELECT 1 FROM ahead_processes WHERE pgid = NEW.pgid)
+        BEGIN SELECT RAISE(ABORT, 'redundant insert'); END",
+    )
+    .unwrap();
+    registry.persist(&Snapshot::from([(pid, info)])).unwrap();
+    let current = info;
+    info.pgid += 1;
+    registry.persist(&Snapshot::from([(pid, info)])).unwrap();
+    assert_eq!(storage.ahead_processes().unwrap()[0].pgid, current.pgid);
+    registry.active.borrow()[0]
+        .tracker
+        .scan(Some(&Snapshot::from([(pid, info)])));
+    registry.persist(&Snapshot::from([(pid, info)])).unwrap();
+    assert_eq!(storage.ahead_processes().unwrap()[0].pgid, info.pgid);
 }

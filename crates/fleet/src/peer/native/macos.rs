@@ -45,6 +45,8 @@ pub fn peer_pid(fd: RawFd) -> Result<i32, NativeError> {
 /// with `offsetof`: the `libc` crate does not define it.
 const KINFO_PROC_SIZE: usize = 648;
 const START_AT: usize = 0;
+const STAT_AT: usize = 36;
+const SZOMB: u8 = 5;
 const PID_AT: usize = 40;
 const PPID_AT: usize = 560;
 const PGID_AT: usize = 564;
@@ -115,7 +117,7 @@ fn process_record(pid: i32) -> Option<[u8; KINFO_PROC_SIZE]> {
 
 /// Read one array of Darwin kinfo_proc records. The record contains birth,
 /// parent and group identity. Session membership still requires getsid.
-pub fn process_snapshot() -> Result<ProcessSnapshot, NativeError> {
+fn process_records() -> Result<Vec<u8>, NativeError> {
     const MAX_BYTES: usize = 64 * 1024 * 1024;
     let mut mib = [libc::CTL_KERN, libc::KERN_PROC, libc::KERN_PROC_ALL];
     let mut len = 0;
@@ -157,10 +159,11 @@ pub fn process_snapshot() -> Result<ProcessSnapshot, NativeError> {
             )
         };
         if read == 0 {
-            let bytes = bytes
-                .get(..len)
-                .ok_or_else(|| NativeError("invalid KERN_PROC_ALL record length".into()))?;
-            return decode_process_snapshot(bytes, session_id);
+            if len > bytes.len() || len == 0 || !len.is_multiple_of(KINFO_PROC_SIZE) {
+                return Err(NativeError("invalid KERN_PROC_ALL record length".into()));
+            }
+            bytes.truncate(len);
+            return Ok(bytes);
         }
         let error = io::Error::last_os_error();
         if error.raw_os_error() != Some(libc::ENOMEM) {
@@ -171,6 +174,18 @@ pub fn process_snapshot() -> Result<ProcessSnapshot, NativeError> {
     Err(NativeError("KERN_PROC_ALL grew during every read".into()))
 }
 
+pub fn parent_pids() -> Result<std::collections::HashSet<i32>, NativeError> {
+    Ok(process_records()?
+        .chunks_exact(KINFO_PROC_SIZE)
+        .filter(|record| record[STAT_AT] != SZOMB && record_int(record, PID_AT) > 0)
+        .map(|record| record_int(record, PPID_AT))
+        .collect())
+}
+
+pub fn process_snapshot() -> Result<ProcessSnapshot, NativeError> {
+    decode_process_snapshot(&process_records()?, session_id)
+}
+
 fn decode_process_snapshot(
     bytes: &[u8],
     session: impl Fn(i32) -> Option<i32>,
@@ -179,19 +194,33 @@ fn decode_process_snapshot(
     if records.is_empty() || !trailing.is_empty() {
         return Err(NativeError("invalid KERN_PROC_ALL record length".into()));
     }
+    // Only a group leader is stable across setsid. A member can leave
+    // between sysctl and getsid, so never use its live SID for siblings.
+    let mut groups = std::collections::HashMap::new();
+    for record in records {
+        let pid = record_int(record, PID_AT);
+        if pid > 0
+            && record[STAT_AT] != SZOMB
+            && pid == record_int(record, PGID_AT)
+            && let Some(sid) = session(pid)
+        {
+            groups.insert(pid, sid);
+        }
+    }
     Ok(records
         .iter()
         .filter_map(|record| {
             let pid = record_int(record, PID_AT);
-            if pid <= 0 {
+            if pid <= 0 || record[STAT_AT] == SZOMB {
                 return None;
             }
-            let sid = session(pid)?;
+            let pgid = record_int(record, PGID_AT);
+            let sid = groups.get(&pgid).copied().or_else(|| session(pid))?;
             Some((
                 pid,
                 ProcessInfo {
                     ppid: record_int(record, PPID_AT),
-                    pgid: record_int(record, PGID_AT),
+                    pgid,
                     sid,
                     started_at_ms: record_birth(record),
                 },
@@ -282,4 +311,35 @@ pub fn rss_bytes() -> u64 {
     } else {
         0
     }
+}
+
+#[test]
+fn live_group_members_share_one_session_lookup() {
+    let mut bytes = vec![];
+    for pid in [11_i32, 10, 12, 13] {
+        let mut record = [0; KINFO_PROC_SIZE];
+        record[PID_AT..PID_AT + 4].copy_from_slice(&pid.to_ne_bytes());
+        record[PGID_AT..PGID_AT + 4].copy_from_slice(&10_i32.to_ne_bytes());
+        if pid == 13 {
+            record[STAT_AT] = SZOMB;
+        }
+        bytes.extend(record);
+    }
+    let snapshot = decode_process_snapshot(&bytes, |pid| {
+        assert_eq!(pid, 10);
+        Some(9)
+    })
+    .unwrap();
+    assert_eq!(snapshot.len(), 3);
+    assert_eq!(snapshot[&12].sid, 9);
+    // Without a live leader the first member may already have left.
+    bytes[KINFO_PROC_SIZE + STAT_AT] = SZOMB;
+    let snapshot = decode_process_snapshot(&bytes, |pid| match pid {
+        11 => Some(11),
+        12 => Some(9),
+        _ => panic!("zombie session lookup"),
+    })
+    .unwrap();
+    assert_eq!(snapshot[&11].sid, 11);
+    assert_eq!(snapshot[&12].sid, 9);
 }

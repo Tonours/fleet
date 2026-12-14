@@ -55,7 +55,7 @@ fn finds_the_session_at_the_caller_or_an_ancestor() {
         classify_caller(
             300,
             &session_at(300, 30.0),
-            &no_session,
+            &|_, _| None,
             &lookup(&chain),
             f64::INFINITY
         ),
@@ -65,7 +65,7 @@ fn finds_the_session_at_the_caller_or_an_ancestor() {
         classify_caller(
             400,
             &session_at(200, 20.0),
-            &no_session,
+            &|_, _| None,
             &lookup(&chain),
             f64::INFINITY
         ),
@@ -81,7 +81,7 @@ fn classifies_a_chain_reaching_pid_1_as_the_owner() {
         classify_caller(
             400,
             &no_session,
-            &no_session,
+            &|_, _| None,
             &lookup(&chain),
             f64::INFINITY
         ),
@@ -89,7 +89,13 @@ fn classifies_a_chain_reaching_pid_1_as_the_owner() {
     );
     let single = table(&[(5, 0, 1.0)]);
     assert_eq!(
-        classify_caller(5, &no_session, &no_session, &lookup(&single), f64::INFINITY),
+        classify_caller(
+            5,
+            &no_session,
+            &|_, _| None,
+            &lookup(&single),
+            f64::INFINITY
+        ),
         Caller::Owner
     );
 }
@@ -102,7 +108,7 @@ fn does_not_take_a_reused_pid_for_a_session() {
         classify_caller(
             400,
             &session_at(200, 19.0),
-            &no_session,
+            &|_, _| None,
             &lookup(&chain),
             f64::INFINITY
         ),
@@ -139,7 +145,7 @@ fn answers_unknown_with_a_reason_for_every_unverifiable_chain() {
         let found = reason_of(classify_caller(
             pid,
             &no_session,
-            &no_session,
+            &|_, _| None,
             &lookup(&table),
             f64::INFINITY,
         ));
@@ -153,18 +159,18 @@ fn answers_unknown_when_the_caller_started_after_the_connection() {
     let mut late = chain();
     late.insert(400, (300, 41.001));
     assert_eq!(
-        classify_caller(400, &no_session, &no_session, &lookup(&late), 40.0),
+        classify_caller(400, &no_session, &|_, _| None, &lookup(&late), 40.0),
         Caller::Unknown {
             reason: "caller pid 400 was reused after it connected".to_string()
         }
     );
     let chain = chain();
     assert_eq!(
-        classify_caller(400, &no_session, &no_session, &lookup(&chain), 39.0),
+        classify_caller(400, &no_session, &|_, _| None, &lookup(&chain), 39.0),
         Caller::Owner
     );
     assert_eq!(
-        classify_caller(400, &no_session, &no_session, &lookup(&chain), 40.0),
+        classify_caller(400, &no_session, &|_, _| None, &lookup(&chain), 40.0),
         Caller::Owner
     );
 }
@@ -183,7 +189,7 @@ fn stops_past_the_depth_limit() {
         deep.insert(10 + level as i32, (parent, (levels - level) as f64));
     }
     assert_eq!(
-        classify_caller(10, &no_session, &no_session, &lookup(&deep), f64::INFINITY),
+        classify_caller(10, &no_session, &|_, _| None, &lookup(&deep), f64::INFINITY),
         Caller::Unknown {
             reason: format!("ancestry of 10 is deeper than {MAX_ANCESTRY_DEPTH}")
         }
@@ -197,7 +203,7 @@ fn stops_past_the_depth_limit() {
         classify_caller(
             10,
             &no_session,
-            &no_session,
+            &|_, _| None,
             &lookup(&shallow),
             f64::INFINITY
         ),
@@ -209,7 +215,9 @@ fn stops_past_the_depth_limit() {
 #[test]
 fn answers_unknown_for_a_process_under_a_job_even_below_a_session() {
     let chain = chain();
-    let job_at_300 = |pid: i32, at: f64| (pid == 300 && at == 30.0).then(|| "jabc".to_string());
+    let job_at_300 = |pid: i32, info: &ProcessInfo| {
+        (pid == 300 && info.started_at_ms == 30.0).then(|| "jabc".to_string())
+    };
     assert_eq!(
         classify_caller(
             400,
@@ -222,7 +230,9 @@ fn answers_unknown_for_a_process_under_a_job_even_below_a_session() {
             reason: "caller is fleet job jabc".to_string()
         }
     );
-    let other_start = |pid: i32, at: f64| (pid == 300 && at == 31.0).then(|| "jabc".to_string());
+    let other_start = |pid: i32, info: &ProcessInfo| {
+        (pid == 300 && info.started_at_ms == 31.0).then(|| "jabc".to_string())
+    };
     assert_eq!(
         classify_caller(
             400,

@@ -1309,18 +1309,25 @@ impl Panes {
     }
 
     async fn read_parents(&self) -> Result<HashSet<i32>, RuntimeError> {
-        if let Some(read) = self.deps.table.snapshot_reader() {
-            let snapshot = tokio::task::spawn_blocking(read)
-                .await
-                .map_err(|error| RuntimeError {
-                    code: String::new(),
-                    message: format!("process snapshot worker: {error}"),
-                })?
-                .map_err(|error| RuntimeError {
-                    code: String::new(),
-                    message: error.0,
-                })?;
-            return Ok(snapshot.values().map(|info| info.ppid).collect());
+        let parents = self.deps.table.parent_pids();
+        let snapshot = self.deps.table.snapshot_reader();
+        if parents.is_some() || snapshot.is_some() {
+            return tokio::task::spawn_blocking(move || {
+                if let Some(read) = parents {
+                    return read();
+                }
+                let table = snapshot.expect("snapshot reader")()?;
+                Ok(table.values().map(|info| info.ppid).collect())
+            })
+            .await
+            .map_err(|error| RuntimeError {
+                code: String::new(),
+                message: format!("process snapshot worker: {error}"),
+            })?
+            .map_err(|error| RuntimeError {
+                code: String::new(),
+                message: error.0,
+            });
         }
         self.parents()
     }

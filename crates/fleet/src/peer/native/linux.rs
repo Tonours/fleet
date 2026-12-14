@@ -1,7 +1,7 @@
 use super::{NativeError, ProcessInfo, ProcessSnapshot};
 use std::fs::{self, File};
-use std::io;
-use std::os::fd::{AsRawFd, RawFd};
+use std::io::{self, Read, Write};
+use std::os::fd::{AsRawFd, FromRawFd, RawFd};
 use std::path::PathBuf;
 use std::sync::OnceLock;
 
@@ -108,7 +108,26 @@ fn read_stat(pid: i32) -> Option<ProcessStat> {
     if pid <= 0 {
         return None;
     }
-    let record = fs::read(format!("/proc/{pid}/stat")).ok()?;
+    read_stat_at(libc::AT_FDCWD, pid, &mut [0; 1024])
+}
+
+fn read_stat_at(dir: RawFd, pid: i32, buf: &mut [u8; 1024]) -> Option<ProcessStat> {
+    let mut name = [0u8; 24];
+    let prefix = if dir == libc::AT_FDCWD { "/proc/" } else { "" };
+    write!(&mut name[..], "{prefix}{pid}/stat").ok()?;
+    // SAFETY: "/proc/", a decimal i32 and "/stat" leaves a trailing zero in name.
+    let fd = unsafe { libc::openat(dir, name.as_ptr().cast(), libc::O_RDONLY | libc::O_CLOEXEC) };
+    if fd < 0 {
+        return None;
+    }
+    // SAFETY: openat returned a new descriptor, transferred to this File.
+    let mut file = unsafe { File::from_raw_fd(fd) };
+    let n = file.read(buf).ok()?;
+    if n < buf.len() && buf[..n].ends_with(b"\n") {
+        return parse_stat(&buf[..n], pid);
+    }
+    let mut record = buf[..n].to_vec();
+    file.read_to_end(&mut record).ok()?;
     parse_stat(&record, pid)
 }
 
@@ -139,9 +158,16 @@ pub fn list_pids() -> Result<Vec<i32>, NativeError> {
 pub fn process_snapshot() -> Result<ProcessSnapshot, NativeError> {
     let clock = process_clock()
         .ok_or_else(|| NativeError("cannot read the Linux process time basis".into()))?;
+    let dir = File::open("/proc").map_err(|error| NativeError(format!("open /proc: {error}")))?;
+    let mut buf = [0; 1024];
     Ok(list_pids()?
         .into_iter()
-        .filter_map(|pid| Some((pid, read_stat(pid)?.live_info(clock)?)))
+        .filter_map(|pid| {
+            Some((
+                pid,
+                read_stat_at(dir.as_raw_fd(), pid, &mut buf)?.live_info(clock)?,
+            ))
+        })
         .collect())
 }
 

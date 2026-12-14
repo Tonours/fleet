@@ -85,7 +85,7 @@ use tokio::task::JoinHandle;
 
 const MAX_SOCKET_PATH_BYTES: usize = 103;
 const PROBE_TIMEOUT_MS: u64 = 1000;
-/// Longest wait for the fresh process scan a caller's identity needs. It sits
+/// Longest wait for pending process discovery before classification. It sits
 /// below the CLI's 8 s soft retry and 10 s deadline, so its retry never fires on a late scan;
 /// the cockpit's 5 s deadline fires first and keeps its snapshot.
 const CALLER_SCAN_TOTAL: Duration = Duration::from_secs(7);
@@ -357,6 +357,21 @@ pub(super) struct Running {
     signal: Rc<AbortSignal>,
     reason: Cell<Option<&'static str>>,
     done: Done,
+}
+
+// Keep the configured agent name for reporting without granting the
+// observer its socket authority (it could even be chief-of-staff).
+fn socket_authority(caller: Caller, running: &[(String, Rc<Running>)]) -> Caller {
+    if let Caller::Session { session_id } = &caller
+        && running.iter().any(|(id, entry)| {
+            id == session_id && matches!(entry.access, OneShotAccess::ReviewObserver { .. })
+        })
+    {
+        return Caller::Unknown {
+            reason: "native review observer".into(),
+        };
+    }
+    caller
 }
 
 pub(super) struct Core {
@@ -1337,35 +1352,28 @@ pub async fn start_daemon(options: DaemonOptions) -> Result<Daemon, StartupError
                 panes.matches(pid, started)
             };
             let peer = native.peer_pid(fd).map_err(|error| error.to_string())?;
-            let is_job = |pid: i32, started: f64| {
+            let snapshot = core
+                .scanner
+                .caller_snapshot(peer)
+                .map_err(|error| error.to_string())?;
+            if let Err(error) = shadow_processes.persist(&snapshot) {
+                on_fatal(&error);
+                return Err(error.message().to_string());
+            }
+            let is_job = |pid: i32, info: &crate::peer::native::ProcessInfo| {
                 shadow_processes
-                    .find(pid, started)
-                    .or_else(|| jobs.find(pid, started))
-                    .or_else(|| {
-                        native
-                            .process_info(pid)
-                            .and_then(|info| jobs.group(info.pgid))
-                    })
+                    .find(pid, info)
+                    .or_else(|| jobs.find(pid, info.started_at_ms))
+                    .or_else(|| jobs.group(info.pgid))
             };
             let caller = classify_caller(
                 peer,
                 &is_session,
                 &is_job,
-                &|pid| native.process_info(pid),
+                &|pid| snapshot.get(&pid).copied(),
                 connection.connected_at_ms,
             );
-            // Keep the configured agent name for reporting, without granting
-            // its socket authority (it could even be chief-of-staff).
-            if let Caller::Session { session_id } = &caller
-                && core.running.borrow().iter().any(|(id, entry)| {
-                    id == session_id && matches!(entry.access, OneShotAccess::ReviewObserver { .. })
-                })
-            {
-                return Ok(Caller::Unknown {
-                    reason: "native review observer".into(),
-                });
-            }
-            Ok(caller)
+            Ok(socket_authority(caller, &core.running.borrow()))
         })
     };
 
@@ -3562,6 +3570,30 @@ mod tests {
         assert_eq!(
             pane_args(&exchange_agent_profile(&agent, &profiles, cwd).0, "chief"),
             pane_args(&legacy, "chief")
+        );
+    }
+
+    #[test]
+    fn native_review_observer_has_no_configured_socket_authority() {
+        let session = Caller::Session {
+            session_id: "s1".into(),
+        };
+        let classify = |access| {
+            let running = Rc::new(Running {
+                access,
+                tracker: RefCell::new(None),
+                signal: Rc::new(AbortSignal::default()),
+                reason: Cell::new(None),
+                done: Done::new(),
+            });
+            socket_authority(session.clone(), &[("s1".into(), running)])
+        };
+        assert_eq!(classify(OneShotAccess::Configured), session);
+        assert_eq!(
+            classify(OneShotAccess::ReviewObserver { checkout: true }),
+            Caller::Unknown {
+                reason: "native review observer".into()
+            }
         );
     }
 

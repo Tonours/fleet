@@ -196,6 +196,21 @@ fn options(value: Option<&Value>) -> CallResult<Vec<QuestionOption>> {
 }
 
 pub fn thread_view(storage: &Storage, thread: &ThreadRecord) -> CallResult<Value> {
+    thread_view_inner(storage, thread, true)
+}
+
+pub(super) fn thread_view_without_relay(
+    storage: &Storage,
+    thread: &ThreadRecord,
+) -> CallResult<Value> {
+    thread_view_inner(storage, thread, false)
+}
+
+fn thread_view_inner(
+    storage: &Storage,
+    thread: &ThreadRecord,
+    include_relay: bool,
+) -> CallResult<Value> {
     let open = match &thread.session_id {
         Some(id) => storage
             .session(id)?
@@ -251,7 +266,7 @@ pub fn thread_view(storage: &Storage, thread: &ThreadRecord) -> CallResult<Value
         view.insert("harness".into(), json!(harness.as_str()));
     }
     view.insert("createdAt".into(), json!(thread.created_at));
-    if let Some(relay) = storage.relay(&thread.id)? {
+    if include_relay && let Some(relay) = storage.relay(&thread.id)? {
         view.insert("relay".into(), super::threads::relay_view(&relay));
     }
     if let Some(ticket) = super::linear::thread_ticket_or_parent(storage, thread)? {

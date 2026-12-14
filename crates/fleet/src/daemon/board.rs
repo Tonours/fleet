@@ -2,7 +2,7 @@
 //!
 //! Keep local pane observations on the daemon and render durable state on a worker.
 
-use super::asks::{record, text, thread_activity_cached, thread_view, to_json};
+use super::asks::{record, text, thread_activity_cached, thread_view_without_relay, to_json};
 use super::panes::{PaneStateFn, PaneStatus};
 use super::pr_overview::{PrFeed, PrRead, overview_json};
 use super::progress::{Phase, progress};
@@ -26,11 +26,12 @@ use crate::time::{iso_string, now_ms};
 use serde_json::{Map, Value, json};
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
-use std::path::PathBuf;
+use std::os::unix::fs::MetadataExt;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
-use tokio::sync::{OwnedSemaphorePermit, Semaphore};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore, oneshot};
 
 const LIMIT: i64 = 100;
 const PANE_READ_MS: u64 = 500;
@@ -126,11 +127,88 @@ pub struct BoardDeps {
 }
 
 type Trust<'a> = dyn Fn(&[String]) -> Vec<String> + 'a;
+type WorkerJob = Box<dyn FnOnce(&mut WorkerState) + Send + 'static>;
+type FileId = (u64, u64);
+
+fn file_id(path: &Path) -> Option<FileId> {
+    let meta = std::fs::metadata(path).ok()?;
+    Some((meta.dev(), meta.ino()))
+}
+
+struct WorkerState {
+    database: PathBuf,
+    read_conn: Option<(FileId, Storage)>,
+    maint_conn: Option<(FileId, Storage)>,
+    turns: TurnCache,
+    reader: TrustReader,
+}
+
+impl WorkerState {
+    fn read_storage(&mut self) -> Result<&Storage, StorageError> {
+        let current = file_id(&self.database);
+        let valid = self
+            .read_conn
+            .as_ref()
+            .is_some_and(|(id, _)| Some(*id) == current);
+        if valid {
+            if let Err(error) = self
+                .read_conn
+                .as_ref()
+                .expect("cached read storage")
+                .1
+                .verify_schema_version()
+            {
+                self.read_conn = None;
+                return Err(error);
+            }
+        } else {
+            self.read_conn = None;
+            let opened = Storage::open_read_only(&self.database)?;
+            if let Some(id) = current.or_else(|| file_id(&self.database)) {
+                self.read_conn = Some((id, opened));
+            } else {
+                // Unlikely race: store with sentinel (0, 0) and invalidate on next check.
+                self.read_conn = Some(((0, 0), opened));
+            }
+        }
+        Ok(&self.read_conn.as_ref().expect("opened read storage").1)
+    }
+
+    fn maint_storage(&mut self) -> Result<&Storage, StorageError> {
+        let current = file_id(&self.database);
+        let valid = self
+            .maint_conn
+            .as_ref()
+            .is_some_and(|(id, _)| Some(*id) == current);
+        if valid {
+            if let Err(error) = self
+                .maint_conn
+                .as_ref()
+                .expect("cached maint storage")
+                .1
+                .verify_schema_version()
+            {
+                self.maint_conn = None;
+                return Err(error);
+            }
+        } else {
+            self.maint_conn = None;
+            let opened = Storage::open_board_maintenance(&self.database)?;
+            if let Some(id) = current.or_else(|| file_id(&self.database)) {
+                self.maint_conn = Some((id, opened));
+            } else {
+                self.maint_conn = Some(((0, 0), opened));
+            }
+        }
+        Ok(&self.maint_conn.as_ref().expect("opened maint storage").1)
+    }
+}
 
 pub struct BoardWorker {
     database: PathBuf,
+    trust_file: PathBuf,
     gate: Arc<Semaphore>,
-    cache: Arc<Mutex<(TurnCache, TrustReader)>>,
+    tx: RefCell<Option<mpsc::Sender<WorkerJob>>>,
     has_reviewer: bool,
 }
 
@@ -138,24 +216,63 @@ impl BoardWorker {
     pub fn new(database: PathBuf, trust_file: PathBuf, has_reviewer: bool) -> Self {
         Self {
             database,
+            trust_file,
             gate: Arc::new(Semaphore::new(1)),
-            cache: Arc::new(Mutex::new((
-                TurnCache::default(),
-                create_trust_reader(trust_file),
-            ))),
+            tx: RefCell::new(None),
             has_reviewer,
         }
     }
-}
 
-async fn run_worker<T: Send + 'static>(
-    permit: OwnedSemaphorePermit,
-    work: impl FnOnce() -> CallResult<T> + Send + 'static,
-) -> CallResult<(OwnedSemaphorePermit, T)> {
-    tokio::task::spawn_blocking(move || work().map(|value| (permit, value)))
-        .await
-        .map_err(|error| CallError::other(format!("board worker: {error}")))?
-        .map_err(|error| CallError::other(format!("board snapshot: {error}")))
+    fn sender(&self) -> Result<mpsc::Sender<WorkerJob>, CallError> {
+        if let Some(tx) = self.tx.borrow().as_ref() {
+            return Ok(tx.clone());
+        }
+        let (tx, rx) = mpsc::channel::<WorkerJob>();
+        let database = self.database.clone();
+        let trust_file = self.trust_file.clone();
+        std::thread::Builder::new()
+            .name("fleet-board".into())
+            .spawn(move || {
+                let mut state = WorkerState {
+                    database,
+                    read_conn: None,
+                    maint_conn: None,
+                    turns: TurnCache::default(),
+                    reader: create_trust_reader(trust_file),
+                };
+                while let Ok(job) = rx.recv() {
+                    job(&mut state);
+                }
+            })
+            .map_err(|error| CallError::other(format!("board worker: {error}")))?;
+        *self.tx.borrow_mut() = Some(tx.clone());
+        Ok(tx)
+    }
+
+    async fn run<T: Send + 'static>(
+        &self,
+        permit: OwnedSemaphorePermit,
+        work: impl FnOnce(&mut WorkerState) -> CallResult<T> + Send + 'static,
+    ) -> CallResult<(OwnedSemaphorePermit, T)> {
+        let tx = self.sender()?;
+        let (reply_tx, reply_rx) = oneshot::channel();
+        let job: WorkerJob = Box::new(move |state| {
+            let result = work(state);
+            let _ = reply_tx.send((permit, result));
+        });
+        if tx.send(job).is_err() {
+            self.tx.borrow_mut().take();
+            return Err(CallError::other("board worker: stopped"));
+        }
+        match reply_rx.await {
+            Ok((permit, Ok(value))) => Ok((permit, value)),
+            Ok((_permit, Err(error))) => Err(CallError::other(format!("board snapshot: {error}"))),
+            Err(_) => {
+                self.tx.borrow_mut().take();
+                Err(CallError::other("board worker: stopped"))
+            }
+        }
+    }
 }
 
 fn open_panes(storage: &Storage) -> CallResult<Vec<SessionRecord>> {
@@ -241,7 +358,7 @@ fn ticket_json(ticket: &TicketRecord) -> Value {
 }
 
 fn board_thread_view(storage: &Storage, thread: &ThreadRecord) -> CallResult<Value> {
-    let mut view = thread_view(storage, thread)?;
+    let mut view = thread_view_without_relay(storage, thread)?;
     let incidents = storage.ci_incidents(&thread.id)?;
     if !incidents.is_empty() {
         view["ciHistory"] = to_json(&incidents);
@@ -421,13 +538,27 @@ async fn snapshot_phases(
             .await
             .map_err(|_| CallError::other("board snapshot is busy"))?
             .map_err(|_| CallError::other("board worker is closed"))?;
-            let database = worker.database.clone();
             let at = at.clone();
-            let (permit, sessions) = run_worker(permit, move || {
-                expire(&Storage::open_board_maintenance(&database)?, &at)?;
-                open_panes(&Storage::open_read_only(&database)?)
-            })
-            .await?;
+            let (permit, sessions) = worker
+                .run(permit, move |state| {
+                    let expired = {
+                        let maint = state.maint_storage()?;
+                        expire(maint, &at)
+                    };
+                    if let Err(error) = expired {
+                        state.maint_conn = None;
+                        return Err(error);
+                    }
+                    let panes = {
+                        let read = state.read_storage()?;
+                        open_panes(read)
+                    };
+                    if panes.is_err() {
+                        state.read_conn = None;
+                    }
+                    panes
+                })
+                .await?;
             (Some(permit), sessions)
         }
         None => {
@@ -509,55 +640,63 @@ async fn snapshot_phases(
         }
         let fleet = deps.fleet.clone();
         let homes = deps.homes.clone();
-        let database = worker.database.clone();
-        let cache = Arc::clone(&worker.cache);
         let routines = deps.routines.clone();
         let has_reviewer = worker.has_reviewer;
-        let (_, (result, elapsed)) = run_worker(permit, move || {
-            let storage = Storage::open_read_only(&database)?;
-            input.routines = routines.and_then(|read| read());
-            let mut cache = cache.lock().unwrap_or_else(|poison| poison.into_inner());
-            let (turns, reader) = &mut *cache;
-            let untrusted = |repos: &[String]| reader.untrusted(repos);
-            let mut elapsed = Vec::new();
-            let mut started = Instant::now();
-            let mut current = "threads";
-            let mut next = |name| {
-                elapsed.push((current, started.elapsed(), Outcome::Ok));
-                started = Instant::now();
-                current = name;
-            };
-            let result: CallResult<_> = storage.read_snapshot(|| {
-                if has_reviewer {
-                    input.pr_reviews =
-                        Some(storage.reviews_in(crate::storage::db::REVIEW_STATES, 20)?);
+        let (_, (result, elapsed)) = worker
+            .run(permit, move |state| {
+                input.routines = routines.and_then(|read| read());
+                let mut elapsed = Vec::new();
+                let mut started = Instant::now();
+                let mut current = "threads";
+                let mut next = |name| {
+                    elapsed.push((current, started.elapsed(), Outcome::Ok));
+                    started = Instant::now();
+                    current = name;
+                };
+                let result: CallResult<_> = match state.read_storage() {
+                    Err(error) => Err(error.into()),
+                    Ok(_) => {
+                        let storage = &state.read_conn.as_ref().expect("opened read storage").1;
+                        let turns = &mut state.turns;
+                        let reader = &mut state.reader;
+                        let untrusted = |repos: &[String]| reader.untrusted(repos);
+                        storage.read_snapshot(|| {
+                            if has_reviewer {
+                                input.pr_reviews = Some(
+                                    storage.reviews_in(crate::storage::db::REVIEW_STATES, 20)?,
+                                );
+                            }
+                            render_snapshot(
+                                storage,
+                                &fleet,
+                                homes.as_ref(),
+                                input,
+                                Some(&untrusted),
+                                turns,
+                                &mut next,
+                            )
+                            .and_then(|raw| super::desktop::attach(storage, raw, window.as_ref()))
+                        })
+                    }
+                };
+                if result.is_err() {
+                    state.read_conn = None;
                 }
-                render_snapshot(
-                    &storage,
-                    &fleet,
-                    homes.as_ref(),
-                    input,
-                    Some(&untrusted),
-                    turns,
-                    &mut next,
-                )
-                .and_then(|raw| super::desktop::attach(&storage, raw, window.as_ref()))
-            });
-            elapsed.push((
-                current,
-                started.elapsed(),
-                if result.is_ok() {
-                    Outcome::Ok
-                } else {
-                    Outcome::Failed
-                },
-            ));
-            Ok((
-                result.map_err(|error| CallError::other(format!("board snapshot: {error}"))),
-                elapsed,
-            ))
-        })
-        .await?;
+                elapsed.push((
+                    current,
+                    started.elapsed(),
+                    if result.is_ok() {
+                        Outcome::Ok
+                    } else {
+                        Outcome::Failed
+                    },
+                ));
+                Ok((
+                    result.map_err(|error| CallError::other(format!("board snapshot: {error}"))),
+                    elapsed,
+                ))
+            })
+            .await?;
         if let Some(health) = health {
             for (name, duration, outcome) in elapsed {
                 health.board_elapsed(name, duration, outcome);

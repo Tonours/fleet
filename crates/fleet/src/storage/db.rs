@@ -2514,15 +2514,45 @@ fn configure(conn: &Connection) -> Res<()> {
             "storage: cannot enable WAL (got {mode})"
         ))));
     }
-    conn.execute_batch("PRAGMA synchronous = FULL")?;
+    conn.execute_batch("PRAGMA synchronous = FULL; PRAGMA temp_store = MEMORY")?;
     migrate(conn)?;
     // Read indexes add no writer requirement. Older daemons can reopen the same database.
-    conn.execute_batch("CREATE INDEX IF NOT EXISTS schedule_ticks_order ON ticks(agent, trigger, admitted_at);
+    conn.execute_batch(
+        "CREATE INDEX IF NOT EXISTS schedule_ticks_order ON ticks(agent, trigger, admitted_at);
         CREATE INDEX IF NOT EXISTS schedule_ended_ticks ON ticks(agent, trigger, ended_at) WHERE ended_at IS NOT NULL;
         CREATE INDEX IF NOT EXISTS schedule_open_ticks ON ticks(agent, trigger) WHERE outcome IS NULL;
         CREATE INDEX IF NOT EXISTS schedule_attempts ON sessions(chain, agent) WHERE kind='one-shot';
         CREATE INDEX IF NOT EXISTS schedule_reports ON owner_events(created_at)
-            WHERE kind='report' AND subject GLOB 'pr-recap:*';")?;
+            WHERE kind='report' AND subject GLOB 'pr-recap:*';
+        CREATE INDEX IF NOT EXISTS idx_tickets_thread ON tickets(thread, updated_at DESC) WHERE thread IS NOT NULL;
+        CREATE INDEX IF NOT EXISTS idx_sessions_open ON sessions(started_at) WHERE ended_at IS NULL;
+        CREATE INDEX IF NOT EXISTS idx_sessions_oneshot_agent ON sessions(agent, started_at DESC) WHERE kind = 'one-shot';
+        CREATE INDEX IF NOT EXISTS idx_sessions_workspace ON sessions(workspace_id, started_at DESC) WHERE workspace_id IS NOT NULL;
+        CREATE INDEX IF NOT EXISTS idx_sessions_run ON sessions(run_id);
+        CREATE INDEX IF NOT EXISTS idx_threads_parent ON threads(parent, created_at) WHERE parent IS NOT NULL;
+        CREATE INDEX IF NOT EXISTS idx_threads_branch ON threads(branch, created_at DESC) WHERE branch IS NOT NULL;
+        CREATE INDEX IF NOT EXISTS idx_threads_handover ON threads(updated_at) WHERE handover_from IS NOT NULL;
+        CREATE INDEX IF NOT EXISTS idx_threads_resolved ON threads(state, resolved_at) WHERE state = 'resolved';
+        CREATE INDEX IF NOT EXISTS idx_threads_session ON threads(session_id) WHERE session_id IS NOT NULL;
+        CREATE INDEX IF NOT EXISTS idx_threads_created_by ON threads(created_by);
+        CREATE INDEX IF NOT EXISTS idx_owner_events_open_created ON owner_events(created_at) WHERE closed_at IS NULL;
+        CREATE INDEX IF NOT EXISTS idx_owner_events_subject_nocase ON owner_events(subject COLLATE NOCASE, closed_at);
+        CREATE INDEX IF NOT EXISTS idx_questions_undelivered ON questions(answered_at) WHERE status = 'answered' AND delivered_at IS NULL;
+        CREATE INDEX IF NOT EXISTS idx_questions_session ON questions(session_id) WHERE session_id IS NOT NULL;
+        CREATE INDEX IF NOT EXISTS idx_slack_reviews_reaction ON slack_reviews(reaction, created_at);
+        CREATE INDEX IF NOT EXISTS idx_asks_session ON asks(session_id) WHERE session_id IS NOT NULL;
+        CREATE INDEX IF NOT EXISTS idx_asks_answer_session ON asks(answer_session_id) WHERE answer_session_id IS NOT NULL;
+        CREATE INDEX IF NOT EXISTS idx_wakes_session ON wakes(session_id) WHERE session_id IS NOT NULL;
+        CREATE INDEX IF NOT EXISTS idx_wakes_question ON wakes(question_id) WHERE question_id IS NOT NULL;
+        CREATE INDEX IF NOT EXISTS idx_reviews_session ON reviews(session_id) WHERE session_id IS NOT NULL;
+        CREATE INDEX IF NOT EXISTS idx_ticks_session ON ticks(session_id) WHERE session_id IS NOT NULL;
+        CREATE INDEX IF NOT EXISTS idx_proposals_session ON proposals(session_id);
+        CREATE INDEX IF NOT EXISTS idx_followups_thread ON followups(thread) WHERE thread IS NOT NULL;
+        CREATE INDEX IF NOT EXISTS idx_queued_starts_thread ON queued_starts(thread) WHERE thread IS NOT NULL;
+        CREATE INDEX IF NOT EXISTS idx_watchdog_reports_thread ON watchdog_reports(thread, created_at);
+        CREATE INDEX IF NOT EXISTS idx_source_deliveries_thread ON source_deliveries(thread);",
+    )?;
+    conn.set_prepared_statement_cache_capacity(256);
     Ok(())
 }
 

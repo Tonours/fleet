@@ -21,6 +21,33 @@ index|deferred_handovers_waiting|deferred_handovers|CREATE UNIQUE INDEX deferred
 index|desktop_agent_history|desktop_agent_messages|CREATE INDEX desktop_agent_history ON desktop_agent_messages(thread,generation,seq)
 index|desktop_busy|desktop_turns|CREATE UNIQUE INDEX desktop_busy ON desktop_turns(conversation) WHERE state='pending'
 index|desktop_history|desktop_turns|CREATE INDEX desktop_history ON desktop_turns(conversation,seq)
+index|idx_asks_answer_session|asks|CREATE INDEX idx_asks_answer_session ON asks(answer_session_id) WHERE answer_session_id IS NOT NULL
+index|idx_asks_session|asks|CREATE INDEX idx_asks_session ON asks(session_id) WHERE session_id IS NOT NULL
+index|idx_followups_thread|followups|CREATE INDEX idx_followups_thread ON followups(thread) WHERE thread IS NOT NULL
+index|idx_owner_events_open_created|owner_events|CREATE INDEX idx_owner_events_open_created ON owner_events(created_at) WHERE closed_at IS NULL
+index|idx_owner_events_subject_nocase|owner_events|CREATE INDEX idx_owner_events_subject_nocase ON owner_events(subject COLLATE NOCASE, closed_at)
+index|idx_proposals_session|proposals|CREATE INDEX idx_proposals_session ON proposals(session_id)
+index|idx_questions_session|questions|CREATE INDEX idx_questions_session ON questions(session_id) WHERE session_id IS NOT NULL
+index|idx_questions_undelivered|questions|CREATE INDEX idx_questions_undelivered ON questions(answered_at) WHERE status = 'answered' AND delivered_at IS NULL
+index|idx_queued_starts_thread|queued_starts|CREATE INDEX idx_queued_starts_thread ON queued_starts(thread) WHERE thread IS NOT NULL
+index|idx_reviews_session|reviews|CREATE INDEX idx_reviews_session ON reviews(session_id) WHERE session_id IS NOT NULL
+index|idx_sessions_oneshot_agent|sessions|CREATE INDEX idx_sessions_oneshot_agent ON sessions(agent, started_at DESC) WHERE kind = 'one-shot'
+index|idx_sessions_open|sessions|CREATE INDEX idx_sessions_open ON sessions(started_at) WHERE ended_at IS NULL
+index|idx_sessions_run|sessions|CREATE INDEX idx_sessions_run ON sessions(run_id)
+index|idx_sessions_workspace|sessions|CREATE INDEX idx_sessions_workspace ON sessions(workspace_id, started_at DESC) WHERE workspace_id IS NOT NULL
+index|idx_slack_reviews_reaction|slack_reviews|CREATE INDEX idx_slack_reviews_reaction ON slack_reviews(reaction, created_at)
+index|idx_source_deliveries_thread|source_deliveries|CREATE INDEX idx_source_deliveries_thread ON source_deliveries(thread)
+index|idx_threads_branch|threads|CREATE INDEX idx_threads_branch ON threads(branch, created_at DESC) WHERE branch IS NOT NULL
+index|idx_threads_created_by|threads|CREATE INDEX idx_threads_created_by ON threads(created_by)
+index|idx_threads_handover|threads|CREATE INDEX idx_threads_handover ON threads(updated_at) WHERE handover_from IS NOT NULL
+index|idx_threads_parent|threads|CREATE INDEX idx_threads_parent ON threads(parent, created_at) WHERE parent IS NOT NULL
+index|idx_threads_resolved|threads|CREATE INDEX idx_threads_resolved ON threads(state, resolved_at) WHERE state = 'resolved'
+index|idx_threads_session|threads|CREATE INDEX idx_threads_session ON threads(session_id) WHERE session_id IS NOT NULL
+index|idx_tickets_thread|tickets|CREATE INDEX idx_tickets_thread ON tickets(thread, updated_at DESC) WHERE thread IS NOT NULL
+index|idx_ticks_session|ticks|CREATE INDEX idx_ticks_session ON ticks(session_id) WHERE session_id IS NOT NULL
+index|idx_wakes_question|wakes|CREATE INDEX idx_wakes_question ON wakes(question_id) WHERE question_id IS NOT NULL
+index|idx_wakes_session|wakes|CREATE INDEX idx_wakes_session ON wakes(session_id) WHERE session_id IS NOT NULL
+index|idx_watchdog_reports_thread|watchdog_reports|CREATE INDEX idx_watchdog_reports_thread ON watchdog_reports(thread, created_at)
 index|journal_at|journal|CREATE INDEX journal_at ON journal (at)
 index|journal_thread_seq|journal|CREATE INDEX journal_thread_seq ON journal(thread,seq)
 index|memory_owner|memory|CREATE INDEX memory_owner ON memory (scope, owner, created_at)

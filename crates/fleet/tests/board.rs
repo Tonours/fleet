@@ -5091,3 +5091,28 @@ fn board_feed_keeps_the_shape_pinned_by_the_shared_fixture() {
     assert_eq!(pinned["version"], board["version"]);
     assert_eq!(skeleton(&board), skeleton(&pinned));
 }
+
+#[test]
+fn board_worker_refuses_in_place_schema_version_skew_between_snapshots() {
+    let Seeded { storage, _dir, .. } = seeded();
+    let board = page_reader(&storage, _dir.path());
+    // First snapshot opens and caches the read/maint connections on the worker.
+    assert!(
+        run(async { board_snapshot(&board).await })
+            .expect("first snapshot")
+            .is_object()
+    );
+    // Bump user_version in place (same inode) from a separate connection.
+    let db_path = _dir.path().join("fleet.sqlite");
+    let raw = rusqlite::Connection::open(&db_path).expect("raw open");
+    raw.execute_batch("PRAGMA user_version = 999")
+        .expect("bump user_version");
+    drop(raw);
+    let err = run(async { board_snapshot(&board).await })
+        .expect_err("reused worker connection must reject schema skew");
+    assert!(
+        err.message().contains("read-only schema 999, expected"),
+        "expected schema skew error, got: {}",
+        err.message()
+    );
+}

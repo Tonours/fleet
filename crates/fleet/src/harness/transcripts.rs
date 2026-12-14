@@ -20,7 +20,7 @@ use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::fs::{self, File};
 use std::io::{self, Read as _};
-use std::os::unix::fs::FileExt;
+use std::os::unix::fs::{FileExt, MetadataExt};
 use std::path::PathBuf;
 use std::sync::LazyLock;
 use std::time::UNIX_EPOCH;
@@ -30,7 +30,7 @@ const MAX_SCAN_BYTES: usize = 16 * CHUNK_BYTES;
 const MTIME_SLACK_MS: f64 = 1000.0;
 const DAY_MS: f64 = 24.0 * 60.0 * 60.0 * 1000.0;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum TranscriptKind {
     Claude,
     Codex,
@@ -137,6 +137,7 @@ pub fn resolve_homes(configured: &ConfiguredHomes, home: Option<&str>) -> Homes 
     }
 }
 
+mod turn_line;
 mod usage;
 pub use usage::{Budget, FILE_BYTES, REQUEST_BYTES, UsageEntry, UsageRead, read_usage};
 
@@ -313,6 +314,7 @@ fn prompted(path: &str, kind: TranscriptKind, marker: &str) -> io::Result<bool> 
 }
 
 struct Candidate {
+    identity: (u64, u64, i64, i64),
     path: String,
     mtime_ms: f64,
     len: u64,
@@ -359,6 +361,7 @@ fn candidates_in(dirs: &[String], matches: impl Fn(&str) -> bool, since_ms: f64)
                 let mtime = mtime_ms(&info);
                 if info.is_file() && mtime >= since_ms - MTIME_SLACK_MS {
                     found.push(Candidate {
+                        identity: (info.dev(), info.ino(), info.ctime(), info.ctime_nsec()),
                         path,
                         mtime_ms: mtime,
                         len: info.len(),
@@ -595,14 +598,14 @@ fn read_candidate(
     candidate: &Candidate,
     known: &HashSet<String>,
     marker_text: Option<&str>,
-) -> io::Result<Option<ContextSize>> {
+) -> io::Result<(Option<ContextSize>, bool)> {
     if !owns(kind, &candidate.path, known)? {
-        return Ok(None);
+        return Ok((None, true));
     }
     if let Some(text) = marker_text
         && !prompted(&candidate.path, kind, text)?
     {
-        return Ok(None);
+        return Ok((None, true));
     }
     let mut lines = LinesFromEnd::open(&candidate.path)?;
     let mut found = None;
@@ -618,12 +621,66 @@ fn read_candidate(
             break;
         }
     }
-    Ok(found.map(|tokens| ContextSize {
-        tokens,
-        transcript: candidate.path.clone(),
-        at: iso_string(candidate.mtime_ms as i64),
-        compactions,
-    }))
+    if lines.failed && found.is_none() {
+        return Err(io::Error::other("transcript read stopped short"));
+    }
+    Ok((
+        found.map(|tokens| ContextSize {
+            tokens,
+            transcript: candidate.path.clone(),
+            at: iso_string(candidate.mtime_ms as i64),
+            compactions,
+        }),
+        !lines.failed,
+    ))
+}
+
+#[derive(Hash, PartialEq, Eq)]
+struct TailKey {
+    kind: TranscriptKind,
+    forms: Vec<String>,
+    path: String,
+    identity: (u64, u64, i64, i64),
+    marker: Option<String>,
+    mtime: u64,
+    len: u64,
+}
+
+type Tails<T> = std::sync::Mutex<HashMap<TailKey, Option<T>>>;
+
+// Never hold the cache lock while touching disk. Old versions age out
+// together so many short-lived jobs cannot grow the cache indefinitely.
+fn memo<T: Clone>(
+    cache: &Tails<T>,
+    kind: TranscriptKind,
+    forms: &[String],
+    file: &Candidate,
+    marker: Option<&str>,
+    read: impl FnOnce() -> io::Result<(Option<T>, bool)>,
+) -> io::Result<Option<T>> {
+    let key = TailKey {
+        kind,
+        forms: forms.to_vec(),
+        path: file.path.clone(),
+        identity: file.identity,
+        marker: marker.map(str::to_owned),
+        mtime: file.mtime_ms.to_bits(),
+        len: file.len,
+    };
+    let lock = || cache.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(hit) = lock().get(&key).cloned() {
+        return Ok(hit);
+    }
+    let (result, complete) = read()?;
+    if !complete {
+        return Ok(result);
+    }
+    let mut entries = lock();
+    if entries.len() >= 256 {
+        entries.clear();
+    }
+    entries.insert(key, result.clone());
+    Ok(result)
 }
 
 /// The latest context size in the newest transcript of `kind` for `cwd`
@@ -640,7 +697,10 @@ pub fn read_context_size(
     let forms = cwd_forms(cwd);
     let known: HashSet<String> = forms.iter().cloned().collect();
     for candidate in candidates(kind, &forms, since_ms, homes.of(kind)) {
-        if let Ok(Some(found)) = read_candidate(kind, &candidate, &known, marker_text) {
+        static SIZES: LazyLock<Tails<ContextSize>> = LazyLock::new(Default::default);
+        if let Ok(Some(found)) = memo(&SIZES, kind, &forms, &candidate, marker_text, || {
+            read_candidate(kind, &candidate, &known, marker_text)
+        }) {
             return Some(found);
         }
     }
@@ -936,7 +996,7 @@ fn scan_turn(kind: TranscriptKind, path: &str, at: String) -> io::Result<Turn> {
                 break;
             }
         }
-        let Some(entry) = parse(&line) else {
+        let Some(entry) = turn_line::project(&line) else {
             continue;
         };
         let Some(found) = seen(kind, &entry) else {
@@ -997,7 +1057,7 @@ struct CachedTurn {
 /// file keeps its modification time and length. Only successful reads are kept.
 #[derive(Debug, Default)]
 pub struct TurnCache {
-    entries: HashMap<(String, String, Option<String>), CachedTurn>,
+    entries: HashMap<(TranscriptKind, String, String, Option<String>), CachedTurn>,
     round: u64,
     /// How many transcripts were opened (a cache hit opens none).
     pub reads: usize,
@@ -1052,7 +1112,12 @@ pub fn read_turn_cached(
     let marker_key = marker_text.map(str::to_string);
     for candidate in candidates(kind, &forms, since_ms, homes.of(kind)) {
         let key = (candidate.mtime_ms.to_bits(), candidate.len);
-        let cache_key = (cwd.to_string(), candidate.path.clone(), marker_key.clone());
+        let cache_key = (
+            kind,
+            cwd.to_string(),
+            candidate.path.clone(),
+            marker_key.clone(),
+        );
         if let Some((cache, _)) = cache.as_mut()
             && let Some(entry) = cache.entries.get_mut(&cache_key)
             && (entry.mtime, entry.len) == key
@@ -1063,7 +1128,7 @@ pub fn read_turn_cached(
                 None => continue,
             }
         }
-        let read = (|| -> io::Result<Option<Turn>> {
+        let scan = || -> io::Result<Option<Turn>> {
             if !owns(kind, &candidate.path, &known)? {
                 return Ok(None);
             }
@@ -1073,7 +1138,15 @@ pub fn read_turn_cached(
                 return Ok(None);
             }
             scan_turn(kind, &candidate.path, iso_string(candidate.mtime_ms as i64)).map(Some)
-        })();
+        };
+        static TURNS: LazyLock<Tails<Turn>> = LazyLock::new(Default::default);
+        let read = if cache.is_none() {
+            memo(&TURNS, kind, &forms, &candidate, marker_text, || {
+                scan().map(|turn| (turn, true))
+            })
+        } else {
+            scan()
+        };
         if let Some((cache, _)) = cache.as_mut() {
             cache.reads += 1;
             // An error is not an answer: the next read tries again.
@@ -1094,4 +1167,32 @@ pub fn read_turn_cached(
         }
     }
     None
+}
+
+#[test]
+fn tail_memo_reuses_only_complete_results_with_the_same_marker_and_version() {
+    let cache: Tails<u32> = Default::default();
+    let mut file = Candidate {
+        identity: (1, 2, 3, 4),
+        path: "test".into(),
+        len: 1,
+        mtime_ms: 5.0,
+    };
+    let read = |file: &Candidate, marker, value, complete| {
+        memo(
+            &cache,
+            TranscriptKind::Claude,
+            &[],
+            file,
+            Some(marker),
+            || Ok((Some(value), complete)),
+        )
+        .unwrap()
+    };
+    assert_eq!(read(&file, "a", 1, false), Some(1));
+    assert_eq!(read(&file, "a", 2, true), Some(2));
+    assert_eq!(read(&file, "a", 3, true), Some(2));
+    assert_eq!(read(&file, "b", 4, true), Some(4));
+    file.len += 1;
+    assert_eq!(read(&file, "a", 5, true), Some(5));
 }

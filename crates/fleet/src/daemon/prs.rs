@@ -1971,36 +1971,51 @@ impl Prs {
         open: &[OwnerEvent],
         changes: &mut EventChanges,
     ) {
-        for row in known {
-            if search
-                .prs
-                .iter()
-                .any(|pr| pr.repo.eq_ignore_ascii_case(&row.repo) && pr.number == row.number)
-            {
-                continue;
-            }
-            if !slugs.contains(&row.repo.to_lowercase()) {
-                if resolved {
-                    end(row, "No longer watched", None, open, changes);
-                }
-                continue;
-            }
-            if super::gh::paused() {
-                continue;
-            }
-            match self.state_of(&row.repo, row.number).await {
-                Ok(state) if state == "MERGED" || state == "CLOSED" => {
-                    let merged = state == "MERGED";
-                    let outcome = if merged { "PR merged" } else { "PR closed" };
-                    end(row, outcome, Some(merged), open, changes);
-                }
-                Ok(_) => {}
-                Err(error) => {
-                    let name = subject(&row.repo, row.number);
-                    self.once(
-                        &format!("view:{name}"),
-                        &format!("prs: cannot read {name}: {error}"),
-                    );
+        let missing: Vec<_> = known
+            .iter()
+            .filter(|row| {
+                !search
+                    .prs
+                    .iter()
+                    .any(|pr| pr.repo.eq_ignore_ascii_case(&row.repo) && pr.number == row.number)
+            })
+            .collect();
+        for group in missing.chunks(4) {
+            let paused = super::gh::paused();
+            let states = crate::exec::join_all(
+                group
+                    .iter()
+                    .map(|row| async move {
+                        if !slugs.contains(&row.repo.to_lowercase()) || paused {
+                            None
+                        } else {
+                            Some(self.state_of(&row.repo, row.number).await)
+                        }
+                    })
+                    .collect(),
+            )
+            .await;
+            for (row, state) in group.iter().zip(states) {
+                let Some(state) = state else {
+                    if resolved && !slugs.contains(&row.repo.to_lowercase()) {
+                        end(row, "No longer watched", None, open, changes);
+                    }
+                    continue;
+                };
+                match state {
+                    Ok(state) if state == "MERGED" || state == "CLOSED" => {
+                        let merged = state == "MERGED";
+                        let outcome = if merged { "PR merged" } else { "PR closed" };
+                        end(row, outcome, Some(merged), open, changes);
+                    }
+                    Ok(_) => {}
+                    Err(error) => {
+                        let name = subject(&row.repo, row.number);
+                        self.once(
+                            &format!("view:{name}"),
+                            &format!("prs: cannot read {name}: {error}"),
+                        );
+                    }
                 }
             }
         }

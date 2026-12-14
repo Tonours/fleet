@@ -1517,7 +1517,9 @@ pub async fn start_daemon(options: DaemonOptions) -> Result<Daemon, StartupError
             "restarting".to_string()
         })
     };
+    let linear_slot: Rc<Slot<super::linear::Linear>> = Rc::new(Slot::default());
     let reload: Rc<dyn Fn() -> String> = {
+        let intake = Rc::downgrade(&linear_slot);
         let restart = Rc::clone(&restart);
         let active = config.clone();
         let config_dir = options.config_dir.clone();
@@ -1566,6 +1568,9 @@ pub async fn start_daemon(options: DaemonOptions) -> Result<Daemon, StartupError
                     })
             {
                 return restart();
+            }
+            if let Some(linear) = intake.upgrade().and_then(|slot| slot.get()) {
+                linear.invalidate_origins();
             }
             if *projects == candidate_projects {
                 return "unchanged".into();
@@ -2110,7 +2115,6 @@ pub async fn start_daemon(options: DaemonOptions) -> Result<Daemon, StartupError
             Ok(json!({ "paused": false }))
         })
     };
-    let linear_slot: Rc<Slot<super::linear::Linear>> = Rc::new(Slot::default());
     let proofs = Rc::new(super::proofs::Proofs::new(
         storage.clone(),
         threads.clone(),

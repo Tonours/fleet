@@ -835,8 +835,21 @@ impl Hc {
     }
 
     pub async fn workspace_list(&self) -> Result<Vec<WorkspaceEntry>, RuntimeError> {
+        Ok(self.reap_inventory().await?.workspaces)
+    }
+
+    async fn inventory(&self) -> Result<crate::runtime::ReapInventory, RuntimeError> {
         let mut terminals = self.list(json!({})).await?;
         terminals.sort_by_key(Terminal::created_ms);
+        let mut panes = std::collections::HashMap::new();
+        for terminal in &terminals {
+            if let Some(workspace) = terminal.label(WORKSPACE_LABEL) {
+                panes
+                    .entry(workspace.to_owned())
+                    .or_insert_with(Vec::new)
+                    .push(Self::pane_entry(terminal));
+            }
+        }
         let mut workspaces: Vec<&str> = Vec::new();
         for workspace in terminals
             .iter()
@@ -846,7 +859,7 @@ impl Hc {
                 workspaces.push(workspace);
             }
         }
-        Ok(workspaces
+        let workspaces = workspaces
             .into_iter()
             .map(|workspace| WorkspaceEntry {
                 workspace_id: workspace.to_string(),
@@ -856,24 +869,25 @@ impl Hc {
                         .filter(|terminal| terminal.label(WORKSPACE_LABEL) == Some(workspace)),
                 ),
             })
-            .collect())
+            .collect();
+        Ok(crate::runtime::ReapInventory { workspaces, panes })
     }
 
     pub async fn pane_list(&self, workspace_id: &str) -> Result<Vec<PaneEntry>, RuntimeError> {
         let terminals = self.list(json!({ WORKSPACE_LABEL: workspace_id })).await?;
-        Ok(terminals
-            .iter()
-            .map(|terminal| PaneEntry {
-                pane_id: terminal.address().to_string(),
-                tab_id: terminal.address().to_string(),
-                agent: terminal
-                    .label(KIND_LABEL)
-                    .filter(|_| terminal.running())
-                    .map(str::to_string),
-            })
-            .collect())
+        Ok(terminals.iter().map(Self::pane_entry).collect())
     }
 
+    fn pane_entry(terminal: &Terminal) -> PaneEntry {
+        PaneEntry {
+            pane_id: terminal.address().to_string(),
+            tab_id: terminal.address().to_string(),
+            agent: terminal
+                .label(KIND_LABEL)
+                .filter(|_| terminal.running())
+                .map(str::to_string),
+        }
+    }
     pub async fn pane_close(&self, pane_id: &str) -> Result<(), RuntimeError> {
         self.close(pane_id).await
     }
@@ -1264,6 +1278,12 @@ impl PaneRuntime for Hc {
         workspace_id: &'a str,
     ) -> LocalFuture<'a, Result<(), RuntimeError>> {
         Box::pin(Hc::workspace_close(self, workspace_id))
+    }
+
+    fn reap_inventory(
+        &self,
+    ) -> LocalFuture<'_, Result<crate::runtime::ReapInventory, RuntimeError>> {
+        Box::pin(self.inventory())
     }
 
     fn workspace_list(&self) -> LocalFuture<'_, Result<Vec<WorkspaceEntry>, RuntimeError>> {

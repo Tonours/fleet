@@ -96,39 +96,30 @@ impl Threads {
             return Err("worktree directory is a symlink".into());
         }
         let root = canonical(dir)?;
-        let top = self
-            .git_at(dir, &["rev-parse", "--show-toplevel"], false, timeout_ms)
-            .await?;
-        if canonical(top.trim())? != root {
+        let common_args = ["rev-parse", "--path-format=absolute", "--git-common-dir"];
+        // Keep the four concurrent git futures off the stack of every
+        // enclosing worker, relay and cleanup operation.
+        let (top, common, expected, listed) = Box::pin(async {
+            tokio::join!(
+                self.git_at(dir, &["rev-parse", "--show-toplevel"], false, timeout_ms),
+                self.git_at(dir, &common_args, false, timeout_ms),
+                self.git_at(repo, &common_args, false, timeout_ms),
+                self.git_at(
+                    repo,
+                    &["worktree", "list", "--porcelain", "-z"],
+                    false,
+                    timeout_ms
+                )
+            )
+        })
+        .await;
+        if canonical(top?.trim())? != root {
             return Err("worktree resolves to a different repository root".into());
         }
-        let common = self
-            .git_at(
-                dir,
-                &["rev-parse", "--path-format=absolute", "--git-common-dir"],
-                false,
-                timeout_ms,
-            )
-            .await?;
-        let expected = self
-            .git_at(
-                repo,
-                &["rev-parse", "--path-format=absolute", "--git-common-dir"],
-                false,
-                timeout_ms,
-            )
-            .await?;
-        if canonical(common.trim())? != canonical(expected.trim())? {
+        if canonical(common?.trim())? != canonical(expected?.trim())? {
             return Err("worktree belongs to a different repository".into());
         }
-        let listed = self
-            .git_at(
-                repo,
-                &["worktree", "list", "--porcelain", "-z"],
-                false,
-                timeout_ms,
-            )
-            .await?;
+        let listed = listed?;
         if !listed
             .split('\0')
             .filter_map(|line| line.strip_prefix("worktree "))

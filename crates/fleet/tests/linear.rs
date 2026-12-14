@@ -4429,3 +4429,21 @@ mod proofs;
 #[allow(dead_code)]
 #[path = "slack/support.rs"]
 mod slack_support;
+
+#[test]
+fn successful_polls_reuse_the_key_and_failed_authentication_invalidates_it() {
+    run(async {
+        let fake = fake();
+        fake.linear_sees(&[]);
+        let linear = fake.linear(LinearMode::Shadow);
+        linear.poll().await;
+        fs::remove_file(fake.bin.join("security.args")).unwrap();
+        linear.poll().await;
+        assert!(fake.file("security.args").is_empty());
+        fake.fail("assigned", "HTTP 401 Unauthorized");
+        linear.poll().await;
+        fs::remove_file(fake.bin.join("assigned.fail")).unwrap();
+        linear.poll().await;
+        assert!(fake.file("security.args").contains("find-generic-password"));
+    });
+}

@@ -37,7 +37,8 @@ export function personalPage(request: { head: string; files?: number; demo?: boo
               threads: [
                 {
                   path: 'menu.tsx',
-                  line: 42,
+                  line: null,
+                  originalLine: 42,
                   resolved: true,
                   outdated: true,
                   discussion: { items: [], partial: false },

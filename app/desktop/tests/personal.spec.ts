@@ -15,9 +15,10 @@ test(
     await expect(page.getByText('Contrôles partiels')).toBeVisible();
     await page.getByRole('button', { name: 'Commentaires', exact: true }).click();
     await expect(page.getByText('Faut-il aussi masquer le raccourci ?')).toBeVisible();
-    await expect(page.getByText(/menu.tsx.*42.*Résolu.*Obsolète/)).toBeVisible();
+    await expect(page.getByText(/menu.tsx.*ligne d’origine 42.*Résolu.*Obsolète/)).toBeVisible();
     await page.getByRole('button', { name: 'Fichiers', exact: true }).click();
     await page.getByRole('button', { name: 'Lire les fichiers' }).click();
+    await expect(page.getByRole('button', { name: 'Fichiers', exact: true })).toBeFocused();
     await page.getByText('icon.png · Modifié').click();
     await expect(page.getByText('Extrait indisponible')).toBeVisible();
     await page.getByRole('button', { name: 'Démo', exact: true }).click();
@@ -304,6 +305,7 @@ test(
     const files = page.getByRole('button', { name: 'Fichiers', exact: true });
     await files.click();
     await page.getByRole('button', { name: 'Lire les fichiers' }).click();
+    await expect(page.getByRole('button', { name: 'Fichiers', exact: true })).toBeFocused();
     await page.getByText('icon.png · Modifié').click();
     head = 'b'.repeat(40);
     await page
@@ -328,11 +330,20 @@ test('A partial list cannot replace the chosen PR permanently', { tag: '@flow' }
   );
   await page.keyboard.press('p');
   await page.getByRole('button', { name: /Ma sélection/ }).click();
+  const files = page.getByRole('button', { name: 'Fichiers', exact: true });
+  await files.click();
+  await expect(page.getByText(/GitHub lu le/)).toBeVisible();
   partial = true;
-  await rig.refresh();
+  await page
+    .getByRole('button', { name: 'Actualiser', exact: true })
+    .evaluate((button) => (button as HTMLElement).click());
   await expect(page.getByRole('button', { name: /Ma sélection/ })).toHaveCount(0);
+  await expect(page.getByRole('heading', { name: 'Ma sélection' })).toBeVisible();
+  await expect(files).toBeFocused();
+  await expect(page.getByRole('button', { name: 'Lire les fichiers' })).toBeDisabled();
   partial = false;
   await rig.refresh();
+  await expect(page.getByRole('button', { name: 'Lire les fichiers' })).toBeEnabled();
   await expect(page.getByRole('heading', { name: 'Ma sélection' })).toBeVisible();
 });
 
@@ -404,3 +415,77 @@ test(
     await expect(dialog.getByText(/Correction enregistrée/)).toBeVisible();
   },
 );
+
+test('A disconnected daemon keeps the dated PR without fresh reads', { tag: '@flow' }, async ({ page }) => {
+  const rig = await open(page, personal, true);
+  await page.keyboard.press('p');
+  await expect(page.getByText(/GitHub lu le/)).toBeVisible();
+  rig.state.offline = true;
+  await rig.refresh();
+  await expect(page.getByText(/Dernière lecture disponible/)).toBeVisible();
+  await expect(page.getByText(/GitHub lu le/)).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Actualiser le détail' })).toBeDisabled();
+});
+
+test('A later head cannot restore withdrawn evidence', { tag: '@flow' }, async ({ page }) => {
+  await page.clock.install();
+  let head = 'a'.repeat(40);
+  let proofs = true;
+  const rig = await open(
+    page,
+    (b) => {
+      personal(b);
+      b.desktop.proofs = proofs;
+      b.prs!.groups![0].items[0].head = head;
+    },
+    true,
+    true,
+  );
+  await page.keyboard.press('p');
+  await page.getByRole('button', { name: 'Voir le résultat' }).click();
+  const dialog = page.getByRole('dialog');
+  const tally = dialog.locator('[data-part=tally]');
+  await expect(tally).toHaveText('2 réussis · 1 bloqué');
+  rig.chat.proofs.flags.detail = 'unlinked';
+  await dialog.getByText('Recharger le résultat').click();
+  await expect(tally).toHaveText('Bilan inconnu');
+  head = 'c'.repeat(40);
+  await page.clock.fastForward(5100);
+  await expect(page.getByText('Révision ' + head, { exact: true })).toHaveCount(1);
+  await expect(tally).toHaveText('Bilan inconnu');
+  await expect(dialog.getByText(/consultation seule/)).toHaveCount(0);
+  rig.chat.proofs.flags.detail = 'unavailable';
+  await dialog.getByText('Recharger le résultat').click();
+  await expect(dialog.getByText(/Impossible de vérifier/)).toBeVisible();
+  await expect(tally).toHaveText('Bilan inconnu');
+  proofs = false;
+  await page.clock.fastForward(5100);
+  await expect(dialog.getByText('Recharger le résultat')).toHaveCount(0);
+  proofs = true;
+  await page.clock.fastForward(5100);
+  await expect(dialog.getByText(/Impossible de vérifier/)).toBeVisible();
+  await expect(tally).toHaveText('Bilan inconnu');
+});
+
+for (const [tab, name, extra] of [
+  ['Démo', 'Chercher une démo', { demo: true }],
+  ['Description', 'Actualiser le détail', {}],
+  ['Fichiers', 'Lire les fichiers', { files: 1 }],
+] as const) {
+  test('Focus after a slow read · ' + name, { tag: '@flow' }, async ({ page }) => {
+    const rig = await open(page, personal, true);
+    await page.keyboard.press('p');
+    await expect(page.getByText(/GitHub lu le/)).toBeVisible();
+    const section = page.getByRole('button', { name: tab, exact: true });
+    await section.click();
+    const button = page.getByRole('button', { name, exact: true });
+    const read = rig.holdRequest('personal');
+    await button.focus();
+    await page.keyboard.press('Enter');
+    await expect.poll(read.calls).toBe(1);
+    await page.waitForTimeout(400);
+    read.release(personalPage({ head: 'a'.repeat(40), ...extra }, Date.now()));
+    await expect(page.getByText('Lecture en cours…')).toHaveCount(0);
+    await expect(tab === 'Fichiers' ? section : button).toBeFocused();
+  });
+}

@@ -140,7 +140,7 @@ including a branch from a fork. It requires no Fleet mission and performs no wri
 Proof and review operations retain their same-repository requirement.
 The default response includes the description, last 20 comments, first
 20 review threads with up to 5 comments each and first 50 check contexts.
-Comments are limited to 2,000 characters. Partial sections report their
+Comments are limited to 750 characters. Partial sections report their
 coverage. The CLI bounds comment and file excerpts before returning
 its output to Fleet. An incomplete check list has no overall success label.
 

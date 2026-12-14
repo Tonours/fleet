@@ -26,8 +26,10 @@ assert call == "api"
 if path == "graphql":
     if (root/"large").exists() and "query Personal(" in body["query"]:
         size = 60000
-        if "--jq" in sys.argv and "[:2001]" in sys.argv[sys.argv.index("--jq")+1]:
-            size = 2001
+        assert "originalLine" in body["query"]
+        pull["reviewThreads"] = {"nodes":[{"path":"app.rs","line":None,"originalLine":42, "isOutdated":True, "comments":{"nodes":[],"pageInfo":{"hasNextPage":False}}}],"pageInfo":{"hasNextPage":True}}
+        if "--jq" in sys.argv and "[:751]" in sys.argv[sys.argv.index("--jq")+1]:
+            size = 751
         pull["comments"] = {"nodes":[{"body":"a"*size} for _ in range(20)],"pageInfo":{"hasPreviousPage":False}}
     if (root/"barrier1").exists():
         (root/"barrier1").rename(root/"barrier2")

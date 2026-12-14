@@ -242,14 +242,18 @@ export function Personal({ active, recent, setRecent, inspect, consult, ...scope
   // A row hidden by the filter leads nowhere: its request has to stay in the other list.
   const rows = groups.flatMap((group) => group.items);
   const [last, remember] = useState<(typeof rows)[number]>();
-  const selected = prs ? rows.find((row) => identity(row) === picked) ?? rows[0] : last;
+  const chosen = rows.find((row) => identity(row) === picked);
+  // An incomplete poll cannot establish that the selected PR has left the list.
+  const missing = !prs || (prs.read < prs.total && !chosen && last && identity(last) === picked &&
+    (!recent || isRecent(last, board)));
+  const selected = missing ? last : chosen ?? rows[0];
   const selection = selected && identity(selected);
   useLayoutEffect(() => {
     if (active && board.desktop.personalDetail && prs) {
       remember(selected);
-      if (selection && (!picked || prs.read >= prs.total)) pick(selection);
+      if (selection) pick(selection);
     }
-  }, [active, board.desktop.personalDetail, prs, selected, selection, picked]);
+  }, [active, board.desktop.personalDetail, prs, selected, selection]);
   const listed = inspect ? rows : [];
   const requests = consult && (
     <Requests scope={scope} active={active} listed={listed} consult={consult} />
@@ -330,9 +334,10 @@ export function Personal({ active, recent, setRecent, inspect, consult, ...scope
           <PersonalDetail
             key={identity(selected)}
             scope={scope}
+            omitted={!!missing}
             pr={selected}
             active={active}
-            inspect={prs ? inspect : undefined}
+            inspect={missing ? undefined : inspect}
           />
         ) : (
           prs && <p className="p-6">Aucune PR dans cette sélection.</p>

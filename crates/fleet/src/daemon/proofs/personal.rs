@@ -22,7 +22,7 @@ const DETAIL: &str = "query Personal($owner:String!,$name:String!,$number:Int!) 
       comments(last:20) { pageInfo { hasPreviousPage } nodes { author { login } createdAt body url } }
       reviewThreads(first:20) {
         pageInfo { hasNextPage }
-        nodes { path line isResolved isOutdated comments(first:5) {
+        nodes { path line originalLine isResolved isOutdated comments(first:5) {
           pageInfo { hasNextPage } nodes { author { login } createdAt body url }
         }}
       }
@@ -123,7 +123,7 @@ fn comments(connection: &Value, flag: &str) -> Value {
             partial = true;
             continue;
         };
-        let text: String = body.chars().take(2000).collect();
+        let text: String = body.chars().take(750).collect();
         partial |= text != body;
         rows.push(json!({"author":row["author"]["login"],"at":row["createdAt"],"text":text,"url":row["url"]}));
     }
@@ -142,7 +142,7 @@ fn detail(pr: &Value, remote: &Remote) -> Value {
         let discussion = comments(&thread["comments"], "hasNextPage");
         partial |= discussion["partial"] == true;
         threads.push(
-            json!({"path":thread["path"],"line":thread["line"],"resolved":thread["isResolved"],
+            json!({"path":thread["path"],"line":thread["line"],"originalLine":thread["originalLine"],"resolved":thread["isResolved"],
             "outdated":thread["isOutdated"],"discussion":discussion}),
         );
     }
@@ -193,7 +193,7 @@ impl Proofs {
             // Bound gh output before the command buffer. The extra character
             // lets comments() distinguish a full body from an excerpt.
             self.viewer_pull(&k, DETAIL, Some(
-                "(.data.repository.pullRequest | (.comments.nodes[]?.body, .reviewThreads.nodes[]?.comments.nodes[]?.body)) |= .[:2001]"
+                "(.data.repository.pullRequest | (.comments.nodes[]?.body, .reviewThreads.nodes[]?.comments.nodes[]?.body)) |= .[:751]"
             )).await
         };
         let Some((remote, pr)) = read else {
@@ -292,12 +292,12 @@ mod tests {
     #[test]
     fn comment_limits_mark_incomplete_pages_and_preserve_unicode() {
         let mut page = json!({
-            "nodes": [{"body":"é".repeat(2001)}],
+            "nodes": [{"body":"😀".repeat(751)}],
             "pageInfo":{"hasPreviousPage":false}
         });
         let result = comments(&page, "hasPreviousPage");
         assert_eq!(result["partial"], true);
-        assert_eq!(result["items"][0]["text"], "é".repeat(2000));
+        assert_eq!(result["items"][0]["text"], "😀".repeat(750));
         page["nodes"][0]["body"] = json!("Short");
         assert_eq!(comments(&page, "hasPreviousPage")["partial"], false);
         page["pageInfo"]["hasPreviousPage"] = json!(true);

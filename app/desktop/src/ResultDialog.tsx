@@ -155,7 +155,11 @@ export function ResultDialog({
   const { proofs, reviewRequest } = scope.board.desktop;
   // The last result read. Only `live` may back an action, only `shown` is displayed.
   const [v, set] = useState<ResultView>();
-  const [standing, stand] = useState<Standing>();
+  const [standing, setStanding] = useState<Standing>();
+  // Only a successful private read can restore evidence withdrawn by the daemon.
+  function stand(next?: Standing) {
+    setStanding((current) => (current === 'gone' && next !== 'ok' ? current : next));
+  }
   const [readAt, date] = useState(0);
   const live = proofs && standing === 'ok' ? v : undefined;
   const shown = proofs && standing !== 'gone' ? v : undefined;

@@ -23,6 +23,7 @@ type Detail = {
   threads: {
     path: string;
     line: number | null;
+    originalLine?: number | null;
     resolved: boolean | null;
     outdated: boolean | null;
     discussion: Discussion;
@@ -102,10 +103,12 @@ export function PersonalDetail({
   pr,
   active,
   inspect,
+  omitted,
 }: {
   scope: Scope;
   pr: Personal;
   active: boolean;
+  omitted: boolean;
   inspect?: ReviewResult;
 }) {
   const [section, select] = useState<(typeof sections)[number]>('Description');
@@ -118,9 +121,8 @@ export function PersonalDetail({
   const [problem, warn] = useState('');
   const now = scope.board.at;
   const stale =
-    !scope.board.prs ||
-    scope.disabled ||
-    scope.board.sources.some((s) => s.name.toLowerCase() === 'github' && s.stale);
+    omitted || scope.disabled || scope.board.sources.some((s) => s.name.toLowerCase() === 'github' && s.stale);
+  const trigger = useRef<HTMLElement | null>(null);
   const focused = useRef<HTMLElement | null>(null);
   const tabs = useRef<HTMLDivElement>(null);
   const generation = useRef(0);
@@ -129,14 +131,6 @@ export function PersonalDetail({
     if (revision.current === pr.head) return;
     revision.current = pr.head;
     generation.current++;
-    if (
-      active &&
-      focused.current &&
-      !focused.current.isConnected &&
-      document.activeElement === document.body
-    ) {
-      tabs.current?.querySelector<HTMLElement>('[aria-pressed=true]')?.focus({ preventScroll: true });
-    }
     setPage(undefined);
     list([]);
     stamp('');
@@ -144,11 +138,24 @@ export function PersonalDetail({
     warn('');
     wait(false);
   }, [pr.head]);
+  useLayoutEffect(() => {
+    if (busy) return;
+    const origin = trigger.current;
+    trigger.current = null;
+    if (!active || document.activeElement !== document.body) return;
+    // Chromium drops focus while the pressed button is disabled for a remote read.
+    if (origin?.isConnected && !origin.matches(':disabled')) {
+      origin.focus({ preventScroll: true });
+    } else if (origin || (focused.current && !focused.current.isConnected)) {
+      tabs.current?.querySelector<HTMLElement>('[aria-pressed=true]')?.focus({ preventScroll: true });
+    }
+  });
   const detail = page?.head === pr.head ? page?.detail : undefined;
   const blocked = busy || stale || !!problem;
   async function load(section: 'detail' | 'files' | 'demo') {
     if (busy || !pr.head || stale) return;
     const started = generation.current;
+    trigger.current = document.activeElement === focused.current ? focused.current : null;
     wait(true);
     try {
       const result = await exchange(scope, 'personal', {
@@ -208,13 +215,14 @@ export function PersonalDetail({
   return (
     <div
       className="min-w-0 min-[64rem]:grid min-[64rem]:grid-cols-[minmax(0,1fr)_clamp(270px,21.5vw,418px)]"
+      onFocusCapture={(event) => {
+        focused.current = event.target;
+        trigger.current = null;
+      }}
       data-pull={identity(pr)}
     >
       <section
         aria-label="Détail GitHub"
-        onFocusCapture={(event) => {
-          focused.current = event.target;
-        }}
         className="min-w-0 space-y-4 wrap-anywhere px-[clamp(1rem,3vw,4rem)] py-7"
       >
         <p className="text-muted-foreground">
@@ -233,7 +241,9 @@ export function PersonalDetail({
           <StatusLabel as="p" tone="warning">
             {problem ||
               (detail
-                ? 'Dernière lecture disponible · Hors connexion ou données anciennes'
+                ? omitted && scope.board.prs
+                  ? 'Dernière lecture disponible · PR absente du relevé partiel'
+                  : 'Dernière lecture disponible · Hors connexion ou données anciennes'
                 : 'Aucune lecture disponible pour cette PR.')}
           </StatusLabel>
         )}
@@ -298,13 +308,13 @@ export function PersonalDetail({
               <>
                 <h3>Commentaires · {detail.comments.items.length}</h3>
                 {detail.comments.partial && (
-                  <p>Les 20 derniers commentaires au maximum, 2 000 caractères par commentaire.</p>
+                  <p>Les 20 derniers commentaires au maximum, 1 000 caractères par commentaire.</p>
                 )}
                 <Comments data={detail.comments} now={now} />
                 <h3>Fils de review · {detail.threads.length}</h3>
                 {detail.partial && (
                   <p>
-                    Lecture partielle · 20 premiers fils, 5 commentaires par fil et 2 000 caractères par
+                    Lecture partielle · 20 premiers fils, 5 commentaires par fil et 1 000 caractères par
                     commentaire au maximum.
                   </p>
                 )}
@@ -312,7 +322,12 @@ export function PersonalDetail({
                   <div key={i}>
                     <p>
                       {thread.path}
-                      {thread.line != null ? ' · ' + thread.line : ''} ·{' '}
+                      {thread.line != null
+                        ? ' · ' + thread.line
+                        : thread.originalLine != null
+                          ? ' · ligne d’origine ' + thread.originalLine
+                          : ''}{' '}
+                      ·{' '}
                       {thread.resolved == null
                         ? 'Résolution inconnue'
                         : thread.resolved

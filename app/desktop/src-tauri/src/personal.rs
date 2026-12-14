@@ -48,6 +48,8 @@ struct Detail {
 struct Thread {
     path: String,
     line: Option<u64>,
+    #[serde(rename = "originalLine")]
+    original_line: Option<u64>,
     resolved: Option<bool>,
     outdated: Option<bool>,
     discussion: Discussion,

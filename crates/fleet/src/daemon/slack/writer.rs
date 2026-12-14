@@ -1644,9 +1644,14 @@ impl Slack {
         }
     }
 
+    fn pop_next_request(&self, consecutive_interactive: &mut usize) -> Option<Request> {
+        pop_prioritized(&mut self.queue.borrow_mut(), consecutive_interactive)
+    }
+
     pub(super) async fn run_writer(&self) {
+        let mut consecutive_interactive = 0usize;
         loop {
-            let next = self.queue.borrow_mut().pop_front();
+            let next = self.pop_next_request(&mut consecutive_interactive);
             let Some(request) = next else {
                 if self.stopped.get() {
                     return;
@@ -1676,4 +1681,101 @@ pub(super) fn ambiguous(error: &SlackError) -> bool {
 
 fn missing_root(error: &SlackError) -> bool {
     matches!(error, SlackError::Other(code) | SlackError::Gone(code) if code == "thread_not_found" || code == "message_not_found")
+}
+
+fn is_background_request(request: &Request) -> bool {
+    matches!(
+        request,
+        Request::Digest
+            | Request::Home
+            | Request::Watch
+            | Request::FollowReviews
+            | Request::TechPr
+            | Request::FixedNotice { .. }
+            | Request::Review { .. }
+    )
+}
+
+fn pop_prioritized(
+    queue: &mut std::collections::VecDeque<Request>,
+    consecutive_interactive: &mut usize,
+) -> Option<Request> {
+    const MAX_CONSECUTIVE_INTERACTIVE: usize = 8;
+    if queue.is_empty() {
+        return None;
+    }
+    if *consecutive_interactive < MAX_CONSECUTIVE_INTERACTIVE
+        && let Some(index) = queue.iter().position(|req| !is_background_request(req))
+    {
+        *consecutive_interactive += 1;
+        return queue.remove(index);
+    }
+    *consecutive_interactive = 0;
+    queue.pop_front()
+}
+
+#[cfg(test)]
+mod priority_tests {
+    use super::*;
+    use std::collections::VecDeque;
+
+    fn react(ts: &str) -> Request {
+        Request::React {
+            channel: "C1".into(),
+            ts: ts.into(),
+            name: "eyes",
+        }
+    }
+
+    #[test]
+    fn interactive_bypasses_background_without_starving_background() {
+        let mut queue = VecDeque::new();
+        queue.push_back(Request::Home);
+        queue.push_back(Request::FollowReviews);
+        for i in 0..10 {
+            queue.push_back(react(&format!("t{i}")));
+        }
+        let mut streak = 0usize;
+        let mut order = Vec::new();
+        while let Some(req) = pop_prioritized(&mut queue, &mut streak) {
+            match req {
+                Request::Home => order.push("home".to_string()),
+                Request::FollowReviews => order.push("follow".to_string()),
+                Request::React { ts, .. } => order.push(ts),
+                _ => unreachable!(),
+            }
+        }
+        // First 8 interactive items run ahead of background in FIFO order;
+        // item 9 lets Home run to prevent starvation; remaining 2 interactive then FollowReviews.
+        assert_eq!(
+            order,
+            vec![
+                "t0", "t1", "t2", "t3", "t4", "t5", "t6", "t7", "home", "t8", "t9", "follow"
+            ]
+        );
+    }
+
+    #[test]
+    fn tech_pr_sync_stays_ahead_of_fixed_notice_in_background_fifo() {
+        let mut queue = VecDeque::new();
+        queue.push_back(Request::TechPr);
+        queue.push_back(Request::FixedNotice {
+            repo: "o/r".into(),
+            number: 1,
+            reviewer: "alice".into(),
+            event: "e1".into(),
+        });
+        queue.push_back(react("r1"));
+        let mut streak = 0usize;
+        let mut order = Vec::new();
+        while let Some(req) = pop_prioritized(&mut queue, &mut streak) {
+            match req {
+                Request::TechPr => order.push("tech_pr".to_string()),
+                Request::FixedNotice { .. } => order.push("fixed_notice".to_string()),
+                Request::React { ts, .. } => order.push(ts),
+                _ => unreachable!(),
+            }
+        }
+        assert_eq!(order, vec!["r1", "tech_pr", "fixed_notice"]);
+    }
 }

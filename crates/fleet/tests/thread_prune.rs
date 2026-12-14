@@ -755,7 +755,7 @@ fn prune_bounds_slow_git_assessment() {
         fs::write(&wrapper, "#!/bin/sh\nexec /bin/sleep 10\n").unwrap();
         fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o700)).unwrap();
         let env = support::setup_with(vec![project()], |deps| deps.git = wrapper);
-        for n in 0..12 {
+        for n in 0..44 {
             let id = format!("t{n:09}");
             resolved(&env, &id);
             db(&env)
@@ -780,6 +780,6 @@ fn prune_bounds_slow_git_assessment() {
                 .iter()
                 .any(|r| r["reason"] == "not assessed: time budget exhausted")
         );
-        assert_eq!(env.storage.thread_prune_page("", 50).unwrap().0.len(), 12);
+        assert_eq!(env.storage.thread_prune_page("", 50).unwrap().0.len(), 44);
     });
 }

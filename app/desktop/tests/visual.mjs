@@ -35,9 +35,9 @@ const tree = (sha) => git('rev-parse', sha + '^{tree}');
 const redesign = tree(values.base) === 'c3ea339660eb695a80ebae0076baefb5a253a507' && tree(values.head) !== tree(values.base);
 const introducingActivity = tree(values.base) === '32868c60787358630884f20dd988fea2dcba56bf' &&
   tree(values.head) !== tree(values.base);
-const introducingAdvice = tree(values.base) === '711d11805b3350d3363b2275af6b5e30de299715' &&
+const introducingAdvice = tree(values.base) === '3bf9a7c41460d01c990c3ac7267b12afde39d806' &&
   tree(values.head) !== tree(values.base);
-const introducingAgent = tree(values.base) === '77447ebb41582a1573c8bed3cec9519389c83b8b' &&
+const introducingAgent = tree(values.base) === '92658814ac09ba106277c3c29061917fbfbdee12' &&
   tree(values.head) !== tree(values.base);
 const prototypeScenes = new Set();
 const spaces = ['Fil', 'Avec Fleet', 'Flotte', 'Mes PR', 'Reviews'];

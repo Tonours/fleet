@@ -92,6 +92,9 @@ pub const DESKTOP_CHAIN: &str = "desktop:";
 /// Never authorized for daemon mutations or owner actions.
 pub const DESKTOP_ADVICE_CHAIN: &str = "desktop-advice:";
 
+/// Reserved for inert Desktop proposal sessions without daemon authority.
+const DESKTOP_PROPOSAL_CHAIN: &str = "desktop-proposal:";
+
 /// Exact 23 socket RPC methods an active Desktop Chief one-shot may call (AC-5 / ADR-0047).
 /// Everything outside this allowlist (`pause`, `resume`, `restart`, `config-put`,
 /// `config-remove`, `project-add`, `thread-prune`, `thread-sleep`, `review`, `merge`,
@@ -163,8 +166,8 @@ pub fn is_desktop_chief(storage: &Storage, caller: &Caller) -> Result<bool, Stor
     }))
 }
 
-/// Centralized socket-layer refusal for Desktop Chief (`desktop:`) and Desktop
-/// Advice (`desktop-advice:`) sessions before any handler runs.
+/// Session gate for Desktop Chief, Advice and Proposal chains. Public hello
+/// and status bypass this gate at the socket layer.
 pub fn desktop_method_refusal(
     storage: &Storage,
     session_id: &str,
@@ -176,6 +179,11 @@ pub fn desktop_method_refusal(
     let Some(chain) = session.chain.as_deref() else {
         return Ok(None);
     };
+    if chain.starts_with(DESKTOP_PROPOSAL_CHAIN) {
+        return Ok(Some(format!(
+            "{method} refused: desktop proposal session has no daemon authority"
+        )));
+    }
     if chain.starts_with(DESKTOP_ADVICE_CHAIN) {
         if matches!(method, "hello" | "status") {
             return Ok(None);
@@ -322,6 +330,15 @@ pub fn actor(storage: &Storage, caller: &Caller, action: &str, does: &str) -> Ca
     else {
         return Err(refused());
     };
+    if session
+        .chain
+        .as_deref()
+        .is_some_and(|chain| chain.starts_with(DESKTOP_PROPOSAL_CHAIN))
+    {
+        return Err(CallError::refused(format!(
+            "{action} refused: desktop proposal session has no daemon authority"
+        )));
+    }
     if session.agent.as_deref() == Some(INTERLOCUTOR) {
         if let Some(chain) = session.chain.as_deref() {
             if chain.starts_with(DESKTOP_ADVICE_CHAIN) {

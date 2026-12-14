@@ -2588,6 +2588,109 @@ mod advice_tests {
     }
 
     #[test]
+    fn desktop_proposal_is_refused_by_the_method_gate() {
+        use super::super::exchange::{DESKTOP_CHIEF_METHODS, desktop_method_refusal};
+
+        let dir = tempfile::tempdir().unwrap();
+        let db = Storage::open(&dir.path().join("db")).unwrap();
+        let (run, _) = db.begin_run(1).unwrap();
+        for chain in ["desktop-proposal:", "desktop-proposal:op-1"] {
+            db.begin_session(
+                chain,
+                run.id,
+                "inert",
+                None,
+                Some(INTERLOCUTOR),
+                Some(chain),
+                None,
+            )
+            .unwrap();
+            for method in DESKTOP_CHIEF_METHODS
+                .iter()
+                .copied()
+                .chain(["mode", "pause"])
+            {
+                assert!(
+                    desktop_method_refusal(&db, chain, method)
+                        .unwrap()
+                        .is_some(),
+                    "{chain} {method}"
+                );
+            }
+        }
+
+        db.begin_session(
+            "ordinary",
+            run.id,
+            "inert",
+            None,
+            Some(INTERLOCUTOR),
+            Some("desktop-proposals:op-1"),
+            None,
+        )
+        .unwrap();
+        assert!(
+            desktop_method_refusal(&db, "ordinary", "thread-start")
+                .unwrap()
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn desktop_proposal_never_receives_actor_privileges() {
+        use super::super::exchange::{Actor, actor, actor_label, actor_session};
+        use crate::peer::caller::Caller;
+
+        let dir = tempfile::tempdir().unwrap();
+        let db = Storage::open(&dir.path().join("db")).unwrap();
+        let (run, _) = db.begin_run(1).unwrap();
+        db.set_specialists([("specialist".into(), vec![])]);
+        let classify = |caller| actor(&db, &caller, "act", "acts");
+        for (agent, expected_label) in [
+            (INTERLOCUTOR, "interlocutor"),
+            ("specialist", "specialist:specialist"),
+        ] {
+            let proposal = format!("proposal-{agent}");
+            db.begin_session(
+                &proposal,
+                run.id,
+                "inert",
+                None,
+                Some(agent),
+                Some("desktop-proposal:op-1"),
+                None,
+            )
+            .unwrap();
+
+            let session_id = format!("ordinary-{agent}");
+            db.begin_session(&session_id, run.id, "inert", None, Some(agent), None, None)
+                .unwrap();
+            let ordinary = classify(Caller::Session {
+                session_id: session_id.clone(),
+            })
+            .unwrap();
+            assert_eq!(actor_label(&ordinary), expected_label);
+            assert_eq!(actor_session(&ordinary), session_id);
+            assert!(
+                matches!(
+                    classify(Caller::Session {
+                        session_id: proposal
+                    }),
+                    Err(CallError::Refused(_))
+                ),
+                "{agent}"
+            );
+        }
+        assert!(matches!(classify(Caller::Owner), Ok(Actor::Owner)));
+        assert!(matches!(
+            classify(Caller::Unknown {
+                reason: "inert tracked caller".into()
+            }),
+            Err(CallError::Refused(_))
+        ));
+    }
+
+    #[test]
     fn desktop_gate_checks_pending_session_and_denies_advice_rpcs() {
         use super::super::exchange::{
             DESKTOP_ADVICE_CHAIN, DESKTOP_CHAIN, actor, desktop_method_refusal,

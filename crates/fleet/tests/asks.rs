@@ -2571,7 +2571,16 @@ fn private_agent_inbox_tracks_the_work_and_records_one_explicit_reply() {
     let generation = fleet::json::sha256_hex(
         &json!([worker.id, worker.created_at, worker.project, worker.parent]).to_string(),
     );
-    raw.execute("INSERT INTO desktop_agent_messages(operation,mission,thread,generation,message,sent) VALUES ('op','t1','w1',?,'Private body',1)",[generation]).unwrap();
+    raw.execute("INSERT INTO desktop_agent_messages(wake,operation,mission,thread,generation,message,sent) VALUES ('private-ask','op','t1','w1',?,'Private body',1)",[generation]).unwrap();
+    raw.execute("INSERT INTO asks(id,from_agent,to_agent,chain,stack,request,status,created_at,deadline_at) VALUES ('private-ask','owner','thread:w1','event:private','[]','Private owner message. Read with fleet inbox op.','open','2026','9999')",[]).unwrap();
+    assert!(
+        unit.asks
+            .answer(
+                "sw1",
+                Some(&json!({"id":"private-ask","answer":"Private reply"}))
+            )
+            .is_err()
+    );
     let read = json!({"operation":"op"});
     let answer = json!({"operation":"op","reply":"Private reply"});
     let inbox = |session, request: &Value| unit.asks.private_inbox(session, Some(request));
@@ -2581,6 +2590,14 @@ fn private_agent_inbox_tracks_the_work_and_records_one_explicit_reply() {
     }
     assert!(inbox("sw1", &answer).is_err());
     assert_eq!(inbox("sw1", &read).unwrap()["message"], "Private body");
+    assert!(
+        unit.storage
+            .ask("private-ask")
+            .unwrap()
+            .unwrap()
+            .answer
+            .is_none()
+    );
     unit.storage
         .begin_session(
             "rotated",
@@ -2617,6 +2634,8 @@ fn private_agent_inbox_tracks_the_work_and_records_one_explicit_reply() {
     }
     assert!(inbox("rotated", &json!({"operation":"op","reply":"changed"})).is_err());
     assert_eq!(inbox("rotated", &read).unwrap()["reply"], "Private reply");
+    let closed = unit.storage.ask("private-ask").unwrap().unwrap();
+    assert_eq!(closed.answer.as_deref(), Some("Answered privately"));
     let public = context(unit, &Caller::Owner, json!({})).unwrap();
     let journal = fleet::daemon::desktop::feed(&unit.storage, Some(&json!({}))).unwrap();
     let denied = inbox("s1", &read).unwrap_err();

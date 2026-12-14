@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ArrowLeft, Send, PanelLeft, Clock3 } from 'lucide-react';
 import { Button, firstClick } from '#components/ui/button';
-import { waitingFor } from './activity';
+import { waitingFor, kinds } from './activity';
 import { dateLabel } from './board';
 import type { Mission, Member, Scope } from './desktop';
 import {
@@ -17,7 +17,7 @@ import {
 export type AgentContact = { target: AgentTarget; name: string; mission: string };
 export type WriteAgent = (mission: Mission, member: Member) => void;
 
-export type AgentPosition = { top: number; oldest?: number; event?: number; rail: number };
+export type AgentPosition = { top: number; oldest?: number; event?: number };
 
 function saved(key: string) {
   try {
@@ -32,6 +32,7 @@ type Props = {
   contact: AgentContact;
   active: boolean;
   offsets: Map<string, AgentPosition>;
+  agents: { top: number; collapsed: boolean };
   back: () => void;
   writeAgent: WriteAgent;
 };
@@ -106,7 +107,7 @@ export function AgentArchive({ scope, select }: { scope: Scope; select: (contact
   );
 }
 
-export function AgentDialogue({ scope, contact, active, offsets, back, writeAgent }: Props) {
+export function AgentDialogue({ scope, contact, active, offsets, agents, back, writeAgent }: Props) {
   const { board, disabled } = scope;
   const { target, name } = contact;
   const epoch = board.desktop.feed.cursor.epoch;
@@ -115,7 +116,10 @@ export function AgentDialogue({ scope, contact, active, offsets, back, writeAgen
   const receipt = key + ':pending';
   const list = useRef<HTMLDivElement>(null);
   const rail = useRef<HTMLElement>(null);
-  const [collapsed, collapse] = useState(false);
+  const [collapsed, collapse] = useState(agents.collapsed);
+  useLayoutEffect(() => {
+    if (active && !collapsed && rail.current) rail.current.scrollTop = agents.top;
+  }, [agents, active, collapsed]);
   const input = useRef<HTMLTextAreaElement>(null);
   const sending = useRef(false);
   const [busy, wait] = useState(false);
@@ -155,7 +159,6 @@ export function AgentDialogue({ scope, contact, active, offsets, back, writeAgen
     if (!node || !active || live === undefined) return;
     if (restore.current) {
       node.scrollTop = offsets.get(key)?.top ?? node.scrollHeight;
-      if (rail.current) rail.current.scrollTop = offsets.get(key)?.rail ?? 0;
       restore.current = false;
     } else if (marker.current?.node.isConnected) {
       node.scrollTop += marker.current.node.getBoundingClientRect().top - marker.current.top;
@@ -234,7 +237,7 @@ export function AgentDialogue({ scope, contact, active, offsets, back, writeAgen
       show(Array.from(items.values()).sort((a, b) => a.seq - b.seq));
       setEvents(Array.from(journal.values()).sort((a, b) => a.seq - b.seq));
       setEarlier(previous);
-      if (eventBefore) olderEvents(undefined);
+      if (eventBefore && !before) olderEvents(undefined);
       setMore(remaining);
       setLive(available);
       failRead(false);
@@ -262,7 +265,6 @@ export function AgentDialogue({ scope, contact, active, offsets, back, writeAgen
       top: list.current.scrollTop,
       oldest: messages[0]?.seq,
       event: events[0]?.seq,
-      rail: rail.current?.scrollTop ?? 0,
     });
   }
   function forget(operation: string) {
@@ -283,7 +285,8 @@ export function AgentDialogue({ scope, contact, active, offsets, back, writeAgen
   }
   function settle(message: AgentMessage) {
     const operation = message.operation;
-    if (saved(receipt) === operation && message.message === text && saved(draft) === text) edit('');
+    const stored = saved(receipt);
+    if ((!stored || stored === operation) && message.message === text && saved(draft) === text) edit('');
     else change(saved(draft) ?? '');
     forget(operation);
     warn('');
@@ -335,7 +338,7 @@ export function AgentDialogue({ scope, contact, active, offsets, back, writeAgen
       offsets.delete(key);
       restore.current = true;
     } catch (reason) {
-      if (reason === 'rejected' && !check) {
+      if (reason === 'rejected' && !check && !pending) {
         warn('Envoi refusé. Vérifie le destinataire.');
         try {
           forget(operation);
@@ -371,13 +374,16 @@ export function AgentDialogue({ scope, contact, active, offsets, back, writeAgen
       : [row];
   });
   for (const entry of events) {
+    const other = mission?.members.find((m) => m.id === entry.subject);
     const dependency = entry.kind === 'dependency';
     lines.push({
       key: 'journal' + entry.seq,
       time: Date.parse(entry.at),
-      body: dependency ? entry.subject + ' · ' + entry.text : entry.text,
+      body: dependency
+        ? (other?.pane?.agent || other?.slug || entry.subject) + ' · ' + entry.text
+        : entry.text,
       source: 'Activité',
-      status: dependency ? 'Attente déclarée' : entry.kind,
+      status: kinds[entry.kind] || 'Activité',
     });
   }
   lines.sort((a, b) => a.time - b.time);
@@ -396,7 +402,9 @@ export function AgentDialogue({ scope, contact, active, offsets, back, writeAgen
         aria-label="Agents de la flotte"
         ref={rail}
         hidden={collapsed}
-        onScroll={rememberPosition}
+        onScroll={(e) => {
+          if (active && !collapsed) agents.top = e.currentTarget.scrollTop;
+        }}
         className="max-h-[30dvh] overflow-y-auto border-border bg-surface-subtle p-5 min-[64rem]:max-h-[calc(100dvh-6.5rem)] min-[64rem]:border-r"
       >
         <Button variant="ghost" onClick={back}>
@@ -437,7 +445,10 @@ export function AgentDialogue({ scope, contact, active, offsets, back, writeAgen
             size="icon"
             aria-expanded={!collapsed}
             aria-label={collapsed ? 'Afficher les agents' : 'Masquer les agents'}
-            onClick={() => collapse(!collapsed)}
+            onClick={() => {
+              agents.collapsed = !collapsed;
+              collapse(!collapsed);
+            }}
           >
             <PanelLeft className="size-4" />
           </Button>
@@ -515,9 +526,12 @@ export function AgentDialogue({ scope, contact, active, offsets, back, writeAgen
             <Button variant="default" disabled={busy || disabled} onClick={firstClick(() => void send(true))}>
               Vérifier le reçu
             </Button>
-            {missing && !text && (
+            {missing && (!text || live === false || !worker) && (
               <>
-                <p>Le brouillon a été effacé. Un envoi en cours peut encore arriver.</p>
+                <p>
+                  {!text ? 'Le brouillon a été effacé.' : 'Le destinataire est indisponible.'} Un envoi en
+                  cours peut encore arriver.
+                </p>
                 <Button
                   variant="ghost"
                   onClick={() => {

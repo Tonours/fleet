@@ -82,6 +82,7 @@ index|sqlite_autoindex_decision_receipts_1|decision_receipts|
 index|sqlite_autoindex_deferred_handovers_1|deferred_handovers|
 index|sqlite_autoindex_desktop_advice_1|desktop_advice|
 index|sqlite_autoindex_desktop_agent_messages_1|desktop_agent_messages|
+index|sqlite_autoindex_desktop_agent_messages_2|desktop_agent_messages|
 index|sqlite_autoindex_desktop_alerts_1|desktop_alerts|
 index|sqlite_autoindex_desktop_aliases_1|desktop_aliases|
 index|sqlite_autoindex_desktop_conversations_1|desktop_conversations|
@@ -312,6 +313,7 @@ table|desktop_advice|desktop_advice|CREATE TABLE desktop_advice (
 table|desktop_agent_messages|desktop_agent_messages|CREATE TABLE desktop_agent_messages (
     seq INTEGER PRIMARY KEY AUTOINCREMENT,
     operation TEXT NOT NULL UNIQUE,
+    wake TEXT NOT NULL UNIQUE,
     mission TEXT NOT NULL,
     thread TEXT NOT NULL,
     generation TEXT NOT NULL,

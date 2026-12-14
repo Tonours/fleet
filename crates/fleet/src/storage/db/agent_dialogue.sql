@@ -1,6 +1,7 @@
 CREATE TABLE desktop_agent_messages (
     seq INTEGER PRIMARY KEY AUTOINCREMENT,
     operation TEXT NOT NULL UNIQUE,
+    wake TEXT NOT NULL UNIQUE,
     mission TEXT NOT NULL,
     thread TEXT NOT NULL,
     generation TEXT NOT NULL,

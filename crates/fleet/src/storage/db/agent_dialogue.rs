@@ -6,6 +6,8 @@ use super::*;
 pub(crate) struct AgentMessage {
     pub seq: i64,
     pub operation: String,
+    #[serde(skip)]
+    pub wake: String,
     pub mission: String,
     pub thread: String,
     pub generation: String,
@@ -20,6 +22,7 @@ fn message(row: &Row<'_>) -> rusqlite::Result<AgentMessage> {
     Ok(AgentMessage {
         seq: row.get("seq")?,
         operation: row.get("operation")?,
+        wake: row.get("wake")?,
         mission: row.get("mission")?,
         thread: row.get("thread")?,
         generation: row.get("generation")?,
@@ -95,9 +98,20 @@ impl Storage {
         })
     }
 
+    pub(crate) fn private_operation(&self, ask: &str) -> Result<Option<String>, StorageError> {
+        self.with("identify private wake", |c| {
+            query_one(
+                c,
+                "SELECT operation FROM desktop_agent_messages WHERE wake=?",
+                [ask],
+                |row| row.get(0),
+            )
+        })
+    }
+
     pub(crate) fn start_agent_message(
         &self,
-        operation: &str,
+        (operation, wake): (&str, &str),
         mission: &str,
         thread: &str,
         generation: &str,
@@ -105,8 +119,8 @@ impl Storage {
         sent: i64,
     ) -> Result<(), StorageError> {
         self.with("store agent message", |c| {
-            execute(c,"INSERT INTO desktop_agent_messages(operation,mission,thread,generation,message,sent) VALUES (?,?,?,?,?,?)",
-                params![operation,mission,thread,generation,body,sent])?;
+            execute(c,"INSERT INTO desktop_agent_messages(operation,wake,mission,thread,generation,message,sent) VALUES (?,?,?,?,?,?,?)",
+                params![operation,wake,mission,thread,generation,body,sent])?;
             Ok(())
         })
     }
@@ -141,7 +155,8 @@ fn replies_are_correlated_even_when_reversed_and_replayed() {
     let path = dir.path().join("test.db");
     let db = Storage::open(&path).unwrap();
     for op in ["first", "second"] {
-        db.start_agent_message(op, "m", "t", "v", op, 1).unwrap();
+        db.start_agent_message((op, op), "m", "t", "v", op, 1)
+            .unwrap();
         db.answer_agent_message(op, "early", 1).unwrap();
         assert!(db.agent_message(op).unwrap().unwrap().reply.is_none());
         db.receive_agent_message(op, 2).unwrap();

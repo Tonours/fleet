@@ -199,7 +199,7 @@ fn r03_the_socket_and_herdr_read_the_same_decisions_and_work() {
                 },
             )
             .unwrap();
-        raw.execute("INSERT INTO desktop_agent_messages(operation,mission,thread,generation,message,sent,received,reply,answered) VALUES ('opaque','t10','t10','unit','Private body',1,2,'Private reply',3)",[]).unwrap();
+        raw.execute("INSERT INTO desktop_agent_messages(wake,operation,mission,thread,generation,message,sent,received,reply,answered) VALUES ('private-ask','opaque','t10','t10','unit','Private body',1,2,'Private reply',3)",[]).unwrap();
         drop(raw);
         store.close().unwrap();
         let daemon = start_daemon(setup.options()).await.unwrap();

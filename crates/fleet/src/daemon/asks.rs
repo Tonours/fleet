@@ -1086,6 +1086,11 @@ impl Asks {
         if ask.to.starts_with(THREAD_ASK) {
             self.thread_caller(session_id, &[ThreadState::Working, ThreadState::Blocked])?;
         }
+        if let Some(operation) = self.storage.private_operation(&id)? {
+            return Err(CallError::refused(format!(
+                "Reply through fleet inbox {operation} --file <path>"
+            )));
+        }
         bytes_between(&answer, MAX_ASK_BYTES, "answer")?;
         let recorded = self.storage.snapshot(true, || -> CallResult<bool> {
             let recorded = self
@@ -1326,6 +1331,12 @@ impl Asks {
                     return Err(refused());
                 }
                 db.answer_agent_message(&turn.operation, &reply, now_ms())?;
+                db.answer_ask(
+                    &turn.wake,
+                    "Answered privately",
+                    session_id,
+                    &self.iso_now(),
+                )?;
                 return Ok(json!({"answered":true}));
             }
             db.receive_agent_message(&turn.operation, now_ms())?;

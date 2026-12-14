@@ -1,5 +1,5 @@
 import { MissionDesk } from './MissionDesk';
-import { activeMissions } from './activity';
+import { activeMissions, kinds } from './activity';
 import { Fragment, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { flushSync } from 'react-dom';
 import { invoke } from '@tauri-apps/api/core';
@@ -175,17 +175,6 @@ function Priority({
     </>
   );
 }
-
-const kinds: Record<string, string> = {
-  source: 'Mise à jour',
-  session: 'Session',
-  wake: 'Reprise',
-  ci: 'Vérifications',
-  question: 'Décision',
-  event: 'Changement',
-  relay: 'Relais',
-  tick: 'Exécution',
-};
 
 const events: Record<string, string> = {
   approved: 'PR approuvée',

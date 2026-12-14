@@ -357,3 +357,72 @@ test(
     await expect(page.getByText('Envoi à vérifier.')).toHaveCount(0);
   },
 );
+
+test('Switching recipients keeps the shared rail and its visibility', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 900, height: 720 });
+  await open(page, contacts, true);
+  await page.getByRole('button', { name: 'Écrire à Tests' }).click();
+  const rail = page.getByRole('complementary', { name: 'Agents de la flotte' });
+  await rail.getByRole('button', { name: 'Recherche' }).scrollIntoViewIfNeeded();
+  const y = await rail.evaluate((el) => el.scrollTop);
+  expect(y).toBeGreaterThan(0);
+  await rail.getByRole('button', { name: 'Recherche' }).click();
+  await expect(page.getByRole('button', { name: 'Envoyer à Recherche' })).toBeAttached();
+  await expect.poll(() => rail.evaluate((el) => el.scrollTop), { timeout: 1000 }).toBe(y);
+  await rail.getByRole('button', { name: 'Tests' }).click();
+  await page.getByRole('button', { name: 'Masquer les agents' }).click();
+  await page
+    .getByRole('complementary', { name: 'Mission de l’agent' })
+    .getByRole('button', { name: 'Navigation' })
+    .click();
+  await expect(page.getByRole('button', { name: 'Afficher les agents' })).toBeVisible();
+});
+
+for (const refused of ['original', 'retry'])
+  test('An accepted message survives refusal of the ' + refused, { tag: '@flow' }, async ({ page }) => {
+    const rig = await open(page, contacts, true);
+    await page.getByRole('button', { name: 'Écrire à Tests' }).click();
+    const field = page.getByRole('textbox', { name: 'Message direct à Tests' });
+    await field.fill('Réponds une fois');
+    const held = rig.holdRequest('agent-message');
+    await page.getByRole('button', { name: 'Envoyer à Tests' }).click();
+    await expect.poll(held.calls).toBe(1);
+    const operation = await page.evaluate(() =>
+      localStorage.getItem(Object.keys(localStorage).find((k) => k.endsWith(':pending'))!)!,
+    );
+    const agents = page.getByRole('complementary', { name: 'Agents de la flotte' });
+    await agents.getByRole('button', { name: 'Navigation' }).click();
+    await agents.getByRole('button', { name: 'Tests' }).click();
+    const read = rig.holdRequest('agent-message');
+    await page.getByRole('button', { name: 'Vérifier le reçu' }).click();
+    await expect.poll(read.calls).toBe(1);
+    read.release({ message: null });
+    const retry = rig.holdRequest('agent-message');
+    await page.getByRole('button', { name: 'Réessayer le même envoi' }).click();
+    await expect.poll(retry.calls).toBe(1);
+    const [failed, accepted] = refused === 'original' ? [held, retry] : [retry, held];
+    failed.release('rejected');
+    if (refused === 'original')
+      await expect
+        .poll(() => page.evaluate(() => Object.keys(localStorage).some((k) => k.endsWith(':pending'))))
+        .toBe(false);
+    else await expect(page.getByText('Envoi à vérifier.')).toBeVisible();
+    await expect(field).not.toBeEditable();
+    const message = {
+      thread: 'Tests',
+      mission: 'Navigation',
+      generation: 'v1',
+      operation,
+      seq: 1,
+      message: 'Réponds une fois',
+      sent: Date.now(),
+      received: null,
+      answered: null,
+      reply: null,
+    };
+    rig.chat.direct.push(message);
+    accepted.release({ message });
+    await rig.refresh();
+    await expect(field).toHaveValue('');
+    await expect(page.getByText('Envoi à vérifier.')).toHaveCount(0);
+  });

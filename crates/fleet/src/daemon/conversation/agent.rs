@@ -109,10 +109,17 @@ pub(super) fn send(
     current(db, &to)?;
     check(!body.trim().is_empty() && body.len() <= 8192)?;
     let now = now_ms();
-    db.start_agent_message(&operation, &to.root, &to.thread, &to.generation, &body, now)?;
     let generation = crate::ids::ulid(now);
     let id = super::super::routing::source_id("owner", &to.thread, &generation);
     let ask = format!("a{}", sha256_hex(&format!("{id}:{}", to.thread)));
+    db.start_agent_message(
+        (&operation, &ask),
+        &to.root,
+        &to.thread,
+        &to.generation,
+        &body,
+        now,
+    )?;
     db.record_steer_in(&SourceEvent {
         id,
         source:"owner".into(),
@@ -162,6 +169,9 @@ fn replay_queues_one_reference_and_keeps_history_when_the_work_ends() {
     let request_text: String = raw
         .query_row("SELECT request FROM asks", [], |r| r.get(0))
         .unwrap();
+    let wake = db.agent_message("op").unwrap().unwrap().wake;
+    assert_eq!(db.private_operation(&wake).unwrap().as_deref(), Some("op"));
+    assert!(first["message"].get("wake").is_none());
     assert!(request_text.contains("fleet inbox op"));
     assert!(!request_text.contains("Private body"));
     assert!(first["message"]["received"].is_null());

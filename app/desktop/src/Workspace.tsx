@@ -97,6 +97,7 @@ export function Workspace(props: Props) {
     if (!readable) openResult(undefined);
   }, [readable]);
   const [contact, selectContact] = useState<AgentContact>();
+  const agents = useRef({top:0,collapsed:false});
   const agentOffsets = useRef(new Map<string, AgentPosition>());
   const fleetList = useRef<Position | undefined>(undefined);
   function openAgent(next: AgentContact) {
@@ -546,6 +547,7 @@ export function Workspace(props: Props) {
             contact={contact}
             scope={props}
             active={space === 'fleet'}
+            agents={agents.current}
             offsets={agentOffsets.current}
             back={() => {
               positions.current.fleet = fleetList.current;

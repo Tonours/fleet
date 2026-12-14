@@ -134,9 +134,16 @@ export function MissionAdvice({ scope, mission, root }: { scope: Scope; mission:
         const current = readReceipt();
         const restored = current.id === (previous ?? '') && !current.attempt;
         const sameOperation = current.id === id;
+        // A read already settled this operation. The same receipt can
+        // now carry a later renewal, which this reply must leave intact.
+        if (saved === id && sameOperation && !current.attempt) {
+          remember(current);
+          return;
+        }
         const owns =
           saved === id ? sameOperation || restored : sameOperation && current.attempt === next.attempt;
         if (!owns) {
+          inform('');
           remember(current);
           show(undefined);
           warn('Le reçu a changé. Vérifie le dernier conseil.');

@@ -389,7 +389,9 @@ for (const original of [true, false])
   });
 
 for (const renewal of [false, true])
-  for (const inverse of renewal ? [false, true, 'accepted during retry'] : [false, true]) {
+  for (const inverse of renewal
+    ? [false, true, 'accepted during retry', 'approval before remount']
+    : [false, true]) {
     test(
       'Advice recovery after refusal, renewal ' + renewal + ' inverse ' + inverse,
       { tag: '@flow' },
@@ -434,7 +436,7 @@ for (const renewal of [false, true])
           await expect(
             section.getByText('Nouvelle demande refusée. Conseil précédent conservé.'),
           ).toBeVisible();
-        if (inverse && renewal) {
+        if (inverse && renewal && inverse !== 'approval before remount') {
           const later = rig.holdRequest('advice');
           await renew.click();
           await expect.poll(later.calls).toBe(1);
@@ -458,12 +460,28 @@ for (const renewal of [false, true])
           later.release('rejected');
           if (inverse === true) await expect(renew).toBeVisible();
           else await expect(button('Vérifier le reçu')).toBeVisible();
+          if (inverse === 'accepted during retry')
+            await expect(section.getByText(/Conseil précédent conservé/)).toHaveCount(0, { timeout: 1000 });
           expect(resumed).toBe(operation);
         }
+        if (inverse === 'approval before remount')
+          await expect(button('Approuver la recommandation')).toBeEnabled();
         rig.chat.handle({ advice: { operation, thread: 'Navigation', epoch: 'test' } });
         rig.chat.turns.at(-1)!.reply = 'Conseil récupéré';
         if (inverse !== 'accepted during retry') (inverse ? original : retry).release('timeout');
         if (!inverse || !renewal) await expect(button('Vérifier le reçu')).toBeVisible();
+        if (inverse === 'approval before remount') {
+          const approval = rig.holdRequest('approve-advice');
+          const lookup = rig.holdRequest('operation');
+          await button('Approuver la recommandation').click();
+          await expect.poll(lookup.calls).toBe(1);
+          lookup.release({
+            root: 'Navigation',
+            turn: { operation, state: 'answered', reply: 'Conseil récupéré' },
+          });
+          await expect(section.getByText('Conseil récupéré')).toBeVisible();
+          expect(approval.calls()).toBe(0);
+        }
         await rows.nth(1).click();
         await rows.first().click();
         await expect(section.getByText('Conseil récupéré')).toBeVisible({ timeout: 1500 });
@@ -472,3 +490,58 @@ for (const renewal of [false, true])
       },
     );
   }
+
+test(
+  'A confirmation already settled by a read preserves a later renewal',
+  { tag: '@flow' },
+  async ({ page }) => {
+    const rig = await open(
+      page,
+      (b) => {
+        activity(b, false);
+        b.desktop.advice = true;
+        b.desktop.approveAdvice = true;
+        b.desktop.missions[0].root = 'Navigation';
+      },
+      true,
+    );
+    const section = page.getByRole('region', { name: 'Conseil de Fleet' });
+    const button = (name: string) => section.getByRole('button', { name });
+    const rows = page.getByRole('region', { name: 'Missions en cours' }).getByRole('button');
+    async function reopen() {
+      await rows.nth(1).click();
+      await rows.first().click();
+    }
+    const current = () =>
+      page.evaluate(
+        () =>
+          JSON.parse(localStorage.getItem(Object.keys(localStorage).find((k) => k.includes(':advice:'))!)!)
+            .id,
+      );
+    const first = rig.holdRequest('advice');
+    await button('Demander conseil à Fleet').click();
+    await expect.poll(first.calls).toBe(1);
+    const reply = rig.chat.handle({
+      advice: { operation: await current(), thread: 'Navigation', epoch: 'test' },
+    });
+    await reopen();
+    const renew = button('Demander un nouveau conseil');
+    const next = rig.holdRequest('advice');
+    await renew.click();
+    await expect.poll(next.calls).toBe(1);
+    const operation = await current();
+    await reopen();
+    const retry = rig.holdRequest('advice');
+    await button('Réessayer la même demande').click();
+    await expect.poll(retry.calls).toBe(1);
+    retry.release('rejected');
+    await expect(renew).toBeVisible();
+    first.release(reply);
+    rig.chat.handle({ advice: { operation, thread: 'Navigation', epoch: 'test' } });
+    rig.chat.turns.at(-1)!.reply = 'Conseil le plus récent';
+    next.release('timeout');
+    await reopen();
+    await expect(section.getByText('Conseil le plus récent')).toBeVisible({ timeout: 1500 });
+    expect(await current()).toBe(operation);
+  },
+);

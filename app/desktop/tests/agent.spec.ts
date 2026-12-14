@@ -104,10 +104,10 @@ test(
     Object.assign(rig.chat.direct[0], {
       received: now + 320000,
       answered: now + 330000,
-      reply: 'Réponse tardive',
+      reply: '**Réponse tardive**',
     });
     await rig.refresh();
-    await expect(page.getByText('Réponse tardive')).toBeAttached({ timeout: 2000 });
+    await expect(page.locator('strong').filter({ hasText: 'Réponse tardive' })).toBeAttached({ timeout: 2000 });
     const agents = page.getByRole('complementary', { name: 'Agents de la flotte' });
     await agents.getByRole('button', { name: /Navigation/ }).click();
     await agents.getByRole('button', { name: /Tests/ }).click();

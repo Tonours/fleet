@@ -1,3 +1,4 @@
+import { Reply } from './Markdown';
 import { missionTitle } from './Titles';
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { Disclosure } from '#components/disclosure';
@@ -639,15 +640,17 @@ export function Conversation({
                 <h3 className="mt-3 text-xs text-muted-foreground">
                   Fleet {t.finished && <time>{dateLabel(t.finished, scope.board.at)}</time>}
                 </h3>
-                <p className={said}>
-                  {t.state === 'pending'
-                    ? 'Je regarde…'
-                    : t.state === 'answered'
-                      ? t.reply
+                {t.state === 'answered' ? (
+                  <Reply body={t.reply ?? ''} />
+                ) : (
+                  <p className={said}>
+                    {t.state === 'pending'
+                      ? 'Je regarde…'
                       : t.state === 'interrupted'
                         ? 'Réponse interrompue au redémarrage.'
                         : 'Fleet n’a pas pu répondre.'}
-                </p>
+                  </p>
+                )}
               </article>
             ))}
           </div>

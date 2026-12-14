@@ -1,5 +1,5 @@
 import { PullTitle, statusText } from './Titles';
-import { PrDescription } from './PrDescription';
+import { Markdown } from './Markdown';
 import { useState, useEffect, useLayoutEffect, useRef } from 'react';
 import { Button } from '#components/ui/button';
 import { CopyButton } from '#components/copy-button';
@@ -282,7 +282,11 @@ export function PersonalDetail({
             {section === 'Description' && (
               <>
                 <h3>Description</h3>
-                <PrDescription body={detail.body} />
+                {detail.body.trim() ? (
+                  <Markdown body={detail.body} className="max-w-[85ch]" />
+                ) : (
+                  <p>Aucune description.</p>
+                )}
               </>
             )}
             {section === 'CI' && (

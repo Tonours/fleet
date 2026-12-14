@@ -317,3 +317,26 @@ test(
     await expect(page.getByRole('heading', { name: 'Export · PRD-49' })).toBeVisible();
   },
 );
+
+test('Fleet formats replies while keeping the original request literal', { tag: '@flow' }, async ({ page }) => {
+  const { chat } = await open(page, undefined, true, true);
+  chat.handle({ message: {
+    conversation: 'global', epoch: 'test', operation: 'format', previous: 0,
+    message: '**Où en est-on ?**',
+  } });
+  chat.turns[0].reply = [
+    '**Où on en est :** la mission `prd-42-export` avance.',
+    '**Recommandation :** ouvrir **Suivre cette mission**.',
+    '- Vérifier la CI\n- Relire les tests',
+    '```sh\ngit status\n```',
+    '<img src="/external">\n\n![image](https://example.org/a) [lien](https://example.org)',
+  ].join('\n\n');
+  await page.keyboard.press('2');
+  const message = page.locator('[data-part=message]');
+  await expect(message.getByText('**Où en est-on ?**', { exact: true })).toBeVisible();
+  await expect(message.locator('strong')).toHaveText(['Où on en est :', 'Recommandation :', 'Suivre cette mission']);
+  await expect(message.locator('code')).toHaveText('prd-42-export');
+  await expect(message.getByRole('listitem')).toHaveCount(2);
+  await expect(message.locator('pre')).toHaveText('git status');
+  await expect(message.locator('img,iframe,a,script')).toHaveCount(0);
+});

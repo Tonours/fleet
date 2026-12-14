@@ -23,7 +23,7 @@ test('Advice survives a lost approval reply without sending twice', { tag: '@flo
   expect(id).toBeTruthy();
   const reply = {
     root: 'Navigation',
-    turn: { operation: id, state: 'answered', reply: 'Le raccourci échoue.' },
+    turn: { operation: id, state: 'answered', reply: '**Le raccourci échoue.**' },
     proposal: {
       revision: 'rev',
       instruction: 'Isoler le test.',
@@ -32,7 +32,7 @@ test('Advice survives a lost approval reply without sending twice', { tag: '@flo
     },
   };
   ask.release(reply);
-  await expect(page.getByText('Le raccourci échoue.')).toBeVisible();
+  await expect(page.locator('strong').filter({ hasText: 'Le raccourci échoue.' })).toBeVisible();
   expect(await filled(page)).toEqual(['Approuver la recommandation']);
   const approval = rig.holdRequest('approve-advice');
   const button = page.getByRole('button', { name: 'Approuver la recommandation' });

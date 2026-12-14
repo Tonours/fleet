@@ -1,7 +1,7 @@
 import { memo, type ReactNode } from 'react';
 import { marked, type Token, type Tokens } from 'marked';
 
-// Render GitHub text as React children only. Never load a remote image,
+// Render Markdown as React children only. Never load a remote image,
 // follow a link or insert HTML supplied by the author.
 function content(tokens: Token[] = []): ReactNode {
   return tokens.map((token, i) => {
@@ -31,6 +31,8 @@ function content(tokens: Token[] = []): ReactNode {
         return token.text;
       case 'del':
         return <del key={i}>{content(token.tokens)}</del>;
+      case 'hr':
+        return <hr key={i} className="my-3" />;
       case 'br':
         return <br key={i} />;
       case 'paragraph':
@@ -104,11 +106,19 @@ function content(tokens: Token[] = []): ReactNode {
   });
 }
 
-export const PrDescription = memo(function PrDescription({ body }: { body: string }) {
-  if (!body.trim()) return <p>Aucune description.</p>;
+export const Markdown = memo(function Markdown({ body, className }: { body: string; className: string }) {
   try {
-    return <div className="max-w-[85ch]">{content(marked.lexer(body))}</div>;
+    return <div className={className}>{content(marked.lexer(body))}</div>;
   } catch {
     return <p className="whitespace-pre-wrap">{body}</p>;
   }
 });
+
+export function Reply({ body }: { body: string }) {
+  return (
+    <Markdown
+      body={body}
+      className="mt-1 min-w-0 space-y-3 text-sm/6 wrap-anywhere text-foreground [&_p]:m-0 [&_p]:text-sm/6 [&_p]:text-foreground [&_p+p]:mt-3 [&_code]:text-[0.875em] [&_h4:first-child]:mt-0"
+    />
+  );
+}

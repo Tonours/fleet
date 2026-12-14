@@ -1,3 +1,4 @@
+import { Reply } from './Markdown';
 import { missionTitle } from './activity';
 import { useEffect, useRef, useState } from 'react';
 import { MessageCircle } from 'lucide-react';
@@ -221,7 +222,7 @@ export function MissionAdvice({ scope, mission, root }: { scope: Scope; mission:
             <h3 className="mt-6 flex items-center gap-2">
               <MessageCircle className="size-4" /> Réponse de Fleet
             </h3>
-            <p className="mt-1">{result.turn.reply}</p>
+            <Reply body={result.turn.reply} />
           </>
         )}
         {proposal && (

@@ -1,3 +1,4 @@
+import { Reply } from './Markdown';
 import { missionTitle } from './Titles';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ArrowLeft, Send, PanelLeft, Clock3 } from 'lucide-react';
@@ -376,6 +377,7 @@ export function AgentDialogue({ scope, contact, active, offsets, agents, back, w
             time: m.answered,
             source: name,
             body: m.reply,
+            reply: true,
             status: 'Réponse au message #' + m.seq,
           },
         ]
@@ -483,7 +485,11 @@ export function AgentDialogue({ scope, contact, active, offsets, agents, back, w
           {lines.map((row) => (
             <article key={row.key} className="border-b border-border py-3">
               <strong>{row.source}</strong> · {dateLabel(row.time, board.at)} · {row.status}
-              <p className="mt-1 whitespace-pre-wrap break-words">{row.body}</p>
+              {'reply' in row ? (
+                <Reply body={row.body} />
+              ) : (
+                <p className="mt-1 whitespace-pre-wrap break-words">{row.body}</p>
+              )}
             </article>
           ))}
           {!lines.length && live !== undefined && <p>Aucun échange avec cet agent.</p>}

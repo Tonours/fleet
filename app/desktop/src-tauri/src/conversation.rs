@@ -2,6 +2,8 @@
 use crate::{Failure, Target, desktop::Cursor};
 use serde::{Deserialize, Serialize};
 
+pub const ADVICE: [&str; 2] = ["desktop-advice", "desktop-approve-advice"];
+
 pub const METHODS: [&str; 5] = [
     "desktop-conversation",
     "desktop-message",
@@ -44,6 +46,17 @@ pub enum Request {
         operation: String,
         previous: u64,
         message: String,
+    },
+    Advice {
+        epoch: String,
+        thread: String,
+        operation: String,
+    },
+    #[serde(rename = "approve-advice")]
+    ApproveAdvice {
+        epoch: String,
+        operation: String,
+        revision: String,
     },
     Operation {
         epoch: String,
@@ -150,7 +163,17 @@ pub struct Page {
     reviews: Option<Vec<crate::review_request::Watch>>,
 }
 #[derive(Debug, Serialize, Deserialize)]
+pub struct Proposal {
+    pub revision: String,
+    pub instruction: String,
+    pub effect: String,
+    pub targets: Vec<String>,
+}
+#[derive(Debug, Serialize, Deserialize)]
 pub struct Outcome {
+    pub proposal: Option<Proposal>,
+    pub root: Option<String>,
+    pub deliveries: Option<std::collections::BTreeMap<String, String>>,
     pub turn: Option<Turn>,
 }
 #[derive(Debug, Serialize, Deserialize)]
@@ -196,9 +219,10 @@ pub async fn exchange(target: Target, request: Request) -> Result<Reply, Failure
             serde_json::from_value(result).map(Reply::Decision)
         }
         Request::Conversation { .. } => serde_json::from_value(result).map(Reply::Page),
-        Request::Message { .. } | Request::Operation { .. } => {
-            serde_json::from_value(result).map(Reply::Outcome)
-        }
+        Request::Advice { .. }
+        | Request::ApproveAdvice { .. }
+        | Request::Message { .. }
+        | Request::Operation { .. } => serde_json::from_value(result).map(Reply::Outcome),
         Request::Read { .. } => serde_json::from_value(result).map(Reply::Reading),
         Request::Watch { .. } => serde_json::from_value(result).map(Reply::Attention),
     }

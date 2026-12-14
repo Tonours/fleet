@@ -469,6 +469,8 @@ pub(super) fn socket_methods(deps: MethodDeps<'_>) -> Methods {
     for name in [
         "desktop-conversation",
         "desktop-message",
+        "desktop-advice",
+        "desktop-approve-advice",
         "desktop-operation",
         "desktop-read",
         "desktop-watch",

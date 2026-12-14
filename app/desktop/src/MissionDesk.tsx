@@ -15,7 +15,8 @@ import {
 import { dateLabel } from './board';
 import { Button } from '#components/ui/button';
 import { waitingFor, type activeMissions } from './activity';
-import type { Discuss } from './desktop';
+import { MissionAdvice } from './MissionAdvice';
+import type { Discuss, Scope } from './desktop';
 
 type Rows = ReturnType<typeof activeMissions>;
 const phases = {
@@ -73,11 +74,13 @@ function Line({ row }: { row: Rows[number] }) {
 
 export function MissionDesk({
   rows,
+  scope,
   discuss,
   summary,
   at,
 }: {
   rows: Rows;
+  scope?: Scope;
   discuss: Discuss;
   summary?: ReactNode;
   at: string;
@@ -186,10 +189,28 @@ export function MissionDesk({
         ) : (
           <p className="ml-6">Non renseignée</p>
         )}
-        <Button className="mt-4" variant="default" onClick={() => discuss(mission.id, mission.name)}>
-          <MessageCircle className="size-4" />
-          En parler avec Fleet
-        </Button>
+        {scope?.board.desktop.advice && mission.root ? (
+          <>
+            <MissionAdvice
+              key={mission.root}
+              scope={scope}
+              mission={mission}
+              root={mission.root}
+            />
+            <Button
+              className="mt-1"
+              variant="link"
+              onClick={() => discuss(mission.id, mission.name, mission.root!)}
+            >
+              Ouvrir la conversation
+            </Button>
+          </>
+        ) : (
+          <Button className="mt-4" variant="default" onClick={() => discuss(mission.id, mission.name)}>
+            <MessageCircle className="size-4" />
+            En parler avec Fleet
+          </Button>
+        )}
         <h3 className="mt-8 border-t border-border pt-5">
           {active.length} agent{active.length > 1 ? 's' : ''} sur cette mission
         </h3>

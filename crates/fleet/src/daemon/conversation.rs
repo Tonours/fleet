@@ -1,5 +1,6 @@
 //! Owner-only desktop exchange. A turn is committed before the model runs.
 //! No worker session or chat response can approve work or create a watch.
+mod advice;
 use super::daemon::{Core, DaemonOneShotResult, OneShotRequest};
 use super::event_router::{EmptyDir, inspection_profile};
 use super::exchange::INTERLOCUTOR;
@@ -28,6 +29,16 @@ struct Open {
     deny_unknown_fields
 )]
 enum Request {
+    Advice {
+        epoch: String,
+        thread: String,
+        operation: String,
+    },
+    ApproveAdvice {
+        epoch: String,
+        operation: String,
+        revision: String,
+    },
     Conversation {
         epoch: String,
         conversation: Option<String>,
@@ -64,7 +75,10 @@ impl Request {
             Self::Operation { .. } => false,
             Self::Conversation { open, .. } => open.is_some(),
             Self::Read { mark, .. } => *mark,
-            Self::Message { .. } | Self::Watch { .. } => true,
+            Self::Advice { .. }
+            | Self::ApproveAdvice { .. }
+            | Self::Message { .. }
+            | Self::Watch { .. } => true,
         }
     }
 }
@@ -278,7 +292,9 @@ fn context(db: &Storage, id: &str, history: &[Turn], message: &str) -> CallResul
 
 fn apply(db: &Storage, req: Request, available: bool) -> CallResult<(Value, Option<Dispatch>)> {
     let epoch = match &req {
-        Request::Conversation { epoch, .. }
+        Request::Advice { epoch, .. }
+        | Request::ApproveAdvice { epoch, .. }
+        | Request::Conversation { epoch, .. }
         | Request::Message { epoch, .. }
         | Request::Operation { epoch, .. }
         | Request::Watch { epoch, .. } => epoch,
@@ -287,6 +303,14 @@ fn apply(db: &Storage, req: Request, available: bool) -> CallResult<(Value, Opti
     check(epoch == &db.journal_epoch()?)?;
     let mut launch = None;
     let value = match req {
+        Request::Advice {
+            thread, operation, ..
+        } => return advice::request(db, thread, operation, available),
+        Request::ApproveAdvice {
+            operation,
+            revision,
+            ..
+        } => advice::approve(db, &operation, &revision)?,
         Request::Conversation {
             conversation,
             open,
@@ -301,9 +325,7 @@ fn apply(db: &Storage, req: Request, available: bool) -> CallResult<(Value, Opti
             };
             page(db, &id, before, offset.unwrap_or(0), available)?
         }
-        Request::Operation { operation, .. } => {
-            json!({"version":1,"turn":db.desktop_operation(&operation)?})
-        }
+        Request::Operation { operation, .. } => advice::response(db, &operation)?,
         Request::Read {
             cursor,
             space,
@@ -377,7 +399,7 @@ fn finish(
     session: Option<&str>,
     on_fatal: &dyn Fn(&StorageError),
 ) {
-    if let Err(error) = db.end_turn(operation, answer, session) {
+    if let Err(error) = db.snapshot(true, || advice::finish(db, operation, answer, session)) {
         on_fatal(&error);
     }
 }
@@ -777,5 +799,146 @@ mod tests {
                 .unwrap()
                 .contains("1 changement")
         );
+    }
+}
+
+#[cfg(test)]
+mod advice_tests {
+    use super::*;
+    use rusqlite::{Connection, params};
+
+    #[test]
+    fn incomplete_advice_is_never_shown_as_source_or_actionable() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Storage::open(dir.path().join("db")).unwrap();
+        for (i, body) in [
+            r#"{"reply":"truncated"#,
+            r#"{"proposal":{}}"#,
+            "Un simple conseil.",
+        ]
+        .iter()
+        .enumerate()
+        {
+            let op = format!("tip-{i}");
+            db.start_turn(&op, "global", i as i64, "Conseil", INTERLOCUTOR, now_ms())
+                .unwrap();
+            db.start_advice(&op, "m", "root", "{}").unwrap();
+            advice::finish(&db, &op, Some(body), None).unwrap();
+            let result = advice::response(&db, &op).unwrap();
+            assert!(result["proposal"].is_null());
+            if i < 2 {
+                assert_eq!(result["turn"]["state"], "failed");
+                assert!(result["turn"]["reply"].is_null());
+            } else {
+                assert_eq!(result["turn"]["reply"], *body);
+            }
+        }
+    }
+
+    #[test]
+    fn coordination_requires_current_advice_and_one_owner_approval() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("db");
+        let db = Storage::open(&path).unwrap();
+        let raw = Connection::open(&path).unwrap();
+        for (id, parent) in [("root", None), ("child", Some("root"))] {
+            raw.execute("INSERT INTO threads (id,project,slug,dir,task,state,created_by,created_at,updated_at,parent) VALUES (?1,'api',?1,'/tmp','read','working','owner','2026','2026',?2)",params![id,parent]).unwrap();
+        }
+        let epoch = db.journal_epoch().unwrap();
+        let ask = || {
+            transact(
+                &db,
+                Request::Advice {
+                    epoch: epoch.clone(),
+                    thread: "root".into(),
+                    operation: "tip-1".into(),
+                },
+                true,
+            )
+            .unwrap()
+        };
+        raw.execute("INSERT INTO work_activity(thread,phase,next_step,observed) VALUES('root','tests','run',1)", []).unwrap();
+        raw.execute("INSERT INTO tickets (id,identifier,team,team_id,project,title,url,state,seen_updated_at,thread,created_at,updated_at) VALUES ('T','T-42','ABC','abc','api','Read','url','started','2026','child','2026','2026')", []).unwrap();
+        let (first, launch) = ask();
+        assert_eq!(first["root"], "root");
+        assert_eq!(db.advice("tip-1").unwrap().unwrap().mission, "thread:root");
+        assert!(launch.is_some());
+        assert_eq!(first["turn"]["state"], "pending");
+        assert!(ask().1.is_none());
+        let count = || {
+            raw.query_row("SELECT count(*) FROM asks", [], |r| r.get::<_, i64>(0))
+                .unwrap()
+        };
+        assert_eq!(count(), 0);
+        let suggestion = json!({"reply":"Les tests attendent un exemple.","proposal":{"instruction":"Reproduire le raccourci isolément.","effect":"Localiser la panne.","targets":["child"]}});
+        finish(
+            &db,
+            "tip-1",
+            Some(&format!("Voici le conseil.\n```json\n{suggestion}\n```")),
+            None,
+            &|e| panic!("{e:?}"),
+        );
+        let response = ask().0;
+        assert_eq!(response["turn"]["reply"], "Les tests attendent un exemple.");
+        assert_eq!(response["proposal"]["targets"], json!(["root", "child"]));
+        let version = response["proposal"]["revision"].as_str().unwrap();
+        let approve = |version: &str| {
+            transact(
+                &db,
+                Request::ApproveAdvice {
+                    epoch: epoch.clone(),
+                    operation: "tip-1".into(),
+                    revision: version.into(),
+                },
+                true,
+            )
+        };
+        assert!(approve("outdated").is_err());
+        assert_eq!(count(), 0);
+        raw.execute("UPDATE threads SET task='revised' WHERE id='root'", [])
+            .unwrap();
+        assert!(approve(version).is_err());
+        assert_eq!(count(), 0);
+        raw.execute("UPDATE threads SET task='read' WHERE id='root'", [])
+            .unwrap();
+        raw.execute("UPDATE work_activity SET observed=2", [])
+            .unwrap();
+        // An interruption before the second enqueue commits neither recipient.
+        raw.execute_batch("CREATE TRIGGER interrupt_second BEFORE INSERT ON asks WHEN NEW.to_agent='thread:child' BEGIN SELECT RAISE(ABORT,'interrupted'); END;").unwrap();
+        assert!(approve(version).is_err());
+        assert_eq!(count(), 0);
+        assert!(ask().0["deliveries"].is_null());
+        raw.execute_batch("DROP TRIGGER interrupt_second").unwrap();
+        raw.execute("UPDATE threads SET state='resolved' WHERE id='child'", [])
+            .unwrap();
+        let result = approve(version).unwrap().0;
+        assert_eq!(result["deliveries"]["root"], "queued");
+        assert_eq!(result["deliveries"]["child"], "unavailable");
+        let text: String = raw
+            .query_row(
+                "SELECT text FROM source_events WHERE source='owner' AND source_key='root'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert!(text.contains(&result["deliveries"].to_string()), "{text}");
+        assert_eq!(count(), 1);
+        assert_eq!(approve(version).unwrap().0, result);
+        assert_eq!(count(), 1);
+        drop(db);
+        let reopened = Storage::open(&path).unwrap();
+        let replay = transact(
+            &reopened,
+            Request::ApproveAdvice {
+                epoch,
+                operation: "tip-1".into(),
+                revision: version.into(),
+            },
+            false,
+        )
+        .unwrap()
+        .0;
+        assert_eq!(replay, result);
+        assert_eq!(count(), 1);
     }
 }

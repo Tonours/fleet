@@ -95,7 +95,7 @@ function Priority({
   return (
     <>
       {!first && !rows.length && summary}
-      <MissionDesk at={board.at} rows={rows} discuss={discuss} summary={summary} />
+      <MissionDesk scope={editor?.scope} at={board.at} rows={rows} discuss={discuss} summary={summary} />
       {!first && !rows.length && (
         <h1 data-anchor>
           {incomplete ? 'Dernier état connu' : attention ? 'À vérifier' : 'Aucune décision en attente'}

@@ -239,6 +239,7 @@ export function dialogue(now = Date.now()) {
   const planning = missionPeer();
   const proofs = proofPeer();
   const turns: Turn[] = [];
+  const advice = new Map<string, API['advice'][1]>();
   const archive: API['read'][1]['archive'] = [];
   const reads = new Map<string, number>([['feed', 1153]]);
   const watches: Commitment[] = [];
@@ -304,6 +305,33 @@ export function dialogue(now = Date.now()) {
         });
       }
       return { version: 1, quiet: state.quiet, watches };
+    }
+    const approval = q['approve-advice'];
+    const operation = q.advice?.operation ?? approval?.operation ?? q.operation?.operation;
+    if (operation && (q.advice || approval || advice.has(operation))) {
+      if (q.advice && !advice.has(operation)) {
+        const { thread } = q.advice;
+        const mission = thread === 'Navigation' ? 'a' : 'thread:' + thread;
+        const turn: Turn = {
+          operation, conversation: mission, seq: turns.length + 1, previous: 0,
+          recipient: 'chief-of-staff', sent: now, finished: now, state: 'answered',
+          message: 'Qu’est-ce qui bloque cette mission et quelle suite recommandes-tu ?',
+          reply: 'La flèche haut ferme le menu.',
+        };
+        turns.push(turn);
+        index.set(mission, 'Simplifier les menus');
+        advice.set(operation, { root: thread, turn, proposal: {
+          revision: 'r1', instruction: 'Isoler le test de la flèche haut.',
+          effect: 'Libérer les trois autres tests.', targets: [thread, 'Tests'],
+        } });
+      }
+      const result = advice.get(operation);
+      if (!result?.proposal) return 'rejected';
+      if (approval) {
+        if (approval.revision !== result.proposal.revision) return 'rejected';
+        result.deliveries ??= Object.fromEntries(result.proposal.targets.map(id => [id, 'queued']));
+      }
+      return { version: 1, ...result };
     }
     const op = q.operation ?? q.message;
     if (!op) throw new Error('Unsupported request');

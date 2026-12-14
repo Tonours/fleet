@@ -35,6 +35,8 @@ const tree = (sha) => git('rev-parse', sha + '^{tree}');
 const redesign = tree(values.base) === 'c3ea339660eb695a80ebae0076baefb5a253a507' && tree(values.head) !== tree(values.base);
 const introducingActivity = tree(values.base) === '32868c60787358630884f20dd988fea2dcba56bf' &&
   tree(values.head) !== tree(values.base);
+const introducingAdvice = tree(values.base) === '3bf9a7c41460d01c990c3ac7267b12afde39d806' &&
+  tree(values.head) !== tree(values.base);
 const prototypeScenes = new Set();
 const spaces = ['Fil', 'Avec Fleet', 'Flotte', 'Mes PR', 'Reviews'];
 const sizes = [
@@ -337,19 +339,20 @@ async function capture(browser, dist, label) {
           await agents.close();
         }
         // Keep all existing scenes strict. Only the new mission view lacks a witness on the parent.
-        if (!introducingActivity || label === 'head') {
-          key = prefix + '-work';
-          (introducingActivity ? prototypeScenes : scenes).add(key);
+        for (const [name, introduced] of [['work', introducingActivity], ['advice', introducingAdvice]]) {
+          if (introduced && label !== 'head') continue;
+          key = prefix + '-' + name;
+          (introduced ? prototypeScenes : scenes).add(key);
           const mission = await browser.newPage({ ...options, viewport: { width, height }, colorScheme });
           mission.setDefaultTimeout(5000);
           mission.on('pageerror', report);
           try {
-            const box = await missionScene(mission, dist, now, join(dir, key + '.png'), settle);
+            const box = await missionScene(mission, dist, now, join(dir, key + '.png'), settle, name === 'advice');
             manifest.geometry[label + '/' + key] = box;
-            if (introducingActivity) {
+            if (introduced) {
               const ref = await browser.newPage({ ...options, viewport: { width, height }, colorScheme });
               try {
-                const expected = await missionReference(ref, reference.toString(), design, prefix);
+                const expected = await missionReference(ref, reference.toString(), design, prefix, name);
                 manifest.geometry['prototype/' + key] = expected;
                 for (const axis of ['x', 'y', 'width']) expect(box[axis], key).toBe(expected[axis]);
               } finally {

@@ -248,3 +248,57 @@ impl Storage {
         })
     }
 }
+
+pub(crate) struct MissionAdvice {
+    pub mission: String,
+    pub root: String,
+    pub evidence: String,
+    pub proposal: Option<String>,
+    pub deliveries: Option<String>,
+}
+
+impl Storage {
+    pub(crate) fn advice(&self, op: &str) -> Result<Option<MissionAdvice>, StorageError> {
+        self.with("read mission advice", |c| {
+            query_one(c, "SELECT mission,root,evidence,proposal,deliveries FROM desktop_advice WHERE operation=?", [op], |r| Ok(MissionAdvice {
+                mission:r.get(0)?,root:r.get(1)?,evidence:r.get(2)?,proposal:r.get(3)?,deliveries:r.get(4)?
+            }))
+        })
+    }
+
+    pub(crate) fn start_advice(
+        &self,
+        op: &str,
+        mission: &str,
+        root: &str,
+        evidence: &str,
+    ) -> Result<(), StorageError> {
+        self.with("bind mission advice", |c| {
+            c.execute(
+                "INSERT INTO desktop_advice(operation,mission,root,evidence) VALUES(?,?,?,?)",
+                params![op, mission, root, evidence],
+            )?;
+            Ok(())
+        })
+    }
+
+    pub(crate) fn propose(&self, op: &str, proposal: &str) -> Result<(), StorageError> {
+        self.with("save coordination proposal", |c| {
+            c.execute(
+                "UPDATE desktop_advice SET proposal=? WHERE operation=? AND proposal IS NULL",
+                params![proposal, op],
+            )?;
+            Ok(())
+        })
+    }
+
+    pub(crate) fn coordinate(&self, op: &str, deliveries: &str) -> Result<(), StorageError> {
+        self.with("record coordination", |c| {
+            c.execute(
+                "UPDATE desktop_advice SET deliveries=? WHERE operation=? AND deliveries IS NULL",
+                params![deliveries, op],
+            )?;
+            Ok(())
+        })
+    }
+}

@@ -522,7 +522,7 @@ fn triage_prompt(
     .join("\n")
 }
 
-fn json_object(text: &str) -> Option<Value> {
+pub(super) fn json_object(text: &str) -> Option<Value> {
     let trimmed = js_trim(text);
     if let Ok(value @ Value::Object(_)) = serde_json::from_str::<Value>(trimmed) {
         return Some(value);

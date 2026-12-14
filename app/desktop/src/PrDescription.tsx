@@ -14,6 +14,25 @@ function content(tokens: Token[] = []): ReactNode {
             {content(token.tokens)}
           </h4>
         );
+      case 'blockquote':
+        return (
+          <blockquote key={i} className="my-3 border-l-2 pl-4">
+            {content(token.tokens)}
+          </blockquote>
+        );
+      case 'html':
+      case 'def':
+        return (
+          <span key={i} className="whitespace-pre-wrap">
+            {token.raw}
+          </span>
+        );
+      case 'escape':
+        return token.text;
+      case 'del':
+        return <del key={i}>{content(token.tokens)}</del>;
+      case 'br':
+        return <br key={i} />;
       case 'paragraph':
         return (
           <p key={i} className="whitespace-pre-wrap">

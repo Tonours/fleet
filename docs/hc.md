@@ -46,7 +46,7 @@ The pane proof is the same: the shell must lead its own process group and sessio
 
 ## Harnesses
 
-- Claude Code and Codex report OSC 7501. A thread waits up to 90 s for that first report, whatever its harness: on a loaded host Claude Code can take more than 30 s to send it. The [smoke test](development.md#herdr-smoke-test) passed with Claude Code 2.1.317 and codex-cli 0.166.0 on `hc` 0.1.17.
+- Claude Code and Codex report OSC 7501. A thread waits up to 90 s for that first report, whatever its harness: on a loaded host Claude Code can take more than 30 s to send it. A command that leaves the shell and hands it back before any report, such as a wrapper that refuses, fails the start once the shell has stayed in front for 3 s: `agent <name> exited before it reported its status (OSC 7501)`, followed by the end of the screen. The [smoke test](development.md#herdr-smoke-test) passed with Claude Code 2.1.317 and codex-cli 0.166.0 on `hc` 0.1.17.
 - Pi reports it from 1.1.0, once the terminal answers its support query, as hc does. With Pi 1.5.0 on `hc` 0.1.17 the smoke test passed start, prompt, read, and pause and resume while working; update to 1.5.0 or later, which stops writing shell prompt markers (OSC 133) in its `regular` TUI mode. An older Pi, or one with `PI_PROGRAM_STATUS=0`, fails to start: `agent <name> did not start: no status report (OSC 7501) within <n> ms`.
 
 ## Caveats

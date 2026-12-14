@@ -1262,11 +1262,11 @@ impl Panes {
         if shown.is_empty() {
             return error;
         }
-        let shown: String = shown
-            .join(" / ")
-            .chars()
-            .take(FAILED_SCREEN_CHARS)
-            .collect();
+        // The end of the screen: the reason a command printed as it failed
+        // comes after its own long command line.
+        let shown = shown.join(" / ");
+        let skip = shown.chars().count().saturating_sub(FAILED_SCREEN_CHARS);
+        let shown: String = shown.chars().skip(skip).collect();
         format!("{error}; the pane shows: {shown}")
     }
 

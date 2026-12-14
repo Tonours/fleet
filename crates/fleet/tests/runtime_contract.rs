@@ -707,6 +707,31 @@ async fn observes_a_real_running_and_ended_agent_from_the_full_list_on_hc() {
     rig.runtime.shutdown().await;
 }
 
+// it: fails a start on hc as soon as the typed command exits before its status report, not at the timeout
+#[tokio::test(flavor = "current_thread")]
+async fn fails_a_start_whose_command_exits_before_reporting_on_hc() {
+    let Some(rig) = Rig::hc() else {
+        return;
+    };
+    let agent = hc_core(&rig).bin().join(KIND);
+    fs::write(
+        &agent,
+        "#!/bin/sh\nsleep 0.5\necho 'geder: E_PREFLIGHT: sp2' >&2\nexit 1\n",
+    )
+    .expect("write exiting agent");
+    fs::set_permissions(&agent, fs::Permissions::from_mode(0o755)).expect("chmod agent");
+    let created = rig.create("fleet:a", &[]).await;
+    let began = Instant::now();
+    let error = rig.start_in(&created.pane_id).await.expect_err("start");
+    assert_eq!(error.code, runtime_code::AGENT_EXITED);
+    assert!(
+        began.elapsed() < Duration::from_millis(START_TIMEOUT_MS / 2),
+        "the start waited {:?}",
+        began.elapsed()
+    );
+    assert!(rig.recent(&created.pane_id).await.contains("E_PREFLIGHT"));
+}
+
 async fn runs_sleep(core: &IsolatedHc, pane: &str) {
     core.cli(&["send", "--json", "--force", pane, "sleep 30"])
         .expect("hc send");

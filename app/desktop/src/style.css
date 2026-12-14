@@ -123,73 +123,102 @@
   }
   /* One neutral focus for every control. `--attention` never marks it. */
   :focus-visible { outline: 2px solid var(--ring); outline-offset: 2px }
+  /* Programmatic focus on <main> after a pointer click on WebKit must not frame the whole viewport. */
+  main[data-pointer-focus]:focus-visible { outline: none }
 }
 
-/* The decision desk uses the full scroller. Keep the event journal on its
-   reading measure and account for the actual native scrollbar width. */
+/* Full-bleed desks span the viewport while keeping the event journal on its reading measure. */
 @layer utilities {
   @media (min-width: 64rem) {
-  main.column:has(:is([aria-label="Fil"],[aria-label="Flotte"],[aria-label="Mes PR"]):not([hidden]) > .decision-desk) {
-    padding-inline: 0;
-    /* WKWebView can leave a descendant matched after a space is hidden.
-       Switch both insets on main so they cannot accumulate. */
-    --reading-inset: max(clamp(1rem, 4vw, 1.5625rem), calc((100vw - 44.125rem) / 2));
-  }
-  main > [data-part="workspace"] {
-    padding-inline: var(--reading-inset, 0);
-  }
-  .decision-desk {
-    margin-inline: calc(-1 * var(--reading-inset));
-  }
-  .decision-desk:not([data-part="priority"]) { min-height: calc(100dvh - 6.5rem) }
-  [data-part=status]:has(+ main :is([aria-label="Fil"],[aria-label="Flotte"],[aria-label="Mes PR"]):not([hidden]) > .decision-desk[data-interactive=true]) {
-    order: 1;
-    border-top: 1px solid var(--border);
-    padding: 0.5rem 1.5rem;
-  }
-  main.column:has(:is([aria-label="Fil"],[aria-label="Flotte"],[aria-label="Mes PR"]):not([hidden]) > .decision-desk[data-interactive=true]) { padding-top: 0 }
-
+    /* Consistent bottom status bar across all 5 desktop spaces (matches the prototype footer). */
+    [data-part=status]:has(+ main > [data-part="workspace"]) {
+      order: 1;
+      border-top: 1px solid var(--border);
+      padding: 0.5rem 1.5rem;
+    }
+    main.column:has(:is([aria-label="Fil"],[aria-label="Flotte"],[aria-label="Mes PR"]):not([hidden]) > .decision-desk) {
+      padding-inline: 0;
+      padding-top: 0;
+      /* WKWebView can leave a descendant matched after a space is hidden.
+         Switch both insets on main so they cannot accumulate. */
+      --reading-inset: max(clamp(1rem, 4vw, 1.5625rem), calc((100vw - 44.125rem) / 2));
+    }
+    main.column:has(:is([aria-label="Flotte"],[aria-label="Mes PR"]):not([hidden]) > .decision-desk) {
+      padding-bottom: 0;
+    }
+    main.column:has(:is([aria-label="Flotte"],[aria-label="Mes PR"]):not([hidden]) > .decision-desk) > [data-part="workspace"] {
+      padding-bottom: 0;
+    }
+    main > [data-part="workspace"] {
+      padding-inline: var(--reading-inset, 0);
+    }
+    .decision-desk {
+      margin-inline: calc(-1 * var(--reading-inset, 0px));
+    }
+    .decision-desk:not([data-part="priority"]) { min-height: calc(100dvh - 6.125rem) }
   }
 }
 
 @layer utilities {
-  .mission-rail:not(:empty) { margin-block: 0.75rem 1.5rem }
+  .mission-rail:not(:empty) { margin-block: 0 0.75rem }
   @media (min-width: 64rem) {
-    main.column:has([data-directory]:not([hidden])),
-    [data-part=status]:has(+ main [data-directory]:not([hidden])) {
-      padding-inline: max(2rem, calc((100% - 86rem) / 2));
+    main.column:has([data-directory]:not([hidden])) {
+      padding-inline: 0;
+      padding-top: 0;
+      padding-bottom: 0;
+    }
+    main.column:has([data-directory]:not([hidden])) > [data-part="workspace"] {
+      padding-bottom: 0;
     }
     [data-directory]:not([hidden]):has(.mission-rail:not(:empty)) {
       display: grid;
-      grid-template-columns: clamp(17rem, 24vw, 23rem) minmax(0, 1fr);
-      gap: clamp(2rem, 5vw, 6rem);
+      grid-template-columns: clamp(18rem, 23vw, 24rem) minmax(0, 1fr);
+      min-height: calc(100dvh - 6.125rem);
     }
     .mission-rail:not(:empty) {
       position: sticky;
       top: 0;
-      align-self: start;
+      align-self: stretch;
+      max-height: calc(100dvh - 6.125rem);
       margin: 0;
       padding: 1.25rem;
-      border-radius: var(--radius);
+      border-right: 1px solid var(--border);
       background: var(--surface-subtle);
+      display: flex;
+      flex-direction: column;
     }
-    [data-directory] > :last-child { width: 100%; max-width: 52rem; margin-inline: auto }
+    [data-directory] > :last-child {
+      width: 100%;
+      max-width: 56rem;
+      margin-inline: auto;
+      padding: 1.5rem clamp(1.5rem, 3.5vw, 3.5rem) 0;
+      display: flex;
+      flex-direction: column;
+      min-height: calc(100dvh - 6.125rem);
+    }
     main.column:has([aria-label="Flotte"]:not([hidden]) > [data-mission]),
-    [data-part=status]:has(+ main [aria-label="Flotte"]:not([hidden]) > [data-mission]),
-    main.column:has([aria-label="Reviews"]:not([hidden])),
-    [data-part=status]:has(+ main [aria-label="Reviews"]:not([hidden])) {
+    main.column:has([aria-label="Reviews"]:not([hidden])) {
       padding-inline: max(2rem, calc((100% - 72rem) / 2));
     }
     .agent-summary {
       display: grid;
-      grid-template-columns: minmax(12rem, 26%) 1fr minmax(9rem, 20%);
+      grid-template-columns: minmax(12rem, 28%) 1fr minmax(9rem, 22%);
       column-gap: 1.5rem;
       align-items: baseline;
     }
     .agent-summary > :nth-child(2) { grid-area: 1 / 3; justify-self: end }
+    .review-summary {
+      display: grid;
+      grid-template-columns: minmax(16rem, 1fr) minmax(14rem, 32%) auto;
+      column-gap: 1.5rem;
+      align-items: baseline;
+    }
+    .review-summary > :nth-child(2) { grid-area: 1 / 3; justify-self: end }
   }
   @media (width < 64rem) {
-    .agent-summary { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; column-gap: 1rem }
-    .agent-summary > :last-child { width: 100% }
+    .agent-summary,
+    .review-summary { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; column-gap: 1rem }
+    .agent-summary > :last-child,
+    .review-summary > :last-child { width: 100% }
   }
 }

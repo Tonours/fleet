@@ -1,10 +1,12 @@
 import { missionTitle, PullTitle, statusText } from './Titles';
 import { PersonalDetail } from './PersonalDetail';
+import { ChevronDown, Search } from 'lucide-react';
 import { Fragment, useLayoutEffect, useState, type ReactNode } from 'react';
 import { CopyButton } from '#components/copy-button';
 import { Disclosure } from '#components/disclosure';
 import { StatusLabel, type BadgeTone } from '#components/status-label';
 import { Button } from '#components/ui/button';
+import { Input } from '#components/ui/input';
 import { Kbd } from '#components/ui/kbd';
 import { cn } from '#lib/utils';
 import { waitingFor } from './activity';
@@ -28,9 +30,11 @@ export const sentence = 'block text-[0.8125rem]/5 text-muted-foreground';
 
 const tones: Record<string, BadgeTone> = { blocked: 'warning', failed: 'destructive', error: 'destructive' };
 
+const plain = (s: string) => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
+
 /** A state in words. Trouble alone takes a badge and its icon, so it stands out of the list. */
-function State({ value, children }: { value: string; children?: ReactNode }) {
-  const tone: BadgeTone | undefined = tones[value];
+function State({ value, alert = false, children }: { value: string; alert?: boolean; children?: ReactNode }) {
+  const tone: BadgeTone | undefined = tones[value] ?? (alert ? 'warning' : undefined);
   return (
     <StatusLabel tone={tone} badge={!!tone} className={tone ? undefined : 'text-xs/5 text-muted-foreground'}>
       {label(value)}
@@ -53,7 +57,10 @@ function Agent({ board, mission, member, last, discuss, writeAgent }: Row) {
       summary={
         <span className="agent-summary">
           <strong>{member.pane?.agent || missionTitle(member.slug)}</strong>
-          <State value={tones[member.state] ? member.state : member.stage}>
+          <State
+            value={tones[member.state] ? member.state : member.stage}
+            alert={/checks failed|contrôles en échec/i.test(member.fact)}
+          >
             {estimate && (estimate.late ? ' · Estimation dépassée' : ' · ≈ ' + estimate.percent + ' %')}
           </State>
           <span className={sentence}>{member.note || statusText(member.fact)}</span>
@@ -124,46 +131,122 @@ export function Fleet({
   archive,
 }: Contact & { archive?: ReactNode; board: Reading; discuss: Discuss }) {
   const { agents, missions, others, moreLive } = board.desktop;
+  const [query, setQuery] = useState('');
+  const [filter, setFilter] = useState<'all' | 'attention' | 'active'>('all');
+  const words = plain(query).split(/\s+/).filter(Boolean);
+  const needsAttention = (m: Mission) =>
+    m.members.some(
+      (a) =>
+        tones[a.state] ||
+        tones[a.stage] ||
+        /checks failed|contrôles en échec/i.test(a.fact),
+    );
+  const isActive = (m: Mission) =>
+    m.members.some((a) => ['working', 'blocked', 'starting', 'queued'].includes(a.state));
+  const filteredMissions = missions.filter((m) => {
+    if (filter === 'attention' && !needsAttention(m)) return false;
+    if (filter === 'active' && !isActive(m)) return false;
+    if (!words.length) return true;
+    const text = plain(
+      [
+        m.name,
+        missionTitle(m.name),
+        m.fact,
+        ...m.members.flatMap((a) => [a.slug, a.project, a.pane?.agent ?? '', a.note ?? '', a.fact]),
+      ].join(' '),
+    );
+    return words.every((w) => text.includes(w));
+  });
+  const attentionCount = missions.filter(needsAttention).length;
+  const activeCount = missions.filter(isActive).length;
   return (
     <>
       <div data-anchor className="flex flex-wrap items-baseline justify-between gap-3">
         <h1>Flotte</h1>
         {archive}
       </div>
-      {moreLive > 0 && <p data-anchor>{moreLive} sujets actifs ou tickets hors du relevé.</p>}
-      {/* Every row stays a direct child of the space: scroll anchoring relies on it. */}
-      {missions.map((m) => (
-        <Fragment key={m.id}>
-          <div
-            data-anchor
-            data-mission={m.id}
-            className={m.members.length === 1 && (m.members[0].pane?.agent || m.members[0].slug) === m.name
-              ? 'sr-only focus-within:not-sr-only'
-              : 'flex flex-wrap items-baseline justify-between gap-x-4'}
-          >
-            <h2 data-target={'mission:' + m.id} tabIndex={-1} className={heading}>
-              {missionTitle(m.name)}
-            </h2>
-            {!m.members.length && (
-              <Button data-item data-action="discuss" variant="outline" onClick={() => discuss(m.id, m.name)}>
-                En parler
-              </Button>
-            )}
-          </div>
-          {!m.members.length && <p data-anchor>{statusText(m.fact) || 'Aucun agent sur cette mission.'}</p>}
-          {m.members.map((member, i) => (
-            <Agent
-              key={member.id}
-              board={board}
-              mission={m}
-              member={member}
-              last={i === m.members.length - 1}
-              writeAgent={writeAgent}
-              discuss={discuss}
+      {missions.length > 6 && (
+        <div data-anchor className="mt-3 mb-2 flex flex-wrap items-center gap-2">
+          <div className="relative min-w-48 flex-1 max-w-sm">
+            <Search
+              aria-hidden
+              className="pointer-events-none absolute top-2 left-2.5 size-4 text-muted-foreground"
             />
-          ))}
-        </Fragment>
-      ))}
+            <Input
+              type="search"
+              aria-label="Filtrer la flotte"
+              placeholder="Filtrer les missions et agents…"
+              className="pl-8"
+              value={query}
+              onChange={(e) => setQuery(e.currentTarget.value)}
+            />
+          </div>
+          <div role="group" aria-label="Filtre d’état" className="flex flex-wrap gap-1">
+            {(
+              [
+                ['all', `Toutes (${missions.length})`],
+                ['attention', `À vérifier (${attentionCount})`],
+                ['active', `Actives (${activeCount})`],
+              ] as const
+            ).map(([id, text]) => (
+              <Button
+                key={id}
+                variant="ghost"
+                aria-pressed={filter === id}
+                className="h-8 px-2.5 text-xs aria-pressed:bg-secondary aria-pressed:font-semibold aria-pressed:text-foreground"
+                onClick={() => setFilter(id)}
+              >
+                {text}
+              </Button>
+            ))}
+          </div>
+        </div>
+      )}
+      {moreLive > 0 && <p data-anchor>{moreLive} sujets actifs ou tickets hors du relevé.</p>}
+      {missions.length > 0 && filteredMissions.length === 0 && (
+        <p data-anchor role="status">
+          Aucune mission ne correspond à ce filtre.
+        </p>
+      )}
+      {/* Every row stays a direct child of the space: scroll anchoring relies on it. */}
+      {filteredMissions.map((m) => {
+        const hiddenHeading =
+          m.members.length === 1 && (m.members[0].pane?.agent || m.members[0].slug) === m.name;
+        return (
+          <Fragment key={m.id}>
+            <div
+              data-anchor
+              data-mission={m.id}
+              className={
+                hiddenHeading
+                  ? 'sr-only focus-within:not-sr-only'
+                  : 'flex flex-wrap items-baseline justify-between gap-x-4'
+              }
+            >
+              <h2 data-target={'mission:' + m.id} tabIndex={-1} className={heading}>
+                {missionTitle(m.name)}
+              </h2>
+              {!m.members.length && (
+                <Button data-item data-action="discuss" variant="outline" onClick={() => discuss(m.id, m.name)}>
+                  En parler
+                </Button>
+              )}
+            </div>
+            {!m.members.length && <p data-anchor>{statusText(m.fact) || 'Aucun agent sur cette mission.'}</p>}
+            {m.members.map((member, i) => (
+              <Agent
+                key={member.id}
+                board={board}
+                mission={m}
+                member={member}
+                last={i === m.members.length - 1 && !hiddenHeading}
+                writeAgent={writeAgent}
+                discuss={discuss}
+              />
+            ))}
+          </Fragment>
+        );
+      })}
       {others.length > 0 && (
         <h2 data-anchor className={heading}>
           Sessions sans mission
@@ -247,12 +330,21 @@ export function Personal({ active, recent, setRecent, inspect, consult, ...scope
   const { board } = scope;
   const { prs } = board;
   const [picked, pick] = useState('');
+  const [prQuery, setPrQuery] = useState('');
+  const [listOpen, setListOpen] = useState(false);
+  const prWords = plain(prQuery).split(/\s+/).filter(Boolean);
   const groups = (prs?.groups ?? []).map((group) => ({
     ...group,
-    items: group.items.filter((pr) => !recent || isRecent(pr, board)),
+    items: group.items.filter((pr) => {
+      if (recent && !isRecent(pr, board)) return false;
+      if (!prWords.length) return true;
+      const text = plain([pr.title, pr.repo, '#' + pr.number, pr.fact, statusText(pr.fact)].join(' '));
+      return prWords.every((w) => text.includes(w));
+    }),
   }));
   // A row hidden by the filter leads nowhere: its request has to stay in the other list.
   const rows = groups.flatMap((group) => group.items);
+  const totalListed = (prs?.groups ?? []).reduce((n, g) => n + g.items.length, 0);
   const [last, remember] = useState<(typeof rows)[number]>();
   const chosen = rows.find((row) => identity(row) === picked);
   // An incomplete poll cannot establish that the selected PR has left the list.
@@ -279,9 +371,9 @@ export function Personal({ active, recent, setRecent, inspect, consult, ...scope
     </>
   ) : (
     <>
-      <div data-anchor className="flex flex-wrap items-center justify-between gap-x-5">
-        <h1>Mes PR</h1>
-        <label className="flex cursor-pointer items-center gap-1.5 text-[0.8125rem] text-muted-foreground">
+      <div data-anchor className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
+        <h1 className="m-0">Mes PR</h1>
+        <label className="flex cursor-pointer items-center gap-1.5 text-xs text-muted-foreground">
           <input
             type="checkbox"
             className="m-0 accent-foreground"
@@ -293,57 +385,95 @@ export function Personal({ active, recent, setRecent, inspect, consult, ...scope
           <Kbd aria-hidden>H</Kbd>
         </label>
       </div>
-      <p data-anchor>
+      <p data-anchor className="mt-1 text-xs">
         {prs.read} PR lues sur {prs.total}
         {prs.readAt && ' · ' + dateLabel(prs.readAt, board.at)}
       </p>
+      {totalListed > 6 && (
+        <div className="relative mt-3">
+          <Search
+            aria-hidden
+            className="pointer-events-none absolute top-2 left-2.5 size-4 text-muted-foreground"
+          />
+          <Input
+            type="search"
+            aria-label="Filtrer mes PR"
+            placeholder="Filtrer les PR…"
+            className="pl-8"
+            value={prQuery}
+            onChange={(e) => setPrQuery(e.currentTarget.value)}
+          />
+        </div>
+      )}
     </>
   );
   if (board.desktop.personalDetail) {
+    const collapsible = totalListed > 6;
+    const showList = !collapsible || listOpen;
     return (
       <div
         data-anchor
         data-interactive="true"
         data-part="personal-desk"
-        className="decision-desk min-[64rem]:grid min-[64rem]:grid-cols-[clamp(292px,23vw,448px)_minmax(0,1fr)]"
+        className="decision-desk min-[64rem]:grid min-[64rem]:grid-cols-[clamp(292px,23vw,420px)_minmax(0,1fr)]"
       >
         <aside
           aria-label="Liste des PR"
-          className="min-[64rem]:sticky min-[64rem]:top-0 max-h-[36dvh] overflow-y-auto overscroll-contain border-border bg-surface-subtle p-5 min-[64rem]:max-h-[calc(100dvh-6.5rem)] min-[64rem]:border-r"
+          className="border-b border-border bg-surface-subtle p-4 min-[64rem]:sticky min-[64rem]:top-0 min-[64rem]:max-h-[calc(100dvh-6.125rem)] min-[64rem]:overflow-y-auto min-[64rem]:border-r min-[64rem]:border-b-0 overscroll-contain"
         >
           {header}
-          {groups
-            .filter((group) => group.items.length)
-            .map((group) => (
-              <section key={group.key}>
-                <h2 className={heading}>{actions[group.key] || group.key}</h2>
-                {group.items.map((pr) => (
-                  <Button
-                    variant="ghost"
-                    size="row"
-                    data-item
-                    data-pull={identity(pr)}
-                    data-target={pullKey('personal', pr)}
-                    key={identity(pr)}
-                    onClick={(event) => {
-                      if (selection !== identity(pr)) event.currentTarget.closest('main')?.scrollTo(0, 0);
-                      pick(identity(pr));
-                    }}
-                    aria-current={selected === pr ? 'true' : undefined}
-                    className="block p-3 aria-[current=true]:bg-surface-strong"
-                  >
-                    <span className={sentence}>
-                      {pr.repo} #{pr.number} {pr.forYou && '· Pour toi'}
+          {collapsible && (
+            <Button
+              variant="outline"
+              aria-expanded={listOpen}
+              className="mt-3 min-[64rem]:hidden"
+              onClick={() => setListOpen(!listOpen)}
+            >
+              {prQuery.trim() ? `PR filtrées · ${rows.length}/${totalListed}` : `Liste des PR · ${rows.length}`}
+              <ChevronDown className={listOpen ? 'size-4 rotate-180' : 'size-4'} />
+            </Button>
+          )}
+          <div className={showList ? 'mt-1 max-[64rem]:max-h-[42dvh] max-[64rem]:overflow-y-auto' : 'hidden min-[64rem]:block'}>
+            {groups
+              .filter((group) => group.items.length)
+              .map((group) => (
+                <section key={group.key}>
+                  <h2 className="mt-5 mb-1.5 flex items-baseline justify-between px-2 text-xs font-semibold text-muted-foreground">
+                    <span>{actions[group.key] || group.key}</span>
+                    <span aria-hidden className="font-normal tabular-nums">
+                      {group.items.length}
                     </span>
-                    <PullTitle text={pr.title} />
-                    <span className={sentence}>
-                      {statusText(pr.fact)} · {pr.updatedAt ? dateLabel(pr.updatedAt, board.at) : 'Date inconnue'}
-                    </span>
-                  </Button>
-                ))}
-              </section>
-            ))}
-          {requests}
+                  </h2>
+                  {group.items.map((pr) => (
+                    <Button
+                      variant="ghost"
+                      size="row"
+                      data-item
+                      data-pull={identity(pr)}
+                      data-target={pullKey('personal', pr)}
+                      key={identity(pr)}
+                      onClick={(event) => {
+                        if (selection !== identity(pr)) event.currentTarget.closest('main')?.scrollTo(0, 0);
+                        pick(identity(pr));
+                        setListOpen(false);
+                      }}
+                      aria-current={selected === pr ? 'true' : undefined}
+                      className="mb-0.5 block rounded-md px-3 py-2.5 hover:shadow-none aria-[current=true]:bg-surface-strong"
+                    >
+                      <span className={sentence}>
+                        {pr.repo} #{pr.number} {pr.forYou && '· Pour toi'}
+                      </span>
+                      <PullTitle text={pr.title} />
+                      <span className={sentence}>
+                        {statusText(pr.fact)} · {pr.updatedAt ? dateLabel(pr.updatedAt, board.at) : 'Date inconnue'}
+                      </span>
+                    </Button>
+                  ))}
+                </section>
+              ))}
+            {prs && rows.length === 0 && <p className="px-2 py-3">Aucune PR dans cette sélection.</p>}
+            {requests}
+          </div>
         </aside>
         {selected ? (
           <PersonalDetail

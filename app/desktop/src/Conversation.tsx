@@ -307,14 +307,26 @@ export function Conversation({
   // The answer is measured just before the page changes: a panel can grow above without a scroll.
   const follow = useRef(false);
   const sent = useRef(false);
+  const justSent = useRef(false);
   // The message at the top of the view, held in place when the oldest one leaves the page.
   const held = useRef<{ el: Element; top: number }>(undefined);
   useLayoutEffect(() => {
     const el = scroller();
-    if (el && follow.current && !before.length) el.scrollTop = el.scrollHeight;
-    else if (el && held.current?.el.isConnected)
+    if (el && follow.current && !before.length) {
+      // Avoid clipping the space title on entry when the last turn already fits above the composer.
+      const lastTurn = transcript.current?.lastElementChild;
+      const composerEl = el.querySelector<HTMLElement>('[data-part=composer]');
+      const composerHeight = composerEl ? composerEl.getBoundingClientRect().height : 120;
+      const alreadyVisible =
+        !justSent.current &&
+        el.scrollTop === 0 &&
+        (!lastTurn ||
+          lastTurn.getBoundingClientRect().bottom <= el.getBoundingClientRect().bottom - composerHeight - 8);
+      if (!alreadyVisible) el.scrollTop = el.scrollHeight;
+    } else if (el && held.current?.el.isConnected)
       el.scrollTop += held.current.el.getBoundingClientRect().top - held.current.top;
     follow.current = false;
+    justSent.current = false;
     held.current = undefined;
   }, [last?.seq, last?.state, before]);
   useEffect(
@@ -365,6 +377,7 @@ export function Conversation({
       const next = data.turns.at(-1);
       if (next?.seq !== last?.seq || next?.state !== last?.state) {
         const end = !!el && el.scrollHeight - el.scrollTop - el.clientHeight < 16;
+        justSent.current = sent.current;
         follow.current = page ? sent.current || end : main;
         sent.current = false;
         const view = el?.getBoundingClientRect().top ?? 0;
@@ -519,7 +532,8 @@ export function Conversation({
   const waiting = page?.turns.at(-1)?.state === 'pending';
   const ticket = take && !uncertain && !busy ? linearTicket(draft) : undefined;
   return (
-    <div className="mt-4">
+    <div className="mt-4 flex flex-1 flex-col">
+      <div>
       {error && (
         <StatusLabel as="p" tone="warning" role="alert">
           {error}{' '}
@@ -614,12 +628,13 @@ export function Conversation({
         </>
       )}
       {around(subject ? [] : (page?.index.map((item) => item.label) ?? []))}
+      </div>
       {page && (
         <>
           {page.more && (
             <Button
               variant="link"
-              className="px-0"
+              className="self-start px-0"
               aria-disabled={paging}
               onClick={() => {
                 if (!paging) setBefore((v) => [...v, page.turns[0].seq]);
@@ -628,7 +643,7 @@ export function Conversation({
               Messages précédents
             </Button>
           )}
-          <div data-part="transcript" ref={transcript} aria-live="polite">
+          <div data-part="transcript" ref={transcript} aria-live="polite" className="flex-1">
             {page.turns.map((t) => (
               <article key={t.operation} data-part="message" className="mt-4 mb-6">
                 <div className="rounded-md bg-secondary px-3 py-2">
@@ -662,7 +677,7 @@ export function Conversation({
             // Always in reach: it stays at the bottom of the window unless the window is too short for it.
             <div
               data-part="composer"
-              className={cn('bg-background py-3', main && 'bottom-0 z-10 [@media(min-height:30rem)]:sticky')}
+              className={cn('mt-auto bg-background py-3', main && 'bottom-0 z-10 [@media(min-height:30rem)]:sticky')}
             >
               {feedback && (
                 <StatusLabel as="p" tone="warning" role="alert">

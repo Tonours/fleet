@@ -1,5 +1,6 @@
 import { PullTitle, statusText } from './Titles';
-import { Markdown } from './Markdown';
+import { Markdown, Reply } from './Markdown';
+import { CircleCheck, CircleDashed, CircleX, Clock3, GitBranch, RefreshCw } from 'lucide-react';
 import { useState, useEffect, useLayoutEffect, useRef } from 'react';
 import { Button } from '#components/ui/button';
 import { CopyButton } from '#components/copy-button';
@@ -63,19 +64,23 @@ export type PersonalRead = [
 
 function Comments({ data, now }: { data: Discussion; now: string }) {
   return (
-    <>
+    <div className="divide-y divide-border">
       {data.items.map((row, i) => (
-        <article className="my-3" key={row.url ?? i}>
-          <strong>{row.author ?? 'Auteur inconnu'}</strong> ·{' '}
-          {row.at ? dateLabel(row.at, now) : 'Date inconnue'}
-          <p className="whitespace-pre-wrap">{row.text}</p>
-          {row.url?.startsWith('https://github.com/') && (
-            <CopyButton value={row.url} label="Copier le lien du commentaire" />
-          )}
+        <article className="py-3.5 first:pt-1" key={row.url ?? i}>
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
+            <span>
+              <strong className="text-foreground">{row.author ?? 'Auteur inconnu'}</strong> ·{' '}
+              {row.at ? dateLabel(row.at, now) : 'Date inconnue'}
+            </span>
+            {row.url?.startsWith('https://github.com/') && (
+              <CopyButton compact value={row.url} label="Copier le lien du commentaire" />
+            )}
+          </div>
+          <Reply body={row.text} />
         </article>
       ))}
-      {data.partial && <p>Commentaires ou extraits partiels</p>}
-    </>
+      {data.partial && <p className="pt-2">Commentaires ou extraits partiels</p>}
+    </div>
   );
 }
 
@@ -99,6 +104,62 @@ const checks: Record<string, string> = {
   NEUTRAL: 'Neutre',
   ERROR: 'Erreur',
 };
+
+const checkRank = (status: string) => {
+  switch (status) {
+    case 'FAILURE':
+    case 'ERROR':
+    case 'TIMED_OUT':
+      return 0;
+    case 'IN_PROGRESS':
+    case 'QUEUED':
+    case 'PENDING':
+      return 1;
+    case 'SUCCESS':
+      return 2;
+    case 'CANCELLED':
+    case 'NEUTRAL':
+      return 3;
+    case 'SKIPPED':
+      return 4;
+    default:
+      return 3;
+  }
+};
+
+function CheckIcon({ status }: { status: string }) {
+  switch (status) {
+    case 'FAILURE':
+    case 'ERROR':
+    case 'TIMED_OUT':
+      return <CircleX aria-hidden className="size-4 shrink-0 text-destructive" />;
+    case 'IN_PROGRESS':
+    case 'QUEUED':
+    case 'PENDING':
+      return <Clock3 aria-hidden className="size-4 shrink-0 text-warning" />;
+    case 'SUCCESS':
+      return <CircleCheck aria-hidden className="size-4 shrink-0 text-success" />;
+    default:
+      return <CircleDashed aria-hidden className="size-4 shrink-0 text-muted-foreground" />;
+  }
+}
+
+function CheckRow({ check }: { check: { name: string; status: string; url: string | null } }) {
+  return (
+    <div className="flex items-center justify-between gap-3 border-b border-border py-2 text-sm last:border-0">
+      <div className="flex min-w-0 items-center gap-2.5">
+        <CheckIcon status={check.status} />
+        <span className="min-w-0 wrap-anywhere text-foreground">{check.name}</span>
+      </div>
+      <div className="flex shrink-0 items-center gap-2">
+        <span className="text-xs text-muted-foreground">{checks[check.status] ?? check.status}</span>
+        {check.url?.startsWith('https://') && (
+          <CopyButton compact value={check.url} label={'Copier le lien de ' + check.name} />
+        )}
+      </div>
+    </div>
+  );
+}
 
 export function PersonalDetail({
   scope,
@@ -217,6 +278,36 @@ export function PersonalDetail({
   useEffect(() => {
     if (active && valid && !stale && !problem && !busy && !page) void load('detail');
   }, [active, valid, stale, problem, busy, page]);
+  const sortedChecks = detail
+    ? [...detail.checks.items].sort((a, b) => checkRank(a.status) - checkRank(b.status))
+    : [];
+  const activeChecks = sortedChecks.filter((c) => c.status !== 'SKIPPED');
+  const skippedChecks = sortedChecks.filter((c) => c.status === 'SKIPPED');
+  const inspectorChecks = (activeChecks.length ? activeChecks : sortedChecks).slice(0, 5);
+  const failedCount = sortedChecks.filter((c) => checkRank(c.status) === 0).length;
+  const runningCount = sortedChecks.filter((c) => checkRank(c.status) === 1).length;
+  const passedCount = sortedChecks.filter((c) => c.status === 'SUCCESS').length;
+  const ciCounts = [
+    failedCount > 0 && `${failedCount} en échec`,
+    runningCount > 0 && `${runningCount} en cours`,
+    passedCount > 0 && `${passedCount} réussi${passedCount > 1 ? 's' : ''}`,
+    skippedChecks.length > 0 && `${skippedChecks.length} ignoré${skippedChecks.length > 1 ? 's' : ''}`,
+  ]
+    .filter(Boolean)
+    .join(' · ');
+  const tabCount = (name: (typeof sections)[number]) => {
+    if (!detail) return '';
+    if (name === 'Commentaires') {
+      const n = detail.comments.items.length + detail.threads.length;
+      return n ? String(n) : '';
+    }
+    if (name === 'CI') {
+      const n = detail.checks.items.length;
+      return n ? (activeChecks.length ? `${passedCount}/${activeChecks.length}` : String(n)) : '';
+    }
+    if (name === 'Fichiers') return detail.changed ? String(detail.changed) : '';
+    return '';
+  };
   return (
     <div
       className="min-w-0 min-[64rem]:grid min-[64rem]:grid-cols-[minmax(0,1fr)_clamp(270px,21.5vw,418px)]"
@@ -228,20 +319,48 @@ export function PersonalDetail({
     >
       <section
         aria-label="Détail GitHub"
-        className="min-w-0 space-y-4 wrap-anywhere px-[clamp(1rem,3vw,4rem)] py-7"
+        className="min-w-0 space-y-4 wrap-anywhere px-[clamp(1rem,3vw,3.5rem)] py-6"
       >
-        <p className="text-muted-foreground">
-          {pr.repo} / #{pr.number}
-        </p>
+        <div className="flex min-h-8 flex-wrap items-center justify-between gap-2 text-[0.8125rem] text-muted-foreground">
+          <span>
+            {pr.repo} / #{pr.number}
+          </span>
+          {(detail || problem) && (
+            <Button
+              variant="ghost"
+              className="h-8 gap-1.5 px-2 text-xs"
+              disabled={busy || stale}
+              onClick={() => void load('detail')}
+            >
+              <RefreshCw aria-hidden className="size-3.5" />
+              {detail ? 'Actualiser le détail' : 'Lire sur GitHub'}
+            </Button>
+          )}
+        </div>
         <PullTitle text={pr.title} detail />
-        <p className="text-xs text-muted-foreground">Révision {pr.head ?? 'inconnue'}</p>
+        <div className="min-h-5 space-y-1 text-xs text-muted-foreground">
+          {detail && page?.at ? (
+            <p className="m-0 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
+              <GitBranch aria-hidden className="size-3.5 shrink-0" />
+              <span className="font-medium text-foreground">{detail.author}</span>
+              <code className="rounded bg-secondary px-1 py-0.5 text-[0.75rem] text-foreground">
+                {detail.branch} → {detail.baseBranch}
+              </code>
+              <span>· GitHub lu le {dateLabel(page.at, now)}</span>
+            </p>
+          ) : busy ? (
+            <p role="status" className="m-0 text-xs text-muted-foreground">
+              Lecture en cours…
+            </p>
+          ) : null}
+          <p className="m-0 font-mono text-xs text-muted-foreground">Révision {pr.head ?? 'inconnue'}</p>
+        </div>
         {!valid && <p>Lecture détaillée indisponible sans révision complète.</p>}
-        {(detail || problem) && (
-          <Button variant="outline" disabled={busy || stale} onClick={() => void load('detail')}>
-            {detail ? 'Actualiser le détail' : 'Lire sur GitHub'}
-          </Button>
+        {busy && detail && (
+          <p role="status" className="text-xs">
+            Lecture en cours…
+          </p>
         )}
-        {busy && <p role="status">Lecture en cours…</p>}
         {(problem || stale) && (
           <StatusLabel as="p" tone="warning">
             {problem ||
@@ -252,38 +371,41 @@ export function PersonalDetail({
                 : 'Aucune lecture disponible pour cette PR.')}
           </StatusLabel>
         )}
-        {detail && page?.at && (
-          <p>
-            {detail.author} · {detail.branch} → {detail.baseBranch} · GitHub lu le {dateLabel(page.at, now)}
-          </p>
-        )}
         {valid && (
           <div
             ref={tabs}
             role="group"
             aria-label="Sections GitHub"
-            className="flex flex-wrap gap-1 border-b border-border pb-2"
+            className="flex flex-wrap gap-x-5 gap-y-1 border-b border-border"
           >
-            {sections.map((name) => (
-              <Button
-                variant="ghost"
-                key={name}
-                aria-pressed={section === name}
-                className="aria-pressed:bg-accent aria-pressed:text-foreground"
-                onClick={() => select(name)}
-              >
-                {name}
-              </Button>
-            ))}
+            {sections.map((name) => {
+              const count = tabCount(name);
+              return (
+                <Button
+                  variant="ghost"
+                  key={name}
+                  aria-pressed={section === name}
+                  className="-mb-px rounded-none border-0 border-b-2 border-b-transparent px-0.5 pt-1.5 pb-2.5 text-sm font-normal text-muted-foreground hover:bg-transparent hover:text-foreground aria-pressed:border-b-foreground aria-pressed:font-semibold aria-pressed:text-foreground"
+                  onClick={() => select(name)}
+                >
+                  {name}
+                  {count && (
+                    <span aria-hidden className="ml-1 text-xs font-normal text-muted-foreground tabular-nums">
+                      {count}
+                    </span>
+                  )}
+                </Button>
+              );
+            })}
           </div>
         )}
         {detail && (
           <>
             {section === 'Description' && (
               <>
-                <h3>Description</h3>
+                <h3 className="sr-only">Description</h3>
                 {detail.body.trim() ? (
-                  <Markdown body={detail.body} className="max-w-[85ch]" />
+                  <Markdown body={detail.body} className="max-w-[78ch]" />
                 ) : (
                   <p>Aucune description.</p>
                 )}
@@ -291,7 +413,10 @@ export function PersonalDetail({
             )}
             {section === 'CI' && (
               <>
-                <h3>Contrôles GitHub</h3>
+                <div className="flex flex-wrap items-baseline justify-between gap-2">
+                  <h3>Contrôles GitHub</h3>
+                  {ciCounts && <span className="text-xs text-muted-foreground tabular-nums">{ciCounts}</span>}
+                </div>
                 {detail.checks.partial ? (
                   <StatusLabel as="p" tone="warning">
                     Contrôles partiels · {detail.checks.items.length} lus sur un maximum de 50
@@ -303,14 +428,33 @@ export function PersonalDetail({
                       : 'Bilan inconnu'}
                   </p>
                 )}
-                {detail.checks.items.map((check, i) => (
-                  <div key={i}>
-                    {check.name} · {checks[check.status] ?? check.status}{' '}
-                    {check.url?.startsWith('https://') && (
-                      <CopyButton value={check.url} label={'Copier le lien de ' + check.name} />
+                {activeChecks.length > 0 ? (
+                  <>
+                    <div>
+                      {activeChecks.map((check, i) => (
+                        <CheckRow key={check.name + ':' + i} check={check} />
+                      ))}
+                    </div>
+                    {skippedChecks.length > 0 && (
+                      <Disclosure
+                        className="border-t border-b-0 pt-1"
+                        summary={`${skippedChecks.length} contrôle${skippedChecks.length > 1 ? 's' : ''} ignoré${skippedChecks.length > 1 ? 's' : ''}`}
+                      >
+                        <div>
+                          {skippedChecks.map((check, i) => (
+                            <CheckRow key={check.name + ':s:' + i} check={check} />
+                          ))}
+                        </div>
+                      </Disclosure>
                     )}
+                  </>
+                ) : (
+                  <div>
+                    {sortedChecks.map((check, i) => (
+                      <CheckRow key={check.name + ':' + i} check={check} />
+                    ))}
                   </div>
-                ))}
+                )}
               </>
             )}
             {section === 'Commentaires' && (
@@ -320,7 +464,7 @@ export function PersonalDetail({
                   <p>Les 20 derniers commentaires au maximum, 750 caractères par commentaire.</p>
                 )}
                 <Comments data={detail.comments} now={now} />
-                <h3>Fils de review · {detail.threads.length}</h3>
+                <h3 className="pt-2">Fils de review · {detail.threads.length}</h3>
                 {detail.partial && (
                   <p>
                     Lecture partielle · 20 premiers fils, 5 commentaires par fil et 750 caractères par
@@ -328,8 +472,8 @@ export function PersonalDetail({
                   </p>
                 )}
                 {detail.threads.map((thread, i) => (
-                  <div key={i}>
-                    <p>
+                  <div key={i} className="rounded-md border border-border p-3.5">
+                    <p className="m-0 font-mono text-xs text-muted-foreground">
                       {thread.path}
                       {thread.line != null
                         ? ' · ' + thread.line
@@ -392,7 +536,9 @@ export function PersonalDetail({
                     summary={file.path + ' · ' + (fileLabels[file.status] ?? file.status)}
                   >
                     {file.patch ? (
-                      <pre className="overflow-auto whitespace-pre-wrap">{file.patch}</pre>
+                      <pre className="overflow-auto rounded bg-secondary p-3 font-mono text-xs whitespace-pre-wrap">
+                        {file.patch}
+                      </pre>
                     ) : (
                       <p>Extrait indisponible</p>
                     )}
@@ -414,35 +560,58 @@ export function PersonalDetail({
       </section>
       <aside
         aria-label="État de la PR"
-        className="space-y-4 border-border px-6 py-7 min-[64rem]:border-l min-[64rem]:sticky min-[64rem]:top-0 min-[64rem]:max-h-[calc(100dvh-6.5rem)] min-[64rem]:overflow-y-auto overscroll-contain wrap-anywhere"
+        className="space-y-5 border-border px-6 py-6 min-[64rem]:sticky min-[64rem]:top-0 min-[64rem]:max-h-[calc(100dvh-6.125rem)] min-[64rem]:overflow-y-auto min-[64rem]:border-l overscroll-contain wrap-anywhere"
       >
-        <h2>État de la PR</h2>
-        <p>{statusText(pr.fact)}</p>
-        <h3>CI GitHub</h3>
-        <p>
-          {detail?.checks.partial
-            ? 'Lecture partielle'
-            : detail?.checks.summary
-              ? (checks[detail.checks.summary] ?? detail.checks.summary)
-              : 'Bilan inconnu'}
-        </p>
-        {detail?.checks.items.slice(0, 5).map((check, i) => (
-          <p key={i}>
-            {check.name} · {checks[check.status] ?? check.status}
+        <div>
+          <h2 className="m-0 text-xs font-semibold text-muted-foreground">État de la PR</h2>
+          <p className="mt-1.5 text-base font-semibold text-foreground">{statusText(pr.fact)}</p>
+        </div>
+        <div className="border-t border-border pt-4">
+          <div className="flex items-baseline justify-between gap-2">
+            <h3 className="text-sm font-semibold text-foreground">CI GitHub</h3>
+            {ciCounts && <span className="text-xs text-muted-foreground tabular-nums">{ciCounts}</span>}
+          </div>
+          <p className="mt-1 text-xs text-muted-foreground">
+            {detail?.checks.partial
+              ? 'Lecture partielle'
+              : detail?.checks.summary
+                ? (checks[detail.checks.summary] ?? detail.checks.summary)
+                : 'Bilan inconnu'}
           </p>
-        ))}
-        {detail && detail.checks.items.length > 5 && (
-          <Button variant="link" onClick={() => select('CI')}>
-            Tous les contrôles lus
-          </Button>
-        )}
+          {inspectorChecks.length > 0 && (
+            <ul className="mt-3 space-y-2 text-[0.8125rem]">
+              {inspectorChecks.map((check, i) => (
+                <li key={check.name + ':' + i} className="flex items-start gap-2 text-foreground">
+                  <span className="mt-0.5">
+                    <CheckIcon status={check.status} />
+                  </span>
+                  <span className="min-w-0 flex-1 wrap-anywhere">
+                    {check.name}
+                    <span className="ml-1.5 text-xs text-muted-foreground">
+                      · {checks[check.status] ?? check.status}
+                    </span>
+                  </span>
+                </li>
+              ))}
+            </ul>
+          )}
+          {detail && detail.checks.items.length > 5 && (
+            <Button variant="link" className="mt-2 px-0 text-xs" onClick={() => select('CI')}>
+              Tous les contrôles lus
+            </Button>
+          )}
+        </div>
         {inspect && (
-          <>
-            <h3>Vérifications Fleet</h3>
-            <Button variant="outline" onClick={() => inspect({ repo: pr.repo, number: pr.number })}>
+          <div className="border-t border-border pt-4">
+            <h3 className="text-sm font-semibold text-foreground">Vérifications Fleet</h3>
+            <Button
+              variant="outline"
+              className="mt-2.5"
+              onClick={() => inspect({ repo: pr.repo, number: pr.number })}
+            >
               Voir le résultat
             </Button>
-          </>
+          </div>
         )}
       </aside>
     </div>

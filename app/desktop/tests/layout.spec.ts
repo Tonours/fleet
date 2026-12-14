@@ -344,3 +344,234 @@ test('Fleet formats replies while keeping the original request literal', { tag: 
   await expect(message.getByRole('separator')).toHaveCount(1);
   await expect(message.locator('img,iframe,a,script')).toHaveCount(0);
 });
+
+test(
+  'Desktop keeps a constant bottom status bar across all 5 spaces and hides focus ring on pointer clicks',
+  { tag: '@flow' },
+  async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await open(page, personal, true, true);
+    for (const key of ['1', '2', '3', 'p', '4']) {
+      await page.locator(`nav [aria-keyshortcuts="${key}" i]`).click();
+      const state = await page.evaluate(() => {
+        const status = document.querySelector('[data-part=status]')!;
+        const main = document.querySelector('main')!;
+        return {
+          order: getComputedStyle(status).order,
+          belowMain: status.getBoundingClientRect().top >= main.getBoundingClientRect().bottom - 1,
+          pointerFocus: main.hasAttribute('data-pointer-focus'),
+          outlineStyle: getComputedStyle(main).outlineStyle,
+        };
+      });
+      expect(state, key).toEqual({
+        order: '1',
+        belowMain: true,
+        pointerFocus: true,
+        outlineStyle: 'none',
+      });
+    }
+    await page.keyboard.press('3');
+    const kb = await page.evaluate(() => {
+      const main = document.querySelector('main')!;
+      return {
+        pointerFocus: main.hasAttribute('data-pointer-focus'),
+        outlineStyle: getComputedStyle(main).outlineStyle,
+      };
+    });
+    expect(kb).toEqual({ pointerFocus: false, outlineStyle: 'solid' });
+  },
+);
+
+test(
+  'PR detail renders Markdown comments, prioritizes CI, folds skipped checks, and avoids letter-breaking tables',
+  { tag: '@flow' },
+  async ({ page }) => {
+    await page.setViewportSize({ width: 1512, height: 949 });
+    const rig = await open(page, personal, true);
+    const request = rig.holdRequest('personal');
+    await page.keyboard.press('p');
+    await expect.poll(request.calls).toBe(1);
+    const reply = personalPage({ head: 'a'.repeat(40) }, Date.now());
+    if (!('detail' in reply)) throw new Error('Missing PR fixture');
+    reply.detail.body = 'Texte normal.\n\n| Fichier | État |\n| --- | --- |\n| `very_long_component_file.test.ts` | OK |';
+    reply.detail.comments = {
+      partial: false,
+      items: [
+        {
+          author: 'lea',
+          at: '2026-04-01T09:00:00Z',
+          text: '**Point important** : vérifier `api.ts`.\n\n![ext](https://example.org/x)',
+        },
+      ],
+    };
+    reply.detail.checks = {
+      partial: false,
+      summary: null,
+      items: [
+        { name: 'Skip A', status: 'SKIPPED' },
+        { name: 'Skip B', status: 'SKIPPED' },
+        { name: 'Lint', status: 'SUCCESS' },
+        { name: 'Unit tests', status: 'FAILURE' },
+      ],
+    };
+    request.release(reply);
+    const panel = page.getByRole('region', { name: 'Détail GitHub' });
+    await expect(panel.getByRole('cell', { name: 'very_long_component_file.test.ts' })).toBeVisible();
+    const inks = await page.evaluate(() => {
+      const fg = getComputedStyle(document.body).color;
+      const h2 = document.querySelector('[aria-label="Détail GitHub"] h2')!;
+      const p = [...document.querySelectorAll('[aria-label="Détail GitHub"] p')].find(
+        (el) => el.textContent?.includes('Texte normal.'),
+      )!;
+      const td = document.querySelector('[aria-label="Détail GitHub"] td')!;
+      return {
+        h2Fg: getComputedStyle(h2).color === fg,
+        pFg: getComputedStyle(p).color === fg,
+        tdWrap: getComputedStyle(td).overflowWrap,
+      };
+    });
+    expect(inks).toEqual({ h2Fg: true, pFg: true, tdWrap: 'break-word' });
+
+    await panel.getByRole('button', { name: 'Commentaires', exact: true }).click();
+    await expect(panel.locator('strong', { hasText: 'Point important' })).toBeVisible();
+    await expect(panel.locator('code', { hasText: 'api.ts' })).toBeVisible();
+    await expect(panel.locator('img')).toHaveCount(0);
+
+    await panel.getByRole('button', { name: 'CI', exact: true }).click();
+    const unitY = (await panel.getByText('Unit tests').boundingBox())!.y;
+    const lintY = (await panel.getByText('Lint').boundingBox())!.y;
+    expect(unitY).toBeLessThan(lintY);
+    await expect(panel.getByText('Skip A')).toBeHidden();
+    await panel.getByText('2 contrôles ignorés').click();
+    await expect(panel.getByText('Skip A')).toBeVisible();
+  },
+);
+
+test(
+  'Flotte and Reviews filter cleanly at scale and Flotte keeps dividers between single-member missions',
+  { tag: '@flow' },
+  async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await open(
+      page,
+      (b) => {
+        const m = b.desktop.missions[0];
+        b.desktop.missions = Array.from({ length: 10 }, (_, i) => ({
+          ...m,
+          id: 'thread:m' + i,
+          name: i === 0 ? 'MCP' : 'prd-' + i + '-task',
+          members: [
+            {
+              ...m.members[0],
+              id: 'm' + i,
+              project: i === 0 ? 'MCP' : 'Portail',
+              slug: i === 0 ? 'MCP' : 'prd-' + i + '-task',
+              state: i === 1 ? 'failed' : 'running',
+              pane: null,
+            },
+          ],
+        }));
+        b.prs!.requests = Array.from({ length: 8 }, (_, i) => ({
+          repo: 'atelier/app',
+          number: 100 + i,
+          title: 'PR collegue ' + i,
+        }));
+        b.desktop.history.items = [
+          {
+            ...b.desktop.history.items[0],
+            id: 'h-fail',
+            repo: 'atelier/app',
+            number: 100,
+            state: 'failed',
+            delivery: 'unavailable',
+          },
+        ];
+      },
+      true,
+      true,
+    );
+    await page.keyboard.press('3');
+    const fleetSection = page.getByRole('region', { name: 'Flotte' });
+    const firstBorder = await fleetSection.locator('details').first().evaluate((el) => getComputedStyle(el).borderBottomWidth);
+    expect(firstBorder).toBe('1px');
+    await fleetSection.getByRole('button', { name: /À vérifier/ }).click();
+    await expect(fleetSection.locator('[data-mission]')).toHaveCount(1);
+    await fleetSection.getByRole('button', { name: /Toutes/ }).click();
+    await fleetSection.getByRole('searchbox', { name: 'Filtrer la flotte' }).fill('prd-7');
+    await expect(fleetSection.locator('[data-mission]')).toHaveCount(1);
+
+    await page.locator('nav [aria-keyshortcuts="4"]').click();
+    const reviewsSection = page.getByRole('region', { name: 'Reviews' });
+    await reviewsSection.getByRole('button', { name: /À vérifier/ }).click();
+    await expect(reviewsSection.locator('summary')).toHaveCount(1);
+    await reviewsSection.getByRole('button', { name: /Toutes/ }).click();
+    await reviewsSection.getByRole('searchbox', { name: 'Filtrer les reviews' }).fill('collegue 5');
+    await expect(reviewsSection.locator('summary')).toHaveCount(1);
+  },
+);
+
+test(
+  'MissionDirectory omits identical project subtitles, Feed avoids duplicate Session lines, and Avec Fleet keeps its title on 900x720',
+  { tag: '@flow' },
+  async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const { chat } = await open(
+      page,
+      (b) => {
+        const m = b.desktop.missions[0];
+        b.desktop.missions = Array.from({ length: 8 }, (_, i) => ({
+          ...m,
+          id: 'thread:d' + i,
+          name: i === 0 ? 'MCP' : 'mission-' + i,
+          members: [
+            {
+              ...m.members[0],
+              id: 'd' + i,
+              project: i === 0 ? 'MCP' : 'AutreProjet',
+              slug: i === 0 ? 'MCP' : 'mission-' + i,
+              pane: null,
+            },
+          ],
+        }));
+        b.desktop.feed.events = [
+          {
+            seq: 99,
+            at: b.at,
+            kind: 'session',
+            mission: null,
+            thread: null,
+            root: null,
+            slug: null,
+            project: null,
+            subject: '',
+            text: '',
+            incomplete: false,
+          },
+        ];
+      },
+      true,
+      true,
+    );
+    const sessionRow = page.locator('[data-seq="99"] summary');
+    await expect(sessionRow).toBeVisible();
+    expect((await sessionRow.textContent())!.match(/Session/g)?.length).toBe(1);
+
+    chat.handle({
+      message: {
+        conversation: 'global',
+        epoch: 'test',
+        operation: 'short-1',
+        previous: 0,
+        message: 'Bonjour',
+      },
+    });
+    await page.keyboard.press('2');
+    const mcpButton = page.locator('[data-part=missions] button[data-item]').first();
+    await expect(mcpButton).toHaveText('MCP');
+
+    await page.setViewportSize({ width: 900, height: 720 });
+    await page.keyboard.press('1');
+    await page.keyboard.press('2');
+    await expect(page.getByRole('heading', { level: 1, name: 'Avec Fleet' })).toBeInViewport();
+  },
+);

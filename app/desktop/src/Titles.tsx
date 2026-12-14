@@ -57,7 +57,11 @@ export function pullHeading(text: string) {
 
 export function PullTitle({ text, detail = false }: { text: string; detail?: boolean }) {
   const { subject, context } = pullHeading(text);
-  const heading = detail ? <h2 className="text-2xl font-semibold">{subject}</h2> : <strong>{subject}</strong>;
+  const heading = detail ? (
+    <h2 className="m-0 text-2xl leading-tight font-semibold tracking-tight text-foreground">{subject}</h2>
+  ) : (
+    <strong>{subject}</strong>
+  );
   if (!context) return heading;
   const Wrapper = detail ? 'div' : 'span';
   return (

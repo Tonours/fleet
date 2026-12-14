@@ -4,7 +4,7 @@ import { StatusLabel } from '#components/status-label';
 import { Button } from '#components/ui/button';
 
 /** Copy a text. It says so only once the system has taken it, and shows the text when it refuses. */
-export function CopyButton({ value, label }: { value: string; label: string }) {
+export function CopyButton({ value, label, compact = false }: { value: string; label: string; compact?: boolean }) {
   const [result, report] = useState<{ value: string; ok: boolean }>();
   // A refresh can bring another text under the same button.
   const state = result?.value === value ? result.ok : undefined;
@@ -23,9 +23,15 @@ export function CopyButton({ value, label }: { value: string; label: string }) {
   }
   return (
     <span data-part="copy" className="inline-flex max-w-full flex-wrap items-center gap-x-2 gap-y-1">
-      <Button variant="outline" onClick={() => void copy()}>
+      <Button
+        variant={compact ? 'ghost' : 'outline'}
+        size={compact ? 'icon' : 'default'}
+        aria-label={compact ? label : undefined}
+        title={compact ? label : undefined}
+        onClick={() => void copy()}
+      >
         {state ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
-        {label}
+        {!compact && label}
       </Button>
       <span aria-live="polite" className="min-w-0 text-xs">
         {state === true && 'Copié'}

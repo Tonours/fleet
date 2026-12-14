@@ -3,6 +3,7 @@ import { missionTitle } from './Titles';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ArrowLeft, Send, PanelLeft, Clock3 } from 'lucide-react';
 import { Button, firstClick } from '#components/ui/button';
+import { Kbd } from '#components/ui/kbd';
 import { waitingFor, kinds } from './activity';
 import { dateLabel } from './board';
 import type { Mission, Member, Scope } from './desktop';
@@ -415,7 +416,7 @@ export function AgentDialogue({ scope, contact, active, offsets, agents, back, w
         onScroll={(e) => {
           if (active && !collapsed) agents.top = e.currentTarget.scrollTop;
         }}
-        className="max-h-[30dvh] overflow-y-auto border-border bg-surface-subtle p-5 min-[64rem]:max-h-[calc(100dvh-6.5rem)] min-[64rem]:border-r"
+        className="max-h-[30dvh] overflow-y-auto border-border bg-surface-subtle p-5 min-[64rem]:max-h-[calc(100dvh-6.125rem)] min-[64rem]:border-r"
       >
         <Button variant="ghost" onClick={back}>
           <ArrowLeft className="size-4" />
@@ -447,7 +448,7 @@ export function AgentDialogue({ scope, contact, active, offsets, agents, back, w
       </aside>
       <section
         aria-label={'Fil privé de ' + name}
-        className="flex min-w-0 flex-col px-[clamp(1rem,3vw,4rem)] py-6"
+        className="flex min-w-0 flex-col px-[clamp(1rem,3vw,3.5rem)] py-6 min-[64rem]:h-[calc(100dvh-6.125rem)]"
       >
         <div className="flex items-center gap-2">
           <Button
@@ -464,12 +465,12 @@ export function AgentDialogue({ scope, contact, active, offsets, agents, back, w
           </Button>
           <p>{missionTitle(contact.mission)} · Fil privé</p>
         </div>
-        <h2 className="my-3 text-2xl">{missionTitle(name)}</h2>
+        <h2 className="m-0 my-3 text-2xl font-semibold tracking-tight text-foreground">{missionTitle(name)}</h2>
         {worker?.note && <p className="mb-4">{worker.note}</p>}
         <div
           ref={list}
           onScroll={rememberPosition}
-          className="min-h-36 flex-1 overflow-y-auto max-h-[50dvh]"
+          className="min-h-36 flex-1 overflow-y-auto"
           tabIndex={0}
         >
           {more && (
@@ -510,80 +511,92 @@ export function AgentDialogue({ scope, contact, active, offsets, agents, back, w
         {board.paused && <p>Fleet en pause.</p>}
         {unsaved && <p role="status">Brouillon en mémoire uniquement.</p>}
         {pending && <p>{missing ? 'Aucun reçu pour le moment.' : 'Envoi à vérifier.'}</p>}
-        <textarea
-          ref={input}
-          aria-label={'Message direct à ' + name}
-          placeholder={'Question ou consigne pour ' + name + '…'}
-          className="mb-3 mt-auto w-full rounded-md border border-input bg-background p-3 placeholder:text-muted-foreground placeholder:opacity-100"
-          rows={3}
-          value={text}
-          readOnly={!!pending || live === false || !mission || !board.desktop.agentSend}
-          aria-keyshortcuts="Control+Enter Meta+Enter"
-          onKeyDown={(e) => {
-            if (
-              e.key === 'Enter' &&
-              (e.ctrlKey || e.metaKey) &&
-              !e.nativeEvent.isComposing &&
-              !pending &&
-              !unsaved
-            ) {
-              e.preventDefault();
-              void send(false);
-            }
-          }}
-          onChange={(e) => edit(e.target.value)}
-        />
-        {!board.desktop.agentSend ? (
-          <p>Envoi indisponible · Lecture seule.</p>
-        ) : pending ? (
-          <>
-            <Button variant="default" disabled={busy || disabled} onClick={firstClick(() => void send(true))}>
-              Vérifier le reçu
-            </Button>
-            {missing && (!text || live === false || !worker) && (
+        <div className="mt-3 rounded-lg border border-input bg-background px-3 pt-2.5 pb-2 has-[textarea:focus-visible]:outline-2 has-[textarea:focus-visible]:outline-offset-1 has-[textarea:focus-visible]:outline-ring">
+          <textarea
+            ref={input}
+            aria-label={'Message direct à ' + name}
+            placeholder={'Question ou consigne pour ' + name + '…'}
+            className="block max-h-[30vh] min-h-14 w-full resize-y border-0 bg-transparent p-0 outline-none placeholder:text-muted-foreground placeholder:opacity-100"
+            rows={2}
+            value={text}
+            readOnly={!!pending || live === false || !mission || !board.desktop.agentSend}
+            aria-keyshortcuts="Control+Enter Meta+Enter"
+            onKeyDown={(e) => {
+              if (
+                e.key === 'Enter' &&
+                (e.ctrlKey || e.metaKey) &&
+                !e.nativeEvent.isComposing &&
+                !pending &&
+                !unsaved
+              ) {
+                e.preventDefault();
+                void send(false);
+              }
+            }}
+            onChange={(e) => edit(e.target.value)}
+          />
+          <div className="mt-1.5 flex flex-wrap items-center justify-end gap-2">
+            {!board.desktop.agentSend ? (
+              <p className="m-0 mr-auto text-xs">Envoi indisponible · Lecture seule.</p>
+            ) : pending ? (
+              <div className="flex w-full flex-wrap items-center gap-2">
+                <Button variant="default" disabled={busy || disabled} onClick={firstClick(() => void send(true))}>
+                  Vérifier le reçu
+                </Button>
+                {missing && (!text || live === false || !worker) && (
+                  <>
+                    <p className="m-0 text-xs">
+                      {!text ? 'Le brouillon a été effacé.' : 'Le destinataire est indisponible.'} Un envoi en
+                      cours peut encore arriver.
+                    </p>
+                    <Button
+                      variant="ghost"
+                      onClick={() => {
+                        try {
+                          forget(pending);
+                        } catch {
+                          warn('Reçu local indisponible.');
+                        }
+                      }}
+                    >
+                      Quitter la vérification
+                    </Button>
+                  </>
+                )}
+                {missing && text && (
+                  <Button
+                    variant="ghost"
+                    disabled={locked || !text.trim()}
+                    onClick={firstClick(() => void send(false))}
+                  >
+                    Réessayer le même envoi
+                  </Button>
+                )}
+              </div>
+            ) : (
               <>
-                <p>
-                  {!text ? 'Le brouillon a été effacé.' : 'Le destinataire est indisponible.'} Un envoi en
-                  cours peut encore arriver.
-                </p>
+                <span className="mr-auto text-xs text-muted-foreground">
+                  {missionTitle(contact.mission)} · {missionTitle(name)}
+                </span>
+                <Kbd aria-hidden>Ctrl/⌘ Entrée</Kbd>
                 <Button
-                  variant="ghost"
-                  onClick={() => {
-                    try {
-                      forget(pending);
-                    } catch {
-                      warn('Reçu local indisponible.');
-                    }
-                  }}
+                  variant="default"
+                  disabled={locked || !text.trim() || unsaved}
+                  onClick={firstClick(() => void send(false))}
                 >
-                  Quitter la vérification
+                  <Send className="size-4" />
+                  Envoyer à {name}
                 </Button>
               </>
             )}
-            {missing && text && (
-              <Button
-                variant="ghost"
-                disabled={locked || !text.trim()}
-                onClick={firstClick(() => void send(false))}
-              >
-                Réessayer le même envoi
-              </Button>
-            )}
-          </>
-        ) : (
-          <Button
-            variant="default"
-            disabled={locked || !text.trim() || unsaved}
-            onClick={firstClick(() => void send(false))}
-          >
-            <Send className="size-4" />
-            Envoyer à {name}
-          </Button>
-        )}
+          </div>
+        </div>
       </section>
       <aside aria-label="Mission de l’agent" className="border-border px-6 py-7 min-[64rem]:border-l">
-        <p>Mission</p>
-        <h2 className="mt-2 text-xl">{missionTitle(mission?.name ?? contact.mission)}</h2>
+        <p className="m-0 text-xs font-semibold text-muted-foreground">Mission</p>
+        <h2 className="m-0 mt-1.5 text-lg font-semibold tracking-tight text-foreground">
+          {missionTitle(mission?.name ?? contact.mission)}
+        </h2>
         {worker?.work?.dependencies.map((dep) => (
           <div key={dep.kind + dep.target} className="mt-5">
             <h3>{mission && waitingFor(mission, dep)}</h3>

@@ -117,7 +117,7 @@ export function MissionDesk({
         }}
         hidden={hidden}
         aria-label="Missions en cours"
-        className="max-h-[42dvh] shrink-0 overflow-y-auto border-border bg-surface-subtle min-[64rem]:max-h-[min(60dvh,38rem)] px-5 py-7 min-[64rem]:w-[clamp(23rem,39vw,48rem)] min-[64rem]:border-r"
+        className="max-h-[42dvh] shrink-0 overflow-y-auto border-border bg-surface-subtle min-[64rem]:max-h-[min(70dvh,46rem)] px-5 py-7 min-[64rem]:w-[clamp(23rem,39vw,48rem)] min-[64rem]:border-r"
       >
         <h1 className="mx-3 text-2xl">
           Missions en cours <span className="font-normal text-muted-foreground">{rows.length}</span>

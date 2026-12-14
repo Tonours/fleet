@@ -6,8 +6,8 @@
     "windows": [
       {
         "title": "Fleet",
-        "width": 900,
-        "height": 720,
+        "width": 1280,
+        "height": 820,
         "minWidth": 350,
         "minHeight": 420,
         "zoomHotkeysEnabled": true

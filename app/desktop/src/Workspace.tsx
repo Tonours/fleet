@@ -1,5 +1,5 @@
 import { missionTitle, questionLabel, statusText } from './Titles';
-import { GitPullRequest, Inbox, ListChecks, MessageCircle, Search, UsersRound } from 'lucide-react';
+import { CircleHelp, GitPullRequest, Inbox, ListChecks, MessageCircle, Search, UsersRound } from 'lucide-react';
 import { Fragment, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import { StatusLabel } from '#components/status-label';
@@ -234,6 +234,7 @@ export function Workspace(props: Props) {
 
   useLayoutEffect(() => {
     function key(e: KeyboardEvent) {
+      main.current?.removeAttribute('data-pointer-focus');
       if (e.isComposing || e.defaultPrevented || e.altKey || !(e.target instanceof HTMLElement)) return;
       if (behindModal(e)) return;
       if (e.target.closest('input:not([type=radio],[type=checkbox]), textarea, select, [contenteditable=true]')) return;
@@ -359,7 +360,9 @@ export function Workspace(props: Props) {
                       aria-current={space === id ? 'page' : undefined}
                       aria-keyshortcuts={key}
                       aria-describedby={id === 'feed' && waiting ? 'waiting' : undefined}
-                      onClick={() => {
+                      onClick={(e) => {
+                        if (e.detail > 0) main.current?.setAttribute('data-pointer-focus', '');
+                        else main.current?.removeAttribute('data-pointer-focus');
                         go(id);
                         setOrigin(undefined);
                       }}
@@ -405,7 +408,7 @@ export function Workspace(props: Props) {
               aria-keyshortcuts="?"
               onClick={() => setDialog('help')}
             >
-              ?
+              <CircleHelp className="size-4" />
             </Button>
           </>,
           nav,

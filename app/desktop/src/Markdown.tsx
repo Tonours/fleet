@@ -75,12 +75,12 @@ function content(tokens: Token[] = []): ReactNode {
       }
       case 'table':
         return (
-          <div key={i} className="my-3 max-w-full overflow-x-auto">
-            <table className="w-full text-left text-sm">
+          <div key={i} className="my-3 max-w-full overflow-x-auto wrap-break-word">
+            <table className="w-full border-collapse text-left text-sm">
               <thead>
                 <tr>
                   {token.header.map((cell: Tokens.TableCell, j: number) => (
-                    <th scope="col" key={j} className="min-w-32 border-b p-2 font-semibold">
+                    <th scope="col" key={j} className="border-b px-3 py-2 font-semibold text-foreground">
                       {content(cell.tokens)}
                     </th>
                   ))}
@@ -90,7 +90,7 @@ function content(tokens: Token[] = []): ReactNode {
                 {token.rows.map((row: Tokens.TableCell[], j: number) => (
                   <tr key={j}>
                     {row.map((cell, k) => (
-                      <td key={k} className="border-b p-2 align-top">
+                      <td key={k} className="border-b px-3 py-2 align-top text-foreground">
                         {content(cell.tokens)}
                       </td>
                     ))}
@@ -106,19 +106,17 @@ function content(tokens: Token[] = []): ReactNode {
   });
 }
 
-export const Markdown = memo(function Markdown({ body, className }: { body: string; className: string }) {
+const prose =
+  'min-w-0 space-y-3 text-sm/6 text-foreground [&_p]:m-0 [&_p]:text-sm/6 [&_p]:text-foreground [&_p+p]:mt-3 [&_p+pre]:mt-3 [&_code]:text-[0.875em] [&_h4]:text-foreground [&_h4:first-child]:mt-0';
+
+export const Markdown = memo(function Markdown({ body, className }: { body: string; className?: string }) {
   try {
-    return <div className={className}>{content(marked.lexer(body))}</div>;
+    return <div className={prose + (className ? ' ' + className : '')}>{content(marked.lexer(body))}</div>;
   } catch {
-    return <p className="whitespace-pre-wrap">{body}</p>;
+    return <p className="whitespace-pre-wrap text-sm/6 text-foreground">{body}</p>;
   }
 });
 
 export function Reply({ body }: { body: string }) {
-  return (
-    <Markdown
-      body={body}
-      className="mt-1 min-w-0 space-y-3 text-sm/6 wrap-anywhere text-foreground [&_p]:m-0 [&_p]:text-sm/6 [&_p]:text-foreground [&_p+p]:mt-3 [&_p+pre]:mt-3 [&_code]:text-[0.875em] [&_h4:first-child]:mt-0"
-    />
-  );
+  return <Markdown body={body} className="mt-1 wrap-anywhere" />;
 }

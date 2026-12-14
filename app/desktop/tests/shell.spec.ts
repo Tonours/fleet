@@ -215,9 +215,9 @@ test('G4 · the column shows its focus to the keyboard only', { tag: '@flow' }, 
   expect(await outline()).toMatchObject({ visible: false, style: 'none' });
 });
 
-test('the status line shares both edges of the column', { tag: '@flow' }, async ({ page }) => {
+test('the status line shares both edges of the column on compact screens and anchors at the bottom on desktop', { tag: '@flow' }, async ({ page }) => {
   await open(page);
-  for (const width of [360, 900, 1440]) {
+  for (const width of [360, 900]) {
     await page.setViewportSize({ width, height: 720 });
     const gaps = await page.evaluate(() => {
       const box = (q: string) => document.querySelector(q)!.getBoundingClientRect();
@@ -228,6 +228,17 @@ test('the status line shares both edges of the column', { tag: '@flow' }, async 
     });
     for (const gap of gaps) expect(Math.abs(gap), width + ' px').toBeLessThanOrEqual(1);
   }
+  await page.setViewportSize({ width: 1440, height: 720 });
+  const bar = await page.evaluate(() => {
+    const status = document.querySelector('[data-part=status]')!;
+    const main = document.querySelector('main')!;
+    return {
+      order: getComputedStyle(status).order,
+      belowMain: status.getBoundingClientRect().top >= main.getBoundingClientRect().bottom - 1,
+      fullWidth: Math.abs(status.getBoundingClientRect().width - window.innerWidth) <= 1,
+    };
+  });
+  expect(bar).toEqual({ order: '1', belowMain: true, fullWidth: true });
 });
 
 test('an empty screen says what happens and what to do next', { tag: '@flow' }, async ({ page }) => {

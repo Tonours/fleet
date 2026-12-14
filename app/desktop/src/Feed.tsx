@@ -210,10 +210,13 @@ function News({
   );
   const mission = board.desktop.missions.find((m) => m.id === id);
   const title = mission?.name || row.slug || row.project || kinds[row.kind] || 'Activité';
-  const subject =
+  const displayTitle = missionTitle(title);
+  const rawSubject =
     row.kind === 'session' || row.kind === 'ci'
       ? kinds[row.kind]
       : eventText(row) || kinds[row.kind] || row.kind;
+  const subject =
+    rawSubject.trim().toLowerCase() === displayTitle.trim().toLowerCase() ? '' : rawSubject;
   return (
     <article data-anchor data-seq={row.seq}>
       <Disclosure
@@ -222,16 +225,20 @@ function News({
         summary={
           <>
             <span className="flex flex-wrap items-baseline justify-between gap-x-5 gap-y-1">
-              <strong>{missionTitle(title)}</strong>
+              <strong>{displayTitle}</strong>
               <span className="flex items-baseline gap-3 text-xs/4 tabular-nums">
                 {entries.length > 1 && <small>{entries.length} événements</small>}
                 <time dateTime={row.at}>{dateLabel(row.at, board.at)}</time>
               </span>
             </span>
-            <span className={sentence}>
-              {subject}
-              {incomplete && <small> · Contexte de mission incomplet</small>}
-            </span>
+            {(subject || incomplete) && (
+              <span className={sentence}>
+                {subject}
+                {incomplete && (
+                  <small>{subject ? ' · ' : ''}Contexte de mission incomplet</small>
+                )}
+              </span>
+            )}
           </>
         }
       >

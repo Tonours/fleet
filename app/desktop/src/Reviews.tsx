@@ -1,9 +1,11 @@
 import { PullTitle } from './Titles';
+import { Search } from 'lucide-react';
 import { Fragment, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { Disclosure } from '#components/disclosure';
 import { StatusLabel } from '#components/status-label';
 import { Button } from '#components/ui/button';
+import { Input } from '#components/ui/input';
 import { dateLabel, failureOf, failures } from './board';
 import {
   label,
@@ -16,6 +18,8 @@ import {
 } from './desktop';
 import type { Loaded } from './Palette';
 import { githubDate, heading, sentence } from './Work';
+
+const plain = (s: string) => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
 
 interface ReviewGroup {
   pull: string;
@@ -65,24 +69,31 @@ function Outcome({ run, latest }: { run: Attempt; latest?: string }) {
         ? (local ? 'Avis local · ' : 'Avis rapporté · ') + (verdicts[run.verdict] || run.verdict)
         : 'Aucune approbation confirmée';
   return (
-    <div data-part="outcome">
-      <strong>
-        {run.head}
-        {latest && run.head !== latest && ' · Ancienne révision'}
-      </strong>
-      <time> · {dateLabel(run.at)}</time>
-      <p>
+    <div
+      data-part="outcome"
+      className="rounded-md border border-border bg-surface-subtle/50 px-3.5 py-2.5"
+    >
+      <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
+        <strong className="font-mono text-xs text-foreground">
+          {run.head}
+          {latest && run.head !== latest && (
+            <span className="font-sans font-normal text-muted-foreground"> · Ancienne révision</span>
+          )}
+        </strong>
+        <time className="text-xs text-muted-foreground">· {dateLabel(run.at)}</time>
+      </div>
+      <p className="mt-1 mb-0 text-sm text-foreground">
         {evidence}
-        {run.state && ' · ' + label(run.state)}
+        {run.state && <span className="text-muted-foreground"> · {label(run.state)}</span>}
       </p>
       {local && (
-        <p>
+        <p className="mt-1 mb-0 text-xs text-muted-foreground">
           {run.attempts} tentative{run.attempts === 1 ? '' : 's'} · Dernière note uniquement
           {run.note && ' · ' + run.note}
         </p>
       )}
       {!local && (
-        <p>
+        <p className="mt-1 mb-0 text-xs text-muted-foreground">
           {run.delivery === null
             ? 'Aucune publication Slack prévue'
             : (run.posted ? 'Message Slack publié' : 'Publication Slack non confirmée') +
@@ -142,13 +153,13 @@ function Review({ item, at }: { item: ReturnType<typeof assess>; at: string }) {
       data-target={pullKey('reviews', group)}
       item
       summary={
-        <>
-          <span className="flex flex-wrap items-baseline justify-between gap-x-5">
+        <span className="review-summary">
+          <span className="min-w-0">
             <PullTitle text={title ?? group.pull} />
-            {latest && <time>{dateLabel(latest.at!, at)}</time>}
+            {title && <span className="mt-0.5 block font-mono text-xs text-muted-foreground">{group.pull}</span>}
           </span>
-          <span className={sentence}>
-            {title && <span className="mr-3">{group.pull}</span>}
+          {latest ? <time>{dateLabel(latest.at!, at)}</time> : <span aria-hidden />}
+          <span className={sentence + ' mt-0 min-[64rem]:mt-0'}>
             {causes.length > 0 && (
               <>
                 <StatusLabel badge tone="warning">
@@ -163,13 +174,18 @@ function Review({ item, at }: { item: ReturnType<typeof assess>; at: string }) {
                 ? 'Révision observée · ' + revisions[0]
                 : 'Révision inconnue'}
           </span>
-        </>
+        </span>
       }
     >
-      {group.requested && <p>Review demandée{group.requested.author && ' par ' + group.requested.author}</p>}
+      {group.requested && (
+        <p className="text-sm text-foreground">
+          Review demandée{group.requested.author && ' par ' + group.requested.author}
+        </p>
+      )}
       {group.observations.map((w, i) => (
-        <p key={i}>
-          Observation · {label(w.state)} · {w.sha || 'Révision inconnue'}
+        <p key={i} className="text-sm text-foreground">
+          Observation · {label(w.state)} ·{' '}
+          <span className="font-mono text-xs">{w.sha || 'Révision inconnue'}</span>
         </p>
       ))}
       {current.map((r) => (
@@ -206,6 +222,8 @@ export function Reviews({
   const [pages, setPages] = useState<HistoryPage[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [query, setQuery] = useState('');
+  const [onlyCheck, setOnlyCheck] = useState(false);
   const pending = useRef(false);
   const live = useRef(true);
   const rotation = useRef(0);
@@ -227,9 +245,21 @@ export function Reviews({
       title: group.requested?.title,
     }));
   });
+  const words = plain(query).split(/\s+/).filter(Boolean);
+  const filtered = items.filter((item) => {
+    if (onlyCheck && !item.causes.length) return false;
+    if (!words.length) return true;
+    const hay = plain(
+      [item.group.pull, item.group.requested?.title ?? '', item.group.requested?.author ?? '', ...item.causes].join(
+        ' ',
+      ),
+    );
+    return words.every((w) => hay.includes(w));
+  });
+  const attentionCount = items.filter((item) => item.causes.length > 0).length;
   const sections: [string, typeof items][] = [
-    ['À vérifier', items.filter((item) => item.causes.length > 0)],
-    ['Suivies par Fleet', items.filter((item) => item.causes.length === 0)],
+    ['À vérifier', filtered.filter((item) => item.causes.length > 0)],
+    ['Suivies par Fleet', filtered.filter((item) => item.causes.length === 0)],
   ];
   // Everything this screen does not show, said once.
   const gaps = [
@@ -305,6 +335,44 @@ export function Reviews({
           Relevé incomplet · {gaps.join(' · ')}
         </p>
       )}
+      {items.length > 6 && (
+        <div className="my-4 flex flex-wrap items-center gap-2">
+          <div className="relative min-w-[14rem] flex-1 max-w-sm">
+            <Search
+              aria-hidden
+              className="pointer-events-none absolute top-2 left-2.5 size-4 text-muted-foreground"
+            />
+            <Input
+              type="search"
+              aria-label="Filtrer les reviews"
+              placeholder="Filtrer les reviews…"
+              className="pl-8"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+            />
+          </div>
+          {attentionCount > 0 && (
+            <div className="flex flex-wrap items-center gap-1" role="group" aria-label="Filtrer par état">
+              <Button
+                variant="ghost"
+                aria-pressed={!onlyCheck}
+                className={!onlyCheck ? 'bg-surface-strong text-foreground' : undefined}
+                onClick={() => setOnlyCheck(false)}
+              >
+                Toutes ({items.length})
+              </Button>
+              <Button
+                variant="ghost"
+                aria-pressed={onlyCheck}
+                className={onlyCheck ? 'bg-surface-strong text-foreground' : undefined}
+                onClick={() => setOnlyCheck(true)}
+              >
+                À vérifier ({attentionCount})
+              </Button>
+            </div>
+          )}
+        </div>
+      )}
       {sections.map(
         ([name, rows]) =>
           rows.length > 0 && (
@@ -319,6 +387,7 @@ export function Reviews({
           ),
       )}
       {!items.length && <p>Aucune review dans ce relevé.</p>}
+      {items.length > 0 && !filtered.length && <p role="status">Aucune review ne correspond à ce filtre.</p>}
       <h2 data-anchor className={heading}>
         Historique
       </h2>

@@ -72,7 +72,7 @@ function Projects({
         onScroll={(e) => {
           position.current = e.currentTarget.scrollTop;
         }}
-        className="max-h-[40dvh] overflow-y-auto px-3 pb-5 min-[64rem]:max-h-[min(50dvh,34rem)]"
+        className="max-h-[40dvh] overflow-y-auto px-3 pb-5 min-[64rem]:max-h-[min(65dvh,42rem)]"
       >
         {[...groups].map(([name, rows]) => {
           const open = !closed.has(name);
@@ -241,7 +241,7 @@ export function DecisionDesk({
       {(mission || summary) && (
         <aside
           aria-label={mission ? "Mission" : "Depuis ta dernière lecture"}
-          className="shrink-0 border-border min-[64rem]:max-h-[min(60dvh,38rem)] min-[64rem]:overflow-y-auto min-[64rem]:px-[clamp(1rem,2vw,2.5rem)] pb-6 max-[64rem]:border-t min-[64rem]:w-[clamp(260px,21vw,370px)] min-[64rem]:border-l"
+          className="shrink-0 border-border min-[64rem]:max-h-[min(70dvh,46rem)] min-[64rem]:overflow-y-auto min-[64rem]:px-[clamp(1rem,2vw,2.5rem)] pb-6 max-[64rem]:border-t min-[64rem]:w-[clamp(260px,21vw,370px)] min-[64rem]:border-l"
         >
           <div className="flex min-h-14 items-center gap-2 text-[0.8125rem] text-muted-foreground">
             <PanelRight className="size-4" />

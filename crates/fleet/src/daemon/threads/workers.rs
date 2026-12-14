@@ -20,7 +20,7 @@ impl Threads {
             let mut token = None;
             if let Some(session) = &session {
                 if child.state == ThreadState::Working {
-                    match self.panes.state(session.id.clone()).await {
+                    match self.panes.sweep_state(session.id.clone()).await {
                         Ok(state) => idle = self.rested(&child.id, &session.id, restful(state)),
                         Err(error) if is_storage(&error) => return Err(error),
                         Err(_) => continue,
@@ -138,7 +138,7 @@ impl Threads {
         if self.asked.borrow().contains_key(id) || !self.storage.pending_wakes(id)?.is_empty() {
             return Ok(());
         }
-        let state = match self.panes.state(session.id.clone()).await {
+        let state = match self.panes.sweep_state(session.id.clone()).await {
             Ok(state) => state,
             Err(error) if is_storage(&error) => return Err(error),
             Err(error) => {
@@ -216,7 +216,7 @@ impl Threads {
             if self.is_foreign_session(&session) {
                 return Ok(());
             }
-            let state = self.panes.state(session.id.clone()).await?;
+            let state = self.panes.sweep_state(session.id.clone()).await?;
             if !restful(state) && state != PaneStatus::Gone {
                 return Ok(());
             }

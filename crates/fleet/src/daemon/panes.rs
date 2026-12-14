@@ -1692,11 +1692,15 @@ impl Panes {
             .await?)
     }
 
-    /// Board observation only. Decision reads and action proofs stay on `state`.
+    /// Shared pane observation for read-only displays (`board`, `context`).
+    /// Panes awaiting a trust dialog, decision reads, and action proofs use `state`.
     pub async fn observe(self: &Rc<Self>, id: &str) -> CallResult<PaneStatus> {
         let pane = self.open(id)?;
         if self.observation_stopped.get() {
             return Err(CallError::other("pane observations stopped"));
+        }
+        if pane.dialog.get() {
+            return self.state(id).await;
         }
         let alive_before = self.alive(&pane);
         let generation = self.deps.herdr.observation_generation();

@@ -241,7 +241,7 @@ impl Threads {
         {
             return Ok(false);
         }
-        let state = match self.panes.state(session.id.clone()).await {
+        let state = match self.panes.sweep_state(session.id.clone()).await {
             Ok(state) => state,
             Err(error) if is_storage(&error) => return Err(error),
             Err(error) => {

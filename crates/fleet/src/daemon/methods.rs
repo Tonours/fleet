@@ -491,6 +491,7 @@ pub(super) fn socket_methods(deps: MethodDeps<'_>) -> Methods {
             .iter()
             .find(|a| a.name == super::exchange::INTERLOCUTOR)
             .cloned();
+        let profiles = config.profiles.clone();
         methods.insert(
             name.into(),
             sync_method(Access::OwnerTerminal, move |params, _| {
@@ -498,6 +499,7 @@ pub(super) fn socket_methods(deps: MethodDeps<'_>) -> Methods {
                     Rc::clone(&storage),
                     Rc::clone(&core),
                     agent.as_ref(),
+                    &profiles,
                     &exchange_dir,
                     Rc::clone(&on_fatal),
                     name,

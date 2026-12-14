@@ -40,8 +40,16 @@ export type Watch = {
   alert: 'unknown' | 'sent' | null;
 };
 export type Attention = { quiet: boolean; watches: Watch[] };
+export type ProfileOption = {
+  id: string;
+  provider: 'claude' | 'codex' | 'pi' | string;
+  model: string;
+  effort?: string | null;
+  default?: boolean;
+};
 export type Page = Attention & {
   reviews?: import('./Followup').ReviewWatch[];
+  profiles?: ProfileOption[];
   id: string;
   label: string;
   root: string | null;
@@ -75,6 +83,7 @@ export type Message = {
   previous: number;
   message: string;
   epoch: string;
+  profile?: string;
 };
 export type AgentTarget = { thread: string; generation: string; root: string };
 export type AgentEvent = Pick<import('./desktop').Entry, 'seq'|'at'|'kind'|'subject'|'text'>;

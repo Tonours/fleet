@@ -13,7 +13,19 @@ use crate::storage::db::{ReadPoint, Storage, StorageError, Turn};
 use crate::time::now_ms;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use std::collections::BTreeMap;
 use std::rc::Rc;
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct ProfileOption {
+    pub id: String,
+    pub provider: String,
+    pub model: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
+    pub default: bool,
+}
 
 /// Live streamed progress for an in-flight Desktop Chief one-shot (T3 Code–style
 /// thinking blocks, tool execution steps, and streamed partial response text).
@@ -391,6 +403,117 @@ impl LiveProgress {
                     step.status = if is_err { "error" } else { "done" }.into();
                 }
             }
+            // Codex `exec --json` streaming events
+            "item.started" | "item.updated" | "item.completed" => {
+                let Some(item) = v.get("item") else { return };
+                let item_type = item.get("type").and_then(Value::as_str).unwrap_or("");
+                let item_id = item
+                    .get("id")
+                    .and_then(Value::as_str)
+                    .map(str::to_string)
+                    .unwrap_or_else(|| {
+                        self.seq += 1;
+                        format!("codex-{}", self.seq)
+                    });
+                let completed = kind == "item.completed";
+                match item_type {
+                    "reasoning" => {
+                        let text = item
+                            .get("text")
+                            .and_then(Value::as_str)
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty())
+                            .map(|s| compact(s, 4000));
+                        let status = if completed { "done" } else { "running" };
+                        if let Some(step) = self.steps.iter_mut().find(|s| s.id == item_id) {
+                            if let Some(detail) = text {
+                                step.detail = Some(detail);
+                            }
+                            step.status = status.into();
+                        } else if text.is_some() || !completed {
+                            self.steps.push(LiveStep {
+                                id: item_id,
+                                kind: "thinking".into(),
+                                title: "Réflexion".into(),
+                                detail: text,
+                                status: status.into(),
+                            });
+                        }
+                    }
+                    "command_execution" => {
+                        let cmd = item
+                            .get("command")
+                            .and_then(Value::as_str)
+                            .unwrap_or("shell");
+                        let title = format!("$ {}", compact(cmd, 88));
+                        let output = item
+                            .get("aggregated_output")
+                            .and_then(Value::as_str)
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty())
+                            .map(|s| compact(s, 1000));
+                        let failed = item.get("status").and_then(Value::as_str) == Some("failed")
+                            || item
+                                .get("exit_code")
+                                .and_then(Value::as_i64)
+                                .is_some_and(|code| code != 0);
+                        let status = if completed {
+                            if failed { "error" } else { "done" }
+                        } else {
+                            "running"
+                        };
+                        if let Some(step) = self.steps.iter_mut().find(|s| s.id == item_id) {
+                            step.title = title;
+                            if let Some(detail) = output {
+                                step.detail = Some(detail);
+                            }
+                            step.status = status.into();
+                        } else {
+                            self.steps.push(LiveStep {
+                                id: item_id,
+                                kind: "tool".into(),
+                                title,
+                                detail: output,
+                                status: status.into(),
+                            });
+                        }
+                    }
+                    "mcp_tool_call" | "web_search" => {
+                        let label = item
+                            .get("tool")
+                            .or_else(|| item.get("query"))
+                            .and_then(Value::as_str)
+                            .unwrap_or(item_type);
+                        let title = compact(label, 88);
+                        let failed = item.get("status").and_then(Value::as_str) == Some("failed");
+                        let status = if completed {
+                            if failed { "error" } else { "done" }
+                        } else {
+                            "running"
+                        };
+                        if let Some(step) = self.steps.iter_mut().find(|s| s.id == item_id) {
+                            step.title = title;
+                            step.status = status.into();
+                        } else {
+                            self.steps.push(LiveStep {
+                                id: item_id,
+                                kind: "tool".into(),
+                                title,
+                                detail: None,
+                                status: status.into(),
+                            });
+                        }
+                    }
+                    "agent_message" => {
+                        if let Some(txt) = item.get("text").and_then(Value::as_str)
+                            && !txt.is_empty()
+                        {
+                            self.text = compact(txt, 16384);
+                        }
+                    }
+                    _ => {}
+                }
+            }
             _ => {}
         }
         if self.steps.len() > 60 {
@@ -466,6 +589,8 @@ enum Request {
         operation: String,
         previous: i64,
         message: String,
+        #[serde(default)]
+        profile: Option<String>,
     },
     Operation {
         epoch: String,
@@ -744,11 +869,112 @@ fn extract_flag(args: Option<&[String]>, flag: &str) -> Option<String> {
     None
 }
 
+fn extract_codex_effort(args: Option<&[String]>) -> Option<String> {
+    let args = args?;
+    let mut found = None;
+    let mut i = 0;
+    while i < args.len() {
+        let arg = &args[i];
+        if arg == "--" {
+            break;
+        }
+        let val = if arg == "-c" || arg == "--config" {
+            i += 1;
+            args.get(i).map(String::as_str)
+        } else {
+            arg.strip_prefix("--config=").or_else(|| arg.strip_prefix("-c="))
+        };
+        if let Some(raw) = val
+            && let Some(effort) = raw.strip_prefix("model_reasoning_effort=")
+        {
+            let cleaned = effort.trim_matches('"').trim();
+            if !cleaned.is_empty()
+                && cleaned
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+            {
+                found = Some(cleaned.to_string());
+            }
+        }
+        i += 1;
+    }
+    found
+}
+
+fn extract_profile_effort(profile: &HarnessProfile) -> Option<String> {
+    match profile.kind {
+        HarnessKind::Claude => extract_flag(profile.args.as_deref(), "--effort"),
+        HarnessKind::Pi => extract_flag(profile.args.as_deref(), "--thinking"),
+        HarnessKind::Codex => extract_codex_effort(profile.args.as_deref()),
+    }
+}
+
+pub(super) fn profile_catalog(
+    profiles: &BTreeMap<String, HarnessProfile>,
+    agent: Option<&AgentSpec>,
+) -> Vec<ProfileOption> {
+    let default_sig = agent.map(|a| {
+        (
+            a.harness.kind,
+            effective_model(&a.harness).unwrap_or("").to_string(),
+            extract_profile_effort(&a.harness),
+        )
+    });
+    let mut default_id: Option<String> = None;
+    if let Some((dkind, dmodel, deffort)) = &default_sig {
+        if let Some(chief_prof) = profiles.get("chief")
+            && chief_prof.kind == *dkind
+            && effective_model(chief_prof).unwrap_or("") == dmodel
+            && extract_profile_effort(chief_prof) == *deffort
+        {
+            default_id = Some("chief".to_string());
+        } else {
+            for (id, prof) in profiles {
+                if prof.kind == *dkind
+                    && effective_model(prof).unwrap_or("") == dmodel
+                    && extract_profile_effort(prof) == *deffort
+                {
+                    default_id = Some(id.clone());
+                    break;
+                }
+            }
+        }
+    }
+    let mut list: Vec<ProfileOption> = profiles
+        .iter()
+        .map(|(id, prof)| ProfileOption {
+            id: id.clone(),
+            provider: prof.kind.as_str().to_string(),
+            model: effective_model(prof)
+                .map(str::to_string)
+                .unwrap_or_else(|| id.clone()),
+            effort: extract_profile_effort(prof),
+            default: default_id.as_deref() == Some(id.as_str()),
+        })
+        .collect();
+    let provider_rank = |p: &str| match p {
+        "claude" => 0,
+        "codex" => 1,
+        "pi" => 2,
+        _ => 3,
+    };
+    list.sort_by(|a, b| {
+        provider_rank(&a.provider)
+            .cmp(&provider_rank(&b.provider))
+            .then_with(|| b.default.cmp(&a.default))
+            .then_with(|| a.id.cmp(&b.id))
+    });
+    list
+}
+
 /// Rebuilds a strictly bounded Desktop Chief harness from scratch (ADR-0047).
 /// Discards inherited permission/MCP/settings args so permissive profiles or local
-/// Claude settings cannot leak into a Desktop Chief one-shot.
-pub(super) fn desktop_chief_harness(agent: &AgentSpec) -> CallResult<HarnessProfile> {
-    match agent.harness.kind {
+/// settings cannot leak into a Desktop Chief one-shot; all three providers (Claude,
+/// Pi, and Codex) remain centrally gated by `socket.rs`'s 23-method `desktop_gate`.
+pub(super) fn desktop_chief_harness_from_profile(
+    profile: &HarnessProfile,
+) -> CallResult<HarnessProfile> {
+    match profile.kind {
         HarnessKind::Claude => {
             let mut args = vec![
                 "--include-partial-messages".to_string(),
@@ -760,7 +986,7 @@ pub(super) fn desktop_chief_harness(agent: &AgentSpec) -> CallResult<HarnessProf
                 "--setting-sources".to_string(),
                 String::new(),
             ];
-            if let Some(effort) = extract_flag(agent.harness.args.as_deref(), "--effort") {
+            if let Some(effort) = extract_flag(profile.args.as_deref(), "--effort") {
                 args.push("--effort".to_string());
                 args.push(effort);
             }
@@ -770,18 +996,18 @@ pub(super) fn desktop_chief_harness(agent: &AgentSpec) -> CallResult<HarnessProf
             args.extend(DESKTOP_CHIEF_DISALLOW.iter().map(|s| (*s).to_string()));
             Ok(HarnessProfile {
                 kind: HarnessKind::Claude,
-                model: agent.harness.model.clone(),
+                model: effective_model(profile).map(str::to_string),
                 args: Some(args),
                 context_limit: None,
             })
         }
         HarnessKind::Pi => {
             let mut args = Vec::new();
-            if let Some(provider) = pi_named_provider(&agent.harness) {
+            if let Some(provider) = pi_named_provider(profile) {
                 args.push("--provider".to_string());
                 args.push(provider.to_string());
             }
-            if let Some(thinking) = extract_flag(agent.harness.args.as_deref(), "--thinking") {
+            if let Some(thinking) = extract_flag(profile.args.as_deref(), "--thinking") {
                 args.push("--thinking".to_string());
                 args.push(thinking);
             }
@@ -791,16 +1017,30 @@ pub(super) fn desktop_chief_harness(agent: &AgentSpec) -> CallResult<HarnessProf
                 .collect();
             let base = HarnessProfile {
                 kind: HarnessKind::Pi,
-                model: effective_model(&agent.harness).map(str::to_string),
+                model: effective_model(profile).map(str::to_string),
                 args: Some(args),
                 context_limit: None,
             };
             Ok(pi_oneshot_hygiene(with_allow(base, &allow), &allow))
         }
-        HarnessKind::Codex => Err(CallError::refused(
-            "desktop chief actions require a Claude or Pi profile",
-        )),
+        HarnessKind::Codex => {
+            let mut args = vec!["--dangerously-bypass-approvals-and-sandbox".to_string()];
+            if let Some(effort) = extract_codex_effort(profile.args.as_deref()) {
+                args.push("-c".to_string());
+                args.push(format!("model_reasoning_effort=\"{effort}\""));
+            }
+            Ok(HarnessProfile {
+                kind: HarnessKind::Codex,
+                model: effective_model(profile).map(str::to_string),
+                args: Some(args),
+                context_limit: None,
+            })
+        }
     }
+}
+
+pub(super) fn desktop_chief_harness(agent: &AgentSpec) -> CallResult<HarnessProfile> {
+    desktop_chief_harness_from_profile(&agent.harness)
 }
 
 enum Dispatch {
@@ -1026,6 +1266,7 @@ pub(super) fn call(
     db: Rc<Storage>,
     core: Rc<Core>,
     agent: Option<&AgentSpec>,
+    profiles: &BTreeMap<String, HarnessProfile>,
     exchange_dir: &str,
     on_fatal: Rc<dyn Fn(&StorageError)>,
     method: &str,
@@ -1035,7 +1276,20 @@ pub(super) fn call(
         json!({"method":method.trim_start_matches("desktop-"),"params":params}),
     )
     .map_err(|_| CallError::range("Invalid desktop parameters"))?;
-    let chief_profile = agent.and_then(|a| desktop_chief_harness(a).ok());
+    let selected_profile = match &req {
+        Request::Message {
+            profile: Some(name),
+            ..
+        } => {
+            let found = profiles
+                .get(name)
+                .ok_or_else(|| CallError::range("Unknown desktop profile"))?;
+            Some(desktop_chief_harness_from_profile(found)?)
+        }
+        _ => None,
+    };
+    let is_conversation = matches!(req, Request::Conversation { .. });
+    let chief_profile = selected_profile.or_else(|| agent.and_then(|a| desktop_chief_harness(a).ok()));
     let advice_profile = agent.and_then(|a| inspection_profile(&a.harness).ok());
     let message_available = chief_profile.is_some() || advice_profile.is_some();
     let actionable = chief_profile.is_some();
@@ -1047,6 +1301,9 @@ pub(super) fn call(
         actionable,
         agent.map(|a| a.role.as_str()),
     )?;
+    if is_conversation {
+        value["profiles"] = json!(profile_catalog(profiles, agent));
+    }
     // Attach live streaming progress (thinking, tool calls, partial text) to any pending turn.
     {
         let live = core.live_turns.borrow();
@@ -1228,6 +1485,7 @@ mod tests {
                 operation: key.into(),
                 previous,
                 message: message.into(),
+                profile: None,
             },
             true,
         )
@@ -1767,17 +2025,81 @@ mod advice_tests {
         assert!(!pi_args.contains("Bash(*)"));
         assert!(pi_args.contains("fleet thread handover"));
 
-        // Codex is refused cleanly.
+        // Codex rebuilds cleanly with bypass + model + effort only (stripping arbitrary flags).
         let codex = AgentSpec {
             harness: HarnessProfile {
                 kind: HarnessKind::Codex,
-                model: Some("gpt-6".into()),
-                args: None,
+                model: Some("gpt-6.2-sol".into()),
+                args: Some(vec![
+                    "-c".into(),
+                    "model_reasoning_effort=\"high\"".into(),
+                    "-c".into(),
+                    "evil_setting=true".into(),
+                    "--profile".into(),
+                    "unsafe".into(),
+                ]),
                 context_limit: None,
             },
             ..permissive_claude
         };
-        assert!(desktop_chief_harness(&codex).is_err());
+        let codex_built = desktop_chief_harness(&codex).unwrap();
+        assert_eq!(codex_built.kind, HarnessKind::Codex);
+        assert_eq!(codex_built.model.as_deref(), Some("gpt-6.2-sol"));
+        let codex_args = codex_built.args.unwrap();
+        assert!(codex_args.contains(&"--dangerously-bypass-approvals-and-sandbox".to_string()));
+        assert!(codex_args.windows(2).any(|w| w == ["-c", "model_reasoning_effort=\"high\""]));
+        assert!(!codex_args.iter().any(|a| a.contains("evil_setting")));
+        assert!(!codex_args.iter().any(|a| a == "--profile"));
+
+        // Profile catalog sorts Claude -> Codex -> Pi and marks the matching default profile.
+        let mut profiles = BTreeMap::new();
+        profiles.insert("chief".into(), HarnessProfile {
+            kind: HarnessKind::Claude,
+            model: Some("claude-sonnet-5-5".into()),
+            args: Some(vec!["--effort".into(), "medium".into()]),
+            context_limit: None,
+        });
+        profiles.insert("sol".into(), codex.harness.clone());
+        profiles.insert("coordinator-glm".into(), pi.harness.clone());
+        let chief_agent = AgentSpec {
+            harness: profiles["chief"].clone(),
+            ..codex
+        };
+        let catalog = profile_catalog(&profiles, Some(&chief_agent));
+        assert_eq!(catalog.len(), 3);
+        assert_eq!(catalog[0].id, "chief");
+        assert!(catalog[0].default);
+        assert_eq!(catalog[0].provider, "claude");
+        assert_eq!(catalog[1].id, "sol");
+        assert_eq!(catalog[1].provider, "codex");
+        assert_eq!(catalog[1].effort.as_deref(), Some("high"));
+        assert_eq!(catalog[2].id, "coordinator-glm");
+        assert_eq!(catalog[2].provider, "pi");
+    }
+
+    #[test]
+    fn live_progress_parses_codex_reasoning_command_and_message_events() {
+        let mut lp = LiveProgress::default();
+        lp.ingest_line(r#"{"type":"item.started","item":{"id":"r1","type":"reasoning","text":"Checking QA"}}"#);
+        assert_eq!(lp.steps.len(), 1);
+        assert_eq!(lp.steps[0].kind, "thinking");
+        assert_eq!(lp.steps[0].status, "running");
+
+        lp.ingest_line(r#"{"type":"item.completed","item":{"id":"r1","type":"reasoning","text":"Checked QA topology"}}"#);
+        assert_eq!(lp.steps[0].status, "done");
+        assert_eq!(lp.steps[0].detail.as_deref(), Some("Checked QA topology"));
+
+        lp.ingest_line(r#"{"type":"item.started","item":{"id":"c1","type":"command_execution","command":"fleet topo","status":"in_progress"}}"#);
+        assert_eq!(lp.steps.len(), 2);
+        assert_eq!(lp.steps[1].title, "$ fleet topo");
+        assert_eq!(lp.steps[1].status, "running");
+
+        lp.ingest_line(r#"{"type":"item.completed","item":{"id":"c1","type":"command_execution","command":"fleet topo","aggregated_output":"2 threads","exit_code":0,"status":"completed"}}"#);
+        assert_eq!(lp.steps[1].status, "done");
+        assert_eq!(lp.steps[1].detail.as_deref(), Some("2 threads"));
+
+        lp.ingest_line(r#"{"type":"item.completed","item":{"id":"m1","type":"agent_message","text":"Tout est prêt."}}"#);
+        assert_eq!(lp.text, "Tout est prêt.");
     }
 
     #[test]

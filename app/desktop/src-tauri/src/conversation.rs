@@ -122,6 +122,8 @@ pub enum Request {
         operation: String,
         previous: u64,
         message: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        profile: Option<String>,
     },
     Advice {
         epoch: String,
@@ -244,6 +246,18 @@ pub struct Watch {
     alert: Option<String>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ProfileOption {
+    pub id: String,
+    pub provider: String,
+    pub model: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
+    #[serde(default)]
+    pub default: bool,
+}
+
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Page {
@@ -259,6 +273,8 @@ pub struct Page {
     quiet: bool,
     watches: Vec<Watch>,
     reviews: Option<Vec<crate::review_request::Watch>>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub profiles: Vec<ProfileOption>,
 }
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Proposal {
@@ -427,5 +443,45 @@ mod tests {
         let legacy: crate::desktop::Desktop =
             serde_json::from_value(raw).expect("legacy desktop deserializes");
         assert!(!legacy.chief_actions);
+    }
+
+    #[test]
+    fn conversation_profiles_and_message_profile_round_trip() {
+        let req: Request = serde_json::from_value(json!({
+            "message": {
+                "epoch": "e1",
+                "conversation": "global",
+                "operation": "op-9",
+                "previous": 0,
+                "message": "Vérifie QA",
+                "profile": "sol"
+            }
+        }))
+        .expect("message with profile deserializes");
+        let encoded = serde_json::to_value(&req).unwrap();
+        assert_eq!(encoded["message"]["profile"], "sol");
+
+        let page: Page = serde_json::from_value(json!({
+            "id": "global",
+            "label": "Fleet",
+            "root": null,
+            "parent": null,
+            "available": true,
+            "turns": [],
+            "more": false,
+            "index": [],
+            "moreIndex": false,
+            "quiet": false,
+            "watches": [],
+            "reviews": [],
+            "profiles": [
+                { "id": "chief", "provider": "claude", "model": "claude-sonnet-5-5", "effort": "medium", "default": true },
+                { "id": "sol", "provider": "codex", "model": "gpt-6.2-sol", "effort": "high", "default": false }
+            ]
+        }))
+        .expect("page with profiles deserializes");
+        assert_eq!(page.profiles.len(), 2);
+        assert_eq!(page.profiles[1].id, "sol");
+        assert_eq!(page.profiles[1].provider, "codex");
     }
 }

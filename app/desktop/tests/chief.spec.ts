@@ -330,3 +330,65 @@ test(
     await expect(bubble).not.toContainText('/tmp/fleet-test-attachments');
   },
 );
+
+test(
+  'Provider & model selector · lists fleet.toml profiles across Claude, Codex, and Pi and sends chosen profile',
+  { tag: '@flow' },
+  async ({ page }) => {
+    const rig = await open(
+      page,
+      (b) => {
+        b.needsYou.questions.items = [];
+        b.desktop.chiefActions = true;
+      },
+      true,
+      true,
+    );
+    const sentProfiles: Array<string | undefined> = [];
+    const original = rig.chat.handle;
+    rig.chat.handle = (q) => {
+      if (q.message) {
+        sentProfiles.push((q.message as { profile?: string }).profile);
+      }
+      const reply = original(q);
+      if (q.conversation && reply && typeof reply === 'object') {
+        return {
+          ...reply,
+          profiles: [
+            { id: 'chief', provider: 'claude', model: 'claude-sonnet-5-5', effort: 'medium', default: true },
+            { id: 'plan-opus-high', provider: 'claude', model: 'claude-opus-5-5', effort: 'high', default: false },
+            { id: 'sol', provider: 'codex', model: 'gpt-6.2-sol', effort: 'high', default: false },
+            { id: 'coordinator-glm', provider: 'pi', model: 'zai/glm-5.3', effort: 'high', default: false },
+          ],
+        } as unknown as typeof reply;
+      }
+      return reply;
+    };
+    await page.reload();
+
+    const trigger = page.getByRole('button', { name: 'Choisir le provider et le modèle' });
+    await expect(trigger).toBeVisible();
+    await expect(trigger).toContainText('Claude');
+    await expect(trigger).toContainText('sonnet-5-5');
+
+    await trigger.click();
+    const menu = page.getByRole('listbox', { name: 'Profils Fleet' });
+    await expect(menu).toBeVisible();
+    await expect(menu).toContainText('Claude');
+    await expect(menu).toContainText('Codex');
+    await expect(menu).toContainText('Pi');
+
+    await menu.getByRole('option', { name: /gpt-6\.2-sol/ }).click();
+    await expect(trigger).toContainText('Codex');
+    await expect(trigger).toContainText('gpt-6.2-sol');
+
+    // Selection persists across reload.
+    await page.reload();
+    await expect(trigger).toContainText('Codex');
+    await expect(trigger).toContainText('gpt-6.2-sol');
+
+    await composer(page).fill('Analyse cette architecture');
+    await composer(page).press('Enter');
+    await expect.poll(() => sentProfiles).toEqual(['sol']);
+  },
+);

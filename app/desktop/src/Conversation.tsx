@@ -4,6 +4,7 @@ import {
   ArrowUp,
   Brain,
   Check,
+  ChevronDown,
   CircleAlert,
   FileText,
   Loader2,
@@ -39,6 +40,7 @@ import {
   type LiveStep,
   type Message,
   type Page,
+  type ProfileOption,
   type Subject,
   type Watch,
 } from './dialogue';
@@ -194,6 +196,145 @@ function SentAttachmentChip({ item }: { item: ParsedAttachment }) {
       <span className="truncate font-medium">{item.name}</span>
       <span className="shrink-0 text-[11px] text-muted-foreground">{item.sizeLabel}</span>
     </span>
+  );
+}
+
+const PROVIDER_LABELS: Record<string, string> = {
+  claude: 'Claude',
+  codex: 'Codex',
+  pi: 'Pi',
+};
+
+function providerLabel(provider: string): string {
+  return PROVIDER_LABELS[provider] ?? provider;
+}
+
+function shortModelName(model: string): string {
+  const clean = model.replace(/^claude-/, '');
+  return clean.length > 28 ? clean.slice(0, 27) + '…' : clean;
+}
+
+function ProfilePicker({
+  profiles,
+  selected,
+  onSelect,
+  disabled,
+}: {
+  profiles: ProfileOption[];
+  selected?: ProfileOption;
+  onSelect: (id: string) => void;
+  disabled: boolean;
+}) {
+  const [open, setOpen] = useState(false);
+  const root = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const onPointer = (e: MouseEvent) => {
+      if (root.current && !root.current.contains(e.target as Node)) setOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        setOpen(false);
+      }
+    };
+    window.addEventListener('mousedown', onPointer);
+    window.addEventListener('keydown', onKey, true);
+    return () => {
+      window.removeEventListener('mousedown', onPointer);
+      window.removeEventListener('keydown', onKey, true);
+    };
+  }, [open]);
+
+  if (!profiles.length) return null;
+  const active = selected ?? profiles.find((p) => p.default) ?? profiles[0];
+  const groups: Array<{ provider: string; items: ProfileOption[] }> = [];
+  for (const item of profiles) {
+    let group = groups.find((g) => g.provider === item.provider);
+    if (!group) {
+      group = { provider: item.provider, items: [] };
+      groups.push(group);
+    }
+    group.items.push(item);
+  }
+
+  return (
+    <div ref={root} data-part="profile-picker" className="relative">
+      <button
+        type="button"
+        aria-label="Choisir le provider et le modèle"
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        disabled={disabled}
+        onClick={() => setOpen((v) => !v)}
+        className="inline-flex h-7 max-w-64 items-center gap-1.5 rounded-lg px-2 text-xs text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground disabled:pointer-events-none disabled:opacity-40"
+      >
+        <span className="shrink-0 font-medium text-foreground">{providerLabel(active.provider)}</span>
+        <span aria-hidden className="text-muted-foreground/60">
+          ·
+        </span>
+        <span className="truncate">{shortModelName(active.model)}</span>
+        {active.effort && (
+          <span className="shrink-0 rounded bg-secondary px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
+            {active.effort}
+          </span>
+        )}
+        <ChevronDown aria-hidden className={cn('size-3 shrink-0 transition-transform', open && 'rotate-180')} />
+      </button>
+      {open && (
+        <div
+          role="listbox"
+          aria-label="Profils Fleet"
+          className="absolute bottom-full left-0 z-30 mb-2 max-h-80 w-[23rem] max-w-[calc(100vw-3rem)] overflow-y-auto rounded-2xl border border-border bg-popover p-1.5 shadow-[var(--shadow-overlay)]"
+        >
+          {groups.map((group, gi) => (
+            <div key={group.provider} className={cn(gi > 0 && 'mt-1.5 border-t border-border/70 pt-1.5')}>
+              <div className="px-2.5 py-1 text-[11px] font-semibold tracking-wide text-muted-foreground uppercase">
+                {providerLabel(group.provider)}
+              </div>
+              {group.items.map((item) => {
+                const isSelected = item.id === active.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    role="option"
+                    aria-selected={isSelected}
+                    onClick={() => {
+                      onSelect(item.id);
+                      setOpen(false);
+                    }}
+                    className={cn(
+                      'flex w-full items-center justify-between gap-2 rounded-xl px-2.5 py-1.5 text-left text-xs transition-colors',
+                      isSelected ? 'bg-secondary text-foreground' : 'text-foreground hover:bg-secondary/60',
+                    )}
+                  >
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate font-medium">{item.model}</span>
+                      <span className="mt-0.5 flex items-center gap-1.5 text-[11px] text-muted-foreground">
+                        <span className="truncate font-mono">{item.id}</span>
+                        {item.effort && (
+                          <span className="rounded bg-background/80 px-1.5 py-0.25 text-[10px]">
+                            {item.effort}
+                          </span>
+                        )}
+                        {item.default && (
+                          <span className="rounded bg-background/80 px-1.5 py-0.25 text-[10px]">
+                            Défaut
+                          </span>
+                        )}
+                      </span>
+                    </span>
+                    {isSelected && <Check aria-hidden className="size-3.5 shrink-0 text-foreground" />}
+                  </button>
+                );
+              })}
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -550,6 +691,34 @@ export function Conversation({
   const [dragging, setDragging] = useState(false);
   const dragDepth = useRef(0);
   const fileInput = useRef<HTMLInputElement>(null);
+  const profileStorageKey = 'fleet:dialogue:' + scope.target + ':profile';
+  const [selectedProfileId, setSelectedProfileId] = useState<string | undefined>(() => {
+    try {
+      return localStorage.getItem('fleet:dialogue:' + scope.target + ':profile') ?? undefined;
+    } catch {
+      return undefined;
+    }
+  });
+  useEffect(() => {
+    try {
+      setSelectedProfileId(localStorage.getItem(profileStorageKey) ?? undefined);
+    } catch {
+      setSelectedProfileId(undefined);
+    }
+  }, [profileStorageKey]);
+  const profiles = page?.profiles ?? [];
+  const activeProfile =
+    profiles.find((p) => p.id === selectedProfileId) ??
+    profiles.find((p) => p.default) ??
+    profiles[0];
+  function selectProfile(id: string) {
+    setSelectedProfileId(id);
+    try {
+      localStorage.setItem(profileStorageKey, id);
+    } catch {
+      // ignore storage errors
+    }
+  }
   const [uncertain, setUncertain] = useState(false);
   const [feedback, setFeedback] = useState('');
   const [notRecorded, setNotRecorded] = useState(false);
@@ -881,6 +1050,7 @@ export function Conversation({
       conversation: page.id,
       message: body,
       previous: page.turns.at(-1)?.seq ?? 0,
+      ...(activeProfile ? { profile: activeProfile.id } : {}),
     };
     const key = prefix + page.id;
     try {
@@ -1157,7 +1327,7 @@ export function Conversation({
               <form
                 data-dragging={dragging ? 'true' : undefined}
                 className={cn(
-                  'relative overflow-hidden rounded-2xl border bg-surface-subtle/90 shadow-[0_2px_12px_rgb(var(--shadow-color)/0.07)] transition-colors',
+                  'relative rounded-2xl border bg-surface-subtle/90 shadow-[0_2px_12px_rgb(var(--shadow-color)/0.07)] transition-colors',
                   dragging
                     ? 'border-dashed border-foreground/50 bg-secondary/80'
                     : 'border-border focus-within:border-foreground/25',
@@ -1170,7 +1340,7 @@ export function Conversation({
                 {dragging && (
                   <div
                     data-part="drop-overlay"
-                    className="pointer-events-none flex items-center justify-center gap-2 border-b border-dashed border-border/80 bg-secondary/60 px-4 py-2 text-xs font-medium text-foreground"
+                    className="pointer-events-none flex items-center justify-center gap-2 rounded-t-2xl border-b border-dashed border-border/80 bg-secondary/60 px-4 py-2 text-xs font-medium text-foreground"
                   >
                     <Upload aria-hidden className="size-3.5" />
                     <span>Déposer des images ou fichiers pour les joindre</span>
@@ -1278,7 +1448,7 @@ export function Conversation({
                   }}
                 />
                 <div className="flex items-center justify-between gap-2 px-3 pt-1 pb-2.5">
-                  <div className="flex min-w-0 items-center gap-2">
+                  <div className="flex min-w-0 items-center gap-1.5">
                     <button
                       type="button"
                       aria-label="Joindre un fichier"
@@ -1289,6 +1459,14 @@ export function Conversation({
                     >
                       <Paperclip aria-hidden className="size-4" />
                     </button>
+                    {profiles.length > 0 && page.available && (
+                      <ProfilePicker
+                        profiles={profiles}
+                        selected={activeProfile}
+                        onSelect={selectProfile}
+                        disabled={disabled || uncertain}
+                      />
+                    )}
                     <small className="truncate text-xs text-muted-foreground">
                       {page.available
                         ? chiefHome
@@ -1298,7 +1476,7 @@ export function Conversation({
                           : subject
                             ? missionTitle(subject.label)
                             : 'Conversation générale'
-                        : 'Dialogue indisponible · Configure un profil Claude ou Pi pour le coordinateur.'}
+                        : 'Dialogue indisponible · Configure un profil Claude, Codex ou Pi pour le coordinateur.'}
                     </small>
                   </div>
                   <Button

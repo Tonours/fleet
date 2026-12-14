@@ -113,6 +113,8 @@ for (const [name, act, focused] of [
     await lu(page).evaluate((el: HTMLElement) => el.click());
     await expect.poll(() => marks.length).toBe(1);
     await act(page);
+    // Base UI moves focus on the next frame. Hold the acknowledgement until it has landed.
+    if (focused) await expect(page.locator(focused + ':focus')).toHaveCount(1);
     const held = () => page.evaluateHandle(() => document.activeElement!);
     const before = await held();
     if (focused) expect(await before.evaluate((el, css) => el.matches(css), focused)).toBe(true);

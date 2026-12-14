@@ -752,10 +752,7 @@ fn personal_detail_reads_unlinked_work_and_discards_files_across_a_push() {
             v["detail"]["comments"]["items"].as_array().unwrap().len(),
             20
         );
-        assert_eq!(
-            v["detail"]["comments"]["items"][0]["text"],
-            "a".repeat(750)
-        );
+        assert_eq!(v["detail"]["comments"]["items"][0]["text"], "a".repeat(750));
         assert_eq!(v["detail"]["comments"]["partial"], true);
         assert_eq!(v["detail"]["threads"][0]["originalLine"], 42);
         assert!(v["detail"]["threads"][0]["line"].is_null());

@@ -239,7 +239,12 @@ export function ResultDialog({
   function update(fields: Partial<Check>) {
     change({ ...editor!, check: { ...editor!.check, ...fields } });
   }
-  const send = (q: Command) => exchange(scope, 'proof', { repo: pr.repo, number: pr.number, epoch, ...q });
+  async function send(q: Command) {
+    const result = await exchange(scope, 'proof', { repo: pr.repo, number: pr.number, epoch, ...q });
+    // Loss of the mission link applies across revisions, even during a command.
+    if (alive.current && (result.state === 'unlinked' || result.state === 'ambiguous')) stand('gone');
+    return result;
+  }
   async function run(q: Command = { action: 'detail' }) {
     const mutation = ['record', 'correct', 'publish', 'share'].includes(q.action);
     if (scope.disabled || running.current || (mutation && disabled)) return;
@@ -318,7 +323,7 @@ export function ResultDialog({
       const result = await send({ action: 'detail', before: q.before });
       if (!alive.current || started !== era.current) return;
       if (result.state !== 'ok') {
-        stand(result.state === 'unlinked' || result.state === 'ambiguous' ? 'gone' : 'stale');
+        stand('stale');
         notify([note, message(result.state)].filter(Boolean).join(' · '));
         return;
       }

@@ -333,6 +333,7 @@ test('A partial list cannot replace the chosen PR permanently', { tag: '@flow' }
   const files = page.getByRole('button', { name: 'Fichiers', exact: true });
   await files.click();
   await expect(page.getByText(/GitHub lu le/)).toBeVisible();
+  await page.getByRole('button', { name: 'Lire les fichiers' }).focus();
   partial = true;
   await page
     .getByRole('button', { name: 'Actualiser', exact: true })
@@ -465,6 +466,9 @@ test('A later head cannot restore withdrawn evidence', { tag: '@flow' }, async (
   await page.clock.fastForward(5100);
   await expect(dialog.getByText(/Impossible de vérifier/)).toBeVisible();
   await expect(tally).toHaveText('Bilan inconnu');
+  rig.chat.proofs.flags.detail = 'ok';
+  await dialog.getByText('Recharger le résultat').click();
+  await expect(tally).toHaveText('2 réussis · 1 bloqué');
 });
 
 for (const [tab, name, extra] of [
@@ -487,5 +491,70 @@ for (const [tab, name, extra] of [
     read.release(personalPage({ head: 'a'.repeat(40), ...extra }, Date.now()));
     await expect(page.getByText('Lecture en cours…')).toHaveCount(0);
     await expect(tab === 'Fichiers' ? section : button).toBeFocused();
+  });
+}
+
+test('Both partial discussion notices report the excerpt limit', { tag: '@flow' }, async ({ page }) => {
+  const rig = await open(page, personal, true);
+  const request = rig.holdRequest('personal');
+  await page.keyboard.press('p');
+  await expect.poll(request.calls).toBe(1);
+  const first = personalPage({ head: 'a'.repeat(40) }, Date.now());
+  if (!('detail' in first)) throw new Error('Missing PR fixture');
+  const comments = { ...first.detail.comments, partial: true };
+  request.release({ ...first, detail: { ...first.detail, comments, partial: true } });
+  await page.getByRole('button', { name: 'Commentaires', exact: true }).click();
+  await expect(page.getByText(/750 caractères par commentaire/)).toHaveCount(2);
+});
+
+for (const event of ['push', 'outage', 'command', 'unlinked command']) {
+  test('Evidence withdrawn during ' + event, { tag: '@flow' }, async ({ page }) => {
+    let proofs = true;
+    const command = event.endsWith('command');
+    await page.clock.install();
+    let head = 'a'.repeat(40);
+    const rig = await open(
+      page,
+      (b) => {
+        personal(b);
+        b.desktop.proofs = proofs;
+        b.prs!.groups![0].items[0].head = head;
+      },
+      true,
+      true,
+    );
+    await page.keyboard.press('p');
+    await page.getByRole('button', { name: 'Voir le résultat' }).click();
+    const dialog = page.getByRole('dialog');
+    const tally = dialog.locator('[data-part=tally]');
+    await expect(tally).toHaveText('2 réussis · 1 bloqué');
+    const held = rig.holdRequest('proof');
+    await dialog.getByText(command ? 'Préparer la section Vérifications' : 'Recharger le résultat').click();
+    await expect.poll(held.calls).toBe(1);
+    if (event === 'push') {
+      head = 'c'.repeat(40);
+      await page.clock.fastForward(5100);
+      await expect(dialog.getByText(/consultation seule/)).toBeVisible();
+    } else if (event === 'outage') {
+      proofs = false;
+      await page.clock.fastForward(5100);
+      await expect(dialog.getByText('Recharger le résultat')).toHaveCount(0);
+    }
+    held.release({ version: 1, state: event === 'command' ? 'ambiguous' : 'unlinked' });
+    const retry = rig.holdRequest('proof');
+    if (event === 'outage') {
+      proofs = true;
+      await page.clock.fastForward(5100);
+    }
+    if (command) {
+      await expect(dialog.getByText(/Plusieurs missions|aucune mission/)).toBeVisible();
+      expect(retry.calls()).toBe(0);
+    } else {
+      await expect.poll(retry.calls).toBe(1);
+      retry.release('timeout');
+      await expect(dialog.getByText(/Lecture impossible/)).toBeVisible();
+    }
+    await expect(tally).toHaveText('Bilan inconnu');
+    await expect(dialog.getByText('Préparer la section Vérifications')).toHaveCount(0);
   });
 }

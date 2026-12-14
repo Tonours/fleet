@@ -15,7 +15,7 @@ with (root / "calls").open("a") as calls:
     print(*sys.argv[1:3], file=calls)
 
 def send(data):
-    print(json.dumps(data))
+    print(json.dumps(data, ensure_ascii=False))
     sys.exit(0)
 
 if call == "pr":
@@ -26,11 +26,17 @@ assert call == "api"
 if path == "graphql":
     if (root/"large").exists() and "query Personal(" in body["query"]:
         size = 60000
-        assert "originalLine" in body["query"]
-        pull["reviewThreads"] = {"nodes":[{"path":"app.rs","line":None,"originalLine":42, "isOutdated":True, "comments":{"nodes":[],"pageInfo":{"hasNextPage":False}}}],"pageInfo":{"hasNextPage":True}}
         if "--jq" in sys.argv and "[:751]" in sys.argv[sys.argv.index("--jq")+1]:
             size = 751
-        pull["comments"] = {"nodes":[{"body":"a"*size} for _ in range(20)],"pageInfo":{"hasPreviousPage":False}}
+        assert "originalLine" in body["query"]
+        def comments(count, flag):
+            return {"nodes": [{"body": "😀" * size} for _ in range(count)], "pageInfo": {flag: False}}
+        pull["reviewThreads"] = {
+            "nodes": [{"path": "app.rs", "line": None, "originalLine": 42, "isOutdated": True,
+                       "comments": comments(5, "hasNextPage")} for _ in range(20)],
+            "pageInfo": {"hasNextPage": False},
+        }
+        pull["comments"] = comments(20, "hasPreviousPage")
     if (root/"barrier1").exists():
         (root/"barrier1").rename(root/"barrier2")
     elif (root/"barrier2").exists():

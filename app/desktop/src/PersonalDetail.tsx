@@ -142,11 +142,14 @@ export function PersonalDetail({
     if (busy) return;
     const origin = trigger.current;
     trigger.current = null;
-    if (!active || document.activeElement !== document.body) return;
+    const previous = focused.current;
+    const disabled = previous?.matches(':disabled');
+    if (!active) return;
+    if (document.activeElement !== document.body && !(disabled && document.activeElement === previous)) return;
     // Chromium drops focus while the pressed button is disabled for a remote read.
     if (origin?.isConnected && !origin.matches(':disabled')) {
       origin.focus({ preventScroll: true });
-    } else if (origin || (focused.current && !focused.current.isConnected)) {
+    } else if (origin || disabled || (previous && !previous.isConnected)) {
       tabs.current?.querySelector<HTMLElement>('[aria-pressed=true]')?.focus({ preventScroll: true });
     }
   });
@@ -308,13 +311,13 @@ export function PersonalDetail({
               <>
                 <h3>Commentaires · {detail.comments.items.length}</h3>
                 {detail.comments.partial && (
-                  <p>Les 20 derniers commentaires au maximum, 1 000 caractères par commentaire.</p>
+                  <p>Les 20 derniers commentaires au maximum, 750 caractères par commentaire.</p>
                 )}
                 <Comments data={detail.comments} now={now} />
                 <h3>Fils de review · {detail.threads.length}</h3>
                 {detail.partial && (
                   <p>
-                    Lecture partielle · 20 premiers fils, 5 commentaires par fil et 1 000 caractères par
+                    Lecture partielle · 20 premiers fils, 5 commentaires par fil et 750 caractères par
                     commentaire au maximum.
                   </p>
                 )}

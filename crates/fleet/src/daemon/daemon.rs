@@ -60,7 +60,7 @@ use crate::peer::caller::{Caller, classify_caller};
 use crate::peer::native::{Native, ProcessTable, load_native};
 use crate::runtime::{PaneRuntime, RuntimeOptions};
 use crate::sources::review_watch::{ReviewWatch, read_watchers};
-use crate::sources::routines::{Reading, Routines, kernel_birth, launch_agents_dir, read_routines};
+use crate::sources::routines::Routines;
 use crate::storage::db::{
     EventKind, JournalFilter, OwnerEvent, ProposalRecord, REVIEW_STATES, ReviewRecord, RunEnd,
     RunRecord, SessionEnd, SessionKind, SessionLabel, SessionOutcome, SessionTokens, Storage,
@@ -80,7 +80,7 @@ use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::{Arc, LazyLock, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 use tokio::task::JoinHandle;
 
 const MAX_SOCKET_PATH_BYTES: usize = 103;
@@ -963,6 +963,7 @@ pub struct Daemon {
     health_timer: RefCell<Option<JoinHandle<()>>>,
     tracking_timer: RefCell<Option<JoinHandle<()>>>,
     review_watch_timer: RefCell<Option<JoinHandle<()>>>,
+    routine_timer: RefCell<Option<JoinHandle<()>>>,
     stopped: Cell<bool>,
     log: Rc<dyn Fn(&str)>,
     stop_deadline: Duration,
@@ -1382,37 +1383,18 @@ pub async fn start_daemon(options: DaemonOptions) -> Result<Daemon, StartupError
         let review_watch = Rc::clone(&review_watch);
         Rc::new(move || review_watch.borrow().clone())
     };
-    let routines: Arc<dyn Fn() -> Option<Routines> + Send + Sync> = {
-        let source = config.sources.routines.clone();
-        let timezone = config.timezone.clone();
-        let previous = Mutex::new((Instant::now(), Vec::new()));
-        Arc::new(move || {
-            let dir = source.as_deref()?;
-            let started = Instant::now();
-            let rows = previous
-                .lock()
-                .unwrap_or_else(|error| error.into_inner())
-                .1
-                .clone();
-            let read = read_routines(
-                &Reading {
-                    dir,
-                    timezone: &timezone,
-                    launch_agents: &launch_agents_dir(),
-                    births: &kernel_birth,
-                },
-                &rows,
-                now_ms(),
-            );
-            if let Routines::Reading { rows, .. } = &read {
-                let mut previous = previous.lock().unwrap_or_else(|error| error.into_inner());
-                if started >= previous.0 {
-                    *previous = (started, rows.clone());
-                }
-            }
-            Some(read)
-        })
-    };
+    let (published, observed) = tokio::sync::watch::channel(Default::default());
+    let mut poller = config
+        .sources
+        .routines
+        .clone()
+        .map(|dir| super::routines::Poller::new(dir, config.timezone.clone(), published));
+    if let Some(reader) = &mut poller {
+        reader.refresh().await;
+    }
+    let routine_detail = observed.clone();
+    let routines: Arc<dyn Fn() -> Option<Routines> + Send + Sync> =
+        Arc::new(move || observed.borrow().0.clone());
     let local_routines: Rc<dyn Fn() -> Option<Routines>> = {
         let routines = Arc::clone(&routines);
         Rc::new(move || routines())
@@ -2133,6 +2115,7 @@ pub async fn start_daemon(options: DaemonOptions) -> Result<Daemon, StartupError
         asks: Rc::clone(&asks),
         automations_slot: Rc::clone(&automations_slot),
         board_deps: Rc::clone(&board_deps),
+        routine_detail,
         config: &config,
         config_slot: Rc::clone(&config_slot),
         core: Rc::clone(&core),
@@ -3122,38 +3105,19 @@ pub async fn start_daemon(options: DaemonOptions) -> Result<Daemon, StartupError
     });
     automations_slot.set(Rc::clone(&automations));
     automations.start();
-    let prune = {
+    let database = options.data_dir.join("fleet.sqlite");
+    prune_database(&storage, database.clone(), &*log).await;
+    let prune_every = options.prune_ms.unwrap_or(PRUNE_MS);
+    let prune_timer = {
         let storage = Rc::clone(&storage);
         let log = Rc::clone(&log);
-        Rc::new(
-            move || match storage.prune(&iso_string(now_ms() - PRUNE_AGE_MS)) {
-                Ok(counts) => {
-                    let counts: Vec<String> = match to_json(&counts) {
-                        Value::Object(map) => map
-                            .iter()
-                            .filter(|(_, count)| count.as_i64().unwrap_or(0) > 0)
-                            .map(|(table, count)| format!("{table} {count}"))
-                            .collect(),
-                        _ => Vec::new(),
-                    };
-                    if !counts.is_empty() {
-                        log(&format!("storage: pruned {}", counts.join(", ")));
-                    }
-                }
-                Err(error) => log(&format!(
-                    "storage: prune failed, retry next period: {error}"
-                )),
-            },
-        )
+        tokio::task::spawn_local(named_loop("prune", async move {
+            loop {
+                tokio::time::sleep(Duration::from_millis(prune_every)).await;
+                prune_database(&storage, database.clone(), &*log).await;
+            }
+        }))
     };
-    prune();
-    let prune_every = options.prune_ms.unwrap_or(PRUNE_MS);
-    let prune_timer = tokio::task::spawn_local(named_loop("prune", async move {
-        loop {
-            tokio::time::sleep(Duration::from_millis(prune_every)).await;
-            prune();
-        }
-    }));
     let health_timer = {
         let storage = Rc::clone(&storage);
         let log = Rc::clone(&log);
@@ -3201,6 +3165,14 @@ pub async fn start_daemon(options: DaemonOptions) -> Result<Daemon, StartupError
                     log(&format!("outgoing reviews: {}", e.message()));
                 }
                 tokio::time::sleep(Duration::from_secs(30)).await;
+            }
+        }))
+    });
+    let routine_timer = poller.map(|mut reader| {
+        tokio::task::spawn_local(named_loop("routine_read", async move {
+            loop {
+                tokio::time::sleep(Duration::from_secs(5)).await;
+                reader.refresh().await;
             }
         }))
     });
@@ -3259,6 +3231,7 @@ pub async fn start_daemon(options: DaemonOptions) -> Result<Daemon, StartupError
         health_timer: RefCell::new(Some(health_timer)),
         tracking_timer: RefCell::new(tracking_timer),
         review_watch_timer: RefCell::new(review_watch_timer),
+        routine_timer: RefCell::new(routine_timer),
         stopped: Cell::new(false),
         log,
         stop_deadline: options
@@ -3330,6 +3303,7 @@ impl Daemon {
             self.health_timer.borrow_mut().take(),
             self.tracking_timer.borrow_mut().take(),
             self.review_watch_timer.borrow_mut().take(),
+            self.routine_timer.borrow_mut().take(),
             self.prune_timer.borrow_mut().take(),
         ];
         let timers: Vec<_> = timers.into_iter().flatten().collect();
@@ -4104,4 +4078,114 @@ mod tests {
             Some(1)
         );
     }
+}
+
+async fn prune_database(storage: &Storage, path: std::path::PathBuf, log: &dyn Fn(&str)) {
+    let token = std::sync::Arc::new(());
+    if let Err(e) = storage.prune_wait(Some(std::sync::Arc::downgrade(&token))) {
+        log(&e.to_string());
+        return;
+    }
+    let result = tokio::task::spawn_blocking(move || {
+        let _active = token;
+        Storage::open_board_maintenance(&path)?.prune(&iso_string(now_ms() - PRUNE_AGE_MS))
+    })
+    .await
+    .map_err(|e| e.to_string())
+    .and_then(|r| r.map_err(|e| e.to_string()));
+    if let Err(e) = storage.prune_wait(None) {
+        log(&e.to_string());
+    }
+    match result {
+        Ok(counts) => {
+            let counts: Vec<_> = to_json(&counts)
+                .as_object()
+                .into_iter()
+                .flatten()
+                .filter(|(_, count)| count.as_i64().unwrap_or(0) > 0)
+                .map(|(table, count)| format!("{table} {count}"))
+                .collect();
+            if !counts.is_empty() {
+                log(&format!("storage: pruned {}", counts.join(", ")));
+            }
+        }
+        Err(error) => log(&format!(
+            "storage: prune failed, retry next period: {error}"
+        )),
+    }
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn prune_worker_uses_full_and_rolls_back_before_retry() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("fleet.sqlite");
+    let store = Storage::open(&path).unwrap();
+    let settings = Storage::open_board_maintenance(&path)
+        .unwrap()
+        .settings()
+        .unwrap();
+    assert_eq!(settings.synchronous, 2);
+    assert!(settings.foreign_keys);
+    let raw = rusqlite::Connection::open(&path).unwrap();
+    raw.execute_batch("INSERT INTO journal(at,kind,subject,text) VALUES ('2000','test','s','t');
+      CREATE TRIGGER rollback_prune AFTER DELETE ON journal BEGIN SELECT RAISE(ABORT,'blocked'); END;").unwrap();
+    let log = RefCell::new(Vec::new());
+    prune_database(&store, path.clone(), &|line| {
+        log.borrow_mut().push(line.to_owned())
+    })
+    .await;
+    assert!(log.borrow()[0].contains("blocked"));
+    let count = || {
+        raw.query_row("SELECT count(*) FROM journal WHERE kind='test'", [], |r| {
+            r.get::<_, i64>(0)
+        })
+        .unwrap()
+    };
+    assert_eq!(count(), 1);
+    raw.execute_batch("DROP TRIGGER rollback_prune").unwrap();
+    prune_database(&store, path, &|_| {}).await;
+    assert_eq!(count(), 0);
+    assert_eq!(store.settings().unwrap().synchronous, 2);
+}
+
+#[test]
+fn prune_worker_allows_ladder_to_reserve_its_write_before_reading() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("fleet.sqlite");
+    let store = Storage::open(&path).unwrap();
+    let raw = rusqlite::Connection::open(path).unwrap();
+    use crate::storage::db::{NewQuestion, QuestionFrom};
+    store
+        .ask_question(
+            &NewQuestion {
+                id: "q".into(),
+                from: QuestionFrom::Agent("a".into()),
+                project: None,
+                chain: "c".into(),
+                digest: "d".into(),
+                session_id: None,
+                text: "question".into(),
+                options: vec![],
+                created_at: "2000".into(),
+            },
+            false,
+            true,
+        )
+        .unwrap();
+    store.escalate_question("q", "help", None, "2000").unwrap();
+    raw.execute_batch("BEGIN IMMEDIATE").unwrap();
+    let token = std::sync::Arc::new(());
+    store
+        .prune_wait(Some(std::sync::Arc::downgrade(&token)))
+        .unwrap();
+    let writer = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(2100));
+        drop(token);
+        // Model a maintenance writer acquiring the lock immediately afterward.
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        raw.execute_batch("COMMIT").unwrap();
+    });
+    assert_eq!(store.remind_plan_questions("2001", "2002").unwrap(), ["q"]);
+    writer.join().unwrap();
+    store.prune_wait(None).unwrap();
 }

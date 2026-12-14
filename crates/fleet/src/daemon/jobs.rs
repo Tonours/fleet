@@ -28,6 +28,27 @@ const TAIL_CHARS: usize = 160;
 const TAIL_BYTES: u64 = 64 * 1024;
 const GROUP_WAIT_MS: u64 = 5000;
 const GROUP_POLL_MS: u64 = 10;
+/// Until the first cache move, unwind only a marker this attempt created.
+pub(super) struct PurgeMarker(Option<(PathBuf, fs::File)>);
+
+impl PurgeMarker {
+    pub(super) fn keep(&mut self) {
+        self.0 = None;
+    }
+}
+
+impl Drop for PurgeMarker {
+    fn drop(&mut self) {
+        use std::os::unix::fs::MetadataExt;
+        if let Some((path, file)) = &self.0
+            && let (Ok(saved), Ok(current)) = (file.metadata(), fs::symlink_metadata(path))
+            && (saved.dev(), saved.ino()) == (current.dev(), current.ino())
+        {
+            let _ = fs::remove_file(path);
+        }
+    }
+}
+
 pub struct JobsOptions {
     pub storage: Rc<Storage>,
     pub data_dir: PathBuf,
@@ -548,20 +569,35 @@ impl Jobs {
         self.jobs_dir.join(format!("{thread}.cache-purged"))
     }
 
-    pub(super) fn mark_cache_purged(&self, thread: &str) -> std::io::Result<()> {
-        private_dir(&self.jobs_dir)?;
-        let file = fs::OpenOptions::new()
-            .write(true)
-            .create(true)
-            .truncate(false)
-            .mode(0o600)
-            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-            .open(self.cache_purge_mark(thread))?;
-        if !file.metadata()?.is_file() {
-            return Err(std::io::Error::other("invalid cache purge marker"));
-        }
-        file.sync_all()?;
-        fs::File::open(&self.jobs_dir)?.sync_all()
+    pub(super) async fn mark_cache_purged(&self, thread: &str) -> std::io::Result<PurgeMarker> {
+        let dir = self.jobs_dir.clone();
+        let marker = self.cache_purge_mark(thread);
+        tokio::task::spawn_blocking(move || {
+            private_dir(&dir)?;
+            let mut options = fs::OpenOptions::new();
+            options
+                .write(true)
+                .mode(0o600)
+                .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+            let mut guard = PurgeMarker(None);
+            let existing;
+            let file = match options.create_new(true).open(&marker) {
+                Ok(file) => &guard.0.insert((marker, file)).1,
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                    existing = options.create_new(false).open(marker)?;
+                    &existing
+                }
+                Err(error) => return Err(error),
+            };
+            if !file.metadata()?.is_file() {
+                return Err(std::io::Error::other("invalid cache purge marker"));
+            }
+            file.sync_all()?;
+            fs::File::open(dir)?.sync_all()?;
+            Ok(guard)
+        })
+        .await
+        .map_err(std::io::Error::other)?
     }
 
     pub(super) fn needs_cache_setup(&self, thread: &str) -> bool {

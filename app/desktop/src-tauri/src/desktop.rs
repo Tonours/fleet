@@ -10,6 +10,8 @@ pub struct Desktop {
     #[serde(default)]
     pub dialogue: bool,
     #[serde(default)]
+    pub chief_actions: bool,
+    #[serde(default)]
     pub advice: bool,
     #[serde(default)]
     pub agent_dialogue: bool,

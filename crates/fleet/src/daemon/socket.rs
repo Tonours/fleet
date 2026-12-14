@@ -649,7 +649,8 @@ impl Inner {
         {
             return unverified(refused, "claim", Some(caller()));
         }
-        if entry.access != Access::Public
+        if method_name != "hello"
+            && method_name != "status"
             && let Caller::Session { session_id } = caller()
             && let Some(error) = (self.options.desktop_gate)(&session_id, method_name)
         {

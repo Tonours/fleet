@@ -946,3 +946,69 @@ fn retrying_question_is_excluded_from_waiting_interruptions_until_exhausted() {
         );
     });
 }
+
+#[test]
+fn no_interlocutor_does_not_create_failed_group_question() {
+    run(async {
+        let rig = rig();
+        rig.storage
+            .record_thread(&NewThread {
+                id: "tf-no-chief".into(),
+                project: "alpha".into(),
+                slug: "broken".into(),
+                repo: None,
+                dir: "/tmp/alpha".into(),
+                task: "fix".into(),
+                created_by: "owner".into(),
+                kind: None,
+                parent: None,
+                model: None,
+                effort: None,
+                harness: None,
+                profile: None,
+                done_when: None,
+            })
+            .expect("thread");
+        let db = rusqlite::Connection::open(&rig.path).expect("db");
+        db.execute(
+            "UPDATE threads SET state='failed', error='boom', updated_at='2026-10-16T00:10:00.000Z' WHERE id='tf-no-chief'",
+            [],
+        )
+        .expect("failed");
+        let decider = rig.decider(None);
+        decider.sweep().await;
+        assert!(
+            rig.storage.escalated_questions().unwrap().is_empty(),
+            "without an interlocutor, decider must not fabricate failed-group questions"
+        );
+    });
+}
+
+#[test]
+fn reopened_question_is_not_escalated_by_previous_generation_run() {
+    run(async {
+        let rig = rig();
+        rig.ask("q-gen", 1);
+        let path = rig.path.clone();
+        rig.acts(move |db, _| {
+            // While the decider run for opened=0 is in flight, the question is withdrawn
+            // and reopened (opened=1). The old run finishing with Ok must NOT escalate it.
+            assert!(db.withdraw_question("q-gen").expect("withdraw"));
+            let conn = rusqlite::Connection::open(&path).expect("db");
+            conn.execute(
+                "UPDATE questions SET status = 'open', escalated_at = NULL, opened = opened + 1 WHERE id = 'q-gen'",
+                [],
+            )
+            .expect("reopen");
+            ended(OneShotOutcome::Ok)
+        });
+        let decider = rig.decider(Some(chief()));
+        decider.sweep().await;
+        let q = rig.storage.question("q-gen").unwrap().unwrap();
+        assert_eq!(q.opened, 1);
+        assert!(
+            q.escalated_at.is_none(),
+            "previous generation run must not escalate reopened generation"
+        );
+    });
+}

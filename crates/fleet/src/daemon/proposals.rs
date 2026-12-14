@@ -9,7 +9,7 @@
 use super::asks::{
     Params, bytes_between, optional_text, record, session_agent_of, text, to_json, with_created,
 };
-use super::exchange::{Actor, INTERLOCUTOR, actor, actor_label};
+use super::exchange::{Actor, INTERLOCUTOR_LABEL, actor, actor_label};
 use super::shows::{check_shows, proposal_shows};
 use super::socket::{CallError, CallResult};
 use crate::board::render::clean;
@@ -672,7 +672,7 @@ impl Proposals {
         let from = decided_by(&self.storage, caller, &input, "approve", "cli")?;
         self.decides_reserved(caller, &id, "approve")?;
         let record = self.approve_as(&id, &from, optional_text(&input, "shows")?)?;
-        if from == INTERLOCUTOR {
+        if from == INTERLOCUTOR_LABEL {
             let _ = self.storage.record_autonomous(
                 "proposal",
                 &record.id,
@@ -748,7 +748,7 @@ impl Proposals {
             )));
         }
         let record = self.reject_as(&id, &from, &reason, note)?;
-        if from == INTERLOCUTOR {
+        if from == INTERLOCUTOR_LABEL {
             let _ = self.storage.record_autonomous(
                 "proposal",
                 &record.id,
@@ -857,7 +857,7 @@ impl Proposals {
             .storage
             .settle_proposal(&id, status, &self.iso_now(), &via)?;
         let record = self.decided(&id, done)?;
-        if via == INTERLOCUTOR {
+        if via == INTERLOCUTOR_LABEL {
             let _ = self.storage.record_autonomous(
                 "proposal",
                 &record.id,

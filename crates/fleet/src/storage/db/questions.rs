@@ -347,6 +347,109 @@ impl Storage {
         })
     }
 
+    /// Atomically verifies `opened == expected_opened` and `status = 'open' AND escalated_at IS NULL`,
+    /// escalates the question, and clears its `decider_incidents` retry row.
+    pub fn escalate_question_for_decider(
+        &self,
+        id: &str,
+        expected_opened: i64,
+        text: &str,
+        at: &str,
+    ) -> Result<bool, StorageError> {
+        let generation = expected_opened.to_string();
+        self.with("escalate decider question atomically", |conn| {
+            transaction(conn, false, || {
+                let matches = query_one(
+                    conn,
+                    "SELECT 1 FROM questions WHERE id = ? AND status = 'open' AND escalated_at IS NULL AND opened = ?",
+                    params![id, expected_opened],
+                    |_| Ok(()),
+                )?
+                .is_some();
+                if !matches {
+                    return Ok(false);
+                }
+                let escalated = escalate_in(conn, id, text, None, None, at)?;
+                if escalated {
+                    execute(
+                        conn,
+                        "DELETE FROM decider_incidents WHERE kind = 'question' AND item_key = ? AND generation = ?",
+                        params![id, generation],
+                    )?;
+                }
+                Ok(escalated)
+            })
+        })
+    }
+
+    /// Atomically revalidates failed group members, creates and escalates the single
+    /// `failed-group` question, marks every remaining member handled in `decider_incidents`,
+    /// and clears the group's transient retry counter.
+    pub fn escalate_failed_group_atomic(
+        &self,
+        question: &NewQuestion,
+        body: &str,
+        members: &[(String, String)],
+        group_key: &str,
+        group_gen: &str,
+        at: &str,
+    ) -> Result<Option<(QuestionRecord, usize)>, StorageError> {
+        self.with("escalate failed group atomically", |conn| {
+            transaction(conn, false, || {
+                let mut still_failed = Vec::new();
+                for (tid, expected_updated) in members {
+                    let eligible = query_one(
+                        conn,
+                        "SELECT 1 FROM threads t
+                         WHERE t.id = ?1 AND t.state = 'failed' AND t.updated_at = ?2
+                           AND NOT EXISTS (
+                             SELECT 1 FROM decider_incidents di
+                             WHERE di.kind = 'failed-thread'
+                               AND di.item_key = t.id
+                               AND di.generation = t.updated_at
+                               AND di.handled_at IS NOT NULL
+                           )",
+                        params![tid, expected_updated],
+                        |_| Ok(()),
+                    )?
+                    .is_some();
+                    if eligible {
+                        still_failed.push((tid.as_str(), expected_updated.as_str()));
+                    }
+                }
+                if still_failed.is_empty() {
+                    execute(
+                        conn,
+                        "DELETE FROM decider_incidents WHERE kind = 'failed-group' AND item_key = ? AND generation = ?",
+                        params![group_key, group_gen],
+                    )?;
+                    return Ok(None);
+                }
+                let (record, _) = record_question_in(conn, question)?;
+                if record.escalated_at.is_none() {
+                    escalate_in(conn, &record.id, body, None, None, at)?;
+                }
+                for (tid, updated_at) in &still_failed {
+                    conn.execute(
+                        "INSERT INTO decider_incidents (kind, item_key, generation, attempts, handled_at, question_id, updated_at)
+                         VALUES ('failed-thread', ?1, ?2, 0, ?4, ?3, ?4)
+                         ON CONFLICT(kind, item_key, generation) DO UPDATE SET
+                           handled_at = excluded.handled_at,
+                           question_id = COALESCE(excluded.question_id, decider_incidents.question_id),
+                           updated_at = excluded.updated_at",
+                        params![tid, updated_at, record.id, at],
+                    )?;
+                }
+                execute(
+                    conn,
+                    "DELETE FROM decider_incidents WHERE kind = 'failed-group' AND item_key = ? AND generation = ?",
+                    params![group_key, group_gen],
+                )?;
+                Ok(Some((record, still_failed.len())))
+            })
+        })
+    }
+
     /// True while a question has an active transient-retry incident in decider
     /// (between 1 and 2 failed attempts, not yet handled/escalated).
     pub fn question_retrying_in_decider(

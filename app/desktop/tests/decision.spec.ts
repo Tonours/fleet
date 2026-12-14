@@ -239,3 +239,29 @@ test('G9 · F20 · recommended option moves first and keeps wording and ink', { 
   await expect(options.nth(2)).toContainText('Masquer le bouton');
   await expect(options.nth(2)).toContainText('Le menu reste plus court');
 });
+
+test('AC-2 · switching spaces during an active inline send never cancels the send or triggers absent cleanup', { tag: '@flow' }, async ({ page }) => {
+  const rig = await open(page, undefined, true, true);
+  await reviewChoices(page);
+  const calls = journal(rig.chat);
+  const held = rig.holdRequest('answer');
+  await card(page).getByRole('button', { name: 'Envoyer les 3 réponses' }).click();
+  await expect.poll(held.waiting).toBe(true);
+
+  // Switch away to Mes PR and immediately back to Fleet while `answer` is still in flight.
+  await page.getByRole('navigation').getByRole('button', { name: 'Mes PR' }).click();
+  await page.getByRole('navigation').getByRole('button', { name: 'Fleet' }).click();
+  await page.waitForTimeout(150);
+  // No concurrent `decision` operation lookup may run while `send()` owns the lock.
+  expect(calls.filter((c) => c.decision && 'operation' in c.decision)).toEqual([]);
+
+  // Release the held `answer` RPC with a committed receipt.
+  held.release({
+    state: 'committed',
+    operation: 'op-held',
+    id: 'group',
+    committed: '2026-12-14T12:00:00Z',
+    recipients: [{ thread: 't1', label: 'Agent', state: 'delivered' }],
+  });
+  await expect(card(page).getByText('Réponses enregistrées')).toBeVisible();
+});

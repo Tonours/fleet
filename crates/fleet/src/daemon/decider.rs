@@ -306,12 +306,14 @@ impl Decider {
     fn items(&self) -> Result<Vec<Item>, StorageError> {
         let limit = MAX_ITEMS as i64;
         let mut failed_groups: BTreeMap<(String, String), Vec<ThreadRecord>> = BTreeMap::new();
-        for thread in self.storage().failed_threads_for_decider()? {
-            let sig = failure_signature(thread.error.as_deref());
-            failed_groups
-                .entry((thread.project.clone(), sig))
-                .or_default()
-                .push(thread);
+        if self.deps.agent.is_some() {
+            for thread in self.storage().failed_threads_for_decider()? {
+                let sig = failure_signature(thread.error.as_deref());
+                failed_groups
+                    .entry((thread.project.clone(), sig))
+                    .or_default()
+                    .push(thread);
+            }
         }
         let mut items: Vec<Item> = self
             .storage()
@@ -361,10 +363,11 @@ impl Decider {
 
     fn item_still_open(&self, item: &Item) -> Result<bool, StorageError> {
         Ok(match item {
-            Item::Question(q, _, _) => self
-                .storage()
-                .question(&q.id)?
-                .is_some_and(|open| open.status == QuestionStatus::Open && open.escalated_at.is_none()),
+            Item::Question(q, _, _) => self.storage().question(&q.id)?.is_some_and(|open| {
+                open.status == QuestionStatus::Open
+                    && open.escalated_at.is_none()
+                    && open.opened == q.opened
+            }),
             Item::Proposal(p) => self.storage().proposal(&p.id)?.is_some_and(|open| {
                 matches!(open.status, ProposalStatus::Pending | ProposalStatus::Unknown)
             }),
@@ -394,20 +397,27 @@ impl Decider {
         let at = iso_string(now_ms());
         let mut left = Vec::new();
         let mut kept = Vec::new();
+        let mut to_clear: Vec<(&'static str, String, String)> = Vec::new();
         for item in items {
             let (ikind, ikey, igen) = item.incident_key();
-            self.storage().clear_incident(ikind, &ikey, &igen)?;
             match item {
                 Item::Question(question, _, _) => {
                     let open = self.storage().question(&question.id)?.filter(|open| {
-                        open.status == QuestionStatus::Open && open.escalated_at.is_none()
+                        open.status == QuestionStatus::Open
+                            && open.escalated_at.is_none()
+                            && open.opened == question.opened
                     });
                     if let Some(open) = open
-                        && self
-                            .storage()
-                            .escalate_question(&open.id, &open.text, None, &at)?
+                        && self.storage().escalate_question_for_decider(
+                            &open.id,
+                            question.opened,
+                            &open.text,
+                            &at,
+                        )?
                     {
                         self.log(&format!("decider: question {} escalated: {why}", open.id));
+                    } else {
+                        self.storage().clear_incident(ikind, &ikey, &igen)?;
                     }
                 }
                 Item::Proposal(proposal) => {
@@ -424,6 +434,7 @@ impl Decider {
                         ));
                         left.push(proposal.id.clone());
                     }
+                    to_clear.push((ikind, ikey, igen));
                 }
                 Item::Kept(thread) => {
                     if let Some(still) = self
@@ -437,6 +448,7 @@ impl Decider {
                         ));
                         kept.push(thread.id.clone());
                     }
+                    to_clear.push((ikind, ikey, igen));
                 }
                 Item::FailedGroup {
                     project,
@@ -453,6 +465,7 @@ impl Decider {
                         }
                     }
                     if remaining.is_empty() {
+                        self.storage().clear_incident(ikind, &ikey, &igen)?;
                         continue;
                     }
                     let slugs: Vec<&str> = remaining.iter().map(|t| t.slug.as_str()).collect();
@@ -479,8 +492,12 @@ impl Decider {
                         &sha256_hex(&format!("{project}:{signature}:{}", group_generation(&remaining)))[..16]
                     );
                     let qid = format!("q{digest}");
-                    let (question, _) = self.storage().record_question(&NewQuestion {
-                        id: qid.clone(),
+                    let members: Vec<(String, String)> = remaining
+                        .iter()
+                        .map(|t| (t.id.clone(), t.updated_at.clone()))
+                        .collect();
+                    let new_q = NewQuestion {
+                        id: qid,
                         from: QuestionFrom::Agent(super::exchange::INTERLOCUTOR.into()),
                         project: Some(project.clone()),
                         chain: "failed-group".into(),
@@ -489,30 +506,23 @@ impl Decider {
                         text: body.clone(),
                         options: vec![],
                         created_at: at.clone(),
-                    })?;
-                    if question.escalated_at.is_none() {
-                        self.storage()
-                            .escalate_question(&question.id, &body, None, &at)?;
+                    };
+                    if let Some((question, count)) = self.storage().escalate_failed_group_atomic(
+                        &new_q, &body, &members, &ikey, &igen, &at,
+                    )? {
+                        self.log(&format!(
+                            "decider: failed-group {} ({count} threads in {}) escalated: {why}",
+                            question.id, project
+                        ));
                     }
-                    for cur in &remaining {
-                        self.storage().mark_incident_handled(
-                            "failed-thread",
-                            &cur.id,
-                            &cur.updated_at,
-                            Some(&question.id),
-                            &at,
-                        )?;
-                    }
-                    self.log(&format!(
-                        "decider: failed-group {} ({} threads in {}) escalated: {why}",
-                        question.id,
-                        remaining.len(),
-                        project
-                    ));
                 }
             }
         }
-        self.storage().mark_decider(&[], &left, &kept, &at)
+        self.storage().mark_decider(&[], &left, &kept, &at)?;
+        for (ikind, ikey, igen) in to_clear {
+            self.storage().clear_incident(ikind, &ikey, &igen)?;
+        }
+        Ok(())
     }
 
     async fn sweep_once(&self) -> Result<(), StorageError> {

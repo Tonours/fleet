@@ -203,7 +203,7 @@ The size comes from the harness's own transcript, in its home. [Operations](oper
 `fleet context` shows the chief the admitted source receipts without a new prompt for every event. `fleet context --event <id>` gives the source, recipient asks and session links, and `--thread <thread>` gives that thread's history. A recipient subscription supplies context; it grants no new
 authority to act on an external instruction.
 
-The chief manages subscriptions and stops jobs within its thread control. Direct owner steering is open to the chief's exchange pane and to the one-shot that answers your own Slack message, not to its other one-shot sessions. Watchdog reports and all `fleet ahead` commands use a stricter OS-owner check, so run them from your terminal outside Fleet panes.
+The chief manages subscriptions and stops jobs within its thread control. Direct owner steering is open to the chief's exchange pane, to the one-shot that answers your own Slack message, and to an active Desktop Chief one-shot (`desktop:<op>`), not to its other one-shot sessions. Watchdog reports and all `fleet ahead` commands use a stricter OS-owner check, so run them from your terminal outside Fleet panes.
 
 On Slack, the chief's replies stay within 100 words, with links to the source for more detail. The [source routing guide](superagent.md) covers delivery, watchdog escalation and the explicit owner publication step for Acting Ahead. [Threads and discussions](threads.md) covers what happens once the interlocutor starts a thread.
 

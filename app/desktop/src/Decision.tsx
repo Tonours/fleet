@@ -142,7 +142,16 @@ function Question({
   }
 
   function handleKeyDown(e: KeyboardEvent<HTMLDivElement>) {
-    if (e.nativeEvent.isComposing || e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey) return;
+    if (
+      e.nativeEvent.isComposing ||
+      e.defaultPrevented ||
+      e.metaKey ||
+      e.ctrlKey ||
+      e.altKey ||
+      e.shiftKey ||
+      e.repeat
+    )
+      return;
     if (!(e.target instanceof HTMLElement)) return;
     if (e.target.closest('textarea, input[type=text], input[type=search], [contenteditable=true]')) return;
 
@@ -595,7 +604,8 @@ export function Decision({
   const inlineHeading = useRef<HTMLHeadingElement>(null);
   const moveFocus = useRef(false);
   const live = useRef(false);
-  const running = useRef(false);
+  const loading = useRef(false);
+  const sending = useRef(false);
   const reading = useRef(0);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState('');
@@ -679,9 +689,9 @@ export function Decision({
     onCommit?.(id);
   }
   async function load() {
-    if (idle || running.current || scope.disabled) return;
+    if (idle || loading.current || sending.current || scope.disabled) return;
     const request = ++reading.current;
-    running.current = true;
+    loading.current = true;
     setBusy(true);
     setProblem('');
     try {
@@ -715,8 +725,8 @@ export function Decision({
         setProblem('Lecture impossible. Ton brouillon est conservé.');
     } finally {
       if (request === reading.current) {
-        running.current = false;
-        if (live.current) setBusy(false);
+        loading.current = false;
+        if (live.current && !sending.current) setBusy(false);
       }
     }
   }
@@ -729,10 +739,10 @@ export function Decision({
   }, []);
   useLayoutEffect(() => {
     if (idle) {
-      // Ignore any private read started before another view took over.
+      // Cancel in-flight reads on tab switch, never an active send().
       reading.current++;
-      running.current = false;
-      setBusy(false);
+      loading.current = false;
+      if (!sending.current) setBusy(false);
     }
     if (returned?.id !== id || (!returned.draft && !returned.conflict)) return;
     const latest = returned.draft;
@@ -766,7 +776,8 @@ export function Decision({
     if (
       !draft ||
       (!reviewing && !canSendInlineSingle) ||
-      running.current ||
+      loading.current ||
+      sending.current ||
       scope.board.paused ||
       scope.disabled ||
       operation ||
@@ -786,7 +797,7 @@ export function Decision({
     setProblem('');
     setRefused('');
     setOperation(op);
-    running.current = true;
+    sending.current = true;
     setBusy(true);
     try {
       const response = await exchange(scope, 'answer', {
@@ -821,8 +832,8 @@ export function Decision({
         setRefused('Envoi refusé. Vérifie la taille des réponses et l’état de Fleet.');
       } else setProblem('Réception à vérifier. Aucun renvoi automatique.');
     } finally {
-      running.current = false;
-      if (live.current) setBusy(false);
+      sending.current = false;
+      if (live.current && !loading.current) setBusy(false);
     }
   }
 
@@ -874,14 +885,16 @@ export function Decision({
         aria-busy={busy}
         className="rounded-xl border border-border bg-background p-4 shadow-[0_1px_2px_rgb(var(--shadow-color)/0.05)]"
       >
-        <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-          <DecisionTiming deadline={current ? view?.deadline : context?.deadline} at={scope.board.at} />
-          {draft && !conflict && !receipt && !operation && count > 1 && (
-            <span className="text-xs font-medium text-muted-foreground tabular-nums">
-              {reviewing ? `Relecture · ${count} questions` : `Question ${draft.step + 1} sur ${count}`}
-            </span>
-          )}
-        </div>
+        {!receipt && (
+          <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+            <DecisionTiming deadline={current ? view?.deadline : context?.deadline} at={scope.board.at} />
+            {draft && !conflict && !operation && count > 1 && (
+              <span className="text-xs font-medium text-muted-foreground tabular-nums">
+                {reviewing ? `Relecture · ${count} questions` : `Question ${draft.step + 1} sur ${count}`}
+              </span>
+            )}
+          </div>
+        )}
         {!receipt && !conflict && (
           <QuestionHeading as="h2" heading={inlineHeading} text={current?.text ?? inline} compact />
         )}
@@ -1078,7 +1091,7 @@ export function Decision({
                 )}
                 {current.options.length > 0 && (
                   <span className="ml-auto hidden items-center gap-1.5 text-xs text-muted-foreground sm:inline-flex">
-                    <Kbd aria-hidden>1–{current.options.length + (current.mode === 'single' ? 1 : 0)}</Kbd>
+                    <Kbd aria-hidden>1–{Math.min(9, current.options.length + (current.mode === 'single' ? 1 : 0))}</Kbd>
                     <span>choisir</span>
                     <Kbd aria-hidden>Entrée</Kbd>
                     <span>valider</span>

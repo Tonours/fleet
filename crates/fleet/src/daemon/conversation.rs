@@ -43,6 +43,24 @@ pub(super) struct LiveProgress {
     seq: usize,
 }
 
+fn push_bounded(buf: &mut String, chunk: &str, max_bytes: usize) {
+    if buf.len() >= max_bytes || chunk.is_empty() {
+        return;
+    }
+    let remaining = max_bytes - buf.len();
+    if chunk.len() <= remaining {
+        buf.push_str(chunk);
+        return;
+    }
+    let mut end = remaining;
+    while end > 0 && !chunk.is_char_boundary(end) {
+        end -= 1;
+    }
+    if end > 0 {
+        buf.push_str(&chunk[..end]);
+    }
+}
+
 fn summarize_tool_title(name: &str, input: &Value) -> (String, Option<String>) {
     if name == "Bash" {
         if let Some(cmd) = input.get("command").and_then(Value::as_str) {
@@ -138,16 +156,12 @@ impl LiveProgress {
                                         .find(|s| s.kind == "thinking" && s.status == "running")
                                 {
                                     let buf = step.detail.get_or_insert_with(String::new);
-                                    if buf.len() < 4000 {
-                                        buf.push_str(chunk);
-                                    }
+                                    push_bounded(buf, chunk, 4000);
                                 }
                             }
                             "text_delta" => {
-                                if let Some(chunk) = delta.get("text").and_then(Value::as_str)
-                                    && self.text.len() < 16384
-                                {
-                                    self.text.push_str(chunk);
+                                if let Some(chunk) = delta.get("text").and_then(Value::as_str) {
+                                    push_bounded(&mut self.text, chunk, 16384);
                                 }
                             }
                             "input_json_delta" => {
@@ -155,7 +169,7 @@ impl LiveProgress {
                                     delta.get("partial_json").and_then(Value::as_str)
                                     && self.active_input_buf.len() < 2048
                                 {
-                                    self.active_input_buf.push_str(chunk);
+                                    push_bounded(&mut self.active_input_buf, chunk, 2048);
                                     if let Ok(parsed) =
                                         serde_json::from_str::<Value>(&self.active_input_buf)
                                         && let Some(tid) = self.active_tool_id.as_deref()
@@ -213,21 +227,29 @@ impl LiveProgress {
                                 if trimmed.is_empty() {
                                     continue;
                                 }
+                                let summary = compact(trimmed, 4000);
                                 if let Some(last) = self
                                     .steps
                                     .iter_mut()
                                     .rev()
-                                    .find(|s| s.kind == "thinking")
+                                    .find(|s| s.kind == "thinking" && s.status == "running")
                                 {
-                                    last.detail = Some(compact(trimmed, 4000));
+                                    last.detail = Some(summary);
                                     last.status = "done".into();
-                                } else {
+                                } else if self
+                                    .steps
+                                    .iter()
+                                    .rev()
+                                    .find(|s| s.kind == "thinking")
+                                    .and_then(|s| s.detail.as_deref())
+                                    != Some(summary.as_str())
+                                {
                                     self.seq += 1;
                                     self.steps.push(LiveStep {
                                         id: format!("think-{}", self.seq),
                                         kind: "thinking".into(),
                                         title: "Réflexion".into(),
-                                        detail: Some(compact(trimmed, 4000)),
+                                        detail: Some(summary),
                                         status: "done".into(),
                                     });
                                 }
@@ -301,10 +323,8 @@ impl LiveProgress {
                 if let Some(ev) = v.get("assistantMessageEvent") {
                     match ev.get("type").and_then(Value::as_str).unwrap_or("") {
                         "text_delta" => {
-                            if let Some(d) = ev.get("delta").and_then(Value::as_str)
-                                && self.text.len() < 16384
-                            {
-                                self.text.push_str(d);
+                            if let Some(d) = ev.get("delta").and_then(Value::as_str) {
+                                push_bounded(&mut self.text, d, 16384);
                             }
                         }
                         "thinking_delta" => {
@@ -316,9 +336,7 @@ impl LiveProgress {
                                     .find(|s| s.kind == "thinking" && s.status == "running")
                                 {
                                     let buf = step.detail.get_or_insert_with(String::new);
-                                    if buf.len() < 4000 {
-                                        buf.push_str(d);
-                                    }
+                                    push_bounded(buf, d, 4000);
                                 } else {
                                     self.seq += 1;
                                     self.steps.push(LiveStep {
@@ -657,7 +675,7 @@ fn resume(
 /// Covers full fleet read/coordination + GitHub/Linear reads without exposing
 /// `fleet config`, `fleet merge`, `fleet pause`, `fleet resume`, `fleet restart`,
 /// `fleet project`, `fleet thread prune`, `fleet review`, `gh pr merge`, or Slack writes.
-const DESKTOP_CHIEF_ALLOW: [&str; 26] = [
+const DESKTOP_CHIEF_ALLOW: [&str; 24] = [
     "Bash(fleet status:*)",
     "Bash(fleet context:*)",
     "Bash(fleet topo:*)",
@@ -669,10 +687,8 @@ const DESKTOP_CHIEF_ALLOW: [&str; 26] = [
     "Bash(fleet thread steer:*)",
     "Bash(fleet thread handover:*)",
     "Bash(fleet thread resolve:*)",
-    "Bash(fleet thread sleep:*)",
     "Bash(fleet answer-question:*)",
     "Bash(fleet escalate:*)",
-    "Bash(fleet question:*)",
     "Bash(fleet approve:*)",
     "Bash(fleet reject:*)",
     "Bash(fleet settle:*)",
@@ -686,7 +702,7 @@ const DESKTOP_CHIEF_ALLOW: [&str; 26] = [
     "Bash(gh search prs:*)",
 ];
 
-const DESKTOP_CHIEF_DISALLOW: [&str; 12] = [
+const DESKTOP_CHIEF_DISALLOW: [&str; 13] = [
     "Bash(gh pr merge:*)",
     "Bash(fleet merge:*)",
     "Bash(fleet config:*)",
@@ -695,6 +711,7 @@ const DESKTOP_CHIEF_DISALLOW: [&str; 12] = [
     "Bash(fleet restart:*)",
     "Bash(fleet project:*)",
     "Bash(fleet thread prune:*)",
+    "Bash(fleet thread sleep:*)",
     "Bash(fleet review:*)",
     "Bash(fleet mode:*)",
     "Bash(fleet fresh:*)",
@@ -1795,10 +1812,11 @@ mod advice_tests {
         assert!(desktop_turn_active(&db, &s1).unwrap());
         assert!(owner_triggered_chief(&db, &s1).unwrap());
         assert!(actor(&db, &Caller::Session { session_id: "s1".into() }, "act", "acts").is_ok());
-        for ok_method in ["context", "board", "thread-start", "thread-steer", "thread-handover", "thread-resolve", "remember"] {
+        assert_eq!(crate::daemon::exchange::DESKTOP_CHIEF_METHODS.len(), 23);
+        for ok_method in ["context", "board", "topo", "thread-start", "thread-steer", "thread-handover", "thread-resolve", "remember"] {
             assert!(desktop_method_refusal(&db, "s1", ok_method).unwrap().is_none(), "{ok_method}");
         }
-        for bad_method in ["pause", "resume", "restart", "config-put", "config-remove", "project-add", "thread-prune", "merge", "review", "desktop-message"] {
+        for bad_method in ["pause", "resume", "restart", "config-put", "config-remove", "project-add", "thread-prune", "thread-sleep", "mode", "merge", "review", "desktop-message"] {
             assert!(desktop_method_refusal(&db, "s1", bad_method).unwrap().is_some(), "{bad_method}");
         }
 
@@ -1828,20 +1846,22 @@ mod advice_tests {
         .unwrap();
         assert!(desktop_method_refusal(&db, "s-nested", "thread-start").unwrap().is_some());
 
-        // Pausing immediately revokes active desktop turn.
+        // Pausing + synchronous recover_turns permanently revokes the active desktop turn
+        // even if resume runs before the OS child process exits.
         db.set_paused(true).unwrap();
+        db.recover_turns().unwrap();
         assert!(desktop_method_refusal(&db, "s1", "thread-start").unwrap().is_some());
         assert!(desktop_method_refusal(&db, "s1", "remember").unwrap().is_some());
         assert!(actor(&db, &Caller::Session { session_id: "s1".into() }, "act", "acts").is_err());
         db.set_paused(false).unwrap();
-
-        // Completing the turn permanently revokes authorization even while session stays open.
-        db.end_turn("op-1", Some("Fait"), Some("s1")).unwrap();
-        assert!(desktop_method_refusal(&db, "s1", "thread-start").unwrap().is_some());
-        assert!(desktop_method_refusal(&db, "s1", "remember").unwrap().is_some());
+        assert!(
+            desktop_method_refusal(&db, "s1", "thread-start").unwrap().is_some(),
+            "rapid pause -> resume must not re-authorize an interrupted desktop turn"
+        );
         assert!(actor(&db, &Caller::Session { session_id: "s1".into() }, "act", "acts").is_err());
 
-        // Desktop advice session is unconditionally refused for everything except hello/status.
+        // Desktop advice session is unconditionally refused for everything except hello/status
+        // (including Access::Public methods like `mode`).
         db.begin_session(
             "s-adv",
             run.id,
@@ -1853,6 +1873,8 @@ mod advice_tests {
         )
         .unwrap();
         assert!(desktop_method_refusal(&db, "s-adv", "status").unwrap().is_none());
+        assert!(desktop_method_refusal(&db, "s-adv", "hello").unwrap().is_none());
+        assert!(desktop_method_refusal(&db, "s-adv", "mode").unwrap().is_some());
         assert!(desktop_method_refusal(&db, "s-adv", "context").unwrap().is_some());
         assert!(desktop_method_refusal(&db, "s-adv", "thread-start").unwrap().is_some());
         assert!(actor(&db, &Caller::Session { session_id: "s-adv".into() }, "act", "acts").is_err());
@@ -1888,6 +1910,24 @@ mod advice_tests {
         assert_eq!(pi.steps[0].title, "$ fleet context");
         assert_eq!(pi.steps[0].status, "done");
         assert_eq!(pi.text, "OK");
+
+        // Oversized single chunk is truncated cleanly to the 16384-byte cap, and
+        // a second thinking block never overwrites a completed first thinking block.
+        let mut bounded = LiveProgress::default();
+        bounded.ingest_line(r#"{"type":"assistant","message":{"content":[{"type":"thinking","thinking":"First thought"}]}}"#);
+        bounded.ingest_line(r#"{"type":"assistant","message":{"content":[{"type":"thinking","thinking":"Second thought"}]}}"#);
+        assert_eq!(bounded.steps.len(), 2);
+        assert_eq!(bounded.steps[0].detail.as_deref(), Some("First thought"));
+        assert_eq!(bounded.steps[1].detail.as_deref(), Some("Second thought"));
+        let huge = "a".repeat(25_000);
+        bounded.ingest_line(
+            &serde_json::json!({
+                "type": "stream_event",
+                "event": { "type": "content_block_delta", "delta": { "type": "text_delta", "text": huge } }
+            })
+            .to_string(),
+        );
+        assert_eq!(bounded.text.len(), 16384);
     }
 
     #[test]

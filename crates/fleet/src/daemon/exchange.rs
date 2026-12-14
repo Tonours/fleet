@@ -92,16 +92,16 @@ pub const DESKTOP_CHAIN: &str = "desktop:";
 /// Never authorized for daemon mutations or owner actions.
 pub const DESKTOP_ADVICE_CHAIN: &str = "desktop-advice:";
 
-/// Exact socket RPC methods an active Desktop Chief one-shot may call (ADR-0047).
+/// Exact 23 socket RPC methods an active Desktop Chief one-shot may call (AC-5 / ADR-0047).
 /// Everything outside this allowlist (`pause`, `resume`, `restart`, `config-put`,
-/// `config-remove`, `project-add`, `thread-prune`, `review`, `merge`, `desktop-*`,
-/// etc.) is refused centrally at the socket gate.
+/// `config-remove`, `project-add`, `thread-prune`, `thread-sleep`, `review`, `merge`,
+/// `desktop-*`, `mode`, etc.) is refused centrally at the socket gate.
 pub const DESKTOP_CHIEF_METHODS: &[&str] = &[
     "hello",
     "status",
     "board",
-    "item",
     "context",
+    "topo",
     "queue",
     "ask-result",
     "thread-cost",
@@ -110,13 +110,8 @@ pub const DESKTOP_CHIEF_METHODS: &[&str] = &[
     "ask-thread",
     "thread-handover",
     "thread-resolve",
-    "thread-sleep",
-    "ask",
-    "question",
     "answer-question",
     "escalate",
-    "group-questions",
-    "withdraw-question",
     "approve",
     "reject",
     "settle",
@@ -124,15 +119,7 @@ pub const DESKTOP_CHIEF_METHODS: &[&str] = &[
     "followup-add",
     "followup-list",
     "followup-cancel",
-    "automation-list",
-    "schedule-list",
-    "schedule-show",
-    "config-show",
-    "series",
-    "metrics",
-    "timeline",
-    "day",
-    "mode",
+    "ask",
 ];
 
 /// Whether a session is a live, top-level Desktop Chief one-shot bound to an
@@ -292,7 +279,7 @@ pub fn owner_or_session(storage: &Storage, caller: &Caller, action: &str) -> Cal
     }
 }
 
-const INTERLOCUTOR_LABEL: &str = "interlocutor";
+pub const INTERLOCUTOR_LABEL: &str = "interlocutor";
 
 /// Who acts as the owner: the owner, the chief-of-staff, a specialist or a
 /// coordinator (ADR 0019, ADR 0024).

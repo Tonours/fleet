@@ -916,7 +916,20 @@ async fn run_command(
                             }
                         }
                     }
-                    _ => out_open = false,
+                    _ => {
+                        if let Some(on_line) = &options.on_stdout_line
+                            && !line_buf.is_empty()
+                        {
+                            let raw_line: Vec<u8> = line_buf.drain(..).collect();
+                            if let Ok(text) = std::str::from_utf8(&raw_line) {
+                                let trimmed = text.trim();
+                                if !trimmed.is_empty() {
+                                    on_line(trimmed);
+                                }
+                            }
+                        }
+                        out_open = false;
+                    }
                 }
             }
             read = stderr.read(&mut err_chunk), if err_open => {

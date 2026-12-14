@@ -175,6 +175,24 @@ pub enum Change {
     },
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct LiveStep {
+    pub id: String,
+    pub kind: String,
+    pub title: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+    pub status: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct LiveProgress {
+    #[serde(default)]
+    pub steps: Vec<LiveStep>,
+    #[serde(default)]
+    pub text: String,
+}
+
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Turn {
     pub seq: u64,
@@ -187,6 +205,10 @@ pub struct Turn {
     pub state: State,
     pub reply: Option<String>,
     pub finished: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub live: Option<LiveProgress>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub steps: Option<Vec<LiveStep>>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -256,6 +278,8 @@ pub struct Outcome {
 pub struct Reading {
     from: u64,
     summary: Option<String>,
+    #[serde(default)]
+    autonomous: u64,
     archive: Vec<Summary>,
 }
 #[derive(Debug, Serialize, Deserialize)]
@@ -309,4 +333,99 @@ pub async fn exchange(target: Target, request: Request) -> Result<Reply, Failure
         Request::Watch { .. } => serde_json::from_value(result).map(Reply::Attention),
     }
     .map_err(|_| Failure::Invalid)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn turn_and_reading_preserve_live_steps_and_autonomous_counts() {
+        let pending_json = json!({
+            "seq": 1,
+            "operation": "op-1",
+            "conversation": "global",
+            "previous": 0,
+            "message": "Point flotte",
+            "recipient": "chief-of-staff",
+            "sent": 1000,
+            "state": "pending",
+            "reply": null,
+            "finished": null,
+            "live": {
+                "steps": [
+                    { "id": "t1", "kind": "thinking", "title": "Réflexion", "detail": "Analyse...", "status": "running" },
+                    { "id": "u1", "kind": "tool", "title": "$ fleet topo", "detail": "ok", "status": "done" }
+                ],
+                "text": "En cours"
+            },
+            "steps": null
+        });
+        let turn: Turn = serde_json::from_value(pending_json).expect("pending turn deserializes");
+        let serialized = serde_json::to_value(&turn).expect("serializes");
+        assert_eq!(serialized["live"]["text"], "En cours");
+        assert_eq!(serialized["live"]["steps"].as_array().unwrap().len(), 2);
+        assert!(serialized.get("steps").is_none());
+
+        let reading: Reading = serde_json::from_value(json!({
+            "from": 10,
+            "summary": "Depuis ta dernière lecture, 2 résolutions autonomes.",
+            "autonomous": 2,
+            "archive": []
+        }))
+        .expect("reading deserializes");
+        let r_out = serde_json::to_value(&reading).expect("reading serializes");
+        assert_eq!(r_out["autonomous"], 2);
+
+        // Older daemon without `autonomous`, `live`, or `steps` still deserializes cleanly.
+        let legacy: Reading = serde_json::from_value(json!({
+            "from": 5,
+            "summary": null,
+            "archive": []
+        }))
+        .expect("legacy reading deserializes");
+        assert_eq!(legacy.autonomous, 0);
+    }
+
+    #[test]
+    fn desktop_projection_preserves_chief_actions_flag() {
+        let mut raw = json!({
+            "version": 1,
+            "dialogue": true,
+            "chiefActions": true,
+            "feed": {
+                "version": 1,
+                "cursor": { "epoch": "e1", "seq": 1, "witness": null },
+                "reset": false,
+                "truncated": false,
+                "older": false,
+                "newer": false,
+                "first": null,
+                "last": null,
+                "events": [],
+                "links": {}
+            },
+            "history": { "version": 1, "epoch": "e1", "reset": false, "items": [], "total": 0, "next": null },
+            "missions": [],
+            "agents": [],
+            "others": [],
+            "moreLive": 0,
+            "moreWork": 0,
+            "hidden": 0,
+            "watch": [],
+            "watchError": false,
+            "watchMore": 0,
+            "requestsMore": 0
+        });
+        let parsed: crate::desktop::Desktop =
+            serde_json::from_value(raw.clone()).expect("desktop deserializes");
+        assert!(parsed.chief_actions);
+        assert_eq!(serde_json::to_value(&parsed).unwrap()["chiefActions"], true);
+
+        raw.as_object_mut().unwrap().remove("chiefActions");
+        let legacy: crate::desktop::Desktop =
+            serde_json::from_value(raw).expect("legacy desktop deserializes");
+        assert!(!legacy.chief_actions);
+    }
 }

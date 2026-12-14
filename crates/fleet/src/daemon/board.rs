@@ -2,7 +2,9 @@
 //!
 //! Keep local pane observations on the daemon and render durable state on a worker.
 
-use super::asks::{board_activity, record, text, thread_fields, to_json};
+use super::asks::{
+    ActivityTarget, activity_json, record, target_for, text, thread_fields, to_json,
+};
 use super::panes::{PaneStateFn, PaneStatus};
 use super::pr_overview::{PrFeed, PrRead, overview_json};
 use super::progress::{Phase, progress};
@@ -250,6 +252,15 @@ impl BoardWorker {
         Ok(tx)
     }
 
+    async fn acquire(&self) -> CallResult<OwnedSemaphorePermit> {
+        tokio::time::timeout(
+            Duration::from_secs(2),
+            Arc::clone(&self.gate).acquire_owned(),
+        )
+        .await
+        .map_err(|_| CallError::other("board snapshot is busy"))?
+        .map_err(|_| CallError::other("board worker is closed"))
+    }
     async fn run<T: Send + 'static>(
         &self,
         permit: OwnedSemaphorePermit,
@@ -296,8 +307,9 @@ fn expire(storage: &Storage, at: &str) -> CallResult<()> {
     Ok(())
 }
 
+#[derive(Clone)]
 struct BoardInput {
-    window: Option<super::desktop::Window>,
+    desktop: bool,
     now: i64,
     at: String,
     pid: u32,
@@ -540,21 +552,17 @@ async fn snapshot_phases(
 ) -> CallResult<Value> {
     let now = deps.now.as_ref().map_or_else(now_ms, |now| now());
     let at = iso_string(now);
-    let (permit, sessions) = match &deps.worker {
+    let sessions = match &deps.worker {
         Some(worker) => {
-            let permit = tokio::time::timeout(
-                Duration::from_secs(2),
-                Arc::clone(&worker.gate).acquire_owned(),
-            )
-            .await
-            .map_err(|_| CallError::other("board snapshot is busy"))?
-            .map_err(|_| CallError::other("board worker is closed"))?;
+            let permit = worker.acquire().await?;
             let at = at.clone();
             let (permit, sessions) = worker
                 .run(permit, move |state| {
-                    let expired = {
+                    let expired = if state.read_storage()?.board_expiry_due(&at)? {
                         let maint = state.maint_storage()?;
                         expire(maint, &at)
+                    } else {
+                        Ok(())
                     };
                     if let Err(error) = expired {
                         state.maint_conn = None;
@@ -570,11 +578,12 @@ async fn snapshot_phases(
                     panes
                 })
                 .await?;
-            (Some(permit), sessions)
+            drop(permit);
+            sessions
         }
         None => {
             expire(&deps.storage, &at)?;
-            (None, open_panes(&deps.storage)?)
+            open_panes(&deps.storage)?
         }
     };
     let pendings: Vec<Option<String>> = sessions
@@ -624,7 +633,7 @@ async fn snapshot_phases(
         deps.storage.note_read("watcher", now);
     }
     let mut input = BoardInput {
-        window,
+        desktop: window.is_some(),
         now,
         at,
         panes,
@@ -646,7 +655,8 @@ async fn snapshot_phases(
             .and_then(|feed| Some((feed.slot.borrow().clone()?, feed.channel.clone()))),
         sources: sources_json(&deps.storage, now),
     };
-    if let (Some(worker), Some(permit)) = (&deps.worker, permit) {
+    if let Some(worker) = &deps.worker {
+        let permit = worker.acquire().await?;
         if let Some(prior) = phase.take() {
             prior.finish(Outcome::Ok);
         }
@@ -672,22 +682,42 @@ async fn snapshot_phases(
                         let turns = &mut state.turns;
                         let reader = &mut state.reader;
                         let untrusted = |repos: &[String]| reader.untrusted(repos);
-                        storage.read_snapshot(|| {
-                            if has_reviewer {
-                                input.pr_reviews = Some(
-                                    storage.reviews_in(crate::storage::db::REVIEW_STATES, 20)?,
-                                );
+                        (|| -> CallResult<_> {
+                            let mut collect = |mut input: BoardInput| {
+                                if has_reviewer {
+                                    input.pr_reviews = Some(
+                                        storage
+                                            .reviews_in(crate::storage::db::REVIEW_STATES, 20)?,
+                                    );
+                                }
+                                render_snapshot(storage, &fleet, input, &mut next)
+                            };
+                            let Some(w) = window.as_ref() else {
+                                return Ok(storage
+                                    .read_snapshot(|| collect(input))?
+                                    .finish(homes.as_ref(), Some(&untrusted), turns)
+                                    .0);
+                            };
+                            // Keep one logical SQLite generation without pinning the WAL
+                            // during disk reads or topic projection. If a writer intervenes,
+                            // use the original single snapshot path once, without spinning.
+                            let version = storage.board_version()?;
+                            let pending = storage.read_snapshot(|| collect(input.clone()))?;
+                            let (raw, data) =
+                                pending.finish(homes.as_ref(), Some(&untrusted), turns);
+                            let projection = super::desktop::project(&raw)?;
+                            let attached = storage.read_snapshot(|| {
+                                super::desktop::attach_projection(storage, raw, w, projection, data)
+                            });
+                            if storage.board_version()? == version {
+                                return attached;
                             }
-                            render_snapshot(
-                                storage,
-                                &fleet,
-                                homes.as_ref(),
-                                input,
-                                Some(&untrusted),
-                                turns,
-                                &mut next,
-                            )
-                        })
+                            storage.read_snapshot(|| {
+                                let (raw, data) =
+                                    collect(input)?.finish(homes.as_ref(), Some(&untrusted), turns);
+                                super::desktop::attach(storage, raw, Some(w), data)
+                            })
+                        })()
                     }
                 };
                 if result.is_err() {
@@ -717,17 +747,19 @@ async fn snapshot_phases(
     }
     next_phase(phase, health, "threads");
     input.routines = deps.routines.as_ref().and_then(|read| read());
-    let desktop = input.window.is_some();
+    let desktop = input.desktop;
     let read = || {
-        render_snapshot(
-            &deps.storage,
-            &deps.fleet,
-            deps.homes.as_ref(),
-            input,
-            deps.untrusted.as_deref(),
-            &mut deps.turns.borrow_mut(),
-            &mut |name| next_phase(phase, health, name),
-        )
+        render_snapshot(&deps.storage, &deps.fleet, input, &mut |name| {
+            next_phase(phase, health, name)
+        })
+        .map(|pending| {
+            pending.finish(
+                deps.homes.as_ref(),
+                deps.untrusted.as_deref(),
+                &mut deps.turns.borrow_mut(),
+            )
+        })
+        .and_then(|(raw, data)| super::desktop::attach(&deps.storage, raw, window.as_ref(), data))
     };
     if desktop {
         deps.storage.read_snapshot(read)
@@ -736,17 +768,69 @@ async fn snapshot_phases(
     }
 }
 
+struct PendingBoard {
+    data: super::desktop::BoardData,
+    raw: Value,
+    now: i64,
+    claude_repos: Vec<(String, String)>,
+    targets: Vec<(usize, Option<ActivityTarget>)>,
+}
+impl PendingBoard {
+    fn finish(
+        self,
+        homes: Option<&Homes>,
+        untrusted: Option<&Trust<'_>>,
+        turns: &mut TurnCache,
+    ) -> (Value, super::desktop::BoardData) {
+        let Self {
+            data,
+            mut raw,
+            now,
+            claude_repos,
+            targets,
+        } = self;
+        let untrusted: HashSet<String> = match untrusted {
+            Some(untrusted) if !claude_repos.is_empty() => {
+                let repos: Vec<String> =
+                    claude_repos.iter().map(|(_, repo)| repo.clone()).collect();
+                untrusted(&repos).into_iter().collect()
+            }
+            _ => HashSet::new(),
+        };
+        let trust: Vec<Value> = claude_repos
+            .iter()
+            .filter(|(_, repo)| untrusted.contains(repo))
+            .map(|(project, repo)| json!({ "project": project, "repo": repo }))
+            .collect();
+
+        let total = trust.len() as i64;
+        raw["needsYou"]["trust"] = listed(trust.into_iter().take(LIMIT as usize).collect(), total);
+        turns.begin();
+        if let Some(homes) = homes {
+            for (index, target) in targets {
+                let mut activity = target.map_or(Value::Null, |target| {
+                    activity_json(homes, target, true, now, Some(turns))
+                });
+                // Tool input can contain secrets. Only publish the tool name.
+                if let Some(tool) = activity["tool"].as_str() {
+                    activity["tool"] = json!(tool.split(':').next().unwrap_or_default().trim());
+                }
+                raw["threads"]["items"][index]["activity"] = activity;
+            }
+        }
+        turns.finish();
+        (raw, data)
+    }
+}
+
 fn render_snapshot(
     storage: &Storage,
     fleet: &FleetSpec,
-    homes: Option<&Homes>,
     input: BoardInput,
-    untrusted: Option<&Trust<'_>>,
-    turns: &mut TurnCache,
     phase: &mut impl FnMut(&'static str),
-) -> CallResult<Value> {
+) -> CallResult<PendingBoard> {
     let BoardInput {
-        window,
+        desktop,
         now,
         at,
         panes,
@@ -761,7 +845,6 @@ fn render_snapshot(
         prs,
         sources,
     } = input;
-    let desktop = window.is_some();
     let threads = storage.live_threads(None, LIMIT)?;
     let mut claude_repos: Vec<(String, String)> = Vec::new();
     for project in fleet.projects.snapshot().iter() {
@@ -778,18 +861,6 @@ fn render_snapshot(
             }
         }
     }
-    let untrusted: HashSet<String> = match untrusted {
-        Some(untrusted) if !claude_repos.is_empty() => {
-            let repos: Vec<String> = claude_repos.iter().map(|(_, repo)| repo.clone()).collect();
-            untrusted(&repos).into_iter().collect()
-        }
-        _ => HashSet::new(),
-    };
-    let trust: Vec<Value> = claude_repos
-        .iter()
-        .filter(|(_, repo)| untrusted.contains(repo))
-        .map(|(project, repo)| json!({ "project": project, "repo": repo }))
-        .collect();
     let kept = storage.kept_threads(LIMIT)?;
     let asks = storage.open_ask_counts()?;
     let brief = if desktop {
@@ -807,7 +878,7 @@ fn render_snapshot(
         .collect::<Vec<_>>();
     let rows = storage.board_rows(&records)?;
     let blocked_total = i64::try_from(blocked.len()).unwrap_or(0);
-    let trust_total = i64::try_from(trust.len()).unwrap_or(0);
+
     let take = LIMIT as usize;
     let relays = storage.live_relays()?;
     let relay_of = |id: &str| {
@@ -826,10 +897,22 @@ fn render_snapshot(
     }
     phase("activity_signals");
     let mut thread_items = Vec::new();
-    turns.begin();
+    let mut targets = Vec::new();
     for thread in &threads.items {
         let mut view = board_thread_view(&rows, thread);
-        add_signals(&rows, homes, turns, thread, &mut view, &panes, now);
+        if let Some(session) = view["session"].as_str()
+            && panes
+                .iter()
+                .find(|pane| pane["session"] == session)
+                .is_some_and(|p| p["state"] == "working")
+        {
+            targets.push((
+                thread_items.len(),
+                rows.session(thread)
+                    .map(|session| target_for(thread, session)),
+            ));
+        }
+        add_signals(&rows, thread, &mut view);
         view["relay"] = relay_of(&thread.id);
         if matches!(
             thread.state,
@@ -845,7 +928,6 @@ fn render_snapshot(
         }
         thread_items.push(view);
     }
-    turns.finish();
     phase("progress");
     let mut recent_items = Vec::new();
     for thread in &recent.items {
@@ -974,7 +1056,7 @@ fn render_snapshot(
             "questions": questions,
             "blocked": listed(blocked.into_iter().take(take).collect(), blocked_total),
             "kept": listed(kept_items, kept.total),
-            "trust": listed(trust.into_iter().take(take).collect(), trust_total),
+
         },
         "decided": decided,
         "tickets": listed(
@@ -1007,40 +1089,29 @@ fn render_snapshot(
     if let Some(routines) = routines {
         snapshot["routines"] = to_json(&routines);
     }
-    match window {
-        Some(w) => super::desktop::attach(storage, snapshot, &w, decisions, &records, &rows.links),
-        None => Ok(snapshot),
-    }
+    Ok(PendingBoard {
+        data: super::desktop::BoardData {
+            decisions,
+            records: if desktop {
+                threads
+                    .items
+                    .into_iter()
+                    .chain(recent.items)
+                    .chain(kept.items)
+                    .collect()
+            } else {
+                Vec::new()
+            },
+            relations: rows.links,
+        },
+        raw: snapshot,
+        now,
+        claude_repos,
+        targets,
+    })
 }
 
-/// The live signals of a thread row: last tool and stall (`activity`), the
-/// pending wake's cause, and the PR's checks and review state.
-fn add_signals(
-    rows: &BoardRows,
-    homes: Option<&Homes>,
-    turns: &mut TurnCache,
-    thread: &ThreadRecord,
-    view: &mut Value,
-    panes: &[Value],
-    now: i64,
-) {
-    let pane = view["session"]
-        .as_str()
-        .and_then(|session| panes.iter().find(|pane| pane["session"] == session))
-        .and_then(|pane| pane["state"].as_str())
-        .unwrap_or("gone");
-    if let Some(homes) = homes
-        && pane == "working"
-        && let Some(session) = rows.session(thread)
-    {
-        let mut activity = board_activity(homes, thread, session, now, turns);
-        // The tool's name only: its input (a command, a path, a prompt) can
-        // hold secrets and the board is public.
-        if let Some(tool) = activity["tool"].as_str() {
-            activity["tool"] = json!(tool.split(':').next().unwrap_or_default().trim());
-        }
-        view["activity"] = activity;
-    }
+fn add_signals(rows: &BoardRows, thread: &ThreadRecord, view: &mut Value) {
     // A finished thread's last phase says nothing about what it does now.
     let live = matches!(
         thread.state,

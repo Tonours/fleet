@@ -264,6 +264,7 @@ fn records_no_wake_past_3_in_an_hour_and_logs_once() {
                 .record_wakes(
                     "t1",
                     &[NewWake {
+                        head: None,
                         key: format!("t1:failed:old{index}"),
                         rule: WakeRuleName::TurnFailed,
                         event: "old".into(),
@@ -498,6 +499,7 @@ fn stops_waking_a_thread_after_four_usage_limit_wakes_in_a_day() {
                     &keys
                         .iter()
                         .map(|key| NewWake {
+                            head: None,
                             key: key.clone(),
                             rule: WakeRuleName::Resumed,
                             event: "resumed".into(),
@@ -734,6 +736,7 @@ fn job_results_do_not_start_panes_past_the_lost_cap() {
                 .record_wakes(
                     "t1",
                     &[NewWake {
+                        head: None,
                         key: format!("t1:job{job}"),
                         rule: WakeRuleName::JobDone,
                         event: "job done".into(),
@@ -822,6 +825,7 @@ fn leaves_alone_a_live_pane_a_blocked_thread_a_handover_and_a_pending_wake() {
             .record_wakes(
                 "t1",
                 &[NewWake {
+                    head: None,
                     key: "t1:failed:x".into(),
                     rule: WakeRuleName::TurnFailed,
                     event: "continue".into(),
@@ -893,6 +897,7 @@ fn holds_a_thread_whose_pending_wake_cannot_start() {
             .record_wakes(
                 "t1",
                 &[NewWake {
+                    head: None,
                     key: "t1:failed:x".into(),
                     rule: WakeRuleName::TurnFailed,
                     event: "continue".into(),

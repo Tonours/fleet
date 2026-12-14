@@ -1518,6 +1518,7 @@ pub struct TicketPatch {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NewWake {
+    pub head: Option<String>,
     pub key: String,
     pub rule: WakeRuleName,
     pub event: String,
@@ -2456,6 +2457,25 @@ fn exists(conn: &Connection, sql: &str, params: impl Params) -> Res<bool> {
 }
 
 /// `db.transaction(fn)` (`BEGIN`) or `.immediate()` (`BEGIN IMMEDIATE`).
+// These operations also participate in a sweep's outer write snapshot.
+// A savepoint keeps a failed operation atomic even if a caller handles its error.
+fn batchable<T>(conn: &Connection, immediate: bool, body: impl FnOnce() -> Res<T>) -> Res<T> {
+    if conn.is_autocommit() {
+        return transaction(conn, immediate, body);
+    }
+    conn.execute_batch("SAVEPOINT sweep_row")?;
+    match body() {
+        Ok(value) => {
+            conn.execute_batch("RELEASE sweep_row")?;
+            Ok(value)
+        }
+        Err(error) => {
+            let _ = conn.execute_batch("ROLLBACK TO sweep_row; RELEASE sweep_row");
+            Err(error)
+        }
+    }
+}
+
 fn transaction<T>(conn: &Connection, immediate: bool, body: impl FnOnce() -> Res<T>) -> Res<T> {
     conn.execute_batch(if immediate {
         "BEGIN IMMEDIATE"

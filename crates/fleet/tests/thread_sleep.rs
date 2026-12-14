@@ -673,6 +673,7 @@ fn reads_a_sleeping_threads_pr_once_per_quiet_period() {
             .record_wakes(
                 "t1",
                 &[NewWake {
+                    head: None,
                     key: "t1:asked:a1".into(),
                     rule: WakeRuleName::Asked,
                     event: "ask a1".into(),
@@ -1412,6 +1413,7 @@ fn the_owner_cannot_put_a_working_asking_or_woken_thread_to_sleep() {
             .record_wakes(
                 "t1",
                 &[NewWake {
+                    head: None,
                     key: "t1:asked:a1".into(),
                     rule: WakeRuleName::Asked,
                     event: "look".into(),

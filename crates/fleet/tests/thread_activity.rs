@@ -241,6 +241,7 @@ fn board_rows_carry_the_activity_signals() {
             "t1",
             &[
                 NewWake {
+                    head: None,
                     key: "t1:review-commented:1".into(),
                     rule: WakeRuleName::ReviewCommented,
                     event: "review".into(),
@@ -249,6 +250,7 @@ fn board_rows_carry_the_activity_signals() {
                     session_id: None,
                 },
                 NewWake {
+                    head: None,
                     key: "t1:review-commented:2".into(),
                     rule: WakeRuleName::ReviewCommented,
                     event: "review".into(),

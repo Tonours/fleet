@@ -41,6 +41,7 @@ fn thread(id: &str) -> NewThread {
 
 fn wake(key: &str, rule: WakeRuleName) -> NewWake {
     NewWake {
+        head: None,
         key: key.to_string(),
         rule,
         event: "e".to_string(),

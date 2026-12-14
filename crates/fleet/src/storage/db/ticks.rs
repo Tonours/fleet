@@ -25,7 +25,7 @@ impl Storage {
         tick: Option<&NewTick>,
     ) -> Result<bool, StorageError> {
         self.with("admit tick", |conn| {
-            transaction(conn, true, || {
+            batchable(conn, true, || {
                 let created = match tick {
                     Some(tick) => {
                         let created = execute(
@@ -516,5 +516,20 @@ impl Storage {
                 brief_row,
             )
         })
+    }
+}
+
+#[test]
+fn schedule_batch_rolls_back_cursors_together_on_failure() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = Storage::open(dir.path().join("fleet.sqlite")).unwrap();
+    let result = db.snapshot(true, || -> Result<(), StorageError> {
+        db.advance_schedule("a", "first", "time", None)?;
+        db.advance_schedule("a", "second", "time", None)?;
+        Err(StorageError::new("cancel batch"))
+    });
+    assert_eq!(result.unwrap_err().to_string(), "cancel batch");
+    for key in ["first", "second"] {
+        assert_eq!(db.schedule_cursor("a", key).unwrap(), None);
     }
 }

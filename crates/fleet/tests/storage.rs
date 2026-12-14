@@ -181,6 +181,7 @@ fn decision(at: &str, via: &str) -> ProposalDecision {
 
 fn wake(key: &str, rule: WakeRuleName, event: &str) -> NewWake {
     NewWake {
+        head: None,
         key: key.to_string(),
         rule,
         event: event.to_string(),
@@ -3243,6 +3244,7 @@ fn upgrades_a_v14_database_in_place_every_wake_row_kept_with_its_id_key_and_sess
         .record_wakes(
             "t1",
             &[NewWake {
+                head: None,
                 cause: None,
                 ..wake("t1:checks-failed:a", WakeRuleName::ChecksFailed, "lint")
             }],
@@ -3855,6 +3857,7 @@ fn reads_a_handoffs_cause_from_all_its_wakes_before_or_after_the_cutoff() {
     let storage = open(&db_path(&dir));
     record(&storage, "t1");
     let caused = |key: &str, cause: &str| NewWake {
+        head: None,
         cause: Some(cause.to_string()),
         ..wake(key, WakeRuleName::ReviewCommented, "e")
     };
@@ -3926,6 +3929,7 @@ fn marks_passing_checks_on_a_pr_write_reads_the_wakes_of_a_rule_and_another_caus
     assert_eq!(passed_at(pr(PrState::Open, Some("checks failed"))), passed);
     assert_eq!(storage.wake("k1").expect("wake"), None);
     let caused = |key: &str, rule, cause: Option<&str>| NewWake {
+        head: None,
         cause: cause.map(str::to_string),
         ..wake(key, rule, "e")
     };
@@ -4263,6 +4267,7 @@ fn stamps_a_wakes_session_at_its_insert_lists_the_working_threads_and_reads_a_se
     }
     assert_eq!(storage.rotated_at("t1", "s1").expect("rotated"), None);
     let stamped = |key: &str, rule, event: &str, session: &str| NewWake {
+        head: None,
         session_id: some(session),
         ..wake(key, rule, event)
     };
@@ -4336,6 +4341,7 @@ fn puts_an_interrupted_working_or_blocked_thread_to_sleep_with_its_resume_wake_i
             .sleep_interrupted(
                 "t1",
                 &NewWake {
+                    head: None,
                     key: "again".to_string(),
                     ..resume("t1")
                 },
@@ -4369,6 +4375,31 @@ fn puts_an_interrupted_working_or_blocked_thread_to_sleep_with_its_resume_wake_i
 }
 
 // it: records a thread's wakes once per key, lists the waking threads, stamps their session and finishes them
+#[test]
+fn inserting_review_wakes_keeps_the_first_head_on_duplicate_delivery() {
+    let dir = temp_dir();
+    let path = db_path(&dir);
+    let storage = open(&path);
+    record(&storage, "t");
+    let mut change = wake(
+        "t:review-commented:r",
+        WakeRuleName::ReviewCommented,
+        "feedback",
+    );
+    for head in ["first", "second"] {
+        change.head = some(head);
+        storage
+            .record_wakes("t", std::slice::from_ref(&change))
+            .unwrap();
+    }
+    let head: String = raw(&path)
+        .query_row("SELECT head FROM wakes WHERE key=?1", [change.key], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    assert_eq!(head, "first");
+}
+
 #[test]
 fn records_a_threads_wakes_once_per_key_lists_the_waking_threads_stamps_their_session_and_finishes_them()
  {
@@ -4425,6 +4456,7 @@ fn records_a_threads_wakes_once_per_key_lists_the_waking_threads_stamps_their_se
             &[
                 wake("t1:checks-failed:abc", WakeRuleName::ChecksFailed, "lint"),
                 NewWake {
+                    head: None,
                     question_id: some("q1"),
                     ..wake(
                         "t1:question-answered:q1",
@@ -4596,6 +4628,7 @@ fn records_a_threads_wakes_once_per_key_lists_the_waking_threads_stamps_their_se
         .record_wakes(
             "t1",
             &[NewWake {
+                head: None,
                 question_id: some("q1"),
                 ..wake(
                     "t1:question-answered:q1b",

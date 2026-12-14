@@ -353,14 +353,14 @@ pub fn thread_activity_cached(
     }))
 }
 
-struct ActivityTarget {
+pub(super) struct ActivityTarget {
     harness: String,
     dir: String,
     since: f64,
     marker: String,
 }
 
-fn activity_target(storage: &Storage, id: &str) -> CallResult<Option<ActivityTarget>> {
+pub(super) fn activity_target(storage: &Storage, id: &str) -> CallResult<Option<ActivityTarget>> {
     let Some(thread) = storage.thread(id)? else {
         return Ok(None);
     };
@@ -377,7 +377,7 @@ fn activity_target(storage: &Storage, id: &str) -> CallResult<Option<ActivityTar
     Ok(Some(target_for(&thread, &session)))
 }
 
-fn target_for(thread: &ThreadRecord, session: &SessionRecord) -> ActivityTarget {
+pub(super) fn target_for(thread: &ThreadRecord, session: &SessionRecord) -> ActivityTarget {
     ActivityTarget {
         harness: session.harness.clone(),
         dir: thread.dir.clone(),
@@ -386,17 +386,7 @@ fn target_for(thread: &ThreadRecord, session: &SessionRecord) -> ActivityTarget 
     }
 }
 
-pub(super) fn board_activity(
-    homes: &Homes,
-    thread: &ThreadRecord,
-    session: &SessionRecord,
-    now: i64,
-    turns: &mut TurnCache,
-) -> Value {
-    activity_json(homes, target_for(thread, session), true, now, Some(turns))
-}
-
-fn activity_json(
+pub(super) fn activity_json(
     homes: &Homes,
     target: ActivityTarget,
     working: bool,

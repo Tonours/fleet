@@ -503,6 +503,7 @@ fn pruning_a_thread_removes_its_rows_and_a_thread_from_before_the_migration_gain
 
 fn wake(key: &str) -> NewWake {
     NewWake {
+        head: None,
         key: key.to_string(),
         rule: WakeRuleName::ChecksFailed,
         event: "lint".to_string(),

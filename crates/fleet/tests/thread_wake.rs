@@ -162,6 +162,7 @@ fn argv_has(call: &Value, arg: &str) -> bool {
 
 fn new_wake(key: &str, rule: WakeRuleName, event: &str) -> NewWake {
     NewWake {
+        head: None,
         key: key.into(),
         rule,
         event: event.into(),
@@ -749,6 +750,7 @@ fn gives_one_checks_failed_event_per_head_its_names_cleaned_and_cut_and_its_caus
     assert_eq!(
         found,
         vec![NewWake {
+            head: None,
             key: format!("t1:checks-failed:{}", "a".repeat(40)),
             rule: WakeRuleName::ChecksFailed,
             event: format!(
@@ -952,6 +954,7 @@ fn gives_one_checks_passed_event_per_head_for_an_open_draft_whose_checks_are_gre
     assert_eq!(
         wakes(&green(&|_| {}), Rules::default()),
         vec![NewWake {
+head:None,
             key: format!("t1:checks-passed:{}", "a".repeat(40)),
             rule: WakeRuleName::ChecksPassed,
             event: "checks passed on aaaaaaaa; the PR is still a draft: mark it ready if your work is done".into(),

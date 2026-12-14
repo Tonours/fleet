@@ -1707,6 +1707,7 @@ impl Prs {
         });
         self.storage().record_fixed_notices(&rounds, &at)?;
         self.fixed(&search).await?;
+        let mut bridged = Vec::new();
         for event in self.storage().unbridged_pr_feedback()? {
             let current = self.owner_of(
                 event.text("repo"),
@@ -1721,7 +1722,7 @@ impl Prs {
                 Some(&thread.id) == event.thread.as_ref()
                     && thread.kind == crate::storage::db::ThreadKind::Thread
             }) {
-                self.storage().mark_pr_feedback_bridged(&event)?;
+                bridged.push(event);
                 continue;
             }
             let current = current.expect("checked owner");
@@ -1733,17 +1734,26 @@ impl Prs {
                 event.body["number"].as_i64().unwrap_or_default(),
                 event.text("url"),
             ) {
-                self.storage().mark_pr_feedback_bridged(&event)?;
+                bridged.push(event);
                 continue;
             }
             match (self.deps.feedback)(&event) {
-                Ok(true) => self.storage().mark_pr_feedback_bridged(&event)?,
+                Ok(true) => bridged.push(event),
                 Ok(false) => {}
                 Err(error) => self.once(
                     &format!("feedback:{}", event.id),
                     &format!("prs: feedback wake held: {error}"),
                 ),
             }
+        }
+        if !bridged.is_empty() {
+            self.storage()
+                .snapshot(true, || -> Result<(), StorageError> {
+                    for event in bridged {
+                        self.storage().mark_pr_feedback_bridged(&event)?;
+                    }
+                    Ok(())
+                })?;
         }
         Ok(())
     }

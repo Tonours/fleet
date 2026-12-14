@@ -2,6 +2,10 @@
 use super::*;
 
 impl Storage {
+    pub(crate) fn watchdog_ids(&self) -> Result<Vec<String>, StorageError> {
+        self.with("read watchdog candidates",|conn|query_all(conn,"SELECT id FROM threads WHERE state IN ('working','failed') ORDER BY created_at,rowid",[],|row|row.get(0)))
+    }
+
     pub fn record_thread(&self, thread: &NewThread) -> Result<ThreadRecord, StorageError> {
         self.record_thread_with_slack_review(thread, None)
     }

@@ -1117,6 +1117,7 @@ impl Jobs {
         self.storage.record_wakes(
             &thread.id,
             &[NewWake {
+                head: None,
                 key: format!("{}:job:{job}", thread.id),
                 rule: WakeRuleName::JobDone,
                 event,

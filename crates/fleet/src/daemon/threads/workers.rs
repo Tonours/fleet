@@ -125,10 +125,13 @@ impl Threads {
             return Ok(());
         };
         let told = || -> CallResult<()> {
-            for entry in list {
-                self.storage
-                    .set_thread_reported(&entry.child, &entry.signature)?;
-            }
+            self.storage.snapshot(true, || -> CallResult<()> {
+                for entry in list {
+                    self.storage
+                        .set_thread_reported(&entry.child, &entry.signature)?;
+                }
+                Ok(())
+            })?;
             self.worker_logs.borrow_mut().remove(id);
             Ok(())
         };
@@ -147,6 +150,7 @@ impl Threads {
                 let wakes: Vec<NewWake> = list
                     .iter()
                     .map(|entry| NewWake {
+                        head: None,
                         key: format!("{id}:worker:{}", ulid(now_ms())),
                         rule: WakeRuleName::Worker,
                         event: entry.line.clone(),

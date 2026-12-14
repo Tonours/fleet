@@ -8,7 +8,7 @@ impl Storage {
         question: &NewQuestion,
     ) -> Result<(QuestionRecord, bool), StorageError> {
         self.with("record question", |conn| {
-            transaction(conn, false, || record_question_in(conn, question))
+            batchable(conn, false, || record_question_in(conn, question))
         })
     }
 

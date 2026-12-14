@@ -392,6 +392,7 @@ impl Threads {
         self.storage.record_wakes(
             id,
             &[NewWake {
+                head: None,
                 key: format!("{prefix}{}", ulid(now_ms())),
                 rule: WakeRuleName::Resumed,
                 event: LOST_EVENT.to_string(),
@@ -479,6 +480,7 @@ impl Threads {
         let slept = self.storage.sleep_interrupted(
             id,
             &NewWake {
+                head: None,
                 key: format!("{id}:resumed:{session_id}"),
                 rule: WakeRuleName::Resumed,
                 event: RESUMED_EVENT.to_string(),

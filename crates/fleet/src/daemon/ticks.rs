@@ -272,6 +272,15 @@ impl Ticks {
     }
 
     fn breaker_open(&self, agent: &AgentSpec, trigger: &str) -> Result<bool, StorageError> {
+        self.check_breaker(agent, trigger, |line| self.log(&line))
+    }
+
+    fn check_breaker(
+        &self,
+        agent: &AgentSpec,
+        trigger: &str,
+        log: impl FnOnce(String),
+    ) -> Result<bool, StorageError> {
         let chain = breaker_chain(trigger);
         let from = QuestionFrom::Agent(agent.name.clone());
         let last = self.storage.latest_question(&from, &chain)?;
@@ -331,7 +340,7 @@ impl Ticks {
             created_at: self.iso_now(),
         })?;
         if created {
-            self.log(&format!(
+            log(format!(
                 "breaker {} {trigger} tripped after {BREAKER_LIMIT} ticks ending {failure}: question {}",
                 agent.name, question.id
             ));
@@ -855,48 +864,69 @@ impl Ticks {
         }
         let now = (self.now)();
         let at = iso_string(now);
-        for agent in &self.fleet.agents {
-            for trigger in scheduled(agent) {
-                let cursor = self.storage.schedule_cursor(&agent.name, trigger.id)?;
-                let cron = parse_cron(trigger.cron);
-                let slot = match (cursor.as_deref().and_then(parse_ms), cron) {
-                    (Some(cursor_ms), Some(cron)) => firing_slot(
-                        &cron,
-                        trigger.catch_up,
-                        &self.fleet.timezone,
-                        cursor_ms,
-                        now,
-                    ),
-                    _ => None,
-                };
-                if let Some(slot) = &slot
-                    && self.breaker_open(agent, trigger.id)?
-                {
-                    self.storage
-                        .advance_schedule(&agent.name, trigger.id, &at, None)?;
-                    self.log(&format!(
-                        "tick {} skipped: breaker open",
-                        tick_key(&agent.name, trigger.id, slot)
-                    ));
-                    continue;
-                }
-                let tick = slot.map(|slot| NewTick {
-                    id: tick_key(&agent.name, trigger.id, &slot),
-                    agent: agent.name.clone(),
-                    trigger: trigger.id.to_string(),
-                    slot,
-                    admitted_at: at.clone(),
-                });
-                if self
-                    .storage
-                    .advance_schedule(&agent.name, trigger.id, &at, tick.as_ref())?
-                {
-                    self.log(&format!(
-                        "tick {} admitted",
-                        tick.as_ref().map_or("undefined", |tick| tick.id.as_str())
-                    ));
-                }
-            }
+        let mut lines = Vec::new();
+        if self
+            .fleet
+            .agents
+            .iter()
+            .any(|a| scheduled(a).into_iter().next().is_some())
+        {
+            self.storage
+                .snapshot(true, || -> Result<(), StorageError> {
+                    for agent in &self.fleet.agents {
+                        for trigger in scheduled(agent) {
+                            let cursor = self.storage.schedule_cursor(&agent.name, trigger.id)?;
+                            let cron = parse_cron(trigger.cron);
+                            let slot = match (cursor.as_deref().and_then(parse_ms), cron) {
+                                (Some(cursor_ms), Some(cron)) => firing_slot(
+                                    &cron,
+                                    trigger.catch_up,
+                                    &self.fleet.timezone,
+                                    cursor_ms,
+                                    now,
+                                ),
+                                _ => None,
+                            };
+                            if let Some(slot) = &slot
+                                && self.check_breaker(agent, trigger.id, |line| lines.push(line))?
+                            {
+                                self.storage.advance_schedule(
+                                    &agent.name,
+                                    trigger.id,
+                                    &at,
+                                    None,
+                                )?;
+                                lines.push(format!(
+                                    "tick {} skipped: breaker open",
+                                    tick_key(&agent.name, trigger.id, slot)
+                                ));
+                                continue;
+                            }
+                            let tick = slot.map(|slot| NewTick {
+                                id: tick_key(&agent.name, trigger.id, &slot),
+                                agent: agent.name.clone(),
+                                trigger: trigger.id.to_string(),
+                                slot,
+                                admitted_at: at.clone(),
+                            });
+                            if self.storage.advance_schedule(
+                                &agent.name,
+                                trigger.id,
+                                &at,
+                                tick.as_ref(),
+                            )? {
+                                lines.push(format!(
+                                    "tick {} admitted",
+                                    tick.as_ref().map_or("undefined", |tick| tick.id.as_str())
+                                ));
+                            }
+                        }
+                    }
+                    Ok(())
+                })?;
+        }
+        for line in lines {
+            self.log(&line);
         }
         self.admit_events(&at)?;
         self.dispatch()

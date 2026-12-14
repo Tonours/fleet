@@ -170,21 +170,55 @@ pub fn reviews(storage: &Storage, params: Option<&Value>) -> CallResult<Value> {
     storage.read_snapshot(|| history(storage, &h))
 }
 
+pub(super) struct BoardData {
+    pub decisions: Value,
+    pub records: Vec<crate::storage::db::ThreadRecord>,
+    pub relations: crate::storage::db::board_rows::ThreadLinks,
+}
 pub(super) fn attach(
+    storage: &Storage,
+    raw: Value,
+    request: Option<&Window>,
+    data: BoardData,
+) -> CallResult<Value> {
+    let Some(w) = request else { return Ok(raw) };
+    let projection = project(&raw)?;
+    attach_projection(storage, raw, w, projection, data)
+}
+
+pub(super) struct Projection {
+    shared: Value,
+    now: i64,
+    more: usize,
+}
+
+pub(super) fn project(raw: &Value) -> CallResult<Projection> {
+    let snapshot = Snapshot::deserialize(raw).map_err(|e| CallError::other(e.to_string()))?;
+    let shared = board_json(&snapshot, None).map_err(CallError::other)?;
+    let now = crate::time::parse_ms(&snapshot.at).unwrap_or_default();
+    Ok(Projection {
+        shared,
+        now,
+        more: snapshot.needs_you.questions.more,
+    })
+}
+
+pub(super) fn attach_projection(
     storage: &Storage,
     mut raw: Value,
     w: &Window,
-    decisions: Value,
-    records: &[&crate::storage::db::ThreadRecord],
-    relations: &crate::storage::db::board_rows::ThreadLinks,
+    projection: Projection,
+    BoardData {
+        decisions,
+        records,
+        relations,
+    }: BoardData,
 ) -> CallResult<Value> {
-    let snapshot = Snapshot::deserialize(&raw).map_err(|e| CallError::other(e.to_string()))?;
-    let shared = board_json(&snapshot, None).map_err(CallError::other)?;
-    let now = crate::time::parse_ms(&snapshot.at).unwrap_or_default();
+    let Projection { shared, now, more } = projection;
     let mut missions = Vec::new();
     let mut feed = page(storage, w)?;
     let mut others = shared["others"].as_array().cloned().unwrap_or_default();
-    let threads: BTreeMap<_, _> = records.iter().map(|&t| (t.id.as_str(), t)).collect();
+    let threads: BTreeMap<_, _> = records.iter().map(|t| (t.id.as_str(), t)).collect();
     let root_of = |id: &str| {
         threads
             .get(id)
@@ -259,7 +293,7 @@ pub(super) fn attach(
     let hidden = shared["hidden"]
         .as_u64()
         .unwrap_or_default()
-        .saturating_sub(snapshot.needs_you.questions.more as u64)
+        .saturating_sub(more as u64)
         + raw["needsYou"]["questions"]["more"]
             .as_u64()
             .unwrap_or_default();
@@ -403,10 +437,12 @@ fn desktop_keeps_mission_links_and_pid_without_cli_details() {
     let result = attach(
         &db,
         board,
-        &Window::default(),
-        decisions,
-        &[&thread],
-        &rows.links,
+        Some(&Window::default()),
+        BoardData {
+            decisions,
+            records: vec![thread.clone()],
+            relations: rows.links,
+        },
     )
     .unwrap();
     assert_eq!(result["daemon"], json!({"pid":42}));

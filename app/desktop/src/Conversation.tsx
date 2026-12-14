@@ -596,6 +596,7 @@ export function Conversation({
                 </p>
                 <ul className="my-2 list-disc pl-5">
                   <li>messages à Fleet</li>
+                  {scope.board.desktop.agentDialogue && <li>messages privés aux agents</li>}
                   <li>réponses aux décisions</li>
                   <li>idée de mission Linear</li>
                   <li>vérifications et corrections de PR</li>

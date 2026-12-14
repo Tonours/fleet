@@ -37,8 +37,9 @@ function State({ value, children }: { value: string; children?: ReactNode }) {
   );
 }
 
-type Row = { board: Reading; mission: Mission; member: Member; last: boolean; discuss: Discuss };
-function Agent({ board, mission, member, last, discuss }: Row) {
+type Contact = { writeAgent?: import('./AgentDialogue').WriteAgent };
+type Row = Contact & { board: Reading; mission: Mission; member: Member; last: boolean; discuss: Discuss };
+function Agent({ board, mission, member, last, discuss, writeAgent }: Row) {
   const thread = board.threads.items.find((t) => t.id === member.id);
   const estimate = thread?.progress?.estimate;
   return (
@@ -81,6 +82,11 @@ function Agent({ board, mission, member, last, discuss }: Row) {
       {thread?.noteAt && <p>Dernière note · {dateLabel(thread.noteAt, board.at)}</p>}
       {estimate && <p>Estimation fondée sur {thread.progress?.sample} tâches comparables.</p>}
       {member.session && <Session id={member.session} harness={member.pane?.harness} />}
+      {writeAgent && member.generation && mission.root && (
+        <Button variant="outline" onClick={() => writeAgent(mission, member)}>
+          Fil privé de {member.pane?.agent || member.slug}
+        </Button>
+      )}
       <Button data-action="discuss" variant="outline" onClick={() => discuss(mission.id, mission.name)}>
         En parler
       </Button>
@@ -102,11 +108,17 @@ function Session({ id, harness }: { id: string; harness?: string }) {
 
 export const heading = 'mt-6 mb-1 text-[0.8125rem]/5 font-semibold text-foreground';
 
-export function Fleet({ board, discuss }: { board: Reading; discuss: Discuss }) {
+export function Fleet({
+  board,
+  discuss,
+  writeAgent,
+  archive,
+}: Contact & { archive?: ReactNode; board: Reading; discuss: Discuss }) {
   const { agents, missions, others, moreLive } = board.desktop;
   return (
     <>
       <h1 data-anchor>Flotte</h1>
+      {archive}
       {moreLive > 0 && <p data-anchor>{moreLive} sujets actifs ou tickets hors du relevé.</p>}
       {/* Every row stays a direct child of the space: scroll anchoring relies on it. */}
       {missions.map((m) => (
@@ -133,6 +145,7 @@ export function Fleet({ board, discuss }: { board: Reading; discuss: Discuss }) 
               mission={m}
               member={member}
               last={i === m.members.length - 1}
+              writeAgent={writeAgent}
               discuss={discuss}
             />
           ))}

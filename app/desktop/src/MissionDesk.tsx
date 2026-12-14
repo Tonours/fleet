@@ -74,12 +74,14 @@ function Line({ row }: { row: Rows[number] }) {
 
 export function MissionDesk({
   rows,
+  writeAgent,
   scope,
   discuss,
   summary,
   at,
 }: {
   rows: Rows;
+  writeAgent?: import('./AgentDialogue').WriteAgent;
   scope?: Scope;
   discuss: Discuss;
   summary?: ReactNode;
@@ -235,6 +237,16 @@ export function MissionDesk({
                   </p>
                 ))}
               </div>
+              {writeAgent && m.generation && mission.root && (
+                <Button
+                  variant="ghost"
+                  className="ml-auto"
+                  aria-label={'Écrire à ' + (m.pane?.agent || m.slug)}
+                  onClick={() => writeAgent(mission, m)}
+                >
+                  <MessageCircle className="size-4" /> Écrire
+                </Button>
+              )}
             </div>
           );
         })}

@@ -88,6 +88,7 @@ export interface WorkActivity {
   dependencies: { failed?: boolean; kind: 'agent' | 'owner' | 'internal' | 'external'; target: string; reason: string; since: number }[];
 }
 export interface Member {
+  generation?: string | null;
   work?: WorkActivity | null;
   success?: WorkResult | null;
   id: string;
@@ -124,6 +125,8 @@ export interface Personal {
 export interface Desktop {
   missionActivity?: boolean;
   dialogue?: boolean;
+  agentDialogue?: boolean;
+  agentSend?: boolean;
   advice?: boolean;
   approveAdvice?: boolean;
   decisions?: boolean;

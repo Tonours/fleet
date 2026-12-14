@@ -2,6 +2,53 @@
 use crate::{Failure, Target, desktop::Cursor};
 use serde::{Deserialize, Serialize};
 
+pub const AGENT: [&str; 2] = ["desktop-agent-history", "desktop-agent-message"];
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AgentTarget {
+    thread: String,
+    generation: String,
+    root: String,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct AgentMessage {
+    seq: u64,
+    operation: String,
+    thread: String,
+    generation: String,
+    mission: String,
+    message: String,
+    sent: i64,
+    received: Option<i64>,
+    reply: Option<String>,
+    answered: Option<i64>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct AgentThread {
+    seq: u64,
+    thread: String,
+    generation: String,
+    root: String,
+    sent: i64,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct AgentHistory {
+    #[serde(default)]
+    threads: Vec<AgentThread>,
+    messages: Vec<AgentMessage>,
+    more: bool,
+    live: bool,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct AgentReceipt {
+    message: Option<AgentMessage>,
+}
+
 pub const ADVICE: [&str; 2] = ["desktop-advice", "desktop-approve-advice"];
 
 pub const METHODS: [&str; 5] = [
@@ -15,6 +62,19 @@ pub const METHODS: [&str; 5] = [
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub enum Request {
+    #[serde(rename = "agent-history")]
+    AgentHistory {
+        epoch: String,
+        target: Option<AgentTarget>,
+        before: Option<u64>,
+    },
+    #[serde(rename = "agent-message")]
+    AgentMessage {
+        epoch: String,
+        target: AgentTarget,
+        operation: String,
+        message: Option<String>,
+    },
     Review(Box<crate::review_request::Request>),
     Proof(Box<crate::proofs::Request>),
     #[serde(rename = "proof-file")]
@@ -191,6 +251,8 @@ pub struct Attention {
 #[derive(Debug, Serialize)]
 #[serde(untagged)]
 pub enum Reply {
+    AgentHistory(AgentHistory),
+    AgentMessage(Box<AgentReceipt>),
     Review(Box<crate::review_request::View>),
     Proof(Box<crate::proofs::View>),
     ProofFile(crate::proofs::Chunk),
@@ -211,6 +273,8 @@ pub async fn exchange(target: Target, request: Request) -> Result<Reply, Failure
     let method = format!("desktop-{key}");
     let result = crate::call(target, &method, params.clone()).await?;
     match request {
+        Request::AgentHistory { .. } => serde_json::from_value(result).map(Reply::AgentHistory),
+        Request::AgentMessage { .. } => serde_json::from_value(result).map(Reply::AgentMessage),
         Request::Review(_) => serde_json::from_value(result).map(Reply::Review),
         Request::Proof(_) => serde_json::from_value(result).map(Reply::Proof),
         Request::ProofFile(_) => serde_json::from_value(result).map(Reply::ProofFile),

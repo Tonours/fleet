@@ -53,3 +53,13 @@ export function activity(board: Reading, fixed: boolean) {
     { ...base, id: 'd', name: 'Filtres', members: [worker('Recherche', 'code')] },
   ];
 }
+
+export function contacts(board: Reading) {
+  activity(board, false);
+  board.desktop.agentDialogue = true;
+  board.desktop.agentSend = true;
+  for (const mission of board.desktop.missions) {
+    mission.root = mission.members[0].id;
+    for (const member of mission.members) member.generation = 'v1';
+  }
+}

@@ -202,6 +202,9 @@ async fn read_board(
         && conversation::METHODS
             .iter()
             .all(|m| hello["methods"][*m] == "owner-terminal");
+    let [history_method, send_method] = conversation::AGENT;
+    let agent_dialogue = supported && hello["methods"][history_method] == "owner-terminal";
+    let agent_send = agent_dialogue && hello["methods"][send_method] == "owner-terminal";
     let [ask_method, approve_method] = conversation::ADVICE;
     let advice = dialogue && hello["methods"][ask_method] == "owner-terminal";
     let approve_advice = advice && hello["methods"][approve_method] == "owner-terminal";
@@ -221,6 +224,8 @@ async fn read_board(
     if (method == review_request::METHOD && !review)
         || (proofs::METHODS.contains(&method) && !proofs)
         || (missions::METHODS.contains(&method) && !missions)
+        || (method == history_method && !agent_dialogue)
+        || (method == send_method && !agent_send)
         || (method == ask_method && !advice)
         || (method == approve_method && !approve_advice)
         || (conversation::METHODS.contains(&method) && !dialogue)
@@ -239,6 +244,8 @@ async fn read_board(
             return Err(Failure::Incompatible);
         }
         if method == "desktop-snapshot" {
+            result["desktop"]["agentDialogue"] = json!(agent_dialogue);
+            result["desktop"]["agentSend"] = json!(agent_send);
             result["desktop"]["advice"] = json!(advice);
             result["desktop"]["approveAdvice"] = json!(approve_advice);
             result["desktop"]["dialogue"] = json!(dialogue);
@@ -304,6 +311,7 @@ async fn request(
             Some("forbidden" | "refused") => Failure::Refused,
             Some("invalid")
                 if conversation::METHODS.contains(&method)
+                    || conversation::AGENT.contains(&method)
                     || conversation::ADVICE.contains(&method)
                     || decisions::METHODS.contains(&method)
                     || method == review_request::METHOD
@@ -360,6 +368,36 @@ mod tests {
         );
         assert!(reply["history"][1]["earlierChoice"].is_null());
         assert_eq!(reply["history"][1]["operation"], "first");
+    }
+
+    #[tokio::test]
+    async fn agent_history_remains_readable_with_sending_disabled() {
+        let mut methods = json!({"status":"public","board":"any","desktop-snapshot":"any","desktop-feed":"any","desktop-reviews":"any"});
+        for name in conversation::METHODS {
+            methods[name] = json!("owner-terminal");
+        }
+        for available in 0..=2 {
+            if available > 0 {
+                methods[conversation::AGENT[available - 1]] = json!("owner-terminal");
+            }
+            let replies = format!(
+                "{}\n{}\n{}\n",
+                json!({"id":"hello","ok":true,"result":{"protocol":1,"methods":methods}}),
+                json!({"id":"status","ok":true,"result":{"pid":1,"paused":false}}),
+                json!({"id":"desktop-snapshot","ok":true,"result":{"daemon":{"pid":1},"desktop":{"version":1}}})
+            );
+            let board = read_board(
+                replies.as_bytes(),
+                Vec::new(),
+                "desktop-snapshot",
+                json!({}),
+            )
+            .await
+            .unwrap();
+            assert_eq!(board["desktop"]["dialogue"], true);
+            assert_eq!(board["desktop"]["agentDialogue"], available > 0);
+            assert_eq!(board["desktop"]["agentSend"], available == 2);
+        }
     }
 
     #[tokio::test]

@@ -17,6 +17,13 @@ import { Planning } from './MissionPanel';
 import { Conversation } from './Conversation';
 import { useReturn } from './Return';
 import type { Subject } from './dialogue';
+import {
+  AgentArchive,
+  AgentDialogue,
+  type AgentContact,
+  type AgentPosition,
+  type WriteAgent,
+} from './AgentDialogue';
 import { Feed } from './Feed';
 import { Reviews } from './Reviews';
 import { Fleet, isRecent, Personal } from './Work';
@@ -89,6 +96,19 @@ export function Workspace(props: Props) {
   useLayoutEffect(() => {
     if (!readable) openResult(undefined);
   }, [readable]);
+  const [contact, selectContact] = useState<AgentContact>();
+  const agentOffsets = useRef(new Map<string, AgentPosition>());
+  const writeAgent: WriteAgent | undefined = d.agentDialogue
+    ? (mission, member) => {
+        if (!mission.root || !member.generation) return;
+        selectContact({
+          target: { root: mission.root, thread: member.id, generation: member.generation },
+          name: member.pane?.agent || member.slug,
+          mission: mission.name,
+        });
+        go('fleet');
+      }
+    : undefined;
   const [cleaned, clear] = useState(0);
   const [planning, plan] = useState(false);
   const [asked, ask] = useState<{ ticket: string }>();
@@ -151,6 +171,7 @@ export function Workspace(props: Props) {
     go(to.space, undefined, open ? deferred : to.space === 'talk');
     setOrigin(undefined);
     setDialog(undefined);
+    if (to.space === 'fleet' && to.target) selectContact(undefined);
     if (to.question) pick(to.question);
     const pr = board.prs?.groups?.flatMap((g) => g.items).find((x) => pullKey('personal', x) === to.target);
     if (pr && !isRecent(pr, board)) setRecent(false);
@@ -409,6 +430,7 @@ export function Workspace(props: Props) {
           </Button>
         )}
         <Feed
+          writeAgent={writeAgent}
           committed={committed}
           summary={d.dialogue && inMission && summary}
           editor={
@@ -502,7 +524,24 @@ export function Workspace(props: Props) {
         )}
       </section>
       <section hidden={space !== 'fleet'} aria-label="Flotte">
-        <Fleet board={board} discuss={discuss} />
+        {contact && writeAgent ? (
+          <AgentDialogue
+            key={JSON.stringify([contact.target, cleaned])}
+            contact={contact}
+            scope={props}
+            active={space === 'fleet'}
+            offsets={agentOffsets.current}
+            back={() => selectContact(undefined)}
+            writeAgent={writeAgent}
+          />
+        ) : (
+          <Fleet
+            board={board}
+            discuss={discuss}
+            writeAgent={writeAgent}
+            archive={writeAgent && <AgentArchive scope={props} select={selectContact} />}
+          />
+        )}
       </section>
       <section hidden={space !== 'personal'} aria-label="Mes PR">
         <Personal

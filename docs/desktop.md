@@ -144,7 +144,7 @@ A message goes to the configured `chief-of-staff` using its Claude or Pi inspect
 
 Private records stay in the daemon database. The board and journal exclude the transcript. On first opening a mission, the daemon binds its root and ticket to a durable conversation. A known root wins if histories converge. Opening a live successor on the same ticket reuses the history and updates the mission context. Existing watches stay on their original thread until stopped. An orphan starts separately and can return to its parent's history. Adding a ticket or rotating a worker session leaves the original thread's history accessible.
 
-Drafts and unconfirmed submissions live in the app's local web storage, scoped to target, journal epoch and conversation. **Effacer les brouillons** in history asks for confirmation, then clears five kinds of drafts for the current source and instance: messages to Fleet, decision answers, the Linear mission idea, PR observations and corrections, and review request messages. Text being typed in the missions panel is lost too. Unconfirmed submissions, other sources and other instances stay untouched. A paused or disconnected window preserves an open draft and disables sending. A decision loaded before the connection dropped stays editable and its answers are saved on this device. A decision opened while disconnected only shows the saved draft, and the questions load when the connection returns. Messages are limited to 8 KiB and replies to 16 KiB. Each send stores a key before dispatch and checks the last turn. Identical replay returns the same turn. A changed request or stale version fails. After a lost acknowledgement the client checks the key and never resends automatically. If the original send was definitively rejected while the conversation was closed, the next successful check makes the preserved draft editable again. At daemon startup a pending turn becomes interrupted.
+Drafts and unconfirmed submissions live in the app's local web storage, scoped to target, journal epoch and conversation. **Effacer les brouillons** in history asks for confirmation, then clears drafts for the current source and instance, including messages to Fleet, private messages to agents, decision answers, the Linear mission idea, PR observations and corrections, and review request messages. Text being typed in the missions panel is lost too. Unconfirmed submissions, other sources and other instances stay untouched. A paused or disconnected window preserves an open draft and disables sending. A decision loaded before the connection dropped stays editable and its answers are saved on this device. A decision opened while disconnected only shows the saved draft, and the questions load when the connection returns. Messages are limited to 8 KiB and replies to 16 KiB. Each send stores a key before dispatch and checks the last turn. Identical replay returns the same turn. A changed request or stale version fails. After a lost acknowledgement the client checks the key and never resends automatically. If the original send was definitively rejected while the conversation was closed, the next successful check makes the preserved draft editable again. At daemon startup a pending turn becomes interrupted.
 
 **Fil** offers one summary per return. It counts decision changes, selected owner PR and failed thread events, and work wakes across the entire captured journal interval. Housekeeping, dropped wakes, CI chatter and session changes stay out. Focus and polling consume nothing. Choose **Lu**, read or navigate within the column to acknowledge that interval. Reading on keeps the summary in place, marked as read, until you change space. **Lu** removes it and the page moves up by its height at most. An open dialog, a Ctrl, Command or Alt combination, a click in the empty margins and a click in **Demandes existantes** acknowledge nothing. Later events stay unread. The daemon keeps a cursor per space and the last 50 summaries under **Reprises précédentes**. Missing journal rows produce an incomplete-history warning. A heading separates the days. Dates show the time on the day of the snapshot, otherwise `dd/mm/yyyy HH:mm`, in local time.
 
@@ -230,6 +230,20 @@ instructions. It grants no additional permission to publish, send Slack messages
 If the connection drops, **Vérifier le reçu** checks the original operation. If that
 check returns before the request arrives, **Réessayer la même demande** reuses its ID.
 While Fleet is paused you can check receipts. A changed proposal requires a fresh decision.
+
+## Private messages in Flotte
+
+Choose **Écrire** on a mission in Fil or **Fil privé** on an agent in Flotte. Check the
+mission and agent above the composer. Each destination has its own draft.
+Use **Échanges privés** in Flotte to reopen a finished thread.
+The timeline labels activity separately from direct replies. A queue entry
+means Fleet has accepted the message. **Reçu** means the recipient has read
+it. **Répondu** means the recipient has sent a reply to this message.
+
+After a lost acknowledgement, check the receipt before retrying. The retry
+uses the original operation. A replacement with the same name does not get
+the draft. Disable the send method while retaining the private history method
+to keep prior exchanges readable.
 
 ## Missions and plans
 

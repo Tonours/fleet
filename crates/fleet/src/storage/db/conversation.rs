@@ -59,7 +59,7 @@ impl Storage {
         at: i64,
     ) -> Result<(), StorageError> {
         self.with("bind conversation", |c| {
-            c.execute(
+            execute(c,
                 "INSERT INTO desktop_conversations VALUES (?,?,?,?)
                  ON CONFLICT(id) DO UPDATE SET root=excluded.root, label=excluded.label
                  WHERE excluded.root IS NOT NULL AND (
@@ -75,7 +75,7 @@ impl Storage {
                 .map(String::as_str)
                 .chain([key])
             {
-                c.execute(
+                execute(c,
                     "INSERT OR IGNORE INTO desktop_aliases VALUES (?,?)",
                     params![alias, id],
                 )?;
@@ -143,7 +143,7 @@ impl Storage {
         at: i64,
     ) -> Result<(), StorageError> {
         self.with("start desktop turn",|c|{
-            c.execute(
+            execute(c,
                 "INSERT INTO desktop_turns(operation,conversation,previous,message,recipient,sent,state)
                  VALUES (?,?,?,?,?,?,'pending')",
                 params![op,id,previous,message,recipient,at],
@@ -164,7 +164,8 @@ impl Storage {
             } else {
                 "failed"
             };
-            c.execute(
+            execute(
+                c,
                 "UPDATE desktop_turns SET reply=?,session=?,finished=?,state=?
                  WHERE operation=? AND state='pending'",
                 params![reply, session, now_ms(), state, op],
@@ -175,7 +176,8 @@ impl Storage {
 
     pub(crate) fn recover_turns(&self) -> Result<(), StorageError> {
         self.with("recover desktop operations", |c| {
-            c.execute(
+            execute(
+                c,
                 "UPDATE desktop_turns SET state='interrupted',finished=? WHERE state='pending'",
                 [now_ms()],
             )?;
@@ -208,10 +210,10 @@ impl Storage {
         now: i64,
     ) -> Result<(), StorageError> {
         self.with("save desktop position",|c|{
-            c.execute("INSERT OR REPLACE INTO desktop_reads VALUES (?,?,?,?)",params![space,p.epoch,p.seq,p.witness])?;
+            execute(c,"INSERT OR REPLACE INTO desktop_reads VALUES (?,?,?,?)",params![space,p.epoch,p.seq,p.witness])?;
             if let Some(text)=summary {
-                c.execute("INSERT INTO desktop_returns(at,summary) VALUES (?,?)",params![now,text])?;
-                c.execute("DELETE FROM desktop_returns WHERE id <= (SELECT max(id) FROM desktop_returns)-50",[])?;
+                execute(c,"INSERT INTO desktop_returns(at,summary) VALUES (?,?)",params![now,text])?;
+                execute(c,"DELETE FROM desktop_returns WHERE id <= (SELECT max(id) FROM desktop_returns)-50",[])?;
             }
             Ok(())
         })
@@ -235,16 +237,17 @@ impl Storage {
         end: i64,
     ) -> Result<(i64, i64, i64), StorageError> {
         self.with("count journal changes", |c| {
-            Ok(c.query_row(
+            Ok(c.prepare_cached(
                 "SELECT count(*), count(*) FILTER(WHERE kind='question'),
              count(*) FILTER(WHERE kind='event' OR (kind='wake' AND
                  text NOT GLOB 'dropped *' AND text NOT GLOB 'rotated*' AND
                  text NOT GLOB 'resumed*' AND
                  text NOT GLOB 'handover*'))
              FROM journal WHERE seq>? AND seq<=?",
-                params![start, end],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-            )?)
+            )?
+            .query_row(params![start, end], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+            })?)
         })
     }
 }
@@ -274,7 +277,8 @@ impl Storage {
         evidence: &str,
     ) -> Result<(), StorageError> {
         self.with("bind mission advice", |c| {
-            c.execute(
+            execute(
+                c,
                 "INSERT INTO desktop_advice(operation,mission,root,evidence) VALUES(?,?,?,?)",
                 params![op, mission, root, evidence],
             )?;
@@ -284,7 +288,8 @@ impl Storage {
 
     pub(crate) fn propose(&self, op: &str, proposal: &str) -> Result<(), StorageError> {
         self.with("save coordination proposal", |c| {
-            c.execute(
+            execute(
+                c,
                 "UPDATE desktop_advice SET proposal=? WHERE operation=? AND proposal IS NULL",
                 params![proposal, op],
             )?;
@@ -294,7 +299,8 @@ impl Storage {
 
     pub(crate) fn coordinate(&self, op: &str, deliveries: &str) -> Result<(), StorageError> {
         self.with("record coordination", |c| {
-            c.execute(
+            execute(
+                c,
                 "UPDATE desktop_advice SET deliveries=? WHERE operation=? AND deliveries IS NULL",
                 params![deliveries, op],
             )?;

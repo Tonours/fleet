@@ -313,7 +313,7 @@ impl Storage {
         let (flags, configure) = if read_only {
             (
                 rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
-                "PRAGMA query_only = ON; PRAGMA busy_timeout = 2000; PRAGMA temp_store = MEMORY",
+                "PRAGMA query_only = ON; PRAGMA cache_size = -16384; PRAGMA busy_timeout = 2000; PRAGMA temp_store = MEMORY",
             )
         } else {
             (

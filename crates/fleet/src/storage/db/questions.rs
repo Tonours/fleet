@@ -428,8 +428,7 @@ impl Storage {
 
     pub fn open_question_count(&self, project: Option<&str>) -> Result<i64, StorageError> {
         self.with("count open questions", |conn| {
-            Ok(conn.query_row(
-                "SELECT count(*) FROM questions WHERE status = 'open' AND (?1 IS NULL OR project = ?1)",
+            Ok(conn.prepare_cached("SELECT count(*) FROM questions WHERE status = 'open' AND (?1 IS NULL OR project = ?1)")?.query_row(
                 params![project],
                 |row| row.get(0),
             )?)

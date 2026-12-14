@@ -94,11 +94,8 @@ pub(super) fn journal_source(conn: &Connection, event: &SourceEvent) -> Res<()> 
 /// A step pushed to a CI incident, by the incident's PR and thread.
 pub(super) fn journal_ci(conn: &Connection, incident: i64, kind: &str, head: &str) -> Res<()> {
     let row: Option<(String, String)> = conn
-        .query_row(
-            "SELECT thread, pr FROM ci_incidents WHERE id = ?",
-            params![incident],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        )
+        .prepare_cached("SELECT thread, pr FROM ci_incidents WHERE id = ?")?
+        .query_row(params![incident], |row| Ok((row.get(0)?, row.get(1)?)))
         .optional()?;
     let Some((thread, pr)) = row else {
         return Ok(());
@@ -135,8 +132,7 @@ impl Storage {
     ) -> Result<JournalPage, StorageError> {
         self.with("read the journal", |conn| {
             transaction(conn, false, || {
-                let newest: i64 = conn.query_row(
-                    "SELECT COALESCE((SELECT seq FROM sqlite_sequence WHERE name = 'journal'), 0)",
+                let newest: i64 = conn.prepare_cached("SELECT COALESCE((SELECT seq FROM sqlite_sequence WHERE name = 'journal'), 0)")?.query_row(
                     [],
                     |row| row.get(0),
                 )?;
@@ -185,7 +181,9 @@ impl Storage {
     /// The identity of this database's journal, written by migration 67.
     pub fn journal_epoch(&self) -> Result<String, StorageError> {
         self.with("read the journal epoch", |conn| {
-            Ok(conn.query_row("SELECT epoch FROM journal_meta", [], |row| row.get(0))?)
+            Ok(conn
+                .prepare_cached("SELECT epoch FROM journal_meta")?
+                .query_row([], |row| row.get(0))?)
         })
     }
 }

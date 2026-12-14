@@ -30,6 +30,17 @@ use std::path::{Path, PathBuf};
 macro_rules! undo_desktop {
     ($rest:literal) => {
         concat!(
+            "DROP INDEX IF EXISTS idx_questions_decided; ",
+            "DROP INDEX IF EXISTS idx_proposals_decided; ",
+            "DROP INDEX IF EXISTS idx_proposals_settled; ",
+            "DROP INDEX IF EXISTS idx_threads_live; ",
+            "DROP INDEX IF EXISTS idx_threads_kept; ",
+            "DROP INDEX IF EXISTS idx_threads_live_slug; ",
+            "DROP INDEX IF EXISTS idx_questions_board; ",
+            "DROP INDEX IF EXISTS idx_questions_open_thread; ",
+            "DROP INDEX IF EXISTS idx_questions_tick; ",
+            "DROP INDEX IF EXISTS idx_tickets_tick; ",
+            "DROP INDEX IF EXISTS idx_sessions_chain; ",
             "DROP TABLE desktop_agent_messages; DROP TABLE desktop_advice; ",
             "DROP TABLE work_dependencies; DROP TABLE work_activity; DROP TABLE work_results; ",
             "DROP TRIGGER review_withdrawn; DROP TRIGGER review_question; DROP TRIGGER review_choice; DROP TABLE review_actions; DROP TABLE review_choices; DROP TABLE review_batches; DROP TABLE review_tracking; ",
@@ -9497,8 +9508,13 @@ fn upgrades_a_schema_65_database_and_keeps_its_events_and_prs() {
     assert_eq!(
         indexes,
         [
+            "idx_owner_events_feedback",
+            "idx_owner_events_kind_subject",
             "idx_owner_events_open_created",
+            "idx_owner_events_routine",
             "idx_owner_events_subject_nocase",
+            "idx_owner_events_thread",
+            "idx_owner_events_tick",
             "owner_events_created",
             "owner_events_one_open",
             "owner_events_open",
@@ -9595,8 +9611,13 @@ fn upgrades_a_schema_78_database_and_lets_a_spend_event_in() {
     assert_eq!(
         indexes,
         [
+            "idx_owner_events_feedback",
+            "idx_owner_events_kind_subject",
             "idx_owner_events_open_created",
+            "idx_owner_events_routine",
             "idx_owner_events_subject_nocase",
+            "idx_owner_events_thread",
+            "idx_owner_events_tick",
             "owner_events_created",
             "owner_events_one_open",
             "owner_events_open",
@@ -10606,5 +10627,58 @@ fn record_ask_range_predicate_isolates_colon_prefix_and_preserves_full_sync_and_
             names.iter().any(|n| n == expected),
             "missing index {expected}"
         );
+    }
+}
+
+#[test]
+fn board_history_and_retention_seek_by_their_read_keys() {
+    let dir = temp_dir();
+    let path = db_path(&dir);
+    let storage = open(&path);
+    assert_eq!(storage.settings().unwrap().synchronous, 2);
+    let db = raw(&path);
+    for (sql, expected) in [
+        (
+            "SELECT * FROM reviews WHERE (seen_at,id)<('today','key') ORDER BY seen_at DESC,id DESC LIMIT 50",
+            "idx_reviews_seen",
+        ),
+        (
+            "SELECT * FROM slack_reviews WHERE own=0 AND (created_at,thread)<('today','key') ORDER BY created_at DESC,thread DESC LIMIT 50",
+            "idx_slack_history",
+        ),
+        (
+            "SELECT * FROM work_results WHERE thread='t' AND observed<=123 ORDER BY coalesce(completed,observed) DESC,rowid DESC LIMIT 1",
+            "work_latest",
+        ),
+        (
+            "SELECT * FROM questions WHERE status='answered' AND answered_at>'today' AND answered_by IS NOT NULL AND answered_by!='owner'",
+            "idx_questions_decided",
+        ),
+        (
+            "SELECT * FROM questions WHERE from_thread='t' AND status='open' AND chain NOT LIKE 'breaker:%' AND chain NOT LIKE 'relay:%' ORDER BY (escalated_at IS NOT NULL) DESC,coordinator DESC,created_at,rowid LIMIT 1",
+            "idx_questions_board",
+        ),
+        (
+            "SELECT * FROM owner_events WHERE kind='report' AND subject='x'",
+            "idx_owner_events_kind_subject",
+        ),
+        (
+            "SELECT * FROM source_events ORDER BY created_at DESC,id DESC LIMIT 50",
+            "idx_source_recent",
+        ),
+        (
+            "DELETE FROM health_buckets WHERE hour<=7200000-3600000",
+            "hour<?",
+        ),
+    ] {
+        let plan = db
+            .prepare(&format!("EXPLAIN QUERY PLAN {sql}"))
+            .unwrap()
+            .query_map([], |r| r.get::<_, String>(3))
+            .unwrap()
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap()
+            .join(" ");
+        assert!(plan.contains(expected), "{sql} used {plan}");
     }
 }

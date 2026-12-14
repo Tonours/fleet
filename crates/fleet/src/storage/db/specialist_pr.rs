@@ -67,15 +67,21 @@ pub(super) fn specialist_assignment(
 ) -> Res<Option<SpecialistOwner>> {
     query_one(
         conn,
-        "SELECT source.tick, t.agent, (t.id IS NOT NULL AND t.ended_at IS NULL) AS active
-         FROM owner_events source JOIN owner_events e
-           ON e.id=source.id OR (e.subject=source.subject COLLATE NOCASE AND (e.kind IN ('red','feedback') AND source.kind IN ('red','feedback') OR e.kind='conflict' AND source.kind='conflict')
-             AND json_extract(e.body,'$.head')=json_extract(source.body,'$.head')
-             AND json_extract(e.body,'$.branch')=json_extract(source.body,'$.branch'))
-         LEFT JOIN ticks t ON t.id=e.tick AND t.trigger='events'
-         WHERE source.id=? AND source.kind IN ('red','feedback','conflict') AND e.tick IS NOT NULL
-           AND (source.id=e.id OR e.closed_at IS NULL OR (t.id IS NOT NULL AND t.ended_at IS NULL))
-         ORDER BY (e.id=source.id) DESC, active DESC, (t.id IS NULL) DESC, e.rowid DESC LIMIT 1",
+        "WITH source AS (SELECT * FROM owner_events WHERE id=? AND kind IN ('red','feedback','conflict')),
+         candidates AS (
+           SELECT tick AS original,tick,1 AS direct,0 AS seq,closed_at FROM source WHERE tick IS NOT NULL
+           UNION ALL
+           SELECT s.tick,e.tick,0,e.rowid,e.closed_at FROM source s JOIN owner_events e
+             ON e.subject=s.subject COLLATE NOCASE AND e.id<>s.id
+             AND (e.kind IN ('red','feedback') AND s.kind IN ('red','feedback') OR e.kind='conflict' AND s.kind='conflict')
+             AND json_extract(e.body,'$.head')=json_extract(s.body,'$.head')
+             AND json_extract(e.body,'$.branch')=json_extract(s.body,'$.branch')
+           WHERE e.tick IS NOT NULL
+         )
+         SELECT c.original,t.agent,(t.id IS NOT NULL AND t.ended_at IS NULL) AS active
+         FROM candidates c LEFT JOIN ticks t ON t.id=c.tick AND t.trigger='events'
+         WHERE c.direct OR c.closed_at IS NULL OR (t.id IS NOT NULL AND t.ended_at IS NULL)
+         ORDER BY c.direct DESC,active DESC,(t.id IS NULL) DESC,c.seq DESC LIMIT 1",
         [event],
         |row| Ok(SpecialistOwner { tick:row.get(0)?, agent:row.get(1)?, active:row.get(2)? }),
     )

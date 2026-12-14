@@ -2516,11 +2516,40 @@ fn configure(conn: &Connection) -> Res<()> {
             "storage: cannot enable WAL (got {mode})"
         ))));
     }
-    conn.execute_batch("PRAGMA synchronous = FULL; PRAGMA temp_store = MEMORY")?;
+    conn.execute_batch(
+        "PRAGMA synchronous = FULL; PRAGMA temp_store = MEMORY; PRAGMA cache_size = -16384",
+    )?;
     migrate(conn)?;
     // Read indexes add no writer requirement. Older daemons can reopen the same database.
     conn.execute_batch(
-        "CREATE INDEX IF NOT EXISTS schedule_ticks_order ON ticks(agent, trigger, admitted_at);
+        "CREATE INDEX IF NOT EXISTS idx_reviews_seen ON reviews(seen_at DESC, id DESC);
+        CREATE INDEX IF NOT EXISTS idx_slack_history ON slack_reviews(created_at DESC, thread DESC) WHERE own=0;
+        CREATE INDEX IF NOT EXISTS idx_slack_reacted ON slack_reviews(reacted_at);
+        CREATE INDEX IF NOT EXISTS idx_questions_decided ON questions(status, answered_at) WHERE status='answered' AND answered_by IS NOT NULL AND answered_by!='owner';
+        CREATE INDEX IF NOT EXISTS idx_proposals_decided ON proposals(decided_at) WHERE decided_via IS NOT NULL;
+        CREATE INDEX IF NOT EXISTS idx_proposals_settled ON proposals(settled_at) WHERE settled_via IS NOT NULL;
+        CREATE INDEX IF NOT EXISTS idx_threads_live ON threads((state='resolved'), created_at) WHERE state<>'resolved' OR kept IS NOT NULL;
+        CREATE INDEX IF NOT EXISTS idx_threads_kept ON threads(state, resolved_at) WHERE state='resolved' AND kept IS NOT NULL;
+        CREATE INDEX IF NOT EXISTS idx_threads_live_slug ON threads(slug, created_at) WHERE state<>'resolved' OR kept IS NOT NULL;
+        CREATE INDEX IF NOT EXISTS idx_questions_board ON questions(from_thread, (escalated_at IS NOT NULL) DESC, coordinator DESC, created_at) WHERE status='open';
+        CREATE INDEX IF NOT EXISTS idx_questions_open_thread ON questions(from_thread, coordinator DESC, created_at) WHERE status='open';
+        CREATE INDEX IF NOT EXISTS idx_relays_live ON relays(created_at) WHERE phase<>'stopped';
+        CREATE INDEX IF NOT EXISTS idx_owner_events_feedback ON owner_events(kind, created_at) WHERE kind='feedback' AND thread IS NOT NULL;
+        CREATE INDEX IF NOT EXISTS idx_owner_events_routine ON owner_events(json_extract(body,'$.label'), json_extract(body,'$.routine')) WHERE kind='report' AND substr(subject,1,8)='routine:';
+        CREATE INDEX IF NOT EXISTS idx_owner_events_kind_subject ON owner_events(kind, subject);
+        CREATE INDEX IF NOT EXISTS idx_owner_events_tick ON owner_events(tick) WHERE tick IS NOT NULL;
+        CREATE INDEX IF NOT EXISTS idx_owner_events_thread ON owner_events(thread) WHERE thread IS NOT NULL;
+        CREATE INDEX IF NOT EXISTS idx_questions_tick ON questions(tick) WHERE tick IS NOT NULL;
+        CREATE INDEX IF NOT EXISTS idx_tickets_tick ON tickets(tick) WHERE tick IS NOT NULL;
+        CREATE INDEX IF NOT EXISTS idx_decisions_replaces ON decision_groups(replaces);
+        CREATE INDEX IF NOT EXISTS idx_choices_batch ON review_choices(batch, question);
+        CREATE INDEX IF NOT EXISTS idx_batches_request ON review_batches(request, id DESC);
+        CREATE INDEX IF NOT EXISTS idx_deliveries_ask ON source_deliveries(ask);
+        CREATE INDEX IF NOT EXISTS idx_source_recent ON source_events(created_at DESC, id DESC);
+        CREATE INDEX IF NOT EXISTS idx_followups_open ON followups(created_at) WHERE closed_at IS NULL;
+        CREATE INDEX IF NOT EXISTS idx_sessions_chain ON sessions(chain, started_at) WHERE chain IS NOT NULL;
+        CREATE INDEX IF NOT EXISTS idx_turns_sent ON desktop_turns(conversation, sent DESC);
+        CREATE INDEX IF NOT EXISTS schedule_ticks_order ON ticks(agent, trigger, admitted_at);
         CREATE INDEX IF NOT EXISTS schedule_ended_ticks ON ticks(agent, trigger, ended_at) WHERE ended_at IS NOT NULL;
         CREATE INDEX IF NOT EXISTS schedule_open_ticks ON ticks(agent, trigger) WHERE outcome IS NULL;
         CREATE INDEX IF NOT EXISTS schedule_attempts ON sessions(chain, agent) WHERE kind='one-shot';
@@ -2778,7 +2807,7 @@ impl Storage {
         recorder: crate::health::Recorder,
     ) -> Result<(), StorageError> {
         let keys = self.with("read health keys", |conn| {
-            query_all(conn, "SELECT DISTINCT key FROM health_buckets WHERE hour + 3600000 > ? ORDER BY key LIMIT 292", params![now_ms() - 30 * 24 * crate::health::HOUR_MS], |row| row.get::<_,String>(0))
+            query_all(conn, "SELECT DISTINCT key FROM health_buckets WHERE hour > ? - 3600000 ORDER BY key LIMIT 292", params![now_ms() - 30 * 24 * crate::health::HOUR_MS], |row| row.get::<_,String>(0))
         })?;
         recorder.retain_keys(&keys);
         *self.health.borrow_mut() = Some(recorder);

@@ -198,3 +198,110 @@ test(
     ).toBeVisible();
   },
 );
+test(
+  'A long PR keeps both sidebars visible and switching PRs resets only the detail',
+  { tag: '@flow' },
+  async ({ page }) => {
+    await page.setViewportSize({ width: 1600, height: 800 });
+    const rig = await open(
+      page,
+      (b) => {
+        personal(b);
+        const group = b.prs!.groups![0];
+        group.items = Array.from({ length: 40 }, (_, i) => ({
+          ...group.items[0],
+          number: i + 1,
+          title: 'Modification ' + (i + 1),
+        }));
+      },
+      true,
+      true,
+    );
+    const request = rig.holdRequest('personal');
+    await page.keyboard.press('p');
+    await expect.poll(request.calls).toBe(1);
+    const reply = personalPage({ head: 'a'.repeat(40) }, Date.now());
+    if (!('detail' in reply)) throw new Error('Missing PR fixture');
+    reply.detail.body = 'Une longue description.\n\n'.repeat(200);
+    request.release(reply);
+    const main = page.locator('main');
+    const list = page.getByRole('complementary', { name: 'Liste des PR' });
+    const status = page.getByRole('complementary', { name: 'État de la PR' });
+    const y = async () =>
+      Promise.all([list, status].map((side) => side.evaluate((e) => e.getBoundingClientRect().top)));
+    await expect(status.getByText(/Build/)).toBeVisible();
+    const top = await y();
+    const offset = await list.evaluate((e) => (e.scrollTop = 500));
+    await main.evaluate((e) => (e.scrollTop = 1600));
+    expect(await main.evaluate((e) => e.scrollTop)).toBeGreaterThan(1000);
+    await expect.poll(y).toEqual(top);
+    await list.getByText('Modification 10', { exact: true }).click();
+    await expect(page.getByRole('heading', { name: 'Modification 10' })).toBeVisible();
+    expect(await list.evaluate((e) => e.scrollTop)).toBe(offset);
+    expect(await main.evaluate((e) => e.scrollTop)).toBe(0);
+  },
+);
+
+test(
+  'A short decision leaves room for recent activity on a large display',
+  { tag: '@flow' },
+  async ({ page }) => {
+    await page.setViewportSize({ width: 2560, height: 1382 });
+    await open(
+      page,
+      (b) => {
+        b.needsYou.questions.items = [
+          { ...b.needsYou.questions.items[0], text: 'Comment poursuivre ?', actionable: false },
+        ];
+      },
+      true,
+      true,
+    );
+    await expect(page.getByRole('heading', { name: 'Activité récente' })).toBeInViewport();
+    const gap = await page
+      .locator('[data-part=decision-detail]')
+      .evaluate(
+        (el) =>
+          el.querySelector('time')!.getBoundingClientRect().top -
+          el.querySelector('[data-action=discuss]')!.getBoundingClientRect().bottom,
+      );
+    expect(gap).toBeLessThan(80);
+  },
+);
+
+test(
+  'A large mission directory keeps the conversation reachable and filters locally',
+  { tag: '@flow' },
+  async ({ page }) => {
+    await page.setViewportSize({ width: 1920, height: 900 });
+    await open(
+      page,
+      (b) => {
+        const m = b.desktop.missions[0];
+        b.desktop.missions = Array.from({ length: 50 }, (_, i) => ({
+          ...m,
+          id: 'thread:t' + i,
+          name: 'prd-' + (i + 1) + '-export',
+        }));
+      },
+      true,
+      true,
+    );
+    await page.keyboard.press('2');
+    const field = page.getByRole('searchbox', { name: 'Filtrer les missions' });
+    const message = page.getByLabel('Message à Fleet');
+    await expect(field).toBeVisible();
+    await expect(message).toBeInViewport();
+    expect((await field.boundingBox())!.x).toBeLessThan((await message.boundingBox())!.x);
+    await message.fill('Brouillon');
+    await field.fill('prd-49-export');
+    const rows = page.locator('[data-part=missions] button');
+    await expect(rows).toHaveCount(1);
+    await expect(rows.first()).toHaveText(/Export · PRD-49/);
+    await page.setViewportSize({ width: 900, height: 720 });
+    await expect(message).toHaveValue('Brouillon');
+    await expect(message).toBeInViewport();
+    await rows.first().click();
+    await expect(page.getByRole('heading', { name: 'Export · PRD-49' })).toBeVisible();
+  },
+);

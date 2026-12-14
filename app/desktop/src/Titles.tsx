@@ -30,7 +30,7 @@ const facts = new Map([
 export function statusText(text: string) {
   return text
     .split(' · ')
-    .map((part) => facts.get(part) ?? part)
+    .map((part) => facts.get(part) ?? part.replace(/^Checks failed: /, 'Contrôles en échec · '))
     .join(' · ');
 }
 
@@ -115,7 +115,7 @@ export function QuestionHeading({
   const lead = single && full.match(/^[^?\n]{1,94}\?(?=\s)/)?.[0];
   const last = single && full.match(/(?:^|\n)([^?\n]{1,94}\?)$/)?.[1];
   const question = lead || last;
-  const standalone = question && !/^\s*(?:\d+[.)]|[-*+])\s/.test(question);
+  const standalone = question && !/^\s*(?:[\da-z]+[.)]|\(\d+\)|[-*+•]|option \d+\s*:)\s/i.test(question);
   const title = notice?.title ?? (long ? (standalone ? question : 'Question de l’agent') : text);
   const context = standalone ? (lead ? full.slice(lead.length) : full.slice(0, -question.length)) : full;
   const body = notice?.body ?? (long ? context.trim() : '');

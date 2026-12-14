@@ -141,7 +141,7 @@
   .decision-desk {
     margin-inline: calc(-1 * var(--reading-inset));
   }
-  .decision-desk { min-height: calc(100dvh - 6.5rem) }
+  .decision-desk:not([data-part="priority"]) { min-height: calc(100dvh - 6.5rem) }
   [data-part=status]:has(+ main :is([aria-label="Fil"],[aria-label="Flotte"],[aria-label="Mes PR"]):not([hidden]) > .decision-desk[data-interactive=true]) {
     order: 1;
     border-top: 1px solid var(--border);
@@ -149,5 +149,47 @@
   }
   main.column:has(:is([aria-label="Fil"],[aria-label="Flotte"],[aria-label="Mes PR"]):not([hidden]) > .decision-desk[data-interactive=true]) { padding-top: 0 }
 
+  }
+}
+
+@layer utilities {
+  .mission-rail:not(:empty) { margin-block: 0.75rem 1.5rem }
+  @media (min-width: 64rem) {
+    main.column:has([data-directory]:not([hidden])),
+    [data-part=status]:has(+ main [data-directory]:not([hidden])) {
+      padding-inline: max(2rem, calc((100% - 86rem) / 2));
+    }
+    [data-directory]:not([hidden]):has(.mission-rail:not(:empty)) {
+      display: grid;
+      grid-template-columns: clamp(17rem, 24vw, 23rem) minmax(0, 1fr);
+      gap: clamp(2rem, 5vw, 6rem);
+    }
+    .mission-rail:not(:empty) {
+      position: sticky;
+      top: 0;
+      align-self: start;
+      margin: 0;
+      padding: 1.25rem;
+      border-radius: var(--radius);
+      background: var(--surface-subtle);
+    }
+    [data-directory] > :last-child { width: 100%; max-width: 52rem; margin-inline: auto }
+    main.column:has([aria-label="Flotte"]:not([hidden]) > [data-mission]),
+    [data-part=status]:has(+ main [aria-label="Flotte"]:not([hidden]) > [data-mission]),
+    main.column:has([aria-label="Reviews"]:not([hidden])),
+    [data-part=status]:has(+ main [aria-label="Reviews"]:not([hidden])) {
+      padding-inline: max(2rem, calc((100% - 72rem) / 2));
+    }
+    .agent-summary {
+      display: grid;
+      grid-template-columns: minmax(12rem, 26%) 1fr minmax(9rem, 20%);
+      column-gap: 1.5rem;
+      align-items: baseline;
+    }
+    .agent-summary > :nth-child(2) { grid-area: 1 / 3; justify-self: end }
+  }
+  @media (width < 64rem) {
+    .agent-summary { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; column-gap: 1rem }
+    .agent-summary > :last-child { width: 100% }
   }
 }

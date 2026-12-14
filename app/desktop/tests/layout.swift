@@ -25,7 +25,7 @@ class LayoutCheck: NSObject, WKNavigationDelegate {
             sections.forEach((s, i) => s.hidden = i !== active);
             const width = sections[active].clientWidth;
             const desk = active === 0 || active === 3;
-            if (width < 650 || width > 710 || main.scrollWidth > main.clientWidth ||
+            if (width < 650 || width > (active === 4 ? 1152 : 710) || main.scrollWidth > main.clientWidth ||
                 (getComputedStyle(status).order === '1') !== desk) {
               throw Error(sections[active].ariaLabel + ' width ' + width + ', scroll ' + main.scrollWidth);
             }

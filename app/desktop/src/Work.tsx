@@ -49,17 +49,15 @@ function Agent({ board, mission, member, last, discuss, writeAgent }: Row) {
       data-anchor
       data-target={'member:' + member.id}
       item
-      className={last ? 'border-0' : undefined}
+      className={last ? 'border-0 mb-2' : undefined}
       summary={
-        <>
-          <span className="flex flex-wrap items-baseline justify-between gap-x-5">
-            <strong>{member.pane?.agent || missionTitle(member.slug)}</strong>
-            <State value={tones[member.state] ? member.state : member.stage}>
-              {estimate && (estimate.late ? ' · Estimation dépassée' : ' · ≈ ' + estimate.percent + ' %')}
-            </State>
-          </span>
+        <span className="agent-summary">
+          <strong>{member.pane?.agent || missionTitle(member.slug)}</strong>
+          <State value={tones[member.state] ? member.state : member.stage}>
+            {estimate && (estimate.late ? ' · Estimation dépassée' : ' · ≈ ' + estimate.percent + ' %')}
+          </State>
           <span className={sentence}>{member.note || statusText(member.fact)}</span>
-        </>
+        </span>
       }
     >
       <p>
@@ -84,14 +82,16 @@ function Agent({ board, mission, member, last, discuss, writeAgent }: Row) {
       {thread?.noteAt && <p>Dernière note · {dateLabel(thread.noteAt, board.at)}</p>}
       {estimate && <p>Estimation fondée sur {thread.progress?.sample} tâches comparables.</p>}
       {member.session && <Session id={member.session} harness={member.pane?.harness} />}
-      {writeAgent && member.generation && mission.root && (
-        <Button variant="outline" onClick={() => writeAgent(mission, member)}>
-          Fil privé de {member.pane?.agent || missionTitle(member.slug)}
+      <div className="flex flex-wrap gap-2">
+        {writeAgent && member.generation && mission.root && (
+          <Button variant="outline" onClick={() => writeAgent(mission, member)}>
+            Fil privé de {member.pane?.agent || missionTitle(member.slug)}
+          </Button>
+        )}
+        <Button data-action="discuss" variant="outline" onClick={() => discuss(mission.id, mission.name)}>
+          En parler
         </Button>
-      )}
-      <Button data-action="discuss" variant="outline" onClick={() => discuss(mission.id, mission.name)}>
-        En parler
-      </Button>
+      </div>
     </Disclosure>
   );
 }
@@ -119,8 +119,10 @@ export function Fleet({
   const { agents, missions, others, moreLive } = board.desktop;
   return (
     <>
-      <h1 data-anchor>Flotte</h1>
-      {archive}
+      <div data-anchor className="flex flex-wrap items-baseline justify-between gap-3">
+        <h1>Flotte</h1>
+        {archive}
+      </div>
       {moreLive > 0 && <p data-anchor>{moreLive} sujets actifs ou tickets hors du relevé.</p>}
       {/* Every row stays a direct child of the space: scroll anchoring relies on it. */}
       {missions.map((m) => (
@@ -128,7 +130,9 @@ export function Fleet({
           <div
             data-anchor
             data-mission={m.id}
-            className="flex flex-wrap items-baseline justify-between gap-x-4"
+            className={m.members.length === 1 && (m.members[0].pane?.agent || m.members[0].slug) === m.name
+              ? 'sr-only focus-within:not-sr-only'
+              : 'flex flex-wrap items-baseline justify-between gap-x-4'}
           >
             <h2 data-target={'mission:' + m.id} tabIndex={-1} className={heading}>
               {missionTitle(m.name)}
@@ -298,7 +302,7 @@ export function Personal({ active, recent, setRecent, inspect, consult, ...scope
       >
         <aside
           aria-label="Liste des PR"
-          className="max-h-[36dvh] overflow-y-auto border-border bg-surface-subtle p-5 min-[64rem]:max-h-[calc(100dvh-6.5rem)] min-[64rem]:border-r"
+          className="min-[64rem]:sticky min-[64rem]:top-0 max-h-[36dvh] overflow-y-auto overscroll-contain border-border bg-surface-subtle p-5 min-[64rem]:max-h-[calc(100dvh-6.5rem)] min-[64rem]:border-r"
         >
           {header}
           {groups
@@ -314,7 +318,10 @@ export function Personal({ active, recent, setRecent, inspect, consult, ...scope
                     data-pull={identity(pr)}
                     data-target={pullKey('personal', pr)}
                     key={identity(pr)}
-                    onClick={() => pick(identity(pr))}
+                    onClick={(event) => {
+                      if (selection !== identity(pr)) event.currentTarget.closest('main')?.scrollTo(0, 0);
+                      pick(identity(pr));
+                    }}
                     aria-current={selected === pr ? 'true' : undefined}
                     className="block p-3 aria-[current=true]:bg-surface-strong"
                   >

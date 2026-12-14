@@ -410,7 +410,7 @@ export function PersonalDetail({
       </section>
       <aside
         aria-label="État de la PR"
-        className="space-y-4 border-border px-6 py-7 min-[64rem]:border-l wrap-anywhere"
+        className="space-y-4 border-border px-6 py-7 min-[64rem]:border-l min-[64rem]:sticky min-[64rem]:top-0 min-[64rem]:max-h-[calc(100dvh-6.5rem)] min-[64rem]:overflow-y-auto overscroll-contain wrap-anywhere"
       >
         <h2>État de la PR</h2>
         <p>{statusText(pr.fact)}</p>

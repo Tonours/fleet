@@ -25,6 +25,7 @@ import {
   type AgentPosition,
   type WriteAgent,
 } from './AgentDialogue';
+import { MissionDirectory } from './MissionDirectory';
 import { Feed } from './Feed';
 import { Reviews } from './Reviews';
 import { Fleet, isRecent, Personal } from './Work';
@@ -277,6 +278,9 @@ export function Workspace(props: Props) {
     return () => document.removeEventListener('keydown', key);
   });
 
+  const directory = !subject && d.missions.length > 6;
+  const [rail, setRail] = useState<HTMLDivElement | null>(null);
+
   /** The mission of this conversation, or the missions that have none yet. */
   function around(listed: string[]) {
     if (subject?.saved) return null;
@@ -297,6 +301,10 @@ export function Workspace(props: Props) {
       (m) => !listed.includes(m.name) || d.missions.filter((x) => x.name === m.name).length > 1,
     );
     if (!others.length) return null;
+    if (directory && rail) return createPortal(
+      <MissionDirectory missions={others} discuss={discuss} title={others.length < d.missions.length ? 'Autres missions' : 'Missions'} />,
+      rail,
+    );
     return (
       <section data-part="missions">
         <h2>{others.length < d.missions.length ? 'Autres missions' : 'Missions'}</h2>
@@ -469,7 +477,9 @@ export function Workspace(props: Props) {
         />
         {d.dialogue && archive}
       </section>
-      <section hidden={space !== 'talk'} aria-label="Avec Fleet">
+      <section hidden={space !== 'talk'} aria-label="Avec Fleet" data-directory={directory || undefined}>
+        <div ref={setRail} className="mission-rail empty:hidden" />
+        <div className="min-w-0">
         {origin && (
           <Button variant="ghost" className="my-2 -ml-2.5" onClick={back}>
             ←{' '}
@@ -541,6 +551,7 @@ export function Workspace(props: Props) {
             {around([])}
           </>
         )}
+        </div>
       </section>
       {contact && writeAgent && (
         <section hidden={space !== 'fleet'} aria-label="Flotte">

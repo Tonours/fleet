@@ -97,17 +97,22 @@ impl Threads {
         }
         let root = canonical(dir)?;
         let common_args = ["rev-parse", "--path-format=absolute", "--git-common-dir"];
-        let (top, common, expected, listed) = tokio::join!(
-            self.git_at(dir, &["rev-parse", "--show-toplevel"], false, timeout_ms),
-            self.git_at(dir, &common_args, false, timeout_ms),
-            self.git_at(repo, &common_args, false, timeout_ms),
-            self.git_at(
-                repo,
-                &["worktree", "list", "--porcelain", "-z"],
-                false,
-                timeout_ms
+        // Keep the four concurrent git futures off the stack of every
+        // enclosing worker, relay and cleanup operation.
+        let (top, common, expected, listed) = Box::pin(async {
+            tokio::join!(
+                self.git_at(dir, &["rev-parse", "--show-toplevel"], false, timeout_ms),
+                self.git_at(dir, &common_args, false, timeout_ms),
+                self.git_at(repo, &common_args, false, timeout_ms),
+                self.git_at(
+                    repo,
+                    &["worktree", "list", "--porcelain", "-z"],
+                    false,
+                    timeout_ms
+                )
             )
-        );
+        })
+        .await;
         if canonical(top?.trim())? != root {
             return Err("worktree resolves to a different repository root".into());
         }

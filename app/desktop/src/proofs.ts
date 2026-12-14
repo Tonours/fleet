@@ -114,39 +114,55 @@ export const feedback: Record<string, string> = {
 export const message = (state: string) =>
   feedback[state] ?? 'Lecture impossible. Réessaie après reconnexion.';
 
+const CHUNK_BYTES = 48 * 1024;
+const CHUNK_CONCURRENCY = 3;
+
 export async function picture(scope: Scope, pr: Pull, p: Proof, side: Side, active: () => boolean) {
   const info = p.images![side === 'before' ? 0 : 1];
   if (!Number.isSafeInteger(info.bytes) || info.bytes < 1 || info.bytes > 300 * 1024) throw Error();
   const bytes = new Uint8Array(info.bytes);
-  const parts: string[] = [];
-  for (let offset = 0; offset < bytes.length; offset += 48 * 1024) {
-    if (!active()) throw Error();
-    const res = await exchange(scope, 'proof-file', {
-      ...pr,
-      action: 'file',
-      epoch: scope.board.desktop.feed.cursor.epoch,
-      proof: p.id,
-      side,
-      digest: info.digest,
-      offset,
-    });
-    if (
-      res.state !== 'ok' ||
-      res.side !== side ||
-      res.proof !== p.id ||
-      res.offset !== offset ||
-      res.digest !== info.digest ||
-      res.bytes !== info.bytes
-    )
-      throw Error();
-    const raw = atob(res.chunk);
-    if (raw.length !== Math.min(48 * 1024, bytes.length - offset)) throw Error();
-    bytes.set(
-      Uint8Array.from(raw, (c) => c.charCodeAt(0)),
-      offset,
-    );
-    parts.push(raw);
-  }
+  const count = Math.ceil(bytes.length / CHUNK_BYTES);
+  const parts = new Array<string>(count);
+  let next = 0;
+  let failed = false;
+  const worker = async () => {
+    try {
+      while (!failed) {
+        const index = next++;
+        if (index >= count) return;
+        if (!active()) throw Error();
+        const offset = index * CHUNK_BYTES;
+        const res = await exchange(scope, 'proof-file', {
+          ...pr,
+          action: 'file',
+          epoch: scope.board.desktop.feed.cursor.epoch,
+          proof: p.id,
+          side,
+          digest: info.digest,
+          offset,
+        });
+        if (failed || !active()) throw Error();
+        if (
+          res.state !== 'ok' ||
+          res.side !== side ||
+          res.proof !== p.id ||
+          res.offset !== offset ||
+          res.digest !== info.digest ||
+          res.bytes !== info.bytes
+        )
+          throw Error();
+        const raw = atob(res.chunk);
+        if (raw.length !== Math.min(CHUNK_BYTES, bytes.length - offset)) throw Error();
+        for (let i = 0; i < raw.length; i++) bytes[offset + i] = raw.charCodeAt(i);
+        parts[index] = raw;
+      }
+    } catch (error) {
+      failed = true;
+      throw error;
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(CHUNK_CONCURRENCY, count) }, worker));
+  if (!active()) throw Error();
   const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
   if (Array.from(digest, (b) => b.toString(16).padStart(2, '0')).join('') !== info.digest) throw Error();
   return 'data:image/png;base64,' + btoa(parts.join(''));

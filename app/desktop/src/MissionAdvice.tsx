@@ -4,6 +4,7 @@ import { Button, firstClick } from '#components/ui/button';
 import { cachePrefix, exchange, operationId, type Advice } from './dialogue';
 import type { Mission, Scope } from './desktop';
 
+type Receipt = { id: string; previous?: string; attempt?: string; candidate?: string };
 type Action = 'retry' | 'ask' | 'read' | 'approve';
 
 export function MissionAdvice({ scope, mission, root }: { scope: Scope; mission: Mission; root: string }) {
@@ -14,15 +15,20 @@ export function MissionAdvice({ scope, mission, root }: { scope: Scope; mission:
   const [missing, markMissing] = useState(false);
   const [declined, markDeclined] = useState(false);
   const epoch = scope.board.desktop.feed.cursor.epoch;
-  // Persist the two identifiers together. A renewal can be refused after
-  // a timeout and remount, before the daemon has created the next turn.
-  function readReceipt(): { id: string; previous?: string; pending?: boolean } {
+  // Save the operation, attempt and fallback together across remounts.
+  function readReceipt(): Receipt {
     try {
       const stored = JSON.parse(localStorage.getItem(key) ?? 'null');
       if (typeof stored?.id === 'string') {
         return {
           id: stored.id,
-          pending: stored.pending === true ? true : undefined,
+          candidate: typeof stored.candidate === 'string' ? stored.candidate : undefined,
+          attempt:
+            typeof stored.attempt === 'string'
+              ? stored.attempt
+              : stored.pending === true
+                ? stored.id
+                : undefined,
           previous: typeof stored.previous === 'string' ? stored.previous : undefined,
         };
       }
@@ -43,9 +49,14 @@ export function MissionAdvice({ scope, mission, root }: { scope: Scope; mission:
     if (starting && (action === 'ask' || action === 'retry')) return;
     // A previous visit may have received confirmation since this panel
     // restored an older proposal after a rejected retry.
-    if (action === 'ask' || action === 'approve') {
+    if (action !== 'read') {
       const current = readReceipt();
-      if (current.id && current.id !== operation) {
+      const retryingRollback = action === 'retry' && current.id === receipt.previous && !current.attempt;
+      if (
+        current.id &&
+        !retryingRollback &&
+        (current.id !== operation || (action === 'retry' && receipt.attempt && !current.attempt))
+      ) {
         remember(current);
         show(undefined);
         markMissing(false);
@@ -55,8 +66,49 @@ export function MissionAdvice({ scope, mission, root }: { scope: Scope; mission:
         return;
       }
     }
-    const next =
-      action === 'ask' ? { id: operationId(), pending: true, previous: operation || undefined } : receipt;
+    // A refused retry does not settle the original renewal. Check it
+    // before showing or acting on the fallback proposal.
+    if (receipt.candidate) {
+      sending.current = true;
+      setBusy(true);
+      try {
+        const candidate = receipt.candidate;
+        const latest = await exchange(scope, 'operation', { epoch, operation: candidate });
+        if (latest.turn) {
+          if (latest.turn.operation !== candidate || latest.root !== root) throw new Error();
+          const current = readReceipt();
+          if (current.candidate === candidate && current.id === operation) {
+            localStorage.setItem(key, JSON.stringify({ id: candidate }));
+          }
+          remember(readReceipt());
+          show(undefined);
+          warn('');
+          inform('Un autre reçu est arrivé. Vérifie le conseil avant de poursuivre.');
+          return;
+        }
+        const current = readReceipt();
+        if (current.id !== operation || current.candidate !== candidate) {
+          remember(current);
+          show(undefined);
+          warn('');
+          return;
+        }
+      } catch {
+        warn('Vérification indisponible. Vérifie le reçu avant de poursuivre.');
+        return;
+      } finally {
+        sending.current = false;
+        setBusy(false);
+      }
+    }
+    // Only the operation goes over the wire. A refusal belongs to one
+    // attempt, but success settles every attempt of the same operation.
+    const next: Receipt =
+      action === 'ask'
+        ? { id: operationId(), attempt: operationId(), previous: operation || undefined }
+        : action === 'retry'
+          ? { ...receipt, attempt: operationId() }
+          : receipt;
     const { id, previous } = next;
     if (!id) return;
     const revision = result?.proposal?.revision;
@@ -78,12 +130,21 @@ export function MissionAdvice({ scope, mission, root }: { scope: Scope; mission:
     markMissing(false);
     markDeclined(false);
     function keep(saved: string) {
-      remember({ id: saved });
       try {
-        const stored = localStorage.getItem(key);
-        const rolledBack = previous ? JSON.stringify({ id: previous }) : null;
-        if (stored !== JSON.stringify(next) && !(saved === id && stored === rolledBack)) return;
-        if (saved) localStorage.setItem(key, JSON.stringify({ id: saved }));
+        const current = readReceipt();
+        const restored = current.id === (previous ?? '') && !current.attempt;
+        const sameOperation = current.id === id;
+        const owns =
+          saved === id ? sameOperation || restored : sameOperation && current.attempt === next.attempt;
+        if (!owns) {
+          remember(current);
+          show(undefined);
+          warn('Le reçu a changé. Vérifie le dernier conseil.');
+          return;
+        }
+        const updated = { id: saved, candidate: action === 'retry' && saved === previous ? id : undefined };
+        remember(updated);
+        if (saved) localStorage.setItem(key, JSON.stringify(updated));
         else localStorage.removeItem(key);
       } catch {
         inform('Impossible de mettre à jour le reçu sur ce poste.');
@@ -103,7 +164,7 @@ export function MissionAdvice({ scope, mission, root }: { scope: Scope; mission:
       }
       if (reading.turn.operation !== id || reading.root !== root) throw new Error();
       show(reading);
-      if (next.pending || previous || action === 'ask' || action === 'retry') keep(id);
+      if (next.attempt || previous) keep(id);
     } catch (reason) {
       if (reason === 'rejected' && (action === 'ask' || action === 'retry') && previous) {
         show(result?.turn?.operation === previous ? result : undefined);

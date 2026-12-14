@@ -279,7 +279,7 @@ test('Advice waits for the responsible agent to start', { tag: '@flow' }, async 
   await expect(read).toBeEnabled();
 });
 
-for (const refused of ['original', 'retry']) {
+for (const refused of ['original', 'retry', 'retry before approval']) {
   test(
     'An accepted renewal outlives a late refusal of the ' + refused,
     { tag: '@flow' },
@@ -314,16 +314,20 @@ for (const refused of ['original', 'retry']) {
       await expect.poll(second.calls).toBe(1);
       const [failure, accepted] = refused === 'original' ? [first, second] : [second, first];
       failure.release('rejected');
-      await expect.poll(stored).toBe(rig.chat.turns[0].operation);
+      if (refused !== 'original') await expect.poll(stored).toBe(rig.chat.turns[0].operation);
+      if (refused !== 'original')
+        await expect(section.getByRole('button', { name: 'Approuver la recommandation' })).toBeVisible();
       accepted.release({
         root: 'Navigation',
         turn: { operation, state: 'answered', reply: 'Deuxième conseil' },
       });
       await expect.poll(stored).toBe(operation);
-      if (refused === 'retry') {
+      if (refused !== 'original') {
         await expect(section.getByRole('button', { name: 'Demander un nouveau conseil' })).toBeVisible();
         const lookup = rig.holdRequest('operation');
-        await section.getByRole('button', { name: 'Demander un nouveau conseil' }).click();
+        const approval = rig.holdRequest('approve-advice');
+        const name = refused === 'retry' ? 'Demander un nouveau conseil' : 'Approuver la recommandation';
+        await section.getByRole('button', { name }).click();
         await expect.poll(lookup.calls, { timeout: 1500 }).toBe(1);
         lookup.release({
           root: 'Navigation',
@@ -331,6 +335,7 @@ for (const refused of ['original', 'retry']) {
         });
         await expect(section.getByText('Deuxième conseil')).toBeVisible();
         expect(await stored()).toBe(operation);
+        expect(approval.calls()).toBe(0);
       }
     },
   );
@@ -382,3 +387,62 @@ for (const original of [true, false])
     await rig.refresh();
     expect(JSON.parse((await contents()) ?? '{}').id).toBe(operation);
   });
+
+for (const renewal of [false, true])
+  for (const inverse of [false, true]) {
+    test(
+      'Advice timeout after refusal, renewal ' + renewal + ' inverse ' + inverse,
+      { tag: '@flow' },
+      async ({ page }) => {
+        const rig = await open(
+          page,
+          (b) => {
+            activity(b, false);
+            b.desktop.advice = true;
+            b.desktop.approveAdvice = true;
+            b.desktop.missions[0].root = 'Navigation';
+          },
+          true,
+        );
+        const section = page.getByRole('region', { name: 'Conseil de Fleet' });
+        const button = (name: string) => section.getByRole('button', { name });
+        const ask = button('Demander conseil à Fleet');
+        const renew = button('Demander un nouveau conseil');
+        if (renewal) {
+          await ask.click();
+          await expect(renew).toBeVisible();
+        }
+        const original = rig.holdRequest('advice');
+        await (renewal ? renew : ask).click();
+        await expect.poll(original.calls).toBe(1);
+        const stored = () =>
+          page.evaluate(
+            () =>
+              JSON.parse(
+                localStorage.getItem(Object.keys(localStorage).find((k) => k.includes(':advice:'))!) ?? '{}',
+              ).id,
+          );
+        const operation = await stored();
+        const rows = page.getByRole('region', { name: 'Missions en cours' }).getByRole('button');
+        await rows.nth(1).click();
+        await rows.first().click();
+        const retry = rig.holdRequest('advice');
+        await button('Réessayer la même demande').click();
+        await expect.poll(retry.calls).toBe(1);
+        (inverse ? retry : original).release('rejected');
+        if (inverse && renewal)
+          await expect(
+            section.getByText('Nouvelle demande refusée. Conseil précédent conservé.'),
+          ).toBeVisible();
+        rig.chat.handle({ advice: { operation, thread: 'Navigation', epoch: 'test' } });
+        rig.chat.turns.at(-1)!.reply = 'Conseil récupéré';
+        (inverse ? original : retry).release('timeout');
+        if (!inverse || !renewal) await expect(button('Vérifier le reçu')).toBeVisible();
+        await rows.nth(1).click();
+        await rows.first().click();
+        await expect(section.getByText('Conseil récupéré')).toBeVisible({ timeout: 1500 });
+        expect(await stored()).toBe(operation);
+        expect(rig.chat.turns).toHaveLength(renewal ? 2 : 1);
+      },
+    );
+  }

@@ -46,13 +46,24 @@ import {
   type Watch,
 } from './dialogue';
 import {
+  INLINE_DEFAULT_PROFILE_ID,
+  type CapabilityBlockReason,
+  type DraftDefaultAnchor,
   type EvaluatedCapability,
   type StoredPendingMessage,
+  type StoredProfileSelection,
   isDesktopMessageAvailable,
   matchRecoveredDraft,
+  parseDraftDefaultAnchor,
+  parsePendingMessage,
+  parseStoredProfileSelection,
   profileUnavailableCopy,
   resolveConversationCapability,
+  serializeDraftDefaultAnchor,
+  serializeStoredProfileSelection,
+  serializeUnidentifiedProfileSelection,
   unavailableReasonCopy,
+  verifyTurnReceipt,
 } from './dialogueState';
 import { dateLabel, momentLabel } from './board';
 import { linearTicket } from './planning';
@@ -222,14 +233,38 @@ function providerLabel(provider: string): string {
 }
 
 function shortModelName(model: string): string {
-  const clean = model.replace(/^claude-/, '');
+  const clean = model.trim().replace(/^claude-/, '');
+  if (!clean) return 'Modèle non configuré';
   return clean.length > 28 ? clean.slice(0, 27) + '…' : clean;
+}
+
+function optionModelLabel(model: string): string {
+  return model.trim() || 'Modèle non configuré';
+}
+
+function optionMetaLine(item: ProfileOption, state?: EvaluatedCapability): string {
+  const piProvider =
+    item.provider === 'pi' && state?.profileIdentity?.provider.startsWith('pi/')
+      ? state.profileIdentity.provider
+      : undefined;
+  const piSub = piProvider?.slice(3);
+  const showPiProvider = !!piProvider && !!piSub && !item.model.startsWith(piSub + '/');
+  const isInlineDefault = item.id === INLINE_DEFAULT_PROFILE_ID;
+  return [
+    isInlineDefault ? null : item.id,
+    showPiProvider ? piProvider : null,
+    item.effort,
+    (item.default || isInlineDefault) && 'Par défaut',
+  ]
+    .filter(Boolean)
+    .join(' · ');
 }
 
 function ProfilePicker({
   profiles,
   profileStates,
   selected,
+  reason,
   staleProfileId,
   onSelect,
   onClearSelection,
@@ -238,6 +273,7 @@ function ProfilePicker({
   profiles: ProfileOption[];
   profileStates: Map<string, EvaluatedCapability>;
   selected?: ProfileOption;
+  reason?: CapabilityBlockReason;
   staleProfileId?: string;
   onSelect: (id: string) => void;
   onClearSelection: () => void;
@@ -253,6 +289,12 @@ function ProfilePicker({
     }
     group.items.push(item);
   }
+  const hasDefault = profiles.some((p) => p.default);
+  const resetLabel = hasDefault
+    ? 'Revenir au profil par défaut'
+    : reason === 'staleProfile'
+      ? 'Oublier le profil introuvable'
+      : 'Effacer la sélection mémorisée';
 
   return (
     <Select.Root
@@ -276,7 +318,9 @@ function ProfilePicker({
               {selected.effort && <span className="shrink-0">{selected.effort}</span>}
             </>
           ) : (
-            <span className="truncate">{staleProfileId ?? 'Choisir un profil'}</span>
+            <span className="truncate">
+              {staleProfileId ?? (reason === 'changedDefault' ? 'Confirmer le profil' : 'Choisir un profil')}
+            </span>
           )}
           <ChevronDown aria-hidden className="size-3 shrink-0" />
         </Select.Trigger>
@@ -286,11 +330,11 @@ function ProfilePicker({
           <Select.Popup
             data-part="profile-list"
             aria-label="Profils Fleet"
-            className="max-h-[min(20rem,var(--available-height))] w-[23rem] max-w-[var(--available-width)] overflow-y-auto overscroll-contain rounded-xl border bg-popover p-1.5 shadow-[var(--shadow-overlay)]"
+            className="max-h-[min(28rem,var(--available-height))] w-[23rem] max-w-[var(--available-width)] overflow-y-auto overscroll-contain rounded-xl border bg-popover p-1.5 shadow-[var(--shadow-overlay)]"
           >
             {staleProfileId && (
               <Select.Item value="" className="cursor-pointer rounded-md px-2.5 py-2 text-xs font-medium data-highlighted:bg-secondary">
-                {profiles.some((p) => p.default) ? 'Revenir au profil par défaut' : 'Oublier le profil introuvable'}
+                {resetLabel}
               </Select.Item>
             )}
             {groups.map(({ provider, items }) => (
@@ -300,6 +344,7 @@ function ProfilePicker({
                 </Select.GroupLabel>
                 {items.map((item) => {
                   const state = profileStates.get(item.id);
+                  const meta = optionMetaLine(item, state);
                   return (
                     <Select.Item
                       key={item.id}
@@ -307,10 +352,8 @@ function ProfilePicker({
                       className="flex cursor-pointer items-center justify-between gap-2 rounded-md px-2.5 py-2 text-xs text-foreground data-highlighted:bg-secondary"
                     >
                       <span className="min-w-0 flex-1 wrap-anywhere">
-                        <Select.ItemText className="block font-medium">{item.model}</Select.ItemText>
-                        <span className="block text-muted-foreground">
-                          {[item.id, item.effort, item.default && 'Par défaut'].filter(Boolean).join(' · ')}
-                        </span>
+                        <Select.ItemText className="block font-medium">{optionModelLabel(item.model)}</Select.ItemText>
+                        {meta && <span className="block text-muted-foreground">{meta}</span>}
                         {state && !state.available && (
                           <span className="block text-muted-foreground">{profileUnavailableCopy(state.reason)}</span>
                         )}
@@ -684,27 +727,38 @@ export function Conversation({
   const dragDepth = useRef(0);
   const fileInput = useRef<HTMLInputElement>(null);
   const profileStorageKey = 'fleet:dialogue:' + scope.target + ':profile';
-  const [selectedProfileId, setSelectedProfileId] = useState<string | undefined>(() => {
+  const [profileSelection, setProfileSelection] = useState<StoredProfileSelection>(() => {
     try {
-      return localStorage.getItem('fleet:dialogue:' + scope.target + ':profile') ?? undefined;
+      return parseStoredProfileSelection(localStorage.getItem('fleet:dialogue:' + scope.target + ':profile'));
     } catch {
-      return undefined;
+      return { kind: 'default' };
     }
   });
+  const [draftDefaultAnchor, setDraftDefaultAnchor] = useState<DraftDefaultAnchor | undefined>(undefined);
   useEffect(() => {
     try {
-      setSelectedProfileId(localStorage.getItem(profileStorageKey) ?? undefined);
+      setProfileSelection(parseStoredProfileSelection(localStorage.getItem(profileStorageKey)));
     } catch {
-      setSelectedProfileId(undefined);
+      setProfileSelection({ kind: 'default' });
     }
-  }, [profileStorageKey]);
+    setDraftDefaultAnchor(undefined);
+  }, [profileStorageKey, epoch]);
   const profiles = page?.profiles ?? [];
+  const hasDraft = draft.length > 0 || attachments.length > 0 || !!reference;
   const resolvedCapability = page
-    ? resolveConversationCapability({ desktop: scope.board.desktop, page, selectedProfileId })
+    ? resolveConversationCapability({
+        desktop: scope.board.desktop,
+        page,
+        selection: profileSelection,
+        hasDraft,
+        draftDefaultAnchor,
+      })
     : {
         available: false,
         reason: 'missingCapability' as const,
         activeProfile: undefined,
+        effectiveIdentity: undefined,
+        defaultIdentity: undefined,
         staleProfileId: undefined,
         profileStates: new Map<string, EvaluatedCapability>(),
       };
@@ -713,25 +767,74 @@ export function Conversation({
   useEffect(() => {
     if (page) onMessageAvailabilityChange?.(messageAvailable);
   }, [page, messageAvailable, onMessageAvailabilityChange]);
-  function selectProfile(id: string) {
-    setSelectedProfileId(id);
+
+  function writeDraftAnchor(anchor: DraftDefaultAnchor | undefined, persist: boolean) {
+    setDraftDefaultAnchor(anchor);
+    if (!persist || !id.current) return;
     try {
-      localStorage.setItem(profileStorageKey, id);
+      const storageKey = prefix + id.current + ':draft-profile';
+      if (anchor === undefined) localStorage.removeItem(storageKey);
+      else localStorage.setItem(storageKey, serializeDraftDefaultAnchor(anchor));
     } catch {
       // ignore storage errors
     }
   }
+
+  function currentDefaultAnchor(): DraftDefaultAnchor {
+    return resolvedCapability.defaultIdentity
+      ? {
+          id: resolvedCapability.defaultIdentity.id,
+          fingerprint: resolvedCapability.defaultIdentity.fingerprint,
+        }
+      : null;
+  }
+
+  function ensureDraftAnchored(persist: boolean) {
+    if (profileSelection.kind !== 'default' || draftDefaultAnchor !== undefined || !page) return;
+    writeDraftAnchor(currentDefaultAnchor(), persist);
+  }
+
+  useEffect(() => {
+    if (!hasDraft && draftDefaultAnchor !== undefined) {
+      writeDraftAnchor(undefined, true);
+    } else if (hasDraft && profileSelection.kind === 'default' && draftDefaultAnchor === undefined && page) {
+      ensureDraftAnchored(false);
+    }
+  }, [hasDraft, profileSelection.kind, page]);
+
+  function selectProfile(profileId: string) {
+    const state = resolvedCapability.profileStates.get(profileId);
+    const identity = state?.profileIdentity;
+    if (identity) {
+      setProfileSelection({ kind: 'bound', id: identity.id, fingerprint: identity.fingerprint });
+      try {
+        localStorage.setItem(profileStorageKey, serializeStoredProfileSelection(identity));
+      } catch {
+        // ignore storage errors
+      }
+    } else {
+      setProfileSelection({ kind: 'inspect', id: profileId });
+      try {
+        localStorage.setItem(profileStorageKey, serializeUnidentifiedProfileSelection(profileId));
+      } catch {
+        // ignore storage errors
+      }
+    }
+    writeDraftAnchor(undefined, true);
+  }
   function clearProfileSelection() {
-    setSelectedProfileId(undefined);
+    setProfileSelection({ kind: 'default' });
     try {
       localStorage.removeItem(profileStorageKey);
     } catch {
       // ignore storage errors
     }
+    writeDraftAnchor(hasDraft && page ? currentDefaultAnchor() : undefined, true);
   }
   const [uncertain, setUncertain] = useState(false);
   const [feedback, setFeedback] = useState('');
-  const [notRecorded, setNotRecorded] = useState(false);
+  const [missingPending, setMissingPending] = useState<string>();
+  const [holdRecovery, setHoldRecovery] = useState(false);
   const transcript = useRef<HTMLDivElement>(null);
   const composerInput = useRef<HTMLTextAreaElement>(null);
   useEffect(() => {
@@ -787,16 +890,27 @@ export function Conversation({
   function issue(reason: unknown) {
     if (reason === 'refused') return;
     setError(
-      reason === 'rejected'
-        ? 'Demande refusée ou état modifié. Vérifie les informations avant de réessayer.'
-        : 'Lecture à vérifier. Les données affichées peuvent être anciennes.',
+      reason === 'mismatch'
+        ? 'Le reçu ne correspond pas à l’envoi en attente. Brouillon conservé, aucun renvoi automatique.'
+        : reason === 'rejected'
+          ? 'Demande refusée ou état modifié. Vérifie les informations avant de réessayer.'
+          : 'Lecture à vérifier. Les données affichées peuvent être anciennes.',
     );
   }
   function save(value: string) {
     setDraft(value);
+    if (value && profileSelection.kind === 'default' && page) {
+      writeDraftAnchor(draftDefaultAnchor === undefined ? currentDefaultAnchor() : draftDefaultAnchor, true);
+    }
     try {
       if (value) localStorage.setItem(prefix + id.current + ':draft', value);
-      else localStorage.removeItem(prefix + id.current + ':draft');
+      else {
+        localStorage.removeItem(prefix + id.current + ':draft');
+        if (attachments.length === 0 && !reference) {
+          localStorage.removeItem(prefix + id.current + ':draft-profile');
+          setDraftDefaultAnchor(undefined);
+        }
+      }
       setStorageIssue(false);
     } catch {
       setStorageIssue(true);
@@ -839,7 +953,22 @@ export function Conversation({
       setError('');
       let pending: string | null;
       try {
-        if (!page) setDraft(localStorage.getItem(key + ':draft') ?? '');
+        if (!page) {
+          const restoredDraft = localStorage.getItem(key + ':draft') ?? '';
+          setDraft(restoredDraft);
+          const storedAnchor = parseDraftDefaultAnchor(localStorage.getItem(key + ':draft-profile'));
+          if (storedAnchor !== undefined) {
+            setDraftDefaultAnchor(storedAnchor);
+          } else if (restoredDraft) {
+            const loadedDefault = resolveConversationCapability({
+              desktop: scope.board.desktop,
+              page: data,
+            }).defaultIdentity;
+            setDraftDefaultAnchor(
+              loadedDefault ? { id: loadedDefault.id, fingerprint: loadedDefault.fingerprint } : null,
+            );
+          }
+        }
         pending = localStorage.getItem(key + ':pending');
       } catch {
         setStorageIssue(true);
@@ -848,26 +977,22 @@ export function Conversation({
       // A late rejection can clear the receipt after this view has reopened.
       if (!pending) {
         setUncertain(false);
-        setNotRecorded(false);
+        setMissingPending(undefined);
         return;
       }
       setUncertain(true);
-      if (deferred) return;
-      const request = JSON.parse(pending) as StoredPendingMessage;
+      setMissingPending(undefined);
+      if (deferred || holdRecovery) return;
+      const request = parsePendingMessage(pending);
+      if (!request || request.epoch !== epoch || request.conversation !== data.id) throw 'mismatch';
       const { turn } = await exchange(scope, 'operation', { epoch, operation: request.operation });
       if (!active()) return;
+      if (localStorage.getItem(key + ':pending') !== pending) return;
       if (!turn) {
-        setNotRecorded(true);
+        setMissingPending(pending);
         return;
       }
-      if (
-        turn.operation !== request.operation ||
-        turn.conversation !== data.id ||
-        turn.message !== request.message ||
-        turn.previous !== request.previous
-      )
-        throw 'invalid';
-      if (localStorage.getItem(key + ':pending') !== pending) return;
+      if (!verifyTurnReceipt(request, turn, data.id, epoch).ok) throw 'mismatch';
       localStorage.removeItem(key + ':pending');
       const savedDraft = localStorage.getItem(key + ':draft');
       const recovered = matchRecoveredDraft(request, savedDraft);
@@ -1028,19 +1153,21 @@ export function Conversation({
 
   async function send() {
     const hasContent = !!draft.trim() || attachments.length > 0;
+    const identity = resolvedCapability.effectiveIdentity;
     if (
       !page ||
       disabled ||
       uncertain ||
       !hasContent ||
       !messageAvailable ||
+      !identity ||
       before.length ||
       page.loadedBefore !== undefined ||
       page.turns.at(-1)?.state === 'pending'
     )
       return;
     setFeedback('');
-    setNotRecorded(false);
+    setMissingPending(undefined);
     const op = operationId();
     const pendingFiles = attachments;
     let attachmentLines = '';
@@ -1091,10 +1218,12 @@ export function Conversation({
       conversation: page.id,
       message: body,
       previous: page.turns.at(-1)?.seq ?? 0,
-      ...(activeProfile ? { profile: activeProfile.id } : {}),
+      profile: identity.id,
+      fingerprint: identity.fingerprint,
     };
     const pendingRecord: StoredPendingMessage = {
       ...message,
+      profileIdentity: identity,
       draft,
       ...(reference ? { reference: reference.canonical } : {}),
     };
@@ -1113,24 +1242,25 @@ export function Conversation({
     setBusy(true);
     try {
       const { turn } = await exchange(scope, 'message', message);
-      if (
-        !turn ||
-        turn.operation !== message.operation ||
-        turn.conversation !== page.id ||
-        turn.message !== message.message ||
-        turn.previous !== message.previous
-      )
-        throw 'invalid';
+      if (!verifyTurnReceipt(pendingRecord, turn, page.id, epoch).ok) throw 'mismatch';
       if (!alive.current) return;
       if (localStorage.getItem(key + ':pending') === pendingJson) {
         localStorage.removeItem(key + ':pending');
-        if (localStorage.getItem(key + ':draft') === draft) save('');
-        else setDraft(localStorage.getItem(key + ':draft') ?? '');
+        const savedDraft = localStorage.getItem(key + ':draft');
+        const recovered = matchRecoveredDraft(pendingRecord, savedDraft);
+        if (recovered.clearDraft) {
+          save('');
+        } else if (savedDraft !== null) {
+          setDraft(savedDraft);
+        }
         const sentIds = new Set(pendingFiles.map((item) => item.id));
         setAttachments((prev) => prev.filter((item) => !sentIds.has(item.id)));
         pendingAttachmentIds.current = [];
-        if (reference && pendingRecord.reference === reference.canonical) {
+        if (recovered.clearReference && reference && reference.canonical === recovered.reference) {
           onClearReference?.();
+        }
+        if (recovered.clearDraft || savedDraft === null || savedDraft === '') {
+          writeDraftAnchor(undefined, true);
         }
       }
       reload((n) => n + 1);
@@ -1142,7 +1272,13 @@ export function Conversation({
         pendingAttachmentIds.current = [];
         if (alive.current && reason === 'rejected')
           setFeedback('Envoi refusé. Vérifie la dernière réponse avant de réessayer.');
-      } else if (alive.current) setUncertain(true);
+      } else if (alive.current) {
+        setUncertain(true);
+        if (reason === 'mismatch') {
+          setHoldRecovery(true);
+          setFeedback('Le reçu renvoyé ne correspond pas à cet envoi. Brouillon conservé, aucun renvoi automatique.');
+        }
+      }
     } finally {
       if (alive.current) setBusy(false);
     }
@@ -1518,6 +1654,7 @@ export function Conversation({
                         profiles={profiles}
                         profileStates={resolvedCapability.profileStates}
                         selected={activeProfile}
+                        reason={resolvedCapability.reason}
                         staleProfileId={resolvedCapability.staleProfileId}
                         onSelect={selectProfile}
                         onClearSelection={clearProfileSelection}
@@ -1576,6 +1713,8 @@ export function Conversation({
                   <Button
                     variant="outline"
                     onClick={() => {
+                      setHoldRecovery(false);
+                      setFeedback('');
                       settle();
                       reload((v) => v + 1);
                     }}
@@ -1584,9 +1723,13 @@ export function Conversation({
                   </Button>{' '}
                   <Button
                     variant="outline"
-                    disabled={disabled || !notRecorded}
+                    disabled={disabled || !missingPending}
                     onClick={() => {
-                      localStorage.removeItem(prefix + page.id + ':pending');
+                      const key = prefix + page.id + ':pending';
+                      if (!missingPending || localStorage.getItem(key) !== missingPending) return;
+                      localStorage.removeItem(key);
+                      setMissingPending(undefined);
+                      setHoldRecovery(false);
                       setUncertain(false);
                     }}
                   >

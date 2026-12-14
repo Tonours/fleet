@@ -404,7 +404,7 @@ export function Workspace(props: Props) {
           <h1 className="m-0 text-lg font-semibold tracking-tight text-foreground">Fleet</h1>
           <span className="text-xs text-muted-foreground">
             {d.dialogue
-              ? isDesktopMessageAvailable(d) && conversationAvailable !== false
+              ? (conversationAvailable ?? isDesktopMessageAvailable(d))
                 ? 'Chief of Staff · actions actives'
                 : 'Chief of Staff'
               : 'Lecture seule'}

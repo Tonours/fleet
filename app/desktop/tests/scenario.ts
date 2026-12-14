@@ -1,19 +1,93 @@
+import { createHash } from 'node:crypto';
 import { personalPage } from './personal.ts';
 import fixture from './board.json' with { type: 'json' };
 import type { Attempt, Entry, FeedPage, MessageCapability, Reading } from '../src/desktop';
+import type { ProfileOption } from '../src/dialogue';
 import type { Question } from '../src/board';
 
+export function syntheticFingerprint(seed: string): string {
+  return 'v1:' + createHash('sha256').update(seed).digest('hex');
+}
+
+export const syntheticDefaultIdentity = {
+  id: '@default',
+  provider: 'claude',
+  model: 'claude-sonnet-5-5',
+  fingerprint: syntheticFingerprint('synthetic:@default:claude:claude-sonnet-5-5'),
+};
+
 export const unverifiedMessageCapability: MessageCapability = {
-  version: 1,
+  version: 2,
   available: false,
   reason: 'isolationUnverified',
+  profileIdentity: syntheticDefaultIdentity,
 };
 
 /** Explicit opt-in capability for synthetic positive-sending fixtures only. */
 export const syntheticEligibleCapability: MessageCapability = {
-  version: 1,
+  version: 2,
   available: true,
+  profileIdentity: syntheticDefaultIdentity,
 };
+
+export function syntheticProfileOption({
+  id,
+  provider,
+  model,
+  effort,
+  default: isDefault = false,
+  available = false,
+  reason,
+  effectiveProvider,
+  fingerprintSeed,
+  omitIdentity = false,
+}: {
+  id: string;
+  provider: string;
+  model: string;
+  effort?: string | null;
+  default?: boolean;
+  available?: boolean;
+  reason?: string | null;
+  effectiveProvider?: string;
+  fingerprintSeed?: string;
+  omitIdentity?: boolean;
+}): ProfileOption {
+  const resolvedProvider =
+    effectiveProvider ??
+    (provider === 'pi'
+      ? model.includes('/')
+        ? `pi/${model.slice(0, model.indexOf('/'))}`
+        : undefined
+      : provider);
+  const identity =
+    !omitIdentity && model.trim() && resolvedProvider
+      ? {
+          id,
+          provider: resolvedProvider,
+          model,
+          fingerprint: syntheticFingerprint(
+            fingerprintSeed ?? `synthetic:${id}:${resolvedProvider}:${model}:${effort ?? ''}:${available}`,
+          ),
+        }
+      : undefined;
+  const messageCapability: MessageCapability = available
+    ? { version: 2, available: true, ...(identity ? { profileIdentity: identity } : {}) }
+    : {
+        version: 2,
+        available: false,
+        reason: reason ?? 'isolationUnverified',
+        ...(identity ? { profileIdentity: identity } : {}),
+      };
+  return {
+    id,
+    provider,
+    model,
+    ...(effort != null ? { effort } : {}),
+    default: isDefault,
+    messageCapability,
+  };
+}
 
 export type Query = {
   before?: number | null;
@@ -260,6 +334,9 @@ export function dialogue(now = Date.now(), { eligible = false }: { eligible?: bo
   const archive: API['read'][1]['archive'] = [];
   const reads = new Map<string, number>([['feed', 1153]]);
   const watches: Commitment[] = [];
+  const defaultCapability = (eligible
+    ? syntheticEligibleCapability
+    : unverifiedMessageCapability) as MessageCapability | undefined;
   const state = {
     quiet: false,
     failAck: false,
@@ -267,9 +344,16 @@ export function dialogue(now = Date.now(), { eligible = false }: { eligible?: bo
     dispatches: 0,
     refuse: false,
     available: eligible,
-    messageCapability: (eligible
-      ? syntheticEligibleCapability
-      : unverifiedMessageCapability) as MessageCapability | undefined,
+    messageCapability: defaultCapability,
+    profiles: [
+      {
+        id: syntheticDefaultIdentity.id,
+        provider: 'claude',
+        model: syntheticDefaultIdentity.model,
+        default: true,
+        messageCapability: defaultCapability,
+      },
+    ] as ProfileOption[] | undefined,
   };
   const index = new Map<string, string>();
   function handle(q: PrivateRequest) {
@@ -329,6 +413,7 @@ export function dialogue(now = Date.now(), { eligible = false }: { eligible?: bo
         parent: null,
         available: state.available,
         ...(state.messageCapability !== undefined ? { messageCapability: state.messageCapability } : {}),
+        ...(state.profiles !== undefined ? { profiles: state.profiles } : {}),
         turns: history.slice(-20),
         more: history.length > 20,
         moreIndex: false,
@@ -386,7 +471,33 @@ export function dialogue(now = Date.now(), { eligible = false }: { eligible?: bo
     const op = q.operation ?? q.message;
     if (!op) throw new Error('Unsupported request');
     let turn = turns.find((t) => t.operation === op.operation);
+    if (q.message && turn) {
+      const bound = turn.profileIdentity;
+      const matchesBound =
+        bound == null ||
+        (bound.id === q.message.profile && bound.fingerprint === q.message.fingerprint);
+      if (
+        turn.conversation !== q.message.conversation ||
+        turn.previous !== q.message.previous ||
+        turn.message !== q.message.message ||
+        !matchesBound
+      ) {
+        return 'rejected';
+      }
+    }
     if (q.message && !turn) {
+      let resolvedIdentity: Turn['profileIdentity'] = null;
+      if (q.message.profile !== undefined || q.message.fingerprint !== undefined) {
+        const candidates = [
+          ...(state.profiles ?? []).map((p) => p.messageCapability?.profileIdentity),
+          state.messageCapability?.profileIdentity,
+        ];
+        const matched = candidates.find(
+          (id) => id && id.id === q.message!.profile && id.fingerprint === q.message!.fingerprint,
+        );
+        if (!matched) return 'rejected';
+        resolvedIdentity = matched;
+      }
       state.dispatches++;
       if (state.drop) return 'timeout';
       const reply =
@@ -403,6 +514,7 @@ export function dialogue(now = Date.now(), { eligible = false }: { eligible?: bo
         state: 'answered',
         finished: now,
         reply,
+        profileIdentity: resolvedIdentity,
       };
       turns.push(turn);
       if (state.failAck) return 'timeout';

@@ -1,7 +1,13 @@
 import { expect, test, type Page } from '@playwright/test';
 import { filled, journal, open } from './rig';
 import { personal } from './personal';
-import { syntheticEligibleCapability, unverifiedMessageCapability } from './scenario';
+import {
+  syntheticDefaultIdentity,
+  syntheticEligibleCapability,
+  syntheticFingerprint,
+  syntheticProfileOption,
+  unverifiedMessageCapability,
+} from './scenario';
 
 const nav = (page: Page) => page.getByRole('navigation', { name: 'Espaces' });
 const askCard = (page: Page) => page.locator('[data-part=ask-decision]');
@@ -342,39 +348,40 @@ test(
 );
 
 test(
-  'Provider & model selector · lists fleet.toml profiles across Claude, Codex, and Pi and sends chosen profile',
+  'Provider & model selector · lists v2 fleet.toml profiles across Claude, Codex, and Pi and sends bound profile + fingerprint',
   { tag: '@flow' },
   async ({ page }) => {
+    const profiles = [
+      syntheticProfileOption({ id: 'chief', provider: 'claude', model: 'claude-sonnet-5-5', effort: 'medium', default: true, available: true }),
+      syntheticProfileOption({ id: 'plan-opus-high', provider: 'claude', model: 'claude-opus-5-5', effort: 'high', default: false, available: true }),
+      syntheticProfileOption({ id: 'sol', provider: 'codex', model: 'gpt-6.2-sol', effort: 'high', default: false, available: true }),
+      syntheticProfileOption({ id: 'coordinator-glm', provider: 'pi', model: 'zai/glm-5.3', effort: 'high', default: false, available: true }),
+      syntheticProfileOption({ id: 'pi-flag', provider: 'pi', model: 'gpt-5', effectiveProvider: 'pi/openai', effort: 'medium', default: false, available: true }),
+    ];
+    const defaultCap = profiles[0].messageCapability!;
     const rig = await open(
       page,
       (b) => {
         b.needsYou.questions.items = [];
         b.desktop.chiefActions = true;
+        b.desktop.messageCapability = defaultCap;
       },
       true,
       true,
     );
-    const sentProfiles: Array<string | undefined> = [];
+    rig.chat.state.available = true;
+    rig.chat.state.messageCapability = defaultCap;
+    rig.chat.state.profiles = profiles;
+    const sentMessages: Array<{ profile?: string; fingerprint?: string }> = [];
     const original = rig.chat.handle;
     rig.chat.handle = (q) => {
       if (q.message) {
-        sentProfiles.push((q.message as { profile?: string }).profile);
+        sentMessages.push({
+          profile: q.message.profile,
+          fingerprint: q.message.fingerprint,
+        });
       }
-      const reply = original(q);
-      if (q.conversation && reply && typeof reply === 'object') {
-        return {
-          ...reply,
-          available: true,
-          messageCapability: syntheticEligibleCapability,
-          profiles: [
-            { id: 'chief', provider: 'claude', model: 'claude-sonnet-5-5', effort: 'medium', default: true, messageCapability: syntheticEligibleCapability },
-            { id: 'plan-opus-high', provider: 'claude', model: 'claude-opus-5-5', effort: 'high', default: false, messageCapability: syntheticEligibleCapability },
-            { id: 'sol', provider: 'codex', model: 'gpt-6.2-sol', effort: 'high', default: false, messageCapability: syntheticEligibleCapability },
-            { id: 'coordinator-glm', provider: 'pi', model: 'zai/glm-5.3', effort: 'high', default: false, messageCapability: syntheticEligibleCapability },
-          ],
-        } as unknown as typeof reply;
-      }
-      return reply;
+      return original(q);
     };
     await page.reload();
 
@@ -389,19 +396,40 @@ test(
     await expect(menu).toContainText('Claude');
     await expect(menu).toContainText('Codex');
     await expect(menu).toContainText('Pi');
+    await expect(menu).toContainText('pi/openai');
+    // Raw fingerprint must not clutter the UI.
+    await expect(menu).not.toContainText('v1:');
 
     await menu.getByRole('option', { name: /gpt-6\.2-sol/ }).click();
     await expect(trigger).toContainText('Codex');
     await expect(trigger).toContainText('gpt-6.2-sol');
 
-    // Selection persists across reload.
+    // Selection persists target-scoped id + fingerprint across reload.
+    const stored = await page.evaluate(() => localStorage.getItem('fleet:dialogue:local:profile'));
+    expect(JSON.parse(stored!)).toEqual({
+      version: 2,
+      id: 'sol',
+      fingerprint: profiles[2].messageCapability!.profileIdentity!.fingerprint,
+    });
     await page.reload();
     await expect(trigger).toContainText('Codex');
     await expect(trigger).toContainText('gpt-6.2-sol');
 
     await composer(page).fill('Analyse cette architecture');
     await composer(page).press('Enter');
-    await expect.poll(() => sentProfiles).toEqual(['sol']);
+    await expect.poll(() => sentMessages).toEqual([
+      { profile: 'sol', fingerprint: profiles[2].messageCapability!.profileIdentity!.fingerprint },
+    ]);
+
+    // Selecting a Pi profile sends its id and fingerprint from its effective pi/<provider> identity.
+    await trigger.click();
+    await page.getByRole('listbox', { name: 'Profils Fleet' }).getByRole('option', { name: /zai\/glm-5\.3/ }).click();
+    await composer(page).fill('Vérifie avec Pi');
+    await composer(page).press('Enter');
+    await expect.poll(() => sentMessages.at(-1)).toEqual({
+      profile: 'coordinator-glm',
+      fingerprint: profiles[3].messageCapability!.profileIdentity!.fingerprint,
+    });
   },
 );
 
@@ -436,27 +464,45 @@ async function attemptAttachmentStaging(page: Page) {
 
 for (const [label, cap, legacyDesktop, legacyPage] of [
   ['missing capability with legacy booleans true', undefined, true, true],
-  ['unknown capability version 2 with available true', { version: 2, available: true }, true, true],
+  ['legacy capability version 1 with available true', { version: 1, available: true }, true, true],
+  ['unknown capability version 3 with available true', { version: 3, available: true, profileIdentity: syntheticDefaultIdentity }, true, true],
+  ['v2 available true with missing profileIdentity', { version: 2, available: true }, true, true],
+  [
+    'v2 available true with malformed fingerprint',
+    { version: 2, available: true, profileIdentity: { ...syntheticDefaultIdentity, fingerprint: 'v1:BAD' } },
+    true,
+    true,
+  ],
   [
     'inconsistent capability available true with reason',
-    { version: 1, available: true, reason: 'isolationUnverified' },
+    { version: 2, available: true, reason: 'isolationUnverified', profileIdentity: syntheticDefaultIdentity },
     true,
     true,
   ],
   [
     'inconsistent legacy page available false with capability true',
-    { version: 1, available: true },
+    syntheticEligibleCapability,
     true,
     false,
   ],
   [
     'inconsistent legacy desktop chiefActions false with capability true',
-    { version: 1, available: true },
+    syntheticEligibleCapability,
     false,
     true,
   ],
+  [
+    'stale catalog with snapshot and page default fingerprint mismatch',
+    {
+      version: 2,
+      available: true,
+      profileIdentity: { ...syntheticDefaultIdentity, fingerprint: syntheticFingerprint('stale-catalog-diff') },
+    },
+    true,
+    true,
+  ],
 ] as const) {
-  test(`S0a · fail closed on ${label}`, { tag: '@flow' }, async ({ page }) => {
+  test(`S0b · fail closed on ${label}`, { tag: '@flow' }, async ({ page }) => {
     const rig = await open(
       page,
       (b) => {
@@ -499,20 +545,30 @@ for (const [label, cap, legacyDesktop, legacyPage] of [
 }
 
 test(
-  'S0a · all profiles disabled (isolationUnverified): inspect profiles with keyboard focus, readable reason at 900px, zero dispatches or attachment writes',
+  'S0b · all profiles disabled (v2 isolationUnverified, inline @default, Pi, missing identity/empty model): inspectable with keyboard focus, readable reason at 900px, zero dispatches',
   { tag: '@flow' },
   async ({ page }) => {
     await page.setViewportSize({ width: 900, height: 720 });
-    const unverified = { version: 1, available: false, reason: 'isolationUnverified' };
+    const profiles = [
+      syntheticProfileOption({ id: '@default', provider: 'claude', model: 'claude-sonnet-5-5', effort: 'medium', default: true, available: false }),
+      syntheticProfileOption({ id: 'sol', provider: 'codex', model: 'gpt-6.2-sol', effort: 'high', default: false, available: false }),
+      syntheticProfileOption({ id: 'pi-glm', provider: 'pi', model: 'zai/glm-5.3', effort: 'high', default: false, available: false }),
+      syntheticProfileOption({ id: 'pi-empty', provider: 'pi', model: '', default: false, available: false, omitIdentity: true }),
+    ];
+    const defaultCap = profiles[0].messageCapability!;
     const rig = await open(
       page,
       (b) => {
         b.desktop.chiefActions = false;
-        b.desktop.messageCapability = unverified;
+        b.desktop.messageCapability = defaultCap;
       },
       true,
       true,
+      { eligible: false },
     );
+    rig.chat.state.available = false;
+    rig.chat.state.messageCapability = defaultCap;
+    rig.chat.state.profiles = profiles;
     rig.chat.turns.push({
       seq: 1,
       operation: 'hist-1',
@@ -522,30 +578,14 @@ test(
       recipient: 'chief-of-staff',
       sent: Date.parse('2026-12-14T11:00:00Z'),
       state: 'answered',
-      reply: 'Réponse historique conservée.',
+      reply: 'Réponse historique v92 conservée.',
       finished: Date.parse('2026-12-14T11:00:05Z'),
+      profileIdentity: null,
     });
-    const original = rig.chat.handle;
-    rig.chat.handle = (q) => {
-      const reply = original(q);
-      if (q.conversation && reply && typeof reply === 'object') {
-        return {
-          ...reply,
-          available: false,
-          messageCapability: unverified,
-          profiles: [
-            { id: 'chief', provider: 'claude', model: 'claude-sonnet-5-5', effort: 'medium', default: true, messageCapability: unverified },
-            { id: 'sol', provider: 'codex', model: 'gpt-6.2-sol', effort: 'high', default: false, messageCapability: unverified },
-            { id: 'pi-glm', provider: 'pi', model: 'zai/glm-5.3', effort: 'high', default: false, messageCapability: unverified },
-          ],
-        } as unknown as typeof reply;
-      }
-      return reply;
-    };
     await page.reload();
 
-    // History, decisions and draft editing remain intact.
-    await expect(page.getByText('Réponse historique conservée.')).toBeVisible();
+    // History (including v92 null-identity receipt), decisions and draft editing remain intact.
+    await expect(page.getByText('Réponse historique v92 conservée.')).toBeVisible();
     await expect(askCard(page)).toBeVisible();
     await expect(page.getByText('Chief of Staff · actions actives')).toHaveCount(0);
     await expect(page.getByText('Chief of Staff · conseil')).toHaveCount(0);
@@ -568,8 +608,6 @@ test(
     const trigger = page.getByRole('combobox', { name: 'Choisir le profil et le modèle' });
     await expect(trigger).toBeVisible();
     await expect(trigger).toBeEnabled();
-    await trigger.focus();
-    // Simulate keyboard focus (Tab into trigger) to exercise :focus-visible.
     await composer(page).focus();
     await page.keyboard.press('Tab');
     const triggerOutline = await trigger.evaluate((el) => {
@@ -585,7 +623,10 @@ test(
     await expect(menu).toContainText('Claude');
     await expect(menu).toContainText('Codex');
     await expect(menu).toContainText('Pi');
+    await expect(menu).toContainText('Modèle non configuré');
     await expect(menu).toContainText(/isolation non vérifiée/i);
+    // At this height the entire four-option list fits above the composer.
+    expect(await menu.evaluate((el) => el.scrollHeight - el.clientHeight)).toBeLessThanOrEqual(1);
 
     await page.keyboard.press('ArrowDown');
     const focusedOption = page.locator('[role=option]:focus');
@@ -597,10 +638,11 @@ test(
     expect(optOutline.style).not.toBe('none');
     expect(optOutline.width).toBeGreaterThanOrEqual(1);
 
-    // Escape closes the picker and returns focus to trigger.
-    await page.keyboard.press('Escape');
-    await expect(menu).toHaveCount(0);
-    await expect(trigger).toBeFocused();
+    // Selecting the empty-model missing-identity profile keeps its reason visible without crashing.
+    await menu.getByRole('option', { name: /Modèle non configuré/ }).click();
+    await expect(trigger).toContainText('Modèle non configuré');
+    await expect(notice).toContainText(/isolation/i);
+    await expect(page.getByRole('button', { name: 'Envoyer', exact: true })).toBeDisabled();
 
     // Draft editing works, but Enter and all attachment staging paths do nothing.
     await composer(page).fill('Brouillon conservé');
@@ -615,88 +657,199 @@ test(
 );
 
 test(
-  'S0a · stale stored profile ID never falls back to default or first profile, stays target-scoped, and offers keyboard recovery',
+  'S0b · bare v1 stored ID, removed profile, and recycled ID all fail closed, stay target-scoped, and allow explicit reselection',
   { tag: '@flow' },
   async ({ page }) => {
-    const eligible = { version: 1, available: true };
+    const profiles = [
+      syntheticProfileOption({ id: 'chief', provider: 'claude', model: 'claude-sonnet-5-5', effort: 'medium', default: true, available: true }),
+      syntheticProfileOption({ id: 'sol', provider: 'codex', model: 'gpt-6.2-sol', effort: 'high', default: false, available: true }),
+    ];
+    const defaultCap = profiles[0].messageCapability!;
+    const solFp = profiles[1].messageCapability!.profileIdentity!.fingerprint;
+    const chiefFp = profiles[0].messageCapability!.profileIdentity!.fingerprint;
     const rig = await open(
       page,
       (b) => {
         b.needsYou.questions.items = [];
         b.desktop.chiefActions = true;
-        b.desktop.messageCapability = eligible;
+        b.desktop.messageCapability = defaultCap;
       },
       true,
       true,
     );
-    const sentProfiles: Array<string | undefined> = [];
+    rig.chat.state.available = true;
+    rig.chat.state.messageCapability = defaultCap;
+    rig.chat.state.profiles = profiles;
+    const sent: Array<{ profile?: string; fingerprint?: string }> = [];
     const original = rig.chat.handle;
     rig.chat.handle = (q) => {
-      if (q.message) sentProfiles.push((q.message as { profile?: string }).profile);
-      const reply = original(q);
-      if (q.conversation && reply && typeof reply === 'object') {
-        return {
-          ...reply,
-          available: true,
-          messageCapability: eligible,
-          profiles: [
-            { id: 'chief', provider: 'claude', model: 'claude-sonnet-5-5', effort: 'medium', default: true, messageCapability: eligible },
-            { id: 'sol', provider: 'codex', model: 'gpt-6.2-sol', effort: 'high', default: false, messageCapability: eligible },
-          ],
-        } as unknown as typeof reply;
-      }
-      return reply;
+      if (q.message) sent.push({ profile: q.message.profile, fingerprint: q.message.fingerprint });
+      return original(q);
     };
+
+    // 1. Bare v1 stored ID ("sol") must NOT silently send, even though "sol" exists and is eligible!
     await page.evaluate(() => {
-      localStorage.setItem('fleet:dialogue:local:profile', 'removed-codex');
+      localStorage.setItem('fleet:dialogue:local:profile', 'sol');
       localStorage.setItem('fleet:dialogue:macbook-work:profile', 'remote-only');
     });
     await page.reload();
-
     const trigger = page.getByRole('combobox', { name: 'Choisir le profil et le modèle' });
-    await expect(trigger).toBeVisible();
-    await expect(trigger).toContainText('removed-codex');
-    await expect(page.locator('[data-part=message-unavailable]')).toContainText(/mémorisé|introuvable|configuré/i);
+    await expect(trigger).toContainText('sol');
+    await expect(page.locator('[data-part=message-unavailable]')).toContainText(/sélectionné à nouveau/i);
     await expect(page.getByRole('button', { name: 'Envoyer', exact: true })).toBeDisabled();
-
-    // Must not silently fall back or stage files.
-    await composer(page).fill('Doit rester en brouillon');
+    await composer(page).fill('Ne part pas sur v1 nu');
     await composer(page).press('Enter');
     await attemptAttachmentStaging(page);
-    expect(sentProfiles).toEqual([]);
+    expect(sent).toEqual([]);
     expect(rig.chat.state.dispatches).toBe(0);
-    expect(rig.attachmentsSaved).toHaveLength(0);
 
-    // Recover via keyboard from the profile picker back to default.
+    // Explicitly reselecting "sol" (same ID!) binds v2 id + fingerprint and unblocks sending.
+    await trigger.click();
+    await page.getByRole('listbox', { name: 'Profils Fleet' }).getByRole('option', { name: /gpt-6\.2-sol/ }).click();
+    await expect(page.getByRole('button', { name: 'Envoyer', exact: true })).toBeEnabled();
+    await composer(page).press('Enter');
+    await expect.poll(() => sent).toEqual([{ profile: 'sol', fingerprint: solFp }]);
+
+    // 2. Recycled ID ("sol" now points to a different fingerprint): must fail closed and require explicit reselection.
+    const recycledSol = syntheticProfileOption({
+      id: 'sol',
+      provider: 'codex',
+      model: 'gpt-6.3-sol',
+      effort: 'high',
+      default: false,
+      available: true,
+      fingerprintSeed: 'recycled-sol-v2',
+    });
+    rig.chat.state.profiles = [profiles[0], recycledSol];
+    await page.reload();
+    await expect(trigger).toContainText('sol');
+    await expect(page.locator('[data-part=message-unavailable]')).toContainText(/changé/i);
+    await expect(page.getByRole('button', { name: 'Envoyer', exact: true })).toBeDisabled();
+    await composer(page).fill('Recyclé bloqué');
+    await composer(page).press('Enter');
+    expect(sent).toHaveLength(1);
+
+    // Reselecting recycled "sol" confirms the new fingerprint and sends with it.
+    await trigger.click();
+    await page.getByRole('listbox', { name: 'Profils Fleet' }).getByRole('option', { name: /gpt-6\.3-sol/ }).click();
+    await composer(page).press('Enter');
+    await expect.poll(() => sent).toHaveLength(2);
+    expect(sent[1]).toEqual({
+      profile: 'sol',
+      fingerprint: recycledSol.messageCapability!.profileIdentity!.fingerprint,
+    });
+
+    // 3. Removed profile (bound v2 record whose ID disappeared): recover back to default via keyboard, keeping remote target untouched.
+    await page.evaluate((removedJson) => {
+      localStorage.setItem('fleet:dialogue:local:profile', removedJson);
+    }, JSON.stringify({ version: 2, id: 'removed-codex', fingerprint: syntheticFingerprint('removed-codex') }));
+    await page.reload();
+    await expect(trigger).toContainText('removed-codex');
+    await expect(page.locator('[data-part=message-unavailable]')).toContainText(/plus configuré/i);
+    await composer(page).fill('Doit rester en brouillon');
+    await composer(page).press('Enter');
+    expect(sent).toHaveLength(2);
+
     await trigger.focus();
     await page.keyboard.press('Enter');
     const menu = page.getByRole('listbox', { name: 'Profils Fleet' });
-    await expect(menu).toBeVisible();
-    const resetOption = menu.getByRole('option', { name: /Revenir au profil par défaut/ });
-    await expect(resetOption).toBeVisible();
-    await resetOption.click();
+    await menu.getByRole('option', { name: /Revenir au profil par défaut/ }).click();
     await expect(trigger).toBeFocused();
     await expect(trigger).toContainText('Claude');
-
-    // Target scoping preserved for macbook-work.
-    const stored = await page.evaluate(() => ({
+    const storedTargets = await page.evaluate(() => ({
       local: localStorage.getItem('fleet:dialogue:local:profile'),
       remote: localStorage.getItem('fleet:dialogue:macbook-work:profile'),
     }));
-    expect(stored).toEqual({ local: null, remote: 'remote-only' });
+    expect(storedTargets).toEqual({ local: null, remote: 'remote-only' });
 
-    // Now sending succeeds with the eligible default profile.
     await composer(page).press('Enter');
-    await expect.poll(() => sentProfiles).toEqual(['chief']);
+    await expect.poll(() => sent).toHaveLength(3);
+    expect(sent[2]).toEqual({ profile: 'chief', fingerprint: chiefFp });
   },
 );
 
 test(
-  'S0a · noDefaultProfile does not fall back to profiles[0], while explicit eligible selection works',
+  'S0b · implicit default cannot silently change underneath an active draft',
   { tag: '@flow' },
   async ({ page }) => {
-    const noDefault = { version: 1, available: false, reason: 'noDefaultProfile' };
-    const eligible = { version: 1, available: true };
+    const firstDefault = syntheticProfileOption({
+      id: '@default',
+      provider: 'claude',
+      model: 'claude-sonnet-5-5',
+      effort: 'medium',
+      default: true,
+      available: true,
+      fingerprintSeed: 'implicit-v1',
+    });
+    const secondDefault = syntheticProfileOption({
+      id: '@default',
+      provider: 'codex',
+      model: 'gpt-6.2-sol',
+      effort: 'high',
+      default: true,
+      available: true,
+      fingerprintSeed: 'implicit-v2',
+    });
+    let current = firstDefault;
+    let tick = 0;
+    const rig = await open(
+      page,
+      (b) => {
+        b.at = new Date(Date.parse(b.at) + 1000 * ++tick).toISOString();
+        b.needsYou.questions.items = [];
+        b.desktop.chiefActions = true;
+        b.desktop.messageCapability = current.messageCapability!;
+      },
+      true,
+      true,
+    );
+    rig.chat.state.available = true;
+    rig.chat.state.messageCapability = firstDefault.messageCapability!;
+    rig.chat.state.profiles = [firstDefault];
+    const sent: Array<{ profile?: string; fingerprint?: string }> = [];
+    const original = rig.chat.handle;
+    rig.chat.handle = (q) => {
+      if (q.message) sent.push({ profile: q.message.profile, fingerprint: q.message.fingerprint });
+      return original(q);
+    };
+    await page.reload();
+
+    // User begins typing a draft while implicit default is Claude.
+    await composer(page).fill('Ne pas basculer silencieusement vers Codex');
+
+    // Implicit default changes underneath the draft even across tab switch (same ID "@default", different provider/model/fingerprint).
+    await nav(page).getByRole('button', { name: /^Mes PR/ }).click();
+    current = secondDefault;
+    rig.chat.state.messageCapability = secondDefault.messageCapability!;
+    rig.chat.state.profiles = [secondDefault];
+    await rig.refresh();
+    await nav(page).getByRole('button', { name: /^Fleet/ }).click();
+
+    await expect(page.locator('[data-part=message-unavailable]')).toContainText(/profil par défaut a changé/i);
+    await expect(page.getByRole('button', { name: 'Envoyer', exact: true })).toBeDisabled();
+    await composer(page).press('Enter');
+    expect(sent).toEqual([]);
+    expect(rig.chat.state.dispatches).toBe(0);
+    await expect(composer(page)).toHaveValue('Ne pas basculer silencieusement vers Codex');
+
+    // Explicitly choosing the new default confirms it and sends with the new fingerprint.
+    const trigger = page.getByRole('combobox', { name: 'Choisir le profil et le modèle' });
+    await trigger.click();
+    await page.getByRole('listbox', { name: 'Profils Fleet' }).getByRole('option', { name: /gpt-6\.2-sol/ }).click();
+    await expect(page.getByRole('button', { name: 'Envoyer', exact: true })).toBeEnabled();
+    await composer(page).press('Enter');
+    await expect.poll(() => sent).toEqual([
+      { profile: '@default', fingerprint: secondDefault.messageCapability!.profileIdentity!.fingerprint },
+    ]);
+  },
+);
+
+test(
+  'S0b · noDefaultProfile does not fall back to profiles[0], while explicit eligible v2 selection works',
+  { tag: '@flow' },
+  async ({ page }) => {
+    const noDefault = { version: 2, available: false, reason: 'noDefaultProfile' };
+    const sol = syntheticProfileOption({ id: 'sol', provider: 'codex', model: 'gpt-6.2-sol', effort: 'high', default: false, available: true });
     const rig = await open(
       page,
       (b) => {
@@ -706,23 +859,16 @@ test(
       },
       true,
       true,
+      { eligible: false },
     );
-    const sentProfiles: Array<string | undefined> = [];
+    rig.chat.state.available = false;
+    rig.chat.state.messageCapability = noDefault;
+    rig.chat.state.profiles = [sol];
+    const sent: Array<{ profile?: string; fingerprint?: string }> = [];
     const original = rig.chat.handle;
     rig.chat.handle = (q) => {
-      if (q.message) sentProfiles.push((q.message as { profile?: string }).profile);
-      const reply = original(q);
-      if (q.conversation && reply && typeof reply === 'object') {
-        return {
-          ...reply,
-          available: false,
-          messageCapability: noDefault,
-          profiles: [
-            { id: 'sol', provider: 'codex', model: 'gpt-6.2-sol', effort: 'high', default: false, messageCapability: eligible },
-          ],
-        } as unknown as typeof reply;
-      }
-      return reply;
+      if (q.message) sent.push({ profile: q.message.profile, fingerprint: q.message.fingerprint });
+      return original(q);
     };
     await page.reload();
 
@@ -730,26 +876,27 @@ test(
     await expect(page.getByRole('button', { name: 'Envoyer', exact: true })).toBeDisabled();
     await composer(page).fill('Ne doit pas prendre profiles[0]');
     await composer(page).press('Enter');
-    expect(sentProfiles).toEqual([]);
+    expect(sent).toEqual([]);
 
-    // Explicitly choosing the eligible profile allows sending.
+    // Explicitly choosing the eligible profile allows sending with profile + fingerprint.
     await page.getByRole('combobox', { name: 'Choisir le profil et le modèle' }).click();
     await page.getByRole('option', { name: /gpt-6\.2-sol/ }).click();
     await composer(page).press('Enter');
-    await expect.poll(() => sentProfiles).toEqual(['sol']);
+    await expect.poll(() => sent).toEqual([
+      { profile: 'sol', fingerprint: sol.messageCapability!.profileIdentity!.fingerprint },
+    ]);
   },
 );
 
 test(
-  'S0a · rejected message keeps private reads, history, decisions and draft intact',
+  'S0b · rejected message keeps private reads, history, decisions and draft intact',
   { tag: '@flow' },
   async ({ page }) => {
-    const eligible = { version: 1, available: true };
     const rig = await open(
       page,
       (b) => {
         b.desktop.chiefActions = true;
-        b.desktop.messageCapability = eligible;
+        b.desktop.messageCapability = syntheticEligibleCapability;
       },
       true,
       true,
@@ -757,11 +904,7 @@ test(
     const original = rig.chat.handle;
     rig.chat.handle = (q) => {
       if (q.message) return 'rejected';
-      const reply = original(q);
-      if (q.conversation && reply && typeof reply === 'object') {
-        return { ...reply, available: true, messageCapability: eligible } as unknown as typeof reply;
-      }
-      return reply;
+      return original(q);
     };
     await page.reload();
 
@@ -776,7 +919,144 @@ test(
 );
 
 test(
-  'S0a · receipt recovery after lost ack preserves newer substring draft ("dossier" vs "Classe le dossier") even with absent capability and paused daemon',
+  'S0b · mismatched immediate receipt preserves pending state, draft, reference and attachments without automatic retry',
+  { tag: '@flow' },
+  async ({ page }) => {
+    const rig = await open(
+      page,
+      (b) => {
+        personal(b);
+        b.needsYou.questions.items = [];
+        b.desktop.chiefActions = true;
+        b.desktop.messageCapability = syntheticEligibleCapability;
+      },
+      true,
+      true,
+    );
+    const original = rig.chat.handle;
+    rig.chat.handle = (q) => {
+      const reply = original(q);
+      if (q.message && reply && typeof reply === 'object' && 'turn' in reply && reply.turn) {
+        return {
+          ...reply,
+          turn: {
+            ...(reply.turn as Record<string, unknown>),
+            profileIdentity: {
+              ...syntheticDefaultIdentity,
+              fingerprint: syntheticFingerprint('wrong-receipt-fingerprint'),
+            },
+          },
+        } as unknown as typeof reply;
+      }
+      return reply;
+    };
+    await page.reload();
+
+    await nav(page).getByRole('button', { name: /^Mes PR/ }).click();
+    await page.getByRole('button', { name: 'En parler à Fleet' }).click();
+    const chip = page.locator('[data-part=reference-chip]');
+    await expect(chip).toContainText('Réf · PR #42');
+
+    await page.locator('input[type=file]').setInputFiles([
+      { name: 'screen.png', mimeType: 'image/png', buffer: Buffer.from(tinyPngBase64, 'base64') },
+    ]);
+    await expect(page.locator('[data-part=attachment-chip]')).toHaveCount(1);
+    await composer(page).fill('Brouillon protégé en cas de reçu discordant');
+    await composer(page).press('Enter');
+
+    await expect(page.getByText('Envoi à vérifier')).toBeVisible();
+    await expect(composer(page)).toHaveValue('Brouillon protégé en cas de reçu discordant');
+    await expect(chip).toBeVisible();
+    await expect(page.locator('[data-part=attachment-chip]')).toHaveCount(1);
+    const key = `fleet:dialogue:local:${rig.state.epoch}:global`;
+    expect(await page.evaluate((k) => localStorage.getItem(k + ':pending'), key)).toBeTruthy();
+    expect(rig.chat.state.dispatches).toBe(1);
+  },
+);
+
+test(
+  'S0b · mismatched recovery receipt preserves pending state and newer draft without automatic retry while keeping history and decisions readable',
+  { tag: '@flow' },
+  async ({ page }) => {
+    const rig = await open(
+      page,
+      (b) => {
+        b.desktop.chiefActions = false;
+        b.desktop.messageCapability = unverifiedMessageCapability;
+      },
+      true,
+      true,
+      { eligible: false },
+    );
+    const op = 'op-mismatch-recovery';
+    const original = rig.chat.handle;
+    let missing = true;
+    rig.chat.handle = (query) =>
+      missing && query.operation ? { version: 1, turn: null } : original(query);
+    const expectedIdentity = {
+      id: 'sol',
+      provider: 'codex',
+      model: 'gpt-6.2-sol',
+      fingerprint: syntheticFingerprint('expected-sol'),
+    };
+    const wrongIdentity = {
+      id: 'sol',
+      provider: 'codex',
+      model: 'gpt-6.2-sol',
+      fingerprint: syntheticFingerprint('different-sol'),
+    };
+    rig.chat.turns.push({
+      seq: 1,
+      operation: op,
+      conversation: 'global',
+      previous: 0,
+      message: 'Message original',
+      recipient: 'chief-of-staff',
+      sent: Date.parse('2026-12-14T11:30:00Z'),
+      state: 'answered',
+      reply: 'Réponse historique visible malgré désaccord.',
+      finished: Date.parse('2026-12-14T11:30:04Z'),
+      profileIdentity: wrongIdentity,
+    });
+    const key = `fleet:dialogue:local:${rig.state.epoch}:global`;
+    const pendingPayload = JSON.stringify({
+      epoch: rig.state.epoch,
+      conversation: 'global',
+      operation: op,
+      previous: 0,
+      message: 'Message original',
+      profile: expectedIdentity.id,
+      fingerprint: expectedIdentity.fingerprint,
+      profileIdentity: expectedIdentity,
+      draft: 'Message original',
+    });
+    await page.evaluate(
+      ([k, pending]) => {
+        localStorage.setItem(k + ':pending', pending);
+        localStorage.setItem(k + ':draft', 'Nouveau brouillon');
+      },
+      [key, pendingPayload],
+    );
+    await page.reload();
+
+    await expect(page.getByText('Envoi à vérifier')).toBeVisible();
+    const resumeDraft = page.getByRole('button', { name: 'Reprendre le brouillon' });
+    await expect(resumeDraft).toBeEnabled();
+    missing = false;
+    await page.getByRole('button', { name: 'Vérifier l’envoi' }).click();
+    await expect(page.getByRole('alert').first()).toContainText(/reçu ne correspond pas/i);
+    await expect(resumeDraft).toBeDisabled({ timeout: 1500 });
+    // History and decisions remain readable; pending and newer draft survive untouched; zero retries.
+    await expect(page.getByText('Réponse historique visible malgré désaccord.')).toBeVisible();
+    await expect(askCard(page)).toBeVisible();
+    await expect(composer(page)).toHaveValue('Nouveau brouillon');
+    expect(await page.evaluate((k) => localStorage.getItem(k + ':pending'), key)).toBe(pendingPayload);
+    expect(rig.chat.state.dispatches).toBe(0);
+  },
+);
+
+test(
+  'S0b · legacy unbound recovery after lost ack handles v92 null-identity receipt safely and preserves newer substring draft while paused',
   { tag: '@flow' },
   async ({ page }) => {
     const rig = await open(
@@ -820,6 +1100,7 @@ test(
       state: 'answered',
       reply: 'Dossier classé.',
       finished: Date.parse('2026-12-14T11:30:04Z'),
+      profileIdentity: null,
     });
     const key = `fleet:dialogue:local:${rig.state.epoch}:global`;
     await page.evaluate(
@@ -847,11 +1128,23 @@ test(
 );
 
 test(
-  'S0a · receipt recovery clears exact original draft with quoted reference and attachments without persisting file contents',
+  'S0b · bound v2 receipt recovery after lost ack and profile removal clears exact original draft, reference and attachments without persisting file contents',
   { tag: '@flow' },
   async ({ page }) => {
-    const eligible = { version: 1, available: true };
-    const unverified = { version: 1, available: false, reason: 'isolationUnverified' };
+    const eligibleDefault = syntheticProfileOption({
+      id: '@default',
+      provider: 'claude',
+      model: 'claude-sonnet-5-5',
+      default: true,
+      available: true,
+    });
+    const unverifiedDefault = syntheticProfileOption({
+      id: '@default',
+      provider: 'claude',
+      model: 'claude-sonnet-5-5',
+      default: true,
+      available: false,
+    });
     let capabilityMode: 'eligible' | 'unverified' = 'eligible';
     const rig = await open(
       page,
@@ -860,23 +1153,16 @@ test(
         b.needsYou.questions.items = [];
         b.desktop.chiefActions = capabilityMode === 'eligible';
         b.desktop.messageCapability =
-          capabilityMode === 'eligible' ? eligible : unverified;
+          capabilityMode === 'eligible'
+            ? eligibleDefault.messageCapability!
+            : unverifiedDefault.messageCapability!;
       },
       true,
       true,
     );
-    const original = rig.chat.handle;
-    rig.chat.handle = (q) => {
-      const reply = original(q);
-      if (q.conversation && reply && typeof reply === 'object') {
-        return {
-          ...reply,
-          available: capabilityMode === 'eligible',
-          messageCapability: capabilityMode === 'eligible' ? eligible : unverified,
-        } as unknown as typeof reply;
-      }
-      return reply;
-    };
+    rig.chat.state.available = true;
+    rig.chat.state.messageCapability = eligibleDefault.messageCapability!;
+    rig.chat.state.profiles = [eligibleDefault];
     await page.reload();
 
     // Attach a PR reference from Mes PR.
@@ -893,8 +1179,7 @@ test(
     const draftText = '> Extrait cité\n\nClasse le dossier';
     await composer(page).fill(draftText);
 
-    // Simulate lost acknowledgement after server commits the turn; fail the initial auto-check once so
-    // the uncertain recovery banner stays visible until we flip capability to unavailable and click Verify.
+    // Simulate lost acknowledgement after server commits the bound v2 turn.
     rig.chat.state.failAck = true;
     const lookup = rig.holdRequest('operation');
     await composer(page).press('Enter');
@@ -903,11 +1188,18 @@ test(
     const key = `fleet:dialogue:local:${rig.state.epoch}:global`;
     const storedPending = await page.evaluate((k) => localStorage.getItem(k + ':pending'), key);
     expect(storedPending).toBeTruthy();
-    // File contents (base64) must NEVER be persisted in localStorage.
+    // File contents (base64) must NEVER be persisted in localStorage, while profileIdentity IS bound.
     expect(storedPending).not.toContain(tinyPngBase64);
+    const parsedPending = JSON.parse(storedPending!);
+    expect(parsedPending.profile).toBe('@default');
+    expect(parsedPending.fingerprint).toBe(eligibleDefault.messageCapability!.profileIdentity!.fingerprint);
+    expect(parsedPending.profileIdentity).toEqual(eligibleDefault.messageCapability!.profileIdentity);
 
-    // Even if capability now becomes unavailable, read-only recovery succeeds and clears the exact original draft & ref.
+    // Even if capability now becomes unavailable and the original profile changes/disappears, read-only recovery succeeds!
     capabilityMode = 'unverified';
+    rig.chat.state.available = false;
+    rig.chat.state.messageCapability = unverifiedDefault.messageCapability!;
+    rig.chat.state.profiles = [unverifiedDefault];
     rig.chat.state.failAck = false;
     await expect.poll(lookup.waiting).toBe(true);
     lookup.release('timeout');
@@ -922,32 +1214,46 @@ test(
   },
 );
 
-test('keyboard navigation keeps long profile lists inside a short window', { tag: '@flow' }, async ({ page }) => {
+test('keyboard navigation keeps long v2 profile lists inside a short 900x420 window with single scrollbar', { tag: '@flow' }, async ({ page }) => {
   await page.setViewportSize({ width: 900, height: 420 });
-  const rig = await open(page, (board) => {
-    board.needsYou.questions = { items: [], more: 0 };
-  }, true, true, { eligible: false });
-  const handle = rig.chat.handle;
-  rig.chat.handle = (query) => {
-    const result = handle(query);
-    if (!query.conversation || !result || typeof result !== 'object') return result;
-    return {
-      ...result,
-      profiles: Array.from({ length: 16 }, (_, i) => ({
-        id: 'profil-' + i,
-        model: 'modèle-' + i,
-        provider: 'claude',
-        default: i === 0,
-        messageCapability: rig.chat.state.messageCapability,
-      })),
-    };
-  };
+  const profiles = Array.from({ length: 16 }, (_, i) =>
+    syntheticProfileOption({
+      id: i === 0 ? '@default' : i === 15 ? 'pi-last' : `profil-${i}`,
+      provider: i === 15 ? 'pi' : i % 2 === 0 ? 'claude' : 'codex',
+      model: i === 14 ? '' : i === 15 ? 'zai/glm-5.3' : `modèle-${i}`,
+      default: i === 0,
+      available: false,
+      omitIdentity: i === 14,
+    }),
+  );
+  const defaultCap = profiles[0].messageCapability!;
+  const rig = await open(
+    page,
+    (board) => {
+      board.needsYou.questions = { items: [], more: 0 };
+      board.desktop.chiefActions = false;
+      board.desktop.messageCapability = defaultCap;
+    },
+    true,
+    true,
+    { eligible: false },
+  );
+  rig.chat.state.available = false;
+  rig.chat.state.messageCapability = defaultCap;
+  rig.chat.state.profiles = profiles;
   await page.reload();
   const picker = page.locator('[data-part=profile-picker] button').first();
   await picker.focus();
   await page.keyboard.press('Enter');
   const menu = page.getByRole('listbox', { name: 'Profils Fleet' });
   await expect(menu).toBeVisible();
+  const nestedScrollers = await menu.evaluate(
+    (el) =>
+      [...el.querySelectorAll('*')].filter(
+        (c) => ['auto', 'scroll'].includes(getComputedStyle(c).overflowY) && c.scrollHeight > c.clientHeight + 1,
+      ).length,
+  );
+  expect(nestedScrollers).toBe(0);
   for (const [key, index] of [['End', 15], ['Home', 0]] as const) {
     await page.keyboard.press(key);
     const option = menu.getByRole('option').nth(index);

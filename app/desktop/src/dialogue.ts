@@ -1,6 +1,6 @@
 import { invoke } from '@tauri-apps/api/core';
 import type { Scope, Space, Cursor } from './desktop';
-import type { MessageCapability } from './dialogueState';
+import type { MessageCapability, ProfileIdentity } from './dialogueState';
 export type Subject = { id: string; label: string; thread?: string; root?: string; saved?: string };
 export type LiveStep = {
   id: string;
@@ -24,6 +24,7 @@ export type Turn = {
   state: 'pending' | 'answered' | 'failed' | 'interrupted';
   reply: string | null;
   finished: number | null;
+  profileIdentity?: ProfileIdentity | null;
   live?: LiveProgress | null;
   steps?: LiveStep[] | null;
 };
@@ -86,6 +87,7 @@ export type Message = {
   message: string;
   epoch: string;
   profile?: string;
+  fingerprint?: string;
 };
 export type AgentTarget = { thread: string; generation: string; root: string };
 export type AgentEvent = Pick<import('./desktop').Entry, 'seq'|'at'|'kind'|'subject'|'text'>;
@@ -175,7 +177,10 @@ export const cachePrefix = (scope: Scope) =>
   'fleet:dialogue:' + scope.target + ':' + scope.board.desktop.feed.cursor.epoch + ':';
 
 export function clearDrafts(scope: Scope) {
+  const prefix = cachePrefix(scope);
   for (const key of Object.keys(localStorage)) {
-    if (key.startsWith(cachePrefix(scope)) && key.endsWith(':draft')) localStorage.removeItem(key);
+    if (key.startsWith(prefix) && (key.endsWith(':draft') || key.endsWith(':draft-profile'))) {
+      localStorage.removeItem(key);
+    }
   }
 }

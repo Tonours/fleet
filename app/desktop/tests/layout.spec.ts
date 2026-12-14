@@ -113,6 +113,9 @@ test('PR headings distinguish the change from its scope', { tag: '@flow' }, asyn
   await expect(page.getByText('Correction · auth').first()).toBeVisible();
   await page.keyboard.press('4');
   await expect(page.getByText('Add filters')).toBeVisible();
+  await page.keyboard.press('Control+k');
+  await page.getByRole('searchbox', { name: 'Rechercher une destination' }).fill('fix(auth):');
+  await expect(page.getByRole('option', { name: /Refresh expired sessions/ })).toBeVisible();
 });
 
 test('An ordinary question keeps the agent’s wording and context', { tag: '@flow' }, async ({ page }) => {
@@ -295,12 +298,15 @@ test(
     expect((await field.boundingBox())!.x).toBeLessThan((await message.boundingBox())!.x);
     await message.fill('Brouillon');
     await field.fill('prd-49-export');
-    const rows = page.locator('[data-part=missions] button');
+    const rows = page.locator('[data-part=missions] button[data-item]');
     await expect(rows).toHaveCount(1);
     await expect(rows.first()).toHaveText(/Export · PRD-49/);
     await page.setViewportSize({ width: 900, height: 720 });
     await expect(message).toHaveValue('Brouillon');
     await expect(message).toBeInViewport();
+    await expect(field).toBeHidden();
+    await page.getByRole('button', { name: /Missions · 50/ }).click();
+    await expect(field).toHaveValue('prd-49-export');
     await rows.first().click();
     await expect(page.getByRole('heading', { name: 'Export · PRD-49' })).toBeVisible();
   },

@@ -249,12 +249,50 @@ impl Storage {
 
     pub fn ci_incidents(&self, thread: &str) -> Result<Vec<CiIncident>, StorageError> {
         self.with("read thread CI history", |conn| {
-            query_all(
-                conn,
-                "SELECT * FROM ci_incidents WHERE thread=? ORDER BY id DESC LIMIT 5",
-                params![thread],
-                |r| read_incident(conn, r),
-            )
+            let mut stmt = conn.prepare_cached(
+                "WITH recent AS (
+                     SELECT id, pr, failed_head, failed_at
+                     FROM ci_incidents
+                     WHERE thread = ?1
+                     ORDER BY id DESC
+                     LIMIT 5
+                 )
+                 SELECT r.id, r.pr, r.failed_head, r.failed_at, s.kind, s.head, s.at
+                 FROM recent r
+                 LEFT JOIN ci_steps s ON s.incident = r.id
+                 ORDER BY r.id DESC, s.at ASC, s.id ASC",
+            )?;
+            let mut rows = stmt.query([thread])?;
+            let mut incidents: Vec<(i64, CiIncident)> = Vec::new();
+            while let Some(row) = rows.next()? {
+                let incident_id: i64 = row.get(0)?;
+                let incident = match incidents.last_mut() {
+                    Some((id, incident)) if *id == incident_id => incident,
+                    _ => {
+                        incidents.push((
+                            incident_id,
+                            CiIncident {
+                                pr: row.get(1)?,
+                                failed_head: row.get(2)?,
+                                failed_at: row.get(3)?,
+                                steps: Vec::new(),
+                            },
+                        ));
+                        &mut incidents.last_mut().expect("pushed incident").1
+                    }
+                };
+                if let Some(kind) = row.get::<_, Option<String>>(4)? {
+                    incident.steps.push(CiStep {
+                        kind,
+                        head: row.get(5)?,
+                        at: row.get(6)?,
+                    });
+                }
+            }
+            Ok(incidents
+                .into_iter()
+                .map(|(_, incident)| incident)
+                .collect())
         })
     }
 

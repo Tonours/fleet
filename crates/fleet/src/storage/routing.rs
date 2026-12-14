@@ -313,18 +313,19 @@ impl Storage {
         let (flags, configure) = if read_only {
             (
                 rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
-                "PRAGMA query_only = ON; PRAGMA busy_timeout = 2000",
+                "PRAGMA query_only = ON; PRAGMA busy_timeout = 2000; PRAGMA temp_store = MEMORY",
             )
         } else {
             (
                 rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE,
-                "PRAGMA busy_timeout = 2000; PRAGMA synchronous = FULL",
+                "PRAGMA busy_timeout = 2000; PRAGMA synchronous = FULL; PRAGMA temp_store = MEMORY",
             )
         };
         let conn = Connection::open_with_flags(path, flags)
             .map_err(|error| Failure::Sql(error).into_error("open existing"))?;
         conn.execute_batch(configure)
             .map_err(|error| Failure::Sql(error).into_error("open existing"))?;
+        conn.set_prepared_statement_cache_capacity(256);
         let version: i64 = conn
             .pragma_query_value(None, "user_version", |row| row.get(0))
             .map_err(|error| Failure::Sql(error).into_error("read schema version"))?;
@@ -342,6 +343,19 @@ impl Storage {
             reads: RefCell::default(),
             mode: RefCell::default(),
             mode_hold: RefCell::default(),
+        })
+    }
+
+    /// Re-verify `PRAGMA user_version == SCHEMA_VERSION` on a reused connection.
+    pub(crate) fn verify_schema_version(&self) -> Result<(), StorageError> {
+        self.with("read schema version", |conn| {
+            let version: i64 = conn.pragma_query_value(None, "user_version", |row| row.get(0))?;
+            if version != SCHEMA_VERSION {
+                return Err(Failure::Storage(StorageError::new(format!(
+                    "{SCHEMA_SKEW_PREFIX} {version}, expected {SCHEMA_VERSION}; upgrade the daemon and watchdog together; preserve WAL sidecars when recovering an unclean database"
+                ))));
+            }
+            Ok(())
         })
     }
 

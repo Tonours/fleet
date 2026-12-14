@@ -2730,7 +2730,7 @@ const UNDO_V25: &str = "ALTER TABLE questions DROP COLUMN coordinator";
 const UNDO_V26: &str = "ALTER TABLE sessions DROP COLUMN handoff_asked_at; ALTER TABLE sessions DROP COLUMN handoff_tokens";
 
 const UNDO_V30: &str = undo_desktop!(
-    "ALTER TABLE queue_caps DROP COLUMN hold; ALTER TABLE tickets DROP COLUMN move_attempts; ALTER TABLE questions DROP COLUMN reminded_at; DROP TABLE review_followups; DROP TABLE reaction_triggers; DROP TABLE reaction_gate; ALTER TABLE wakes DROP COLUMN head; DROP TABLE reviewer_slack; DROP TABLE fixed_notices; DROP TABLE followups; ALTER TABLE threads DROP COLUMN resolve_reason; ALTER TABLE threads DROP COLUMN done_evidence; ALTER TABLE threads DROP COLUMN done_when; DROP TABLE ladder; ALTER TABLE sessions DROP COLUMN launch; ALTER TABLE sessions DROP COLUMN follow_up; ALTER TABLE sessions DROP COLUMN mode; DROP TRIGGER thread_steps_question_delete; DROP TRIGGER thread_steps_question_update; DROP TRIGGER thread_steps_question_insert; DROP TRIGGER thread_steps_thread_delete; DROP TRIGGER thread_steps_thread_update; DROP TRIGGER thread_steps_thread_insert; DROP TABLE thread_steps; DROP INDEX wakes_started; DROP INDEX ticks_ended; DROP TABLE journal_meta; DROP TABLE journal; ALTER TABLE sessions DROP COLUMN runtime; DROP TABLE thread_pr_targets; DROP TABLE ci_steps; DROP TABLE ci_reads; DROP TABLE ci_incidents; DROP TABLE deferred_handovers; DROP TABLE queued_starts; DROP TABLE queue_caps; DROP TABLE health_buckets; ALTER TABLE owner_prs DROP COLUMN review; DROP TABLE tech_pr_messages; DROP TABLE tech_pr_scans; ALTER TABLE questions DROP COLUMN recommended_text; DROP TABLE pr_autofix; ALTER TABLE sessions DROP COLUMN stage; ALTER TABLE sessions DROP COLUMN profile; DROP TABLE relays; ALTER TABLE slack_reviews DROP COLUMN evidence_at; ALTER TABLE slack_reviews DROP COLUMN evidence_key; ALTER TABLE threads DROP COLUMN note; ALTER TABLE threads DROP COLUMN note_at; DROP INDEX sessions_one_shot; ALTER TABLE sessions DROP COLUMN ask_id; DROP TABLE slack_notification_routes; ALTER TABLE threads DROP COLUMN primary_profile; ALTER TABLE threads DROP COLUMN primary_until; DROP TABLE automation_runs; DROP TABLE automation_rules; DROP TABLE slack_review_sources; DROP TABLE slack_reviews; DROP TABLE ahead_processes; DROP TABLE ahead_runs; DROP TABLE ahead_jobs; DROP TABLE source_deliveries; DROP TABLE source_events; DROP TABLE subscriptions; DROP TABLE watchdog_reports; DROP TABLE owner_events; DROP TABLE owner_prs; DROP TABLE watched_repos; DROP TABLE slack_watch; DROP TABLE slack_sending; DROP TABLE slack_digest; DROP TABLE slack_inbox; DROP TABLE slack_posts; ALTER TABLE questions DROP COLUMN plan; ALTER TABLE questions DROP COLUMN opened; ALTER TABLE questions DROP COLUMN escalated_at; ALTER TABLE questions DROP COLUMN escalation; ALTER TABLE questions DROP COLUMN recommended; ALTER TABLE questions DROP COLUMN answered_by; ALTER TABLE questions DROP COLUMN decider_at; ALTER TABLE proposals DROP COLUMN decider_at; ALTER TABLE proposals DROP COLUMN settled_via; ALTER TABLE threads DROP COLUMN kept_attempts; ALTER TABLE threads DROP COLUMN kept_retry_at; ALTER TABLE threads DROP COLUMN decider_at; ALTER TABLE threads DROP COLUMN plan; ALTER TABLE threads DROP COLUMN budget_from; ALTER TABLE tickets DROP COLUMN tick; ALTER TABLE tickets DROP COLUMN specialist; ALTER TABLE questions DROP COLUMN tick; ALTER TABLE threads DROP COLUMN limited_until; ALTER TABLE threads DROP COLUMN profile"
+    "DROP INDEX IF EXISTS idx_threads_handover; DROP INDEX IF EXISTS idx_threads_parent; DROP INDEX IF EXISTS idx_threads_resolved; DROP INDEX IF EXISTS idx_threads_branch; DROP INDEX IF EXISTS idx_threads_session; DROP INDEX IF EXISTS idx_threads_created_by; DROP INDEX IF EXISTS idx_questions_session; DROP INDEX IF EXISTS idx_questions_undelivered; DROP INDEX IF EXISTS idx_wakes_session; DROP INDEX IF EXISTS idx_wakes_question; ALTER TABLE queue_caps DROP COLUMN hold; ALTER TABLE tickets DROP COLUMN move_attempts; ALTER TABLE questions DROP COLUMN reminded_at; DROP TABLE review_followups; DROP TABLE reaction_triggers; DROP TABLE reaction_gate; ALTER TABLE wakes DROP COLUMN head; DROP TABLE reviewer_slack; DROP TABLE fixed_notices; DROP TABLE followups; ALTER TABLE threads DROP COLUMN resolve_reason; ALTER TABLE threads DROP COLUMN done_evidence; ALTER TABLE threads DROP COLUMN done_when; DROP TABLE ladder; ALTER TABLE sessions DROP COLUMN launch; ALTER TABLE sessions DROP COLUMN follow_up; ALTER TABLE sessions DROP COLUMN mode; DROP TRIGGER thread_steps_question_delete; DROP TRIGGER thread_steps_question_update; DROP TRIGGER thread_steps_question_insert; DROP TRIGGER thread_steps_thread_delete; DROP TRIGGER thread_steps_thread_update; DROP TRIGGER thread_steps_thread_insert; DROP TABLE thread_steps; DROP INDEX wakes_started; DROP INDEX ticks_ended; DROP TABLE journal_meta; DROP TABLE journal; ALTER TABLE sessions DROP COLUMN runtime; DROP TABLE thread_pr_targets; DROP TABLE ci_steps; DROP TABLE ci_reads; DROP TABLE ci_incidents; DROP TABLE deferred_handovers; DROP TABLE queued_starts; DROP TABLE queue_caps; DROP TABLE health_buckets; ALTER TABLE owner_prs DROP COLUMN review; DROP TABLE tech_pr_messages; DROP TABLE tech_pr_scans; ALTER TABLE questions DROP COLUMN recommended_text; DROP TABLE pr_autofix; ALTER TABLE sessions DROP COLUMN stage; ALTER TABLE sessions DROP COLUMN profile; DROP TABLE relays; ALTER TABLE slack_reviews DROP COLUMN evidence_at; ALTER TABLE slack_reviews DROP COLUMN evidence_key; ALTER TABLE threads DROP COLUMN note; ALTER TABLE threads DROP COLUMN note_at; DROP INDEX sessions_one_shot; ALTER TABLE sessions DROP COLUMN ask_id; DROP TABLE slack_notification_routes; ALTER TABLE threads DROP COLUMN primary_profile; ALTER TABLE threads DROP COLUMN primary_until; DROP TABLE automation_runs; DROP TABLE automation_rules; DROP TABLE slack_review_sources; DROP TABLE slack_reviews; DROP TABLE ahead_processes; DROP TABLE ahead_runs; DROP TABLE ahead_jobs; DROP TABLE source_deliveries; DROP TABLE source_events; DROP TABLE subscriptions; DROP TABLE watchdog_reports; DROP TABLE owner_events; DROP TABLE owner_prs; DROP TABLE watched_repos; DROP TABLE slack_watch; DROP TABLE slack_sending; DROP TABLE slack_digest; DROP TABLE slack_inbox; DROP TABLE slack_posts; ALTER TABLE questions DROP COLUMN plan; ALTER TABLE questions DROP COLUMN opened; ALTER TABLE questions DROP COLUMN escalated_at; ALTER TABLE questions DROP COLUMN escalation; ALTER TABLE questions DROP COLUMN recommended; ALTER TABLE questions DROP COLUMN answered_by; ALTER TABLE questions DROP COLUMN decider_at; ALTER TABLE proposals DROP COLUMN decider_at; ALTER TABLE proposals DROP COLUMN settled_via; ALTER TABLE threads DROP COLUMN kept_attempts; ALTER TABLE threads DROP COLUMN kept_retry_at; ALTER TABLE threads DROP COLUMN decider_at; ALTER TABLE threads DROP COLUMN plan; ALTER TABLE threads DROP COLUMN budget_from; ALTER TABLE tickets DROP COLUMN tick; ALTER TABLE tickets DROP COLUMN specialist; ALTER TABLE questions DROP COLUMN tick; ALTER TABLE threads DROP COLUMN limited_until; ALTER TABLE threads DROP COLUMN profile"
 );
 
 const UNDO_V28: &str = "DROP TABLE tickets";
@@ -9497,6 +9497,8 @@ fn upgrades_a_schema_65_database_and_keeps_its_events_and_prs() {
     assert_eq!(
         indexes,
         [
+            "idx_owner_events_open_created",
+            "idx_owner_events_subject_nocase",
             "owner_events_created",
             "owner_events_one_open",
             "owner_events_open",
@@ -9593,6 +9595,8 @@ fn upgrades_a_schema_78_database_and_lets_a_spend_event_in() {
     assert_eq!(
         indexes,
         [
+            "idx_owner_events_open_created",
+            "idx_owner_events_subject_nocase",
             "owner_events_created",
             "owner_events_one_open",
             "owner_events_open",
@@ -10522,4 +10526,85 @@ fn private_agent_history_starts_empty_and_preserves_existing_advice() {
         );
     }
     assert_eq!(user_version(&raw(&pre_migration_backups(&dir)[0])), 90);
+}
+
+#[test]
+fn record_ask_range_predicate_isolates_colon_prefix_and_preserves_full_sync_and_indexes() {
+    let dir = temp_dir();
+    let path = db_path(&dir);
+    let storage = open(&path);
+    assert_eq!(storage.settings().expect("settings").synchronous, 2);
+    let (run, _) = storage.begin_run(1).expect("run");
+    storage
+        .begin_session("s1", run.id, "claude", None, Some("alpha"), None, None)
+        .expect("session");
+    let make = |id: &str, at: &str, deadline: &str| NewAsk {
+        id: id.to_string(),
+        from: "alpha".to_string(),
+        to: "beta".to_string(),
+        chain: "c1".to_string(),
+        stack: vec!["alpha".to_string()],
+        request: "ping".to_string(),
+        session_id: "s1".to_string(),
+        created_at: at.to_string(),
+        deadline_at: deadline.to_string(),
+    };
+    // Insert unrelated ids near the ':' / ';' ASCII boundary (`0x3A` / `0x3B`).
+    let (semi, created) = storage
+        .record_ask(&make(
+            "ask;1",
+            "2026-11-01T00:00:00.000Z",
+            "2026-11-01T01:00:00.000Z",
+        ))
+        .expect("semi");
+    assert!(created && semi.id == "ask;1");
+    let (base, created) = storage
+        .record_ask(&make(
+            "ask",
+            "2026-11-01T00:00:01.000Z",
+            "2026-11-01T00:05:00.000Z",
+        ))
+        .expect("base");
+    assert!(created && base.id == "ask");
+    // After base's deadline, recording "ask" again increments to "ask:2" without colliding with "ask;1".
+    let (second, created) = storage
+        .record_ask(&make(
+            "ask",
+            "2026-11-01T00:10:00.000Z",
+            "2026-11-01T00:20:00.000Z",
+        ))
+        .expect("second");
+    assert!(created && second.id == "ask:2");
+    let (third, created) = storage
+        .record_ask(&make(
+            "ask",
+            "2026-11-01T00:25:00.000Z",
+            "2026-11-01T00:35:00.000Z",
+        ))
+        .expect("third");
+    assert!(created && third.id == "ask:3");
+    storage.close().expect("close");
+
+    let db = raw(&path);
+    let mut stmt = db
+        .prepare("SELECT name FROM sqlite_master WHERE type='index'")
+        .expect("stmt");
+    let names: Vec<String> = stmt
+        .query_map([], |row| row.get(0))
+        .expect("query")
+        .map(|row| row.expect("name"))
+        .collect();
+    for expected in [
+        "idx_tickets_thread",
+        "idx_sessions_open",
+        "idx_threads_parent",
+        "idx_asks_session",
+        "idx_wakes_session",
+        "idx_watchdog_reports_thread",
+    ] {
+        assert!(
+            names.iter().any(|n| n == expected),
+            "missing index {expected}"
+        );
+    }
 }

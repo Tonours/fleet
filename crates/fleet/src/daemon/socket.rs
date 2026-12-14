@@ -651,13 +651,26 @@ impl Inner {
         {
             return unverified(refused, "claim", Some(caller()));
         }
-        if check_caller
-            && method_name != "hello"
-            && method_name != "status"
-            && let Caller::Session { session_id } = caller()
-            && let Some(error) = (self.options.desktop_gate)(&session_id, method_name)
-        {
-            return unverified(same(error), "desktop-gate", Some(Caller::Session { session_id }));
+        if check_caller && method_name != "hello" && method_name != "status" {
+            match caller() {
+                Caller::Session { session_id } => {
+                    if let Some(error) = (self.options.desktop_gate)(&session_id, method_name) {
+                        return unverified(
+                            same(error),
+                            "desktop-gate",
+                            Some(Caller::Session { session_id }),
+                        );
+                    }
+                }
+                Caller::Unknown { reason } if method_name == "mode" => {
+                    return unverified(
+                        same(format!("mode requires verified caller identity ({reason})")),
+                        "desktop-gate",
+                        Some(Caller::Unknown { reason }),
+                    );
+                }
+                _ => {}
+            }
         }
         if let Some(refused) = access_refusal(
             entry.access,

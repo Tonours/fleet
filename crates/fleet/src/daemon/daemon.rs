@@ -2053,10 +2053,9 @@ pub async fn start_daemon(options: DaemonOptions) -> Result<Daemon, StartupError
         let threads = Rc::clone(&threads);
         let log = Rc::clone(&log);
         Rc::new(move || {
-            core.storage.set_paused(true)?;
-            // Synchronously revoke active desktop turns before returning so a rapid
-            // pause -> resume can never re-authorize an interrupted Desktop Chief process.
-            core.storage.recover_turns()?;
+            // Atomically set paused and revoke active desktop turns before returning so a
+            // rapid pause -> resume can never re-authorize an interrupted Desktop Chief process.
+            core.storage.pause_and_revoke_turns()?;
             core.live_turns.borrow_mut().clear();
             for (_, entry) in core.running.borrow().iter() {
                 if entry.reason.get().is_none() {
@@ -2704,12 +2703,17 @@ pub async fn start_daemon(options: DaemonOptions) -> Result<Daemon, StartupError
     };
     let slack_control = |run: &Rc<dyn Fn() -> CallResult<Value>>, said: &'static str| {
         let run = Rc::clone(run);
+        let on_fatal = Rc::clone(&on_fatal);
         let control: super::slack::ControlFn = Rc::new(move || {
             let run = Rc::clone(&run);
+            let on_fatal = Rc::clone(&on_fatal);
             Box::pin(async move {
-                run()
-                    .map(|_| said.to_string())
-                    .map_err(|error| error.message().to_string())
+                run().map(|_| said.to_string()).map_err(|error| {
+                    if let CallError::Storage(storage_error) = &error {
+                        on_fatal(storage_error);
+                    }
+                    error.message().to_string()
+                })
             })
         });
         control

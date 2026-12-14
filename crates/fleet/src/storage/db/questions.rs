@@ -382,18 +382,21 @@ impl Storage {
         })
     }
 
-    /// Atomically revalidates failed group members, creates and escalates the single
+    /// Atomically revalidates failed group members, builds the escalation copy and digest
+    /// from only the surviving eligible members, creates and escalates the single
     /// `failed-group` question, marks every remaining member handled in `decider_incidents`,
     /// and clears the group's transient retry counter.
-    pub fn escalate_failed_group_atomic(
+    pub fn escalate_failed_group_atomic<F>(
         &self,
-        question: &NewQuestion,
-        body: &str,
         members: &[(String, String)],
         group_key: &str,
         group_gen: &str,
         at: &str,
-    ) -> Result<Option<(QuestionRecord, usize)>, StorageError> {
+        build: F,
+    ) -> Result<Option<(QuestionRecord, usize)>, StorageError>
+    where
+        F: FnOnce(&[(&str, &str)]) -> (NewQuestion, String),
+    {
         self.with("escalate failed group atomically", |conn| {
             transaction(conn, false, || {
                 let mut still_failed = Vec::new();
@@ -429,9 +432,10 @@ impl Storage {
                     )?;
                     return Ok(None);
                 }
-                let (record, _) = record_question_in(conn, question)?;
+                let (question, body) = build(&still_failed);
+                let (record, _) = record_question_in(conn, &question)?;
                 if record.escalated_at.is_none() {
-                    escalate_in(conn, &record.id, body, None, None, at)?;
+                    escalate_in(conn, &record.id, &body, None, None, at)?;
                 }
                 for (tid, updated_at) in &still_failed {
                     conn.execute(

@@ -468,47 +468,67 @@ impl Decider {
                         self.storage().clear_incident(ikind, &ikey, &igen)?;
                         continue;
                     }
-                    let slugs: Vec<&str> = remaining.iter().map(|t| t.slug.as_str()).collect();
-                    let sample = slugs.iter().take(5).copied().collect::<Vec<_>>().join(", ");
-                    let extra = remaining.len().saturating_sub(5);
-                    let suffix = if extra > 0 {
-                        format!(" (+{extra} autres)")
-                    } else {
-                        String::new()
-                    };
-                    let body = if remaining.len() == 1 {
-                        format!(
-                            "Échec sur {project}/{} : {signature}. Le Chief n’a pas pu relancer ce thread ({why}).",
-                            remaining[0].slug
-                        )
-                    } else {
-                        format!(
-                            "{} threads en échec sur {project} ({sample}{suffix}) : {signature}. Le Chief n’a pas pu résoudre cette panne groupée ({why}).",
-                            remaining.len()
-                        )
-                    };
-                    let digest = format!(
-                        "fg-{}",
-                        &sha256_hex(&format!("{project}:{signature}:{}", group_generation(&remaining)))[..16]
-                    );
-                    let qid = format!("q{digest}");
                     let members: Vec<(String, String)> = remaining
                         .iter()
                         .map(|t| (t.id.clone(), t.updated_at.clone()))
                         .collect();
-                    let new_q = NewQuestion {
-                        id: qid,
-                        from: QuestionFrom::Agent(super::exchange::INTERLOCUTOR.into()),
-                        project: Some(project.clone()),
-                        chain: "failed-group".into(),
-                        digest,
-                        session_id: None,
-                        text: body.clone(),
-                        options: vec![],
-                        created_at: at.clone(),
-                    };
                     if let Some((question, count)) = self.storage().escalate_failed_group_atomic(
-                        &new_q, &body, &members, &ikey, &igen, &at,
+                        &members,
+                        &ikey,
+                        &igen,
+                        &at,
+                        |surviving| {
+                            let active: Vec<ThreadRecord> = remaining
+                                .iter()
+                                .filter(|t| surviving.iter().any(|(id, _)| *id == t.id))
+                                .cloned()
+                                .collect();
+                            let slugs: Vec<&str> =
+                                active.iter().map(|t| t.slug.as_str()).collect();
+                            let sample = slugs
+                                .iter()
+                                .take(5)
+                                .copied()
+                                .collect::<Vec<_>>()
+                                .join(", ");
+                            let extra = active.len().saturating_sub(5);
+                            let suffix = if extra > 0 {
+                                format!(" (+{extra} autres)")
+                            } else {
+                                String::new()
+                            };
+                            let body = if active.len() == 1 {
+                                format!(
+                                    "Échec sur {project}/{} : {signature}. Le Chief n’a pas pu relancer ce thread ({why}).",
+                                    active[0].slug
+                                )
+                            } else {
+                                format!(
+                                    "{} threads en échec sur {project} ({sample}{suffix}) : {signature}. Le Chief n’a pas pu résoudre cette panne groupée ({why}).",
+                                    active.len()
+                                )
+                            };
+                            let digest = format!(
+                                "fg-{}",
+                                &sha256_hex(&format!(
+                                    "{project}:{signature}:{}",
+                                    group_generation(&active)
+                                ))[..16]
+                            );
+                            let qid = format!("q{digest}");
+                            let new_q = NewQuestion {
+                                id: qid,
+                                from: QuestionFrom::Agent(super::exchange::INTERLOCUTOR.into()),
+                                project: Some(project.clone()),
+                                chain: "failed-group".into(),
+                                digest,
+                                session_id: None,
+                                text: body.clone(),
+                                options: vec![],
+                                created_at: at.clone(),
+                            };
+                            (new_q, body)
+                        },
                     )? {
                         self.log(&format!(
                             "decider: failed-group {} ({count} threads in {}) escalated: {why}",

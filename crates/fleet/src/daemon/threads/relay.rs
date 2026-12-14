@@ -682,6 +682,7 @@ impl Threads {
             self.storage.record_wakes(
                 id,
                 &[NewWake {
+                    head: None,
                     key: format!("{id}:relay:{}", ulid(now_ms())),
                     rule: WakeRuleName::Asked,
                     event: text.to_string(),

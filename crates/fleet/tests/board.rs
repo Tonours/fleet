@@ -577,6 +577,13 @@ fn board_worker_reads_live_wal_and_preserves_proposal_expiration() {
             seeded.storage.proposal("expired").unwrap().unwrap().status,
             ProposalStatus::Expired
         );
+        writer.execute_batch("BEGIN IMMEDIATE").unwrap();
+        let idle = tokio::time::timeout(Duration::from_secs(1), board_snapshot(&board))
+            .await
+            .expect("idle reads must not wait for another writer")
+            .unwrap();
+        assert_eq!(idle["needsYou"]["proposals"]["items"][0]["id"], "live");
+        writer.execute_batch("ROLLBACK").unwrap();
     });
 }
 

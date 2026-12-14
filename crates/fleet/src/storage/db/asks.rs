@@ -2,6 +2,15 @@
 use super::*;
 
 impl Storage {
+    pub(crate) fn board_expiry_due(&self, at: &str) -> Result<bool, StorageError> {
+        self.with("check board expiry",|conn|Ok(query_value(conn,"SELECT EXISTS(SELECT 1 FROM asks WHERE status='open' AND deadline_at<=?1) OR EXISTS(SELECT 1 FROM proposals WHERE status='pending' AND expires_at<=?1)",params![at])?.unwrap_or(false)))
+    }
+    pub(crate) fn board_version(&self) -> Result<i64, StorageError> {
+        self.with("read board generation", |conn| {
+            Ok(conn.query_row("PRAGMA data_version", [], |row| row.get(0))?)
+        })
+    }
+
     /// `recordAsk`: the record and whether this call created it. An id
     /// already recorded, or recorded with `:<n>` appended, returns its latest
     /// ask until that ask's deadline, answered or not, unless a conversation

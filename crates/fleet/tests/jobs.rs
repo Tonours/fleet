@@ -508,6 +508,7 @@ fn a_job_done_wake_naming_an_old_session_is_delivered_after_a_rotation() {
             .record_wakes(
                 "t1",
                 &[NewWake {
+                    head: None,
                     key: "t1:checks-failed:x".into(),
                     rule: WakeRuleName::ChecksFailed,
                     event: "lint".into(),
@@ -525,6 +526,7 @@ fn a_job_done_wake_naming_an_old_session_is_delivered_after_a_rotation() {
             .record_wakes(
                 "t1",
                 &[NewWake {
+                    head: None,
                     key: "t1:job:j1".into(),
                     rule: WakeRuleName::JobDone,
                     event: "job j1 (`true`) exited 0 after 0 min; log /l".into(),

@@ -356,6 +356,7 @@ fn carries_the_thread_id_on_the_start_and_wake_restart_requests_and_says_the_set
             .record_wakes(
                 &id,
                 &[NewWake {
+                    head: None,
                     key: format!("{id}:review-commented:r1"),
                     rule: WakeRuleName::ReviewCommented,
                     event: "review r1".into(),
@@ -589,6 +590,7 @@ fn sleep_requires_quiescence_and_rebuilds_only_the_purged_worktree_on_wake() {
                     .record_wakes(
                         id,
                         &[NewWake {
+                            head: None,
                             key: format!("{id}:fixture-wake"),
                             rule: WakeRuleName::ReviewCommented,
                             event: "Review arrived.".into(),
@@ -635,6 +637,7 @@ fn wakes_with_a_warning_when_purged_caches_have_no_setup_to_rebuild_them() {
             .record_wakes(
                 id,
                 &[NewWake {
+                    head: None,
                     key: format!("{id}:fixture-wake"),
                     rule: WakeRuleName::ReviewCommented,
                     event: "Review arrived.".into(),
@@ -692,6 +695,7 @@ fn reruns_cache_setup_on_a_later_wake_after_a_restart_interrupted_it() {
             .record_wakes(
                 id,
                 &[NewWake {
+                    head: None,
                     key: format!("{id}:fixture-wake"),
                     rule: WakeRuleName::ReviewCommented,
                     event: "Review arrived.".into(),

@@ -9,13 +9,13 @@ impl Storage {
         wakes: &[NewWake],
     ) -> Result<Vec<WakeRecord>, StorageError> {
         self.with("record wakes", |conn| {
-            transaction(conn, false, || {
+            batchable(conn, false, || {
                 let at = now();
                 let mut recorded = Vec::new();
                 for wake in wakes {
                     let row = query_one(
                         conn,
-                        "INSERT INTO wakes (key, thread, rule, event, cause, question_id, created_at, session_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (key) DO NOTHING RETURNING *",
+                        "INSERT INTO wakes (key, thread, rule, event, cause, question_id, created_at, session_id, head) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (key) DO NOTHING RETURNING *",
                         params![
                             wake.key,
                             thread,
@@ -25,6 +25,7 @@ impl Storage {
                             wake.question_id,
                             at,
                             wake.session_id,
+                            wake.head,
                         ],
                         wake_row,
                     )?;
@@ -253,7 +254,7 @@ impl Storage {
 
     pub fn drop_wake(&self, key: &str) -> Result<(), StorageError> {
         self.with("drop wake", |conn| {
-            transaction(conn, true, || {
+            batchable(conn, true, || {
                 let wake: Option<(String, String)> = conn
                     .query_row(
                         "SELECT thread, rule FROM wakes WHERE key = ? AND started_at IS NULL",

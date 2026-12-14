@@ -160,7 +160,7 @@ impl Storage {
         at: &str,
         results: &CiResults,
     ) -> Result<(), StorageError> {
-        self.with("observe PR checks", |conn| transaction(conn, true, || {
+        self.with("observe PR checks", |conn| batchable(conn, true, || {
             let previous = query_one(
                 conn,
                 "SELECT r.pr,r.head,r.checks,r.read_at,r.incident,i.failed_head FROM ci_reads r

@@ -1788,6 +1788,7 @@ pub fn pr_wakes(
             .collect();
         unique.sort_by_key(|name| name.encode_utf16().collect::<Vec<u16>>());
         wakes.push(NewWake {
+            head: None,
             key: format!("{thread_id}:checks-failed:{}", pr.head_ref_oid),
             rule: WakeRuleName::ChecksFailed,
             event: format!(
@@ -1810,6 +1811,7 @@ pub fn pr_wakes(
         && waiting_of(pr).as_deref() == Some("draft")
     {
         wakes.push(NewWake {
+            head: None,
             key: format!("{thread_id}:checks-passed:{}", pr.head_ref_oid),
             rule: WakeRuleName::ChecksPassed,
             event: format!(
@@ -1836,6 +1838,7 @@ pub fn pr_wakes(
         };
         let login = clean(review.author.as_deref().unwrap_or("ghost"));
         wakes.push(NewWake {
+            head: None,
             key: format!("{thread_id}:review-commented:{}", review.id),
             rule: WakeRuleName::ReviewCommented,
             event: format!(

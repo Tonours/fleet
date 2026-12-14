@@ -111,38 +111,48 @@ pub(super) async fn check_watches(
     // Re-read after each await so a stop, replacement or policy change takes effect.
     let mut attempted = std::collections::HashSet::new();
     while !stopped.get() {
-        let mut next = None;
-        for watch in db.desktop_watches()? {
-            if watch.state == "complete" || !attempted.insert(watch.conversation.clone()) {
-                continue;
-            }
-            let at = now();
-            let state = db.thread(&watch.thread)?.map(|t| t.state);
-            let status = match state {
-                None => "missing",
-                Some(ThreadState::Resolved) => "complete",
-                Some(ThreadState::Failed) => "failed",
-                _ => "active",
-            };
-            db.update_watch(&watch.conversation, status, at)?;
-            if let (Some(due), Some(source), Some(action)) =
-                (watch.deadline, watch.source, watch.action)
-                && state == Some(ThreadState::Blocked)
-                && (0..=3600000).contains(&(due - at))
-                && watch.alert.is_none()
-                && db.desktop_quiet()?
-                && db.reserve_alert(&watch.conversation, due)?
-            {
-                let body = format!("{} · {} · {}", iso_string(due), source, action);
-                next = Some((
-                    watch.conversation,
-                    due,
-                    format!("Échéance menacée · {}", watch.label),
-                    body,
-                ));
-                break;
-            }
+        let watches = db.desktop_watches()?;
+        if !watches
+            .iter()
+            .any(|w| w.state != "complete" && !attempted.contains(&w.conversation))
+        {
+            break;
         }
+        let next = db.snapshot(true, || -> Result<_, StorageError> {
+            let mut next = None;
+            for watch in watches {
+                if watch.state == "complete" || !attempted.insert(watch.conversation.clone()) {
+                    continue;
+                }
+                let at = now();
+                let state = db.thread(&watch.thread)?.map(|t| t.state);
+                let status = match state {
+                    None => "missing",
+                    Some(ThreadState::Resolved) => "complete",
+                    Some(ThreadState::Failed) => "failed",
+                    _ => "active",
+                };
+                db.update_watch(&watch.conversation, status, at)?;
+                if let (Some(due), Some(source), Some(action)) =
+                    (watch.deadline, watch.source, watch.action)
+                    && state == Some(ThreadState::Blocked)
+                    && (0..=3600000).contains(&(due - at))
+                    && watch.alert.is_none()
+                    && db.desktop_quiet()?
+                    && db.reserve_alert(&watch.conversation, due)?
+                {
+                    let body = format!("{} · {} · {}", iso_string(due), source, action);
+                    next = Some((
+                        watch.conversation,
+                        due,
+                        format!("Échéance menacée · {}", watch.label),
+                        body,
+                    ));
+                    break;
+                }
+            }
+            Ok(next)
+        })?;
         let Some((id, due, title, body)) = next else {
             break;
         };

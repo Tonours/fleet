@@ -158,15 +158,36 @@ pub fn reviews(storage: &Storage, params: Option<&Value>) -> CallResult<Value> {
     storage.read_snapshot(|| history(storage, &h))
 }
 
-pub(super) fn attach(
-    storage: &Storage,
-    mut raw: Value,
-    request: Option<&Window>,
-) -> CallResult<Value> {
+pub(super) fn attach(storage: &Storage, raw: Value, request: Option<&Window>) -> CallResult<Value> {
     let Some(w) = request else { return Ok(raw) };
+    let projection = project(&raw)?;
+    attach_projection(storage, raw, w, projection)
+}
+
+pub(super) struct Projection {
+    shared: Value,
+    now: i64,
+    more: usize,
+}
+
+pub(super) fn project(raw: &Value) -> CallResult<Projection> {
     let snapshot = Snapshot::from_value(raw.clone()).map_err(CallError::other)?;
     let shared = board_json(&snapshot, None).map_err(CallError::other)?;
     let now = crate::time::parse_ms(&snapshot.at).unwrap_or_default();
+    Ok(Projection {
+        shared,
+        now,
+        more: snapshot.needs_you.questions.more,
+    })
+}
+
+pub(super) fn attach_projection(
+    storage: &Storage,
+    mut raw: Value,
+    w: &Window,
+    projection: Projection,
+) -> CallResult<Value> {
+    let Projection { shared, now, more } = projection;
     let mut missions = Vec::new();
     let mut feed = page(storage, w)?;
     let mut others = shared["others"].as_array().cloned().unwrap_or_default();
@@ -231,7 +252,7 @@ pub(super) fn attach(
     let hidden = shared["hidden"]
         .as_u64()
         .unwrap_or_default()
-        .saturating_sub(snapshot.needs_you.questions.more as u64)
+        .saturating_sub(more as u64)
         + raw["needsYou"]["questions"]["more"]
             .as_u64()
             .unwrap_or_default();

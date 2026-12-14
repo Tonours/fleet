@@ -205,6 +205,7 @@ impl Threads {
         self.storage.record_wakes(
             id,
             &[NewWake {
+                head: None,
                 key,
                 rule: WakeRuleName::TurnFailed,
                 event: format!(
@@ -442,6 +443,7 @@ impl Threads {
                     self.storage.record_wakes(
                         id,
                         &[NewWake {
+                            head: None,
                             key: format!("{id}:primary:{}", ulid(now_ms())),
                             rule: WakeRuleName::Resumed,
                             event: format!(
@@ -568,6 +570,7 @@ impl Threads {
         self.storage.record_wakes(
             id,
             &[NewWake {
+                head: None,
                 key,
                 rule: WakeRuleName::Resumed,
                 event: format!(
@@ -919,6 +922,7 @@ impl Threads {
         self.storage.record_wakes(
             id,
             &[NewWake {
+                head: None,
                 key: key.clone(),
                 rule: WakeRuleName::Rotated,
                 event,

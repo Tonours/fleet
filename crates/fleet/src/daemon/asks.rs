@@ -359,14 +359,14 @@ pub fn thread_activity_cached(
     }))
 }
 
-struct ActivityTarget {
+pub(super) struct ActivityTarget {
     harness: String,
     dir: String,
     since: f64,
     marker: String,
 }
 
-fn activity_target(storage: &Storage, id: &str) -> CallResult<Option<ActivityTarget>> {
+pub(super) fn activity_target(storage: &Storage, id: &str) -> CallResult<Option<ActivityTarget>> {
     let Some(thread) = storage.thread(id)? else {
         return Ok(None);
     };
@@ -390,7 +390,7 @@ fn activity_target(storage: &Storage, id: &str) -> CallResult<Option<ActivityTar
     }))
 }
 
-fn activity_json(
+pub(super) fn activity_json(
     homes: &Homes,
     target: ActivityTarget,
     working: bool,

@@ -176,10 +176,27 @@ impl Ladder {
             .into_iter()
             .map(|row| (row.thread.clone(), row))
             .collect();
-        for thread in rows.keys().filter(|thread| !idle.contains_key(*thread)) {
-            if !unread.contains(thread) {
-                self.storage().ladder_end(thread, &at)?;
-            }
+        let ending: Vec<_> = rows
+            .iter()
+            .filter(|(id, row)| {
+                row.since.is_some() && !idle.contains_key(*id) && !unread.contains(*id)
+            })
+            .collect();
+        let starting: Vec<_> = idle
+            .keys()
+            .filter(|id| rows.get(*id).is_none_or(|row| row.since.is_none()))
+            .collect();
+        if !ending.is_empty() || !starting.is_empty() {
+            self.storage()
+                .snapshot(true, || -> Result<(), StorageError> {
+                    for (thread, _) in ending {
+                        self.storage().ladder_end(thread, &at)?;
+                    }
+                    for thread in starting {
+                        self.storage().ladder_begin(thread, &at)?;
+                    }
+                    Ok(())
+                })?;
         }
         let mut candidates: Vec<_> = idle.into_values().collect();
         candidates.sort_by(|a, b| a.0.id.cmp(&b.0.id));
@@ -188,7 +205,6 @@ impl Ladder {
                 return Ok(());
             }
             let Some(row) = rows.get(&thread.id).filter(|row| row.since.is_some()) else {
-                self.storage().ladder_begin(&thread.id, &at)?;
                 continue;
             };
             let since = row.since.as_deref().and_then(parse_ms).unwrap_or(now);

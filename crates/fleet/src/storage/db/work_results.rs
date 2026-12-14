@@ -257,11 +257,12 @@ impl Storage {
 fn activity_ends_with_the_session_and_a_finished_target_releases_the_wait() {
     let dir = tempfile::tempdir().unwrap();
     let db = Storage::open(dir.path().join("activity.db")).unwrap();
+    let (run, _) = db.begin_run(1).unwrap();
+    for id in ["a", "b", "new"] {
+        db.begin_session(id, run.id, "codex", None, None, None, None)
+            .unwrap();
+    }
     db.with("threads", |c| {
-        c.execute("INSERT INTO daemon_runs(id,pid,started_at) VALUES (1,1,'2026')",[])?;
-        for id in ["a","b","new"] {
-            c.execute("INSERT INTO sessions(id,run_id,kind,harness,started_at) VALUES (?1,1,'pane','codex','2026')",[id])?;
-        }
         for id in ["a","b"] {
             c.execute("INSERT INTO threads (id,project,slug,dir,task,state,created_by,created_at,updated_at,session_id) VALUES (?1,'api',?1,'/tmp','read','working','owner','2026','2026',?1)", [id])?;
         }

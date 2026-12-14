@@ -437,7 +437,7 @@ export function Workspace(props: Props) {
               <div data-target={'question:' + activeDecision.id}>
                 <Decision
                   key={activeDecision.id}
-                  inline={activeDecision.text}
+                  inline={activeDecision.text || 'Décision'}
                   memory={props.drafts}
                   scope={props}
                   id={activeDecision.id}

@@ -57,11 +57,19 @@ class LayoutCheck: NSObject, WKNavigationDelegate {
           const isWide = \(isWide ? "true" : "false");
           for (const active of [0, 1, 0, 2, 0, 1, 2]) {
             sections.forEach((s, i) => s.hidden = i !== active);
-            const width = sections[active].clientWidth;
-            const max = active === 0 ? (isWide ? 810 : \(Int(w))) : \(Int(w));
-            const min = isWide ? (active === 0 ? 700 : \(Int(w)) - 32) : 650;
+            const section = sections[active];
+            const width = section.clientWidth;
+            const max = active === 0 ? (isWide ? 810 : \(Int(w))) : (isWide ? 710 : \(Int(w)));
+            const min = isWide ? (active === 0 ? 700 : 650) : 650;
             if (width < min || width > max || main.scrollWidth > main.clientWidth) {
-              throw Error('\(label) ' + sections[active].ariaLabel + ' width ' + width + ' (min ' + min + ', max ' + max + '), scroll ' + main.scrollWidth + '/' + main.clientWidth);
+              throw Error('\(label) ' + section.ariaLabel + ' width ' + width + ' (min ' + min + ', max ' + max + '), scroll ' + main.scrollWidth + '/' + main.clientWidth);
+            }
+            const desk = section.querySelector('.decision-desk');
+            if (desk && isWide) {
+              const deskWidth = desk.clientWidth;
+              if (deskWidth < \(Int(w)) - 32 || deskWidth > \(Int(w))) {
+                throw Error('\(label) ' + section.ariaLabel + ' desk width ' + deskWidth + ' (expected ' + \(Int(w)) + ')');
+              }
             }
             if (isWide && getComputedStyle(status).order !== '1') {
               throw Error('\(label) status order ' + getComputedStyle(status).order);

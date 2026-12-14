@@ -110,7 +110,7 @@ const names: Record<Target, string> = { local: 'Ce poste', 'macbook-work': 'macb
 
 function ReadingTime({ failed }: { failed: boolean }) {
   const { at } = usePoll();
-  return <time dateTime={at}>{failed ? 'Dernière lecture' : 'Relevé'} · {dateLabel(at)}</time>;
+  return <time dateTime={at}>{`${failed ? 'Dernière lecture' : 'Relevé'} · ${dateLabel(at)}`}</time>;
 }
 
 export default function App() {

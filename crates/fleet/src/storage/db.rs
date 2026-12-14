@@ -21,6 +21,7 @@ mod specialist_pr;
 pub use specialist_pr::{Checkout, Followup, SpecialistStart};
 mod attention;
 pub use attention::DesktopWatch;
+pub(crate) mod agent_dialogue;
 mod conversation;
 pub use conversation::{ReadPoint, Turn};
 mod decisions;

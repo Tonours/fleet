@@ -469,6 +469,8 @@ pub(super) fn socket_methods(deps: MethodDeps<'_>) -> Methods {
     for name in [
         "desktop-conversation",
         "desktop-message",
+        "desktop-agent-history",
+        "desktop-agent-message",
         "desktop-advice",
         "desktop-approve-advice",
         "desktop-operation",
@@ -1108,6 +1110,15 @@ pub(super) fn socket_methods(deps: MethodDeps<'_>) -> Methods {
                     &session_of(&(ctx.caller)())?,
                     params.as_ref(),
                 )?))
+            }),
+        );
+    }
+    {
+        let asks = Rc::clone(&asks);
+        methods.insert(
+            "agent-inbox".into(),
+            sync_method(Access::Session, move |params, ctx| {
+                asks.private_inbox(&session_of(&(ctx.caller)())?, params.as_ref())
             }),
         );
     }

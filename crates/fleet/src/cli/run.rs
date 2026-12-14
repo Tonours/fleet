@@ -86,6 +86,7 @@ pub const USAGE: &str = "usage: fleet <command>
   escalate <question-id> --text <text> (--recommend <key> | --recommend-text <text>)
   withdraw-question <question-id>
   propose <tool> --args-file <path> --summary <text> [--preconditions-file <path>]
+  inbox <operation> [--file <reply-file>]
   activity --json <report>
   note (--text <text> | --clear)
   remember (--text <text> | --text-file <path>) [--project | --shared]
@@ -438,6 +439,7 @@ fn command(name: &str) -> Option<Command> {
                 ("shared", Kind::Flag),
             ],
         ),
+        "inbox" => ((1, 1), &[("file", Kind::Text)]),
         "activity" => ((0, 0), &[("json", Kind::Text)]),
         "note" => ((0, 0), &[("text", Kind::Text), ("clear", Kind::Flag)]),
         "run" => (
@@ -1184,6 +1186,13 @@ fn build(name: &str, positionals: &[String], values: &Values) -> Result<Call, Re
                 "answer",
                 Some(json!({ "id": positionals[0], "answer": answer })),
             ))
+        }
+        "inbox" => {
+            let mut params = json!({"operation":positionals[0]});
+            if values.has("file") {
+                params["reply"] = json!(bounded(values.text_of("text", "file")?, "reply", 8192)?);
+            }
+            Ok(Call::new("agent-inbox", Some(params)))
         }
         "activity" => {
             let Ok(report @ Value::Object(_)) = serde_json::from_str(values.required("json")?)
@@ -2082,4 +2091,22 @@ fn activity_requires_one_structured_report() {
     let call = report(r#"{"phase":"tests"}"#).ok().unwrap();
     assert_eq!(call.method, "work-report");
     assert_eq!(call.params.unwrap()["phase"], "tests");
+}
+
+#[test]
+fn inbox_reads_by_operation_and_takes_the_reply_from_a_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("reply.txt");
+    std::fs::write(&path, "Réponse privée").unwrap();
+    let call = parse(&["inbox", "op"].map(String::from)).ok().unwrap();
+    assert_eq!(call.method, "agent-inbox");
+    assert_eq!(call.params, Some(json!({"operation":"op"})));
+    let reply = parse(&["inbox", "op", "--file", path.to_str().unwrap()].map(String::from))
+        .ok()
+        .unwrap();
+    assert_eq!(
+        reply.params,
+        Some(json!({"operation":"op","reply":"Réponse privée"}))
+    );
+    assert!(parse(&["inbox", "op", "--text", "message"].map(String::from)).is_err());
 }

@@ -927,3 +927,77 @@ async fn command_preserves_overflow_with_an_inherited_pipe() {
     assert!(error.contains("printed over"), "{error}");
     assert!(started.elapsed() < Duration::from_secs(2));
 }
+
+#[test]
+fn indexed_tracker_scan_follows_deep_descendants_exited_leaders_and_rejects_reuse() {
+    use std::cell::RefCell;
+    use std::collections::HashMap;
+
+    struct FakeTable(RefCell<HashMap<i32, ProcessInfo>>);
+    impl ProcessTable for FakeTable {
+        fn process_info(&self, pid: i32) -> Option<ProcessInfo> {
+            self.0.borrow().get(&pid).copied()
+        }
+        fn list_pids(&self) -> Result<Vec<i32>, NativeError> {
+            Ok(self.0.borrow().keys().copied().collect())
+        }
+    }
+
+    let table = Rc::new(FakeTable(RefCell::new(HashMap::from([(
+        100,
+        ProcessInfo {
+            ppid: 1,
+            pgid: 100,
+            sid: 100,
+            started_at_ms: 1000.0,
+        },
+    )]))));
+    let tracker = Tracker::new(Rc::clone(&table) as Rc<dyn ProcessTable>, 100);
+    // Root 100 exits, leaving session 100; child 200 reparented to init (ppid 1) stays in sid 100;
+    // child 200 spawns session leader 300 (sid 300), which spawns grandchild 400 (sid 300);
+    // unrelated PID 500 in sid 100 with earlier start time must be rejected.
+    *table.0.borrow_mut() = HashMap::from([
+        (
+            200,
+            ProcessInfo {
+                ppid: 1,
+                pgid: 200,
+                sid: 100,
+                started_at_ms: 1100.0,
+            },
+        ),
+        (
+            300,
+            ProcessInfo {
+                ppid: 200,
+                pgid: 300,
+                sid: 300,
+                started_at_ms: 1200.0,
+            },
+        ),
+        (
+            400,
+            ProcessInfo {
+                ppid: 1,
+                pgid: 400,
+                sid: 300,
+                started_at_ms: 1300.0,
+            },
+        ),
+        (
+            500,
+            ProcessInfo {
+                ppid: 1,
+                pgid: 500,
+                sid: 100,
+                started_at_ms: 900.0,
+            },
+        ),
+    ]);
+    tracker.scan(None);
+    assert!(tracker.matches(200, 1100.0));
+    assert!(tracker.matches(300, 1200.0));
+    assert!(tracker.matches(400, 1300.0));
+    assert!(!tracker.matches(500, 900.0));
+    assert!(!tracker.matches(200, 1101.0));
+}

@@ -2129,6 +2129,9 @@ pub async fn start_daemon(options: DaemonOptions) -> Result<Daemon, StartupError
         Some(health.clone()),
         CALLER_SCAN_TOTAL,
     ));
+    socket_options
+        .skip_caller_scan
+        .extend(["hello".to_string(), "queue".to_string()]);
     socket_options.acts_as_owner = {
         let storage = Rc::clone(&storage);
         let on_fatal = Rc::clone(&on_fatal);

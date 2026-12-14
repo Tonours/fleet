@@ -15,7 +15,7 @@ use crate::storage::db::StorageError;
 use crate::time::now_ms;
 use serde_json::{Map, Value, json};
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::os::fd::{AsRawFd, RawFd};
 use std::path::{Path, PathBuf};
@@ -238,6 +238,10 @@ pub struct SocketServerOptions {
     pub on_fatal: Rc<dyn Fn(&StorageError)>,
     pub classify: Classify,
     pub prepare_caller: Option<PrepareCaller>,
+    /// `Access::Any` methods whose handlers never inspect `ctx.caller`; they
+    /// skip `prepare_caller` when no `session` claim is present while keeping
+    /// their declared access class in the wire manifest.
+    pub skip_caller_scan: HashSet<String>,
     pub acts_as_owner: Rc<dyn Fn(&str) -> bool>,
     pub log: Rc<dyn Fn(&str)>,
     pub stopping: Rc<dyn Fn() -> bool>,
@@ -251,6 +255,7 @@ impl SocketServerOptions {
             on_fatal,
             classify,
             prepare_caller: None,
+            skip_caller_scan: HashSet::new(),
             acts_as_owner: Rc::new(|_| false),
             log: Rc::new(|_| {}),
             stopping: Rc::new(|| false),
@@ -595,9 +600,11 @@ impl Inner {
             None => None,
         };
         let mut late = false;
-        let unknown = if (entry.access != Access::Public || claim.is_some())
-            && let Some(prepare) = &self.options.prepare_caller
-        {
+        let needs_prepare = (entry.access != Access::Public
+            && !(entry.access == Access::Any
+                && self.options.skip_caller_scan.contains(method_name)))
+            || claim.is_some();
+        let unknown = if needs_prepare && let Some(prepare) = &self.options.prepare_caller {
             prepare().await.err().map(|error| {
                 late = matches!(error, PrepareError::Late(_));
                 let (PrepareError::Late(reason) | PrepareError::Failed(reason)) = error;

@@ -18,7 +18,7 @@ use crate::peer::native::{self, NativeError, ProcessInfo, ProcessTable, Snapshot
 use regex::Regex;
 use serde::Serialize;
 use std::cell::{Cell, RefCell};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::future::{Future, pending};
 use std::io;
 use std::os::unix::process::ExitStatusExt;
@@ -369,8 +369,11 @@ impl ProcessScanner {
             .filter(|(id, _)| *id <= admitted)
             .map(|(_, tracker)| Rc::clone(tracker))
             .collect();
-        for tracker in trackers {
-            tracker.apply_snapshot(snapshot, started);
+        if !trackers.is_empty() {
+            let index = SnapshotIndex::build(snapshot);
+            for tracker in trackers {
+                tracker.apply_snapshot(snapshot, &index, started);
+            }
         }
         let listeners: Vec<_> = self
             .listeners
@@ -397,6 +400,26 @@ impl Drop for ProcessScanner {
     fn drop(&mut self) {
         if let Some(timer) = self.timer.get_mut().take() {
             timer.abort();
+        }
+    }
+}
+
+struct SnapshotIndex {
+    children_by_ppid: HashMap<i32, Vec<i32>>,
+    members_by_sid: HashMap<i32, Vec<i32>>,
+}
+
+impl SnapshotIndex {
+    fn build(table: &Snapshot) -> Self {
+        let mut children_by_ppid: HashMap<i32, Vec<i32>> = HashMap::with_capacity(table.len());
+        let mut members_by_sid: HashMap<i32, Vec<i32>> = HashMap::new();
+        for (&pid, info) in table {
+            children_by_ppid.entry(info.ppid).or_default().push(pid);
+            members_by_sid.entry(info.sid).or_default().push(pid);
+        }
+        Self {
+            children_by_ppid,
+            members_by_sid,
         }
     }
 }
@@ -510,10 +533,11 @@ impl Tracker {
                 &read
             }
         };
-        self.apply_snapshot(table, started);
+        let index = SnapshotIndex::build(table);
+        self.apply_snapshot(table, &index, started);
     }
 
-    fn apply_snapshot(&self, table: &Snapshot, started: Instant) {
+    fn apply_snapshot(&self, table: &Snapshot, index: &SnapshotIndex, started: Instant) {
         // A worker read that started before a synchronous discovery must not
         // undo it when the worker finally publishes its older table.
         if self.last_scan.get().is_some_and(|last| last > started) {
@@ -522,6 +546,8 @@ impl Tracker {
         self.last_scan.set(Some(started));
         let mut tracked = self.tracked.borrow_mut();
         let mut leaders: HashMap<i32, f64> = HashMap::new();
+        let mut parent_queue: VecDeque<(i32, f64)> = VecDeque::new();
+        let mut leader_queue: VecDeque<(i32, f64)> = VecDeque::new();
         let pids: Vec<i32> = tracked.keys().copied().collect();
         for pid in pids {
             let Some(entry) = tracked.get(&pid).copied() else {
@@ -541,36 +567,67 @@ impl Tracker {
                 entry.pgid = info.pgid;
                 entry.sid = info.sid;
                 tracked.insert(pid, entry);
+                parent_queue.push_back((pid, entry.started_at_ms));
             }
             if entry.sid == pid {
                 leaders.insert(pid, entry.started_at_ms);
+                leader_queue.push_back((pid, entry.started_at_ms));
             }
         }
-        let current = |tracked: &BTreeMap<i32, Tracked>, pid: i32| -> Option<Tracked> {
-            let entry = tracked.get(&pid)?;
-            (table.get(&pid)?.started_at_ms == entry.started_at_ms).then_some(*entry)
-        };
-        let mut grew = true;
-        while grew {
-            grew = false;
-            for (pid, info) in table {
-                if current(&tracked, *pid).is_some() {
+        let visit = |candidates: &[i32],
+                     anchor_start: f64,
+                     tracked: &mut BTreeMap<i32, Tracked>,
+                     leaders: &mut HashMap<i32, f64>,
+                     parent_queue: &mut VecDeque<(i32, f64)>,
+                     leader_queue: &mut VecDeque<(i32, f64)>| {
+            for &pid in candidates {
+                let Some(info) = table.get(&pid) else {
+                    continue;
+                };
+                if tracked
+                    .get(&pid)
+                    .is_some_and(|entry| entry.started_at_ms == info.started_at_ms)
+                {
                     continue;
                 }
-                let parent = current(&tracked, info.ppid);
-                let leader_start = leaders.get(&info.sid).copied();
-                let by_parent =
-                    parent.is_some_and(|parent| info.started_at_ms >= parent.started_at_ms);
-                let by_session = leader_start.is_some_and(|start| info.started_at_ms >= start);
-                if !by_parent && !by_session {
+                if info.started_at_ms < anchor_start {
                     continue;
                 }
-                tracked.insert(*pid, Tracked::of(info));
-                if info.sid == *pid {
-                    leaders.insert(*pid, info.started_at_ms);
+                tracked.insert(pid, Tracked::of(info));
+                parent_queue.push_back((pid, info.started_at_ms));
+                if info.sid == pid && leaders.insert(pid, info.started_at_ms).is_none() {
+                    leader_queue.push_back((pid, info.started_at_ms));
                 }
-                grew = true;
             }
+        };
+        loop {
+            if let Some((ppid, parent_start)) = parent_queue.pop_front() {
+                if let Some(children) = index.children_by_ppid.get(&ppid) {
+                    visit(
+                        children,
+                        parent_start,
+                        &mut tracked,
+                        &mut leaders,
+                        &mut parent_queue,
+                        &mut leader_queue,
+                    );
+                }
+                continue;
+            }
+            if let Some((sid, leader_start)) = leader_queue.pop_front() {
+                if let Some(members) = index.members_by_sid.get(&sid) {
+                    visit(
+                        members,
+                        leader_start,
+                        &mut tracked,
+                        &mut leaders,
+                        &mut parent_queue,
+                        &mut leader_queue,
+                    );
+                }
+                continue;
+            }
+            break;
         }
     }
 

@@ -84,7 +84,14 @@ function Agent({ board, mission, member, last, discuss, writeAgent }: Row) {
       {member.session && <Session id={member.session} harness={member.pane?.harness} />}
       <div className="flex flex-wrap gap-2">
         {writeAgent && member.generation && mission.root && (
-          <Button variant="outline" onClick={() => writeAgent(mission, member)}>
+          <Button
+            variant="outline"
+            onClick={(event) => {
+              // WebKit does not focus a clicked button. Save it as the return point.
+              event.currentTarget.focus({ preventScroll: true });
+              writeAgent(mission, member);
+            }}
+          >
             Fil privé de {member.pane?.agent || missionTitle(member.slug)}
           </Button>
         )}

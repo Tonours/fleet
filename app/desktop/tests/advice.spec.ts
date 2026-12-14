@@ -266,4 +266,60 @@ test('Advice waits for the responsible agent to start', { tag: '@flow' }, async 
   starting = false;
   await rig.refresh();
   await expect(ask).toBeEnabled();
+  const send = rig.holdRequest('advice');
+  await ask.click();
+  await expect.poll(send.calls).toBe(1);
+  send.release('timeout');
+  const read = page.getByRole('button', { name: 'Vérifier le reçu' });
+  await expect(read).toBeVisible();
+  starting = true;
+  await rig.refresh();
+  await read.click();
+  await expect(page.getByRole('button', { name: 'Réessayer la même demande' })).toBeDisabled();
+  await expect(read).toBeEnabled();
 });
+
+for (const refused of ['original', 'retry']) {
+  test(
+    'An accepted renewal outlives a late refusal of the ' + refused,
+    { tag: '@flow' },
+    async ({ page }) => {
+      const rig = await open(
+        page,
+        (b) => {
+          activity(b, false);
+          b.desktop.advice = true;
+          b.desktop.approveAdvice = true;
+          b.desktop.missions[0].root = 'Navigation';
+        },
+        true,
+      );
+      const section = page.getByRole('region', { name: 'Conseil de Fleet' });
+      const stored = () =>
+        page.evaluate(
+          () =>
+            JSON.parse(localStorage.getItem(Object.keys(localStorage).find((k) => k.includes(':advice:'))!)!)
+              .id,
+        );
+      await section.getByRole('button', { name: 'Demander conseil à Fleet' }).click();
+      const first = rig.holdRequest('advice');
+      await section.getByRole('button', { name: 'Demander un nouveau conseil' }).click();
+      await expect.poll(first.calls).toBe(1);
+      const operation = await stored();
+      const rows = page.getByRole('region', { name: 'Missions en cours' }).getByRole('button');
+      await rows.nth(1).click();
+      await rows.first().click();
+      const second = rig.holdRequest('advice');
+      await section.getByRole('button', { name: 'Réessayer la même demande' }).click();
+      await expect.poll(second.calls).toBe(1);
+      const [failure, accepted] = refused === 'original' ? [first, second] : [second, first];
+      failure.release('rejected');
+      await expect.poll(stored).toBe(rig.chat.turns[0].operation);
+      accepted.release({
+        root: 'Navigation',
+        turn: { operation, state: 'answered', reply: 'Deuxième conseil' },
+      });
+      await expect.poll(stored).toBe(operation);
+    },
+  );
+}

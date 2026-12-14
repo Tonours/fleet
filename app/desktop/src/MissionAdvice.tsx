@@ -41,7 +41,7 @@ export function MissionAdvice({ scope, mission, root }: { scope: Scope; mission:
     if (!id) return;
     const revision = result?.proposal?.revision;
     if (action === 'approve' && (!revision || !scope.board.desktop.approveAdvice)) return;
-    if (action === 'ask') {
+    if (action === 'ask' || action === 'retry') {
       try {
         localStorage.setItem(key, JSON.stringify(next));
       } catch {
@@ -60,7 +60,9 @@ export function MissionAdvice({ scope, mission, root }: { scope: Scope; mission:
     function keep(saved: string) {
       remember({ id: saved });
       try {
-        if (localStorage.getItem(key) !== JSON.stringify(next)) return;
+        const stored = localStorage.getItem(key);
+        const rolledBack = previous ? JSON.stringify({ id: previous }) : null;
+        if (stored !== JSON.stringify(next) && !(saved === id && stored === rolledBack)) return;
         if (saved) localStorage.setItem(key, JSON.stringify({ id: saved }));
         else localStorage.removeItem(key);
       } catch {
@@ -81,7 +83,7 @@ export function MissionAdvice({ scope, mission, root }: { scope: Scope; mission:
       }
       if (reading.turn.operation !== id || reading.root !== root) throw new Error();
       show(reading);
-      if (previous) keep(id);
+      if (previous || action === 'ask' || action === 'retry') keep(id);
     } catch (reason) {
       if (reason === 'rejected' && (action === 'ask' || action === 'retry') && previous) {
         show(result?.turn?.operation === previous ? result : undefined);

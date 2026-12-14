@@ -10,16 +10,24 @@ export function MissionAdvice({ scope, mission, root }: { scope: Scope; mission:
   const key = cachePrefix(scope) + 'advice:' + root;
   const [notice, inform] = useState('');
   const paused = scope.board.paused;
+  const starting = mission.members.some((m) => m.id === root && m.state === 'starting');
   const [missing, markMissing] = useState(false);
   const [declined, markDeclined] = useState(false);
   const epoch = scope.board.desktop.feed.cursor.epoch;
-  const [operation, remember] = useState(() => {
+  // Persist the two identifiers together. A renewal can be refused after
+  // a timeout and remount, before the daemon has created the next turn.
+  const [receipt, remember] = useState<{ id: string; previous?: string }>(() => {
     try {
-      return localStorage.getItem(key);
+      const stored = JSON.parse(localStorage.getItem(key) ?? 'null');
+      if (typeof stored?.id === 'string') {
+        return { id: stored.id, previous: typeof stored.previous === 'string' ? stored.previous : undefined };
+      }
     } catch {
-      return null;
+      // A new request must still be able to save its receipt before dispatch.
     }
+    return { id: '' };
   });
+  const operation = receipt.id;
   const [result, show] = useState<Advice>();
   const [error, warn] = useState('');
   const [busy, setBusy] = useState(false);
@@ -27,26 +35,38 @@ export function MissionAdvice({ scope, mission, root }: { scope: Scope; mission:
 
   async function run(action: Action) {
     if (sending.current || scope.disabled || (paused && action !== 'read')) return;
-    const id = action === 'ask' ? operationId() : operation;
+    if (starting && (action === 'ask' || action === 'retry')) return;
+    const next = action === 'ask' ? { id: operationId(), previous: operation || undefined } : receipt;
+    const { id, previous } = next;
     if (!id) return;
     const revision = result?.proposal?.revision;
     if (action === 'approve' && (!revision || !scope.board.desktop.approveAdvice)) return;
     if (action === 'ask') {
       try {
-        localStorage.setItem(key, id);
+        localStorage.setItem(key, JSON.stringify(next));
       } catch {
         warn('Impossible de conserver le reçu. Aucune demande envoyée.');
         return;
       }
-      remember(id);
+      remember(next);
       show(undefined);
     }
     sending.current = true;
     setBusy(true);
     warn('');
-    inform('');
+    if (action !== 'read') inform('');
     markMissing(false);
     markDeclined(false);
+    function keep(saved: string) {
+      remember({ id: saved });
+      try {
+        if (localStorage.getItem(key) !== JSON.stringify(next)) return;
+        if (saved) localStorage.setItem(key, JSON.stringify({ id: saved }));
+        else localStorage.removeItem(key);
+      } catch {
+        inform('Impossible de mettre à jour le reçu sur ce poste.');
+      }
+    }
     const params = { epoch, operation: id };
     try {
       const reading = await (action === 'ask' || action === 'retry'
@@ -61,19 +81,18 @@ export function MissionAdvice({ scope, mission, root }: { scope: Scope; mission:
       }
       if (reading.turn.operation !== id || reading.root !== root) throw new Error();
       show(reading);
+      if (previous) keep(id);
     } catch (reason) {
-      if (reason === 'rejected' && action === 'ask' && operation && result) {
-        remember(operation);
-        show(result);
+      if (reason === 'rejected' && (action === 'ask' || action === 'retry') && previous) {
+        show(result?.turn?.operation === previous ? result : undefined);
         inform('Nouvelle demande refusée. Conseil précédent conservé.');
-        if (localStorage.getItem(key) === id) localStorage.setItem(key, operation);
+        keep(previous);
       } else if (reason === 'rejected' && action === 'approve') {
         markDeclined(true);
         warn('Approbation refusée. Vérifie le reçu ou demande un nouveau conseil.');
       } else if (reason === 'rejected') {
         warn('La mission a changé ou Fleet est indisponible. Demande un nouveau conseil.');
-        remember(null);
-        if (localStorage.getItem(key) === id) localStorage.removeItem(key);
+        keep('');
       } else {
         warn('État inconnu. Vérifie le reçu avant de poursuivre.');
       }
@@ -133,9 +152,10 @@ export function MissionAdvice({ scope, mission, root }: { scope: Scope; mission:
         {error && <p>{error}</p>}
       </div>
       {paused && <p>Fleet en pause · Envoi suspendu.</p>}
+      {starting && <p>Conseil disponible après le démarrage du responsable.</p>}
       <Button
         variant="default"
-        disabled={busy || (pending && !error) || (paused && action !== 'read')}
+        disabled={busy || (starting && action === 'ask') || (pending && !error) || (paused && action !== 'read')}
         onClick={firstClick(() => void run(action))}
       >
         <MessageCircle className="size-4" />
@@ -150,12 +170,12 @@ export function MissionAdvice({ scope, mission, root }: { scope: Scope; mission:
                 : 'Demander conseil à Fleet'}
       </Button>
       {(action === 'approve' || declined) && (
-        <Button variant="ghost" disabled={busy || paused} onClick={firstClick(() => void run('ask'))}>
+        <Button variant="ghost" disabled={busy || paused || starting} onClick={firstClick(() => void run('ask'))}>
           Demander un nouveau conseil
         </Button>
       )}
       {missing && (
-        <Button variant="ghost" disabled={busy || paused} onClick={firstClick(() => void run('retry'))}>
+        <Button variant="ghost" disabled={busy || paused || starting} onClick={firstClick(() => void run('retry'))}>
           Réessayer la même demande
         </Button>
       )}

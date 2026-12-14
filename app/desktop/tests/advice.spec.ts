@@ -16,8 +16,9 @@ test('Advice survives a lost approval reply without sending twice', { tag: '@flo
   const ask = rig.holdRequest('advice');
   await page.getByRole('button', { name: 'Demander conseil à Fleet' }).click();
   await expect.poll(ask.calls).toBe(1);
-  const id = await page.evaluate(() =>
-    localStorage.getItem(Object.keys(localStorage).find((k) => k.includes(':advice:'))!),
+  const id = await page.evaluate(
+    () =>
+      JSON.parse(localStorage.getItem(Object.keys(localStorage).find((k) => k.includes(':advice:'))!)!).id,
   );
   expect(id).toBeTruthy();
   const reply = {
@@ -165,8 +166,9 @@ test(
     const held = rig.holdRequest('advice');
     await section.getByRole('button', { name: 'Demander conseil à Fleet' }).click();
     await expect.poll(held.calls).toBe(1);
-    const id = await page.evaluate(() =>
-      localStorage.getItem(Object.keys(localStorage).find((k) => k.includes(':advice:'))!),
+    const id = await page.evaluate(
+      () =>
+        JSON.parse(localStorage.getItem(Object.keys(localStorage).find((k) => k.includes(':advice:'))!)!).id,
     );
     expect(id).toBeTruthy();
     held.release('timeout');
@@ -201,28 +203,67 @@ test(
   },
 );
 
-test('A declined renewal leaves the original proposal available', { tag: '@flow' }, async ({ page }) => {
+for (const retry of [false, true]) {
+  test(
+    `A declined renewal leaves the original proposal available · retry ${retry}`,
+    { tag: '@flow' },
+    async ({ page }) => {
+      const rig = await open(
+        page,
+        (b) => {
+          activity(b, false);
+          b.desktop.advice = true;
+          b.desktop.approveAdvice = true;
+          b.desktop.missions[0].root = 'Navigation';
+        },
+        true,
+      );
+      const section = page.getByRole('region', { name: 'Conseil de Fleet' });
+      await section.getByRole('button', { name: 'Demander conseil à Fleet' }).click();
+      const renewal = rig.holdRequest('advice');
+      await section.getByRole('button', { name: 'Demander un nouveau conseil' }).click();
+      await expect.poll(renewal.calls).toBe(1);
+      if (retry) {
+        renewal.release('timeout');
+        await expect(section.getByRole('button', { name: 'Vérifier le reçu' })).toBeVisible();
+        const list = page.getByRole('region', { name: 'Missions en cours' }).getByRole('button');
+        await list.nth(1).click();
+        await list.first().click();
+        const held = rig.holdRequest('advice');
+        await section.getByRole('button', { name: 'Réessayer la même demande' }).click();
+        await expect.poll(held.calls).toBe(1);
+        held.release('rejected');
+      } else {
+        renewal.release('rejected');
+      }
+      await expect(section.getByText('La flèche haut ferme le menu.')).toBeVisible({ timeout: 2000 });
+      await expect(section.getByText('Nouvelle demande refusée. Conseil précédent conservé.')).toBeVisible();
+      const rows = page.getByRole('region', { name: 'Missions en cours' }).getByRole('button');
+      await rows.nth(1).click();
+      await rows.first().click();
+      await section.getByRole('button', { name: 'Approuver la recommandation' }).click();
+      await expect(section.getByText('Tests · En file')).toBeVisible();
+      expect(rig.chat.turns).toHaveLength(1);
+    },
+  );
+}
+
+test('Advice waits for the responsible agent to start', { tag: '@flow' }, async ({ page }) => {
+  let starting = true;
   const rig = await open(
     page,
     (b) => {
       activity(b, false);
       b.desktop.advice = true;
-      b.desktop.approveAdvice = true;
-      b.desktop.missions[0].root = 'Navigation';
+      const mission = b.desktop.missions[0];
+      mission.root = 'Navigation';
+      if (starting) mission.members[0].state = 'starting';
     },
     true,
   );
-  const section = page.getByRole('region', { name: 'Conseil de Fleet' });
-  await section.getByRole('button', { name: 'Demander conseil à Fleet' }).click();
-  const renewal = rig.holdRequest('advice');
-  await section.getByRole('button', { name: 'Demander un nouveau conseil' }).click();
-  await expect.poll(renewal.calls).toBe(1);
-  renewal.release('rejected');
-  await expect(section.getByText('La flèche haut ferme le menu.')).toBeVisible({ timeout: 2000 });
-  const rows = page.getByRole('region', { name: 'Missions en cours' }).getByRole('button');
-  await rows.nth(1).click();
-  await rows.first().click();
-  await section.getByRole('button', { name: 'Approuver la recommandation' }).click();
-  await expect(section.getByText('Tests · En file')).toBeVisible();
-  expect(rig.chat.turns).toHaveLength(1);
+  const ask = page.getByRole('button', { name: 'Demander conseil à Fleet' });
+  await expect(ask).toBeDisabled();
+  starting = false;
+  await rig.refresh();
+  await expect(ask).toBeEnabled();
 });

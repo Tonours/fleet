@@ -236,9 +236,19 @@ pub fn steer(storage: &Storage, caller: &Caller, params: Option<&Value>) -> Call
                         .session(&actor)?
                         .is_some_and(|session| session.kind != SessionKind::Pane) =>
             {
+                let from_desktop = storage.session(&actor)?.is_some_and(|session| {
+                    session
+                        .chain
+                        .as_deref()
+                        .is_some_and(|chain| chain.starts_with(super::exchange::DESKTOP_CHAIN))
+                });
                 (
                     INTERLOCUTOR.to_string(),
-                    "chief steer from the owner's Slack message".to_string(),
+                    if from_desktop {
+                        "chief steer from the owner's Desktop message".to_string()
+                    } else {
+                        "chief steer from the owner's Slack message".to_string()
+                    },
                     None,
                 )
             }

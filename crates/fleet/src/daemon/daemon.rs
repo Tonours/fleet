@@ -487,6 +487,13 @@ pub(super) async fn inspect(
     run_one_shot(core, request, OneShotAccess::Inspection).await
 }
 
+pub(super) async fn run_configured(
+    core: Rc<Core>,
+    request: OneShotRequest,
+) -> CallResult<DaemonOneShotResult> {
+    run_one_shot(core, request, OneShotAccess::Configured).await
+}
+
 async fn run_one_shot(
     core: Rc<Core>,
     request: OneShotRequest,
@@ -572,6 +579,13 @@ async fn run_one_shot(
     )?;
     if let Some(ask) = &request.ask {
         core.storage.set_session_ask(&id, ask)?;
+    }
+    if let Some(op) = request
+        .chain
+        .as_deref()
+        .and_then(|chain| chain.strip_prefix(super::exchange::DESKTOP_CHAIN))
+    {
+        core.storage.bind_turn_session(op, &id)?;
     }
     let entry = Rc::new(Running {
         access,
@@ -2143,6 +2157,19 @@ pub async fn start_daemon(options: DaemonOptions) -> Result<Daemon, StartupError
                     false
                 }
                 Err(_) => false,
+            }
+        })
+    };
+    socket_options.desktop_gate = {
+        let storage = Rc::clone(&storage);
+        let on_fatal = Rc::clone(&on_fatal);
+        Rc::new(move |id: &str, method: &str| {
+            match super::exchange::desktop_method_refusal(&storage, id, method) {
+                Ok(refusal) => refusal,
+                Err(error) => {
+                    on_fatal(&error);
+                    Some(format!("{method} refused: storage error"))
+                }
             }
         })
     };

@@ -239,6 +239,8 @@ pub struct SocketServerOptions {
     pub classify: Classify,
     pub prepare_caller: Option<PrepareCaller>,
     pub acts_as_owner: Rc<dyn Fn(&str) -> bool>,
+    /// Centralized session/method refusal run before handler dispatch (e.g. Desktop Chief allowlist).
+    pub desktop_gate: Rc<dyn Fn(&str, &str) -> Option<String>>,
     pub log: Rc<dyn Fn(&str)>,
     pub stopping: Rc<dyn Fn() -> bool>,
     pub max_line_bytes: usize,
@@ -252,6 +254,7 @@ impl SocketServerOptions {
             classify,
             prepare_caller: None,
             acts_as_owner: Rc::new(|_| false),
+            desktop_gate: Rc::new(|_, _| None),
             log: Rc::new(|_| {}),
             stopping: Rc::new(|| false),
             max_line_bytes: MAX_LINE_BYTES,
@@ -645,6 +648,12 @@ impl Inner {
             && let Some(refused) = claim_refusal(claim, &caller())
         {
             return unverified(refused, "claim", Some(caller()));
+        }
+        if entry.access != Access::Public
+            && let Caller::Session { session_id } = caller()
+            && let Some(error) = (self.options.desktop_gate)(&session_id, method_name)
+        {
+            return unverified(same(error), "desktop-gate", Some(Caller::Session { session_id }));
         }
         if let Some(refused) = access_refusal(
             entry.access,

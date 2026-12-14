@@ -84,17 +84,138 @@ pub fn owner_or_exchange(
 /// `slack:<channel>:<root>`.
 pub const SLACK_CHAIN: &str = "slack:";
 
+/// The chain of a one-shot the daemon runs for an owner-submitted Desktop chat turn:
+/// `desktop:<operation>`.
+pub const DESKTOP_CHAIN: &str = "desktop:";
+
+/// The chain of a read-only Desktop mission advice one-shot: `desktop-advice:<operation>`.
+/// Never authorized for daemon mutations or owner actions.
+pub const DESKTOP_ADVICE_CHAIN: &str = "desktop-advice:";
+
+/// Exact socket RPC methods an active Desktop Chief one-shot may call (ADR-0047).
+/// Everything outside this allowlist (`pause`, `resume`, `restart`, `config-put`,
+/// `config-remove`, `project-add`, `thread-prune`, `review`, `merge`, `desktop-*`,
+/// etc.) is refused centrally at the socket gate.
+pub const DESKTOP_CHIEF_METHODS: &[&str] = &[
+    "hello",
+    "status",
+    "board",
+    "item",
+    "context",
+    "queue",
+    "ask-result",
+    "thread-cost",
+    "thread-start",
+    "thread-steer",
+    "ask-thread",
+    "thread-handover",
+    "thread-resolve",
+    "thread-sleep",
+    "ask",
+    "question",
+    "answer-question",
+    "escalate",
+    "group-questions",
+    "withdraw-question",
+    "approve",
+    "reject",
+    "settle",
+    "remember",
+    "followup-add",
+    "followup-list",
+    "followup-cancel",
+    "automation-list",
+    "schedule-list",
+    "schedule-show",
+    "config-show",
+    "series",
+    "metrics",
+    "timeline",
+    "day",
+    "mode",
+];
+
+/// Whether a session is a live, top-level Desktop Chief one-shot bound to an
+/// actively pending owner-submitted `desktop_turns` operation while not paused.
+pub fn desktop_turn_active(
+    storage: &Storage,
+    session: &SessionRecord,
+) -> Result<bool, StorageError> {
+    if session.ended_at.is_some()
+        || session.agent.as_deref() != Some(INTERLOCUTOR)
+        || session.kind != SessionKind::OneShot
+        || session.stack.len() != 1
+        || storage.paused()?
+    {
+        return Ok(false);
+    }
+    let Some(op) = session
+        .chain
+        .as_deref()
+        .and_then(|chain| chain.strip_prefix(DESKTOP_CHAIN))
+    else {
+        return Ok(false);
+    };
+    Ok(storage
+        .desktop_operation_session(op)?
+        .is_some_and(|(state, sess)| {
+            state == "pending" && sess.as_deref() == Some(session.id.as_str())
+        }))
+}
+
+/// Whether `caller` is a Desktop Chief session (`desktop:` chain).
+pub fn is_desktop_chief(storage: &Storage, caller: &Caller) -> Result<bool, StorageError> {
+    let Caller::Session { session_id } = caller else {
+        return Ok(false);
+    };
+    Ok(storage.session(session_id)?.is_some_and(|session| {
+        session
+            .chain
+            .as_deref()
+            .is_some_and(|chain| chain.starts_with(DESKTOP_CHAIN))
+    }))
+}
+
+/// Centralized socket-layer refusal for Desktop Chief (`desktop:`) and Desktop
+/// Advice (`desktop-advice:`) sessions before any handler runs.
+pub fn desktop_method_refusal(
+    storage: &Storage,
+    session_id: &str,
+    method: &str,
+) -> Result<Option<String>, StorageError> {
+    let Some(session) = storage.session(session_id)? else {
+        return Ok(None);
+    };
+    let Some(chain) = session.chain.as_deref() else {
+        return Ok(None);
+    };
+    if chain.starts_with(DESKTOP_ADVICE_CHAIN) {
+        if matches!(method, "hello" | "status") {
+            return Ok(None);
+        }
+        return Ok(Some(format!(
+            "{method} refused: read-only desktop advice session may not call daemon RPCs"
+        )));
+    }
+    if chain.starts_with(DESKTOP_CHAIN) {
+        if !DESKTOP_CHIEF_METHODS.contains(&method) {
+            return Ok(Some(format!(
+                "{method} refused: not permitted for a desktop chief session"
+            )));
+        }
+        if !desktop_turn_active(storage, &session)? {
+            return Ok(Some(format!(
+                "{method} refused: desktop chief turn is no longer active"
+            )));
+        }
+    }
+    Ok(None)
+}
+
 /// Whether a session is the chief acting on the owner's own request: its open
-/// exchange pane, or the top-level one-shot the daemon ran for a message the
-/// owner wrote on Slack, wherever: the bot DM, the configured channel, a
-/// `@fleet` mention or a reply under a fleet post. The owner decided that a
-/// request from them carries their rights anywhere they write it. The thread
-/// must hold an owner row the router queued for the chief (`chief` or
-/// `mention`; the router admits only the owner's own messages). The decider and
-/// the chief's ticks carry no Slack chain, an ask to the chief stacks on its
-/// asker, and a run that read a channel the owner views or another agent's run
-/// carries no chief agent: none of them matches. Colleagues' text the chief
-/// reads in those threads is the residual exposure.
+/// exchange pane, the top-level one-shot the daemon ran for a message the
+/// owner wrote on Slack, or an active top-level one-shot for an owner-submitted
+/// Desktop chat turn (`desktop:<op>`, ADR-0047).
 pub fn owner_triggered_chief(
     storage: &Storage,
     session: &SessionRecord,
@@ -107,6 +228,13 @@ pub fn owner_triggered_chief(
     }
     if session.kind != SessionKind::OneShot || session.stack.len() != 1 {
         return Ok(false);
+    }
+    if session
+        .chain
+        .as_deref()
+        .is_some_and(|chain| chain.starts_with(DESKTOP_CHAIN))
+    {
+        return desktop_turn_active(storage, session);
     }
     let Some((channel, root)) = session
         .chain
@@ -208,6 +336,14 @@ pub fn actor(storage: &Storage, caller: &Caller, action: &str, does: &str) -> Ca
         return Err(refused());
     };
     if session.agent.as_deref() == Some(INTERLOCUTOR) {
+        if let Some(chain) = session.chain.as_deref() {
+            if chain.starts_with(DESKTOP_ADVICE_CHAIN) {
+                return Err(refused());
+            }
+            if chain.starts_with(DESKTOP_CHAIN) && !desktop_turn_active(storage, &session)? {
+                return Err(refused());
+            }
+        }
         return Ok(Actor::Exchange(session.id));
     }
     if let Some(agent) = session.agent.filter(|agent| storage.is_specialist(agent)) {

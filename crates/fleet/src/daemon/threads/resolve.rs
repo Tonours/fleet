@@ -75,7 +75,10 @@ impl Threads {
         let caller_role = || actor(&self.storage, caller, "thread resolve", "resolves a thread");
         let role = caller_role()?;
         let (mut thread, no_report, reason, discard) = self.resolve_target(params)?;
-        if discard && !matches!(role, Actor::Owner | Actor::Exchange(_)) {
+        if discard
+            && (!matches!(role, Actor::Owner | Actor::Exchange(_))
+                || super::super::exchange::is_desktop_chief(&self.storage, caller)?)
+        {
             return Err(CallError::Refused(DISCARD_OWNER_ONLY.into()));
         }
         super::super::routing::check_resolve_target(&self.storage, &role, &thread)?;

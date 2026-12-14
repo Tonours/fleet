@@ -152,6 +152,30 @@ impl Storage {
         })
     }
 
+    pub(crate) fn desktop_operation_session(
+        &self,
+        op: &str,
+    ) -> Result<Option<(String, Option<String>)>, StorageError> {
+        self.with("read desktop operation session", |c| {
+            query_one(
+                c,
+                "SELECT state, session FROM desktop_turns WHERE operation=?",
+                [op],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+        })
+    }
+
+    pub(crate) fn bind_turn_session(&self, op: &str, session: &str) -> Result<(), StorageError> {
+        self.with("bind desktop turn session", |c| {
+            c.execute(
+                "UPDATE desktop_turns SET session=? WHERE operation=? AND state='pending' AND session IS NULL",
+                params![session, op],
+            )?;
+            Ok(())
+        })
+    }
+
     pub(crate) fn end_turn(
         &self,
         op: &str,

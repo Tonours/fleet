@@ -250,6 +250,9 @@ async fn read_board(
             return Err(Failure::Incompatible);
         }
         if method == "desktop-snapshot" {
+            let chief_actions = dialogue
+                && result["desktop"]["chiefActions"].as_bool().unwrap_or(false);
+            result["desktop"]["chiefActions"] = json!(chief_actions);
             result["desktop"]["agentDialogue"] = json!(agent_dialogue);
             result["desktop"]["agentSend"] = json!(agent_send);
             result["desktop"]["advice"] = json!(advice);

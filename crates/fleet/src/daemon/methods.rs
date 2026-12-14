@@ -481,6 +481,11 @@ pub(super) fn socket_methods(deps: MethodDeps<'_>) -> Methods {
         let storage = Rc::clone(&storage);
         let core = Rc::clone(&core);
         let on_fatal = Rc::clone(&options.on_fatal);
+        let exchange_dir = options
+            .data_dir
+            .join("exchange")
+            .to_string_lossy()
+            .into_owned();
         let agent = config
             .agents
             .iter()
@@ -493,6 +498,7 @@ pub(super) fn socket_methods(deps: MethodDeps<'_>) -> Methods {
                     Rc::clone(&storage),
                     Rc::clone(&core),
                     agent.as_ref(),
+                    &exchange_dir,
                     Rc::clone(&on_fatal),
                     name,
                     params,
@@ -520,6 +526,11 @@ pub(super) fn socket_methods(deps: MethodDeps<'_>) -> Methods {
     }
     {
         let deps = Rc::clone(&board_deps);
+        let chief_actions = config
+            .agents
+            .iter()
+            .find(|a| a.name == super::exchange::INTERLOCUTOR)
+            .is_some_and(|a| super::conversation::desktop_chief_harness(a).is_ok());
         methods.insert(
             "desktop-snapshot".into(),
             async_method(Access::Any, move |params, ctx| {
@@ -531,7 +542,11 @@ pub(super) fn socket_methods(deps: MethodDeps<'_>) -> Methods {
                         "desktop-snapshot",
                     )?;
                     let window = super::desktop::window(params.as_ref(), true)?;
-                    super::board::snapshot_with_window(&deps, Some(window)).await
+                    let mut snap = super::board::snapshot_with_window(&deps, Some(window)).await?;
+                    if let Some(desktop) = snap.get_mut("desktop").and_then(Value::as_object_mut) {
+                        desktop.insert("chiefActions".into(), json!(chief_actions));
+                    }
+                    Ok(snap)
                 }
             }),
         );

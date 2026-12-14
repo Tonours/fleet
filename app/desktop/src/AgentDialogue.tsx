@@ -1,3 +1,5 @@
+import { usePoll } from './pollClock';
+import { localStore } from './localKeys';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ArrowLeft, Send, PanelLeft, Clock3 } from 'lucide-react';
 import { Button, firstClick } from '#components/ui/button';
@@ -174,12 +176,13 @@ export function AgentDialogue({ scope, contact, active, offsets, agents, back, w
 
   // Snapshot ticks must not cancel a slow multi-page read over SSH.
   const reading = useRef(false);
-  const snapshot = useRef(board.desktop);
+  const poll = usePoll();
+  const snapshot = useRef(poll);
   useEffect(() => {
-    if (snapshot.current === board.desktop) return;
-    snapshot.current = board.desktop;
+    if (snapshot.current === poll) return;
+    snapshot.current = poll;
     if (!reading.current && active && !disabled && !busy) retry((n) => n + 1);
-  }, [board.desktop]);
+  }, [poll]);
   useEffect(() => {
     if (!active || disabled || busy) return;
     reading.current = true;
@@ -274,7 +277,7 @@ export function AgentDialogue({ scope, contact, active, offsets, agents, back, w
     });
   }
   function forget(operation: string) {
-    if (pendingOperation(receipt) === operation) localStorage.removeItem(receipt);
+    if (pendingOperation(receipt) === operation) localStore.removeItem(receipt);
     remember(null);
     markMissing(false);
   }
@@ -282,8 +285,8 @@ export function AgentDialogue({ scope, contact, active, offsets, agents, back, w
   function edit(value: string) {
     change(value);
     try {
-      if (value) localStorage.setItem(draft, value);
-      else localStorage.removeItem(draft);
+      if (value) localStore.setItem(draft, value);
+      else localStore.removeItem(draft);
       markUnsaved(false);
     } catch {
       markUnsaved(true);
@@ -315,7 +318,7 @@ export function AgentDialogue({ scope, contact, active, offsets, agents, back, w
           warn('Ce brouillon a changé sur ce poste. Rouvre le fil avant de poursuivre.');
           return;
         }
-        localStorage.setItem(receipt, pending ? 'retry:' + operation : operation);
+        localStore.setItem(receipt, pending ? 'retry:' + operation : operation);
       } catch {
         warn('Reçu impossible à conserver. Rien envoyé.');
         return;

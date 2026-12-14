@@ -1,5 +1,6 @@
+import { usePoll } from './pollClock';
 import { PersonalDetail } from './PersonalDetail';
-import { Fragment, useLayoutEffect, useState, type ReactNode } from 'react';
+import { Fragment, useMemo, useLayoutEffect, useState, type ReactNode } from 'react';
 import { CopyButton } from '#components/copy-button';
 import { Disclosure } from '#components/disclosure';
 import { StatusLabel, type BadgeTone } from '#components/status-label';
@@ -13,7 +14,6 @@ import { Requests } from './ExistingRequests';
 import { identity } from './requests';
 import {
   label,
-  missionOf,
   pullKey,
   type Discuss,
   type Member,
@@ -39,9 +39,8 @@ function State({ value, children }: { value: string; children?: ReactNode }) {
 }
 
 type Contact = { writeAgent?: import('./AgentDialogue').WriteAgent };
-type Row = Contact & { board: Reading; mission: Mission; member: Member; last: boolean; discuss: Discuss };
-function Agent({ board, mission, member, last, discuss, writeAgent }: Row) {
-  const thread = board.threads.items.find((t) => t.id === member.id);
+type Row = Contact & { thread?: Reading['threads']['items'][number]; board: Reading; mission: Mission; member: Member; last: boolean; discuss: Discuss };
+function Agent({ thread, board, mission, member, last, discuss, writeAgent }: Row) {
   const estimate = thread?.progress?.estimate;
   return (
     <Disclosure
@@ -116,6 +115,20 @@ export function Fleet({
   archive,
 }: Contact & { archive?: ReactNode; board: Reading; discuss: Discuss }) {
   const { agents, missions, others, moreLive } = board.desktop;
+  const threads = useMemo(() => new Map(board.threads.items.map((t) => [t.id, t])), [board.threads.items]);
+  const assignments = useMemo(() => {
+    const names = new Map<string, Mission>();
+    for (const mission of missions) {
+      for (const member of mission.members) {
+        if (!member.pane) continue;
+        for (const project of [member.project, null]) {
+          const key = JSON.stringify([member.pane.agent, project]);
+          if (!names.has(key)) names.set(key, mission);
+        }
+      }
+    }
+    return names;
+  }, [missions]);
   return (
     <>
       <h1 data-anchor>Flotte</h1>
@@ -143,6 +156,7 @@ export function Fleet({
             <Agent
               key={member.id}
               board={board}
+              thread={threads.get(member.id)}
               mission={m}
               member={member}
               last={i === m.members.length - 1}
@@ -189,7 +203,7 @@ export function Fleet({
                 <State value={a.state} />
               </span>
               <span className={sentence}>
-                {[a.project, missionOf(missions, a)?.name ?? 'Sans mission'].filter(Boolean).join(' · ')}
+                {[a.project, assignments.get(JSON.stringify([a.name, a.project || null]))?.name ?? 'Sans mission'].filter(Boolean).join(' · ')}
               </span>
             </>
           }
@@ -217,12 +231,13 @@ const actions: Record<string, string> = {
 };
 
 /** Moved in the last hour, or at an unknown date. */
-export function isRecent(pr: { updatedAt: string | null }, board: Reading) {
-  const age = Date.parse(board.at) - Date.parse(pr.updatedAt ?? '');
+export function isRecent(pr: { updatedAt: string | null }, at: string) {
+  const age = Date.parse(at) - Date.parse(pr.updatedAt ?? '');
   return !Number.isFinite(age) || age <= 3600000;
 }
 
 type PersonalProps = Scope & {
+  visible: boolean;
   active: boolean;
   /** Show only what moved in the last hour. */
   recent: boolean;
@@ -231,21 +246,22 @@ type PersonalProps = Scope & {
   /** Open the request of a pull request, whatever GitHub says. */
   consult?: ReviewResult;
 };
-export function Personal({ active, recent, setRecent, inspect, consult, ...scope }: PersonalProps) {
+export function Personal({ active, visible, recent, setRecent, inspect, consult, ...scope }: PersonalProps) {
   const { board } = scope;
   const { prs } = board;
   const [picked, pick] = useState('');
-  const groups = (prs?.groups ?? []).map((group) => ({
+  const { at } = usePoll(visible && recent);
+  const groups = useMemo(() => (prs?.groups ?? []).map((group) => ({
     ...group,
-    items: group.items.filter((pr) => !recent || isRecent(pr, board)),
-  }));
+    items: group.items.filter((pr) => !recent || isRecent(pr, at)),
+  })), [prs, recent, at]);
   // A row hidden by the filter leads nowhere: its request has to stay in the other list.
-  const rows = groups.flatMap((group) => group.items);
+  const rows = useMemo(() => groups.flatMap((group) => group.items), [groups]);
   const [last, remember] = useState<(typeof rows)[number]>();
   const chosen = rows.find((row) => identity(row) === picked);
   // An incomplete poll cannot establish that the selected PR has left the list.
   const missing = !prs || (prs.read < prs.total && !chosen && last && identity(last) === picked &&
-    (!recent || isRecent(last, board)));
+    (!recent || isRecent(last, at)));
   const selected = missing ? last : chosen ?? rows[0];
   const selection = selected && identity(selected);
   useLayoutEffect(() => {

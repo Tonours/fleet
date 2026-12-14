@@ -1,3 +1,4 @@
+import { keySelection, localStore } from './localKeys';
 import { Fragment, useLayoutEffect, useRef, useState } from 'react';
 import { Disclosure } from '#components/disclosure';
 import { StatusLabel, type BadgeTone } from '#components/status-label';
@@ -41,12 +42,14 @@ const by = {
 };
 type Pair = [string, string];
 type Editor = { editId?: string; slot: string; action: 'record' | 'correct'; check: Check; request: string };
+const corrections = keySelection((names, prefix) =>
+  names.filter((key) => key.startsWith(prefix) && key.endsWith(':correct:draft')),
+);
 // These drafts belong to another commit. They can be read but never
 // become the current correction or take part in an operation retry.
 function previousCorrections(prefix: string, current: string) {
   try {
-    return Object.keys(localStorage).flatMap((key) => {
-      if (!key.startsWith(prefix)) return [];
+    return corrections(prefix).flatMap((key) => {
       const head = /^([a-f0-9]{40}):correct:draft$/i.exec(key.slice(prefix.length))?.[1];
       if (!head || head === current) return [];
       const old = read<Editor>(key);
@@ -206,7 +209,7 @@ export function ResultDialog({
     next = { ...next, editId: operationId() };
     edit(next);
     try {
-      localStorage.setItem(draft(v!.head, next.slot), JSON.stringify(next));
+      localStore.setItem(draft(v!.head, next.slot), JSON.stringify(next));
       warn(false);
     } catch {
       warn(true);

@@ -130,6 +130,10 @@ export function momentLabel(value: string): string {
   return `${dateLabel(value).slice(0, 16)} · ${timeZone} (${gap})`;
 }
 
+// Index by the live local weekday, even if the system timezone changes.
+const weekday = new Intl.DateTimeFormat('fr-FR', { weekday: 'long', timeZone: 'UTC' });
+const weekdays = Array.from({ length: 7 }, (_, day) => weekday.format(Date.UTC(2023, 0, 1 + day)));
+
 /** The heading of one day in a list. */
 export function dayLabel(value: string, reference: string): string {
   const date = new Date(value);
@@ -138,5 +142,5 @@ export function dayLabel(value: string, reference: string): string {
   const before = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 1);
   if (date.toDateString() === today.toDateString()) return 'Aujourd’hui';
   if (date.toDateString() === before.toDateString()) return 'Hier';
-  return `${date.toLocaleDateString('fr-FR', { weekday: 'long' })} ${dateLabel(value, reference).slice(0, 10)}`;
+  return `${weekdays[date.getDay()]} ${dateLabel(value, reference).slice(0, 10)}`;
 }

@@ -306,3 +306,11 @@ fn fast_paths_match_box_drawing_and_printable_ascii_widths() {
         assert_eq!(columns(ch), 1, "U+{point:04X}");
     }
 }
+
+#[test]
+fn unchanged_frames_emit_no_synchronized_update() {
+    let mut backend = FleetBackend::new(ColorMode::None, Size::new(10, 2));
+    assert!(backend.take().is_empty());
+    assert!(!cells(&mut backend, &[(0, 0, Cell::new("x"))]).is_empty());
+    assert!(backend.take().is_empty());
+}

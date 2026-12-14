@@ -335,3 +335,43 @@ test('a poll preserves user scrolling queued during anchor measurement', { tag: 
   const shift = Math.round((await main.evaluate(el => el.getBoundingClientRect().top)) - topBefore);
   expect(await main.evaluate(el => el.scrollTop)).toBe(510 + shift);
 });
+
+test('hidden windows pause polling and resume once on return', { tag: '@flow' }, async ({ page }) => {
+  await page.clock.install();
+  let reads = 0;
+  await open(page, () => ({ ...fixture, at: new Date(1700000000000 + ++reads * 60000).toISOString() }));
+  const time = page.locator('[data-part=status] time');
+  await expect(time).toHaveAttribute('datetime', new Date(1700000060000).toISOString());
+  const hidden = (value: boolean) => page.evaluate((value) => {
+    Object.defineProperty(document, 'hidden', { value, configurable: true });
+    document.dispatchEvent(new Event('visibilitychange'));
+  }, value);
+  await hidden(true);
+  await page.clock.fastForward(30000);
+  expect(reads).toBe(1);
+  await hidden(false);
+  await expect(time).toHaveAttribute('datetime', new Date(1700000120000).toISOString());
+  expect(reads).toBe(2);
+});
+
+test('manual retry joins a pending automatic retry and resets its delay', { tag: '@flow' }, async ({ page }) => {
+  await page.clock.install({ time: new Date('2026-01-01T10:00:00Z') });
+  await page.clock.pauseAt(new Date('2026-01-01T10:01:00Z'));
+  let finish!: (failure: Failure) => void;
+  const pending = new Promise<Failure>(resolve => { finish = resolve; });
+  let calls = 0;
+  await open(page, () => ++calls === 2 ? pending : calls === 1 ? 'offline' : fixture);
+  const retry = page.getByRole('button', { name: 'Réessayer' });
+  await expect(retry).toBeEnabled();
+  await page.clock.fastForward(10000);
+  await expect.poll(() => calls).toBe(2);
+  await retry.click();
+  await expect(retry).toBeDisabled({ timeout: 1500 });
+  finish('offline');
+  await expect(retry).toBeEnabled();
+  await page.clock.fastForward(9999);
+  expect(calls).toBe(2);
+  await page.clock.fastForward(1);
+  await expect(page.getByRole('status')).toHaveText('Lecture seule', { timeout: 1500 });
+  expect(calls).toBe(3);
+});

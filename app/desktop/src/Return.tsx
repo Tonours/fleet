@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
+import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { flushSync } from 'react-dom';
 import { Disclosure } from '#components/disclosure';
 import { StatusLabel } from '#components/status-label';
@@ -128,6 +128,7 @@ export function useReturn(
         if (space === 'feed') leaving.current = null;
       });
   }
+  const onRead = useEffectEvent(() => acknowledge());
   useEffect(() => {
     const el = main.current;
     // Reading the column acknowledges. A shortcut, a zoom or a dialog above it does not.
@@ -139,11 +140,11 @@ export function useReturn(
       if (!reading(e) || e.isComposing) return;
       if (e.target instanceof Element && e.target.closest('input,textarea,select')) {
         if (e.target.matches('input[type=radio],input[type=checkbox]') && ['j', 'k'].includes(e.key.toLowerCase()))
-          acknowledge();
+          onRead();
         return;
       }
       if (['j', 'k', 'PageDown', 'PageUp', 'ArrowDown', 'ArrowUp', 'End', 'Home'].includes(e.key))
-        acknowledge();
+        onRead();
     }
     function click(e: Event) {
       // The scroller also covers the empty margins beside the column.
@@ -157,10 +158,10 @@ export function useReturn(
           '[data-part=recaps],[data-part=return-error],[data-part=requests],[data-action=read]',
         )
       )
-        acknowledge();
+        onRead();
     }
     function scroll(e: Event) {
-      if (reading(e)) acknowledge();
+      if (reading(e)) onRead();
     }
     if (!enabled) return;
     el?.addEventListener('click', click, true);
@@ -173,7 +174,7 @@ export function useReturn(
       el?.removeEventListener('touchmove', scroll);
       document.removeEventListener('keydown', key);
     };
-  });
+  }, [enabled, main]);
 
   const read = !!preview?.read;
   const summary =

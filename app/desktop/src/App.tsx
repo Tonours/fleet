@@ -1,3 +1,5 @@
+import { PollClock, usePoll } from './pollClock';
+import type { Reading } from './desktop';
 import { RefreshCw } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { StatusLabel } from '#components/status-label';
@@ -106,14 +108,19 @@ function Board({ board, disconnected }: { board: Snapshot; disconnected: boolean
 
 const names: Record<Target, string> = { local: 'Ce poste', 'macbook-work': 'macbook-work' };
 
+function ReadingTime({ failed }: { failed: boolean }) {
+  const { at } = usePoll();
+  return <time dateTime={at}>{failed ? 'Dernière lecture' : 'Relevé'} · {dateLabel(at)}</time>;
+}
+
 export default function App() {
-  const { board, target, setTarget, loading, error, retry, feed, context, generation, stop, denyPrivate } =
+  const { clock, board, target, setTarget, loading, error, retry, feed, context, generation, stop, denyPrivate } =
     useSnapshot();
   const [space, announce] = useState<string>();
   // Rebuilding the feed for a cursor reset must not throw away quota drafts.
   const drafts = useMemo(() => new Map<string, Draft>(), [target, board?.desktop?.feed.cursor.epoch]);
   return (
-    <>
+    <PollClock value={clock}>
       <header className="@container flex min-[70rem]:min-h-[3.875rem] flex-wrap items-center gap-x-2 border-b border-border px-[clamp(0.625rem,2.5vw,1.375rem)]">
         <div className="mr-auto flex shrink-0 items-center gap-2 text-sm font-semibold tracking-tight @min-[67rem]:text-[1.1875rem] @min-[67rem]:tracking-[-0.035em]">
           <img src={logo} alt="" width="20" height="20" className="rounded-md @min-[67rem]:size-[1.625rem]" />
@@ -164,9 +171,7 @@ export default function App() {
         {board && error && <span>Nouvel essai automatique</span>}
         {board && !board.desktop && <span>Aperçu limité</span>}
         {board && (
-          <time
-            dateTime={board.at}
-          >{`${error ? 'Dernière lecture' : 'Relevé'} · ${dateLabel(board.at)}`}</time>
+          <ReadingTime failed={!!error} />
         )}
       </div>
       <main
@@ -179,7 +184,7 @@ export default function App() {
           <Workspace
             drafts={drafts}
             key={target + board.desktop.feed.cursor.epoch + generation}
-            board={{ ...board, desktop: board.desktop }}
+            board={board as Reading}
             target={target}
             disabled={!!error}
             main={feed}
@@ -208,6 +213,6 @@ export default function App() {
           </section>
         )}
       </main>
-    </>
+    </PollClock>
   );
 }

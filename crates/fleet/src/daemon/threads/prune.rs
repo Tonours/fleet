@@ -332,9 +332,10 @@ impl Threads {
         let mut reports = BTreeMap::new();
         let deadline = tokio::time::Instant::now() + Duration::from_secs(ASSESS_SECONDS);
         let started = Instant::now();
+        const PRUNE_CONCURRENCY: usize = 4;
+        let mut to_assess = Vec::new();
         for row in &rows {
             let at = row.resolved_at.as_deref().and_then(parse_ms);
-            let mut saved = None;
             let reason = if at.is_none_or(|at| at > now) {
                 Some("unknown resolved_at".to_string())
             } else if at.is_some_and(|at| at >= cutoff) {
@@ -353,13 +354,56 @@ impl Threads {
             } else if self.halted() {
                 Some("daemon is stopping".into())
             } else {
-                holds.push(self.hold(&row.id));
-                let assessment = tokio::time::timeout_at(deadline, self.saved_work(row)).await;
-                match assessment {
+                None
+            };
+            if let Some(reason) = reason {
+                reports.insert(row.id.clone(), json!({"id":row.id,"project":row.project,"slug":row.slug,"resolution":row.resolution,"ageMs":at.map(|at| now-at),"recordedSavedWork":row.kept,"savedWork":Value::Null,"reason":reason}));
+            } else {
+                to_assess.push((row, at));
+            }
+        }
+        for chunk in to_assess.chunks(PRUNE_CONCURRENCY) {
+            let mut active = Vec::new();
+            for &(row, at) in chunk {
+                let reason = if self.inflight.borrow().contains(&row.id) {
+                    Some("thread operation is in progress".to_string())
+                } else if self
+                    .jobs
+                    .borrow()
+                    .as_ref()
+                    .is_some_and(|jobs| !jobs.listed(&row.id).is_empty())
+                {
+                    Some("thread job is running or queued".into())
+                } else if tokio::time::Instant::now() >= deadline {
+                    Some("not assessed: time budget exhausted".into())
+                } else if self.halted() {
+                    Some("daemon is stopping".into())
+                } else {
+                    None
+                };
+                if let Some(reason) = reason {
+                    reports.insert(row.id.clone(), json!({"id":row.id,"project":row.project,"slug":row.slug,"resolution":row.resolution,"ageMs":at.map(|at| now-at),"recordedSavedWork":row.kept,"savedWork":Value::Null,"reason":reason}));
+                } else {
+                    holds.push(self.hold(&row.id));
+                    active.push((row, at));
+                }
+            }
+            if active.is_empty() {
+                continue;
+            }
+            let assessments = futures_util::future::join_all(
+                active
+                    .iter()
+                    .map(|&(row, _)| tokio::time::timeout_at(deadline, self.saved_work(row))),
+            )
+            .await;
+            for ((row, at), assessment) in active.into_iter().zip(assessments) {
+                let mut saved = None;
+                let reason = match assessment {
                     Ok(Ok(reason)) => {
                         saved = reason;
                         if saved.is_some() && !force {
-                            Some("saved work; use --force to forget metadata".into())
+                            Some("saved work; use --force to forget metadata".to_string())
                         } else {
                             None
                         }
@@ -373,34 +417,57 @@ impl Threads {
                         }
                     }
                     Err(_) => Some("not assessed: time budget exhausted".into()),
+                };
+                if reason.is_none() {
+                    allowed.insert(row.id.clone());
                 }
-            };
-            if reason.is_none() {
-                allowed.insert(row.id.clone());
+                reports.insert(row.id.clone(), json!({"id":row.id,"project":row.project,"slug":row.slug,"resolution":row.resolution,"ageMs":at.map(|at| now-at),"recordedSavedWork":row.kept,"savedWork":saved,"reason":reason}));
             }
-            reports.insert(row.id.clone(), json!({"id":row.id,"project":row.project,"slug":row.slug,"resolution":row.resolution,"ageMs":at.map(|at| now-at),"recordedSavedWork":row.kept,"savedWork":saved,"reason":reason}));
         }
         // Recheck filesystem evidence after the batch's asynchronous reads; editors remain outside Fleet's lock.
-        for row in rows
+        let to_recheck: Vec<&ThreadRecord> = rows
             .iter()
             .filter(|row| allowed.contains(&row.id))
-            .collect::<Vec<_>>()
-        {
-            let reason = if self.halted() {
-                Some("daemon is stopping".to_string())
-            } else if self
-                .jobs
-                .borrow()
-                .as_ref()
-                .is_some_and(|jobs| !jobs.listed(&row.id).is_empty())
-            {
-                Some("thread job is running or queued".into())
-            } else {
-                match tokio::time::timeout_at(deadline, self.saved_work(row)).await {
+            .collect();
+        for chunk in to_recheck.chunks(PRUNE_CONCURRENCY) {
+            let mut active = Vec::new();
+            for &row in chunk {
+                let reason = if self.halted() {
+                    Some("daemon is stopping".to_string())
+                } else if self
+                    .jobs
+                    .borrow()
+                    .as_ref()
+                    .is_some_and(|jobs| !jobs.listed(&row.id).is_empty())
+                {
+                    Some("thread job is running or queued".into())
+                } else if tokio::time::Instant::now() >= deadline {
+                    Some("not assessed: time budget exhausted".into())
+                } else {
+                    None
+                };
+                if let Some(reason) = reason {
+                    allowed.remove(&row.id);
+                    reports.get_mut(&row.id).unwrap()["reason"] = json!(reason);
+                } else {
+                    active.push(row);
+                }
+            }
+            if active.is_empty() {
+                continue;
+            }
+            let rechecks = futures_util::future::join_all(
+                active
+                    .iter()
+                    .map(|&row| tokio::time::timeout_at(deadline, self.saved_work(row))),
+            )
+            .await;
+            for (row, recheck) in active.into_iter().zip(rechecks) {
+                let reason = match recheck {
                     Ok(Ok(saved)) => {
                         reports.get_mut(&row.id).unwrap()["savedWork"] = json!(saved);
                         if saved.is_some() && !force {
-                            Some("saved work changed during inspection".into())
+                            Some("saved work changed during inspection".to_string())
                         } else {
                             None
                         }
@@ -415,11 +482,11 @@ impl Threads {
                         }
                     }
                     Err(_) => Some("not assessed: time budget exhausted".into()),
+                };
+                if let Some(reason) = reason {
+                    allowed.remove(&row.id);
+                    reports.get_mut(&row.id).unwrap()["reason"] = json!(reason);
                 }
-            };
-            if let Some(reason) = reason {
-                allowed.remove(&row.id);
-                reports.get_mut(&row.id).unwrap()["reason"] = json!(reason);
             }
         }
         let commit = self

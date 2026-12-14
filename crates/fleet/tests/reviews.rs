@@ -1518,3 +1518,50 @@ fn records_no_review_for_a_pr_outside_the_configured_orgs() {
         );
     });
 }
+
+#[test]
+fn skips_pr_view_when_graphql_includes_additions_and_deletions() {
+    run(async {
+        let t = setup(&[]);
+        let mut routes = gh_routes(&[Pr::new(1, sha(1)), Pr::new(2, sha(2))]);
+        for (number, additions, deletions) in [(1, 7, 3), (2, 4000, 1001)] {
+            let gql = routes
+                .iter_mut()
+                .find(|route| {
+                    route["argv"][0] == "api"
+                        && route["argv"]
+                            .as_array()
+                            .is_some_and(|argv| argv.contains(&json!(format!("number={number}"))))
+                })
+                .expect("graphql route");
+            let mut stdout: Value =
+                serde_json::from_str(gql["stdout"].as_str().expect("stdout")).expect("json");
+            stdout["data"]["repository"]["pullRequest"]["additions"] = json!(additions);
+            stdout["data"]["repository"]["pullRequest"]["deletions"] = json!(deletions);
+            gql["stdout"] = json!(stdout.to_string());
+        }
+        // Remove the `pr view` routes so any fallback attempt would fail.
+        routes.retain(|route| route["argv"][0] != "pr" || route["argv"][1] != "view");
+        t.gh.set(&json!({ "routes": routes }));
+        t.reviews.poll().await;
+        t.reviews.stop().await;
+        let id1 = review_id("o/r", 1, &sha(1));
+        let id2 = review_id("o/r", 2, &sha(2));
+        let mut rows = t.rows();
+        rows.sort();
+        assert_eq!(
+            rows,
+            vec![
+                row(&id1, "waiting", None),
+                row(&id2, "skipped", Some("5001 changed lines, over 5000"))
+            ]
+        );
+        assert!(
+            !t.gh
+                .calls()
+                .iter()
+                .any(|call| call["argv"][0] == "pr" && call["argv"][1] == "view"),
+            "expected no `gh pr view` when GraphQL returned headRefOid/additions/deletions"
+        );
+    });
+}

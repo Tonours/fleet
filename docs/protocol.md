@@ -76,6 +76,23 @@ further checks based on the caller and the target of the request.
 | `owner-terminal` | A verified owner terminal. Every Fleet session is refused, including sessions with the daemon's owner delegation. |
 | `session` | A verified Fleet session. |
 
+## Mission activity
+
+When `desktop.missionActivity` is true, each mission member may include `work` and `success`.
+Both may be null. Older projections omit the flag. The last activity report supplies
+`phase`, `nextStep`, `correction`, `observed` and the complete list of `dependencies`.
+Each dependency includes `kind`, `target`, `reason` and `since`. The time is the start
+of the uninterrupted wait for that target and reason. A failed worker sets `failed`.
+Resolved workers and answered or withdrawn owner questions leave the dependency list.
+An owner target identifies the reporting thread's question. A session change invalidates
+the old activity. The mission's own `success` also covers workers outside the live window.
+
+The last successful result identifies its `source` (`ci` or `check`), `reference`,
+`revision` and `label`. Use `completed` when available. Otherwise identify `observed`
+as the first observation, which can be later than completion. Times are Unix
+milliseconds. A result on an earlier revision does not validate the current code.
+A progress note, an attempt or a correction does not establish a successful result.
+
 ## Decision data
 
 The Desktop decision index may add `priorityReason` (`deadline`, `blocked`, `escalated`) and
@@ -147,6 +164,7 @@ version. Parameters below are required unless marked optional. Use the
 | `metrics` | `any` | Optional duration string `since` (default `7d`) | Metrics for the time window | `internal` |
 | `mode` | `public` | None | `mode` running (`null` = base), `pending`, `modes`, `modeError`, `stale` (open sessions still to move onto the running mode), `moves` (per other mode, the open sessions a switch to it would move). The `board` snapshot carries the same object as `mode`. | `internal` |
 | `mode-set` | `owner-terminal` | `name`, optional boolean `force`, optional `from` (the mode the caller saw running, `null` for the base config; refused when another runs) | `mode`, `status`: `restarting`, `restart-pending` or `unchanged` | `internal` |
+| `work-report` | `session` | [Current phase, next step, dependencies and optional result](cli.md#fleet-activity---json-report) | Calling thread and observation time in milliseconds | `internal` |
 | `note` | `session` | `text` or `clear: true` | `thread`, `note`, and `at` for a saved note | `internal` |
 | `pause` | `owner` | None | `paused: true` | `internal` |
 | `project-add` | `any` | `slug`, `goal`, `threadHarness`, `instructions`, optional `dir` and `repos` | Added project and configuration status or a proposal | `internal` |

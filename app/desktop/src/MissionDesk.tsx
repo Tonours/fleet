@@ -1,0 +1,224 @@
+import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import {
+  ArrowDownWideNarrow,
+  CheckCircle2,
+  Clock3,
+  CodeXml,
+  CornerDownRight,
+  FlaskConical,
+  History,
+  MessageCircle,
+  PanelLeft,
+  ScanEye,
+  Wrench,
+} from 'lucide-react';
+import { dateLabel } from './board';
+import { Button } from '#components/ui/button';
+import { waitingFor, type activeMissions } from './activity';
+import type { Discuss } from './desktop';
+
+type Rows = ReturnType<typeof activeMissions>;
+const phases = {
+  code: { title: 'Code', icon: CodeXml },
+  tests: { title: 'Tests', icon: FlaskConical },
+  review: { title: 'Review', icon: ScanEye },
+};
+
+function Line({ row }: { row: Rows[number] }) {
+  const { active, mission, phases: current, correction, minutes, waiting } = row;
+  const dependency = active.flatMap((m) => m.work?.dependencies ?? [])[0];
+  return (
+    <span className="grid w-full min-w-0 grid-cols-[1fr_auto] items-center gap-x-3 gap-y-1">
+      <span className="col-start-1 text-xs text-muted-foreground">{active[0].project}</span>
+      <strong className="col-start-1 text-base/5">{mission.name}</strong>
+      <span className="col-start-2 row-start-2 tabular-nums">
+        {minutes == null ? (
+          'Heure inconnue'
+        ) : (
+          <>
+            {row.success?.completed == null && (
+              <span className="text-xs text-muted-foreground">Observé · </span>
+            )}
+            <strong className="text-lg">{minutes}</strong> min
+          </>
+        )}
+      </span>
+      <span className="col-span-2 flex flex-wrap gap-x-4 text-muted-foreground">
+        {current.map((key) => {
+          const { title, icon: Icon } = phases[key];
+          return (
+            <span key={key} className="flex items-center gap-1">
+              <Icon className="size-4" />
+              {title}
+            </span>
+          );
+        })}
+        {waiting && (
+          <span className="flex items-center gap-1">
+            <Clock3 className="size-4" />
+            {dependency ? waitingFor(mission, dependency) : 'En attente'}
+          </span>
+        )}
+        {!waiting && !current.length && 'Étape inconnue'}
+      </span>
+      {correction && (
+        <span className="col-span-2 flex items-center gap-1">
+          <Wrench className="size-4 shrink-0" />
+          En correction · {correction}
+        </span>
+      )}
+    </span>
+  );
+}
+
+export function MissionDesk({
+  rows,
+  discuss,
+  summary,
+  at,
+}: {
+  rows: Rows;
+  discuss: Discuss;
+  summary?: ReactNode;
+  at: string;
+}) {
+  const [picked, pick] = useState<string>();
+  const [hidden, hide] = useState(false);
+  const selected = rows.find((row) => row.mission.id === picked) ?? rows[0];
+  const list = useRef<HTMLElement>(null);
+  const position = useRef(0);
+  const visible = !!selected && !hidden;
+  useLayoutEffect(() => {
+    if (visible && list.current) list.current.scrollTop = position.current;
+  }, [visible]);
+  useLayoutEffect(() => {
+    if (selected) pick(selected.mission.id);
+  }, [selected?.mission.id]);
+  if (!selected) return null;
+  const { mission, active, success, lastSuccess, minutes } = selected;
+  const steps = [...new Set(active.map((m) => m.work?.nextStep).filter(Boolean))];
+  return (
+    <section
+      data-anchor
+      data-part="priority"
+      data-interactive="true"
+      className="decision-desk border-b border-border min-[64rem]:flex"
+    >
+      <section
+        ref={list}
+        onScroll={(event) => {
+          position.current = event.currentTarget.scrollTop;
+        }}
+        hidden={hidden}
+        aria-label="Missions en cours"
+        className="max-h-[42dvh] shrink-0 overflow-y-auto border-border bg-surface-subtle min-[64rem]:max-h-[calc(100dvh-6.5rem)] px-5 py-7 min-[64rem]:w-[clamp(23rem,39vw,48rem)] min-[64rem]:border-r"
+      >
+        <h1 className="mx-3 text-2xl">
+          Missions en cours <span className="font-normal text-muted-foreground">{rows.length}</span>
+        </h1>
+        <p className="mx-3 flex items-center gap-2">
+          <CheckCircle2 className="size-4" />
+          Aucune décision en attente · {dateLabel(at, at)}
+        </p>
+        <p className="mx-3 mt-7 mb-3 flex items-center gap-2">
+          <ArrowDownWideNarrow className="size-4" />
+          Dernier succès · plus ancien en premier
+        </p>
+        {rows.map((row, i) => (
+          <div key={row.mission.id}>
+            {row.waiting && !rows[i - 1]?.waiting && <h2 className="mx-3">En attente</h2>}
+            <Button
+              data-item
+              variant="ghost"
+              aria-current={row === selected ? 'true' : undefined}
+              className="w-full justify-start px-3 py-3 text-left font-normal text-wrap wrap-anywhere text-foreground aria-[current=true]:bg-surface-strong"
+              onClick={() => pick(row.mission.id)}
+            >
+              <Line row={row} />
+            </Button>
+          </div>
+        ))}
+      </section>
+      <article className="mx-auto min-w-0 flex-1 px-[clamp(1rem,3.8vw,5rem)] py-6 wrap-anywhere">
+        <div className="flex items-center gap-3 text-muted-foreground">
+          <Button
+            size="icon"
+            variant="ghost"
+            aria-expanded={!hidden}
+            aria-label={hidden ? 'Afficher la liste' : 'Masquer la liste'}
+            onClick={() => hide(!hidden)}
+          >
+            <PanelLeft className="size-4" />
+          </Button>
+          {active[0].project} · {mission.name}
+        </div>
+        <p className="mt-9 flex items-center gap-2">
+          <History className="size-4" />
+          {success
+            ? (success.completed == null ? 'Succès observé' : 'Dernier succès') +
+              ' il y a ' +
+              minutes +
+              ' min'
+            : 'Aucun succès daté'}
+          {lastSuccess && (
+            <time dateTime={new Date(lastSuccess).toISOString()}>· {dateLabel(lastSuccess, at)}</time>
+          )}
+        </p>
+        <h2 className="mt-3 text-3xl font-semibold tracking-tight text-foreground">
+          {success?.label ?? mission.fact}
+        </h2>
+        {success && (
+          <p>
+            {success.source === 'ci' ? 'CI' : 'Vérification de l’agent'} · {success.reference} ·{' '}
+            {success.revision}
+          </p>
+        )}
+        <h3 className="mt-8 flex items-center gap-2">
+          <CornerDownRight className="size-4" />
+          Prochaine étape
+        </h3>
+        {steps.length ? (
+          steps.map((step) => (
+            <p className="ml-6" key={step}>
+              {step}
+            </p>
+          ))
+        ) : (
+          <p className="ml-6">Non renseignée</p>
+        )}
+        <Button className="mt-4" variant="default" onClick={() => discuss(mission.id, mission.name)}>
+          <MessageCircle className="size-4" />
+          En parler avec Fleet
+        </Button>
+        <h3 className="mt-8 border-t border-border pt-5">
+          {active.length} agent{active.length > 1 ? 's' : ''} sur cette mission
+        </h3>
+        {active.map((m) => {
+          const phase = m.work?.phase;
+          const Icon = !phase
+            ? MessageCircle
+            : phase === 'waiting'
+              ? Clock3
+              : (phases[phase]?.icon ?? MessageCircle);
+          return (
+            <div key={m.id} className="mt-4 flex items-start gap-3">
+              <span className="grid size-9 shrink-0 place-items-center rounded-full bg-surface-strong">
+                <Icon className="size-4" />
+              </span>
+              <div>
+                <strong>{m.pane?.agent || m.slug}</strong>
+                <p>{m.note || m.fact}</p>
+                {m.work?.dependencies.map((dep) => (
+                  <p key={dep.kind + ':' + dep.target}>
+                    {waitingFor(mission, dep)} · {dep.reason} · {dateLabel(dep.since, at)}
+                  </p>
+                ))}
+              </div>
+            </div>
+          );
+        })}
+        <div className="mt-8">{summary}</div>
+      </article>
+    </section>
+  );
+}

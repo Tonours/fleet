@@ -110,7 +110,7 @@ export function Workspace(props: Props) {
   // A general conversation reached through the palette checks no pending message by itself.
   const [deferred, defer] = useState(false);
   const { summary, archive } = useReturn(props, space, main);
-  const inMission = d.decisions && board.needsYou.questions.items.length > 0;
+  const inMission = d.missionActivity || (d.decisions && board.needsYou.questions.items.length > 0);
   const nav = document.getElementById('spaces');
   const link = subject?.thread ? d.feed.links[subject.thread] : undefined;
   const root = link?.root ?? subject?.root;

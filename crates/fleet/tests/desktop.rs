@@ -175,12 +175,30 @@ fn r03_the_socket_and_herdr_read_the_same_decisions_and_work() {
             .unwrap();
         raw.execute("UPDATE threads SET parent='t20' WHERE id='t25'", [])
             .unwrap();
+        raw.execute_batch(
+            "UPDATE threads SET parent='t20' WHERE id='t26';
+            INSERT INTO work_results VALUES ('t26','check','tests','rev','Tests',1,1);",
+        )
+        .unwrap();
         raw.execute("UPDATE threads SET state='resolved' WHERE id='t20'", [])
             .unwrap();
         raw.execute("INSERT INTO tickets (id,identifier,team,team_id,project,title,url,state,seen_updated_at,thread,created_at,updated_at) VALUES ('T','T-42','ABC','abc','p0','Read','url','started','2026','t10','2026','2026')", []).unwrap();
         for id in ["t10", "t15", "t25"] {
             raw.execute("INSERT INTO journal (at,kind,thread,subject,text) VALUES ('2026-12-12','wake',?1,'w','test')",[id]).unwrap();
         }
+        store
+            .observe_ci_results(
+                "t10",
+                "one/app#7",
+                "rev",
+                fleet::storage::db::CiChecks::Running,
+                "2026-01-02T00:00:00Z",
+                &fleet::storage::db::CiResults {
+                    terminal: false,
+                    checks: vec![("Export".into(), None)],
+                },
+            )
+            .unwrap();
         drop(raw);
         store.close().unwrap();
         let daemon = start_daemon(setup.options()).await.unwrap();
@@ -245,6 +263,25 @@ fn r03_the_socket_and_herdr_read_the_same_decisions_and_work() {
                 .map(|m| m["id"].clone())
                 .collect::<Vec<_>>()
         );
+        let members = d["missions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .flat_map(|m| m["members"].as_array().unwrap());
+        for member in members {
+            if member["id"] == "t10" {
+                assert_eq!(member["success"]["label"], "Export");
+                assert_eq!(member["success"]["revision"], "rev");
+                assert!(member["success"]["completed"].is_null());
+            } else if member["id"] != "t26" {
+                assert!(member["success"].is_null());
+            }
+        }
+        let missions = d["missions"].as_array().unwrap();
+        let latest = |id: &str| &missions.iter().find(|m| m["id"] == id).unwrap()["success"];
+        assert!(latest("thread:t25").is_null());
+        assert_eq!(latest("thread:t26")["label"], "Tests");
+        assert_eq!(d["missionActivity"], true);
         assert_eq!(d["moreLive"], cli["moreLive"]);
         assert_eq!(d["agents"], cli["agents"]);
         assert_eq!(d["requestsMore"], cli["reviewDetails"]["requestsMore"]);

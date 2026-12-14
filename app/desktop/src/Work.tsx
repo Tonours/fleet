@@ -5,6 +5,7 @@ import { StatusLabel, type BadgeTone } from '#components/status-label';
 import { Button } from '#components/ui/button';
 import { Kbd } from '#components/ui/kbd';
 import { cn } from '#lib/utils';
+import { waitingFor } from './activity';
 import { dateLabel } from './board';
 import type { ReviewResult } from './proofs';
 import { Requests } from './ExistingRequests';
@@ -62,6 +63,15 @@ function Agent({ board, mission, member, last, discuss }: Row) {
         {member.project} · {label(member.state)} · {label(member.stage)}
         {member.wake && ' · ' + member.wake}
       </p>
+      {member.work && (
+        <>
+          {member.work.dependencies.map(dep => (
+            <p key={dep.kind + ':' + dep.target}>{waitingFor(mission, dep)} · {dep.reason} · {dateLabel(dep.since, board.at)}</p>
+          ))}
+          {member.work.correction && <p>En correction · {member.work.correction}</p>}
+          <p>Prochaine étape · {member.work.nextStep}</p>
+        </>
+      )}
       {member.activity?.at && (
         <p>
           {member.activity.tool} · {dateLabel(member.activity.at, board.at)}

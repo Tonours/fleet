@@ -72,7 +72,24 @@ export interface Watch {
   updatedAt: string | null;
   state: string;
 }
+export interface WorkResult {
+  source: 'ci' | 'check';
+  reference: string;
+  revision: string;
+  label: string;
+  completed: number | null;
+  observed: number;
+}
+export interface WorkActivity {
+  phase: 'code' | 'tests' | 'review' | 'waiting';
+  nextStep: string;
+  correction: string | null;
+  observed: number;
+  dependencies: { failed?: boolean; kind: 'agent' | 'owner' | 'internal' | 'external'; target: string; reason: string; since: number }[];
+}
 export interface Member {
+  work?: WorkActivity | null;
+  success?: WorkResult | null;
   id: string;
   slug: string;
   project: string;
@@ -87,6 +104,7 @@ export interface Member {
   pr: { number: number; state: string; url: string | null } | null;
 }
 export interface Mission {
+  success?: WorkResult | null;
   id: string;
   name: string;
   fact: string;
@@ -103,6 +121,7 @@ export interface Personal {
   forYou: boolean;
 }
 export interface Desktop {
+  missionActivity?: boolean;
   dialogue?: boolean;
   decisions?: boolean;
   planning?: boolean;

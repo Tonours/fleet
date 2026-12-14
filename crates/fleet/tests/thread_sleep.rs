@@ -68,6 +68,7 @@ fn gpr(change: impl FnOnce(&mut GhPr)) -> GhPr {
 
 fn check(status: Option<&str>, state: Option<&str>, conclusion: Option<&str>) -> GhCheck {
     GhCheck {
+        completed_at: None,
         status: status.map(str::to_string),
         state: state.map(str::to_string),
         conclusion: conclusion.map(str::to_string),
@@ -1437,4 +1438,49 @@ fn the_owner_cannot_put_a_working_asking_or_woken_thread_to_sleep() {
             assert_ne!(t.state(), ThreadState::Sleeping);
         }
     });
+}
+
+#[test]
+fn the_final_ci_read_retains_known_completion_and_distinguishes_first_observation() {
+    run(async {
+        let t = setup();
+        t.t1();
+        t.env
+            .storage
+            .observe_ci(
+                "t1",
+                "one/app#7",
+                &"0".repeat(40),
+                fleet::storage::db::CiChecks::Running,
+                "2026-01-01T00:00:00Z",
+            )
+            .unwrap();
+        let finished = "2026-01-01T04:05:06Z";
+        let checks = json!([
+            {"name":"Tests","conclusion":"SUCCESS","completedAt":finished},
+            {"context":"Legacy","state":"SUCCESS"},
+            {"name":"Skipped","conclusion":"SKIPPED"},
+            {"name":"Clock","conclusion":"SUCCESS","completedAt":"2099-01-01T00:00:00Z"},
+            {"name":"Invalid","conclusion":"SUCCESS","completedAt":"invalid"}
+        ]);
+        t.gh.set(&json!({"prs":[pr(&[("url",json!("https://github.com/one/app/pull/7")),("state",json!("MERGED")),("statusCheckRollup",checks)])]}));
+        t.pr_sweep().await;
+        let c = rusqlite::Connection::open(format!("{}/fleet.sqlite", t.env.dir)).unwrap();
+        let values = c
+            .prepare("SELECT label,completed FROM work_results WHERE thread='t1' ORDER BY label")
+            .unwrap()
+            .query_map([], |r| {
+                Ok((r.get::<_, String>(0)?, r.get::<_, Option<i64>>(1)?))
+            })
+            .unwrap()
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap();
+        assert_eq!(
+            values,
+            vec![
+                ("Legacy".into(), None),
+                ("Tests".into(), fleet::time::parse_ms(finished))
+            ]
+        );
+    })
 }

@@ -1293,6 +1293,69 @@ impl Asks {
         }
     }
 
+    pub fn report_work(&self, session_id: &str, params: Option<&Value>) -> CallResult<Value> {
+        use crate::storage::db::work_results::WorkUpdate;
+        let invalid = || CallError::range("Invalid activity report");
+        let work: WorkUpdate =
+            serde_json::from_value(params.cloned().ok_or_else(invalid)?).map_err(|_| invalid())?;
+        let text = |s: &str| !s.trim().is_empty() && s.len() <= 240 && s == clean(s);
+        let now = now_ms();
+        if !matches!(work.phase.as_str(), "code" | "tests" | "review" | "waiting")
+            || !text(&work.next_step)
+            || work.correction.as_deref().is_some_and(|s| !text(s))
+            || work.dependencies.len() > 12
+            || (work.phase == "waiting" && work.dependencies.is_empty())
+            || work.success.as_ref().is_some_and(|s| {
+                !text(&s.reference)
+                    || !text(&s.label)
+                    || !text(&s.revision)
+                    || s.completed <= 0
+                    || s.completed > now
+            })
+        {
+            return Err(invalid());
+        }
+        self.storage.snapshot(true, || {
+            let (_, thread) =
+                self.thread_caller(session_id, &[ThreadState::Working, ThreadState::Blocked])?;
+            if let Some(check) = &work.success {
+                let started = parse_ms(&thread.created_at).ok_or_else(invalid)?;
+                if check.completed < started {
+                    return Err(invalid());
+                }
+            }
+            let mut seen = std::collections::BTreeSet::new();
+            for dep in &work.dependencies {
+                if !text(&dep.reason)
+                    || !text(&dep.target)
+                    || !seen.insert((&dep.kind, &dep.target))
+                {
+                    return Err(invalid());
+                }
+                match dep.kind.as_str() {
+                    "agent" if dep.target != thread.id => {
+                        let other = self.storage.thread(&dep.target)?.ok_or_else(invalid)?;
+                        if super::desktop::mission(&self.storage, &thread.id)?["id"]
+                            != super::desktop::mission(&self.storage, &other.id)?["id"]
+                        {
+                            return Err(invalid());
+                        }
+                    }
+                    "owner" => {
+                        let question = self.storage.question(&dep.target)?.ok_or_else(invalid)?;
+                        if question.from != QuestionFrom::Thread(thread.id.clone()) {
+                            return Err(invalid());
+                        }
+                    }
+                    "external" => {}
+                    _ => return Err(invalid()),
+                }
+            }
+            self.storage.replace_work(&thread.id, &work, now)?;
+            Ok(json!({"thread":thread.id,"observed":now}))
+        })
+    }
+
     /// `note`: the caller's own thread keeps a one-line progress note, or
     /// clears it with `clear`. Refused unless the caller is the open session of
     /// a working or blocked thread; the note is always that thread's.

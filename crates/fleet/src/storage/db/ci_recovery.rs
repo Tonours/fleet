@@ -131,6 +131,12 @@ fn ci_read(row: &Row<'_>) -> rusqlite::Result<CiRead> {
     })
 }
 
+#[derive(Default)]
+pub struct CiResults {
+    pub terminal: bool,
+    pub checks: Vec<(String, Option<i64>)>,
+}
+
 impl Storage {
     /// Use the poll start time to fence responses that arrive out of order.
     pub fn observe_ci(
@@ -140,6 +146,19 @@ impl Storage {
         head: &str,
         checks: CiChecks,
         at: &str,
+    ) -> Result<(), StorageError> {
+        self.observe_ci_results(thread, pr, head, checks, at, &CiResults::default())
+    }
+
+    /// The rollup may be neutral or skipped. Only named successes are results.
+    pub fn observe_ci_results(
+        &self,
+        thread: &str,
+        pr: &str,
+        head: &str,
+        checks: CiChecks,
+        at: &str,
+        results: &CiResults,
     ) -> Result<(), StorageError> {
         self.with("observe PR checks", |conn| transaction(conn, true, || {
             let previous = query_one(
@@ -151,6 +170,18 @@ impl Storage {
             if previous.as_ref().is_some_and(|read| read.at.as_str() > at) {
                 return Ok(());
             }
+            if let Some(observed) = crate::time::parse_ms(at) {
+                for (label, completed) in &results.checks {
+                    if completed.is_some_and(|at| at <= 0 || at > observed) { continue; }
+                    if results.terminal && completed.is_none() &&
+                        !previous.as_ref().is_some_and(|read|read.pr==pr && read.head==head) { continue; }
+                    work_results::record(conn, thread, &work_results::WorkResult {
+                        source: "ci".into(), reference: format!("{pr}:{label}"),
+                        revision: head.into(), label: label.clone(), completed: *completed, observed,
+                    })?;
+                }
+            }
+            let (pr,head,checks) = if results.terminal { ("","",CiChecks::Unknown) } else { (pr,head,checks) };
             let previous = previous.filter(|read| read.pr == pr);
             let mut active = previous.as_ref().and_then(|read| read.incident);
             if let (Some(id), Some(read)) = (active, previous) {

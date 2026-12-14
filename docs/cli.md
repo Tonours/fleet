@@ -509,6 +509,18 @@ Replace the placeholder ids and tokens. Use `text` for questions without options
 
 Asks a question, with optional option keys: 1 to 8 lowercase letters or digits, such as `a`, `b` or `safe` (`server-safe` is refused). A thread that asks becomes `blocked` until it is answered ([Threads](threads.md#questions)). A worker's question goes to its coordinator, which answers or escalates it, or to the decider once the coordinator is resolved or failed ([Threads](threads.md#questions-for-the-coordinator)); `--coordinator` is accepted and changes nothing. Another question goes to the [decider](interlocutor.md#the-decider) and reaches you only if it is escalated. The interlocutor's and a discussion's questions are escalated at once. `--plan`, only from a thread started with `--plan`, escalates the question to you at once ([Threads](threads.md#the-plan-gate)).
 
+### fleet activity --json \<report\>
+
+Report the current work from a working or blocked thread's open pane. Each report replaces the phase, next step, current correction and complete list of waits. Send an empty list to release all waits.
+
+```sh
+fleet activity --json '{"phase":"tests","nextStep":"Verify the export","dependencies":[]}'
+```
+
+Choose `code`, `tests`, `review` or `waiting`. Include a nonempty `nextStep`. Use `correction` only for a failure you are actively fixing. Each dependency has a `kind` (agent, owner or external), a `target` (a thread ID in this mission, your own question ID, or the external party) and a `reason`. Include at most 12 distinct pairs of kind and target. Waiting requires at least one dependency. Keep each string to one line of up to 240 bytes.
+
+After a check passes, include `success` with its stable run `reference`, exact `revision`, readable `label` and actual completion time `completed` in Unix milliseconds, between thread creation and the report. Keep the evidence available at the reference. A repeated reading with the same revision, reference and completion time keeps the first observation. Use a distinct run reference for a rerun. Omit success for edits, failed attempts, progress messages or an unknown completion time.
+
 ### fleet note (--text \<text\> | --clear)
 
 A thread writes its progress line, the phase it is in (`review round 1`, `waiting on CI`). The board shows it with its age on the thread's row in `fleet topo` (never in Slack `topo`: it can quote private text), and the thread contract tells the agent to write one at each phase change. The note is the calling thread's own: only the open session of a working or blocked thread may write it, and it cannot name another thread. The text collapses to one line, must not be empty and is refused above 200 characters (not cut). A new note replaces the last; `--clear` removes it. A resolved or failed thread shows none, and a new session of the thread starts without one. It is not the handoff note, which is written once, at handoff.

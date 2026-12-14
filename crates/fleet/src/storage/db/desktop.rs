@@ -20,11 +20,10 @@ impl Storage {
     pub(crate) fn journal_witness(&self, seq: i64) -> Result<Option<String>, StorageError> {
         self.with("read journal witness", |conn| {
             let row = conn
-                .query_row(
+                .prepare_cached(
                     "SELECT json_array(at,kind,thread,subject,text) FROM journal WHERE seq=?1",
-                    [seq],
-                    |r| r.get::<_, String>(0),
-                )
+                )?
+                .query_row([seq], |r| r.get::<_, String>(0))
                 .optional()?;
             Ok(row.as_deref().map(crate::json::sha256_hex))
         })
@@ -37,12 +36,12 @@ impl Storage {
         limit: i64,
     ) -> Result<JournalWindow, StorageError> {
         self.with("read desktop window", |conn| {
-            let (newest, floor) = conn.query_row(
-                "SELECT coalesce((SELECT seq FROM sqlite_sequence WHERE name='journal'),0),
+            let (newest, floor) = conn
+                .prepare_cached(
+                    "SELECT coalesce((SELECT seq FROM sqlite_sequence WHERE name='journal'),0),
                         min(seq) FROM journal",
-                [],
-                |row| Ok((row.get(0)?, row.get(1)?)),
-            )?;
+                )?
+                .query_row([], |row| Ok((row.get(0)?, row.get(1)?)))?;
             let order = if after.is_some() { "ASC" } else { "DESC" };
             let sql = format!(
                 "SELECT j.seq,j.at,j.kind,j.thread,j.subject,j.text,t.slug,t.project
@@ -72,26 +71,42 @@ impl Storage {
         limit: i64,
     ) -> Result<(i64, Vec<Value>), StorageError> {
         self.with("read desktop reviews",|conn|{
-            let count=conn.query_row("SELECT (SELECT count(*) FROM reviews)+(SELECT count(*) FROM slack_reviews WHERE own=0)",[],|r|r.get(0))?;
+            let count=conn.prepare_cached("SELECT (SELECT count(*) FROM reviews)+(SELECT count(*) FROM slack_reviews WHERE own=0)")?.query_row([],|r|r.get(0))?;
             // Native conclusions are local. Only a settled Slack result can prove approval.
-            let sql = "
-                WITH history AS (
+            // The prefixes only affect ties across sources. Seek on the raw
+            // indexed columns and merge at most two pages, even for a deep cursor.
+            let boundary = |prefix:&str,time:&str,id:&str,param:&str| {
+                let Some(key)=before else{return String::new()};
+                if key.id.starts_with(prefix){
+                    format!(" AND ({time},{id}) < (?1,{param})")
+                }else if key.id.as_str()>prefix {
+                    format!(" AND {time} <= ?1")
+                }else{
+                    format!(" AND {time} < ?1")
+                }
+            };
+            let native=boundary("native:","seen_at","id","?2");
+            let request=boundary("request:","r.created_at","r.thread","?3");
+            let sql = format!("
+                WITH native_page AS (
                   SELECT 'native:'||id AS key,repo,number,head,seen_at AS at,state,attempts + (state IN ('running','reviewed')) AS attempts,substr(note,1,240) AS note,verdict,
                          0 AS posted,0 AS settled,NULL AS delivery,0 AS verifying
-                    FROM reviews
-                  UNION ALL
+                    FROM reviews WHERE 1 {native} ORDER BY seen_at DESC,id DESC LIMIT ?4
+                ), request_page AS (
                   SELECT 'request:'||r.thread,r.repo,r.number,r.head,r.created_at,t.state,NULL,NULL,
                          CASE WHEN json_valid(r.result) THEN json_extract(r.result,'$.verdict') END,
                          p.item IS NOT NULL, p.item IS NOT NULL OR r.reaction!='pending',
                          CASE WHEN r.channel='' THEN NULL ELSE r.reaction END,r.result IS NOT NULL
                     FROM slack_reviews r LEFT JOIN threads t ON t.id=r.thread
                     LEFT JOIN slack_posts p ON p.kind='review' AND p.item=r.thread AND p.generation=''
-                   WHERE r.own=0
+                   WHERE r.own=0 {request} ORDER BY r.created_at DESC,r.thread DESC LIMIT ?4
+                ), history AS (
+                  SELECT * FROM native_page UNION ALL SELECT * FROM request_page
                 )
-                SELECT * FROM history WHERE ?1 IS NULL OR (at,key)<(?1,?2)
-                ORDER BY at DESC,key DESC LIMIT ?3";
-            let rows=query_all(conn,sql,
-                params![before.map(|k|&k.at),before.map(|k|&k.id),limit], history_row)?;
+                SELECT * FROM history ORDER BY at DESC,key DESC LIMIT ?4");
+            let suffix=|prefix:&str|before.and_then(|k|k.id.strip_prefix(prefix));
+            let rows=query_all(conn,&sql,
+                params![before.map(|k|&k.at),suffix("native:"),suffix("request:"),limit],history_row)?;
 
             Ok((count,rows))
         })

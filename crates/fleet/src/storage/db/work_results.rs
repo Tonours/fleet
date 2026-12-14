@@ -62,15 +62,19 @@ impl Storage {
         family: bool,
     ) -> Result<Option<WorkResult>, StorageError> {
         self.with("read last verified result", |c| {
-            query_one(
-                c,
+            let sql=if family {
                 "SELECT source,reference,revision,label,completed,observed FROM work_results
-              WHERE thread IN (SELECT ?1 UNION ALL SELECT id FROM threads WHERE ?3 AND parent=?1
+              WHERE thread IN (SELECT ?1 UNION ALL SELECT id FROM threads WHERE parent=?1
                 AND (state IN ('resolved','failed') OR EXISTS (
                   SELECT 1 FROM threads coordinator WHERE coordinator.id=?1
                   AND coordinator.state NOT IN ('resolved','failed'))))
-              AND observed<=?2 ORDER BY coalesce(completed,observed) DESC, rowid DESC LIMIT 1",
-                params![thread, now, family],
+              AND observed<=?2 ORDER BY coalesce(completed,observed) DESC, rowid DESC LIMIT 1"
+            }else{
+                "SELECT source,reference,revision,label,completed,observed FROM work_results
+                 WHERE thread=?1 AND observed<=?2 ORDER BY coalesce(completed,observed) DESC,rowid DESC LIMIT 1"
+            };
+            query_one(c,sql,
+                params![thread, now],
                 |r| {
                     Ok(WorkResult {
                         source: r.get(0)?,
@@ -218,7 +222,7 @@ impl Storage {
               (SELECT 1 FROM json_each(?2) WHERE value->>'kind'=kind AND value->>'target'=target)",
               params![thread,json_text(&update.dependencies)?])?;
             for dep in &update.dependencies {
-                let unchanged = c.query_row("SELECT EXISTS(SELECT 1 FROM work_dependencies WHERE thread=? AND kind=? AND target=? AND reason=?)",
+                let unchanged = c.prepare_cached("SELECT EXISTS(SELECT 1 FROM work_dependencies WHERE thread=? AND kind=? AND target=? AND reason=?)")?.query_row(
                     params![thread,dep.kind,dep.target,dep.reason], |r| r.get::<_,bool>(0))?;
                 if !unchanged {
                     journal::journal_in(c,"dependency",Some(thread),&dep.target,&dep.reason)?;

@@ -122,7 +122,8 @@ impl Storage {
     }
     pub(crate) fn review_attempt(&self, key: &str, now: i64) -> Result<(), StorageError> {
         self.with("attempt review read", |c| {
-            c.execute(
+            execute(
+                c,
                 "UPDATE review_tracking SET attempted=?1,due=?1+300000 WHERE request=?2",
                 params![now, key],
             )?;
@@ -136,7 +137,8 @@ impl Storage {
         now: i64,
     ) -> Result<(), StorageError> {
         self.with("observe review", |c| {
-            c.execute(
+            execute(
+                c,
                 "UPDATE review_tracking SET observed=?1,head=?2,due=?1+120000,phase='active'
                  WHERE request=?3",
                 params![now, head, key],
@@ -151,7 +153,8 @@ impl Storage {
         detail: Option<&str>,
     ) -> Result<(), StorageError> {
         self.with("review status", |c| {
-            c.execute(
+            execute(
+                c,
                 "UPDATE review_tracking SET phase=?,detail=? WHERE request=?",
                 params![phase, detail, key],
             )?;
@@ -161,7 +164,8 @@ impl Storage {
     pub(crate) fn stop_review(&self, key: &str, reason: &str) -> Result<(), StorageError> {
         self.snapshot(true, || {
             self.with("stop delegated work", |c| {
-                c.execute(
+                execute(
+                    c,
                     "UPDATE review_tracking SET stopped=? WHERE request=? AND stopped IS NULL",
                     [reason, key],
                 )?;
@@ -297,13 +301,15 @@ impl Storage {
     ) -> Result<(), StorageError> {
         let blocked = self.review_blocked(key)?;
         self.with("record prior decision withdrawal", |c| {
-            c.execute(
+            execute(
+                c,
                 "INSERT INTO review_actions(request,operation,kind,head,at,outcome,reference)
                        VALUES(?,?,'retired',?,?,'recorded',?)",
                 params![key, op, prior.head, now_ms(), prior.question],
             )?;
             if !blocked {
-                c.execute(
+                execute(
+                    c,
                     "UPDATE review_tracking SET phase='scheduled',detail=NULL
                         WHERE request=? AND stopped IS NULL AND phase='decision'",
                     [key],
@@ -386,7 +392,8 @@ impl Storage {
         now: i64,
     ) -> Result<(), StorageError> {
         self.with("assign feedback", |c| {
-            c.execute(
+            execute(
+                c,
                 "INSERT INTO
                  review_batches(request,thread,ask,baseline,sources,watermark,started)
                  VALUES(?,?,?,?,?,coalesce((SELECT max(id) FROM pr_proofs),0),?)",
@@ -426,7 +433,8 @@ impl Storage {
 
     pub(crate) fn inherit_choices(&self, id: i64, key: &str) -> Result<(), StorageError> {
         self.with("preserve decisions during revalidation", |c| {
-            c.execute(
+            execute(
+                c,
                 "UPDATE review_choices SET batch=(SELECT id FROM review_batches WHERE request=?
                  AND finished IS NULL) WHERE batch=?",
                 params![key, id],
@@ -436,7 +444,7 @@ impl Storage {
     }
     pub(crate) fn report_batch(&self, id: i64, report: &Report) -> Result<(), StorageError> {
         self.with("review report", |c| {
-            c.execute(
+            execute(c,
                 "UPDATE review_batches SET report=? WHERE id=? AND finished IS NULL AND report IS NULL",
                 params![json_text(report)?, id],
             )?;
@@ -445,7 +453,8 @@ impl Storage {
     }
     pub(crate) fn end_batch(&self, key: &str, reason: &str) -> Result<(), StorageError> {
         self.with("close review work", |c| {
-            c.execute(
+            execute(
+                c,
                 "UPDATE review_batches SET finished=? WHERE request=? AND finished IS NULL",
                 [reason, key],
             )?;
@@ -454,7 +463,8 @@ impl Storage {
     }
     pub(crate) fn clear_inspection(&self, key: &str, url: &str) -> Result<(), StorageError> {
         self.with("clear handled source", |c| {
-            c.execute(
+            execute(
+                c,
                 "UPDATE review_tracking SET phase='scheduled',detail=NULL
                  WHERE request=? AND phase='inspect' AND detail=? AND stopped IS NULL",
                 params![key, url],
@@ -496,7 +506,8 @@ impl Storage {
         outcome: &str,
     ) -> Result<bool, StorageError> {
         self.with("claim review action", |c| {
-            Ok(c.execute(
+            Ok(execute(
+                c,
                 "INSERT INTO review_actions(request,operation,kind,head,at,outcome)
                  VALUES(?,?,?,?,?,?) ON CONFLICT(operation) DO NOTHING",
                 params![key, op, kind, head, now, outcome],
@@ -510,7 +521,8 @@ impl Storage {
         reference: &str,
     ) -> Result<(), StorageError> {
         self.with("settle review action", |c| {
-            c.execute(
+            execute(
+                c,
                 "UPDATE review_actions SET outcome=?,reference=? WHERE operation=? AND
                  outcome='unknown'",
                 [outcome, reference, op],

@@ -115,7 +115,7 @@ export function QuestionHeading({
   const lead = single && full.match(/^[^?\n]{1,94}\?(?=\s)/)?.[0];
   const last = single && full.match(/(?:^|\n)([^?\n]{1,94}\?)$/)?.[1];
   const question = lead || last;
-  const standalone = question && !/^\s*(?:[\da-z]+[.)]|\(\d+\)|[-*+•]|option \d+\s*:)\s/i.test(question);
+  const standalone = question && !/^\s*(?:(?:\d+|[a-z])[.)]|\(\d+\)|[-*+•]|option \d+\s*:)\s/i.test(question);
   const title = notice?.title ?? (long ? (standalone ? question : 'Question de l’agent') : text);
   const context = standalone ? (lead ? full.slice(lead.length) : full.slice(0, -question.length)) : full;
   const body = notice?.body ?? (long ? context.trim() : '');

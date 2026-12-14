@@ -120,7 +120,7 @@ test('PR headings distinguish the change from its scope', { tag: '@flow' }, asyn
 
 test('An ordinary question keeps the agent’s wording and context', { tag: '@flow' }, async ({ page }) => {
   const context = 'Le journal mentionne Watchdog: les vérifications ne sont pas terminées. '.repeat(3).trim();
-  const question = 'Faut-il attendre les résultats ?';
+  const question = 'Fini. Faut-il attendre les résultats ?';
   await open(
     page,
     (b) => {
@@ -285,6 +285,7 @@ test(
           ...m,
           id: 'thread:t' + i,
           name: 'prd-' + (i + 1) + '-export',
+          members: [{ ...m.members[0], id: 't' + i, pane: null, slug: 'prd-' + (i + 1) + '-export' }],
         }));
       },
       true,
@@ -301,6 +302,11 @@ test(
     const rows = page.locator('[data-part=missions] button[data-item]');
     await expect(rows).toHaveCount(1);
     await expect(rows.first()).toHaveText(/Export · PRD-49/);
+    await page.locator('nav [aria-keyshortcuts="3"]').click();
+    await expect(page.locator('[aria-label="Flotte"] [data-mission]')).toHaveCount(50);
+    expect(await page.evaluate(() => document.documentElement.scrollHeight)).toBe(900);
+    await page.locator('nav [aria-keyshortcuts="2"]').click();
+    await expect(field).toHaveValue('prd-49-export');
     await page.setViewportSize({ width: 900, height: 720 });
     await expect(message).toHaveValue('Brouillon');
     await expect(message).toBeInViewport();

@@ -11,13 +11,16 @@ export function MissionDirectory({
   missions,
   discuss,
   title,
+  query,
+  setQuery,
 }: {
   missions: Mission[];
   discuss: Discuss;
   title: string;
+  query: string;
+  setQuery: (value: string) => void;
 }) {
   const [expanded, setExpanded] = useState(false);
-  const [query, setQuery] = useState('');
   const words = plain(query).split(/\s+/).filter(Boolean);
   const rows = missions.filter((m) => {
     const text = plain([m.name, missionTitle(m.name), ...m.members.map((a) => a.project)].join(' '));

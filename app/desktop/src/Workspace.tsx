@@ -279,6 +279,7 @@ export function Workspace(props: Props) {
   });
 
   const directory = !subject && d.missions.length > 6;
+  const [missionQuery, setMissionQuery] = useState('');
   const [rail, setRail] = useState<HTMLDivElement | null>(null);
 
   /** The mission of this conversation, or the missions that have none yet. */
@@ -302,7 +303,13 @@ export function Workspace(props: Props) {
     );
     if (!others.length) return null;
     if (directory && rail) return createPortal(
-      <MissionDirectory missions={others} discuss={discuss} title={others.length < d.missions.length ? 'Autres missions' : 'Missions'} />,
+      <MissionDirectory
+        missions={others}
+        discuss={discuss}
+        query={missionQuery}
+        setQuery={setMissionQuery}
+        title={others.length < d.missions.length ? 'Autres missions' : 'Missions'}
+      />,
       rail,
     );
     return (
@@ -571,7 +578,7 @@ export function Workspace(props: Props) {
           />
         </section>
       )}
-      <section hidden={space !== 'fleet' || (!!contact && !!writeAgent)} aria-label={contact && writeAgent ? undefined : "Flotte"}>
+      <section className="relative" hidden={space !== 'fleet' || (!!contact && !!writeAgent)} aria-label={contact && writeAgent ? undefined : "Flotte"}>
         <Fleet
           board={board}
           discuss={discuss}

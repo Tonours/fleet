@@ -131,16 +131,18 @@
   @media (min-width: 64rem) {
   main.column:has(:is([aria-label="Fil"],[aria-label="Flotte"],[aria-label="Mes PR"]):not([hidden]) > .decision-desk) {
     padding-inline: 0;
-  }
-  main:has(:is([aria-label="Fil"],[aria-label="Flotte"],[aria-label="Mes PR"]):not([hidden]) > .decision-desk) > [data-part="workspace"] {
+    /* WKWebView can leave a descendant matched after a space is hidden.
+       Switch both insets on main so they cannot accumulate. */
     --reading-inset: max(clamp(1rem, 4vw, 1.5625rem), calc((100vw - 44.125rem) / 2));
-    padding-inline: var(--reading-inset);
+  }
+  main > [data-part="workspace"] {
+    padding-inline: var(--reading-inset, 0);
   }
   .decision-desk {
     margin-inline: calc(-1 * var(--reading-inset));
   }
   .decision-desk { min-height: calc(100dvh - 6.5rem) }
-  #app:has(:is([aria-label="Fil"],[aria-label="Flotte"],[aria-label="Mes PR"]):not([hidden]) > .decision-desk[data-interactive=true]) > [data-part=status] {
+  [data-part=status]:has(+ main :is([aria-label="Fil"],[aria-label="Flotte"],[aria-label="Mes PR"]):not([hidden]) > .decision-desk[data-interactive=true]) {
     order: 1;
     border-top: 1px solid var(--border);
     padding: 0.5rem 1.5rem;

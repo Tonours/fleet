@@ -28,6 +28,12 @@ import {
 } from './decisions';
 import type { Scope } from './desktop';
 
+export function questionTitle(text: string) {
+  return text.length > 180
+    ? 'mt-3 mb-4 text-xl/7 min-[64rem]:text-2xl/8 font-semibold whitespace-pre-wrap'
+    : decisionTitle;
+}
+
 export const decisionTitle =
   'mt-3 mb-4 text-[clamp(1.625rem,2.1vw,2.5625rem)] leading-[1.18] font-semibold tracking-[-0.035em] text-balance';
 const title = 'm-0 text-base/6 font-semibold @max-[20rem]:text-sm/5 whitespace-pre-wrap text-foreground';
@@ -670,7 +676,7 @@ export function Decision({
     return (
       <div data-part="inline-decision" aria-busy={busy}>
         <DecisionTiming deadline={current ? view?.deadline : undefined} at={scope.board.at} />
-        <h1 ref={inlineHeading} tabIndex={-1} className={decisionTitle}>
+        <h1 ref={inlineHeading} tabIndex={-1} className={questionTitle(current?.text ?? inline)}>
           {current?.text ?? inline}
         </h1>
         {draft && (problem || scope.disabled) && (

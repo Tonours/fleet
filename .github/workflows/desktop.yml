@@ -54,6 +54,9 @@ jobs:
       - run: npx playwright install --only-shell chromium
       - run: npm run test:components
       - run: npm run test:flows
+      - name: Check wide layouts in the system WKWebView
+        if: runner.os == 'macOS'
+        run: swift tests/layout.swift
       - name: Check and build the native shell
         working-directory: app/desktop/src-tauri
         run: |

@@ -1,0 +1,95 @@
+import { memo, type ReactNode } from 'react';
+import { marked, type Token, type Tokens } from 'marked';
+
+// Render GitHub text as React children only. Never load a remote image,
+// follow a link or insert HTML supplied by the author.
+function content(tokens: Token[] = []): ReactNode {
+  return tokens.map((token, i) => {
+    switch (token.type) {
+      case 'space':
+        return null;
+      case 'heading':
+        return (
+          <h4 key={i} className="mt-5 font-semibold">
+            {content(token.tokens)}
+          </h4>
+        );
+      case 'paragraph':
+        return (
+          <p key={i} className="whitespace-pre-wrap">
+            {content(token.tokens)}
+          </p>
+        );
+      case 'text':
+        return token.tokens ? content(token.tokens) : token.text;
+      case 'codespan':
+        return (
+          <code key={i} className="rounded bg-secondary px-1 text-foreground">
+            {token.text}
+          </code>
+        );
+      case 'code':
+        return (
+          <pre key={i} className="overflow-auto rounded bg-secondary p-3 text-xs">
+            {token.text}
+          </pre>
+        );
+      case 'strong':
+        return <strong key={i}>{content(token.tokens)}</strong>;
+      case 'em':
+        return <em key={i}>{content(token.tokens)}</em>;
+      case 'list': {
+        const List = token.ordered ? 'ol' : 'ul';
+        return (
+          <List
+            key={i}
+            start={typeof token.start === 'number' ? token.start : undefined}
+            className="my-2 list-disc space-y-1 pl-5 text-sm marker:text-muted-foreground [&:is(ol)]:list-decimal"
+          >
+            {token.items.map((item: Tokens.ListItem, j: number) => (
+              <li key={j}>{content(item.tokens)}</li>
+            ))}
+          </List>
+        );
+      }
+      case 'table':
+        return (
+          <div key={i} className="my-3 max-w-full overflow-x-auto">
+            <table className="w-full text-left text-sm">
+              <thead>
+                <tr>
+                  {token.header.map((cell: Tokens.TableCell, j: number) => (
+                    <th scope="col" key={j} className="min-w-32 border-b p-2 font-semibold">
+                      {content(cell.tokens)}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {token.rows.map((row: Tokens.TableCell[], j: number) => (
+                  <tr key={j}>
+                    {row.map((cell, k) => (
+                      <td key={k} className="border-b p-2 align-top">
+                        {content(cell.tokens)}
+                      </td>
+                    ))}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        );
+      default:
+        return token.raw;
+    }
+  });
+}
+
+export const PrDescription = memo(function PrDescription({ body }: { body: string }) {
+  if (!body.trim()) return <p>Aucune description.</p>;
+  try {
+    return <div className="max-w-[85ch]">{content(marked.lexer(body))}</div>;
+  } catch {
+    return <p className="whitespace-pre-wrap">{body}</p>;
+  }
+});

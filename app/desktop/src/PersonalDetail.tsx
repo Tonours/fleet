@@ -1,3 +1,4 @@
+import { PrDescription } from './PrDescription';
 import { useState, useEffect, useLayoutEffect, useRef } from 'react';
 import { Button } from '#components/ui/button';
 import { CopyButton } from '#components/copy-button';
@@ -280,7 +281,7 @@ export function PersonalDetail({
             {section === 'Description' && (
               <>
                 <h3>Description</h3>
-                <p className="whitespace-pre-wrap">{detail.body || 'Aucune description.'}</p>
+                <PrDescription body={detail.body} />
               </>
             )}
             {section === 'CI' && (

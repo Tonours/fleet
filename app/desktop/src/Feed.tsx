@@ -7,7 +7,7 @@ import { Disclosure } from '#components/disclosure';
 import { StatusLabel } from '#components/status-label';
 import { Button } from '#components/ui/button';
 import { compareQuestions, dateLabel, dayLabel, failureOf, failures, type Question } from './board';
-import { Decision, decisionTitle, type DeskReturn } from './Decision';
+import { Decision, decisionTitle, questionTitle, type DeskReturn } from './Decision';
 import type { Draft } from './decisions';
 import { DecisionDesk } from './DecisionDesk';
 import { sentence } from './Work';
@@ -127,7 +127,7 @@ function Priority({
               <StatusLabel as="p" tone="attention" className="m-0 font-semibold">
                 À décider
               </StatusLabel>
-              <h1 className={decisionTitle}>{first.text}</h1>
+              <h1 className={questionTitle(first.text)}>{first.text}</h1>
               {advice && <p className="max-w-[62ch] text-sm text-foreground">Je recommande « {advice} ».</p>}
             </>
           )}

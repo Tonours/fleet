@@ -19,7 +19,8 @@ const data = home + '/data';
 const env = { HOME: home, PATH: '/usr/bin:/bin', FLEET_CONFIG_DIR: config, FLEET_DATA_DIR: data };
 mkdirSync(config);
 mkdirSync(config + '/agents');
-writeFileSync(config + '/agents/chief-of-staff.md', '---\nharness: { kind: claude }\n---\nAnswer briefly.\n');
+writeFileSync(config + '/agents/chief-of-staff.md', '---\nharness: { kind: claude, model: test-model }\n---\nAnswer briefly.\n');
+const former = { id: 'removed', provider: 'pi/demo', model: 'old', fingerprint: 'v1:' + 'a'.repeat(64) };
 const github = home + '/test-gh';
 const pull = {
   viewer: { login: 'owner' },
@@ -162,7 +163,10 @@ async function exchange(restarted) {
     await rpc('status');
     const { desktop } = await rpc('desktop-snapshot');
     const { cursor } = desktop.feed;
-    const unavailable = { version: 1, available: false, reason: 'isolationUnverified' };
+    const { fingerprint } = desktop.messageCapability.profileIdentity;
+    assert.match(fingerprint, /^v1:[a-f0-9]{64}$/);
+    const profileIdentity = { id: '@default', provider: 'claude', model: 'test-model', fingerprint };
+    const unavailable = { version: 2, available: false, reason: 'isolationUnverified', profileIdentity };
     assert.deepEqual(desktop.messageCapability, unavailable);
     assert.equal(desktop.chiefActions, false);
     const { epoch } = cursor;
@@ -235,11 +239,14 @@ async function exchange(restarted) {
     const page = await rpc('desktop-conversation', { epoch, open: { key: 'thread:t', thread: 't' } });
     assert.equal(page.available, false);
     assert.deepEqual(page.messageCapability, unavailable);
+    assert.deepEqual(page.profiles.find((p) => p.default).messageCapability, unavailable);
     assert.equal(page.turns.length, 1);
     const fresh = { epoch, operation: 'new-turn', conversation: page.id, message: 'New', previous: page.turns[0].seq };
-    const refusal = await request('desktop-message', fresh);
-    assert.equal(refusal.ok, false);
-    assert.equal(refusal.code, 'invalid');
+    for (const send of [fresh, { ...fresh, profile: profileIdentity.id, fingerprint }]) {
+      const refusal = await request('desktop-message', send);
+      assert.equal(refusal.ok, false);
+      assert.equal(refusal.code, 'invalid');
+    }
     assert.equal((await rpc('desktop-operation', { epoch, operation: fresh.operation })).turn, null);
     const operation = 'r05';
     const message = { epoch, operation, conversation: page.id, message: 'MCP ?', previous: 0 };
@@ -260,12 +267,24 @@ async function exchange(restarted) {
     const original = (await rpc('desktop-operation', { epoch, operation })).turn;
     assert.equal(original.reply, 'Réponse simulée');
     assert.equal(original.state, 'answered');
+    assert.equal(original.profileIdentity, null);
     for (const retry of [message, { ...message, profile: 'removed' }]) {
       assert.deepEqual((await rpc('desktop-message', retry)).turn, original);
     }
     const mismatch = await request('desktop-message', { ...message, message: 'Other' });
     assert.equal(mismatch.ok, false);
     assert.equal(mismatch.code, 'invalid');
+    const bound = { epoch, operation: 'bound', conversation: 'global', message: 'Inspect', previous: 0, profile: former.id };
+    const exact = { ...bound, fingerprint: former.fingerprint };
+    const saved = (await rpc('desktop-message', exact)).turn;
+    assert.deepEqual(saved.profileIdentity, former);
+    assert.equal(saved.reply, 'Done');
+    for (const changed of [bound, { ...bound, fingerprint }, { ...exact, profile: profileIdentity.id }]) {
+      const rejected = await request('desktop-message', changed);
+      assert.equal(rejected.ok, false);
+      assert.equal(rejected.code, 'invalid');
+    }
+    assert.deepEqual((await rpc('desktop-operation', { epoch, operation: 'bound' })).turn, saved);
     assert.equal(existsSync(home + '/calls'), false, 'no unverified provider launch');
     console.log(
       restarted ? 'R05 history, read point and R06 watch survived restart' : 'R05 legacy receipt recovered with zero extra dispatches',
@@ -325,6 +344,10 @@ try {
     INSERT INTO reviews (id,repo,number,head,url,title,state,seen_at,attempts,verdict)
       VALUES ('item','demo/api',7,'sha','url','title','reviewed','2026-01-01',3,'approve');
   `);
+  db.prepare(`INSERT INTO desktop_turns (operation,conversation,previous,message,recipient,sent,state,reply,
+    finished,profile_id,profile_provider,profile_model,profile_fingerprint,profile_epoch)
+    SELECT 'bound','global',0,'Inspect','chief-of-staff',3,'answered','Done',4,?,?,?,?,epoch FROM journal_meta`)
+    .run(former.id, former.provider, former.model, former.fingerprint);
   db.close();
   const after = await cycle(true);
   assert.ok(Date.parse(after) > Date.parse(before));

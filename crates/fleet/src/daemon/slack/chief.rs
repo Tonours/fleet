@@ -849,6 +849,7 @@ mod slack_harness_tests {
         };
         let allow: Vec<String> = allow.iter().map(|entry| entry.to_string()).collect();
         AgentSpec {
+            harness_profile: None,
             pane_profile: None,
             name: "chief-of-staff".into(),
             role: String::new(),

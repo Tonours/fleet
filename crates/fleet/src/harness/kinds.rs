@@ -159,6 +159,7 @@ impl BareOptionalRule {
 struct PiParsedArgs<'a> {
     provider: Option<&'a str>,
     model: Option<&'a str>,
+    thinking: Option<&'a str>,
     tools: Option<Vec<&'a str>>,
     exclude_tools: Option<Vec<&'a str>>,
     extensions: Vec<&'a str>,
@@ -238,6 +239,7 @@ fn parse_pi_args(args: &[String]) -> PiParsedArgs<'_> {
             }
             "--thinking" => {
                 if i + 1 < args.len() {
+                    parsed.thinking = Some(args[i + 1].as_str());
                     parsed.thinking_spans.push((i, i + 2));
                     i += 2;
                 } else {
@@ -640,6 +642,10 @@ pub fn pi_named_provider(profile: &HarnessProfile) -> Option<&str> {
     let provider = parsed.provider?;
     let named = effective_model(profile).is_some_and(|model| model.contains('/'));
     (!named).then_some(provider)
+}
+
+pub(crate) fn pi_thinking(profile: &HarnessProfile) -> Option<&str> {
+    parse_pi_args(profile.args.as_deref()?).thinking
 }
 
 /// Whether `profile` runs Pi on its built-in `llama.cpp` provider.

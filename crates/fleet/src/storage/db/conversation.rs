@@ -9,6 +9,14 @@ pub struct ReadPoint {
     pub witness: Option<String>,
 }
 
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct ProfileIdentity {
+    pub id: String,
+    pub provider: String,
+    pub model: String,
+    pub fingerprint: String,
+}
+
 #[derive(Serialize)]
 pub struct Turn {
     pub seq: i64,
@@ -21,6 +29,10 @@ pub struct Turn {
     pub state: String,
     pub reply: Option<String>,
     pub finished: Option<i64>,
+    #[serde(rename = "profileIdentity")]
+    pub profile_identity: Option<ProfileIdentity>,
+    #[serde(skip)]
+    pub(crate) profile_epoch: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub steps: Option<Value>,
 }
@@ -28,6 +40,15 @@ pub struct Turn {
 fn turn(row: &Row<'_>) -> rusqlite::Result<Turn> {
     let steps_raw: Option<String> = row.get("steps")?;
     let steps = steps_raw.and_then(|s| serde_json::from_str::<Value>(&s).ok());
+    let profile_identity = match row.get("profile_id")? {
+        Some(id) => Some(ProfileIdentity {
+            id,
+            provider: row.get("profile_provider")?,
+            model: row.get("profile_model")?,
+            fingerprint: row.get("profile_fingerprint")?,
+        }),
+        None => None,
+    };
     Ok(Turn {
         seq: row.get("seq")?,
         operation: row.get("operation")?,
@@ -39,8 +60,20 @@ fn turn(row: &Row<'_>) -> rusqlite::Result<Turn> {
         state: row.get("state")?,
         reply: row.get("reply")?,
         finished: row.get("finished")?,
+        profile_identity,
+        profile_epoch: row.get("profile_epoch")?,
         steps,
     })
+}
+
+pub(crate) struct NewTurn<'a> {
+    pub operation: &'a str,
+    pub conversation: &'a str,
+    pub previous: i64,
+    pub message: &'a str,
+    pub recipient: &'a str,
+    pub at: i64,
+    pub profile: Option<(&'a str, &'a ProfileIdentity)>,
 }
 
 impl Storage {
@@ -138,20 +171,27 @@ impl Storage {
         })
     }
 
-    pub(crate) fn start_turn(
-        &self,
-        op: &str,
-        id: &str,
-        previous: i64,
-        message: &str,
-        recipient: &str,
-        at: i64,
-    ) -> Result<(), StorageError> {
-        self.with("start desktop turn",|c|{
+    pub(crate) fn start_turn(&self, turn: NewTurn<'_>) -> Result<(), StorageError> {
+        let profile = turn.profile.map(|(_, identity)| identity);
+        self.with("start desktop turn", |c| {
             c.execute(
-                "INSERT INTO desktop_turns(operation,conversation,previous,message,recipient,sent,state)
-                 VALUES (?,?,?,?,?,?,'pending')",
-                params![op,id,previous,message,recipient,at],
+                "INSERT INTO desktop_turns(
+                     operation,conversation,previous,message,recipient,sent,state,
+                     profile_id,profile_provider,profile_model,profile_fingerprint,profile_epoch
+                 ) VALUES (?,?,?,?,?,?,'pending',?,?,?,?,?)",
+                params![
+                    turn.operation,
+                    turn.conversation,
+                    turn.previous,
+                    turn.message,
+                    turn.recipient,
+                    turn.at,
+                    profile.map(|p| &p.id),
+                    profile.map(|p| &p.provider),
+                    profile.map(|p| &p.model),
+                    profile.map(|p| &p.fingerprint),
+                    turn.profile.map(|(epoch, _)| epoch),
+                ],
             )?;
             Ok(())
         })

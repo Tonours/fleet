@@ -133,6 +133,7 @@ fn loads_every_field_of_the_spec_types_with_defaults_applied() {
     assert_eq!(
         agent,
         &AgentSpec {
+            harness_profile: None,
             pane_profile: None,
             specialist: None,
             slack: false,
@@ -2332,6 +2333,10 @@ fn takes_named_profiles_and_resolves_them_by_name() {
     assert_eq!(config.profiles.get("claude-deep"), Some(&deep));
     assert_eq!(config.profiles.get("claude-plain"), Some(&claude()));
     assert_eq!(config.agents[0].harness, deep);
+    assert_eq!(
+        config.agents[0].harness_profile.as_deref(),
+        Some("claude-deep")
+    );
     assert_eq!(config.projects[0].thread_harness, claude());
 }
 

@@ -58,6 +58,7 @@ fn first_line() -> Regex {
 
 fn agent(kind: HarnessKind) -> AgentSpec {
     AgentSpec {
+        harness_profile: None,
         pane_profile: None,
         specialist: None,
         slack: false,
@@ -3417,6 +3418,7 @@ const SPECIALIST: &str = "acmeco-backend";
 
 fn specialist() -> AgentSpec {
     AgentSpec {
+        harness_profile: None,
         pane_profile: None,
         name: SPECIALIST.to_string(),
         role: "You own Acmeco's backend.".to_string(),

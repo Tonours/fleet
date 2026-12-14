@@ -124,6 +124,8 @@ pub enum Request {
         message: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         profile: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        fingerprint: Option<String>,
     },
     Advice {
         epoch: String,
@@ -207,6 +209,8 @@ pub struct Turn {
     pub state: State,
     pub reply: Option<String>,
     pub finished: Option<i64>,
+    #[serde(default, rename = "profileIdentity")]
+    pub profile_identity: Option<ProfileIdentity>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub live: Option<LiveProgress>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -263,6 +267,16 @@ pub struct MessageCapability {
     pub available: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<MessageUnavailable>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile_identity: Option<ProfileIdentity>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ProfileIdentity {
+    pub id: String,
+    pub provider: String,
+    pub model: String,
+    pub fingerprint: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -485,8 +499,21 @@ mod tests {
     }
 
     #[test]
+    fn snapshot_preserves_effective_profile_identity() {
+        let raw = json!({
+            "version": 2, "available": false, "reason": "isolationUnverified",
+            "profileIdentity": {
+                "id": "@default", "provider": "pi/example", "model": "model",
+                "fingerprint": "v1:example"
+            }
+        });
+        let cap: MessageCapability = serde_json::from_value(raw.clone()).unwrap();
+        assert_eq!(serde_json::to_value(cap).unwrap(), raw);
+    }
+
+    #[test]
     fn conversation_profiles_and_message_profile_round_trip() {
-        let req: Request = serde_json::from_value(json!({
+        let mut request = json!({
             "message": {
                 "epoch": "e1",
                 "conversation": "global",
@@ -495,19 +522,29 @@ mod tests {
                 "message": "Vérifie QA",
                 "profile": "sol"
             }
-        }))
-        .expect("message with profile deserializes");
-        let encoded = serde_json::to_value(&req).unwrap();
-        assert_eq!(encoded["message"]["profile"], "sol");
+        });
+        let legacy: Request = serde_json::from_value(request.clone()).unwrap();
+        assert_eq!(serde_json::to_value(legacy).unwrap(), request);
+        request["message"]["fingerprint"] = json!("v1:example");
+        let req: Request = serde_json::from_value(request.clone()).unwrap();
+        assert_eq!(serde_json::to_value(req).unwrap(), request);
 
+        let identity = json!({ "id": "sol", "provider": "codex", "model": "gpt-6.2-sol", "fingerprint": "v1:example" });
         let mut raw = json!({
             "id": "global",
             "label": "Fleet",
             "root": null,
             "parent": null,
             "available": false,
-            "messageCapability": { "version": 1, "available": false, "reason": "isolationUnverified" },
-            "turns": [],
+            "messageCapability": { "version": 2, "available": false, "reason": "isolationUnverified", "profileIdentity": identity },
+            "turns": [
+                { "seq": 1, "operation": "bound", "conversation": "global", "previous": 0,
+                  "message": "Vérifie QA", "recipient": "chief-of-staff", "sent": 1,
+                  "state": "interrupted", "reply": null, "finished": 2, "profileIdentity": identity },
+                { "seq": 2, "operation": "legacy", "conversation": "global", "previous": 1,
+                  "message": "Vérifie CI", "recipient": "chief-of-staff", "sent": 2,
+                  "state": "answered", "reply": "OK", "finished": 3, "profileIdentity": null }
+            ],
             "more": false,
             "index": [],
             "moreIndex": false,
@@ -517,7 +554,7 @@ mod tests {
             "profiles": [
                 { "id": "chief", "provider": "claude", "model": "claude-sonnet-5-5", "effort": "medium", "default": true },
                 { "id": "sol", "provider": "codex", "model": "gpt-6.2-sol", "effort": "high", "default": false,
-                  "messageCapability": { "version": 1, "available": false, "reason": "isolationUnverified" } }
+                  "messageCapability": { "version": 2, "available": false, "reason": "isolationUnverified", "profileIdentity": identity } }
             ]
         });
         let page: Page =
@@ -528,6 +565,7 @@ mod tests {
         let encoded = serde_json::to_value(&page).unwrap();
         assert_eq!(encoded["messageCapability"], raw["messageCapability"]);
         assert_eq!(encoded["profiles"], raw["profiles"]);
+        assert_eq!(encoded["turns"], raw["turns"]);
 
         raw.as_object_mut().unwrap().remove("messageCapability");
         raw["available"] = json!(true);

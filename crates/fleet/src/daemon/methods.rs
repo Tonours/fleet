@@ -529,11 +529,13 @@ pub(super) fn socket_methods(deps: MethodDeps<'_>) -> Methods {
     {
         let deps = Rc::clone(&board_deps);
         let chief = config.agents.iter().find(|a| a.name == INTERLOCUTOR);
-        let message_capability = super::conversation::default_message_capability(chief);
+        let message_capability =
+            super::conversation::default_message_capability(chief, &config.profiles);
         methods.insert(
             "desktop-snapshot".into(),
             async_method(Access::Any, move |params, ctx| {
                 let deps = Rc::clone(&deps);
+                let message_capability = message_capability.clone();
                 async move {
                     super::exchange::owner_or_session(
                         &deps.storage,

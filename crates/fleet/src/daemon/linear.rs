@@ -3100,6 +3100,7 @@ printf '%s\n' https://github.com/example/app
                             keychain: String::new(),
                         },
                         agent: AgentSpec {
+                            harness_profile: None,
                             pane_profile: None,
                             name: "triage".into(),
                             role: String::new(),

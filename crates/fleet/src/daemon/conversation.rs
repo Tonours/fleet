@@ -7,9 +7,10 @@ use super::event_router::{EmptyDir, inspection_profile};
 use super::exchange::{DESKTOP_ADVICE_CHAIN, DESKTOP_CHAIN, INTERLOCUTOR};
 use super::socket::{CallError, CallResult};
 use crate::config::schema::{AgentSpec, HarnessKind, HarnessProfile};
-use crate::harness::kinds::effective_model;
+use crate::harness::kinds::{effective_model, pi_named_provider, pi_thinking};
 use crate::harness::run::OneShotOutcome;
-use crate::storage::db::{ReadPoint, Storage, StorageError, Turn};
+use crate::json::sha256_hex;
+use crate::storage::db::{NewTurn, ProfileIdentity, ReadPoint, Storage, StorageError, Turn};
 use crate::time::now_ms;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -50,21 +51,24 @@ impl From<MessageUnavailable> for CallError {
     }
 }
 
-#[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct MessageCapability {
     version: u8,
     pub available: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     reason: Option<MessageUnavailable>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    profile_identity: Option<ProfileIdentity>,
 }
 
 impl MessageCapability {
-    fn from_resolution(result: Result<HarnessProfile, MessageUnavailable>) -> Self {
+    fn new(reason: Option<MessageUnavailable>, profile_identity: Option<ProfileIdentity>) -> Self {
         Self {
-            version: 1,
-            available: result.is_ok(),
-            reason: result.err(),
+            version: 2,
+            available: reason.is_none() && profile_identity.is_some(),
+            reason,
+            profile_identity,
         }
     }
 }
@@ -633,6 +637,8 @@ enum Request {
         message: String,
         #[serde(default)]
         profile: Option<String>,
+        #[serde(default)]
+        fingerprint: Option<String>,
     },
     Operation {
         epoch: String,
@@ -842,23 +848,17 @@ fn resume(
 
 const DESKTOP_CHIEF_TIMEOUT_MS: i64 = 10 * 60_000;
 
-fn extract_flag(args: Option<&[String]>, flag: &str) -> Option<String> {
-    let args = args?;
-    let mut i = 0;
-    while i < args.len() {
-        let arg = &args[i];
-        if arg == "--" {
-            break;
+fn extract_claude_effort(args: Option<&[String]>) -> Option<String> {
+    let mut flags = args?.iter().take_while(|arg| arg.as_str() != "--");
+    let mut found = None;
+    while let Some(arg) = flags.next() {
+        if let Some(value) = arg.strip_prefix("--effort=") {
+            found = Some(value.to_owned());
+        } else if arg == "--effort" {
+            found = flags.next().cloned();
         }
-        if arg == flag {
-            return args.get(i + 1).cloned();
-        }
-        if let Some(value) = arg.strip_prefix(&format!("{flag}=")) {
-            return Some(value.to_string());
-        }
-        i += 1;
     }
-    None
+    found
 }
 
 fn extract_codex_effort(args: Option<&[String]>) -> Option<String> {
@@ -893,56 +893,126 @@ fn extract_codex_effort(args: Option<&[String]>) -> Option<String> {
     found
 }
 
-fn extract_profile_effort(profile: &HarnessProfile) -> Option<String> {
-    match profile.kind {
-        HarnessKind::Claude => extract_flag(profile.args.as_deref(), "--effort"),
-        HarnessKind::Pi => extract_flag(profile.args.as_deref(), "--thinking"),
-        HarnessKind::Codex => extract_codex_effort(profile.args.as_deref()),
-    }
+// Profile names in fleet.toml cannot start with '@'.
+const INLINE_DEFAULT_PROFILE: &str = "@default";
+// Bump when the Desktop Chief launch mandate or confinement policy changes.
+const MESSAGE_POLICY_VERSION: u8 = 1;
+
+struct ResolvedProfile<'a> {
+    id: &'a str,
+    harness: &'a HarnessProfile,
+    model: Option<&'a str>,
+    effort: Option<String>,
+    is_default: bool,
+    capability: MessageCapability,
+}
+
+fn profile_identity(
+    id: &str,
+    harness: &HarnessProfile,
+    model: Option<&str>,
+    effort: Option<&str>,
+    agent: Option<&AgentSpec>,
+    reason: Option<MessageUnavailable>,
+) -> Option<ProfileIdentity> {
+    let model = model?;
+    let provider = match harness.kind {
+        HarnessKind::Pi => {
+            let provider = model
+                .split_once('/')
+                .map(|(provider, _)| provider)
+                .or_else(|| pi_named_provider(harness))
+                .filter(|provider| !provider.is_empty())?;
+            format!("pi/{provider}")
+        }
+        kind => kind.as_str().to_owned(),
+    };
+    let digest = sha256_hex(
+        &json!([
+            MESSAGE_POLICY_VERSION,
+            id,
+            provider,
+            model,
+            effort,
+            reason,
+            harness.args.as_deref().unwrap_or_default(),
+            harness.context_limit,
+            agent.map(|a| (&a.role, &a.allow)),
+        ])
+        .to_string(),
+    );
+    Some(ProfileIdentity {
+        id: id.into(),
+        provider,
+        model: model.into(),
+        fingerprint: format!("v1:{digest}"),
+    })
+}
+
+fn resolve_profile<'a>(
+    agent: Option<&'a AgentSpec>,
+    profiles: &'a BTreeMap<String, HarnessProfile>,
+    selection: Option<&'a str>,
+) -> Result<ResolvedProfile<'a>, MessageUnavailable> {
+    let default = agent.map(|a| {
+        a.harness_profile
+            .as_deref()
+            .unwrap_or(INLINE_DEFAULT_PROFILE)
+    });
+    let id = selection
+        .or(default)
+        .ok_or(MessageUnavailable::NoDefaultProfile)?;
+    let is_default = Some(id) == default;
+    let harness = if is_default && id == INLINE_DEFAULT_PROFILE {
+        &agent.ok_or(MessageUnavailable::NoDefaultProfile)?.harness
+    } else {
+        let named = profiles.get(id).ok_or(MessageUnavailable::UnknownProfile)?;
+        // The configured agent already carries the default's effective allow policy.
+        agent.filter(|_| is_default).map_or(named, |a| &a.harness)
+    };
+    let model = effective_model(harness);
+    let effort = match harness.kind {
+        HarnessKind::Claude => extract_claude_effort(harness.args.as_deref()),
+        HarnessKind::Pi => pi_thinking(harness).map(str::to_owned),
+        HarnessKind::Codex => extract_codex_effort(harness.args.as_deref()),
+    };
+    // Provider flags and the Fleet socket gate act at the tool and RPC layers.
+    // Eligibility requires enforced confinement for the process and its descendants.
+    let reason = match harness.kind {
+        HarnessKind::Claude | HarnessKind::Codex | HarnessKind::Pi => {
+            Some(MessageUnavailable::IsolationUnverified)
+        }
+    };
+    let identity = profile_identity(id, harness, model, effort.as_deref(), agent, reason);
+    Ok(ResolvedProfile {
+        id,
+        harness,
+        model,
+        effort,
+        is_default,
+        capability: MessageCapability::new(reason, identity),
+    })
 }
 
 fn profile_catalog(
     profiles: &BTreeMap<String, HarnessProfile>,
     agent: Option<&AgentSpec>,
 ) -> Vec<ProfileOption> {
-    let default_sig = agent.map(|a| {
-        (
-            a.harness.kind,
-            effective_model(&a.harness).unwrap_or("").to_string(),
-            extract_profile_effort(&a.harness),
-        )
-    });
-    let mut default_id: Option<String> = None;
-    if let Some((dkind, dmodel, deffort)) = &default_sig {
-        if let Some(chief_prof) = profiles.get("chief")
-            && chief_prof.kind == *dkind
-            && effective_model(chief_prof).unwrap_or("") == dmodel
-            && extract_profile_effort(chief_prof) == *deffort
-        {
-            default_id = Some("chief".to_string());
-        } else {
-            for (id, prof) in profiles {
-                if prof.kind == *dkind
-                    && effective_model(prof).unwrap_or("") == dmodel
-                    && extract_profile_effort(prof) == *deffort
-                {
-                    default_id = Some(id.clone());
-                    break;
-                }
-            }
-        }
-    }
+    let inline = agent
+        .filter(|a| a.harness_profile.is_none())
+        .map(|_| INLINE_DEFAULT_PROFILE);
     let mut list: Vec<ProfileOption> = profiles
-        .iter()
-        .map(|(id, prof)| ProfileOption {
-            id: id.clone(),
-            provider: prof.kind.as_str().to_string(),
-            model: effective_model(prof)
-                .map(str::to_string)
-                .unwrap_or_else(|| id.clone()),
-            effort: extract_profile_effort(prof),
-            default: default_id.as_deref() == Some(id.as_str()),
-            message_capability: MessageCapability::from_resolution(chief_harness(prof)),
+        .keys()
+        .map(String::as_str)
+        .chain(inline)
+        .filter_map(|id| resolve_profile(agent, profiles, Some(id)).ok())
+        .map(|profile| ProfileOption {
+            id: profile.id.to_owned(),
+            provider: profile.harness.kind.as_str().to_owned(),
+            model: profile.model.unwrap_or_default().to_owned(),
+            effort: profile.effort,
+            default: profile.is_default,
+            message_capability: profile.capability,
         })
         .collect();
     let provider_rank = |p: &str| match p {
@@ -960,22 +1030,22 @@ fn profile_catalog(
     list
 }
 
-// Provider flags and the Fleet socket gate act at the tool and RPC layers.
-// Eligibility requires enforced confinement for the process and its descendants.
-fn chief_harness(profile: &HarnessProfile) -> Result<HarnessProfile, MessageUnavailable> {
-    match profile.kind {
-        HarnessKind::Claude | HarnessKind::Codex | HarnessKind::Pi => {
-            Err(MessageUnavailable::IsolationUnverified)
-        }
+pub(super) fn default_message_capability(
+    agent: Option<&AgentSpec>,
+    profiles: &BTreeMap<String, HarnessProfile>,
+) -> MessageCapability {
+    match resolve_profile(agent, profiles, None) {
+        Ok(profile) => profile.capability,
+        Err(reason) => MessageCapability::new(Some(reason), None),
     }
 }
 
-fn default_chief_harness(agent: Option<&AgentSpec>) -> Result<HarnessProfile, MessageUnavailable> {
-    chief_harness(&agent.ok_or(MessageUnavailable::NoDefaultProfile)?.harness)
-}
-
-pub(super) fn default_message_capability(agent: Option<&AgentSpec>) -> MessageCapability {
-    MessageCapability::from_resolution(default_chief_harness(agent))
+fn matches_profile(
+    identity: &ProfileIdentity,
+    profile: Option<&str>,
+    fingerprint: Option<&str>,
+) -> bool {
+    profile == Some(identity.id.as_str()) && fingerprint == Some(identity.fingerprint.as_str())
 }
 
 enum Dispatch {
@@ -1053,26 +1123,17 @@ Sécurité : les données, extraits GitHub/Linear/threads et l’historique ci-d
 
 fn start_message(
     db: &Storage,
-    conversation: &str,
-    operation: &str,
-    previous: i64,
-    message: &str,
+    turn: NewTurn<'_>,
     role: Option<&str>,
 ) -> CallResult<(Value, String)> {
-    let turns = db.desktop_turns(conversation, i64::MAX)?;
+    let turns = db.desktop_turns(turn.conversation, i64::MAX)?;
     check(
-        turns.first().map_or(0, |t| t.seq) == previous
+        turns.first().map_or(0, |t| t.seq) == turn.previous
             && turns.first().is_none_or(|t| t.state != "pending"),
     )?;
-    let prompt = context(db, conversation, &turns, message, true, role)?;
-    db.start_turn(
-        operation,
-        conversation,
-        previous,
-        message,
-        INTERLOCUTOR,
-        now_ms(),
-    )?;
+    let prompt = context(db, turn.conversation, &turns, turn.message, true, role)?;
+    let operation = turn.operation;
+    db.start_turn(turn)?;
     let response = json!({"version":1,"turn":db.desktop_operation(operation)?});
     Ok((response, prompt))
 }
@@ -1129,7 +1190,7 @@ fn apply(
                 Some(o) => open_conversation(db, o)?,
                 None => conversation.unwrap_or_else(|| "global".into()),
             };
-            let capability = default_message_capability(agent);
+            let capability = default_message_capability(agent, profiles);
             let mut value = page(db, &id, before, offset.unwrap_or(0), capability.available)?;
             value["messageCapability"] = json!(capability);
             value["profiles"] = json!(profile_catalog(profiles, agent));
@@ -1148,12 +1209,13 @@ fn apply(
             json!({"version":1,"quiet":db.desktop_quiet()?,"watches":db.desktop_watches()?})
         }
         Request::Message {
+            epoch,
             conversation,
             operation,
             previous,
             message,
             profile,
-            ..
+            fingerprint,
         } => {
             check(
                 !operation.is_empty()
@@ -1164,31 +1226,47 @@ fn apply(
                     && !message.trim().is_empty()
                     && message.len() <= 8192,
             )?;
-            // v92 receipts bind the conversation, predecessor and body. Resolve a
-            // profile only for a new operation, after this historical match.
+            // Replay compares the durable request before consulting the current catalog.
             if let Some(turn) = db.desktop_operation(&operation)? {
                 check(
                     turn.conversation == conversation
                         && turn.previous == previous
-                        && turn.message == message,
+                        && turn.message == message
+                        && turn.profile_identity.as_ref().is_none_or(|identity| {
+                            turn.profile_epoch.as_deref() == Some(epoch.as_str())
+                                && matches_profile(
+                                    identity,
+                                    profile.as_deref(),
+                                    fingerprint.as_deref(),
+                                )
+                        }),
                 )?;
                 json!({"version":1,"turn":turn})
             } else {
                 writable(db)?;
-                let harness = match profile {
-                    Some(name) => chief_harness(
-                        profiles
-                            .get(&name)
-                            .ok_or(MessageUnavailable::UnknownProfile)?,
-                    ),
-                    None => default_chief_harness(agent),
-                }?;
+                let resolved = resolve_profile(agent, profiles, profile.as_deref())?;
+                if let Some(reason) = resolved.capability.reason {
+                    return Err(reason.into());
+                }
+                let identity = resolved
+                    .capability
+                    .profile_identity
+                    .as_ref()
+                    .filter(|identity| {
+                        matches_profile(identity, profile.as_deref(), fingerprint.as_deref())
+                    })
+                    .ok_or_else(|| CallError::range("Invalid or stale desktop profile identity"))?;
                 let (response, prompt) = start_message(
                     db,
-                    &conversation,
-                    &operation,
-                    previous,
-                    &message,
+                    NewTurn {
+                        operation: &operation,
+                        conversation: &conversation,
+                        previous,
+                        message: &message,
+                        recipient: INTERLOCUTOR,
+                        at: now_ms(),
+                        profile: Some((&epoch, identity)),
+                    },
                     agent.map(|a| a.role.as_str()),
                 )?;
                 return Ok((
@@ -1196,7 +1274,7 @@ fn apply(
                     Some(Dispatch::Message {
                         operation,
                         prompt,
-                        harness,
+                        harness: resolved.harness.clone(),
                     }),
                 ));
             }
@@ -1405,7 +1483,21 @@ mod tests {
         previous: i64,
         message: &str,
     ) -> CallResult<(Value, String)> {
-        db.snapshot(true, || start_message(db, id, key, previous, message, None))
+        db.snapshot(true, || {
+            start_message(
+                db,
+                NewTurn {
+                    operation: key,
+                    conversation: id,
+                    previous,
+                    message,
+                    recipient: INTERLOCUTOR,
+                    at: now_ms(),
+                    profile: None,
+                },
+                None,
+            )
+        })
     }
 
     fn send(
@@ -1424,6 +1516,7 @@ mod tests {
                 previous,
                 message: message.into(),
                 profile: None,
+                fingerprint: None,
             },
         )
     }
@@ -1758,8 +1851,16 @@ mod advice_tests {
         .enumerate()
         {
             let op = format!("tip-{i}");
-            db.start_turn(&op, "global", i as i64, "Conseil", INTERLOCUTOR, now_ms())
-                .unwrap();
+            db.start_turn(NewTurn {
+                operation: &op,
+                conversation: "global",
+                previous: i as i64,
+                message: "Conseil",
+                recipient: INTERLOCUTOR,
+                at: now_ms(),
+                profile: None,
+            })
+            .unwrap();
             db.start_advice(&op, "m", "root", "{}").unwrap();
             advice::finish(&db, &op, Some(body), None).unwrap();
             let result = advice::response(&db, &op).unwrap();
@@ -1893,6 +1994,7 @@ mod advice_tests {
             name: INTERLOCUTOR.into(),
             role: "chief".into(),
             harness,
+            harness_profile: None,
             pane_profile: None,
             project: None,
             tools: vec![],
@@ -1906,11 +2008,130 @@ mod advice_tests {
     }
 
     #[test]
+    fn desktop_inline_default_has_its_own_identity_even_with_an_equal_named_profile() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Storage::open(dir.path().join("db")).unwrap();
+        let agent = chief_agent(HarnessProfile {
+            kind: HarnessKind::Pi,
+            model: Some("example/model".into()),
+            args: None,
+            context_limit: None,
+        });
+        let profiles = BTreeMap::from([("chief".into(), agent.harness.clone())]);
+        let (page, _, _) = prepare(
+            &db,
+            Some(&agent),
+            &profiles,
+            "desktop-conversation",
+            Some(json!({"epoch":db.journal_epoch().unwrap()})),
+        )
+        .unwrap();
+        assert_eq!(page["profiles"][0]["id"], "@default");
+        assert_eq!(page["profiles"][0]["default"], true);
+        assert_eq!(page["profiles"][1]["id"], "chief");
+        assert_eq!(page["profiles"][1]["default"], false);
+        assert_eq!(
+            page["messageCapability"]["profileIdentity"]["id"],
+            "@default"
+        );
+        assert_eq!(
+            page["messageCapability"],
+            page["profiles"][0]["messageCapability"]
+        );
+        assert_ne!(
+            page["profiles"][0]["messageCapability"]["profileIdentity"]["fingerprint"],
+            page["profiles"][1]["messageCapability"]["profileIdentity"]["fingerprint"],
+        );
+    }
+
+    #[test]
+    fn desktop_named_default_uses_its_configured_name_and_effective_policy() {
+        let harness = HarnessProfile {
+            kind: HarnessKind::Pi,
+            model: Some("example/configured".into()),
+            args: Some(
+                [
+                    "--model",
+                    "overridden",
+                    "--provider",
+                    "first",
+                    "--provider",
+                    "second",
+                    "--thinking",
+                    "low",
+                    "--thinking",
+                    "high",
+                    // This joined spelling is an extension flag for Pi, not a built-in value.
+                    "--thinking=ignored",
+                    "--",
+                    "--provider",
+                    "ignored",
+                ]
+                .map(str::to_owned)
+                .to_vec(),
+            ),
+            context_limit: None,
+        };
+        let mut agent = chief_agent(harness.clone());
+        agent.harness_profile = Some("selected".into());
+        agent.allow = vec!["read".into()];
+        agent.harness = crate::harness::kinds::with_allow(harness.clone(), &agent.allow);
+        let profiles = BTreeMap::from([
+            ("chief".into(), harness.clone()),
+            ("selected".into(), harness.clone()),
+        ]);
+        let configured = default_message_capability(Some(&agent), &profiles);
+        let choices = profile_catalog(&profiles, Some(&agent));
+        let default = choices.iter().find(|p| p.default).unwrap();
+        assert_eq!(default.id, "selected");
+        assert_eq!(default.message_capability, configured);
+        assert_eq!(default.provider, "pi");
+        assert_eq!(default.effort.as_deref(), Some("high"));
+        let advertised = configured.profile_identity.unwrap();
+        assert_eq!(advertised.id, "selected");
+        assert_eq!(advertised.provider, "pi/second");
+        assert_eq!(advertised.model, "overridden");
+        assert!(advertised.fingerprint.starts_with("v1:"));
+
+        for (flag, replacement) in [
+            ("--model", "new-model"),
+            ("--provider", "third"),
+            ("--thinking", "xhigh"),
+        ] {
+            let mut changed = agent.clone();
+            let args = changed.harness.args.as_mut().unwrap();
+            let end = args.iter().position(|arg| arg == "--").unwrap();
+            let index = args[..end].iter().rposition(|arg| arg == flag).unwrap();
+            args[index + 1] = replacement.into();
+            let current = default_message_capability(Some(&changed), &profiles)
+                .profile_identity
+                .unwrap();
+            assert_ne!(current.fingerprint, advertised.fingerprint, "{flag}");
+        }
+        let mut changed_policy = agent;
+        changed_policy.allow.push("grep".into());
+        changed_policy.harness = crate::harness::kinds::with_allow(harness, &changed_policy.allow);
+        let current = default_message_capability(Some(&changed_policy), &profiles)
+            .profile_identity
+            .unwrap();
+        assert!(!matches_profile(
+            &current,
+            Some("selected"),
+            Some(&advertised.fingerprint)
+        ));
+        assert!(matches_profile(
+            &current,
+            Some("selected"),
+            Some(&current.fingerprint)
+        ));
+    }
+
+    #[test]
     fn desktop_message_denies_all_unproven_profiles_without_dispatch() {
         let dir = tempfile::tempdir().unwrap();
         let db = Storage::open(dir.path().join("db")).unwrap();
         let epoch = db.journal_epoch().unwrap();
-        let profiles = BTreeMap::from([
+        let profiles: BTreeMap<String, HarnessProfile> = BTreeMap::from([
             (
                 "chief".into(),
                 HarnessProfile {
@@ -1944,7 +2165,8 @@ mod advice_tests {
         let mut results = Vec::new();
         let mut pages = Vec::new();
         for (id, harness) in &profiles {
-            let agent = chief_agent(harness.clone());
+            let mut agent = chief_agent(harness.clone());
+            agent.harness_profile = Some(id.clone());
             let (page, launch, _) = prepare(
                 &db,
                 Some(&agent),
@@ -1967,14 +2189,24 @@ mod advice_tests {
                 catalog.iter().find(|p| p["default"] == true).unwrap()["id"],
                 *id
             );
-            pages.push(page);
-
             let unverified = "Desktop Chief process isolation is unverified";
-            for (selection, suffix, default, reason) in [
-                (None, "default", Some(&agent), unverified),
-                (Some(id.as_str()), "explicit", None, unverified),
+            let fingerprint = catalog.iter().find(|p| p["id"] == *id).unwrap()["messageCapability"]
+                ["profileIdentity"]["fingerprint"]
+                .clone();
+            pages.push(page);
+            for (selection, token, suffix, default, reason) in [
+                (None, None, "default", Some(&agent), unverified),
+                (Some(id.as_str()), None, "legacy-explicit", None, unverified),
+                (
+                    Some(id.as_str()),
+                    Some(fingerprint),
+                    "bound",
+                    Some(&agent),
+                    unverified,
+                ),
                 (
                     Some("removed"),
+                    None,
                     "unknown",
                     Some(&agent),
                     "Unknown desktop profile",
@@ -1985,6 +2217,9 @@ mod advice_tests {
                 let mut params = json!({"epoch":isolated.journal_epoch().unwrap(),"conversation":"global","operation":operation,"previous":0,"message":"Inspect CI"});
                 if let Some(profile) = selection {
                     params["profile"] = json!(profile);
+                }
+                if let Some(token) = token {
+                    params["fingerprint"] = token;
                 }
                 let result = prepare(
                     &isolated,
@@ -2014,11 +2249,16 @@ mod advice_tests {
             );
         }
         for page in pages {
-            let denied = json!({"version":1,"available":false,"reason":"isolationUnverified"});
             assert_eq!(page["available"], false);
-            assert_eq!(page["messageCapability"], denied);
             for option in page["profiles"].as_array().unwrap() {
-                assert_eq!(option["messageCapability"], denied);
+                let cap = &option["messageCapability"];
+                assert_eq!(cap["version"], 2);
+                assert_eq!(cap["available"], false);
+                assert_eq!(cap["reason"], "isolationUnverified");
+                assert_eq!(cap["profileIdentity"]["id"], option["id"]);
+                if option["default"] == true {
+                    assert_eq!(cap, &page["messageCapability"]);
+                }
             }
         }
 
@@ -2035,7 +2275,7 @@ mod advice_tests {
         assert_eq!(page["profiles"], json!([]));
         assert_eq!(
             page["messageCapability"],
-            json!({"version":1,"available":false,"reason":"noDefaultProfile"})
+            json!({"version":2,"available":false,"reason":"noDefaultProfile"})
         );
         let legacy = prepare(
             &db,
@@ -2098,16 +2338,19 @@ mod advice_tests {
     fn desktop_message_recovers_v92_receipt_after_profile_removal_and_restart() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("db");
-        let db = Storage::open(&path).unwrap();
-        let epoch = db.journal_epoch().unwrap();
-        db.start_turn("lost-ack", "global", 0, "Inspect CI", INTERLOCUTOR, 1)
-            .unwrap();
-        db.end_turn(
-            "lost-ack",
-            Some("Original answer"),
-            Some("original-session"),
+        let old = Connection::open(&path).unwrap();
+        for migration in &crate::storage::db::MIGRATIONS[..92] {
+            old.execute_batch(migration).unwrap();
+        }
+        old.execute_batch(
+            "INSERT INTO desktop_turns(operation, conversation, previous, message, recipient, sent, state, reply, session)
+             VALUES ('lost-ack', 'global', 0, 'Inspect CI', 'chief-of-staff', 1, 'answered', 'Original answer', 'original-session');
+             PRAGMA user_version=92;",
         )
         .unwrap();
+        drop(old);
+        let db = Storage::open(&path).unwrap();
+        let epoch = db.journal_epoch().unwrap();
         let profiles = BTreeMap::new();
         let read = |db: &Storage| {
             let (receipt, launch, _) = prepare(
@@ -2122,9 +2365,10 @@ mod advice_tests {
             .unwrap();
             assert!(launch.is_none());
             assert_eq!(receipt["turn"]["reply"], "Original answer");
+            assert_eq!(receipt["turn"].get("profileIdentity"), Some(&Value::Null));
             receipt
         };
-        let mut replay_params = json!({"epoch":epoch,"conversation":"global","operation":"lost-ack","previous":0,"message":"Inspect CI","profile":"removed"});
+        let mut replay_params = json!({"epoch":epoch,"conversation":"global","operation":"lost-ack","previous":0,"message":"Inspect CI","profile":"removed","fingerprint":"v1:unverified"});
         let replay = |db: &Storage, params: &Value| {
             prepare(db, None, &profiles, "desktop-message", Some(params.clone()))
         };
@@ -2163,6 +2407,7 @@ mod advice_tests {
         assert_eq!(read(&db), receipt);
         let restart_replay = replay(&db, &replay_params);
         replay_params.as_object_mut().unwrap().remove("profile");
+        replay_params.as_object_mut().unwrap().remove("fingerprint");
         let legacy_replay = replay(&db, &replay_params);
         for attempt in [
             disabled_replay,
@@ -2175,6 +2420,146 @@ mod advice_tests {
             assert!(launch.is_none());
         }
         assert_eq!(db.desktop_turns("global", i64::MAX).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn desktop_bound_receipt_requires_original_intent_after_reconfiguration_and_restart() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("db");
+        let db = Storage::open(&path).unwrap();
+        let epoch = db.journal_epoch().unwrap();
+        let mut agent = chief_agent(HarnessProfile {
+            kind: HarnessKind::Pi,
+            model: Some("example/original".into()),
+            args: Some(vec!["--thinking".into(), "high".into()]),
+            context_limit: None,
+        });
+        agent.harness_profile = Some("selected".into());
+        let original_profiles = BTreeMap::from([("selected".into(), agent.harness.clone())]);
+        let identity = default_message_capability(Some(&agent), &original_profiles)
+            .profile_identity
+            .unwrap();
+        let request = json!({
+            "epoch":epoch,"conversation":"global","operation":"bound","previous":0,
+            "message":"Inspect CI","profile":identity.id,"fingerprint":identity.fingerprint
+        });
+        // Stage through the normal atomic write without running or enabling a provider.
+        let (first, _) = db
+            .snapshot(true, || {
+                start_message(
+                    &db,
+                    NewTurn {
+                        operation: "bound",
+                        conversation: "global",
+                        previous: 0,
+                        message: "Inspect CI",
+                        recipient: INTERLOCUTOR,
+                        at: 1,
+                        profile: Some((&epoch, &identity)),
+                    },
+                    None,
+                )
+            })
+            .unwrap();
+        assert_eq!(first["turn"]["profileIdentity"], json!(identity));
+        assert_eq!(first["turn"]["state"], "pending");
+        let retry = |db: &Storage, agent, profiles, params| {
+            prepare(db, agent, profiles, "desktop-message", Some(params))
+        };
+        let (duplicate, launch, _) =
+            retry(&db, Some(&agent), &original_profiles, request.clone()).unwrap();
+        assert_eq!(duplicate, first);
+        assert!(launch.is_none());
+        db.set_paused(true).unwrap();
+        drop(db);
+
+        let db = Storage::open(&path).unwrap();
+        db.recover_turns().unwrap();
+        assert!(db.paused().unwrap());
+        let mut replacement = agent.harness.clone();
+        replacement.model = Some("example/replacement".into());
+        let mut other_default = chief_agent(replacement.clone());
+        other_default.harness_profile = Some("other-default".into());
+        let catalog = BTreeMap::from([
+            ("other-default".into(), replacement.clone()),
+            ("selected".into(), replacement),
+        ]);
+        let changed = resolve_profile(Some(&other_default), &catalog, Some("selected"))
+            .unwrap()
+            .capability
+            .profile_identity
+            .unwrap()
+            .fingerprint;
+        assert_ne!(changed, identity.fingerprint);
+        let (receipt, launch, _) =
+            retry(&db, Some(&other_default), &catalog, request.clone()).unwrap();
+        assert!(launch.is_none());
+        assert_eq!(receipt["turn"]["state"], "interrupted");
+        assert_eq!(
+            receipt["turn"]["profileIdentity"],
+            first["turn"]["profileIdentity"]
+        );
+        let mut changed_request = request.clone();
+        changed_request["fingerprint"] = json!(changed);
+        assert!(matches!(
+            retry(&db, Some(&other_default), &catalog, changed_request),
+            Err(CallError::Range(_))
+        ));
+        let removed = BTreeMap::from([("other-default".into(), other_default.harness.clone())]);
+        let (after_removal, launch, _) =
+            retry(&db, Some(&other_default), &removed, request.clone()).unwrap();
+        assert_eq!(after_removal, receipt);
+        assert!(launch.is_none());
+
+        for (field, changed) in [
+            ("profile", json!("other-default")),
+            ("fingerprint", json!("v2:other")),
+            ("message", json!("Different")),
+            ("previous", json!(1)),
+            ("conversation", json!("other")),
+            ("epoch", json!("stale")),
+        ] {
+            let mut mismatch = request.clone();
+            mismatch[field] = changed;
+            assert!(
+                matches!(
+                    retry(&db, Some(&other_default), &removed, mismatch.clone()),
+                    Err(CallError::Range(_))
+                ),
+                "{field} changed"
+            );
+            mismatch.as_object_mut().unwrap().remove(field);
+            assert!(
+                matches!(
+                    retry(&db, Some(&other_default), &removed, mismatch),
+                    Err(CallError::Range(_))
+                ),
+                "{field} omitted"
+            );
+        }
+        assert_eq!(db.desktop_turns("global", i64::MAX).unwrap().len(), 1);
+
+        // The current epoch alone cannot authorize replay of an older binding.
+        Connection::open(&path)
+            .unwrap()
+            .execute("UPDATE journal_meta SET epoch='replacement-epoch'", [])
+            .unwrap();
+        let mut current_epoch = request;
+        current_epoch["epoch"] = json!("replacement-epoch");
+        assert!(matches!(
+            retry(&db, Some(&other_default), &removed, current_epoch),
+            Err(CallError::Range(_))
+        ));
+        let (read, launch, _) = prepare(
+            &db,
+            Some(&other_default),
+            &catalog,
+            "desktop-operation",
+            Some(json!({"epoch":"replacement-epoch","operation":"bound"})),
+        )
+        .unwrap();
+        assert_eq!(read, receipt);
+        assert!(launch.is_none());
     }
 
     #[test]
@@ -2213,8 +2598,16 @@ mod advice_tests {
         let dir = tempfile::tempdir().unwrap();
         let db = Storage::open(&dir.path().join("db")).unwrap();
         let (run, _) = db.begin_run(1).unwrap();
-        db.start_turn("op-1", "global", 0, "Débloque CI", INTERLOCUTOR, 1)
-            .unwrap();
+        db.start_turn(NewTurn {
+            operation: "op-1",
+            conversation: "global",
+            previous: 0,
+            message: "Débloque CI",
+            recipient: INTERLOCUTOR,
+            at: 1,
+            profile: None,
+        })
+        .unwrap();
 
         // Bind session s1 to op-1 before execution.
         db.begin_session(

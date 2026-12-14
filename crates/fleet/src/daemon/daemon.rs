@@ -3521,6 +3521,7 @@ mod tests {
             name: INTERLOCUTOR.into(),
             role: "chief".into(),
             harness: hosted.clone(),
+            harness_profile: None,
             pane_profile: Some("chief-inkling".into()),
             project: None,
             triggers: Vec::new(),
@@ -3936,6 +3937,7 @@ mod tests {
                     profile_dir: dir.path().into(),
                     settings_hash: None,
                     agent: Some(AgentSpec {
+                        harness_profile: None,
                         pane_profile: None,
                         specialist: None,
                         name: INTERLOCUTOR.to_string(),

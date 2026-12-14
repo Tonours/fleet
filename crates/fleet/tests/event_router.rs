@@ -48,6 +48,7 @@ fn event(db: &Storage, n: i64) {
 }
 fn agent() -> AgentSpec {
     AgentSpec {
+        harness_profile: None,
         pane_profile: None,
         specialist: None,
         name: "chief-of-staff".into(),

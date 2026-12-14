@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { mkdtempSync, realpathSync, mkdirSync, writeFileSync, readFileSync, readdirSync, rmSync, symlinkSync, statSync, chmodSync, truncateSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -517,4 +518,73 @@ test('canonical path tie-break uses the whole path before its numeric offset', t
   const f = fixture(t), a = assistant('a', at(1), [1, 0, 0, 1], { cwd: f.home + '/Library/Application Support/fleet/exchange', sessionId: 'primary' });
   f.file('p/a.jsonl', [a]); f.file('p/a.jsonl-copy.jsonl', [{ ...a, sessionId: 'copy', cwd: '/owner/repo', isSidechain: true }]);
   const r = analyze(f.options).report; assert.equal(r.roles.exchange.calls, 1); assert.equal(r.chains.main.calls, 1);
+});
+
+test('multi-chunk lines, oversized lines across chunks and incomplete tails hash exact complete prefixes', t => {
+  const f = fixture(t);
+  const big = JSON.stringify(result('t1', at(2), 'z'.repeat(200 * 1024))) + '\n';
+  const oversized = '"' + 'o'.repeat(300 * 1024) + '"\n';
+  const first = JSON.stringify(assistant('a', at(1), [10, 0, 0, 5], { content: [tool('t1', 'Read', '')] })) + '\n';
+  const last = JSON.stringify(assistant('b', at(3), [1, 0, 0, 2])) + '\n';
+  const tail = '{"incomplete":';
+  const path = join(f.projects, 'p/chunked.jsonl');
+  mkdirSync(join(path, '..'), { recursive: true });
+  const prefix = first + big + oversized + last;
+  writeFileSync(path, prefix + tail);
+  const { report, manifest } = analyze({ ...f.options, limits: { lineBytes: 256 * 1024 } });
+  const expectedHash = createHash('sha256').update(prefix).digest('hex');
+  assert.equal(report.total.calls, 2);
+  assert.equal(report.tools.read.results, 1);
+  assert.equal(report.tools.read.serializedContentBytes, 200 * 1024);
+  assert.equal(report.coverage.diagnostics.lineLimit, 1);
+  assert.equal(manifest.files[0].bytes, Buffer.byteLength(prefix));
+  assert.equal(manifest.files[0].tailBytesExcluded, Buffer.byteLength(tail));
+  assert.equal(manifest.files[0].sha256, expectedHash);
+});
+
+test('empty string model stays valid under other and conflicts when mixed with another model', t => {
+  const f = fixture(t);
+  f.file('p/a.jsonl', [
+    assistant('empty', at(1), [1, 0, 0, 2], { model: '' }),
+    assistant('mixed', at(2), [1, 0, 0, 2], { model: '' }),
+    assistant('mixed', at(3), [1, 0, 0, 3], { model: 'claude-opus-5-5' }),
+  ]);
+  const r = analyze(f.options).report;
+  assert.equal(r.total.calls, 1);
+  assert.equal(r.models.other.calls, 1);
+  assert.equal(r.identities.conflictsExcluded, 1);
+});
+
+test('long model names use bounded digests without colliding with raw prefixed names', t => {
+  const f = fixture(t);
+  const longA = 'm'.repeat(512) + 'a';
+  const longB = 'm'.repeat(512) + 'b';
+  const digestA = createHash('sha256').update(longA).digest('hex');
+  f.file('p/a.jsonl', [
+    assistant('same', at(1), [1, 0, 0, 2], { model: longA }),
+    assistant('same', at(2), [1, 0, 0, 3], { model: longA }),
+    assistant('diff', at(3), [1, 0, 0, 2], { model: longA }),
+    assistant('diff', at(4), [1, 0, 0, 3], { model: longB }),
+    assistant('collision', at(5), [1, 0, 0, 2], { model: longA }),
+    assistant('collision', at(6), [1, 0, 0, 3], { model: 'h:' + digestA }),
+  ]);
+  const r = analyze(f.options).report;
+  assert.equal(r.total.calls, 1);
+  assert.equal(r.models.other.calls, 1);
+  assert.equal(r.identities.conflictsExcluded, 2);
+});
+
+test('lone surrogates in model names normalize identically across the 128-char digest threshold', t => {
+  const f = fixture(t);
+  for (const pad of [0, 127, 128]) {
+    const prefix = 'm'.repeat(pad);
+    const id = 'sur-' + pad;
+    f.file(`p/s${pad}.jsonl`, [
+      assistant(id, at(1), [1, 0, 0, 2], { model: prefix + '\ud800' }),
+      assistant(id, at(2), [1, 0, 0, 3], { model: prefix + '\ufffd' }),
+    ]);
+  }
+  const r = analyze(f.options).report;
+  assert.equal(r.total.calls, 3);
+  assert.equal(r.identities.conflictsExcluded, 0);
 });

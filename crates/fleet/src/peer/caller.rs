@@ -18,7 +18,7 @@ pub type IsSession<'a> = &'a dyn Fn(i32, f64) -> Option<String>;
 
 /// The job id of a process (pid and start time), when it is a fleet job's
 /// own.
-pub type IsJob<'a> = &'a dyn Fn(i32, f64) -> Option<String>;
+pub type IsJob<'a> = &'a dyn Fn(i32, &ProcessInfo) -> Option<String>;
 
 fn unknown(reason: String) -> Caller {
     Caller::Unknown { reason }
@@ -46,7 +46,7 @@ pub fn classify_caller(
     let mut seen = HashSet::new();
     for _ in 0..MAX_ANCESTRY_DEPTH {
         seen.insert(current);
-        if let Some(job) = is_job(current, info.started_at_ms) {
+        if let Some(job) = is_job(current, &info) {
             return unknown(format!("caller is fleet job {job}"));
         }
         if let Some(session_id) = is_session(current, info.started_at_ms) {

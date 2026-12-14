@@ -1,7 +1,7 @@
-use super::Slack;
 use super::blocks::{escaped, plain};
 use super::followup;
 use super::writer::Reaction;
+use super::{Request, Slack};
 use crate::daemon::prs::{Approval, ReviewActivity};
 use crate::daemon::threads::{read_report, report_path};
 use crate::storage::db::{
@@ -158,7 +158,140 @@ fn parse_report(text: &str, run: &SlackReview) -> Option<Result> {
     Some(result)
 }
 
+// A single handoff is live until the writer settles it. A retry must fetch
+// fresh GitHub evidence, including after a rate limit or an uncertain send.
+pub(super) struct Prepared {
+    thread: String,
+    original: String,
+    result: Result,
+    source: SourceProof,
+}
+
+enum SourceProof {
+    Deferred,
+    Checked(Option<String>),
+}
+
+impl SourceProof {
+    // A shortcut may have joined while the writer was busy. Leave its
+    // response URL in place until the next sweep can fetch proof for it.
+    fn consume(
+        self,
+        item: &str,
+        pending: &mut std::collections::HashMap<String, Vec<super::shortcut::SourceReturn>>,
+    ) -> Option<(Option<String>, Vec<super::shortcut::SourceReturn>)> {
+        let link = match self {
+            Self::Deferred if pending.contains_key(item) => return None,
+            Self::Deferred => None,
+            Self::Checked(link) => link,
+        };
+        Some((link, pending.remove(item).unwrap_or_default()))
+    }
+}
+
 impl Slack {
+    pub(super) async fn run_reviews(&self) {
+        while !self.stopped.get() {
+            let next = self.reviews.borrow_mut().pop_front();
+            let Some(request) = next else {
+                self.review_wake.notified().await;
+                continue;
+            };
+            self.reviewing.set(true);
+            let result = match &request {
+                Request::FollowReviews => self.follow_reviews().await,
+                Request::Review { thread } => self.stage_review(thread).await,
+                _ => unreachable!("only review work enters this queue"),
+            };
+            if let Err(error) = result {
+                self.fatal(&error);
+            }
+            if let Some(key) = request.key() {
+                self.pending.borrow_mut().remove(&key);
+            }
+            self.reviewing.set(false);
+        }
+    }
+
+    async fn stage_review(&self, item: &str) -> std::result::Result<(), StorageError> {
+        let Some(run) = self.storage.slack_review(item)? else {
+            return Ok(());
+        };
+        if run.reaction != "pending" {
+            return Ok(());
+        }
+        if run.result.is_none()
+            && let Some(result) = self.completed_review(&run).await?
+        {
+            let result = self.posted_instead(&run, result).await;
+            self.storage.set_slack_review_result(
+                item,
+                &serde_json::to_string(&result).expect("serializable review result"),
+            )?;
+        }
+        let Some(run) = self.storage.slack_review(item)? else {
+            return Ok(());
+        };
+        if let Some(original) = run.result.as_deref()
+            && self
+                .storage
+                .slack_post_of(SlackKind::Review, item, "")?
+                .is_none()
+        {
+            let Ok(result) = serde_json::from_str::<Result>(original) else {
+                return Ok(());
+            };
+            // An uncertain approval may already have reached Slack. Reconcile
+            // it before asking GitHub again. Other verdicts can be prepared
+            // now and used only if reconciliation proves the send absent.
+            if result.verdict == Verdict::Approved
+                && self
+                    .storage
+                    .slack_sending(SlackKind::Review, item, "")?
+                    .is_some()
+            {
+                return self.deliver_review(item).await;
+            }
+            let Some(result) = self.verify_result(&run, result).await? else {
+                return Ok(());
+            };
+            self.expire_source_returns();
+            let source = if result.is_error() || run.own {
+                SourceProof::Checked(None)
+            } else if result.verdict == Verdict::Approved {
+                SourceProof::Checked(result.review_url.clone())
+            } else if self.source_returns.borrow().contains_key(item) {
+                SourceProof::Checked(
+                    (self.actions.review_posted)(run.clone())
+                        .await
+                        .ok()
+                        .flatten(),
+                )
+            } else {
+                SourceProof::Deferred
+            };
+            *self.prepared.borrow_mut() = Some(Prepared {
+                thread: item.into(),
+                original: original.into(),
+                result,
+                source,
+            });
+        }
+        self.deliver_review(item).await
+    }
+
+    async fn deliver_review(&self, item: &str) -> std::result::Result<(), StorageError> {
+        if !self.stopped.get() {
+            self.queue.borrow_mut().push_back(Request::Review {
+                thread: item.into(),
+            });
+            self.wake.notify_one();
+            // The follow-up sweep must see the preceding review's settlement.
+            self.review_done.notified().await;
+        }
+        Ok(())
+    }
+
     async fn completed_review(
         &self,
         run: &SlackReview,
@@ -291,33 +424,20 @@ impl Slack {
         let Some(run) = self.storage.slack_review(item)? else {
             return Ok(false);
         };
-        let Some(result) = run
-            .result
-            .as_deref()
-            .and_then(|text| serde_json::from_str::<Result>(text).ok())
+        let Some(Prepared {
+            mut result, source, ..
+        }) = self
+            .prepared
+            .borrow_mut()
+            .take_if(|p| p.thread == item && run.result.as_ref() == Some(&p.original))
         else {
             return Ok(false);
         };
-        let Some(mut result) = self.verify_result(&run, result).await? else {
-            return Ok(false);
-        };
         self.expire_source_returns();
-        let returns = self
-            .source_returns
-            .borrow_mut()
-            .remove(item)
-            .unwrap_or_default();
-        let source_link = if !returns.is_empty() && !result.is_error() && !run.own {
-            if result.verdict == Verdict::Approved {
-                result.review_url.clone()
-            } else {
-                (self.actions.review_posted)(run.clone())
-                    .await
-                    .ok()
-                    .flatten()
-            }
-        } else {
-            None
+        let Some((source_link, returns)) =
+            source.consume(item, &mut self.source_returns.borrow_mut())
+        else {
+            return Ok(false);
         };
         if let Some(link) = source_link.filter(|url| review_link(url, &run)) {
             let status = match result.verdict {
@@ -565,34 +685,18 @@ impl Slack {
         }
         let sources = self.storage.slack_review_sources(item)?;
         let max_id = sources.last().map_or(0, |source| source.id);
-        let result = match run.result.as_deref() {
-            Some(text) => serde_json::from_str::<Result>(text).ok(),
-            None => {
-                let Some(result) = self.completed_review(&run).await? else {
-                    for source in sources.iter().filter(|source| !source.eyes_done) {
-                        if self.reset_review_source(item, source).await? == Reaction::Pending {
-                            continue;
-                        }
-                        if !self.review_target_current(item, &source.channel, &source.ts)? {
-                            continue;
-                        }
-                        if self.react(&source.channel, &source.ts, "eyes").await?
-                            != Reaction::Pending
-                        {
-                            self.storage.mark_slack_review_source_eyes(source.id)?;
-                        }
-                    }
-                    return Ok(());
-                };
-                let result = self.posted_instead(&run, result).await;
-                self.storage.set_slack_review_result(
-                    item,
-                    &serde_json::to_string(&result).expect("serializable review result"),
-                )?;
-                Some(result)
+        if run.result.is_none() {
+            for source in sources.iter().filter(|source| !source.eyes_done) {
+                if self.reset_review_source(item, source).await? == Reaction::Pending {
+                    continue;
+                }
+                if !self.review_target_current(item, &source.channel, &source.ts)? {
+                    continue;
+                }
+                if self.react(&source.channel, &source.ts, "eyes").await? != Reaction::Pending {
+                    self.storage.mark_slack_review_source_eyes(source.id)?;
+                }
             }
-        };
-        if result.is_none() {
             return Ok(());
         }
         // A request made outside Slack (`fleet review`, the dashboard, the chief)
@@ -603,8 +707,12 @@ impl Slack {
             if !self.prepare_review_post(item).await? {
                 return Ok(());
             }
-        } else {
-            self.post(SlackKind::Review, item, Some(item), "").await?;
+        } else if matches!(
+            self.post_outcome(SlackKind::Review, item, Some(item), "")
+                .await?,
+            super::writer::PostOutcome::Deferred
+        ) {
+            return Ok(());
         }
         let orphaned = self.orphaned.borrow().contains(item);
         let Some(result) = self
@@ -740,4 +848,30 @@ impl Slack {
         }
         Ok(())
     }
+}
+
+#[test]
+fn a_shortcut_joining_after_review_staging_waits_for_source_proof() {
+    let mut pending = std::collections::HashMap::new();
+    let staged = SourceProof::Deferred;
+    pending.insert(
+        "review".into(),
+        vec![super::shortcut::SourceReturn {
+            channel: "C123".into(),
+            ts: "1.2".into(),
+            expires_at: 100,
+            response: super::api::ResponseUrl::parse(
+                "https://hooks.slack.com/app-actions/T123/123/SecretReturn123",
+                "T123",
+            )
+            .unwrap(),
+        }],
+    );
+    assert!(staged.consume("review", &mut pending).is_none());
+    assert_eq!(pending["review"].len(), 1);
+    let checked = SourceProof::Checked(Some("verified".into()));
+    let (link, targets) = checked.consume("review", &mut pending).unwrap();
+    assert_eq!(link.as_deref(), Some("verified"));
+    assert_eq!(targets.len(), 1);
+    assert!(pending.is_empty());
 }

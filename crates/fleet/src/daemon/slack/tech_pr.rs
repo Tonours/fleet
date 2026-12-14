@@ -140,6 +140,8 @@ impl Slack {
             }
             Delivery::Skipped => return Ok(()),
         };
+        self.storage
+            .prune_tech_pr_messages((now - WINDOW_MS) / 1000)?;
         let Some(messages) = response["messages"].as_array() else {
             self.once(
                 "tech pr history malformed",
@@ -182,9 +184,7 @@ impl Slack {
         let Some(channel) = self.config.tech_pr_channel.as_deref() else {
             return Ok(());
         };
-        self.discover_tech_pr(channel).await?;
-        self.storage
-            .prune_tech_pr_messages(((self.now)() - WINDOW_MS) / 1000)
+        self.discover_tech_pr(channel).await
     }
 }
 

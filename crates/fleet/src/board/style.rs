@@ -149,8 +149,9 @@ pub fn columns(char: char) -> usize {
     if point == EMOJI_SELECTOR {
         return 1;
     }
-    // No mark, emoji presentation or wide range starts below U+0300.
-    if point < 0x300 {
+    // No mark, emoji presentation or wide range starts below U+0300,
+    // nor inside Box Drawing / Block Elements (U+2500..=U+259F).
+    if point < 0x300 || (0x2500..=0x259f).contains(&point) {
         return 1;
     }
     if matches_char(&MARK, char) {
@@ -159,9 +160,18 @@ pub fn columns(char: char) -> usize {
     if matches_char(&EMOJI, char) {
         return 2;
     }
-    if WIDE
-        .iter()
-        .any(|(low, high)| point >= *low && point <= *high)
+    if point >= WIDE[0].0
+        && WIDE
+            .binary_search_by(|&(low, high)| {
+                if point < low {
+                    std::cmp::Ordering::Greater
+                } else if point > high {
+                    std::cmp::Ordering::Less
+                } else {
+                    std::cmp::Ordering::Equal
+                }
+            })
+            .is_ok()
     {
         2
     } else {
@@ -171,6 +181,10 @@ pub fn columns(char: char) -> usize {
 
 pub fn width(text: &str) -> usize {
     text.chars().map(columns).sum()
+}
+
+pub fn parts_width(parts: &[Part]) -> usize {
+    parts.iter().map(|part| width(part.text())).sum()
 }
 
 fn env_set(env: &dyn Fn(&str) -> Option<String>, name: &str) -> Option<String> {
@@ -192,9 +206,16 @@ pub fn truecolor_wanted(env: &dyn Fn(&str) -> Option<String>) -> bool {
     )
 }
 
+fn is_printable_ascii(text: &str) -> bool {
+    text.bytes().all(|byte| (0x20..0x7f).contains(&byte))
+}
+
 /// `visible`: control and format characters as `\u{hex}`, then every
 /// grapheme cluster whose width fleet and ratatui disagree on.
 pub fn visible(text: &str) -> String {
+    if is_printable_ascii(text) {
+        return text.to_string();
+    }
     let escaped = CONTROL.replace_all(text, |captures: &regex::Captures<'_>| {
         let point = captures[0].chars().next().map_or(0, |char| char as u32);
         format!("\\u{{{point:x}}}")
@@ -204,7 +225,7 @@ pub fn visible(text: &str) -> String {
     }
     let mut shown = String::with_capacity(escaped.len());
     for cluster in graphemes(&escaped) {
-        if agrees(cluster) {
+        if cluster.len() == 1 || agrees(cluster) {
             shown.push_str(cluster);
         } else {
             for char in cluster.chars() {
@@ -264,7 +285,7 @@ fn trim_end_spaces(text: &str) -> &str {
 
 /// `cut`: end a too wide line with an ellipsis in the tone of its last part.
 pub fn cut(parts: &[Part], max: i64) -> Vec<Part> {
-    if width(&plain(parts)) as i64 <= max {
+    if parts_width(parts) as i64 <= max {
         return parts.to_vec();
     }
     let mut kept: Vec<Part> = clip(parts, (max - 1).max(0))

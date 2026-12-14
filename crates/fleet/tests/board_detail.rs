@@ -1085,3 +1085,26 @@ fn counts_a_row_by_its_width_as_drawn() {
     ));
     assert!(overflows(&[vec![Part::Plain("plain".into())]], 4));
 }
+
+#[test]
+fn ascii_fast_path_and_stack_units_preserve_escapes_and_wrapping() {
+    let hidden = Regex::new(
+        r"[\p{Cc}\p{Cf}\p{Co}\P{Assigned}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}\x{2800}[\p{Zs}--[ ]]]",
+    )
+    .expect("hidden");
+    for point in 0x20u32..=0x7eu32 {
+        let ch = char::from_u32(point).expect("ascii");
+        assert!(!hidden.is_match(&ch.to_string()), "U+{point:04X}");
+    }
+    // Literal `\u{` inside toned markdown and trailing spaces are still escaped in Raw mode.
+    let rows = shown_in(&question(json!({ "text": "prefix **\\u{1b}**  " })), 60).join("\n");
+    assert!(rows.contains("**\\u{5c}u{1b}**\\u{20}\\u{20}"), "{rows}");
+    assert_eq!(tail("abc\\u{1b}", 14), "abc\\u{5c}u{1b}");
+    assert_eq!(tail("abc\\u{1b}", 12), "c\\u{5c}u{1b}");
+    // Large ASCII wrap stays fast and respects width bounds.
+    let big = "word ".repeat(4000);
+    let started = Instant::now();
+    let wrapped = wrap(&big, 80);
+    assert!(started.elapsed().as_millis() < 500);
+    assert!(wrapped.iter().all(|row| width(row) <= 80));
+}

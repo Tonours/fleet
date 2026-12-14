@@ -285,3 +285,24 @@ fn reveals_a_cluster_the_widths_disagree_on() {
     assert_eq!(visible("e\u{301}x"), "e\u{301}x");
     assert_eq!(visible("漢字😀"), "漢字😀");
 }
+
+#[test]
+fn fast_paths_match_box_drawing_and_printable_ascii_widths() {
+    let mark = regex::Regex::new(r"^[\p{Mn}\p{Me}]$").expect("mark");
+    let emoji = regex::Regex::new(r"^\p{Emoji_Presentation}$").expect("emoji");
+    let control = regex::Regex::new(r"[\p{Cc}\p{Cf}]").expect("control");
+    for point in 0x20u32..=0x7eu32 {
+        let ch = char::from_u32(point).expect("ascii");
+        let text = ch.to_string();
+        assert!(!control.is_match(&text));
+        assert_eq!(columns(ch), 1);
+        assert_eq!(visible(&text), text);
+    }
+    for point in 0x2500u32..=0x259fu32 {
+        let ch = char::from_u32(point).expect("box/block");
+        let text = ch.to_string();
+        assert!(!mark.is_match(&text), "U+{point:04X}");
+        assert!(!emoji.is_match(&text), "U+{point:04X}");
+        assert_eq!(columns(ch), 1, "U+{point:04X}");
+    }
+}

@@ -10833,3 +10833,27 @@ fn board_history_and_retention_seek_by_their_read_keys() {
         assert!(plan.contains(expected), "{sql} used {plan}");
     }
 }
+
+#[test]
+fn desktop_escalation_waits_for_a_concurrent_board_writer_before_reading() {
+    let (dir, db) = opened_asks();
+    let (q, _) = db.record_question(&question("q")).unwrap();
+    let board = raw(&db_path(&dir));
+    board.execute_batch("BEGIN IMMEDIATE").unwrap();
+    let release = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(120));
+        board.execute_batch("COMMIT").unwrap();
+    });
+    let result =
+        db.escalate_question_for_decider("q", q.opened, "Ask owner", "2026-10-16T00:01:00Z");
+    release.join().unwrap();
+    assert!(result.unwrap());
+    assert!(
+        !db.escalate_question_for_decider("q", q.opened, "Other", "2026-10-16T00:02:00Z")
+            .unwrap()
+    );
+    assert_eq!(
+        db.question("q").unwrap().unwrap().escalation.as_deref(),
+        Some("Ask owner")
+    );
+}

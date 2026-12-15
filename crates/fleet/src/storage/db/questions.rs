@@ -358,7 +358,9 @@ impl Storage {
     ) -> Result<bool, StorageError> {
         let generation = expected_opened.to_string();
         self.with("escalate decider question atomically", |conn| {
-            transaction(conn, false, || {
+            // Reserve the writer before validating the opening. A concurrent board write
+            // can otherwise make a deferred read transaction impossible to upgrade.
+            transaction(conn, true, || {
                 let matches = query_one(
                     conn,
                     "SELECT 1 FROM questions WHERE id = ? AND status = 'open' AND escalated_at IS NULL AND opened = ?",

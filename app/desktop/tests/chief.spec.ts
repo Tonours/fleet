@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { attention, faint, filled, journal, open, seedMessages, warm } from './rig';
+import { afterWorkspaceResize, attention, faint, filled, journal, open, seedMessages, warm } from './rig';
 import { personal } from './personal';
 import {
   syntheticDefaultIdentity,
@@ -1775,6 +1775,7 @@ for (const [width, height] of [[900, 650], [1280, 800], [1440, 900], [1680, 910]
     await card.getByRole('radio', { name: /Griser/ }).check();
     await card.getByRole('button', { name: 'Ajouter une précision' }).click();
     await card.getByRole('textbox').fill('Préserver les raccourcis');
+    await afterWorkspaceResize(page);
     await page.getByRole('main').evaluate(el => { el.scrollTop = el.scrollHeight - el.clientHeight - 155; });
     await page.clock.runFor(200);
     await expect(card).not.toBeInViewport();
@@ -1788,6 +1789,7 @@ for (const [width, height] of [[900, 650], [1280, 800], [1440, 900], [1680, 910]
       else await expect(card.getByRole('textbox')).toHaveValue('Préserver les raccourcis');
       await page.clock.runFor(250);
       await expect(card.locator('h2')).toBeFocused();
+      await afterWorkspaceResize(page);
       expect(Math.abs((await top()) - position)).toBeLessThanOrEqual(1);
     }
   });

@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { attention, faint, filled, open, seedMessages, warm } from './rig';
+import { afterWorkspaceResize, attention, faint, filled, open, seedMessages, warm } from './rig';
 import { personal } from './personal';
 import type { Reading } from '../src/desktop';
 
@@ -420,12 +420,18 @@ for (const [width, height, colorScheme] of [
       seedNineTurns(rig.chat);
       await rig.refresh();
       const main = page.getByRole('main');
+      // The board refresh can finish before the separate conversation read.
+      await expect(main.locator('[data-part=message]')).toHaveCount(9);
+      await afterWorkspaceResize(page);
       await main.evaluate((el) => {
         el.scrollTop -= 155;
       });
+      const lastMessage = page.getByRole('button', { name: 'Dernier message' });
+      await expect(lastMessage).toBeVisible();
       arrived = true;
       await rig.refresh();
-      await page.waitForTimeout(150);
+      await expect(page.locator('[data-part=ask-decision] h2')).toBeAttached();
+      await afterWorkspaceResize(page);
 
       const cue = page.locator('[data-part=offscreen-priority]');
       await expect(cue).toBeVisible();
@@ -433,7 +439,8 @@ for (const [width, height, colorScheme] of [
       const box = (await cue.boundingBox())!;
       const reading = (await main.boundingBox())!;
       expect(box.y >= reading.y + reading.height - 1 || box.y + box.height <= reading.y + 1).toBe(true);
-      const latest = (await page.getByRole('button', { name: 'Dernier message' }).boundingBox())!;
+      await expect(lastMessage).toBeVisible();
+      const latest = (await lastMessage.boundingBox())!;
       const column = (await page.locator('[data-part=transcript]').boundingBox())!;
       expect(latest.x + latest.width <= column.x || latest.x >= column.x + column.width).toBe(true);
       expect(latest.x).toBeGreaterThanOrEqual(0);

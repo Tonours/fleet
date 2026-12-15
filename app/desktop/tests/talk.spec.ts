@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { journal, open, seedMessages } from './rig';
+import { afterWorkspaceResize, journal, open, seedMessages } from './rig';
 
 const composer = (page: Page) => page.getByRole('textbox', { name: 'Message à Fleet' });
 const fromEnd = (page: Page) =>
@@ -185,6 +185,7 @@ for (const change of ['pause', 'offline', 'clock', 'decision'] as const) {
       `body:has([data-part=status] ${trigger}) [data-part=priority]::after { content: ""; display: block; height: 150px }`,
     });
     const height = change === 'decision' ? 0 : (await priority.boundingBox())!.height;
+    await afterWorkspaceResize(page);
     await row.evaluate((el) => el.scrollIntoView({ block: 'start' }));
     const y = (await row.boundingBox())!.y;
     changed = true;
@@ -193,6 +194,7 @@ for (const change of ['pause', 'offline', 'clock', 'decision'] as const) {
     if (change === 'decision') await expect(page.getByRole('radio').first()).toBeVisible();
     await expect.poll(async () => (await priority.boundingBox())?.height).toBeGreaterThan(height + 100);
     await page.clock.runFor(96);
+    await afterWorkspaceResize(page);
     expect(Math.abs((await row.boundingBox())!.y - y)).toBeLessThan(2);
   });
 }

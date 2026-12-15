@@ -14,6 +14,18 @@ type Rpc = (name: string, query: Query) => unknown;
 
 export const talk = (page: Page) => page.getByRole('region', { name: 'Fleet' });
 
+// Playwright's clock advances the polls, but not Chromium's layout cycle.
+// Wait for one real delivery after the app's existing resize observers.
+export async function afterWorkspaceResize(page: Page) {
+  await page.locator('[data-part=workspace]').evaluate(el => new Promise<void>(resolve => {
+    const observer = new ResizeObserver(() => {
+      observer.disconnect();
+      resolve();
+    });
+    observer.observe(el);
+  }));
+}
+
 export function seedMessages(chat: ReturnType<typeof dialogue>, count: number) {
   for (let i = 0; i < count; i++)
     chat.handle({

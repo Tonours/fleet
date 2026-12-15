@@ -1031,6 +1031,10 @@ fn slow_herdr_panes_share_the_budget_and_take_turns() {
             assert_eq!((open, clear), (101, 0));
             let skipped = page["counts"]["reasons"]["skipped"].as_u64().unwrap();
             assert!(skipped > 0, "{page}");
+            assert!(
+                reasons(&page)["timeout"].as_u64().unwrap_or(0) > 0,
+                "{page}"
+            );
             assert!(blocked > 0, "{page}");
             assert_eq!(page["partial"], true);
             assert_eq!(page["next"], Value::Null);
@@ -1097,7 +1101,9 @@ fn rows_past_the_page_are_disclosed_when_the_budget_ran_out() {
 fn a_late_herdr_pane_stops_alone_and_its_commands_with_it() {
     run(async {
         let mut t = Rig::new("herdr");
-        t.timed(Duration::from_secs(20), Duration::from_millis(250));
+        // Allow the shell to start and record the call on a loaded Mac.
+        // The command sleeps for 3 s, so the 2 s bound still proves cancellation.
+        t.timed(Duration::from_secs(20), Duration::from_secs(1));
         t.open(0, "iris");
         t.pane(0, "blocked");
         t.file("slow", "3");

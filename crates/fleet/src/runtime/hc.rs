@@ -40,6 +40,10 @@ const DEFAULT_START_TIMEOUT_MS: u64 = 30_000;
 const MAX_BUFFER_BYTES: usize = 16 * 1024 * 1024;
 const STDERR_TAIL_CHARS: usize = 4096;
 const START_POLL_MS: u64 = 100;
+/// How long the shell must stay back in front, once the typed command left
+/// it, before the start counts that command as ended: a shell function
+/// wrapping the agent can hold the shell between two of its programs.
+const START_EXITED_SETTLE_MS: i64 = 3_000;
 const FOREGROUND_SAMPLE_WAIT_MS: i64 = 3_000;
 const HC_NAME_MAX_CHARS: usize = 32;
 const NAME_TRIES: usize = 9;
@@ -942,10 +946,13 @@ impl Hc {
             }
         })?;
         let deadline = now_ms() + timeout as i64;
+        let mut left_shell = false;
+        let mut back_since: Option<i64> = None;
         loop {
             let pane = self.live_pane(start.pane_id).await?;
             let reported = pane.status_changed_ms().is_some_and(|at| at >= typed_at);
-            if reported && !pane.shell_in_front() {
+            let shell = pane.shell_in_front();
+            if reported && !shell {
                 if pane.status() == AgentStatus::Blocked {
                     return Err(failure(
                         runtime_code::AGENT_NOT_READY,
@@ -957,6 +964,21 @@ impl Hc {
                         .await?;
                     return Ok(pane.agent());
                 }
+            }
+            if shell && left_shell {
+                let since = *back_since.get_or_insert_with(now_ms);
+                if now_ms() - since >= START_EXITED_SETTLE_MS {
+                    return Err(failure(
+                        runtime_code::AGENT_EXITED,
+                        format!(
+                            "agent {} exited before it reported its status (OSC 7501)",
+                            start.name
+                        ),
+                    ));
+                }
+            } else if !shell && pane.foreground().is_some() {
+                left_shell = true;
+                back_since = None;
             }
             if now_ms() >= deadline {
                 return Err(failure(

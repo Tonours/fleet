@@ -352,7 +352,7 @@ is not truncated by either path.
 
 - A `checks-failed` or `checks-passed` wake not delivered yet is dropped once the PR moves to another head.
 - The handoff is typed only into an `idle` or `done` pane. A dialog waits for you: `thread <id>: the agent shows a dialog; answer it, then the daemon types the wake`.
-- A failed wake is logged once (`thread <id>: cannot wake: <error>`) and retried every 10 s. When its session has failed to start for 10 minutes and at least 3 times, the thread fails: `cannot start its session after <n> attempts: <error>`. `herdr server is not running` does not count. When the failed start had opened a pane, the error ends with its last lines (`<error>; the pane shows: <line> / <line>`), so the harness's own message, such as a refused model, shows. A delivered wake, a handover, a daemon restart or 2 minutes without a failure (a pause) starts the count again.
+- A failed wake is logged once (`thread <id>: cannot wake: <error>`) and retried every 10 s. When its session has failed to start for 10 minutes and at least 3 times, the thread fails: `cannot start its session after <n> attempts: <error>`. `herdr server is not running` does not count. When the failed start had opened a pane, the error ends with its last lines, up to their last 500 characters (`<error>; the pane shows: <line> / <line>`), so the harness's own message, such as a refused model, shows. A delivered wake, a handover, a daemon restart or 2 minutes without a failure (a pause) starts the count again.
 - A thread with a wake pending never sleeps.
 
 ### A mode switch

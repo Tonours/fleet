@@ -134,6 +134,7 @@ pub mod code {
     pub const PANE_BUSY: &str = "agent_pane_busy";
     pub const AGENT_NOT_READY: &str = "agent_not_ready";
     pub const AGENT_NOT_FOUND: &str = "agent_not_found";
+    pub const AGENT_EXITED: &str = "agent_exited";
     pub const AGENT_BLOCKED: &str = "agent_blocked";
     pub const PROMPT_STALLED: &str = "agent_prompt_stalled";
     pub const PANE_NOT_FOUND: &str = "pane_not_found";

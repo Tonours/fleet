@@ -83,3 +83,28 @@ test(
     await expect(page.locator('nav [aria-current]')).toHaveAccessibleName('Fleet');
   },
 );
+
+for (const [name, show] of dialogs.slice(0, 2)) {
+  test(`${name} has a single vertical scroller even when the controls wrap`, { tag: '@flow' }, async ({ page }) => {
+    await open(page, undefined, true, true);
+    const trigger = page.getByRole('button', { name, exact: true }).first();
+    await trigger.focus();
+    await show(page);
+    const dialog = page.getByRole('dialog', { name });
+    await expect(dialog).toBeVisible();
+    const owners = () => dialog.evaluate((popup) =>
+      [popup, ...popup.querySelectorAll('*')].filter(
+        (el) => /auto|scroll/.test(getComputedStyle(el).overflowY) && el.scrollHeight > el.clientHeight + 1,
+      ).map((el) => el === popup ? 'dialog' : 'body'),
+    );
+    for (const height of [720, 210, 720]) {
+      await page.setViewportSize({ width: 360, height });
+      await page.evaluate(() => { document.documentElement.style.fontSize = '32px'; });
+      await expect.poll(owners).toEqual([height === 210 ? 'dialog' : 'body']);
+      await expect(dialog.getByRole('button', { name: 'Fermer' })).toBeInViewport();
+    }
+    await page.keyboard.press('Escape');
+    await expect(dialog).toHaveCount(0);
+    await expect(trigger).toBeFocused();
+  });
+}

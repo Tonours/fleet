@@ -2013,8 +2013,7 @@ fn starts_a_council_review_as_a_discussion_pinned_to_the_head() {
         for part in [
             format!("Its head is {HEAD}: review that commit only."),
             format!("`git clone --shared {} repo`", rig.repos[0]),
-            "`/pr-council-review https://github.com/o/r/pull/7 --post --model opus --effort high`"
-                .to_string(),
+            "`/pr-council-review https://github.com/o/r/pull/7 --post`".to_string(),
             format!("--json headRefOid` still gives {HEAD}"),
             "`exit 0`".to_string(),
             "`Passed /validator run`".to_string(),

@@ -981,11 +981,7 @@ pub fn council_task(
         format!("In this folder only, make a clone named `repo`: {clone}. Change no other folder."),
         format!(
             "If `gh pr view {number} --repo {repo} --json headRefOid` no longer gives {head}, stop: run nothing, approve nothing, and say so in your report. Else, from `repo`, run `{}`.",
-            invoke(
-                HarnessKind::Claude,
-                COUNCIL,
-                &format!("{url} --post --model opus --effort high")
-            )
+            invoke(HarnessKind::Claude, COUNCIL, &format!("{url} --post"))
         ),
     ];
     if let Some(skill) = &skills.verify_fixes {

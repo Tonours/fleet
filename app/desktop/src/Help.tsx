@@ -24,7 +24,7 @@ const groups: [string, [string[], string][]][] = [
     [
       [['Entrée'], 'Envoyer le message'],
       [['Maj Entrée'], 'Sauter une ligne'],
-      [['Ctrl/⌘ K'], 'Rechercher une décision ou une PR'],
+      [['Ctrl/⌘ K'], 'Rechercher une décision, une PR ou un agent'],
       [['H'], 'Dans Mes PR, dernière heure seulement'],
       [['?'], 'Afficher cette aide'],
     ],

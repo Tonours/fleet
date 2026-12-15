@@ -1,4 +1,3 @@
-import { AgentOverview } from './AgentOverview';
 import { ReferenceScope } from './WebLink';
 import { PollClock, usePoll } from './pollClock';
 import type { Reading } from './desktop';
@@ -394,7 +393,6 @@ export default function App() {
       >
         {board?.desktop ? (
           <ReferenceScope board={board as Reading}>
-            {space === 'Fleet' && <AgentOverview board={board as Reading} offline={!!error} />}
             <Workspace
               drafts={drafts}
               key={target + board.desktop.feed.cursor.epoch + generation}

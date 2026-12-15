@@ -1,0 +1,623 @@
+import { missionTitle, waitingFor } from './activity.ts';
+import { dateLabel, type Target } from './board.ts';
+import type { Member, Mission, Reading, WorkResult } from './desktop';
+
+export type AgentSource = 'member' | 'other' | 'catalogue';
+export type AgentTone = 'success' | 'warning' | 'destructive' | 'muted';
+
+/** Exact local identity for an unambiguous mission member within one target, daemon connection and epoch. */
+export interface AgentExactRef {
+  target: Target;
+  connection: string | null;
+  epoch: string;
+  missionId: string;
+  memberId: string;
+  generation: string;
+  session: string;
+  agentName: string;
+}
+
+export interface VerifiedResult {
+  source: WorkResult['source'];
+  sourceLabel: string;
+  reference: string;
+  revision: string;
+  shortRevision: string;
+  label: string;
+  completedAt: number | null;
+  observedAt: number;
+}
+
+export interface DeclaredDependency {
+  kind: 'agent' | 'owner' | 'internal' | 'external';
+  label: string;
+  reason: string;
+  since: number | null;
+  sinceInvalid: boolean;
+  failed: boolean;
+}
+
+export interface AgentPull {
+  repo: string;
+  number: number;
+  url: string;
+}
+
+export interface AgentTicket {
+  identifier: string;
+  title: string;
+  url: string;
+}
+
+export interface ObservedAgent {
+  /** Stable React/list key for rendering; never a fabricated protocol identity. */
+  key: string;
+  source: AgentSource;
+  sourceLabel: string;
+  /** Exact local detail only when unambiguous thread+generation+session exists; else dated section. */
+  route: 'detail' | 'section';
+  exactRef: AgentExactRef | null;
+  name: string;
+  project: string | null;
+  /** Safe disambiguator when homonyms share the same name and project/source. */
+  discriminator: string | null;
+  statusLabel: string;
+  terminalStateLabel: string | null;
+  threadStateLabel: string | null;
+  phaseKey: 'code' | 'tests' | 'review' | 'waiting' | null;
+  phaseLabel: string | null;
+  workObservedAt: number | null;
+  workObservedInvalid: boolean;
+  nextStep: string | null;
+  correction: string | null;
+  dependencies: DeclaredDependency[];
+  waitingSummary: string | null;
+  verifiedResult: VerifiedResult | null;
+  pull: AgentPull | null;
+  ticket: AgentTicket | null;
+  missionTitle: string | null;
+  slugTitle: string | null;
+  harness: string | null;
+  stalled: boolean;
+  tool: string | null;
+  toolAt: number | null;
+  /** True ONLY for an observed live working activity on a fresh, unpaused, connected reading. */
+  livePositive: boolean;
+  tone: AgentTone;
+  searchText: string;
+  sortRank: number;
+}
+
+export interface ObservedContext {
+  offline: boolean;
+  target: Target;
+  connection: string | null;
+}
+
+export interface ObservedRoster {
+  items: ObservedAgent[];
+  at: string;
+  timeLabel: string;
+  stale: boolean;
+  offline: boolean;
+  paused: boolean;
+  partial: boolean;
+  emptyNotice: string;
+  staleNotice: string | null;
+  partialNotice: string | null;
+}
+
+const phaseLabels: Record<'code' | 'tests' | 'review' | 'waiting', string> = {
+  code: 'Code',
+  tests: 'Tests',
+  review: 'Review',
+  waiting: 'En attente',
+};
+
+const threadStateLabels: Record<string, string> = {
+  working: 'Fil actif',
+  blocked: 'Fil bloqué',
+  sleeping: 'Fil en veille',
+  starting: 'Fil en démarrage',
+  resolved: 'Fil terminé',
+  failed: 'Fil en échec',
+};
+
+const paneStateLabels: Record<string, string> = {
+  working: 'Terminal actif',
+  blocked: 'Bloqué',
+  idle: 'Inactif',
+  done: 'Terminal terminé',
+  gone: 'Terminal absent',
+  unreadable: 'Terminal illisible',
+  unknown: 'État inconnu',
+};
+
+const pullUrlPattern = /^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/([1-9]\d*)\/?$/i;
+
+/** Reject raw filesystem paths, control characters, or process/session tokens from display names. */
+export function safeAgentName(raw: string | null | undefined): string | null {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > 120) return null;
+  if (/[\p{Cc}]/u.test(trimmed)) return null;
+  if (/[\\/]/.test(trimmed) || trimmed.startsWith('~') || trimmed.startsWith('.')) return null;
+  if (/^[a-zA-Z]:/.test(trimmed) || /^(?:pid|tmux|sess|session):/i.test(trimmed)) return null;
+  return trimmed;
+}
+
+/** Accept only positive safe integer epoch milliseconds that are not in the future relative to the snapshot. */
+export function validateWorkTimestamp(ms: number | null | undefined, nowMs: number): number | null {
+  if (typeof ms !== 'number' || !Number.isSafeInteger(ms) || ms <= 0) return null;
+  if (!Number.isFinite(nowMs)) return null;
+  if (!Number.isFinite(new Date(ms).getTime())) return null;
+  if (ms > nowMs) return null;
+  return ms;
+}
+
+/** Validate a member-owned verified result. Never accept future or inverted timestamps. */
+export function validateWorkResult(result: WorkResult | null | undefined, nowMs: number): VerifiedResult | null {
+  if (!result || (result.source !== 'ci' && result.source !== 'check')) return null;
+  const observedAt = validateWorkTimestamp(result.observed, nowMs);
+  if (observedAt === null) return null;
+  let completedAt: number | null = null;
+  if (result.completed != null) {
+    completedAt = validateWorkTimestamp(result.completed, nowMs);
+    if (completedAt === null || completedAt > observedAt) return null;
+  }
+  const revision = typeof result.revision === 'string' ? result.revision.trim() : '';
+  const label = typeof result.label === 'string' ? result.label.trim() : '';
+  const reference = typeof result.reference === 'string' ? result.reference.trim() : '';
+  if (!revision && !label) return null;
+  return {
+    source: result.source,
+    sourceLabel: result.source === 'ci' ? 'CI' : 'Contrôle',
+    reference,
+    revision,
+    shortRevision: revision.slice(0, 7),
+    label: label || reference || 'Vérification',
+    completedAt,
+    observedAt,
+  };
+}
+
+function memberPull(member: Member): AgentPull | null {
+  const pr = member.pr;
+  if (!pr?.url) return null;
+  const match = pullUrlPattern.exec(pr.url);
+  if (!match || Number(match[2]) !== pr.number) return null;
+  return { repo: match[1], number: pr.number, url: pr.url };
+}
+
+function missionTicket(mission: Mission): AgentTicket | null {
+  const ticket = mission.ticket;
+  if (!ticket?.url || !/^https:\/\/[^/\s]+/i.test(ticket.url)) return null;
+  return { identifier: ticket.identifier, title: ticket.title, url: ticket.url };
+}
+
+function parseIsoPast(raw: string | null | undefined, nowMs: number): number | null {
+  if (!raw) return null;
+  const ms = Date.parse(raw);
+  if (!Number.isFinite(ms) || ms <= 0 || !Number.isFinite(nowMs) || ms > nowMs) return null;
+  return ms;
+}
+
+function describeMemberStatus(
+  member: Member,
+  stale: boolean,
+  reportedPhase: ObservedAgent['phaseKey'],
+): { statusLabel: string; terminalStateLabel: string; livePositive: boolean; tone: AgentTone; sortRank: number } {
+  const paneState = member.pane?.state ?? null;
+  const terminalStateLabel = paneState
+    ? (paneStateLabels[paneState] ?? 'État inconnu')
+    : 'Terminal non observé';
+
+  if (paneState === 'blocked' || member.state === 'blocked') {
+    return { statusLabel: 'Bloqué', terminalStateLabel, livePositive: false, tone: 'warning', sortRank: 0 };
+  }
+  if (paneState === 'unreadable') {
+    return { statusLabel: 'Terminal illisible', terminalStateLabel, livePositive: false, tone: 'warning', sortRank: 0 };
+  }
+  if (paneState === 'gone') {
+    return { statusLabel: 'Terminal absent', terminalStateLabel, livePositive: false, tone: 'warning', sortRank: 0 };
+  }
+  if (!paneState || paneState === 'unknown' || !Object.hasOwn(paneStateLabels, paneState)) {
+    return { statusLabel: 'État inconnu', terminalStateLabel, livePositive: false, tone: 'warning', sortRank: 0 };
+  }
+  if (paneState === 'idle') {
+    return { statusLabel: 'Inactif', terminalStateLabel, livePositive: false, tone: 'muted', sortRank: 3 };
+  }
+  if (paneState === 'done') {
+    return { statusLabel: 'Terminal terminé', terminalStateLabel, livePositive: false, tone: 'muted', sortRank: 3 };
+  }
+  if (member.state === 'sleeping') {
+    return { statusLabel: 'En veille', terminalStateLabel, livePositive: false, tone: 'muted', sortRank: 3 };
+  }
+  if (member.state === 'starting') {
+    return { statusLabel: 'Démarrage', terminalStateLabel, livePositive: false, tone: 'muted', sortRank: 3 };
+  }
+  if (member.state !== 'working') {
+    return { statusLabel: 'État du fil inconnu', terminalStateLabel, livePositive: false, tone: 'warning', sortRank: 0 };
+  }
+  if (reportedPhase === 'waiting') {
+    return { statusLabel: 'En attente', terminalStateLabel, livePositive: false, tone: 'warning', sortRank: 1 };
+  }
+  if (member.activity?.stalled) {
+    return { statusLabel: 'Sans activité récente', terminalStateLabel, livePositive: false, tone: 'warning', sortRank: 1 };
+  }
+  // paneState === 'working' && member.state === 'working'
+  if (stale) {
+    const phase = reportedPhase ? phaseLabels[reportedPhase] : null;
+    return {
+      statusLabel: phase ? `${phase} · dernier relevé` : 'Actif au relevé',
+      terminalStateLabel,
+      livePositive: false,
+      tone: 'muted',
+      sortRank: 2,
+    };
+  }
+  const phase = reportedPhase ? phaseLabels[reportedPhase] : null;
+  return {
+    statusLabel: phase ?? 'En cours',
+    terminalStateLabel,
+    livePositive: true,
+    tone: 'success',
+    sortRank: 2,
+  };
+}
+
+function describeOtherStatus(
+  state: string,
+  stale: boolean,
+): { statusLabel: string; terminalStateLabel: string; livePositive: boolean; tone: AgentTone; sortRank: number } {
+  const terminalStateLabel = paneStateLabels[state] ?? 'État inconnu';
+  if (state === 'blocked') {
+    return { statusLabel: 'Bloqué', terminalStateLabel, livePositive: false, tone: 'warning', sortRank: 4 };
+  }
+  if (state === 'unreadable') {
+    return { statusLabel: 'Terminal illisible', terminalStateLabel, livePositive: false, tone: 'warning', sortRank: 4 };
+  }
+  if (state === 'gone') {
+    return { statusLabel: 'Terminal absent', terminalStateLabel, livePositive: false, tone: 'warning', sortRank: 4 };
+  }
+  if (state === 'idle') {
+    return { statusLabel: 'Inactif', terminalStateLabel, livePositive: false, tone: 'muted', sortRank: 5 };
+  }
+  if (state === 'done') {
+    return { statusLabel: 'Terminal terminé', terminalStateLabel, livePositive: false, tone: 'muted', sortRank: 5 };
+  }
+  if (state === 'working') {
+    if (stale) {
+      return { statusLabel: 'Actif au relevé', terminalStateLabel, livePositive: false, tone: 'muted', sortRank: 5 };
+    }
+    return { statusLabel: 'En cours', terminalStateLabel, livePositive: true, tone: 'success', sortRank: 5 };
+  }
+  return { statusLabel: 'État inconnu', terminalStateLabel, livePositive: false, tone: 'warning', sortRank: 4 };
+}
+
+function describeCatalogueStatus(
+  state: string,
+  stale: boolean,
+): { statusLabel: string; livePositive: boolean; tone: AgentTone; sortRank: number } | null {
+  if (state === 'none' || state === 'ok') return null;
+  if (state === 'error') {
+    return { statusLabel: 'Dernier passage en échec', livePositive: false, tone: 'destructive', sortRank: 6 };
+  }
+  if (state === 'blocked') {
+    return { statusLabel: 'Bloqué', livePositive: false, tone: 'warning', sortRank: 6 };
+  }
+  if (state === 'waiting') {
+    return { statusLabel: 'En attente', livePositive: false, tone: 'warning', sortRank: 6 };
+  }
+  if (state === 'running' || state === 'working') {
+    if (stale) {
+      return { statusLabel: 'Actif au relevé', livePositive: false, tone: 'muted', sortRank: 7 };
+    }
+    return { statusLabel: 'En cours', livePositive: true, tone: 'success', sortRank: 7 };
+  }
+  return { statusLabel: 'État inconnu', livePositive: false, tone: 'warning', sortRank: 6 };
+}
+
+function isIncludedMember(member: Member): boolean {
+  if (['resolved', 'failed'].includes(member.state) || member.stage === 'done') return false;
+  return (
+    member.pane != null ||
+    member.session != null ||
+    member.work != null ||
+    ['working', 'blocked', 'sleeping', 'starting'].includes(member.state)
+  );
+}
+
+/**
+ * Project all observed agent activities from the current board snapshot.
+ * Keeps mission members, unattached panes (`desktop.others`), and catalogue ticks/one-shots
+ * (`desktop.agents`) strictly independent: never joins by name/project and never borrows proofs.
+ */
+export function observedAgents(board: Reading, ctx: ObservedContext): ObservedRoster {
+  const nowMs = Date.parse(board.at);
+  const timeLabel = dateLabel(board.at, board.at);
+  const stale = ctx.offline || board.paused;
+  const partial =
+    board.desktop.moreLive > 0 ||
+    board.desktop.moreWork > 0 ||
+    board.sources.some((s) => s.stale);
+  const epoch = board.desktop.feed.cursor.epoch;
+
+  // The same worker in multiple missions is ambiguous, even if each mission ID is unique.
+  const exactCounts = new Map<string, number>();
+  const activeMembers: { mission: Mission; member: Member; index: number }[] = [];
+  let memberSeq = 0;
+  for (const mission of board.desktop.missions) {
+    for (const member of mission.members) {
+      if (!isIncludedMember(member)) continue;
+      activeMembers.push({ mission, member, index: memberSeq++ });
+      if (mission.id && member.id && member.generation && member.session) {
+        const sig = JSON.stringify([member.id, member.generation, member.session]);
+        exactCounts.set(sig, (exactCounts.get(sig) ?? 0) + 1);
+      }
+    }
+  }
+
+  const items: ObservedAgent[] = [];
+
+  // 1. Mission members (each retains ONLY its own pane, work, dependencies, PR, and verified thread result).
+  for (const { mission, member, index } of activeMembers) {
+    const name =
+      safeAgentName(member.pane?.agent === member.session ? null : member.pane?.agent) ??
+      safeAgentName(missionTitle(member.slug)) ??
+      'Agent sans nom';
+    const project = safeAgentName(member.project);
+    const work = member.work ?? null;
+    const workObservedAt = work ? validateWorkTimestamp(work.observed, nowMs) : null;
+    const workObservedInvalid = !!work && workObservedAt === null;
+    const { statusLabel, terminalStateLabel, livePositive, tone, sortRank } =
+      describeMemberStatus(member, stale || partial, work && !workObservedInvalid ? work.phase : null);
+    const dependencies: DeclaredDependency[] = (work?.dependencies ?? []).map((dep) => {
+      const since = validateWorkTimestamp(dep.since, nowMs);
+      return {
+        kind: dep.kind,
+        label: waitingFor(mission, dep),
+        reason: dep.reason,
+        since,
+        sinceInvalid: dep.since != null && since === null,
+        failed: !!dep.failed,
+      };
+    });
+    const waitingSummary =
+      dependencies.length > 0
+        ? dependencies.map((d) => (d.reason ? `${d.label} (${d.reason})` : d.label)).join(' · ')
+        : work?.phase === 'waiting'
+          ? work.nextStep || 'Attente déclarée sans détail'
+          : null;
+
+    // Strictly member.success — NEVER mission.success (family result)!
+    const verifiedResult = validateWorkResult(member.success ?? null, nowMs);
+    const pull = memberPull(member);
+    const ticket = missionTicket(mission);
+    const mTitle = missionTitle(mission.name);
+    const sTitle = missionTitle(member.slug);
+
+    const hasExactIdentity = !!(
+      ctx.connection &&
+      epoch &&
+      mission.id &&
+      member.id &&
+      member.generation &&
+      member.session &&
+      exactCounts.get(JSON.stringify([member.id, member.generation, member.session])) === 1
+    );
+    const exactRef: AgentExactRef | null = hasExactIdentity
+      ? {
+          target: ctx.target,
+          connection: ctx.connection,
+          epoch,
+          missionId: mission.id,
+          memberId: member.id,
+          generation: member.generation!,
+          session: member.session!,
+          agentName: name,
+        }
+      : null;
+
+    const searchParts = [
+      name,
+      project,
+      statusLabel,
+      terminalStateLabel,
+      work?.phase ? phaseLabels[work.phase] : null,
+      work?.nextStep,
+      work?.correction,
+      waitingSummary,
+      mTitle,
+      sTitle,
+      pull ? `#${pull.number} ${pull.repo}#${pull.number}` : null,
+      ticket ? `${ticket.identifier} ${ticket.title}` : null,
+      verifiedResult ? `${verifiedResult.label} ${verifiedResult.revision} ${verifiedResult.sourceLabel}` : null,
+      'agent agents mission',
+    ];
+
+    items.push({
+      key: `member:${mission.id}:${member.id}:${index}`,
+      source: 'member',
+      sourceLabel: 'Mission',
+      route: exactRef ? 'detail' : 'section',
+      exactRef,
+      name,
+      project,
+      discriminator: null,
+      statusLabel,
+      terminalStateLabel,
+      threadStateLabel: threadStateLabels[member.state] ?? 'État du fil inconnu',
+      phaseKey: work?.phase ?? null,
+      phaseLabel: work?.phase ? phaseLabels[work.phase] : null,
+      workObservedAt,
+      workObservedInvalid,
+      nextStep: work?.nextStep || null,
+      correction: work?.correction || null,
+      dependencies,
+      waitingSummary,
+      verifiedResult,
+      pull,
+      ticket,
+      missionTitle: mTitle,
+      slugTitle: sTitle,
+      harness: safeAgentName(member.pane?.harness),
+      stalled: !!member.activity?.stalled,
+      tool: member.activity?.tool || null,
+      toolAt: parseIsoPast(member.activity?.at, nowMs),
+      livePositive,
+      tone,
+      searchText: searchParts.filter(Boolean).join(' '),
+      sortRank,
+    });
+  }
+
+  const outsideMission = {
+    threadStateLabel: null,
+    phaseKey: null,
+    phaseLabel: null,
+    workObservedAt: null,
+    workObservedInvalid: false,
+    nextStep: null,
+    correction: null,
+    dependencies: [],
+    waitingSummary: null,
+    verifiedResult: null,
+    pull: null,
+    ticket: null,
+    missionTitle: null,
+    slugTitle: null,
+    harness: null,
+    stalled: false,
+    tool: null,
+    toolAt: null,
+  };
+
+  // 2. Unattached open panes (`desktop.others`): never invent project or expose raw session/process IDs.
+  board.desktop.others.forEach((other, index) => {
+    const name = (other.name !== other.session && safeAgentName(other.name)) || 'Session hors mission';
+    const { statusLabel, terminalStateLabel, livePositive, tone, sortRank } = describeOtherStatus(other.state, stale || partial);
+    items.push({
+      ...outsideMission,
+      key: `other:${index}:${name}`,
+      source: 'other',
+      sourceLabel: 'Panneau hors mission',
+      route: 'section',
+      exactRef: null,
+      name,
+      project: null,
+      discriminator: null,
+      statusLabel,
+      terminalStateLabel,
+      livePositive,
+      tone,
+      searchText: [name, statusLabel, terminalStateLabel, 'panneau hors mission agent agents'].join(' '),
+      sortRank,
+    });
+  });
+
+  // 3. Catalogue entries (`desktop.agents`): last tick or one-shot, strictly separate from panes.
+  board.desktop.agents.forEach((agent, index) => {
+    const status = describeCatalogueStatus(agent.state, stale || partial);
+    if (!status) return;
+    const name = safeAgentName(agent.name) ?? 'Agent catalogue';
+    const project = safeAgentName(agent.project);
+    items.push({
+      ...outsideMission,
+      key: `catalogue:${index}:${name}:${project ?? ''}`,
+      source: 'catalogue',
+      sourceLabel: 'Catalogue · dernier passage',
+      route: 'section',
+      exactRef: null,
+      name,
+      project,
+      discriminator: null,
+      statusLabel: status.statusLabel,
+      terminalStateLabel: null,
+      livePositive: status.livePositive,
+      tone: status.tone,
+      searchText: [name, project, status.statusLabel, 'catalogue tick one-shot agent agents']
+        .filter(Boolean)
+        .join(' '),
+      sortRank: status.sortRank,
+    });
+  });
+
+  // Deterministic stable sort before assigning homonym ordinals.
+  items.sort(
+    (a, b) =>
+      a.sortRank - b.sortRank ||
+      a.name.localeCompare(b.name, 'fr') ||
+      (a.project ?? '').localeCompare(b.project ?? '', 'fr') ||
+      a.source.localeCompare(b.source) ||
+      a.key.localeCompare(b.key),
+  );
+
+  // Disambiguate homonyms sharing (source, name, project) with safe ordinals (never invented IDs).
+  const groups = new Map<string, ObservedAgent[]>();
+  for (const item of items) {
+    const groupKey = JSON.stringify([item.source, item.name.toLowerCase(), item.project?.toLowerCase()]);
+    const bucket = groups.get(groupKey);
+    if (bucket) bucket.push(item);
+    else groups.set(groupKey, [item]);
+  }
+  for (const bucket of groups.values()) {
+    if (bucket.length <= 1) continue;
+    bucket.forEach((item, idx) => {
+      item.discriminator = `activité ${idx + 1} sur ${bucket.length}`;
+      item.searchText = `${item.searchText} ${item.discriminator}`;
+    });
+  }
+
+  const staleNotice = ctx.offline
+    ? `Connexion interrompue · dernier relevé de ${timeLabel}. Ces informations ne sont pas en direct.`
+    : board.paused
+      ? `Fleet en pause · relevé de ${timeLabel}.`
+      : null;
+  const partialNotice = partial
+    ? `Relevé partiel de ${timeLabel} : d’autres activités peuvent être absentes.`
+    : null;
+  const emptyNotice =
+    stale || partial
+      ? 'Aucune activité visible. Ce relevé ne prouve pas le repos.'
+      : 'Aucun agent en cours dans ce relevé. Cela ne prouve pas le repos.';
+
+  return {
+    items,
+    at: board.at,
+    timeLabel,
+    stale,
+    offline: ctx.offline,
+    paused: board.paused,
+    partial,
+    emptyNotice,
+    staleNotice,
+    partialNotice,
+  };
+}
+
+/**
+ * Revalidate an exact local agent reference against the current board, target, connection and epoch.
+ * Returns the matching ObservedAgent ONLY when target, connection, epoch, mission, member, generation,
+ * session and recorded agent name all match unambiguously. Never falls back to a neighbor.
+ */
+export function revalidateAgentRef(
+  board: Reading,
+  ref: AgentExactRef,
+  ctx: ObservedContext,
+): ObservedAgent | null {
+  if (ref.target !== ctx.target) return null;
+  if (ref.connection !== ctx.connection) return null;
+  if (ref.epoch !== board.desktop.feed.cursor.epoch) return null;
+  const roster = observedAgents(board, ctx);
+  const matches = roster.items.filter(
+    (item) =>
+      item.exactRef !== null &&
+      item.exactRef.missionId === ref.missionId &&
+      item.exactRef.memberId === ref.memberId &&
+      item.exactRef.generation === ref.generation &&
+      item.exactRef.session === ref.session &&
+      item.exactRef.agentName === ref.agentName,
+  );
+  return matches.length === 1 ? matches[0] : null;
+}

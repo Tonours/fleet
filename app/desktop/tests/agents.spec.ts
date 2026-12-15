@@ -1,0 +1,616 @@
+import { expect, test, type Page } from '@playwright/test';
+import type { Reading } from '../src/desktop';
+import { journal, open, seedMessages } from './rig';
+
+const now = Date.parse('2026-12-15T10:00:00Z');
+const palette = (page: Page) => page.getByRole('dialog', { name: 'Rechercher' });
+const searchBox = (page: Page) => page.getByRole('searchbox', { name: 'Rechercher une destination' });
+const overview = (page: Page) => page.getByRole('complementary', { name: 'Agents' });
+
+function sevenAgentsBoard(b: Reading, variant: 'same' | 'wait' | 'global' | 'declared' = 'same') {
+  for (const k of Object.keys(b.needsYou) as (keyof Reading['needsYou'])[]) {
+    b.needsYou[k] = { items: [], more: 0 };
+  }
+  const d = b.desktop;
+  const baseMission = d.missions[0];
+  const baseMember = baseMission.members[0];
+  d.others = [];
+  d.agents = ['Maud', 'Oscar', 'Atlas', 'Nora', 'Basile'].map((name, i) => ({
+    name,
+    project: 'Projet ' + (i + 1),
+    state: 'running',
+    fact: 'ran 1m ago · running',
+  }));
+  d.missions = ['App', 'Docs'].map((label, i) => {
+    const project = variant === 'same' ? 'Portail' : label;
+    const waiting = (variant === 'wait' || variant === 'declared') && i === 1;
+    const blocked = variant === 'wait' && i === 1;
+    const n = 81 + i;
+    return {
+      ...baseMission,
+      id: 'thread:t' + i,
+      name: 'Suivi ' + label,
+      decisions: [],
+      success: {
+        source: 'ci' as const,
+        reference: 'family-ci-' + i,
+        revision: 'fffffff000000' + i,
+        label: 'Succès famille',
+        completed: now - 30000,
+        observed: now - 20000,
+      },
+      members: [
+        {
+          ...baseMember,
+          id: 't' + i,
+          slug: 'suivi-' + label.toLowerCase(),
+          project,
+          session: 's' + i,
+          generation: String(i + 1).repeat(64),
+          stage: blocked ? 'needs' : 'progress',
+          state: blocked ? 'blocked' : 'working',
+          pane: { agent: 'Iris', state: blocked ? 'blocked' : 'working', harness: 'Codex' },
+          fact: 'En observation',
+          note: null,
+          work: {
+            phase: waiting ? ('waiting' as const) : ('tests' as const),
+            nextStep: waiting ? 'Attendre la validation' : 'Contrôler ' + label,
+            observed: now - 120000 * (i + 1),
+            dependencies: waiting
+              ? [
+                  {
+                    kind: 'external' as const,
+                    target: 'Équipe Docs',
+                    reason: 'Validation des traductions',
+                    since: now - 240000,
+                    failed: false,
+                  },
+                ]
+              : [],
+            correction: null,
+          },
+          success:
+            i === 0
+              ? {
+                  source: 'check' as const,
+                  reference: 'unit-app',
+                  revision: 'abc1234deadbeef',
+                  label: 'Tests unitaires',
+                  completed: now - 300000,
+                  observed: now - 240000,
+                }
+              : null,
+          pr: { number: n, state: 'OPEN', url: `https://github.com/atelier/${label.toLowerCase()}/pull/${n}` },
+        },
+      ],
+    };
+  });
+  if (variant === 'global') {
+    d.agents.push({ name: 'Iris', project: null, state: 'running', fact: 'ran 4m ago · running · one-shot' });
+  }
+}
+
+test('G6 · finds Iris at 900px and 1680px, shows 5 of 7 rows, expands, collapses and opens verified local detail', { tag: '@flow' }, async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.setViewportSize({ width: 900, height: 650 });
+  const rig = await open(page, (b) => sevenAgentsBoard(b, 'wait'), true, true, { now, eligible: false });
+  const calls = journal(rig.chat);
+
+  // Compact 900px: right panel hidden, Iris found via Ctrl+K search.
+  await expect(overview(page)).toBeHidden();
+  await page.keyboard.press('Control+k');
+  await expect(searchBox(page)).toBeFocused();
+  await searchBox(page).fill('Iris');
+  const irisOptions = palette(page).getByRole('group', { name: 'Agents' }).getByRole('option', { name: /Iris/ });
+  await expect(irisOptions).toHaveCount(2);
+
+  // Open waiting/blocked Iris (Docs, no member success -> must NOT borrow family success!).
+  await irisOptions.filter({ hasText: 'Docs' }).click();
+  const detail = page.getByRole('dialog', { name: /Iris/ });
+  await expect(detail).toBeVisible();
+  await expect(detail).toContainText('Docs');
+  await expect(detail).toContainText('Bloqué');
+  await expect(detail).toContainText('Attend Équipe Docs');
+  await expect(detail).toContainText('Validation des traductions');
+  await expect(detail).toContainText('Aucune réussite vérifiée');
+  await expect(detail).not.toContainText('Succès famille');
+  await expect(detail.getByRole('link', { name: '#82' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(detail).toHaveCount(0);
+
+  // Open App Iris -> shows its own verified thread result + revision.
+  await page.keyboard.press('Control+k');
+  await searchBox(page).fill('Iris App');
+  await palette(page).getByRole('group', { name: 'Agents' }).getByRole('option', { name: /Iris/ }).first().click();
+  await expect(detail).toBeVisible();
+  await expect(detail).toContainText('Tests unitaires');
+  await expect(detail).toContainText('abc1234');
+  await expect(detail).toContainText('Contrôle');
+  await expect(detail.getByRole('link', { name: '#81' })).toBeVisible();
+  await page.keyboard.press('Escape');
+
+  // Compact access to full observed list from palette footer without typing a name.
+  await page.keyboard.press('Control+k');
+  await palette(page).getByRole('button', { name: /Activités observées/ }).click();
+  const listDialog = page.getByRole('dialog', { name: 'Activités observées' });
+  await expect(listDialog).toBeVisible();
+  await expect(listDialog.getByRole('listitem')).toHaveCount(7);
+  await page.keyboard.press('Escape');
+
+  // Wide 1680px: 5 visible rows out of 7, collapse leaves transcript untouched, expand shows all 7, direct click opens detail.
+  await page.setViewportSize({ width: 1680, height: 910 });
+  await expect(overview(page)).toBeVisible();
+  const transcript = page.locator('[data-part=transcript]');
+  const beforeBox = await transcript.boundingBox();
+  await expect(overview(page).getByRole('listitem')).toHaveCount(5);
+  await overview(page).getByRole('button', { name: /Voir les 2 autres/ }).click();
+  await expect(overview(page).getByRole('listitem')).toHaveCount(7);
+  await overview(page).getByRole('button', { name: /Agents/ }).first().click();
+  await expect(overview(page).getByRole('listitem')).toHaveCount(0);
+  expect(await transcript.boundingBox()).toEqual(beforeBox);
+  await overview(page).getByRole('button', { name: /Agents/ }).first().click();
+  await expect(overview(page).getByRole('listitem')).toHaveCount(7);
+  await overview(page).getByRole('button', { name: 'Iris' }).first().click();
+  await expect(detail).toBeVisible();
+  await page.keyboard.press('Escape');
+
+  expect(rig.chat.state.dispatches).toBe(0);
+  expect(rig.chat.queue.calls).toHaveLength(0);
+  expect(rig.chat.access.calls).toHaveLength(0);
+  expect(rig.chat.blockages.calls).toHaveLength(0);
+  for (const c of calls) expect(c.message).toBeUndefined();
+});
+
+test('G6 · separates same-project homonyms, catalogue, desktop.others and avoids false green on degraded states', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 1680, height: 910 });
+  await open(
+    page,
+    (b) => {
+      for (const k of Object.keys(b.needsYou) as (keyof Reading['needsYou'])[]) {
+        b.needsYou[k] = { items: [], more: 0 };
+      }
+      const base = b.desktop.missions[0];
+      const row = base.members[0];
+      b.desktop.agents = [{ name: 'Iris', project: 'Portail', state: 'running', fact: 'ran 4m ago · running' }];
+      b.desktop.others = [
+        { session: 'secret-pane-id-42', name: 'Iris', state: 'blocked' },
+        { session: 'secret-pane-id-99', name: '/Users/secret/work', state: 'working' },
+      ];
+      b.desktop.missions = [
+        {
+          ...base,
+          id: 'm-mix',
+          name: 'Portail',
+          decisions: [],
+          members: [
+            {
+              ...row,
+              id: 'm1',
+              slug: 'portail-api',
+              project: 'Portail',
+              session: 's1',
+              generation: '1'.repeat(64),
+              state: 'working',
+              stage: 'progress',
+              pane: { agent: 'Iris', state: 'unreadable', harness: 'Codex' },
+              work: { phase: 'tests', nextStep: 'Tests paiement', observed: now + 60000, dependencies: [], correction: null },
+              pr: { number: 81, state: 'OPEN', url: 'https://github.com/atelier/portail/pull/81' },
+            },
+            {
+              ...row,
+              id: 'm2',
+              slug: 'portail-ui',
+              project: 'Portail',
+              session: 's2',
+              generation: '2'.repeat(64),
+              state: 'working',
+              stage: 'progress',
+              pane: { agent: 'Iris', state: 'gone', harness: 'Codex' },
+              work: null,
+              pr: { number: 82, state: 'OPEN', url: 'https://github.com/atelier/portail/pull/82' },
+            },
+          ],
+        },
+      ];
+    },
+    true,
+    true,
+    { now, eligible: false },
+  );
+
+  const aside = overview(page);
+  await expect(aside.getByRole('listitem')).toHaveCount(5);
+
+  const rowInfo = await aside.getByRole('listitem').evaluateAll((nodes) =>
+    nodes.map((el) => ({
+      text: el.textContent ?? '',
+      green: !!el.querySelector('.bg-success'),
+      links: [...el.querySelectorAll('[role=link]')].map((l) => l.textContent),
+    })),
+  );
+
+  // Neither unreadable (#81) nor gone (#82) may have a green dot or "En cours".
+  const row81 = rowInfo.find((r) => r.links.includes('#81'));
+  const row82 = rowInfo.find((r) => r.links.includes('#82'));
+  expect(row81).toBeTruthy();
+  expect(row82).toBeTruthy();
+  expect(row81!.green).toBe(false);
+  expect(row82!.green).toBe(false);
+  expect(row81!.text).not.toContain('En cours');
+  expect(row82!.text).not.toContain('En cours');
+
+  // Catalogue entry must not borrow #81 or #82.
+  const catRow = rowInfo.find((r) => r.text.includes('Catalogue'));
+  expect(catRow).toBeTruthy();
+  expect(catRow!.links).toEqual([]);
+
+  // Raw session ID and raw path must never appear in DOM.
+  const bodyText = await page.locator('body').innerText();
+  expect(bodyText).not.toContain('secret-pane-id');
+  expect(bodyText).not.toContain('/Users/secret/work');
+
+  // Opening unreadable member detail flags the future work timestamp.
+  await aside.getByRole('button', { name: 'Iris' }).first().click();
+  const detail = page.getByRole('dialog', { name: /Iris/ });
+  await expect(detail).toContainText('Horodatage');
+  await expect(detail).toContainText('Terminal illisible');
+  await page.keyboard.press('Escape');
+});
+
+test('G6 · revalidates exact detail on selection and while open, never substituting a replacement', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 900, height: 650 });
+  let replaced = false;
+  let tick = 0;
+  const rig = await open(
+    page,
+    (b) => {
+      sevenAgentsBoard(b, 'wait');
+      b.at = new Date(now + 1000 * ++tick).toISOString();
+      if (replaced) {
+        const m = b.desktop.missions[1].members[0];
+        m.pane = { agent: 'Nova', state: 'working', harness: 'Codex' };
+        m.session = 's-nova';
+        m.generation = '9'.repeat(64);
+      }
+    },
+    true,
+    true,
+    { now, eligible: false },
+  );
+
+  // 1. Frozen palette search -> replaced on automatic poll before Enter -> must not open Nova.
+  await page.keyboard.press('Control+k');
+  await searchBox(page).fill('Iris Docs');
+  const opt = palette(page).getByRole('group', { name: 'Agents' }).getByRole('option', { name: /Iris/ }).first();
+  await expect(opt).toBeVisible();
+  replaced = true;
+  const beforePoll1 = tick;
+  await expect.poll(() => tick, { timeout: 15000 }).toBeGreaterThan(beforePoll1);
+  await opt.click();
+  const detail = page.getByRole('dialog', { name: /Iris/ });
+  await expect(detail).toBeVisible();
+  await expect(detail).toContainText(/changé ou ne figure plus/i);
+  await expect(detail).toContainText(/Aucune autre session n’a été substituée/i);
+  await expect(page.getByRole('dialog', { name: /Nova/ })).toHaveCount(0);
+
+  // 2. Open valid Iris Docs detail, then mutate session/generation on poll while open -> invalidates cleanly.
+  await page.keyboard.press('Escape');
+  replaced = false;
+  await rig.refresh();
+  await page.keyboard.press('Control+k');
+  await searchBox(page).fill('Iris Docs');
+  await palette(page).getByRole('group', { name: 'Agents' }).getByRole('option', { name: /Iris/ }).first().click();
+  await expect(detail).toBeVisible();
+  replaced = true;
+  const beforePoll2 = tick;
+  await expect.poll(() => tick, { timeout: 15000 }).toBeGreaterThan(beforePoll2);
+  await expect(detail).toContainText(/changé ou ne figure plus/i);
+  await expect(detail).not.toContainText('Nova');
+  await expect(detail).not.toContainText('Validation des traductions');
+});
+
+test('G6 · restores native textarea focus, selection [3,7], draft and 1px scroll anchor on Escape, Fermer and detail round-trip', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 900, height: 650 });
+  const rig = await open(page, (b) => sevenAgentsBoard(b, 'declared'), true, true, { now, eligible: false });
+  seedMessages(rig.chat, 9);
+  const priorDispatches = rig.chat.state.dispatches;
+  await rig.refresh();
+
+  const input = page.getByRole('textbox', { name: 'Message à Fleet' });
+  const main = page.getByRole('main');
+  const draft = 'Je dois confirmer la traduction de la page.';
+  await input.fill(draft);
+
+  const measure = () =>
+    page.evaluate(() => {
+      const turn = document.querySelector('[data-turn-seq="9"]') || document.querySelector('[data-part=message]:last-of-type');
+      const inp = document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Message à Fleet"]')!;
+      return {
+        activeTag: document.activeElement?.tagName,
+        activeLabel: document.activeElement?.getAttribute('aria-label'),
+        selection: [inp.selectionStart, inp.selectionEnd],
+        anchorTop: turn?.getBoundingClientRect().top ?? 0,
+        draft: inp.value,
+      };
+    });
+
+  for (const mode of ['escape', 'close-button', 'detail-roundtrip'] as const) {
+    await input.focus();
+    await input.evaluate((el: HTMLTextAreaElement) => el.setSelectionRange(3, 7));
+    await main.evaluate((el) => (el.scrollTop = el.scrollHeight - el.clientHeight - 155));
+    const before = await measure();
+
+    await page.keyboard.press('Control+k');
+    await searchBox(page).fill('Iris');
+    if (mode === 'escape') {
+      await page.keyboard.press('Escape');
+    } else if (mode === 'close-button') {
+      await palette(page).getByRole('button', { name: 'Fermer', exact: true }).click();
+    } else {
+      await palette(page).getByRole('group', { name: 'Agents' }).getByRole('option', { name: /Iris/ }).first().click();
+      await expect(page.getByRole('dialog', { name: /Iris/ })).toBeVisible();
+      await page.keyboard.press('Escape');
+    }
+
+    const after = await measure();
+    expect(after.activeTag, mode).toBe('TEXTAREA');
+    expect(after.activeLabel, mode).toBe('Message à Fleet');
+    expect(after.selection, mode).toEqual([3, 7]);
+    expect(after.draft, mode).toBe(draft);
+    expect(Math.abs(after.anchorTop - before.anchorTop), mode).toBeLessThanOrEqual(1);
+  }
+  // Positive control: button opener restores focus to the button.
+  const trigger = page.getByRole('button', { name: 'Rechercher', exact: true });
+  await trigger.focus();
+  await page.keyboard.press('Control+k');
+  await page.keyboard.press('Escape');
+  await expect(trigger).toBeFocused();
+  expect(rig.chat.state.dispatches - priorDispatches).toBe(0);
+});
+
+for (const mode of ['replace', 'reorder', 'keep'] as const)
+  test(`G6 · frozen palette verifications never substitute a neighbor (${mode})`, { tag: '@flow' }, async ({ page }) => {
+    await page.setViewportSize({ width: 900, height: 650 });
+    let phase = 0;
+    let tick = 0;
+    await open(
+      page,
+      (b) => {
+        sevenAgentsBoard(b, 'wait');
+        b.at = new Date(now + 1000 * ++tick).toISOString();
+        const blocked =
+          phase === 0
+            ? ['Iris Docs', 'Basile']
+            : mode === 'replace'
+              ? ['Nova Docs', 'Basile']
+              : mode === 'reorder'
+                ? ['Basile', 'Iris Docs']
+                : ['Iris Docs', 'Basile'];
+        b.needsYou.blocked.items = blocked.map((name) => ({ name }));
+      },
+      true,
+      true,
+      { now, eligible: false },
+    );
+
+    await page.keyboard.press('Control+k');
+    await searchBox(page).fill('Iris');
+    const verifOpt = palette(page).getByRole('group', { name: 'À vérifier' }).getByRole('option', { name: /Iris Docs/ });
+    await expect(verifOpt).toHaveCount(1);
+    await expect(verifOpt).toContainText('Section À vérifier');
+
+    phase = 1;
+    const beforePoll = tick;
+    await expect.poll(() => tick, { timeout: 15000 }).toBeGreaterThan(beforePoll);
+    await verifOpt.click();
+
+    const focusedText = await page.evaluate(() => document.activeElement?.textContent?.trim() ?? '');
+    if (mode === 'replace') {
+      expect(focusedText).not.toContain('Nova Docs');
+      await expect(page.getByText('Absent du dernier relevé')).toBeVisible();
+    } else if (mode === 'reorder') {
+      expect(focusedText).not.toContain('Basile');
+      await expect(page.locator('[data-part=verifications] details')).toHaveAttribute('open', '');
+      await expect(page.locator('[data-part=verifications] details')).toContainText('Iris Docs');
+    } else {
+      await expect(page.locator('[data-part=verifications]')).toContainText('Iris Docs');
+    }
+  });
+
+test('G6 · offline, help text, 14px limits/actors and single scroller for long observed list', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 1680, height: 910 });
+  const rig = await open(
+    page,
+    (b) => {
+      for (const k of Object.keys(b.needsYou) as (keyof Reading['needsYou'])[]) {
+        b.needsYou[k] = { items: [], more: 0 };
+      }
+      b.desktop.missions = [];
+      b.desktop.others = [];
+      b.desktop.agents = Array.from({ length: 32 }, (_, i) => ({
+        name: i === 29 ? 'Iris' : `Agent ${i + 1}`,
+        project: `Projet ${i + 1}`,
+        state: 'running',
+        fact: 'ran 1m ago · running',
+      }));
+      b.desktop.moreLive = 3;
+    },
+    true,
+    true,
+    { now, eligible: false },
+  );
+
+  // Help mentions searching agents too.
+  await page.keyboard.press('?');
+  await expect(page.getByRole('dialog', { name: 'Raccourcis' })).toContainText(/agent/i);
+  await page.keyboard.press('Escape');
+
+  // Offline turns overview dated with zero green dots and 14px limit text.
+  rig.state.offline = true;
+  await rig.refresh();
+  const aside = overview(page);
+  await expect(aside).toContainText('Agents · dernier relevé');
+  await expect(aside.locator('.bg-success')).toHaveCount(0);
+  const limitFont = await aside.locator('[data-tone=warning]').first().evaluate((el) => parseFloat(getComputedStyle(el).fontSize));
+  expect(limitFont).toBeGreaterThanOrEqual(14);
+
+  // Open full list -> single vertical scroller, searchable for Iris (#30).
+  await aside.getByRole('button', { name: /Toute la liste|Activités observées/i }).click();
+  const dialog = page.getByRole('dialog', { name: 'Activités observées' });
+  await expect(dialog).toBeVisible();
+  const scrollers = await dialog.evaluate((d) =>
+    [d, ...d.querySelectorAll('*')].filter(
+      (el) => /auto|scroll/.test(getComputedStyle(el).overflowY) && el.scrollHeight > el.clientHeight + 1,
+    ).length,
+  );
+  expect(scrollers).toBe(1);
+  await dialog.getByRole('searchbox').fill('Iris');
+  await expect(dialog.getByRole('listitem')).toHaveCount(1);
+  await expect(dialog.getByRole('listitem').first()).toContainText('Projet 30');
+});
+
+test('G6 · Iris outside first 5 rows, daemon restart, target switch, githubOrgs scope, empty non-rest and legacy peer', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 1680, height: 910 });
+  let daemonPid = 4242;
+  let tick = 0;
+  let emptyMode = false;
+  await open(
+    page,
+    (b) => {
+      for (const k of Object.keys(b.needsYou) as (keyof Reading['needsYou'])[]) {
+        b.needsYou[k] = { items: [], more: 0 };
+      }
+      b.at = new Date(now + 1000 * ++tick).toISOString();
+      b.daemon = { pid: daemonPid, startedAt: `2026-12-15T09:00:0${daemonPid === 4242 ? '0' : '9'}Z` };
+      b.desktop.githubOrgs = ['ForestAdmin'];
+      b.desktop.agents = [];
+      b.desktop.others = [];
+      if (emptyMode) {
+        b.desktop.missions = [];
+        return;
+      }
+      const base = b.desktop.missions[0];
+      const row = base.members[0];
+      // Five active mission workers alphabetically before Iris, putting Iris at rows 6 and 7 (hidden past row 5).
+      const members = ['Alpha', 'Basile', 'Camille', 'Dorian', 'Elena', 'Iris', 'Iris'].map((agent, i) => ({
+        ...row,
+        id: 't' + i,
+        slug: 'tache-' + i,
+        project: i >= 5 ? (i === 5 ? 'App' : 'Docs') : 'Projet ' + (i + 1),
+        session: 's' + i,
+        generation: String(i + 1).repeat(64),
+        state: 'working',
+        stage: 'progress',
+        pane: { agent, state: 'working', harness: 'Codex' },
+        work: { phase: 'tests' as const, nextStep: 'Vérifier #' + (80 + i), observed: now - 60000, dependencies: [], correction: null },
+        success: null,
+        pr:
+          i === 5
+            ? { number: 85, state: 'OPEN', url: 'https://github.com/ForestAdmin/app/pull/85' }
+            : i === 6
+              ? { number: 86, state: 'OPEN', url: 'https://github.com/ExternalOrg/docs/pull/86' }
+              : null,
+      }));
+      b.desktop.missions = [{ ...base, id: 'm-seven', name: 'Sept', decisions: [], members }];
+    },
+    true,
+    true,
+    { now, eligible: false },
+  );
+
+  // Initially only 5 rows shown; Iris is outside the 5 visible rows.
+  const aside = overview(page);
+  await expect(aside.getByRole('listitem')).toHaveCount(5);
+  await expect(aside).not.toContainText('Iris');
+
+  // Collapse panel -> Iris STILL found via Ctrl+K search!
+  await aside.getByRole('button', { name: /Agents/ }).first().click();
+  await expect(aside.getByRole('listitem')).toHaveCount(0);
+  await page.keyboard.press('Control+k');
+  await searchBox(page).fill('Iris');
+  const opts = palette(page).getByRole('group', { name: 'Agents' }).getByRole('option', { name: /Iris/ });
+  await expect(opts).toHaveCount(2);
+
+  // Open Iris Docs (ExternalOrg PR #86 -> githubOrgs=['ForestAdmin'] keeps link inert!).
+  await opts.filter({ hasText: 'Docs' }).click();
+  const detail = page.getByRole('dialog', { name: /Iris/ });
+  await expect(detail).toBeVisible();
+  await expect(detail.getByRole('link', { name: '#86' })).toHaveCount(0);
+  await page.keyboard.press('Escape');
+
+  // Open Iris App (ForestAdmin PR #85 -> link active), then simulate daemon restart on same DB/epoch.
+  await page.keyboard.press('Control+k');
+  await searchBox(page).fill('Iris App');
+  await palette(page).getByRole('group', { name: 'Agents' }).getByRole('option', { name: /Iris/ }).first().click();
+  await expect(detail).toBeVisible();
+  await expect(detail.getByRole('link', { name: '#85' }).first()).toBeVisible();
+  daemonPid = 9999;
+  const beforeRestart = tick;
+  await expect.poll(() => tick, { timeout: 15000 }).toBeGreaterThan(beforeRestart);
+  await expect(detail).toContainText(/changé ou ne figure plus/i);
+  await page.keyboard.press('Escape');
+
+  // Empty roster never claims rest.
+  emptyMode = true;
+  await page.getByRole('button', { name: 'Actualiser', exact: true }).click();
+  await aside.getByRole('button', { name: /Agents/ }).first().click();
+  await expect(aside).toContainText('Aucun agent en cours');
+  await expect(aside).toContainText(/ne prouve pas le repos/i);
+});
+
+test('G6 · legacy read-only peer without generation discovers agents via dated section', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 900, height: 650 });
+  await open(
+    page,
+    (b) => {
+      for (const k of Object.keys(b.needsYou) as (keyof Reading['needsYou'])[]) {
+        b.needsYou[k] = { items: [], more: 0 };
+      }
+      b.desktop.dialogue = false;
+      b.desktop.decisions = false;
+      b.desktop.attention = false;
+      b.desktop.access = false;
+      b.desktop.blockages = false;
+      b.desktop.agents = [];
+      b.desktop.others = [];
+      const base = b.desktop.missions[0];
+      b.desktop.missions = [
+        {
+          ...base,
+          id: 'm-legacy',
+          name: 'Legacy',
+          decisions: [],
+          members: [{ ...base.members[0], generation: null, pane: { agent: 'Iris', state: 'working', harness: 'Codex' } }],
+        },
+      ];
+    },
+    false,
+    false,
+    { now, eligible: false },
+  );
+  await page.keyboard.press('Control+k');
+  await searchBox(page).fill('Iris');
+  const legacyOpt = palette(page).getByRole('group', { name: 'Agents' }).getByRole('option', { name: /Iris/ });
+  await expect(legacyOpt).toContainText('Section Activités observées');
+  await legacyOpt.click();
+  await expect(page.getByRole('dialog', { name: 'Activités observées' })).toBeVisible();
+});
+
+test('G6 · distinguish same-name controls, keep the card readable and carry a section search forward', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 1680, height: 910 });
+  await open(page, (b) => sevenAgentsBoard(b, 'same'), true, true, { now, eligible: false });
+  const card = overview(page);
+  await expect(card).not.toContainText('ran 1m ago');
+  for (const n of [1, 2]) {
+    await expect(card.getByRole('button', { name: new RegExp('Iris.*Portail.*activité ' + n) })).toHaveCount(1);
+  }
+  await page.keyboard.press('Control+k');
+  await searchBox(page).fill('Nora');
+  await page.keyboard.press('Enter');
+  const list = page.getByRole('dialog', { name: 'Activités observées' });
+  await expect(list.getByRole('searchbox')).toHaveValue('Nora');
+  await expect(list.getByRole('listitem')).toHaveCount(1);
+  await expect(list.getByRole('listitem')).toContainText('Nora');
+  await list.getByRole('searchbox').clear();
+  await expect(list.getByRole('listitem')).toHaveCount(7);
+});

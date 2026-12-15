@@ -38,6 +38,9 @@ import { type Detail, type Draft, hasDecisionDraft, peek, pendingId } from './de
 import { behindModal, focusTitle, ReturnFocus } from './modal';
 import { Palette, type Goal, type Loaded } from './Palette';
 import { Access } from './Access';
+import { AgentDetailDialog, AgentsDialog } from './AgentDetail';
+import { AgentOverview } from './AgentOverview';
+import { revalidateAgentRef, type AgentExactRef, type ObservedAgent } from './agents';
 import { Blockages } from './Blockages';
 import { Queue } from './Queue';
 import { ResultDialog } from './ResultDialog';
@@ -57,6 +60,15 @@ const Tab = memo(
 
 /** A private observation of its own, apart from the queue. */
 type Private = 'access' | 'blockages';
+
+type DialogState =
+  | 'help'
+  | 'search'
+  | { kind: 'agents'; filter?: string }
+  | 'queue'
+  | Private
+  | `${Private}FromQueue`
+  | { kind: 'agentDetail'; ref: AgentExactRef; initialName: string; invalid?: boolean };
 
 interface Props extends Scope {
   drafts: Map<string, Draft>;
@@ -267,7 +279,7 @@ export function Workspace(props: Props) {
   }, [readable]);
 
   const pending = d.decisions ? pendingId(props) : undefined;
-  const [dialog, setDialog] = useState<'help' | 'search' | 'queue' | Private | `${Private}FromQueue`>();
+  const [dialog, setDialog] = useState<DialogState>();
   const entire = !!d.attention;
   useLayoutEffect(() => {
     // Offered again later, the queue waits for a new gesture.
@@ -277,9 +289,10 @@ export function Workspace(props: Props) {
   const blockages = !!d.blockages;
   // Another source or journal replaces this whole workspace, dialogs included.
   const connection = props.disabled ? null : JSON.stringify(board.daemon ?? null);
+  const daemonKey = board.daemon ? JSON.stringify(board.daemon) : null;
   useLayoutEffect(() => {
-    if (!checks) setDialog((open) => (open?.startsWith('access') ? undefined : open));
-    if (!blockages) setDialog((open) => (open?.startsWith('blockages') ? undefined : open));
+    if (!checks) setDialog((open) => (typeof open === 'string' && open.startsWith('access') ? undefined : open));
+    if (!blockages) setDialog((open) => (typeof open === 'string' && open.startsWith('blockages') ? undefined : open));
   }, [checks, blockages]);
   const [recent, setRecent] = useState(false);
   const [filterReset, resetFilters] = useState({ personal: 0, reviews: 0 });
@@ -320,7 +333,7 @@ export function Workspace(props: Props) {
   ].filter((check) => !!check);
   if (trust > 0 && !blocked) observations.reverse();
 
-  const Observation = dialog?.startsWith('blockages') ? Blockages : Access;
+  const Observation = typeof dialog === 'string' && dialog.startsWith('blockages') ? Blockages : Access;
 
   const selectedEntry =
     (picked && questionEntries.find((entry) => entry.key === picked.key)) ??
@@ -419,28 +432,73 @@ export function Workspace(props: Props) {
     setDialog('search');
   }
 
+  function inspectAgent(item: Pick<ObservedAgent, 'exactRef' | 'name'>) {
+    const ref = item.exactRef;
+    if (!ref) {
+      // Only narrow the list by text. A name never selects a particular activity.
+      setDialog({ kind: 'agents', filter: item.name });
+      return;
+    }
+    const matched = revalidateAgentRef(board, ref, {
+      offline: props.disabled,
+      target: props.target,
+      connection: daemonKey,
+    });
+    setDialog({ kind: 'agentDetail', ref, initialName: ref.agentName, invalid: !matched });
+  }
+
   /** Follow the palette. It only moves the view and the focus. */
   function reach(to: Goal) {
-    const stayInChief = to.space === 'chief' && space === 'chief' && !to.question;
-    go(to.space, stayInChief ? deferred : to.space === 'chief' && !to.question);
+    if (to.agentRef || to.agentsSection) {
+      inspectAgent({ exactRef: to.agentRef ?? null, name: to.agentName ?? '' });
+      return;
+    }
+
+    let resolved: Goal = to;
+    if (to.verification) {
+      const v = to.verification;
+      const sameScope = v.target === props.target && v.epoch === board.desktop.feed.cursor.epoch;
+      if (!sameScope) {
+        resolved = { space: 'chief', target: 'missing:verification' };
+      } else if (v.omitted) {
+        resolved =
+          omitted.total > 0
+            ? { space: 'chief', target: verifications.length > 0 ? 'verifications:more' : 'verifications' }
+            : { space: 'chief', target: 'missing:verification' };
+      } else {
+        const currentIndex = verifications.findIndex(
+          (item) => item.kind === v.kind && item.title === v.title && item.detail === v.detail,
+        );
+        if (currentIndex === -1) {
+          resolved = { space: 'chief', target: 'missing:verification' };
+        } else if (currentIndex === 0) {
+          resolved = { space: 'chief', target: 'verifications' };
+        } else {
+          resolved = { space: 'chief', target: 'verifications:more' };
+        }
+      }
+    }
+
+    const stayInChief = resolved.space === 'chief' && space === 'chief' && !resolved.question;
+    go(resolved.space, stayInChief ? deferred : resolved.space === 'chief' && !resolved.question);
     setDialog(undefined);
-    if (to.space === 'personal') resetFilters((r) => ({ ...r, personal: r.personal + 1 }));
-    if (to.space === 'reviews') resetFilters((r) => ({ ...r, reviews: r.reviews + 1 }));
-    if (to.question) {
+    if (resolved.space === 'personal') resetFilters((r) => ({ ...r, personal: r.personal + 1 }));
+    if (resolved.space === 'reviews') resetFilters((r) => ({ ...r, reviews: r.reviews + 1 }));
+    if (resolved.question) {
       setPinnedDecision(undefined);
       const matched =
-        questionEntries.find((entry) => entry.question.id && entry.question.id === to.question!.id) ?? {
-          key: questionKey(to.question),
-          question: to.question,
+        questionEntries.find((entry) => entry.question.id && entry.question.id === resolved.question!.id) ?? {
+          key: questionKey(resolved.question),
+          question: resolved.question,
         };
       pick(matched);
     }
-    const pr = board.prs?.groups?.flatMap((g) => g.items).find((x) => pullKey('personal', x) === to.target);
+    const pr = board.prs?.groups?.flatMap((g) => g.items).find((x) => pullKey('personal', x) === resolved.target);
     if (pr && !isRecent(pr, clock.read().at)) setRecent(false);
-    if (to.space === 'personal' && pr) {
+    if (resolved.space === 'personal' && pr) {
       setPersonalJump((prev) => ({ pull: identity(pr), seq: (prev?.seq ?? 0) + 1 }));
     }
-    aim(to);
+    aim(resolved);
   }
 
   useEffect(() => {
@@ -746,18 +804,49 @@ export function Workspace(props: Props) {
         />
       )}
       {dialog === 'help' && <Help close={() => setDialog(undefined)} />}
-      {dialog === 'search' && (
-        <Palette
-          board={board}
-          committed={committed}
-          loaded={loaded.current}
-          go={reach}
-          close={() => setDialog(undefined)}
-        />
+      {(dialog === 'search' ||
+        typeof dialog === 'object') && (
+        <ReturnFocus>
+          {dialog === 'search' ? (
+            <Palette
+              board={board}
+              target={props.target}
+              connection={daemonKey}
+              offline={props.disabled}
+              committed={committed}
+              loaded={loaded.current}
+              go={reach}
+              openAgents={() => setDialog({ kind: 'agents' })}
+              close={() => setDialog(undefined)}
+            />
+          ) : dialog.kind === 'agents' ? (
+            <AgentsDialog
+              initialFilter={dialog.filter}
+              board={board}
+              offline={props.disabled}
+              target={props.target}
+              connection={daemonKey}
+              onInspect={inspectAgent}
+              close={() => setDialog(undefined)}
+            />
+          ) : (
+            <AgentDetailDialog
+              board={board}
+              offline={props.disabled}
+              target={props.target}
+              connection={daemonKey}
+              exactRef={dialog.ref}
+              initialName={dialog.initialName}
+              invalid={dialog.invalid}
+              openList={() => setDialog({ kind: 'agents' })}
+              close={() => setDialog(undefined)}
+            />
+          )}
+        </ReturnFocus>
       )}
       {((dialog === 'queue' && entire) ||
-        (dialog?.startsWith('access') && checks) ||
-        (dialog?.startsWith('blockages') && blockages)) && (
+        (typeof dialog === 'string' && dialog.startsWith('access') && checks) ||
+        (typeof dialog === 'string' && dialog.startsWith('blockages') && blockages)) && (
         <ReturnFocus>
           {dialog === 'queue' ? (
             <Queue
@@ -775,7 +864,7 @@ export function Workspace(props: Props) {
             <Observation
               scope={props}
               connection={connection}
-              openQueue={dialog?.endsWith('FromQueue') && entire ? () => setDialog('queue') : undefined}
+              openQueue={typeof dialog === 'string' && dialog.endsWith('FromQueue') && entire ? () => setDialog('queue') : undefined}
               close={() => setDialog(undefined)}
             />
           )}
@@ -785,6 +874,17 @@ export function Workspace(props: Props) {
         <p role="status" className="mb-4">
           Absent du dernier relevé
         </p>
+      )}
+
+      {space === 'chief' && (
+        <AgentOverview
+          board={board}
+          offline={props.disabled}
+          target={props.target}
+          connection={daemonKey}
+          onInspect={inspectAgent}
+          onOpenList={() => setDialog({ kind: 'agents' })}
+        />
       )}
 
       <section ref={fleetRef} hidden={space !== 'chief'} aria-label="Fleet" className="flex min-h-[calc(100dvh-7.5rem)] flex-col">

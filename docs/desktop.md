@@ -20,12 +20,14 @@ The clock above a decision shows a documented deadline in local time. An overdue
 | /, Escape | Focus the Chief composer, close a dialog or return to **Fleet** |
 | H | In **Mes PR**, show the last hour only |
 | Enter / Shift+Enter | Send the Chief message / insert a newline |
-| Ctrl or Command K, ? | Search spaces, decisions or pull requests, open help |
+| Ctrl or Command K, ? | Search spaces, decisions, checks, pull requests or observed agents, open help |
 | Ctrl or Command with +, -, 0 | Zoom in, zoom out, reset |
 
 Shortcuts stop while a dialog is open. Escape closes one level at a time. Outside **Fleet**, a dot on its tab signals a decision or a check for the owner. Search also finds these checks. If Fleet only has a summary, the card explains where to inspect it on the target machine.
 
-On wide windows **Agents en cours** sits in the right margin. Collapse it to keep just the count, or expand the list to see more than five workers. The card shares the current snapshot with the conversation. A pause or disconnection changes the heading to **Agents · dernier relevé**. The card disappears below 94 rem so the conversation stays centered.
+On wide windows, **Agents observés** sits in the right margin. Expand the list past the first five rows or choose **Toute la liste**. In any window, press Ctrl or Command K and type an agent or project name. If Fleet cannot identify the exact session, the result opens **Activités observées** with the name in the search field. Clear the field to see all activities. Escape returns to the previous task and restores the text selection.
+
+Each row represents one observed activity. Mission workers, unattached panes and catalogue runs can share a name. Only an unambiguous active thread opens a detailed view. Fleet checks the target, daemon, journal epoch, thread generation and session at selection and on refresh. A pause, disconnection, partial reading or inactive terminal removes the live indicator. An empty list cannot confirm that all work has stopped.
 
 **Mes PR** groups personal PRs by next action with a full 3-pane detail inspector (Description, Commentaires, CI, Fichiers, Démo) and an **En parler à Fleet** button that switches to **Fleet** with a dismissible canonical reference chip (`pr:<repo>#<n>`). The hour filter uses GitHub's last update relative to the snapshot, keeping undated rows visible. GitHub returns up to the oldest 50 requested reviews before organization and parsing filters. Even a zero in this sample cannot prove an empty queue.
 
@@ -35,7 +37,7 @@ On wide windows **Agents en cours** sits in the right margin. Collapse it to kee
 
 The macOS application requires macOS 13.3 or later. On Linux the window uses the system WebKitGTK. Ctrl and the mouse wheel also change the zoom, in steps of 20 percent. The zoom returns to 100 percent when the window closes. Zoom is the only permission granted to the window.
 
-The search only moves the view. It opens no conversation, draft or result, and changes nothing in local storage. Pull requests lead to their line in **Mes PR** or **Reviews**, decisions to the pinned card in **Fleet**. The list comes from the snapshot shown when it opened. If the line has gone since, the space opens with **Absent du dernier relevé**. Reaching **Fleet** through search leaves an unconfirmed message as **Envoi à vérifier** until you choose **Vérifier l’envoi** or press `1`.
+The search only moves the view or opens a local dated read-only view. It sends nothing, opens no conversation draft and changes nothing in local storage. Pull requests lead to their line in **Mes PR** or **Reviews**, decisions to the pinned card in **Fleet**, unidentified checks to **Section À vérifier**, and observed agents to their revalidated local detail or to **Activités observées**. The list comes from the snapshot frozen when search opened, and every selection is revalidated against the latest snapshot: a missing, replaced or reordered entry never substitutes a neighbour and announces **Absent du dernier relevé** (or the changed-activity notice for an agent detail). Closing search or agent detail with `Escape` or **Fermer** restores the opener's focus, including native text fields with their draft, text selection and scroll anchor. Reaching **Fleet** through search leaves an unconfirmed message as **Envoi à vérifier** until you choose **Vérifier l’envoi** or press `1`.
 
 The window uses React and TypeScript. Vite compiles the TSX and embeds the resulting assets through Tauri. Use Node 24, npm and stable Rust. On macOS install the Xcode command line tools. On Linux use a graphical session with WebKitGTK 4.1, GTK 3 and their development files. The [desktop CI job](../.github/workflows/desktop.yml) lists the Ubuntu packages. The desktop has its own Cargo workspace and lockfile, leaving the Fleet CLI build independent of the windowing stack.
 
@@ -254,7 +256,15 @@ Each recipient gets only its own answers, complete and in order. The limits are 
 2. Restart the demo for each conflict. Before submission type `replace`, `outside` or `withdraw` in the launching terminal. Check the changed definition, external answer or withdrawal. Reopen surviving choices from the Fil. Only matching answers carry over.
 3. For real storage and worker doubles run `cargo test --locked --test thread_questions --test thread_wake -- r07 r08`. Browser tests additionally reload the document, repeat the submit click and lose an acknowledgement. The demo peer resets on restart.
 
-## Following work in Fil
+## Following agents and work in Fleet
+
+In the three-space layout (**Fleet**, **Mes PR**, **Reviews**), **Agents observés** (right margin on wide windows) and `Ctrl/Cmd+K` → **Activités observées** (at all window sizes) replace the retired **Fil** and **Flotte** tabs for inspecting agent activity. They remain strictly read-only and do not reintroduce private messages or advice routes.
+
+Agents [report their phase and dependencies](cli.md#fleet-activity---json-report). Opening an unambiguous thread's local detail separates the board reading date, observed terminal state, agent-declared phase and dependencies, and that thread's own latest verified result (**Succès observé** when completion time is absent, with revision and source). A mission family's result is never attributed to an individual worker, and future or inconsistent timestamps are flagged as unverified.
+
+The subsections below document legacy **Fil**, **Flotte** and **Avec Fleet** surfaces retained only for historical reference and daemon contracts; they are not mounted as daily tabs in the three-space window.
+
+### Legacy Fil activity overview
 
 To inspect a synthetic mission in the native window, build the desktop demo and run
 `node tests/demo.mjs --missions` from `app/desktop`.
@@ -270,10 +280,6 @@ successes come first, followed by those without a known time. Missions whose age
 waiting appear separately. A failure under correction keeps the last success visible.
 **Succès observé** means Fleet knows when it first saw the result but lacks a completion time.
 Check the revision before relying on an earlier result.
-
-Agents [report their phase and dependencies](cli.md#fleet-activity---json-report).
-Select a mission to see its next steps, or expand an agent in **Flotte** to see who is waiting
-for whom and why.
 
 ### Mission advice
 

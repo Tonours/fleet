@@ -582,7 +582,8 @@ interface Props {
   memory: Map<string, Draft>;
   scope: Scope;
   id: string;
-  open: (id: string) => void;
+  open: (id: string, detail?: Detail) => void;
+  initialDetail?: Detail;
 }
 type Presentation =
   | { inline: string; close?: never; refresh?: () => void }
@@ -593,6 +594,7 @@ export function Decision({
   scope,
   id,
   open: show,
+  initialDetail,
   close,
   refresh,
   inline,
@@ -607,6 +609,7 @@ export function Decision({
   const heading = useRef<HTMLElement>(null);
   const inlineHeading = useRef<HTMLHeadingElement>(null);
   const moveFocus = useRef(false);
+  const initial = useRef(initialDetail);
   const live = useRef(false);
   const loading = useRef(false);
   const sending = useRef(false);
@@ -648,6 +651,7 @@ export function Decision({
 
   function open(nextId: string) {
     if (close) close({ id, draft, conflict, refused }, nextId);
+    else if (conflict) void load(nextId);
     else show(nextId);
   }
 
@@ -692,7 +696,7 @@ export function Decision({
     setReceipt(r);
     onCommit?.(id);
   }
-  async function load() {
+  async function load(follow?: string) {
     if (idle || loading.current || sending.current || scope.disabled) return;
     const request = ++reading.current;
     loading.current = true;
@@ -700,8 +704,26 @@ export function Decision({
     setProblem('');
     try {
       const op = operation ?? receipt?.operation;
-      const result = await exchange(scope, 'decision', op ? { epoch, operation: op } : { epoch, id });
+      const verified = initial.current;
+      initial.current = undefined;
+      // Keep the conflict and its draft visible until the requested decision is verified.
+      if (follow) {
+        const target = await exchange(scope, 'decision', { epoch, id: follow });
+        if (!live.current || request !== reading.current) return;
+        if (
+          (target.state !== 'open' && target.state !== 'conflict') ||
+          target.id !== follow ||
+          (target.state === 'open' && !target.questions.length)
+        ) throw new Error('Unexpected successor');
+        show(follow, target);
+        return;
+      }
+      const result = !op && verified
+        ? verified
+        : await exchange(scope, 'decision', op ? { epoch, operation: op } : { epoch, id });
       if (!live.current || request !== reading.current) return;
+      if (!op && (!('id' in result) || result.id !== id || !['open', 'conflict'].includes(result.state)))
+        throw new Error('Unexpected decision');
       if (result.state === 'committed') confirm(result);
       else if (result.state === 'absent' && op) {
         forget(op);
@@ -726,7 +748,11 @@ export function Decision({
       }
     } catch {
       if (live.current && request === reading.current)
-        setProblem('Lecture impossible. Ton brouillon est conservé.');
+        setProblem(
+          follow
+            ? 'Version demandée indisponible. Ton brouillon est conservé.'
+            : 'Lecture impossible. Ton brouillon est conservé.',
+        );
     } finally {
       if (request === reading.current) {
         loading.current = false;
@@ -758,7 +784,7 @@ export function Decision({
     setConflict(returned.conflict);
     setRefused(returned.refused);
   }, [idle, returned]);
-  const poll = usePoll();
+  const poll = usePoll(!idle);
   useLayoutEffect(() => {
     if (!receipt || receipt.recipients.some((r) => r.state === 'pending')) void load();
   }, [scope.board, poll, scope.disabled, idle]);
@@ -872,7 +898,7 @@ export function Decision({
   );
 
   const retryButton = (problem || operation) && !scope.disabled && (
-    <Button variant="outline" disabled={busy} onClick={load}>
+    <Button variant="outline" disabled={busy} onClick={() => void load()}>
       {operation ? 'Vérifier l’envoi' : 'Recharger'}
     </Button>
   );
@@ -893,6 +919,9 @@ export function Decision({
         {!receipt && (
           <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
             <DecisionTiming deadline={current ? view?.deadline : context?.deadline} at={poll.at} />
+            {initialDetail && !conflict && onDismiss && (
+              <Button variant="ghost" onClick={onDismiss}>Fermer</Button>
+            )}
             {draft && !conflict && !operation && count > 1 && (
               <span className="text-xs font-medium text-muted-foreground tabular-nums">
                 {reviewing ? `Relecture · ${count} questions` : `Question ${draft.step + 1} sur ${count}`}
@@ -973,7 +1002,7 @@ export function Decision({
               <div className="flex flex-wrap items-center gap-2">
                 {retryButton}
                 {conflict.successor && (
-                  <Button variant="default" onClick={() => open(conflict.successor!)}>
+                  <Button variant="default" disabled={busy || scope.disabled} onClick={() => open(conflict.successor!)}>
                     Ouvrir la version actuelle
                   </Button>
                 )}
@@ -1125,7 +1154,7 @@ export function Decision({
       )
     : conflict
       ? conflict.successor && (
-          <Button variant="default" onClick={() => open(conflict.successor!)}>
+          <Button variant="default" disabled={busy || scope.disabled} onClick={() => open(conflict.successor!)}>
             Ouvrir la version actuelle
           </Button>
         )

@@ -265,3 +265,32 @@ test('AC-2 · switching spaces during an active inline send never cancels the se
   });
   await expect(card(page).getByText('Réponses enregistrées')).toBeVisible();
 });
+
+test('An off-list successor is read by exact ID and never replaced by another decision', { tag: '@flow' }, async ({ page }) => {
+  const rig = await open(page, undefined, true, true);
+  await expect(card(page).getByText('Question 1 sur 3')).toBeVisible();
+  const calls = journal(rig.chat);
+  // Only private detail changed. The public page still lists the original group and q1.
+  rewrite(rig.chat, (detail) => {
+    if (detail.id === 'group') {
+      detail.state = 'conflict';
+      detail.successor = 'updated';
+    }
+  });
+  await rig.refresh();
+  const follow = card(page).getByRole('button', { name: 'Ouvrir la version actuelle' });
+  await expect(follow).toBeVisible();
+  const delayed = rig.holdRequest('decision');
+  await follow.click();
+  await expect.poll(delayed.waiting).toBe(true);
+  await expect(card(page).getByText('Envoi suspendu', { exact: true })).toBeVisible();
+  delayed.release(rig.chat.handle({ decision: { epoch: 'test', id: 'q1' } }));
+  await expect(card(page).getByText(/Version demandée indisponible/)).toBeVisible();
+  await expect(card(page).getByRole('radio')).toHaveCount(0);
+  await follow.click();
+  await expect(card(page).getByRole('radio', { name: /Griser avec une icône/ })).toBeVisible();
+  await rig.refresh();
+  await expect(card(page).getByRole('radio', { name: /Griser avec une icône/ })).toBeVisible();
+  expect(calls.some((q) => q.decision && 'id' in q.decision && q.decision.id === 'updated')).toBe(true);
+  expect(calls.filter((q) => q.answer)).toEqual([]);
+});

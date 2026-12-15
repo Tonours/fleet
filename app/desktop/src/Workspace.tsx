@@ -13,7 +13,7 @@ import { type Cursor, type Scope, type Space, keyOf, pullKey, shortcuts, spaces 
 import { isDesktopMessageAvailable } from './dialogueState';
 import { Decision } from './Decision';
 import { Help } from './Help';
-import { type Draft, pendingId } from './decisions';
+import { type Detail, type Draft, pendingId } from './decisions';
 import { behindModal, focusTitle } from './modal';
 import { Palette, type Goal, type Loaded } from './Palette';
 import { ResultDialog } from './ResultDialog';
@@ -81,7 +81,10 @@ export function Workspace(props: Props) {
   const d = board.desktop;
   const [space, setSpace] = useState<Space>('chief');
   const [committed, setCommitted] = useState<string[]>([]);
-  const [pinnedDecision, setPinnedDecision] = useState<{ id: string; text: string; kind: 'receipt' | 'conflict' }>();
+  const [pinnedDecision, setPinnedDecision] = useState<
+    | { id: string; text: string; kind: 'receipt' | 'conflict' }
+    | { id: string; text: string; kind: 'requested'; detail: Detail }
+  >();
   const [chatRef, setChatRef] = useState<ChatReference | null>(null);
   const [conversationAvailable, setConversationAvailable] = useState<boolean>();
   function markCommitted(id: string) {
@@ -171,20 +174,15 @@ export function Workspace(props: Props) {
     go('chief');
   }
 
-  function selectDecisionById(id: string) {
-    setPinnedDecision(undefined);
-    const found = visibleQuestions.find((q) => q.id === id || memberIds(q).includes(id));
-    if (found) pick(found);
-    else {
-      // Follow successor / review target even if it hasn't landed in the snapshot list yet.
-      pick({
-        id,
-        project: selectedQuestion?.project ?? '',
-        asker: selectedQuestion?.asker ?? 'Fleet',
-        text: selectedQuestion?.text ?? 'Décision',
-        createdAt: board.at,
-        actionable: true,
-      });
+  function selectDecisionById(id: string, detail?: Detail) {
+    const found = visibleQuestions.find((q) => q.id === id && q.actionable);
+    if (detail) {
+      const text = detail.title ?? detail.questions[0]?.text ?? 'Décision';
+      setPinnedDecision({ id, text, kind: 'requested', detail });
+      if (found) pick(found);
+    } else if (found) {
+      pick(found);
+      setPinnedDecision(undefined);
     }
   }
 
@@ -440,6 +438,7 @@ export function Workspace(props: Props) {
                   scope={props}
                   id={activeDecision.id}
                   open={selectDecisionById}
+                  initialDetail={showingPinned && pinnedDecision?.kind === 'requested' ? pinnedDecision.detail : undefined}
                   committed={committed}
                   onCommit={(cid) => {
                     markCommitted(cid);

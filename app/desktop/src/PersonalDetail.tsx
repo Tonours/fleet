@@ -1,3 +1,5 @@
+import { memberPull } from './agents';
+import { Revision } from './Revision';
 import { PullLink } from './WebLink';
 import { missionDisplay, PullTitle, statusText } from './Titles';
 import { Markdown, Reply } from './Markdown';
@@ -91,7 +93,7 @@ function Comments({ data, now, repo }: { data: Discussion; now: string; repo: st
           <Reply repo={repo} body={row.text} />
         </article>
       ))}
-      {data.partial && <p className="pt-2">Commentaires ou extraits partiels</p>}
+      {data.partial && <p className="pt-2 text-sm">Commentaires ou extraits partiels</p>}
     </div>
   );
 }
@@ -220,6 +222,19 @@ export function PersonalDetail({
   const trigger = useRef<HTMLElement | null>(null);
   const focused = useRef<HTMLElement | null>(null);
   const tabs = useRef<HTMLDivElement>(null);
+  const checksTab = useRef<HTMLButtonElement>(null);
+  function showSection(name: (typeof sections)[number], fromInspector = false) {
+    setCommentHead(undefined);
+    select(name);
+    // On compact windows the inspector's shortcut disappears on the CI tab.
+    if (fromInspector) checksTab.current?.focus({ preventScroll: true });
+    const bar = tabs.current;
+    const viewport = bar?.closest('main')?.getBoundingClientRect();
+    if (!bar || !viewport) return;
+    const bounds = bar.getBoundingClientRect();
+    if (bounds.top < viewport.top || bounds.bottom > viewport.top + viewport.height / 2)
+      bar.scrollIntoView({ block: 'start' });
+  }
   const generation = useRef(0);
   const revision = useRef(pr.head);
   useLayoutEffect(() => {
@@ -329,23 +344,21 @@ export function PersonalDetail({
   ]
     .filter(Boolean)
     .join(' · ');
-  const tabCount = (name: (typeof sections)[number]) => {
-    if (!detail) return '';
-    if (name === 'Commentaires') {
-      const n = detail.comments.items.length + detail.threads.length;
-      return n ? String(n) : '';
-    }
-    if (name === 'CI') {
-      const n = detail.checks.items.length;
-      const suffix = detail.checks.partial ? '+' : '';
-      return n ? (activeChecks.length ? `${passedCount}/${activeChecks.length}${suffix}` : `${n}${suffix}`) : '';
-    }
-    if (name === 'Fichiers') return detail.changed ? String(detail.changed) : '';
-    return '';
-  };
-  const linkedMission = scope.board.desktop.missions.find((m) =>
-    m.members.some((a) => a.pr?.number === pr.number),
+  const matches = scope.board.desktop.missions.filter((mission) =>
+    mission.members.some((member) => {
+      const pull = memberPull(member);
+      return pull && identity(pull) === identity(pr);
+    }),
   );
+  const linkedMission = matches.length === 1 ? matches[0] : undefined;
+  const general = detail?.comments.items.length ?? 0;
+  const threads = detail?.threads ?? [];
+  const resolved = threads.filter(t => t.resolved === true).length;
+  const open = threads.filter(t => t.resolved === false).length;
+  const unknown = threads.length - resolved - open;
+  const partial = detail?.partial || detail?.comments.partial || threads.some(t => t.discussion.partial);
+  const received = sortedChecks.length;
+  const sample = received ? received + (received === 1 ? ' contrôle reçu' : ' contrôles reçus') : 'Aucun contrôle reçu';
   return (
     <div
       className="min-w-0 min-[64rem]:grid min-[64rem]:grid-cols-[minmax(0,1fr)_clamp(270px,21.5vw,390px)]"
@@ -402,7 +415,7 @@ export function PersonalDetail({
             </p>
           ) : null}
           <p className="m-0 text-xs text-muted-foreground">
-            Révision <code className="select-all">{pr.head ?? 'inconnue'}</code>
+            <Revision head={pr.head} peers={[page?.base, ...(scope.board.prs?.groups ?? []).flatMap(g => g.items.map(item => item.head))]} />
           </p>
         </div>
         {!valid && <p>Lecture détaillée indisponible sans révision complète.</p>}
@@ -412,7 +425,7 @@ export function PersonalDetail({
           </p>
         )}
         {(problem || stale) && (
-          <StatusLabel as="p" tone="warning">
+          <StatusLabel as="p" tone="warning" className="text-sm">
             {problem ||
               (detail
                 ? omitted && scope.board.prs
@@ -426,20 +439,18 @@ export function PersonalDetail({
             ref={tabs}
             role="group"
             aria-label="Sections GitHub"
-            className="flex flex-wrap gap-1"
+            className="flex scroll-mt-20 flex-wrap gap-1"
           >
             {sections.map((name) => {
-              const count = tabCount(name);
+              const count = name === 'Fichiers' && detail?.changed ? String(detail.changed) : '';
               return (
                 <Button
                   variant="ghost"
                   key={name}
+                  ref={name === 'CI' ? checksTab : undefined}
                   aria-pressed={section === name}
                   className="rounded-lg border-0 px-2.5 py-1.5 text-[0.8125rem] font-medium aria-pressed:bg-secondary aria-pressed:font-semibold aria-pressed:text-foreground"
-                  onClick={() => {
-                    setCommentHead(undefined);
-                    select(name);
-                  }}
+                  onClick={() => showSection(name)}
                 >
                   {name}
                   {count && (
@@ -454,6 +465,23 @@ export function PersonalDetail({
         )}
         {detail && (
           <>
+            <div className="space-y-1">
+              <p className="text-sm">
+                {general} {general > 1 ? 'commentaires généraux' : 'commentaire général'} · {threads.length} fils
+                {threads.length > 0 && (
+                  <> · {open} ouvert{open > 1 && 's'} · {resolved} résolu{resolved > 1 && 's'}
+                    {unknown > 0 && ` · ${unknown} de statut inconnu`}</>
+                )}
+                {partial && <span className="text-warning"> · Discussions partielles</span>}
+              </p>
+              {section !== 'CI' && (
+                <p className="text-sm">
+                  <span className={detail.checks.partial ? 'text-warning' : undefined}>
+                    {detail.checks.partial ? 'CI partielle' : 'CI GitHub'}
+                  </span> · {sample}{ciCounts && ' · ' + ciCounts}
+                </p>
+              )}
+            </div>
             {section === 'Description' && (
               <>
                 <h3 className="sr-only">Description</h3>
@@ -468,15 +496,15 @@ export function PersonalDetail({
               <>
                 <div className="flex flex-wrap items-baseline justify-between gap-2">
                   <h3>Contrôles GitHub</h3>
-                  {ciCounts && <span className="text-xs text-muted-foreground tabular-nums">{ciCounts}</span>}
+                  {ciCounts && <span className="text-sm text-muted-foreground tabular-nums">{ciCounts}</span>}
                 </div>
                 {detail.checks.partial ? (
-                  <StatusLabel as="p" tone="warning">
-                    Contrôles partiels · {detail.checks.items.length} lus sur un maximum de 50
+                  <StatusLabel as="p" tone="warning" className="text-sm">
+                    Contrôles partiels · {sample} · 50 au maximum
                   </StatusLabel>
                 ) : (
                   <p>
-                    {detail.checks.summary
+                    {sample} · {detail.checks.summary
                       ? (checks[detail.checks.summary] ?? detail.checks.summary)
                       : 'Bilan inconnu'}
                   </p>
@@ -512,21 +540,21 @@ export function PersonalDetail({
             )}
             {section === 'Commentaires' && (
               <>
-                <h3>Commentaires · {detail.comments.items.length}</h3>
+                <h3>Commentaires généraux</h3>
                 {detail.comments.partial && (
-                  <p>Les 20 derniers commentaires au maximum, 750 caractères par commentaire.</p>
+                  <p className="text-sm">Les 20 derniers commentaires au maximum, 750 caractères par commentaire.</p>
                 )}
                 <Comments repo={pr.repo} data={detail.comments} now={now} />
-                <h3 className="pt-2">Fils de review · {detail.threads.length}</h3>
+                <h3 className="pt-2">Fils de review</h3>
                 {detail.partial && (
-                  <p>
+                  <p className="text-sm">
                     Lecture partielle · 20 premiers fils, 5 commentaires par fil et 750 caractères par
                     commentaire au maximum.
                   </p>
                 )}
                 {detail.threads.map((thread, i) => (
                   <div key={i} className="rounded-md border border-border p-3.5">
-                    <p className="m-0 font-mono text-xs text-muted-foreground">
+                    <p className="m-0 text-sm text-muted-foreground">
                       {thread.path}
                       {thread.line != null
                         ? ' · ' + thread.line
@@ -620,14 +648,14 @@ export function PersonalDetail({
           <h2 className="m-0 text-xs font-medium text-muted-foreground">État de la PR</h2>
         </div>
         <p className="m-0 text-base font-semibold tracking-tight text-foreground">{statusText(pr.fact)}</p>
-        <div className="pt-1">
+        <div className={section === 'CI' ? 'pt-1 max-[64rem]:hidden' : 'pt-1'}>
           <div className="flex items-baseline justify-between gap-2">
             <h3 className="text-sm font-semibold text-foreground">CI GitHub</h3>
-            {ciCounts && <span className="text-xs text-muted-foreground tabular-nums">{ciCounts}</span>}
+            {ciCounts && <span className="text-sm text-muted-foreground tabular-nums">{ciCounts}</span>}
           </div>
-          <p className="mt-1 text-xs text-muted-foreground">
+          <p className="mt-1 text-sm text-muted-foreground">
             {detail?.checks.partial
-              ? 'Lecture partielle'
+              ? 'Lecture partielle · ' + sample
               : detail?.checks.summary
                 ? (checks[detail.checks.summary] ?? detail.checks.summary)
                 : 'Bilan inconnu'}
@@ -650,7 +678,7 @@ export function PersonalDetail({
             </ul>
           )}
           {detail && detail.checks.items.length > 5 && (
-            <Button variant="link" className="mt-2 px-0 text-xs" onClick={() => select('CI')}>
+            <Button variant="link" className="mt-2 px-0 text-sm" onClick={() => showSection('CI', true)}>
               Tous les contrôles lus
             </Button>
           )}
@@ -692,7 +720,12 @@ export function PersonalDetail({
             <Button
               variant="soft"
               className="mt-2.5"
-              onClick={() => inspect({ repo: pr.repo, number: pr.number })}
+              data-part="pr-result"
+              onClick={(event) => {
+                setCommentHead(section === 'Commentaires' && detail ? pr.head ?? undefined : undefined);
+                event.currentTarget.focus({ preventScroll: true });
+                inspect({ repo: pr.repo, number: pr.number });
+              }}
             >
               Voir le résultat
             </Button>

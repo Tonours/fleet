@@ -46,7 +46,7 @@ test('A later head drops even a delayed private PR reply', { tag: '@flow' }, asy
   head = 'b'.repeat(40);
   await rig.refresh();
   hold.release(old);
-  await expect(page.getByText('Révision ' + head)).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Copier la révision ' + head })).toBeVisible();
   await expect(page.getByText('Les droits suivent le rôle.')).toHaveCount(0);
 });
 
@@ -311,7 +311,7 @@ test(
     await page
       .getByRole('button', { name: 'Actualiser', exact: true })
       .evaluate((button) => (button as HTMLElement).click());
-    await expect(page.getByText('Révision ' + head)).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Copier la révision ' + head })).toBeVisible();
     await expect(files).toBeFocused();
   },
 );
@@ -452,7 +452,8 @@ test('A later head cannot restore withdrawn evidence', { tag: '@flow' }, async (
   await expect(tally).toHaveText('Bilan inconnu');
   head = 'c'.repeat(40);
   await page.clock.fastForward(5100);
-  await expect(page.getByText('Révision ' + head, { exact: true })).toHaveCount(1);
+  // The modal makes the background inaccessible, but the listed head still updates.
+  await expect(page.locator('[aria-label="Détail GitHub"] button[aria-label="Copier la révision ' + head + '"]')).toHaveCount(1);
   await expect(tally).toHaveText('Bilan inconnu');
   await expect(dialog.getByText(/consultation seule/)).toHaveCount(0);
   rig.chat.proofs.flags.detail = 'unavailable';
@@ -703,5 +704,131 @@ for (const changed of [false, true]) {
     await page.getByRole('navigation', { name: 'Espaces' }).getByRole('button', { name: /^Fleet/ }).click();
     await expect(input).toHaveValue('Revoir la remarque 16.');
     expect(rig.chat.state.dispatches).toBe(0);
+  });
+}
+
+for (const count of [0, 1]) {
+  test(`G8 · partial discussions and ${count} observed checks`, { tag: '@flow' }, async ({ page }) => {
+    const rig = await open(page, personal, true);
+    const request = rig.holdRequest('personal');
+    await page.keyboard.press('p');
+    await expect.poll(request.calls).toBe(1);
+    const first = personalPage({ head: 'a'.repeat(40) }, Date.now());
+    if (!('detail' in first)) throw Error('Missing PR fixture');
+    const { checks, threads } = first.detail;
+    checks.items.length = count;
+    request.release({ ...first, detail: { ...first.detail, partial: true,
+      threads: [...threads, { ...threads[0], resolved: false }, { ...threads[0], resolved: null }],
+    } });
+    const detail = page.getByRole('region', { name: 'Détail GitHub' });
+    await expect(detail).toContainText('1 commentaire général · 3 fils');
+    await expect(detail).toContainText('1 ouvert · 1 résolu · 1 de statut inconnu');
+    await expect(detail).toContainText('Discussions partielles');
+    await expect(detail.getByText('CI partielle')).toHaveCSS('font-size', '14px');
+    await expect(detail.getByText(/Discussions partielles/)).toHaveCSS('font-size', '14px');
+    await expect(detail).not.toContainText('1/1');
+    await detail.getByRole('button', { name: 'CI', exact: true }).click();
+    await expect(detail).toContainText(count ? '1 contrôle reçu' : 'Aucun contrôle reçu');
+    await expect(detail).not.toContainText('Bilan réussi');
+  });
+}
+
+test('G8 · a mission needs one matching GitHub repository and number', { tag: '@flow' }, async ({ page }) => {
+  let matches = 0;
+  const rig = await open(page, board => {
+    personal(board);
+    for (const [i, mission] of board.desktop.missions.entries()) {
+      const repo = i < matches ? 'Atelier/Portail' : 'other/portail';
+      mission.members[0].pr = { number: 42, state: 'open', url: `https://github.com/${repo}/pull/42` };
+    }
+  }, true);
+  await page.keyboard.press('p');
+  await expect(page.getByText('Les droits suivent le rôle.')).toBeVisible();
+  const linked = page.getByText('Mission liée');
+  await expect(linked).toHaveCount(0);
+  matches = 1;
+  await rig.refresh();
+  await expect(linked).toBeVisible();
+  matches = 2;
+  await rig.refresh();
+  await expect(linked).toHaveCount(0);
+});
+
+test('G8 · return from a proof to the same comment after reflow', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  const rig = await open(page, board => {
+    personal(board);
+    board.desktop.proofs = true;
+    board.prs!.groups![0].items[0].head = '1eea25e893388db5b4cb999009c2860dbabca7f9';
+  }, true, true);
+  const request = rig.holdRequest('personal');
+  await page.keyboard.press('p');
+  await expect.poll(request.calls).toBe(1);
+  const first = personalPage({ head: '1eea25e893388db5b4cb999009c2860dbabca7f9' }, Date.now());
+  if (!('detail' in first)) throw Error('Missing PR fixture');
+  first.detail.comments.items[0].text = Array.from({ length: 44 }, (_, i) => `Note ${i}.`).join('\n\n');
+  request.release(first);
+  await page.getByRole('button', { name: 'Commentaires', exact: true }).click();
+  const paragraph = page.getByText('Note 16.', { exact: true });
+  await paragraph.evaluate(el => el.scrollIntoView({ block: 'start' }));
+  await page.getByRole('main').evaluate(el => el.scrollTop -= 16);
+  const main = page.getByRole('main');
+  const y = async () => (await paragraph.boundingBox())!.y - (await main.boundingBox())!.y;
+  const before = await y();
+  await page.getByRole('button', { name: 'Voir le résultat' }).click();
+  await page.getByText('Navigation sur mobile').waitFor();
+  await page.setViewportSize({ width: 900, height: 650 });
+  await page.keyboard.press('Escape');
+  await expect(paragraph).toBeFocused();
+  expect(Math.abs(await y() - before)).toBeLessThanOrEqual(1);
+  await rig.refresh();
+  await expect(paragraph).toBeInViewport({ ratio: 1 });
+  expect(Math.abs(await y() - before)).toBeLessThanOrEqual(1);
+});
+
+test('G8 · compact section navigation reveals the sample and its limits', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 900, height: 650 });
+  await open(page, personal, true);
+  await page.keyboard.press('p');
+  await page.getByRole('button', { name: /Affiner les droits/ }).click();
+  const detail = page.getByRole('region', { name: 'Détail GitHub' });
+  await detail.getByRole('button', { name: 'Commentaires', exact: true }).click();
+  await expect(detail.getByText('Faut-il aussi masquer le raccourci ?')).toBeInViewport({ ratio: 1 });
+  const ci = detail.getByRole('button', { name: 'CI', exact: true });
+  await ci.click();
+  await expect(ci).toBeFocused();
+  await expect(detail.getByText('Contrôles partiels')).toBeInViewport({ ratio: 1 });
+  await expect(detail.getByText('Build')).toBeInViewport({ ratio: 1 });
+  await expect(detail.getByText('Révision aaaaaaaa')).toBeInViewport({ ratio: 1 });
+  await expect(page.getByRole('complementary', { name: 'État de la PR' }).getByText(/Build/)).toBeHidden();
+});
+
+for (const width of [900, 1440]) {
+  test(`G8 · inspector reaches the checks from a long description at ${width}px`, { tag: '@flow' }, async ({ page }) => {
+    await page.setViewportSize({ width, height: 650 });
+    const rig = await open(page, personal, true);
+    const request = rig.holdRequest('personal');
+    await page.keyboard.press('p');
+    await expect.poll(request.calls).toBe(1);
+    const reply = personalPage({ head: 'a'.repeat(40) }, Date.now());
+    if (!('detail' in reply)) throw Error('Missing PR fixture');
+    reply.detail.body = 'Révision à vérifier.\n\n'.repeat(55);
+    reply.detail.checks.items = Array.from({ length: 14 }, (_, i) => ({
+      name: 'Contrôle ' + i,
+      status: i ? 'SUCCESS' : 'FAILURE',
+    }));
+    request.release(reply);
+    const panel = page.getByRole('region', { name: 'Détail GitHub' });
+    const all = page.getByRole('button', { name: 'Tous les contrôles lus' });
+    await all.scrollIntoViewIfNeeded();
+    await all.focus();
+    await page.keyboard.press('Enter');
+    const tab = panel.getByRole('button', { name: 'CI', exact: true });
+    await expect(tab).toHaveAttribute('aria-pressed', 'true');
+    await expect(tab).toBeFocused({ timeout: 1200 });
+    await expect(tab).toBeInViewport({ ratio: 1 });
+    await expect(panel.getByText('Contrôle 0', { exact: true })).toBeInViewport({ ratio: 1 });
+    await expect(panel.getByText('Contrôles partiels')).toBeInViewport({ ratio: 1 });
+    expect(request.calls()).toBe(1);
   });
 }

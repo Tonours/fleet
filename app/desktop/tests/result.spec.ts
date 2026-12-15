@@ -250,3 +250,98 @@ test(
     expect(help.y - field.y - field.height).toBeLessThanOrEqual(8);
   },
 );
+
+test('G8 · jump from the tally to the current blocked observation', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 900, height: 650 });
+  await page.clock.install();
+  const { dialog, chat } = await result(page);
+  const calls = journal(chat);
+  const jump = tally(page).getByRole('button', { name: /bloqué/ });
+  await jump.focus();
+  await page.keyboard.press('Enter');
+  const target = dialog.getByRole('heading', { name: 'Navigation sur mobile' });
+  await expect(target).toBeFocused();
+  await expect(target).toBeInViewport({ ratio: 1 });
+  await expect(dialog.getByText('Aucun appareil tactile disponible.')).toBeInViewport({ ratio: 1 });
+  await expect(dialog.getByText('Révision 1eea25e8', { exact: true })).toBeInViewport({ ratio: 1 });
+  const before = await target.boundingBox();
+  await page.clock.fastForward(5100);
+  await expect(target).toBeFocused();
+  expect(await target.boundingBox()).toEqual(before);
+  expect(calls.filter(q => q.review || q.proof)).toEqual([]);
+});
+
+test('G8 · distinguish and copy colliding tested and historical heads', { tag: '@flow' }, async ({ page }) => {
+  const { dialog, chat } = await result(page);
+  const original = chat.handle;
+  const head = '1eea25e893388db5b4cb999009c2860dbabca7f9';
+  const other = head.slice(0, 11) + '0'.repeat(29);
+  chat.handle = q => {
+    const reply = original(q);
+    if (!q.proof || !reply || typeof reply !== 'object' || !('current' in reply)) return reply;
+    const view = structuredClone(reply) as unknown as ResultView;
+    view.history = [{ ...view.current[0], id: 99, head: other }];
+    return view as unknown as typeof reply;
+  };
+  await dialog.getByText('Recharger le résultat').click();
+  await expect(dialog.getByText('Révision ' + head.slice(0, 12), { exact: true })).toBeVisible();
+  await page.evaluate(() => Object.defineProperty(navigator, 'clipboard', {
+    value: { writeText: (s: string) => document.body.dataset.copied = s },
+  }));
+  await dialog.getByRole('button', { name: 'Copier la révision ' + head }).first().click();
+  await expect(page.locator('body')).toHaveAttribute('data-copied', head);
+  await dialog.getByText('Vérifications précédentes').click();
+  await expect(dialog.getByText('Révision ' + other.slice(0, 12), { exact: true })).toBeVisible();
+});
+
+test('G8 · reconnecting cannot restore consent to publish', { tag: '@flow' }, async ({ page }) => {
+  await page.clock.install();
+  const { dialog, chat, state } = await result(page);
+  const calls = journal(chat);
+  await dialog.getByText('Préparer la section Vérifications').click();
+  await expect(dialog.getByText('Publier sur la PR')).toBeEnabled();
+  state.offline = true;
+  await page.clock.fastForward(5100);
+  await expect(dialog.getByText(/Hors connexion/)).toBeVisible();
+  state.offline = false;
+  await page.clock.fastForward(10100);
+  await expect(dialog.getByText(/Hors connexion/)).toHaveCount(0);
+  await expect(dialog.getByText('Publier sur la PR')).toHaveCount(0);
+  expect(calls.filter(q => q.proof?.action === 'publish')).toEqual([]);
+});
+
+test('G8 · a foreign observation never enters the current tally', { tag: '@flow' }, async ({ page }) => {
+  const { dialog, chat } = await result(page);
+  const original = chat.handle;
+  chat.handle = q => {
+    const reply = original(q);
+    if (!q.proof || !reply || typeof reply !== 'object' || !('current' in reply)) return reply;
+    const view = structuredClone(reply) as unknown as ResultView;
+    view.current[2].head = 'e'.repeat(40);
+    view.current[2].check.title = 'Foreign check';
+    return view as unknown as typeof reply;
+  };
+  await dialog.getByText('Recharger le résultat').click();
+  await expect(dialog.getByText(/consultation seule/)).toBeVisible();
+  await expect(dialog.getByText('Foreign check')).toHaveCount(0);
+  await expect(dialog.getByText('Préparer la section Vérifications')).toBeDisabled();
+});
+
+test('G8 · a late publication preview cannot cross an outage', { tag: '@flow' }, async ({ page }) => {
+  await page.clock.install();
+  const { dialog, chat, state, holdRequest } = await result(page);
+  const calls = journal(chat);
+  const held = holdRequest('proof');
+  await dialog.getByText('Préparer la section Vérifications').click();
+  await expect.poll(held.calls).toBe(1);
+  state.offline = true;
+  await page.clock.fastForward(5100);
+  await expect(dialog.getByText(/Hors connexion/)).toBeVisible();
+  state.offline = false;
+  await page.clock.fastForward(10100);
+  await expect(dialog.getByText(/Hors connexion/)).toHaveCount(0);
+  held.release({ version: 1, state: 'prepared', visibility: 'PRIVATE', preview: 'late', markdown: 'old' });
+  await expect(dialog.getByText('Vérification en cours…')).toHaveCount(0);
+  await expect(dialog.getByText('Publier sur la PR')).toHaveCount(0);
+  expect(calls.filter(q => q.proof?.action === 'publish')).toEqual([]);
+});

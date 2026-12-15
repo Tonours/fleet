@@ -181,7 +181,7 @@ export function validateWorkResult(result: WorkResult | null | undefined, nowMs:
   };
 }
 
-function memberPull(member: Member): AgentPull | null {
+export function memberPull(member: Member): AgentPull | null {
   const pr = member.pr;
   if (!pr?.url) return null;
   const match = pullUrlPattern.exec(pr.url);

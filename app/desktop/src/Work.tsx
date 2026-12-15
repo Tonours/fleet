@@ -1,3 +1,4 @@
+import { Revision } from './Revision';
 import { PullLink } from './WebLink';
 import { usePoll } from './pollClock';
 import { missionDisplay, missionTitle, PullTitle, statusText } from './Titles';
@@ -1084,7 +1085,7 @@ export function Personal({
                   </>
                 }
               >
-                <p><PullLink repo={pr.repo} number={pr.number} /> · Révision {pr.head ?? 'inconnue'}</p>
+                <p><PullLink repo={pr.repo} number={pr.number} /> · <Revision head={pr.head} peers={allRows.map(row => row.head)} /></p>
                 <div className="flex flex-wrap gap-2">
                   {inspect && (
                     <Button variant="outline" onClick={() => inspect({ repo: pr.repo, number: pr.number })}>

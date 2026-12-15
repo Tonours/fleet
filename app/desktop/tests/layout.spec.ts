@@ -363,7 +363,7 @@ test(
     await expect(panel.locator('img')).toHaveCount(0);
 
     const ciTab = panel.getByRole('button', { name: 'CI', exact: true });
-    await expect(ciTab).toContainText('1/5+');
+    await expect(panel).toContainText('CI partielle · 7 contrôles reçus · 3 en échec · 1 réussi · 1 autre · 2 ignorés');
     await ciTab.click();
     const unitY = (await panel.getByText('Unit tests').boundingBox())!.y;
     const bootY = (await panel.getByText('Boot failure').boundingBox())!.y;

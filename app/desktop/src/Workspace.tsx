@@ -177,7 +177,7 @@ function remember(main: HTMLElement, focus?: HTMLElement): Position {
   const bounds = focus?.getBoundingClientRect();
   // The inspector is sticky on wide screens. Its button cannot identify the
   // passage being read when the same inspector moves below the discussion.
-  if (focus?.matches('[data-part=pr-discussion]')) {
+  if (focus?.matches('[data-part=pr-discussion], [data-part=pr-result]')) {
     const comments = focus.closest('[data-pull]')?.querySelectorAll<HTMLElement>('[data-part=pr-comment]');
     const bottom = main.getBoundingClientRect().bottom;
     for (const comment of comments ?? []) {
@@ -212,7 +212,7 @@ function restore(main: HTMLElement, position?: Position) {
   }
   let element = position?.focus;
   const comment = position?.anchor;
-  if (element?.matches('[data-part=pr-discussion]')) {
+  if (element?.matches('[data-part=pr-discussion], [data-part=pr-result]')) {
     element = element.closest('[data-pull]')?.querySelector<HTMLElement>('[data-part=changed-comment]') ?? element;
   }
   if (element?.isConnected && comment?.isConnected && comment.closest('[data-part=pr-comment]')) {
@@ -271,7 +271,20 @@ export function Workspace(props: Props) {
 
   // `review` opens the request panel at once, without waiting for GitHub.
   const [result, openResult] = useState<Pull & { review?: boolean }>();
-  const inspect = d.proofs ? (pr: Pull) => openResult(pr) : undefined;
+  const resultPosition = useRef<Position | undefined>(undefined);
+  const inspect = d.proofs ? (pr: Pull) => {
+    const opener = document.activeElement;
+    if (main.current && opener instanceof HTMLElement && opener.matches('[data-part=pr-result]')) {
+      const position = remember(main.current, opener);
+      if (position.anchor?.closest('[data-part=pr-comment]')) resultPosition.current = position;
+    }
+    openResult(pr);
+  } : undefined;
+  useLayoutEffect(() => {
+    if (result || !resultPosition.current) return;
+    if (main.current) restore(main.current, resultPosition.current);
+    resultPosition.current = undefined;
+  }, [result, main]);
   const consult = d.reviewRequest ? (pr: Pull) => openResult({ ...pr, review: true }) : undefined;
   const readable = d.proofs || d.reviewRequest;
   useLayoutEffect(() => {

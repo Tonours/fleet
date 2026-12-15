@@ -357,7 +357,7 @@ export function PersonalDetail({
         aria-label="Détail GitHub"
         className="min-w-0 space-y-4 wrap-anywhere px-[clamp(1.25rem,3vw,4rem)] pb-8"
       >
-        <div className="flex h-14 flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
+        <div className="flex min-h-14 flex-wrap items-center justify-between gap-2 py-2 text-xs text-muted-foreground">
           <span className="flex items-center gap-1.5">
             <span>{pr.repo}</span>
             <ChevronRight aria-hidden className="size-3.5" />

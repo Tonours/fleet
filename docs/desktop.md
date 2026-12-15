@@ -87,37 +87,62 @@ node tests/visual.mjs --base "$(git merge-base origin/main HEAD)" --head "$(git 
 For a stacked PR use its target branch in place of `origin/main`. The output directory must be empty.
 The runner builds both commits in separate temporary directories with their own lockfiles.
 The head's test rig renders both builds with the same synthetic snapshot, clock, fonts and browser.
-It checks all five spaces at 1280 × 800, 1440 × 900 and 1920 × 1080 in both system themes.
-The first comparison checks that rendering the base twice changes zero pixels. The second compares
-the head with the base. A change of one channel by one level counts as a changed pixel.
+It identifies each layout by the exact labels and order in the Espaces navigation. The five-space
+layout and the three-space layout each declare their own spaces and tasks. A partial or reordered
+navigation fails. The commits and build directories must be distinct.
 
-Download the `desktop-visual-<head SHA>` artifact. Match each filename to the viewport, theme and
-zero-based space index in `manifest.json`. An extra suffix indexes subsequent viewports of the
-same main panel. The runner freezes automatic pagination while scrolling through the initial feed.
-The manifest records scroll offsets, reference design checks in `baselineNotes` and failures in
-`issues`. Inspect the screenshots and the highlighted pixels in `base-vs-head`. A missing scene,
-unstable base, head contrast failure or a single changed pixel in a strict comparison fails the check. Discard conclusions
-about the head if the base is unstable.
+At 1280 × 800, 1440 × 900 and 1920 × 1080 in each system theme, the runner renders the base
+twice. Every channel must match. When the navigation changes it repeats the candidate too.
+It captures search and help at the full viewport size and records their bounds separately in
+`manifest.geometry`. This lets a reviewer distinguish a moved dialog from a changed window size.
+The geometry data is diagnostic. There is no automatic tolerance for a changed pixel.
 
-By default each screenshot is strict. Only the transition from tree `c3ea3396` of `89eb388e` (squashed as `3a829b7`) to the project
-desk records intentional changes to the full frames. The new header is 62 px instead of 49 px.
-For an independent strict comparison outside Fil, the runner adds 13 px of space below the old header
-and captures everything below that gap, including the status bar and scrolled content.
-The help and search dialog interiors are strict at each size and theme. Their clipping excludes
-the rounded edge where the underlying page is visible. The final feed viewport repeats when
-one version ends sooner. See `prototype-vs-head` for option images, zoom and hidden projects.
-The reference supplies panel positions, type size and image alignment. Native scrollbar space
-comes out of the centre. Real text, shortcuts, source controls, status and theme tokens remain.
-Explain each difference in the PR. Never regenerate expected results from the candidate build.
+The workflow uploads `desktop-visual-<head SHA>` even on failure. Match files by width, theme
+and role, for example `1280-light-personal-pr.png`. A numeric suffix marks another scroll position.
+Inspect `manifest.json`, the `base` and `head` folders and the highlighted pixels in `base-vs-head`.
 
-The mission activity transition uses the parent tree `32868c60` only. All previous scenes stay
-strict. The new `dependency` frames compare the open agent in Flotte to the base, with changes
-expected around the named dependency and next step. The six new `work` captures compare
-against the approved prototype at the same window size.
-The mission advice transition uses parent tree `708d5f34` only. It adds a separate
-prototype comparison after the direct question. The earlier conversation fallback remains strict.
-The list's left edge, top edge and width must match. The native connection status occupies the
-bottom 43 pixels. Later changes compare the complete mission view against the PR base.
+- With the same navigation, a missing frame, different size or change of one level on one channel
+  fails the check. The original historical tree-specific comparisons are confined to five-space
+  builds. No new exception is keyed to a commit.
+- The five-to-three transition compares Mes PR, Reviews, help, search, option comparison, zoom
+  and the five PR detail tasks. The former Avec Fleet space and the current conversation inside
+  Fleet have different scroll contexts. Review them as a replacement alongside the new Fleet
+  home. The manifest maps every retired and added role and lists the shared scenes that changed.
+- Rendering errors, missing evidence and unstable repeats fail with exit 1. A complete transition
+  exits 2 and keeps the job red pending human review, even if all shared scenes match. Compare
+  the new scenes side by side with their predecessors and document the intended differences
+  before adopting a reviewed reference. The runner has no self-approval flag. A repeated capture
+  establishes only that rendering is stable.
+
+### Desktop controls and interaction checks
+
+At the default text size, the type scale uses 12 px metadata, 13 px labels and controls,
+14–15 px options and 20 px page headings. Short windows reduce vertical padding. The shared
+button and native field use an 8 px radius, a 20 px line and a 32 px single-line height.
+Icon buttons reserve 32 px with a 16 px glyph. Controls wrap before their labels overlap.
+Use the quiet surface for rails and secondary panels, raised surfaces for actionable rows,
+and hairlines for section boundaries. The decision panel uses an 18 px radius, choices 12 px
+and the composer 20 px. The light and dark values live together in `src/style.css`.
+
+| Component | Interaction to preserve |
+| --- | --- |
+| Buttons and fields | Use one primary action per surface. Keep busy controls in place. Explain a disabled send alongside the editable draft. A reconnect keeps the draft intact. |
+| Decision rows | Keep the question and its recommendation above the choices. Hover, press, check and keyboard focus have separate cues. Numbers and arrows select by key. A selection leaves Continuer in place. |
+| Decision and profile pickers | The trigger identifies the current choice. Use arrows, Home and End inside the native scrolling list. Escape closes and restores focus. A stored profile that no longer matches needs an explicit choice. |
+| Status and disclosure | State the reason in text. Keep the compact summary readable before expanding supporting evidence. Reading a summary never answers a question. |
+| Search and dialogs | Keep the selected result clear of the search field. Only the body scrolls when the controls fit. In short windows the entire dialog can scroll instead. Escape restores the opener when present. |
+| PR and review panes | Use the active row and its accessible current state to locate the detail. Open a row by keyboard to read the full repository. Let the detail header grow with long names and larger text. |
+| Transcript and composer | Follow live replies only from the bottom. Preserve the reader’s place when earlier content arrives. Keep the editor focus on its surrounding surface. Use system scrollbars and respect forced colors. |
+
+To capture the component states locally in both themes, run these commands from `app/desktop`.
+The gallery uses synthetic data and stays outside the application bundle.
+
+```sh
+npm run build
+OUT=$(mktemp -d)
+FLEET_STATE_GALLERY=1 npx --no-install playwright test tests/states.spec.ts --output="$OUT"
+find "$OUT" -name etats.html
+```
 
 The approved desktop prototype is stored as `tests/visual/Fleet-Desktop.html.gz` outside the application.
 Its SHA-256 is checked after decompression. Use its composition and measurements for redesigned views.

@@ -212,6 +212,20 @@ function Question({
     }
   }
 
+  const addNote = (
+    <Button
+      variant="ghost"
+      className="min-h-7 px-2 py-1 text-xs"
+      onClick={() => {
+        writing.current = true;
+        setNoteOpen(true);
+      }}
+    >
+      <MessageCircle aria-hidden className="size-3.5 shrink-0" />
+      Ajouter une précision
+    </Button>
+  );
+
   return (
     <div className="grid gap-3 short:gap-1.5" onKeyDown={handleKeyDown}>
       {!desk && (
@@ -306,16 +320,14 @@ function Question({
               className={cn(
                 'rounded-xl transition-colors',
                 images !== undefined && 'min-[64rem]:col-span-2',
-                isCustomActive
-                  ? 'bg-background p-3'
-                  : 'hover:bg-background/70',
+                isCustomActive ? 'bg-background p-3' : '@container flex flex-wrap items-center justify-between',
               )}
             >
               {!isCustomActive ? (
                 <button
                   type="button"
                   data-option-other=""
-                  className="flex w-full cursor-pointer items-center gap-2.5 px-3 py-2.5 text-left text-sm/5 text-muted-foreground hover:text-foreground short:py-1.5"
+                  className="flex cursor-pointer items-center gap-2.5 rounded-xl px-3 py-2.5 text-left text-sm/5 text-muted-foreground hover:bg-background/70 hover:text-foreground short:py-1.5"
                   onClick={openCustom}
                 >
                   <span
@@ -326,7 +338,7 @@ function Question({
                   </span>
                   <PenLine aria-hidden className="size-4 shrink-0" />
                   <span className="font-medium">Autre…</span>
-                  <span className="text-xs text-muted-foreground">Répondre librement</span>
+                  <span className="hidden text-xs text-muted-foreground @min-[28rem]:inline">Répondre librement</span>
                 </button>
               ) : (
                 <label className="grid gap-1.5 text-[0.8125rem] font-medium text-foreground">
@@ -349,6 +361,7 @@ function Question({
                   />
                 </label>
               )}
+              {!isCustomActive && !showDetailField && answer.keys.length > 0 && addNote}
             </div>
           )}
         </div>
@@ -373,21 +386,7 @@ function Question({
             />
           </label>
         ) : (
-          (multiple || answer.keys.length > 0) && (
-            <div>
-              <Button
-                variant="ghost"
-                className="-ml-2 h-7 px-2 text-xs text-muted-foreground"
-                onClick={() => {
-                  writing.current = true;
-                  setNoteOpen(true);
-                }}
-              >
-                <MessageCircle className="size-3.5" />
-                Ajouter une précision
-              </Button>
-            </div>
-          )
+          multiple && <div>{addNote}</div>
         ))}
     </div>
   );

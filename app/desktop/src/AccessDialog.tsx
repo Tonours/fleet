@@ -37,10 +37,10 @@ function outcome({ source, counts: { checked, notTrusted, unresolved } }: Access
 function Entry({ row, read, busy, open }: { row: AccessRow; read: string; busy: boolean; open: () => void }) {
   return (
     <li className="border-t border-border first:border-t-0">
-      <Button variant="ghost" size="row" className="scroll-my-1 focus:bg-accent" data-reference={row.reference} aria-disabled={busy} onClick={open}>
+      <Button variant="ghost" size="row" className="scroll-my-1 py-3 focus:bg-accent" data-reference={row.reference} aria-disabled={busy} onClick={open}>
         <span className="grid min-w-0 flex-1 gap-0.5">
           <span className="flex flex-wrap items-baseline justify-between gap-x-3">
-            <span className="text-sm/5 font-medium">{source(row)}</span>
+            <span className="text-base/6 font-medium">{source(row)}</span>
             <span className="text-xs/5 text-muted-foreground tabular-nums">
               Lu {read} · {mark(row)}
             </span>
@@ -49,7 +49,7 @@ function Entry({ row, read, busy, open }: { row: AccessRow; read: string; busy: 
             <StatusLabel tone="warning" className="text-sm/5">
               Confiance non accordée
             </StatusLabel>
-            <span className="text-xs/5 text-muted-foreground">Voir le détail · lecture seule</span>
+            <span className="text-sm/5 text-muted-foreground">Voir le détail · lecture seule</span>
           </span>
         </span>
       </Button>
@@ -164,12 +164,12 @@ export function Access({ scope, connection, openQueue, close }: Props) {
       label="Accès par dépôt"
       close={close}
       body={body}
-      className="w-[min(94vw,44rem)]"
+      className="w-[min(94vw,50rem)]"
       header={
         <>
-          <h2 className="m-0 text-sm/5 font-semibold">Accès par dépôt</h2>
+          <h2 className="m-0 text-lg/6 font-semibold text-foreground">Accès par dépôt</h2>
           {list && (
-            <p className="m-0 text-xs/5 text-muted-foreground">
+            <p className="mt-1 mb-0 text-sm/5 text-muted-foreground">
               <span>
                 {list.source === 'read' &&
                   `${plural(list.counts.checked, 'accès vérifié', 'accès vérifiés')} · ${list.counts.notTrusted} sans confiance · `}

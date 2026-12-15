@@ -86,7 +86,8 @@ export function Dialog({
             ref={body}
             className={cn(
               'min-h-16 pb-4',
-              whole ? 'flex-none' : 'flex-1 overflow-y-auto overscroll-contain',
+              // A 0% basis inside h-fit collapses the body to min-h-16 in macOS WebKit.
+              whole ? 'flex-none' : 'flex-auto overflow-y-auto overscroll-contain',
               // A header inside the scroller stays still as its results change.
               header == null ? 'rounded-t-2xl [scrollbar-gutter:stable]' : 'pt-4',
               inset,

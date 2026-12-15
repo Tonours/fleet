@@ -470,6 +470,18 @@ test('G5b · the checks leave drafts alone, store nothing and show no path', { t
   expect(traces).toEqual([]);
 });
 
+test('Four repository checks fit together on a large desktop', { tag: '@component' }, async ({ page }) => {
+  await page.setViewportSize({ width: 1920, height: 1080 });
+  await start(page, { items: [...repositories('api', false, false, false, false), ...repositories('web', null)] });
+  await consult(page, 4);
+  const body = view(page).locator('[data-part=dialog-body]');
+  // With a zero flex basis, macOS WebKit collapses the list to its 64px minimum.
+  await expect(body).toHaveCSS('flex-basis', 'auto');
+  expect(await body.evaluate(el => el.scrollHeight - el.clientHeight)).toBeLessThanOrEqual(1);
+  await expect(rows(page).last()).toBeInViewport({ ratio: 1 });
+  await expect(view(page).getByRole('button', { name: 'Vérifier à nouveau' })).toBeInViewport({ ratio: 1 });
+});
+
 for (const [width, height] of [[900, 650], [1280, 800], [1680, 910]] as const)
   for (const colorScheme of ['light', 'dark'] as const)
     test(`G5b · the accesses read at ${width}×${height} ${colorScheme}`, { tag: '@component' }, async ({ page }) => {

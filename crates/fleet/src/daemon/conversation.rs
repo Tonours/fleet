@@ -1596,7 +1596,7 @@ mod tests {
     #[test]
     fn chief_distinguishes_the_current_instruction_from_completed_and_interrupted_turns() {
         let dir = tempfile::tempdir().unwrap();
-        let db = Storage::open(&dir.path().join("db")).unwrap();
+        let db = Storage::open(dir.path().join("db")).unwrap();
         stage_turn(&db, "global", "a", 0, "Inspecte le test").unwrap();
         db.end_turn("a", Some("Test lu"), Some("s1")).unwrap();
         stage_turn(&db, "global", "b", 1, "Relance le test").unwrap();

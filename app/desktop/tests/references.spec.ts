@@ -184,6 +184,7 @@ test('Work scope keeps only exact owners clickable, including historical message
     '- Personnel #17.',
     '[Externe](https://github.com/ForestAdmin-labs/api/pull/42)',
     'forestadmin/docs#25 et prd-27.',
+    'À part, Tonours/fleet #19 et #20, puis ForestAdmin-labs/api#21.',
     'UTF-8 SHA-256 ISO-8601 HTTP-2 ES-2022.',
   ].join('\n\n');
   await observeLinks(page);

@@ -207,6 +207,10 @@ export function Fleet({
     setProjectFilter('');
   }
   const projects = [...new Set(missions.flatMap((m) => m.members.map((a) => a.project)).filter(Boolean))].sort();
+  const showProjectFilter = projects.length > 1 && missions.length > 6;
+  if (projectFilter && (!showProjectFilter || !projects.includes(projectFilter))) {
+    setProjectFilter('');
+  }
   const words = plain(query).split(/\s+/).filter(Boolean);
   const needsAttention = (m: Mission) => m.members.some(memberNeedsAttention);
   const isActive = (m: Mission) =>
@@ -289,7 +293,7 @@ export function Fleet({
                   onChange={(e) => setQuery(e.currentTarget.value)}
                 />
               </div>
-              {projects.length > 1 && missions.length > 6 && (
+              {showProjectFilter && (
                 <NativeSelect
                   aria-label="Filtrer par projet"
                   className="w-full bg-background text-xs"
@@ -660,7 +664,7 @@ export function Fleet({
               onChange={(e) => setQuery(e.currentTarget.value)}
             />
           </div>
-          {projects.length > 1 && missions.length > 6 && (
+          {showProjectFilter && (
             <NativeSelect
               aria-label="Filtrer par projet"
               className="w-auto text-xs"

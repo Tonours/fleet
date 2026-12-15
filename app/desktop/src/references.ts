@@ -21,6 +21,10 @@ export function webUrl(raw: string) {
 
 const repoPattern = /^[\w.-]+\/[\w.-]+$/;
 const validRepo = (name: string) => repoPattern.test(name) && !name.split('/').some(s => /^\.+$/.test(s));
+function repoInScope(repo: string, owners: Set<string>) {
+  return owners.size === 0 || owners.has(repo.split('/')[0].toLowerCase());
+}
+
 export function pullUrl(repo: string, number: number) {
   return validRepo(repo) && Number.isSafeInteger(number) && number > 0
     ? 'https://github.com/' + repo + '/pull/' + number
@@ -49,7 +53,7 @@ export function referenceIndex(board?: Reading) {
   const numbers = new Map<string, string | null>();
   const names = new Map<string, string | null>();
   function add(row: { repo: string; number: number }, data?: Facts) {
-    if (!pullUrl(row.repo, row.number) || (owners.size && !owners.has(row.repo.split('/')[0].toLowerCase()))) return;
+    if (!pullUrl(row.repo, row.number) || !repoInScope(row.repo, owners)) return;
     const repo = row.repo.toLowerCase();
     unique(numbers, String(row.number), row.repo);
     unique(names, repo.split('/')[1], row.repo);
@@ -134,8 +138,9 @@ export function textReferences(text: string, index: Index, repo?: string) {
       const named = hint ? index.names.get(hint) : undefined;
       const resolved = fullRepo ?? (named === null ? undefined : named ?? current ?? index.numbers.get(number));
       if (resolved) {
-        url = pullUrl(resolved, Number(number));
+        // Even an excluded repository scopes the following bare numbers.
         if (fullRepo || named) current = resolved;
+        if (repoInScope(resolved, index.owners)) url = pullUrl(resolved, Number(number));
       }
     } else if (ticket) {
       const id = ticket.toUpperCase();

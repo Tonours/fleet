@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { referenceIndex, textReferences } from '../src/references';
 import { open, seedMessages } from './rig';
 import { personal, personalPage } from './personal';
 
@@ -169,6 +170,17 @@ test('The wide Fleet overview tracks actual agents without moving the conversati
   await page.keyboard.press('1');
   await page.setViewportSize({width:1280,height:850});
   await expect(card).toBeHidden();
+});
+
+test('Inline and inherited GitHub references outside the work scope stay plain text', { tag: '@component' }, () => {
+  const index = referenceIndex();
+  index.owners.add('atelier');
+  index.numbers.set('5', 'atelier/docs');
+  expect(textReferences('#5', index, 'outside/docs')).toEqual(['#5']);
+  expect(textReferences('outside/docs #4 et #5, puis Atelier/api#6', index, 'atelier/docs')).toEqual([
+    'outside/docs #4 et #5, puis ',
+    { text: 'Atelier/api#6', url: 'https://github.com/Atelier/api/pull/6' },
+  ]);
 });
 
 test('Work scope keeps only exact owners clickable, including historical messages', { tag: '@flow' }, async ({page}) => {

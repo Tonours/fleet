@@ -175,6 +175,7 @@ fn deps_of(a: &A, later_ms: i64) -> BoardDeps {
         Rc::new(|_| Box::pin(async { Ok(PaneStatus::Agent(AgentStatus::Working)) }));
     let at = now_ms() + later_ms;
     BoardDeps {
+        github_orgs: vec![],
         storage: Rc::clone(&a.env.storage),
         worker: None,
         fleet: FleetSpec {

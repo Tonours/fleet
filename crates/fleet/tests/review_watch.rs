@@ -346,3 +346,29 @@ fn the_watcher_source_serializes_as_watcher() {
     let wire = serde_json::to_value(&health).expect("wire");
     assert_eq!(wire["watchers"][0]["name"], json!("watcher"), "{wire}");
 }
+
+#[test]
+fn configured_orgs_apply_before_the_watcher_cut() {
+    let foreign = (1..=105)
+        .map(|i| format!("ForestAdmin-labs/api#{i}"))
+        .collect::<Vec<_>>();
+    let mut runs = foreign
+        .iter()
+        .map(|repo| (repo.as_str(), SHA, "done", NOW_S - 10))
+        .collect::<Vec<_>>();
+    runs.push(("forestadmin/api#1", SHA, "running", NOW_S - 300));
+    let watcher = watcher_dir(&runs, &[]);
+    let scoped = fleet::sources::review_watch::read_watchers_in_orgs(
+        Some(&text(watcher.path())),
+        NOW,
+        &["ForestAdmin".into()],
+    );
+    let Some(ReviewWatch::Watching {
+        prs, more, watched, ..
+    }) = scoped
+    else {
+        panic!("no watcher")
+    };
+    assert_eq!((prs.len(), more, watched), (1, 0, 1));
+    assert_eq!(prs[0].repo, "forestadmin/api");
+}

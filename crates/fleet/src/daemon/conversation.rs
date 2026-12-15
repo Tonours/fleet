@@ -730,6 +730,7 @@ fn open_conversation(db: &Storage, input: Open) -> CallResult<String> {
 
 fn page(
     db: &Storage,
+    orgs: &[String],
     id: &str,
     before: Option<i64>,
     offset: i64,
@@ -757,7 +758,7 @@ fn page(
     };
     Ok(
         json!({"version":1,"id":id,"label":label,"root":root,"parent":parent,"available":available,"turns":history,
-        "more":more,"index":index,"moreIndex":more_index,"quiet":db.desktop_quiet()?,"watches":db.desktop_watches()?,"reviews":if id=="global"{db.review_watches(None,now_ms())?}else{Vec::new()}}),
+        "more":more,"index":index,"moreIndex":more_index,"quiet":db.desktop_quiet()?,"watches":db.desktop_watches()?,"reviews":if id=="global"{db.review_watches(None,now_ms(),orgs)?}else{Vec::new()}}),
     )
 }
 
@@ -1141,6 +1142,7 @@ fn start_message(
 
 fn apply(
     db: &Storage,
+    orgs: &[String],
     req: Request,
     agent: Option<&AgentSpec>,
     profiles: &BTreeMap<String, HarnessProfile>,
@@ -1192,7 +1194,14 @@ fn apply(
                 None => conversation.unwrap_or_else(|| "global".into()),
             };
             let capability = default_message_capability(agent, profiles);
-            let mut value = page(db, &id, before, offset.unwrap_or(0), capability.available)?;
+            let mut value = page(
+                db,
+                orgs,
+                &id,
+                before,
+                offset.unwrap_or(0),
+                capability.available,
+            )?;
             value["messageCapability"] = json!(capability);
             value["profiles"] = json!(profile_catalog(profiles, agent));
             value
@@ -1286,13 +1295,14 @@ fn apply(
 
 fn transact(
     db: &Storage,
+    orgs: &[String],
     req: Request,
     agent: Option<&AgentSpec>,
     profiles: &BTreeMap<String, HarnessProfile>,
     advice_available: bool,
 ) -> CallResult<(Value, Option<Dispatch>)> {
     db.snapshot(req.writes(), || {
-        apply(db, req, agent, profiles, advice_available)
+        apply(db, orgs, req, agent, profiles, advice_available)
     })
 }
 
@@ -1313,6 +1323,7 @@ fn finish(
 // Prepare the transaction and dispatch before starting any provider process.
 fn prepare(
     db: &Storage,
+    orgs: &[String],
     agent: Option<&AgentSpec>,
     profiles: &BTreeMap<String, HarnessProfile>,
     method: &str,
@@ -1327,11 +1338,12 @@ fn prepare(
     } else {
         None
     };
-    let (value, launch) = transact(db, req, agent, profiles, advice_profile.is_some())?;
+    let (value, launch) = transact(db, orgs, req, agent, profiles, advice_profile.is_some())?;
     Ok((value, launch, advice_profile))
 }
 
 pub(super) struct ProfileCatalog {
+    pub github_orgs: Vec<String>,
     pub agent: Option<AgentSpec>,
     pub profiles: BTreeMap<String, HarnessProfile>,
 }
@@ -1347,6 +1359,7 @@ pub(super) fn call(
 ) -> CallResult<Value> {
     let (mut value, launch, advice_profile) = prepare(
         &db,
+        &catalog.github_orgs,
         catalog.agent.as_ref(),
         &catalog.profiles,
         method,
@@ -1375,7 +1388,19 @@ pub(super) fn call(
             t["live"] = live_val;
         }
     }
-    if let Some(dispatch) = launch {
+    if let Some(mut dispatch) = launch {
+        if !catalog.github_orgs.is_empty() {
+            let prompt = match &mut dispatch {
+                Dispatch::Message { prompt, .. } | Dispatch::Advice { prompt, .. } => prompt,
+            };
+            let owners = catalog
+                .github_orgs
+                .iter()
+                .map(|org| format!("org:{org}"))
+                .collect::<Vec<_>>()
+                .join(" ");
+            prompt.insert_str(0, &format!("Périmètre GitHub de ce poste : {owners}. Limite les recherches, listes, décomptes, réponses et actions aux dépôts de ces propriétaires exacts (sans distinction de casse). Filtre avant pagination et comptage. Ne reprends pas de totaux ni de dépôts hors périmètre de l’historique.\n"));
+        }
         let exchange_dir = exchange_dir.to_string();
         super::tasks::spawn_eager(async move {
             let mut answer = None;
@@ -1482,7 +1507,7 @@ mod tests {
     use rusqlite::{Connection, params};
 
     fn run_req(db: &Storage, req: Request) -> CallResult<(Value, Option<Dispatch>)> {
-        transact(db, req, None, &BTreeMap::new(), false)
+        transact(db, &[], req, None, &BTreeMap::new(), false)
     }
 
     // Exercise durable turn construction and prompt assembly without a harness.
@@ -1529,6 +1554,29 @@ mod tests {
                 fingerprint: None,
             },
         )
+    }
+
+    #[test]
+    fn scope_precedes_the_conversation_watch_limit_and_followup_queue() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("db");
+        let db = Storage::open(&path).unwrap();
+        let raw = Connection::open(&path).unwrap();
+        raw.execute_batch(
+            "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<42)
+             INSERT INTO review_requests(repo,number,operation,preview,proposal,state,confirmed,channel,ts)
+             SELECT CASE WHEN i=1 THEN 'ForestAdmin/api' ELSE 'ForestAdmin-labs/api' END,
+                    i,i,i,'{}','delivered',1,'test','test' FROM n;
+             INSERT INTO review_tracking(request,issue,head,due)
+             SELECT operation,'issue','head',CASE WHEN number=1 THEN 20 ELSE 1 END FROM review_requests;"
+        ).unwrap();
+        let orgs = ["forestadmin".to_owned()];
+        let scoped = page(&db, &orgs, "global", None, 0, false).unwrap();
+        assert_eq!(scoped["reviews"].as_array().unwrap().len(), 1);
+        assert_eq!(scoped["reviews"][0]["repo"], "ForestAdmin/api");
+        assert!(db.due_reviews(10, &orgs).unwrap().is_empty());
+        let all = page(&db, &[], "global", None, 0, false).unwrap();
+        assert_eq!(all["reviews"].as_array().unwrap().len(), 40);
     }
 
     #[test]
@@ -1604,7 +1652,7 @@ mod tests {
         drop(db);
         let db = Storage::open(&path).unwrap();
         db.recover_turns().unwrap();
-        let p = page(&db, "global", None, 0, true).unwrap();
+        let p = page(&db, &[], "global", None, 0, true).unwrap();
         assert_eq!(p["more"], true);
         assert_eq!(p["turns"][19]["state"], "interrupted");
         assert!(
@@ -1613,7 +1661,7 @@ mod tests {
                 .1
                 .is_none()
         );
-        let older = page(&db, "global", Some(3), 0, true).unwrap();
+        let older = page(&db, &[], "global", Some(3), 0, true).unwrap();
         assert_eq!(older["turns"][0]["reply"], "ok");
         assert_eq!(older["turns"][1]["seq"], 2);
     }
@@ -1655,7 +1703,10 @@ mod tests {
             root: Some("root".into()),
         };
         assert_eq!(open_conversation(&db, pruned).unwrap(), first);
-        assert_eq!(page(&db, &first, None, 0, true).unwrap()["root"], "root");
+        assert_eq!(
+            page(&db, &[], &first, None, 0, true).unwrap()["root"],
+            "root"
+        );
         stage_turn(&db, &first, "a", 0, "hello").unwrap();
         db.end_turn("a", Some("MCP"), None).unwrap();
         raw.execute("INSERT INTO tickets (id,identifier,team,team_id,project,title,url,state,seen_updated_at,thread,created_at,updated_at) VALUES ('T','T-42','ABC','abc','api','Read','url','started','2026','root','2026','2026')",[]).unwrap();
@@ -1671,12 +1722,15 @@ mod tests {
             .unwrap();
         let orphan = open();
         assert_ne!(orphan, first);
-        assert_eq!(page(&db, &orphan, None, 0, true).unwrap()["parent"], first);
+        assert_eq!(
+            page(&db, &[], &orphan, None, 0, true).unwrap()["parent"],
+            first
+        );
         raw.execute("UPDATE threads SET state='working' WHERE id='root'", [])
             .unwrap();
         assert_eq!(open(), first);
         assert_eq!(
-            page(&db, &open(), None, 0, true).unwrap()["turns"][0]["reply"],
+            page(&db, &[], &open(), None, 0, true).unwrap()["turns"][0]["reply"],
             "MCP"
         );
     }
@@ -1703,7 +1757,10 @@ mod tests {
             },
         )
         .unwrap();
-        assert_eq!(page(&db, &prior, None, 0, true).unwrap()["label"], "T-42");
+        assert_eq!(
+            page(&db, &[], &prior, None, 0, true).unwrap()["label"],
+            "T-42"
+        );
         let open = |thread: &str| {
             open_conversation(
                 &db,
@@ -1724,7 +1781,7 @@ mod tests {
         .unwrap();
         assert_eq!(open("next"), id);
         assert_eq!(open("first"), id);
-        let reading = page(&db, &id, None, 0, true).unwrap();
+        let reading = page(&db, &[], &id, None, 0, true).unwrap();
         assert_eq!(reading["root"], "next");
         assert!(
             context(&db, &id, &[], "status", false, None)
@@ -1746,7 +1803,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(open("next"), id);
-        assert_eq!(page(&db, &id, None, 0, true).unwrap()["root"], "first");
+        assert_eq!(page(&db, &[], &id, None, 0, true).unwrap()["root"], "first");
         // A live watch continues to observe the thread chosen when it was activated.
         assert_eq!(db.desktop_watches().unwrap()[0].thread, "next");
     }
@@ -1771,7 +1828,7 @@ mod tests {
                     .execute_batch("UPDATE desktop_policy SET quiet=1; COMMIT")
                     .unwrap();
             }
-            apply(&db, request, None, &BTreeMap::new(), false)
+            apply(&db, &[], request, None, &BTreeMap::new(), false)
         };
         db.snapshot(write, run).unwrap();
         assert!(db.desktop_quiet().unwrap());
@@ -1904,6 +1961,7 @@ mod advice_tests {
         let ask = || {
             prepare(
                 &db,
+                &[],
                 Some(&agent),
                 &profiles,
                 "desktop-advice",
@@ -1942,6 +2000,7 @@ mod advice_tests {
         let approve = |version: &str| {
             prepare(
                 &db,
+                &[],
                 Some(&agent),
                 &profiles,
                 "desktop-approve-advice",
@@ -1986,6 +2045,7 @@ mod advice_tests {
         let reopened = Storage::open(&path).unwrap();
         let replay = prepare(
             &reopened,
+            &[],
             None,
             &profiles,
             "desktop-approve-advice",
@@ -2030,6 +2090,7 @@ mod advice_tests {
         let profiles = BTreeMap::from([("chief".into(), agent.harness.clone())]);
         let (page, _, _) = prepare(
             &db,
+            &[],
             Some(&agent),
             &profiles,
             "desktop-conversation",
@@ -2179,6 +2240,7 @@ mod advice_tests {
             agent.harness_profile = Some(id.clone());
             let (page, launch, _) = prepare(
                 &db,
+                &[],
                 Some(&agent),
                 &profiles,
                 "desktop-conversation",
@@ -2233,6 +2295,7 @@ mod advice_tests {
                 }
                 let result = prepare(
                     &isolated,
+                    &[],
                     default,
                     &profiles,
                     "desktop-message",
@@ -2274,6 +2337,7 @@ mod advice_tests {
 
         let (page, launch, _) = prepare(
             &db,
+            &[],
             None,
             &BTreeMap::new(),
             "desktop-conversation",
@@ -2289,6 +2353,7 @@ mod advice_tests {
         );
         let legacy = prepare(
             &db,
+            &[],
             None,
             &profiles,
             "desktop-message",
@@ -2332,6 +2397,7 @@ mod advice_tests {
         ] {
             let result = prepare(
                 &db,
+                &[],
                 None,
                 &BTreeMap::new(),
                 "desktop-message",
@@ -2365,6 +2431,7 @@ mod advice_tests {
         let read = |db: &Storage| {
             let (receipt, launch, _) = prepare(
                 db,
+                &[],
                 None,
                 &profiles,
                 "desktop-operation",
@@ -2380,7 +2447,14 @@ mod advice_tests {
         };
         let mut replay_params = json!({"epoch":epoch,"conversation":"global","operation":"lost-ack","previous":0,"message":"Inspect CI","profile":"removed","fingerprint":"v1:unverified"});
         let replay = |db: &Storage, params: &Value| {
-            prepare(db, None, &profiles, "desktop-message", Some(params.clone()))
+            prepare(
+                db,
+                &[],
+                None,
+                &profiles,
+                "desktop-message",
+                Some(params.clone()),
+            )
         };
         let receipt = read(&db);
         let agent = chief_agent(HarnessProfile {
@@ -2391,6 +2465,7 @@ mod advice_tests {
         });
         let disabled_replay = prepare(
             &db,
+            &[],
             Some(&agent),
             &BTreeMap::from([("removed".into(), agent.harness.clone())]),
             "desktop-message",
@@ -2474,7 +2549,7 @@ mod advice_tests {
         assert_eq!(first["turn"]["profileIdentity"], json!(identity));
         assert_eq!(first["turn"]["state"], "pending");
         let retry = |db: &Storage, agent, profiles, params| {
-            prepare(db, agent, profiles, "desktop-message", Some(params))
+            prepare(db, &[], agent, profiles, "desktop-message", Some(params))
         };
         let (duplicate, launch, _) =
             retry(&db, Some(&agent), &original_profiles, request.clone()).unwrap();
@@ -2562,6 +2637,7 @@ mod advice_tests {
         ));
         let (read, launch, _) = prepare(
             &db,
+            &[],
             Some(&other_default),
             &catalog,
             "desktop-operation",

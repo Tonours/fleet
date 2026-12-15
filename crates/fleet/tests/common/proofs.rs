@@ -28,6 +28,7 @@ fn service_with_storage(f: &Fake, e: &Env, storage: Rc<Storage>) -> Rc<Proofs> {
         e.threads.clone(),
         asks,
         Some(f.bin.join("gh").to_string_lossy().into()),
+        vec![],
     ))
 }
 fn data() -> Value {

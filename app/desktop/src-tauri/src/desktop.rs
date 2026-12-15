@@ -7,6 +7,8 @@ use std::collections::BTreeMap;
 #[serde(rename_all = "camelCase")]
 pub struct Desktop {
     #[serde(default)]
+    pub github_orgs: Vec<String>,
+    #[serde(default)]
     pub mission_activity: bool,
     #[serde(default)]
     pub dialogue: bool,
@@ -137,7 +139,15 @@ pub struct Watch {
 }
 
 #[derive(Debug, Serialize, Deserialize)]
+pub struct TicketLink {
+    pub identifier: String,
+    pub title: String,
+    pub url: Option<String>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
 pub struct Mission {
+    pub ticket: Option<TicketLink>,
     pub root: Option<String>,
     pub success: Option<WorkResult>,
     pub id: String,

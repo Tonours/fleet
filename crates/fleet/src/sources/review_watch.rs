@@ -275,8 +275,15 @@ pub fn watcher_rows(snapshot: &WatchSnapshot) -> (Vec<ReviewPr>, usize) {
 /// Read the review watcher folder at time `now` (ms since the epoch); `None`
 /// when unconfigured.
 pub fn read_watchers(dir: Option<&str>, now: i64) -> Option<ReviewWatch> {
+    read_watchers_in_orgs(dir, now, &[])
+}
+
+pub fn read_watchers_in_orgs(dir: Option<&str>, now: i64, orgs: &[String]) -> Option<ReviewWatch> {
     let dir = dir?;
-    let snapshot = watcher::read(Path::new(dir), now);
+    let mut snapshot = watcher::read(Path::new(dir), now);
+    snapshot
+        .rows
+        .retain(|row| crate::config::in_orgs(orgs, &row.repo));
     let watchers = vec![WatcherHealth {
         name: ReviewSource::Watcher,
         health: snapshot.health,

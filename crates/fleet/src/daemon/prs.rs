@@ -70,8 +70,7 @@ pub const EMAIL_RETRY_MS: i64 = 30 * 60_000;
 /// How long a reviewer known to have no verified email or Slack user stays so.
 pub const REVIEWER_MISSING_MS: i64 = 24 * 60 * 60_000;
 
-const REQUESTED: &str =
-    "r=is:pr is:open draft:false archived:false user-review-requested:@me sort:created-asc";
+const REQUESTED: &str = "r=is:pr is:open draft:false archived:false user-review-requested:@me";
 
 static COMMENTS: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?s)<!--.*?-->").expect("valid pattern"));
@@ -1466,12 +1465,17 @@ impl Prs {
         let mut after: Option<String> = None;
         let mut low_budget = false;
 
+        let mut requested = REQUESTED.to_owned();
+        for org in &self.deps.orgs {
+            requested.push_str(&format!(" org:{org}"));
+        }
+        requested.push_str(" sort:created-asc");
         for page_index in 0..SEARCH_PAGES {
             let query_arg = format!("query={QUERY}");
             let q_arg = format!("q={query}");
             let after_arg = after.as_deref().map(|cursor| format!("after={cursor}"));
             let mut args = vec![
-                "api", "graphql", "-f", &query_arg, "-f", &q_arg, "-f", REQUESTED,
+                "api", "graphql", "-f", &query_arg, "-f", &q_arg, "-f", &requested,
             ];
             if let Some(after_arg) = &after_arg {
                 args.push("-f");
@@ -1490,6 +1494,13 @@ impl Prs {
             }
             .and_then(|output| parse_search(&output))?;
 
+            if page
+                .prs
+                .iter()
+                .any(|pr| !super::gh::in_orgs(&self.deps.orgs, &pr.repo))
+            {
+                return Err("PR outside the configured GitHub scope".into());
+            }
             let has_next = page.has_next_page;
             let next_cursor = page.end_cursor.clone();
             let remaining = page.rate_remaining;
@@ -1593,6 +1604,7 @@ impl Prs {
                         }),
                         watched: watched
                             .iter()
+                            .filter(|known| super::gh::in_orgs(&self.deps.orgs, &known.slug))
                             .map(|known| (known.slug.clone(), known.dir.clone()))
                             .collect(),
                     }));

@@ -101,7 +101,9 @@ impl Proofs {
         params: Option<Value>,
     ) -> CallResult<Value> {
         let raw = params.ok_or_else(invalid)?;
-        if raw.to_string().len() > 8192 {
+        if raw.to_string().len() > 8192
+            || !crate::daemon::gh::in_orgs(&self.orgs, raw["repo"].as_str().unwrap_or_default())
+        {
             return Err(invalid());
         }
         let mut r: Input = serde_json::from_value(raw.clone()).map_err(|_| invalid())?;
@@ -235,7 +237,7 @@ impl Proofs {
                         }
                         entry["watch"] = json!(
                             self.db
-                                .review_watches(Some(&row.operation), now_ms())?
+                                .review_watches(Some(&row.operation), now_ms(), &self.orgs)?
                                 .pop()
                         );
                         entry["activity"] =

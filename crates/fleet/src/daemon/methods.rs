@@ -492,6 +492,7 @@ pub(super) fn socket_methods(deps: MethodDeps<'_>) -> Methods {
             .find(|a| a.name == super::exchange::INTERLOCUTOR)
             .cloned(),
         profiles: config.profiles.clone(),
+        github_orgs: config.github.orgs.clone(),
     });
     for name in [
         "desktop-conversation",
@@ -533,6 +534,7 @@ pub(super) fn socket_methods(deps: MethodDeps<'_>) -> Methods {
         decision_methods(&mut methods, &storage, move |t, q| threads.answered(t, q));
     }
     for name in ["desktop-feed", "desktop-reviews"] {
+        let orgs = config.github.orgs.clone();
         let storage = Rc::clone(&storage);
         methods.insert(
             name.into(),
@@ -541,7 +543,7 @@ pub(super) fn socket_methods(deps: MethodDeps<'_>) -> Methods {
                 if name == "desktop-feed" {
                     super::desktop::feed(&storage, params.as_ref())
                 } else {
-                    super::desktop::reviews(&storage, params.as_ref())
+                    super::desktop::reviews_in_orgs(&storage, params.as_ref(), &orgs)
                 }
             }),
         );

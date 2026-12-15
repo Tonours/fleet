@@ -107,15 +107,20 @@ impl Storage {
             )
         })
     }
-    pub(crate) fn due_reviews(&self, now: i64) -> Result<Vec<ReviewRequest>, StorageError> {
+    pub(crate) fn due_reviews(
+        &self,
+        now: i64,
+        orgs: &[String],
+    ) -> Result<Vec<ReviewRequest>, StorageError> {
         self.with("due reviews", |c| {
             query_all(
                 c,
                 "SELECT r.* FROM review_tracking w JOIN review_requests r ON
-                 r.operation=w.request WHERE w.due<=? AND r.state='delivered' AND (w.stopped IS
+                 r.operation=w.request WHERE w.due<=?1 AND r.state='delivered'
+                 AND (?2='[]' OR substr(r.repo,1,instr(r.repo,'/')-1) COLLATE NOCASE IN (SELECT value FROM json_each(?2))) AND (w.stopped IS
                  NULL OR EXISTS(SELECT 1 FROM review_actions a WHERE a.request=w.request AND
                  outcome='unknown')) ORDER BY w.due,r.id LIMIT 4",
-                [now],
+                params![now,serde_json::json!(orgs).to_string()],
                 request,
             )
         })
@@ -548,6 +553,7 @@ impl Storage {
         &self,
         key: Option<&str>,
         now: i64,
+        orgs: &[String],
     ) -> Result<Vec<Value>, StorageError> {
         self.with("PR watches", |c| {
             query_all(
@@ -555,9 +561,11 @@ impl Storage {
                 "SELECT r.repo,r.number,r.state,r.dispatched,w.*,
                      (SELECT identifier FROM desktop_missions WHERE issue=w.issue) AS identifier
                  FROM review_tracking w JOIN
-                 review_requests r ON r.operation=w.request WHERE w.request=?1 OR (?1 IS NULL
-                 AND w.stopped IS NULL AND r.state='delivered') ORDER BY r.id DESC LIMIT 40",
-                [key],
+                 review_requests r ON r.operation=w.request WHERE (w.request=?1 OR (?1 IS NULL
+                 AND w.stopped IS NULL AND r.state='delivered'))
+                 AND (?2='[]' OR substr(r.repo,1,instr(r.repo,'/')-1) COLLATE NOCASE IN (SELECT value FROM json_each(?2)))
+                 ORDER BY r.id DESC LIMIT 40",
+                params![key,json!(orgs).to_string()],
                 |r| {
                     let due: i64 = r.get("due")?;
                     let expected = if due == 0 {

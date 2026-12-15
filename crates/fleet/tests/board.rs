@@ -220,6 +220,7 @@ fn pane_fn(read: PaneRead) -> PaneStateFn {
 
 fn deps(storage: &Rc<Storage>, fleet: FleetSpec, pane_state: PaneStateFn) -> BoardDeps {
     BoardDeps {
+        github_orgs: vec![],
         storage: Rc::clone(storage),
         worker: None,
         fleet,

@@ -68,10 +68,21 @@ impl Storage {
     pub(crate) fn review_history(
         &self,
         before: Option<&HistoryKey>,
+        orgs: &[String],
         limit: i64,
     ) -> Result<(i64, Vec<Value>), StorageError> {
         self.with("read desktop reviews",|conn|{
-            let count=conn.prepare_cached("SELECT (SELECT count(*) FROM reviews)+(SELECT count(*) FROM slack_reviews WHERE own=0)")?.query_row([],|r|r.get(0))?;
+            // Apply the same owner predicate to counts and both sides of the cursor before LIMIT.
+            let owners = json!(orgs).to_string();
+            let scope = |repo:&str, bind:&str| format!("({bind}='[]' OR substr({repo},1,instr({repo},'/')-1) COLLATE NOCASE IN (SELECT value FROM json_each({bind})))");
+            let count = if orgs.is_empty() {
+                conn.prepare_cached("SELECT (SELECT count(*) FROM reviews)+(SELECT count(*) FROM slack_reviews WHERE own=0)")?.query_row([],|r|r.get(0))?
+            } else {
+                let filter=scope("repo","?1");
+                conn.prepare_cached(&format!("SELECT (SELECT count(*) FROM reviews WHERE {filter})+(SELECT count(*) FROM slack_reviews WHERE own=0 AND {filter})"))?.query_row([&owners],|r|r.get(0))?
+            };
+            let native_scope = scope("repo","?5");
+            let request_scope = scope("r.repo","?5");
             // Native conclusions are local. Only a settled Slack result can prove approval.
             // The prefixes only affect ties across sources. Seek on the raw
             // indexed columns and merge at most two pages, even for a deep cursor.
@@ -91,7 +102,7 @@ impl Storage {
                 WITH native_page AS (
                   SELECT 'native:'||id AS key,repo,number,head,seen_at AS at,state,attempts + (state IN ('running','reviewed')) AS attempts,substr(note,1,240) AS note,verdict,
                          0 AS posted,0 AS settled,NULL AS delivery,0 AS verifying
-                    FROM reviews WHERE 1 {native} ORDER BY seen_at DESC,id DESC LIMIT ?4
+                    FROM reviews WHERE {native_scope} {native} ORDER BY seen_at DESC,id DESC LIMIT ?4
                 ), request_page AS (
                   SELECT 'request:'||r.thread,r.repo,r.number,r.head,r.created_at,t.state,NULL,NULL,
                          CASE WHEN json_valid(r.result) THEN json_extract(r.result,'$.verdict') END,
@@ -99,14 +110,14 @@ impl Storage {
                          CASE WHEN r.channel='' THEN NULL ELSE r.reaction END,r.result IS NOT NULL
                     FROM slack_reviews r LEFT JOIN threads t ON t.id=r.thread
                     LEFT JOIN slack_posts p ON p.kind='review' AND p.item=r.thread AND p.generation=''
-                   WHERE r.own=0 {request} ORDER BY r.created_at DESC,r.thread DESC LIMIT ?4
+                   WHERE r.own=0 AND {request_scope} {request} ORDER BY r.created_at DESC,r.thread DESC LIMIT ?4
                 ), history AS (
                   SELECT * FROM native_page UNION ALL SELECT * FROM request_page
                 )
                 SELECT * FROM history ORDER BY at DESC,key DESC LIMIT ?4");
             let suffix=|prefix:&str|before.and_then(|k|k.id.strip_prefix(prefix));
             let rows=query_all(conn,&sql,
-                params![before.map(|k|&k.at),suffix("native:"),suffix("request:"),limit],history_row)?;
+                params![before.map(|k|&k.at),suffix("native:"),suffix("request:"),limit,owners],history_row)?;
 
             Ok((count,rows))
         })

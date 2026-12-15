@@ -73,6 +73,7 @@ fn active(t: &ThreadRecord) -> bool {
 }
 
 pub struct Proofs {
+    orgs: Vec<String>,
     files: std::cell::RefCell<std::collections::VecDeque<media::Verified>>,
     db: Rc<Storage>,
     threads: Rc<Threads>,
@@ -100,12 +101,19 @@ struct View {
 }
 
 impl Proofs {
-    pub fn new(db: Rc<Storage>, threads: Rc<Threads>, asks: Rc<Asks>, gh: Option<String>) -> Self {
+    pub fn new(
+        db: Rc<Storage>,
+        threads: Rc<Threads>,
+        asks: Rc<Asks>,
+        gh: Option<String>,
+        orgs: Vec<String>,
+    ) -> Self {
         Self {
             db,
             threads,
             asks,
             gh,
+            orgs,
             files: Default::default(),
             confirming: Default::default(),
             publishing: Default::default(),
@@ -119,6 +127,11 @@ impl Proofs {
         params: Option<Value>,
     ) -> CallResult<Value> {
         let input = params.ok_or_else(invalid)?;
+        if session.is_none()
+            && !super::gh::in_orgs(&self.orgs, input["repo"].as_str().unwrap_or_default())
+        {
+            return Err(invalid());
+        }
         let raw = input.to_string();
         let image_bytes = input
             .get("images")

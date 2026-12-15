@@ -108,6 +108,7 @@ export interface Member {
   pr: { number: number; state: string; url: string | null } | null;
 }
 export interface Mission {
+  ticket?: { identifier: string; title: string; url: string | null } | null;
   root?: string | null;
   success?: WorkResult | null;
   id: string;
@@ -126,6 +127,7 @@ export interface Personal {
   forYou: boolean;
 }
 export interface Desktop {
+  githubOrgs?: string[];
   chiefActions?: boolean;
   messageCapability?: MessageCapability | null;
   missionActivity?: boolean;

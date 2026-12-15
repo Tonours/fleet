@@ -3750,7 +3750,7 @@ fn reads_the_requested_reviews_of_the_configured_orgs_with_the_open_prs() {
         assert!(requests[0].created_at.is_some());
         let calls = rig.gh.calls();
         assert!(calls[0]["argv"].as_array().unwrap().contains(&json!(
-            "r=is:pr is:open draft:false archived:false user-review-requested:@me sort:created-asc"
+            "r=is:pr is:open draft:false archived:false user-review-requested:@me org:O sort:created-asc"
         )));
         rig.answer(&[], None, json!([]));
         prs.pass().await.expect("pass");

@@ -59,7 +59,7 @@ use crate::paths::LABEL;
 use crate::peer::caller::{Caller, classify_caller};
 use crate::peer::native::{Native, ProcessTable, load_native};
 use crate::runtime::{PaneRuntime, RuntimeOptions};
-use crate::sources::review_watch::{ReviewWatch, read_watchers};
+use crate::sources::review_watch::{ReviewWatch, read_watchers_in_orgs};
 use crate::sources::routines::Routines;
 use crate::storage::db::{
     EventKind, JournalFilter, OwnerEvent, ProposalRecord, REVIEW_STATES, ReviewRecord, RunEnd,
@@ -1449,11 +1449,12 @@ pub async fn start_daemon(options: DaemonOptions) -> Result<Daemon, StartupError
         let storage = Rc::clone(&storage);
         let on_fatal = Rc::clone(&on_fatal);
         let has_reviewer = reviewer.is_some();
+        let orgs = config.github.orgs.clone();
         Rc::new(move || {
             if !has_reviewer {
                 return None;
             }
-            match storage.reviews_in(REVIEW_STATES, 20) {
+            match storage.reviews_in_orgs(REVIEW_STATES, 20, &orgs) {
                 Ok(found) => Some(found),
                 Err(error) => {
                     on_fatal(&error);
@@ -2046,6 +2047,7 @@ pub async fn start_daemon(options: DaemonOptions) -> Result<Daemon, StartupError
     };
     let pane_observe = pane_observe_of(&panes);
     let board_deps = Rc::new(BoardDeps {
+        github_orgs: config.github.orgs.clone(),
         storage: Rc::clone(&storage),
         worker: Some(BoardWorker::new(
             options.data_dir.join("fleet.sqlite"),
@@ -2157,6 +2159,7 @@ pub async fn start_daemon(options: DaemonOptions) -> Result<Daemon, StartupError
         threads.clone(),
         asks.clone(),
         config.binaries.gh.clone(),
+        config.github.orgs.clone(),
     ));
     let mut methods = super::methods::socket_methods(super::methods::MethodDeps {
         linear_slot: Rc::clone(&linear_slot),
@@ -3242,15 +3245,19 @@ pub async fn start_daemon(options: DaemonOptions) -> Result<Daemon, StartupError
         }))
     });
     let watcher_dir = config.sources.review_watch.clone();
+    let watch_orgs = config.github.orgs.clone();
     let review_watch_timer = watcher_dir.is_some().then(|| {
         let storage = Rc::clone(&storage);
         let log = Rc::clone(&log);
         tokio::task::spawn_local(named_loop("review_watch", async move {
             loop {
                 let dir = watcher_dir.clone();
+                let orgs = watch_orgs.clone();
                 let at = now_ms();
-                let observed =
-                    tokio::task::spawn_blocking(move || read_watchers(dir.as_deref(), at)).await;
+                let observed = tokio::task::spawn_blocking(move || {
+                    read_watchers_in_orgs(dir.as_deref(), at, &orgs)
+                })
+                .await;
                 match observed {
                     Ok(observed) => {
                         if observed.as_ref().is_some_and(ReviewWatch::is_readable) {

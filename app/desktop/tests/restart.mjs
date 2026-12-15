@@ -141,7 +141,7 @@ function recoverIndividually() {
     run('answer-question', id, '--text', 'A and B');
     assert.equal(JSON.parse(run('context', '--question', id)).question.status, 'answered');
   }
-  assert.equal(existsSync(home + '/calls'), false, 'no unverified provider launch');
+  assert.equal(readFileSync(home + '/calls', 'utf8'), 'launch\n');
   console.log('R16 CLI recovery after closing Desktop, no repeated dispatch');
 }
 
@@ -166,9 +166,9 @@ async function exchange(restarted) {
     const { fingerprint } = desktop.messageCapability.profileIdentity;
     assert.match(fingerprint, /^v1:[a-f0-9]{64}$/);
     const profileIdentity = { id: '@default', provider: 'claude', model: 'test-model', fingerprint };
-    const unavailable = { version: 2, available: false, reason: 'isolationUnverified', profileIdentity };
-    assert.deepEqual(desktop.messageCapability, unavailable);
-    assert.equal(desktop.chiefActions, false);
+    const available = { version: 2, available: true, profileIdentity };
+    assert.deepEqual(desktop.messageCapability, available);
+    assert.equal(desktop.chiefActions, true);
     const { epoch } = cursor;
     for (const method of ['desktop-ticket', 'desktop-plan']) {
       assert.equal((await rpc('hello')).methods[method], 'owner-terminal');
@@ -237,12 +237,12 @@ async function exchange(restarted) {
       return;
     }
     const page = await rpc('desktop-conversation', { epoch, open: { key: 'thread:t', thread: 't' } });
-    assert.equal(page.available, false);
-    assert.deepEqual(page.messageCapability, unavailable);
-    assert.deepEqual(page.profiles.find((p) => p.default).messageCapability, unavailable);
+    assert.equal(page.available, true);
+    assert.deepEqual(page.messageCapability, available);
+    assert.deepEqual(page.profiles.find((p) => p.default).messageCapability, available);
     assert.equal(page.turns.length, 1);
     const fresh = { epoch, operation: 'new-turn', conversation: page.id, message: 'New', previous: page.turns[0].seq };
-    for (const send of [fresh, { ...fresh, profile: profileIdentity.id, fingerprint }]) {
+    for (const send of [fresh, { ...fresh, profile: profileIdentity.id, fingerprint: former.fingerprint }]) {
       const refusal = await request('desktop-message', send);
       assert.equal(refusal.ok, false);
       assert.equal(refusal.code, 'invalid');
@@ -285,9 +285,24 @@ async function exchange(restarted) {
       assert.equal(rejected.code, 'invalid');
     }
     assert.deepEqual((await rpc('desktop-operation', { epoch, operation: 'bound' })).turn, saved);
-    assert.equal(existsSync(home + '/calls'), false, 'no unverified provider launch');
+    const send = { ...fresh, conversation: 'global', previous: saved.seq, profile: profileIdentity.id, fingerprint };
+    if (!restarted) {
+      assert.equal(existsSync(home + '/calls'), false, 'invalid sends and old receipts must not launch');
+      const started = (await rpc('desktop-message', send)).turn;
+      assert.equal(started.state, 'pending');
+      assert.deepEqual(started.profileIdentity, profileIdentity);
+    }
+    let turn = (await rpc('desktop-operation', { epoch, operation: send.operation })).turn;
+    for (let attempt = 0; turn.state === 'pending' && attempt < 100; attempt++) {
+      await sleep(100);
+      turn = (await rpc('desktop-operation', { epoch, operation: send.operation })).turn;
+    }
+    assert.equal(turn.state, 'answered');
+    assert.equal(turn.reply, 'Réponse simulée');
+    assert.deepEqual((await rpc('desktop-message', send)).turn, turn);
+    assert.equal(readFileSync(home + '/calls', 'utf8'), 'launch\n');
     console.log(
-      restarted ? 'R05 history, read point and R06 watch survived restart' : 'R05 legacy receipt recovered with zero extra dispatches',
+      restarted ? 'R05 history, read point and R06 watch survived restart' : 'R05 legacy receipt recovered, one new dispatch and no duplicate',
     );
   } finally {
     socket.destroy();

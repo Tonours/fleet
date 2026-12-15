@@ -35,7 +35,6 @@ pub(super) struct ProfileOption {
 enum MessageUnavailable {
     NoDefaultProfile,
     UnknownProfile,
-    IsolationUnverified,
 }
 
 impl From<MessageUnavailable> for CallError {
@@ -45,9 +44,6 @@ impl From<MessageUnavailable> for CallError {
                 "No default Desktop Chief profile is configured"
             }
             MessageUnavailable::UnknownProfile => "Unknown desktop profile",
-            MessageUnavailable::IsolationUnverified => {
-                "Desktop Chief process isolation is unverified"
-            }
         })
     }
 }
@@ -878,7 +874,7 @@ fn extract_codex_effort(args: Option<&[String]>) -> Option<String> {
 // Profile names in fleet.toml cannot start with '@'.
 const INLINE_DEFAULT_PROFILE: &str = "@default";
 // Bump when the Desktop Chief launch mandate or confinement policy changes.
-const MESSAGE_POLICY_VERSION: u8 = 1;
+const MESSAGE_POLICY_VERSION: u8 = 2;
 
 struct ResolvedProfile<'a> {
     id: &'a str,
@@ -894,8 +890,7 @@ fn profile_identity(
     harness: &HarnessProfile,
     model: Option<&str>,
     effort: Option<&str>,
-    agent: Option<&AgentSpec>,
-    reason: Option<MessageUnavailable>,
+    agent: &AgentSpec,
 ) -> Option<ProfileIdentity> {
     let model = model?;
     let provider = match harness.kind {
@@ -916,10 +911,9 @@ fn profile_identity(
             provider,
             model,
             effort,
-            reason,
             harness.args.as_deref().unwrap_or_default(),
             harness.context_limit,
-            agent.map(|a| (&a.role, &a.allow)),
+            (&agent.role, &agent.allow),
         ])
         .to_string(),
     );
@@ -936,21 +930,20 @@ fn resolve_profile<'a>(
     profiles: &'a BTreeMap<String, HarnessProfile>,
     selection: Option<&'a str>,
 ) -> Result<ResolvedProfile<'a>, MessageUnavailable> {
-    let default = agent.map(|a| {
-        a.harness_profile
-            .as_deref()
-            .unwrap_or(INLINE_DEFAULT_PROFILE)
-    });
-    let id = selection
-        .or(default)
-        .ok_or(MessageUnavailable::NoDefaultProfile)?;
-    let is_default = Some(id) == default;
+    // The launcher needs a configured Chief even when a named profile is selected.
+    let agent = agent.ok_or(MessageUnavailable::NoDefaultProfile)?;
+    let default = agent
+        .harness_profile
+        .as_deref()
+        .unwrap_or(INLINE_DEFAULT_PROFILE);
+    let id = selection.unwrap_or(default);
+    let is_default = id == default;
     let harness = if is_default && id == INLINE_DEFAULT_PROFILE {
-        &agent.ok_or(MessageUnavailable::NoDefaultProfile)?.harness
+        &agent.harness
     } else {
         let named = profiles.get(id).ok_or(MessageUnavailable::UnknownProfile)?;
         // The configured agent already carries the default's effective allow policy.
-        agent.filter(|_| is_default).map_or(named, |a| &a.harness)
+        if is_default { &agent.harness } else { named }
     };
     let model = effective_model(harness);
     let effort = match harness.kind {
@@ -958,14 +951,10 @@ fn resolve_profile<'a>(
         HarnessKind::Pi => pi_thinking(harness).map(str::to_owned),
         HarnessKind::Codex => extract_codex_effort(harness.args.as_deref()),
     };
-    // Provider flags and the Fleet socket gate act at the tool and RPC layers.
-    // Eligibility requires enforced confinement for the process and its descendants.
-    let reason = match harness.kind {
-        HarnessKind::Claude | HarnessKind::Codex | HarnessKind::Pi => {
-            Some(MessageUnavailable::IsolationUnverified)
-        }
-    };
-    let identity = profile_identity(id, harness, model, effort.as_deref(), agent, reason);
+    let identity = profile_identity(id, harness, model, effort.as_deref(), agent);
+    let reason = identity
+        .is_none()
+        .then_some(MessageUnavailable::UnknownProfile);
     Ok(ResolvedProfile {
         id,
         harness,
@@ -2179,7 +2168,7 @@ mod advice_tests {
     }
 
     #[test]
-    fn desktop_message_denies_all_unproven_profiles_without_dispatch() {
+    fn desktop_message_launches_only_the_bound_profile_once() {
         let dir = tempfile::tempdir().unwrap();
         let db = Storage::open(dir.path().join("db")).unwrap();
         let epoch = db.journal_epoch().unwrap();
@@ -2212,10 +2201,6 @@ mod advice_tests {
                 },
             ),
         ]);
-        let mut dispatches = 0;
-        let mut persisted = Vec::new();
-        let mut results = Vec::new();
-        let mut pages = Vec::new();
         for (id, harness) in &profiles {
             let mut agent = chief_agent(harness.clone());
             agent.harness_profile = Some(id.clone());
@@ -2242,77 +2227,72 @@ mod advice_tests {
                 catalog.iter().find(|p| p["default"] == true).unwrap()["id"],
                 *id
             );
-            let unverified = "Desktop Chief process isolation is unverified";
-            let fingerprint = catalog.iter().find(|p| p["id"] == *id).unwrap()["messageCapability"]
-                ["profileIdentity"]["fingerprint"]
-                .clone();
-            pages.push(page);
-            for (selection, token, suffix, default, reason) in [
-                (None, None, "default", Some(&agent), unverified),
-                (Some(id.as_str()), None, "legacy-explicit", None, unverified),
-                (
-                    Some(id.as_str()),
-                    Some(fingerprint),
-                    "bound",
-                    Some(&agent),
-                    unverified,
-                ),
-                (
-                    Some("removed"),
-                    None,
-                    "unknown",
-                    Some(&agent),
-                    "Unknown desktop profile",
-                ),
-            ] {
-                let operation = format!("message-{id}-{suffix}");
-                let isolated = Storage::open(dir.path().join(&operation)).unwrap();
-                let mut params = json!({"epoch":isolated.journal_epoch().unwrap(),"conversation":"global","operation":operation,"previous":0,"message":"Inspect CI"});
-                if let Some(profile) = selection {
-                    params["profile"] = json!(profile);
-                }
-                if let Some(token) = token {
-                    params["fingerprint"] = token;
-                }
-                let result = prepare(
-                    &isolated,
-                    &[],
-                    default,
-                    &profiles,
-                    "desktop-message",
-                    Some(params),
-                );
-                if let Ok((_, Some(_), _)) = &result {
-                    dispatches += 1;
-                }
-                if isolated.desktop_operation(&operation).unwrap().is_some() {
-                    persisted.push(operation.clone());
-                }
-                results.push((operation, result, reason));
-            }
-        }
-        assert_eq!(
-            dispatches, 0,
-            "unexpected launch requests for {persisted:?}"
-        );
-        assert!(persisted.is_empty());
-        for (operation, result, reason) in results {
-            assert!(
-                matches!(result, Err(CallError::Range(ref message)) if message == reason),
-                "{operation}"
-            );
-        }
-        for page in pages {
-            assert_eq!(page["available"], false);
-            for option in page["profiles"].as_array().unwrap() {
+            assert_eq!(page["available"], true);
+            for option in catalog {
                 let cap = &option["messageCapability"];
                 assert_eq!(cap["version"], 2);
-                assert_eq!(cap["available"], false);
-                assert_eq!(cap["reason"], "isolationUnverified");
+                assert_eq!(cap["available"], true);
+                assert!(cap.get("reason").is_none());
                 assert_eq!(cap["profileIdentity"]["id"], option["id"]);
                 if option["default"] == true {
                     assert_eq!(cap, &page["messageCapability"]);
                 }
+
+                let selected = option["id"].as_str().unwrap();
+                let isolated = Storage::open(dir.path().join(format!("{id}-{selected}"))).unwrap();
+                let identity = &cap["profileIdentity"];
+                let params = json!({
+                    "epoch":isolated.journal_epoch().unwrap(),"conversation":"global",
+                    "operation":"new-turn","previous":0,"message":"Inspect CI",
+                    "profile":selected,"fingerprint":identity["fingerprint"]
+                });
+                let send = |agent, params| {
+                    prepare(
+                        &isolated,
+                        &[],
+                        agent,
+                        &profiles,
+                        "desktop-message",
+                        Some(params),
+                    )
+                };
+                for (key, value) in [
+                    ("profile", Value::Null),
+                    ("profile", json!("removed")),
+                    ("fingerprint", Value::Null),
+                    ("fingerprint", json!(format!("v1:{}", "0".repeat(64)))),
+                ] {
+                    let mut invalid = params.clone();
+                    invalid[key] = value;
+                    assert!(matches!(
+                        send(Some(&agent), invalid),
+                        Err(CallError::Range(_))
+                    ));
+                }
+                let mut legacy = params.clone();
+                legacy.as_object_mut().unwrap().remove("profile");
+                legacy.as_object_mut().unwrap().remove("fingerprint");
+                assert!(send(Some(&agent), legacy).is_err());
+                assert!(send(None, params.clone()).is_err());
+                isolated.set_paused(true).unwrap();
+                assert!(send(Some(&agent), params.clone()).is_err());
+                isolated.set_paused(false).unwrap();
+                assert!(isolated.desktop_operation("new-turn").unwrap().is_none());
+
+                let (receipt, launch, _) = send(Some(&agent), params.clone()).unwrap();
+                let Some(Dispatch::Message {
+                    operation, harness, ..
+                }) = launch
+                else {
+                    panic!("expected configured message launch");
+                };
+                assert_eq!(operation, "new-turn");
+                assert_eq!(harness, profiles[selected]);
+                assert_eq!(receipt["turn"]["state"], "pending");
+                assert_eq!(receipt["turn"]["profileIdentity"], *identity);
+                let (retry, launch, _) = send(Some(&agent), params).unwrap();
+                assert_eq!(receipt, retry);
+                assert!(launch.is_none());
             }
         }
 

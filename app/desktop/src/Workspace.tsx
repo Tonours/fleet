@@ -1,4 +1,4 @@
-import { rememberTranscriptTop } from './transcriptAnchor';
+import { anchorTranscript, rememberTranscriptTop } from './transcriptAnchor';
 import { PollClock } from './pollClock';
 import { QuestionHeading, questionLabel } from './Titles';
 import {
@@ -627,6 +627,9 @@ export function Workspace(props: Props) {
     const scroller = main.current;
     const fleet = fleetRef.current;
     if (!scroller || !fleet) return;
+    // A detail may have arrived in this frame, before its resize notification.
+    const transcript = fleet.querySelector<HTMLElement>('[data-part=transcript]');
+    if (transcript) anchorTranscript(transcript, scroller);
     const bookmark = captureReadingBookmark(scroller, lastReadingFocus.current);
     flushSync(() => {
       setReadingBookmark(bookmark);
@@ -808,7 +811,7 @@ export function Workspace(props: Props) {
     selectedQuestion?.recommendedText;
 
   return (
-    <div data-part="workspace" className={space === 'chief' ? '' : 'pb-6'}>
+    <div data-part="workspace" data-reading-priority={readingBookmark ? '' : undefined} className={space === 'chief' ? '' : 'pb-6'}>
       {nav &&
         createPortal(
           <>

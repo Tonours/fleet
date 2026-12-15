@@ -520,8 +520,13 @@ test('G2 · a pending receipt prevents confirmed idle even after the decision di
   held.release('offline');
 });
 
-for (const keyboard of [true, false]) {
-  test(`G4 · one screen into a long decision, return once by ${keyboard ? 'keyboard' : 'mouse'}`, { tag: '@flow' }, async ({ page }) => {
+for (const [mode, keyboard, holdDetail] of [
+  ['keyboard', true, false],
+  ['mouse', false, false],
+  ['keyboard with late detail', true, true],
+  ['mouse as detail arrives', false, true],
+] as const) {
+  test(`G4 · one screen into a long decision, return once by ${mode}`, { tag: '@flow' }, async ({ page }) => {
     await page.setViewportSize({ width: 900, height: 650 });
     let arrived = false;
     const rig = await open(page, b => arrived ? makeMixed(b) : makeQuiet(b), true, true, {
@@ -539,14 +544,31 @@ for (const keyboard of [true, false]) {
     const main = page.getByRole('main');
     await main.evaluate(el => el.scrollTop -= 155);
     const y = (await anchor.boundingBox())!.y;
+    const detail = holdDetail ? rig.holdRequest('decision') : null;
     arrived = true;
     await rig.refresh();
     const cue = page.locator('[data-part=offscreen-priority]');
     await expect(cue).toContainText('8 décisions');
     if (keyboard) await cue.press('Enter');
-    else await cue.click();
+    else if (!detail) await cue.click();
+    if (detail) {
+      // The detail can arrive immediately before or after the jump. In both
+      // cases scroll down a screen before ResizeObserver sees the new height.
+      await main.evaluate((el, jump) => {
+        const observer = new MutationObserver(() => {
+          if (!el.querySelector('[data-part=priority] h2')?.textContent?.includes('Quelle option retenir')) return;
+          observer.disconnect();
+          if (jump) document.querySelector<HTMLElement>('[data-part=offscreen-priority]')!.click();
+          el.scrollTop += el.clientHeight;
+        });
+        observer.observe(el, { subtree: true, childList: true, characterData: true });
+      }, !keyboard);
+      detail.release(rig.chat.decisions.handle({ decision: { epoch: rig.state.epoch, id: 'group' } }));
+    }
     await expect(page.locator('[data-part=priority] h2').first()).toContainText('Quelle option retenir');
-    await main.evaluate(el => el.scrollTop += el.clientHeight);
+    if (!detail) await main.evaluate(el => el.scrollTop += el.clientHeight);
+    await afterWorkspaceResize(page);
+    expect(await main.evaluate(el => Math.abs(el.scrollTop - el.clientHeight))).toBeLessThanOrEqual(1);
     const back = page.getByRole('button', { name: 'Revenir à la lecture' });
     await expect(back).toBeInViewport({ ratio: 1 });
     await expect(cue).toHaveCount(0);

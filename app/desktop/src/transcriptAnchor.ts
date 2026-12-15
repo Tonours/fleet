@@ -11,6 +11,9 @@ export function rememberTranscriptTop(list: HTMLElement, main: HTMLElement) {
 export function anchorTranscript(list: HTMLElement, main: HTMLElement) {
   const previous = positions.get(list);
   const current = rememberTranscriptTop(list, main);
+  // During a priority visit the reader is scrolling the decision itself.
+  // The bookmark restores the transcript when they return.
+  if (list.closest('[data-reading-priority]')) return;
   if (previous !== undefined && main.scrollTop > 0 && main.scrollTop >= previous && current !== previous) {
     // At the bottom the browser already clamped scrollTop when the detail shrank.
     if (current < previous && main.scrollHeight - main.clientHeight - main.scrollTop <= 1) return;

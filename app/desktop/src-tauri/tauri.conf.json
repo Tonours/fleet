@@ -24,7 +24,7 @@
   "bundle": {
     "publisher": "Tonours",
     "shortDescription": "Desktop client for Fleet",
-    "icon": ["icons/icon.png"],
+    "icon": ["icons/icon.icns", "icons/icon.png"],
     "macOS": { "minimumSystemVersion": "13.3" }
   }
 }

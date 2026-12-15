@@ -1,6 +1,7 @@
 import { Select } from '@base-ui/react/select';
 import { localStore } from './localKeys';
 import { usePoll } from './pollClock';
+import { anchorTranscript, rememberTranscriptTop } from './transcriptAnchor';
 import { References } from './WebLink';
 import { Reply } from './Markdown';
 import { missionTitle } from './Titles';
@@ -937,31 +938,16 @@ export function Conversation({
     el.style.height = `${Math.min(el.scrollHeight, 220)}px`;
   }, [draft]);
   const scroller = () => transcript.current?.closest('main') ?? undefined;
-  // The decision, its private detail, the recap and the follow-ups can arrive in separate commits.
-  // Keep the transcript's position in the scrollable content independent of user scrolling.
-  const above = useRef(0);
-  const topOf = (list: HTMLElement, main: HTMLElement) =>
-    list.getBoundingClientRect().top - main.getBoundingClientRect().top + main.scrollTop;
-  function anchorTranscript(list: HTMLElement, main: HTMLElement) {
-    const current = topOf(list, main);
-    const previous = above.current;
-    if (main.scrollTop > 0 && main.scrollTop >= previous && current !== previous) {
-      main.scrollTop += current - previous;
-    }
-    above.current = current;
-  }
   useLayoutEffect(() => {
     const list = transcript.current;
     const main = list?.closest('main');
     const workspace = list?.closest('[data-part=workspace]');
     if (!list || !main || !workspace) return;
-    // useSnapshot anchors this commit. Only compensate subsequent changes
-    // (for example the private decision detail), even within the same frame.
-    above.current = topOf(list, main);
+    rememberTranscriptTop(list, main);
     const observer = new ResizeObserver(() => anchorTranscript(list, main));
     observer.observe(workspace);
     return () => observer.disconnect();
-  }, [page?.id, scope.board]);
+  }, [page?.id]);
   const [storageIssue, setStorageIssue] = useState(false);
   const alive = useRef(true);
   const sequence = useRef(0);
@@ -993,7 +979,7 @@ export function Conversation({
     } else if (el && held.current?.el.isConnected)
       el.scrollTop += held.current.el.getBoundingClientRect().top - held.current.top;
     // The place is settled here: the observer must not add the same growth again.
-    if (el && transcript.current) above.current = topOf(transcript.current, el);
+    if (el && transcript.current) rememberTranscriptTop(transcript.current, el);
     follow.current = false;
     justSent.current = false;
     held.current = undefined;

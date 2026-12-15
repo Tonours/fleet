@@ -1815,6 +1815,79 @@ test('A disconnected poll keeps the last board without shifting the transcript t
   }
 });
 
+for (const recover of [false, true]) {
+  test(`A decision detail retry keeps the visible message in place, recover=${recover} @flow`, async ({ page }) => {
+    await page.clock.install();
+    const rig = await open(page, board => {
+      board.needsYou.questions.items = board.needsYou.questions.items.slice(0, 1);
+    }, true, true, {
+      eligible: false,
+      prepare(chat) {
+        seedMessages(chat, 9);
+        const handle = chat.handle;
+        chat.handle = request => request.decision ? 'timeout' : handle(request);
+      },
+    });
+    const card = askCard(page);
+    const warning = card.locator('[data-tone=warning]').filter({ hasText: 'Lecture impossible' });
+    await expect(warning).toBeVisible();
+    const message = page.locator('[data-part=message]').nth(7);
+    await expect(message).toBeAttached();
+    const main = page.getByRole('main');
+    await main.evaluate(el => { el.scrollTop = el.scrollHeight - el.clientHeight - 155; });
+    await page.clock.runFor(200);
+    await expect(card).not.toBeInViewport();
+    await expect(message).toBeInViewport();
+    const top = () => message.evaluate(el => el.getBoundingClientRect().top);
+    const initial = await top();
+    const drift = async () => {
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      return Math.abs(await top() - initial);
+    };
+
+    // The board is healthy. Only the private detail failed and is being retried.
+    const retry = rig.holdRequest('decision');
+    rig.state.latest++;
+    await page.clock.fastForward(5100);
+    await expect.poll(retry.waiting).toBe(true);
+    await expect(warning).toBeHidden();
+    expect.soft(await drift()).toBeLessThanOrEqual(1);
+    retry.release(recover ? rig.chat.decisions.handle({ decision: { epoch: rig.state.epoch, id: 'group' } }) : 'timeout');
+    await expect(recover ? card.getByRole('radio', { name: /Griser/ }) : warning).toBeVisible();
+    expect(await drift()).toBeLessThanOrEqual(1);
+    expect(rig.chat.decisions.calls).toEqual([]);
+  });
+}
+
+test('A decision resize still pending when the board arrives is applied once @flow', async ({ page }) => {
+  await page.clock.install();
+  const rig = await open(page, undefined, true, true, { prepare: chat => seedMessages(chat, 9) });
+  await expect(askCard(page).getByRole('radio').first()).toBeVisible();
+  const message = page.locator('[data-part=message]').nth(7);
+  await expect(message).toBeAttached();
+  await page.getByRole('main').evaluate(el => { el.scrollTop = el.scrollHeight - el.clientHeight - 155; });
+  await page.clock.runFor(200);
+  const top = () => message.evaluate(el => el.getBoundingClientRect().top);
+  const initial = await top();
+  // Model a private detail expanding just before snapshot delivery in the same frame.
+  await page.evaluate(() => {
+    const bridge = (window as Window & typeof globalThis & {
+      __TAURI_INTERNALS__: { invoke(name: string, args: unknown): Promise<unknown> };
+    }).__TAURI_INTERNALS__;
+    const invoke = bridge.invoke;
+    bridge.invoke = async (name, args) => {
+      const response = await invoke(name, args);
+      if (name === 'snapshot') document.querySelector<HTMLElement>('[data-part=priority]')!.style.paddingBottom = '293px';
+      return response;
+    };
+  });
+  rig.state.latest++;
+  await page.clock.fastForward(5100);
+  await expect(page.locator('[data-part=priority]')).toHaveCSS('padding-bottom', '293px');
+  await page.clock.runFor(200);
+  expect(Math.abs(await top() - initial)).toBeLessThanOrEqual(1);
+});
+
 for (const gap of [0, 155]) {
   test(`A reply and a decision detail arriving in one frame respect a reading gap of ${gap}px @flow`, async ({ page }) => {
     await page.clock.install();

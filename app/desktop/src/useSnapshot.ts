@@ -1,4 +1,5 @@
 import { createClock } from './pollClock';
+import { anchorTranscript, rememberTranscriptTop } from './transcriptAnchor';
 import type { Cursor } from './desktop';
 import { useMemo, useCallback, useLayoutEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
@@ -97,11 +98,12 @@ export function useSnapshot() {
             ),
           );
       // A returning decision can shrink to a placeholder before its detail arrives.
-      // Capture the transcript before scrollTop is clamped. Only a new board
-      // resets Conversation's resize observer. On errors it still owns the shift.
+      // Settle any private resize still awaiting its observer, then capture
+      // the transcript before scrollTop is clamped by the new board.
       const transcript = next && !unchanged && main.scrollTop > 0
-        ? main.querySelector('[data-part=workspace] > :not([hidden]) [data-part=transcript]')
+        ? main.querySelector<HTMLElement>('[data-part=workspace] > :not([hidden]) [data-part=transcript]')
         : null;
+      if (transcript) anchorTranscript(transcript, main);
       const bounds = transcript?.getBoundingClientRect();
       const anchor = bounds && bounds.top <= top && bounds.bottom > top
         ? transcript
@@ -124,6 +126,9 @@ export function useSnapshot() {
       if (anchor?.isConnected && offset !== undefined) {
         main.scrollTop += anchor.getBoundingClientRect().top - offset;
       }
+      // flushSync includes layout updates such as clearing a detail error.
+      // The observer must compensate only changes after this final layout.
+      if (transcript?.isConnected) rememberTranscriptTop(transcript, main);
       pending = false;
 
       if (terminal) { stopped = true; return; }

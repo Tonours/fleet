@@ -240,7 +240,7 @@ Every reply has `version` 1 and a `state`.
 - A check has 3 seconds, the wait for another check included. The daemon then verifies again
   that the caller is the owner, before it returns a result or an error.
 - Keep the sending side of the connection open until the reply arrives. Closing it cancels the
-  check with an `error`. `desktop-blockages` does the same. Other methods still accept a closed
+  check with an `error`. `desktop-blockages` and `desktop-agent-stream` do the same. Other methods still accept a closed
   sending side.
 
 ## Blocked agents
@@ -342,6 +342,7 @@ version. Parameters below are required unless marked optional. Use the
 | `group-questions` | `any` | [Registration](cli.md#linked-questions) with current question tokens | Group id and current state. Owner, open chief or live coordinator in its own mission only | `internal` |
 | `desktop-conversation` | `owner-terminal` | Optional outgoing PR watches in the general page. Epoch, optional conversation id or explicit open with key and thread, before, offset | Private turn page, index, watches, policy and versioned `messageCapability` for the default and each profile | `internal` |
 | `desktop-message` | `owner-terminal` | Epoch, conversation, operation, previous sequence, message, `profile` ID and opaque `fingerprint` from `messageCapability.profileIdentity` (v2) | Matching retries recover the stored turn before catalog lookup. A bound turn requires the original ID and fingerprint. Unbound v92 turns return `profileIdentity: null`. A mismatch or ineligible send returns `invalid` without dispatch | `internal` |
+| `desktop-agent-stream` | `owner-terminal` | Epoch, exact thread target, optional before line id | Dated task, harness text and peer exchanges, more, partial and matched | `internal` |
 | `desktop-agent-history` | `owner-terminal` | Epoch, optional target, optional before and eventBefore sequences | Threads or messages and events, more, earlier and live | `internal` |
 | `desktop-agent-message` | `owner-terminal` | Epoch, target, operation, optional message | Operation receipt or null | `internal` |
 | `desktop-advice` | `owner-terminal` | Epoch, root thread and operation | Private advice turn and optional proposal | `internal` |

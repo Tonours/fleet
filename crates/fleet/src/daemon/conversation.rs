@@ -3,6 +3,7 @@
 mod advice;
 pub(super) mod agent;
 mod resumption;
+pub(super) mod stream;
 use super::daemon::{Core, DaemonOneShotResult, OneShotRequest};
 use super::event_router::{EmptyDir, inspection_profile};
 use super::exchange::{DESKTOP_ADVICE_CHAIN, DESKTOP_CHAIN, INTERLOCUTOR};

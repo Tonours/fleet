@@ -385,6 +385,7 @@ export function dialogue(now = Date.now(), { eligible = false }: { eligible?: bo
   const blockages = blockagePeer(now, queue);
   const turns: Turn[] = [];
   const direct: AgentMessage[] = [];
+  const stream: (import('../src/dialogue').AgentLine & {thread:string})[]=[];
   const activity: (import('../src/dialogue').AgentEvent & {thread:string})[]=[];
   const advice = new Map<string, API['advice'][1]>();
   const archive: API['read'][1]['archive'] = [];
@@ -418,6 +419,12 @@ export function dialogue(now = Date.now(), { eligible = false }: { eligible?: bo
   const index = new Map<string, string>();
   function handle(q: PrivateRequest) {
     if (state.refuse) return 'refused';
+    if (q['agent-stream']) {
+      const { target, before } = q['agent-stream'];
+      const rows = stream.filter(row => row.thread === target.thread);
+      const end = before ? rows.findIndex(row => row.id === before) : rows.length;
+      return {version:1, lines:rows.slice(Math.max(0,end-60),end),more:end>60,matched:true,partial:false};
+    }
     if (q['agent-history']) {
       const { target, before, eventBefore } = q['agent-history'];
       if (!target) {
@@ -622,7 +629,7 @@ export function dialogue(now = Date.now(), { eligible = false }: { eligible?: bo
     }
     return { version: 1, turn: turn ?? null };
   }
-  return { handle, decisions, planning, proofs, queue, access, blockages, state, turns, reads, archive, watches, direct, activity };
+  return { handle, decisions, planning, proofs, queue, access, blockages, state, turns, reads, archive, watches, direct, activity, stream };
 }
 
 import type { Detail, Receipt, Prompt } from '../src/decisions';

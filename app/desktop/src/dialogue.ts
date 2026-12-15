@@ -128,6 +128,14 @@ export type Message = {
   fingerprint?: string;
 };
 export type AgentTarget = { thread: string; generation: string; root: string };
+export type AgentLine = {
+  id: string;
+  at: number;
+  source: 'task' | 'agent' | 'terminal' | 'outgoing' | 'incoming';
+  peer?: string | null;
+  text: string;
+};
+export type AgentStream = { lines: AgentLine[]; more: boolean; matched: boolean; partial: boolean };
 export type AgentEvent = Pick<import('./desktop').Entry, 'seq'|'at'|'kind'|'subject'|'text'>;
 export type AgentThread = AgentTarget & { seq: number; sent: number };
 export type AgentMessage = {
@@ -157,6 +165,7 @@ export type API = import('./ReviewRequest').ReviewAPI &
   import('./access').AccessAPI &
   import('./blockages').BlockageAPI & {
     personal: import('./PersonalDetail').PersonalRead;
+    'agent-stream': [{ epoch: string; target: AgentTarget; before?: string }, AgentStream];
     'agent-history': [
       { epoch: string; target?: AgentTarget; before?: number;eventBefore?:number },
       { threads?: AgentThread[]; events?: AgentEvent[]; earlier?:boolean; messages: AgentMessage[]; more: boolean; live: boolean },

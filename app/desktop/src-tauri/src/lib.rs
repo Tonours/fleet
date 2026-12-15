@@ -439,6 +439,7 @@ async fn exchange(
             .all(|m| hello["methods"][*m] == "owner-terminal");
     let [history_method, send_method] = conversation::AGENT;
     let agent_dialogue = supported && hello["methods"][history_method] == "owner-terminal";
+    let agent_stream = agent_dialogue && hello["methods"][conversation::STREAM] == "owner-terminal";
     let agent_send = agent_dialogue && hello["methods"][send_method] == "owner-terminal";
     let [ask_method, approve_method] = conversation::ADVICE;
     let advice = dialogue && hello["methods"][ask_method] == "owner-terminal";
@@ -468,6 +469,7 @@ async fn exchange(
         || (proofs::METHODS.contains(&method) && !proofs)
         || (missions::METHODS.contains(&method) && !missions)
         || (method == history_method && !agent_dialogue)
+        || (method == conversation::STREAM && !agent_stream)
         || (method == send_method && !agent_send)
         || (method == ask_method && !advice)
         || (method == approve_method && !approve_advice)
@@ -491,6 +493,7 @@ async fn exchange(
                 dialogue && result["desktop"]["chiefActions"].as_bool().unwrap_or(false);
             result["desktop"]["chiefActions"] = json!(chief_actions);
             result["desktop"]["agentDialogue"] = json!(agent_dialogue);
+            result["desktop"]["agentStream"] = json!(agent_stream);
             result["desktop"]["agentSend"] = json!(agent_send);
             result["desktop"]["advice"] = json!(advice);
             result["desktop"]["approveAdvice"] = json!(approve_advice);
@@ -546,7 +549,14 @@ async fn request(
     }
     writer.write_all(line.as_bytes()).await?;
     writer.flush().await?;
-    let limit = if [attention::METHOD, access::METHOD, blockages::METHOD].contains(&method) {
+    let limit = if [
+        attention::METHOD,
+        access::METHOD,
+        blockages::METHOD,
+        conversation::STREAM,
+    ]
+    .contains(&method)
+    {
         attention::MAX_REPLY
     } else {
         MAX_REPLY
@@ -569,6 +579,7 @@ async fn request(
             Some("forbidden" | "refused") => Failure::Refused,
             Some("invalid")
                 if conversation::METHODS.contains(&method)
+                    || method == conversation::STREAM
                     || conversation::AGENT.contains(&method)
                     || conversation::ADVICE.contains(&method)
                     || decisions::METHODS.contains(&method)
@@ -639,6 +650,11 @@ mod tests {
             methods[name] = json!("owner-terminal");
         }
         for available in 0..=2 {
+            methods[conversation::STREAM] = json!(if available == 2 {
+                "owner-terminal"
+            } else {
+                "any"
+            });
             if available > 0 {
                 methods[conversation::AGENT[available - 1]] = json!("owner-terminal");
             }
@@ -659,6 +675,7 @@ mod tests {
             assert_eq!(board["desktop"]["dialogue"], true);
             assert_eq!(board["desktop"]["agentDialogue"], available > 0);
             assert_eq!(board["desktop"]["agentSend"], available == 2);
+            assert_eq!(board["desktop"]["agentStream"], available == 2);
         }
     }
 

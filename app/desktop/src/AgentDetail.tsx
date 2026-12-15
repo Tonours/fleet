@@ -13,7 +13,7 @@ import {
 } from './agents';
 import { dateLabel, type Target } from './board';
 import type { Reading, Scope } from './desktop';
-import { AgentLog } from './AgentLog';
+import { AgentDialogue } from './AgentDialogue';
 import { AgentRow } from '#components/agent-row';
 import { References, WebLink } from './WebLink';
 
@@ -51,9 +51,9 @@ export function AgentDetailDialog({
 
   return (
     <Dialog
-      label={`Activité · ${heading}`}
+      label={`Discussion · ${heading}`}
       close={close}
-      className={item ? "w-[min(94vw,67rem)]" : "w-[min(94vw,42rem)]"}
+      className={item ? "w-[min(94vw,74rem)]" : "w-[min(94vw,42rem)]"}
       header={
         <>
           <h2 className="m-0 text-base/6 font-semibold text-foreground">
@@ -87,7 +87,17 @@ export function AgentDetailDialog({
           </p>
         </div>
       ) : (
-        <div className="-mt-3 grid items-start gap-4 @min-[49rem]:grid-cols-[minmax(0,4fr)_minmax(0,5fr)]">
+        <div className="-mt-3 grid items-start gap-4 @min-[49rem]:grid-cols-[minmax(0,5fr)_minmax(0,3fr)]">
+          {exactRef.privateRoot && board.desktop.agentDialogue && !roster.stale ? (
+            <AgentDialogue scope={scope} contact={{
+              target: { thread: exactRef.memberId, generation: exactRef.generation, root: exactRef.privateRoot },
+              name: heading, mission: item.missionTitle || heading,
+            }} />
+          ) : (
+            <p className="m-0 rounded-xl border p-4 text-sm/5 text-muted-foreground">
+              {roster.stale ? 'Discussion suspendue jusqu’à la reprise de la connexion et du suivi.' : 'Discussion indisponible pour ce fil sur cet hôte.'}
+            </p>
+          )}
           <div className="grid gap-2.5">
             {roster.staleNotice && (
               <StatusLabel as="p" tone="warning" className="m-0 text-sm/5">
@@ -263,13 +273,6 @@ export function AgentDetailDialog({
               )}
             </section>
           </div>
-          {exactRef.privateRoot && board.desktop.agentDialogue && !roster.stale ? (
-            <AgentLog scope={scope} identity={exactRef} root={exactRef.privateRoot} />
-          ) : (
-            <p className="m-0 rounded-xl border p-4 text-sm/5 text-muted-foreground">
-              {roster.stale ? 'Journal suspendu jusqu’à la reprise de la connexion et du suivi.' : 'Journal indisponible pour ce fil sur cet hôte.'}
-            </p>
-          )}
         </div>
       )}
     </Dialog>
@@ -354,7 +357,7 @@ export function AgentsDialog({
         )}
 
         <p className="m-0 text-sm/5 text-muted-foreground">
-          Un même agent peut avoir plusieurs activités. Seuls les fils de mission identifiés donnent accès au journal.
+          Un même agent peut avoir plusieurs activités. Seuls les fils de mission identifiés donnent accès à la discussion.
         </p>
 
         {roster.items.length === 0 ? (

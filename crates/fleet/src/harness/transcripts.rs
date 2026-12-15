@@ -7,6 +7,7 @@
 //! block. Token counts are `u64`. Claude and Pi folder names replace each
 //! UTF-16 code unit like the JS regex does.
 
+pub(crate) mod discussion;
 use super::kinds::whole_count;
 use crate::config::schema::ConfiguredHomes;
 use crate::time::iso_string;

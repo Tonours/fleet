@@ -2,6 +2,55 @@
 use crate::{Failure, Target, desktop::Cursor};
 use serde::{Deserialize, Serialize};
 
+pub const STREAM: &str = "desktop-agent-stream";
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Speaker {
+    Task,
+    Agent,
+    Terminal,
+    Outgoing,
+    Incoming,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct Line {
+    id: String,
+    at: i64,
+    source: Speaker,
+    peer: Option<String>,
+    text: String,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct Stream {
+    lines: Vec<Line>,
+    partial: bool,
+    matched: bool,
+    more: bool,
+}
+
+fn stream(value: serde_json::Value) -> Result<Stream, Failure> {
+    let page: Stream = serde_json::from_value(value).map_err(|_| Failure::Invalid)?;
+    let mut seen = std::collections::HashSet::new();
+    if page.lines.len() > 60
+        || (page.more && page.lines.is_empty())
+        || !page.lines.iter().all(|l| {
+            l.at > 0
+                && l.at <= 8640000000000000
+                && l.id.len() == 64
+                && l.id.bytes().all(|b| b.is_ascii_hexdigit())
+                && seen.insert(&l.id)
+                && l.text.len() <= 65539
+        })
+        || !page.lines.windows(2).all(|p| p[0].at <= p[1].at)
+    {
+        return Err(Failure::Invalid);
+    }
+    Ok(page)
+}
+
 pub const AGENT: [&str; 2] = ["desktop-agent-history", "desktop-agent-message"];
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -75,6 +124,12 @@ pub const METHODS: [&str; 5] = [
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub enum Request {
+    #[serde(rename = "agent-stream")]
+    AgentStream {
+        epoch: String,
+        target: AgentTarget,
+        before: Option<String>,
+    },
     #[serde(rename = "agent-history")]
     AgentHistory {
         epoch: String,
@@ -481,6 +536,7 @@ pub struct Attention {
 #[derive(Debug, Serialize)]
 #[serde(untagged)]
 pub enum Reply {
+    AgentStream(Stream),
     AgentHistory(AgentHistory),
     AgentMessage(Box<AgentReceipt>),
     Queue(Box<crate::attention::Reply>),
@@ -524,6 +580,7 @@ pub async fn exchange(target: Target, request: Request) -> Result<Reply, Failure
     let method = format!("desktop-{key}");
     let result = crate::call(target, &method, params.clone()).await?;
     match request {
+        Request::AgentStream { .. } => return stream(result).map(Reply::AgentStream),
         Request::AgentHistory { .. } => serde_json::from_value(result).map(Reply::AgentHistory),
         Request::AgentMessage { .. } => serde_json::from_value(result).map(Reply::AgentMessage),
         Request::Attention(request) => {
@@ -866,4 +923,15 @@ mod tests {
         assert_eq!(encoded["available"], true);
         assert_eq!(encoded["profiles"], raw["profiles"]);
     }
+}
+
+#[test]
+fn stream_rejects_repeated_or_malformed_lines() {
+    let line = serde_json::json!({"id":"a".repeat(64),"at":12,"source":"agent","text":"Hello"});
+    let page = |lines: Vec<serde_json::Value>| {
+        stream(serde_json::json!({"lines":lines,"partial":false,"matched":true,"more":true}))
+    };
+    assert!(page(vec![line.clone()]).is_ok());
+    assert!(page(vec![line.clone(), line]).is_err());
+    assert!(page(vec![]).is_err());
 }

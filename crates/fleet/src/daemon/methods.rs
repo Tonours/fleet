@@ -535,6 +535,16 @@ pub(super) fn socket_methods(deps: MethodDeps<'_>) -> Methods {
         profiles: config.profiles.clone(),
         github_orgs: config.github.orgs.clone(),
     });
+    {
+        let db = Rc::clone(&storage);
+        let homes = core.homes.clone();
+        methods.insert(
+            super::conversation::stream::METHOD.into(),
+            async_method(Access::OwnerTerminal, move |params, _| {
+                super::conversation::stream::call(Rc::clone(&db), homes.clone(), params)
+            }),
+        );
+    }
     for name in [
         "desktop-conversation",
         "desktop-message",

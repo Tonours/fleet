@@ -133,6 +133,7 @@ export interface Desktop {
   missionActivity?: boolean;
   dialogue?: boolean;
   agentDialogue?: boolean;
+  agentStream?: boolean;
   agentSend?: boolean;
   advice?: boolean;
   approveAdvice?: boolean;

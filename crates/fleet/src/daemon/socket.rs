@@ -720,7 +720,9 @@ impl Inner {
         };
         if !matches!(
             method_name,
-            super::desktop_access::METHOD | super::desktop_blockages::METHOD
+            super::desktop_access::METHOD
+                | super::desktop_blockages::METHOD
+                | super::conversation::stream::METHOD
         ) {
             return reply;
         }

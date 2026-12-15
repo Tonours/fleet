@@ -21,6 +21,8 @@ pub struct Desktop {
     #[serde(default)]
     pub agent_dialogue: bool,
     #[serde(default)]
+    pub agent_stream: bool,
+    #[serde(default)]
     pub agent_send: bool,
     #[serde(default)]
     pub approve_advice: bool,

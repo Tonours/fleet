@@ -673,50 +673,61 @@ test('T1 · compact activities expose terminal gaps, blocks and failed ticks wit
   await expect(cue).toBeHidden();
 });
 
-test('Agent journal follows only the chosen thread, pauses for reading and stops on close', { tag: '@flow' }, async ({ page }) => {
+test('Agent discussion follows only the chosen thread, pauses for reading and stops on close', { tag: '@flow' }, async ({ page }) => {
   await page.setViewportSize({ width: 1680, height: 910 });
   await page.clock.install({ time: now });
   const rig = await open(page, b => {
     sevenAgentsBoard(b, 'wait');
     b.desktop.agentDialogue = true;
+    b.desktop.agentStream = true;
     b.desktop.missions[0].members[0].privateRoot = 'parent';
   }, true, true, { now });
   const calls = journal(rig.chat);
   const reads = () => calls.flatMap(c => c['agent-history'] ?? []);
   const event = (seq: number, thread = 't0') => ({
-    thread, seq, kind: 'session', subject: '', text: thread + ' événement ' + seq,
-    at: new Date(now - 60000 + seq * 1000).toISOString(),
+    thread, id: String(seq), source: 'agent' as const, text: thread + ' réponse ' + seq,
+    at: now - 90000 + seq * 1000,
   });
-  rig.chat.activity.push(event(1, 't1'), ...Array.from({ length: 41 }, (_, i) => event(i + 2)));
+  rig.chat.stream.push(event(1, 't1'), ...Array.from({ length: 61 }, (_, i) => event(i + 2)));
   expect(reads()).toHaveLength(0);
   const row = overview(page).getByRole('listitem').filter({ hasText: 'Contrôler App' });
   await row.click({ position: { x: 8, y: 8 } });
   const detail = page.getByRole('dialog', { name: /Iris/ });
-  const log = detail.getByRole('region', { name: 'Journal du fil' });
-  await expect(log).toContainText('t0 événement 42');
-  await expect(log).not.toContainText('t1 événement');
-  await expect(log.getByRole('listitem')).toHaveCount(40);
+  const log = detail.getByRole('region', { name: 'Conversation de l’agent' });
+  await expect(log).toContainText('t0 réponse 62');
+  await expect(log).not.toContainText('t1 réponse');
+  await expect(log.getByRole('article')).toHaveCount(60);
   expect(reads()[0].target).toEqual({ root: 'parent', thread: 't0', generation: '1'.repeat(64) });
   const gap = () => log.evaluate(el => el.scrollHeight - el.scrollTop - el.clientHeight);
   await expect.poll(gap).toBeLessThanOrEqual(1);
   await page.setViewportSize({ width: 900, height: 650 });
   await expect.poll(gap).toBeLessThanOrEqual(1);
-  await expect(log.getByText('t0 événement 42')).toBeInViewport();
-  rig.chat.activity.push(event(43));
+  await expect(log.getByText('t0 réponse 62')).toBeInViewport();
+  rig.chat.stream.push(event(63));
   await page.clock.fastForward(2200);
-  await expect(log).toContainText('t0 événement 43');
+  await expect(log).toContainText('t0 réponse 63');
   await expect.poll(gap).toBeLessThanOrEqual(1);
   await log.evaluate(el => { el.scrollTop = 0; });
   const resume = detail.getByRole('button', { name: 'Reprendre' });
+  await detail.getByRole('button', { name: 'Messages précédents' }).click();
+  await expect(log).toContainText('t0 réponse 2');
   await expect(resume).toBeVisible();
   const count = reads().length;
-  rig.chat.activity.push(event(44));
+  rig.chat.stream.push(event(64));
   await page.clock.fastForward(6000);
   expect(reads()).toHaveLength(count);
-  await expect(log).not.toContainText('t0 événement 44');
+  await expect(log).not.toContainText('t0 réponse 64');
   await resume.click();
-  await expect(log).toContainText('t0 événement 44');
+  await expect(log).toContainText('t0 réponse 64');
   await expect.poll(gap).toBeLessThanOrEqual(1);
+  // A full page arriving during a pause must not strand the missing middle.
+  await detail.getByRole('button', { name: 'Pause', exact: true }).click();
+  rig.chat.stream.push(...Array.from({ length: 61 }, (_, i) => event(i + 65)));
+  await resume.click();
+  await expect(log).toContainText('t0 réponse 125');
+  await log.getByRole('button', { name: 'Messages précédents' }).click({ timeout: 2500 });
+  await expect(log).toContainText('t0 réponse 65');
+  await expect(log.getByText('t0 réponse 64', { exact: true })).toHaveCount(1);
   await page.keyboard.press('Escape');
   await expect(detail).toHaveCount(0);
   const finalCount = reads().length;
@@ -725,13 +736,14 @@ test('Agent journal follows only the chosen thread, pauses for reading and stops
   expect(calls.some(c => c['agent-message'])).toBe(false);
 });
 
-test('Agent journal checks the private root without a pane and discards late results after replacement', { tag: '@flow' }, async ({ page }) => {
+test('Agent discussion checks the private root without a pane and discards late results after replacement', { tag: '@flow' }, async ({ page }) => {
   await page.setViewportSize({ width: 900, height: 650 });
   await page.clock.install({ time: now });
   let root = 'original';
   const rig = await open(page, b => {
     sevenAgentsBoard(b);
     b.desktop.agentDialogue = true;
+    b.desktop.agentStream = true;
     Object.assign(b.desktop.missions[0].members[0], { privateRoot: root, session: null, pane: null });
   }, true, true, { now });
   const held = rig.holdRequest('agent-history');
@@ -749,13 +761,14 @@ test('Agent journal checks the private root without a pane and discards late res
   await expect(page.getByRole('dialog')).not.toContainText('Ancien journal');
 });
 
-test('Agent journal retries a failed read and clears private rows when access disappears', { tag: '@flow' }, async ({ page }) => {
+test('Agent discussion retries a failed read and clears private rows when access disappears', { tag: '@flow' }, async ({ page }) => {
   await page.clock.install({ time: now });
   await page.setViewportSize({ width: 1680, height: 910 });
   let allowed = true;
   const rig = await open(page, b => {
     sevenAgentsBoard(b, 'wait');
     b.desktop.agentDialogue = allowed;
+    b.desktop.agentStream = allowed;
     b.desktop.missions[0].members[0].privateRoot = 'parent';
   }, true, true, { now });
   const held = rig.holdRequest('agent-history');
@@ -764,17 +777,79 @@ test('Agent journal retries a failed read and clears private rows when access di
   const detail = page.getByRole('dialog', { name: /Iris/ });
   await expect.poll(held.waiting).toBe(true);
   held.release('timeout');
-  await expect(detail).toContainText('Actualisation interrompue');
-  await detail.getByRole('button', { name: 'Réessayer' }).click();
-  await expect(detail).toContainText('Aucun événement pour ce fil');
-  rig.chat.activity.push({ thread: 't0', seq: 1, kind: 'ci', at: new Date(now).toISOString(), subject: '', text: 'Compilation commencée' });
+  await expect(detail).toContainText('Lecture du fil privé impossible');
+  await detail.getByRole('button', { name: 'Actualiser le fil' }).click();
+  await expect(detail).toContainText('Aucun échange avec cet agent');
+  rig.chat.stream.push({ thread: 't0', id: '1', source: 'agent', at: now, text: 'Compilation commencée' });
   await page.clock.fastForward(2500);
   await expect(detail).toContainText('Compilation commencée');
   allowed = false;
   await page.clock.fastForward(5500);
-  await expect(detail).toContainText('Journal indisponible');
+  await expect(detail).toContainText('Discussion indisponible');
   await expect(detail).not.toContainText('Compilation commencée');
   const count = calls.filter(c => c['agent-history']).length;
   await page.clock.fastForward(5500);
   expect(calls.filter(c => c['agent-history'])).toHaveLength(count);
+});
+
+test('Agent discussion interleaves peer exchanges, terminal and direct replies without activity or duplicate delivery', {tag:'@flow'}, async ({page}) => {
+  await page.setViewportSize({width:1680,height:910});
+  await page.clock.install({time:now});
+  const rig = await open(page, b => {
+    sevenAgentsBoard(b,'wait');
+    Object.assign(b.desktop, {agentDialogue:true,agentSend:true,agentStream:true});
+    b.desktop.missions[1].members[0].privateRoot='docs-parent';
+    b.desktop.missions[0].members[0].privateRoot='parent';
+  },true,true,{now});
+  const calls = journal(rig.chat);
+  rig.chat.activity.push({thread:'t0',seq:1,kind:'session',subject:'',text:'Activité technique',at:new Date(now).toISOString()});
+  rig.chat.stream.push(
+    {thread:'t0',id:'1',source:'task',at:now-5000,text:'Vérifier le formulaire'},
+    {thread:'t0',id:'2',source:'outgoing',peer:'Maud',at:now-4000,text:'As-tu une capture ?'},
+    {thread:'t0',id:'3',source:'incoming',peer:'Maud',at:now-3000,text:'Oui, la voici.'},
+    {thread:'t0',id:'4',source:'terminal',at:now-2000,text:'Et le clavier ?'},
+    {thread:'t0',id:'5',source:'agent',at:now-1000,text:'Je teste les raccourcis.'});
+  await overview(page).getByRole('button',{name:/Iris · App/}).click();
+  const dialog=page.getByRole('dialog',{name:/Iris/});
+  await expect(dialog).toContainText('Maud → Iris');
+  await expect(dialog).toContainText('Je teste les raccourcis.');
+  await expect(dialog).not.toContainText('Activité technique');
+  const box=dialog.getByRole('textbox',{name:'Message direct à Iris'});
+  const send = dialog.getByRole('button', { name: 'Envoyer à Iris' });
+  await expect(send).toBeInViewport({ ratio: 1 });
+  const clearance = await dialog.locator('[data-part=agent-dialogue]').evaluate(el =>
+    el.closest('[data-part=dialog-body]')!.getBoundingClientRect().bottom - el.getBoundingClientRect().bottom);
+  expect(clearance).toBeGreaterThanOrEqual(0);
+  await box.fill('Vérifie aussi');
+  await box.press('Shift+Enter');
+  await box.pressSequentially('le focus');
+  expect(rig.chat.direct).toHaveLength(0);
+  const delayed = rig.holdRequest('agent-history');
+  rig.chat.state.failAck=true;
+  await box.press('Enter');
+  await expect(dialog).toContainText('Confirmation indisponible');
+  expect(rig.chat.direct).toHaveLength(1);
+  expect(rig.chat.direct[0]).toMatchObject({thread:'t0',generation:'1'.repeat(64),mission:'parent',message:'Vérifie aussi\nle focus'});
+  rig.chat.state.failAck=false;
+  await dialog.getByRole('button',{name:'Vérifier le reçu'}).click();
+  await expect(dialog).toContainText('En file');
+  delayed.release('timeout');
+  await expect(box).toHaveValue('');
+  rig.chat.direct[0].received=now+1000;
+  await page.clock.fastForward(2500);
+  await expect(dialog).toContainText('Reçu');
+  Object.assign(rig.chat.direct[0],{answered:now+2000,reply:'**Focus vérifié.**'});
+  await page.clock.fastForward(2500);
+  await expect(dialog).toContainText('Répondu');
+  await expect(dialog.locator('strong').filter({hasText:'Focus vérifié.'})).toBeVisible();
+  expect(calls.filter(c=>c['agent-message']?.message)).toHaveLength(1);
+  expect(calls.filter(c=>c.message)).toHaveLength(0);
+  await box.fill('Un brouillon');
+  await page.keyboard.press('Escape');
+  await overview(page).getByRole('button',{name:/Iris · Docs/}).click();
+  await expect(box).toHaveValue('');
+  await expect(dialog).not.toContainText('Focus vérifié.');
+  await page.keyboard.press('Escape');
+  await overview(page).getByRole('button',{name:/Iris · App/}).click();
+  await expect(box).toHaveValue('Un brouillon');
 });

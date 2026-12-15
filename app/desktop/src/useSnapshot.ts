@@ -183,6 +183,7 @@ export function useSnapshot() {
               ...board.desktop,
               dialogue: false,
               agentDialogue: false,
+              agentStream: false,
               agentSend: false,
               advice: false,
               approveAdvice: false,

@@ -59,7 +59,7 @@ use crate::paths::LABEL;
 use crate::peer::caller::{Caller, classify_caller};
 use crate::peer::native::{Native, ProcessTable, load_native};
 use crate::runtime::{PaneRuntime, RuntimeOptions};
-use crate::sources::review_watch::{ReviewWatch, read_watchers};
+use crate::sources::review_watch::{ReviewWatch, read_watchers_in_orgs};
 use crate::sources::routines::Routines;
 use crate::storage::db::{
     EventKind, JournalFilter, OwnerEvent, ProposalRecord, REVIEW_STATES, ReviewRecord, RunEnd,
@@ -385,8 +385,9 @@ pub(super) struct Core {
     homes_env: Vec<(String, String)>,
     pub(super) homes: Homes,
     bin_dir: PathBuf,
-    socket_path: PathBuf,
+    pub(super) socket_path: PathBuf,
     base_env: Vec<(String, String)>,
+    pub(super) live_turns: Rc<RefCell<HashMap<String, super::conversation::LiveProgress>>>,
 }
 
 impl Core {
@@ -502,10 +503,33 @@ pub(super) async fn inspect(
     run_one_shot(core, request, OneShotAccess::Inspection).await
 }
 
+pub(super) async fn run_configured_streaming(
+    core: Rc<Core>,
+    request: OneShotRequest,
+    on_stdout_line: Box<dyn Fn(&str)>,
+) -> CallResult<DaemonOneShotResult> {
+    run_one_shot_stream(
+        core,
+        request,
+        OneShotAccess::Configured,
+        Some(on_stdout_line),
+    )
+    .await
+}
+
 async fn run_one_shot(
     core: Rc<Core>,
     request: OneShotRequest,
     access: OneShotAccess,
+) -> CallResult<DaemonOneShotResult> {
+    run_one_shot_stream(core, request, access, None).await
+}
+
+async fn run_one_shot_stream(
+    core: Rc<Core>,
+    request: OneShotRequest,
+    access: OneShotAccess,
+    on_stdout_line: Option<Box<dyn Fn(&str)>>,
 ) -> CallResult<DaemonOneShotResult> {
     if request.prompt.len() > MAX_PROMPT_BYTES {
         return Err(CallError::range(format!(
@@ -588,6 +612,13 @@ async fn run_one_shot(
     if let Some(ask) = &request.ask {
         core.storage.set_session_ask(&id, ask)?;
     }
+    if let Some(op) = request
+        .chain
+        .as_deref()
+        .and_then(|chain| chain.strip_prefix(super::exchange::DESKTOP_CHAIN))
+    {
+        core.storage.bind_turn_session(op, &id)?;
+    }
     let entry = Rc::new(Running {
         access,
         tracker: RefCell::new(None),
@@ -642,6 +673,7 @@ async fn run_one_shot(
                 )
                 .map_err(|error| error.message().to_string())
         })),
+        on_stdout_line,
     };
     let result = match access {
         OneShotAccess::Configured | OneShotAccess::Inspection => run_harness(options).await,
@@ -1203,6 +1235,7 @@ pub async fn start_daemon(options: DaemonOptions) -> Result<Daemon, StartupError
             .environment
             .clone()
             .unwrap_or_else(|| std::env::vars().collect()),
+        live_turns: Rc::new(RefCell::new(HashMap::new())),
     });
     let native_notifier = options.native_notifier.and_then(|install| {
         match install(&options.data_dir) {
@@ -1416,11 +1449,12 @@ pub async fn start_daemon(options: DaemonOptions) -> Result<Daemon, StartupError
         let storage = Rc::clone(&storage);
         let on_fatal = Rc::clone(&on_fatal);
         let has_reviewer = reviewer.is_some();
+        let orgs = config.github.orgs.clone();
         Rc::new(move || {
             if !has_reviewer {
                 return None;
             }
-            match storage.reviews_in(REVIEW_STATES, 20) {
+            match storage.reviews_in_orgs(REVIEW_STATES, 20, &orgs) {
                 Ok(found) => Some(found),
                 Err(error) => {
                     on_fatal(&error);
@@ -1879,6 +1913,7 @@ pub async fn start_daemon(options: DaemonOptions) -> Result<Daemon, StartupError
             budget: Budget::default(),
             lock: Rc::clone(&spend_lock),
         }),
+        has_interlocutor: config.agents.iter().any(|agent| agent.name == INTERLOCUTOR),
     });
     let ladder = super::ladder::create_ladder(super::ladder::LadderDeps {
         storage: Rc::clone(&storage),
@@ -2012,6 +2047,7 @@ pub async fn start_daemon(options: DaemonOptions) -> Result<Daemon, StartupError
     };
     let pane_observe = pane_observe_of(&panes);
     let board_deps = Rc::new(BoardDeps {
+        github_orgs: config.github.orgs.clone(),
         storage: Rc::clone(&storage),
         worker: Some(BoardWorker::new(
             options.data_dir.join("fleet.sqlite"),
@@ -2070,7 +2106,10 @@ pub async fn start_daemon(options: DaemonOptions) -> Result<Daemon, StartupError
         let threads = Rc::clone(&threads);
         let log = Rc::clone(&log);
         Rc::new(move || {
-            core.storage.set_paused(true)?;
+            // Atomically set paused and revoke active desktop turns before returning so a
+            // rapid pause -> resume can never re-authorize an interrupted Desktop Chief process.
+            core.storage.pause_and_revoke_turns()?;
+            core.live_turns.borrow_mut().clear();
             for (_, entry) in core.running.borrow().iter() {
                 if entry.reason.get().is_none() {
                     entry.reason.set(Some("paused"));
@@ -2120,6 +2159,7 @@ pub async fn start_daemon(options: DaemonOptions) -> Result<Daemon, StartupError
         threads.clone(),
         asks.clone(),
         config.binaries.gh.clone(),
+        config.github.orgs.clone(),
     ));
     let mut methods = super::methods::socket_methods(super::methods::MethodDeps {
         linear_slot: Rc::clone(&linear_slot),
@@ -2184,9 +2224,7 @@ pub async fn start_daemon(options: DaemonOptions) -> Result<Daemon, StartupError
         Some(health.clone()),
         CALLER_SCAN_TOTAL,
     ));
-    socket_options
-        .skip_caller_scan
-        .extend(["hello".to_string(), "queue".to_string()]);
+    socket_options.skip_caller_scan.insert("hello".into());
     socket_options.acts_as_owner = {
         let storage = Rc::clone(&storage);
         let on_fatal = Rc::clone(&on_fatal);
@@ -2204,6 +2242,19 @@ pub async fn start_daemon(options: DaemonOptions) -> Result<Daemon, StartupError
             }
         })
     };
+    socket_options.desktop_gate = Some({
+        let storage = Rc::clone(&storage);
+        let on_fatal = Rc::clone(&on_fatal);
+        Rc::new(move |id: &str, method: &str| {
+            match super::exchange::desktop_method_refusal(&storage, id, method) {
+                Ok(refusal) => refusal,
+                Err(error) => {
+                    on_fatal(&error);
+                    Some(format!("{method} refused: storage error"))
+                }
+            }
+        })
+    });
     socket_options.health = Some(health.clone());
     socket_options.log = Rc::clone(&log);
     socket_options.stopping = {
@@ -2707,12 +2758,17 @@ pub async fn start_daemon(options: DaemonOptions) -> Result<Daemon, StartupError
     };
     let slack_control = |run: &Rc<dyn Fn() -> CallResult<Value>>, said: &'static str| {
         let run = Rc::clone(run);
+        let on_fatal = Rc::clone(&on_fatal);
         let control: super::slack::ControlFn = Rc::new(move || {
             let run = Rc::clone(&run);
+            let on_fatal = Rc::clone(&on_fatal);
             Box::pin(async move {
-                run()
-                    .map(|_| said.to_string())
-                    .map_err(|error| error.message().to_string())
+                run().map(|_| said.to_string()).map_err(|error| {
+                    if let CallError::Storage(storage_error) = &error {
+                        on_fatal(storage_error);
+                    }
+                    error.message().to_string()
+                })
             })
         });
         control
@@ -3189,15 +3245,19 @@ pub async fn start_daemon(options: DaemonOptions) -> Result<Daemon, StartupError
         }))
     });
     let watcher_dir = config.sources.review_watch.clone();
+    let watch_orgs = config.github.orgs.clone();
     let review_watch_timer = watcher_dir.is_some().then(|| {
         let storage = Rc::clone(&storage);
         let log = Rc::clone(&log);
         tokio::task::spawn_local(named_loop("review_watch", async move {
             loop {
                 let dir = watcher_dir.clone();
+                let orgs = watch_orgs.clone();
                 let at = now_ms();
-                let observed =
-                    tokio::task::spawn_blocking(move || read_watchers(dir.as_deref(), at)).await;
+                let observed = tokio::task::spawn_blocking(move || {
+                    read_watchers_in_orgs(dir.as_deref(), at, &orgs)
+                })
+                .await;
                 match observed {
                     Ok(observed) => {
                         if observed.as_ref().is_some_and(ReviewWatch::is_readable) {
@@ -3511,6 +3571,7 @@ mod tests {
             name: INTERLOCUTOR.into(),
             role: "chief".into(),
             harness: hosted.clone(),
+            harness_profile: None,
             pane_profile: Some("chief-inkling".into()),
             project: None,
             triggers: Vec::new(),
@@ -3950,6 +4011,7 @@ mod tests {
                     profile_dir: dir.path().into(),
                     settings_hash: None,
                     agent: Some(AgentSpec {
+                        harness_profile: None,
                         pane_profile: None,
                         specialist: None,
                         name: INTERLOCUTOR.to_string(),

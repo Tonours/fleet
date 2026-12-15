@@ -1,6 +1,17 @@
 //! Proposals, effects and memory.
 use super::*;
 
+/// One proposal of the owner queue. `facts` is private text to digest, never to show.
+pub(crate) struct OwnerRow {
+    pub id: String,
+    pub agent: String,
+    pub project: Option<String>,
+    pub unknown: bool,
+    pub created_at: String,
+    pub expires_at: String,
+    pub facts: String,
+}
+
 impl Storage {
     /// `recordProposal`: the record and whether this call created it.
     pub fn record_proposal(
@@ -59,6 +70,34 @@ impl Storage {
                 params![at],
             )?;
             Ok(())
+        })
+    }
+
+    /// Every unknown effect and live pending proposal the owner decides, in
+    /// `owner_queue` order. Nothing is expired or cut here.
+    pub(crate) fn owner_rows(&self, now: &str) -> Result<Vec<OwnerRow>, StorageError> {
+        self.with("read the owner rows", |conn| {
+            query_all(
+                conn,
+                "SELECT id,agent,project,status='unknown' AS unknown,created_at,expires_at,
+                    json_array(digest,tool,summary,status,created_at,expires_at,decider_at,
+                        decided_at,attempts,external_ref,failure) AS facts
+                 FROM proposals WHERE decider_at IS NOT NULL
+                    AND (status='unknown' OR (status='pending' AND expires_at>?))
+                 ORDER BY status='pending',expires_at,created_at,rowid",
+                [now],
+                |row| {
+                    Ok(OwnerRow {
+                        id: row.get("id")?,
+                        agent: row.get("agent")?,
+                        project: row.get("project")?,
+                        unknown: row.get("unknown")?,
+                        created_at: row.get("created_at")?,
+                        expires_at: row.get("expires_at")?,
+                        facts: row.get("facts")?,
+                    })
+                },
+            )
         })
     }
 

@@ -148,12 +148,12 @@ struct History {
     limit: Option<i64>,
 }
 
-fn history(storage: &Storage, h: &History) -> CallResult<Value> {
+fn history(storage: &Storage, h: &History, orgs: &[String]) -> CallResult<Value> {
     let limit = size(h.limit)?;
     let epoch = storage.journal_epoch()?;
     let reset = h.before.as_ref().is_some_and(|key| key.epoch != epoch);
     let (total, mut items) =
-        storage.review_history(h.before.as_ref().filter(|_| !reset), limit + 1)?;
+        storage.review_history(h.before.as_ref().filter(|_| !reset), orgs, limit + 1)?;
     let next = if items.len() > limit as usize {
         items.pop();
         items
@@ -166,11 +166,20 @@ fn history(storage: &Storage, h: &History) -> CallResult<Value> {
 }
 
 pub fn reviews(storage: &Storage, params: Option<&Value>) -> CallResult<Value> {
+    reviews_in_orgs(storage, params, &[])
+}
+
+pub fn reviews_in_orgs(
+    storage: &Storage,
+    params: Option<&Value>,
+    orgs: &[String],
+) -> CallResult<Value> {
     let h: History = parse(params)?;
-    storage.read_snapshot(|| history(storage, &h))
+    storage.read_snapshot(|| history(storage, &h, orgs))
 }
 
 pub(super) struct BoardData {
+    pub github_orgs: Vec<String>,
     pub decisions: Value,
     pub records: Vec<crate::storage::db::ThreadRecord>,
     pub relations: crate::storage::db::board_rows::ThreadLinks,
@@ -209,6 +218,7 @@ pub(super) fn attach_projection(
     w: &Window,
     projection: Projection,
     BoardData {
+        github_orgs,
         decisions,
         records,
         relations,
@@ -277,7 +287,7 @@ pub(super) fn attach_projection(
             }
         }
         missions.push(json!({"root":root,"id":topic["workId"],"name":topic["name"],"fact":topic["fact"],
-            "members":members,"success":family_success,"decisions":topic["decisions"].as_array().into_iter().flatten().map(|d|&d["id"]).collect::<Vec<_>>()}));
+            "ticket":topic["ticket"],"members":members,"success":family_success,"decisions":topic["decisions"].as_array().into_iter().flatten().map(|d|&d["id"]).collect::<Vec<_>>()}));
     }
     let links = feed["links"].take();
     if let Some(events) = feed["events"].as_array_mut() {
@@ -297,7 +307,7 @@ pub(super) fn attach_projection(
         + raw["needsYou"]["questions"]["more"]
             .as_u64()
             .unwrap_or_default();
-    raw["desktop"] = json!({"version":1,"missionActivity":true,"feed":feed,"history":history(storage,&History::default())?,
+    raw["desktop"] = json!({"version":1,"missionActivity":true,"feed":feed,"githubOrgs":github_orgs,"history":history(storage,&History::default(),&github_orgs)?,
         "missions":missions,"agents":shared["agents"],"others":others,
         "moreLive":shared["moreLive"],"moreWork":shared["moreWork"],"hidden":hidden,
         "watch":shared["reviewDetails"]["watched"],"watchError":shared["reviewDetails"]["error"].is_string(),
@@ -308,7 +318,7 @@ pub(super) fn attach_projection(
             "desktop", "at", "paused", "sources", "needsYou", "threads", "prs", "daemon",
         ],
     );
-    retain_fields(&mut raw["daemon"], &["pid"]);
+    retain_fields(&mut raw["daemon"], &["pid", "startedAt"]);
     retain_fields(
         &mut raw["needsYou"],
         &["questions", "unknown", "blocked", "trust", "proposals"],
@@ -430,15 +440,18 @@ fn desktop_keeps_mission_links_and_pid_without_cli_details() {
     let rows = db.board_rows(&[&thread]).unwrap();
     let (topics, decisions) = super::decisions::question_views(&db, Some(20), 100).unwrap();
     let page = json!({"items":[],"more":0});
-    let board = json!({"at":"2026-01-02T00:00:00Z","timezone":"UTC","paused":false,"daemon":{"pid":42,"rssBytes":0},
+    let mut board = json!({"at":"2026-01-02T00:00:00Z","timezone":"UTC","paused":false,"daemon":{"pid":42,"rssBytes":0},
       "needsYou":{"questions":topics,"unknown":page,"blocked":page,"proposals":page,"trust":page,"kept":page},
       "panes":[],"agents":[],"sources":[],"threads":{"items":[super::asks::thread_fields(&thread,false,None,None)],"more":0},
       "scheduledTasks":[],"decided":[],"oneShots":page,"brief":null});
+    let ticket = json!({"identifier":"PRD-19","title":"Read permissions","url":"https://linear.app/acme/issue/PRD-19"});
+    board["threads"]["items"][0]["ticket"] = ticket.clone();
     let result = attach(
         &db,
         board,
         Some(&Window::default()),
         BoardData {
+            github_orgs: vec!["Acme".into()],
             decisions,
             records: vec![thread.clone()],
             relations: rows.links,
@@ -455,6 +468,8 @@ fn desktop_keeps_mission_links_and_pid_without_cli_details() {
     assert_eq!(q["priorityReason"], "blocked");
     assert_eq!(q["asker"], "api/work");
     let mission = &result["desktop"]["missions"][0];
+    assert_eq!(result["desktop"]["githubOrgs"], json!(["Acme"]));
+    assert_eq!(mission["ticket"], ticket);
     assert_eq!(mission["decisions"], json!(["q"]));
     assert_eq!(mission["success"]["label"], "Tests");
     assert_eq!(mission["members"][0]["work"]["phase"], "tests");

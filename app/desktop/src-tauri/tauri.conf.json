@@ -6,15 +6,16 @@
     "windows": [
       {
         "title": "Fleet",
-        "width": 900,
-        "height": 720,
+        "width": 1280,
+        "height": 820,
         "minWidth": 350,
         "minHeight": 420,
-        "zoomHotkeysEnabled": true
+        "zoomHotkeysEnabled": true,
+        "dragDropEnabled": false
       }
     ],
     "security": {
-      "csp": "default-src 'self'; connect-src ipc: http://ipc.localhost; img-src 'self' data:; style-src 'self' 'unsafe-inline'",
+      "csp": "default-src 'self'; connect-src ipc: http://ipc.localhost; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'",
       "capabilities": [
         { "identifier": "main", "windows": ["main"], "permissions": ["core:webview:allow-set-webview-zoom"] }
       ]
@@ -23,7 +24,7 @@
   "bundle": {
     "publisher": "Tonours",
     "shortDescription": "Desktop client for Fleet",
-    "icon": ["icons/icon.png"],
+    "icon": ["icons/icon.icns", "icons/icon.png"],
     "macOS": { "minimumSystemVersion": "13.3" }
   }
 }

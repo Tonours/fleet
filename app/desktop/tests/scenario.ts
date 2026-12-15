@@ -1,7 +1,96 @@
+import { createHash } from 'node:crypto';
 import { personalPage } from './personal.ts';
+import { accessPeer } from './access.ts';
+import { blockagePeer } from './blockages.ts';
+import { queuePeer } from './queue.ts';
 import fixture from './board.json' with { type: 'json' };
-import type { Attempt, Entry, FeedPage, Reading } from '../src/desktop';
+import type { Attempt, Entry, FeedPage, MessageCapability, Reading } from '../src/desktop';
+import type { ProfileOption } from '../src/dialogue';
 import type { Question } from '../src/board';
+
+export function syntheticFingerprint(seed: string): string {
+  return 'v1:' + createHash('sha256').update(seed).digest('hex');
+}
+
+export const syntheticDefaultIdentity = {
+  id: '@default',
+  provider: 'claude',
+  model: 'claude-sonnet-5-5',
+  fingerprint: syntheticFingerprint('synthetic:@default:claude:claude-sonnet-5-5'),
+};
+
+export const unverifiedMessageCapability: MessageCapability = {
+  version: 2,
+  available: false,
+  reason: 'isolationUnverified',
+  profileIdentity: syntheticDefaultIdentity,
+};
+
+/** Explicit opt-in capability for synthetic positive-sending fixtures only. */
+export const syntheticEligibleCapability: MessageCapability = {
+  version: 2,
+  available: true,
+  profileIdentity: syntheticDefaultIdentity,
+};
+
+export function syntheticProfileOption({
+  id,
+  provider,
+  model,
+  effort,
+  default: isDefault = false,
+  available = false,
+  reason,
+  effectiveProvider,
+  fingerprintSeed,
+  omitIdentity = false,
+}: {
+  id: string;
+  provider: string;
+  model: string;
+  effort?: string | null;
+  default?: boolean;
+  available?: boolean;
+  reason?: string | null;
+  effectiveProvider?: string;
+  fingerprintSeed?: string;
+  omitIdentity?: boolean;
+}): ProfileOption {
+  const resolvedProvider =
+    effectiveProvider ??
+    (provider === 'pi'
+      ? model.includes('/')
+        ? `pi/${model.slice(0, model.indexOf('/'))}`
+        : undefined
+      : provider);
+  const identity =
+    !omitIdentity && model.trim() && resolvedProvider
+      ? {
+          id,
+          provider: resolvedProvider,
+          model,
+          fingerprint: syntheticFingerprint(
+            fingerprintSeed ?? `synthetic:${id}:${resolvedProvider}:${model}:${effort ?? ''}:${available}`,
+          ),
+        }
+      : undefined;
+  const messageCapability: MessageCapability = available
+    ? { version: 2, available: true, ...(identity ? { profileIdentity: identity } : {}) }
+    : {
+        version: 2,
+        available: false,
+        reason: reason ?? 'isolationUnverified',
+        ...(identity ? { profileIdentity: identity } : {}),
+      };
+  return {
+    id,
+    provider,
+    model,
+    ...(effort != null ? { effort } : {}),
+    default: isDefault,
+    messageCapability,
+  };
+}
 
 export type Query = {
   before?: number | null;
@@ -167,15 +256,16 @@ export function scenario(now = Date.parse(fixture.at)) {
       number: 42 + i,
       title: ['Affiner les droits', 'Navigation mobile', 'Liste des tickets'][i],
       fact: 'Retour de review',
-      head: 'dddddd4',
+      head: '1eea25e893388db5b4cb999009c2860dbabca7f9',
       updatedAt: age === null ? null : date(age),
       forYou: true,
     }));
     return {
-      ...fixture,
+      // A test may reshape its board in place; the next one must not inherit it.
+      ...structuredClone(fixture),
       at: date(0),
       sources: [{ name: 'GitHub', readAt: date(2), stale: false }],
-      needsYou: { ...fixture.needsYou, questions: { items: q.slice(state.done), more: 0 } },
+      needsYou: { ...structuredClone(fixture.needsYou), questions: { items: q.slice(state.done), more: 0 } },
       threads: {
         items: members.map((m, i) => ({
           ...m,
@@ -194,6 +284,8 @@ export function scenario(now = Date.parse(fixture.at)) {
       },
       desktop: {
         version: 1,
+        chiefActions: false,
+        messageCapability: unverifiedMessageCapability,
         feed: page(query),
         history: {
           version: 1,
@@ -230,26 +322,109 @@ export function scenario(now = Date.parse(fixture.at)) {
   return { state, page, snapshot, reviews };
 }
 
-import type { AgentMessage, API, Turn, Watch as Commitment } from '../src/dialogue';
+import type { AgentMessage, API, ReturnCategory, ReturnFact, ReturnGroup, Turn, Watch as Commitment } from '../src/dialogue';
+
+const subjects = [
+  { key: '5a1c0e9b7d42', kind: 'thread', label: 'portail-ci' },
+  { key: 'c3d4e5f60718', kind: 'thread', label: 'Fil c3d4e5' },
+  { key: '0f0e0d0c0b0a', kind: 'mission', label: 'Mission 0f0e0d' },
+] as const;
+const cycle: ReturnCategory[] = ['relaunch', 'update', 'decision', 'failure', 'progress', 'resolved'];
+
+/** Every fifth journal row is a recap fact. The rest is bookkeeping the recap skips. */
+function returnFacts(from: number, to: number, now: number) {
+  const facts: (ReturnFact & { subject: number })[] = [];
+  for (let seq = from + 1; seq <= to; seq++)
+    if (seq % 5 === 0)
+      facts.push({
+        seq,
+        at: new Date(now - (1200 - seq) * 60_000).toISOString(),
+        category: cycle[(seq / 5) % cycle.length],
+        subject: (seq / 5) % subjects.length,
+      });
+  return facts;
+}
+
+function returnGroups(facts: (ReturnFact & { subject: number })[]): ReturnGroup[] {
+  const groups: ReturnGroup[] = [];
+  for (const { subject, ...fact } of facts) {
+    const group = groups.find((g) => g.key === subjects[subject].key);
+    if (group) group.facts.push(fact);
+    else groups.push({ ...subjects[subject], actor: null, check: null, facts: [fact] });
+  }
+  return groups;
+}
+
+function returnSummary(facts: ReturnFact[], page = false) {
+  const relaunch = facts.filter((f) => f.category === 'relaunch').length;
+  const decision = facts.filter((f) => f.category === 'decision').length;
+  const fleet = facts.filter((f) => f.category === 'resolved').length;
+  const failures = page ? facts.filter((f) => f.category === 'failure').length : 0;
+  const rest = facts.length - relaunch - failures;
+  const news = facts.length - relaunch - decision - fleet;
+  const parts = [
+    failures && `${failures} ${failures === 1 ? 'échec enregistré' : 'échecs enregistrés'}`,
+    relaunch && `${relaunch} ${relaunch === 1 ? 'relance acceptée' : 'relances acceptées'}, résultat non vérifié`,
+    failures && rest && `${rest} ${rest === 1 ? 'autre fait' : 'autres faits'}`,
+    !failures && fleet && `${fleet} ${fleet === 1 ? 'action de Fleet enregistrée' : 'actions de Fleet enregistrées'}`,
+    !failures && decision && `${decision} ${decision === 1 ? 'changement' : 'changements'} sur les décisions`,
+    !failures && news && `${news} ${news === 1 ? 'nouvelle' : 'nouvelles'} de mission`,
+  ].filter(Boolean);
+  return parts.length ? `Depuis ta dernière lecture, ${parts.join(' · ')}.` : null;
+}
 
 type PrivateRequest = { [K in keyof API]?: API[K][0] };
 
 // Shared by the browser and the native test peer. Nothing leaves this process.
-export function dialogue(now = Date.now()) {
+export function dialogue(now = Date.now(), { eligible = false }: { eligible?: boolean } = {}) {
   const decisions = decisionPeer();
   const planning = missionPeer();
   const proofs = proofPeer();
+  const queue = queuePeer(now);
+  const access = accessPeer(now, queue);
+  const blockages = blockagePeer(now, queue);
   const turns: Turn[] = [];
   const direct: AgentMessage[] = [];
+  const stream: (import('../src/dialogue').AgentLine & {thread:string})[]=[];
   const activity: (import('../src/dialogue').AgentEvent & {thread:string})[]=[];
   const advice = new Map<string, API['advice'][1]>();
   const archive: API['read'][1]['archive'] = [];
   const reads = new Map<string, number>([['feed', 1153]]);
   const watches: Commitment[] = [];
-  const state = { quiet: false, failAck: false, drop: false, dispatches: 0, refuse: false, available: true };
+  const defaultCapability = (eligible
+    ? syntheticEligibleCapability
+    : unverifiedMessageCapability) as MessageCapability | undefined;
+  const state = {
+    quiet: false,
+    failAck: false,
+    drop: false,
+    dispatches: 0,
+    refuse: false,
+    /** A daemon with return pages. False plays an older daemon that refuses `through`. */
+    paged: true,
+    /** Apply the next mark, then lose its acknowledgement. */
+    loseAck: false,
+    available: eligible,
+    messageCapability: defaultCapability,
+    profiles: [
+      {
+        id: syntheticDefaultIdentity.id,
+        provider: 'claude',
+        model: syntheticDefaultIdentity.model,
+        default: true,
+        messageCapability: defaultCapability,
+      },
+    ] as ProfileOption[] | undefined,
+  };
   const index = new Map<string, string>();
   function handle(q: PrivateRequest) {
     if (state.refuse) return 'refused';
+    if (q['agent-stream']) {
+      const { target, before } = q['agent-stream'];
+      const rows = stream.filter(row => row.thread === target.thread);
+      const end = before ? rows.findIndex(row => row.id === before) : rows.length;
+      return {version:1, lines:rows.slice(Math.max(0,end-60),end),more:end>60,matched:true,partial:false};
+    }
     if (q['agent-history']) {
       const { target, before, eventBefore } = q['agent-history'];
       if (!target) {
@@ -276,19 +451,60 @@ export function dialogue(now = Date.now()) {
     if (q.proof || q['proof-file']) return proofs.handle(q);
     if (q.ticket || q.plan) return planning.handle(q.ticket ?? q.plan!);
     if (q.decision || q.answer) return decisions.handle(q);
+    if (q.attention) return queue.handle(q.attention);
+    if (q.access) return access.handle(q.access);
+    if (q.blockages) return blockages.handle(q.blockages);
     if (q.read) {
-      const { cursor, mark, space } = q.read;
+      const { cursor, mark, space, through } = q.read;
       const from = reads.get(space) ?? 0;
-      const count = cursor.seq - from;
-      const summary =
-        space === 'feed' && count > 0
-          ? `Depuis ta dernière lecture, ${count} ${count === 1 ? 'nouvelle' : 'nouvelles'} de mission.`
-          : null;
-      if (mark && count > 0) {
-        reads.set(space, cursor.seq);
-        if (summary) archive.unshift({ text: summary, at: now });
+      if (!state.paged) {
+        if (through) return 'invalid';
+        const count = cursor.seq - from;
+        const summary =
+          space === 'feed' && count > 0
+            ? `Depuis ta dernière lecture, ${count} ${count === 1 ? 'nouvelle' : 'nouvelles'} de mission.`
+            : null;
+        if (mark && count > 0) {
+          if (from !== q.read.from) return 'invalid';
+          reads.set(space, cursor.seq);
+          if (summary) archive.unshift({ text: summary, at: now });
+        }
+        return { version: 1, from, summary, archive };
       }
-      return { version: 1, from, summary, archive };
+      const all = returnFacts(from, cursor.seq, now);
+      const shown = all.slice(0, 20);
+      const more = all.length > 20;
+      const end = more
+        ? { epoch: cursor.epoch, seq: shown.at(-1)!.seq, witness: 'demo' + shown.at(-1)!.seq }
+        : cursor;
+      const summary = space === 'feed' ? returnSummary(all) : null;
+      const page =
+        space === 'feed'
+          ? {
+              version: 1 as const,
+              from,
+              through: end,
+              hasMore: more,
+              gap: false,
+              summary: returnSummary(shown, true),
+              shown: shown.length,
+              total: all.length,
+              groups: returnGroups(shown),
+            }
+          : undefined;
+      if (through && JSON.stringify(through) !== JSON.stringify(end)) return 'invalid';
+      const point = through ?? cursor;
+      if (mark && point.seq !== from) {
+        if (from !== q.read.from) return 'invalid';
+        reads.set(space, point.seq);
+        const text = through ? page?.summary : summary;
+        if (text) archive.unshift({ text, at: now });
+        if (state.loseAck) {
+          state.loseAck = false;
+          return 'timeout';
+        }
+      }
+      return { version: 1, from, summary, archive, ...(page ? { page } : {}) };
     }
     if (q.conversation) {
       const { conversation, open, before } = q.conversation;
@@ -304,6 +520,8 @@ export function dialogue(now = Date.now()) {
         root,
         parent: null,
         available: state.available,
+        ...(state.messageCapability !== undefined ? { messageCapability: state.messageCapability } : {}),
+        ...(state.profiles !== undefined ? { profiles: state.profiles } : {}),
         turns: history.slice(-20),
         more: history.length > 20,
         moreIndex: false,
@@ -361,7 +579,33 @@ export function dialogue(now = Date.now()) {
     const op = q.operation ?? q.message;
     if (!op) throw new Error('Unsupported request');
     let turn = turns.find((t) => t.operation === op.operation);
+    if (q.message && turn) {
+      const bound = turn.profileIdentity;
+      const matchesBound =
+        bound == null ||
+        (bound.id === q.message.profile && bound.fingerprint === q.message.fingerprint);
+      if (
+        turn.conversation !== q.message.conversation ||
+        turn.previous !== q.message.previous ||
+        turn.message !== q.message.message ||
+        !matchesBound
+      ) {
+        return 'rejected';
+      }
+    }
     if (q.message && !turn) {
+      let resolvedIdentity: Turn['profileIdentity'] = null;
+      if (q.message.profile !== undefined || q.message.fingerprint !== undefined) {
+        const candidates = [
+          ...(state.profiles ?? []).map((p) => p.messageCapability?.profileIdentity),
+          state.messageCapability?.profileIdentity,
+        ];
+        const matched = candidates.find(
+          (id) => id && id.id === q.message!.profile && id.fingerprint === q.message!.fingerprint,
+        );
+        if (!matched) return 'rejected';
+        resolvedIdentity = matched;
+      }
       state.dispatches++;
       if (state.drop) return 'timeout';
       const reply =
@@ -378,13 +622,14 @@ export function dialogue(now = Date.now()) {
         state: 'answered',
         finished: now,
         reply,
+        profileIdentity: resolvedIdentity,
       };
       turns.push(turn);
       if (state.failAck) return 'timeout';
     }
     return { version: 1, turn: turn ?? null };
   }
-  return { handle, decisions, planning, proofs, state, turns, reads, archive, watches, direct, activity };
+  return { handle, decisions, planning, proofs, queue, access, blockages, state, turns, reads, archive, watches, direct, activity, stream };
 }
 
 import type { Detail, Receipt, Prompt } from '../src/decisions';

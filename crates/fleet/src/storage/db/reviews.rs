@@ -30,13 +30,31 @@ impl Storage {
         states: &[ReviewState],
         limit: i64,
     ) -> Result<Vec<ReviewRecord>, StorageError> {
+        self.reviews_in_orgs(states, limit, &[])
+    }
+
+    pub(crate) fn reviews_in_orgs(
+        &self,
+        states: &[ReviewState],
+        limit: i64,
+        orgs: &[String],
+    ) -> Result<Vec<ReviewRecord>, StorageError> {
         self.with("read reviews", |conn| {
+            let owners = serde_json::json!(orgs).to_string();
+            let filter = if orgs.is_empty() {
+                ""
+            } else {
+                "AND substr(repo,1,instr(repo,'/')-1) COLLATE NOCASE IN (SELECT value FROM json_each(?))"
+            };
             let marks = vec!["?"; states.len()].join(", ");
             let sql = format!(
-                "{REVIEW_SELECT} WHERE state IN ({marks}) ORDER BY seen_at DESC, rowid DESC LIMIT ?"
+                "{REVIEW_SELECT} WHERE state IN ({marks}) {filter} ORDER BY seen_at DESC, rowid DESC LIMIT ?"
             );
             let mut values: Vec<&dyn ToSql> =
                 states.iter().map(|state| state as &dyn ToSql).collect();
+            if !orgs.is_empty() {
+                values.push(&owners);
+            }
             values.push(&limit);
             query_all(conn, &sql, values.as_slice(), review_row)
         })

@@ -279,6 +279,18 @@ impl Storage {
         })
     }
 
+    /// Every project with a live Claude thread, kept ones included, sorted.
+    pub fn live_claude_projects(&self) -> Result<Vec<String>, StorageError> {
+        self.with("read live Claude projects", |conn| {
+            query_all(
+                conn,
+                "SELECT DISTINCT project FROM threads WHERE (state <> 'resolved' OR kept IS NOT NULL) AND harness = 'claude' ORDER BY project",
+                [],
+                |row| row.get(0),
+            )
+        })
+    }
+
     pub fn live_threads(
         &self,
         project: Option<&str>,
@@ -458,6 +470,33 @@ impl Storage {
             query_all(
                 conn,
                 "SELECT * FROM threads WHERE state = 'resolved' AND kept IS NOT NULL AND decider_at IS NULL ORDER BY resolved_at, rowid",
+                [],
+                thread_row,
+            )
+        })
+    }
+
+    /// Unresolved `failed` threads that have no open question and no handled
+    /// `decider_incidents` row for their current `(id, updated_at)` failure
+    /// generation. Never reads or mutates `threads.decider_at`.
+    pub fn failed_threads_for_decider(&self) -> Result<Vec<ThreadRecord>, StorageError> {
+        self.with("read failed threads for decider", |conn| {
+            query_all(
+                conn,
+                "SELECT t.* FROM threads t
+                 WHERE t.state = 'failed'
+                   AND NOT EXISTS (
+                       SELECT 1 FROM questions q
+                       WHERE q.from_thread = t.id AND q.status = 'open'
+                   )
+                   AND NOT EXISTS (
+                       SELECT 1 FROM decider_incidents d
+                       WHERE d.kind = 'failed-thread'
+                         AND d.item_key = t.id
+                         AND d.generation = t.updated_at
+                         AND d.handled_at IS NOT NULL
+                   )
+                 ORDER BY t.updated_at, t.rowid",
                 [],
                 thread_row,
             )

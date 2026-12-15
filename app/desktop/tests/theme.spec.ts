@@ -92,14 +92,13 @@ test(
   { tag: '@flow' },
   async ({ page }) => {
     await open(page, undefined, true);
-    await page.keyboard.press('2');
-    await expect(page.getByPlaceholder('Écrire à Fleet…')).toBeEditable();
+    await expect(page.getByPlaceholder('Parler au Chief of Staff…')).toBeEditable();
     const source = page.getByLabel('Source Fleet');
     expect(await faint(page, 'texts')).toEqual([]);
     expect(await faint(page)).toEqual([]);
     // The opacity counts, not only the colour.
     await page.addStyleTag({ content: 'textarea::placeholder {opacity: 0.6 !important}' });
-    expect(await faint(page, 'texts')).toEqual([expect.stringContaining('Écrire à Fleet…')]);
+    expect(await faint(page, 'texts')).toEqual([expect.stringContaining('Parler au Chief of Staff…')]);
     await source.evaluate((el) => (el.style.borderColor = 'var(--border)'));
     expect(await faint(page)).toEqual([expect.stringContaining('Source Fleet')]);
   },

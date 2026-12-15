@@ -135,14 +135,40 @@ impl Storage {
         })
     }
 
+    /// The active group of each question. Images stay in SQLite: the caller
+    /// gets the member ids, their digests and the registration digest.
     pub(crate) fn memberships(
         &self,
         ids: &[&str],
-    ) -> Result<BTreeMap<String, Decision>, StorageError> {
-        self.with("read decision memberships",|c| Ok(query_all(c,
-            "SELECT g.*,m.question FROM decision_members m JOIN decision_groups g ON g.id=m.decision
-             WHERE m.rowid IN (SELECT (SELECT rowid FROM decision_members WHERE question=k.value ORDER BY rowid DESC LIMIT 1) FROM json_each(?) k)",
-            [json_text(ids)?],|r|Ok((r.get("question")?,decisions::group(r)?)))?.into_iter().collect()))
+    ) -> Result<BTreeMap<String, Grouping>, StorageError> {
+        self.with("read decision memberships", |c| {
+            Ok(query_all(
+                c,
+                "SELECT m.question,g.id,g.root,g.digest,json_extract(g.definition,'$.title') AS title,
+                    (SELECT json_group_array(json_array(
+                        json_extract(g.definition,'$.members['||e.key||'].id'),
+                        json_extract(g.definition,'$.members['||e.key||'].seen')))
+                     FROM json_each(g.definition,'$.members') e) AS members
+                 FROM decision_members m JOIN decision_groups g ON g.id=m.decision
+                 WHERE g.active=1 AND m.rowid IN (SELECT (SELECT rowid FROM decision_members
+                    WHERE question=k.value ORDER BY rowid DESC LIMIT 1) FROM json_each(?) k)",
+                [json_text(ids)?],
+                |r| {
+                    Ok((
+                        r.get("question")?,
+                        Grouping {
+                            id: r.get("id")?,
+                            root: r.get("root")?,
+                            digest: r.get("digest")?,
+                            title: r.get("title")?,
+                            members: json_column(r, "members")?,
+                        },
+                    ))
+                },
+            )?
+            .into_iter()
+            .collect())
+        })
     }
 
     pub(crate) fn open_questions_by_thread(
@@ -170,6 +196,17 @@ impl Storage {
         self.with("count recent one-shots", |c| Ok(query_value(c,
             "SELECT count(*) FROM sessions WHERE kind='one-shot' AND (ended_at IS NULL OR ended_at>?)",[since])?.unwrap_or_default()))
     }
+}
+
+/// An active group without its images.
+pub(crate) struct Grouping {
+    pub id: String,
+    pub root: String,
+    /// Digest of the immutable registration, images included.
+    pub digest: String,
+    pub title: String,
+    /// Id and registered `seen` digest, in the order of the registration.
+    pub members: Vec<(String, String)>,
 }
 
 pub(crate) struct QuestionInfo {

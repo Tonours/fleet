@@ -430,6 +430,7 @@ os.execv('/usr/bin/git',['/usr/bin/git']+args)
                 context_limit: None,
             };
             let agent = AgentSpec {
+                harness_profile: None,
                 pane_profile: None,
                 specialist: None,
                 name: "chief-of-staff".into(),

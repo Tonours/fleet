@@ -1,0 +1,275 @@
+import { expect, test, type Page } from '@playwright/test';
+import { referenceIndex, textReferences } from '../src/references';
+import { open, seedMessages } from './rig';
+import { personal, personalPage } from './personal';
+
+type LinkWindow = Window & {
+  __TAURI_INTERNALS__: { invoke(name: string, args: Record<string, unknown>): Promise<unknown> };
+  opened: string[];
+};
+
+async function observeLinks(page: Page) {
+  await page.evaluate(() => {
+    const host = window as unknown as LinkWindow;
+    const native = host.__TAURI_INTERNALS__;
+    const invoke = native.invoke;
+    host.opened = [];
+    native.invoke = (name, args) => name === 'open_web_link'
+      ? Promise.resolve(host.opened.push(String(args.url)))
+      : invoke(name, args);
+  });
+}
+const opened = (page: Page) => page.evaluate(() => (window as unknown as LinkWindow).opened);
+
+test('Fleet resolves lists in their repository, previews current facts and never fetches a preview', { tag: '@flow' }, async ({ page }) => {
+  const requests: string[] = [];
+  page.on('request', r => { if (!r.url().startsWith('https://fleet.test/') && !r.url().startsWith('data:')) requests.push(r.url()); });
+  let title = 'Affiner les droits';
+  const rig = await open(page, b => {
+    b.needsYou.questions.items = [];
+    b.prs!.groups![0].items[0].title = title;
+  }, true, true);
+  await observeLinks(page);
+  seedMessages(rig.chat, 1);
+  rig.chat.turns[0].message = 'Regarde atelier/docs#42 et PRD-19';
+  rig.chat.turns[0].reply = [
+    'Indécis #42, puis `#42`.',
+    '**atelier/portail (29)** : voir #42, #95.',
+    '- Suite : #94, #43',
+    '**atelier/docs**',
+    '- Vérifier #42.',
+    '[Ma PR](https://github.com/atelier/portail/pull/42#discussion_r42)',
+    'https://linear.app/atelier/issue/ENG-12/revoir-le-menu',
+    '[guide](https://example.org/help) [non](javascript:alert(1)) ![image](https://example.org/a)',
+    '~~~\nPRD-19 #95\n~~~',
+  ].join('\n\n');
+  await rig.refresh();
+  const turn = page.locator('[data-part=message]');
+  const refs = turn.getByRole('link');
+  await expect(refs).toHaveCount(10);
+  await expect(turn.locator('img,a,iframe,script')).toHaveCount(0);
+  await expect(turn.getByRole('link', { name: /Revoir le menu/i })).toBeVisible();
+  const first = turn.getByRole('link', { name: '#42', exact: true }).first();
+  await turn.getByRole('link', {name: 'PRD-19', exact: true}).focus();
+  await page.keyboard.press('Tab');
+  await expect(first).toBeFocused();
+  await expect(page.getByRole('tooltip')).toContainText(title);
+  title = 'Droits mis à jour';
+  await page.keyboard.press('Escape');
+  await expect(page.locator('[role=tooltip]')).toHaveCount(0);
+  await rig.refresh();
+  await first.hover();
+  await expect(page.getByRole('tooltip')).toContainText(title);
+  expect(await opened(page)).toEqual([]);
+  await first.press('Enter');
+  await turn.getByRole('link', { name: '#42', exact: true }).last().click();
+  await turn.getByRole('link', { name: /Ma PR/ }).click();
+  await turn.getByRole('link', { name: /PRD-19/ }).click();
+  await turn.getByRole('link', { name: /guide/ }).click();
+  expect(await opened(page)).toEqual([
+    'https://github.com/atelier/portail/pull/42', 'https://github.com/atelier/docs/pull/42',
+    'https://github.com/atelier/portail/pull/42#discussion_r42',
+    'https://linear.app/issue/PRD-19', 'https://example.org/help',
+  ]);
+  expect(requests).toEqual([]);
+});
+
+test('GitHub task lists keep nested checked and unchecked states in PRs, comments and reviews', { tag: '@flow' }, async ({ page }) => {
+  const tasks = '- [x] Livré **hier**\n- [ ] À faire\n  - [X] Tester #57\n- Normal';
+  const rig = await open(page, b => {
+    personal(b);
+    b.desktop.history.items[0].note = tasks;
+  }, true);
+  await observeLinks(page);
+  const request = rig.holdRequest('personal');
+  await page.keyboard.press('p');
+  await expect.poll(request.calls).toBe(1);
+  const reply = personalPage({ head: 'a'.repeat(40) }, Date.now());
+  if (!('detail' in reply)) throw new Error('missing fixture');
+  reply.detail.body = tasks;
+  reply.detail.comments.items[0].text = tasks;
+  request.release(reply);
+  const panel = page.getByRole('region', { name: 'Détail GitHub' });
+  const review = page.getByRole('region', { name: 'Détail de la review' });
+  for (const [step, section] of [panel, panel, review].entries()) {
+    const boxes = section.getByRole('checkbox');
+    await expect(boxes).toHaveCount(3);
+    await expect(boxes.nth(0)).toBeChecked();
+    await expect(boxes.nth(1)).not.toBeChecked();
+    await expect(boxes.nth(2)).toBeChecked();
+    await expect(boxes.nth(0)).toBeDisabled();
+    await expect(section).not.toContainText('[x]');
+    await section.getByRole('link', {name: '#57'}).click();
+    if (step === 0) await panel.getByRole('button', { name: /Commentaires/ }).click();
+    else if (step === 1) await page.keyboard.press('2');
+  }
+  expect(await opened(page)).toEqual(['portail','portail','docs'].map(repo => 'https://github.com/atelier/' + repo + '/pull/57'));
+});
+
+test('A running step can grow in place, and the reader can resume following', { tag: '@flow' }, async ({ page }) => {
+  const rig = await open(page, b => { b.needsYou.questions.items = []; }, true, true);
+  seedMessages(rig.chat, 10);
+  let detail = 'Début';
+  const handle = rig.chat.handle;
+  rig.chat.handle = q => {
+    const response = handle(q);
+    if (q.conversation && response && typeof response === 'object' && 'turns' in response) {
+      const data = structuredClone(response) as { turns: Record<string, unknown>[] };
+      Object.assign(data.turns.at(-1)!, { state: 'pending', live: { text: 'Analyse', steps: [
+        { id: 'tool', kind: 'tool', status: 'running', title: 'Vérification', detail },
+      ] } });
+      return data as unknown as typeof response;
+    }
+    return response;
+  };
+  await rig.refresh();
+  const main = page.getByRole('main');
+  const gap = () => main.evaluate(el => el.scrollHeight - el.clientHeight - el.scrollTop);
+  await expect(page.getByText('Début', {exact:true})).toBeVisible();
+  await expect.poll(gap).toBeLessThan(2);
+  detail = 'Vérification\n'.repeat(9);
+  await expect(page.locator('[data-part=turn-steps]')).toContainText('Vérification Vérification');
+  await expect.poll(gap).toBeLessThan(2);
+  await main.evaluate(el => el.scrollTop -= 250);
+  const held = await main.evaluate(el => el.scrollTop);
+  detail = 'Terminé';
+  await expect(page.locator('[data-part=turn-steps]')).toContainText(detail);
+  expect(await main.evaluate(el => el.scrollTop)).toBeCloseTo(held, 0);
+  await page.getByRole('button', { name: 'Dernier message' }).click();
+  await expect.poll(gap).toBeLessThan(2);
+});
+
+test('The wide Fleet overview tracks actual agents without moving the conversation', { tag: '@flow' }, async ({ page }) => {
+  let running = true;
+  await page.setViewportSize({width: 1680,height:850});
+  const rig = await open(page, b => {
+    b.desktop.agents = [
+      {name:'Iris',project:'Portail',state:running ? 'running' : 'ok',fact:'Analyse CI'},
+      {name:'Oscar',project:'Docs',state:'none',fact:'Jamais exécuté'},
+    ];
+    b.desktop.missions = [];
+  }, true, true);
+  const card = page.getByRole('complementary', {name:'Agents'});
+  await expect(card).toContainText('Iris');
+  await expect(card).not.toContainText('Oscar');
+  const chat = page.locator('[data-part=transcript]');
+  const before = (await chat.boundingBox())!;
+  const frame = (await card.boundingBox())!;
+  expect(frame.x).toBeGreaterThan(before.x + before.width);
+  expect(1680 - frame.x - frame.width).toBeLessThanOrEqual(36);
+  expect(1680 - frame.x - frame.width).toBeGreaterThanOrEqual(16);
+  await card.getByRole('button', { name: /Activités observées/ }).click();
+  await expect(card.getByText('Iris')).toBeHidden();
+  expect(await chat.boundingBox()).toEqual(before);
+  await card.getByRole('button', { name: /Activités observées/ }).click();
+  running = false;
+  await rig.refresh();
+  await expect(card).toContainText('Aucun agent en cours');
+  await page.keyboard.press('p');
+  await expect(card).toBeHidden();
+  await page.keyboard.press('1');
+  await page.setViewportSize({width:1280,height:850});
+  await expect(card).toBeHidden();
+});
+
+test('Inline and inherited GitHub references outside the work scope stay plain text', { tag: '@component' }, () => {
+  const index = referenceIndex();
+  index.owners.add('atelier');
+  index.numbers.set('5', 'atelier/docs');
+  expect(textReferences('#5', index, 'outside/docs')).toEqual(['#5']);
+  expect(textReferences('outside/docs #4 et #5, puis Atelier/api#6', index, 'atelier/docs')).toEqual([
+    'outside/docs #4 et #5, puis ',
+    { text: 'Atelier/api#6', url: 'https://github.com/Atelier/api/pull/6' },
+  ]);
+});
+
+test('Work scope keeps only exact owners clickable, including historical messages', { tag: '@flow' }, async ({page}) => {
+  const rig = await open(page, b => {
+    b.needsYou.questions.items = [];
+    b.desktop.githubOrgs = ['ForestAdmin'];
+  }, true, true);
+  seedMessages(rig.chat, 1);
+  rig.chat.turns[0].reply = [
+    '**ForestAdmin/api (2)**',
+    '- Vérifier #17 et #18.',
+    '**Tonours/fleet (1)**',
+    '- Personnel #17.',
+    '[Externe](https://github.com/ForestAdmin-labs/api/pull/42)',
+    'forestadmin/docs#25 et prd-27.',
+    'À part, Tonours/fleet #19 et #20, puis ForestAdmin-labs/api#21.',
+    'UTF-8 SHA-256 ISO-8601 HTTP-2 ES-2022.',
+  ].join('\n\n');
+  await observeLinks(page);
+  await rig.refresh();
+  const turn = page.locator('[data-part=message]');
+  await expect(turn).toContainText('Personnel #17');
+  await expect(turn).toContainText('https://github.com/ForestAdmin-labs/api/pull/42');
+  const links = turn.getByRole('link');
+  await expect(links).toHaveCount(4);
+  for (const link of await links.all()) await link.click();
+  expect(await opened(page)).toEqual([
+    'https://github.com/ForestAdmin/api/pull/17', 'https://github.com/ForestAdmin/api/pull/18',
+    'https://github.com/forestadmin/docs/pull/25', 'https://linear.app/issue/PRD-27',
+  ]);
+});
+
+test('Readable transcript and motion preferences on a wide window', { tag: '@component' }, async ({page}) => {
+  await page.setViewportSize({ width: 1920, height: 980 });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  const rig = await open(page, b => {
+    b.needsYou.questions.items = [];
+    b.desktop.agents = [];
+    b.desktop.missions = b.desktop.missions.slice(0, 1);
+    const worker = b.desktop.missions[0].members[0];
+    worker.pane = {agent: 'Iris', state: 'working', harness: 'Codex'};
+    worker.stage = 'code';
+    worker.state = 'working';
+  }, true, true);
+  seedMessages(rig.chat, 1);
+  rig.chat.turns[0].reply = 'Une réponse.\n\nUn autre paragraphe avec PRD-101.';
+  await rig.refresh();
+  const card = page.getByRole('complementary', { name: 'Agents' });
+  await expect(card).toContainText('Iris');
+  const text = page.locator('[data-part=message] .reading-copy p').last();
+  await expect(text).toHaveCSS('font-size', '16px');
+  expect(await text.evaluate(el => parseFloat(getComputedStyle(el).lineHeight))).toBeGreaterThanOrEqual(25);
+  await expect(text.getByRole('link')).toHaveCSS('transition-duration', '0s');
+  await expect(card.locator('button').first()).toHaveCSS('transition-duration', '0s');
+});
+
+test('Linear previews use the matching workspace ticket and refuse ambiguous keys', { tag: '@flow' }, async ({page}) => {
+  let ambiguous = false;
+  let unscoped = false;
+  const url = 'https://linear.app/atelier/issue/NAV-17/export';
+  const rig = await open(page, b => {
+    b.needsYou.questions.items = [];
+    b.desktop.missions[0].ticket = {identifier: 'NAV-17', title: 'Exporter une vue', url};
+    if (ambiguous) {
+      b.desktop.missions[1].ticket = {
+        identifier: 'NAV-17', title: 'Autre équipe', url: 'https://linear.app/ailleurs/issue/NAV-17',
+      };
+    }
+    // A later URL without a workspace cannot resolve the conflict.
+    if (unscoped) {
+      b.desktop.missions.push({
+        ...b.desktop.missions[0], id: 'third', members: [],
+        ticket: {identifier: 'NAV-17', title: 'Sans espace', url: 'https://linear.app/issue/NAV-17'},
+      });
+    }
+  }, true, true);
+  await observeLinks(page);
+  seedMessages(rig.chat, 1);
+  rig.chat.turns[0].reply = 'Suivre NAV-17.';
+  await rig.refresh();
+  const link = page.locator('[data-part=message]').getByRole('link');
+  await link.hover();
+  await expect(page.getByRole('tooltip')).toContainText('Exporter une vue');
+  await link.click();
+  expect(await opened(page)).toEqual([url]);
+  ambiguous = true;
+  await rig.refresh();
+  await expect(link).toHaveCount(0);
+  unscoped = true;
+  await rig.refresh();
+  await expect(link).toHaveCount(0);
+});

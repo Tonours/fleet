@@ -1072,19 +1072,24 @@ impl Reviews {
 
     async fn record(&self, now: i64) -> Result<HashMap<String, Option<String>>, Fail> {
         let limit = SEARCH_LIMIT.to_string();
-        let text = self
-            .gh(&[
-                "search",
-                "prs",
-                "user-review-requested:@me",
-                "--state=open",
-                "--json",
-                "repository,number,url,title,isDraft,author",
-                "--limit",
-                &limit,
-            ])
-            .await
-            .map_err(Fail::Other)?;
+        let owners: Vec<_> = self
+            .deps
+            .orgs
+            .iter()
+            .map(|org| format!("org:{org}"))
+            .collect();
+        let mut args = vec![
+            "search",
+            "prs",
+            "user-review-requested:@me",
+            "--state=open",
+            "--json",
+            "repository,number,url,title,isDraft,author",
+            "--limit",
+            &limit,
+        ];
+        args.extend(owners.iter().map(String::as_str));
+        let text = self.gh(&args).await.map_err(Fail::Other)?;
         let found: Vec<Found> =
             serde_json::from_str(&text).map_err(|error| Fail::Other(error.to_string()))?;
         if found
@@ -1234,9 +1239,11 @@ impl Reviews {
                 return Ok(());
             }
         };
-        let mut waiting = self
-            .storage()
-            .reviews_in(&[ReviewState::Waiting], SEARCH_LIMIT * 2)?;
+        let mut waiting = self.storage().reviews_in_orgs(
+            &[ReviewState::Waiting],
+            SEARCH_LIMIT * 2,
+            &self.deps.orgs,
+        )?;
         waiting.sort_by(|a, b| a.seen_at.cmp(&b.seen_at));
         let settle = self
             .deps

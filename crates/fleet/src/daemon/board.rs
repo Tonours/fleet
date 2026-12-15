@@ -103,6 +103,7 @@ pub async fn read_pane_state(
 }
 
 pub struct BoardDeps {
+    pub github_orgs: Vec<String>,
     pub storage: Rc<Storage>,
     pub worker: Option<BoardWorker>,
     pub fleet: FleetSpec,
@@ -309,6 +310,7 @@ fn expire(storage: &Storage, at: &str) -> CallResult<()> {
 
 #[derive(Clone)]
 struct BoardInput {
+    github_orgs: Vec<String>,
     desktop: bool,
     now: i64,
     at: String,
@@ -633,6 +635,7 @@ async fn snapshot_phases(
         deps.storage.note_read("watcher", now);
     }
     let mut input = BoardInput {
+        github_orgs: deps.github_orgs.clone(),
         desktop: window.is_some(),
         now,
         at,
@@ -685,10 +688,11 @@ async fn snapshot_phases(
                         (|| -> CallResult<_> {
                             let mut collect = |mut input: BoardInput| {
                                 if has_reviewer {
-                                    input.pr_reviews = Some(
-                                        storage
-                                            .reviews_in(crate::storage::db::REVIEW_STATES, 20)?,
-                                    );
+                                    input.pr_reviews = Some(storage.reviews_in_orgs(
+                                        crate::storage::db::REVIEW_STATES,
+                                        20,
+                                        &input.github_orgs,
+                                    )?);
                                 }
                                 render_snapshot(storage, &fleet, input, &mut next)
                             };
@@ -830,6 +834,7 @@ fn render_snapshot(
     phase: &mut impl FnMut(&'static str),
 ) -> CallResult<PendingBoard> {
     let BoardInput {
+        github_orgs,
         desktop,
         now,
         at,
@@ -846,6 +851,10 @@ fn render_snapshot(
         sources,
     } = input;
     let threads = storage.live_threads(None, LIMIT)?;
+    let pr_reviews = pr_reviews.map(|mut records| {
+        records.retain(|pr| super::gh::in_orgs(&github_orgs, &pr.repo));
+        records
+    });
     let mut claude_repos: Vec<(String, String)> = Vec::new();
     for project in fleet.projects.snapshot().iter() {
         let claude = project.thread_harness.kind == HarnessKind::Claude
@@ -1005,7 +1014,7 @@ fn render_snapshot(
     }
     let (questions, decisions) =
         super::decisions::question_views(storage, desktop.then_some(now), take)?;
-    let review_requests = storage.recent_slack_reviews(&since, LIMIT)?;
+    let review_requests = storage.recent_slack_reviews_in_orgs(&since, LIMIT, &github_orgs)?;
     let decided = if desktop {
         vec![]
     } else {
@@ -1091,6 +1100,7 @@ fn render_snapshot(
     }
     Ok(PendingBoard {
         data: super::desktop::BoardData {
+            github_orgs,
             decisions,
             records: if desktop {
                 threads

@@ -4278,6 +4278,7 @@ struct Chief {
 
 fn interlocutor() -> AgentSpec {
     AgentSpec {
+        harness_profile: None,
         pane_profile: None,
         specialist: None,
         slack: false,
@@ -4629,6 +4630,7 @@ fn a_long_chief_reply_is_split_in_the_thread() {
 
 fn backend() -> (AgentSpec, String) {
     let agent = AgentSpec {
+        harness_profile: None,
         pane_profile: None,
         name: "acmeco-backend".into(),
         role: "owns the backend".into(),

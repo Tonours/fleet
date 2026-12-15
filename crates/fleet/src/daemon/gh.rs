@@ -11,12 +11,7 @@ pub fn paused() -> bool {
     PAUSED_UNTIL.get() > now_ms()
 }
 
-pub fn in_orgs(orgs: &[String], repo: &str) -> bool {
-    orgs.is_empty()
-        || repo
-            .split_once('/')
-            .is_some_and(|(owner, _)| orgs.iter().any(|org| org.eq_ignore_ascii_case(owner)))
-}
+pub use crate::config::in_orgs;
 
 /// A GitHub hiccup that one more try usually clears: a server error or a
 /// dropped connection, read from gh's stderr, the lines after the one-line

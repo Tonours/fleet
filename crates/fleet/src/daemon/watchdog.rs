@@ -84,6 +84,23 @@ pub async fn report(
     caller: &Caller,
     params: Option<&Value>,
 ) -> CallResult<Value> {
+    report_for_daemon(
+        storage, panes, homes, threads, config, caller, params, false,
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+pub async fn report_for_daemon(
+    storage: &Storage,
+    panes: &dyn ExchangePanes,
+    homes: &Homes,
+    threads: &Rc<Threads>,
+    config: &WatchdogConfig,
+    caller: &Caller,
+    params: Option<&Value>,
+    has_interlocutor: bool,
+) -> CallResult<Value> {
     owner_only(caller)?;
     if !config.enabled {
         return Err(CallError::refused("watchdog is disabled"));
@@ -153,10 +170,18 @@ pub async fn report(
     if let Some(true) = claimed {
         let result=threads.handover_now(&Caller::Owner,Some(&json!({"id":id,"step":"Watchdog recovery: verify git status, the handoff note, existing jobs and external effect receipts before resuming the same task. Never repeat an external action without reconciliation."}))).await;
         if result.is_ok() {
+            let _ = storage.record_autonomous(
+                "thread",
+                &id,
+                &format!("watchdog-recovery:{key}"),
+                Some(&id),
+                "Thread relancé automatiquement par le watchdog",
+            );
             return Ok(json!({"status":"recovered","thread":id}));
         }
     }
-    // A deterministic, immediately escalated question survives restarts. It grants no model action.
+    // With an interlocutor configured, leave `escalated_at = None` so the decider
+    // (Chief of Staff) diagnoses and recovers first (ADR-0047). Without one, escalate immediately.
     let body = format!(
         "Watchdog: {} ({}) needs attention. {} Inspect its task and current session before deciding how to continue.",
         target.slug,
@@ -174,10 +199,15 @@ pub async fn report(
         options: vec![],
         created_at: at.clone(),
     })?;
-    if question.escalated_at.is_none() {
+    if !has_interlocutor && question.escalated_at.is_none() {
         storage.escalate_question(&question.id, &body, None, &at)?;
     }
-    Ok(
-        json!({"status":if claimed.is_some(){"escalated"}else{"already reported"},"question":question.id}),
-    )
+    let status = if claimed.is_none() {
+        "already reported"
+    } else if has_interlocutor {
+        "queued"
+    } else {
+        "escalated"
+    };
+    Ok(json!({"status":status,"question":question.id}))
 }

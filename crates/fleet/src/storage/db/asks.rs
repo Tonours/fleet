@@ -191,6 +191,18 @@ impl Storage {
         })
     }
 
+    pub(crate) fn thread_dialogue(
+        &self,
+        thread: &str,
+        since: &str,
+    ) -> Result<Vec<AskRecord>, StorageError> {
+        self.with("read thread exchanges", |conn|query_all(conn,
+            "SELECT a.* FROM asks a WHERE (a.from_agent=?1 OR a.to_agent=?1)
+             AND a.created_at>=?2 AND NOT EXISTS (SELECT 1 FROM desktop_agent_messages m WHERE m.wake=a.id)
+             ORDER BY a.created_at DESC,a.rowid DESC LIMIT 501",
+            params![format!("{THREAD_ASK}{thread}"), since],ask_row))
+    }
+
     pub fn asks_from(&self, agent: &str, limit: i64) -> Result<Vec<AskRecord>, StorageError> {
         self.with("read asks from agent", |conn| {
             query_all(

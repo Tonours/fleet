@@ -1,30 +1,47 @@
 # Fleet desktop
 
-Use **Fil** for one decision at a time. Fold individual projects or hide the list and restore it at the same position. The centre shows the current question. The side panel gives mission context and the return summary. Select an option, add a clarification or propose another answer. **Continuer** saves a local step. **Relire** opens the full review before any submission. **En parler** opens the mission in **Avec Fleet**. **Répondre** reopens the same draft from either space. Earlier daemons keep their supported preview or conversation features. Use Herdr or the CLI for simple answers if the editor is unavailable. Desktop prioritizes blocked work with a documented watch due within an hour or already overdue, then other blocked requesters, then age and stable id. A blocked worker also inherits a live coordinator’s deadline. When a group changes, Desktop keeps the selected item or the first remaining decision that shares a question. Linked questions count as one decision before the 100-item display limit.
+Fleet Desktop is organized around three spaces ([ADR 0047](adr/0047-fleet-desktop-centers-on-an-actionable-chief-of-staff-and-three-spaces.md)): **Fleet** (`1`, default home), **Mes PR** (`P`), and **Reviews** (`2`, with legacy alias `4`).
 
-The clock above the question shows a documented deadline in local time. An overdue deadline is labelled explicitly. A bent arrow identifies the supplied consequence of waiting. Without a deadline or consequence, Fleet omits the corresponding symbol. A failed submission stays visible in the open decision during refreshes until you edit an answer or retry.
+**Fleet** combines the owner's persistent **Chief of Staff** conversation with escalated decisions pinned directly above it as inline `AskUserQuestion`-style cards (`[data-part=ask-decision]`):
+
+- Keycap-numbered clickable options (`1–9`, visually distinct from real counts) with the recommended choice moved first (paired by stable option key with any visual `OptionPreview` renders), marked once with **Recommandé** and its rationale directly beside that option — never preselected and never repeated above the list. Radio inputs handle single choice and checkboxes handle multiple choices (where free text stays **Précision (facultative)**, never satisfies `min`, and exceeding `max` warns explicitly).
+- An inline **Autre…** option for single-choice questions that expands an inline textarea only on explicit activation (click, `Enter`/`Space`, or its key), never on arrow navigation.
+- Scoped keyboard navigation inside the decision card (`1–9` from the question heading or options to pick/toggle an option or open **Autre…**, `↑` / `↓` to move between options, `Enter` on an option input to advance or send a single question, and **Revenir à la relecture** when editing one answer from review). Focus stays inside the card across revision checks, conflicts, receipts and **Décision suivante**. Global navigation shortcuts skip inputs, radios, checkboxes, textareas and the decision card.
+- Non-actionable escalations (`actionable: false`, such as watchdog or grouped failed-thread escalations) render as a read-only summary card with **En parler au Chief** (**Préparer un brouillon** when sending is unavailable), never opening the editor.
+- The single-filled-CTA rule ([ADR 0046](adr/0046-fleet-desktop-owns-a-tailwind-and-shadcn-design-system.md)) holds across the visible column: while an actionable decision card is pinned, its primary button is filled (`variant="default"`) and the conversation's **Envoyer** button steps back to `variant="outline"`.
+- **Depuis ton retour** summarizes changes since the previous reading. Expand it for dated facts by subject when available. Only **Lu** acknowledges the displayed interval.
+
+The clock above a decision shows a documented deadline in local time. An overdue deadline is labelled explicitly. A bent arrow identifies the supplied consequence of waiting. A failed submission or conflict stays pinned inline until you review the changes, follow a successor or dismiss it. Pending unconfirmed submissions stay mounted inline even if the question leaves the snapshot.
 
 | Keys | Action |
 | --- | --- |
-| 1, 2, 3, 4, P | Fil, Avec Fleet, Flotte, Reviews, Mes PR |
-| J, K, Enter | Move through items, open details |
-| /, Escape | Discuss the current subject, return or close |
+| 1, P, 2 (4) | Fleet, Mes PR, Reviews |
+| 1–9, ↑ ↓, Enter | Pick an option or **Autre…**, move, continue or send inside a decision card |
+| /, Escape | Focus the Chief composer, close a dialog or return to **Fleet** |
 | H | In **Mes PR**, show the last hour only |
-| Ctrl or Command Enter | Send the message being written |
-| Ctrl or Command K, ? | Reach a space, a mission, a decision, a pull request or an agent, open help |
+| Enter / Shift+Enter | Send to the Chief, or queue during a reply / insert a newline |
+| Ctrl or Command K, ? | Search spaces, decisions, checks, pull requests or observed agents, open help |
 | Ctrl or Command with +, -, 0 | Zoom in, zoom out, reset |
 
-Shortcuts stop while a dialog is open. Escape closes one level at a time. Focus then returns to the control that opened the dialog, or to its row, or to the title of the space. Each tab shows its key when the window is wide enough. Outside **Fil**, a dot on its tab means a decision is waiting.
+Shortcuts stop while a dialog is open. Escape closes one level at a time. Space tabs keep `1`, `P`, `2` (`4`) active and discoverable in help (`?`), search (`Ctrl/⌘ K`), `aria-keyshortcuts` and on hover or keyboard focus (`Touche 1`/`P`/`2`), without showing resting digits beside tab labels that could read as counts. Outside **Fleet**, a dot on its tab signals a decision or a check for the owner. Search also finds these checks. If Fleet only has a summary, the card explains where to inspect it on the target machine.
 
-**Flotte** groups agents by mission, including missions without an agent, then lists sessions without a mission and configured agents. The detail of a session copies its id. If the system refuses the copy, the text is shown for manual selection. Estimates appear only when the daemon has a sample. A live pane and its workflow stage are separate observations. **Mes PR** groups personal PRs by next action. Each row shows the title, the repository and number, the current fact and **Pour toi** when you are expected. The hour filter uses GitHub's last update relative to the snapshot, keeping undated rows visible. GitHub returns up to the oldest 50 requested reviews before organization and parsing filters. Even a zero in this sample cannot prove an empty queue.
+On wide windows, **Activités observées** sits in the right margin. In a narrower window, use the activity count beside the Chief to inspect blocked, unreadable, missing or failed activity. It counts observations, so the same name can occur twice. On the right, expand the list past the first five rows or choose **Toute la liste**. In any window, press Ctrl or Command K and type an agent or project name. If Fleet cannot identify the exact thread, the result opens **Activités observées** with the name in the search field. Clear the field to see all activities. Escape returns to the previous task and restores the text selection.
 
-**Reviews** holds the PRs of colleagues. It groups incoming requests, watcher observations and stored attempts by repository and number. **À vérifier** lists the PRs whose possible current revision has a Slack incident, a failure or an unknown order, and names the cause. The others are under **Suivies par Fleet**. Anything missing from the reading is told once at the top. A new head keeps old approvals in the history. An agent's exit and a native report never prove publication. An approval belongs only to the head that passed the daemon's GitHub verification and publication gate. Other outcomes remain reported. Slack publication and reaction delivery are separate. A local request may have no Slack destination. Native retries update one row per head with a counter and latest note. Earlier notes cannot be reconstructed. Older retained request rows remain available with **Charger les anciens essais**. Attempts on an older revision stay in the row, under **Essais précédents**. When GitHub is unreachable the last known reading is dated.
+Click a mission worker to open **Discussion** alongside its details. Desktop refreshes every two seconds while the discussion is open. Scroll up or choose **Pause** to hold the text in place. **Messages précédents** loads older messages and **Reprendre** follows the latest reply. The optional owner-only `desktop-agent-stream` combines the task, visible Claude, Codex or Pi transcript text and questions and answers between agents. It matches the working directory and opening Fleet handoff, skips tool payloads and internal reasoning, and indicates missing or partial history. Older hosts offer direct exchanges only. A changed identity, lost access or disconnection removes the discussion.
+
+Write to the selected worker with Enter. Shift+Enter adds a line. The agent can receive a new instruction when asleep. The conversation distinguishes queued, received and answered messages. If acknowledgement is lost, check the receipt before trying the same operation again. No message is sent just by opening an agent.
+
+Each row represents one observed activity. Mission workers, unattached panes and catalogue runs can share a name. Only an unambiguous active thread opens a detailed view. Fleet checks the target, daemon, journal epoch, thread generation and session at selection and on refresh. A pause, disconnection, partial reading or inactive terminal removes the live indicator. Same-name activities within a project show the PR or task when known. A blocked thread can still have an active terminal. On narrower windows, choose **Fil bloqué** in the header to inspect those threads. An empty list cannot confirm that all work has stopped. If available, **Voir les agents bloqués** checks open sessions on demand.
+
+**Mes PR** groups personal PRs by next action with a full 3-pane detail inspector (Description, Commentaires, CI, Fichiers, Démo) and an **En parler à Fleet** button (**Préparer un brouillon** when sending is unavailable) that switches to **Fleet** with a dismissible canonical reference chip (`pr:<repo>#<n>`). The hour filter uses GitHub's last update relative to the snapshot, keeping undated rows visible. GitHub returns up to the oldest 50 requested reviews before organization and parsing filters. Even a zero in this sample cannot prove an empty queue.
+
+**Reviews** holds the PRs of colleagues. It groups incoming requests, watcher observations and stored attempts by repository and number, and offers **En parler à Fleet** (`review:<repo>#<n>`), labelled **Préparer un brouillon** when sending is unavailable. The wide inspector retains the selected repository and number across refreshes. If the review disappears, the inspector reports its absence until you choose another review or it returns. **À vérifier** lists the PRs whose possible current revision has a Slack incident, a failure or an unknown order, and names the cause. The others are under **Suivies par Fleet**. Anything missing from the reading is told once at the top. A new head keeps old approvals in the history. An agent's exit and a native report never prove publication. An approval belongs only to the head that passed the daemon's GitHub verification and publication gate. Other outcomes remain reported. Slack publication and reaction delivery are separate. A local request may have no Slack destination. Native retries update one row per head with a counter and latest note. Earlier notes cannot be reconstructed. Older retained request rows remain available with **Charger les anciens essais**. Attempts on an older revision stay in the row, under **Essais précédents**. When GitHub is unreachable the last known reading is dated.
 
 ## Run
 
 The macOS application requires macOS 13.3 or later. On Linux the window uses the system WebKitGTK. Ctrl and the mouse wheel also change the zoom, in steps of 20 percent. The zoom returns to 100 percent when the window closes. Zoom is the only permission granted to the window.
 
-The search only moves the view. It opens no conversation, draft or result, and changes nothing in local storage. Missions and agents lead to their line in **Flotte**, pull requests to their line in **Mes PR** or **Reviews**, decisions to the card in **Fil**. The list comes from the snapshot shown when it opened. If the line has gone since, the space opens with **Absent du dernier relevé**. Reaching **Avec Fleet** this way leaves an unconfirmed message as **Envoi à vérifier**. Choose **Vérifier l’envoi** or press `2` to check it.
+Typing in search uses the current snapshot. If multiple access summaries share a project name and the host supports **Accès par dépôt**, selecting the shared entry requests the read-only list. Choose a repository there by its configuration rank. No name selects a repository. Search opens no conversation draft and changes nothing in local storage. Pull requests lead to their line in **Mes PR** or **Reviews**, decisions to the pinned card in **Fleet**, unidentified checks to **Section À vérifier**, and observed agents to their revalidated local detail or to **Activités observées**. The list comes from the snapshot frozen when search opened, and every selection is revalidated against the latest snapshot: a missing, replaced or reordered entry never substitutes a neighbour and announces **Absent du dernier relevé** (or the changed-activity notice for an agent detail). Closing search or agent detail with `Escape` or **Fermer** restores the opener's focus, including native text fields with their draft, text selection and scroll anchor. Reaching **Fleet** through search leaves an unconfirmed message as **Envoi à vérifier** until you choose **Vérifier l’envoi** or press `1`.
 
 The window uses React and TypeScript. Vite compiles the TSX and embeds the resulting assets through Tauri. Use Node 24, npm and stable Rust. On macOS install the Xcode command line tools. On Linux use a graphical session with WebKitGTK 4.1, GTK 3 and their development files. The [desktop CI job](../.github/workflows/desktop.yml) lists the Ubuntu packages. The desktop has its own Cargo workspace and lockfile, leaving the Fleet CLI build independent of the windowing stack.
 
@@ -78,37 +95,63 @@ node tests/visual.mjs --base "$(git merge-base origin/main HEAD)" --head "$(git 
 For a stacked PR use its target branch in place of `origin/main`. The output directory must be empty.
 The runner builds both commits in separate temporary directories with their own lockfiles.
 The head's test rig renders both builds with the same synthetic snapshot, clock, fonts and browser.
-It checks all five spaces at 1280 × 800, 1440 × 900 and 1920 × 1080 in both system themes.
-The first comparison checks that rendering the base twice changes zero pixels. The second compares
-the head with the base. A change of one channel by one level counts as a changed pixel.
+It identifies each layout by the exact labels and order in the Espaces navigation. The five-space
+layout and the three-space layout each declare their own spaces and tasks. A partial or reordered
+navigation fails. The commits and build directories must be distinct.
 
-Download the `desktop-visual-<head SHA>` artifact. Match each filename to the viewport, theme and
-zero-based space index in `manifest.json`. An extra suffix indexes subsequent viewports of the
-same main panel. The runner freezes automatic pagination while scrolling through the initial feed.
-The manifest records scroll offsets, reference design checks in `baselineNotes` and failures in
-`issues`. Inspect the screenshots and the highlighted pixels in `base-vs-head`. A missing scene,
-unstable base, head contrast failure or a single changed pixel in a strict comparison fails the check. Discard conclusions
-about the head if the base is unstable.
+At 1280 × 800, 1440 × 900 and 1920 × 1080 in each system theme, the runner renders the base
+twice. Every channel must match. When the navigation changes it repeats the candidate too.
+It captures search and help at the full viewport size and records their bounds separately in
+`manifest.geometry`. This lets a reviewer distinguish a moved dialog from a changed window size.
+The geometry data is diagnostic. There is no automatic tolerance for a changed pixel.
 
-By default each screenshot is strict. Only the transition from tree `c3ea3396` of `89eb388e` (squashed as `3a829b7`) to the project
-desk records intentional changes to the full frames. The new header is 62 px instead of 49 px.
-For an independent strict comparison outside Fil, the runner adds 13 px of space below the old header
-and captures everything below that gap, including the status bar and scrolled content.
-The help and search dialog interiors are strict at each size and theme. Their clipping excludes
-the rounded edge where the underlying page is visible. The final feed viewport repeats when
-one version ends sooner. See `prototype-vs-head` for option images, zoom and hidden projects.
-The reference supplies panel positions, type size and image alignment. Native scrollbar space
-comes out of the centre. Real text, shortcuts, source controls, status and theme tokens remain.
-Explain each difference in the PR. Never regenerate expected results from the candidate build.
+The workflow uploads `desktop-visual-<head SHA>` even on failure. Match files by width, theme
+and role, for example `1280-light-personal-pr.png`. A numeric suffix marks another scroll position.
+Inspect `manifest.json`, the `base` and `head` folders and the highlighted pixels in `base-vs-head`.
 
-The mission activity transition uses the parent tree `32868c60` only. All previous scenes stay
-strict. The new `dependency` frames compare the open agent in Flotte to the base, with changes
-expected around the named dependency and next step. The six new `work` captures compare
-against the approved prototype at the same window size.
-The mission advice transition uses parent tree `708d5f34` only. It adds a separate
-prototype comparison after the direct question. The earlier conversation fallback remains strict.
-The list's left edge, top edge and width must match. The native connection status occupies the
-bottom 43 pixels. Later changes compare the complete mission view against the PR base.
+- With the same navigation, a missing frame, different size or change of one level on one channel
+  fails the check. The original historical tree-specific comparisons are confined to five-space
+  builds. No new exception is keyed to a commit.
+- The five-to-three transition compares Mes PR, Reviews, help, search, option comparison, zoom
+  and the five PR detail tasks. The former Avec Fleet space and the current conversation inside
+  Fleet have different scroll contexts. Review them as a replacement alongside the new Fleet
+  home. The manifest maps every retired and added role and lists the shared scenes that changed.
+- Rendering errors, missing evidence and unstable repeats fail with exit 1. A complete transition
+  exits 2 and keeps the job red pending human review, even if all shared scenes match. Compare
+  the new scenes side by side with their predecessors and document the intended differences
+  before adopting a reviewed reference. The runner has no self-approval flag. A repeated capture
+  establishes only that rendering is stable.
+
+### Desktop controls and interaction checks
+
+At the default text size, the type scale uses 12 px metadata, 13 px labels and controls,
+14 px for important limits and actors, 14–15 px for options, 16 px for conversation messages,
+19 px for decision questions and 20 px for page headings. Short windows reduce vertical padding. The shared
+button and native field use an 8 px radius, a 20 px line and a 32 px single-line height.
+Icon buttons reserve 32 px with a 16 px glyph. Controls wrap before their labels overlap.
+Use the quiet surface for rails and secondary panels, raised surfaces for actionable rows,
+and hairlines for section boundaries. The decision panel uses an 18 px radius, choices 12 px
+and the composer 20 px. The light and dark values live together in `src/style.css`.
+
+| Component | Interaction to preserve |
+| --- | --- |
+| Buttons and fields | Use one primary action per surface. Keep busy controls in place. Explain a disabled send alongside the editable draft. A reconnect keeps the draft intact. |
+| Decision rows | Keep the question above the choices. Show the recommendation and its reason once beside the matching option. Hover, press, check and keyboard focus have separate cues. Numbers and arrows select by key. A selection leaves Continuer in place. |
+| Decision and profile pickers | The trigger identifies the current choice. Use arrows, Home and End inside the native scrolling list. Escape closes and restores focus. A stored profile that no longer matches needs an explicit choice. |
+| Status and disclosure | State the reason in text. Keep the compact summary readable before expanding supporting evidence. Reading a summary never answers a question. |
+| Search and dialogs | Keep the selected result clear of the search field. Only the body scrolls when the controls fit. In short windows the entire dialog can scroll instead. Escape restores the opener when present. |
+| PR and review panes | Use the active row and its accessible current state to locate the detail. Open a row by keyboard to read the full repository. Let the detail header grow with long names and larger text. |
+| Transcript and composer | Follow live replies only from the bottom. Preserve the reader’s place when earlier content arrives. Keep the editor focus on its surrounding surface. Use system scrollbars and respect forced colors. |
+
+To capture the component states locally in both themes, run these commands from `app/desktop`.
+The gallery uses synthetic data and stays outside the application bundle.
+
+```sh
+npm run build
+OUT=$(mktemp -d)
+FLEET_STATE_GALLERY=1 npx --no-install playwright test tests/states.spec.ts --output="$OUT"
+find "$OUT" -name etats.html
+```
 
 The approved desktop prototype is stored as `tests/visual/Fleet-Desktop.html.gz` outside the application.
 Its SHA-256 is checked after decompression. Use its composition and measurements for redesigned views.
@@ -131,40 +174,84 @@ The five additional [owner operations](protocol.md) require the entire set adver
 
 ### Projection v1
 
-- `desktop-snapshot` returns only the board fields Desktop uses, plus `daemon.pid`, the first journal and review pages, mission membership and omission counts. Use `board` for the full snapshot. Pass the previous cursor and up to 300 thread ids to refresh historical mission links. The journal watermark covers the SQLite read transaction. Panes, watchers and the PR slot were observed separately. Check their own timestamps and stale flags. The window uses one shared snapshot across spaces.
+- `desktop-snapshot` returns only the board fields Desktop uses, plus `daemon.pid` and `daemon.startedAt`, the first journal and review pages, mission membership and omission counts. Use `board` for the full snapshot. Pass the previous cursor and up to 300 thread ids to refresh historical mission links. The journal watermark covers the SQLite read transaction. Panes, watchers and the PR slot were observed separately. Check their own timestamps and stale flags. The window uses one shared snapshot across spaces.
 - `desktop-feed` accepts an optional cursor (`epoch`, `seq`, `witness`), a limit (default 50, maximum 100) and at most one exclusive bound, `before` or `after`. Bounds require a cursor. Events are ascending. The older direction reads the closest preceding page. Forward recovery starts at the first retained unread row. If retention has overtaken the window, the client replaces it at the retained boundary with an expiry notice. A truncated journal shows no exact newer count. The UI reverses one page at a time and keeps up to 200 events visible. Reach the bottom or use **Afficher la suite**. Updates for a mission within each interval of ten journal sequence numbers share a summary, including interleaved updates. Open the summary for individual observations. For live members the CLI work identity takes precedence over historical links. The active board can cover fewer tickets than the journal. Newer pages wait for explicit reveal. A failed page leaves the previous window in place.
 - A changed epoch, a cursor ahead of the journal or a mismatched fingerprint at the previous head causes a visible reset. The witness hashes immutable journal fields. A backup with a byte-identical boundary can still differ earlier in history. A pruned prefix has an explicit retention boundary. Journal sequence identifies a row within its epoch. Identical messages from separate writes remain distinct. A deleted thread keeps its original id and an incomplete label. A reusable slug or session never supplies identity.
 - `desktop-reviews` returns retained attempts in descending observation time and id order with a total and an exclusive continuation key (`epoch`, `at`, `id`). Same page limits as the journal. This extends the recent board window without changing its cutoffs. External watchers provide their current observations only. State transitions do not date a push. When an undated observation differs from the dated revision, both are shown with unknown ordering. Each approval belongs only to its own SHA. The expanded detail includes all loaded attempts for each displayed revision, with its full SHA. While older pages remain, the top of the space says the history is partial. An earlier approval on the same revision can still be on an unloaded page. Native launch counts include a running or successful attempt. While Reviews is visible, the client refreshes one loaded archive page per snapshot in rotation. A changed continuation invalidates its suffix so no page gets skipped.
 
 ## Conversation and return
 
-**Avec Fleet** opens the general conversation. **En parler** opens a separate exchange for that mission. The window keeps the Fil position and keyboard focus while it stays open, including during a daemon restart with the same journal. A fresh app starts in Fil. Open **Historique des missions** to revisit an older conversation even when its thread has disappeared. Pages contain up to 20 turns. Use Ctrl or Command + Enter to send, Enter for a new line. Messages scroll with the page and the composer stays in reach at the bottom of the window. A new answer is followed only from the end of the conversation. Reading further up, the text stays still. The list under **Autres missions** leaves out those already in the history. The way back shows only after a detour from another space.
+**Mettre en file** saves your next instructions on this device while the Chief is replying. Open a row to read it or use its cross to remove it before dispatch. Fleet sends the messages in order, one per completed reply, even while you read **Mes PR** or **Reviews**. A queued message keeps its profile, reference and attachment paths. The current turn continues uninterrupted. The Chief sees the instruction only when its turn starts.
 
-A message goes to the configured `chief-of-staff` using its Claude or Pi inspection profile in an empty directory with tools disabled. The model receives the current message, up to six recent turns and selected local facts. The general conversation includes a sample of 20 live threads and eight questions. A mission includes the recorded coordinator's task, state and step when known. Missing or unsupported profiles leave the composer unavailable for sending. Responses are advice. Replying does not start work, settle a question or confirm a watch. The model provider processes the prompt when you send.
+The queue belongs to the selected host and database epoch. After reopening Desktop, read the queue and choose **Reprendre**. A changed conversation, an interrupted turn or a changed profile pauses delivery. If a receipt is missing, **Vérifier l’envoi** checks the original operation without resending it. Leaving verification cannot cancel an action already accepted by the daemon. Direct messages to individual agents use their existing daemon inbox.
 
-Private records stay in the daemon database. The board and journal exclude the transcript. On first opening a mission, the daemon binds its root and ticket to a durable conversation. A known root wins if histories converge. Opening a live successor on the same ticket reuses the history and updates the mission context. Existing watches stay on their original thread until stopped. An orphan starts separately and can return to its parent's history. Adding a ticket or rotating a worker session leaves the original thread's history accessible.
+If the local record is unreadable or the receipt does not match, check the conversation first. The message may already have arrived. After verification, **Oublier le suivi local** asks for confirmation before removing only that local tracking record. It keeps the draft and history, sends nothing and leaves queued messages paused.
 
-Drafts and unconfirmed submissions live in the app's local web storage, scoped to target, journal epoch and conversation. **Effacer les brouillons** in history asks for confirmation, then clears drafts for the current source and instance, including messages to Fleet, private messages to agents, decision answers, the Linear mission idea, PR observations and corrections, and review request messages. Text being typed in the missions panel is lost too. Unconfirmed submissions, other sources and other instances stay untouched. A paused or disconnected window preserves an open draft and disables sending. A decision loaded before the connection dropped stays editable and its answers are saved on this device. A decision opened while disconnected only shows the saved draft, and the questions load when the connection returns. Messages are limited to 8 KiB and replies to 16 KiB. Each send stores a key before dispatch and checks the last turn. Identical replay returns the same turn. A changed request or stale version fails. After a lost acknowledgement the client checks the key and never resends automatically. If the original send was definitively rejected while the conversation was closed, the next successful check makes the preserved draft editable again. At daemon startup a pending turn becomes interrupted.
+Desktop text fields disable spelling checks and automatic correction. System-wide keyboard settings are unchanged.
 
-**Fil** offers one summary per return. It counts decision changes, selected owner PR and failed thread events, and work wakes across the entire captured journal interval. Housekeeping, dropped wakes, CI chatter and session changes stay out. Focus and polling consume nothing. Choose **Lu**, read or navigate within the column to acknowledge that interval. Reading on keeps the summary in place, marked as read, until you change space. **Lu** removes it and the page moves up by its height at most. An open dialog, a Ctrl, Command or Alt combination, a click in the empty margins and a click in **Demandes existantes** acknowledge nothing. Later events stay unread. The daemon keeps a cursor per space and the last 50 summaries under **Reprises précédentes**. Missing journal rows produce an incomplete-history warning. A heading separates the days. Dates show the time on the day of the snapshot, otherwise `dd/mm/yyyy HH:mm`, in local time.
+**Fleet** hosts the single persistent conversation with the Chief of Staff. When sending is available, press `Enter` to send and `Shift+Enter` to insert a newline. While a turn is running, Fleet streams thinking blocks, live tool execution steps (`$ fleet …`, running/done/error) and partial Markdown reply text into the conversation; once complete, the steps fold into a collapsible disclosure (**Étapes**) above the final answer. Messages scroll with the page and the composer stays in reach at the bottom of the window. A new answer is followed only from the end of the conversation. Scrolling up pauses following while an answer or tool step grows. Select **Dernier message** or return to the bottom to resume.
+
+Hover or focus a PR or Linear reference for a preview. Standalone GitHub PR and Linear URLs appear as cards. Fleet uses the current snapshot and the link itself. Previewing a link makes no network request. Click or press Enter to open an HTTPS destination in the system browser. HTML and remote images stay inert. GitHub task checkboxes show the recorded state and cannot edit GitHub.
+
+Use `owner/repo#42` for an explicit PR. A repository heading can supply the owner and repository for a list of short references. Without context Fleet only links a number when the snapshot identifies one repository. A matching Linear ticket supplies its workspace URL and title. Otherwise only `PRD`, `ENG` and team prefixes confirmed by the snapshot use the Linear issue shortcut. Ambiguous references remain text.
+
+The selected daemon supplies [`github.orgs`](configuration.md) as `desktop.githubOrgs`. For example, `orgs = ["ForestAdmin"]` under `[github]` scopes automatic GitHub work and the Desktop PR and review views on the work machine. The setting follows the daemon, including connections through **Ce poste**. Previously recorded messages remain readable. The client leaves references to other GitHub owners as text. Deploy the matching daemon and client together to enforce both parts.
+
+**Sending a Chief message** starts the selected Claude, Codex or Pi profile with its configured tools and host permissions. Fleet checks the owner, the profile identity and the pending turn. These checks cover Fleet operations. Fleet does not isolate the provider process or its descendants from the rest of the host. Review the selected profile before sending sensitive content.
+
+The picker may ask you to confirm a stored profile again after the update. Select the intended profile and send your draft explicitly. A missing Chief, an unknown profile, an incomplete identity or a paused daemon prevents a new send. Older daemons may still report that isolation is unverified. Drafts, history and existing receipts remain available. Fleet never silently redirects a message to another profile or into advice.
+
+The desktop snapshot, conversation and profile list expose `messageCapability` version 2. When known, `profileIdentity` contains the ID, effective provider, model and opaque fingerprint. An inline default uses `@default`. A named default keeps its configured ID. Missing or incompatible capability data blocks new messages and attachment staging while retaining authorized reads. The daemon rejects ineligible sends with `invalid` before recording a turn.
+
+A retry in the same epoch must match the operation, conversation, previous sequence, message and, for a bound turn, the original profile ID and fingerprint. An exact match returns the receipt even after pause, restart or profile removal. If the profile has changed, use `desktop-operation` to check the original receipt. Historical v92 turns retain `profileIdentity: null` and their original retry rules. Explicit `desktop-advice` remains a separate operation. See [ADR 0047](adr/0047-fleet-desktop-centers-on-an-actionable-chief-of-staff-and-three-spaces.md).
+
+**Rollback.** Schema v93 stores the identity with the turn. Keep a v93-compatible daemon when rolling back the UI. A v92 daemon refuses the upgraded database. To rehearse a daemon rollback, restore the pre-migration v92 backup in a separate data directory. Reconcile all operations recorded since that backup before any cutover.
+
+**Depuis ton retour** separates decision changes and mission updates. The daemon groups dated facts by subject and flags failed work. An accepted relaunch records an attempt. Its outcome remains unverified. Missing actors, return conditions and gaps in retained history are explicit. Older summaries stay under **Reprises précédentes**.
+
+The window displays up to 20 facts at a time. If more remain, open the detail before selecting **Lu**. This acknowledges only the displayed page and loads the next one. Scrolling, typing, focus and refresh leave the bookmark alone. Legacy clients or daemons use the summary for the whole interval and acknowledge that interval in one step. The wire space remains `feed` for compatibility.
 
 ### Watches and silence
 
-Use **Suivre cette mission** to track a live thread to completion. The local thread record is the source. This does not read a product approval from Slack or start a worker follow-up. **Ce que je suis pour toi** in the general conversation shows registered watches, verification times and a stop control. Stopping asks for confirmation and leaves the mission running. **Suivi à vérifier** tells a thread missing from Fleet from a failed one. The last healthy check stays visible while work is failed or the source is missing. During a daemon outage the entire view is dated and stale. The limit is 100 watches, including completed watches until dismissed.
+**Ce que je suis pour toi** in Fleet shows existing watches, verification times and a stop control. The three-space window has no form to create a mission watch. Each watch reads the local thread record. Stopping asks for confirmation and leaves the mission running. The detail distinguishes a missing thread from a failed one and keeps the last healthy check visible. During an outage the entire view is dated and stale. The limit is 100 watches, including completed watches until dismissed.
+
+The collapsed summary names each doubt in its own words. **Suivi à vérifier** covers a missing or failed thread and a review follow-up that needs inspection, a decision, conflict resolution or a destination check. It also covers stalled, unavailable, uncertain and unrecognized follow-up states. **Envoi d’alerte à vérifier** means Fleet reserved a deadline alert without proof of delivery. It is never shown as sent, never resent from here and never counted as a decision. When the connection drops, an active line says it is the last state received.
+
+Use **Ctrl/⌘ K** and search for **alertes** or **silence** from any space while the conversation is available. **Réglage des alertes** opens the section even without an existing watch. The panel also offers **Aller au réglage des alertes** when it lists follow-ups. Both routes focus **Alertes** and leave the checkbox unchanged. Escape closes the panel and returns focus to its summary. The panel stays visible when coordinated silence is active.
+
+**Reminders cannot be postponed.** The window offers no snooze because the daemon has no durable contract for one. `desktop_watches` and `desktop_alerts` store no wake time, reason, revocation or risk generation, and `Change` accepts only `policy`, `stop` and `start`. A postponement kept in the window would be lost on restart or could hide a new risk. Stopping a watch remains the explicit way out, and the mission keeps running. Revisit this once the daemon can persist a wake time, wake on any new risk and revoke the postponement.
 
 The window itself sends no ordinary notifications. **Silence coordonné** is off for existing installations. Update the Herdr mod first, since an older mod can still send its own alerts. Verify the local notification route before enabling the policy. The daemon and updated mod suppress ordinary questions, reminders, proposals, trust requests, hidden-count increases, PR changes, thread events, recaps and progress. Existing cards can still update. Budget, spend, unknown effects, routine incidents, failed review and stopped autofix escalations, daemon health, direct replies and teammate review delivery keep their routes. Suppressed digest items stay pending. Turning the policy off can release still-eligible items. The mod remembers changes already seen.
 
-Add an optional deadline in local time with its source and a useful action. The form reads the date back with its timezone, so a clock change is visible before saving. Deadline alerts require coordinated silence. With this setting off, a dated watch still tracks completion and shows **Alerte inactive** through the deadline. After the deadline the window shows **Échéance dépassée** on an active watch unless it has delivery evidence. The latest daemon snapshot or watch check determines expiry. A blocked watched thread within the last hour through the deadline qualifies. The daemon reserves one alert per conversation and deadline and uses the existing local Herdr or native route, including while paused. A definite refusal or a notifier that could not start can retry. An ambiguous delivery remains unconfirmed across restarts. A response from the model alone never registers a watch.
+A registered watch can carry a deadline, its source and a useful action. Deadline alerts require coordinated silence. With this setting off, a dated watch still tracks completion and shows **Échéance sans alerte** in the collapsed summary through the deadline. The expanded watch explains the **Alertes** setting. After the deadline the window shows **Échéance dépassée** on an active watch unless it has delivery evidence. An unconfirmed alert is not such evidence. The latest daemon snapshot or watch check determines expiry. A blocked watched thread within the last hour through the deadline qualifies. The daemon reserves one alert per conversation and deadline and uses the existing local Herdr or native route, including while paused. A definite refusal or a notifier that could not start can retry. An ambiguous delivery remains unconfirmed across restarts. A response from the model alone never registers a watch.
 
 ### Rehearse R05 and R06
 
-1. In the demo leave a Zendesk draft in the general conversation, return to Fil, discuss MCP and send a question. Return to Fil and reopen the general conversation. Check the original draft and the archived summary.
-2. Open Zendesk from the mission list and activate its watch. Simulate an outage and restart with Enter twice in the launching terminal. Check the dated degraded watch and stop it. A simulated MCP watch with a documented deadline within one hour and silence enabled illustrates a delivery on restart. The demo sends no external notification. Quitting the synthetic peer clears its in-memory history.
+1. In the synthetic conversation leave a draft, switch to **Mes PR** and return to **Fleet**. Check the original draft and the archived summary.
+2. Use the synthetic watches in `tests/tracking.spec.ts` to check the dated state during an outage, cancellation of a stop, confirmed stop and an uncertain alert past its deadline. The fixtures send no external notification.
 3. On macOS, build the test binaries and run `node tests/restart.mjs` from `app/desktop`. This uses a real isolated daemon and a fake chief. The Rust `interruptions` and `slack` tests exercise delivery using test doubles and a controlled clock. The browser flows exercise lost acknowledgements and source changes.
 
 ## Decisions
 
 Both `desktop-decision` and `desktop-answer` must advertise owner-terminal access. The window negotiates this pair separately from conversation support. A private refusal disables both on this connection. The owner can still read any separately authorized L1 views. A paused daemon allows reads and existing receipt checks. It rejects new commits.
+
+**Toutes les demandes** lists every unknown effect, open question and pending proposal, including those past the board's summary limits. It needs [`desktop-attention`](protocol.md#owner-queue) advertised as `owner-terminal`, negotiated apart from conversations and decisions. Without it the window keeps its summaries and terminal guidance. The list is read when you open it, continue it, reload it or select an entry, never by the regular polling.
+
+An entry opens its editor only if the daemon says every linked question can be answered here and the editor then reads the same revision. Any other entry shows its ids and the `fleet context` command to run on the host. The list never approves, settles or sends. Blocked agents and access requests stay apart as a partial summary with their own guidance, or with a link to **Agents bloqués** and **Accès par dépôt** where the daemon offers them.
+
+The list is kept in memory only. A refusal, a lost or failed board read, a daemon restart or another source erases it. If an entry changed, or two minutes have passed since the first page, the window says so and waits for **Recharger la liste**. It opens neither a neighbour nor a successor. Drafts and receipts are not affected.
+
+**Accès par dépôt** lists the configured repositories Claude Code does not trust yet on the selected source. It needs [`desktop-access`](protocol.md#access-checks) advertised as `owner-terminal` and works without `desktop-attention`. The button stays available when the summary is empty. The files are checked when you open the list, continue it, reload it or select a repository, never by the regular polling.
+
+Each row gives the project, the repository's rank in its configuration and a short reference, never a path. An entry shows the `fleet config show` command that identifies the repository on the host. The window approves nothing. Trust itself is given in Claude Code. What could not be verified is counted apart and never shown as trusted. A busy or slow check keeps the dated list already shown. Anything else that breaks the reading erases it, as for the queue, and waits for **Vérifier à nouveau**.
+
+Choose **Vérifier les blocages** or **Vérifications → Agents bloqués** to read the open sessions observed as blocked. Two sessions can belong to the same agent. It needs [`desktop-blockages`](protocol.md#blocked-agents) advertised as `owner-terminal` and works without the other two lists. Sessions are checked when you open the list, continue it or select **Relever à nouveau**, never by the regular polling.
+
+Each row gives the agent, its rank among open sessions of the same name, when its session opened, when it was seen and a short reference. Under hc it reads **Bloqué ou en erreur**, because hc reports both the same way. The list tells neither how long an agent has been blocked nor what it waits for, so a row offers no action. Open the agent on the host to find out.
+
+Sessions whose state could not be established are counted apart with the reason, such as a trust dialog or a late reply. **Aucun agent bloqué vu** appears only when every open session was read. The time of each check stays on its rows, and the counts are separate from those of the home summary.
+
+When the daemon offers both checks, the header groups them under **Vérifications**. Opening this menu reads nothing. With a single one, its button stays in the header. The summary and **Toutes les demandes** link to the same lists.
 
 [Linking questions](cli.md#linked-questions) keeps each question's owner and opening. A new Herdr card redirects grouped choices to Desktop. A previously open simple card or another client can still resolve an independent choice. This invalidates the batch. The daemon refuses a partial legacy answer for a grouped multiple selection.
 
@@ -192,7 +279,15 @@ Each recipient gets only its own answers, complete and in order. The limits are 
 2. Restart the demo for each conflict. Before submission type `replace`, `outside` or `withdraw` in the launching terminal. Check the changed definition, external answer or withdrawal. Reopen surviving choices from the Fil. Only matching answers carry over.
 3. For real storage and worker doubles run `cargo test --locked --test thread_questions --test thread_wake -- r07 r08`. Browser tests additionally reload the document, repeat the submit click and lose an acknowledgement. The demo peer resets on restart.
 
-## Following work in Fil
+## Following agents and work in Fleet
+
+In the three-space layout (**Fleet**, **Mes PR**, **Reviews**), **Activités observées** (right margin on wide windows) and `Ctrl/Cmd+K` → **Activités observées** (at all window sizes) replace the retired **Fil** and **Flotte** tabs for inspecting agent activity. They remain strictly read-only and do not reintroduce private messages or advice routes.
+
+Agents [report their phase and dependencies](cli.md#fleet-activity---json-report). Opening an unambiguous thread's local detail separates the board reading date, observed terminal state, agent-declared phase and dependencies, and that thread's own latest verified result (**Succès observé** when completion time is absent, with revision and source). A mission family's result is never attributed to an individual worker, and future or inconsistent timestamps are flagged as unverified.
+
+The subsections below document legacy **Fil**, **Flotte** and **Avec Fleet** surfaces retained only for historical reference and daemon contracts; they are not mounted as daily tabs in the three-space window.
+
+### Legacy Fil activity overview
 
 To inspect a synthetic mission in the native window, build the desktop demo and run
 `node tests/demo.mjs --missions` from `app/desktop`.
@@ -208,10 +303,6 @@ successes come first, followed by those without a known time. Missions whose age
 waiting appear separately. A failure under correction keeps the last success visible.
 **Succès observé** means Fleet knows when it first saw the result but lacks a completion time.
 Check the revision before relying on an earlier result.
-
-Agents [report their phase and dependencies](cli.md#fleet-activity---json-report).
-Select a mission to see its next steps, or expand an agent in **Flotte** to see who is waiting
-for whom and why.
 
 ### Mission advice
 
@@ -265,9 +356,14 @@ Use the isolated demo. Open the idea form, complete it, cancel at review and reo
 ## PR results
 
 Select a row in **Mes PR** to read its GitHub description and revision.
-**Commentaires** separates general comments from review threads and marks
-resolved or outdated discussions. **CI** reports GitHub checks separately
-from Fleet proofs. A partial list cannot establish an overall pass.
+**Commentaires** counts general comments and review threads separately.
+A thread counts once, regardless of replies. Open, resolved and unknown
+statuses describe the threads received. A partial reading can omit threads,
+comments or parts of their text. **CI** reports GitHub checks separately
+from Fleet proofs. A partial reading gives the number received, including
+skipped checks. Zero results or a green sample cannot establish an overall pass.
+The mission label requires one mission with a GitHub pull URL matching the
+repository and number.
 **Fichiers** loads excerpts in pages of 20. **Démo** looks for a successful
 preview of this exact commit. It also distinguishes a pending, failed or
 inactive deployment. Copy the link or check the captures in Fleet when
@@ -276,7 +372,7 @@ section and replaces the previous revision's detail. If a read fails,
 check its date and refresh before requesting another section. Older daemons
 keep the summary and any linked proofs.
 
-In **Mes PR**, select a personal pull request and choose **Voir le résultat**. The same dialog opens from a linked PR in **Avec Fleet**. It needs both private proof methods. The header names the PR and its title from **Mes PR** when it is listed there. The first line counts the checks received for this revision, such as `2 réussis · 1 bloqué`, or says **Bilan inconnu**. After a push without new checks, the scenarios to repeat come first. If the latest reading fails, the dialog keeps the last result with its date for reading only. If the PR is no longer linked to one mission, the result disappears. A PR must belong to the authenticated GitHub viewer in its own repository and link to one mission. Other PRs keep their ordinary read-only details. Older missions can have no checks yet. Ask the implementation worker to [report checks](cli.md#report-a-check) or add a manual observation.
+In **Mes PR**, select a personal pull request and choose **Voir le résultat**. In **Fleet**, choose **Voir le résultat et le suivi** on a linked review request to open the same dialog. It needs both private proof methods. The header names the PR and its title from **Mes PR** when it is listed there. The result identifies the tested revision. Its prefix expands to distinguish the revisions in the reading. Use the copy button for the full commit hash. The summary counts the checks received for this revision, such as `2 réussis · 1 bloqué`, or says **Bilan inconnu**. Activate **1 bloqué** to focus the first blocked scenario on this revision. Close the result to resume a visible comment, even after resizing. A changed head calls for a fresh reading of the comments. After a push without new checks, the scenarios to repeat come first. If the latest reading fails, the dialog keeps the last result with its date for reading only. If the PR is no longer linked to one mission, the result disappears. A PR must belong to the authenticated GitHub viewer in its own repository and link to one mission. Other PRs keep their ordinary read-only details. Older missions can have no checks yet. Ask the implementation worker to [report checks](cli.md#report-a-check) or add a manual observation.
 
 The newest observation per scenario counts on its tested head. Each head holds up to twelve scenarios. Earlier observations retain their dates, steps, comparison commits and authors. Reload to check for a push. A moving base tip alone leaves the tested comparison intact. Use **Compléter** for a blocked check or **Tester à nouveau** to record your own result. Choose the files again after reopening a text draft. Only a unique active implementation worker can receive a correction. With no recipient, open an ordinary PR follow-up first. A queued request stays pending until the agent answers. Check the actual fix separately.
 
@@ -296,7 +392,7 @@ Use the offline demo. Press P, open **Affiner les droits** and compare the two c
 
 Open **Voir le résultat** from **Mes PR** or a mission. On your own open, non-draft PR, publish the current **Vérifications** section first. **Demander une review** lets you choose a [configured Slack destination](slack.md#first-review-request), edit a short message and review it with the two GitHub links. The editable text is a single line of up to 1,200 UTF-8 bytes. Omit mentions, angle brackets, slashes and backslashes to keep links and local paths out of the text. For example, write « avant et après » instead of « avant/après ». Fleet appends its two links after checking the limit. The second link targets the Vérifications heading. If GitHub does not scroll to it, read that section in the description. Check repository access for the entire audience, particularly on shared channels. Partial checks and missing screenshots are called out before you decide. The request has its own view in the dialog. **Retour au résultat** goes back to the checks and keeps the text. A prepared message must be read again. Slack identifiers and full commits are under **Détails techniques**.
 
-**Confirmer l’envoi dans Slack** asks once more with the name of the recipient, then **Envoyer la demande** authorizes one message. The preview binds the PR, commit, evidence, audience, text and scope. A push or a changed section requires a fresh review. The invitation does not request a GitHub reviewer, count as an approval, merge or deploy. The preview records the scope version and its full text. With follow-up enabled, the preview explains the additional actions Fleet can take after proven delivery. Otherwise the invitation ends with the first post. A historical invitation without an approved plan binding never starts a watch. **Retirer le suivi** asks for confirmation, then stops future use of that permission. A post already in progress can still arrive.
+**Confirmer l’envoi dans Slack** asks once more with the name of the recipient, then **Envoyer la demande** authorizes one message. The preview binds the PR, commit, evidence, audience, text and scope. A push, a changed section or a reassigned Slack destination requires a fresh review. After a disconnect, review the saved draft again before sending. Opening a result or inspecting a blocker sends no invitation or reminder. The invitation does not request a GitHub reviewer, count as an approval, merge or deploy. The preview records the scope version and its full text. With follow-up enabled, the preview explains the additional actions Fleet can take after proven delivery. Otherwise the invitation ends with the first post. A historical invitation without an approved plan binding never starts a watch. **Retirer le suivi** asks for confirmation, then stops future use of that permission. A post already in progress can still arrive.
 
 The app keeps the draft and pending operation key separately on this device for each daemon database and PR. Reopen the request to check a lost reply. **Envoi à vérifier** means there is no definitive delivery or refusal. Use **Vérifier dans Slack** to read the original destination. If history is incomplete, inspect Slack yourself and optionally enter the exact message timestamp in seconds with six decimal places. Only a matching bot and request marker can prove delivery. Missing history, withdrawal and silence leave the request unresolved and prevent another post. A proven refusal or cancellation before posting allows a new preview. The local history and withdrawal remain available while GitHub or Slack is unavailable, provided the daemon can be reached.
 

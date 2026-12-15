@@ -1,4 +1,4 @@
-import { useLayoutEffect, useState } from 'react';
+import { useLayoutEffect, useState, type ReactNode } from 'react';
 
 const layers = '[role=dialog][data-open], [role=alertdialog][data-open]';
 const shielded = new WeakSet<Event>();
@@ -46,7 +46,17 @@ export function focusTitle() {
 function holdFocus() {
   const active = document.activeElement;
   const raw = active && active !== document.body ? active : clicked;
-  const opener = raw?.closest('button, summary, a, input, [tabindex]') ?? raw;
+  const opener = raw?.closest('button, summary, a, input, textarea, select, [tabindex]') ?? raw;
+  const selection =
+    opener instanceof HTMLTextAreaElement ||
+    (opener instanceof HTMLInputElement && opener.selectionStart !== null)
+      ? {
+          value: opener.value,
+          start: opener.selectionStart,
+          end: opener.selectionEnd,
+          direction: opener.selectionDirection ?? undefined,
+        }
+      : null;
   const desk = opener?.closest('[data-part=inline-decision], [data-action=decide]')?.closest('main');
   const top = desk && opener?.getBoundingClientRect().top;
   const row = opener?.closest('details')?.querySelector('summary');
@@ -67,7 +77,23 @@ function holdFocus() {
           if (el === opener && desk && top != null)
             desk.scrollTop += el.getBoundingClientRect().top - top;
           el.focus({ preventScroll: true });
-          if (document.activeElement === el) return;
+          if (document.activeElement === el) {
+            if (
+              el === opener &&
+              selection &&
+              (el instanceof HTMLTextAreaElement || el instanceof HTMLInputElement) &&
+              el.value === selection.value &&
+              selection.start !== null &&
+              selection.end !== null
+            ) {
+              try {
+                el.setSelectionRange(selection.start, selection.end, selection.direction);
+              } catch {
+                // Input types without text selection ignore range restoration.
+              }
+            }
+            return;
+          }
         }
       focusTitle();
     });
@@ -77,4 +103,13 @@ function holdFocus() {
 export function useReturnFocus() {
   const [restore] = useState(holdFocus);
   useLayoutEffect(() => restore, []);
+}
+
+/**
+ * One way in for dialogs that replace each other: the focus goes back to what opened the
+ * first one. The opener each of them saw can be gone with the previous one.
+ */
+export function ReturnFocus({ children }: { children: ReactNode }) {
+  useReturnFocus();
+  return children;
 }

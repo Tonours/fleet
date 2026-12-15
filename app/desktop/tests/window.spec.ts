@@ -375,3 +375,34 @@ test('manual retry joins a pending automatic retry and resets its delay', { tag:
   await expect(page.getByRole('status')).toHaveText('Lecture seule', { timeout: 1500 });
   expect(calls).toBe(3);
 });
+
+test(
+  'S2.1 · limited board shows non-question verifications and refuses false all-clear on partial PR read',
+  { tag: '@component' },
+  async ({ page }) => {
+    let phase: 'trust' | 'partial-empty' = 'trust';
+    await open(page, () => {
+      const snap: Snapshot = structuredClone(fixture);
+      snap.needsYou.questions = { items: [], more: 0 };
+      if (phase === 'trust') {
+        snap.needsYou.trust = {
+          items: [{ project: 'api' }, { project: 'web' }, { project: 'billing' }, { project: 'docs' }],
+          more: 0,
+        };
+      } else {
+        snap.prs!.read = 2;
+        snap.prs!.total = 3;
+      }
+      return snap;
+    });
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText('api');
+    await expect(page.getByText('3 autres en attente')).toBeVisible();
+    await expect(page.getByText(/fleet control ou fleet topo/)).toBeVisible();
+    await expect(page.getByText('Aucune décision en attente')).toHaveCount(0);
+
+    phase = 'partial-empty';
+    await page.getByRole('button', { name: 'Actualiser' }).click();
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText('Dernier état connu');
+    await expect(page.getByText('Aucune décision en attente')).toHaveCount(0);
+  },
+);

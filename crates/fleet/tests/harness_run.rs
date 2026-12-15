@@ -72,6 +72,7 @@ impl Setup {
             scanner: real_scanner(),
             signal: None,
             on_spawn: None,
+            on_stdout_line: None,
         }
     }
 

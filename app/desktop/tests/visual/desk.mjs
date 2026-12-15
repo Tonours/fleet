@@ -1,7 +1,8 @@
 import { expect } from '@playwright/test';
 import { join } from 'node:path';
+import { open, faint, filled } from '../rig.ts';
 
-export async function dialogues(page, save) {
+export async function dialogues(page, save, settle) {
   for (const [key, name] of [
     ['?', 'help'],
     ['Control+k', 'search'],
@@ -11,6 +12,7 @@ export async function dialogues(page, save) {
     await expect(dialog).toBeVisible();
     await page.clock.runFor(64);
     await page.mouse.move(0, 0);
+    if (settle) await settle(page);
     await save(name, await dialog.boundingBox());
     await page.keyboard.press('Escape');
     await page.clock.runFor(64);
@@ -112,4 +114,97 @@ export async function compareDesk(page, expected, save, record) {
   expect(b.x - a.right).toBe(expected.previews[1].x - expected.previews[0].right);
   expect(a.height).toBe(expected.previews[0].height);
   expect(b.height).toBe(a.height);
+}
+
+export async function measureChiefDecision(page) {
+  return page.evaluate(() => {
+    const rect = (selector) => document.querySelector(selector).getBoundingClientRect().toJSON();
+    const heading = '[data-part=priority] h2';
+    return {
+      header: rect('header'),
+      card: rect('[data-part=ask-decision]'),
+      title: rect(heading),
+      font: getComputedStyle(document.querySelector(heading)).fontSize,
+      previews: [...document.querySelectorAll('[data-part=ask-decision] img')].map((el) =>
+        el.closest('button').getBoundingClientRect().toJSON(),
+      ),
+      gutter: innerWidth - document.querySelector('main').clientWidth,
+    };
+  });
+}
+
+export async function compareChiefDecision(page, save, record, settle) {
+  const button = page.getByRole('button', { name: /Agrandir.*Griser/ });
+  await expect(button).toBeVisible();
+  await page
+    .locator('[data-part=ask-decision] img')
+    .evaluateAll((imgs) => Promise.all(imgs.map((img) => img.decode())));
+  const actual = await measureChiefDecision(page);
+  record('compare', actual);
+  expect(actual.previews).toHaveLength(2);
+  const [a, b] = actual.previews;
+  expect(a.y).toBe(b.y);
+  expect(a.height).toBe(b.height);
+  expect(b.x).toBeGreaterThan(a.right);
+  if (settle) await settle(page);
+  await save('compare');
+
+  await button.click();
+  await page.clock.runFor(64);
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.getByRole('img')).toBeVisible();
+  await expect(dialog.getByRole('img')).toBeInViewport({ ratio: 1 });
+  record('zoom', await dialog.boundingBox());
+  if (settle) await settle(page);
+  await save('zoom');
+  await page.keyboard.press('Escape');
+  await page.clock.runFor(64);
+  await expect(dialog).toHaveCount(0);
+}
+
+export async function conversationScene(page, dist, now, file, settle, isDark) {
+  await page.clock.install({ time: now - 60_000 });
+  await page.clock.pauseAt(now);
+  let snapshots = 0;
+  await open(
+    page,
+    (board) => {
+      snapshots++;
+      board.needsYou.questions = { items: [], more: 0 };
+    },
+    true,
+    true,
+    { dist, now },
+  );
+  await expect(page.getByRole('button', { name: 'Actualiser', exact: true })).toHaveAttribute(
+    'aria-disabled',
+    'false',
+  );
+  await expect(page.locator('[data-part=return]')).toBeVisible();
+  await expect(page.locator('[data-part=priority]')).toHaveCount(0);
+  await expect(page.getByRole('textbox', { name: 'Message à Fleet' })).toBeEditable();
+  await settle(page);
+  const geometry = await page.evaluate(() => {
+    const rect = (selector) => document.querySelector(selector).getBoundingClientRect().toJSON();
+    return {
+      header: rect('header'),
+      main: rect('main'),
+      composer: rect('[data-part=composer]'),
+      font: getComputedStyle(document.body).font,
+      dark: matchMedia('(prefers-color-scheme: dark)').matches,
+      overflow: document.documentElement.scrollWidth - innerWidth,
+      height: document.querySelector('main').scrollHeight,
+      viewport: document.querySelector('main').clientHeight,
+    };
+  });
+  const notes = [];
+  const actions = await filled(page);
+  if (actions.length > 1) notes.push('filled actions: ' + actions.join(', '));
+  const contrast = [...(await faint(page, 'texts')), ...(await faint(page))];
+  if (contrast.length) notes.push('contrast: ' + contrast.join(', '));
+  if (geometry.overflow) notes.push('horizontal overflow: ' + geometry.overflow);
+  if (geometry.dark !== isDark) notes.push('wrong theme');
+  await page.screenshot({ path: file, animations: 'disabled', caret: 'hide' });
+  expect(snapshots).toBe(1);
+  return { geometry, notes };
 }

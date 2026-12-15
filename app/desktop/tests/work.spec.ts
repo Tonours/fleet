@@ -1,8 +1,8 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import type { Attempt, Watch } from '../src/desktop';
-import { open } from './rig';
+import { journal, open } from './rig';
 
-const fleet = (page: Page) => page.getByRole('region', { name: 'Flotte' });
+const own = (page: Page) => page.getByRole('region', { name: 'Mes PR' });
 
 /** Text of the space rows in order: headings, then the first words of each line. */
 const outline = (page: Page, name: string) =>
@@ -13,77 +13,6 @@ const outline = (page: Page, name: string) =>
         (el) => el.querySelector('h2, strong')?.textContent ?? el.textContent!.trim(),
       ),
     );
-
-test('Flotte groups agents by mission, then lists what has none', { tag: '@flow' }, async ({ page }) => {
-  await open(page, (b) => {
-    const d = b.desktop;
-    const [mcp, navigation] = d.missions;
-    mcp.members[0].state = 'failed';
-    mcp.members.push({ ...navigation.members[0], pane: null, slug: 'relecture' });
-    d.missions = [mcp, { ...navigation, name: 'Sans agent', fact: 'Ticket à préparer', members: [] }];
-    d.agents = [
-      { name: 'Agent 1', project: 'MCP', state: 'running', fact: 'Contrôle' },
-      { name: 'Veilleur', project: null, state: 'error', fact: 'Délai dépassé' },
-    ];
-    d.others = [{ session: 'pane-9', name: 'Essai libre', state: 'idle' }];
-  });
-  await page.keyboard.press('3');
-  expect(await outline(page, 'Flotte')).toEqual([
-    'Flotte',
-    ...['MCP', 'Agent 1', 'relecture'],
-    ...['Sans agent', 'Ticket à préparer'],
-    ...['Sessions sans mission', 'Essai libre'],
-    ...['2 agents dans le relevé', 'Agent 1', 'Veilleur'],
-  ]);
-  const row = (text: string) => fleet(page).locator('summary').filter({ hasText: text });
-  await expect(row('Agent 1').first().locator('[data-tone=destructive]')).toHaveText('En échec');
-  await expect(row('relecture')).toContainText('En cours');
-  await expect(row('Essai libre')).toContainText('Disponible');
-  await expect(row('Agent 1').last()).toContainText('MCP · MCP');
-  await expect(row('Veilleur')).toContainText('Sans mission');
-  await expect(row('Veilleur')).toContainText('Dernier passage en échec');
-  // A mission without agents is still on the J and K path and can be discussed.
-  await fleet(page).getByRole('button', { name: 'En parler' }).click();
-  await expect(page.getByRole('heading', { level: 1, name: 'Sans agent' })).toBeVisible();
-});
-
-for (const ok of [true, false])
-  test(
-    `T18 · a session id is copied ${ok ? 'and said so afterwards' : 'or shown when refused'}`,
-    {
-      tag: '@flow',
-    },
-    async ({ page }) => {
-      await open(page);
-      await page.evaluate((ok) => {
-        const held = window as unknown as { settle: () => void; text: string };
-        Object.defineProperty(navigator, 'clipboard', {
-          value: {
-            writeText: (text: string) =>
-              new Promise<void>((done, fail) => {
-                held.text = text;
-                held.settle = () => (ok ? done() : fail(new Error('denied')));
-              }),
-          },
-        });
-      }, ok);
-      await page.keyboard.press('3');
-      await fleet(page).locator('summary').first().click();
-      const copy = fleet(page).locator('[data-part=copy]').first();
-      await copy.getByRole('button', { name: 'Copier l’ID' }).click();
-      expect(await page.evaluate(() => (window as unknown as { text: string }).text)).toBe('s0');
-      await page.waitForTimeout(100);
-      await expect(copy).toHaveText('Copier l’ID');
-      await page.evaluate(() => (window as unknown as { settle: () => void }).settle());
-      if (ok) await expect(copy).toContainText('Copié');
-      else {
-        await expect(copy).toContainText('Copie impossible. Sélectionne ce texte : s0');
-        await expect(copy).not.toContainText('Copié');
-      }
-    },
-  );
-
-const own = (page: Page) => page.getByRole('region', { name: 'Mes PR' });
 
 test(
   'Mes PR shows the title, the fact and who is expected without opening a row',
@@ -121,7 +50,7 @@ test('H toggles the last hour in Mes PR and nowhere else', { tag: '@flow' }, asy
   await page.keyboard.press('Escape');
   await page.keyboard.press('Control+h');
   await expect(box).toBeChecked();
-  await page.keyboard.press('2');
+  await page.keyboard.press('1');
   await page.getByRole('textbox', { name: 'Message à Fleet' }).pressSequentially('hh');
   await page.keyboard.press('Escape');
   await page.getByRole('button', { name: 'Mes PR', exact: true }).click();
@@ -138,6 +67,7 @@ async function openReviews(
   page: Page,
   rows: (Partial<Attempt> & { number: number })[],
   watch: Partial<Watch>[] = [],
+  desktop = false,
 ) {
   const rig = await open(page, (b) => {
     const d = b.desktop;
@@ -155,24 +85,26 @@ async function openReviews(
       ...w,
     }));
     b.prs!.requests = [];
-  });
-  await page.keyboard.press('4');
-  return rig;
+  }, desktop);
+  const calls = journal(rig.chat);
+  if (desktop) await page.getByRole('button', { name: 'Reviews', exact: true }).click();
+  else await page.keyboard.press('4');
+  return { ...rig, calls };
 }
 
 const recent = '2030-01-02T00:00:00Z';
 const older = '2030-01-01T00:00:00Z';
 for (const [name, rows, watch, causes] of [
-  ['a Slack incident', [{ number: 1, delivery: 'unavailable' }], [], 'Incident Slack'],
+  ['unavailable reactions', [{ number: 1, delivery: 'unavailable' }], [], 'Réactions indisponibles'],
   ['two possible revisions', [{ number: 1, head: sha('b') }], [{}], 'Ordre inconnu'],
-  ['a failed attempt', [{ number: 1, state: 'failed' }], [], 'Échec'],
-  ['a failed verdict', [{ number: 1, verdict: 'failed' }], [], 'Échec'],
-  ['a failed observation', [{ number: 1 }], [{ state: 'failed' }], 'Échec'],
+  ['a failed attempt', [{ number: 1, state: 'failed' }], [], 'Échec de la relecture'],
+  ['a failed verdict', [{ number: 1, verdict: 'failed' }], [], 'Échec de la relecture'],
+  ['a failed observation', [{ number: 1 }], [{ state: 'failed' }], 'Échec de la relecture'],
   [
     'two causes at once',
     [{ number: 1, delivery: 'unavailable', state: 'failed' }],
     [],
-    'Incident Slack · Échec',
+    'Échec de la relecture|Réactions indisponibles',
   ],
   [
     'an incident on an older revision',
@@ -195,7 +127,7 @@ for (const [name, rows, watch, causes] of [
         causes ? 'À vérifier' : 'Suivies par Fleet',
         'Historique',
       ]);
-      await expect(row.locator('[data-tone=warning]')).toHaveText(causes ? [causes] : []);
+      await expect(row.locator('[data-tone]')).toHaveText(causes?.split('|') ?? []);
       await expect(row).toContainText(
         causes === 'Ordre inconnu' ? /bbbbbbbbb.* \/ aaaaaaaaa$/ : 'Révision observée',
       );
@@ -233,7 +165,7 @@ test(
     await expect(reviews(page).getByText('atelier/docs #42')).toBeVisible();
     await expect(reviews(page).locator('summary').last()).toContainText('Révision inconnue');
     await reviews(page).getByText('Corriger les exemples').click();
-    await expect(reviews(page).getByText('Review demandée par lea')).toBeVisible();
+    await expect(reviews(page).getByText('Review demandée · Auteur de la PR · lea')).toBeVisible();
   },
 );
 
@@ -293,43 +225,9 @@ const badge = (word: Locator) =>
     return found;
   });
 
-test('G7 · only an exception takes a tinted badge in Flotte', { tag: '@flow' }, async ({ page }) => {
-  await open(page, (b) => {
-    const agent = (name: string, state: string) => ({ name, project: 'MCP', state, fact: name });
-    b.desktop.agents = ['blocked', 'failed', 'running', 'done'].map((state) =>
-      agent('Agent ' + state, state),
-    );
-    b.desktop.others = [{ session: 'pane-9', name: 'Essai libre', state: 'idle' }];
-    const [mcp] = b.desktop.missions;
-    mcp.members.push({ ...mcp.members[0], id: 'twin', slug: 'relecture', pane: null });
-  });
-  await page.keyboard.press('3');
-  const word = (row: string, text: string) =>
-    fleet(page).locator('summary').filter({ hasText: row }).getByText(text, { exact: true });
-  const warning = { surface: 'warning-soft', ink: 'warning', icon: true };
-  const plain = { surface: null, ink: 'muted-foreground', icon: false };
-  expect(await badge(word('Agent blocked', 'Bloqué'))).toEqual(warning);
-  expect(await badge(word('Agent failed', 'En échec'))).toEqual({
-    surface: 'destructive-soft',
-    ink: 'destructive',
-    icon: true,
-  });
-  expect(await badge(word('Agent running', 'En cours'))).toEqual(plain);
-  expect(await badge(word('Agent done', 'Terminé'))).toEqual(plain);
-  expect(await badge(word('Essai libre', 'Disponible'))).toEqual(plain);
-
-  // A rule separates two agents, the space separates two missions.
-  const rules = await fleet(page).evaluate((section) => {
-    const rows = [...section.children];
-    const title = rows.findIndex((el) => el.matches('[data-mission]'));
-    return rows.slice(title + 1, title + 3).map((el) => getComputedStyle(el).borderBottomWidth);
-  });
-  expect(rules).toEqual(['1px', '0px']);
-});
-
 test('G7 · a pull request for you is neutral, an incident is not', { tag: '@flow' }, async ({ page }) => {
   await openReviews(page, [{ number: 1, delivery: 'unavailable' }]);
-  expect(await badge(reviews(page).getByText('Incident Slack', { exact: true }))).toEqual({
+  expect(await badge(reviews(page).locator('summary').getByText('Réactions indisponibles', { exact: true }))).toEqual({
     surface: 'warning-soft',
     ink: 'warning',
     icon: true,
@@ -384,3 +282,241 @@ for (const dialog of [false, true]) {
     expect(await top()).toBeCloseTo(before, 0);
   });
 }
+
+const recorded = 'Envoi enregistré · présence du message à revérifier';
+const unknownPost = 'Publication non confirmée';
+const unavailable = 'Réactions indisponibles';
+const failure = 'Échec de la relecture';
+const cases: [string, Partial<Attempt>, string[], RegExp][] = [
+  ['recorded', { delivery: 'unavailable' }, ['Approbation GitHub confirmée', recorded, unavailable], /non confirmée/],
+  ['missing', { delivery: 'unavailable', posted: false }, [unknownPost, unavailable], /Envoi enregistré/],
+  ['verifying', { verifying: true, posted: false, approved: false, verdict: null, delivery: 'pending' },
+    ['Vérification en cours', unknownPost, 'Réactions en attente'], /Envoi enregistré|Approbation GitHub confirmée/],
+  ['pending', { delivery: 'pending' }, ['Envoi enregistré', 'Réactions en attente'], /Vérification en cours/],
+  ['done', { posted: false, approved: false, verdict: 'commented' },
+    ['Commentaire', unknownPost, 'Traitement des réactions terminé'], /Envoi enregistré/],
+  ['local', { delivery: null, posted: false }, ['Aucune publication Slack prévue'], /Réactions|Envoi enregistré/],
+  ['unproven approval', { approved: false }, ['Aucune approbation confirmée'], /Approbation GitHub confirmée/],
+  ['native', { attempts: 2, delivery: null, posted: false, approved: false, verdict: 'approve' },
+    ['Avis local · Favorable'], /Slack|Réactions|Approbation GitHub confirmée/],
+  ['failed', { delivery: 'unavailable', approved: false, verdict: 'failed' },
+    [failure, recorded, unavailable], /Approbation GitHub confirmée/],
+  ['failed verification', { state: 'failed', verifying: true, posted: false, approved: false, verdict: null, delivery: 'pending' },
+    [failure, 'Vérification en cours', unknownPost], /Approbation GitHub confirmée/],
+];
+
+for (const width of [900, 1280]) {
+  const wide = width > 1000;
+  for (const [name, attempt, facts, absent] of cases) {
+    test(`G3 · ${width} · ${name}`, { tag: '@flow' }, async ({ page }) => {
+      await page.setViewportSize({ width, height: wide ? 800 : 650 });
+      const rig = await openReviews(page, [{ number: 1, ...attempt }],
+        name === 'failed' ? [{ sha: sha('b') }] : [], true);
+      const calls = rig.calls;
+      const panel = reviews(page);
+      const row = panel.locator(wide ? 'button[data-item]' : 'summary').first();
+      await expect(row).toBeVisible();
+      if (!wide) {
+        await row.focus();
+        await page.keyboard.press('Enter');
+        await expect(row).toBeFocused();
+      }
+      const detail = panel.locator('[data-part=outcome]').first();
+      for (const surface of [row, detail]) {
+        for (const fact of facts) await expect(surface).toContainText(fact);
+        await expect(surface).not.toContainText(absent);
+        for (const [word, ink] of [[unavailable, 'warning'], [failure, 'destructive']]) {
+          if (facts.includes(word))
+            expect(await badge(surface.getByText(word, { exact: true }))).toMatchObject({ ink, icon: true });
+        }
+      }
+      if (facts.includes(unavailable)) {
+        await expect(panel.getByRole('heading', { name: 'À vérifier', exact: true })).toBeVisible();
+        if (!facts.includes(failure)) await expect(panel.locator('.text-destructive')).toHaveCount(0);
+      }
+      if (name === 'failed') await expect(row).toContainText('Ordre inconnu');
+      if (attempt.attempts == null) await expect(detail.locator('time')).toContainText('Demande');
+      await expect(panel).not.toContainText(/Incident Slack|Réactions livrées|Message Slack publié|renvo|réexpédi/i);
+      expect(calls).toEqual([{ read: { space: 'reviews', mark: false, cursor: expect.any(Object) } }]);
+    });
+  }
+
+  test(`G3 · ${width} · attention filter retains recorded sends with unavailable reactions`, { tag: '@flow' }, async ({ page }) => {
+    await page.setViewportSize({ width, height: 800 });
+    const rig = await openReviews(page, [
+      { number: 1, delivery: 'unavailable' },
+      ...Array.from({ length: 6 }, (_, index) => ({ number: index + 2 })),
+    ], [], true);
+    const panel = reviews(page);
+    await panel.getByRole('button', { name: 'À vérifier (1)' }).click();
+    const rows = panel.locator(wide ? 'button[data-item]' : 'summary');
+    await expect(rows).toHaveCount(1);
+    await expect(rows).toContainText(recorded);
+    await expect(rows).toContainText(unavailable);
+    expect(rig.calls).toEqual([{ read: { space: 'reviews', mark: false, cursor: expect.any(Object) } }]);
+  });
+
+  test(`G3 · ${width} · historical failure stays on its revision`, { tag: '@flow' }, async ({ page }) => {
+    await page.setViewportSize({ width, height: 800 });
+    await openReviews(page, [
+      { number: 1, at: recent },
+      { number: 1, at: older, head: sha('b'), delivery: 'unavailable', verdict: 'failed', approved: false },
+    ], [], true);
+    const panel = reviews(page);
+    if (!wide) await panel.locator('summary').first().click();
+    await expect(panel.getByRole('heading', { name: 'À vérifier' })).toHaveCount(0);
+    await expect(panel.locator('[data-part=outcome]').first()).not.toContainText(/Échec|indisponibles/);
+    await panel.getByText('Essais précédents').click();
+    const old = panel.locator('[data-part=outcome]').last();
+    for (const fact of [sha('b'), 'Ancienne révision', failure, recorded, unavailable])
+      await expect(old).toContainText(fact);
+  });
+}
+
+for (const width of [900, 1280]) {
+  test(`G3 · ${width} · Slack filter finds the current warning and ignores old attempts`, { tag: '@flow' }, async ({ page }) => {
+    await page.setViewportSize({ width, height: 800 });
+    await openReviews(page, [
+      { number: 1, delivery: 'unavailable' },
+      { number: 2, at: older, head: sha('b'), delivery: 'unavailable' },
+      ...Array.from({ length: 6 }, (_, index) => ({ number: index + 2, at: recent })),
+    ], [], true);
+    const panel = reviews(page);
+    await panel.getByRole('searchbox').fill('slack indisponibles');
+    const rows = panel.locator(width > 1000 ? 'button[data-item]' : 'summary[data-item]');
+    await expect(rows).toHaveCount(1);
+    await expect(rows).toContainText(unavailable);
+  });
+
+  test(`G3 · ${width} · repeated attempts stay compact without losing a failure or a Slack warning`, { tag: '@flow' }, async ({ page }) => {
+    await page.setViewportSize({ width, height: 650 });
+    await openReviews(page, [
+      { number: 1, delivery: 'unavailable' },
+      { number: 1, state: 'failed', approved: false, verdict: 'failed' },
+      ...Array.from({ length: 10 }, () => ({ number: 1 })),
+    ], [], true);
+    const panel = reviews(page);
+    const row = panel.locator(width > 1000 ? 'button[data-item]' : 'summary').first();
+    await expect(row).toContainText(failure);
+    await expect(row).toContainText(unavailable);
+    expect((await row.boundingBox())!.height).toBeLessThan(200);
+    await expect(row).toContainText('12 essais');
+    if (width === 900) await row.click();
+    await expect(panel.locator('[data-part=outcome]')).toHaveCount(12);
+    await expect(panel.locator('[data-part=outcome]').filter({ hasText: recorded })).toHaveCount(1);
+  });
+}
+
+test('G3 · the wide filter never leaves an unrelated PR visible for an empty result', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await openReviews(page, Array.from({ length: 7 }, (_, index) => ({ number: index + 1 })), [], true);
+  const panel = reviews(page);
+  const input = panel.getByRole('searchbox');
+  const detail = panel.getByRole('region', { name: 'Détail de la review' });
+  await expect(detail).toBeVisible();
+  await input.fill('aucune-correspondance');
+  await expect(panel.getByText('Aucune review ne correspond à ce filtre.')).toBeVisible();
+  await expect(detail).not.toBeVisible();
+  await expect(panel.getByRole('complementary', { name: 'PR d’un collègue' })).not.toBeVisible();
+  await input.clear();
+  await expect(detail).toBeVisible();
+});
+
+test('I1 · review heading and thread state are independent of Slack reactions', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await openReviews(page, [{ number: 1, state: 'working', approved: false, verdict: 'commented', delivery: 'unavailable' }], [], true);
+  const panel = reviews(page);
+  await expect(panel.getByRole('region', { name: 'Détail de la review' }).getByRole('heading', { level: 2 })).toContainText('Commentaire', { timeout: 1500 });
+  await expect(panel.locator('[data-part=outcome]')).toContainText('Fil de travail · En cours');
+  await expect(panel.getByRole('complementary', { name: 'PR d’un collègue' })).toContainText('Vérifier la présence du message dans Slack');
+});
+
+for (const width of [900, 1280]) {
+  test(`I1 · ${width} · distinguish disagreement from a shared review verdict`, { tag: '@flow' }, async ({ page }) => {
+    await page.setViewportSize({ width, height: 650 });
+    const requested = { approved: false, verdict: 'changes-requested' };
+    await openReviews(page, [{ number: 1 }, { number: 1, ...requested }, { number: 2, ...requested }, { number: 2, ...requested }], [], true);
+    const rows = reviews(page).locator(width === 900 ? 'summary[data-item]' : 'button[data-item]');
+    await expect(rows.filter({ hasText: '#1' })).toContainText('Avis divergents', { timeout: 1500 });
+    await expect(rows.filter({ hasText: '#2' })).toContainText('Modifications demandées');
+  });
+}
+
+test('I1 · expanded compact review shows a single visible set of facts', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 900, height: 650 });
+  await openReviews(page, [{ number: 1, delivery: 'unavailable' }], [], true);
+  const panel = reviews(page);
+  const row = panel.locator('summary').first();
+  await expect(row.getByText(unavailable)).toBeVisible();
+  await row.press('Enter');
+  await expect(panel.getByText(unavailable).filter({ visible: true })).toHaveCount(1, { timeout: 1500 });
+  await expect(panel.locator('[data-part=outcome]').getByText(unavailable)).toBeVisible();
+  await row.press('Enter');
+  await expect(row.getByText(unavailable)).toBeVisible();
+});
+
+test('I1 · matching local and reported opinions do not conflict just because their provenance differs', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await openReviews(page, [
+    { number: 1, approved: false, verdict: 'request-changes', attempts: 2, delivery: null, posted: false },
+    { number: 1, approved: false, verdict: 'changes-requested' },
+  ], [], true);
+  const row = reviews(page).locator('button[data-item]').first();
+  await expect(row).toContainText('GitHub · Avis rapporté · Modifications demandées', { timeout: 1500 });
+  await expect(row).not.toContainText('Avis divergents');
+});
+
+for (const width of [900, 1280]) {
+  test(`I3 · verification and incomplete readings stay distinct at ${width}px`, { tag: '@flow' }, async ({ page }) => {
+    await page.setViewportSize({ width, height: 800 });
+    await open(page, b => {
+      b.needsYou.questions.items = [{ ...b.needsYou.questions.items[0], actionable: false }];
+      b.prs = null;
+      b.desktop.watchError = true;
+    }, true, true);
+    const verification = page.locator('[data-part=readonly-decision]').getByText('À vérifier');
+    await expect.soft(verification).toHaveAttribute('data-tone', 'warning', { timeout: 1000 });
+    await page.keyboard.press('2');
+    for (const text of [/^Demandes GitHub indisponibles/, /^Relevé incomplet · Historique/]) {
+      await expect(page.getByText(text)).toHaveCSS('font-size', '14px');
+    }
+  });
+}
+
+test('T1 · Reviews preserves the first detail across reordered readings and never substitutes a neighbour', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  const rows = [{ number: 2, at: older, delivery: 'done' }, { number: 1, at: recent, delivery: 'done' }];
+  const rig = await openReviews(page, rows, [], true);
+  const panel = reviews(page);
+  const info = panel.getByRole('complementary', { name: 'PR d’un collègue' });
+  await expect(info.getByRole('heading', { level: 2 })).toContainText('#1');
+  rows[0].delivery = 'unavailable';
+  await rig.refresh();
+  await expect(panel.locator('button[data-item]').first()).toContainText('#2');
+  await expect(info.getByRole('heading', { level: 2 })).toContainText('#1');
+  rows.pop();
+  await rig.refresh();
+  await expect(panel.getByRole('status')).toContainText('absente du dernier relevé');
+  await expect(info).toHaveCount(0);
+  await panel.locator('button[data-item]').first().click();
+  await expect(info.getByRole('heading', { level: 2 })).toContainText('#2');
+  rows.pop();
+  await rig.refresh();
+  await expect(panel.getByText(/absente du dernier relevé/)).toBeVisible();
+});
+
+test('T1 · compact Reviews gives the same Slack instruction without a resend', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 900, height: 650 });
+  await openReviews(page, [{ number: 1, delivery: 'unavailable' }], [], true);
+  await reviews(page).locator('summary').first().click();
+  await expect(reviews(page).getByText('Vérifier la présence du message dans Slack.')).toBeVisible();
+});
+
+test('T1 continuity · an unconfirmed Slack publication never reads as clear', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await openReviews(page, [{ number: 1, posted: false, approved: false, verdict: 'commented' }], [], true);
+  const panel = reviews(page);
+  await expect(panel).toContainText('Publication non confirmée');
+  await expect(panel).not.toContainText('Aucune alerte dans ce relevé');
+  await expect(panel).toContainText('Vérifier la présence du message dans Slack.');
+});

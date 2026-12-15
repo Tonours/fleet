@@ -273,6 +273,11 @@ pub struct PaneObservation {
     pub pane_id: String,
     pub shell_pid: Option<i64>,
     pub status: Option<AgentStatus>,
+    pub workspace: Option<String>,
+    /// When the host created the terminal and last changed its status. A
+    /// difference is a change; equal or missing times prove nothing.
+    pub created_ms: Option<i64>,
+    pub status_ms: Option<i64>,
 }
 
 /// Operations Fleet uses to manage panes and communicate with their agents.

@@ -45,6 +45,16 @@ try {
     if (minimum !== bundle.macOS.minimumSystemVersion) {
       throw new Error('Unexpected minimum macOS version ' + minimum);
     }
+    // Converting the small window PNG to a single ICNS entry corrupts the Dock icon.
+    const icon = execFileSync(
+      'plutil',
+      ['-extract', 'CFBundleIconFile', 'raw', resolve(app, 'Contents/Info.plist')],
+      { encoding: 'utf8' },
+    ).trim();
+    const packaged = readFileSync(resolve(app, 'Contents/Resources', icon));
+    if (!packaged.equals(readFileSync('src-tauri/icons/icon.icns'))) {
+      throw new Error('Unexpected macOS application icon');
+    }
     execFileSync('codesign', ['--force', '--sign', '-', app], { stdio: 'inherit' });
     execFileSync('codesign', ['--verify', '--strict', app], { stdio: 'inherit' });
   } else {

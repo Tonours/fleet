@@ -51,6 +51,7 @@ fn iso(ms: i64) -> String {
 
 fn agent() -> AgentSpec {
     AgentSpec {
+        harness_profile: None,
         pane_profile: None,
         specialist: None,
         slack: false,

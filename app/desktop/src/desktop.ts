@@ -1,4 +1,6 @@
 import type { Snapshot } from './board';
+import type { MessageCapability } from './dialogueState';
+export type { MessageCapability } from './dialogueState';
 
 export interface Cursor {
   epoch: string;
@@ -106,6 +108,7 @@ export interface Member {
   pr: { number: number; state: string; url: string | null } | null;
 }
 export interface Mission {
+  ticket?: { identifier: string; title: string; url: string | null } | null;
   root?: string | null;
   success?: WorkResult | null;
   id: string;
@@ -124,9 +127,13 @@ export interface Personal {
   forYou: boolean;
 }
 export interface Desktop {
+  githubOrgs?: string[];
+  chiefActions?: boolean;
+  messageCapability?: MessageCapability | null;
   missionActivity?: boolean;
   dialogue?: boolean;
   agentDialogue?: boolean;
+  agentStream?: boolean;
   agentSend?: boolean;
   advice?: boolean;
   approveAdvice?: boolean;
@@ -135,6 +142,12 @@ export interface Desktop {
   proofs?: boolean;
   personalDetail?: boolean;
   reviewRequest?: boolean;
+  /** The owner's whole queue, negotiated apart from every other private method. */
+  attention?: boolean;
+  /** The trust of Claude Code per repository, negotiated apart from the queue. */
+  access?: boolean;
+  /** The blocked pane agents, negotiated apart from the two others. */
+  blockages?: boolean;
   version: 1;
   feed: FeedPage;
   history: HistoryPage;
@@ -160,19 +173,16 @@ export type Scope = {
 export type Discuss = (id: string, label: string, thread?: string, root?: string) => void;
 
 export const spaces = {
-  feed: 'Fil',
-  talk: 'Avec Fleet',
-  fleet: 'Flotte',
+  chief: 'Fleet',
   personal: 'Mes PR',
   reviews: 'Reviews',
 };
 export type Space = keyof typeof spaces;
 export const shortcuts: Record<string, Space> = {
-  '1': 'feed',
-  '2': 'talk',
-  '3': 'fleet',
-  '4': 'reviews',
+  '1': 'chief',
   p: 'personal',
+  '2': 'reviews',
+  '4': 'reviews',
 };
 /** The key that opens a space, as printed on the keyboard. */
 export const keyOf = (space: Space) =>

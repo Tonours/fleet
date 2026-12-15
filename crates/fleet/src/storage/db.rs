@@ -24,7 +24,8 @@ mod attention;
 pub use attention::DesktopWatch;
 pub(crate) mod agent_dialogue;
 mod conversation;
-pub use conversation::{ReadPoint, Turn};
+pub(crate) use conversation::{NewTurn, ReturnCounts};
+pub use conversation::{ProfileIdentity, ReadPoint, Turn};
 mod decisions;
 mod missions;
 pub(crate) mod proofs;
@@ -147,13 +148,13 @@ impl Failure {
 }
 
 /// The chains of a thread's own questions, not of one the daemon asks about
-/// it (`breaker:`, `relay:`).
+/// it (`breaker:`, `relay:`, `watchdog`, `failed-group`).
 macro_rules! thread_chain {
     () => {
-        "chain NOT LIKE 'breaker:%' AND chain NOT LIKE 'relay:%'"
+        "chain NOT LIKE 'breaker:%' AND chain NOT LIKE 'relay:%' AND chain NOT IN ('watchdog', 'failed-group')"
     };
     (questions) => {
-        "questions.chain NOT LIKE 'breaker:%' AND questions.chain NOT LIKE 'relay:%'"
+        "questions.chain NOT LIKE 'breaker:%' AND questions.chain NOT LIKE 'relay:%' AND questions.chain NOT IN ('watchdog', 'failed-group')"
     };
 }
 
@@ -242,7 +243,7 @@ mod asks;
 pub(crate) mod board_rows;
 mod events;
 mod migrations;
-mod proposals;
+pub(crate) mod proposals;
 mod questions;
 mod queue;
 mod reviews;

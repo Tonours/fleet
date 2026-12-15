@@ -1,3 +1,4 @@
+import { Revision, shortRevision } from './Revision';
 import { keySelection, localStore } from './localKeys';
 import { Fragment, useLayoutEffect, useRef, useState } from 'react';
 import { Disclosure } from '#components/disclosure';
@@ -76,19 +77,29 @@ const blank: Editor = {
   check: { title: '', scenario: '', kind: 'manual', result: 'passed', steps: '' },
   request: '',
 };
-function Observation({ proof, pair, at, past }: { proof: Proof; pair?: Pair; at: string; past?: boolean }) {
+function Observation({ proof, pair, at, past, peers = [] }: {
+  proof: Proof;
+  pair?: Pair;
+  at: string;
+  past?: boolean;
+  peers?: (string | null | undefined)[];
+}) {
   const c = proof.check;
   return (
     <>
       <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
-        <h3>{c.title}</h3>
+        <h3
+          tabIndex={-1}
+          data-blocked={!past && c.result === 'blocked' ? '' : undefined}
+          className="scroll-my-3 rounded-sm focus:outline-2 focus:outline-offset-2 focus:outline-ring"
+        >{c.title}</h3>
         <StatusLabel badge tone={tone[c.result]}>
           {label[c.result]}
         </StatusLabel>
       </div>
-      <small>
+      <small className="text-sm">
         {by[proof.role]} · {dateLabel(proof.at, at)}
-        {past && ' · ' + proof.head.slice(0, 8)}
+        {past && <> · <Revision head={proof.head} peers={peers} /></>}
       </small>
       {c.kind === 'ui' && (c.before || c.after) && (
         <div className={sides}>
@@ -187,11 +198,23 @@ export function ResultDialog({
   // Each loss of the proofs starts a new era: an older answer says nothing about it.
   const era = useRef(0),
     due = useRef(true);
+  const connection = useRef(0);
+  useLayoutEffect(() => {
+    if (scope.disabled) connection.current++;
+  }, [scope.disabled]);
   const held = scope.disabled || scope.board.paused || !!v?.held;
   const disabled = busy || held || unresolved || !live;
   const local = scope.board.prs?.groups
     ?.flatMap((g) => g.items)
     .find((x) => x.repo.toLowerCase() === pr.repo.toLowerCase() && x.number === pr.number);
+  const heads = [
+    local?.head, shown?.head, shown?.base, shown?.publication?.head, shown?.correction?.head,
+    ...pending.map(entry => entry.head),
+    ...(shown?.history ?? []).map(proof => proof.head),
+  ];
+  // The PR list and the evidence are read independently. Neither timestamp orders two commits.
+  const differentHead = shown && local?.head && /^[0-9a-f]{40}$/i.test(local.head) &&
+    local.head.toLowerCase() !== shown.head.toLowerCase() ? local.head : undefined;
   const listedHead = useRef(local?.head);
   useLayoutEffect(() => {
     const head = local?.head;
@@ -259,6 +282,7 @@ export function ResultDialog({
     let deferred: ReturnType<typeof reserve> | undefined;
     let note = acknowledged.current;
     acknowledged.current = '';
+    const session = connection.current;
     let candidate: typeof releasable;
     let reading = false;
     const started = era.current;
@@ -277,6 +301,7 @@ export function ResultDialog({
         const res = await send({ ...q, head: v?.head, seen: v?.seen });
         if (!alive.current) return;
         if (res.state === 'prepared') {
+          if (started !== era.current || session !== connection.current) return;
           const proof = v?.current.find((p) => p.id === q.proof);
           review({ ...res, proof, pair: proof ? pairs[proof.id] : undefined, textOnly: q.textOnly });
           return;
@@ -330,13 +355,19 @@ export function ResultDialog({
         notify([note, message(result.state)].filter(Boolean).join(' · '));
         return;
       }
-      if (q.before && v && v.seen === result.seen) result.history = [...v.history, ...result.history];
-      else if (q.before) {
+      if (result.current.some(proof => proof.head !== result.head)) {
+        stand('stale');
+        notify(message('changed'));
+        return;
+      }
+      if (q.before && v && v.head === result.head && v.seen === result.seen) {
+        result.history = [...v.history, ...result.history];
+      } else if (q.before) {
         stand('stale');
         notify('Le résultat a changé. Recharge les vérifications.');
         return;
       }
-      if (v && v.seen !== result.seen) {
+      if (v && (v.head !== result.head || v.seen !== result.seen)) {
         edit(undefined);
         review(undefined);
         attach([]);
@@ -417,8 +448,8 @@ export function ResultDialog({
   }, [proofs, busy, scope.disabled]);
   useLayoutEffect(() => {
     // What was read to be shared or published belongs to that reading, even when the same result comes back.
-    if (!live) review(undefined);
-  }, [!live, previewed]);
+    if (!live || scope.disabled) review(undefined);
+  }, [!live, scope.disabled, previewed]);
   useLayoutEffect(() => {
     // What disappeared may have held the focus.
     if (document.activeElement === document.body) title.current?.focus();
@@ -428,10 +459,23 @@ export function ResultDialog({
     title.current?.focus();
   }, [!!preview, !!editor, !!release, asking]);
 
+  const jumpRequested = useRef(false);
+  function focusBlocker() {
+    const target = body.current?.querySelector<HTMLElement>('[data-blocked]');
+    target?.focus({ preventScroll: true });
+    target?.scrollIntoView({ block: 'center' });
+  }
+  useLayoutEffect(() => {
+    if (!asking && jumpRequested.current) {
+      jumpRequested.current = false;
+      focusBlocker();
+    }
+  }, [asking]);
+
   function row(p: Proof, past = false) {
     return (
       <section key={p.id} className={past ? 'pb-2' : entry}>
-        <Observation proof={p} pair={pairs[p.id]} at={scope.board.at} past={past} />
+        <Observation proof={p} pair={pairs[p.id]} at={scope.board.at} past={past} peers={heads} />
         <div className={actions}>
           {p.images && !pairs[p.id] && (
             <Button variant="outline" disabled={busy || scope.disabled} onClick={() => loadPair(p)}>
@@ -633,10 +677,10 @@ export function ResultDialog({
                     ? 'Résultat livré'
                     : 'Résultat de la PR'}
           </h1>
-          <p className="m-0 mt-0.5 text-xs">
-            {pr.repo} #{pr.number}
-            {known}
-          </p>
+          <div className="mt-0.5 flex flex-wrap items-center gap-x-3 text-muted-foreground">
+            <p className="m-0 text-sm">{pr.repo} #{pr.number}{known}</p>
+            {shown && <Revision head={shown.head} peers={heads} />}
+          </div>
         </>
       }
       footer={
@@ -648,13 +692,18 @@ export function ResultDialog({
         )
       }
     >
+      {differentHead && (
+        <StatusLabel as="p" data-part="revision-difference" tone="warning" className="mt-0 mb-2 text-sm/5">
+          Mes PR indique une autre révision · <span className="font-mono">{shortRevision(differentHead, heads)}</span>
+        </StatusLabel>
+      )}
       {shown && (
-        <small className="mb-2 block">
-          Révision {shown.head.slice(0, 8)} · {visibility(shown.visibility)}
+        <small className="mb-2 block text-sm">
+          {visibility(shown.visibility)}
         </small>
       )}
       {shown && standing === 'stale' && (
-        <StatusLabel as="p" tone="warning">
+        <StatusLabel as="p" tone="warning" className="text-sm">
           Dernière lecture du résultat · {dateLabel(readAt, scope.board.at)} · consultation seule
         </StatusLabel>
       )}
@@ -686,9 +735,24 @@ export function ResultDialog({
                 <Fragment key={part.text}>
                   {/* Read, not shown. At its own width, so that it never overflows a hidden box. */}
                   {i > 0 && <span className="sr-only w-auto"> · </span>}
-                  <StatusLabel badge tone={part.tone}>
-                    {part.text}
-                  </StatusLabel>
+                  {part.tone === 'warning' && !release ? (
+                    <Button
+                      variant="link"
+                      className="h-auto p-0 text-sm"
+                      onClick={() => {
+                        if (asking) {
+                          jumpRequested.current = true;
+                          ask(false);
+                        } else focusBlocker();
+                      }}
+                    >
+                      <StatusLabel badge tone={part.tone} className="text-sm underline underline-offset-2">
+                        {part.text}
+                      </StatusLabel>
+                    </Button>
+                  ) : (
+                    <StatusLabel badge tone={part.tone} className="text-sm">{part.text}</StatusLabel>
+                  )}
                 </Fragment>
               ))
             : 'Bilan inconnu'}
@@ -698,7 +762,7 @@ export function ResultDialog({
         pending.map((entry) => (
           <div key={entry.operation} className={actions}>
             <span className="text-[0.8125rem]">
-              {entry.absent ? 'Sans reçu' : 'Envoi à vérifier'} · {entry.head.slice(0, 8)}
+              {entry.absent ? 'Sans reçu' : 'Envoi à vérifier'} · {shortRevision(entry.head, heads)}
             </span>
             <Button
               variant="outline"
@@ -897,7 +961,7 @@ export function ResultDialog({
           <>
             {v.correction && (
               <p>
-                {message(v.correction.state)} · {v.correction.head.slice(0, 8)}
+                {message(v.correction.state)} · {shortRevision(v.correction.head, heads)}
               </p>
             )}
             {v.current.map((p) => row(p))}
@@ -906,7 +970,7 @@ export function ResultDialog({
               {v.publication && (
                 <p>
                   {v.publication.head !== v.head && 'Ancienne révision · '}
-                  {message(v.publication.state)} · {v.publication.head.slice(0, 8)}
+                  {message(v.publication.state)} · {shortRevision(v.publication.head, heads)}
                 </p>
               )}
               {previousCorrections(prefix, v.head)}

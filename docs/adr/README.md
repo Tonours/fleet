@@ -48,3 +48,4 @@ Decisions live in this directory. Run `/adr` to record one.
 - [0044](0044-a-held-queue-keeps-a-sleeping-threads-slot.md) — 44. A held queue keeps a sleeping thread's slot [accepted]
 - [0045](0045-pr-evidence-belongs-to-the-tested-head.md) — PR evidence belongs to the tested head [accepted]
 - [0046](0046-fleet-desktop-owns-a-tailwind-and-shadcn-design-system.md) — Fleet Desktop owns a Tailwind and shadcn design system [accepted]
+- [0047](0047-fleet-desktop-centers-on-an-actionable-chief-of-staff-and-three-spaces.md) — Fleet Desktop centers on an actionable Chief of Staff and three spaces [accepted]

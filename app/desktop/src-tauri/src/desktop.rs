@@ -1,4 +1,5 @@
 //! Versioned allowlist for the desktop projection and its two cursors.
+use crate::conversation::MessageCapability;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -6,13 +7,21 @@ use std::collections::BTreeMap;
 #[serde(rename_all = "camelCase")]
 pub struct Desktop {
     #[serde(default)]
+    pub github_orgs: Vec<String>,
+    #[serde(default)]
     pub mission_activity: bool,
     #[serde(default)]
     pub dialogue: bool,
     #[serde(default)]
+    pub chief_actions: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message_capability: Option<MessageCapability>,
+    #[serde(default)]
     pub advice: bool,
     #[serde(default)]
     pub agent_dialogue: bool,
+    #[serde(default)]
+    pub agent_stream: bool,
     #[serde(default)]
     pub agent_send: bool,
     #[serde(default)]
@@ -27,6 +36,12 @@ pub struct Desktop {
     pub personal_detail: bool,
     #[serde(default)]
     pub review_request: bool,
+    #[serde(default)]
+    pub attention: bool,
+    #[serde(default)]
+    pub access: bool,
+    #[serde(default)]
+    pub blockages: bool,
     pub version: u32,
     pub feed: Feed,
     pub history: History,
@@ -132,7 +147,15 @@ pub struct Watch {
 }
 
 #[derive(Debug, Serialize, Deserialize)]
+pub struct TicketLink {
+    pub identifier: String,
+    pub title: String,
+    pub url: Option<String>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
 pub struct Mission {
+    pub ticket: Option<TicketLink>,
     pub root: Option<String>,
     pub success: Option<WorkResult>,
     pub id: String,

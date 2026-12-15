@@ -19,7 +19,18 @@ impl Threads {
                 .held(&id, self.try_hand_over(&id, next.clone(), &project))
                 .await?;
             match done {
-                Ok(done) => return Ok(HandoverReply::Done(done)),
+                Ok(done) => {
+                    if matches!(by, Actor::Exchange(_)) {
+                        let _ = self.storage.record_autonomous(
+                            "thread",
+                            &id,
+                            &immediate_relaunch(&next.key),
+                            Some(&id),
+                            &format!("Relance autonome du thread {id}"),
+                        );
+                    }
+                    return Ok(HandoverReply::Done(done));
+                }
                 Err(wait) => wait,
             }
         };
@@ -422,6 +433,15 @@ impl Threads {
         match done {
             Ok(Ok(_)) => {
                 self.log(&format!("thread {id} handover {} applied", row.id));
+                if row.author_kind == "chief" {
+                    let _ = self.storage.record_autonomous(
+                        "thread",
+                        id,
+                        &deferred_relaunch(&row.id),
+                        Some(id),
+                        &format!("Relance autonome du thread {id}"),
+                    );
+                }
                 Ok(())
             }
             Ok(Err(wait)) => {
@@ -642,5 +662,51 @@ impl Threads {
         }
         self.storage.clear_handover(id)?;
         Ok(())
+    }
+}
+
+/// The journal transition of a relaunch applied now, keyed by its committed
+/// wake so a replayed callback records once and a later relaunch records again.
+pub(crate) fn immediate_relaunch(key: &str) -> String {
+    format!("handover:wake:{key}")
+}
+
+/// The journal transition of a waiting handover applied, keyed by its row.
+pub(crate) fn deferred_relaunch(row: &str) -> String {
+    format!("handover:deferred:{row}")
+}
+
+#[cfg(test)]
+mod relaunch_tests {
+    use super::{deferred_relaunch, immediate_relaunch};
+    use crate::storage::db::Storage;
+
+    fn relaunches(db: &Storage) -> i64 {
+        db.changes_since(0, i64::MAX).unwrap().relaunches
+    }
+
+    #[test]
+    fn each_relaunch_episode_records_once_across_restart() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("db");
+        let first = immediate_relaunch("a:b:handover:01A");
+        let db = Storage::open(&path).unwrap();
+        db.record_autonomous("thread", "a:b", &first, Some("a:b"), "x")
+            .unwrap();
+        db.record_autonomous("thread", "a:b", &first, Some("a:b"), "x")
+            .unwrap();
+        drop(db);
+        let db = Storage::open(&path).unwrap();
+        db.record_autonomous("thread", "a:b", &first, Some("a:b"), "x")
+            .unwrap();
+        assert_eq!(relaunches(&db), 1, "a replayed callback is one episode");
+        // A later relaunch of the same thread, after a failure, is a second episode.
+        let second = immediate_relaunch("a:b:handover:01B");
+        db.record_autonomous("thread", "a:b", &second, Some("a:b"), "x")
+            .unwrap();
+        db.record_autonomous("thread", "a:b", &deferred_relaunch("01B"), Some("a:b"), "x")
+            .unwrap();
+        assert_eq!(relaunches(&db), 3);
+        assert_ne!(immediate_relaunch("01B"), deferred_relaunch("01B"));
     }
 }

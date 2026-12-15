@@ -1,42 +1,96 @@
-import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type RefObject } from 'react';
-import { flushSync } from 'react-dom';
+import { usePoll } from './pollClock';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Disclosure } from '#components/disclosure';
 import { StatusLabel } from '#components/status-label';
 import { Button } from '#components/ui/button';
 import { cn } from '#lib/utils';
 import { dateLabel } from './board';
-import { exchange, type Return } from './dialogue';
-import type { Scope, Space, Cursor } from './desktop';
-import { behindModal, modalOpen } from './modal';
+import type { Cursor, Desktop, Scope, Space } from './desktop';
+import { exchange, type Return, type ReturnCategory, type ReturnPage, type WireSpace } from './dialogue';
 
-/** `read` keeps an acknowledged summary in place, so reading on never moves the page. */
-type Preview = Return & { cursor: Cursor; read?: boolean };
+type Saved = Return & { cursor: Cursor; read?: boolean };
 
-// Freeze each return at the snapshot that prompted it. Background refresh never marks a read.
-export function useReturn(
-  scope: Scope & { retry: () => void },
-  space: Space,
-  main: RefObject<HTMLElement | null>,
-) {
-  const [preview, setPreview] = useState<Preview>();
+const wireSpace = (space: Space): WireSpace => (space === 'chief' ? 'feed' : space);
+
+const categories: Record<ReturnCategory, string> = {
+  relaunch: 'Relance acceptée, résultat non vérifié',
+  approved: 'Proposition approuvée',
+  rejected: 'Proposition refusée',
+  settled: 'Proposition traitée, effet non vérifié',
+  answered: 'Question répondue',
+  resolved: 'Marqué résolu, résultat non vérifié',
+  decision: 'Décision modifiée',
+  progress: 'Progrès enregistré',
+  failure: 'Échec enregistré',
+  update: 'Nouvelle de mission',
+  unclassified: 'Action non classée',
+};
+
+/** Older daemons called every Fleet action a repair. Nothing they recorded proves one. */
+function prudent(text: string) {
+  if (text.length > 300 || !text.startsWith('Depuis ta dernière lecture, ') || !text.endsWith('.'))
+    return 'Activité passée, résultat non vérifié.';
+  return text.replace(/(\d+) (souci réglé|soucis réglés) par Fleet/g, (_, n: string) =>
+    `${n} ${n === '1' ? 'action' : 'actions'} de Fleet, résultat non vérifié`,
+  );
+}
+
+/** A page must stay inside the interval this read asked for. */
+function fits(page: ReturnPage, from: number, cursor: Cursor) {
+  const { through } = page;
+  const facts = page.groups.flatMap((group) => group.facts);
+  const sequences = new Set(facts.map((fact) => fact.seq));
+  return (
+    page.version === 1 &&
+    page.from === from &&
+    page.shown === facts.length &&
+    page.shown === sequences.size &&
+    page.shown <= page.total &&
+    page.shown <= 20 &&
+    (page.shown === 0 || !!page.summary?.trim()) &&
+    page.hasMore === (page.shown < page.total) &&
+    (!page.hasMore || (page.shown === 20 && sequences.has(through.seq))) &&
+    through.epoch === cursor.epoch &&
+    through.seq >= from &&
+    through.seq <= cursor.seq &&
+    (page.hasMore ? through.seq < cursor.seq : through.seq === cursor.seq && through.witness === cursor.witness) &&
+    facts.every((f) => f.seq > from && f.seq <= through.seq && Object.hasOwn(categories, f.category))
+  );
+}
+
+/**
+ * Collapsed return recap for the Fleet home view (ADR-0047):
+ * - Wire-compatible with older daemons (`space: 'feed'`),
+ * - Explicit-click-only `Lu` acknowledgement (typing or scrolling in the Chief
+ *   chat never silently dismisses an unread recap).
+ */
+export function useReturn(scope: Scope & { retry: () => void }, space: Space) {
+  const poll = usePoll(space === 'chief');
+  const [visit, setVisit] = useState(0);
+  const [retries, again] = useState(0);
+  const [returning, setReturning] = useState<Desktop>();
+  const [preview, setPreview] = useState<Saved>();
   const [problem, setProblem] = useState(false);
-  const [returning, setReturning] = useState<Scope['board']['desktop']>();
-  const waiting = returning === scope.board.desktop;
-  const [visit, again] = useState(0);
-  const positions = useRef(new Map<Space, Preview>());
-  const pending = useRef(new Set<Space>());
-  // `Lu` was pressed: the confirmation removes the summary, even when reading had already sent the mark.
-  // It holds what had the focus then, which is not `Lu` where a click does not focus a button.
-  const leaving = useRef<Element>(null);
-  const here = useRef(space);
-  const alive = useRef(false);
+  const [opened, setOpened] = useState<number>();
+  const recapRoot = useRef<HTMLDivElement>(null);
+  const readButton = useRef<HTMLButtonElement>(null);
+  const restoreFocus = useRef(false);
+  const details = useRef<HTMLDetailsElement>(null);
+  const positions = useRef(new Map<WireSpace, Saved>());
+  const pending = useRef(new Set<WireSpace>());
+  const alive = useRef(true);
+  const here = useRef<WireSpace>(wireSpace(space));
   const current = useRef(scope);
   current.current = scope;
+  const mapped = wireSpace(space);
+  const waiting = returning === scope.board.desktop;
   const enabled = scope.board.desktop.dialogue && !scope.disabled;
+
   useEffect(() => {
     alive.current = true;
     function enter() {
-      if (!document.hidden && current.current.board.desktop.dialogue) {
+      if (document.visibilityState === 'visible') {
+        setVisit((v) => v + 1);
         setReturning(current.current.board.desktop);
         current.current.retry();
       }
@@ -49,10 +103,12 @@ export function useReturn(
       document.removeEventListener('visibilitychange', enter);
     };
   }, []);
+
   useLayoutEffect(() => {
-    here.current = space;
-    if (space !== 'feed') setPreview((p) => (p?.read ? { ...p, summary: null, read: false } : p));
-  }, [space]);
+    here.current = mapped;
+    if (mapped !== 'feed') setPreview((p) => (p?.read ? { ...p, summary: null, read: false } : p));
+  }, [mapped]);
+
   useEffect(() => {
     if (!enabled) {
       if (!current.current.board.desktop.dialogue) {
@@ -63,16 +119,16 @@ export function useReturn(
     }
     if (waiting) return;
     const { cursor } = current.current.board.desktop.feed;
-    const saved = positions.current.get(space);
-    if (space === 'feed' && saved?.summary) return;
+    const saved = positions.current.get(mapped);
+    if (mapped === 'feed' && saved?.summary) return;
     let active = true;
-    exchange(current.current, 'read', { cursor, space, mark: false })
+    exchange(current.current, 'read', { cursor, space: mapped, mark: false })
       .then((result) => {
-        if (!active) return;
-        if (pending.current.has(space)) return;
+        if (!active || pending.current.has(mapped)) return;
+        if (result.page && !fits(result.page, result.from, cursor)) throw 'invalid';
         const reading = { ...result, cursor };
-        positions.current.set(space, reading);
-        if (space === 'feed') {
+        positions.current.set(mapped, reading);
+        if (mapped === 'feed') {
           setProblem(false);
           setPreview((p) =>
             p?.read && !reading.summary ? { ...reading, summary: p.summary, read: true } : reading,
@@ -80,149 +136,191 @@ export function useReturn(
         }
       })
       .catch((error) => {
-        if (active && error !== 'refused' && space === 'feed') setProblem(true);
+        if (active && error !== 'refused' && mapped === 'feed') setProblem(true);
       });
     return () => {
       active = false;
     };
-  }, [enabled, space, visit, waiting]);
+  }, [enabled, mapped, visit, waiting, retries]);
 
-  function acknowledge(leave = false) {
-    const saved = positions.current.get(space);
+  function reread() {
+    // An explicit read can use the current cursor even during a window refresh.
+    setReturning(undefined);
+    again((n) => n + 1);
+  }
+
+  function acknowledge() {
+    const saved = positions.current.get(mapped);
     if (!enabled || scope.board.paused || !saved || (saved.from === saved.cursor.seq && !saved.summary))
       return;
-    if (leave) leaving.current = document.activeElement ?? document.body;
-    if (pending.current.has(space)) return;
-    pending.current.add(space);
-    exchange(scope, 'read', { cursor: saved.cursor, space, mark: true, from: saved.from })
+    if (pending.current.has(mapped)) return;
+    const page = saved.page;
+    if (page?.hasMore && opened !== page.through.seq) return;
+    pending.current.add(mapped);
+    const through = page ? { through: page.through } : {};
+    exchange(scope, 'read', { cursor: saved.cursor, space: mapped, mark: true, from: saved.from, ...through })
       .then((result) => {
         if (!alive.current) return;
-        const done = { ...saved, from: saved.cursor.seq, summary: null, archive: result.archive };
-        positions.current.set(space, done);
-        if (space === 'feed') {
-          const el = main.current;
-          const anchor = el?.querySelector<HTMLElement>('[aria-label="Fil"]:not([hidden]) > [data-anchor]');
-          const y = anchor?.getBoundingClientRect().top;
-          const active = document.activeElement ?? document.body;
-          // The column takes the focus, unless it went elsewhere since `Lu` was pressed.
-          const free = leaving.current && (active === leaving.current || active === document.body);
-          if (here.current === 'feed' && !modalOpen() && (free || active.closest('[data-part=return]')))
-            el?.focus({ preventScroll: true });
-          const keep = !leaving.current && here.current === 'feed';
-          flushSync(() => {
-            setPreview(keep ? { ...done, summary: saved.summary, read: true } : done);
-            setProblem(false);
-          });
-          // Give back the height of a removed summary. Near the top the page can only rise by what is left.
-          if (el && anchor && y !== undefined && here.current === 'feed')
-            el.scrollTop += anchor.getBoundingClientRect().top - y;
+        if (page && (
+          result.from !== saved.from ||
+          !result.page ||
+          !fits(result.page, saved.from, saved.cursor) ||
+          result.page.through.seq !== page.through.seq ||
+          result.page.through.witness !== page.through.witness
+        )) throw 'invalid';
+        const until = page ? page.through.seq : saved.cursor.seq;
+        const done = { ...saved, from: until, summary: null, page: undefined, archive: result.archive };
+        positions.current.set(mapped, done);
+        if (mapped === 'feed') {
+          restoreFocus.current = document.activeElement === readButton.current;
+          setPreview({ ...done, summary: page ? page.summary : saved.summary, read: true });
+          setProblem(false);
         }
+        if (page?.hasMore) reread();
       })
       .catch((error) => {
         if (!alive.current || error === 'refused') return;
-        positions.current.delete(space);
-        if (space === 'feed') setProblem(true);
+        positions.current.delete(mapped);
+        if (mapped === 'feed') setProblem(true);
       })
       .finally(() => {
-        pending.current.delete(space);
-        if (space === 'feed') leaving.current = null;
+        pending.current.delete(mapped);
       });
   }
-  const onRead = useEffectEvent(() => acknowledge());
-  useEffect(() => {
-    const el = main.current;
-    // Reading the column acknowledges. A shortcut, a zoom or a dialog above it does not.
-    function reading(e: Event) {
-      const { ctrlKey, metaKey, altKey } = e as MouseEvent | KeyboardEvent | TouchEvent;
-      return !behindModal(e) && !ctrlKey && !metaKey && !altKey;
-    }
-    function key(e: KeyboardEvent) {
-      if (!reading(e) || e.isComposing) return;
-      if (e.target instanceof Element && e.target.closest('input,textarea,select')) {
-        if (e.target.matches('input[type=radio],input[type=checkbox]') && ['j', 'k'].includes(e.key.toLowerCase()))
-          onRead();
-        return;
-      }
-      if (['j', 'k', 'PageDown', 'PageUp', 'ArrowDown', 'ArrowUp', 'End', 'Home'].includes(e.key))
-        onRead();
-    }
-    function click(e: Event) {
-      // The scroller also covers the empty margins beside the column.
-      if (!reading(e) || !(e.target instanceof Element) || e.target === el) return;
-      // The project rail now occupies the old margin. Its gutters and the
-      // workspace padding are still empty space, not an acknowledgement.
-      if (e.target.matches('[data-part=workspace]') ||
-          (e.target.closest('[data-part=projects]') && !e.target.closest('button'))) return;
-      if (
-        !e.target.closest(
-          '[data-part=recaps],[data-part=return-error],[data-part=requests],[data-action=read]',
-        )
-      )
-        onRead();
-    }
-    function scroll(e: Event) {
-      if (reading(e)) onRead();
-    }
-    if (!enabled) return;
-    el?.addEventListener('click', click, true);
-    el?.addEventListener('wheel', scroll);
-    el?.addEventListener('touchmove', scroll);
-    document.addEventListener('keydown', key);
-    return () => {
-      el?.removeEventListener('click', click, true);
-      el?.removeEventListener('wheel', scroll);
-      el?.removeEventListener('touchmove', scroll);
-      document.removeEventListener('keydown', key);
-    };
-  }, [enabled, main]);
 
   const read = !!preview?.read;
-  const summary =
-    problem || preview?.summary ? (
-      <div
-        data-part={problem ? 'return-error' : 'return'}
-        className="-mx-3 mb-3 flex flex-wrap items-center gap-3 rounded-lg bg-surface-subtle py-2 pr-2 pl-3"
-      >
-        {/* A narrow base: with large text the button goes under the words before they break up. */}
-        <div className="min-w-0 flex-[1_1_7rem]">
-          {preview?.summary && <p>{preview.summary}</p>}
-          {problem && (
-            <StatusLabel as="p" tone="warning" role="status">
-              Reprise à vérifier.
-            </StatusLabel>
+  const archive = preview?.archive ?? [];
+  const page = read ? undefined : preview?.page;
+  // Prioritize affected subjects without changing the order or boundary of their facts.
+  const groups = [...(page?.groups ?? [])];
+  const failed = (group: (typeof groups)[number]) => group.facts.some((fact) => fact.category === 'failure');
+  groups.sort((a, b) => Number(failed(b)) - Number(failed(a)));
+  useLayoutEffect(() => {
+    if (!restoreFocus.current) return;
+    restoreFocus.current = false;
+    if (read && (document.activeElement === readButton.current || document.activeElement === document.body)) {
+      (details.current?.querySelector('summary') ?? recapRoot.current)?.focus({ preventScroll: true });
+    }
+  }, [read]);
+  const headline = page ? page.summary : (preview?.summary ?? null);
+  const partial = page?.hasMore ? page : undefined;
+  const last = partial && groups.flatMap((g) => g.facts).find((f) => f.seq === partial.through.seq);
+  const blocked = !!partial && opened !== partial.through.seq;
+  const detailed = problem || groups.length > 0 || archive.length > 0;
+  const bound = partial?.through.seq;
+  useEffect(() => {
+    if (bound !== undefined && details.current?.open) setOpened(bound);
+  }, [bound]);
+  const hasContent = problem || !!headline || archive.length > 0;
+  const title = problem
+    ? 'Depuis ton retour · Reprise à vérifier'
+    : headline
+      ? `Depuis ton retour · ${prudent(headline).replace(/^Depuis ta dernière lecture,\s*/i, '')}`
+      : `Reprises précédentes (${archive.length})`;
+  const recap = hasContent ? (
+    <div
+      ref={recapRoot}
+      tabIndex={-1}
+      data-part={problem ? 'return-error' : headline ? 'return' : 'recaps-bar'}
+      className="mb-3 rounded-xl px-2.5 py-1.5 hover:bg-surface-subtle short:mb-1 short:py-0.5"
+    >
+      <div className="flex flex-wrap items-center gap-2 has-[details[open]]:items-start">
+        <div className="min-w-0 flex-1">
+          {detailed ? (
+            <Disclosure
+              ref={details}
+              className="border-0 py-0"
+              summary={title}
+              onToggle={(event) => {
+                if (event.currentTarget.open && partial) setOpened(partial.through.seq);
+              }}
+            >
+              <div className="space-y-1.5 pt-2 text-[0.8125rem]/5 text-muted-foreground">
+                {problem && (
+                  <StatusLabel as="p" tone="warning" role="status">
+                    Reprise à vérifier.
+                  </StatusLabel>
+                )}
+                {partial && (
+                  <p data-part="return-range" className="m-0 text-sm/5 text-foreground">
+                    {partial.shown} premiers faits sur {partial.total}
+                    {last && (
+                      <>
+                        {' '}· jusqu’au <time dateTime={last.at}>{dateLabel(last.at, poll.at)}</time>
+                      </>
+                    )}
+                    . Lu ne couvre que ces faits.
+                  </p>
+                )}
+                {page?.gap && <p className="m-0 text-sm/5">Une partie de l’historique manque à ce relevé.</p>}
+                {groups.map((group) => (
+                  <div key={group.key} data-part="return-subject" className="space-y-0.5">
+                    <p className="m-0 font-medium text-foreground">{group.label}</p>
+                    <ul className="m-0 list-none space-y-0.5 p-0">
+                      {group.facts.map((fact) => (
+                        <li key={fact.seq} data-category={fact.category} className="text-[0.8125rem]/5">
+                          <time dateTime={fact.at}>{dateLabel(fact.at, poll.at)}</time> ·{' '}
+                          {fact.category === 'failure' ? (
+                            <StatusLabel tone="destructive">{categories[fact.category]}</StatusLabel>
+                          ) : (
+                            (categories[fact.category] ?? categories.unclassified)
+                          )}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                ))}
+                {groups.length > 0 && (
+                  <p className="m-0 pt-1 text-sm/5">Ce relevé ne précise ni qui reprend la main ni quand vérifier la suite.</p>
+                )}
+                {archive.length > 0 && (
+                  <div data-part="recaps" className="space-y-1 border-t border-border pt-2">
+                    <p className="m-0 text-xs font-medium text-muted-foreground">Reprises précédentes</p>
+                    {archive.map((item, i) => (
+                      <p key={i} className="m-0 text-xs/5">
+                        <time>{dateLabel(item.at, poll.at)}</time> · {prudent(item.text)}
+                      </p>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </Disclosure>
+          ) : (
+            <p className="m-0 py-2 text-sm/5 text-foreground">{title}</p>
           )}
         </div>
         {problem ? (
-          <Button variant="outline" className="ml-auto" onClick={() => again((n) => n + 1)}>
+          <Button variant="ghost" className="h-7 px-2.5 text-xs" onClick={reread}>
             Recharger
           </Button>
-        ) : (
-          // Both labels hold the same cell, so the block keeps its size once read.
-          <div className="ml-auto grid shrink-0 items-center justify-items-end *:[grid-area:1/1]">
-            <Button
-              data-action="read"
-              variant="outline"
-              className={read ? 'invisible' : undefined}
-              disabled={!enabled || scope.board.paused}
-              onClick={() => acknowledge(true)}
-            >
-              Lu
-            </Button>
-            <span aria-live="polite" className={cn('text-xs text-muted-foreground', !read && 'invisible')}>
-              Marqué comme lu
-            </span>
-          </div>
-        )}
+        ) : headline ? (
+          <>
+            {blocked && (
+              <span id="return-hint" className="text-xs text-muted-foreground">
+                Ouvre le détail pour valider ces {partial.shown} faits.
+              </span>
+            )}
+            <div className="grid shrink-0 items-center justify-items-end *:[grid-area:1/1]">
+              <Button
+                ref={readButton}
+                data-action="read"
+                variant="ghost"
+                className={cn('h-7 px-2.5 text-xs', read && 'invisible')}
+                disabled={!enabled || scope.board.paused || blocked}
+                aria-describedby={blocked ? 'return-hint' : undefined}
+                onClick={acknowledge}
+              >
+                Lu
+              </Button>
+              <span aria-live="polite" className={cn('text-xs text-muted-foreground', !read && 'invisible')}>
+                Marqué comme lu
+              </span>
+            </div>
+          </>
+        ) : null}
       </div>
-    ) : null;
-  const archive = preview?.archive.length ? (
-    <Disclosure data-part="recaps" summary="Reprises précédentes">
-      {preview.archive.map((item, i) => (
-        <p key={i}>
-          <time>{dateLabel(item.at, scope.board.at)}</time> · {item.text}
-        </p>
-      ))}
-    </Disclosure>
+    </div>
   ) : null;
-  return { summary, archive };
+
+  return { summary: recap, archive: null };
 }

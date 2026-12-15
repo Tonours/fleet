@@ -46,7 +46,7 @@ test('A later head drops even a delayed private PR reply', { tag: '@flow' }, asy
   head = 'b'.repeat(40);
   await rig.refresh();
   hold.release(old);
-  await expect(page.getByText('Révision ' + head)).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Copier la révision ' + head })).toBeVisible();
   await expect(page.getByText('Les droits suivent le rôle.')).toHaveCount(0);
 });
 
@@ -311,7 +311,7 @@ test(
     await page
       .getByRole('button', { name: 'Actualiser', exact: true })
       .evaluate((button) => (button as HTMLElement).click());
-    await expect(page.getByText('Révision ' + head)).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Copier la révision ' + head })).toBeVisible();
     await expect(files).toBeFocused();
   },
 );
@@ -452,7 +452,8 @@ test('A later head cannot restore withdrawn evidence', { tag: '@flow' }, async (
   await expect(tally).toHaveText('Bilan inconnu');
   head = 'c'.repeat(40);
   await page.clock.fastForward(5100);
-  await expect(page.getByText('Révision ' + head, { exact: true })).toHaveCount(1);
+  // The modal makes the background inaccessible, but the listed head still updates.
+  await expect(page.locator('[aria-label="Détail GitHub"] button[aria-label="Copier la révision ' + head + '"]')).toHaveCount(1);
   await expect(tally).toHaveText('Bilan inconnu');
   await expect(dialog.getByText(/consultation seule/)).toHaveCount(0);
   rig.chat.proofs.flags.detail = 'unavailable';
@@ -558,3 +559,334 @@ for (const event of ['push', 'outage', 'command', 'unlinked command']) {
     await expect(dialog.getByText('Préparer la section Vérifications')).toHaveCount(0);
   });
 }
+
+test('G4 · a late decision keeps a requested empty conversation and its send status visible', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  const rig = await open(page, personal, true, true, { eligible: false });
+  const held = rig.holdRequest('decision');
+  await page.reload();
+  await expect.poll(held.waiting).toBe(true);
+  await page.keyboard.press('p');
+  await page.getByRole('button', { name: /Affiner les droits/ }).click();
+  await page.getByRole('button', { name: 'Préparer un brouillon' }).click();
+  const input = page.getByRole('textbox', { name: 'Message à Fleet' });
+  await expect(input).toBeFocused();
+  held.release(rig.chat.decisions.handle({ decision: { epoch: rig.state.epoch, id: 'group' } }));
+  await expect(page.getByRole('radio').first()).toBeVisible();
+  await expect(page.locator('[data-part=message-unavailable]')).toBeInViewport({ ratio: 1 });
+  await expect(input).toBeFocused();
+});
+
+test('G4 · a deliberate jump reveals the draft and returns to the comment after reflow', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.clock.install();
+  let snapshots = 0;
+  const rig = await open(page, board => {
+    personal(board);
+    snapshots++;
+  }, true, true, { eligible: false });
+  await page.keyboard.press('p');
+  await page.getByRole('button', { name: /Affiner les droits/ }).click();
+  await page.getByRole('button', { name: 'Commentaires', exact: true }).click();
+  const origin = page.getByRole('button', { name: 'Préparer un brouillon' });
+  await origin.press('Enter', { timeout: 2000 });
+  const input = page.getByRole('textbox', { name: 'Message à Fleet' });
+  await expect(input).toBeFocused();
+  await expect(input).toBeEditable();
+  await expect(input).toBeInViewport({ ratio: 1 });
+  await expect(page.locator('[data-part=reference-chip]')).toBeInViewport({ ratio: 1 });
+  await expect(page.locator('[data-part=message-unavailable]')).toBeInViewport({ ratio: 1 });
+  await expect(page.getByRole('button', { name: 'Envoyer', exact: true })).toBeDisabled();
+  await input.fill('À vérifier');
+  const main = page.getByRole('main');
+  await main.evaluate(el => el.scrollTop = 0);
+  const previous = snapshots;
+  await page.clock.fastForward(5100);
+  await expect.poll(() => snapshots).toBeGreaterThan(previous);
+  await expect(input).toBeFocused();
+  expect(await main.evaluate(el => el.scrollTop)).toBe(0);
+  await page.setViewportSize({ width: 900, height: 650 });
+  await page.getByRole('button', { name: /^Mes PR/ }).click();
+  await expect(origin).toBeFocused();
+  await expect(origin).toBeInViewport({ ratio: 1 });
+  await expect(page.getByText('Faut-il aussi masquer le raccourci ?')).toBeInViewport({ ratio: 1 });
+  expect(await main.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+  const top = await main.evaluate(el => el.scrollTop);
+  await origin.click();
+  await expect(input).toHaveValue('À vérifier');
+  await expect(input).toBeFocused();
+  await page.getByRole('button', { name: /^Mes PR/ }).click();
+  expect(Math.abs(await main.evaluate(el => el.scrollTop) - top)).toBeLessThanOrEqual(1);
+  expect(rig.chat.state.dispatches).toBe(0);
+});
+
+test('G4 · a removed origin never silently opens its neighbour', { tag: '@flow' }, async ({ page }) => {
+  let removed = false;
+  const rig = await open(page, b => {
+    personal(b);
+    if (removed) {
+      b.prs!.groups![0].items.shift();
+      b.prs!.read = b.prs!.total = 2;
+    }
+  }, true, true);
+  await page.keyboard.press('p');
+  await page.getByRole('button', { name: 'En parler à Fleet' }).click();
+  const input = page.getByRole('textbox', { name: 'Message à Fleet' });
+  await input.fill('Conserver cette note');
+  removed = true;
+  await rig.refresh();
+  await page.getByRole('button', { name: /^Mes PR/ }).click();
+  await expect(page.getByText(/atelier\/portail #42.*absente/)).toBeInViewport();
+  await expect(page.getByRole('region', { name: 'Détail GitHub' })).toHaveCount(0);
+  await page.getByRole('button', { name: /Navigation mobile/ }).click();
+  await expect(page.getByRole('heading', { name: 'Navigation mobile' })).toBeVisible();
+  await page.getByRole('navigation', { name: 'Espaces' }).getByRole('button', { name: /^Fleet/ }).click();
+  await expect(input).toHaveValue('Conserver cette note');
+  await expect(page.locator('[data-part=reference-chip]')).toContainText('PR #42');
+});
+
+test('G4 · reflow keeps the same comment when the inspector no longer fits beside it', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  const rig = await open(page, personal, true, true);
+  const request = rig.holdRequest('personal');
+  await page.keyboard.press('p');
+  await expect.poll(request.calls).toBe(1);
+  const first = personalPage({ head: 'a'.repeat(40) }, Date.now());
+  if (!('detail' in first)) throw new Error('Missing PR fixture');
+  const items = Array.from({ length: 20 }, (_, i) => ({
+    ...first.detail.comments.items[0],
+    text: `Remarque numéro ${i + 1} sur le menu.`,
+  }));
+  request.release({ ...first, detail: { ...first.detail, comments: { items, partial: false } } });
+  await page.getByRole('button', { name: 'Commentaires', exact: true }).click();
+  const comment = page.getByRole('article').filter({ hasText: 'Remarque numéro 8 sur le menu.' });
+  await comment.evaluate(el => el.scrollIntoView({ block: 'start' }));
+  const main = page.getByRole('main');
+  await main.evaluate(el => el.scrollTop -= 12);
+  const offset = async () => (await comment.boundingBox())!.y - (await main.boundingBox())!.y;
+  const before = await offset();
+  await page.getByRole('button', { name: 'En parler à Fleet' }).click();
+  await page.setViewportSize({ width: 900, height: 650 });
+  await page.getByRole('button', { name: /^Mes PR/ }).click();
+  await expect(comment).toBeInViewport({ ratio: 1 });
+  await expect(comment).toBeFocused();
+  expect(Math.abs(await offset() - before)).toBeLessThanOrEqual(1);
+});
+
+for (const changed of [false, true]) {
+  test(`G4 · a long PR comment keeps its paragraph or explains a changed revision, changed=${changed}`, { tag: '@flow' }, async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    let updated = false;
+    const rig = await open(page, (board) => {
+      personal(board);
+      if (updated) board.prs!.groups![0].items[0].head = 'b'.repeat(40);
+    }, true, true, { eligible: false });
+    const request = rig.holdRequest('personal');
+    await page.keyboard.press('p');
+    await expect.poll(request.calls).toBe(1);
+    const first = personalPage({ head: 'a'.repeat(40) }, Date.now());
+    if (!('detail' in first)) throw new Error('Missing PR fixture');
+    const text = Array.from({ length: 44 }, (_, index) => `Remarque ${index + 1}.`).join('\n\n');
+    expect(text.length).toBeLessThan(750);
+    const item = { ...first.detail.comments.items[0], text, url: 'https://github.com/atelier/portail/pull/42#issuecomment-1' };
+    const comments = { items: [item], partial: false };
+    request.release({ ...first, detail: { ...first.detail, comments } });
+    await page.getByRole('button', { name: 'Commentaires', exact: true }).click();
+    const paragraph = page.getByText('Remarque 16.', { exact: true });
+    const main = page.getByRole('main');
+    await paragraph.evaluate(el => el.scrollIntoView({ block: 'start' }));
+    await main.evaluate(el => el.scrollTop -= 16);
+    const offset = async () => (await paragraph.boundingBox())!.y - (await main.boundingBox())!.y;
+    const original = await offset();
+    await expect(paragraph).toBeInViewport({ ratio: 1 });
+    await page.getByRole('button', { name: 'Préparer un brouillon' }).click();
+    const input = page.getByRole('textbox', { name: 'Message à Fleet' });
+    await input.fill('Revoir la remarque 16.');
+    if (changed) {
+      updated = true;
+      await rig.refresh();
+    }
+    await page.setViewportSize({ width: 900, height: 650 });
+    await page.getByRole('button', { name: /^Mes PR/ }).click();
+    if (changed) {
+      const warning = page.getByText(/La révision a changé.*commentaire/i);
+      await expect(warning).toBeInViewport({ ratio: 1, timeout: 1800 });
+      await expect(warning).toBeFocused();
+      await expect(paragraph).toHaveCount(0);
+    } else {
+      await expect(paragraph).toBeInViewport({ ratio: 1, timeout: 1800 });
+      await expect(paragraph).toBeFocused();
+      expect(Math.abs(await offset() - original)).toBeLessThanOrEqual(1);
+    }
+    await page.getByRole('navigation', { name: 'Espaces' }).getByRole('button', { name: /^Fleet/ }).click();
+    await expect(input).toHaveValue('Revoir la remarque 16.');
+    expect(rig.chat.state.dispatches).toBe(0);
+  });
+}
+
+for (const count of [0, 1]) {
+  test(`G8 · partial discussions and ${count} observed checks`, { tag: '@flow' }, async ({ page }) => {
+    const rig = await open(page, personal, true);
+    const request = rig.holdRequest('personal');
+    await page.keyboard.press('p');
+    await expect.poll(request.calls).toBe(1);
+    const first = personalPage({ head: 'a'.repeat(40) }, Date.now());
+    if (!('detail' in first)) throw Error('Missing PR fixture');
+    const { checks, threads } = first.detail;
+    checks.items.length = count;
+    request.release({ ...first, detail: { ...first.detail, partial: true,
+      threads: [...threads, { ...threads[0], resolved: false }, { ...threads[0], resolved: null }],
+    } });
+    const detail = page.getByRole('region', { name: 'Détail GitHub' });
+    await expect(detail).toContainText('1 commentaire général · 3 fils');
+    await expect(detail).toContainText('1 ouvert · 1 résolu · 1 de statut inconnu');
+    await expect(detail).toContainText('Discussions partielles');
+    await expect(detail.getByText('CI partielle')).toHaveCSS('font-size', '14px');
+    await expect(detail.getByText(/Discussions partielles/)).toHaveCSS('font-size', '14px');
+    await expect(detail).not.toContainText('1/1');
+    await detail.getByRole('button', { name: 'CI', exact: true }).click();
+    await expect(detail).toContainText(count ? '1 contrôle reçu' : 'Aucun contrôle reçu');
+    await expect(detail).not.toContainText('Bilan réussi');
+  });
+}
+
+test('G8 · a mission needs one matching GitHub repository and number', { tag: '@flow' }, async ({ page }) => {
+  let matches = 0;
+  const rig = await open(page, board => {
+    personal(board);
+    for (const [i, mission] of board.desktop.missions.entries()) {
+      const repo = i < matches ? 'Atelier/Portail' : 'other/portail';
+      mission.members[0].pr = { number: 42, state: 'open', url: `https://github.com/${repo}/pull/42` };
+    }
+  }, true);
+  await page.keyboard.press('p');
+  await expect(page.getByText('Les droits suivent le rôle.')).toBeVisible();
+  const linked = page.getByText('Mission liée');
+  await expect(linked).toHaveCount(0);
+  matches = 1;
+  await rig.refresh();
+  await expect(linked).toBeVisible();
+  matches = 2;
+  await rig.refresh();
+  await expect(linked).toHaveCount(0);
+});
+
+test('G8 · return from a proof to the same comment after reflow', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  const rig = await open(page, board => {
+    personal(board);
+    board.desktop.proofs = true;
+    board.prs!.groups![0].items[0].head = '1eea25e893388db5b4cb999009c2860dbabca7f9';
+  }, true, true);
+  const request = rig.holdRequest('personal');
+  await page.keyboard.press('p');
+  await expect.poll(request.calls).toBe(1);
+  const first = personalPage({ head: '1eea25e893388db5b4cb999009c2860dbabca7f9' }, Date.now());
+  if (!('detail' in first)) throw Error('Missing PR fixture');
+  first.detail.comments.items[0].text = Array.from({ length: 44 }, (_, i) => `Note ${i}.`).join('\n\n');
+  request.release(first);
+  await page.getByRole('button', { name: 'Commentaires', exact: true }).click();
+  const paragraph = page.getByText('Note 16.', { exact: true });
+  await paragraph.evaluate(el => el.scrollIntoView({ block: 'start' }));
+  await page.getByRole('main').evaluate(el => el.scrollTop -= 16);
+  const main = page.getByRole('main');
+  const y = async () => (await paragraph.boundingBox())!.y - (await main.boundingBox())!.y;
+  const before = await y();
+  await page.getByRole('button', { name: 'Voir le résultat' }).click();
+  await page.getByText('Navigation sur mobile').waitFor();
+  await page.setViewportSize({ width: 900, height: 650 });
+  await page.keyboard.press('Escape');
+  await expect(paragraph).toBeFocused();
+  expect(Math.abs(await y() - before)).toBeLessThanOrEqual(1);
+  await rig.refresh();
+  await expect(paragraph).toBeInViewport({ ratio: 1 });
+  expect(Math.abs(await y() - before)).toBeLessThanOrEqual(1);
+});
+
+test('G8 · compact section navigation reveals the sample and its limits', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 900, height: 650 });
+  await open(page, personal, true);
+  await page.keyboard.press('p');
+  await page.getByRole('button', { name: /Affiner les droits/ }).click();
+  const detail = page.getByRole('region', { name: 'Détail GitHub' });
+  await detail.getByRole('button', { name: 'Commentaires', exact: true }).click();
+  await expect(detail.getByText('Faut-il aussi masquer le raccourci ?')).toBeInViewport({ ratio: 1 });
+  const ci = detail.getByRole('button', { name: 'CI', exact: true });
+  await ci.click();
+  await expect(ci).toBeFocused();
+  await expect(detail.getByText('Contrôles partiels')).toBeInViewport({ ratio: 1 });
+  await expect(detail.getByText('Build')).toBeInViewport({ ratio: 1 });
+  await expect(detail.getByText('Révision aaaaaaaa')).toBeInViewport({ ratio: 1 });
+  await expect(page.getByRole('complementary', { name: 'État de la PR' }).getByText(/Build/)).toBeHidden();
+});
+
+for (const width of [900, 1440]) {
+  test(`G8 · inspector reaches the checks from a long description at ${width}px`, { tag: '@flow' }, async ({ page }) => {
+    await page.setViewportSize({ width, height: 650 });
+    const rig = await open(page, personal, true);
+    const request = rig.holdRequest('personal');
+    await page.keyboard.press('p');
+    await expect.poll(request.calls).toBe(1);
+    const reply = personalPage({ head: 'a'.repeat(40) }, Date.now());
+    if (!('detail' in reply)) throw Error('Missing PR fixture');
+    reply.detail.body = 'Révision à vérifier.\n\n'.repeat(55);
+    reply.detail.checks.items = Array.from({ length: 14 }, (_, i) => ({
+      name: 'Contrôle ' + i,
+      status: i ? 'SUCCESS' : 'FAILURE',
+    }));
+    request.release(reply);
+    const panel = page.getByRole('region', { name: 'Détail GitHub' });
+    const all = page.getByRole('button', { name: 'Tous les contrôles lus' });
+    await all.scrollIntoViewIfNeeded();
+    await all.focus();
+    await page.keyboard.press('Enter');
+    const tab = panel.getByRole('button', { name: 'CI', exact: true });
+    await expect(tab).toHaveAttribute('aria-pressed', 'true');
+    await expect(tab).toBeFocused({ timeout: 1200 });
+    await expect(tab).toBeInViewport({ ratio: 1 });
+    await expect(panel.getByText('Contrôle 0', { exact: true })).toBeInViewport({ ratio: 1 });
+    await expect(panel.getByText('Contrôles partiels')).toBeInViewport({ ratio: 1 });
+    expect(request.calls()).toBe(1);
+  });
+}
+
+test('T1 · mission titles follow the repository even for equal PR numbers', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await open(page, b => {
+    personal(b);
+    const prs = b.prs!.groups![0].items;
+    prs.unshift({ ...prs[0], repo: 'atelier/docs', title: 'Mauvais dépôt' });
+    b.desktop.missions = b.desktop.missions.slice(0, 1);
+    const mission = b.desktop.missions[0];
+    mission.name = 'fix-42';
+    mission.members = mission.members.slice(0, 1);
+    mission.members[0].pr = { number: 42, state: 'open', url: 'https://github.com/Atelier/Portail/pull/42' };
+  }, true);
+  await page.keyboard.press('p');
+  await page.getByRole('button', { name: /Affiner les droits/ }).click();
+  await expect(page.getByText('Mission liée').locator('..')).toContainText('Affiner les droits');
+});
+
+test('T1 continuity · an hour boundary never replaces the inspected PR', { tag: '@flow' }, async ({ page }) => {
+  const now = Date.parse('2026-12-15T10:00:00Z');
+  let elapsed = 0;
+  const rig = await open(page, board => {
+    personal(board);
+    board.at = new Date(now + elapsed).toISOString();
+    const pr = board.prs!.groups![0].items[0];
+    pr.updatedAt = new Date(now - 59 * 60000).toISOString();
+    board.prs!.groups![0].items.push({ ...pr, number: 456, title: 'Une voisine', updatedAt: new Date(now).toISOString() });
+  }, true, false, { now });
+  await page.keyboard.press('p');
+  await page.keyboard.press('h');
+  const title = page.getByRole('heading', { name: /Affiner les droits/ });
+  await expect(title).toBeVisible();
+  elapsed = 65000;
+  await rig.refresh();
+  await expect(page.getByRole('button', { name: /Affiner les droits/ })).toHaveCount(0);
+  await expect(title).toBeVisible();
+  await expect(page.getByText('Hors du filtre « Dernière heure »')).toBeVisible();
+  await page.keyboard.press('h');
+  await expect(title).toBeVisible();
+  await expect(page.getByText('Hors du filtre « Dernière heure »')).toHaveCount(0);
+});

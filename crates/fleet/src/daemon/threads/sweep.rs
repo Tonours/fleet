@@ -572,7 +572,12 @@ impl Threads {
         if self
             .storage
             .question_chain(&question.id)?
-            .is_some_and(|chain| chain.starts_with(BREAKER) || chain.starts_with(relay::CHAIN))
+            .is_some_and(|chain| {
+                chain.starts_with(BREAKER)
+                    || chain.starts_with(relay::CHAIN)
+                    || chain == "watchdog"
+                    || chain == "failed-group"
+            })
         {
             return Ok(());
         }

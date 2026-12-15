@@ -10,7 +10,6 @@ import {
   result,
   talk,
   tour,
-  unmarked,
   warm,
 } from './rig';
 
@@ -36,14 +35,11 @@ async function centred(page: Page) {
 test('T1 · every dialog stays centred', { tag: '@flow' }, async ({ page }) => {
   await open(page, undefined, true, true);
   for (const key of ['?', 'Control+k']) {
+    await page.getByRole('main').focus();
     await page.keyboard.press(key);
     await centred(page);
     await page.keyboard.press('Escape');
   }
-  await page.locator('[data-action=decide]').click();
-  await expect(page.getByRole('dialog').getByText(/1\/3/)).toBeVisible();
-  await centred(page);
-  await page.keyboard.press('Escape');
   await page.keyboard.press('p');
   await page.getByText('Affiner les droits').click();
   await page.getByRole('button', { name: 'Voir le résultat' }).click();
@@ -66,7 +62,9 @@ async function misfits(page: Page) {
   for (const [width, height, root] of enlarged) {
     await page.setViewportSize({ width, height });
     await page.evaluate((px) => (document.documentElement.style.fontSize = px + 'px'), root);
-    const faults = await page.evaluate(() => {
+    const faults = await page.evaluate(async () => {
+      // Text zoom can switch the scroll owner once the header and footer have reflowed.
+      await new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done())));
       const layers = document.querySelectorAll('[role=dialog], [role=alertdialog]');
       const layer = layers[layers.length - 1];
       if (!layer) return ['aucun dialogue'];
@@ -91,7 +89,13 @@ async function misfits(page: Page) {
           getComputedStyle(el).overflowX !== 'visible'
         )
           faults.push('déborde · ' + (el.className || el.tagName));
-      const body = [...layer.querySelectorAll('*')].find((el) => getComputedStyle(el).overflowY === 'auto')!;
+      const body = layer.querySelector(':scope > [data-part=dialog-body]');
+      if (!body) return [...faults, 'corps introuvable'];
+      const owners = [layer, body].filter((el) => /auto|scroll/.test(getComputedStyle(el).overflowY));
+      if (owners.length !== 1) faults.push(owners.length + ' zones de défilement');
+      for (const el of [layer, body]) {
+        if (el.scrollHeight > el.clientHeight + 1 && !owners.includes(el)) faults.push('contenu hors de portée');
+      }
       if (body.clientHeight < 64) faults.push('corps de ' + body.clientHeight + ' px');
       // What stays in place: the header and the footer.
       for (const el of layer.querySelectorAll('button, input')) {
@@ -127,18 +131,20 @@ test('AC-3 · each step of every dialog fits at 150 % and 200 %', { tag: '@flow'
     seen.add(name.split(' · ')[0]);
     expect.soft(await misfits(page), name).toEqual([]);
   });
-  expect([...seen]).toEqual(['Aide', 'Recherche', 'Décision', 'Résultat', 'Review']);
+  expect([...seen]).toEqual(['Aide', 'Recherche', 'Résultat', 'Review']);
 });
 
 const asking: Record<string, (page: Page) => Promise<void>> = {
-  'Effacer les brouillons ?': async (page) => {
-    await open(page, undefined, true, true);
-    await page.keyboard.press('2');
-    await page.getByText('Historique des missions').click();
-    await page.getByRole('button', { name: /Effacer les brouillons de ce poste/ }).click();
-  },
   'Arrêter le suivi de « Navigation » ?': async (page) => {
-    const { chat } = await open(page, undefined, true, true);
+    let tick = 0;
+    const { chat, refresh } = await open(
+      page,
+      (b) => {
+        b.at = new Date(Date.parse(b.at) + 1000 * ++tick).toISOString();
+      },
+      true,
+      true,
+    );
     const now = Date.now();
     chat.watches.push({
       conversation: 'global',
@@ -152,19 +158,9 @@ const asking: Record<string, (page: Page) => Promise<void>> = {
       success: now,
       alert: null,
     });
-    await page.keyboard.press('2');
+    await refresh();
     await page.getByText('Ce que je suis pour toi').click();
     await page.getByRole('button', { name: 'Arrêter le suivi' }).click();
-  },
-  'Abandonner « ENG-42 » ?': async (page) => {
-    await open(page, undefined, true, true);
-    await page.keyboard.press('2');
-    const box = page.getByRole('region', { name: 'Missions Linear' });
-    await box.getByText('Confier ou retrouver une mission').click();
-    await box.getByLabel('Lien ou identifiant Linear').fill('ENG-42');
-    await box.getByText('Retrouver le ticket').click();
-    await box.getByText('Autoriser la prise en charge Linear').click();
-    await box.getByRole('button', { name: 'Abandonner' }).click();
   },
   'Partager les captures dans atelier/portail ?': async (page) => {
     const { dialog } = await result(page);
@@ -218,10 +214,11 @@ test('T3 · one filled action at most, always the expected one', { tag: '@flow' 
 
 test('T3 · talking or retrying leads when there is nothing to answer', { tag: '@flow' }, async ({ page }) => {
   const { state, refresh } = await open(page, undefined, true);
-  expect(await filled(page)).toEqual(['En parler']);
+  await expect(page.getByRole('textbox', { name: 'Message à Fleet' })).toBeVisible();
+  expect(await filled(page)).toEqual(['Envoyer']);
   state.offline = true;
   await refresh();
-  expect(await filled(page)).toEqual(['En parler']);
+  expect(await filled(page)).toEqual(['Envoyer']);
   await page.getByLabel('Source Fleet').selectOption('macbook-work');
   await expect(page.getByRole('button', { name: 'Réessayer' })).toBeVisible();
   expect(await filled(page)).toEqual(['Réessayer']);
@@ -240,15 +237,13 @@ for (const colorScheme of ['light', 'dark'] as const)
 
 for (const colorScheme of ['light', 'dark'] as const)
   test(
-    `T9 · focus is neutral and orange marks a pending choice, ${colorScheme}`,
+    `T9 · only pending choices use orange during keyboard navigation, ${colorScheme}`,
     { tag: '@flow' },
     async ({ page }) => {
       test.setTimeout(60000);
       await page.emulateMedia({ colorScheme });
       await tour(page, async (name) => {
-        // A first key press puts the page in keyboard mode, so scripted focus shows its outline.
         await page.keyboard.press('Tab');
-        expect.soft(await unmarked(page), name).toEqual([]);
         const orange = await attention(page);
         expect
           .soft(
@@ -256,7 +251,7 @@ for (const colorScheme of ['light', 'dark'] as const)
             name,
           )
           .toEqual([]);
-        if (name === 'Fil') expect(orange.length).toBeGreaterThan(0);
+        if (name === 'Fleet · décision') expect(orange.length).toBeGreaterThan(0);
       });
     },
   );
@@ -271,51 +266,26 @@ for (const colorScheme of ['light', 'dark'] as const)
       await tour(page, async (name) => {
         const cards = await page.locator('[data-part=priority]:visible').count();
         expect.soft(await warm(page), name).toEqual({ priority: 0, others: [] });
-        if (name === 'Fil') expect(cards).toBe(1);
+        if (name === 'Fleet · décision') expect(cards).toBe(1);
       });
     },
   );
 
-test.describe('T5 · three forms submit on purpose', { tag: '@flow' }, () => {
-  test('watch activation', async ({ page }) => {
-    const { chat } = await open(page, undefined, true);
-    const calls = journal(chat);
-    const sent = () => calls.filter((q) => q.watch).length;
-    await page.keyboard.press('2');
-    await talk(page).getByRole('button', { name: 'MCP', exact: true }).click();
-    await page.getByText('Suivre cette mission').click();
-    await page.getByRole('checkbox', { name: 'Ajouter une échéance' }).check();
-    await page.getByRole('button', { name: 'Activer le suivi' }).click();
-    expect(sent()).toBe(0);
-    await page.getByLabel('Échéance locale').fill('2036-08-26T14:10');
-    await page.getByLabel('Source de l’échéance').fill('Ticket MCP-75');
-    await page.getByLabel('Action utile en cas de blocage').fill('Choisir le grisé');
-    await page.keyboard.press('Enter');
-    await expect(page.getByText('Arrêter le suivi')).toBeVisible();
-    expect(sent()).toBe(1);
-    await page.getByRole('button', { name: 'Arrêter le suivi' }).click();
-    await page.getByRole('alertdialog').getByRole('button', { name: 'Arrêter le suivi' }).click();
-    await page.getByRole('checkbox', { name: 'Ajouter une échéance' }).uncheck();
-    await page.getByRole('button', { name: 'Activer le suivi' }).click();
-    await expect(page.getByText('Arrêter le suivi')).toBeVisible();
-    expect(calls.filter((q) => q.watch?.change.kind === 'start')).toHaveLength(2);
-  });
-
+test.describe('T5 · forms submit on purpose', { tag: '@flow' }, () => {
   test('message', async ({ page }) => {
     const { chat } = await open(page, undefined, true);
-    await page.keyboard.press('2');
     const composer = page.getByRole('textbox', { name: 'Message à Fleet' });
     const turns = page.locator('[data-part=message]');
     await composer.fill('Premier');
-    await page.keyboard.press('Enter');
+    await page.keyboard.press('Shift+Enter');
     await expect(composer).toHaveValue('Premier\n');
     await composer.evaluate((el) =>
       el.dispatchEvent(
-        new KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true, isComposing: true, bubbles: true }),
+        new KeyboardEvent('keydown', { key: 'Enter', isComposing: true, bubbles: true }),
       ),
     );
     expect(chat.state.dispatches).toBe(0);
-    await page.keyboard.press('Control+Enter');
+    await page.keyboard.press('Enter');
     await expect(turns).toHaveCount(1);
     await composer.fill('Deuxième');
     await page.keyboard.press('Meta+Enter');
@@ -324,31 +294,6 @@ test.describe('T5 · three forms submit on purpose', { tag: '@flow' }, () => {
     await page.getByRole('button', { name: 'Envoyer' }).dblclick();
     await expect(turns).toHaveCount(3);
     expect(chat.state.dispatches).toBe(3);
-  });
-
-  test('Linear import', async ({ page }) => {
-    const { chat } = await open(page, undefined, true, true);
-    const calls = journal(chat);
-    const imports = () => calls.filter((q) => q.ticket?.action === 'import').length;
-    await page.keyboard.press('2');
-    const box = page.getByRole('region', { name: 'Missions Linear' });
-    const field = box.getByLabel('Lien ou identifiant Linear');
-    await box.getByText('Confier ou retrouver une mission').click();
-    await expect(box.getByText('Lecture en cours…')).toHaveCount(0);
-    await field.press('Enter');
-    await box.getByText('Partir d’une idée').click();
-    await expect(box.getByLabel('Équipe et projet')).toBeVisible();
-    expect(imports()).toBe(0);
-    await box.getByText('Toutes les missions').click();
-    await field.fill('ENG-42');
-    await box.getByRole('button', { name: 'Retrouver le ticket' }).click();
-    await expect(box.getByRole('heading', { name: /ENG-42/ })).toBeVisible();
-    expect(imports()).toBe(1);
-    await box.getByText('Toutes les missions').click();
-    await expect(box.getByRole('button', { name: 'Retrouver le ticket' })).toBeEnabled();
-    await field.press('Enter');
-    await expect(box.getByRole('heading', { name: /ENG-42/ })).toBeVisible();
-    expect(imports()).toBe(2);
   });
 });
 
@@ -369,21 +314,14 @@ test('T7 · drafts keep their storage keys', { tag: '@flow' }, async ({ page }) 
   await dialog.getByText('Demander une review').click();
   await dialog.getByLabel('Message de review').fill('Merci de relire.');
   await page.keyboard.press('Escape');
-  await page.keyboard.press('2');
+  await page.keyboard.press('1');
   await page.getByRole('textbox', { name: 'Message à Fleet' }).fill('À finir');
-  await page.getByText('Confier ou retrouver une mission').click();
-  await page.getByText('Partir d’une idée').click();
-  await page.getByLabel('Titre').fill('Exporter');
-  await page.keyboard.press('Escape');
-  await page.getByRole('button', { name: 'Fil', exact: true }).click();
-  await page.locator('[data-action=decide]').click();
-  await expect(page.getByRole('dialog').getByText(/1\/3/)).toBeVisible();
+  await page.locator('[data-part=ask-decision]').getByRole('radio').first().check();
   const prefix = 'fleet:dialogue:local:demo:';
   const head = prefix + 'proof:atelier/portail#42:1eea25e893388db5b4cb999009c2860dbabca7f9:';
   expect(await keys()).toEqual([
     prefix + 'decision:group:draft',
     prefix + 'global:draft',
-    prefix + 'mission:idea:draft',
     head + 'correct:draft',
     head + 'scenario:mobile:draft',
     prefix + 'review:atelier/portail#42:draft',

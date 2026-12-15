@@ -332,3 +332,31 @@ fn a_history_cursor_separates_equal_dates_across_both_sources() {
     }
     assert!(before.is_null());
 }
+
+#[test]
+fn configured_orgs_scope_totals_and_cursors_before_both_limits() {
+    let (_dir, store, raw) = fixture();
+    for (id, repo) in [
+        ("a", "ForestAdmin/api"),
+        ("b", "forestadmin/Docs"),
+        ("c", "ForestAdmin-labs/api"),
+        ("d", "personal/ForestAdmin"),
+    ] {
+        raw.execute("INSERT INTO reviews(id,repo,number,head,url,title,state,seen_at) VALUES(?1,?2,7,?1,'url','title','waiting','2026')",[id,repo]).unwrap();
+        raw.execute("INSERT INTO slack_reviews(thread,channel,root_ts,request_ts,repo,number,head,reviewer,own,baseline_review,created_at,reaction) VALUES(?1,'ch','ts',?1,?2,7,'sha','user',0,0,'2026','pending')",[id,repo]).unwrap();
+    }
+    let mut before = Value::Null;
+    for expected in ["request:b", "request:a", "native:b", "native:a"] {
+        let page = fleet::daemon::desktop::reviews_in_orgs(
+            &store,
+            Some(&json!({"limit":1,"before":before})),
+            &["ForestAdmin".into()],
+        )
+        .unwrap();
+        assert_eq!(page["total"], 4);
+        assert_eq!(page["items"][0]["id"], expected);
+        before = page["next"].clone();
+    }
+    assert!(before.is_null());
+    assert_eq!(reviews(&store, None).unwrap()["total"], 8);
+}

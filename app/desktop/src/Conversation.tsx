@@ -1,35 +1,95 @@
+import { Select } from '@base-ui/react/select';
 import { localStore } from './localKeys';
 import { usePoll } from './pollClock';
-import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { anchorTranscript, rememberTranscriptTop } from './transcriptAnchor';
+import { References } from './WebLink';
+import { Reply } from './Markdown';
+import { missionTitle } from './Titles';
+import {
+  ArrowDown,
+  ArrowUp,
+  Brain,
+  Check,
+  ChevronDown,
+  CircleAlert,
+  FileText,
+  Loader2,
+  ListPlus,
+  Paperclip,
+  Terminal,
+  Upload,
+  X,
+} from 'lucide-react';
+import {
+  Fragment,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ClipboardEvent,
+  type DragEvent,
+  type FormEvent,
+  type ReactNode,
+} from 'react';
 import { Disclosure } from '#components/disclosure';
 import { StatusLabel } from '#components/status-label';
 import { AlertDialog } from '#components/ui/alert-dialog';
 import { Button } from '#components/ui/button';
 import { Input } from '#components/ui/input';
-import { Kbd } from '#components/ui/kbd';
 import { cn } from '#lib/utils';
 import {
   cachePrefix,
   clearDrafts,
   exchange,
   operationId,
+  readAttachmentPreview,
+  saveAttachments,
+  submitsMessage,
   type Change,
+  type LiveStep,
   type Message,
   type Page,
+  type ProfileOption,
   type Subject,
   type Watch,
 } from './dialogue';
+import {
+  INLINE_DEFAULT_PROFILE_ID,
+  type CapabilityBlockReason,
+  type DraftDefaultAnchor,
+  type EvaluatedCapability,
+  type StoredPendingMessage,
+  type StoredProfileSelection,
+  isDesktopMessageAvailable,
+  matchRecoveredDraft,
+  parseDraftDefaultAnchor,
+  parsePendingMessage,
+  parseStoredProfileSelection,
+  profileUnavailableCopy,
+  resolveConversationCapability,
+  serializeDraftDefaultAnchor,
+  serializeStoredProfileSelection,
+  serializeUnidentifiedProfileSelection,
+  unavailableReasonCopy,
+  verifyTurnReceipt,
+} from './dialogueState';
 import { dateLabel, momentLabel } from './board';
 import { linearTicket } from './planning';
 import type { Scope } from './desktop';
-import { Followup } from './Followup';
+import { doubtful, Followup } from './Followup';
+import { QueuedMessages, type ChiefQueue } from './ChiefQueue';
+
+export type DiscussionAction = { label: string; open: (ref: ChatReference) => void };
+export type ChatReference = { label: string; canonical: string };
+
 type Props = {
+  outbox?: ChiefQueue;
   inspect?: import('./proofs').ReviewResult;
   consult?: import('./proofs').ReviewResult;
   clearDecisions: () => void;
   scope: Scope;
   subject?: Subject;
-  /** Sending is the main action of the space while the missions panel stays closed. */
+  /** Sending is the main filled CTA only when no actionable decision is pinned above it (ADR 0046). */
   main: boolean;
   open: (topic?: Subject) => void;
   /** The palette led here: show a pending message without checking it, until a person asks. */
@@ -39,9 +99,403 @@ type Props = {
   around: (listed: string[]) => ReactNode;
   /** Import a Linear ticket as a mission. The message stays where it is. */
   take?: (ticket: string) => void;
+  /** Optional PR / review / escalation reference attached from another surface. */
+  reference?: ChatReference | null;
+  revealComposer?: boolean;
+  onRevealed?: () => void;
+  onClearReference?: () => void;
+  /** Unified Chief-of-Staff home mode: hides legacy mission history noise. */
+  chiefHome?: boolean;
+  /** A search request can precede the first conversation page. */
+  alertsVisit?: number;
+  /** Report resolved composer availability so the space header never contradicts the composer. */
+  onMessageAvailabilityChange?: (available: boolean) => void;
+  /** Report whether a local conversation draft (text, attachment or reference) is currently held. */
+  onDraftChange?: (hasDraft: boolean) => void;
+  /** Keep the composer docked when scrolled below the off-screen priority queue so typing never jumps. */
+  stickyComposer?: boolean;
 };
 
-const said = 'm-0 text-sm whitespace-pre-wrap text-foreground';
+const said = 'm-0 text-base/[1.65] whitespace-pre-wrap text-foreground';
+
+const MAX_ATTACHMENTS = 8;
+const MAX_ATTACHMENT_BYTES = 15 * 1024 * 1024;
+const MAX_TOTAL_ATTACHMENT_BYTES = 30 * 1024 * 1024;
+
+type PendingAttachment = {
+  id: string;
+  name: string;
+  mime: string;
+  size: number;
+  base64: string;
+  previewUrl?: string;
+};
+
+type ParsedAttachment = {
+  name: string;
+  mime: string;
+  sizeLabel: string;
+  path: string;
+};
+
+const attachmentPreviewCache = new Map<string, string>();
+
+function formatFileSize(bytes: number): string {
+  if (bytes < 1024) return `${bytes} o`;
+  if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} Ko`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} Mo`;
+}
+
+function readFileAsBase64(file: File): Promise<{ base64: string; dataUrl: string }> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('read-failed'));
+    reader.onload = () => {
+      const dataUrl = typeof reader.result === 'string' ? reader.result : '';
+      const comma = dataUrl.indexOf(',');
+      resolve({ base64: comma >= 0 ? dataUrl.slice(comma + 1) : '', dataUrl });
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
+const ATTACHMENT_LINE = /^\[Pièce jointe : (.+?) \(([^,]+), ([^)]+)\) -> (.+)\]$/;
+
+function parseUserMessage(raw: string): {
+  ref?: string;
+  attachments: ParsedAttachment[];
+  text: string;
+} {
+  let rest = raw;
+  let ref: string | undefined;
+  if (rest.startsWith('Réf : ')) {
+    const sep = rest.indexOf('\n\n');
+    if (sep >= 0) {
+      ref = rest.slice(6, sep).trim();
+      rest = rest.slice(sep + 2);
+    }
+  }
+  const lines = rest.split('\n');
+  const attachments: ParsedAttachment[] = [];
+  const kept: string[] = [];
+  for (const line of lines) {
+    const match = ATTACHMENT_LINE.exec(line.trim());
+    if (match) {
+      attachments.push({
+        name: match[1],
+        mime: match[2],
+        sizeLabel: match[3],
+        path: match[4],
+      });
+    } else {
+      kept.push(line);
+    }
+  }
+  return { ref, attachments, text: kept.join('\n').trim() };
+}
+
+function SentAttachmentChip({ item }: { item: ParsedAttachment }) {
+  const isImage = item.mime.startsWith('image/');
+  const [src, setSrc] = useState<string | undefined>(() => attachmentPreviewCache.get(item.path));
+  useEffect(() => {
+    if (!isImage || src) return;
+    let active = true;
+    readAttachmentPreview(item.path)
+      .then((url) => {
+        if (!active) return;
+        attachmentPreviewCache.set(item.path, url);
+        setSrc(url);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [isImage, item.path, src]);
+
+  if (isImage && src) {
+    return (
+      <figure
+        data-part="sent-attachment"
+        className="m-0 overflow-hidden rounded-xl border border-border/70 bg-background/60"
+      >
+        <img
+          src={src}
+          alt={item.name}
+          className="block max-h-40 max-w-52 object-cover"
+        />
+        <figcaption className="max-w-52 truncate px-2 py-1 text-[11px] text-muted-foreground">
+          {item.name}
+        </figcaption>
+      </figure>
+    );
+  }
+  return (
+    <span
+      data-part="sent-attachment"
+      className="inline-flex max-w-full items-center gap-1.5 rounded-lg border border-border/70 bg-background/70 px-2.5 py-1 text-xs text-foreground"
+    >
+      <FileText aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
+      <span className="truncate font-medium">{item.name}</span>
+      <span className="shrink-0 text-[11px] text-muted-foreground">{item.sizeLabel}</span>
+    </span>
+  );
+}
+
+const PROVIDER_LABELS: Record<string, string> = {
+  claude: 'Claude',
+  codex: 'Codex',
+  pi: 'Pi',
+};
+
+function providerLabel(provider: string): string {
+  return PROVIDER_LABELS[provider] ?? provider;
+}
+
+function shortModelName(model: string): string {
+  const clean = model.trim().replace(/^claude-/, '');
+  if (!clean) return 'Modèle non configuré';
+  return clean.length > 28 ? clean.slice(0, 27) + '…' : clean;
+}
+
+function optionModelLabel(model: string): string {
+  return model.trim() || 'Modèle non configuré';
+}
+
+function optionMetaLine(item: ProfileOption, state?: EvaluatedCapability): string {
+  const piProvider =
+    item.provider === 'pi' && state?.profileIdentity?.provider.startsWith('pi/')
+      ? state.profileIdentity.provider
+      : undefined;
+  const piSub = piProvider?.slice(3);
+  const showPiProvider = !!piProvider && !!piSub && !item.model.startsWith(piSub + '/');
+  const isInlineDefault = item.id === INLINE_DEFAULT_PROFILE_ID;
+  return [
+    isInlineDefault ? null : item.id,
+    showPiProvider ? piProvider : null,
+    item.effort,
+    (item.default || isInlineDefault) && 'Par défaut',
+  ]
+    .filter(Boolean)
+    .join(' · ');
+}
+
+function ProfilePicker({
+  profiles,
+  profileStates,
+  selected,
+  reason,
+  staleProfileId,
+  onSelect,
+  onClearSelection,
+  disabled,
+}: {
+  profiles: ProfileOption[];
+  profileStates: Map<string, EvaluatedCapability>;
+  selected?: ProfileOption;
+  reason?: CapabilityBlockReason;
+  staleProfileId?: string;
+  onSelect: (id: string) => void;
+  onClearSelection: () => void;
+  disabled: boolean;
+}) {
+  if (!profiles.length && !staleProfileId) return null;
+  const groups: Array<{ provider: string; items: ProfileOption[] }> = [];
+  for (const item of profiles) {
+    let group = groups.find((g) => g.provider === item.provider);
+    if (!group) {
+      group = { provider: item.provider, items: [] };
+      groups.push(group);
+    }
+    group.items.push(item);
+  }
+  const hasDefault = profiles.some((p) => p.default);
+  const resetLabel = hasDefault
+    ? 'Revenir au profil par défaut'
+    : reason === 'staleProfile'
+      ? 'Oublier le profil introuvable'
+      : 'Effacer la sélection mémorisée';
+
+  return (
+    <Select.Root
+      disabled={disabled}
+      value={selected?.id ?? null}
+      onValueChange={(id) => {
+        if (id === '') onClearSelection();
+        else if (id) onSelect(id);
+      }}
+    >
+      <div data-part="profile-picker" className="min-w-0">
+        <Select.Trigger
+          aria-label="Choisir le profil et le modèle"
+          className="flex h-7 max-w-full items-center gap-1.5 rounded-lg px-2 text-xs text-muted-foreground hover:bg-secondary disabled:opacity-50"
+        >
+          {selected ? (
+            <>
+              <span className="shrink-0 font-medium text-foreground">{providerLabel(selected.provider)}</span>
+              <span aria-hidden>·</span>
+              <span className="truncate">{shortModelName(selected.model)}</span>
+              {selected.effort && <span className="shrink-0">{selected.effort}</span>}
+            </>
+          ) : (
+            <span className="truncate">
+              {staleProfileId ?? (reason === 'changedDefault' ? 'Confirmer le profil' : 'Choisir un profil')}
+            </span>
+          )}
+          <ChevronDown aria-hidden className="size-3 shrink-0" />
+        </Select.Trigger>
+      </div>
+      <Select.Portal>
+        <Select.Positioner side="top" sideOffset={8} align="start" alignItemWithTrigger={false} className="z-30">
+          <Select.Popup
+            data-part="profile-list"
+            aria-label="Profils Fleet"
+            className="picker-list w-[23rem]"
+          >
+            {staleProfileId && (
+              <Select.Item value="" className="cursor-pointer rounded-md px-2.5 py-2 text-xs font-medium data-highlighted:bg-secondary">
+                {resetLabel}
+              </Select.Item>
+            )}
+            {groups.map(({ provider, items }) => (
+              <Select.Group key={provider} className="not-first:mt-1.5 not-first:border-t not-first:pt-1.5">
+                <Select.GroupLabel className="px-2.5 py-1 text-xs font-semibold text-muted-foreground">
+                  {providerLabel(provider)}
+                </Select.GroupLabel>
+                {items.map((item) => {
+                  const state = profileStates.get(item.id);
+                  const meta = optionMetaLine(item, state);
+                  return (
+                    <Select.Item
+                      key={item.id}
+                      value={item.id}
+                      className="flex cursor-pointer items-center justify-between gap-2 rounded-md px-2.5 py-2 text-xs text-foreground data-highlighted:bg-secondary"
+                    >
+                      <span className="min-w-0 flex-1 wrap-anywhere">
+                        <Select.ItemText className="block font-medium">{optionModelLabel(item.model)}</Select.ItemText>
+                        {meta && <span className="block text-muted-foreground">{meta}</span>}
+                        {state && !state.available && (
+                          <span className="block text-muted-foreground">{profileUnavailableCopy(state.reason)}</span>
+                        )}
+                      </span>
+                      <Select.ItemIndicator><Check aria-hidden className="size-4" /></Select.ItemIndicator>
+                    </Select.Item>
+                  );
+                })}
+              </Select.Group>
+            ))}
+          </Select.Popup>
+        </Select.Positioner>
+      </Select.Portal>
+    </Select.Root>
+  );
+}
+
+function UserMessageBubble({ raw, sent, at }: { raw: string; sent: number; at: string }) {
+  const parsed = parseUserMessage(raw);
+  return (
+    <div className="ml-auto flex w-fit max-w-[84%] flex-col items-end gap-1">
+      <div className="w-full rounded-[1.125rem] bg-secondary px-4 py-2.5">
+        <h3 className="sr-only">Toi</h3>
+        {parsed.ref && (
+          <div className="mb-1.5 inline-flex max-w-full items-center gap-1.5 rounded-md bg-background/60 px-2 py-0.5 text-[11px] font-medium text-muted-foreground">
+            <span className="truncate">Réf · <References text={parsed.ref} /></span>
+          </div>
+        )}
+        {parsed.attachments.length > 0 && (
+          <div className={cn('flex flex-wrap items-start gap-2', parsed.text && 'mb-2')}>
+            {parsed.attachments.map((item, idx) => (
+              <SentAttachmentChip key={`${item.path}-${idx}`} item={item} />
+            ))}
+          </div>
+        )}
+        {parsed.text && <p className={said}><References text={parsed.text} /></p>}
+      </div>
+      <time className="pr-1 text-[11px] text-muted-foreground">
+        {' '}
+        {dateLabel(sent, at)}
+      </time>
+    </div>
+  );
+}
+
+/** T3 Code–style live thinking & tool execution steps timeline. */
+function TurnSteps({ steps, active }: { steps: LiveStep[]; active: boolean }) {
+  if (!steps.length) return null;
+  const rows = (
+    <div data-part="turn-steps" className="space-y-1.5 py-1">
+      {steps.map((step) => {
+        const isThinking = step.kind === 'thinking';
+        const isRunning = step.status === 'running';
+        const isError = step.status === 'error';
+        return (
+          <div
+            key={step.id}
+            data-step-kind={step.kind}
+            data-step-status={step.status}
+            className="rounded-lg border border-border/80 bg-surface-subtle/60 px-3 py-2 text-xs"
+          >
+            <div className="flex items-center gap-2 text-muted-foreground">
+              {isRunning ? (
+                <Loader2 aria-hidden className="size-3.5 shrink-0 motion-safe:animate-spin text-foreground" />
+              ) : isError ? (
+                <CircleAlert aria-hidden className="size-3.5 shrink-0 text-destructive" />
+              ) : isThinking ? (
+                <Brain aria-hidden className="size-3.5 shrink-0" />
+              ) : (
+                <Check aria-hidden className="size-3.5 shrink-0 text-success" />
+              )}
+              {!isThinking && !isRunning && <Terminal aria-hidden className="size-3 shrink-0 opacity-70" />}
+              <span
+                className={cn(
+                  'min-w-0 truncate',
+                  isThinking ? 'font-medium text-foreground' : 'font-mono text-[0.75rem] text-foreground',
+                )}
+              >
+                {isThinking && isRunning ? 'Réflexion en cours…' : step.title}
+              </span>
+            </div>
+            {step.detail && (
+              <p
+                className={cn(
+                  'mt-1.5 mb-0 max-h-40 overflow-y-auto whitespace-pre-wrap wrap-anywhere text-[0.75rem]/5 text-muted-foreground',
+                  !isThinking && 'font-mono text-[0.6875rem]/4',
+                )}
+              >
+                {step.detail}
+              </p>
+            )}
+          </div>
+        );
+      })}
+    </div>
+  );
+  if (active) return <div className="mb-3">{rows}</div>;
+  const tools = steps.filter((s) => s.kind === 'tool').length;
+  const thoughts = steps.filter((s) => s.kind === 'thinking').length;
+  const parts = [
+    thoughts > 0 && `${thoughts} réflexion${thoughts > 1 ? 's' : ''}`,
+    tools > 0 && `${tools} action${tools > 1 ? 's' : ''}`,
+  ].filter(Boolean);
+  return (
+    <div className="mb-2.5">
+      <Disclosure
+        className="border-0 py-0 text-xs text-muted-foreground"
+        summary={`Étapes · ${parts.join(' · ') || `${steps.length}`}`}
+      >
+        {rows}
+      </Disclosure>
+    </div>
+  );
+}
+
+/** Fleet books an alert before sending it, so only `sent` is a delivery. */
+const unconfirmed = (w: Watch) => !!w.alert && w.alert !== 'sent';
+
+function deadlineState(watch: Watch, at: string, quiet: boolean) {
+  if (watch.deadline == null || watch.state !== 'active' || watch.alert === 'sent') return;
+  if (watch.checked > watch.deadline || Date.parse(at) > watch.deadline) return 'passed';
+  if (!quiet && !watch.alert) return 'inactive';
+}
 
 function WatchLine({
   item,
@@ -49,10 +503,16 @@ function WatchLine({
   stop,
   busy,
   quiet,
+  setting,
+  offline,
 }: {
   item: Watch;
   at: string;
   quiet: boolean;
+  /** Where the coordinated silence is switched, read from here. */
+  setting: string;
+  /** The line is the last one received, not a check in progress. */
+  offline: boolean;
   stop: () => void;
   busy: boolean;
 }) {
@@ -62,10 +522,11 @@ function WatchLine({
       : item.state === 'failed'
         ? 'Suivi à vérifier · Mission en échec'
         : undefined;
+  const deadline = deadlineState(item, at, quiet);
   return (
     <article className="mb-4">
       <div className="flex flex-wrap items-baseline justify-between gap-x-5 gap-y-1">
-        <h3>{item.label}</h3>
+        <h3>{missionTitle(item.label)}</h3>
         <AlertDialog
           trigger={
             <Button variant="outline" disabled={busy}>
@@ -84,11 +545,13 @@ function WatchLine({
           <p className="mt-2">La mission continue. Aucun suivi ne reprend tout seul.</p>
         </AlertDialog>
       </div>
-      <StatusLabel as="p" tone={trouble && 'warning'}>
+      <StatusLabel as="p" tone={trouble || (offline && item.state === 'active') ? 'warning' : undefined}>
         {trouble ??
           (item.state === 'complete'
             ? 'Mission terminée'
-            : 'Je vérifie la fin de la mission et je la signale ici.')}
+            : offline
+              ? 'Connexion interrompue · Suivi actif au dernier état reçu.'
+              : 'Je vérifie la fin de la mission et je la signale ici.')}
       </StatusLabel>
       <p>
         Dernière vérification <time>{dateLabel(item.checked, at)}</time>
@@ -101,18 +564,22 @@ function WatchLine({
       </p>
       {item.deadline != null && (
         <p>
-          Échéance <time>{dateLabel(item.deadline, at)}</time> · {item.source} · {item.action}
+          Échéance <time>{dateLabel(item.deadline, at)}</time> · {item.source}
+          {item.action && <> · Action prévue · {item.action}</>}
         </p>
       )}
-      {item.deadline != null &&
-        item.state === 'active' &&
-        !item.alert &&
-        (item.checked > item.deadline || Date.parse(at) > item.deadline ? (
-          <p>Échéance dépassée</p>
-        ) : (
-          !quiet && <p>Alerte inactive · Active le silence coordonné dans « Avec Fleet ».</p>
-        ))}
-      {item.alert && <p>{item.alert === 'sent' ? 'Alerte transmise' : 'Envoi de l’alerte à vérifier'}</p>}
+      {deadline === 'passed' && <p className="text-sm/5 text-foreground">Échéance dépassée</p>}
+      {deadline === 'inactive' && (
+        <p className="text-sm/5 text-foreground">
+          Aucune alerte avant l’échéance. Pour activer cette alerte, règle le silence coordonné dans {setting}.
+        </p>
+      )}
+      {unconfirmed(item) && (
+        <StatusLabel as="p" tone="warning" className="text-sm/5">
+          Fleet ignore si l’alerte est partie. Vérifie l’échéance ici. Aucun renvoi automatique.
+        </StatusLabel>
+      )}
+      {item.alert === 'sent' && <p>Alerte transmise</p>}
     </article>
   );
 }
@@ -123,6 +590,8 @@ function Tracking({
   page,
   at,
   disabled,
+  offline,
+  alertsVisit,
   change,
 }: {
   inspect?: Props['inspect'];
@@ -130,10 +599,28 @@ function Tracking({
   page: Page;
   at: string;
   disabled: boolean;
+  offline: boolean;
+  alertsVisit?: number;
   change: (c: Change) => void;
 }) {
   const [dated, setDated] = useState(false);
   const [due, setDue] = useState('');
+  const alerts = useRef<HTMLElement>(null);
+  function focusAlerts() {
+    const section = alerts.current;
+    const panel = section?.closest('details');
+    if (!section || !panel) return;
+    panel.open = true;
+    section.scrollIntoView({ block: 'center' });
+    // Repeating Enter must not toggle the setting.
+    section.focus({ preventScroll: true });
+  }
+  useLayoutEffect(() => {
+    if (!alertsVisit) return;
+    // Wait for the palette to release focus before navigating.
+    const frame = requestAnimationFrame(focusAlerts);
+    return () => cancelAnimationFrame(frame);
+  }, [alertsVisit]);
   const global = page.id === 'global';
   const watches = page.watches.filter((w) => global || w.conversation === page.id);
   function start(e: FormEvent<HTMLFormElement>) {
@@ -150,9 +637,17 @@ function Tracking({
     });
   }
   if (!global && !page.root && !watches.length) return null;
-  const doubtful =
-    watches.some((w) => w.state === 'missing' || w.state === 'failed') ||
-    (global && page.reviews?.some((w) => ['unavailable', 'stalled', 'unknown'].includes(w.phase)));
+  const reviews = (global && page.reviews) || [];
+  const setting = global
+    ? '« Alertes », en bas de ce volet'
+    : '« Alertes », au bas de « Ce que je suis pour toi » dans la conversation générale';
+  const deadlines = new Set(watches.map(w => deadlineState(w, at, page.quiet)));
+  const doubts = [
+    (watches.some((w) => w.state === 'missing' || w.state === 'failed') || reviews.some(doubtful)) &&
+      'Suivi à vérifier',
+    watches.some(unconfirmed) && 'Envoi d’alerte à vérifier',
+    deadlines.has('passed') && 'Échéance dépassée',
+  ].filter((doubt) => doubt !== false);
   return (
     <Disclosure
       data-part="tracking"
@@ -164,34 +659,53 @@ function Tracking({
             : watches.length
               ? 'Suivi de la mission'
               : 'Suivre cette mission'}
-          {doubtful && (
-            <>
+          {doubts.map((doubt) => (
+            <Fragment key={doubt}>
               {' '}
-              · <StatusLabel tone="warning">Suivi à vérifier</StatusLabel>
-            </>
-          )}
+              · <StatusLabel tone="warning">{doubt}</StatusLabel>
+            </Fragment>
+          ))}
+          {deadlines.has('inactive') && <span className="text-muted-foreground"> · Échéance sans alerte</span>}
         </>
       }
     >
+      {global && watches.length + reviews.length > 0 && (
+        <Button
+          variant="link"
+          className="px-0"
+          onClick={focusAlerts}
+        >
+          Aller au réglage des alertes
+        </Button>
+      )}
       {watches.map((item) => (
         <WatchLine
           key={item.conversation}
           item={item}
           at={at}
           quiet={page.quiet}
+          setting={setting}
           stop={() => change({ kind: 'stop', conversation: item.conversation })}
           busy={disabled}
+          offline={offline}
         />
       ))}
       {global && (
         <>
-          {page.reviews?.map((w) => (
+          {reviews.map((w) => (
             <Followup key={w.request} watch={w} at={at} inspect={inspect} consult={consult} />
           ))}
-          {!watches.length && !page.reviews?.length && <p>Aucun suivi en cours.</p>}
+          {!watches.length && !reviews.length && <p>Aucun suivi en cours.</p>}
           {/* A setting for every watch: a rule keeps it apart from the last one listed. */}
-          <section data-part="silence" aria-label="Alertes" className="border-t border-border pt-3.5">
-            <label className="block">
+          <section
+            ref={alerts}
+            tabIndex={-1}
+            data-part="silence"
+            aria-label="Alertes"
+            className="border-t border-border pt-3.5"
+          >
+            <h3 className="mb-2 text-sm/5 font-semibold">Alertes</h3>
+            <label className="block text-sm/5">
               <input
                 type="checkbox"
                 className="mr-1 accent-foreground"
@@ -255,7 +769,7 @@ function Tracking({
               <p>
                 {page.quiet
                   ? 'Une seule alerte si cette mission est bloquée dans la dernière heure.'
-                  : 'Active le silence coordonné dans Avec Fleet pour recevoir l’alerte de risque.'}
+                  : `Pour recevoir l’alerte de risque, active ensuite le silence coordonné dans ${setting}.`}
               </p>
             </>
           )}
@@ -269,6 +783,7 @@ function Tracking({
 }
 
 export function Conversation({
+  outbox,
   inspect,
   consult,
   scope,
@@ -280,6 +795,15 @@ export function Conversation({
   settle,
   around,
   take,
+  reference,
+  revealComposer,
+  onRevealed,
+  onClearReference,
+  chiefHome,
+  alertsVisit,
+  onMessageAvailabilityChange,
+  onDraftChange,
+  stickyComposer,
 }: Props) {
   const epoch = scope.board.desktop.feed.cursor.epoch;
   const prefix = cachePrefix(scope);
@@ -291,11 +815,158 @@ export function Conversation({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [draft, setDraft] = useState('');
+  const [attachments, setAttachments] = useState<PendingAttachment[]>([]);
+  const pendingAttachmentIds = useRef<string[]>([]);
+  const [dragging, setDragging] = useState(false);
+  const dragDepth = useRef(0);
+  const fileInput = useRef<HTMLInputElement>(null);
+  const profileStorageKey = 'fleet:dialogue:' + scope.target + ':profile';
+  const [profileSelection, setProfileSelection] = useState<StoredProfileSelection>(() => {
+    try {
+      return parseStoredProfileSelection(localStorage.getItem('fleet:dialogue:' + scope.target + ':profile'));
+    } catch {
+      return { kind: 'default' };
+    }
+  });
+  const [draftDefaultAnchor, setDraftDefaultAnchor] = useState<DraftDefaultAnchor | undefined>(undefined);
+  useEffect(() => {
+    try {
+      setProfileSelection(parseStoredProfileSelection(localStorage.getItem(profileStorageKey)));
+    } catch {
+      setProfileSelection({ kind: 'default' });
+    }
+    setDraftDefaultAnchor(undefined);
+  }, [profileStorageKey, epoch]);
+  const profiles = page?.profiles ?? [];
+  const hasDraft = draft.length > 0 || attachments.length > 0 || !!reference;
+  const resolvedCapability = page
+    ? resolveConversationCapability({
+        desktop: scope.board.desktop,
+        page,
+        selection: profileSelection,
+        hasDraft,
+        draftDefaultAnchor,
+      })
+    : {
+        available: false,
+        reason: 'missingCapability' as const,
+        activeProfile: undefined,
+        effectiveIdentity: undefined,
+        defaultIdentity: undefined,
+        staleProfileId: undefined,
+        profileStates: new Map<string, EvaluatedCapability>(),
+      };
+  const messageAvailable = resolvedCapability.available;
+  const activeProfile = resolvedCapability.activeProfile;
+  useEffect(() => {
+    if (page) onMessageAvailabilityChange?.(messageAvailable);
+  }, [page, messageAvailable, onMessageAvailabilityChange]);
+  useEffect(() => {
+    if (page) onDraftChange?.(hasDraft);
+  }, [page, hasDraft, onDraftChange]);
+
+  function writeDraftAnchor(anchor: DraftDefaultAnchor | undefined, persist: boolean) {
+    setDraftDefaultAnchor(anchor);
+    if (!persist || !id.current) return;
+    try {
+      const storageKey = prefix + id.current + ':draft-profile';
+      if (anchor === undefined) localStore.removeItem(storageKey);
+      else localStore.setItem(storageKey, serializeDraftDefaultAnchor(anchor));
+    } catch {
+      // ignore storage errors
+    }
+  }
+
+  function currentDefaultAnchor(): DraftDefaultAnchor {
+    return resolvedCapability.defaultIdentity
+      ? {
+          id: resolvedCapability.defaultIdentity.id,
+          fingerprint: resolvedCapability.defaultIdentity.fingerprint,
+        }
+      : null;
+  }
+
+  function ensureDraftAnchored(persist: boolean) {
+    if (profileSelection.kind !== 'default' || draftDefaultAnchor !== undefined || !page) return;
+    writeDraftAnchor(currentDefaultAnchor(), persist);
+  }
+
+  useEffect(() => {
+    if (!hasDraft && draftDefaultAnchor !== undefined) {
+      writeDraftAnchor(undefined, true);
+    } else if (hasDraft && profileSelection.kind === 'default' && draftDefaultAnchor === undefined && page) {
+      ensureDraftAnchored(false);
+    }
+  }, [hasDraft, profileSelection.kind, page]);
+
+  function selectProfile(profileId: string) {
+    const state = resolvedCapability.profileStates.get(profileId);
+    const identity = state?.profileIdentity;
+    if (identity) {
+      setProfileSelection({ kind: 'bound', id: identity.id, fingerprint: identity.fingerprint });
+      try {
+        localStore.setItem(profileStorageKey, serializeStoredProfileSelection(identity));
+      } catch {
+        // ignore storage errors
+      }
+    } else {
+      setProfileSelection({ kind: 'inspect', id: profileId });
+      try {
+        localStore.setItem(profileStorageKey, serializeUnidentifiedProfileSelection(profileId));
+      } catch {
+        // ignore storage errors
+      }
+    }
+    writeDraftAnchor(undefined, true);
+  }
+  function clearProfileSelection() {
+    setProfileSelection({ kind: 'default' });
+    try {
+      localStore.removeItem(profileStorageKey);
+    } catch {
+      // ignore storage errors
+    }
+    writeDraftAnchor(hasDraft && page ? currentDefaultAnchor() : undefined, true);
+  }
   const [uncertain, setUncertain] = useState(false);
   const [feedback, setFeedback] = useState('');
-  const [notRecorded, setNotRecorded] = useState(false);
+  const [missingPending, setMissingPending] = useState<string>();
+  const [conflictingPending, setConflictingPending] = useState<string>();
+  const confirmingPending = useRef<string | undefined>(undefined);
+  const [holdRecovery, setHoldRecovery] = useState(false);
   const transcript = useRef<HTMLDivElement>(null);
+  const composerInput = useRef<HTMLTextAreaElement>(null);
+  const revealedAt = useRef<number | null>(null);
+
+  // Auto-grow the borderless textarea cleanly like T3 Code (single line up to 220px).
+  useLayoutEffect(() => {
+    const el = composerInput.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = `${Math.min(el.scrollHeight, 220)}px`;
+  }, [draft]);
   const scroller = () => transcript.current?.closest('main') ?? undefined;
+  useLayoutEffect(() => {
+    const list = transcript.current;
+    const main = list?.closest('main');
+    const workspace = list?.closest('[data-part=workspace]');
+    if (!list || !main || !workspace) return;
+    rememberTranscriptTop(list, main);
+    const observer = new ResizeObserver(() => {
+      // With an empty transcript a late decision can push the entire composer
+      // below the fold. Follow an explicit jump only until the reader moves.
+      const keepComposer = revealedAt.current === main.scrollTop && document.activeElement === composerInput.current;
+      anchorTranscript(list, main);
+      if (keepComposer) {
+        main.scrollTop = main.scrollHeight;
+        revealedAt.current = main.scrollTop;
+      } else {
+        revealedAt.current = null;
+      }
+    });
+    observer.observe(workspace);
+    return () => observer.disconnect();
+  }, [page?.id]);
   const [storageIssue, setStorageIssue] = useState(false);
   const alive = useRef(true);
   const sequence = useRef(0);
@@ -305,18 +976,67 @@ export function Conversation({
   const last = page?.turns.at(-1);
   // Reveal the latest response on entry and after sending. Never move a reader who scrolled up.
   // The answer is measured just before the page changes: a panel can grow above without a scroll.
+  const [away, setAway] = useState(false);
   const follow = useRef(false);
   const sent = useRef(false);
+  const justSent = useRef(false);
   // The message at the top of the view, held in place when the oldest one leaves the page.
   const held = useRef<{ el: Element; top: number }>(undefined);
   useLayoutEffect(() => {
     const el = scroller();
-    if (el && follow.current && !before.length) el.scrollTop = el.scrollHeight;
-    else if (el && held.current?.el.isConnected)
+    if (el && follow.current && !before.length) {
+      // Avoid clipping the space title on entry when the last turn already fits above the composer.
+      const lastTurn = transcript.current?.lastElementChild;
+      const composerEl = el.querySelector<HTMLElement>('[data-part=composer]');
+      const composerHeight = composerEl ? composerEl.getBoundingClientRect().height : 120;
+      const alreadyVisible =
+        !justSent.current &&
+        el.scrollTop === 0 &&
+        (!lastTurn ||
+          lastTurn.getBoundingClientRect().bottom <= el.getBoundingClientRect().bottom - composerHeight - 8);
+      if (!alreadyVisible) el.scrollTop = el.scrollHeight;
+    } else if (el && held.current?.el.isConnected)
       el.scrollTop += held.current.el.getBoundingClientRect().top - held.current.top;
+    // The place is settled here: the observer must not add the same growth again.
+    if (el && transcript.current) rememberTranscriptTop(transcript.current, el);
     follow.current = false;
+    justSent.current = false;
     held.current = undefined;
-  }, [last?.seq, last?.state, before]);
+  }, [last?.seq, last?.state, last?.live?.text, last?.live?.steps?.length, before]);
+  // The number of steps need not change when a tool streams its output. Follow
+  // actual size changes too, using the reader's position *before* the resize.
+  useLayoutEffect(() => {
+    const list = transcript.current;
+    const main = list?.closest('main');
+    if (!list || !main || before.length || !last) {
+      setAway(false);
+      return;
+    }
+    const distance = () => main.scrollHeight - main.clientHeight - main.scrollTop;
+    let pinned = distance() < 48;
+    const composer = main.querySelector<HTMLElement>('[data-part=composer]');
+    const onScroll = () => {
+      pinned = distance() < 48;
+      const visibleBottom =
+        composer && getComputedStyle(composer).position === 'sticky'
+          ? composer.getBoundingClientRect().top
+          : main.getBoundingClientRect().bottom;
+      setAway(!pinned && list.getBoundingClientRect().bottom > visibleBottom + 1);
+    };
+    onScroll();
+    const observer = new ResizeObserver(() => {
+      if (pinned && !main.querySelector('details[open]:focus-within') && distance() > 0)
+        main.scrollTop = main.scrollHeight;
+      onScroll();
+    });
+    observer.observe(list);
+    if (composer) observer.observe(composer);
+    main.addEventListener('scroll', onScroll, { passive: true });
+    return () => {
+      observer.disconnect();
+      main.removeEventListener('scroll', onScroll);
+    };
+  }, [page?.id, last?.seq, before, stickyComposer]);
   useEffect(
     () => () => {
       alive.current = false;
@@ -326,16 +1046,27 @@ export function Conversation({
   function issue(reason: unknown) {
     if (reason === 'refused') return;
     setError(
-      reason === 'rejected'
-        ? 'Demande refusée ou état modifié. Vérifie les informations avant de réessayer.'
-        : 'Lecture à vérifier. Les données affichées peuvent être anciennes.',
+      reason === 'mismatch'
+        ? 'Le reçu ne correspond pas à l’envoi en attente. Brouillon conservé, aucun renvoi automatique.'
+        : reason === 'rejected'
+          ? 'Demande refusée ou état modifié. Vérifie les informations avant de réessayer.'
+          : 'Lecture à vérifier. Les données affichées peuvent être anciennes.',
     );
   }
   function save(value: string) {
     setDraft(value);
+    if (value && profileSelection.kind === 'default' && page) {
+      writeDraftAnchor(draftDefaultAnchor === undefined ? currentDefaultAnchor() : draftDefaultAnchor, true);
+    }
     try {
       if (value) localStore.setItem(prefix + id.current + ':draft', value);
-      else localStore.removeItem(prefix + id.current + ':draft');
+      else {
+        localStore.removeItem(prefix + id.current + ':draft');
+        if (attachments.length === 0 && !reference) {
+          localStore.removeItem(prefix + id.current + ':draft-profile');
+          setDraftDefaultAnchor(undefined);
+        }
+      }
       setStorageIssue(false);
     } catch {
       setStorageIssue(true);
@@ -363,9 +1094,19 @@ export function Conversation({
       const key = prefix + data.id;
       const el = scroller();
       const next = data.turns.at(-1);
-      if (next?.seq !== last?.seq || next?.state !== last?.state) {
-        const end = !!el && el.scrollHeight - el.scrollTop - el.clientHeight < 16;
-        follow.current = page ? sent.current || end : main;
+      if (
+        next?.seq !== last?.seq ||
+        next?.state !== last?.state ||
+        next?.live?.text !== last?.live?.text ||
+        next?.live?.steps?.length !== last?.live?.steps?.length
+      ) {
+        // A decision detail may have arrived in this frame, before ResizeObserver.
+        // Settle it before deciding whether the reader was following the last turn.
+        if (el && transcript.current) anchorTranscript(transcript.current, el);
+        const end = !!el && el.scrollHeight - el.scrollTop - el.clientHeight < 48;
+        justSent.current = sent.current;
+        // Opening alert settings from another space takes priority over the initial jump.
+        follow.current = page?.turns.length ? sent.current || end : main && !alertsVisit;
         sent.current = false;
         const view = el?.getBoundingClientRect().top ?? 0;
         const top = [...(transcript.current?.children ?? [])].find(
@@ -377,38 +1118,76 @@ export function Conversation({
       setError('');
       let pending: string | null;
       try {
-        if (!page) setDraft(localStorage.getItem(key + ':draft') ?? '');
+        if (!page) {
+          const restoredDraft = localStorage.getItem(key + ':draft') ?? '';
+          setDraft(restoredDraft);
+          const storedAnchor = parseDraftDefaultAnchor(localStorage.getItem(key + ':draft-profile'));
+          if (storedAnchor !== undefined) {
+            setDraftDefaultAnchor(storedAnchor);
+          } else if (restoredDraft) {
+            const loadedDefault = resolveConversationCapability({
+              desktop: scope.board.desktop,
+              page: data,
+            }).defaultIdentity;
+            setDraftDefaultAnchor(
+              loadedDefault ? { id: loadedDefault.id, fingerprint: loadedDefault.fingerprint } : null,
+            );
+          }
+        }
         pending = localStorage.getItem(key + ':pending');
       } catch {
         setStorageIssue(true);
         return;
       }
       // A late rejection can clear the receipt after this view has reopened.
-      if (!pending) {
+      if (pending === null) {
         setUncertain(false);
-        setNotRecorded(false);
+        setMissingPending(undefined);
+        setConflictingPending(undefined);
         return;
       }
       setUncertain(true);
-      if (deferred) return;
-      const request = JSON.parse(pending) as Message;
+      setMissingPending(undefined);
+      setConflictingPending((old) => old === pending ? old : undefined);
+      if (deferred || holdRecovery) return;
+      const request = parsePendingMessage(pending);
+      if (!request || request.epoch !== epoch || request.conversation !== data.id) {
+        setConflictingPending(pending);
+        throw 'mismatch';
+      }
       const { turn } = await exchange(scope, 'operation', { epoch, operation: request.operation });
       if (!active()) return;
+      if (localStorage.getItem(key + ':pending') !== pending) return;
       if (!turn) {
-        setNotRecorded(true);
+        setConflictingPending(undefined);
+        setMissingPending(pending);
         return;
       }
-      if (
-        turn.operation !== request.operation ||
-        turn.conversation !== data.id ||
-        turn.message !== request.message ||
-        turn.previous !== request.previous
-      )
-        throw 'invalid';
-      if (localStorage.getItem(key + ':pending') !== pending) return;
+      if (!verifyTurnReceipt(request, turn, data.id, epoch).ok) {
+        setConflictingPending(pending);
+        throw 'mismatch';
+      }
+      setConflictingPending(undefined);
       localStore.removeItem(key + ':pending');
-      if (localStorage.getItem(key + ':draft') === request.message) save('');
+      const savedDraft = localStorage.getItem(key + ':draft');
+      const recovered = matchRecoveredDraft(request, savedDraft);
+      if (recovered.clearDraft) {
+        save('');
+      } else if (savedDraft !== null) {
+        setDraft(savedDraft);
+      }
+      if (recovered.clearReference && reference && reference.canonical === recovered.reference) {
+        onClearReference?.();
+      }
+      if (pendingAttachmentIds.current.length > 0) {
+        const sentIds = new Set(pendingAttachmentIds.current);
+        setAttachments((prev) => prev.filter((item) => !sentIds.has(item.id)));
+        pendingAttachmentIds.current = [];
+      }
       setUncertain(false);
+      if (!before.length && !data.turns.some((t) => t.operation === turn.operation)) {
+        reload((n) => n + 1);
+      }
     }
     loading.current = true;
     load()
@@ -422,73 +1201,297 @@ export function Conversation({
       loading.current = false;
       sequence.current++;
     };
-  }, [revision, offset, before, scope.disabled, busy, paused, deferred]);
+  }, [revision, offset, before, scope.disabled, busy, paused, deferred, outbox?.latest?.operation]);
 
   // A slow operation lookup must finish even when snapshots arrive faster.
   const poll = usePoll();
   useEffect(() => {
     if (!loading.current && !scope.disabled && !busy) reload((n) => n + 1);
-  }, [poll.at]);
+  }, [poll]);
 
-  async function send() {
-    if (
-      !page ||
-      disabled ||
-      uncertain ||
-      !draft.trim() ||
-      !page.available ||
-      before.length ||
-      page.loadedBefore !== undefined ||
-      page.turns.at(-1)?.state === 'pending'
-    )
-      return;
-    if (new TextEncoder().encode(draft).length > 8192) {
-      setFeedback('Message trop long. Limite de 8 Kio.');
-      return;
-    }
-    setFeedback('');
-    setNotRecorded(false);
-    const message: Message = {
-      epoch,
-      operation: operationId(),
-      conversation: page.id,
-      message: draft,
-      previous: page.turns.at(-1)?.seq ?? 0,
-    };
-    const key = prefix + page.id;
+  function forgetTracking() {
+    const key = prefix + page?.id + ':pending';
+    if (conflictingPending === undefined || confirmingPending.current !== conflictingPending) return;
     try {
-      localStore.setItem(key + ':pending', JSON.stringify(message));
+      if (localStorage.getItem(key) !== conflictingPending) {
+        reload((v) => v + 1);
+        return;
+      }
+      localStore.removeItem(key);
     } catch {
       setStorageIssue(true);
       return;
     }
+    // Drop only the tracking record. The draft, files and history are independent.
+    pendingAttachmentIds.current = [];
+    setConflictingPending(undefined);
+    setUncertain(false);
+    setError('');
+    setFeedback('');
+    reload((v) => v + 1);
+  }
+
+  const isPending = page?.turns.at(-1)?.state === 'pending';
+  const queueing = !!outbox && (isPending || outbox.items.length > 0 || (outbox.latest?.seq ?? 0) > (last?.seq ?? 0));
+  const canStageFiles =
+    !!page &&
+    !disabled &&
+    !uncertain &&
+    messageAvailable &&
+    before.length === 0 &&
+    page.loadedBefore === undefined &&
+    (!isPending || queueing);
+  useEffect(() => {
+    if (!canStageFiles && dragging) {
+      dragDepth.current = 0;
+      setDragging(false);
+    }
+  }, [canStageFiles, dragging]);
+  // Stream live thinking/tool steps and partial text while a turn is running.
+  useEffect(() => {
+    if (!isPending || scope.disabled || busy || paused) return;
+    const timer = window.setInterval(() => {
+      if (!loading.current) reload((n) => n + 1);
+    }, 350);
+    return () => window.clearInterval(timer);
+  }, [isPending, scope.disabled, busy, paused]);
+
+  async function addFiles(list: FileList | File[]) {
+    if (!canStageFiles) return;
+    const files = Array.from(list);
+    if (!files.length) return;
+    setFeedback('');
+    const currentTotal = attachments.reduce((sum, item) => sum + item.size, 0);
+    let runningCount = attachments.length;
+    let runningTotal = currentTotal;
+    const accepted: PendingAttachment[] = [];
+    for (const file of files) {
+      if (runningCount >= MAX_ATTACHMENTS) {
+        setFeedback(`Maximum ${MAX_ATTACHMENTS} fichiers par message.`);
+        break;
+      }
+      if (file.size > MAX_ATTACHMENT_BYTES) {
+        setFeedback(`« ${file.name} » dépasse la limite de 15 Mo.`);
+        continue;
+      }
+      if (runningTotal + file.size > MAX_TOTAL_ATTACHMENT_BYTES) {
+        setFeedback('Taille totale des pièces jointes limitée à 30 Mo.');
+        break;
+      }
+      try {
+        const { base64, dataUrl } = await readFileAsBase64(file);
+        const mime = file.type || 'application/octet-stream';
+        accepted.push({
+          id: operationId(),
+          name: file.name || 'capture.png',
+          mime,
+          size: file.size,
+          base64,
+          previewUrl: mime.startsWith('image/') ? dataUrl : undefined,
+        });
+        runningCount++;
+        runningTotal += file.size;
+      } catch {
+        setFeedback(`Impossible de lire « ${file.name} ».`);
+      }
+    }
+    if (accepted.length && alive.current) {
+      setAttachments((prev) => [...prev, ...accepted]);
+      composerInput.current?.focus({ preventScroll: true });
+    }
+  }
+
+  function hasFilePayload(e: DragEvent): boolean {
+    const types = e.dataTransfer?.types;
+    return !!types && Array.from(types).includes('Files');
+  }
+
+  function onDragEnter(e: DragEvent) {
+    if (!hasFilePayload(e)) return;
+    e.preventDefault();
+    if (!canStageFiles) return;
+    dragDepth.current++;
+    setDragging(true);
+  }
+
+  function onDragOver(e: DragEvent) {
+    if (!hasFilePayload(e)) return;
+    e.preventDefault();
+    if (e.dataTransfer) e.dataTransfer.dropEffect = canStageFiles ? 'copy' : 'none';
+  }
+
+  function onDragLeave(e: DragEvent) {
+    if (!hasFilePayload(e)) return;
+    e.preventDefault();
+    if (!canStageFiles) {
+      dragDepth.current = 0;
+      setDragging(false);
+      return;
+    }
+    dragDepth.current = Math.max(0, dragDepth.current - 1);
+    if (dragDepth.current === 0) setDragging(false);
+  }
+
+  function onDrop(e: DragEvent) {
+    if (!hasFilePayload(e)) return;
+    e.preventDefault();
+    dragDepth.current = 0;
+    setDragging(false);
+    if (!canStageFiles) return;
+    if (e.dataTransfer?.files?.length) void addFiles(e.dataTransfer.files);
+  }
+
+  function onPaste(e: ClipboardEvent<HTMLTextAreaElement>) {
+    const files = Array.from(e.clipboardData?.files ?? []);
+    if (files.length > 0) {
+      e.preventDefault();
+      if (!canStageFiles) return;
+      void addFiles(files);
+    }
+  }
+
+  async function send() {
+    const hasContent = !!draft.trim() || attachments.length > 0;
+    const identity = resolvedCapability.effectiveIdentity;
+    if (
+      !page ||
+      disabled ||
+      uncertain ||
+      !hasContent ||
+      !messageAvailable ||
+      !identity ||
+      before.length ||
+      page.loadedBefore !== undefined ||
+      (isPending && !queueing)
+    )
+      return;
+    setFeedback('');
+    setMissingPending(undefined);
+    const op = operationId();
+    const pendingFiles = attachments;
+    let attachmentLines = '';
+    if (pendingFiles.length > 0) {
+      setBusy(true);
+      try {
+        const saved = await saveAttachments(
+          scope,
+          op,
+          pendingFiles.map((item) => ({ name: item.name, mime: item.mime, data: item.base64 })),
+        );
+        saved.forEach((item, idx) => {
+          const preview = pendingFiles[idx]?.previewUrl;
+          if (preview) attachmentPreviewCache.set(item.path, preview);
+        });
+        attachmentLines = saved
+          .map((item) => `[Pièce jointe : ${item.name} (${item.mime}, ${formatFileSize(item.size)}) -> ${item.path}]`)
+          .join('\n');
+      } catch (reason) {
+        if (alive.current) {
+          setBusy(false);
+          setFeedback(
+            reason === 'refused'
+              ? 'Les pièces jointes sont disponibles uniquement en local (« Ce poste »).'
+              : reason === 'tooLarge'
+                ? 'Pièce jointe trop volumineuse (15 Mo max par fichier).'
+                : 'Impossible d’enregistrer les pièces jointes.',
+          );
+        }
+        return;
+      }
+    }
+    const textPart = draft.trim() ? draft : 'Analyse les pièces jointes.';
+    const parts = [
+      reference ? `Réf : ${reference.canonical}` : '',
+      textPart,
+      attachmentLines,
+    ].filter(Boolean);
+    const body = parts.join('\n\n');
+    if (new TextEncoder().encode(body).length > 8192) {
+      setBusy(false);
+      setFeedback('Message trop long. Limite de 8 Kio.');
+      return;
+    }
+    const message: Message = {
+      epoch,
+      operation: op,
+      conversation: page.id,
+      message: body,
+      previous: page.turns.at(-1)?.seq ?? 0,
+      profile: identity.id,
+      fingerprint: identity.fingerprint,
+    };
+    if (queueing && outbox) {
+      if (!alive.current) return;
+      setBusy(false);
+      if (!outbox.add({ ...message, profileIdentity: identity, useDefault: profileSelection.kind === 'default' }, last)) {
+        setFeedback('File locale indisponible. Brouillon conservé.');
+        return;
+      }
+      save('');
+      writeDraftAnchor(undefined, true);
+      setAttachments([]);
+      if (reference) onClearReference?.();
+      composerInput.current?.focus({ preventScroll: true });
+      return;
+    }
+    const pendingRecord: StoredPendingMessage = {
+      ...message,
+      profileIdentity: identity,
+      draft,
+      ...(reference ? { reference: reference.canonical } : {}),
+    };
+    const pendingJson = JSON.stringify(pendingRecord);
+    const key = prefix + page.id;
+    try {
+      localStore.setItem(key + ':pending', pendingJson);
+    } catch {
+      setBusy(false);
+      setStorageIssue(true);
+      return;
+    }
+    pendingAttachmentIds.current = pendingFiles.map((item) => item.id);
     sent.current = true;
     sequence.current++;
     setBusy(true);
     try {
       const { turn } = await exchange(scope, 'message', message);
-      if (
-        !turn ||
-        turn.operation !== message.operation ||
-        turn.conversation !== page.id ||
-        turn.message !== message.message ||
-        turn.previous !== message.previous
-      )
-        throw 'invalid';
+      if (!verifyTurnReceipt(pendingRecord, turn, page.id, epoch).ok) throw 'mismatch';
       if (!alive.current) return;
-      if (localStorage.getItem(key + ':pending') === JSON.stringify(message)) {
+      if (localStorage.getItem(key + ':pending') === pendingJson) {
         localStore.removeItem(key + ':pending');
-        if (localStorage.getItem(key + ':draft') === message.message) save('');
-        else setDraft(localStorage.getItem(key + ':draft') ?? '');
+        const savedDraft = localStorage.getItem(key + ':draft');
+        const recovered = matchRecoveredDraft(pendingRecord, savedDraft);
+        if (recovered.clearDraft) {
+          save('');
+        } else if (savedDraft !== null) {
+          setDraft(savedDraft);
+        }
+        const sentIds = new Set(pendingFiles.map((item) => item.id));
+        setAttachments((prev) => prev.filter((item) => !sentIds.has(item.id)));
+        pendingAttachmentIds.current = [];
+        if (recovered.clearReference && reference && reference.canonical === recovered.reference) {
+          onClearReference?.();
+        }
+        if (recovered.clearDraft || savedDraft === null || savedDraft === '') {
+          writeDraftAnchor(undefined, true);
+        }
       }
+      reload((n) => n + 1);
     } catch (reason) {
       sent.current = false;
       if (reason === 'rejected' || reason === 'refused') {
-        if (localStorage.getItem(key + ':pending') === JSON.stringify(message))
+        if (localStorage.getItem(key + ':pending') === pendingJson)
           localStore.removeItem(key + ':pending');
+        pendingAttachmentIds.current = [];
         if (alive.current && reason === 'rejected')
           setFeedback('Envoi refusé. Vérifie la dernière réponse avant de réessayer.');
-      } else if (alive.current) setUncertain(true);
+      } else if (alive.current) {
+        setUncertain(true);
+        if (reason === 'mismatch') {
+          setHoldRecovery(true);
+          setFeedback('Le reçu renvoyé ne correspond pas à cet envoi. Brouillon conservé, aucun renvoi automatique.');
+        }
+      }
     } finally {
       if (alive.current) setBusy(false);
     }
@@ -516,11 +1519,43 @@ export function Conversation({
     open({ id, label, saved: id });
   }
 
+  const [desktop, setDesktop] = useState(() =>
+    typeof matchMedia === 'function' ? matchMedia('(min-width: 64rem)').matches : false,
+  );
+  useEffect(() => {
+    if (typeof matchMedia !== 'function') return;
+    const mq = matchMedia('(min-width: 64rem)');
+    const sync = () => setDesktop(mq.matches);
+    sync();
+    mq.addEventListener('change', sync);
+    return () => mq.removeEventListener('change', sync);
+  }, []);
   const paging = page?.loadedBefore !== before.at(-1);
-  const waiting = page?.turns.at(-1)?.state === 'pending';
+  // Consume the navigation once, after the private read mounts the editor.
+  // The reference itself survives space changes and is not a focus request.
+  useLayoutEffect(() => {
+    if (!revealComposer) return;
+    if (before.length) {
+      setBefore([]);
+      return;
+    }
+    const input = composerInput.current;
+    if (!input) return;
+    input.closest('[data-part=composer]')?.scrollIntoView({ block: 'nearest' });
+    input.focus({ preventScroll: true });
+    if (!page?.turns.length) revealedAt.current = scroller()?.scrollTop ?? null;
+    onRevealed?.();
+  }, [revealComposer, before, paging, page, onRevealed]);
   const ticket = take && !uncertain && !busy ? linearTicket(draft) : undefined;
   return (
-    <div className="mt-4">
+    <div
+      className="relative flex flex-1 flex-col"
+      onDragEnter={onDragEnter}
+      onDragOver={onDragOver}
+      onDragLeave={onDragLeave}
+      onDrop={onDrop}
+    >
+      <div>
       {error && (
         <StatusLabel as="p" tone="warning" role="alert">
           {error}{' '}
@@ -539,7 +1574,7 @@ export function Conversation({
       )}
       {page && (
         <>
-          {subject && (
+          {subject && (!desktop || scope.board.desktop.missions.length === 0) && (
             <Button variant="link" className="mr-3 px-0" onClick={() => open()}>
               Conversation générale
             </Button>
@@ -553,20 +1588,25 @@ export function Conversation({
               Conversation du coordinateur
             </Button>
           )}
-          <Tracking
-            inspect={inspect}
-            consult={consult}
-            page={page}
-            at={poll.at}
-            disabled={disabled}
-            change={change}
-          />
-          {!subject && (
+          {/* An active silence stays in reach even once nothing is followed. */}
+          {(!chiefHome || !!alertsVisit || page.quiet || page.watches.length > 0 || (page.reviews?.length ?? 0) > 0) && (
+            <Tracking
+              alertsVisit={alertsVisit}
+              inspect={inspect}
+              consult={consult}
+              page={page}
+              at={poll.at}
+              disabled={disabled}
+              offline={scope.disabled}
+              change={change}
+            />
+          )}
+          {!subject && !chiefHome && (
             <Disclosure className="border-0" summary="Historique des missions">
               {!page.index.length && <p>Aucune conversation de mission.</p>}
               {page.index.map((item) => (
                 <Button key={item.id} variant="ghost" size="row" onClick={() => history(item.id, item.label)}>
-                  {item.label}
+                  {missionTitle(item.label)}
                 </Button>
               ))}
               {offset > 0 && (
@@ -615,12 +1655,13 @@ export function Conversation({
         </>
       )}
       {around(subject ? [] : (page?.index.map((item) => item.label) ?? []))}
+      </div>
       {page && (
         <>
           {page.more && (
             <Button
               variant="link"
-              className="px-0"
+              className="self-start px-0"
               aria-disabled={paging}
               onClick={() => {
                 if (!paging) setBefore((v) => [...v, page.turns[0].seq]);
@@ -629,27 +1670,58 @@ export function Conversation({
               Messages précédents
             </Button>
           )}
-          <div data-part="transcript" ref={transcript} aria-live="polite">
+          <div data-part="transcript" ref={transcript} aria-live="polite" className="flex-1 not-empty:pt-8 not-empty:pb-10">
             {page.turns.map((t) => (
-              <article key={t.operation} data-part="message" className="mt-4 mb-6">
-                <div className="rounded-md bg-secondary px-3 py-2">
-                  <h3 className="text-xs text-muted-foreground">
-                    Toi <time>{dateLabel(t.sent, scope.board.at)}</time>
+              <article key={t.operation} data-part="message" data-turn-seq={t.seq} className="mt-10 first:mt-2 short:mt-7">
+                <UserMessageBubble raw={t.message} sent={t.sent} at={poll.at} />
+                <div className="mt-6 short:mt-5">
+                  <h3 className="mb-2.5 flex items-center gap-2 text-sm font-semibold text-foreground">
+                    <span
+                      aria-hidden
+                      className="inline-flex size-5 items-center justify-center rounded-[5px] bg-secondary font-mono text-[11px] font-bold tracking-tight text-foreground"
+                    >
+                      f_
+                    </span>
+                    <span>Fleet</span>
+                    {t.finished && (
+                      <time className="text-xs font-normal text-muted-foreground">
+                        {dateLabel(t.finished, poll.at)}
+                      </time>
+                    )}
                   </h3>
-                  <p className={said}>{t.message}</p>
-                </div>
-                <h3 className="mt-3 text-xs text-muted-foreground">
-                  Fleet {t.finished && <time>{dateLabel(t.finished, scope.board.at)}</time>}
-                </h3>
-                <p className={said}>
-                  {t.state === 'pending'
-                    ? 'Je regarde…'
-                    : t.state === 'answered'
-                      ? t.reply
-                      : t.state === 'interrupted'
+                  {t.state === 'answered' ? (
+                    <>
+                      {t.steps && t.steps.length > 0 && <TurnSteps steps={t.steps} active={false} />}
+                      <Reply body={t.reply ?? ''} />
+                    </>
+                  ) : t.state === 'pending' ? (
+                    <>
+                      {t.live?.steps && t.live.steps.length > 0 && (
+                        <TurnSteps steps={t.live.steps} active />
+                      )}
+                      {t.live?.text ? (
+                        <Reply body={t.live.text} />
+                      ) : (
+                        <p className={cn(said, 'mt-1.5 flex items-center gap-2 text-muted-foreground')}>
+                          <Loader2 aria-hidden className="size-3.5 motion-safe:animate-spin" />
+                          <span>
+                            {t.live?.steps?.length
+                              ? 'Fleet exécute…'
+                              : isDesktopMessageAvailable(scope.board.desktop)
+                                ? 'Fleet examine la situation…'
+                                : 'Je regarde…'}
+                          </span>
+                        </p>
+                      )}
+                    </>
+                  ) : (
+                    <p className={cn(said, 'mt-1.5 text-muted-foreground')}>
+                      {t.state === 'interrupted'
                         ? 'Réponse interrompue au redémarrage.'
                         : 'Fleet n’a pas pu répondre.'}
-                </p>
+                    </p>
+                  )}
+                </div>
               </article>
             ))}
           </div>
@@ -658,55 +1730,223 @@ export function Conversation({
               Messages suivants
             </Button>
           ) : paging ? null : (
-            // Always in reach: it stays at the bottom of the window unless the window is too short for it.
             <div
               data-part="composer"
-              className={cn('bg-background py-3', main && 'bottom-0 z-10 [@media(min-height:30rem)]:sticky')}
+              className={cn(
+                'relative mt-auto bg-background pt-3 pb-4 short:py-2',
+                (main || stickyComposer) && 'bottom-0 z-10 [@media(min-height:30rem)]:sticky',
+              )}
             >
+              {away && (
+                <button
+                  type="button"
+                  data-part="follow-latest"
+                  aria-label="Dernier message"
+                  title="Revenir au dernier message"
+                  className="absolute -top-10 right-1 flex size-8 min-[56rem]:-right-11 cursor-pointer items-center justify-center rounded-full bg-(--raised) text-foreground shadow-(--shadow-overlay) hover:bg-secondary"
+                  onClick={() => {
+                    const el = scroller();
+                    if (el) el.scrollTop = el.scrollHeight;
+                    composerInput.current?.focus({ preventScroll: true });
+                  }}
+                >
+                  <ArrowDown aria-hidden className="size-4" />
+                </button>
+              )}
+              {outbox && <QueuedMessages queue={outbox} last={last} />}
               {feedback && (
-                <StatusLabel as="p" tone="warning" role="alert">
+                <StatusLabel as="p" tone="warning" role="alert" className="mb-2">
                   {feedback}
                 </StatusLabel>
               )}
               <form
-                className="rounded-lg border border-input px-3 pt-2.5 pb-2 has-[textarea:focus-visible]:outline-2 has-[textarea:focus-visible]:outline-offset-1 has-[textarea:focus-visible]:outline-ring"
+                data-dragging={dragging ? 'true' : undefined}
+                className={cn(
+                  'composer-box relative transition-colors',
+                  dragging && 'border-dashed border-foreground/50 bg-secondary/80',
+                )}
                 onSubmit={(e) => {
                   e.preventDefault();
                   void send();
                 }}
               >
+                {dragging && (
+                  <div
+                    data-part="drop-overlay"
+                    className="pointer-events-none flex items-center justify-center gap-2 rounded-t-2xl border-b border-dashed border-border/80 bg-secondary/60 px-4 py-2 text-xs font-medium text-foreground"
+                  >
+                    <Upload aria-hidden className="size-3.5" />
+                    <span>Déposer des images ou fichiers pour les joindre</span>
+                  </div>
+                )}
+                {(reference || attachments.length > 0) && (
+                  <div className="flex flex-wrap items-center gap-2 px-3.5 pt-3">
+                    {reference && (
+                      <div
+                        data-part="reference-chip"
+                        className="inline-flex max-w-full items-center gap-1.5 rounded-lg border border-border/80 bg-background/80 px-2.5 py-1 text-xs text-foreground"
+                      >
+                        <span className="truncate font-medium">Réf · {reference.label}</span>
+                        {onClearReference && (
+                          <button
+                            type="button"
+                            aria-label="Retirer la référence"
+                            onClick={onClearReference}
+                            className="inline-flex size-4 shrink-0 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
+                          >
+                            <X aria-hidden className="size-3" />
+                          </button>
+                        )}
+                      </div>
+                    )}
+                    {attachments.map((item) =>
+                      item.previewUrl ? (
+                        <div
+                          key={item.id}
+                          data-part="attachment-chip"
+                          className="group relative size-13 shrink-0 overflow-hidden rounded-xl border border-border/80 bg-background"
+                          title={`${item.name} (${formatFileSize(item.size)})`}
+                        >
+                          <img
+                            src={item.previewUrl}
+                            alt={item.name}
+                            className="size-full object-cover"
+                          />
+                          <button
+                            type="button"
+                            aria-label={`Retirer ${item.name}`}
+                            onClick={() => setAttachments((prev) => prev.filter((a) => a.id !== item.id))}
+                            className="absolute top-1 right-1 inline-flex size-4 items-center justify-center rounded-full bg-background/90 text-foreground shadow-xs transition-colors hover:bg-foreground hover:text-background"
+                          >
+                            <X aria-hidden className="size-2.5" />
+                          </button>
+                        </div>
+                      ) : (
+                        <div
+                          key={item.id}
+                          data-part="attachment-chip"
+                          className="inline-flex max-w-60 items-center gap-1.5 rounded-lg border border-border/80 bg-background/80 px-2.5 py-1 text-xs text-foreground"
+                        >
+                          <FileText aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
+                          <span className="truncate font-medium">{item.name}</span>
+                          <span className="shrink-0 text-[11px] text-muted-foreground">
+                            {formatFileSize(item.size)}
+                          </span>
+                          <button
+                            type="button"
+                            aria-label={`Retirer ${item.name}`}
+                            onClick={() => setAttachments((prev) => prev.filter((a) => a.id !== item.id))}
+                            className="inline-flex size-4 shrink-0 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
+                          >
+                            <X aria-hidden className="size-3" />
+                          </button>
+                        </div>
+                      ),
+                    )}
+                  </div>
+                )}
                 <textarea
-                  className="block max-h-[30vh] min-h-11 w-full resize-y border-0 bg-transparent p-0 outline-none placeholder:text-muted-foreground placeholder:opacity-100"
+                  spellCheck={false}
+                  autoCorrect="off"
+                  ref={composerInput}
+                  className="block max-h-[220px] min-h-[42px] w-full resize-none overflow-y-auto border-0 bg-transparent px-4 pt-3.5 pb-1.5 text-base/[1.55] text-foreground outline-none focus:outline-none focus-visible:outline-none placeholder:text-muted-foreground placeholder:opacity-100"
                   aria-label="Message à Fleet"
-                  aria-keyshortcuts="Control+Enter Meta+Enter"
-                  placeholder={subject ? 'Parler de cette mission…' : 'Écrire à Fleet…'}
-                  rows={2}
+                  aria-keyshortcuts="Enter Control+Enter Meta+Enter"
+                  placeholder={
+                    queueing && messageAvailable
+                      ? 'Ajouter une consigne après la réponse…'
+                      : reference
+                      ? 'Poser une question sur cet élément…'
+                      : subject
+                        ? 'Parler de cette mission…'
+                        : messageAvailable ? 'Parler au Chief of Staff…' : 'Préparer un brouillon…'
+                  }
+                  rows={1}
                   readOnly={busy || uncertain}
                   value={draft}
                   onChange={(e) => save(e.target.value)}
+                  onPaste={onPaste}
                   onKeyDown={(e) => {
-                    if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !e.nativeEvent.isComposing) {
+                    if (submitsMessage(e.nativeEvent)) {
                       e.preventDefault();
                       void send();
                     }
                   }}
                 />
-                <div className="mt-1 flex flex-wrap items-center gap-2">
-                  <small className="flex-[1_1_12rem]">
-                    {page.available
-                      ? 'Conseil uniquement · Aucun travail lancé'
-                      : 'Dialogue indisponible · Configure un profil Claude ou Pi pour le coordinateur.'}
-                  </small>
-                  <Kbd aria-hidden>Ctrl/⌘ Entrée</Kbd>
+                <input
+                  ref={fileInput}
+                  type="file"
+                  multiple
+                  disabled={!canStageFiles}
+                  aria-label="Sélectionner des fichiers à joindre"
+                  className="sr-only"
+                  onChange={(e) => {
+                    if (canStageFiles && e.target.files?.length) void addFiles(e.target.files);
+                    e.target.value = '';
+                  }}
+                />
+                <div className="flex items-center justify-between gap-2 px-3 pt-1 pb-2.5">
+                  <div className="flex min-w-0 items-center gap-1.5">
+                    <button
+                      type="button"
+                      aria-label="Joindre un fichier"
+                      title="Joindre des images ou fichiers (ou glisser-déposer)"
+                      disabled={!canStageFiles}
+                      onClick={() => fileInput.current?.click()}
+                      className="inline-flex size-7 shrink-0 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground disabled:pointer-events-none disabled:opacity-40"
+                    >
+                      <Paperclip aria-hidden className="size-4" />
+                    </button>
+                    {(profiles.length > 0 || !!resolvedCapability.staleProfileId) && (
+                      <ProfilePicker
+                        profiles={profiles}
+                        profileStates={resolvedCapability.profileStates}
+                        selected={activeProfile}
+                        reason={resolvedCapability.reason}
+                        staleProfileId={resolvedCapability.staleProfileId}
+                        onSelect={selectProfile}
+                        onClearSelection={clearProfileSelection}
+                        disabled={busy || uncertain}
+                      />
+                    )}
+                    {messageAvailable && (
+                      <small className="truncate text-xs text-muted-foreground">
+                        {chiefHome
+                          ? 'Chief of Staff · actions techniques actives'
+                          : subject
+                            ? missionTitle(subject.label)
+                            : 'Conversation générale'}
+                      </small>
+                    )}
+                  </div>
                   <Button
                     type="submit"
                     variant={main ? 'default' : 'outline'}
-                    disabled={disabled || uncertain || waiting || !page.available || !draft.trim()}
+                    aria-label={queueing ? 'Mettre en file' : 'Envoyer'}
+                    title={queueing ? 'Mettre en file après la réponse (Entrée)' : 'Envoyer (Entrée · Maj+Entrée pour une ligne)'}
+                    className="size-8 shrink-0 rounded-full p-0"
+                    disabled={
+                      disabled ||
+                      uncertain ||
+                      (isPending && !queueing) ||
+                      !messageAvailable ||
+                      (!draft.trim() && attachments.length === 0)
+                    }
                   >
-                    Envoyer
+                    {queueing ? <ListPlus aria-hidden className="size-4" /> : <ArrowUp aria-hidden className="size-4" />}
+                    <span className="sr-only">{queueing ? 'Mettre en file' : 'Envoyer'}</span>
                   </Button>
                 </div>
               </form>
+              {!messageAvailable && (
+                <p
+                  data-part="message-unavailable"
+                  role="status"
+                  className="mt-2 mb-0 px-1 text-sm leading-5 wrap-anywhere text-muted-foreground"
+                >
+                  {unavailableReasonCopy(resolvedCapability.reason, resolvedCapability.staleProfileId)}
+                </p>
+              )}
               {ticket && (
                 <p data-part="import" className="mt-2 mb-0 flex flex-wrap items-center gap-x-3 gap-y-1">
                   <span>Ticket Linear reconnu. L’importer laisse ton message en brouillon.</span>
@@ -721,6 +1961,8 @@ export function Conversation({
                   <Button
                     variant="outline"
                     onClick={() => {
+                      setHoldRecovery(false);
+                      setFeedback('');
                       settle();
                       reload((v) => v + 1);
                     }}
@@ -729,14 +1971,33 @@ export function Conversation({
                   </Button>{' '}
                   <Button
                     variant="outline"
-                    disabled={disabled || !notRecorded}
+                    disabled={disabled || !missingPending}
                     onClick={() => {
-                      localStore.removeItem(prefix + page.id + ':pending');
+                      const key = prefix + page.id + ':pending';
+                      if (!missingPending || localStorage.getItem(key) !== missingPending) return;
+                      localStore.removeItem(key);
+                      setMissingPending(undefined);
+                      setHoldRecovery(false);
                       setUncertain(false);
                     }}
                   >
                     Reprendre le brouillon
                   </Button>
+                  {conflictingPending !== undefined && (
+                    <AlertDialog
+                      trigger={<Button variant="outline" disabled={disabled}>Oublier le suivi local</Button>}
+                      title="Oublier le suivi de cet envoi ?"
+                      action="Oublier le suivi"
+                      disabled={disabled || (!!outbox?.items.length && !outbox.stop)}
+                      toggled={(open) => {
+                        if (open) confirmingPending.current = conflictingPending;
+                      }}
+                      confirm={forgetTracking}
+                    >
+                      Le message a peut-être déjà été envoyé. Vérifie la discussion avant de le renvoyer.
+                      Fleet conserve ton brouillon et ne renvoie rien.
+                    </AlertDialog>
+                  )}
                 </StatusLabel>
               )}
             </div>

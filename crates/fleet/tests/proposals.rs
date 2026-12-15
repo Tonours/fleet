@@ -73,6 +73,7 @@ fn agent(
     project: Option<&str>,
 ) -> AgentSpec {
     AgentSpec {
+        harness_profile: None,
         pane_profile: None,
         specialist: None,
         slack: false,
@@ -1107,6 +1108,59 @@ fn settles_only_an_unknown_effect_proposal() {
             "proposal {} is a fleet.remember proposal; it cannot be settled",
             id_of(&memory)
         ))
+    );
+}
+
+#[test]
+fn chief_approve_reject_and_settle_record_confirmed_autonomous_journal_entries() {
+    let unit = unit(None);
+    let run_id = unit.storage.latest_run().expect("run").expect("some").id;
+    unit.storage
+        .begin_session(
+            "chief-s1",
+            run_id,
+            "one-shot",
+            None,
+            Some("chief-of-staff"),
+            Some("decider"),
+            None,
+        )
+        .expect("chief session");
+    let chief = Caller::Session {
+        session_id: "chief-s1".into(),
+    };
+    let p_approve = unit.ok("alpha", with(comment(), json!({"args": "a"})));
+    let p_reject = unit.ok("alpha", with(comment(), json!({"args": "r"})));
+    let p_settle = unit.ok("alpha", with(comment(), json!({"args": "s"})));
+    unit.set_status(&id_of(&p_settle), "unknown");
+
+    unit.proposals
+        .approve(&chief, Some(&json!({"id": p_approve["id"]})))
+        .expect("chief approve");
+    unit.proposals
+        .reject(
+            &chief,
+            Some(&json!({"id": p_reject["id"], "reason": "wrong"})),
+        )
+        .expect("chief reject");
+    unit.proposals
+        .settle(
+            &chief,
+            Some(&json!({"id": p_settle["id"], "outcome": "done"})),
+        )
+        .expect("chief settle");
+
+    let conn = rusqlite::Connection::open(&unit.path).expect("open db");
+    let autonomous: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM journal WHERE kind = 'autonomous'",
+            [],
+            |r| r.get(0),
+        )
+        .expect("count autonomous");
+    assert_eq!(
+        autonomous, 3,
+        "Chief approve, reject, and settle must each record one autonomous journal entry"
     );
 }
 

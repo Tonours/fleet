@@ -503,8 +503,8 @@ test(
     await page.keyboard.press('Escape');
     quiet();
 
-    // Same entry from the follow-ups of the conversation.
-    await page.keyboard.press('2');
+    // Same entry from the follow-ups of the conversation in Fleet.
+    await page.keyboard.press('1');
     await page.getByText('Ce que je suis pour toi').click();
     await page.locator('[data-part=followup]').getByText('Consulter la demande existante').click();
     await expect(panel.getByText('Examiner le retour')).toBeVisible();
@@ -524,7 +524,7 @@ test('T29 E9 · without the capability nothing is added', { tag: '@flow' }, asyn
   await expect(panel).toHaveCount(0);
   await expect(dialog.getByText(/demande de review|Demander une review/)).toHaveCount(0);
   await expect(section).toHaveCount(0);
-  expect(calls.filter((q) => q.conversation || q.review)).toEqual([]);
+  expect(calls.filter((q) => q.review)).toEqual([]);
 });
 
 test('T29 E10 · three sources make one row, other instances none', { tag: '@flow' }, async ({ page }) => {

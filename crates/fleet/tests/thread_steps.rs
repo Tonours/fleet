@@ -882,6 +882,7 @@ fn spec() -> FleetSpec {
 
 fn deps(storage: &Rc<Storage>) -> BoardDeps {
     BoardDeps {
+        github_orgs: vec![],
         storage: Rc::clone(storage),
         worker: None,
         fleet: spec(),

@@ -133,11 +133,21 @@ impl Storage {
         since: &str,
         limit: i64,
     ) -> Result<Page<SlackReviewStatus>, StorageError> {
+        self.recent_slack_reviews_in_orgs(since, limit, &[])
+    }
+
+    pub(crate) fn recent_slack_reviews_in_orgs(
+        &self,
+        since: &str,
+        limit: i64,
+        orgs: &[String],
+    ) -> Result<Page<SlackReviewStatus>, StorageError> {
         self.with("read recent slack reviews", |conn| {
             let rows = query_all(
                 conn,
-                "SELECT r.*, p.item IS NOT NULL AS posted_to_slack, t.state AS thread_state, count(*) OVER () AS total FROM slack_reviews r LEFT JOIN slack_posts p ON p.kind='review' AND p.item=r.thread AND p.generation='' LEFT JOIN threads t ON t.id=r.thread WHERE r.reaction='pending' OR r.reacted_at>=?1 ORDER BY (r.reaction='pending') DESC, coalesce(r.reacted_at,r.created_at) DESC, r.thread LIMIT ?2",
-                params![since, limit.clamp(1, 100)],
+                "SELECT r.*, p.item IS NOT NULL AS posted_to_slack, t.state AS thread_state, count(*) OVER () AS total FROM slack_reviews r LEFT JOIN slack_posts p ON p.kind='review' AND p.item=r.thread AND p.generation='' LEFT JOIN threads t ON t.id=r.thread WHERE (r.reaction='pending' OR r.reacted_at>=?1)
+                 AND (?3='[]' OR substr(r.repo,1,instr(r.repo,'/')-1) COLLATE NOCASE IN (SELECT value FROM json_each(?3))) ORDER BY (r.reaction='pending') DESC, coalesce(r.reacted_at,r.created_at) DESC, r.thread LIMIT ?2",
+                params![since, limit.clamp(1, 100),serde_json::json!(orgs).to_string()],
                 |row| Ok((SlackReviewStatus {
                     review: slack_review_row(row)?,
                     posted_to_slack: row.get("posted_to_slack")?,

@@ -36,6 +36,7 @@ fn spec() -> FleetSpec {
     FleetSpec {
         timezone: "Europe/Paris".into(),
         agents: vec![AgentSpec {
+            harness_profile: None,
             pane_profile: None,
             specialist: None,
             slack: false,

@@ -428,6 +428,8 @@ pub struct AgentSpec {
     pub name: String,
     pub role: String,
     pub harness: HarnessProfile,
+    /// Name used by the agent's `harness` reference, if it is a named profile.
+    pub harness_profile: Option<String>,
     pub pane_profile: Option<String>,
     pub project: Option<String>,
     pub triggers: Vec<Trigger>,

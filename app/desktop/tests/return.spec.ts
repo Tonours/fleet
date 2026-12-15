@@ -5,21 +5,11 @@ const block = (page: Page) => page.locator('[data-part=return]');
 const lu = (page: Page) => block(page).getByRole('button', { name: 'Lu', exact: true });
 const read = (page: Page) => block(page).getByText('Marqué comme lu');
 
-/** Positions that decide whether the page moved. */
-const measure = (page: Page) =>
-  page.evaluate(() => {
-    const main = document.querySelector('main')!;
-    const box = (el?: Element | null) => el?.getBoundingClientRect();
-    return {
-      top: main.scrollTop,
-      anchor: box(main.querySelector('section:not([hidden]) > [data-anchor]'))!.top,
-      block: box(main.querySelector('[data-part=return]')),
-    };
-  });
+type Prepare = NonNullable<NonNullable<Parameters<typeof open>[4]>['prepare']>;
 
-/** Open Fil with a long list, and hold each acknowledgement until `confirm`. */
-async function start(page: Page) {
-  const rig = await open(page, undefined, true);
+/** Open Fleet with return recap, holding mark acknowledgements until `confirm`. */
+async function start(page: Page, prepare?: Prepare) {
+  const rig = await open(page, undefined, true, false, { prepare });
   await expect(block(page)).toBeVisible();
   const marks: unknown[] = [];
   let confirm!: () => void;
@@ -30,253 +20,275 @@ async function start(page: Page) {
     marks.push(q.read);
     return gate.then(() => (rig.options.failPage ? 'timeout' : original(q)));
   }) as unknown as typeof original;
-  const { anchor, block: box } = await measure(page);
-  return { ...rig, marks, confirm, height: anchor - box!.top };
+  return { ...rig, marks, confirm };
 }
 
-const scroll = (page: Page, top: number) =>
-  page.evaluate((y) => document.querySelector('main')!.scrollTo(0, y), top);
+test('AC-3 · return recap starts collapsed and is acknowledged only on explicit Lu click', { tag: '@flow' }, async ({ page }) => {
+  const { marks, confirm, chat } = await start(page);
+  // Collapsed by default inside Fleet home.
+  await expect(block(page).locator('details')).not.toHaveAttribute('open', '');
+  await expect(block(page)).toContainText('Depuis ton retour');
 
-const places = [
-  ['the top', () => 0],
-  ['part of the block', (h: number) => Math.min(10, h - 1)],
-  ['the whole block', (h: number) => Math.ceil(h)],
-  ['past the block', (h: number) => Math.ceil(h) + 20],
-] as const;
+  // Typing in Chief chat and scrolling never silently acknowledges the return recap.
+  const composer = page.getByRole('textbox', { name: 'Message à Fleet' });
+  await composer.fill('Point rapide');
+  await page.mouse.move(450, 400);
+  await page.mouse.wheel(0, 200);
+  await page.waitForTimeout(150);
+  expect(marks).toHaveLength(0);
+  expect(chat.reads.get('feed')).toBe(1153);
 
-for (const [where, at] of places) {
-  for (const by of ['J', 'wheel'])
-    test(
-      `T14 · ${by} acknowledges without moving the page, from ${where}`,
-      { tag: '@flow' },
-      async ({ page }) => {
-        const { marks, confirm, height, chat } = await start(page);
-        // Start from a row in view, so that moving on needs no scrolling of its own.
-        await page.locator('[data-seq] summary').first().focus();
-        await scroll(page, at(height));
-        if (by === 'J') await page.keyboard.press('j');
-        else {
-          await page.mouse.move(450, 500);
-          await page.mouse.wheel(0, 1);
-          await page.waitForTimeout(200);
-        }
-        await expect.poll(() => marks.length).toBe(1);
-        const before = await measure(page);
-        confirm();
-        await expect(read(page)).toHaveCSS('visibility', 'visible');
-        const after = await measure(page);
-        expect(Math.abs(after.anchor - before.anchor)).toBeLessThanOrEqual(1);
-        expect(after.top).toBe(before.top);
-        expect(after.block!.height).toBe(before.block!.height);
-        await expect(lu(page)).toHaveCount(0);
-        expect(chat.reads.get('feed')).toBe(1200);
-        await page.keyboard.press('k');
-        expect(marks).toHaveLength(1);
-      },
-    );
+  // Expanding reveals the summary details.
+  await block(page).locator('summary').click();
+  await expect(block(page).locator('details')).toHaveAttribute('open', '');
+  expect(marks).toHaveLength(0);
 
-  // A click may leave the focus where it was, as WebKit does: only the keyboard starts from `Lu`.
-  for (const by of ['click', 'Enter', 'Space', 'click during a pending mark'])
-    test(`T14 · Lu by ${by} gives its height back, from ${where}`, { tag: '@flow' }, async ({ page }) => {
-      const { marks, confirm, height } = await start(page);
-      await scroll(page, at(height));
-      if (by.endsWith('mark')) {
-        await page.locator('[data-seq] summary').first().focus();
-        await page.keyboard.press('j');
-        await expect.poll(() => marks.length).toBe(1);
-      }
-      if (by.startsWith('click')) await expect(lu(page)).not.toBeFocused();
-      else await lu(page).evaluate((el) => el.focus({ preventScroll: true }));
-      const before = await measure(page);
-      if (by.startsWith('click')) await lu(page).evaluate((el: HTMLElement) => el.click());
-      else await page.keyboard.press(by);
-      await expect.poll(() => marks.length).toBe(1);
-      confirm();
-      await expect(block(page)).toHaveCount(0);
-      await expect(page.getByRole('main')).toBeFocused();
-      const after = await measure(page);
-      const s = before.top;
-      expect(Math.abs(after.top - Math.max(0, s - height))).toBeLessThanOrEqual(1);
-      const rise = s >= height ? 0 : height - s;
-      expect(Math.abs(before.anchor - after.anchor - rise)).toBeLessThanOrEqual(1);
-      expect(marks).toHaveLength(1);
-    });
-}
-
-for (const [name, act, focused] of [
-  ['a dialog opened', (page) => page.keyboard.press('?'), '[role=dialog] button'],
-  ['another row reached', (page) => page.locator('[data-seq] summary').nth(1).focus(), 'summary'],
-  ['another space opened', (page) => page.keyboard.press('3'), undefined],
-] as [string, (page: Page) => Promise<void>, string | undefined][])
-  test(`T14 · Lu leaves the focus to ${name} since`, { tag: '@flow' }, async ({ page }) => {
-    const { marks, confirm, chat } = await start(page);
-    await lu(page).evaluate((el: HTMLElement) => el.click());
-    await expect.poll(() => marks.length).toBe(1);
-    await act(page);
-    // Base UI moves focus on the next frame. Hold the acknowledgement until it has landed.
-    if (focused) await expect(page.locator(focused + ':focus')).toHaveCount(1);
-    const held = () => page.evaluateHandle(() => document.activeElement!);
-    const before = await held();
-    if (focused) expect(await before.evaluate((el, css) => el.matches(css), focused)).toBe(true);
-    confirm();
-    await expect(block(page)).toHaveCount(0);
-    expect(chat.reads.get('feed')).toBe(1200);
-    expect(await before.evaluate((el) => el === document.activeElement)).toBe(true);
-  });
-
-test(
-  'T14 · a read block leaves with the space and a failure never marks it',
-  { tag: '@flow' },
-  async ({ page }) => {
-    const { marks, confirm, chat, options } = await start(page);
-    options.failPage = true;
-    confirm();
-    await page.keyboard.press('j');
-    const error = page.locator('[data-part=return-error]');
-    await expect(error).toContainText('Reprise à vérifier');
-    await expect(error).toContainText('47 nouvelles');
-    await expect(page.getByRole('button', { name: 'Lu', exact: true })).toHaveCount(0);
-    await expect(page.getByText('Marqué comme lu')).toHaveCount(0);
-    expect(chat.reads.get('feed')).toBe(1153);
-
-    options.failPage = false;
-    await error.getByRole('button', { name: 'Recharger' }).click();
-    await expect(lu(page)).toBeVisible();
-    await page.keyboard.press('j');
-    await expect(read(page)).toHaveCSS('visibility', 'visible');
-    expect(marks).toHaveLength(2);
-    // Coming back to the window finds nothing new: the page still does not move.
-    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
-    await page.waitForTimeout(300);
-    await expect(read(page)).toHaveCSS('visibility', 'visible');
-    await page.keyboard.press('3');
-    await page.keyboard.press('1');
-    await expect(block(page)).toHaveCount(0);
-  },
-);
-
-test(
-  'T14 · a late refusal removes the summary and acknowledges nothing',
-  { tag: '@flow' },
-  async ({ page }) => {
-    const { confirm, chat, marks } = await start(page);
-    await page.keyboard.press('j');
-    await expect.poll(() => marks.length).toBe(1);
-    chat.state.refuse = true;
-    confirm();
-    await expect(page.locator('[data-part=return], [data-part=return-error]')).toHaveCount(0);
-    expect(chat.reads.get('feed')).toBe(1153);
-  },
-);
-
-test('T15 · days stand between rows that stay anchors of the space', { tag: '@flow' }, async ({ page }) => {
-  await open(page, (board) => {
-    const day = (n: number) => new Date(Date.parse(board.at) - n * 86400000).toISOString();
-    for (const e of board.desktop.feed.events) {
-      const age = board.desktop.feed.cursor.seq - e.seq;
-      e.at = day(age < 10 ? 0 : age < 20 ? 1 : age < 30 ? 2 : 9);
-    }
-  });
-  const days = page.locator('[data-part=day]');
-  await expect(days).toHaveText(['Hier', /^\p{L}+ \d{2}\/\d{2}\/\d{4}$/u, /^\p{L}+ \d{2}\/\d{2}\/\d{4}$/u]);
-  const { stray, anchored } = await page.evaluate(() => ({
-    stray: [...document.querySelectorAll('[data-seq]')].filter(
-      (el) => el.parentElement!.getAttribute('aria-label') !== 'Fil' || !el.matches('[data-anchor]'),
-    ).length,
-    anchored: document.querySelectorAll('[data-part=day][data-anchor]').length,
-  }));
-  expect([stray, anchored]).toEqual([0, 0]);
+  // Explicit click on `Lu` marks wire space `feed` as read.
+  await lu(page).click();
+  await expect.poll(() => marks.length).toBe(1);
+  expect(marks[0]).toMatchObject({ space: 'feed', mark: true });
+  confirm();
+  await expect(read(page)).toHaveCSS('visibility', 'visible');
+  expect(chat.reads.get('feed')).toBe(1200);
 });
 
-for (const width of [360, 900])
-  test(`newer events wait in a band that hides no text, ${width} px`, { tag: '@flow' }, async ({ page }) => {
-    await page.setViewportSize({ width, height: 640 });
-    const { state, refresh } = await open(page);
-    await scroll(page, 300);
-    state.latest += 47;
-    await refresh();
-    const band = page.locator('[data-part=newer]');
-    await expect(band.getByRole('button', { name: '47 événements plus récents' })).toBeVisible();
-    const start = await band.evaluate(el => el.getBoundingClientRect().top -
-      document.querySelector('main')!.getBoundingClientRect().top + document.querySelector('main')!.scrollTop);
-    for (const delta of [20, 33, 47, 61]) {
-      await scroll(page, start + delta);
-      const leaks = await band.evaluate((el) => {
-        const { top, bottom } = el.getBoundingClientRect();
-        const column = document.querySelector('[data-seq] summary')!.getBoundingClientRect();
-        const found: string[] = [];
-        for (let x = column.left; x < column.right; x += 12)
-          for (let y = top + 1; y < bottom; y += 6) {
-            const hit = document.elementFromPoint(x, y)!;
-            if (!el.contains(hit)) found.push(hit.tagName + ' ' + hit.textContent!.slice(0, 20));
-          }
-        return found.concat(
-          getComputedStyle(el).backgroundColor === getComputedStyle(document.body).backgroundColor
-            ? []
-            : ['transparent'],
-        );
-      });
-      expect(leaks).toEqual([]);
-    }
-    // A row reached from the keyboard is not hidden behind the band.
-    await page.locator('[data-seq] summary').nth(8).focus();
-    for (let i = 0; i < 7; i++) await page.keyboard.press('k');
-    const [focused, edge] = await page.evaluate(() => [
-      document.activeElement!.getBoundingClientRect().top,
-      document.querySelector('[data-part=newer]')!.getBoundingClientRect().bottom,
-    ]);
-    expect(focused).toBeGreaterThanOrEqual(edge - 1);
-  });
+test('AC-3 · a failed acknowledgement leaves Lu recoverable, and leaving clears the read banner', { tag: '@flow' }, async ({ page }) => {
+  const { marks, confirm, chat, options } = await start(page);
+  options.failPage = true;
+  confirm();
+  await lu(page).click();
+  const error = page.locator('[data-part=return-error]');
+  await expect(error).toContainText('Reprise à vérifier');
+  await expect(page.getByRole('button', { name: 'Lu', exact: true })).toHaveCount(0);
+  expect(chat.reads.get('feed')).toBe(1153);
 
-test('G6 · the block keeps its size once read, with large text', { tag: '@flow' }, async ({ page }) => {
+  options.failPage = false;
+  await error.getByRole('button', { name: 'Recharger' }).click();
+  await expect(lu(page)).toBeVisible();
+  await lu(page).click();
+  await expect(read(page)).toHaveCSS('visibility', 'visible');
+  expect(marks).toHaveLength(2);
+
+  // Leaving Fleet and coming back removes the already-read summary.
+  await page.keyboard.press('p');
+  await page.keyboard.press('1');
+  await expect(block(page)).toHaveCount(0);
+});
+
+test('AC-3 · a late refusal removes the recap without acknowledging', { tag: '@flow' }, async ({ page }) => {
+  const { confirm, chat, marks } = await start(page);
+  await lu(page).click();
+  await expect.poll(() => marks.length).toBe(1);
+  chat.state.refuse = true;
+  confirm();
+  await expect(page.locator('[data-part=return], [data-part=return-error]')).toHaveCount(0);
+  expect(chat.reads.get('feed')).toBe(1153);
+});
+
+test('G6 · Lu and Marqué comme lu share one cell without shifting height', { tag: '@flow' }, async ({ page }) => {
   const { confirm } = await start(page);
-  const look = () =>
+  const measure = () =>
     block(page).evaluate((el) => {
-      const probe = el.appendChild(document.createElement('i'));
-      probe.style.backgroundColor = 'var(--surface-subtle)';
-      const quiet = getComputedStyle(probe).backgroundColor;
-      probe.remove();
-      const title = document.querySelector('main h1')!.getBoundingClientRect();
       const [before, after] = [...el.querySelector('[data-action=read]')!.parentElement!.children].map((x) =>
         x.getBoundingClientRect(),
       );
       return {
-        // `Lu` and what replaces it hold one cell, or each would take its own line.
         shared:
           Math.abs(before.right - after.right) <= 1 &&
           Math.abs(before.top + before.bottom - after.top - after.bottom) <= 2,
         height: el.getBoundingClientRect().height,
-        quiet: getComputedStyle(el).backgroundColor === quiet,
-        // The surface reaches out of the column, its text stays on the edge of the titles.
-        edge: el.querySelector('p')!.getBoundingClientRect().left - title.left,
-        out:
-          (title.left - el.getBoundingClientRect().left) /
-          parseFloat(getComputedStyle(document.documentElement).fontSize),
       };
     });
-  const sizes = [
-    [900, 16],
-    [420, 24],
-    [420, 32],
-  ];
-  const heights = async () => {
-    const found: number[] = [];
-    for (const [width, root] of sizes) {
-      await page.setViewportSize({ width, height: 720 });
-      await page.evaluate((px) => (document.documentElement.style.fontSize = px + 'px'), root);
-      const at = await look();
-      expect.soft(at.shared, width + ' px').toBe(true);
-      expect.soft(at.quiet, width + ' px').toBe(true);
-      expect.soft(Math.abs(at.edge), width + ' px').toBeLessThanOrEqual(1);
-      expect.soft(Math.abs(at.out - 0.75), width + ' px').toBeLessThanOrEqual(0.05);
-      found.push(at.height);
-    }
-    return found;
-  };
-  const before = await heights();
-  await page.locator('[data-seq] summary').first().focus();
-  await page.keyboard.press('j');
+  const before = await measure();
+  expect(before.shared).toBe(true);
+  await lu(page).click();
   confirm();
   await expect(read(page)).toHaveCSS('visibility', 'visible');
-  expect(await heights()).toEqual(before);
+  const after = await measure();
+  expect(Math.abs(after.height - before.height)).toBeLessThanOrEqual(1);
 });
+
+type Mark = { from?: number; through?: { epoch: string; seq: number; witness: string | null } };
+
+/** Open Fleet on a recap of 21 facts, recording every mark without holding it. */
+async function paged(page: Page, prepare?: Prepare) {
+  let snapshots = 0;
+  const rig = await open(page, () => { snapshots++; }, true, false, {
+    prepare: (chat) => {
+      chat.reads.set('feed', 1095);
+      prepare?.(chat);
+    },
+  });
+  const marks: Mark[] = [];
+  const original = rig.chat.handle;
+  rig.chat.handle = ((q: Parameters<typeof original>[0]) => {
+    if (q.read?.mark) marks.push(structuredClone(q.read));
+    return original(q);
+  }) as unknown as typeof original;
+  await expect(block(page)).toBeVisible();
+  return { ...rig, marks, snapshots: () => snapshots };
+}
+
+const repaired = /réglé|réparé|corrigé|vérifié par Fleet/i;
+
+test('G1 · a 21st fact keeps Lu to the opened page, then the rest is read again', { tag: '@flow' }, async ({ page }) => {
+  const { marks, chat } = await paged(page);
+  await expect(block(page).locator('summary')).toContainText('Depuis ton retour · 3 échecs enregistrés · 3 relances acceptées, résultat non vérifié · 14 autres faits');
+  await expect(lu(page)).toBeDisabled();
+  await expect(block(page)).toContainText('Ouvre le détail pour valider ces 20 faits.');
+  await lu(page).click({ force: true });
+  expect(marks).toHaveLength(0);
+
+  await block(page).locator('summary').click();
+  const range = block(page).locator('[data-part=return-range]');
+  await expect(range).toContainText('20 premiers faits sur 21 · jusqu’au');
+  const through = (await range.locator('time').getAttribute('datetime'))!;
+  const shown = await block(page)
+    .locator('li[data-category] time')
+    .evaluateAll((times) => times.map((t) => t.getAttribute('datetime')!).sort());
+  expect(through).toBe(shown.at(-1));
+  await expect(block(page).locator('[data-part=return-subject]')).toHaveCount(3);
+  await expect(block(page).locator('li[data-category]')).toHaveCount(20);
+  const subject = block(page).locator('[data-part=return-subject]', { hasText: 'portail-ci' });
+  await expect(subject.locator('li[data-category=relaunch]').first()).toContainText('Relance acceptée, résultat non vérifié');
+  await expect(subject.locator('li[data-category=failure]').first()).toContainText('Échec enregistré');
+  await expect(block(page).getByText('Ce relevé ne précise ni qui reprend la main ni quand vérifier la suite.')).toHaveCount(1);
+  await expect(block(page)).not.toContainText(repaired);
+
+  await expect(lu(page)).toBeEnabled();
+  await lu(page).click();
+  await expect.poll(() => marks.length).toBe(1);
+  expect(marks[0]).toMatchObject({ from: 1095, through: { epoch: 'demo', seq: 1195, witness: 'demo1195' } });
+  expect(chat.reads.get('feed')).toBe(1195);
+
+  await expect(block(page)).toContainText('Depuis ton retour · 1 relance acceptée, résultat non vérifié');
+  await expect(range).toHaveCount(0);
+  await expect(lu(page)).toBeEnabled();
+  await lu(page).click();
+  await expect(read(page)).toHaveCSS('visibility', 'visible');
+  expect(marks).toHaveLength(2);
+  expect(marks[1]).toMatchObject({ from: 1195, through: { epoch: 'demo', seq: 1200, witness: 'demo1200' } });
+  expect(chat.reads.get('feed')).toBe(1200);
+  expect(chat.archive.map((a) => a.text).join(' ')).not.toMatch(repaired);
+});
+
+test('G1 · a lost acknowledgement is read again, never widened', { tag: '@flow' }, async ({ page }) => {
+  const { marks, chat } = await paged(page, (peer) => (peer.state.loseAck = true));
+  await block(page).locator('summary').click();
+  await lu(page).click();
+  const error = page.locator('[data-part=return-error]');
+  await expect(error).toContainText('Reprise à vérifier');
+  expect(chat.reads.get('feed')).toBe(1195);
+
+  await error.getByRole('button', { name: 'Recharger' }).click();
+  await expect(block(page)).toContainText('Depuis ton retour · 1 relance acceptée, résultat non vérifié');
+  await lu(page).click();
+  await expect(read(page)).toHaveCSS('visibility', 'visible');
+  expect(marks.map((m) => [m.from, m.through?.seq])).toEqual([
+    [1095, 1195],
+    [1195, 1200],
+  ]);
+  expect(chat.reads.get('feed')).toBe(1200);
+});
+
+test('G1 · an older daemon keeps one plain line and acknowledges the whole interval', { tag: '@flow' }, async ({ page }) => {
+  const { marks, confirm, chat } = await start(page, (peer) => (peer.state.paged = false));
+  await expect(block(page)).toContainText('Depuis ton retour · 47 nouvelles de mission.');
+  await expect(block(page).locator('details, summary')).toHaveCount(0);
+  await lu(page).click();
+  await expect.poll(() => marks.length).toBe(1);
+  expect(marks[0]).not.toHaveProperty('through');
+  expect(marks[0]).toMatchObject({ from: 1153, mark: true });
+  confirm();
+  await expect(read(page)).toHaveCSS('visibility', 'visible');
+  expect(chat.reads.get('feed')).toBe(1200);
+});
+
+test('G1 · archived repair wording from an older daemon reads as unverified', { tag: '@flow' }, async ({ page }) => {
+  await start(page, (peer) => {
+    peer.state.paged = false;
+    peer.archive.push({ at: Date.now() - 3_600_000, text: 'Depuis ta dernière lecture, 2 soucis réglés par Fleet · 1 nouvelle de mission.' });
+  });
+  await block(page).locator('summary').click();
+  const recaps = block(page).locator('[data-part=recaps]');
+  await expect(recaps).toContainText('2 actions de Fleet, résultat non vérifié · 1 nouvelle de mission.');
+  await expect(block(page)).not.toContainText(repaired);
+});
+
+test('G1 · a page outside the requested interval fails closed', { tag: '@flow' }, async ({ page }) => {
+  await open(page, undefined, true, false, {
+    prepare: (peer) => {
+      const original = peer.handle;
+      peer.handle = ((q: Parameters<typeof original>[0]) => {
+        const reply = original(q) as { page?: { through: { seq: number } } };
+        if (q.read && reply.page) reply.page.through = { ...reply.page.through, seq: 1300 };
+        return reply;
+      }) as typeof original;
+    },
+  });
+  await expect(page.locator('[data-part=return-error]')).toContainText('Reprise à vérifier');
+  await expect(page.getByRole('button', { name: 'Lu', exact: true })).toHaveCount(0);
+});
+
+for (const mode of ['missing page', 'wrong witness', 'wrong start'] as const) {
+  test(`G1 · a mark with ${mode} requires a fresh read without a second write`, { tag: '@flow' }, async ({ page }) => {
+    const { marks } = await paged(page, (peer) => {
+      const original = peer.handle;
+      peer.handle = ((q: Parameters<typeof original>[0]) => {
+        const reply = original(q) as { from: number; page?: { through: { witness: string } } };
+        if (q.read?.mark && reply.page) {
+          if (mode === 'missing page') delete reply.page;
+          else if (mode === 'wrong witness') reply.page.through.witness = 'other';
+          if (mode === 'wrong start') reply.from++;
+        }
+        return reply;
+      }) as typeof original;
+    });
+    await block(page).locator('summary').click();
+    await lu(page).click();
+    const error = page.locator('[data-part=return-error]');
+    await expect(error).toContainText('Reprise à vérifier');
+    await error.getByRole('button', { name: 'Recharger' }).click();
+    await expect(block(page)).toContainText('Depuis ton retour · 1 relance acceptée, résultat non vérifié');
+    expect(marks).toHaveLength(1);
+  });
+}
+
+test('I1 · failures lead the page without reordering the facts of a subject', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 900, height: 650 });
+  await paged(page);
+  await block(page).locator('summary').click();
+  const first = block(page).locator('[data-part=return-subject]').first();
+  await expect(first).toContainText('portail-ci', { timeout: 1500 });
+  await expect(first.locator('[data-category=failure]').last()).toBeInViewport({ ratio: 1 });
+  const dates = await first.locator('time').evaluateAll((times) => times.map((t) => t.getAttribute('datetime')));
+  expect(dates).toEqual([...dates].sort());
+});
+
+for (const moved of [false, true]) {
+  test(`I1 · Lu keeps a visible reading focus after acknowledgement, moved=${moved}`, { tag: '@flow' }, async ({ page }) => {
+    const { confirm, marks } = await start(page);
+    const input = page.getByRole('textbox', { name: 'Message à Fleet' });
+    await lu(page).press('Enter');
+    await expect.poll(() => marks.length).toBe(1);
+    if (moved) await input.focus();
+    confirm();
+    await expect(read(page)).toBeVisible();
+    if (moved) await expect(input).toBeFocused();
+    else await expect(block(page).locator('summary')).toBeFocused({ timeout: 1500 });
+  });
+}
+
+for (const lost of [false, true]) {
+  test(`T2 · returning to an unchanged window still loads page two, lost=${lost}`, { tag: '@flow' }, async ({ page }) => {
+    const { marks, snapshots } = await paged(page, (peer) => (peer.state.loseAck = lost));
+    const before = snapshots();
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await expect.poll(snapshots, { timeout: 2000 }).toBe(before + 1);
+    await block(page).locator('summary').click();
+    await lu(page).click();
+    if (lost) await page.locator('[data-part=return-error]').getByRole('button', { name: 'Recharger' }).click();
+    await expect(block(page)).toContainText('Depuis ton retour · 1 relance acceptée, résultat non vérifié');
+    expect(marks.map((mark) => mark.through?.seq)).toEqual([1195]);
+  });
+}

@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fixture from './board.json' with { type: 'json' };
-import { dateLabel, failureOf, present } from '../src/board.ts';
+import { dateLabel, failureOf, present, queueCueSummary, sourceFreshness } from '../src/board.ts';
 
 test('a single priority, including hidden needs in the remaining count', () => {
   const snapshot = structuredClone(fixture);
@@ -96,5 +96,329 @@ test('storage selections rescan after same-window writes and external key swaps'
     delete globalThis.window;
     if (prior) Object.defineProperty(globalThis, 'localStorage', prior);
     else delete globalThis.localStorage;
+  }
+});
+
+test('S2.1 · four trust items alone, each class alone, and omitted-only needs', () => {
+  const empty = () => {
+    const snapshot = structuredClone(fixture);
+    snapshot.needsYou = {
+      questions: { items: [], more: 0 },
+      unknown: { items: [], more: 0 },
+      proposals: { items: [], more: 0 },
+      blocked: { items: [], more: 0 },
+      trust: { items: [], more: 0 },
+    };
+    return snapshot;
+  };
+
+  // Four trust items alone.
+  const fourTrust = empty();
+  fourTrust.needsYou.trust.items = [
+    { project: 'api' },
+    { project: 'web' },
+    { project: 'billing' },
+    { project: 'docs' },
+  ];
+  const trustView = present(fourTrust);
+  assert.equal(trustView.attention, 4);
+  assert.equal(trustView.questions.length, 0);
+  assert.deepEqual(
+    trustView.verifications.map((v) => [v.kind, v.title]),
+    [
+      ['trust', 'api'],
+      ['trust', 'web'],
+      ['trust', 'billing'],
+      ['trust', 'docs'],
+    ],
+  );
+  assert.deepEqual(trustView.priority, { label: 'Accès à vérifier', text: 'api' });
+  assert.equal(trustView.omitted.total, 0);
+
+  // Each remaining class alone.
+  const unknownOnly = empty();
+  unknownOnly.needsYou.unknown.items = [{ agent: 'slack', summary: 'Envoi incertain' }];
+  const unknownView = present(unknownOnly);
+  assert.equal(unknownView.attention, 1);
+  assert.equal(unknownView.verifications[0].kind, 'unknown');
+  assert.equal(unknownView.verifications[0].detail, 'slack');
+  assert.deepEqual(unknownView.priority, { label: 'Résultat à vérifier', text: 'Envoi incertain' });
+
+  const proposalOnly = empty();
+  proposalOnly.needsYou.proposals.items = [{ agent: 'deploy', summary: 'Publier v2' }];
+  const proposalView = present(proposalOnly);
+  assert.equal(proposalView.attention, 1);
+  assert.equal(proposalView.verifications[0].kind, 'proposal');
+  assert.deepEqual(proposalView.priority, { label: 'deploy', text: 'Publier v2' });
+
+  const blockedOnly = empty();
+  blockedOnly.needsYou.blocked.items = [{ name: 'worker-api' }];
+  const blockedView = present(blockedOnly);
+  assert.equal(blockedView.attention, 1);
+  assert.equal(blockedView.verifications[0].kind, 'blocked');
+  assert.deepEqual(blockedView.priority, { label: 'Agent bloqué', text: 'worker-api' });
+
+  // Omitted-only needs (more > 0 with zero visible items).
+  const omittedOnly = empty();
+  omittedOnly.needsYou.trust.more = 3;
+  omittedOnly.needsYou.questions.more = 2;
+  const omittedView = present(omittedOnly);
+  assert.equal(omittedView.attention, 5);
+  assert.equal(omittedView.questions.length, 0);
+  assert.equal(omittedView.verifications.length, 0);
+  assert.equal(omittedView.omitted.total, 5);
+  assert.deepEqual(omittedView.omitted.counts, {
+    questions: 2,
+    unknown: 0,
+    proposals: 0,
+    blocked: 0,
+    trust: 3,
+    total: 5,
+  });
+  assert.deepEqual(omittedView.omitted.breakdown, ['2 décisions', '3 accès à vérifier']);
+  assert.deepEqual(omittedView.priority, {
+    label: 'Détail incomplet',
+    text: 'Consulte Fleet pour voir la suite.',
+  });
+  assert.equal(omittedView.partial, true);
+});
+
+test('S2.1 · excludes kept, desktop.hidden, watches and PRs while tracking partial reads', () => {
+  const snapshot = structuredClone(fixture);
+  snapshot.needsYou = {
+    questions: { items: [], more: 0 },
+    unknown: { items: [], more: 0 },
+    proposals: { items: [], more: 0 },
+    blocked: { items: [], more: 0 },
+    trust: { items: [], more: 0 },
+    // Runtime extra field that must NEVER be counted as an owner need.
+    kept: { items: [{ id: 'k1' }, { id: 'k2' }], more: 23 },
+  };
+  snapshot.desktop = {
+    hidden: 25,
+    watch: [{ repo: 'org/app', number: 1, sha: null, seenSha: null, seenAt: null, updatedAt: null, state: 'active' }],
+    watchMore: 4,
+    moreLive: 10,
+    moreWork: 5,
+  };
+  const clean = present(snapshot);
+  assert.equal(clean.attention, 0);
+  assert.equal(clean.priority, null);
+  assert.equal(clean.verifications.length, 0);
+  assert.equal(clean.omitted.total, 0);
+  assert.equal(clean.partial, false);
+
+  // Stale source or partial PR read prevents a false all-clear without inflating attention.
+  const staleSnap = structuredClone(snapshot);
+  staleSnap.sources[0].stale = true;
+  assert.equal(present(staleSnap).attention, 0);
+  assert.equal(present(staleSnap).partial, true);
+
+  const partialPr = structuredClone(snapshot);
+  partialPr.prs.read = 2;
+  partialPr.prs.total = 3;
+  assert.equal(present(partialPr).attention, 0);
+  assert.equal(present(partialPr).partial, true);
+});
+
+test('S2.1 · deduplicates only reliable IDs, keeps homonyms, preserves grouping and committed filter', () => {
+  const snapshot = structuredClone(fixture);
+  snapshot.needsYou = {
+    questions: {
+      items: [
+        { id: 'q-low', priority: 2, createdAt: '2026-12-12T08:00:00Z', asker: 'API', text: 'Question B' },
+        { id: 'q-group', priority: 0, members: ['m1', 'm2'], createdAt: '2026-12-12T08:05:00Z', asker: 'MCP', text: 'Groupe A' },
+        { id: 'q-group', priority: 0, members: ['m1', 'm2'], createdAt: '2026-12-12T08:05:00Z', asker: 'MCP', text: 'Groupe A' },
+        { asker: 'Web', text: 'Homonyme sans ID' },
+        { asker: 'Web', text: 'Homonyme sans ID' },
+      ],
+      more: 1,
+    },
+    unknown: {
+      items: [
+        { agent: 'slack', summary: 'Envoi incertain' },
+        { agent: 'slack', summary: 'Envoi incertain' },
+      ],
+      more: 0,
+    },
+    proposals: {
+      items: [
+        { agent: 'bot', summary: 'Relancer CI' },
+        { agent: 'bot', summary: 'Relancer CI' },
+      ],
+      more: 0,
+    },
+    blocked: {
+      items: [{ name: 'worker' }, { name: 'worker' }],
+      more: 0,
+    },
+    trust: {
+      items: [{ project: 'api' }, { project: 'api' }],
+      more: 2,
+    },
+  };
+
+  const before = structuredClone(snapshot);
+  const view = present(snapshot);
+  assert.deepEqual(snapshot, before);
+  // 4 questions (q-group deduped, both anonymous homonyms kept), sorted with q-group first.
+  assert.equal(view.questions.length, 4);
+  assert.equal(view.questions[0].id, 'q-group');
+  assert.deepEqual(view.questions[0].members, ['m1', 'm2']);
+  assert.equal(new Set(view.questionEntries.map((e) => e.key)).size, 4);
+  // All 8 non-question homonyms kept with distinct local keys.
+  assert.equal(view.verifications.length, 8);
+  assert.equal(new Set(view.verifications.map((v) => v.key)).size, 8);
+  // 4 questions + 8 verifications + (1 + 2) omitted = 15.
+  assert.equal(view.attention, 15);
+
+  // Committed filters only matching reliable IDs.
+  const afterCommit = present(snapshot, { committed: ['q-group'] });
+  assert.equal(afterCommit.questions.length, 3);
+  assert.ok(!afterCommit.questions.some((q) => q.id === 'q-group'));
+  assert.equal(afterCommit.attention, 14);
+});
+
+test('G2 · sourceFreshness distinguishes confirmed idle, stale, partial, paused and disconnected', () => {
+  const empty = () => {
+    const snapshot = structuredClone(fixture);
+    snapshot.needsYou = {
+      questions: { items: [], more: 0 },
+      unknown: { items: [], more: 0 },
+      proposals: { items: [], more: 0 },
+      blocked: { items: [], more: 0 },
+      trust: { items: [], more: 0 },
+    };
+    snapshot.sources = [{ name: 'github', stale: false, readAt: snapshot.at }];
+    snapshot.prs = { total: 3, read: 3, requests: [] };
+    snapshot.threads = { items: [], more: 0 };
+    snapshot.paused = false;
+    return snapshot;
+  };
+
+  // Confirmed idle.
+  const idle = sourceFreshness(empty());
+  assert.equal(idle.kind, 'idle');
+  assert.equal(idle.confirmedIdle, true);
+  assert.equal(idle.tone, undefined);
+  assert.match(idle.label, /Repos confirmé/i);
+
+  // Active attention with fresh sources is NOT idle.
+  const active = sourceFreshness({ ...fixture, sources: empty().sources });
+  assert.equal(active.kind, 'fresh');
+  assert.equal(active.confirmedIdle, false);
+  assert.equal(active.tone, undefined);
+
+  // Stale source wins over idle, even when connected.
+  const staleSnap = empty();
+  staleSnap.sources = [{ name: 'github', stale: true }];
+  const stale = sourceFreshness(staleSnap);
+  assert.equal(stale.kind, 'stale');
+  assert.equal(stale.confirmedIdle, false);
+  assert.equal(stale.tone, 'warning');
+  assert.match(stale.label, /actualiser · github/i);
+
+  // Partial PR read.
+  const partialSnap = empty();
+  partialSnap.prs.read = 1;
+  const partial = sourceFreshness(partialSnap);
+  assert.equal(partial.kind, 'partial');
+  assert.equal(partial.confirmedIdle, false);
+  assert.equal(partial.tone, 'warning');
+  assert.match(partial.label, /Relevé partiel/i);
+
+  // Paused is never confirmed idle.
+  const pausedSnap = empty();
+  pausedSnap.paused = true;
+  const paused = sourceFreshness(pausedSnap);
+  assert.equal(paused.kind, 'paused');
+  assert.equal(paused.confirmedIdle, false);
+  assert.equal(paused.tone, undefined);
+
+  // Disconnected is never confirmed idle.
+  const offline = sourceFreshness(empty(), { error: 'offline' });
+  assert.equal(offline.kind, 'disconnected');
+  assert.equal(offline.confirmedIdle, false);
+  assert.equal(offline.tone, undefined);
+});
+
+test('G2 · queueCueSummary covers 8 decisions + uncertain + omissions, verifications alone, and empty', () => {
+  const empty = () => {
+    const snapshot = structuredClone(fixture);
+    snapshot.needsYou = {
+      questions: { items: [], more: 0 },
+      unknown: { items: [], more: 0 },
+      proposals: { items: [], more: 0 },
+      blocked: { items: [], more: 0 },
+      trust: { items: [], more: 0 },
+    };
+    return snapshot;
+  };
+
+  assert.equal(queueCueSummary(present(empty())), null);
+
+  // 8 decisions + 1 uncertain + 1 blocked + 2 trust + 1 omitted.
+  const mixed = empty();
+  mixed.needsYou.questions.items = Array.from({ length: 8 }, (_, i) => ({
+    id: `q${i}`,
+    asker: 'MCP',
+    text: `Question ${i}`,
+  }));
+  mixed.needsYou.unknown.items = [{ agent: 'slack', summary: 'Envoi Slack incertain' }];
+  mixed.needsYou.blocked.items = [{ name: 'worker-paiement' }];
+  mixed.needsYou.trust = { items: [{ project: 'api' }, { project: 'api' }], more: 1 };
+  const mixedCue = queueCueSummary(present(mixed));
+  assert.ok(mixedCue);
+  assert.equal(mixedCue.tone, 'attention');
+  assert.equal(mixedCue.decisions, 8);
+  assert.equal(mixedCue.verifications, 4);
+  assert.equal(mixedCue.uncertain, 1);
+  assert.equal(mixedCue.omitted, 1);
+  assert.match(mixedCue.label, /8 décisions/);
+  assert.match(mixedCue.label, /incertain/);
+  assert.match(mixedCue.label, /\+1 hors relevé/);
+
+  // Verifications alone (no decisions) uses warning tone, never attention/orange.
+  const verifOnly = empty();
+  verifOnly.needsYou.unknown.items = [{ agent: 'slack', summary: 'Envoi Slack incertain' }];
+  verifOnly.needsYou.trust = { items: [{ project: 'api' }], more: 2 };
+  const verifCue = queueCueSummary(present(verifOnly));
+  assert.ok(verifCue);
+  assert.equal(verifCue.tone, 'warning');
+  assert.equal(verifCue.decisions, 0);
+  assert.equal(verifCue.verifications, 2);
+  assert.equal(verifCue.uncertain, 1);
+  assert.equal(verifCue.omitted, 2);
+  assert.match(verifCue.label, /incertain/);
+  assert.match(verifCue.label, /\+2 hors relevé/);
+});
+
+test('G2 · missing observations and truncated agent or review lists cannot confirm idle', () => {
+  const clean = structuredClone(fixture);
+  clean.needsYou.questions.items = [];
+  clean.threads.items = [];
+  clean.sources[0].readAt = clean.at;
+  clean.prs.requests = [];
+  for (const patch of [
+    { sources: [] },
+    { sources: [{ name: 'github', stale: false, readAt: null }] },
+    { desktop: { watchError: true } },
+    { desktop: { watchMore: 1 } },
+    { desktop: { requestsMore: 1 } },
+    { desktop: { moreLive: 1 } },
+    { desktop: { moreWork: 1 } },
+  ]) {
+    const status = sourceFreshness({ ...clean, ...patch });
+    assert.equal(status.kind, 'partial', JSON.stringify(patch));
+    assert.ok(status.partialReasons.length);
+    assert.equal(status.confirmedIdle, false);
+  }
+  for (const patch of [
+    { desktop: { agents: [{ state: 'running' }] } },
+    { threads: fixture.threads },
+  ]) {
+    const status = sourceFreshness({ ...clean, ...patch });
+    assert.equal(status.kind, 'fresh');
+    assert.equal(status.confirmedIdle, false);
   }
 });

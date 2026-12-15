@@ -1,13 +1,15 @@
-# Extends the default gitleaks rules. Allowlists only the redaction test
-# fixtures that the first commit added to crates/fleet/tests/slack.rs: both the
-# commit and the path must match, so a new secret anywhere else, or in a later
-# commit of the same file, is still reported. The split of that file into
-# crates/fleet/tests/slack/ moved the same fixtures, so that directory is
-# allowlisted by path,.
+# Extend the default rules with narrowly scoped exceptions for test fixtures.
 title = "fleet gitleaks config"
 
 [extend]
 useDefault = true
+
+[[allowlists]]
+description = "Synthetic 12-digit subject IDs in the Desktop return-page fixtures"
+condition = "AND"
+commits = ["d500a6bdb39e96fbeac2b3a5db88ca6d974e2435"]
+paths = ['''^app/desktop/(tests/scenario\.ts|src-tauri/src/conversation\.rs)$''']
+regexes = ['''^(5a1c0e9b7d42|c3d4e5f60718|0123456789ab)$''']
 
 [[allowlists]]
 description = "Fictitious tokens in the Slack redaction tests of the first commit"

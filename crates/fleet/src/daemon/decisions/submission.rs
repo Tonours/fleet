@@ -154,6 +154,14 @@ fn conflict(mut view: Value) -> Value {
     view
 }
 
+/// The revision the editor shows for this decision, when it is still open.
+pub(in crate::daemon) fn open_revision(db: &Storage, id: &str) -> CallResult<Option<String>> {
+    let view = detail(db, id)?.view;
+    Ok((view["state"] == "open")
+        .then(|| view["revision"].as_str().map(str::to_owned))
+        .flatten())
+}
+
 pub fn read(db: &Storage, input: Option<Value>) -> CallResult<Value> {
     let req: Read = serde_json::from_value(input.unwrap_or_default()).map_err(|_| invalid())?;
     db.read_snapshot(|| {

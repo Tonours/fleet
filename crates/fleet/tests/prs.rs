@@ -2013,8 +2013,7 @@ fn starts_a_council_review_as_a_discussion_pinned_to_the_head() {
         for part in [
             format!("Its head is {HEAD}: review that commit only."),
             format!("`git clone --shared {} repo`", rig.repos[0]),
-            "`/pr-council-review https://github.com/o/r/pull/7 --post --model opus --effort high`"
-                .to_string(),
+            "`/pr-council-review https://github.com/o/r/pull/7 --post`".to_string(),
             format!("--json headRefOid` still gives {HEAD}"),
             "`exit 0`".to_string(),
             "`Passed /validator run`".to_string(),
@@ -3750,7 +3749,7 @@ fn reads_the_requested_reviews_of_the_configured_orgs_with_the_open_prs() {
         assert!(requests[0].created_at.is_some());
         let calls = rig.gh.calls();
         assert!(calls[0]["argv"].as_array().unwrap().contains(&json!(
-            "r=is:pr is:open draft:false archived:false user-review-requested:@me sort:created-asc"
+            "r=is:pr is:open draft:false archived:false user-review-requested:@me org:O sort:created-asc"
         )));
         rig.answer(&[], None, json!([]));
         prs.pass().await.expect("pass");

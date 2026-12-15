@@ -163,6 +163,139 @@ text and images. Only the private open `desktop-decision` result includes a memb
 documented `deadline`. Crossing the one-hour threshold only changes the index rank.
 Conflicts keep option keys and digests for draft reconciliation but omit PNG data.
 
+## Owner queue
+
+`desktop-attention` reads unknown effects, open questions and pending proposals past the
+summary limits of the board. It writes nothing and expires nothing. It grants no right to
+answer, settle or approve. Blocked agents and trust requests are not part of it.
+[Access checks](#access-checks) read the trust requests apart and
+[blocked agents](#blocked-agents) have their own observation.
+
+Every reply has `version` 1 and a `state`:
+
+| State | Content |
+| --- | --- |
+| `page` | `instance`, `epoch`, `at`, `totals`, `observed`, `omitted`, `rows`, `next` |
+| `selected` | `instance`, `epoch`, `at`, one `row`, its exact `ids` and `editor` |
+| `stale` | Nothing else. The list or the row changed, expired or came from another daemon run |
+
+- `instance` is random for each daemon run. It is separate from the pid and the journal epoch,
+  so a restart on the same database invalidates every cursor and reference.
+- `totals` gives `total`, `observed` and `complete` for `unknown`, `question` and `proposal`.
+  Linked questions count as one entry. `observed` is cumulative over the pages read.
+- A row has `kind`, `reference`, `revision`, `project`, `subject`, `members`, `actor`, `state`,
+  `reason`, `since`, `deadline`, `expires` and `route`. Times are Unix milliseconds or null.
+  `reason` is `effectUnknown`, `deadline`, `blocked`, `escalated` or `approval`. `project` and
+  `subject` are configured names or null. Question text, group titles, proposal summaries,
+  arguments and paths are never included.
+- The order is unknown effects, questions due within one hour or overdue, questions with
+  blocked work, other questions, then pending proposals. Questions follow creation time and id.
+  Proposals follow expiry, creation time and insertion.
+- A page has at most 100 rows. `next` is an opaque signed cursor valid for two minutes from
+  the `at` of the first page. A continuation does not extend it. Any insertion, removal,
+  regrouping, expiry or revision change returns `stale`. An altered or malformed cursor is
+  `invalid`. The daemon never replaces a failed continuation with the first page.
+- Opening a row requires its exact `instance`, `kind`, `reference` and `revision`. `route` is
+  `decision` only if every linked question can be answered in Desktop. `editor` is then the
+  `desktop-decision` revision to compare before showing the editor. Otherwise `route` is
+  `ownerTerminal` and `editor` is null. Use `fleet context` with the returned ids on the host.
+
+## Access checks
+
+`desktop-access` checks which configured repositories Claude Code has not been told to trust on
+this host. It covers the projects whose threads run on Claude Code by default and those with a
+live Claude Code thread. It reads files only when asked, writes nothing and approves nothing.
+Clients negotiate `desktop-access` and `desktop-attention` independently.
+Its counts answer another question than the `trust` summary of the board. Do not compare them.
+
+Every reply has `version` 1 and a `state`.
+
+| State | Content |
+| --- | --- |
+| `page` | `instance`, `epoch`, `at`, `source`, `counts`, `observed`, `omitted`, `rows`, `next` |
+| `selected` | `instance`, `epoch`, `at` and one `row` |
+| `stale` | Nothing else. The list or the row changed, expired or came from another daemon run |
+| `busy` | Nothing else. Another check held the only reader for the whole time allowed |
+| `timedOut` | Nothing else. The files were not read within the time allowed |
+
+- One entry is one project with one configured repository. A repository shared by two projects
+  counts twice. `counts` gives `checked`, `notTrusted` and `unresolved`. `checked` includes
+  `notTrusted` and leaves out `unresolved`.
+- `unresolved` counts what could not be verified, including a live project missing from the
+  configuration. It is never listed and never means trusted. `source` is `unresolved` when the
+  Claude configuration could not be read. `checked` is then 0. Every check passes only if
+  `source` is `read`, `checked` is above 0, and `notTrusted` and `unresolved` are both 0.
+- A row has `reference`, `project`, `repository` (`ordinal` and `total` in the configured list),
+  `actor`, `state` (`notTrusted`) and `route` (`ownerTerminal`). `project` is a configured name
+  or null. Paths, folder names and file contents never appear in a reply, an error or a log.
+  `reference` is opaque and bound to one daemon run. Show its start to tell homonyms apart.
+- A page has at most 100 rows, ordered by project then configured rank. `next` follows the same
+  rules as the [owner queue](#owner-queue): signed, valid for two minutes from the first page
+  and never extended. Every page and every selection reads the files again. Continuation
+  returns `stale` if the ordered bindings or their trust states changed. Selection checks the
+  chosen binding alone and returns `stale` if it changed or can no longer be verified.
+  The daemon never falls back to the first page.
+- A linked worktree must have a registration under the common Git directory that points back
+  to its checkout. Missing or inconsistent registration leaves that repository unresolved.
+- A check has 3 seconds, the wait for another check included. The daemon then verifies again
+  that the caller is the owner, before it returns a result or an error.
+- Keep the sending side of the connection open until the reply arrives. Closing it cancels the
+  check with an `error`. `desktop-blockages` and `desktop-agent-stream` do the same. Other methods still accept a closed
+  sending side.
+
+## Blocked agents
+
+`desktop-blockages` observes the open pane sessions of this host and lists the agents it shows as
+blocked. It looks only when asked, writes nothing and answers no dialog. It is negotiated apart
+from `desktop-access` and `desktop-attention`. Clients offer no action on a row.
+
+An observation is dated. It proves neither when a block began, nor what the agent waits for, nor
+that two observations saw the same block. Do not compare its counts with the board summary.
+
+Every reply has `version` 1 and a `state`.
+
+| State | Content |
+| --- | --- |
+| `page` | `instance`, `epoch`, `evaluatedAt`, `observedAt`, `partial`, `counts`, `observed`, `omitted`, `rows`, `next` |
+| `stale` | Nothing else. The sessions or their states changed, the list expired or it came from another daemon run |
+| `busy` | Nothing else. Another observation held the only reader for the whole time allowed |
+
+- `evaluatedAt` dates the first page and stays the same on the next ones. `observedAt` dates the
+  rows of this page. Keep the earlier date on the rows already shown.
+- `counts` gives `open`, `blocked`, `clear`, `unresolved` and `reasons`. Each open pane session
+  counts once, so `open` is the sum of the other three. `unresolved` never means not blocked.
+- `reasons` splits `unresolved`:
+
+| Reason | Meaning |
+| --- | --- |
+| `foreign` | Opened by another runtime, or by one that was not recorded |
+| `transition` | Starting or closing |
+| `dialog` | Behind a trust dialog, which stays open |
+| `identity` | No running process proven to be the recorded one |
+| `background` | The agent is not in the foreground of its pane |
+| `pane` | No pane at the recorded address, or several claims on it |
+| `unknown` | The runtime gave a status Fleet does not know |
+| `unreadable` | The runtime failed or its reply could not be read |
+| `timeout` | No reply within the time for one read |
+| `skipped` | Not read before the time for the whole observation ran out |
+
+- `partial` is false only when no agent is blocked and every session is resolved. Say that no
+  blocked agent was seen only if `partial` is false and `open` is above 0.
+- A row has `reference`, `agent`, `rank` (`ordinal` and `total` among the open sessions of the same
+  name), `openedAt` and `state`. `agent` is null when the session's name has no safe form. `state` is `blocked`, or
+  `blockedOrError` under hc, which reports both the same way. `reference` is opaque and bound to
+  one daemon run. Threads, commands, paths and runtime messages never appear in a reply, an error
+  or a log.
+- A page has at most 100 rows, ordered by opening time. `next` is signed and valid for two
+  minutes from `evaluatedAt`. Every page observes the host again. It returns `stale` if a session
+  opened, closed or changed state. Going from idle to working does not count as a change. `next`
+  is null when sessions were skipped. `omitted` then gives the blocked rows that cannot be read.
+- hc lists its terminals in one read. Herdr is read pane by pane, four at a time. Each read has
+  500 ms and the observation 3 seconds, the wait for another one included. The next observation
+  starts with the panes the last one skipped. The limit stops this wait only, never the shared
+  connection to the runtime. The daemon then verifies again that the caller is the owner, before
+  it returns a result or an error.
+
 ## Methods
 
 `stable` methods are supported for external clients under protocol 1.
@@ -201,21 +334,25 @@ version. Parameters below are required unless marked optional. Use the
 | `proof-report` | `session` | [Worker report](cli.md#report-a-check), detail or operation for an implementation PR | Working or blocked mission worker only. Live head, base tip, epoch and seen on read. Operation receipt on record | `internal` |
 | `desktop-ticket` | `owner-terminal` | Epoch, action (`list`, `teams`, `detail`, `operation`, `import`, `create`, `check`, `retry`), id, idea, operation, stamp or before as applicable | Mission list, mapped destinations, [mission](desktop.md#missions-and-plans) with plan history, or operation outcome | `internal` |
 | `desktop-plan` | `owner-terminal` | Epoch, mission UUID, stamp, operation and action (`authorize`, `propose`, `modify`, `approve`, `pause`, `resume`, `abandon`), feedback for the authorization token or modification | Updated mission or typed refusal such as `changed` or `paused` | `internal` |
+| `desktop-attention` | `owner-terminal` | `epoch` alone, or with `instance` and exactly one of `cursor` or `row` (`kind`, `reference`, `revision`) | [Owner queue](#owner-queue) page, exact selection or `stale` | `internal` |
+| `desktop-access` | `owner-terminal` | `epoch` alone, or with `instance` and exactly one of `cursor` or `row` (`reference`) | [Access checks](#access-checks) page, exact selection, `stale`, `busy` or `timedOut` | `internal` |
+| `desktop-blockages` | `owner-terminal` | `epoch` alone, or with `instance` and `cursor` | [Blocked agents](#blocked-agents) page, `stale` or `busy` | `internal` |
 | `desktop-decision` | `owner-terminal` | Journal epoch and exactly one of `id` or `operation` | Ordered clarification with opaque revision and optional option images, conflict, committed receipt or absent operation | `internal` |
 | `desktop-answer` | `owner-terminal` | Epoch, id, revision, operation and all answers in order | One [decision receipt](desktop.md#decisions) or a conflict with current facts | `internal` |
 | `group-questions` | `any` | [Registration](cli.md#linked-questions) with current question tokens | Group id and current state. Owner, open chief or live coordinator in its own mission only | `internal` |
-| `desktop-conversation` | `owner-terminal` | Optional outgoing PR watches in the general page. Epoch, optional conversation id or explicit open with key and thread, before, offset | Private turn page and index, provider availability, watches and policy | `internal` |
-| `desktop-message` | `owner-terminal` | Epoch, conversation, operation, previous sequence and message | Durable user turn and Fleet reply status | `internal` |
+| `desktop-conversation` | `owner-terminal` | Optional outgoing PR watches in the general page. Epoch, optional conversation id or explicit open with key and thread, before, offset | Private turn page, index, watches, policy and versioned `messageCapability` for the default and each profile | `internal` |
+| `desktop-message` | `owner-terminal` | Epoch, conversation, operation, previous sequence, message, `profile` ID and opaque `fingerprint` from `messageCapability.profileIdentity` (v2) | Matching retries recover the stored turn before catalog lookup. A bound turn requires the original ID and fingerprint. Unbound v92 turns return `profileIdentity: null`. A mismatch or ineligible send returns `invalid` without dispatch | `internal` |
+| `desktop-agent-stream` | `owner-terminal` | Epoch, exact thread target, optional before line id | Dated task, harness text and peer exchanges, more, partial and matched | `internal` |
 | `desktop-agent-history` | `owner-terminal` | Epoch, optional target, optional before and eventBefore sequences | Threads or messages and events, more, earlier and live | `internal` |
 | `desktop-agent-message` | `owner-terminal` | Epoch, target, operation, optional message | Operation receipt or null | `internal` |
 | `desktop-advice` | `owner-terminal` | Epoch, root thread and operation | Private advice turn and optional proposal | `internal` |
 | `desktop-approve-advice` | `owner-terminal` | Epoch, operation and proposal revision | Coordination receipt by thread | `internal` |
 | `desktop-operation` | `owner-terminal` | Epoch and operation | Recorded turn or null | `internal` |
-| `desktop-read` | `owner-terminal` | Space, cursor, mark flag and starting sequence for acknowledgement | Bounded return summary and archive | `internal` |
+| `desktop-read` | `owner-terminal` | Space, cursor, mark flag, starting sequence and optional page cursor `through` for acknowledgement | Bounded return summary, optional page of up to 20 facts and archive | `internal` |
 | `desktop-watch` | `owner-terminal` | Epoch and change (start, stop or policy) | Recorded watches and silence policy | `internal` |
 | `desktop-feed` | `any` | Optional journal cursor and exclusive `before` or `after`, limit 1 to 100 | Ordered journal window with bounds and reset signal | `internal` |
 | `desktop-reviews` | `any` | Optional `before` key and limit 1 to 100 | Retained attempts, total and next key | `internal` |
-| `desktop-snapshot` | `any` | Optional journal cursor, thread ids and limit | [Desktop](desktop.md) v1 fields only, plus `daemon.pid`, journal and review heads. Use `board` for the full snapshot. | `internal` |
+| `desktop-snapshot` | `any` | Optional journal cursor, thread ids and limit | [Desktop](desktop.md) v1 fields only, plus `daemon.pid` and `daemon.startedAt`, journal and review heads. Use `board` for the full snapshot. | `internal` |
 | `followup-add` | `any` | `text`, `at` or `on` (`checks`, `resolved`), optional `thread` | Follow-up record | `internal` |
 | `followup-cancel` | `any` | `id` | `id`, `outcome` | `internal` |
 | `followup-list` | `any` | None | Open `followups`, oldest first | `internal` |

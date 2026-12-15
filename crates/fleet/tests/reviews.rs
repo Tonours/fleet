@@ -47,6 +47,7 @@ fn t0() -> i64 {
 
 fn agent() -> AgentSpec {
     AgentSpec {
+        harness_profile: None,
         pane_profile: None,
         specialist: None,
         slack: false,
@@ -1509,6 +1510,12 @@ fn records_no_review_for_a_pr_outside_the_configured_orgs() {
         outside.reviews.poll().await;
         assert!(outside.rows().is_empty());
         assert_eq!(outside.gh.calls().len(), 1, "no PR is read");
+        assert!(
+            outside.gh.calls()[0]["argv"]
+                .as_array()
+                .unwrap()
+                .contains(&json!("org:acmecompany"))
+        );
         let inside = setup_in(&[], &["O"]);
         inside.gh.set(&gh_state(&[Pr::new(1, sha(1))]));
         inside.reviews.poll().await;

@@ -232,7 +232,7 @@ impl Proofs {
         if !slack.follows_reviews() || self.threads.halted() {
             return Ok(());
         }
-        let requests = self.db.due_reviews(now_ms())?;
+        let requests = self.db.due_reviews(now_ms(), &self.orgs)?;
         for pair in requests.chunks(2) {
             let results = join_all(pair.iter().map(|r| self.follow_one(slack, r))).await;
             for result in results {

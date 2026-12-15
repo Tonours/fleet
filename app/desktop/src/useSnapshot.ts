@@ -1,4 +1,5 @@
 import { createClock } from './pollClock';
+import { anchorTranscript, rememberTranscriptTop } from './transcriptAnchor';
 import type { Cursor } from './desktop';
 import { useMemo, useCallback, useLayoutEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
@@ -86,13 +87,28 @@ export function useSnapshot() {
       // A wrapped status or a reordered board can move the first visible
       // block. Commit between measurements so user input cannot interleave.
       const top = main.getBoundingClientRect().top;
-      const anchor =
-        main.scrollTop > 0
-          ? Array.from(
-              main.querySelectorAll(
-                ':scope > :not([data-part=workspace]), [data-part=workspace] > :not([hidden]) > [data-anchor]',
-              ),
-            ).find((el) => el.getBoundingClientRect().bottom > top)
+      const columnAnchors = main.querySelectorAll(
+        '[data-part=workspace] > :not([hidden]) [data-part=feed-column] > [data-anchor]',
+      );
+      const candidates = columnAnchors.length
+        ? Array.from(columnAnchors)
+        : Array.from(
+            main.querySelectorAll(
+              ':scope > :not([data-part=workspace]), [data-part=workspace] > :not([hidden]) > [data-anchor]',
+            ),
+          );
+      // A returning decision can shrink to a placeholder before its detail arrives.
+      // Settle any private resize still awaiting its observer, then capture
+      // the transcript before scrollTop is clamped by the new board.
+      const transcript = next && !unchanged && main.scrollTop > 0
+        ? main.querySelector<HTMLElement>('[data-part=workspace] > :not([hidden]) [data-part=transcript]')
+        : null;
+      if (transcript) anchorTranscript(transcript, main);
+      const bounds = transcript?.getBoundingClientRect();
+      const anchor = bounds && bounds.top <= top && bounds.bottom > top
+        ? transcript
+        : main.scrollTop > 0
+          ? candidates.find((el) => el.getBoundingClientRect().bottom > top)
           : undefined;
       const offset = anchor?.getBoundingClientRect().top;
       if (next && main.querySelector('[data-part=empty] button:focus')) main.focus({ preventScroll: true });
@@ -110,6 +126,9 @@ export function useSnapshot() {
       if (anchor?.isConnected && offset !== undefined) {
         main.scrollTop += anchor.getBoundingClientRect().top - offset;
       }
+      // flushSync includes layout updates such as clearing a detail error.
+      // The observer must compensate only changes after this final layout.
+      if (transcript?.isConnected) rememberTranscriptTop(transcript, main);
       pending = false;
 
       if (terminal) { stopped = true; return; }
@@ -164,6 +183,7 @@ export function useSnapshot() {
               ...board.desktop,
               dialogue: false,
               agentDialogue: false,
+              agentStream: false,
               agentSend: false,
               advice: false,
               approveAdvice: false,
@@ -172,6 +192,9 @@ export function useSnapshot() {
               proofs: false,
               personalDetail: false,
               reviewRequest: false,
+              attention: false,
+              access: false,
+              blockages: false,
             },
           }
         : board, [privateDenied, board]);

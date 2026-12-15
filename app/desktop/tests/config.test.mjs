@@ -23,6 +23,23 @@ test('the macOS bundle declares the oldest supported system', () => {
   assert.equal(bundle.macOS?.minimumSystemVersion, '13.3');
 });
 
+test('the Dock uses a native icon set with standard and Retina representations', () => {
+  assert.deepEqual(bundle.icon, ['icons/icon.icns', 'icons/icon.png']);
+  const icon = readFileSync(new URL(bundle.icon[0], root));
+  assert.equal(icon.toString('ascii', 0, 4), 'icns');
+  assert.equal(icon.readUInt32BE(4), icon.length);
+  const types = new Set();
+  for (let offset = 8; offset < icon.length; ) {
+    const size = icon.readUInt32BE(offset + 4);
+    assert.ok(size > 8 && offset + size <= icon.length);
+    types.add(icon.toString('ascii', offset, offset + 4));
+    offset += size;
+  }
+  for (const id of ['ic04', 'ic05', 'ic07', 'ic08', 'ic09', 'ic10', 'ic11', 'ic12', 'ic13', 'ic14']) {
+    assert.ok(types.has(id), id);
+  }
+});
+
 const sources = new URL('../src/', import.meta.url);
 const files = readdirSync(sources, { recursive: true, withFileTypes: true })
   .filter((entry) => entry.isFile())

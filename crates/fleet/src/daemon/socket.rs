@@ -185,6 +185,7 @@ pub struct Connection {
     pub connected_at_ms: f64,
 }
 
+pub type DesktopGate = Rc<dyn Fn(&str, &str) -> Option<String>>;
 pub type Classify = Rc<dyn Fn(&Connection) -> Result<Caller, String>>;
 pub type PrepareCaller = Rc<dyn Fn() -> LocalFuture<'static, Result<(), PrepareError>>>;
 
@@ -238,10 +239,12 @@ pub struct SocketServerOptions {
     pub classify: Classify,
     pub prepare_caller: Option<PrepareCaller>,
     /// `Access::Any` methods whose handlers never inspect `ctx.caller`; they
-    /// skip `prepare_caller` when no `session` claim is present while keeping
+    /// skip preparation only without a session claim or an active gate, keeping
     /// their declared access class in the wire manifest.
     pub skip_caller_scan: HashSet<String>,
     pub acts_as_owner: Rc<dyn Fn(&str) -> bool>,
+    /// Centralized session/method refusal run before handler dispatch (e.g. Desktop Chief allowlist).
+    pub desktop_gate: Option<DesktopGate>,
     pub log: Rc<dyn Fn(&str)>,
     pub stopping: Rc<dyn Fn() -> bool>,
     pub max_line_bytes: usize,
@@ -256,6 +259,7 @@ impl SocketServerOptions {
             prepare_caller: None,
             skip_caller_scan: HashSet::new(),
             acts_as_owner: Rc::new(|_| false),
+            desktop_gate: None,
             log: Rc::new(|_| {}),
             stopping: Rc::new(|| false),
             max_line_bytes: MAX_LINE_BYTES,
@@ -599,10 +603,16 @@ impl Inner {
             None => None,
         };
         let mut late = false;
-        let needs_prepare = (entry.access != Access::Public
-            && !(entry.access == Access::Any
-                && self.options.skip_caller_scan.contains(method_name)))
-            || claim.is_some();
+        // A handler may be caller-independent even though its session gate is not.
+        let gate = self.options.desktop_gate.as_ref().filter(|_| {
+            !matches!(method_name, "hello" | "status")
+                && (entry.access != Access::Public || method_name == "mode")
+        });
+        let needs_prepare = claim.is_some()
+            || gate.is_some()
+            || (entry.access != Access::Public
+                && !(entry.access == Access::Any
+                    && self.options.skip_caller_scan.contains(method_name)));
         let unknown = if needs_prepare && let Some(prepare) = &self.options.prepare_caller {
             prepare().await.err().map(|error| {
                 late = matches!(error, PrepareError::Late(_));
@@ -652,6 +662,29 @@ impl Inner {
         {
             return unverified(refused, "claim", Some(caller()));
         }
+        if let Some(gate) = gate {
+            match caller() {
+                Caller::Session { session_id } => {
+                    if let Some(error) = gate(&session_id, method_name) {
+                        return unverified(
+                            same(error),
+                            "desktop-gate",
+                            Some(Caller::Session { session_id }),
+                        );
+                    }
+                }
+                Caller::Unknown { reason } if late || matches!(method_name, "mode" | "queue") => {
+                    return unverified(
+                        same(format!(
+                            "{method_name} requires verified caller identity ({reason})"
+                        )),
+                        "desktop-gate",
+                        Some(Caller::Unknown { reason }),
+                    );
+                }
+                _ => {}
+            }
+        }
         if let Some(refused) = access_refusal(
             entry.access,
             caller.as_ref(),
@@ -662,10 +695,10 @@ impl Inner {
         asked.set(false);
         let context = CallContext {
             caller,
-            signal,
+            signal: Rc::clone(&signal),
             late,
         };
-        match guarded(method_name, &entry.handler, params, context).await {
+        let reply = match guarded(method_name, &entry.handler, params, context).await {
             Ok(result) => response(id, Ok(result)),
             Err(error) => {
                 let mut reply = self.failure(id, method_name, &error, classified.borrow().clone());
@@ -684,7 +717,57 @@ impl Inner {
                 }
                 reply
             }
+        };
+        if !matches!(
+            method_name,
+            super::desktop_access::METHOD
+                | super::desktop_blockages::METHOD
+                | super::conversation::stream::METHOD
+        ) {
+            return reply;
         }
+        // This handler waited for files or for the host: whoever asked may
+        // have lost the right to its answer, or to its error, since the first
+        // check.
+        let prepared = match &self.options.prepare_caller {
+            Some(prepare) => prepare().await,
+            None => Ok(()),
+        };
+        // Nothing waits from here to the returned reply.
+        if (self.options.stopping)() {
+            return response(id, Err(("error", "fleet is stopping".to_string())));
+        }
+        if signal.is_aborted() {
+            return response(
+                id,
+                Err((
+                    "error",
+                    format!("{method_name} was cancelled: the connection closed its sending side"),
+                )),
+            );
+        }
+        let (retry, caller) = match prepared {
+            Err(PrepareError::Late(reason)) => (true, Caller::Unknown { reason }),
+            Err(PrepareError::Failed(reason)) => (false, Caller::Unknown { reason }),
+            Ok(()) => match (self.options.classify)(&connection) {
+                Ok(caller) => (false, caller),
+                Err(reason) => (true, Caller::Unknown { reason }),
+            },
+        };
+        let Some(mut refused) = access_refusal(
+            Access::OwnerTerminal,
+            &|| caller.clone(),
+            self.options.acts_as_owner.as_ref(),
+        ) else {
+            return reply;
+        };
+        if retry {
+            refused
+                .error
+                .push_str("; the process scan is late, retry shortly");
+        }
+        let code = if retry { "unavailable" } else { "forbidden" };
+        refuse(code, refused, "owner-recheck", Some(caller.clone()))
     }
 }
 
@@ -1315,6 +1398,7 @@ mod health_tests {
         for method in [
             "desktop-decision",
             "desktop-answer",
+            "desktop-attention",
             "desktop-ticket",
             "desktop-plan",
         ] {
@@ -1576,6 +1660,59 @@ mod health_tests {
                 .handle(line, connection, Rc::new(AbortSignal::default()))
                 .await;
             assert_eq!(response["ok"], ok, "{response}");
+        }
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn queue_waits_for_the_desktop_gate_and_rejects_unverified_callers() {
+        for failure in [
+            None,
+            Some(PrepareError::Late("scan pending".into())),
+            Some(PrepareError::Failed("scan failed".into())),
+        ] {
+            let ready = Rc::new(Cell::new(false));
+            let checked = Rc::clone(&ready);
+            let mut options = SocketServerOptions::new(
+                Rc::new(move |_| {
+                    if !checked.get() {
+                        return Err("caller discovery still pending".into());
+                    }
+                    Ok(Caller::Session {
+                        session_id: "advice".into(),
+                    })
+                }),
+                Rc::new(|_| panic!("unexpected storage error")),
+            );
+            let expected = if matches!(failure, Some(PrepareError::Late(_))) {
+                "unavailable"
+            } else {
+                "forbidden"
+            };
+            let prepared = Rc::clone(&ready);
+            options.prepare_caller = Some(Rc::new(move || {
+                ready.set(true);
+                let result = failure.clone().map_or(Ok(()), Err);
+                Box::pin(async move { result })
+            }));
+            // Even a mistaken optimization hint must not skip the session gate.
+            options.skip_caller_scan.insert("queue".into());
+            options.desktop_gate = Some(Rc::new(|session, method| {
+                assert_eq!((session, method), ("advice", "queue"));
+                Some("advice cannot read queue".into())
+            }));
+            let methods = [(
+                "queue".into(),
+                Method {
+                    access: Access::Any,
+                    handler: Rc::new(|_, _| Box::pin(async { Ok(json!(["private"])) })),
+                },
+            )]
+            .into_iter()
+            .collect();
+            let server = create_socket_server(methods, options);
+            let reply = ask(&server, r#"{"method":"queue"}"#).await;
+            assert_eq!(reply["code"], expected, "{reply}");
+            assert!(prepared.get());
         }
     }
 
@@ -2053,5 +2190,352 @@ mod health_tests {
                 .await;
             assert_eq!(next["ok"], true);
         }
+    }
+}
+
+/// `desktop-access` waits for files. The caller is verified again after it.
+#[cfg(test)]
+mod access_recheck_tests {
+    use super::super::{desktop_access, desktop_blockages};
+    use super::*;
+    use crate::harness::run::Tracker;
+    use crate::peer::native::{NativeError, ProcessInfo, ProcessTable, SnapshotReader};
+
+    const PRIVATE: &str = "private-payload";
+    /// The methods that wait outside the daemon before they answer.
+    const METHODS: [&str; 2] = [desktop_access::METHOD, desktop_blockages::METHOD];
+
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    enum During {
+        Read,
+        FinalScan,
+    }
+
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    enum Change {
+        Nothing,
+        Session,
+        Unknown,
+        Pending,
+        Late,
+        Failed,
+        Stopping,
+        Cancelled,
+    }
+
+    struct Rig {
+        caller: RefCell<Result<Caller, String>>,
+        prepared: RefCell<Result<(), PrepareError>>,
+        stopping: Cell<bool>,
+        signal: Rc<AbortSignal>,
+        prepares: Cell<usize>,
+        classified: Cell<usize>,
+        log: RefCell<Vec<String>>,
+    }
+
+    impl Rig {
+        fn apply(&self, change: Change) {
+            match change {
+                Change::Nothing => {}
+                Change::Session => {
+                    *self.caller.borrow_mut() = Ok(Caller::Session {
+                        session_id: "model".into(),
+                    });
+                }
+                Change::Unknown => {
+                    *self.caller.borrow_mut() = Ok(Caller::Unknown {
+                        reason: "gone".into(),
+                    });
+                }
+                Change::Pending => {
+                    *self.caller.borrow_mut() = Err("caller discovery still pending".into());
+                }
+                Change::Late => {
+                    *self.prepared.borrow_mut() = Err(PrepareError::Late("slow scan".into()));
+                }
+                Change::Failed => {
+                    *self.prepared.borrow_mut() = Err(PrepareError::Failed("no table".into()));
+                }
+                Change::Stopping => self.stopping.set(true),
+                Change::Cancelled => self.signal.abort(),
+            }
+        }
+    }
+
+    async fn answer(
+        method: &'static str,
+        succeeds: bool,
+        during: During,
+        change: Change,
+    ) -> (Value, Rc<Rig>) {
+        let rig = Rc::new(Rig {
+            caller: RefCell::new(Ok(Caller::Owner)),
+            prepared: RefCell::new(Ok(())),
+            stopping: Cell::new(false),
+            signal: Rc::new(AbortSignal::default()),
+            prepares: Cell::new(0),
+            classified: Cell::new(0),
+            log: RefCell::new(Vec::new()),
+        });
+        let seen = Rc::clone(&rig);
+        let mut options = SocketServerOptions::new(
+            Rc::new(move |_| {
+                seen.classified.set(seen.classified.get() + 1);
+                seen.caller.borrow().clone()
+            }),
+            Rc::new(|_| panic!("storage")),
+        );
+        let seen = Rc::clone(&rig);
+        options.prepare_caller = Some(Rc::new(move || {
+            let seen = Rc::clone(&seen);
+            Box::pin(async move {
+                seen.prepares.set(seen.prepares.get() + 1);
+                tokio::task::yield_now().await;
+                if seen.prepares.get() == 2 && during == During::FinalScan {
+                    seen.apply(change);
+                }
+                seen.prepared.borrow().clone()
+            })
+        }));
+        let seen = Rc::clone(&rig);
+        options.stopping = Rc::new(move || seen.stopping.get());
+        let seen = Rc::clone(&rig);
+        options.log = Rc::new(move |line| seen.log.borrow_mut().push(line.into()));
+        let seen = Rc::clone(&rig);
+        let handler: Handler = Rc::new(move |_, _| {
+            let seen = Rc::clone(&seen);
+            Box::pin(async move {
+                tokio::task::yield_now().await;
+                if during == During::Read {
+                    seen.apply(change);
+                }
+                if succeeds {
+                    Ok(json!({"rows":[PRIVATE]}))
+                } else {
+                    Err(CallError::other(PRIVATE))
+                }
+            })
+        });
+        let methods = Methods::from([(
+            method.to_string(),
+            Method {
+                access: Access::OwnerTerminal,
+                handler,
+            },
+        )]);
+        let server = create_socket_server(methods, options);
+        let connection = Connection {
+            fd: None,
+            connected_at_ms: 0.0,
+        };
+        let line = json!({"id":1,"method":method}).to_string();
+        let signal = Rc::clone(&rig.signal);
+        let reply = server.inner.handle(&line, connection, signal).await;
+        (reply, rig)
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_caller_that_changed_during_the_read_gets_nothing() {
+        for (method, during) in METHODS
+            .into_iter()
+            .flat_map(|method| [(method, During::Read), (method, During::FinalScan)])
+        {
+            for succeeds in [true, false] {
+                for (change, code) in [
+                    (Change::Session, "forbidden"),
+                    (Change::Unknown, "forbidden"),
+                    (Change::Failed, "forbidden"),
+                    (Change::Pending, "unavailable"),
+                    (Change::Late, "unavailable"),
+                    (Change::Stopping, "error"),
+                    (Change::Cancelled, "error"),
+                ] {
+                    let at = format!("{method} {during:?} {succeeds} {change:?}");
+                    let (reply, rig) = answer(method, succeeds, during, change).await;
+                    assert_eq!(reply["id"], 1, "{at}");
+                    assert_eq!(reply["ok"], false, "{at}");
+                    assert_eq!(reply["code"], code, "{at}: {reply}");
+                    assert!(!reply.to_string().contains(PRIVATE), "{at}: {reply}");
+                    assert!(!rig.log.borrow().concat().contains(PRIVATE), "{at}");
+                    assert_eq!(rig.prepares.get(), 2, "{at}");
+                }
+            }
+        }
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn the_same_owner_gets_either_outcome_after_one_fresh_check() {
+        for (method, succeeds) in METHODS
+            .into_iter()
+            .flat_map(|method| [(method, true), (method, false)])
+        {
+            let (reply, rig) = answer(method, succeeds, During::Read, Change::Nothing).await;
+            assert_eq!(reply["ok"], succeeds);
+            assert!(reply.to_string().contains(PRIVATE));
+            assert_eq!((rig.prepares.get(), rig.classified.get()), (2, 2));
+        }
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn other_methods_keep_their_single_check() {
+        for change in [
+            Change::Session,
+            Change::Late,
+            Change::Pending,
+            Change::Cancelled,
+        ] {
+            for method in ["desktop-attention", "desktop-review"] {
+                let (reply, rig) = answer(method, true, During::Read, change).await;
+                assert_eq!(reply["ok"], true, "{method} {change:?}");
+                assert_eq!((rig.prepares.get(), rig.classified.get()), (1, 1));
+            }
+        }
+    }
+
+    /// A process table whose scan takes 60 ms.
+    struct Scans;
+
+    impl ProcessTable for Scans {
+        fn process_info(&self, pid: i32) -> Option<ProcessInfo> {
+            crate::peer::native::process_info(pid)
+        }
+
+        fn list_pids(&self) -> Result<Vec<i32>, NativeError> {
+            panic!("the worker owns the scan")
+        }
+
+        fn snapshot_reader(&self) -> Option<SnapshotReader> {
+            Some(|| {
+                std::thread::sleep(Duration::from_millis(60));
+                Ok(Default::default())
+            })
+        }
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_scan_started_just_before_classification_makes_it_retryable() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                for (method, restart) in METHODS
+                    .into_iter()
+                    .flat_map(|method| [(method, false), (method, true)])
+                {
+                    let table: Rc<dyn ProcessTable> = Rc::new(Scans);
+                    let scanner = ProcessScanner::with_interval(Rc::clone(&table), 600_000);
+                    let pid = std::process::id() as i32;
+                    let _pane = scanner.add(Rc::new(Tracker::new(table, pid)));
+                    let reader = Rc::clone(&scanner);
+                    let mut options = SocketServerOptions::new(
+                        Rc::new(move |_| {
+                            reader
+                                .caller_snapshot(pid)
+                                .map(|_| Caller::Owner)
+                                .map_err(|error| error.to_string())
+                        }),
+                        Rc::new(|_| panic!("storage")),
+                    );
+                    let join = scan_preparer(Rc::clone(&scanner), None, Duration::from_secs(5));
+                    let calls = Rc::new(Cell::new(0));
+                    options.prepare_caller = Some(Rc::new(move || {
+                        let (join, scanner) = (join(), Rc::clone(&scanner));
+                        calls.set(calls.get() + 1);
+                        let restart = restart && calls.get() == 2;
+                        Box::pin(async move {
+                            let joined = join.await;
+                            if restart {
+                                tokio::task::spawn_local(
+                                    async move { scanner.refresh(None).await },
+                                );
+                                tokio::task::yield_now().await;
+                            }
+                            joined
+                        })
+                    }));
+                    let server = create_socket_server(
+                        Methods::from([(
+                            method.into(),
+                            Method {
+                                access: Access::OwnerTerminal,
+                                handler: Rc::new(|_, _| {
+                                    Box::pin(async { Ok(json!({"rows":[PRIVATE]})) })
+                                }),
+                            },
+                        )]),
+                        options,
+                    );
+                    let connection = Connection {
+                        fd: None,
+                        connected_at_ms: 0.0,
+                    };
+                    let line = json!({"method":method}).to_string();
+                    let reply = server
+                        .inner
+                        .handle(&line, connection, Rc::new(AbortSignal::default()))
+                        .await;
+                    assert_eq!(reply["ok"], !restart, "{reply}");
+                    if restart {
+                        assert_eq!(reply["code"], "unavailable");
+                        assert!(!reply.to_string().contains(PRIVATE));
+                    }
+                }
+            })
+            .await;
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_closed_write_half_is_refused_for_these_methods_only() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let methods: Methods = METHODS
+                    .into_iter()
+                    .chain(["desktop-attention"])
+                    .map(|name| {
+                        let handler: Handler = Rc::new(|_, _| {
+                            Box::pin(async {
+                                tokio::time::sleep(Duration::from_millis(40)).await;
+                                Ok(json!({"rows":[PRIVATE]}))
+                            })
+                        });
+                        (
+                            name.to_string(),
+                            Method {
+                                access: Access::OwnerTerminal,
+                                handler,
+                            },
+                        )
+                    })
+                    .collect();
+                let options = SocketServerOptions::new(
+                    Rc::new(|_| Ok(Caller::Owner)),
+                    Rc::new(|error| panic!("{error}")),
+                );
+                let server = create_socket_server(methods, options);
+                let dir = tempfile::tempdir().unwrap();
+                let path = dir.path().join("socket");
+                server.listen(&path).unwrap();
+                for (method, half, ok) in [
+                    (desktop_access::METHOD, true, false),
+                    (desktop_access::METHOD, false, true),
+                    (desktop_blockages::METHOD, true, false),
+                    (desktop_blockages::METHOD, false, true),
+                    ("desktop-attention", true, true),
+                ] {
+                    let mut client = UnixStream::connect(&path).await.unwrap();
+                    let line = format!("{}\n", json!({"method":method}));
+                    client.write_all(line.as_bytes()).await.unwrap();
+                    if half {
+                        client.shutdown().await.unwrap();
+                    }
+                    let mut seen = Vec::new();
+                    while !seen.contains(&b'\n') {
+                        assert_ne!(client.read_buf(&mut seen).await.unwrap(), 0);
+                    }
+                    let reply: Value = serde_json::from_slice(&seen).unwrap();
+                    assert_eq!(reply["ok"], ok, "{method} {half}: {reply}");
+                    assert_eq!(reply.to_string().contains(PRIVATE), ok);
+                }
+                server.stop().await;
+            })
+            .await;
     }
 }

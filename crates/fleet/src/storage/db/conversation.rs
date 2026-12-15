@@ -9,6 +9,14 @@ pub struct ReadPoint {
     pub witness: Option<String>,
 }
 
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct ProfileIdentity {
+    pub id: String,
+    pub provider: String,
+    pub model: String,
+    pub fingerprint: String,
+}
+
 #[derive(Serialize)]
 pub struct Turn {
     pub seq: i64,
@@ -21,9 +29,26 @@ pub struct Turn {
     pub state: String,
     pub reply: Option<String>,
     pub finished: Option<i64>,
+    #[serde(rename = "profileIdentity")]
+    pub profile_identity: Option<ProfileIdentity>,
+    #[serde(skip)]
+    pub(crate) profile_epoch: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub steps: Option<Value>,
 }
 
 fn turn(row: &Row<'_>) -> rusqlite::Result<Turn> {
+    let steps_raw: Option<String> = row.get("steps")?;
+    let steps = steps_raw.and_then(|s| serde_json::from_str::<Value>(&s).ok());
+    let profile_identity = match row.get("profile_id")? {
+        Some(id) => Some(ProfileIdentity {
+            id,
+            provider: row.get("profile_provider")?,
+            model: row.get("profile_model")?,
+            fingerprint: row.get("profile_fingerprint")?,
+        }),
+        None => None,
+    };
     Ok(Turn {
         seq: row.get("seq")?,
         operation: row.get("operation")?,
@@ -35,7 +60,20 @@ fn turn(row: &Row<'_>) -> rusqlite::Result<Turn> {
         state: row.get("state")?,
         reply: row.get("reply")?,
         finished: row.get("finished")?,
+        profile_identity,
+        profile_epoch: row.get("profile_epoch")?,
+        steps,
     })
+}
+
+pub(crate) struct NewTurn<'a> {
+    pub operation: &'a str,
+    pub conversation: &'a str,
+    pub previous: i64,
+    pub message: &'a str,
+    pub recipient: &'a str,
+    pub at: i64,
+    pub profile: Option<(&'a str, &'a ProfileIdentity)>,
 }
 
 impl Storage {
@@ -133,20 +171,63 @@ impl Storage {
         })
     }
 
-    pub(crate) fn start_turn(
+    pub(crate) fn start_turn(&self, turn: NewTurn<'_>) -> Result<(), StorageError> {
+        let profile = turn.profile.map(|(_, identity)| identity);
+        self.with("start desktop turn", |c| {
+            execute(
+                c,
+                "INSERT INTO desktop_turns(
+                     operation,conversation,previous,message,recipient,sent,state,
+                     profile_id,profile_provider,profile_model,profile_fingerprint,profile_epoch
+                 ) VALUES (?,?,?,?,?,?,'pending',?,?,?,?,?)",
+                params![
+                    turn.operation,
+                    turn.conversation,
+                    turn.previous,
+                    turn.message,
+                    turn.recipient,
+                    turn.at,
+                    profile.map(|p| &p.id),
+                    profile.map(|p| &p.provider),
+                    profile.map(|p| &p.model),
+                    profile.map(|p| &p.fingerprint),
+                    turn.profile.map(|(epoch, _)| epoch),
+                ],
+            )?;
+            Ok(())
+        })
+    }
+
+    pub(crate) fn desktop_operation_session(
         &self,
         op: &str,
-        id: &str,
-        previous: i64,
-        message: &str,
-        recipient: &str,
-        at: i64,
-    ) -> Result<(), StorageError> {
-        self.with("start desktop turn",|c|{
+    ) -> Result<Option<(String, Option<String>)>, StorageError> {
+        self.with("read desktop operation session", |c| {
+            query_one(
+                c,
+                "SELECT state, session FROM desktop_turns WHERE operation=?",
+                [op],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+        })
+    }
+
+    pub(crate) fn bind_turn_session(&self, op: &str, session: &str) -> Result<(), StorageError> {
+        self.with("bind desktop turn session", |c| {
             execute(c,
-                "INSERT INTO desktop_turns(operation,conversation,previous,message,recipient,sent,state)
-                 VALUES (?,?,?,?,?,?,'pending')",
-                params![op,id,previous,message,recipient,at],
+                "UPDATE desktop_turns SET session=? WHERE operation=? AND state='pending' AND session IS NULL",
+                params![session, op],
+            )?;
+            Ok(())
+        })
+    }
+
+    pub(crate) fn save_turn_steps(&self, op: &str, steps_json: &str) -> Result<(), StorageError> {
+        self.with("save desktop turn steps", |c| {
+            execute(
+                c,
+                "UPDATE desktop_turns SET steps=? WHERE operation=?",
+                params![steps_json, op],
             )?;
             Ok(())
         })
@@ -230,25 +311,111 @@ impl Storage {
         })
     }
 
+    /// Records a confirmed autonomous business transition in `journal`,
+    /// deduplicated by `(entity_kind, entity_id, transition)` so retries or
+    /// diagnostic-only Q&A never inflate the autonomous return count.
+    pub fn record_autonomous(
+        &self,
+        entity_kind: &str,
+        entity_id: &str,
+        transition: &str,
+        thread: Option<&str>,
+        text: &str,
+    ) -> Result<(), StorageError> {
+        let subject = format!("{entity_kind}:{entity_id}:{transition}");
+        let at = crate::time::iso_string(now_ms());
+        self.with("record autonomous resolution", |c| {
+            let exists: Option<i64> = query_one(
+                c,
+                "SELECT seq FROM journal WHERE kind='autonomous' AND subject=? ORDER BY seq DESC LIMIT 1",
+                [&subject],
+                |r| r.get(0),
+            )?;
+            if exists.is_some() {
+                return Ok(());
+            }
+            execute(c,
+                "INSERT INTO journal(at,kind,thread,subject,text) VALUES (?1,'autonomous',?2,?3,?4)",
+                params![at, thread, subject, text],
+            )?;
+            Ok(())
+        })
+    }
+
     // Scan the full interval, not just the visible journal page.
-    pub(crate) fn changes_since(
+    pub(crate) fn changes_since(&self, start: i64, end: i64) -> Result<ReturnCounts, StorageError> {
+        self.with("count journal changes", |c| {
+            Ok(c.prepare_cached(&format!(
+                "SELECT count(*), count(*) FILTER(WHERE kind='question'),
+                 count(*) FILTER(WHERE {RETURN_UPDATE}),
+                 count(*) FILTER(WHERE kind='autonomous'),
+                 count(*) FILTER(WHERE {RETURN_RELAUNCH})
+                 FROM journal WHERE seq>? AND seq<=?"
+            ))?
+            .query_row(params![start, end], |r| {
+                Ok(ReturnCounts {
+                    total: r.get(0)?,
+                    questions: r.get(1)?,
+                    updates: r.get(2)?,
+                    autonomous: r.get(3)?,
+                    relaunches: r.get(4)?,
+                })
+            })?)
+        })
+    }
+
+    /// The oldest `limit` rows the return recap counts in `(start, end]`, ascending.
+    pub(crate) fn return_facts(
         &self,
         start: i64,
         end: i64,
-    ) -> Result<(i64, i64, i64), StorageError> {
-        self.with("count journal changes", |c| {
-            Ok(c.prepare_cached(
-                "SELECT count(*), count(*) FILTER(WHERE kind='question'),
-             count(*) FILTER(WHERE kind='event' OR (kind='wake' AND
-                 text NOT GLOB 'dropped *' AND text NOT GLOB 'rotated*' AND
-                 text NOT GLOB 'resumed*' AND
-                 text NOT GLOB 'handover*'))
-             FROM journal WHERE seq>? AND seq<=?",
-            )?
-            .query_row(params![start, end], |r| {
-                Ok((r.get(0)?, r.get(1)?, r.get(2)?))
-            })?)
+        limit: i64,
+    ) -> Result<Vec<JournalEvent>, StorageError> {
+        self.with("read return facts", |c| {
+            query_all(
+                c,
+                &format!(
+                    "SELECT j.seq,j.at,j.kind,j.thread,j.subject,j.text,t.slug,t.project
+                     FROM (SELECT * FROM journal WHERE seq>?1 AND seq<=?2
+                           AND (kind IN ('question','autonomous') OR {RETURN_UPDATE})
+                           ORDER BY seq LIMIT ?3) j
+                     LEFT JOIN threads t ON t.id=j.thread ORDER BY j.seq"
+                ),
+                params![start, end, limit],
+                journal::event_row,
+            )
         })
+    }
+}
+
+/// Mission news the recap counts. Rotation, resumption and relaunch wakes are bookkeeping.
+const RETURN_UPDATE: &str = "(kind='event' OR (kind='wake' AND
+    text NOT GLOB 'dropped *' AND text NOT GLOB 'rotated*' AND
+    text NOT GLOB 'resumed*' AND text NOT GLOB 'handover*'))";
+
+/// An accepted relaunch, matched on the thread column so ids may hold colons.
+/// It must agree with `relaunch` in `daemon::conversation::resumption`.
+const RETURN_RELAUNCH: &str = "(kind='autonomous' AND thread IS NOT NULL
+    AND substr(subject,1,length(thread)+8)='thread:'||thread||':'
+    AND (substr(subject,length(thread)+9)='handover'
+         OR substr(subject,length(thread)+9) GLOB 'handover:wake:?*'
+         OR substr(subject,length(thread)+9) GLOB 'handover:deferred:?*'
+         OR substr(subject,length(thread)+9) GLOB 'watchdog-recovery:?*'))";
+
+/// Journal totals over one interval of the return recap.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct ReturnCounts {
+    pub total: i64,
+    pub questions: i64,
+    pub updates: i64,
+    pub autonomous: i64,
+    pub relaunches: i64,
+}
+
+impl ReturnCounts {
+    /// Rows the recap shows as facts.
+    pub(crate) fn eligible(&self) -> i64 {
+        self.questions + self.updates + self.autonomous
     }
 }
 

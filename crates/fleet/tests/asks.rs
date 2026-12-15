@@ -41,6 +41,7 @@ use std::time::{Duration, Instant};
 
 fn agent(name: &str, can_ask: &[&str], project: Option<&str>) -> AgentSpec {
     AgentSpec {
+        harness_profile: None,
         pane_profile: None,
         specialist: None,
         slack: false,
@@ -91,6 +92,7 @@ fn spec() -> FleetSpec {
             agent("alpha", &["beta", "gamma"], Some("p1")),
             agent("beta", &["alpha", "gamma"], Some("p1")),
             AgentSpec {
+                harness_profile: None,
                 pane_profile: None,
                 specialist: Some(fleet::config::schema::Specialist {
                     repos: vec!["acme/server".into()],

@@ -393,4 +393,23 @@ impl Storage {
             Ok(())
         })
     }
+
+    /// Atomically sets the daemon paused flag and revokes any pending desktop turns
+    /// so a rapid pause -> resume can never re-authorize an interrupted Desktop Chief process.
+    pub(crate) fn pause_and_revoke_turns(&self) -> Result<(), StorageError> {
+        self.with("pause and revoke desktop operations", |conn| {
+            transaction(conn, false, || {
+                execute(
+                    conn,
+                    "UPDATE fleet_state SET paused = 1, changed_at = ? WHERE id = 1",
+                    params![now()],
+                )?;
+                conn.execute(
+                    "UPDATE desktop_turns SET state='interrupted',finished=? WHERE state='pending'",
+                    [now_ms()],
+                )?;
+                Ok(())
+            })
+        })
+    }
 }

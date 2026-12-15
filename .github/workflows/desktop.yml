@@ -47,13 +47,21 @@ jobs:
           components: clippy, rustfmt
       - if: runner.os == 'Linux'
         run: |
-          sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev
+          # All native dependencies come from Ubuntu. Avoid unrelated vendor feeds on the runner.
+          ubuntu=/etc/apt/sources.list.d/ubuntu.sources
+          if [[ ! -s "$ubuntu" ]]; then ubuntu=/etc/apt/sources.list; fi
+          test -s "$ubuntu"
+          sources=(-o "Dir::Etc::sourcelist=$ubuntu" -o Dir::Etc::sourceparts=-)
+          sudo apt-get "${sources[@]}" update
+          sudo apt-get "${sources[@]}" install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev
       - run: npm ci --no-fund --no-audit
       - run: npm run check
       - run: npx playwright install --only-shell chromium
       - run: npm run test:components
       - run: npm run test:flows
+      - name: Check wide layouts in the system WKWebView
+        if: runner.os == 'macOS'
+        run: swift tests/layout.swift
       - name: Check and build the native shell
         working-directory: app/desktop/src-tauri
         run: |

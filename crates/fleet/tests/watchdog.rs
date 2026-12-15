@@ -196,7 +196,7 @@ fn launchd_definition_is_optional_escaped_and_restart_uses_only_fixed_arguments(
 }
 
 #[test]
-fn fake_model_and_isolated_daemon_escalate_once_without_observer_writing_fleet_state() {
+fn fake_model_and_isolated_daemon_queue_once_for_the_chief_without_observer_writing_fleet_state() {
     run(async {
         let root = common::temp_dir();
         let fake = platform::install_fake_harness(root.path());
@@ -268,17 +268,23 @@ fn fake_model_and_isolated_daemon_escalate_once_without_observer_writing_fleet_s
         let result = sweep(&config, &setup.data_dir(), &daemon.socket_path, &state)
             .await
             .expect("sweep");
-        assert!(!result.is_empty(), "{result:?}");
-        assert_eq!(
-            db.escalated_questions().expect("escalated").len(),
-            1,
-            "{result:?}"
-        );
+        assert_eq!(result.len(), 1, "{result:?}");
+        assert_eq!(result[0]["thread"], "t1");
+        let report = &result[0]["result"]["Ok"];
+        assert_eq!(report["status"], "queued", "{result:?}");
+        let question = report["question"].as_str().expect("queued question");
+        let check_queue = || {
+            let pending = db.decider_questions(10).expect("Chief queue");
+            assert_eq!(pending.len(), 1);
+            assert_eq!(pending[0].id, question);
+            assert!(db.escalated_questions().expect("owner queue").is_empty());
+        };
+        check_queue();
         let again = sweep(&config, &setup.data_dir(), &daemon.socket_path, &state)
             .await
             .expect("second");
         assert!(again.is_empty());
-        assert_eq!(db.escalated_questions().expect("dedup").len(), 1);
+        check_queue();
         let mut stale = snapshot["result"].clone();
         stale["session"] = json!("old session");
         stale["fingerprint"] = json!("stale");
@@ -382,6 +388,70 @@ fn guarded_recovery_relaunches_a_failed_thread_once_and_the_persisted_breaker_es
             env.storage.escalated_questions().expect("questions").len(),
             1
         );
+    });
+}
+
+#[test]
+fn watchdog_with_interlocutor_queues_non_escalated_question_and_does_not_block_handover() {
+    run(async {
+        let (env, panes) = scripted::scripted(vec![support::project_with(|_| {})], true, |_| {});
+        let dir = common::temp_dir();
+        env.storage
+            .record_thread(&NewThread {
+                id: "t1".into(),
+                project: "p1".into(),
+                slug: "recover".into(),
+                repo: None,
+                dir: dir.path().to_string_lossy().into_owned(),
+                task: "Task".into(),
+                created_by: "owner".into(),
+                kind: None,
+                parent: None,
+                model: None,
+                effort: None,
+                harness: None,
+                profile: None,
+                done_when: None,
+            })
+            .expect("thread");
+        env.storage.prepare_thread("t1", None).expect("prepared");
+        env.storage
+            .set_thread_state("t1", ThreadState::Failed, &ThreadFields::default())
+            .expect("failed");
+        let homes = fleet::harness::transcripts::Homes {
+            claude: dir.path().to_string_lossy().into_owned(),
+            codex: dir.path().to_string_lossy().into_owned(),
+            pi: dir.path().to_string_lossy().into_owned(),
+        };
+        let handle = scripted::Handle(std::rc::Rc::clone(&panes));
+        let config = WatchdogConfig {
+            recover: false,
+            ..policy()
+        };
+        let snapshot = fleet::daemon::watchdog::snapshot(&env.storage, &handle, &homes, "t1")
+            .await
+            .expect("snapshot");
+        let queued = fleet::daemon::watchdog::report_for_daemon(
+            &env.storage,
+            &handle,
+            &homes,
+            &env.threads,
+            &config,
+            &Caller::Owner,
+            Some(&json!({
+                "snapshot": snapshot,
+                "observations": observations(&snapshot),
+                "judgment": { "verdict": "stalled", "reason": "stuck waiting on test" }
+            })),
+            true,
+        )
+        .await
+        .expect("report_for_daemon");
+        assert_eq!(queued["status"], "queued", "{queued}");
+        assert!(env.storage.escalated_questions().unwrap().is_empty());
+        assert_eq!(env.storage.decider_questions(10).unwrap().len(), 1);
+        // Diagnostic watchdog question must NOT count as a blocking business thread question.
+        assert!(env.storage.open_thread_question("t1").unwrap().is_none());
     });
 }
 

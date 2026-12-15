@@ -4,12 +4,13 @@ import { cn } from '#lib/utils';
 
 const styles = cva(
   // Labels wrap between words, never inside one.
-  'inline-flex max-w-full cursor-pointer items-center justify-center rounded-md border border-transparent text-center text-[0.8125rem]/5 font-medium wrap-normal text-balance disabled:cursor-default disabled:opacity-50 aria-disabled:cursor-default aria-disabled:opacity-50',
+  'inline-flex max-w-full cursor-pointer items-center justify-center rounded-lg border border-transparent text-center text-[0.8125rem]/5 font-medium wrap-normal text-balance disabled:cursor-default disabled:opacity-50 aria-disabled:cursor-default aria-disabled:opacity-50',
   {
     variants: {
       variant: {
         default: 'bg-primary text-primary-foreground hover:bg-primary/85',
         outline: 'border-input bg-background text-foreground hover:bg-accent',
+        soft: 'bg-secondary text-foreground hover:bg-surface-strong',
         ghost: 'bg-transparent text-muted-foreground hover:bg-accent hover:text-foreground',
         link: 'bg-transparent text-muted-foreground underline underline-offset-3 hover:bg-transparent hover:text-foreground',
         destructive: 'bg-destructive text-destructive-foreground hover:bg-destructive/85',

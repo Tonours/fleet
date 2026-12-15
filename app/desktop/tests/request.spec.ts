@@ -225,10 +225,18 @@ test('T18 · links of the result are copied, never printed', { tag: '@flow' }, a
 });
 
 test('a follow-up outside the dialog still names its PR', { tag: '@flow' }, async ({ page }) => {
-  const { chat } = await open(page, undefined, true, true);
+  let tick = 0;
+  const { chat, refresh } = await open(
+    page,
+    (b) => {
+      b.at = new Date(Date.parse(b.at) + 1000 * ++tick).toISOString();
+    },
+    true,
+    true,
+  );
   chat.proofs.request('delivered');
   chat.proofs.follow('inspect');
-  await page.keyboard.press('2');
+  await refresh();
   await page.getByText('Ce que je suis pour toi').click();
   const watch = page.locator('[data-part=followup]');
   await expect(watch).toContainText('atelier/portail #42');
@@ -298,3 +306,94 @@ for (const colorScheme of ['light', 'dark'] as const)
       expect(await faint(page, 'texts')).toEqual([expect.stringContaining('1234567890.123456')]);
     },
   );
+
+test('G8 · a reassigned Slack route invalidates the prepared audience', { tag: '@flow' }, async ({ page }) => {
+  const { chat, panel, send } = await invitation(page);
+  const calls = journal(chat);
+  const original = chat.handle;
+  let id = 'UOTHER';
+  chat.handle = q => q.review?.action === 'detail'
+    ? { version: 1, state: 'ok', routes: [{ key: 'dm:lea', id }], history: [] } as ReturnType<typeof original>
+    : original(q);
+  await expect(send).toBeEnabled();
+  await panel.getByText('Actualiser la demande').click();
+  await expect(panel.getByText('Actualiser la demande')).toBeEnabled();
+  await expect(send).toHaveCount(0);
+  id = 'ULEA';
+  await panel.getByText('Actualiser la demande').click();
+  await expect(panel.getByText('Actualiser la demande')).toBeEnabled();
+  await expect(send).toHaveCount(0);
+  expect(calls.filter(q => q.review?.action === 'confirm')).toEqual([]);
+});
+
+test('G8 · a push closes the open Slack confirmation without sending', { tag: '@flow' }, async ({ page }) => {
+  await page.clock.install();
+  let head = '1eea25e893388db5b4cb999009c2860dbabca7f9';
+  const { chat } = await open(page, b => { b.prs!.groups![0].items[0].head = head; }, true, true);
+  const calls = journal(chat);
+  await page.keyboard.press('p');
+  await page.getByText('Affiner les droits').click();
+  await page.getByRole('button', { name: 'Voir le résultat' }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByText('Demander une review').click();
+  await dialog.getByLabel('Destinataire Slack').selectOption('dm:lea');
+  await dialog.getByText('Relire la demande').click();
+  await dialog.getByText('Confirmer l’envoi dans Slack').click();
+  await expect(question(page)).toBeVisible();
+  chat.proofs.push();
+  head = 'c'.repeat(40);
+  await page.clock.fastForward(5100);
+  await expect(question(page)).toHaveCount(0);
+  await expect(dialog.getByText('Confirmer l’envoi dans Slack')).toHaveCount(0);
+  expect(calls.filter(q => q.review?.action === 'confirm')).toEqual([]);
+});
+
+test('G8 · a disconnected preview cannot authorize Slack after recovery', { tag: '@flow' }, async ({ page }) => {
+  await page.clock.install();
+  const { chat, state, panel, send } = await invitation(page);
+  const calls = journal(chat);
+  await send.click();
+  await expect(question(page)).toBeVisible();
+  state.offline = true;
+  await page.clock.fastForward(5100);
+  await expect(question(page)).toHaveCount(0);
+  state.offline = false;
+  await page.clock.fastForward(10100);
+  await expect(page.getByRole('dialog').getByText(/Hors connexion/)).toHaveCount(0);
+  await expect(panel.getByLabel('Message de review')).toHaveValue('Peux-tu vérifier les droits ?');
+  await expect(send).toHaveCount(0);
+  expect(calls.filter(q => q.review?.action === 'confirm')).toEqual([]);
+});
+
+test('G8 · returning to a previous head cannot restore a Slack confirmation', { tag: '@flow' }, async ({ page }) => {
+  const { dialog, chat, send, panel } = await invitation(page);
+  const calls = journal(chat);
+  const original = chat.handle;
+  let changed = true;
+  chat.handle = q => {
+    const reply = original(q);
+    if (!changed || !q.proof || !reply || typeof reply !== 'object' || !('current' in reply)) return reply;
+    const view = structuredClone(reply) as unknown as import('../src/proofs').ResultView;
+    view.head = 'c'.repeat(40);
+    view.current.forEach(proof => { proof.head = view.head; });
+    return view as unknown as typeof reply;
+  };
+  await dialog.getByText('Recharger le résultat').click();
+  await expect(dialog.getByText('Révision cccccccc', { exact: true })).toBeVisible();
+  changed = false;
+  await dialog.getByText('Recharger le résultat').click();
+  await expect(dialog.getByText('Révision 1eea25e8', { exact: true })).toBeVisible();
+  await expect(send).toHaveCount(0);
+  await expect(panel.getByLabel('Message de review')).toHaveValue('Peux-tu vérifier les droits ?');
+  expect(calls.filter(q => q.review?.action === 'confirm')).toEqual([]);
+});
+
+test('G8 · inspecting a blocker from Slack preserves the draft without sending', { tag: '@flow' }, async ({ page }) => {
+  const { dialog, chat, panel } = await invitation(page);
+  const calls = journal(chat);
+  await dialog.locator('[data-part=tally]').getByRole('button', { name: /bloqué/ }).click();
+  await expect(dialog.getByRole('heading', { name: 'Navigation sur mobile' })).toBeFocused();
+  await dialog.getByText('Demander une review').click();
+  await expect(panel.getByLabel('Message de review')).toHaveValue('Peux-tu vérifier les droits ?');
+  expect(calls.filter(q => q.review && q.review.action !== 'detail')).toEqual([]);
+});

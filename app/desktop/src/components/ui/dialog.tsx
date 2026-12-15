@@ -1,5 +1,5 @@
 import { Dialog as Base } from '@base-ui/react/dialog';
-import type { ReactNode, RefObject } from 'react';
+import { useLayoutEffect, useState, type ReactNode, type RefObject } from 'react';
 import { cn } from '#lib/utils';
 import { useReturnFocus } from '../../modal';
 import { Button } from './button';
@@ -25,6 +25,7 @@ export function Dialog({
 }: {
   /** The accessible name. */
   label: string;
+  /** Pass null when the body includes its own close button, as in the search bar. */
   header: ReactNode;
   footer?: ReactNode;
   /** The label of the closing button. */
@@ -38,33 +39,66 @@ export function Dialog({
   children: ReactNode;
 }) {
   useReturnFocus();
+  const [popup, setPopup] = useState<HTMLDivElement | null>(null);
+  const [whole, setWhole] = useState(false);
+  const hasHeader = header != null;
+  const hasFooter = !!footer;
+  useLayoutEffect(() => {
+    if (!popup) return;
+    const content = popup.querySelector<HTMLElement>('[data-part=dialog-body]')!;
+    const controls = [...popup.children].filter((el) => el !== content);
+    // Wrapping and text zoom can change either bar without a window resize.
+    const measure = () => {
+      const bars = controls.reduce((sum, el) => sum + el.getBoundingClientRect().height, 0);
+      const minimum = parseFloat(getComputedStyle(content).minHeight);
+      setWhole(popup.clientHeight + 1 < bars + minimum);
+    };
+    const observer = new ResizeObserver(measure);
+    observer.observe(popup);
+    for (const el of controls) observer.observe(el);
+    measure();
+    return () => observer.disconnect();
+  }, [popup, hasHeader, hasFooter]);
   return (
     <Base.Root open onOpenChange={(open) => !open && close()} disablePointerDismissal>
       <Base.Portal>
-        <Base.Backdrop className="fixed inset-0 z-40 bg-black/35" />
+        <Base.Backdrop className="fixed inset-0 z-40 bg-black/35 backdrop-blur-[2px]" />
         <Base.Popup
+          ref={setPopup}
           aria-label={label}
           initialFocus={focus}
           finalFocus={false}
           className={cn(
             // Its parts follow its width in rem. A media query would ignore the size of the text.
-            '@container fixed inset-0 z-40 m-auto flex h-fit max-h-[min(94vh,48rem)] w-[min(94vw,30rem)] flex-col overflow-y-auto rounded-lg border border-border bg-popover wrap-anywhere shadow-overlay text-popover-foreground',
+            '@container fixed inset-0 z-40 m-auto flex h-fit max-h-[min(94vh,48rem)] w-[min(94vw,30rem)] flex-col rounded-2xl border border-border bg-background wrap-anywhere shadow-overlay text-foreground',
+            whole ? 'overflow-y-auto overscroll-contain' : 'overflow-hidden',
             className,
           )}
         >
+          {header != null && (
+            <div className={cn('flex shrink-0 flex-wrap items-start justify-between gap-x-3 py-2.5', inset)}>
+              <div className="min-w-0 flex-[1_1_9rem] py-1.5">{header}</div>
+              <Base.Close render={<Button variant="ghost" className="ml-auto shrink-0" />}>{dismiss}</Base.Close>
+            </div>
+          )}
           <div
-            className={cn('flex flex-wrap items-start justify-between gap-x-3 border-b border-border py-2.5', inset)}
+            data-part="dialog-body"
+            ref={body}
+            className={cn(
+              'min-h-16 pb-4',
+              // A 0% basis inside h-fit collapses the body to min-h-16 in macOS WebKit.
+              whole ? 'flex-none' : 'flex-auto overflow-y-auto overscroll-contain',
+              // A header inside the scroller stays still as its results change.
+              header == null ? 'rounded-t-2xl [scrollbar-gutter:stable]' : 'pt-4',
+              inset,
+            )}
           >
-            <div className="min-w-0 flex-[1_1_9rem] py-1.5">{header}</div>
-            <Base.Close render={<Button variant="ghost" className="ml-auto shrink-0" />}>{dismiss}</Base.Close>
-          </div>
-          <div ref={body} className={cn('min-h-16 flex-1 overflow-y-auto py-4 [scrollbar-width:thin]', inset)}>
             {children}
           </div>
           {footer && (
             <div
               className={cn(
-                'flex flex-wrap items-center justify-end gap-2 border-t border-border bg-surface-subtle py-3',
+                'flex shrink-0 flex-wrap items-center justify-end gap-2 rounded-b-2xl bg-surface-subtle py-3',
                 inset,
               )}
             >

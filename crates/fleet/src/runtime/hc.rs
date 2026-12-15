@@ -394,6 +394,9 @@ impl Hc {
                     pane_id: terminal.address().to_string(),
                     shell_pid: terminal.pid(),
                     status: (terminal.live() && terminal.running()).then(|| terminal.status()),
+                    workspace: terminal.label(WORKSPACE_LABEL).map(str::to_string),
+                    created_ms: terminal.created_ms(),
+                    status_ms: terminal.status_changed_ms(),
                 })
             })
             .collect()

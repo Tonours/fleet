@@ -313,6 +313,11 @@ fn load_agent(
         name: entry.name.clone(),
         role: entry.body.clone(),
         harness: with_allow(parsed.harness, &parsed.allow),
+        harness_profile: entry
+            .frontmatter
+            .get("harness")
+            .and_then(Value::as_str)
+            .map(str::to_owned),
         pane_profile: parsed.pane_profile,
         project: parsed.project,
         triggers: parsed.triggers,

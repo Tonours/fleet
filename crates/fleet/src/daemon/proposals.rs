@@ -9,7 +9,7 @@
 use super::asks::{
     Params, bytes_between, optional_text, record, session_agent_of, text, to_json, with_created,
 };
-use super::exchange::{Actor, actor, actor_label};
+use super::exchange::{Actor, INTERLOCUTOR_LABEL, actor, actor_label};
 use super::shows::{check_shows, proposal_shows};
 use super::socket::{CallError, CallResult};
 use crate::board::render::clean;
@@ -671,7 +671,17 @@ impl Proposals {
         let id = text(&input, "id")?;
         let from = decided_by(&self.storage, caller, &input, "approve", "cli")?;
         self.decides_reserved(caller, &id, "approve")?;
-        self.approve_as(&id, &from, optional_text(&input, "shows")?)
+        let record = self.approve_as(&id, &from, optional_text(&input, "shows")?)?;
+        if from == INTERLOCUTOR_LABEL {
+            let _ = self.storage.record_autonomous(
+                "proposal",
+                &record.id,
+                "approved",
+                None,
+                &format!("Proposition {} approuvée par le Chief", record.id),
+            );
+        }
+        Ok(record)
     }
 
     fn approve_as(
@@ -735,7 +745,17 @@ impl Proposals {
                 "note must be 1 to {MAX_NOTE} characters"
             )));
         }
-        self.reject_as(&id, &from, &reason, note)
+        let record = self.reject_as(&id, &from, &reason, note)?;
+        if from == INTERLOCUTOR_LABEL {
+            let _ = self.storage.record_autonomous(
+                "proposal",
+                &record.id,
+                "rejected",
+                None,
+                &format!("Proposition {} rejetée par le Chief", record.id),
+            );
+        }
+        Ok(record)
     }
 
     /// A shared memory line is decided by the decider (the chief) or the owner,
@@ -832,7 +852,17 @@ impl Proposals {
         let done = self
             .storage
             .settle_proposal(&id, status, &self.iso_now(), &via)?;
-        self.decided(&id, done)
+        let record = self.decided(&id, done)?;
+        if via == INTERLOCUTOR_LABEL {
+            let _ = self.storage.record_autonomous(
+                "proposal",
+                &record.id,
+                "settled",
+                None,
+                &format!("Proposition {} réglée ({outcome}) par le Chief", record.id),
+            );
+        }
+        Ok(record)
     }
 }
 

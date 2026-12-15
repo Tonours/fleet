@@ -40,7 +40,7 @@ const phases: Record<string, string> = {
   starting: 'Préparation de la reprise du travail.',
   working: 'Traitement des retours et reprise des vérifications.',
   paused: 'Actions suspendues. Vérifie la mission et le périmètre autorisé.',
-  decision: 'Une décision produit reste ouverte. Consulte le Fil ou la demande de review.',
+  decision: 'Une décision produit reste ouverte. Consulte Fleet ou la demande de review.',
   changed: 'Nouvelle lecture nécessaire avant de poursuivre.',
   mergeability: 'GitHub n’a pas encore confirmé l’absence de conflit.',
   conflicting: 'Un conflit de fusion reste à résoudre sur la PR.',
@@ -57,6 +57,11 @@ const phases: Record<string, string> = {
   closed: 'PR fermée. Suivi arrêté.',
   merged: 'PR fusionnée. Suivi arrêté.',
 };
+/** A follow-up needs inspection, or this window does not know its phase. */
+export const doubtful = ({ phase }: ReviewWatch) =>
+  ['stalled', 'unavailable', 'unknown', 'inspect', 'destination', 'decision', 'conflict'].includes(phase) ||
+  !Object.hasOwn(phases, phase);
+
 const actions: Record<string, string> = {
   retired: 'Question retirée par le propriétaire',
   inspected: 'Retour traité manuellement',
@@ -111,9 +116,10 @@ export function Followup({
       {w.identifier && <p>Mission {w.identifier}</p>}
       <StatusLabel
         as="p"
-        tone={['stalled', 'unavailable', 'unknown'].includes(w.phase) ? 'warning' : undefined}
+        tone={doubtful(w) ? 'warning' : undefined}
+        className="text-sm/5"
       >
-        {phases[w.phase] ?? 'État du suivi à vérifier.'}
+        {Object.hasOwn(phases, w.phase) ? phases[w.phase] : 'État du suivi à vérifier.'}
       </StatusLabel>
       {w.detail && !link && <p>{w.detail}</p>}
       {link && !inspected && <CopyButton value={link} label="Copier le lien du retour" />}
@@ -128,7 +134,7 @@ export function Followup({
         <p>Révision {w.head}</p>
         {w.phase === 'decision' && (
           <p>
-            Si le Fil ne permet pas de répondre, vérifie la question avec{' '}
+            Si Fleet ne permet pas de répondre, vérifie la question avec{' '}
             <code>fleet context --question</code>.
           </p>
         )}

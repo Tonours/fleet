@@ -1,14 +1,15 @@
 import { usePoll } from './pollClock';
+import { decisionTitle, missionDisplay, missionTitle, QuestionHeading, statusText, watchdog } from './Titles';
 import { MissionDesk } from './MissionDesk';
 import { activeMissions, kinds } from './activity';
-import { Fragment, useMemo, useEffectEvent, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { Fragment, useMemo, useEffectEvent, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { flushSync } from 'react-dom';
 import { invoke } from '@tauri-apps/api/core';
 import { Disclosure } from '#components/disclosure';
 import { StatusLabel } from '#components/status-label';
 import { Button } from '#components/ui/button';
 import { compareQuestions, dateLabel, dayLabel, failureOf, failures, type Question } from './board';
-import { Decision, decisionTitle, type DeskReturn } from './Decision';
+import { Decision, type DeskReturn } from './Decision';
 import type { Draft } from './decisions';
 import { DecisionDesk } from './DecisionDesk';
 import { sentence } from './Work';
@@ -33,6 +34,7 @@ type Choice = {
   writeAgent?: import('./AgentDialogue').WriteAgent;
   committed: string[];
   summary?: ReactNode;
+  archive?: ReactNode;
   editor?: {
     returned?: DeskReturn;
     cleaned: number;
@@ -53,6 +55,7 @@ function Priority({
   decide,
   picked,
   summary,
+  below,
   editor,
   writeAgent,
   committed,
@@ -63,6 +66,7 @@ function Priority({
   disabled: boolean;
   discuss: Discuss;
   decide: Decide;
+  below: ReactNode;
 } & Choice) {
   const { at } = usePoll();
   // A clock tick can wrap a counter without rendering the parent Feed.
@@ -88,7 +92,7 @@ function Priority({
   const remaining = [
     ...missions.flatMap(({ mission, active }) => active.flatMap((agent) =>
       (agent.work?.dependencies ?? []).filter((dep) => dep.kind === 'owner' && !items.some((q) => memberIds(q).includes(dep.target)))
-        .map((dep) => mission.name + ' · ' + (agent.pane?.agent || agent.slug) + ' · ' + dep.reason),
+        .map((dep) => missionTitle(mission.name) + ' · ' + (agent.pane?.agent || missionTitle(agent.slug)) + ' · ' + dep.reason),
     )),
     ...unknown.items.map((item) => 'Résultat à vérifier · ' + item.summary),
     ...proposals.items.map((item) => item.agent + ' · ' + item.summary),
@@ -100,17 +104,62 @@ function Priority({
   const attention = remaining.length > 0 || board.desktop.hidden > 0 ||
     [unknown, proposals, blocked, trust].some(page => page.more > 0);
   const rows = !first && !incomplete && !attention ? missions : [];
+  const notices = (
+    <>
+      {questions.more > 0 && <p data-anchor>{questions.more} autres décisions dans Fleet.</p>}
+      {remaining.length > 0 && (
+        <Disclosure
+          data-anchor
+          item
+          className="mt-5 rounded-lg border border-border bg-surface-subtle/60 px-3.5 py-0.5 open:pb-2.5"
+          summary={
+            <>
+              {remaining.length} point{remaining.length > 1 ? 's' : ''} à vérifier dans Fleet
+            </>
+          }
+        >
+          {remaining.map((v, i) => (
+            <p key={i} className="text-sm text-foreground">
+              {v}
+            </p>
+          ))}
+        </Disclosure>
+      )}
+      {board.desktop.hidden > questions.more && (
+        <p data-anchor>{board.desktop.hidden - questions.more} signalements hors du relevé.</p>
+      )}
+    </>
+  );
+  const trailing = (
+    <>
+      {notices}
+      {below}
+    </>
+  );
   return (
     <>
-      {!first && !rows.length && summary}
-      <MissionDesk writeAgent={writeAgent} scope={editor?.scope} at={at} rows={rows} discuss={discuss} summary={summary} />
+      {/* Keep MissionDesk mounted across temporary partial readings so selection, collapse and scroll return. */}
+      <MissionDesk
+        writeAgent={writeAgent}
+        scope={editor?.scope}
+        at={at}
+        rows={rows}
+        discuss={discuss}
+        summary={summary}
+        below={trailing}
+      />
       {!first && !rows.length && (
-        <h1 data-anchor>
-          {incomplete ? 'Dernier état connu' : attention ? 'À vérifier' : 'Aucune décision en attente'}
-        </h1>
+        <>
+          {summary}
+          <h1 data-anchor>
+            {incomplete ? 'Dernier état connu' : attention ? 'À vérifier' : 'Aucune décision en attente'}
+          </h1>
+          {trailing}
+        </>
       )}
       {first && (
         <DecisionDesk
+          board={board}
           summary={summary}
           interactive={!!board.desktop.decisions}
           editing={recorded || !!(answerable && editor)}
@@ -120,6 +169,7 @@ function Priority({
           select={pick}
           mission={mission}
           at={at}
+          below={trailing}
         >
           {recorded ? (
             <>
@@ -127,13 +177,19 @@ function Priority({
               <p>Le relevé n’est pas encore à jour. D’autres questions peuvent rester ouvertes.</p>
             </>
           ) : answerable && editor ? (
-            <Decision key={editor.cleaned + ':' + first.id} {...editor} id={first.id!} open={decide} inline={first.text} />
+            <Decision
+              key={editor.cleaned + ':' + first.id}
+              {...editor}
+              id={first.id!}
+              open={decide}
+              inline={first.text}
+            />
           ) : (
             <>
               <StatusLabel as="p" tone="attention" className="m-0 font-semibold">
-                À décider
+                {watchdog(first.text) ? 'À vérifier' : 'À décider'}
               </StatusLabel>
-              <h1 className={decisionTitle}>{first.text}</h1>
+              <QuestionHeading text={first.text} />
               {advice && <p className="max-w-[62ch] text-sm text-foreground">Je recommande « {advice} ».</p>}
             </>
           )}
@@ -158,25 +214,6 @@ function Priority({
             )}
           </div>
         </DecisionDesk>
-      )}
-      {questions.more > 0 && <p data-anchor>{questions.more} autres décisions dans Fleet.</p>}
-      {remaining.length > 0 && (
-        <Disclosure
-          data-anchor
-          item
-          summary={
-            <>
-              {remaining.length} point{remaining.length > 1 ? 's' : ''} à vérifier dans Fleet
-            </>
-          }
-        >
-          {remaining.map((v, i) => (
-            <p key={i}>{v}</p>
-          ))}
-        </Disclosure>
-      )}
-      {board.desktop.hidden > questions.more && (
-        <p data-anchor>{board.desktop.hidden - questions.more} signalements hors du relevé.</p>
       )}
     </>
   );
@@ -216,10 +253,15 @@ function News({
     (e) => (e.thread ? board.desktop.feed.links[e.thread]?.incomplete : undefined) ?? e.incomplete,
   );
   const title = mission?.name || row.slug || row.project || kinds[row.kind] || 'Activité';
-  const subject =
-    row.kind === 'session' || row.kind === 'ci'
+  const displayTitle = mission ? missionDisplay(mission, board).title : missionTitle(title);
+  const sessionFailed = row.kind === 'session' && /failed|error/i.test(row.text);
+  const rawSubject = sessionFailed
+    ? 'Session en échec · ' + row.text
+    : row.kind === 'session' || row.kind === 'ci'
       ? kinds[row.kind]
       : eventText(row) || kinds[row.kind] || row.kind;
+  const subject =
+    rawSubject.trim().toLowerCase() === displayTitle.trim().toLowerCase() ? '' : rawSubject;
   return (
     <article data-anchor data-seq={row.seq}>
       <Disclosure
@@ -228,16 +270,26 @@ function News({
         summary={
           <>
             <span className="flex flex-wrap items-baseline justify-between gap-x-5 gap-y-1">
-              <strong>{title}</strong>
+              <strong>{displayTitle}</strong>
               <span className="flex items-baseline gap-3 text-xs/4 tabular-nums">
                 {entries.length > 1 && <small>{entries.length} événements</small>}
                 <time dateTime={row.at}>{dateLabel(row.at, board.at)}</time>
               </span>
             </span>
-            <span className={sentence}>
-              {subject}
-              {incomplete && <small> · Contexte de mission incomplet</small>}
-            </span>
+            {(subject || incomplete) && (
+              <span className={sentence}>
+                {sessionFailed ? (
+                  <StatusLabel badge tone="destructive">
+                    {subject}
+                  </StatusLabel>
+                ) : (
+                  subject
+                )}
+                {incomplete && (
+                  <small>{subject ? ' · ' : ''}Contexte de mission incomplet</small>
+                )}
+              </span>
+            )}
           </>
         }
       >
@@ -248,7 +300,7 @@ function News({
         ))}
         {mission?.members.map((m) => (
           <p key={m.id}>
-            {m.pane?.agent || m.slug} · {m.note || m.fact}
+            {m.pane?.agent || missionTitle(m.slug)} · {m.note || statusText(m.fact)}
             {m.pr && (
               <>
                 {' '}
@@ -297,6 +349,7 @@ export function Feed({
   active,
   picked,
   summary,
+  archive,
   editor,
   writeAgent,
   committed,
@@ -354,8 +407,12 @@ export function Feed({
   const busy = useRef(false);
   const bottom = useRef<HTMLButtonElement>(null);
   const initial = useRef(head.cursor.seq);
+  const seenHead = useRef(head.cursor.seq);
+  const lastAuto = useRef<string>('');
+  const pendingAnchor = useRef<{ seq: string; top: number } | null>(null);
   const highest = rows[0]?.seq ?? initial.current;
-  const newCount = head.events.length ? Math.max(0, head.cursor.seq - highest) : 0;
+  const atTopWindow = rows.length === 0 || highest >= seenHead.current;
+  const hasNewer = head.events.length > 0 && head.cursor.seq > seenHead.current && atTopWindow;
   const groups = useMemo(() => groupEntries(rows, head.links), [rows, head.links]);
   const days = useMemo(() => groups.map((group) => dayLabel(group.entries[0].at, board.at)), [groups, board]);
   const missions = useMemo(() => new Map(board.desktop.missions.map((m) => [m.id, m])), [board.desktop.missions]);
@@ -366,6 +423,15 @@ export function Feed({
     };
   }, []);
   useLayoutEffect(() => {
+    const held = pendingAnchor.current;
+    pendingAnchor.current = null;
+    const main = visible.current ? document.querySelector('main') : null;
+    const el = held && main ? main.querySelector<HTMLElement>(`[data-seq="${held.seq}"]`) : null;
+    if (main && held && el) {
+      main.scrollTop += el.getBoundingClientRect().top - held.top;
+    }
+  }, [rows]);
+  useLayoutEffect(() => {
     context.current = {
       cursor: head.cursor,
       threads: [...new Set(rows.flatMap((r) => (r.thread ? [r.thread] : [])))],
@@ -373,11 +439,49 @@ export function Feed({
     if (head.truncated) setTruncated(true);
   }, [head, rows, context]);
 
-  async function load(direction: 'before' | 'after') {
+  // Pop incoming events live without interrupting a reader scrolled further down.
+  useLayoutEffect(() => {
+    if (!hasNewer) return;
+    const minHead = head.events.reduce((min, e) => Math.min(min, e.seq), Infinity);
+    const bridges = !head.truncated && (rows.length === 0 || minHead <= highest + 1);
+    if (bridges) {
+      const main = visible.current ? document.querySelector('main') : null;
+      const inJournal =
+        !!main &&
+        main.scrollTop > 0 &&
+        (journal.current?.getBoundingClientRect().top ?? Infinity) < main.getBoundingClientRect().top;
+      const anchor = inJournal
+        ? [...main.querySelectorAll<HTMLElement>('[data-seq]')].find(
+            (node) => node.getBoundingClientRect().bottom > main.getBoundingClientRect().top,
+          )
+        : null;
+      if (anchor?.dataset.seq) {
+        pendingAnchor.current = { seq: anchor.dataset.seq, top: anchor.getBoundingClientRect().top };
+      }
+      const merged = bySeq([...head.events, ...rows]);
+      const next = merged.slice(0, windowSize);
+      seenHead.current = Math.max(seenHead.current, next[0]?.seq ?? head.cursor.seq);
+      setRows(next);
+      if (merged.length > windowSize) setOlder(true);
+    }
+  }, [hasNewer, head, rows, highest]);
+
+  useEffect(() => {
+    if (!hasNewer) return;
+    const minHead = head.events.reduce((min, e) => Math.min(min, e.seq), Infinity);
+    const bridges = !head.truncated && (rows.length === 0 || minHead <= highest + 1);
+    if (bridges) return;
+    const token = head.cursor.epoch + ':' + head.cursor.seq + ':' + highest;
+    if (busy.current || disabled || !active || lastAuto.current === token) return;
+    lastAuto.current = token;
+    void load('after', true);
+  }, [hasNewer, head, rows, highest, disabled, active]);
+
+  async function load(direction: 'before' | 'after', auto = false) {
     if (busy.current || disabled || !active) return;
     busy.current = true;
     setPending(true);
-    setMessage('');
+    if (!auto) setMessage('');
     const before = direction === 'before';
     const edge = before ? rows.at(-1)?.seq : highest;
     try {
@@ -392,9 +496,11 @@ export function Feed({
       const gap = !before && page.first !== null && page.first > highest + 1;
       const merged = bySeq(gap ? page.events : [...rows, ...page.events]);
       const next = before ? merged.slice(-windowSize) : merged.slice(0, windowSize);
+      if (!before) seenHead.current = Math.max(seenHead.current, next[0]?.seq ?? page.cursor.seq);
       const main = visible.current ? document.querySelector('main') : null;
+      const shouldAnchor = before || (auto && !!main && main.scrollTop > 0 && !gap);
       const anchor =
-        before && main
+        shouldAnchor && main
           ? [...main.querySelectorAll<HTMLElement>('[data-seq]')].find(
               (node) => node.getBoundingClientRect().bottom > main.getBoundingClientRect().top,
             )
@@ -408,7 +514,7 @@ export function Feed({
       });
       if (main && anchor?.isConnected && offset !== undefined)
         main.scrollTop += anchor.getBoundingClientRect().top - offset;
-      if (!before && main) main.scrollTop = 0;
+      if (!before && !auto && main) main.scrollTop = 0;
     } catch (reason) {
       if (!alive.current) return;
       const failure = failureOf(reason);
@@ -434,37 +540,21 @@ export function Feed({
     return () => main.removeEventListener('scroll', nearBottom);
   }, [active, disabled, older, message]);
 
-  return (
+  const journalBody = (
     <>
-      <Priority
-        measureDesk={measureDesk}
-        decide={decide}
-        board={board}
-        disabled={disabled}
-        discuss={discuss}
-        summary={summary}
-        editor={editor}
-        writeAgent={writeAgent}
-        committed={committed}
-        picked={picked}
-        pick={pick}
-      />
       <h2 ref={journal} data-anchor>Activité récente</h2>
+      {(!atTopWindow || hasNewer) && (
+        <Button
+          variant="outline"
+          className="my-2"
+          disabled={disabled || pending}
+          onClick={() => void load('after')}
+        >
+          Événements plus récents
+        </Button>
+      )}
       {board.desktop.moreWork > 0 && (
         <p data-anchor>{board.desktop.moreWork} sujets hors du relevé actuel.</p>
-      )}
-      {newCount > 0 && (
-        // An opaque band across the column: rows end at its edge instead of showing around the button.
-        <div
-          data-part="newer"
-          className="sticky top-0 z-10 -mx-3 flex justify-center border-b border-border bg-background py-1.5"
-        >
-          <Button variant="outline" aria-disabled={disabled || pending} onClick={() => void load('after')}>
-            {head.truncated
-              ? 'Afficher les événements plus récents'
-              : newCount + (newCount > 1 ? ' événements plus récents' : ' événement plus récent')}
-          </Button>
-        </div>
       )}
       {groups.map((group, i) => {
         const day = days[i];
@@ -509,6 +599,24 @@ export function Feed({
           Confier une mission dans Avec Fleet
         </Button>
       )}
+      {archive}
     </>
+  );
+
+  return (
+    <Priority
+      measureDesk={measureDesk}
+      decide={decide}
+      board={board}
+      disabled={disabled}
+      discuss={discuss}
+      summary={summary}
+      below={journalBody}
+      editor={editor}
+      writeAgent={writeAgent}
+      committed={committed}
+      picked={picked}
+      pick={pick}
+    />
   );
 }

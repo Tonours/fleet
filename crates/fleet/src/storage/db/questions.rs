@@ -1,6 +1,28 @@
 //! Questions, their answers and the deciders that escalate them.
 use super::*;
 
+fn eligible_failure(conn: &Connection, id: &str, updated: &str) -> Res<bool> {
+    Ok(query_one(
+        conn,
+        "SELECT 1 FROM threads t
+         WHERE t.id = ?1 AND t.state = 'failed' AND t.updated_at = ?2
+           AND NOT EXISTS (
+             SELECT 1 FROM questions q
+             WHERE q.from_thread = t.id AND q.status = 'open'
+           )
+           AND NOT EXISTS (
+             SELECT 1 FROM decider_incidents di
+             WHERE di.kind = 'failed-thread'
+               AND di.item_key = t.id
+               AND di.generation = t.updated_at
+               AND di.handled_at IS NOT NULL
+           )",
+        params![id, updated],
+        |_| Ok(()),
+    )?
+    .is_some())
+}
+
 impl Storage {
     /// `recordQuestion`: the record and whether this call created it.
     pub fn record_question(
@@ -264,6 +286,230 @@ impl Storage {
                 }
                 Ok(())
             })
+        })
+    }
+
+    pub fn incident_attempts(
+        &self,
+        kind: &str,
+        item_key: &str,
+        generation: &str,
+    ) -> Result<i64, StorageError> {
+        self.with("read decider incident attempts", |conn| {
+            Ok(query_one(
+                conn,
+                "SELECT attempts FROM decider_incidents WHERE kind = ? AND item_key = ? AND generation = ?",
+                params![kind, item_key, generation],
+                |row| row.get::<_, i64>(0),
+            )?
+            .unwrap_or(0))
+        })
+    }
+
+    pub fn bump_incident_attempt(
+        &self,
+        kind: &str,
+        item_key: &str,
+        generation: &str,
+        at: &str,
+    ) -> Result<i64, StorageError> {
+        self.with("bump decider incident attempt", |conn| {
+            conn.execute(
+                "INSERT INTO decider_incidents (kind, item_key, generation, attempts, updated_at)
+                 VALUES (?1, ?2, ?3, 1, ?4)
+                 ON CONFLICT(kind, item_key, generation) DO UPDATE SET
+                   attempts = attempts + 1,
+                   updated_at = excluded.updated_at",
+                params![kind, item_key, generation, at],
+            )?;
+            let count: i64 = conn.query_row(
+                "SELECT attempts FROM decider_incidents WHERE kind = ? AND item_key = ? AND generation = ?",
+                params![kind, item_key, generation],
+                |row| row.get(0),
+            )?;
+            Ok(count)
+        })
+    }
+
+    pub fn mark_incident_handled(
+        &self,
+        kind: &str,
+        item_key: &str,
+        generation: &str,
+        question_id: Option<&str>,
+        at: &str,
+    ) -> Result<(), StorageError> {
+        self.with("mark decider incident handled", |conn| {
+            conn.execute(
+                "INSERT INTO decider_incidents (kind, item_key, generation, attempts, handled_at, question_id, updated_at)
+                 VALUES (?1, ?2, ?3, 0, ?5, ?4, ?5)
+                 ON CONFLICT(kind, item_key, generation) DO UPDATE SET
+                   handled_at = excluded.handled_at,
+                   question_id = COALESCE(excluded.question_id, decider_incidents.question_id),
+                   updated_at = excluded.updated_at",
+                params![kind, item_key, generation, question_id, at],
+            )?;
+            Ok(())
+        })
+    }
+
+    pub fn clear_incident(
+        &self,
+        kind: &str,
+        item_key: &str,
+        generation: &str,
+    ) -> Result<(), StorageError> {
+        self.with("clear decider incident", |conn| {
+            execute(
+                conn,
+                "DELETE FROM decider_incidents WHERE kind = ? AND item_key = ? AND generation = ?",
+                params![kind, item_key, generation],
+            )?;
+            Ok(())
+        })
+    }
+
+    /// Atomically verifies `opened == expected_opened` and `status = 'open' AND escalated_at IS NULL`,
+    /// escalates the question, and clears its `decider_incidents` retry row.
+    pub fn escalate_question_for_decider(
+        &self,
+        id: &str,
+        expected_opened: i64,
+        text: &str,
+        at: &str,
+    ) -> Result<bool, StorageError> {
+        let generation = expected_opened.to_string();
+        self.with("escalate decider question atomically", |conn| {
+            // Reserve the writer before validating the opening. A concurrent board write
+            // can otherwise make a deferred read transaction impossible to upgrade.
+            transaction(conn, true, || {
+                let matches = query_one(
+                    conn,
+                    "SELECT 1 FROM questions WHERE id = ? AND status = 'open' AND escalated_at IS NULL AND opened = ?",
+                    params![id, expected_opened],
+                    |_| Ok(()),
+                )?
+                .is_some();
+                if !matches {
+                    return Ok(false);
+                }
+                let escalated = escalate_in(conn, id, text, None, None, at)?;
+                if escalated {
+                    execute(
+                        conn,
+                        "DELETE FROM decider_incidents WHERE kind = 'question' AND item_key = ? AND generation = ?",
+                        params![id, generation],
+                    )?;
+                }
+                Ok(escalated)
+            })
+        })
+    }
+
+    /// Each surviving failure retains its attempts when the group grows or shrinks.
+    /// Count one sweep in a single transaction even for a large group.
+    pub(crate) fn bump_failure_attempts(
+        &self,
+        members: &[ThreadRecord],
+        at: &str,
+    ) -> Result<i64, StorageError> {
+        self.with("count retries for failed threads", |conn| {
+            transaction(conn, true, || {
+                let mut highest = 0;
+                let mut bump = conn.prepare_cached(
+                    "INSERT INTO decider_incidents (kind, item_key, generation, attempts, updated_at)
+                     VALUES ('failed-thread', ?1, ?2, 1, ?3)
+                     ON CONFLICT(kind, item_key, generation) DO UPDATE SET
+                        attempts = attempts + 1, updated_at = excluded.updated_at
+                     RETURNING attempts",
+                )?;
+                for thread in members {
+                    if eligible_failure(conn, &thread.id, &thread.updated_at)? {
+                        let count: i64 = bump.query_row(params![thread.id, thread.updated_at, at], |r| r.get(0))?;
+                        highest = highest.max(count);
+                    }
+                }
+                Ok(highest)
+            })
+        })
+    }
+
+    /// Atomically revalidates failed group members, builds the escalation copy and digest
+    /// from only the surviving eligible members, creates and escalates the single
+    /// `failed-group` question, marks every remaining member handled in `decider_incidents`,
+    /// and clears any legacy group retry counter.
+    pub fn escalate_failed_group_atomic<F>(
+        &self,
+        members: &[(String, String)],
+        group_key: &str,
+        group_gen: &str,
+        at: &str,
+        build: F,
+    ) -> Result<Option<(QuestionRecord, usize)>, StorageError>
+    where
+        F: FnOnce(&[(&str, &str)]) -> (NewQuestion, String),
+    {
+        self.with("escalate failed group atomically", |conn| {
+            // Reserve the writer before revalidation, just as for one question.
+            transaction(conn, true, || {
+                let mut still_failed = Vec::new();
+                for (tid, expected_updated) in members {
+                    if eligible_failure(conn, tid, expected_updated)? {
+                        still_failed.push((tid.as_str(), expected_updated.as_str()));
+                    }
+                }
+                if still_failed.is_empty() {
+                    execute(
+                        conn,
+                        "DELETE FROM decider_incidents WHERE kind = 'failed-group' AND item_key = ? AND generation = ?",
+                        params![group_key, group_gen],
+                    )?;
+                    return Ok(None);
+                }
+                let (question, body) = build(&still_failed);
+                let (record, _) = record_question_in(conn, &question)?;
+                if record.escalated_at.is_none() {
+                    escalate_in(conn, &record.id, &body, None, None, at)?;
+                }
+                for (tid, updated_at) in &still_failed {
+                    conn.execute(
+                        "INSERT INTO decider_incidents (kind, item_key, generation, attempts, handled_at, question_id, updated_at)
+                         VALUES ('failed-thread', ?1, ?2, 0, ?4, ?3, ?4)
+                         ON CONFLICT(kind, item_key, generation) DO UPDATE SET
+                           handled_at = excluded.handled_at,
+                           question_id = COALESCE(excluded.question_id, decider_incidents.question_id),
+                           updated_at = excluded.updated_at",
+                        params![tid, updated_at, record.id, at],
+                    )?;
+                }
+                execute(
+                    conn,
+                    "DELETE FROM decider_incidents WHERE kind = 'failed-group' AND item_key = ? AND generation = ?",
+                    params![group_key, group_gen],
+                )?;
+                Ok(Some((record, still_failed.len())))
+            })
+        })
+    }
+
+    /// True while a question has an active transient-retry incident in decider
+    /// (between 1 and 2 failed attempts, not yet handled/escalated).
+    pub fn question_retrying_in_decider(
+        &self,
+        question_id: &str,
+        opened: i64,
+    ) -> Result<bool, StorageError> {
+        let generation = opened.to_string();
+        self.with("check question retrying in decider", |conn| {
+            Ok(query_one(
+                conn,
+                "SELECT 1 FROM decider_incidents
+                 WHERE kind = 'question' AND item_key = ? AND generation = ?
+                   AND attempts > 0 AND attempts < 3 AND handled_at IS NULL",
+                params![question_id, generation],
+                |_| Ok(()),
+            )?
+            .is_some())
         })
     }
 

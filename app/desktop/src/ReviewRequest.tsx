@@ -1,5 +1,6 @@
+import { shortRevision } from './Revision';
 import { localStore } from './localKeys';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Disclosure } from '#components/disclosure';
 import { StatusLabel } from '#components/status-label';
 import { CopyButton } from '#components/copy-button';
@@ -252,14 +253,12 @@ export function ReviewRequest({
     if (away && !unfolded) void lookup();
   }, [away, scope.disabled]);
   const [prepared, preview] = useState<Prepared>();
-  useEffect(() => {
-    // A prepared message belongs to a reading that is no longer current.
-    if (away) preview(undefined);
-  }, [away, prepared]);
-  useEffect(() => {
-    // Back to the checks: what was prepared is read again before any sending.
-    if (!unfolded) preview(undefined);
-  }, [unfolded]);
+  const reading = useRef(0);
+  useLayoutEffect(() => {
+    // Drop both the confirmation and any preview still in flight, keeping the draft.
+    reading.current++;
+    if (away || scope.disabled || !unfolded) preview(undefined);
+  }, [away, scope.disabled, unfolded, result?.head]);
   const panel = useRef<HTMLElement>(null);
   useEffect(() => {
     // The button of a confirmed action is gone: the keyboard stays in this view.
@@ -385,8 +384,16 @@ export function ReviewRequest({
   // Without a current result no action leads.
   const lead = result ? 'default' : 'outline';
   const changed = prepared && (result?.head !== prepared.proposal.head || result?.seen !== prepared.seen);
-  const unsendable = disabled || blocked || !!changed || !result;
   const chosen = routes.find((x) => x.key === draft.route);
+  const audience = prepared?.proposal.audience;
+  const reassigned = audience && (!chosen || chosen.id !== audience.id || chosen.key !== audience.key);
+  const unsendable = disabled || blocked || !!changed || !!reassigned || !result;
+  const newHead = prepared && result && result.head !== prepared.proposal.head;
+  useLayoutEffect(() => {
+    if (!reassigned && !newHead) return;
+    preview(undefined);
+    notify(status(reassigned ? 'destination' : 'changed'));
+  }, [reassigned, newHead]);
   const body = { head: result?.head, seen: result?.seen, route: draft.route, text: draft.text };
   function change(update: Partial<Draft>) {
     const next = { ...draft, ...update, edit: operationId() };
@@ -457,7 +464,7 @@ export function ReviewRequest({
     }
   }
   async function run(cmd: Command) {
-    if (running.current || scope.disabled) return;
+    if (running.current || scope.disabled || (cmd.action === 'confirm' && unsendable)) return;
     if (
       cmd.action === 'check' &&
       cmd.ts &&
@@ -471,6 +478,7 @@ export function ReviewRequest({
     notify('');
     inspect(undefined);
     examine(undefined);
+    const started = reading.current;
     let outstanding = pending;
     let settled = '';
     try {
@@ -499,6 +507,7 @@ export function ReviewRequest({
         return;
       }
       if (r.state === 'prepared' && r.proposal && r.preview) {
+        if (started !== reading.current) return;
         preview({ proposal: r.proposal, preview: r.preview, seen: cmd.seen });
         return;
       }
@@ -565,7 +574,7 @@ export function ReviewRequest({
     return (
       <div className={actions}>
         {reachable && button}
-        {offer === 'new' && !published && !pending && !known && <small>{status('evidence')}</small>}
+        {offer === 'new' && !published && !pending && !known && <small className="text-sm/5">Tu peux préparer la demande. Pour l’envoyer, publie d’abord les vérifications à jour dans la PR.</small>}
         {doubtful && (
           <>
             <StatusLabel tone="warning" role="status">
@@ -775,7 +784,7 @@ export function ReviewRequest({
               summary={
                 <>
                   {dateLabel(x.confirmed, scope.board.at)} · {x.proposal.audience.name} ·{' '}
-                  {x.proposal.head.slice(0, 8)} · {x.revoked ? 'Suivi retiré · ' : ''}
+                  {shortRevision(x.proposal.head, [result?.head, ...rows.map(row => row.proposal.head)])} · {x.revoked ? 'Suivi retiré · ' : ''}
                   {receiptStatus(x)}
                 </>
               }

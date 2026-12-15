@@ -443,6 +443,7 @@ fn keeps_a_closed_threads_worktree_with_changes_on_the_board_then_removes_it_on_
             format!("thread t1 resolved: PR #7 closed; {kept}")
         );
         let deps = BoardDeps {
+            github_orgs: vec![],
             storage: Rc::clone(&t.t.storage),
             worker: None,
             fleet: FleetSpec {

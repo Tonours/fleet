@@ -3,7 +3,7 @@ use super::*;
 
 /// The migrations, 1 to 23 verbatim from `src/storage/db.ts`; migration `n` takes the
 /// database from `user_version` `n - 1` to `n`.
-pub const MIGRATIONS: [&str; 91] = [
+pub const MIGRATIONS: [&str; 93] = [
     r##"CREATE TABLE daemon_runs (
 		id INTEGER PRIMARY KEY AUTOINCREMENT,
 		pid INTEGER NOT NULL,
@@ -1187,6 +1187,29 @@ CREATE INDEX ticks_ended ON ticks (ended_at);"##,
     include_str!("mission_activity.sql"),
     include_str!("mission_advice.sql"),
     include_str!("agent_dialogue.sql"),
+    r##"CREATE TABLE decider_incidents (
+        kind TEXT NOT NULL,
+        item_key TEXT NOT NULL,
+        generation TEXT NOT NULL,
+        attempts INTEGER NOT NULL DEFAULT 0,
+        handled_at TEXT,
+        question_id TEXT,
+        updated_at TEXT NOT NULL,
+        PRIMARY KEY (kind, item_key, generation)
+    );
+    CREATE INDEX decider_incidents_open ON decider_incidents(kind, handled_at);
+    ALTER TABLE desktop_turns ADD COLUMN steps TEXT;"##,
+    r##"ALTER TABLE desktop_turns ADD COLUMN profile_id TEXT;
+    ALTER TABLE desktop_turns ADD COLUMN profile_provider TEXT;
+    ALTER TABLE desktop_turns ADD COLUMN profile_model TEXT;
+    ALTER TABLE desktop_turns ADD COLUMN profile_fingerprint TEXT;
+    ALTER TABLE desktop_turns ADD COLUMN profile_epoch TEXT CHECK (
+        (profile_epoch IS NULL AND profile_id IS NULL AND profile_provider IS NULL
+            AND profile_model IS NULL AND profile_fingerprint IS NULL)
+        OR
+        (profile_epoch IS NOT NULL AND profile_id IS NOT NULL AND profile_provider IS NOT NULL
+            AND profile_model IS NOT NULL AND profile_fingerprint IS NOT NULL)
+    );"##,
 ];
 
 /// `SCHEMA_VERSION`.

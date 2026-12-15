@@ -409,6 +409,7 @@ async fn evaluate(
         scanner,
         signal,
         on_spawn: None,
+        on_stdout_line: None,
     })
     .await?;
     if result.outcome != OneShotOutcome::Ok {

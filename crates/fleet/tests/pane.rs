@@ -3204,6 +3204,7 @@ fn exchange_waits_for_inconclusive_proof_but_starts_beside_an_unowned_legacy_pan
             profile_dir: dir.path().into(),
             settings_hash: None,
             agent: Some(AgentSpec {
+                harness_profile: None,
                 pane_profile: None,
                 specialist: None,
                 name: INTERLOCUTOR.to_string(),

@@ -66,6 +66,7 @@ pub struct InterruptionsOptions {
     pub sweep_ms: Option<u64>,
     pub now: Option<Rc<dyn Fn() -> i64>>,
     pub spend: Option<SpendOptions>,
+    pub has_interlocutor: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -120,6 +121,7 @@ pub struct Interruptions {
     sweep_ms: u64,
     now: Rc<dyn Fn() -> i64>,
     spend: Option<SpendOptions>,
+    has_interlocutor: bool,
     spend_checked: Cell<Option<i64>>,
     spend_logged: RefCell<HashSet<String>>,
     stuck: RefCell<HashMap<String, (Stuck, i64)>>,
@@ -145,6 +147,7 @@ pub fn create_interruptions(options: InterruptionsOptions) -> Rc<Interruptions> 
         sweep_ms: options.sweep_ms.unwrap_or(DEFAULT_SWEEP_MS),
         now: options.now.unwrap_or_else(|| Rc::new(now_ms)),
         spend: options.spend,
+        has_interlocutor: options.has_interlocutor,
         spend_checked: Cell::new(None),
         spend_logged: RefCell::new(HashSet::new()),
         stuck: RefCell::new(HashMap::new()),
@@ -191,7 +194,12 @@ pub fn select(storage: &Storage, now: i64) -> Result<Selection, StorageError> {
     let since = iso_string(now - WINDOW_MS);
     let quiet = storage.desktop_quiet()?;
     let mut questions = storage.escalated_questions()?;
-    questions.extend(storage.waiting_questions(&since, &iso_string(now - WAIT_MS))?);
+    let paused = storage.paused()?;
+    for waiting in storage.waiting_questions(&since, &iso_string(now - WAIT_MS))? {
+        if paused || !storage.question_retrying_in_decider(&waiting.id, waiting.opened)? {
+            questions.push(waiting);
+        }
+    }
     if quiet {
         let mut incidents = Vec::new();
         for question in questions {
@@ -779,17 +787,19 @@ impl Interruptions {
             });
         }
         let since = iso_string(now - WINDOW_MS);
-        for thread in self.storage.failed_threads(&since)? {
-            changes.events.push(NewEvent {
-                kind: EventKind::Thread,
-                subject: thread.id.clone(),
-                body: json!({
-                    "slug": thread.slug,
-                    "project": thread.project,
-                    "error": thread.error,
-                }),
-                thread: Some(thread.id),
-            });
+        if !self.has_interlocutor {
+            for thread in self.storage.failed_threads(&since)? {
+                changes.events.push(NewEvent {
+                    kind: EventKind::Thread,
+                    subject: thread.id.clone(),
+                    body: json!({
+                        "slug": thread.slug,
+                        "project": thread.project,
+                        "error": thread.error,
+                    }),
+                    thread: Some(thread.id),
+                });
+            }
         }
         for thread in self
             .storage

@@ -1,0 +1,28 @@
+---
+status: accepted
+date: 2026-12-14
+tags: [desktop, chief-of-staff, autonomy, ux]
+affected_components: [app/desktop, crates/fleet/src/daemon]
+---
+
+# Fleet Desktop centers on an actionable Chief of Staff and three spaces
+
+Exposing dozens of internal missions and agents across Fil, Avec Fleet, and Flotte forced the owner to triage noise manually, while the Desktop chat ran the chief of staff with tools disabled and could not unblock anything. Fleet Desktop becomes the owner's primary channel with three top-level spaces — Fleet (pinned inline AskUserQuestion-style decisions, collapsed return recap of autonomous fixes, and one persistent Chief of Staff conversation), Mes PR, and Reviews — retiring Flotte and per-mission rails from daily navigation. An owner-submitted Desktop chat turn may run the configured Chief of Staff one-shot with the selected profile. Fleet binds the live session to the pending `desktop:<operation>` turn. That grant covers technical coordination such as inspecting threads, steering, handing over, starting fixes, pushing to existing branches and agent GitHub comments. PR merges, configuration and permission edits, Slack posts and human review requests remain gated. Watchdog and grouped failed-start incidents route through the decider with transient retry before owner escalation.
+
+## Amendment · 2026-12-15
+
+The initial implementation withheld all new messages because Fleet could not verify isolation of provider processes and their descendants. At the owner's request, Desktop now permits explicit sends under the host's configured provider permissions. This decision accepts the risk that a provider or its children can use host resources outside Fleet's RPC controls. It makes no claim of process isolation.
+
+A new message requires the owner terminal, a configured Chief, the current profile ID and fingerprint, and an unpaused daemon. The policy change invalidates previous profile selections until reconfirmed. Existing operation receipts remain recoverable with the original request, including v92 receipts without profile identity. Explicit advice retains its separate policy.
+
+## Considered Options
+
+- Keep the five-space mission cockpit and add more filters: filtering still leaves the owner acting as the dispatcher across 50+ missions.
+- Route Desktop chat directly into the terminal `fleet:chief-of-staff` pane: conflicts with interactive terminal typing, `/clear` rotations, and broader pane-only rights (ADR 0003, ADR 0019).
+- Keep Desktop chat tool-less and require manual approval for every technical recovery: preserves isolation from prompt injection in external data, but defeats autonomous unblocking.
+
+## Consequences
+
+- Amends ADR 0019 (`owner_triggered_chief` requires a verified pending `desktop:<operation>` turn for Desktop coordination), ADR 0039 (watchdog and grouped failed-start incidents enter the decider with bounded transient retry before owner escalation), and ADR 0046 (keeps all Tailwind/shadcn/Safari 16.4 design-system rules while simplifying Desktop to three spaces and inline AskUserQuestion-style decision cards).
+- The owner sees one Chief conversation, decisions and a collapsed return summary. Conversation history, operation receipts and owner decisions remain available when a profile is unavailable.
+- Treat GitHub, Linear, thread and attachment data as untrusted. Choose provider permissions accordingly. Fleet checks the live session and pending turn on its own technical coordination methods.

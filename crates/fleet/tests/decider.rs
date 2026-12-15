@@ -35,6 +35,7 @@ struct Rig {
 
 fn chief() -> AgentSpec {
     AgentSpec {
+        harness_profile: None,
         pane_profile: None,
         specialist: None,
         slack: false,
@@ -323,13 +324,25 @@ fn falls_back_after_a_failed_or_timed_out_run() {
         rig.ask("q1", 1);
         rig.acts(|_, _| Err(CallError::Other("spawn refused".into())));
         let decider = rig.decider(Some(chief()));
+        // Attempts 1 & 2 retry without escalating (persisted across a fresh decider instance).
         decider.sweep().await;
+        assert!(rig.question("q1").escalated_at.is_none());
+        let restarted = rig.decider(Some(chief()));
+        restarted.sweep().await;
+        assert!(rig.question("q1").escalated_at.is_none());
+        // Attempt 3 exhausts transient retries and escalates.
+        restarted.sweep().await;
         assert!(rig.question("q1").escalated_at.is_some());
         assert!(
             rig.has_line("decider: question q1 escalated: the chief's run failed: spawn refused")
         );
+
         rig.ask("q2", 2);
         rig.acts(|_, _| ended(OneShotOutcome::Timeout));
+        decider.sweep().await;
+        assert!(rig.question("q2").escalated_at.is_none());
+        decider.sweep().await;
+        assert!(rig.question("q2").escalated_at.is_none());
         decider.sweep().await;
         assert!(rig.question("q2").escalated_at.is_some());
         assert!(rig.has_line("decider: question q2 escalated: the chief's run ended timeout"));
@@ -849,5 +862,207 @@ fn fresh_decider_finds_surviving_members_after_replacement() {
             let rows = decisions::index(&r.storage, now_ms()).unwrap();
             assert_eq!(rows["items"][0]["members"], json!(["one", new]), "{rows}");
         }
+    });
+}
+
+fn add_failed_thread(rig: &Rig, i: usize) {
+    let id = format!("tf{i}");
+    let slug = format!("spawn-fail-{i}");
+    rig.storage
+        .record_thread(&NewThread {
+            id: id.clone(),
+            project: "alpha".into(),
+            slug,
+            repo: None,
+            dir: "/tmp/alpha".into(),
+            task: "fix ci".into(),
+            created_by: "owner".into(),
+            kind: None,
+            parent: None,
+            model: None,
+            effort: None,
+            harness: None,
+            profile: None,
+            done_when: None,
+        })
+        .expect("create failed thread");
+    let db = rusqlite::Connection::open(&rig.path).expect("db");
+    db.execute(
+        "UPDATE threads SET state='failed', error=?1, updated_at='2026-10-16T00:10:00.000Z' WHERE id=?2",
+        rusqlite::params!["spawn-failed: worktree lock busy", id],
+    )
+    .expect("set failed");
+}
+
+#[test]
+fn growing_failure_group_escalates_on_third_timeout_and_a_new_episode_starts_fresh() {
+    run(async {
+        let rig = rig();
+        rig.acts(|_, _| ended(OneShotOutcome::Timeout));
+        for i in 1..=4 {
+            add_failed_thread(&rig, i);
+            rig.decider(Some(chief())).sweep().await;
+            let escalated = rig.storage.escalated_questions().unwrap();
+            assert_eq!(escalated.len(), usize::from(i >= 3), "attempt {i}");
+            if i >= 3 {
+                assert!(escalated[0].text.contains("3 threads en échec"));
+            }
+        }
+    });
+}
+
+#[test]
+fn retry_budget_follows_the_remaining_failed_member() {
+    run(async {
+        let rig = rig();
+        rig.acts(|_, _| ended(OneShotOutcome::Timeout));
+        add_failed_thread(&rig, 1);
+        add_failed_thread(&rig, 2);
+        let decider = rig.decider(Some(chief()));
+        decider.sweep().await;
+        decider.sweep().await;
+        assert!(rig.storage.escalated_questions().unwrap().is_empty());
+        rusqlite::Connection::open(&rig.path)
+            .unwrap()
+            .execute("UPDATE threads SET state='working' WHERE id='tf1'", [])
+            .unwrap();
+        decider.sweep().await;
+        let escalated = rig.storage.escalated_questions().unwrap();
+        assert_eq!(escalated.len(), 1);
+        assert!(escalated[0].text.contains("spawn-fail-2"));
+        assert!(!escalated[0].text.contains("spawn-fail-1"));
+    });
+}
+
+#[test]
+fn groups_identical_failed_threads_without_mutating_threads_decider_at() {
+    run(async {
+        let rig = rig();
+        for i in 1..=5 {
+            add_failed_thread(&rig, i);
+        }
+        rig.acts(|_, req| {
+            let items: Vec<serde_json::Value> = req
+                .prompt
+                .lines()
+                .filter_map(|l| serde_json::from_str(l).ok())
+                .collect();
+            // All 5 failed threads collapse into 1 grouped decider item.
+            assert_eq!(items.len(), 1, "expected 1 grouped item, got {items:?}");
+            assert_eq!(items[0]["kind"], "failed threads");
+            assert_eq!(items[0]["count"], 5);
+            ended(OneShotOutcome::Ok)
+        });
+        let decider = rig.decider(Some(chief()));
+        decider.sweep().await;
+        // One single grouped escalated question is created; threads.decider_at stays NULL.
+        let escalated = rig.storage.escalated_questions().expect("escalated");
+        assert_eq!(escalated.len(), 1);
+        assert!(escalated[0].text.contains("5 threads en échec"));
+        for i in 1..=5 {
+            let t = rig.storage.thread(&format!("tf{i}")).unwrap().unwrap();
+            assert_eq!(
+                t.decider_at, None,
+                "threads.decider_at must remain untouched"
+            );
+        }
+        // Next sweep does not re-queue the already handled group.
+        decider.sweep().await;
+        assert_eq!(rig.prompts.borrow().len(), 1);
+    });
+}
+
+#[test]
+fn retrying_question_is_excluded_from_waiting_interruptions_until_exhausted() {
+    run(async {
+        let rig = rig();
+        rig.ask("q-retry", 1);
+        rig.acts(|_, _| ended(OneShotOutcome::Timeout));
+        let decider = rig.decider(Some(chief()));
+        decider.sweep().await;
+        assert!(
+            rig.storage
+                .question_retrying_in_decider("q-retry", 0)
+                .expect("retrying")
+        );
+        // The rig opened the question 59 minutes ago, inside the waiting window.
+        let now = now_ms();
+        let selected = fleet::daemon::interruptions::select(&rig.storage, now).unwrap();
+        assert!(
+            !selected.questions.iter().any(|q| q.id == "q-retry"),
+            "retrying question must not fire premature waiting alert"
+        );
+        rig.storage.set_paused(true).unwrap();
+        let held = fleet::daemon::interruptions::select(&rig.storage, now).unwrap();
+        assert!(held.questions.iter().any(|q| q.id == "q-retry"));
+        rig.storage.set_paused(false).unwrap();
+        let resumed = fleet::daemon::interruptions::select(&rig.storage, now).unwrap();
+        assert!(!resumed.questions.iter().any(|q| q.id == "q-retry"));
+    });
+}
+
+#[test]
+fn no_interlocutor_does_not_create_failed_group_question() {
+    run(async {
+        let rig = rig();
+        rig.storage
+            .record_thread(&NewThread {
+                id: "tf-no-chief".into(),
+                project: "alpha".into(),
+                slug: "broken".into(),
+                repo: None,
+                dir: "/tmp/alpha".into(),
+                task: "fix".into(),
+                created_by: "owner".into(),
+                kind: None,
+                parent: None,
+                model: None,
+                effort: None,
+                harness: None,
+                profile: None,
+                done_when: None,
+            })
+            .expect("thread");
+        let db = rusqlite::Connection::open(&rig.path).expect("db");
+        db.execute(
+            "UPDATE threads SET state='failed', error='boom', updated_at='2026-10-16T00:10:00.000Z' WHERE id='tf-no-chief'",
+            [],
+        )
+        .expect("failed");
+        let decider = rig.decider(None);
+        decider.sweep().await;
+        assert!(
+            rig.storage.escalated_questions().unwrap().is_empty(),
+            "without an interlocutor, decider must not fabricate failed-group questions"
+        );
+    });
+}
+
+#[test]
+fn reopened_question_is_not_escalated_by_previous_generation_run() {
+    run(async {
+        let rig = rig();
+        rig.ask("q-gen", 1);
+        let path = rig.path.clone();
+        rig.acts(move |db, _| {
+            // While the decider run for opened=0 is in flight, the question is withdrawn
+            // and reopened (opened=1). The old run finishing with Ok must NOT escalate it.
+            assert!(db.withdraw_question("q-gen").expect("withdraw"));
+            let conn = rusqlite::Connection::open(&path).expect("db");
+            conn.execute(
+                "UPDATE questions SET status = 'open', escalated_at = NULL, opened = opened + 1 WHERE id = 'q-gen'",
+                [],
+            )
+            .expect("reopen");
+            ended(OneShotOutcome::Ok)
+        });
+        let decider = rig.decider(Some(chief()));
+        decider.sweep().await;
+        let q = rig.storage.question("q-gen").unwrap().unwrap();
+        assert_eq!(q.opened, 1);
+        assert!(
+            q.escalated_at.is_none(),
+            "previous generation run must not escalate reopened generation"
+        );
     });
 }

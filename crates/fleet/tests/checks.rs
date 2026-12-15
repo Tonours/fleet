@@ -27,6 +27,7 @@ fn strings(items: &[&str]) -> Vec<String> {
 /// `agent(name)`: the TS defaults; tests set the fields they exercise.
 fn agent(name: &str) -> AgentSpec {
     AgentSpec {
+        harness_profile: None,
         pane_profile: None,
         specialist: None,
         slack: false,

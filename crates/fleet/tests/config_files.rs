@@ -59,6 +59,7 @@ fn other() -> Caller {
 
 fn alpha() -> AgentSpec {
     AgentSpec {
+        harness_profile: None,
         pane_profile: None,
         specialist: None,
         slack: false,

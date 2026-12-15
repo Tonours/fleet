@@ -1,0 +1,574 @@
+import { expect, test, type Locator, type Page } from '@playwright/test';
+import { open } from './rig';
+import { personal, personalPage } from './personal';
+
+test('Wide windows keep a readable column after switching desks', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 2560, height: 1382 });
+  await open(page, personal, true, true);
+  for (const key of ['1', 'p', '1', '2']) {
+    await page.locator(`nav [aria-keyshortcuts="${key}" i]`).click();
+    const section = page.locator('[data-part=workspace] > section:not([hidden])');
+    expect(await section.evaluate((e) => e.clientWidth)).toBeGreaterThan(650);
+    expect(await page.locator('main').evaluate((e) => e.scrollWidth - e.clientWidth)).toBe(0);
+  }
+});
+
+for (const actionable of [false, true])
+  test(
+    `A long decision remains readable in full (actionable: ${actionable})`,
+    { tag: '@flow' },
+    async ({ page }) => {
+      await page.setViewportSize({ width: 2560, height: 1382 });
+      const text = 'Une relecture externe reste en attente. '.repeat(11).trim();
+      const rig = await open(
+        page,
+        (board) => {
+          board.needsYou.questions.items = [{ ...board.needsYou.questions.items[0], text, actionable }];
+        },
+        true,
+        true,
+      );
+      if (actionable) {
+        rig.chat.decisions.item.text = text;
+        await page.reload();
+        await expect(page.locator('[data-part=ask-decision]')).toBeVisible();
+      }
+      const title = page.locator('[data-part=priority] h2').first();
+      await expect(title).toHaveText('Question de l’agent');
+      const body = title
+        .locator('..')
+        .locator('p')
+        .filter({ hasText: text.slice(0, 20) })
+        .first();
+      await expect(body).toHaveText(text);
+      expect(await body.evaluate((e) => parseFloat(getComputedStyle(e).fontSize))).toBeLessThanOrEqual(16);
+      expect(await title.evaluate((e) => e.scrollHeight <= e.clientHeight + 1)).toBe(true);
+    },
+  );
+
+test(
+  'PR descriptions render headings and tables without loading external content',
+  { tag: '@flow' },
+  async ({ page }) => {
+    const rig = await open(page, personal, true);
+    const request = rig.holdRequest('personal');
+    await page.keyboard.press('p');
+    await expect.poll(request.calls).toBe(1);
+    const reply = personalPage({ head: 'a'.repeat(40) }, Date.now());
+    if (!('detail' in reply)) throw new Error('Missing PR fixture');
+    reply.detail.body =
+      '## What\n\n| File | Change |\n| --- | --- |\n| `api.ts` | Fix |\n\n> first\n> second\n\nfoo\\_bar\n\n<details>\nexample\n</details>\n\n![image](https://example.org/a)\n\n<img src="/external">';
+    request.release(reply);
+    const panel = page.getByRole('region', { name: 'Détail GitHub' });
+    await expect(panel.getByRole('heading', { name: 'What' })).toBeVisible();
+    await expect(panel.getByRole('cell', { name: 'api.ts' })).toBeVisible();
+    await expect(panel.locator('blockquote')).toHaveText('first second');
+    await expect(panel.getByText('foo_bar')).toBeVisible();
+    await expect(panel.getByText('<details> example </details>')).toHaveCSS('white-space', 'pre-wrap');
+    await expect(panel.locator('img,iframe,script,details')).toHaveCount(0);
+  },
+);
+
+test('Fleet separates a watchdog alert from the original report', { tag: '@flow' }, async ({ page }) => {
+  const text =
+    'Watchdog: prd-42-export (abc) needs attention. Both observations are identical. The agent reports it is done and waiting on an external re-review from alex, with no code left to write. Inspect its task and current session before deciding how to continue.';
+  await open(
+    page,
+    (board) => {
+      const first = board.needsYou.questions.items[0];
+      board.needsYou.questions.items = [
+        { ...first, text, actionable: false, options: [], recommended: undefined },
+      ];
+    },
+    true,
+    true,
+  );
+  await expect(page.getByRole('heading', { name: 'Relecture externe en attente' })).toBeVisible();
+  await expect(page.getByText(/L’agent.*alex/)).toBeVisible();
+  await expect(page.getByText(text, { exact: true })).not.toBeVisible();
+  await page.getByText('Rapport technique').click();
+  await expect(page.getByText(text, { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'En parler au Chief' }).click();
+  await expect(page.locator('[data-part=reference-chip]')).toContainText('Relecture externe en attente');
+});
+
+test('PR headings distinguish the change from its scope', { tag: '@flow' }, async ({ page }) => {
+  await open(
+    page,
+    (b) => {
+      personal(b);
+      b.prs!.groups![0].items[0].title = 'fix(auth): Refresh expired sessions';
+      b.prs!.requests![0].title = 'feat(api): Add filters';
+    },
+    true,
+    true,
+  );
+  await page.keyboard.press('p');
+  await expect(page.getByRole('heading', { name: 'Refresh expired sessions', exact: true })).toBeVisible();
+  await expect(page.getByText('Correction · auth').first()).toBeVisible();
+  await page.keyboard.press('2');
+  await expect(page.getByText('Add filters').first()).toBeVisible();
+  await page.keyboard.press('Control+k');
+  await page.getByRole('searchbox', { name: 'Rechercher une destination' }).fill('fix(auth):');
+  await expect(page.getByRole('option', { name: /Refresh expired sessions/ })).toBeVisible();
+});
+
+test('An ordinary question keeps the agent’s wording and context', { tag: '@flow' }, async ({ page }) => {
+  const context = 'Le journal mentionne Watchdog: les vérifications ne sont pas terminées. '.repeat(3).trim();
+  const question = 'Fini. Faut-il attendre les résultats ?';
+  await open(
+    page,
+    (b) => {
+      b.needsYou.questions.items = [
+        { ...b.needsYou.questions.items[0], text: context + '\n' + question, actionable: false },
+      ];
+    },
+    true,
+    true,
+  );
+  await expect(page.getByRole('heading', { name: question })).toBeVisible();
+  await expect(page.locator('p').filter({ hasText: context })).toBeVisible();
+  await expect(page.getByText('Rapport technique')).toHaveCount(0);
+});
+
+for (const reason of [
+  'CI failed. The agent reports it is done and waiting on an external re-review from alex.',
+  'The agent reports it is done and waiting on an external re-review from alex, but CI is failing.',
+]) {
+  test('Keep the full conflicting watchdog observation: ' + reason, { tag: '@flow' }, async ({ page }) => {
+    await open(
+      page,
+      (b) => {
+        b.needsYou.questions.items = [
+          {
+            ...b.needsYou.questions.items[0],
+            text:
+              'Watchdog: utf-8-support (abc) needs attention. ' +
+              reason +
+              ' Inspect its task and current session before deciding how to continue.',
+            actionable: false,
+          },
+        ];
+      },
+      true,
+      true,
+    );
+    await expect(page.getByRole('heading', { name: 'Activité de l’agent à vérifier' })).toBeVisible();
+    await expect(page.getByText(reason, { exact: true })).toBeVisible();
+  });
+}
+
+test('A numbered option is never promoted to a decision', { tag: '@flow' }, async ({ page }) => {
+  const text = 'Que faire de la PR ?\n1. Fusionner maintenant ?\n2. Attendre la revue ?';
+  await open(
+    page,
+    (b) => {
+      b.needsYou.questions.items = [{ ...b.needsYou.questions.items[0], text, actionable: false }];
+    },
+    true,
+    true,
+  );
+  await expect(page.getByRole('heading', { name: 'Question de l’agent' })).toBeVisible();
+  await expect(page.locator('p').filter({ hasText: text })).toBeVisible();
+});
+
+test(
+  'A long PR keeps both sidebars visible and switching PRs resets only the detail',
+  { tag: '@flow' },
+  async ({ page }) => {
+    await page.setViewportSize({ width: 1600, height: 800 });
+    const rig = await open(
+      page,
+      (b) => {
+        personal(b);
+        const group = b.prs!.groups![0];
+        group.items = Array.from({ length: 40 }, (_, i) => ({
+          ...group.items[0],
+          number: i + 1,
+          title: 'Modification ' + (i + 1),
+        }));
+      },
+      true,
+      true,
+    );
+    const request = rig.holdRequest('personal');
+    await page.keyboard.press('p');
+    await expect.poll(request.calls).toBe(1);
+    const reply = personalPage({ head: 'a'.repeat(40) }, Date.now());
+    if (!('detail' in reply)) throw new Error('Missing PR fixture');
+    reply.detail.body = 'Une longue description.\n\n'.repeat(200);
+    request.release(reply);
+    const main = page.locator('main');
+    const list = page.getByRole('complementary', { name: 'Liste des PR' });
+    const status = page.getByRole('complementary', { name: 'État de la PR' });
+    const y = async () =>
+      Promise.all([list, status].map((side) => side.evaluate((e) => e.getBoundingClientRect().top)));
+    await expect(status.getByText(/Build/)).toBeVisible();
+    const top = await y();
+    const offset = await list.evaluate((e) => (e.scrollTop = 500));
+    await main.evaluate((e) => (e.scrollTop = 1600));
+    expect(await main.evaluate((e) => e.scrollTop)).toBeGreaterThan(1000);
+    await expect.poll(y).toEqual(top);
+    await list.getByText('Modification 10', { exact: true }).click();
+    await expect(page.getByRole('heading', { name: 'Modification 10' })).toBeVisible();
+    expect(await list.evaluate((e) => e.scrollTop)).toBe(offset);
+    expect(await main.evaluate((e) => e.scrollTop)).toBe(0);
+  },
+);
+
+test('Fleet formats replies while keeping the original request literal', { tag: '@flow' }, async ({ page }) => {
+  let tick = 0;
+  const { chat, refresh } = await open(
+    page,
+    (b) => {
+      b.at = new Date(Date.parse(b.at) + 1000 * ++tick).toISOString();
+    },
+    true,
+    true,
+  );
+  chat.handle({
+    message: {
+      conversation: 'global',
+      epoch: 'test',
+      operation: 'format',
+      previous: 0,
+      message: '**Où en est-on ?**',
+    },
+  });
+  chat.turns[0].reply = [
+    '**Où on en est :** la mission `prd-42-export` avance.',
+    '**Recommandation :** ouvrir **Suivre cette mission**.',
+    '- Vérifier la CI\n- Relire les tests',
+    'Commande à vérifier',
+    '```sh\ngit status\n```',
+    '---',
+    '<img src="/external">\n\n![image](https://example.org/a) [lien](https://example.org)',
+  ].join('\n\n');
+  await refresh();
+  const message = page.locator('[data-part=message]');
+  await expect(message.getByText('**Où en est-on ?**', { exact: true })).toBeVisible();
+  await expect(message.locator('strong')).toHaveText(['Où on en est :', 'Recommandation :', 'Suivre cette mission']);
+  await expect(message.locator('code')).toHaveText('prd-42-export');
+  await expect(message.getByRole('listitem')).toHaveCount(2);
+  await expect(message.locator('pre')).toHaveText('git status');
+  await expect(message.locator('p + pre')).toHaveCSS('margin-top', '14px');
+  await expect(message.getByRole('separator')).toHaveCount(1);
+  await expect(message.locator('img,iframe,a,script')).toHaveCount(0);
+});
+
+test(
+  'Desktop keeps a constant bottom status bar across all 3 spaces and hides focus ring on pointer clicks',
+  { tag: '@flow' },
+  async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await open(page, personal, true, true);
+    for (const key of ['1', 'p', '2']) {
+      await page.locator(`nav [aria-keyshortcuts="${key}" i]`).click();
+      const state = await page.evaluate(() => {
+        const status = document.querySelector('[data-part=status]')!;
+        const main = document.querySelector('main')!;
+        return {
+          order: getComputedStyle(status).order,
+          belowMain: status.getBoundingClientRect().top >= main.getBoundingClientRect().bottom - 1,
+          pointerFocus: main.hasAttribute('data-pointer-focus'),
+          outlineStyle: getComputedStyle(main).outlineStyle,
+        };
+      });
+      expect(state, key).toEqual({
+        order: '1',
+        belowMain: true,
+        pointerFocus: true,
+        outlineStyle: 'none',
+      });
+    }
+    await page.keyboard.press('p');
+    const kb = await page.evaluate(() => {
+      const main = document.querySelector('main')!;
+      const before = {
+        pointerFocus: main.hasAttribute('data-pointer-focus'),
+        focusVisible: main.matches(':focus-visible'),
+        outlineStyle: getComputedStyle(main).outlineStyle,
+      };
+      main.setAttribute('data-pointer-focus', '');
+      const suppressed = {
+        focusVisible: main.matches(':focus-visible'),
+        outlineStyle: getComputedStyle(main).outlineStyle,
+      };
+      main.removeAttribute('data-pointer-focus');
+      return { before, suppressed };
+    });
+    expect(kb).toEqual({
+      before: { pointerFocus: false, focusVisible: true, outlineStyle: 'solid' },
+      suppressed: { focusVisible: true, outlineStyle: 'none' },
+    });
+  },
+);
+
+test(
+  'PR detail renders Markdown comments, prioritizes CI, folds skipped checks, and avoids letter-breaking tables',
+  { tag: '@flow' },
+  async ({ page }) => {
+    await page.setViewportSize({ width: 1512, height: 949 });
+    const rig = await open(page, personal, true);
+    const request = rig.holdRequest('personal');
+    await page.keyboard.press('p');
+    await expect.poll(request.calls).toBe(1);
+    const reply = personalPage({ head: 'a'.repeat(40) }, Date.now());
+    if (!('detail' in reply)) throw new Error('Missing PR fixture');
+    reply.detail.body = 'Texte normal.\n\n| Fichier | État |\n| --- | --- |\n| `very_long_component_file.test.ts` | OK |';
+    reply.detail.comments = {
+      partial: false,
+      items: [
+        {
+          author: 'lea',
+          at: '2026-04-01T09:00:00Z',
+          text: '**Point important** : vérifier `api.ts`.\n\n![ext](https://example.org/x)',
+        },
+      ],
+    };
+    reply.detail.checks = {
+      partial: true,
+      summary: null,
+      items: [
+        { name: 'Skip A', status: 'SKIPPED' },
+        { name: 'Skip B', status: 'SKIPPED' },
+        { name: 'Lint', status: 'SUCCESS' },
+        { name: 'Cancelled job', status: 'CANCELLED' },
+        { name: 'Boot failure', status: 'STARTUP_FAILURE' },
+        { name: 'Needs approval', status: 'ACTION_REQUIRED' },
+        { name: 'Unit tests', status: 'FAILURE' },
+      ],
+    };
+    request.release(reply);
+    const panel = page.getByRole('region', { name: 'Détail GitHub' });
+    await expect(panel.getByRole('cell', { name: 'very_long_component_file.test.ts' })).toBeVisible();
+    const inks = await page.evaluate(() => {
+      const fg = getComputedStyle(document.body).color;
+      const h2 = document.querySelector('[aria-label="Détail GitHub"] h2')!;
+      const p = [...document.querySelectorAll('[aria-label="Détail GitHub"] p')].find(
+        (el) => el.textContent?.includes('Texte normal.'),
+      )!;
+      const td = document.querySelector('[aria-label="Détail GitHub"] td')!;
+      return {
+        h2Fg: getComputedStyle(h2).color === fg,
+        pFg: getComputedStyle(p).color === fg,
+        tdWrap: getComputedStyle(td).overflowWrap,
+      };
+    });
+    expect(inks).toEqual({ h2Fg: true, pFg: true, tdWrap: 'break-word' });
+
+    await panel.getByRole('button', { name: 'Commentaires', exact: true }).click();
+    await expect(panel.locator('strong', { hasText: 'Point important' })).toBeVisible();
+    await expect(panel.locator('code', { hasText: 'api.ts' })).toBeVisible();
+    await expect(panel.locator('img')).toHaveCount(0);
+
+    const ciTab = panel.getByRole('button', { name: 'CI', exact: true });
+    await expect(panel).toContainText('CI partielle · 7 contrôles reçus · 3 en échec · 1 réussi · 1 autre · 2 ignorés');
+    await ciTab.click();
+    const unitY = (await panel.getByText('Unit tests').boundingBox())!.y;
+    const bootY = (await panel.getByText('Boot failure').boundingBox())!.y;
+    const actionY = (await panel.getByText('Needs approval').boundingBox())!.y;
+    const lintY = (await panel.getByText('Lint').boundingBox())!.y;
+    expect(unitY).toBeLessThan(lintY);
+    expect(bootY).toBeLessThan(lintY);
+    expect(actionY).toBeLessThan(lintY);
+    await expect(panel.getByText(/3 en échec.*1 réussi.*1 autre.*2 ignorés/)).toBeVisible();
+    await expect(panel.getByText('Skip A')).toBeHidden();
+    await panel.getByText('2 contrôles ignorés').click();
+    await expect(panel.getByText('Skip A')).toBeVisible();
+  },
+);
+
+test(
+  'Reviews filter cleanly at scale and compact PR selection keeps keyboard focus',
+  { tag: '@flow' },
+  async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await open(
+      page,
+      (b) => {
+        personal(b);
+        const group = b.prs!.groups![0];
+        b.prs!.read = 8;
+        b.prs!.total = 20;
+        group.items = Array.from({ length: 8 }, (_, i) => ({
+          ...group.items[0],
+          number: 50 + i,
+          title: 'PR sujet ' + i,
+        }));
+        b.prs!.requests = Array.from({ length: 8 }, (_, i) => ({
+          repo: 'atelier/app',
+          number: 100 + i,
+          title: 'PR collegue ' + i,
+        }));
+        b.desktop.history.items = [
+          {
+            ...b.desktop.history.items[0],
+            id: 'h-fail',
+            repo: 'atelier/app',
+            number: 100,
+            state: 'failed',
+            delivery: 'unavailable',
+          },
+        ];
+      },
+      true,
+      true,
+    );
+    await page.locator('nav [aria-keyshortcuts="2"]').click();
+    const reviewsSection = page.getByRole('region', { name: 'Reviews' });
+    await expect(reviewsSection.locator('[data-part=reviews-desk]')).toBeVisible();
+    await reviewsSection.getByRole('button', { name: /À vérifier/ }).click();
+    await expect(reviewsSection.locator('[data-item]')).toHaveCount(1);
+    await reviewsSection.getByRole('button', { name: /Toutes/ }).click();
+    await reviewsSection.getByRole('searchbox', { name: 'Filtrer les reviews' }).fill('collegue 5');
+    await expect(reviewsSection.locator('[data-item]')).toHaveCount(1);
+
+    // Partial read + PR filter never triggers false "PR absente du relevé partiel".
+    await page.locator('nav [aria-keyshortcuts="P"]').click();
+    const prSearch = page.getByRole('searchbox', { name: 'Filtrer mes PR' });
+    await prSearch.fill('PR sujet 5');
+    await expect(page.getByText(/PR absente du relevé partiel/)).toHaveCount(0);
+    await expect(page.getByRole('heading', { name: 'PR sujet 0' })).toBeVisible();
+
+    // Below 64rem, picking a PR via keyboard returns focus to the list toggle.
+    await prSearch.fill('');
+    await page.setViewportSize({ width: 900, height: 720 });
+    const toggle = page.getByRole('button', { name: /Liste des PR/ });
+    await toggle.click();
+    const prRow = page.getByRole('button', { name: /PR sujet 2/ });
+    await prRow.focus();
+    await page.keyboard.press('Enter');
+    await expect(toggle).toBeFocused();
+    await expect(page.getByRole('heading', { name: 'PR sujet 2' })).toBeVisible();
+
+    // Below 64rem with list collapsed, jumping via palette from Fleet or Mes PR focuses the new PR heading.
+    for (const startKey of ['1', 'p'] as const) {
+      await page.getByRole('main').focus();
+      await page.keyboard.press(startKey);
+      const targetName = startKey === '1' ? 'PR sujet 5' : 'PR sujet 6';
+      await page.keyboard.press('Control+k');
+      await page.getByRole('searchbox', { name: 'Rechercher une destination' }).fill(targetName);
+      await page.getByRole('option', { name: new RegExp(targetName) }).first().click();
+      const targetHeading = page.getByRole('heading', { name: targetName });
+      await expect(targetHeading).toBeVisible();
+      await expect(targetHeading).toBeFocused();
+    }
+  },
+);
+
+async function focusLastDecision(page: Page, picker: Locator) {
+  await picker.focus();
+  await page.keyboard.press('Enter');
+  const options = page.getByRole('listbox', { name: 'Décisions en attente' }).getByRole('option');
+  await expect(options).toHaveCount(8);
+  // The portal mounts before the keyboard focus moves off the trigger.
+  await expect(options.first()).toBeFocused();
+  await page.keyboard.press('End');
+  await expect(options.last()).toBeFocused();
+  return options;
+}
+
+test('Fleet keeps long decision queues in one keyboard-accessible selector', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 900, height: 720 });
+  const rig = await open(page, personal, true, true);
+  const card = page.locator('[data-part=ask-decision]');
+  await expect(card).toBeVisible();
+  const picker = page.getByRole('combobox', { name: /décisions en attente/ });
+  await expect(picker).toBeVisible({ timeout: 2000 });
+  await expect(picker).toContainText('8 décisions en attente');
+  const input = page.getByRole('textbox', { name: 'Message à Fleet' });
+  await input.fill('Mon brouillon');
+  const options = await focusLastDecision(page, picker);
+  await expect(options.last()).toBeInViewport({ ratio: 0.99 });
+  await page.keyboard.press('Escape');
+  await expect(picker).toBeFocused();
+  const choice = card.getByRole('radio').first();
+  await choice.check();
+  await picker.click();
+  await options.last().click();
+  await expect(page.locator('[data-part=readonly-decision]')).toContainText('Autoriser une synchronisation manuelle');
+  await picker.click();
+  await options.first().click();
+  await expect(choice).toBeChecked();
+  await expect(input).toHaveValue('Mon brouillon');
+  expect(rig.chat.decisions.calls).toHaveLength(0);
+  expect(rig.chat.state.dispatches).toBe(0);
+});
+
+for (const [width, height] of [[900, 720], [1280, 820]]) {
+  test(`Decision and empty composer fit together at ${width} × ${height}`, { tag: '@flow' }, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    await open(page, personal, true, true, { eligible: false });
+    await expect(page.locator('[data-part=ask-decision]')).toBeInViewport({ ratio: 1 });
+    await expect(page.locator('[data-part=message-unavailable]')).toBeInViewport({ ratio: 1 });
+    expect(await page.locator('main').evaluate((main) => main.scrollTop)).toBe(0);
+  });
+}
+
+for (const colorScheme of ['light', 'dark'] as const) {
+  test(`Keyboard focus stays visible in the PR and review lists, ${colorScheme}`, { tag: '@flow' }, async ({ page }) => {
+    await page.emulateMedia({ colorScheme });
+    await open(page, personal, true, true);
+    for (const key of ['p', '2']) {
+      await page.locator('nav [aria-keyshortcuts="' + key + '" i]').click();
+      await page.keyboard.press('j');
+      const row = page.locator('aside [data-item]:focus-visible');
+      await expect(row).toBeVisible({ timeout: 2000 });
+      expect(await row.evaluate((el) => {
+        const s = getComputedStyle(el);
+        return s.outlineStyle === 'solid' && parseFloat(s.outlineWidth) >= 1 && s.outlineColor !== s.backgroundColor;
+      })).toBe(true);
+    }
+  });
+}
+
+test('Search keeps one scroll area and one search row at large text sizes', { tag: '@flow' }, async ({ page }) => {
+  await open(page, personal, true, true);
+  await page.keyboard.press('Control+k');
+  const dialog = page.getByRole('dialog', { name: 'Rechercher' });
+  const input = dialog.getByRole('searchbox');
+  await expect(input).toBeFocused();
+  for (const [width, height, size] of [[1280, 820, 16], [360, 640, 32], [900, 320, 24]]) {
+    await page.setViewportSize({ width, height });
+    await page.evaluate((px) => { document.documentElement.style.fontSize = px + 'px'; }, size);
+    const scrollers = await dialog.evaluate((d) => [d, ...d.querySelectorAll('*')].filter(
+      (el) => /auto|scroll/.test(getComputedStyle(el).overflowY) && el.scrollHeight > el.clientHeight + 1,
+    ).length);
+    expect.soft(scrollers).toBe(1);
+    const dismiss = await dialog.getByRole('button', { name: 'Fermer' }).boundingBox();
+    const search = await input.boundingBox();
+    expect.soft(Math.abs(dismiss!.y + dismiss!.height / 2 - search!.y - search!.height / 2)).toBeLessThan(2);
+  }
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+});
+
+test('A closed decision selector leaves navigation shortcuts to Fleet', { tag: '@flow' }, async ({ page }) => {
+  await open(page, personal, true, true);
+  const picker = page.getByRole('combobox', { name: /décisions en attente/ });
+  await focusLastDecision(page, picker);
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('listbox', { name: 'Décisions en attente' })).toBeHidden();
+  await expect(picker).toBeFocused();
+  const question = page.locator('[data-part=readonly-decision]');
+  await expect(question).toContainText('Autoriser une synchronisation manuelle');
+  await page.keyboard.press('p');
+  await expect(page.locator('nav [aria-current]')).toHaveAccessibleName('Mes PR');
+  await page.getByRole('main').focus();
+  await page.keyboard.press('1');
+  await expect(question).toContainText('Autoriser une synchronisation manuelle');
+});
+
+test('Keyboard focus changes the composer border without a second outline', { tag: '@flow' }, async ({ page }) => {
+  await open(page, personal, true, true);
+  const form = page.locator('[data-part=composer] form');
+  const input = page.getByRole('textbox', { name: 'Message à Fleet' });
+  await page.getByRole('main').focus();
+  const rest = await form.evaluate(el => getComputedStyle(el).borderTopColor);
+  await input.focus();
+  const ink = await page.evaluate(() => getComputedStyle(document.body).color);
+  expect(rest).not.toBe(ink);
+  await expect(form).toHaveCSS('border-top-color', ink);
+  await expect(input).toHaveCSS('outline-style', 'none');
+});

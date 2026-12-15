@@ -1,0 +1,102 @@
+import { Tooltip } from '@base-ui/react/tooltip';
+import { invoke } from '@tauri-apps/api/core';
+import { ArrowUpRight, CircleDot, GitPullRequest } from 'lucide-react';
+import { createContext, useContext, useMemo, useState, type ReactNode } from 'react';
+import { describe, pullUrl, referenceIndex, textReferences, webUrl, type Reference } from './references';
+import type { Reading } from './desktop';
+
+const Snapshot = createContext(referenceIndex());
+
+export function ReferenceScope({ board, children }: { board: Reading; children: ReactNode }) {
+  const index = useMemo(() => referenceIndex(board), [board]);
+  return <Snapshot.Provider value={index}>{children}</Snapshot.Provider>;
+}
+
+function Preview({ item, caption }: { item: Reference; caption?: string }) {
+  const Icon = item.kind === 'pull' ? GitPullRequest : CircleDot;
+  const title = caption || item.title;
+  return (
+    <span className="flex min-w-0 items-start gap-2.5 text-left text-[0.8125rem]/5 text-foreground">
+      <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-secondary">
+        {item.kind === 'linear' ? (
+          <svg aria-hidden viewBox="0 0 20 20" className="size-4 fill-current">
+            <path d="M2 5.7a9 9 0 0 1 12.3 12.3ZM1.25 8l10.7 10.7a9 9 0 0 1-2.5.2L1.1 10.55A9 9 0 0 1 1.25 8ZM1.8 13.7l4.5 4.5a9 9 0 0 1-4.5-4.5Z" />
+          </svg>
+        ) : <Icon aria-hidden className="size-4" />}
+      </span>
+      <span className="min-w-0 flex-1 wrap-anywhere">
+        <span className="block text-xs text-muted-foreground">
+          {item.kind === 'linear' ? 'Linear' : 'GitHub'} · {item.label}
+        </span>
+        {title && <span className="block font-medium">{title}</span>}
+        {item.status && <span className="block text-xs text-muted-foreground">{item.status}</span>}
+      </span>
+      <ArrowUpRight aria-hidden className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" />
+    </span>
+  );
+}
+
+// Keep the webview on Fleet. Only an explicit activation invokes the native HTTPS opener.
+export function WebLink({ href, text, standalone = false, explicit = false }: {
+  href?: string;
+  text: string;
+  standalone?: boolean;
+  explicit?: boolean;
+}) {
+  const index = useContext(Snapshot);
+  const [failed, setFailed] = useState(false);
+  const item = href && describe(href, index);
+  if (!item) {
+    // Preserve the author's original destination even when the work scope makes it inert.
+    const show = explicit && href && href !== text && webUrl(href);
+    return <>{text}{show && <span className="text-sm text-muted-foreground"> ({href})</span>}</>;
+  }
+  const caption = text !== href && text !== item.url ? text : undefined;
+  const activate = () => {
+    setFailed(false);
+    invoke('open_web_link', { url: item.url }).catch(() => setFailed(true));
+  };
+  const card = standalone && item.kind !== 'web';
+  const trigger = (
+    <button
+      type="button"
+      data-part="web-link"
+      role="link"
+      onClick={activate}
+      className={card
+        ? 'my-1 inline-block w-[min(100%,24rem)] cursor-pointer rounded-xl bg-surface-subtle p-3 align-middle shadow-(--lift) hover:bg-secondary'
+        : 'inline cursor-pointer rounded-sm text-left font-medium text-foreground underline decoration-muted-foreground/60 underline-offset-[3px] hover:decoration-current'}
+    >
+      {card ? <Preview item={item} caption={caption} /> : caption ?? item.label}
+      {item.kind === 'web' && caption && <span className="text-xs text-muted-foreground"> ↗ {item.host}</span>}
+    </button>
+  );
+  return (
+    <>
+      {card ? trigger : (
+        <Tooltip.Root>
+          <Tooltip.Trigger delay={180} render={trigger} />
+          <Tooltip.Portal>
+            <Tooltip.Positioner sideOffset={7} className="z-50 max-w-[min(21rem,var(--available-width))]">
+              <Tooltip.Popup role="tooltip" className="reference-preview rounded-xl bg-popover p-3 text-xs wrap-anywhere whitespace-normal shadow-(--shadow-overlay)">
+                {item.kind === 'web' ? item.url : <Preview item={item} />}
+              </Tooltip.Popup>
+            </Tooltip.Positioner>
+          </Tooltip.Portal>
+        </Tooltip.Root>
+      )}
+      {failed && <span role="status" className="block text-xs text-destructive select-text wrap-anywhere">Ouverture impossible · {item.url}</span>}
+    </>
+  );
+}
+
+export function PullLink({ repo, number }: { repo: string; number: number }) {
+  return <WebLink href={pullUrl(repo, number)} text={'#' + number} />;
+}
+
+export function References({ text, repo }: { text: string; repo?: string }) {
+  const index = useContext(Snapshot);
+  return textReferences(text, index, repo).map((part, i) =>
+    typeof part === 'string' ? part : <WebLink key={i} href={part.url} text={part.text} />,
+  );
+}

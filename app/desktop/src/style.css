@@ -1,62 +1,75 @@
 @import "tailwindcss";
 
+/* Short windows keep the desktop type scale and tighten vertical spacing. */
+@custom-variant short (@media (max-height: 49rem));
+
 @source not "../tests";
 @source not "../src-tauri";
 
 /* Dark values go through a media query: macOS 13.3 ships Safari 16.4, which lacks the colour function. */
 :root {
   color-scheme: light dark;
-  --background: #fbfbf9;
-  --foreground: #242525;
+  --background: #ffffff;
+  --foreground: #212328;
   --popover: var(--background);
   --popover-foreground: var(--foreground);
   --primary: var(--foreground);
   --primary-foreground: var(--background);
-  --surface-subtle: #f7f7f4; /* a quiet block on the page */
-  --surface-strong: #eaeae7; /* the active element of a list */
-  --secondary: #f2f2f0;
+  --surface-subtle: #f5f6f8; /* left rails, quiet panels, footer */
+  --surface-strong: #e3e6eb; /* the active element of a list */
+  --secondary: #eceef2;
   --secondary-foreground: var(--foreground);
   --muted: var(--secondary);
-  --muted-foreground: #676966;
+  --muted-foreground: #595f6a;
   --accent: var(--secondary);
   --accent-foreground: var(--foreground);
-  --border: #e4e4e1; /* decorative hairlines */
-  --input: #7c7e7a; /* control outlines, 3:1 or more */
+  --border: #e5e7ec; /* decorative hairlines */
+  --input: #81858d; /* control outlines, 3:1 or more */
   --ring: var(--foreground);
-  --attention: #a94e16; /* a choice waits for the person, nothing else */
+  --attention: #a74715; /* a choice waits for the person, nothing else */
   --attention-soft: #faf0e8; /* the surface of that choice, once per screen */
   --warning: #7a5200;
   --warning-soft: #f8f0da;
-  --destructive: #b3261e;
+  --destructive: #953f41;
   --destructive-soft: #fbebe9;
-  --destructive-foreground: var(--background);
+  --destructive-foreground: #ffffff;
   --success: #24653f;
   --success-soft: #e6f2ea;
-  --shadow-color: 30 30 26;
-  --shadow-strength: 0.16;
-  --radius: 0.5rem;
+  --shadow-color: 20 22 26;
+  --shadow-strength: 0.14;
+  --radius: 0.5625rem;
+  --raised: #fff;
+  --scroll-thumb: #81858d;
+  --lift: 0 1px 3px rgb(22 29 40 / 0.06), 0 0 0 1px rgb(22 29 40 / 0.045);
 }
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --background: #1d1e20;
-    --foreground: #e8e8e6;
-    --surface-subtle: #222326;
-    --surface-strong: #323336;
-    --secondary: #27282a;
-    --muted-foreground: #a4a5a4;
-    --border: #36373a;
-    --input: #85878a;
-    --attention: #ffae75;
+    --background: #1c1d21;
+    --foreground: #eeefef;
+    --primary: var(--foreground);
+    --primary-foreground: var(--background);
+    --surface-subtle: #16171a;
+    --surface-strong: #34363d;
+    --secondary: #292b31;
+    --muted-foreground: #afb3bd;
+    --border: #303238;
+    --input: #80848f;
+    --attention: #ffb380;
     --attention-soft: #33271f;
     --warning: #f0c060;
     --warning-soft: #312a1b;
-    --destructive: #ff9a90;
+    --destructive: #f59e9a;
     --destructive-soft: #382423;
+    --destructive-foreground: #1c1d1f;
     --success: #83dba9;
     --success-soft: #1f2f26;
     --shadow-color: 0 0 0;
     --shadow-strength: 0.55;
+    --raised: #26282e;
+    --popover: #24252b;
+    --scroll-thumb: #80848f;
+    --lift: 0 2px 6px rgb(0 0 0 / 0.14), 0 0 0 1px rgb(255 255 255 / 0.045);
   }
 }
 
@@ -88,7 +101,7 @@
   --color-destructive-foreground: var(--destructive-foreground);
   --color-success: var(--success);
   --color-success-soft: var(--success-soft);
-  /* Dialogs only: they stand above the page, nothing else does. */
+  /* Floating menus and dialogs. */
   --shadow-overlay: 0 1px 2px rgb(var(--shadow-color) / 0.08), 0 16px 40px -8px rgb(var(--shadow-color) / var(--shadow-strength));
   --radius-sm: calc(var(--radius) - 0.25rem);
   --radius-md: calc(var(--radius) - 0.125rem);
@@ -121,31 +134,224 @@
   @media (max-width: 520px) {
     h1 { font-size: 1.1375rem }
   }
-  /* One neutral focus for every control. `--attention` never marks it. */
   :focus-visible { outline: 2px solid var(--ring); outline-offset: 2px }
+  :where(button, summary, [role=option], [role=combobox]) { -webkit-tap-highlight-color: transparent }
+  :where(main, aside, [role=listbox], [role=dialog], [class*="overflow-y-auto"], textarea, pre) {
+    scrollbar-width: thin;
+    scrollbar-color: var(--scroll-thumb) transparent;
+  }
+  @media (forced-colors: active) {
+    * { scrollbar-color: auto }
+  }
 }
 
-/* The decision desk uses the full scroller. Keep the event journal on its
-   reading measure and account for the actual native scrollbar width. */
-@layer utilities {
-  @media (min-width: 64rem) {
-  main.column:has(:is([aria-label="Fil"],[aria-label="Flotte"],[aria-label="Mes PR"]):not([hidden]) > .decision-desk) {
-    padding-inline: 0;
+@layer components {
+  .picker-list {
+    max-height: min(28rem, var(--available-height));
+    max-width: var(--available-width);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding: 0.375rem;
+    border-radius: 0.875rem;
+    background: var(--popover);
+    box-shadow: var(--shadow-overlay), var(--lift);
   }
-  main:has(:is([aria-label="Fil"],[aria-label="Flotte"],[aria-label="Mes PR"]):not([hidden]) > .decision-desk) > [data-part="workspace"] {
-    --reading-inset: max(clamp(1rem, 4vw, 1.5625rem), calc((100vw - 44.125rem) / 2));
-    padding-inline: var(--reading-inset);
+  .decision-surface {
+    padding: clamp(0.875rem, 2vw, 1.25rem);
+    background: var(--surface-subtle);
+    border-radius: 1.125rem;
+    @variant short { padding-block: 0.75rem }
   }
-  .decision-desk {
-    margin-inline: calc(-1 * var(--reading-inset));
+  .choice-row {
+    background: var(--raised);
+    border: 1px solid transparent;
+    border-radius: 0.75rem;
+    box-shadow: var(--lift);
   }
-  .decision-desk { min-height: calc(100dvh - 6.5rem) }
-  #app:has(:is([aria-label="Fil"],[aria-label="Flotte"],[aria-label="Mes PR"]):not([hidden]) > .decision-desk[data-interactive=true]) > [data-part=status] {
-    order: 1;
-    border-top: 1px solid var(--border);
-    padding: 0.5rem 1.5rem;
+  .choice-row:hover { border-color: var(--scroll-thumb) }
+  .choice-row:active { background: var(--secondary); box-shadow: none }
+  .choice-row:has(:checked) { border-color: currentColor; box-shadow: none }
+  .choice-row:has(input[type=radio]:focus-visible) { outline: 2px solid var(--ring); outline-offset: 1px }
+  .composer-box {
+    border-width: 1px;
+    background: var(--raised);
+    border-radius: 1.25rem;
+    box-shadow: 0 2px 4px rgb(var(--shadow-color) / 0.04), 0 6px 24px -6px rgb(var(--shadow-color) / 0.12);
   }
-  main.column:has(:is([aria-label="Fil"],[aria-label="Flotte"],[aria-label="Mes PR"]):not([hidden]) > .decision-desk[data-interactive=true]) { padding-top: 0 }
+  .composer-box:has(textarea:focus) { border-color: var(--ring) }
+}
 
+@layer utilities {
+  /* Pointer navigation and the editor have their own focus treatment. */
+  main[data-pointer-focus]:focus-visible,
+  .composer-box textarea:focus-visible { outline: none }
+  [role=option]:focus-visible, .composer-box button:focus-visible { outline-offset: -2px }
+  .desk-row {
+    position: relative;
+    display: block;
+    margin-block-end: 0.25rem;
+    padding: 0.6875rem 0.8125rem;
+    border-radius: 0.75rem;
+  }
+  .desk-row:hover { background: var(--secondary); box-shadow: none }
+  .desk-row[aria-current] { background: var(--raised); box-shadow: var(--lift) }
+  .desk-row[aria-current]::before {
+    content: "";
+    position: absolute;
+    inset-inline-start: 0;
+    top: calc(50% - 0.625rem);
+    height: 1.25rem;
+    width: 2px;
+    border-radius: 2px;
+    background: currentColor;
+  }
+  @media (min-width: 50rem) {
+    /* Consistent bottom status bar across all 3 desktop spaces (Fleet, Mes PR, Reviews). */
+    [data-part=status]:has(+ main > [data-part="workspace"]) {
+      order: 1;
+      border-top: 1px solid var(--border);
+      background: var(--surface-subtle);
+      min-height: 2.75rem;
+      padding: 0.5rem 1.375rem;
+    }
+  }
+  @media (min-width: 64rem) {
+    main.column:has([aria-label="Fleet"]:not([hidden])) {
+      padding-inline: max(clamp(1.25rem, 4vw, 2rem), calc((100% - 50rem) / 2));
+    }
+    main.column:has(:is([aria-label="Mes PR"],[aria-label="Reviews"]):not([hidden]) > .decision-desk) {
+      padding-inline: 0;
+      padding-top: 0;
+      padding-bottom: 0;
+      /* WKWebView can leave a descendant matched after a space is hidden.
+         Switch both insets on main so they cannot accumulate. */
+      --reading-inset: max(clamp(1rem, 4vw, 1.5625rem), calc((100vw - 44.125rem) / 2));
+    }
+    main.column:has(:is([aria-label="Mes PR"],[aria-label="Reviews"]):not([hidden]) > .decision-desk) > [data-part="workspace"] {
+      padding-bottom: 0;
+    }
+    main.column:has(:is([aria-label="Mes PR"],[aria-label="Reviews"]):not([hidden]) > .decision-desk) > [data-part="workspace"] > p {
+      padding-inline: 1.5rem;
+    }
+    main > [data-part="workspace"] {
+      padding-inline: var(--reading-inset, 0);
+    }
+    .decision-desk {
+      margin-inline: calc(-1 * var(--reading-inset, 0px));
+    }
+    .decision-desk:not([data-part="priority"]) { min-height: calc(100dvh - 6.625rem) }
+  }
+}
+
+@layer utilities {
+  .mission-rail:not(:empty) { margin-block: 0 0.75rem }
+  @media (min-width: 64rem) {
+    main.column:has([data-directory]:not([hidden])) {
+      padding-inline: 0;
+      padding-top: 0;
+      padding-bottom: 0;
+    }
+    main.column:has([data-directory]:not([hidden])) > [data-part="workspace"] {
+      padding-bottom: 0;
+    }
+    main.column:has([data-directory]:not([hidden])) > [data-part="workspace"] > p {
+      padding-inline: 1.5rem;
+    }
+    [data-directory]:not([hidden]):has(.mission-rail:not(:empty)) {
+      display: grid;
+      grid-template-columns: clamp(18rem, 22.5vw, 23.5rem) minmax(0, 1fr);
+      min-height: calc(100dvh - 6.625rem);
+    }
+    [data-directory]:not([hidden]):has(.mission-rail:not(:empty)):has([data-part="talk-inspector"]) {
+      grid-template-columns: clamp(18rem, 22.5vw, 23.5rem) minmax(0, 1fr) clamp(16rem, 20.5vw, 22rem);
+    }
+    .mission-rail:not(:empty) {
+      position: sticky;
+      top: 0;
+      align-self: stretch;
+      height: calc(100dvh - 6.625rem);
+      max-height: calc(100dvh - 6.625rem);
+      margin: 0;
+      padding: 0 0.875rem 1.25rem;
+      border-right: 1px solid var(--border);
+      background: var(--surface-subtle);
+      display: flex;
+      flex-direction: column;
+    }
+    [data-directory] > [data-part="talk-center"] {
+      width: 100%;
+      max-width: 54rem;
+      margin-inline: auto;
+      padding: 0 clamp(1.5rem, 3.5vw, 4rem) 0;
+      display: flex;
+      flex-direction: column;
+      min-height: calc(100dvh - 6.625rem);
+    }
+    [data-directory] > [data-part="talk-inspector"] {
+      position: sticky;
+      top: 0;
+      align-self: stretch;
+      height: calc(100dvh - 6.625rem);
+      max-height: calc(100dvh - 6.625rem);
+      overflow-y: auto;
+      overscroll-behavior: contain;
+      border-left: 1px solid var(--border);
+      background: var(--background);
+      padding: 0 clamp(1.25rem, 1.8vw, 2.25rem) 2rem;
+    }
+    main.column:has([aria-label="Flotte"]:not([hidden]) > [data-fleet-wide]),
+    main.column:has([aria-label="Flotte"]:not([hidden]) > [data-mission]),
+    main.column:has([aria-label="Reviews"]:not([hidden]) > [data-reviews-wide]) {
+      padding-inline: max(2rem, calc((100% - 72rem) / 2));
+    }
+    .agent-summary {
+      display: grid;
+      grid-template-columns: minmax(12rem, 28%) 1fr minmax(9rem, 22%);
+      column-gap: 1.5rem;
+      align-items: baseline;
+    }
+    .agent-summary > :nth-child(2) { grid-area: 1 / 3; justify-self: end }
+    .review-summary {
+      display: grid;
+      grid-template-columns: minmax(16rem, 1fr) minmax(14rem, 32%) auto;
+      column-gap: 1.5rem;
+      align-items: baseline;
+    }
+    .review-summary > :nth-child(2) { grid-area: 1 / 3; justify-self: end }
+  }
+  @media (width < 64rem) {
+    .agent-summary,
+    .review-summary { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; column-gap: 1rem }
+    .agent-summary > :last-child,
+    .review-summary > :last-child { width: 100% }
+  }
+}
+
+@layer components {
+  /* Give long answers a steady baseline, with more air between topics than list items. */
+  .reading-copy p { margin: 0; font: inherit; color: inherit }
+  .reading-copy > * + * { margin-top: 0.875rem }
+  .reading-copy > :is(ul,ol,pre,blockquote) + p { margin-top: 1.25rem }
+  .reading-copy > :first-child { margin-top: 0 }
+  .reading-copy > :last-child { margin-bottom: 0 }
+  .reading-copy li > :is(ul,ol) { margin-block: 0.375rem 0 }
+  .reading-copy li > p + p { margin-top: 0.5rem }
+  .reading-copy strong { font-weight: 600 }
+
+  /* Feedback only on direct interaction. Polling, scroll position and live output never animate. */
+  @media (prefers-reduced-motion: no-preference) {
+    .desk-row, [data-part=agent-overview] button,
+    [data-part=web-link], [data-part=follow-latest] {
+      transition: background-color 100ms ease-out,
+        text-decoration-color 100ms ease-out, box-shadow 120ms ease-out, scale 90ms ease-out;
+    }
+    [data-part=follow-latest]:active, [data-part=web-link].inline-block:active { scale: 0.98 }
+    .reference-preview {
+      transition: opacity 100ms ease-out, translate 100ms ease-out;
+    }
+    .reference-preview:is([data-starting-style], [data-ending-style]) {
+      opacity: 0;
+      translate: 0 2px;
+    }
   }
 }

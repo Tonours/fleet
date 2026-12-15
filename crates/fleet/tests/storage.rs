@@ -30,6 +30,7 @@ use std::path::{Path, PathBuf};
 macro_rules! undo_desktop {
     ($rest:literal) => {
         concat!(
+            "DROP TABLE decider_incidents; ",
             "DROP INDEX IF EXISTS idx_questions_decided; ",
             "DROP INDEX IF EXISTS idx_proposals_decided; ",
             "DROP INDEX IF EXISTS idx_proposals_settled; ",
@@ -503,7 +504,6 @@ fn upgrades_a_slice_1_database_in_place_and_keeps_its_runs() {
         .expect("version");
     drop(v1);
     let storage = open(&path);
-    assert_eq!(SCHEMA_VERSION, 91);
     assert_eq!(
         storage.settings().expect("settings").schema_version,
         SCHEMA_VERSION
@@ -4961,14 +4961,8 @@ fn fixture(name: &str) -> PathBuf {
         .join(name)
 }
 
-// it: (no TS counterpart) a fresh database has exactly the documented schema and read indexes
-#[test]
-fn schema_parity() {
-    let dir = temp_dir();
-    let path = db_path(&dir);
-    open(&path).close().expect("close");
-    let db = raw(&path);
-    let mut text = format!("{}\n", user_version(&db));
+fn schema_dump(db: &Connection) -> String {
+    let mut text = format!("{}\n", user_version(db));
     let mut statement = db
         .prepare("SELECT type, name, tbl_name, sql FROM sqlite_master ORDER BY type, name")
         .expect("prepare");
@@ -4989,8 +4983,119 @@ fn schema_parity() {
             sql.unwrap_or_default()
         ));
     }
-    let expected = fs::read_to_string(fixture("schema-v91.txt")).expect("schema fixture");
-    assert_eq!(text, expected);
+    text
+}
+
+// it: (no TS counterpart) a fresh database has exactly the documented schema and read indexes
+#[test]
+fn schema_parity() {
+    let dir = temp_dir();
+    let path = db_path(&dir);
+    open(&path).close().expect("close");
+    let expected = fs::read_to_string(fixture("schema-v93.txt")).expect("schema fixture");
+    assert_eq!(schema_dump(&raw(&path)), expected);
+}
+
+#[test]
+fn desktop_profile_upgrade_preserves_populated_v92_and_leaves_identity_unverified() {
+    let dir = temp_dir();
+    let path = db_path(&dir);
+    let old = seed_at(&path, 92);
+    old.execute_batch(
+        "INSERT INTO desktop_turns(operation,conversation,previous,message,recipient,sent,state,reply,finished,session,steps)
+         VALUES ('answered','global',0,'inspect','chief-of-staff',1,'answered','result',2,'original','[]'),
+                ('pending','global',1,'follow up','chief-of-staff',3,'pending',NULL,NULL,'in-flight',NULL);
+         INSERT INTO decider_incidents(kind,item_key,generation,attempts,updated_at)
+         VALUES ('checks','item','head',1,'now');",
+    )
+    .unwrap();
+    let old_schema = schema_dump(&old);
+    drop(old);
+    open(&path).close().unwrap();
+    let db = raw(&path);
+    assert_eq!(user_version(&db), 93);
+    assert_eq!(
+        db.query_row(
+            "SELECT count(*) FROM desktop_turns
+             WHERE profile_id IS NULL AND profile_provider IS NULL AND profile_model IS NULL
+                   AND profile_fingerprint IS NULL AND profile_epoch IS NULL",
+            [],
+            |r| r.get::<_, i64>(0),
+        )
+        .unwrap(),
+        2
+    );
+    let backups = pre_migration_backups(&dir);
+    assert_eq!(backups.len(), 1);
+    let backup = raw(&backups[0]);
+    assert_eq!(schema_dump(&backup), old_schema);
+    for conn in [&db, &backup] {
+        assert_eq!(
+            conn.query_row(
+                "SELECT count(*) FROM desktop_turns
+                 WHERE (operation='answered' AND state='answered' AND reply='result' AND session='original' AND steps='[]')
+                    OR (operation='pending' AND state='pending' AND previous=1 AND session='in-flight')",
+                [],
+                |r| r.get::<_, i64>(0),
+            )
+            .unwrap(),
+            2
+        );
+        assert_eq!(
+            conn.query_row(
+                "SELECT attempts FROM decider_incidents WHERE item_key='item'",
+                [],
+                |r| r.get::<_, i64>(0)
+            )
+            .unwrap(),
+            1
+        );
+    }
+}
+
+#[test]
+fn desktop_profile_binding_is_atomic_and_survives_reopen() {
+    let dir = temp_dir();
+    let path = db_path(&dir);
+    open(&path).close().unwrap();
+    let db = raw(&path);
+    let write = "INSERT INTO desktop_turns(
+        operation,conversation,previous,message,recipient,sent,state,
+        profile_id,profile_provider,profile_model,profile_fingerprint,profile_epoch
+    ) VALUES ('bound','global',0,'inspect','chief-of-staff',1,'pending',
+        'profile','pi/example','example/model',?1,'epoch')";
+    assert!(db.execute(write, [None::<&str>]).is_err());
+    db.execute(write, ["v1:original"]).unwrap();
+    db.execute(
+        "UPDATE desktop_turns SET state='interrupted' WHERE operation='bound'",
+        [],
+    )
+    .unwrap();
+    assert!(db.execute(write, ["v1:changed"]).is_err());
+    drop(db);
+
+    open(&path).close().unwrap();
+    let db = raw(&path);
+    let (state, profile, provider, model, fingerprint, epoch) = db.query_row(
+        "SELECT state,profile_id,profile_provider,profile_model,profile_fingerprint,profile_epoch
+         FROM desktop_turns WHERE operation='bound'",
+        [],
+        |r| Ok((
+            r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?,
+            r.get::<_, String>(3)?, r.get::<_, String>(4)?, r.get::<_, String>(5)?,
+        )),
+    ).unwrap();
+    assert_eq!(
+        [state, profile, provider, model, fingerprint, epoch],
+        [
+            "interrupted",
+            "profile",
+            "pi/example",
+            "example/model",
+            "v1:original",
+            "epoch"
+        ],
+    );
 }
 
 #[test]
@@ -6562,7 +6667,6 @@ fn upgrades_a_populated_v30_database_to_slack_storage() {
         storage.settings().expect("settings").schema_version,
         SCHEMA_VERSION
     );
-    assert_eq!(SCHEMA_VERSION, 91);
     let q1 = storage.question("q1").expect("question").expect("row");
     assert_eq!((q1.text.as_str(), q1.opened), ("Which?", 0));
     assert!(storage.slack_posts_to_check().expect("posts").is_empty());
@@ -6663,7 +6767,6 @@ fn upgrades_a_populated_v32_database_keeping_rows_and_indexes() {
     .expect("seed v32");
     drop(v32);
     let storage = open(&path);
-    assert_eq!(SCHEMA_VERSION, 91);
     let post = storage
         .slack_post("D1", "1.1")
         .expect("read")
@@ -9332,8 +9435,7 @@ fn v64_upgrade_preserves_sessions_and_records_runtime_on_new_panes() {
     drop(db);
 
     let upgraded = open(&path);
-    assert_eq!(SCHEMA_VERSION, 91);
-    assert_eq!(upgraded.settings().unwrap().schema_version, 91);
+    assert_eq!(upgraded.settings().unwrap().schema_version, SCHEMA_VERSION);
     let legacy = upgraded.session("s-legacy").unwrap().expect("legacy row");
     assert_eq!(legacy.workspace_id.as_deref(), Some("w-old"));
     assert_eq!(legacy.pane_id.as_deref(), Some("p-old"));
@@ -9494,7 +9596,6 @@ fn upgrades_a_schema_65_database_and_keeps_its_events_and_prs() {
     .expect("rows");
     drop(old);
     let storage = open(&path);
-    assert_eq!(SCHEMA_VERSION, 91);
     assert_eq!(
         storage.event("e-red").expect("read").expect("event").kind,
         EventKind::Red
@@ -9587,7 +9688,10 @@ fn upgrades_a_schema_78_database_and_lets_a_spend_event_in() {
     );
     drop(old);
     let storage = open(&path);
-    assert_eq!(storage.settings().expect("settings").schema_version, 91);
+    assert_eq!(
+        storage.settings().expect("settings").schema_version,
+        SCHEMA_VERSION
+    );
     let kept = storage.event("e-budget").expect("read").expect("event");
     assert_eq!(kept.kind, EventKind::Budget);
     assert!(storage.event("e-red").expect("read").is_some());
@@ -9814,7 +9918,7 @@ fn v69_upgrade_keeps_open_sessions_on_base_and_records_the_mode_on_new_ones() {
     drop(db);
 
     let upgraded = open(&path);
-    assert_eq!(upgraded.settings().unwrap().schema_version, 91);
+    assert_eq!(upgraded.settings().unwrap().schema_version, SCHEMA_VERSION);
     let legacy = upgraded.session("s-open").unwrap().expect("legacy row");
     assert_eq!(legacy.mode, None);
     assert_eq!(legacy.launch, None);
@@ -10029,7 +10133,10 @@ fn upgrades_a_schema_80_database_and_counts_the_move_already_tried() {
     .expect("seed tickets");
     drop(old);
     let storage = open(&path);
-    assert_eq!(storage.settings().expect("settings").schema_version, 91);
+    assert_eq!(
+        storage.settings().expect("settings").schema_version,
+        SCHEMA_VERSION
+    );
     let tried = storage.ticket("t-tried").expect("read").expect("ticket");
     let fresh = storage.ticket("t-fresh").expect("read").expect("ticket");
     assert_eq!(tried.move_attempts, 1);
@@ -10048,7 +10155,10 @@ fn upgrades_a_schema_81_database_and_leaves_its_queues_unheld() {
     .expect("seed cap");
     drop(old);
     let storage = open(&path);
-    assert_eq!(storage.settings().expect("settings").schema_version, 91);
+    assert_eq!(
+        storage.settings().expect("settings").schema_version,
+        SCHEMA_VERSION
+    );
     assert_eq!(storage.queue_cap("boxes").expect("cap"), 4);
     assert!(!storage.queue_hold("boxes").expect("hold"));
     storage
@@ -10104,17 +10214,25 @@ fn a_failed_migration_leaves_a_restorable_backup() {
     let dir = temp_dir();
     let path = db_path(&dir);
     let db = seed_at(&path, SCHEMA_VERSION as usize - 1);
-    // Pre-create a table from the last migration to force a conflict.
-    db.execute_batch("CREATE TABLE desktop_agent_messages(id TEXT)")
+    // Fail on the last column after the migration has already added the others.
+    db.execute_batch("ALTER TABLE desktop_turns ADD COLUMN profile_epoch TEXT")
         .expect("conflict");
     drop(db);
     // A restart loop after the failure must not push the first copy out.
     for _ in 0..3 {
         let message = err_text(Storage::open(&path));
-        assert!(message.contains("desktop_agent_messages"), "{message}");
+        assert!(message.contains("profile_epoch"), "{message}");
         std::thread::sleep(std::time::Duration::from_millis(2));
     }
-    assert_eq!(user_version(&raw(&path)), SCHEMA_VERSION - 1);
+    let failed = raw(&path);
+    assert_eq!(user_version(&failed), SCHEMA_VERSION - 1);
+    assert!(
+        failed
+            .prepare("SELECT profile_id FROM desktop_turns")
+            .is_err(),
+        "partial migration must roll back"
+    );
+    drop(failed);
     let backups = pre_migration_backups(&dir);
     assert_eq!(backups.len(), 1, "{backups:?}");
     let backup = raw(&backups[0]);
@@ -10135,7 +10253,7 @@ fn a_failed_migration_leaves_a_restorable_backup() {
     std::fs::copy(&backups[0], &restored).expect("restore");
     let fixed = raw(&restored);
     fixed
-        .execute_batch("DROP TABLE desktop_agent_messages")
+        .execute_batch("ALTER TABLE desktop_turns DROP COLUMN profile_epoch")
         .expect("drop conflict");
     drop(fixed);
     let upgraded = open(&restored);
@@ -10274,7 +10392,7 @@ fn decisions_keep_v83_questions_watches_and_turn_receipts() {
     assert_eq!(db.open_thread_question("t").unwrap().as_deref(), Some("q"));
     db.close().unwrap();
     let c = raw(&path);
-    assert_eq!(user_version(&c), 91);
+    assert_eq!(user_version(&c), SCHEMA_VERSION);
     assert_eq!(c.query_row("SELECT operation FROM desktop_turns JOIN desktop_watches USING(conversation) WHERE thread='t'",[],|r|r.get::<_,String>(0)).unwrap(),"op");
 }
 
@@ -10294,7 +10412,7 @@ fn missions_upgrade_preserves_decision_receipts_and_reopens() {
     drop(db);
     open(&path).close().unwrap();
     let db = raw(&path);
-    assert_eq!(user_version(&db), 91);
+    assert_eq!(user_version(&db), SCHEMA_VERSION);
     db.execute_batch(
         "INSERT INTO desktop_missions VALUES ('uuid','ENG-1','{}','now');
         INSERT INTO mission_operations VALUES ('create','hash','uuid','create','unknown','now');",
@@ -10324,7 +10442,7 @@ fn proofs_upgrade_keeps_mission_links_and_pending_publications() {
     drop(db);
     open(&path).close().unwrap();
     let db = raw(&path);
-    assert_eq!(user_version(&db), 91);
+    assert_eq!(user_version(&db), SCHEMA_VERSION);
     db.execute_batch(
         "INSERT INTO proof_operations VALUES
         ('owner','publish1','digest','m','a/b',5,'sha','publish','now',NULL,'block','unknown');",
@@ -10373,7 +10491,7 @@ fn upgrading_populated_v87_keeps_receipts_without_activating_review_work() {
     for _ in 0..2 {
         open(&path).close().unwrap();
         let db = raw(&path);
-        assert_eq!(user_version(&db), 91);
+        assert_eq!(user_version(&db), SCHEMA_VERSION);
         let count = |sql: &str| db.query_row(sql, [], |r| r.get::<_, i64>(0)).unwrap();
         assert_eq!(count("SELECT count(*) FROM review_requests r JOIN review_writes w ON w.request=r.operation
              WHERE (r.operation='prior' AND r.revoked IS NULL AND r.ts='2.000001')
@@ -10499,7 +10617,7 @@ fn activity_upgrade_preserves_v88_in_flight_work_without_inventing_results() {
     for _ in 0..2 {
         open(&path).close().unwrap();
         let db = raw(&path);
-        assert_eq!(user_version(&db), 91);
+        assert_eq!(user_version(&db), SCHEMA_VERSION);
         assert_eq!(
             db.query_row("SELECT count(*) FROM work_results", [], |r| r
                 .get::<_, i64>(0))
@@ -10714,4 +10832,53 @@ fn board_history_and_retention_seek_by_their_read_keys() {
             .join(" ");
         assert!(plan.contains(expected), "{sql} used {plan}");
     }
+}
+
+#[test]
+fn desktop_escalation_waits_for_a_concurrent_board_writer_before_reading() {
+    let (dir, db) = opened_asks();
+    let (q, _) = db.record_question(&question("q")).unwrap();
+    let board = raw(&db_path(&dir));
+    board.execute_batch("BEGIN IMMEDIATE").unwrap();
+    let release = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(120));
+        board.execute_batch("COMMIT").unwrap();
+    });
+    let result =
+        db.escalate_question_for_decider("q", q.opened, "Ask owner", "2026-10-16T00:01:00Z");
+    release.join().unwrap();
+    assert!(result.unwrap());
+    assert!(
+        !db.escalate_question_for_decider("q", q.opened, "Other", "2026-10-16T00:02:00Z")
+            .unwrap()
+    );
+    assert_eq!(
+        db.question("q").unwrap().unwrap().escalation.as_deref(),
+        Some("Ask owner")
+    );
+}
+
+#[test]
+fn failed_group_waits_for_a_concurrent_board_writer_before_reading() {
+    let (dir, db) = opened_asks();
+    record(&db, "t1");
+    db.set_thread_state("t1", ThreadState::Failed, &no_fields())
+        .unwrap();
+    let members = vec![("t1".to_owned(), thread_of(&db, "t1").updated_at)];
+    let board = raw(&db_path(&dir));
+    board.execute_batch("BEGIN IMMEDIATE").unwrap();
+    let release = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(120));
+        board.execute_batch("COMMIT").unwrap();
+    });
+    let escalate = || {
+        db.escalate_failed_group_atomic(&members, "p:bad", "gen", "2026-10-16T00:01:00Z", |_| {
+            (question("q"), "Ask owner".to_owned())
+        })
+    };
+    let result = escalate();
+    release.join().unwrap();
+    assert_eq!(result.unwrap().unwrap().1, 1);
+    assert!(escalate().unwrap().is_none());
+    assert_eq!(db.escalated_questions().unwrap().len(), 1);
 }

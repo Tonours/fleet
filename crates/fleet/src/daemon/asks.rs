@@ -1654,11 +1654,16 @@ impl Asks {
         let Some(question) = self.storage.question(&id)? else {
             return Err(CallError::range(format!("unknown question {id}")));
         };
-        if by != "owner"
-            && self
-                .storage
-                .question_chain(&id)?
-                .is_some_and(|chain| chain.starts_with("ticket:"))
+        // Reuse the preflight read for the journal. A second chain lookup
+        // after committing the answer could prevent the thread wake-up.
+        let chain = if by == "owner" {
+            None
+        } else {
+            self.storage.question_chain(&id)?
+        };
+        if chain
+            .as_deref()
+            .is_some_and(|chain| chain.starts_with("ticket:"))
         {
             return Err(CallError::refused(format!(
                 "answer-question refused: question {id} authorizes a Linear start; only the owner answers it"
@@ -1746,12 +1751,7 @@ impl Asks {
         let Some(answered) = self.storage.question(&id)? else {
             return Err(CallError::other(format!("question {id} is gone")));
         };
-        if by == "interlocutor"
-            && !self
-                .storage
-                .question_chain(&id)?
-                .is_some_and(|chain| matches!(chain.as_str(), "watchdog" | "failed-group"))
-        {
+        if by == "interlocutor" && !matches!(chain.as_deref(), Some("watchdog" | "failed-group")) {
             let thread = match &answered.from {
                 QuestionFrom::Thread(t) => Some(t.as_str()),
                 QuestionFrom::Agent(_) => None,

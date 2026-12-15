@@ -2,7 +2,7 @@ import { PullLink } from './WebLink';
 import { usePoll } from './pollClock';
 import { missionDisplay, missionTitle, PullTitle, statusText } from './Titles';
 import { PersonalDetail } from './PersonalDetail';
-import type { ChatReference } from './Conversation';
+import type { DiscussionAction } from './Conversation';
 import {
   ArrowUpRight,
   ChevronDown,
@@ -823,7 +823,7 @@ type PersonalProps = Scope & {
   /** Open the request of a pull request, whatever GitHub says. */
   consult?: ReviewResult;
   discuss?: Discuss;
-  talkAbout?: (ref: ChatReference) => void;
+  talkAbout?: DiscussionAction;
 };
 export function Personal({
   active,
@@ -890,14 +890,16 @@ export function Personal({
       last &&
       identity(last) === picked &&
       (!recent || isRecent(last, at)));
-  const selected = missing ? last : chosen ?? rows[0] ?? allRows[0];
+  const removed = !missing && !chosen && last && identity(last) === picked &&
+    !prs?.groups?.some(group => group.items.some(row => identity(row) === picked));
+  const selected = missing ? last : removed ? undefined : chosen ?? rows[0] ?? allRows[0];
   const selection = selected && identity(selected);
   useLayoutEffect(() => {
     if (active && board.desktop.personalDetail && prs) {
-      remember(selected);
+      if (!removed) remember(selected);
       if (selection) pick(selection);
     }
-  }, [active, board.desktop.personalDetail, prs, selected, selection]);
+  }, [active, board.desktop.personalDetail, prs, selected, selection, removed]);
   const listed = inspect ? rows : [];
   const requests = consult && (
     <Requests scope={scope} active={active} listed={listed} consult={consult} />
@@ -1029,7 +1031,11 @@ export function Personal({
           </div>
           {requests}
         </aside>
-        {selected ? (
+        {removed ? (
+          <p data-part="missing-pull" role="status" tabIndex={-1} className="m-6 self-start text-sm wrap-anywhere">
+            {last.repo} #{last.number} est absente du dernier relevé. Sélectionne une autre PR dans la liste.
+          </p>
+        ) : selected ? (
           <PersonalDetail
             key={identity(selected)}
             scope={scope}
@@ -1089,13 +1095,13 @@ export function Personal({
                     <Button
                       variant="outline"
                       onClick={() =>
-                        talkAbout({
+                        talkAbout.open({
                           label: `PR #${pr.number} · ${pr.repo}`,
                           canonical: `pr:${pr.repo}#${pr.number}`,
                         })
                       }
                     >
-                      En parler à Fleet
+                      {talkAbout.label}
                     </Button>
                   )}
                 </div>

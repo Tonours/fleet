@@ -19,7 +19,7 @@ import { Disclosure } from '#components/disclosure';
 import { StatusLabel } from '#components/status-label';
 import { dateLabel } from './board';
 import type { Discuss, Personal, Scope } from './desktop';
-import type { ChatReference } from './Conversation';
+import type { DiscussionAction } from './Conversation';
 import type { ReviewResult } from './proofs';
 import { identity } from './requests';
 import { exchange } from './dialogue';
@@ -78,7 +78,7 @@ function Comments({ data, now, repo }: { data: Discussion; now: string; repo: st
   return (
     <div className="divide-y divide-border">
       {data.items.map((row, i) => (
-        <article className="py-3.5 first:pt-1" key={row.url ?? i}>
+        <article data-part="pr-comment" tabIndex={-1} className="py-3.5 first:pt-1" key={row.url ?? i}>
           <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
             <span>
               <strong className="text-foreground">{row.author ?? 'Auteur inconnu'}</strong> ·{' '}
@@ -203,9 +203,10 @@ export function PersonalDetail({
   omitted: boolean;
   inspect?: ReviewResult;
   discuss?: Discuss;
-  talkAbout?: (ref: ChatReference) => void;
+  talkAbout?: DiscussionAction;
 }) {
   const [section, select] = useState<(typeof sections)[number]>('Description');
+  const [commentHead, setCommentHead] = useState<string>();
 
   const [page, setPage] = useState<Page>();
   const [files, list] = useState<ChangedFile[]>([]);
@@ -369,7 +370,10 @@ export function PersonalDetail({
               variant="ghost"
               className="h-8 gap-1.5 px-2 text-xs"
               disabled={busy || stale}
-              onClick={() => void load('detail')}
+              onClick={() => {
+                setCommentHead(undefined);
+                void load('detail');
+              }}
             >
               <RefreshCw aria-hidden className="size-3.5" />
               {detail ? 'Actualiser le détail' : 'Lire sur GitHub'}
@@ -377,6 +381,11 @@ export function PersonalDetail({
           )}
         </div>
         <PullTitle text={pr.title} detail />
+        {commentHead && commentHead !== pr.head && section === 'Commentaires' && (
+          <p role="status" tabIndex={-1} data-part="changed-comment" className="scroll-my-2 text-sm text-foreground">
+            La révision a changé. Vérifie les commentaires de la nouvelle version.
+          </p>
+        )}
         <div className="flex min-h-5 flex-col gap-1.5 pt-1.5 text-xs text-muted-foreground">
           {detail && page?.at ? (
             <p className="m-0 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
@@ -427,7 +436,10 @@ export function PersonalDetail({
                   key={name}
                   aria-pressed={section === name}
                   className="rounded-lg border-0 px-2.5 py-1.5 text-[0.8125rem] font-medium aria-pressed:bg-secondary aria-pressed:font-semibold aria-pressed:text-foreground"
-                  onClick={() => select(name)}
+                  onClick={() => {
+                    setCommentHead(undefined);
+                    select(name);
+                  }}
                 >
                   {name}
                   {count && (
@@ -652,21 +664,24 @@ export function PersonalDetail({
           </div>
         )}
         {(talkAbout || (discuss && linkedMission)) && (
-          <div className="pt-1">
+          <div className="pt-1 max-[64rem]:order-first">
             <h3 className="text-sm font-semibold text-foreground">Chief of Staff</h3>
             <Button
               variant="soft"
-              className="mt-2.5"
-              onClick={() =>
+              data-part="pr-discussion"
+              className="mt-2.5 scroll-my-2"
+              onClick={(event) => {
+                setCommentHead(section === 'Commentaires' && detail ? pr.head ?? undefined : undefined);
+                event.currentTarget.focus({ preventScroll: true });
                 talkAbout
-                  ? talkAbout({
+                  ? talkAbout.open({
                       label: `PR #${pr.number} · ${pr.repo}`,
                       canonical: `pr:${pr.repo}#${pr.number}`,
                     })
-                  : linkedMission && discuss?.(linkedMission.id, linkedMission.name)
-              }
+                  : linkedMission && discuss?.(linkedMission.id, linkedMission.name);
+              }}
             >
-              En parler à Fleet
+              {talkAbout?.label ?? 'En parler à Fleet'}
               <ArrowUpRight aria-hidden className="size-3.5" />
             </Button>
           </div>

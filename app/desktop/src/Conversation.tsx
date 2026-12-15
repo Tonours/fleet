@@ -74,6 +74,7 @@ import { linearTicket } from './planning';
 import type { Scope } from './desktop';
 import { Followup } from './Followup';
 
+export type DiscussionAction = { label: string; open: (ref: ChatReference) => void };
 export type ChatReference = { label: string; canonical: string };
 
 type Props = {
@@ -94,6 +95,8 @@ type Props = {
   take?: (ticket: string) => void;
   /** Optional PR / review / escalation reference attached from another surface. */
   reference?: ChatReference | null;
+  revealComposer?: boolean;
+  onRevealed?: () => void;
   onClearReference?: () => void;
   /** Unified Chief-of-Staff home mode: hides legacy mission history noise. */
   chiefHome?: boolean;
@@ -715,6 +718,8 @@ export function Conversation({
   around,
   take,
   reference,
+  revealComposer,
+  onRevealed,
   onClearReference,
   chiefHome,
   onMessageAvailabilityChange,
@@ -850,9 +855,7 @@ export function Conversation({
   const [holdRecovery, setHoldRecovery] = useState(false);
   const transcript = useRef<HTMLDivElement>(null);
   const composerInput = useRef<HTMLTextAreaElement>(null);
-  useEffect(() => {
-    if (reference) composerInput.current?.focus({ preventScroll: true });
-  }, [reference]);
+
   // Auto-grow the borderless textarea cleanly like T3 Code (single line up to 220px).
   useLayoutEffect(() => {
     const el = composerInput.current;
@@ -1391,6 +1394,20 @@ export function Conversation({
     return () => mq.removeEventListener('change', sync);
   }, []);
   const paging = page?.loadedBefore !== before.at(-1);
+  // Consume the navigation once, after the private read mounts the editor.
+  // The reference itself survives space changes and is not a focus request.
+  useLayoutEffect(() => {
+    if (!revealComposer) return;
+    if (before.length) {
+      setBefore([]);
+      return;
+    }
+    const input = composerInput.current;
+    if (!input) return;
+    input.closest('[data-part=composer]')?.scrollIntoView({ block: 'nearest' });
+    input.focus({ preventScroll: true });
+    onRevealed?.();
+  }, [revealComposer, before, paging, page, onRevealed]);
   const waiting = page?.turns.at(-1)?.state === 'pending';
   const ticket = take && !uncertain && !busy ? linearTicket(draft) : undefined;
   return (
@@ -1780,7 +1797,7 @@ export function Conversation({
                 <p
                   data-part="message-unavailable"
                   role="status"
-                  className="mt-2 mb-0 px-1 text-xs leading-5 wrap-anywhere text-muted-foreground"
+                  className="mt-2 mb-0 px-1 text-sm leading-5 wrap-anywhere text-muted-foreground"
                 >
                   {unavailableReasonCopy(resolvedCapability.reason, resolvedCapability.staleProfileId)}
                 </p>

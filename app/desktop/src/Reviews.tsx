@@ -28,7 +28,7 @@ import {
   type Watch,
 } from './desktop';
 import type { Loaded } from './Palette';
-import type { ChatReference } from './Conversation';
+import type { DiscussionAction } from './Conversation';
 import { githubDate, heading, sentence } from './Work';
 
 const plain = (s: string) => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
@@ -256,7 +256,7 @@ function Review({
 }: {
   item: ReturnType<typeof assess>;
   at: string;
-  talkAbout?: (ref: ChatReference) => void;
+  talkAbout?: DiscussionAction;
 }) {
   const { group, latest, candidates, current } = item;
   const short = (sha: string) =>
@@ -321,13 +321,13 @@ function Review({
           <Button
             variant="outline"
             onClick={() =>
-              talkAbout({
+              talkAbout.open({
                 label: `Review ${group.pull}`,
                 canonical: `review:${group.repo}#${group.number}`,
               })
             }
           >
-            En parler à Fleet
+            {talkAbout.label}
           </Button>
         </div>
       )}
@@ -351,7 +351,7 @@ export function Reviews({
   /** What this space currently lists, for the palette. */
   loaded: RefObject<Loaded[]>;
   resetFilter?: number;
-  talkAbout?: (ref: ChatReference) => void;
+  talkAbout?: DiscussionAction;
 }) {
   const desktop = useDesktop();
   const d = board.desktop;
@@ -711,13 +711,13 @@ export function Reviews({
                 variant="soft"
                 className="mt-2.5"
                 onClick={() =>
-                  talkAbout({
+                  talkAbout.open({
                     label: `Review ${group.pull}`,
                     canonical: `review:${group.repo}#${group.number}`,
                   })
                 }
               >
-                En parler à Fleet
+                {talkAbout.label}
                 <ArrowUpRight aria-hidden className="size-3.5" />
               </Button>
             </div>

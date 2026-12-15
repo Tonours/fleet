@@ -499,3 +499,42 @@ test('G2 · a pending receipt prevents confirmed idle even after the decision di
   await expect(statusBar(page)).not.toContainText('Repos confirmé');
   held.release('offline');
 });
+
+for (const keyboard of [true, false]) {
+  test(`G4 · one screen into a long decision, return once by ${keyboard ? 'keyboard' : 'mouse'}`, { tag: '@flow' }, async ({ page }) => {
+    await page.setViewportSize({ width: 900, height: 650 });
+    let arrived = false;
+    const rig = await open(page, b => arrived ? makeMixed(b) : makeQuiet(b), true, true, {
+      eligible: false,
+      prepare: chat => {
+        chat.decisions.item.text = 'Quelle option retenir ? ' + 'Voici les conséquences pour les utilisateurs. '.repeat(85);
+      },
+    });
+    seedNineTurns(rig.chat);
+    await rig.refresh();
+    const input = composer(page);
+    const anchor = page.getByText('Documentation', { exact: true });
+    await expect(anchor).toBeInViewport();
+    await input.fill('Continuer demain.');
+    const main = page.getByRole('main');
+    await main.evaluate(el => el.scrollTop -= 155);
+    const y = (await anchor.boundingBox())!.y;
+    arrived = true;
+    await rig.refresh();
+    const cue = page.locator('[data-part=offscreen-priority]');
+    await expect(cue).toContainText('8 décisions');
+    if (keyboard) await cue.press('Enter');
+    else await cue.click();
+    await expect(page.locator('[data-part=priority] h2').first()).toContainText('Quelle option retenir');
+    await main.evaluate(el => el.scrollTop += el.clientHeight);
+    const back = page.getByRole('button', { name: 'Revenir à la lecture' });
+    await expect(back).toBeInViewport({ ratio: 1 });
+    await expect(cue).toHaveCount(0);
+    if (keyboard) await back.press('Enter');
+    else await back.click();
+    await expect(input).toBeFocused();
+    await expect(input).toHaveValue('Continuer demain.');
+    await expect(cue).toBeInViewport();
+    expect(Math.abs((await anchor.boundingBox())!.y - y)).toBeLessThanOrEqual(1);
+  });
+}

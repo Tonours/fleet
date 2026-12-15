@@ -558,3 +558,150 @@ for (const event of ['push', 'outage', 'command', 'unlinked command']) {
     await expect(dialog.getByText('Préparer la section Vérifications')).toHaveCount(0);
   });
 }
+
+test('G4 · a deliberate jump reveals the draft and returns to the comment after reflow', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.clock.install();
+  let snapshots = 0;
+  const rig = await open(page, board => {
+    personal(board);
+    snapshots++;
+  }, true, true, { eligible: false });
+  await page.keyboard.press('p');
+  await page.getByRole('button', { name: /Affiner les droits/ }).click();
+  await page.getByRole('button', { name: 'Commentaires', exact: true }).click();
+  const origin = page.getByRole('button', { name: 'Préparer un brouillon' });
+  await origin.press('Enter', { timeout: 2000 });
+  const input = page.getByRole('textbox', { name: 'Message à Fleet' });
+  await expect(input).toBeFocused();
+  await expect(input).toBeEditable();
+  await expect(input).toBeInViewport({ ratio: 1 });
+  await expect(page.locator('[data-part=reference-chip]')).toBeInViewport({ ratio: 1 });
+  await expect(page.locator('[data-part=message-unavailable]')).toBeInViewport({ ratio: 1 });
+  await expect(page.getByRole('button', { name: 'Envoyer', exact: true })).toBeDisabled();
+  await input.fill('À vérifier');
+  const main = page.getByRole('main');
+  await main.evaluate(el => el.scrollTop = 0);
+  const previous = snapshots;
+  await page.clock.fastForward(5100);
+  await expect.poll(() => snapshots).toBeGreaterThan(previous);
+  await expect(input).toBeFocused();
+  expect(await main.evaluate(el => el.scrollTop)).toBe(0);
+  await page.setViewportSize({ width: 900, height: 650 });
+  await page.getByRole('button', { name: /^Mes PR/ }).click();
+  await expect(origin).toBeFocused();
+  await expect(origin).toBeInViewport({ ratio: 1 });
+  await expect(page.getByText('Faut-il aussi masquer le raccourci ?')).toBeInViewport({ ratio: 1 });
+  expect(await main.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+  const top = await main.evaluate(el => el.scrollTop);
+  await origin.click();
+  await expect(input).toHaveValue('À vérifier');
+  await expect(input).toBeFocused();
+  await page.getByRole('button', { name: /^Mes PR/ }).click();
+  expect(Math.abs(await main.evaluate(el => el.scrollTop) - top)).toBeLessThanOrEqual(1);
+  expect(rig.chat.state.dispatches).toBe(0);
+});
+
+test('G4 · a removed origin never silently opens its neighbour', { tag: '@flow' }, async ({ page }) => {
+  let removed = false;
+  const rig = await open(page, b => {
+    personal(b);
+    if (removed) {
+      b.prs!.groups![0].items.shift();
+      b.prs!.read = b.prs!.total = 2;
+    }
+  }, true, true);
+  await page.keyboard.press('p');
+  await page.getByRole('button', { name: 'En parler à Fleet' }).click();
+  const input = page.getByRole('textbox', { name: 'Message à Fleet' });
+  await input.fill('Conserver cette note');
+  removed = true;
+  await rig.refresh();
+  await page.getByRole('button', { name: /^Mes PR/ }).click();
+  await expect(page.getByText(/atelier\/portail #42.*absente/)).toBeInViewport();
+  await expect(page.getByRole('region', { name: 'Détail GitHub' })).toHaveCount(0);
+  await page.getByRole('button', { name: /Navigation mobile/ }).click();
+  await expect(page.getByRole('heading', { name: 'Navigation mobile' })).toBeVisible();
+  await page.getByRole('navigation', { name: 'Espaces' }).getByRole('button', { name: /^Fleet/ }).click();
+  await expect(input).toHaveValue('Conserver cette note');
+  await expect(page.locator('[data-part=reference-chip]')).toContainText('PR #42');
+});
+
+test('G4 · reflow keeps the same comment when the inspector no longer fits beside it', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  const rig = await open(page, personal, true, true);
+  const request = rig.holdRequest('personal');
+  await page.keyboard.press('p');
+  await expect.poll(request.calls).toBe(1);
+  const first = personalPage({ head: 'a'.repeat(40) }, Date.now());
+  if (!('detail' in first)) throw new Error('Missing PR fixture');
+  const items = Array.from({ length: 20 }, (_, i) => ({
+    ...first.detail.comments.items[0],
+    text: `Remarque numéro ${i + 1} sur le menu.`,
+  }));
+  request.release({ ...first, detail: { ...first.detail, comments: { items, partial: false } } });
+  await page.getByRole('button', { name: 'Commentaires', exact: true }).click();
+  const comment = page.getByRole('article').filter({ hasText: 'Remarque numéro 8 sur le menu.' });
+  await comment.evaluate(el => el.scrollIntoView({ block: 'start' }));
+  const main = page.getByRole('main');
+  await main.evaluate(el => el.scrollTop -= 12);
+  const offset = async () => (await comment.boundingBox())!.y - (await main.boundingBox())!.y;
+  const before = await offset();
+  await page.getByRole('button', { name: 'En parler à Fleet' }).click();
+  await page.setViewportSize({ width: 900, height: 650 });
+  await page.getByRole('button', { name: /^Mes PR/ }).click();
+  await expect(comment).toBeInViewport({ ratio: 1 });
+  await expect(comment).toBeFocused();
+  expect(Math.abs(await offset() - before)).toBeLessThanOrEqual(1);
+});
+
+for (const changed of [false, true]) {
+  test(`G4 · a long PR comment keeps its paragraph or explains a changed revision, changed=${changed}`, { tag: '@flow' }, async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    let updated = false;
+    const rig = await open(page, (board) => {
+      personal(board);
+      if (updated) board.prs!.groups![0].items[0].head = 'b'.repeat(40);
+    }, true, true, { eligible: false });
+    const request = rig.holdRequest('personal');
+    await page.keyboard.press('p');
+    await expect.poll(request.calls).toBe(1);
+    const first = personalPage({ head: 'a'.repeat(40) }, Date.now());
+    if (!('detail' in first)) throw new Error('Missing PR fixture');
+    const text = Array.from({ length: 44 }, (_, index) => `Remarque ${index + 1}.`).join('\n\n');
+    expect(text.length).toBeLessThan(750);
+    const item = { ...first.detail.comments.items[0], text, url: 'https://github.com/atelier/portail/pull/42#issuecomment-1' };
+    const comments = { items: [item], partial: false };
+    request.release({ ...first, detail: { ...first.detail, comments } });
+    await page.getByRole('button', { name: 'Commentaires', exact: true }).click();
+    const paragraph = page.getByText('Remarque 16.', { exact: true });
+    const main = page.getByRole('main');
+    await paragraph.evaluate(el => el.scrollIntoView({ block: 'start' }));
+    await main.evaluate(el => el.scrollTop -= 16);
+    const offset = async () => (await paragraph.boundingBox())!.y - (await main.boundingBox())!.y;
+    const original = await offset();
+    await expect(paragraph).toBeInViewport({ ratio: 1 });
+    await page.getByRole('button', { name: 'Préparer un brouillon' }).click();
+    const input = page.getByRole('textbox', { name: 'Message à Fleet' });
+    await input.fill('Revoir la remarque 16.');
+    if (changed) {
+      updated = true;
+      await rig.refresh();
+    }
+    await page.setViewportSize({ width: 900, height: 650 });
+    await page.getByRole('button', { name: /^Mes PR/ }).click();
+    if (changed) {
+      const warning = page.getByText(/La révision a changé.*commentaire/i);
+      await expect(warning).toBeInViewport({ ratio: 1, timeout: 1800 });
+      await expect(warning).toBeFocused();
+      await expect(paragraph).toHaveCount(0);
+    } else {
+      await expect(paragraph).toBeInViewport({ ratio: 1, timeout: 1800 });
+      await expect(paragraph).toBeFocused();
+      expect(Math.abs(await offset() - original)).toBeLessThanOrEqual(1);
+    }
+    await page.getByRole('navigation', { name: 'Espaces' }).getByRole('button', { name: /^Fleet/ }).click();
+    await expect(input).toHaveValue('Revoir la remarque 16.');
+    expect(rig.chat.state.dispatches).toBe(0);
+  });
+}

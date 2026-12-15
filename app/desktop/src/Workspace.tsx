@@ -156,6 +156,25 @@ function memberIds(q: Question) {
 function remember(main: HTMLElement, focus?: HTMLElement): Position {
   const top = main.getBoundingClientRect().top;
   const bounds = focus?.getBoundingClientRect();
+  // The inspector is sticky on wide screens. Its button cannot identify the
+  // passage being read when the same inspector moves below the discussion.
+  if (focus?.matches('[data-part=pr-discussion]')) {
+    const comments = focus.closest('[data-pull]')?.querySelectorAll<HTMLElement>('[data-part=pr-comment]');
+    const bottom = main.getBoundingClientRect().bottom;
+    for (const comment of comments ?? []) {
+      const rect = comment.getBoundingClientRect();
+      if (rect.bottom <= top || rect.top >= bottom) continue;
+      // One long comment can fill the viewport. Keep a real text block in
+      // that comment instead of falling through to the next visible row.
+      const anchor = rect.top >= top && rect.bottom <= bottom
+        ? comment
+        : [...comment.querySelectorAll<HTMLElement>(READABLE_BLOCK_SELECTOR)].find(block => {
+            const box = block.getBoundingClientRect();
+            return box.height > 0 && box.top >= top + 4 && box.bottom <= bottom - 4;
+          });
+      if (anchor) return { top: main.scrollTop, focus, anchor, offset: anchor.getBoundingClientRect().top - top };
+    }
+  }
   const candidates = main.querySelectorAll<HTMLElement>(
     '[data-part=workspace] > :not([hidden]) [data-anchor]',
   );
@@ -172,8 +191,31 @@ function restore(main: HTMLElement, position?: Position) {
     main.scrollTop +=
       position.anchor.getBoundingClientRect().top - main.getBoundingClientRect().top - position.offset;
   }
-  const element = position?.focus;
-  (element?.isConnected && element.getClientRects().length ? element : main).focus({ preventScroll: true });
+  let element = position?.focus;
+  const comment = position?.anchor;
+  if (element?.matches('[data-part=pr-discussion]')) {
+    element = element.closest('[data-pull]')?.querySelector<HTMLElement>('[data-part=changed-comment]') ?? element;
+  }
+  if (element?.isConnected && comment?.isConnected && comment.closest('[data-part=pr-comment]')) {
+    const button = element.getBoundingClientRect();
+    const text = comment.getBoundingClientRect();
+    if (!comment.matches('[data-part=pr-comment]') ||
+        Math.max(button.bottom, text.bottom) - Math.min(button.top, text.top) > main.clientHeight - 8) {
+      if (comment.tabIndex < 0) comment.tabIndex = -1;
+      element = comment;
+    }
+  }
+  const target = element?.isConnected && element.getClientRects().length
+    ? element
+    : main.querySelector<HTMLElement>('section:not([hidden])[aria-label="Mes PR"] [data-part=missing-pull]') ?? main;
+  target.focus({ preventScroll: true });
+  if (target !== main) {
+    const rect = target.getBoundingClientRect();
+    const viewport = main.getBoundingClientRect();
+    if (rect.top < viewport.top + 4 || rect.bottom > viewport.bottom - 4) {
+      target.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    }
+  }
 }
 
 const spaceIcons = {
@@ -193,6 +235,7 @@ export function Workspace(props: Props) {
     | { id: string; text: string; kind: 'requested'; detail: Detail }
   >();
   const [chatRef, setChatRef] = useState<ChatReference | null>(null);
+  const [revealComposer, setRevealComposer] = useState(false);
   const [conversationAvailable, setConversationAvailable] = useState<boolean>();
   const [conversationDraft, setConversationDraft] = useState(false);
   const [priorityOffscreen, setPriorityOffscreen] = useState(false);
@@ -305,11 +348,17 @@ export function Workspace(props: Props) {
         ? active
         : positions.current[space]?.focus;
     positions.current[space] = remember(main.current, focus);
+    if (space === 'chief') setRevealComposer(false);
     move.current = true;
     setSpace(to);
   }
 
+  const canMessage = !props.disabled && !board.paused && isDesktopMessageAvailable(d) && conversationAvailable !== false;
+  const discussion = d.dialogue ? { open: talkAbout, label: canMessage ? 'En parler à Fleet' : 'Préparer un brouillon' } : undefined;
+
   function talkAbout(ref: ChatReference) {
+    setReadingBookmark(null);
+    setRevealComposer(true);
     setChatRef(ref);
     go('chief');
   }
@@ -674,7 +723,20 @@ export function Workspace(props: Props) {
       )}
 
       <section ref={fleetRef} hidden={space !== 'chief'} aria-label="Fleet" className="flex min-h-[calc(100dvh-7.5rem)] flex-col">
-        {space === 'chief' && priorityOffscreen && queueCue && prioritySlot && createPortal(
+        {space === 'chief' && prioritySlot && readingBookmark && createPortal(
+          <Button
+            type="button"
+            variant="outline"
+            data-part="return-reading"
+            className="h-6 gap-1.5 px-2 text-xs"
+            onClick={(e) => returnToReading(e.detail > 0)}
+          >
+            <ArrowDown aria-hidden className="size-3.5 shrink-0" />
+            Revenir à la lecture
+          </Button>,
+          prioritySlot,
+        )}
+        {space === 'chief' && !readingBookmark && priorityOffscreen && queueCue && prioritySlot && createPortal(
             <button
               type="button"
               data-part="offscreen-priority"
@@ -705,24 +767,8 @@ export function Workspace(props: Props) {
                 : 'Lecture seule'}
             </span>
           </div>
-          {((readingBookmark && !priorityOffscreen) || (!pending && !showingPinned && questionEntries.length > 1 && selectedEntry)) && (
-            <div className="flex flex-wrap items-center gap-1.5">
-              {readingBookmark && !priorityOffscreen && (
-                <Button
-                  type="button"
-                  variant="outline"
-                  data-part="return-reading"
-                  className="h-8 gap-1.5 px-2.5 text-xs"
-                  onClick={(e) => returnToReading(e.detail > 0)}
-                >
-                  <ArrowDown aria-hidden className="size-3.5 shrink-0" />
-                  <span>Revenir à la lecture</span>
-                </Button>
-              )}
-              {!pending && !showingPinned && questionEntries.length > 1 && selectedEntry && (
-                <DecisionPicker entries={questionEntries} current={selectedEntry} onPick={pick} />
-              )}
-            </div>
+          {!pending && !showingPinned && questionEntries.length > 1 && selectedEntry && (
+            <DecisionPicker entries={questionEntries} current={selectedEntry} onPick={pick} />
           )}
         </div>
 
@@ -792,7 +838,7 @@ export function Workspace(props: Props) {
                         })
                       }
                     >
-                      En parler au Chief
+                      {canMessage ? 'En parler au Chief' : 'Préparer un brouillon'}
                     </Button>
                   </div>
                 )}
@@ -824,6 +870,8 @@ export function Workspace(props: Props) {
               settle={() => defer(false)}
               around={() => null}
               reference={chatRef}
+              revealComposer={revealComposer}
+              onRevealed={() => setRevealComposer(false)}
               onClearReference={() => setChatRef(null)}
               onMessageAvailabilityChange={setConversationAvailable}
               onDraftChange={setConversationDraft}
@@ -864,7 +912,7 @@ export function Workspace(props: Props) {
             jump={personalJump}
             inspect={inspect}
             consult={consult}
-            talkAbout={d.dialogue ? talkAbout : undefined}
+            talkAbout={discussion}
           />
         </Tab>
       </section>
@@ -875,7 +923,7 @@ export function Workspace(props: Props) {
           active={space === 'reviews'}
           loaded={loaded}
           resetFilter={filterReset.reviews}
-          talkAbout={d.dialogue ? talkAbout : undefined}
+          talkAbout={discussion}
         />
       </section>
     </div>

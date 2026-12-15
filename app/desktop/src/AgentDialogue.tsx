@@ -33,6 +33,33 @@ function matches(target: AgentTarget, m: AgentMessage) {
   return m.mission === target.root && m.thread === target.thread && m.generation === target.generation;
 }
 
+// Replies update a request in place, without moving it into the newest page.
+// On a live read, cover the oldest pending request the reader has loaded.
+// A manual "Messages précédents" click still reads just one page.
+async function directHistory(
+  scope: Scope, target: AgentTarget, loaded: AgentMessage[], older: boolean, active: () => boolean,
+) {
+  const epoch = scope.board.desktop.feed.cursor.epoch;
+  const oldest = older ? undefined : loaded.find(m => m.answered == null)?.seq;
+  let before = older ? loaded[0]?.seq : undefined;
+  const messages: AgentMessage[] = [];
+  while (active()) {
+    const page = await exchange(scope, 'agent-history', { epoch, target, before });
+    if (!active()) return null;
+    if (page.messages.some(m => !matches(target, m) || (before != null && m.seq >= before))) {
+      throw new Error('Invalid agent history');
+    }
+    messages.push(...page.messages);
+    const first = page.messages[0]?.seq;
+    if (!page.more || oldest == null || first <= oldest) {
+      return { messages, more: page.more, live: page.live };
+    }
+    if (!first) throw new Error('Missing history cursor');
+    before = first;
+  }
+  return null;
+}
+
 export function AgentArchive({ scope, select }: { scope: Scope; select: (contact: AgentContact) => void }) {
   const [threads, list] = useState<AgentThread[]>();
   const [busy, wait] = useState(false);
@@ -166,8 +193,7 @@ export function AgentDialogue({ scope, contact }: { scope: Scope; contact: Agent
   // A read is tied to one immutable contact. Board refreshes must not starve
   // a slow SSH read. Pause freezes the view, including late arrivals.
   const read = useEffectEvent(async (old: boolean, active: () => boolean) => {
-    const before = old ? messages[0]?.seq : undefined;
-    const history = old && !more ? null : exchange(scope, 'agent-history', { epoch, target, before });
+    const history = old && !more ? null : directHistory(scope, target, messages, old, active);
     const extra = !extended || (old && !earlier) ? null : exchange(scope, 'agent-stream', {
       epoch, target, before: old ? stream[0]?.id : undefined,
     });
@@ -178,7 +204,7 @@ export function AgentDialogue({ scope, contact }: { scope: Scope; contact: Agent
       const row = Array.from(list.current.querySelectorAll('article')).find(a => a.getBoundingClientRect().bottom > top);
       if (row) marker.current = { node: row, top: row.getBoundingClientRect().top };
     }
-    if (direct.status === 'rejected' || direct.value?.messages.some(m => !matches(target, m))) {
+    if (direct.status === 'rejected') {
       failRead(true);
       setLive(undefined);
     } else if (direct.value) {

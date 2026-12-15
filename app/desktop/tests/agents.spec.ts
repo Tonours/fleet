@@ -792,6 +792,42 @@ test('Agent discussion retries a failed read and clears private rows when access
   expect(calls.filter(c => c['agent-history'])).toHaveLength(count);
 });
 
+test('Agent discussion refreshes older pending replies and stops revisiting settled pages', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 1680, height: 910 });
+  await page.clock.install({ time: now });
+  const rig = await open(page, b => {
+    sevenAgentsBoard(b, 'wait');
+    Object.assign(b.desktop, { agentDialogue: true, agentSend: true, agentStream: true });
+    b.desktop.missions[0].members[0].privateRoot = 'parent';
+  }, true, true, { now });
+  const calls = journal(rig.chat);
+  const cursors = () => calls.flatMap(c => c['agent-history'] ? [c['agent-history'].before] : []);
+  for (let seq = 1; seq <= 21; seq++) {
+    const sent = now - (22 - seq) * 1000;
+    rig.chat.direct.push({
+      mission: 'parent', thread: 't0', generation: '1'.repeat(64), operation: 'op' + seq,
+      seq, sent, message: 'Consigne ' + seq, received: seq === 1 ? null : sent,
+      answered: seq === 1 ? null : sent + 100, reply: seq === 1 ? null : 'Terminé',
+    });
+  }
+  await overview(page).getByRole('button', { name: /Iris · App/ }).click();
+  const dialog = page.getByRole('dialog', { name: /Iris/ });
+  await dialog.getByRole('button', { name: 'Messages précédents' }).click();
+  await expect(dialog).toContainText('#1 · En file');
+  rig.chat.direct[0].received = now;
+  await dialog.getByRole('button', { name: 'Reprendre' }).click();
+  await expect(dialog).toContainText('#1 · Reçu');
+  expect(cursors()).toEqual([undefined, 2, undefined, 2]);
+  Object.assign(rig.chat.direct[0], { answered: now + 1000, reply: 'Réponse tardive' });
+  await page.clock.fastForward(2500);
+  await expect(dialog).toContainText('#1 · Répondu');
+  await expect(dialog.getByText('Réponse tardive', { exact: true })).toHaveCount(1);
+  const reads = cursors().length;
+  await page.clock.fastForward(2500);
+  await expect.poll(() => cursors().slice(reads)).toEqual([undefined]);
+  expect(calls.some(c => c['agent-message'])).toBe(false);
+});
+
 test('Agent discussion interleaves peer exchanges, terminal and direct replies without activity or duplicate delivery', {tag:'@flow'}, async ({page}) => {
   await page.setViewportSize({width:1680,height:910});
   await page.clock.install({time:now});

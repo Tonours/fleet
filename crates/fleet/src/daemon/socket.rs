@@ -185,6 +185,7 @@ pub struct Connection {
     pub connected_at_ms: f64,
 }
 
+pub type DesktopGate = Rc<dyn Fn(&str, &str) -> Option<String>>;
 pub type Classify = Rc<dyn Fn(&Connection) -> Result<Caller, String>>;
 pub type PrepareCaller = Rc<dyn Fn() -> LocalFuture<'static, Result<(), PrepareError>>>;
 
@@ -238,12 +239,12 @@ pub struct SocketServerOptions {
     pub classify: Classify,
     pub prepare_caller: Option<PrepareCaller>,
     /// `Access::Any` methods whose handlers never inspect `ctx.caller`; they
-    /// skip `prepare_caller` when no `session` claim is present while keeping
+    /// skip preparation only without a session claim or an active gate, keeping
     /// their declared access class in the wire manifest.
     pub skip_caller_scan: HashSet<String>,
     pub acts_as_owner: Rc<dyn Fn(&str) -> bool>,
     /// Centralized session/method refusal run before handler dispatch (e.g. Desktop Chief allowlist).
-    pub desktop_gate: Rc<dyn Fn(&str, &str) -> Option<String>>,
+    pub desktop_gate: Option<DesktopGate>,
     pub log: Rc<dyn Fn(&str)>,
     pub stopping: Rc<dyn Fn() -> bool>,
     pub max_line_bytes: usize,
@@ -258,7 +259,7 @@ impl SocketServerOptions {
             prepare_caller: None,
             skip_caller_scan: HashSet::new(),
             acts_as_owner: Rc::new(|_| false),
-            desktop_gate: Rc::new(|_, _| None),
+            desktop_gate: None,
             log: Rc::new(|_| {}),
             stopping: Rc::new(|| false),
             max_line_bytes: MAX_LINE_BYTES,
@@ -602,12 +603,16 @@ impl Inner {
             None => None,
         };
         let mut late = false;
-        let check_caller =
-            entry.access != Access::Public || claim.is_some() || method_name == "mode";
-        let needs_prepare = check_caller
-            && !(entry.access == Access::Any
-                && claim.is_none()
-                && self.options.skip_caller_scan.contains(method_name));
+        // A handler may be caller-independent even though its session gate is not.
+        let gate = self.options.desktop_gate.as_ref().filter(|_| {
+            !matches!(method_name, "hello" | "status")
+                && (entry.access != Access::Public || method_name == "mode")
+        });
+        let needs_prepare = claim.is_some()
+            || gate.is_some()
+            || (entry.access != Access::Public
+                && !(entry.access == Access::Any
+                    && self.options.skip_caller_scan.contains(method_name)));
         let unknown = if needs_prepare && let Some(prepare) = &self.options.prepare_caller {
             prepare().await.err().map(|error| {
                 late = matches!(error, PrepareError::Late(_));
@@ -657,10 +662,10 @@ impl Inner {
         {
             return unverified(refused, "claim", Some(caller()));
         }
-        if check_caller && method_name != "hello" && method_name != "status" {
+        if let Some(gate) = gate {
             match caller() {
                 Caller::Session { session_id } => {
-                    if let Some(error) = (self.options.desktop_gate)(&session_id, method_name) {
+                    if let Some(error) = gate(&session_id, method_name) {
                         return unverified(
                             same(error),
                             "desktop-gate",
@@ -668,9 +673,11 @@ impl Inner {
                         );
                     }
                 }
-                Caller::Unknown { reason } if method_name == "mode" => {
+                Caller::Unknown { reason } if late || matches!(method_name, "mode" | "queue") => {
                     return unverified(
-                        same(format!("mode requires verified caller identity ({reason})")),
+                        same(format!(
+                            "{method_name} requires verified caller identity ({reason})"
+                        )),
                         "desktop-gate",
                         Some(Caller::Unknown { reason }),
                     );
@@ -1602,6 +1609,59 @@ mod health_tests {
                 .handle(line, connection, Rc::new(AbortSignal::default()))
                 .await;
             assert_eq!(response["ok"], ok, "{response}");
+        }
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn queue_waits_for_the_desktop_gate_and_rejects_unverified_callers() {
+        for failure in [
+            None,
+            Some(PrepareError::Late("scan pending".into())),
+            Some(PrepareError::Failed("scan failed".into())),
+        ] {
+            let ready = Rc::new(Cell::new(false));
+            let checked = Rc::clone(&ready);
+            let mut options = SocketServerOptions::new(
+                Rc::new(move |_| {
+                    if !checked.get() {
+                        return Err("caller discovery still pending".into());
+                    }
+                    Ok(Caller::Session {
+                        session_id: "advice".into(),
+                    })
+                }),
+                Rc::new(|_| panic!("unexpected storage error")),
+            );
+            let expected = if matches!(failure, Some(PrepareError::Late(_))) {
+                "unavailable"
+            } else {
+                "forbidden"
+            };
+            let prepared = Rc::clone(&ready);
+            options.prepare_caller = Some(Rc::new(move || {
+                ready.set(true);
+                let result = failure.clone().map_or(Ok(()), Err);
+                Box::pin(async move { result })
+            }));
+            // Even a mistaken optimization hint must not skip the session gate.
+            options.skip_caller_scan.insert("queue".into());
+            options.desktop_gate = Some(Rc::new(|session, method| {
+                assert_eq!((session, method), ("advice", "queue"));
+                Some("advice cannot read queue".into())
+            }));
+            let methods = [(
+                "queue".into(),
+                Method {
+                    access: Access::Any,
+                    handler: Rc::new(|_, _| Box::pin(async { Ok(json!(["private"])) })),
+                },
+            )]
+            .into_iter()
+            .collect();
+            let server = create_socket_server(methods, options);
+            let reply = ask(&server, r#"{"method":"queue"}"#).await;
+            assert_eq!(reply["code"], expected, "{reply}");
+            assert!(prepared.get());
         }
     }
 

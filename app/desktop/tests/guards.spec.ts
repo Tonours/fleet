@@ -62,7 +62,9 @@ async function misfits(page: Page) {
   for (const [width, height, root] of enlarged) {
     await page.setViewportSize({ width, height });
     await page.evaluate((px) => (document.documentElement.style.fontSize = px + 'px'), root);
-    const faults = await page.evaluate(() => {
+    const faults = await page.evaluate(async () => {
+      // Text zoom can switch the scroll owner once the header and footer have reflowed.
+      await new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done())));
       const layers = document.querySelectorAll('[role=dialog], [role=alertdialog]');
       const layer = layers[layers.length - 1];
       if (!layer) return ['aucun dialogue'];
@@ -87,7 +89,13 @@ async function misfits(page: Page) {
           getComputedStyle(el).overflowX !== 'visible'
         )
           faults.push('déborde · ' + (el.className || el.tagName));
-      const body = [...layer.querySelectorAll('*')].find((el) => getComputedStyle(el).overflowY === 'auto')!;
+      const body = layer.querySelector(':scope > [data-part=dialog-body]');
+      if (!body) return [...faults, 'corps introuvable'];
+      const owners = [layer, body].filter((el) => /auto|scroll/.test(getComputedStyle(el).overflowY));
+      if (owners.length !== 1) faults.push(owners.length + ' zones de défilement');
+      for (const el of [layer, body]) {
+        if (el.scrollHeight > el.clientHeight + 1 && !owners.includes(el)) faults.push('contenu hors de portée');
+      }
       if (body.clientHeight < 64) faults.push('corps de ' + body.clientHeight + ' px');
       // What stays in place: the header and the footer.
       for (const el of layer.querySelectorAll('button, input')) {

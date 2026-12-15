@@ -35,7 +35,7 @@ export function AlertDialog({
         {/* Base UI draws no veil above another dialog by default. This one also covers the trigger at once. */}
         <Base.Backdrop forceRender className="fixed inset-0 z-50 bg-black/35 backdrop-blur-[2px]" />
         <Base.Popup className="fixed top-1/2 left-1/2 z-50 flex max-h-[85vh] w-[min(90vw,30rem)] -translate-x-1/2 -translate-y-1/2 flex-col rounded-2xl border border-border bg-background text-foreground shadow-overlay">
-          <div className="min-h-0 overflow-y-auto p-5 wrap-anywhere">
+          <div data-part="dialog-body" className="min-h-0 overflow-y-auto p-5 wrap-anywhere">
             <Base.Title className="m-0 text-base font-semibold text-foreground">{title}</Base.Title>
             <Base.Description render={<div />} className="mt-3 text-[0.8125rem]/5">
               {children}

@@ -850,6 +850,25 @@ export function Conversation({
     el.style.height = `${Math.min(el.scrollHeight, 220)}px`;
   }, [draft]);
   const scroller = () => transcript.current?.closest('main') ?? undefined;
+  // The decision, its private detail and the recap can arrive in separate commits.
+  // Keep the transcript's position in the scrollable content independent of user scrolling.
+  useLayoutEffect(() => {
+    const list = transcript.current?.parentElement;
+    const main = list?.closest('main');
+    const workspace = list?.closest('[data-part=workspace]');
+    if (!list || !main || !workspace) return;
+    const offset = () => list.getBoundingClientRect().top - main.getBoundingClientRect().top + main.scrollTop;
+    let previous = offset();
+    const observer = new ResizeObserver(() => {
+      const current = offset();
+      if (main.scrollTop > 0 && main.scrollTop >= previous && current !== previous) {
+        main.scrollTop += current - previous;
+      }
+      previous = current;
+    });
+    observer.observe(workspace);
+    return () => observer.disconnect();
+  }, [page?.id]);
   const [storageIssue, setStorageIssue] = useState(false);
   const alive = useRef(true);
   const sequence = useRef(0);
@@ -882,7 +901,7 @@ export function Conversation({
     follow.current = false;
     justSent.current = false;
     held.current = undefined;
-  }, [last?.seq, last?.state, before]);
+  }, [last?.seq, last?.state, last?.live?.text, last?.live?.steps?.length, before]);
   useEffect(
     () => () => {
       alive.current = false;
@@ -940,7 +959,12 @@ export function Conversation({
       const key = prefix + data.id;
       const el = scroller();
       const next = data.turns.at(-1);
-      if (next?.seq !== last?.seq || next?.state !== last?.state) {
+      if (
+        next?.seq !== last?.seq ||
+        next?.state !== last?.state ||
+        next?.live?.text !== last?.live?.text ||
+        next?.live?.steps?.length !== last?.live?.steps?.length
+      ) {
         const end = !!el && el.scrollHeight - el.scrollTop - el.clientHeight < 48;
         justSent.current = sent.current;
         follow.current = page?.turns.length ? sent.current || end : main;
@@ -1034,7 +1058,7 @@ export function Conversation({
   const poll = usePoll();
   useEffect(() => {
     if (!loading.current && !scope.disabled && !busy) reload((n) => n + 1);
-  }, [poll.at]);
+  }, [poll]);
 
   const isPending = page?.turns.at(-1)?.state === 'pending';
   const canStageFiles =

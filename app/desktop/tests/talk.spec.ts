@@ -162,3 +162,80 @@ test('a lost mission and a failed one are told apart', { tag: '@component' }, as
   await expect(silence.getByRole('checkbox', { name: /Silence coordonné/ })).toBeVisible();
   await expect(silence).toHaveCSS('border-top-width', '1px');
 });
+
+for (const change of ['pause', 'offline', 'clock', 'decision'] as const) {
+  test(`Reading history stays anchored when a ${change} update grows the header`, { tag: '@flow' }, async ({ page }) => {
+    await page.clock.install();
+    await page.setViewportSize({ width: 900, height: 640 });
+    const now = Date.parse('2026-03-10T12:00:00Z');
+    let changed = false;
+    const rig = await open(page, (board) => {
+      board.at = new Date(now + (changed ? 10000 : 0)).toISOString();
+      board.paused = change === 'pause' && changed;
+      if (change === 'decision' && !changed) board.needsYou.questions.items = [];
+    }, true, true, { now });
+    seedMessages(rig.chat, 20);
+    await rig.refresh();
+    const priority = page.locator('[data-part=priority]');
+    const row = page.locator('[data-part=message]').nth(7);
+    await expect(row).toBeAttached();
+    if (change !== 'decision') await expect(page.getByRole('radio').first()).toBeVisible();
+    const trigger = change === 'clock' ? 'time[datetime="2026-03-10T12:00:10.000Z"]' : '[data-tone=warning]';
+    await page.addStyleTag({ content:
+      `body:has([data-part=status] ${trigger}) [data-part=priority]::after { content: ""; display: block; height: 150px }`,
+    });
+    const height = change === 'decision' ? 0 : (await priority.boundingBox())!.height;
+    await row.evaluate((el) => el.scrollIntoView({ block: 'start' }));
+    const y = (await row.boundingBox())!.y;
+    changed = true;
+    rig.state.offline = change === 'offline';
+    await page.clock.fastForward(5000);
+    if (change === 'decision') await expect(page.getByRole('radio').first()).toBeVisible();
+    await expect.poll(async () => (await priority.boundingBox())?.height).toBeGreaterThan(height + 100);
+    await page.clock.runFor(96);
+    expect(Math.abs((await row.boundingBox())!.y - y)).toBeLessThan(2);
+  });
+}
+
+test('A timezone change updates conversation dates on an otherwise identical poll', { tag: '@flow' }, async ({ page }) => {
+  const session = await page.context().newCDPSession(page);
+  await session.send('Emulation.setTimezoneOverride', { timezoneId: 'Europe/Paris' });
+  await page.clock.install();
+  const now = Date.parse('2026-08-03T10:00:00Z');
+  const rig = await open(page, (board) => {
+    board.at = new Date(now).toISOString();
+    board.needsYou.questions.items = [];
+  }, true, true, { now });
+  seedMessages(rig.chat, 1);
+  rig.chat.turns[0].sent = Date.parse('2026-03-10T23:30:00Z');
+  await rig.refresh();
+  const row = page.locator('[data-part=message]').first();
+  await expect(row).toContainText('11/03/2026 00:30');
+  await session.send('Emulation.setTimezoneOverride', { timezoneId: 'America/New_York' });
+  await page.clock.fastForward(5000);
+  await expect(row).toContainText('10/03/2026 19:30');
+});
+
+test('Growing live text follows the bottom until the reader scrolls up', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 900, height: 640 });
+  const rig = await open(page, clock(), true, true);
+  seedMessages(rig.chat, 15);
+  const last = rig.chat.turns.at(-1)!;
+  last.state = 'pending';
+  last.live = { text: 'Début', steps: [] };
+  await rig.refresh();
+  const rows = page.locator('[data-part=message]');
+  await expect(rows.last()).toContainText('Début');
+  await expect.poll(() => fromEnd(page)).toBeLessThan(2);
+  last.live.text += '\n\nSuite de la réponse.'.repeat(35);
+  await rig.refresh();
+  await expect(rows.last()).toContainText('Suite de la réponse.');
+  await expect.poll(() => fromEnd(page)).toBeLessThan(2);
+  const read = rows.nth(5);
+  await read.evaluate((el) => el.scrollIntoView({ block: 'start' }));
+  const y = (await read.boundingBox())!.y;
+  last.live.text += '\n\nEncore une ligne.';
+  await rig.refresh();
+  await expect(rows.last()).toContainText('Encore une ligne.');
+  expect(Math.abs((await read.boundingBox())!.y - y)).toBeLessThan(2);
+});

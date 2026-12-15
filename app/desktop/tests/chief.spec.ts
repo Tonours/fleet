@@ -1665,28 +1665,82 @@ for (const removed of [false, true]) {
 }
 
 for (const writing of ['decision', 'conversation']) {
-  test(`Polling removes a decision while writing in the ${writing} @flow`, async ({ page }) => {
-    await page.clock.install();
-    let gone = false;
+  for (const compact of [false, true]) {
+    test(`Polling removes a decision while writing in the ${writing}, compact=${compact} @flow`, async ({ page }) => {
+      if (compact) await page.setViewportSize({ width: 900, height: 650 });
+      await page.clock.install();
+      let gone = false;
+      const rig = await open(page, b => {
+        b.needsYou.questions.items = [b.needsYou.questions.items[gone ? 1 : 0]];
+      }, true, true, { eligible: !compact });
+      const card = askCard(page);
+      await card.getByRole('radio', { name: /Griser/ }).check();
+      await card.getByRole('button', { name: 'Ajouter une précision' }).click();
+      await card.getByRole('textbox').fill('Préserver les raccourcis');
+      if (writing === 'conversation') await composer(page).fill('À relire');
+      gone = true;
+      await page.clock.fastForward(5100);
+      await expect(card).toContainText('absente du dernier relevé');
+      const focused = writing === 'decision' ? card.locator('h2') : composer(page);
+      await expect(focused).toBeFocused();
+      await expect(focused).toBeInViewport({ ratio: 1 });
+      await expect(card.getByText(/Préserver les raccourcis/)).toHaveCSS('font-weight', '600');
+      await expect(card.getByText('Sans réponse').first()).toHaveCSS('font-weight', '400');
+      await expect(card).toContainText('1 autre demande');
+      gone = false;
+      await page.clock.fastForward(5100);
+      await expect(card.getByRole('textbox')).toHaveValue('Préserver les raccourcis');
+      await expect(writing === 'decision' ? card.locator('h2') : composer(page)).toBeFocused();
+      expect(rig.chat.decisions.calls).toEqual([]);
+    });
+  }
+}
+
+for (const other of [false, true]) {
+  test(`D1 · a read-only decision excludes itself from remaining requests, other=${other} @flow`, async ({ page }) => {
+    let readOnly = false;
     const rig = await open(page, b => {
-      b.needsYou.questions.items = [b.needsYou.questions.items[gone ? 1 : 0]];
+      const [first, second] = b.needsYou.questions.items;
+      b.needsYou.questions.items = [{ ...first, actionable: !readOnly }, ...(other ? [second] : [])];
     }, true, true);
     const card = askCard(page);
     await card.getByRole('radio', { name: /Griser/ }).check();
-    await card.getByRole('button', { name: 'Ajouter une précision' }).click();
-    await card.getByRole('textbox').fill('Préserver les raccourcis');
-    if (writing === 'conversation') await composer(page).fill('À relire');
-    gone = true;
-    await page.clock.fastForward(5100);
-    await expect(card).toContainText('absente du dernier relevé');
-    await expect(writing === 'decision' ? card.locator('h2') : composer(page)).toBeFocused();
-    await expect(card.getByText(/Préserver les raccourcis/)).toHaveCSS('font-weight', '600');
-    await expect(card.getByText('Sans réponse').first()).toHaveCSS('font-weight', '400');
-    await expect(card).toContainText('1 autre demande');
-    gone = false;
-    await page.clock.fastForward(5100);
-    await expect(card.getByRole('textbox')).toHaveValue('Préserver les raccourcis');
-    if (writing === 'conversation') await expect(composer(page)).toBeFocused();
+    readOnly = true;
+    await rig.refresh();
+    await expect(card).toContainText('lecture seule');
+    await expect(card).toContainText('Griser le bouton Exporter');
+    await expect(card).not.toContainText('absente');
+    if (other) await expect(card).toContainText('1 autre demande');
+    else await expect(card).not.toContainText(/autre demande/);
+    await card.getByRole('button', { name: other ? 'Décision suivante' : 'Fermer' }).click();
+    await expect(page.locator(other ? '[data-target="question:q1"]' : '[data-target="question:group"]')).toBeVisible();
+    await expect(page.getByText('Envoi suspendu', { exact: false })).toHaveCount(0);
     expect(rig.chat.decisions.calls).toEqual([]);
   });
 }
+
+test('D1 · a late conversation cannot take slash focus from a decision draft @flow', async ({ page }) => {
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  const rig = await open(page, undefined, true, true, {
+    prepare(chat) {
+      const original = chat.handle;
+      chat.handle = ((q: Parameters<typeof original>[0]) =>
+        q.conversation ? gate.then(() => original(q)) : original(q)) as typeof original;
+    },
+  });
+  const card = askCard(page);
+  await expect(card.getByRole('radio', { name: /Griser/ })).toBeVisible();
+  await page.keyboard.press('/');
+  await card.getByRole('radio', { name: /Griser/ }).check();
+  await card.getByRole('button', { name: 'Ajouter une précision' }).click();
+  const field = card.getByRole('textbox');
+  await field.fill('Répondre ici');
+  release();
+  await expect(composer(page)).toBeVisible();
+  await expect(field).toBeFocused();
+  await page.keyboard.type(' encore');
+  await expect(field).toHaveValue('Répondre ici encore');
+  await expect(composer(page)).toHaveValue('');
+  expect(rig.chat.decisions.calls).toEqual([]);
+});

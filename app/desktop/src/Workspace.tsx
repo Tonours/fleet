@@ -364,16 +364,25 @@ export function Workspace(props: Props) {
   const selectedEntry = lost ? undefined : currentEntry ?? questionEntries[0];
   const selectedQuestion = selectedEntry?.question;
   const saved = lost?.id && peek(props, lost.id, props.drafts);
+  const alternatives = lost ? questionEntries.filter(entry => entry !== currentEntry) : [];
   const lostHeading = useRef<HTMLHeadingElement>(null);
-  const leavingEditor = useRef(false);
-  // Capture before the editor leaves the DOM. A poll must not take focus from the composer.
-  const editorRef = useCallback((editor: HTMLDivElement | null) => {
-    if (editor) return () => { leavingEditor.current = editor.contains(document.activeElement); };
+  const decisionRoot = useRef<HTMLElement | null>(null);
+  // Both the editor and its suspended draft can disappear during a poll.
+  const editorRef = useCallback((editor: HTMLElement | null) => {
+    decisionRoot.current = editor;
+    if (!editor) return;
+    return () => {
+      decisionRoot.current = null;
+      if (!editor.contains(document.activeElement)) return;
+      // Snapshot anchoring finishes after layout effects. Respect any newer focus.
+      queueMicrotask(() => {
+        if (document.activeElement !== document.body) return;
+        const heading = decisionRoot.current?.querySelector('h2');
+        heading?.focus({ preventScroll: true });
+        heading?.scrollIntoView({ block: 'nearest' });
+      });
+    };
   }, []);
-  useLayoutEffect(() => {
-    if (leavingEditor.current && document.activeElement === document.body) lostHeading.current?.focus();
-    leavingEditor.current = false;
-  });
   useLayoutEffect(() => {
     if (space === 'chief' && !pending && !pinnedDecision && !lost && selectedEntry?.key !== picked?.key) {
       pick(selectedEntry);
@@ -665,6 +674,18 @@ export function Workspace(props: Props) {
     if (move.current && main.current) restore(main.current, positions.current[space]);
     move.current = false;
   }, [space, main]);
+
+  // A slow conversation must not reclaim focus after a new interaction.
+  useLayoutEffect(() => {
+    if (!revealComposer) return;
+    const cancel = () => setRevealComposer(false);
+    document.addEventListener('focusin', cancel);
+    document.addEventListener('pointerdown', cancel, true);
+    return () => {
+      document.removeEventListener('focusin', cancel);
+      document.removeEventListener('pointerdown', cancel, true);
+    };
+  }, [revealComposer]);
 
   useLayoutEffect(() => {
     if (!goal || !main.current) return;
@@ -1021,15 +1042,15 @@ export function Workspace(props: Props) {
         {(activeDecision || showReadOnlyCard || lost) && (
           <section data-anchor data-part="priority" aria-label="À décider" className="mb-2 grid gap-2.5 short:mb-1">
             {lost && (
-              <article data-part="ask-decision" className="decision-surface grid gap-3">
+              <article ref={editorRef} data-part="ask-decision" className="decision-surface grid gap-3">
                 <QuestionHeading as="h2" heading={lostHeading} text={lost.text} compact />
                 <StatusLabel as="p" role="status" tone="warning" className="m-0 text-sm/5">
-                  Décision absente du dernier relevé des demandes à traiter. Envoi suspendu.
+                  {currentEntry ? 'Décision en lecture seule.' : 'Décision absente du dernier relevé des demandes à traiter.'} Envoi suspendu.
                 </StatusLabel>
                 {saved && (
                   <section className="grid gap-2">
                     <h3 className="text-sm font-semibold">Brouillon conservé</h3>
-                    <p className="m-0 text-sm/5">Tu pourras retrouver ces réponses si la même décision revient.</p>
+                    <p className="m-0 text-sm/5">Tu pourras retrouver ces réponses si la même décision redevient modifiable.</p>
                     {saved.detail.questions.map((q, i) => {
                       const answer = display(q, saved.answers[i]);
                       return (
@@ -1043,16 +1064,16 @@ export function Workspace(props: Props) {
                     })}
                   </section>
                 )}
-                {questionEntries.length > 0 && (
-                  <p className="m-0 text-sm/5">{questionEntries.length === 1 ? '1 autre demande' : `${questionEntries.length} autres demandes`}</p>
+                {alternatives.length > 0 && (
+                  <p className="m-0 text-sm/5">{alternatives.length === 1 ? '1 autre demande' : `${alternatives.length} autres demandes`}</p>
                 )}
                 <Button variant="outline" className="justify-self-start" onClick={() => {
-                  const next = questionEntries[0];
+                  const next = alternatives[0];
                   pick(next);
                   if (next?.question.id) aim({ space: 'chief', target: 'question:' + next.question.id });
                   else focusTitle();
                 }}>
-                  {questionEntries.length ? 'Décision suivante' : 'Fermer'}
+                  {alternatives.length ? 'Décision suivante' : 'Fermer'}
                 </Button>
               </article>
             )}

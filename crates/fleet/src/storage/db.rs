@@ -24,7 +24,7 @@ mod attention;
 pub use attention::DesktopWatch;
 pub(crate) mod agent_dialogue;
 mod conversation;
-pub(crate) use conversation::NewTurn;
+pub(crate) use conversation::{NewTurn, ReturnCounts};
 pub use conversation::{ProfileIdentity, ReadPoint, Turn};
 mod decisions;
 mod missions;

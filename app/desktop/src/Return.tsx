@@ -6,11 +6,57 @@ import { Button } from '#components/ui/button';
 import { cn } from '#lib/utils';
 import { dateLabel } from './board';
 import type { Cursor, Desktop, Scope, Space } from './desktop';
-import { exchange, type Return, type WireSpace } from './dialogue';
+import { exchange, type Return, type ReturnCategory, type ReturnPage, type WireSpace } from './dialogue';
 
 type Saved = Return & { cursor: Cursor; read?: boolean };
 
 const wireSpace = (space: Space): WireSpace => (space === 'chief' ? 'feed' : space);
+
+const categories: Record<ReturnCategory, string> = {
+  relaunch: 'Relance acceptée, résultat non vérifié',
+  approved: 'Proposition approuvée',
+  rejected: 'Proposition refusée',
+  settled: 'Proposition traitée, effet non vérifié',
+  answered: 'Question répondue',
+  resolved: 'Marqué résolu, résultat non vérifié',
+  decision: 'Décision modifiée',
+  progress: 'Progrès enregistré',
+  failure: 'Échec enregistré',
+  update: 'Nouvelle de mission',
+  unclassified: 'Action non classée',
+};
+
+/** Older daemons called every Fleet action a repair. Nothing they recorded proves one. */
+function prudent(text: string) {
+  if (text.length > 300 || !text.startsWith('Depuis ta dernière lecture, ') || !text.endsWith('.'))
+    return 'Activité passée, résultat non vérifié.';
+  return text.replace(/(\d+) (souci réglé|soucis réglés) par Fleet/g, (_, n: string) =>
+    `${n} ${n === '1' ? 'action' : 'actions'} de Fleet, résultat non vérifié`,
+  );
+}
+
+/** A page must stay inside the interval this read asked for. */
+function fits(page: ReturnPage, from: number, cursor: Cursor) {
+  const { through } = page;
+  const facts = page.groups.flatMap((group) => group.facts);
+  const sequences = new Set(facts.map((fact) => fact.seq));
+  return (
+    page.version === 1 &&
+    page.from === from &&
+    page.shown === facts.length &&
+    page.shown === sequences.size &&
+    page.shown <= page.total &&
+    page.shown <= 20 &&
+    (page.shown === 0 || !!page.summary?.trim()) &&
+    page.hasMore === (page.shown < page.total) &&
+    (!page.hasMore || (page.shown === 20 && sequences.has(through.seq))) &&
+    through.epoch === cursor.epoch &&
+    through.seq >= from &&
+    through.seq <= cursor.seq &&
+    (page.hasMore ? through.seq < cursor.seq : through.seq === cursor.seq && through.witness === cursor.witness) &&
+    facts.every((f) => f.seq > from && f.seq <= through.seq && Object.hasOwn(categories, f.category))
+  );
+}
 
 /**
  * Collapsed return recap for the Fleet home view (ADR-0047):
@@ -25,6 +71,8 @@ export function useReturn(scope: Scope, space: Space) {
   const [returning, setReturning] = useState<Desktop>();
   const [preview, setPreview] = useState<Saved>();
   const [problem, setProblem] = useState(false);
+  const [opened, setOpened] = useState<number>();
+  const details = useRef<HTMLDetailsElement>(null);
   const positions = useRef(new Map<WireSpace, Saved>());
   const pending = useRef(new Set<WireSpace>());
   const alive = useRef(true);
@@ -74,6 +122,7 @@ export function useReturn(scope: Scope, space: Space) {
     exchange(current.current, 'read', { cursor, space: mapped, mark: false })
       .then((result) => {
         if (!active || pending.current.has(mapped)) return;
+        if (result.page && !fits(result.page, result.from, cursor)) throw 'invalid';
         const reading = { ...result, cursor };
         positions.current.set(mapped, reading);
         if (mapped === 'feed') {
@@ -96,16 +145,28 @@ export function useReturn(scope: Scope, space: Space) {
     if (!enabled || scope.board.paused || !saved || (saved.from === saved.cursor.seq && !saved.summary))
       return;
     if (pending.current.has(mapped)) return;
+    const page = saved.page;
+    if (page?.hasMore && opened !== page.through.seq) return;
     pending.current.add(mapped);
-    exchange(scope, 'read', { cursor: saved.cursor, space: mapped, mark: true, from: saved.from })
+    const through = page ? { through: page.through } : {};
+    exchange(scope, 'read', { cursor: saved.cursor, space: mapped, mark: true, from: saved.from, ...through })
       .then((result) => {
         if (!alive.current) return;
-        const done = { ...saved, from: saved.cursor.seq, summary: null, archive: result.archive };
+        if (page && (
+          result.from !== saved.from ||
+          !result.page ||
+          !fits(result.page, saved.from, saved.cursor) ||
+          result.page.through.seq !== page.through.seq ||
+          result.page.through.witness !== page.through.witness
+        )) throw 'invalid';
+        const until = page ? page.through.seq : saved.cursor.seq;
+        const done = { ...saved, from: until, summary: null, page: undefined, archive: result.archive };
         positions.current.set(mapped, done);
         if (mapped === 'feed') {
-          setPreview({ ...done, summary: saved.summary, read: true });
+          setPreview({ ...done, summary: page ? page.summary : saved.summary, read: true });
           setProblem(false);
         }
+        if (page?.hasMore) again((n) => n + 1);
       })
       .catch((error) => {
         if (!alive.current || error === 'refused') return;
@@ -119,63 +180,120 @@ export function useReturn(scope: Scope, space: Space) {
 
   const read = !!preview?.read;
   const archive = preview?.archive ?? [];
-  const hasContent = problem || !!preview?.summary || archive.length > 0;
+  const page = read ? undefined : preview?.page;
+  const groups = page?.groups ?? [];
+  const headline = page ? page.summary : (preview?.summary ?? null);
+  const partial = page?.hasMore ? page : undefined;
+  const last = partial && groups.flatMap((g) => g.facts).find((f) => f.seq === partial.through.seq);
+  const blocked = !!partial && opened !== partial.through.seq;
+  const detailed = problem || groups.length > 0 || archive.length > 0;
+  const bound = partial?.through.seq;
+  useEffect(() => {
+    if (bound !== undefined && details.current?.open) setOpened(bound);
+  }, [bound]);
+  const hasContent = problem || !!headline || archive.length > 0;
+  const title = problem
+    ? 'Depuis ton retour · Reprise à vérifier'
+    : headline
+      ? `Depuis ton retour · ${prudent(headline).replace(/^Depuis ta dernière lecture,\s*/i, '')}`
+      : `Reprises précédentes (${archive.length})`;
   const recap = hasContent ? (
     <div
-      data-part={problem ? 'return-error' : preview?.summary ? 'return' : 'recaps-bar'}
+      data-part={problem ? 'return-error' : headline ? 'return' : 'recaps-bar'}
       className="mb-3 rounded-xl px-2.5 py-1.5 hover:bg-surface-subtle short:mb-1 short:py-0.5"
     >
-      <div className="flex flex-wrap items-center gap-2">
+      <div className="flex flex-wrap items-center gap-2 has-[details[open]]:items-start">
         <div className="min-w-0 flex-1">
-          <Disclosure
-            className="border-0 py-0"
-            summary={
-              problem
-                ? 'Depuis ton retour · Reprise à vérifier'
-                : preview?.summary
-                  ? `Depuis ton retour · ${preview.summary.replace(/^Depuis ta dernière lecture,\s*/i, '')}`
-                  : `Reprises précédentes (${archive.length})`
-            }
-          >
-            <div className="space-y-1.5 pt-2 text-[0.8125rem]/5 text-muted-foreground">
-              {preview?.summary && <p className="m-0 text-foreground">{preview.summary}</p>}
-              {problem && (
-                <StatusLabel as="p" tone="warning" role="status">
-                  Reprise à vérifier.
-                </StatusLabel>
-              )}
-              {archive.length > 0 && (
-                <div data-part="recaps" className="space-y-1 border-t border-border pt-2">
-                  <p className="m-0 text-xs font-medium text-muted-foreground">Reprises précédentes</p>
-                  {archive.map((item, i) => (
-                    <p key={i} className="m-0 text-xs/5">
-                      <time>{dateLabel(item.at, poll.at)}</time> · {item.text}
-                    </p>
-                  ))}
-                </div>
-              )}
-            </div>
-          </Disclosure>
+          {detailed ? (
+            <Disclosure
+              ref={details}
+              className="border-0 py-0"
+              summary={title}
+              onToggle={(event) => {
+                if (event.currentTarget.open && partial) setOpened(partial.through.seq);
+              }}
+            >
+              <div className="space-y-1.5 pt-2 text-[0.8125rem]/5 text-muted-foreground">
+                {problem && (
+                  <StatusLabel as="p" tone="warning" role="status">
+                    Reprise à vérifier.
+                  </StatusLabel>
+                )}
+                {partial && (
+                  <p data-part="return-range" className="m-0 text-foreground">
+                    {partial.shown} premiers faits sur {partial.total}
+                    {last && (
+                      <>
+                        {' '}· jusqu’au <time dateTime={last.at}>{dateLabel(last.at, poll.at)}</time>
+                      </>
+                    )}
+                    . Lu ne couvre que ces faits.
+                  </p>
+                )}
+                {page?.gap && <p className="m-0">Une partie de l’historique manque à ce relevé.</p>}
+                {groups.map((group) => (
+                  <div key={group.key} data-part="return-subject" className="space-y-0.5">
+                    <p className="m-0 font-medium text-foreground">{group.label}</p>
+                    <ul className="m-0 list-none space-y-0.5 p-0">
+                      {group.facts.map((fact) => (
+                        <li key={fact.seq} data-category={fact.category} className="text-[0.8125rem]/5">
+                          <time dateTime={fact.at}>{dateLabel(fact.at, poll.at)}</time> ·{' '}
+                          {fact.category === 'failure' ? (
+                            <StatusLabel tone="destructive">{categories[fact.category]}</StatusLabel>
+                          ) : (
+                            (categories[fact.category] ?? categories.unclassified)
+                          )}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                ))}
+                {groups.length > 0 && (
+                  <p className="m-0 pt-1 text-sm/5">Ce relevé ne précise ni qui reprend la main ni quand vérifier la suite.</p>
+                )}
+                {archive.length > 0 && (
+                  <div data-part="recaps" className="space-y-1 border-t border-border pt-2">
+                    <p className="m-0 text-xs font-medium text-muted-foreground">Reprises précédentes</p>
+                    {archive.map((item, i) => (
+                      <p key={i} className="m-0 text-xs/5">
+                        <time>{dateLabel(item.at, poll.at)}</time> · {prudent(item.text)}
+                      </p>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </Disclosure>
+          ) : (
+            <p className="m-0 py-2 text-sm/5 text-foreground">{title}</p>
+          )}
         </div>
         {problem ? (
           <Button variant="ghost" className="h-7 px-2.5 text-xs" onClick={() => again((n) => n + 1)}>
             Recharger
           </Button>
-        ) : preview?.summary ? (
-          <div className="grid shrink-0 items-center justify-items-end *:[grid-area:1/1]">
-            <Button
-              data-action="read"
-              variant="ghost"
-              className={cn('h-7 px-2.5 text-xs', read && 'invisible')}
-              disabled={!enabled || scope.board.paused}
-              onClick={acknowledge}
-            >
-              Lu
-            </Button>
-            <span aria-live="polite" className={cn('text-xs text-muted-foreground', !read && 'invisible')}>
-              Marqué comme lu
-            </span>
-          </div>
+        ) : headline ? (
+          <>
+            {blocked && (
+              <span id="return-hint" className="text-xs text-muted-foreground">
+                Ouvre le détail pour valider ces {partial.shown} faits.
+              </span>
+            )}
+            <div className="grid shrink-0 items-center justify-items-end *:[grid-area:1/1]">
+              <Button
+                data-action="read"
+                variant="ghost"
+                className={cn('h-7 px-2.5 text-xs', read && 'invisible')}
+                disabled={!enabled || scope.board.paused || blocked}
+                aria-describedby={blocked ? 'return-hint' : undefined}
+                onClick={acknowledge}
+              >
+                Lu
+              </Button>
+              <span aria-live="polite" className={cn('text-xs text-muted-foreground', !read && 'invisible')}>
+                Marqué comme lu
+              </span>
+            </div>
+          </>
         ) : null}
       </div>
     </div>

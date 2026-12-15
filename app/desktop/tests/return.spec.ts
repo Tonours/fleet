@@ -5,9 +5,11 @@ const block = (page: Page) => page.locator('[data-part=return]');
 const lu = (page: Page) => block(page).getByRole('button', { name: 'Lu', exact: true });
 const read = (page: Page) => block(page).getByText('Marqué comme lu');
 
+type Prepare = NonNullable<NonNullable<Parameters<typeof open>[4]>['prepare']>;
+
 /** Open Fleet with return recap, holding mark acknowledgements until `confirm`. */
-async function start(page: Page) {
-  const rig = await open(page, undefined, true);
+async function start(page: Page, prepare?: Prepare) {
+  const rig = await open(page, undefined, true, false, { prepare });
   await expect(block(page)).toBeVisible();
   const marks: unknown[] = [];
   let confirm!: () => void;
@@ -105,3 +107,148 @@ test('G6 · Lu and Marqué comme lu share one cell without shifting height', { t
   const after = await measure();
   expect(Math.abs(after.height - before.height)).toBeLessThanOrEqual(1);
 });
+
+type Mark = { from?: number; through?: { epoch: string; seq: number; witness: string | null } };
+
+/** Open Fleet on a recap of 21 facts, recording every mark without holding it. */
+async function paged(page: Page, prepare?: Prepare) {
+  const rig = await open(page, undefined, true, false, {
+    prepare: (chat) => {
+      chat.reads.set('feed', 1095);
+      prepare?.(chat);
+    },
+  });
+  const marks: Mark[] = [];
+  const original = rig.chat.handle;
+  rig.chat.handle = ((q: Parameters<typeof original>[0]) => {
+    if (q.read?.mark) marks.push(structuredClone(q.read));
+    return original(q);
+  }) as unknown as typeof original;
+  await expect(block(page)).toBeVisible();
+  return { ...rig, marks };
+}
+
+const repaired = /réglé|réparé|corrigé|vérifié par Fleet/i;
+
+test('G1 · a 21st fact keeps Lu to the opened page, then the rest is read again', { tag: '@flow' }, async ({ page }) => {
+  const { marks, chat } = await paged(page);
+  await expect(block(page).locator('summary')).toContainText('Depuis ton retour · 3 échecs enregistrés · 3 relances acceptées, résultat non vérifié · 14 autres faits');
+  await expect(lu(page)).toBeDisabled();
+  await expect(block(page)).toContainText('Ouvre le détail pour valider ces 20 faits.');
+  await lu(page).click({ force: true });
+  expect(marks).toHaveLength(0);
+
+  await block(page).locator('summary').click();
+  const range = block(page).locator('[data-part=return-range]');
+  await expect(range).toContainText('20 premiers faits sur 21 · jusqu’au');
+  const through = (await range.locator('time').getAttribute('datetime'))!;
+  const shown = await block(page)
+    .locator('li[data-category] time')
+    .evaluateAll((times) => times.map((t) => t.getAttribute('datetime')!).sort());
+  expect(through).toBe(shown.at(-1));
+  await expect(block(page).locator('[data-part=return-subject]')).toHaveCount(3);
+  await expect(block(page).locator('li[data-category]')).toHaveCount(20);
+  const subject = block(page).locator('[data-part=return-subject]', { hasText: 'portail-ci' });
+  await expect(subject.locator('li[data-category=relaunch]').first()).toContainText('Relance acceptée, résultat non vérifié');
+  await expect(subject.locator('li[data-category=failure]').first()).toContainText('Échec enregistré');
+  await expect(block(page).getByText('Ce relevé ne précise ni qui reprend la main ni quand vérifier la suite.')).toHaveCount(1);
+  await expect(block(page)).not.toContainText(repaired);
+
+  await expect(lu(page)).toBeEnabled();
+  await lu(page).click();
+  await expect.poll(() => marks.length).toBe(1);
+  expect(marks[0]).toMatchObject({ from: 1095, through: { epoch: 'demo', seq: 1195, witness: 'demo1195' } });
+  expect(chat.reads.get('feed')).toBe(1195);
+
+  await expect(block(page)).toContainText('Depuis ton retour · 1 relance acceptée, résultat non vérifié');
+  await expect(range).toHaveCount(0);
+  await expect(lu(page)).toBeEnabled();
+  await lu(page).click();
+  await expect(read(page)).toHaveCSS('visibility', 'visible');
+  expect(marks).toHaveLength(2);
+  expect(marks[1]).toMatchObject({ from: 1195, through: { epoch: 'demo', seq: 1200, witness: 'demo1200' } });
+  expect(chat.reads.get('feed')).toBe(1200);
+  expect(chat.archive.map((a) => a.text).join(' ')).not.toMatch(repaired);
+});
+
+test('G1 · a lost acknowledgement is read again, never widened', { tag: '@flow' }, async ({ page }) => {
+  const { marks, chat } = await paged(page, (peer) => (peer.state.loseAck = true));
+  await block(page).locator('summary').click();
+  await lu(page).click();
+  const error = page.locator('[data-part=return-error]');
+  await expect(error).toContainText('Reprise à vérifier');
+  expect(chat.reads.get('feed')).toBe(1195);
+
+  await error.getByRole('button', { name: 'Recharger' }).click();
+  await expect(block(page)).toContainText('Depuis ton retour · 1 relance acceptée, résultat non vérifié');
+  await lu(page).click();
+  await expect(read(page)).toHaveCSS('visibility', 'visible');
+  expect(marks.map((m) => [m.from, m.through?.seq])).toEqual([
+    [1095, 1195],
+    [1195, 1200],
+  ]);
+  expect(chat.reads.get('feed')).toBe(1200);
+});
+
+test('G1 · an older daemon keeps one plain line and acknowledges the whole interval', { tag: '@flow' }, async ({ page }) => {
+  const { marks, confirm, chat } = await start(page, (peer) => (peer.state.paged = false));
+  await expect(block(page)).toContainText('Depuis ton retour · 47 nouvelles de mission.');
+  await expect(block(page).locator('details, summary')).toHaveCount(0);
+  await lu(page).click();
+  await expect.poll(() => marks.length).toBe(1);
+  expect(marks[0]).not.toHaveProperty('through');
+  expect(marks[0]).toMatchObject({ from: 1153, mark: true });
+  confirm();
+  await expect(read(page)).toHaveCSS('visibility', 'visible');
+  expect(chat.reads.get('feed')).toBe(1200);
+});
+
+test('G1 · archived repair wording from an older daemon reads as unverified', { tag: '@flow' }, async ({ page }) => {
+  await start(page, (peer) => {
+    peer.state.paged = false;
+    peer.archive.push({ at: Date.now() - 3_600_000, text: 'Depuis ta dernière lecture, 2 soucis réglés par Fleet · 1 nouvelle de mission.' });
+  });
+  await block(page).locator('summary').click();
+  const recaps = block(page).locator('[data-part=recaps]');
+  await expect(recaps).toContainText('2 actions de Fleet, résultat non vérifié · 1 nouvelle de mission.');
+  await expect(block(page)).not.toContainText(repaired);
+});
+
+test('G1 · a page outside the requested interval fails closed', { tag: '@flow' }, async ({ page }) => {
+  await open(page, undefined, true, false, {
+    prepare: (peer) => {
+      const original = peer.handle;
+      peer.handle = ((q: Parameters<typeof original>[0]) => {
+        const reply = original(q) as { page?: { through: { seq: number } } };
+        if (q.read && reply.page) reply.page.through = { ...reply.page.through, seq: 1300 };
+        return reply;
+      }) as typeof original;
+    },
+  });
+  await expect(page.locator('[data-part=return-error]')).toContainText('Reprise à vérifier');
+  await expect(page.getByRole('button', { name: 'Lu', exact: true })).toHaveCount(0);
+});
+
+for (const mode of ['missing page', 'wrong witness', 'wrong start'] as const) {
+  test(`G1 · a mark with ${mode} requires a fresh read without a second write`, { tag: '@flow' }, async ({ page }) => {
+    const { marks } = await paged(page, (peer) => {
+      const original = peer.handle;
+      peer.handle = ((q: Parameters<typeof original>[0]) => {
+        const reply = original(q) as { from: number; page?: { through: { witness: string } } };
+        if (q.read?.mark && reply.page) {
+          if (mode === 'missing page') delete reply.page;
+          else if (mode === 'wrong witness') reply.page.through.witness = 'other';
+          if (mode === 'wrong start') reply.from++;
+        }
+        return reply;
+      }) as typeof original;
+    });
+    await block(page).locator('summary').click();
+    await lu(page).click();
+    const error = page.locator('[data-part=return-error]');
+    await expect(error).toContainText('Reprise à vérifier');
+    await error.getByRole('button', { name: 'Recharger' }).click();
+    await expect(block(page)).toContainText('Depuis ton retour · 1 relance acceptée, résultat non vérifié');
+    expect(marks).toHaveLength(1);
+  });
+}

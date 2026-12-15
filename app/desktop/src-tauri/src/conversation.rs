@@ -147,6 +147,9 @@ pub enum Request {
         space: String,
         mark: bool,
         from: Option<u64>,
+        /// Sent only with a page the daemon returned, so an older daemon never sees it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        through: Option<Cursor>,
     },
     Watch {
         epoch: String,
@@ -334,6 +337,137 @@ pub struct Reading {
     #[serde(default)]
     autonomous: u64,
     archive: Vec<Summary>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    page: Option<ReturnPage>,
+}
+
+/// Facts a page may carry, as the daemon reads at most one more to tell truncation.
+const PAGE_FACTS: usize = 20;
+
+/// The first facts of a return interval. Closed and bounded: an unknown shape fails the read.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ReturnPage {
+    version: u8,
+    from: u64,
+    through: Cursor,
+    has_more: bool,
+    gap: bool,
+    summary: Option<String>,
+    shown: u64,
+    total: u64,
+    groups: Vec<ReturnGroup>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReturnGroup {
+    key: String,
+    kind: SubjectKind,
+    label: String,
+    actor: Option<String>,
+    check: Option<String>,
+    facts: Vec<ReturnFact>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReturnFact {
+    seq: u64,
+    at: String,
+    category: Category,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum SubjectKind {
+    Thread,
+    Proposal,
+    Question,
+    Mission,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Category {
+    Relaunch,
+    Approved,
+    Rejected,
+    Settled,
+    Answered,
+    Resolved,
+    Decision,
+    Progress,
+    Failure,
+    Update,
+    Unclassified,
+}
+
+impl Reading {
+    /// A page must stay within its interval, its bound and its closed labels.
+    fn valid(&self) -> bool {
+        let Some(page) = &self.page else {
+            return true;
+        };
+        let facts: Vec<&ReturnFact> = page.groups.iter().flat_map(|g| &g.facts).collect();
+        let mut seqs: Vec<u64> = facts.iter().map(|f| f.seq).collect();
+        seqs.sort_unstable();
+        seqs.dedup();
+        page.version == 1
+            && page.from == self.from
+            && page.through.seq >= page.from
+            && facts.len() <= PAGE_FACTS
+            && seqs.len() == facts.len()
+            && page.shown == facts.len() as u64
+            && page.shown <= page.total
+            && page.has_more == (page.shown < page.total)
+            && (page.shown == 0 || page.summary.as_ref().is_some_and(|s| !s.trim().is_empty()))
+            && (!page.has_more || facts.len() == PAGE_FACTS)
+            && page
+                .summary
+                .as_ref()
+                .is_none_or(|s| s.chars().count() <= 300)
+            && seqs.first().is_none_or(|first| *first > page.from)
+            && seqs.last().is_none_or(|last| *last <= page.through.seq)
+            && (!page.has_more || seqs.last() == Some(&page.through.seq))
+            && facts.iter().all(|f| f.at.len() <= 40)
+            && page.groups.iter().all(ReturnGroup::valid)
+    }
+}
+
+impl ReturnGroup {
+    fn valid(&self) -> bool {
+        let hex = |s: &str| {
+            s.bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        };
+        let pseudonym = self.label.split_once(' ').is_some_and(|(word, tag)| {
+            let expected = match self.kind {
+                SubjectKind::Thread => "Fil",
+                SubjectKind::Proposal => "Proposition",
+                SubjectKind::Question => "Question",
+                SubjectKind::Mission => "Mission",
+            };
+            word == expected && tag.len() == 6 && hex(tag) && self.key.starts_with(tag)
+        });
+        let slug = self.kind == SubjectKind::Thread
+            && self.label.len() <= 80
+            && self
+                .label
+                .bytes()
+                .next()
+                .is_some_and(|b| b.is_ascii_alphanumeric())
+            && self
+                .label
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'));
+        self.key.len() == 12
+            && hex(&self.key)
+            && (pseudonym || slug)
+            && self.actor.is_none()
+            && self.check.is_none()
+            && !self.facts.is_empty()
+    }
 }
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Attention {
@@ -356,6 +490,14 @@ pub enum Reply {
     Outcome(Outcome),
     Reading(Reading),
     Attention(Attention),
+}
+
+/// A read reply, refused whole when its page is malformed.
+fn reading(result: serde_json::Value) -> Result<Reading, Failure> {
+    serde_json::from_value::<Reading>(result)
+        .ok()
+        .filter(Reading::valid)
+        .ok_or(Failure::Invalid)
 }
 
 pub async fn exchange(target: Target, request: Request) -> Result<Reply, Failure> {
@@ -382,7 +524,7 @@ pub async fn exchange(target: Target, request: Request) -> Result<Reply, Failure
         | Request::ApproveAdvice { .. }
         | Request::Message { .. }
         | Request::Operation { .. } => serde_json::from_value(result).map(Reply::Outcome),
-        Request::Read { .. } => serde_json::from_value(result).map(Reply::Reading),
+        Request::Read { .. } => return reading(result).map(Reply::Reading),
         Request::Watch { .. } => serde_json::from_value(result).map(Reply::Attention),
     }
     .map_err(|_| Failure::Invalid)
@@ -439,6 +581,124 @@ mod tests {
         }))
         .expect("legacy reading deserializes");
         assert_eq!(legacy.autonomous, 0);
+    }
+
+    fn paged(facts: u64, more: bool) -> serde_json::Value {
+        let through = if more { 10 + facts } else { 40 };
+        json!({
+            "version": 1, "from": 10, "summary": "Depuis ta dernière lecture, 25 changements sur les décisions.",
+            "autonomous": 0, "archive": [],
+            "page": {
+                "version": 1, "from": 10,
+                "through": { "epoch": "e1", "seq": through, "witness": "w" },
+                "hasMore": more, "gap": false,
+                "summary": "Depuis ta dernière lecture, 20 changements sur les décisions.",
+                "shown": facts, "total": if more { 25 } else { facts },
+                "groups": [{
+                    "key": "0123456789ab", "kind": "thread", "label": "portail-ci",
+                    "actor": null, "check": null,
+                    "facts": (1..=facts).map(|i| json!({"seq": 10 + i, "at": "2026-12-15T09:00:00Z", "category": "relaunch"})).collect::<Vec<_>>()
+                }]
+            }
+        })
+    }
+
+    #[test]
+    fn a_return_page_is_typed_bounded_and_closed() {
+        let reply = reading(paged(20, true)).expect("a full page passes");
+        let out = serde_json::to_value(&reply).unwrap();
+        assert_eq!(out["page"]["through"]["seq"], 30);
+        assert_eq!(out["page"]["hasMore"], true);
+        assert_eq!(
+            out["page"]["groups"][0]["facts"][19]["category"],
+            "relaunch"
+        );
+        assert!(reading(paged(3, false)).is_ok());
+
+        let legacy = reading(json!({"from": 10, "summary": null, "archive": []})).unwrap();
+        assert!(serde_json::to_value(&legacy).unwrap().get("page").is_none());
+
+        let mutate = |edit: fn(&mut serde_json::Value)| {
+            let mut value = paged(20, true);
+            edit(&mut value);
+            reading(value).is_err()
+        };
+        assert!(mutate(|v| v["page"]["version"] = json!(2)));
+        assert!(mutate(|v| v["page"]["from"] = json!(9)));
+        assert!(mutate(|v| v["page"]["extra"] = json!(1)));
+        assert!(mutate(
+            |v| v["page"]["groups"][0]["facts"][0]["category"] = json!("verified")
+        ));
+        assert!(mutate(
+            |v| v["page"]["groups"][0]["facts"][0]["text"] = json!("free prose")
+        ));
+        assert!(mutate(|v| v["page"]["groups"][0]["kind"] = json!("repo")));
+        assert!(mutate(
+            |v| v["page"]["groups"][0]["label"] = json!("/home/owner/secret")
+        ));
+        assert!(mutate(
+            |v| v["page"]["groups"][0]["label"] = json!("Mission 0123ab")
+        ));
+        assert!(mutate(|v| v["page"]["groups"][0]["actor"] = json!("Fleet")));
+        assert!(mutate(|v| v["page"]["groups"][0]["key"] = json!("team:t1")));
+        assert!(mutate(|v| v["page"]["through"]["seq"] = json!(31)));
+        assert!(mutate(|v| v["page"]["shown"] = json!(19)));
+        assert!(mutate(|v| v["page"]["hasMore"] = json!(false)));
+        assert!(mutate(|v| v["page"]["total"] = json!(20)));
+        assert!(mutate(|v| v["page"]["summary"] = json!(null)));
+        assert!(mutate(|v| v["page"]["summary"] = json!("  ")));
+        assert!(mutate(
+            |v| v["page"]["groups"][0]["facts"][0]["seq"] = json!(10)
+        ));
+        assert!(mutate(
+            |v| v["page"]["groups"][0]["facts"][1]["seq"] = json!(11)
+        ));
+        assert!(mutate(|v| {
+            let facts = v["page"]["groups"][0]["facts"].as_array_mut().unwrap();
+            facts.push(json!({"seq": 31, "at": "x", "category": "update"}));
+        }));
+        let mut pseudonym = paged(1, false);
+        pseudonym["page"]["groups"][0]["label"] = json!("Fil 012345");
+        assert!(reading(pseudonym).is_ok());
+    }
+
+    #[test]
+    fn a_read_sends_through_only_when_a_page_bounded_it() {
+        let cursor = || Cursor {
+            epoch: "e1".into(),
+            seq: 40,
+            witness: None,
+        };
+        let legacy = serde_json::to_value(Request::Read {
+            cursor: cursor(),
+            space: "feed".into(),
+            mark: true,
+            from: Some(10),
+            through: None,
+        })
+        .unwrap();
+        assert!(legacy["read"].get("through").is_none(), "{legacy}");
+        let paged = serde_json::to_value(Request::Read {
+            cursor: cursor(),
+            space: "feed".into(),
+            mark: true,
+            from: Some(10),
+            through: Some(Cursor {
+                epoch: "e1".into(),
+                seq: 30,
+                witness: Some("w".into()),
+            }),
+        })
+        .unwrap();
+        assert_eq!(paged["read"]["through"]["seq"], 30);
+        let from_ui: Request = serde_json::from_value(json!({"read": {
+            "cursor": {"epoch": "e1", "seq": 40, "witness": null}, "space": "feed", "mark": false, "from": null
+        }}))
+        .unwrap();
+        assert!(matches!(from_ui, Request::Read { through: None, .. }));
+        assert!(serde_json::from_value::<Request>(json!({"read": {
+            "cursor": {"epoch": "e1", "seq": 40, "witness": null}, "space": "feed", "mark": false, "from": null, "page": 1
+        }})).is_err());
     }
 
     #[test]

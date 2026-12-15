@@ -38,9 +38,19 @@ export async function open(
     compare,
     due,
     eligible = privateApi,
-  }: { dist?: string; now?: number; compare?: boolean; due?: number; eligible?: boolean } = {},
+    prepare,
+  }: {
+    dist?: string;
+    now?: number;
+    compare?: boolean;
+    due?: number;
+    eligible?: boolean;
+    /** Shape the private peer before the first read. */
+    prepare?: (chat: ReturnType<typeof dialogue>) => void;
+  } = {},
 ) {
   const chat = dialogue(now, { eligible });
+  prepare?.(chat);
   if (due != null) {
     chat.decisions.flags.context = {
       waiting: ['t0', 't1'],

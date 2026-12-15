@@ -64,11 +64,48 @@ export type Page = Attention & {
   index: { id: string; label: string }[];
   moreIndex: boolean;
 };
+/** Closed categories of a return fact. None of them claims a verified repair. */
+export type ReturnCategory =
+  | 'relaunch'
+  | 'approved'
+  | 'rejected'
+  | 'settled'
+  | 'answered'
+  | 'resolved'
+  | 'decision'
+  | 'progress'
+  | 'failure'
+  | 'update'
+  | 'unclassified';
+export type ReturnFact = { seq: number; at: string; category: ReturnCategory };
+/** One subject: a safe slug or a local pseudonym. Actor and next check stay unknown until proven. */
+export type ReturnGroup = {
+  key: string;
+  kind: 'thread' | 'proposal' | 'question' | 'mission';
+  label: string;
+  actor: null;
+  check: null;
+  facts: ReturnFact[];
+};
+/** The first facts of the interval. `Lu` on it covers `(from, through]` only. */
+export type ReturnPage = {
+  version: 1;
+  from: number;
+  through: Cursor;
+  hasMore: boolean;
+  gap: boolean;
+  summary: string | null;
+  shown: number;
+  total: number;
+  groups: ReturnGroup[];
+};
 export type Return = {
   from: number;
   summary: string | null;
   autonomous?: number;
   archive: { at: number; text: string }[];
+  /** Absent from older daemons, which keep the aggregate meaning. */
+  page?: ReturnPage;
 };
 export type Change =
   | { kind: 'policy'; quiet: boolean }
@@ -139,7 +176,7 @@ export type API = import('./ReviewRequest').ReviewAPI &
     advice: [{ epoch: string; thread: string; operation: string }, Advice];
     'approve-advice': [{ epoch: string; operation: string; revision: string }, Advice];
     operation: [{ epoch: string; operation: string }, Advice];
-    read: [{ cursor: Cursor; space: WireSpace; mark: boolean; from?: number }, Return];
+    read: [{ cursor: Cursor; space: WireSpace; mark: boolean; from?: number; through?: Cursor }, Return];
     watch: [{ epoch: string; change: Change }, Attention];
   };
 

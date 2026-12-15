@@ -318,7 +318,56 @@ export function scenario(now = Date.parse(fixture.at)) {
   return { state, page, snapshot, reviews };
 }
 
-import type { AgentMessage, API, Turn, Watch as Commitment } from '../src/dialogue';
+import type { AgentMessage, API, ReturnCategory, ReturnFact, ReturnGroup, Turn, Watch as Commitment } from '../src/dialogue';
+
+const subjects = [
+  { key: '5a1c0e9b7d42', kind: 'thread', label: 'portail-ci' },
+  { key: 'c3d4e5f60718', kind: 'thread', label: 'Fil c3d4e5' },
+  { key: '0f0e0d0c0b0a', kind: 'mission', label: 'Mission 0f0e0d' },
+] as const;
+const cycle: ReturnCategory[] = ['relaunch', 'update', 'decision', 'failure', 'progress', 'resolved'];
+
+/** Every fifth journal row is a recap fact. The rest is bookkeeping the recap skips. */
+function returnFacts(from: number, to: number, now: number) {
+  const facts: (ReturnFact & { subject: number })[] = [];
+  for (let seq = from + 1; seq <= to; seq++)
+    if (seq % 5 === 0)
+      facts.push({
+        seq,
+        at: new Date(now - (1200 - seq) * 60_000).toISOString(),
+        category: cycle[(seq / 5) % cycle.length],
+        subject: (seq / 5) % subjects.length,
+      });
+  return facts;
+}
+
+function returnGroups(facts: (ReturnFact & { subject: number })[]): ReturnGroup[] {
+  const groups: ReturnGroup[] = [];
+  for (const { subject, ...fact } of facts) {
+    const group = groups.find((g) => g.key === subjects[subject].key);
+    if (group) group.facts.push(fact);
+    else groups.push({ ...subjects[subject], actor: null, check: null, facts: [fact] });
+  }
+  return groups;
+}
+
+function returnSummary(facts: ReturnFact[], page = false) {
+  const relaunch = facts.filter((f) => f.category === 'relaunch').length;
+  const decision = facts.filter((f) => f.category === 'decision').length;
+  const fleet = facts.filter((f) => f.category === 'resolved').length;
+  const failures = page ? facts.filter((f) => f.category === 'failure').length : 0;
+  const rest = facts.length - relaunch - failures;
+  const news = facts.length - relaunch - decision - fleet;
+  const parts = [
+    failures && `${failures} ${failures === 1 ? 'échec enregistré' : 'échecs enregistrés'}`,
+    relaunch && `${relaunch} ${relaunch === 1 ? 'relance acceptée' : 'relances acceptées'}, résultat non vérifié`,
+    failures && rest && `${rest} ${rest === 1 ? 'autre fait' : 'autres faits'}`,
+    !failures && fleet && `${fleet} ${fleet === 1 ? 'action de Fleet enregistrée' : 'actions de Fleet enregistrées'}`,
+    !failures && decision && `${decision} ${decision === 1 ? 'changement' : 'changements'} sur les décisions`,
+    !failures && news && `${news} ${news === 1 ? 'nouvelle' : 'nouvelles'} de mission`,
+  ].filter(Boolean);
+  return parts.length ? `Depuis ta dernière lecture, ${parts.join(' · ')}.` : null;
+}
 
 type PrivateRequest = { [K in keyof API]?: API[K][0] };
 
@@ -343,6 +392,10 @@ export function dialogue(now = Date.now(), { eligible = false }: { eligible?: bo
     drop: false,
     dispatches: 0,
     refuse: false,
+    /** A daemon with return pages. False plays an older daemon that refuses `through`. */
+    paged: true,
+    /** Apply the next mark, then lose its acknowledgement. */
+    loseAck: false,
     available: eligible,
     messageCapability: defaultCapability,
     profiles: [
@@ -385,18 +438,56 @@ export function dialogue(now = Date.now(), { eligible = false }: { eligible?: bo
     if (q.ticket || q.plan) return planning.handle(q.ticket ?? q.plan!);
     if (q.decision || q.answer) return decisions.handle(q);
     if (q.read) {
-      const { cursor, mark, space } = q.read;
+      const { cursor, mark, space, through } = q.read;
       const from = reads.get(space) ?? 0;
-      const count = cursor.seq - from;
-      const summary =
-        space === 'feed' && count > 0
-          ? `Depuis ta dernière lecture, ${count} ${count === 1 ? 'nouvelle' : 'nouvelles'} de mission.`
-          : null;
-      if (mark && count > 0) {
-        reads.set(space, cursor.seq);
-        if (summary) archive.unshift({ text: summary, at: now });
+      if (!state.paged) {
+        if (through) return 'invalid';
+        const count = cursor.seq - from;
+        const summary =
+          space === 'feed' && count > 0
+            ? `Depuis ta dernière lecture, ${count} ${count === 1 ? 'nouvelle' : 'nouvelles'} de mission.`
+            : null;
+        if (mark && count > 0) {
+          if (from !== q.read.from) return 'invalid';
+          reads.set(space, cursor.seq);
+          if (summary) archive.unshift({ text: summary, at: now });
+        }
+        return { version: 1, from, summary, archive };
       }
-      return { version: 1, from, summary, archive };
+      const all = returnFacts(from, cursor.seq, now);
+      const shown = all.slice(0, 20);
+      const more = all.length > 20;
+      const end = more
+        ? { epoch: cursor.epoch, seq: shown.at(-1)!.seq, witness: 'demo' + shown.at(-1)!.seq }
+        : cursor;
+      const summary = space === 'feed' ? returnSummary(all) : null;
+      const page =
+        space === 'feed'
+          ? {
+              version: 1 as const,
+              from,
+              through: end,
+              hasMore: more,
+              gap: false,
+              summary: returnSummary(shown, true),
+              shown: shown.length,
+              total: all.length,
+              groups: returnGroups(shown),
+            }
+          : undefined;
+      if (through && JSON.stringify(through) !== JSON.stringify(end)) return 'invalid';
+      const point = through ?? cursor;
+      if (mark && point.seq !== from) {
+        if (from !== q.read.from) return 'invalid';
+        reads.set(space, point.seq);
+        const text = through ? page?.summary : summary;
+        if (text) archive.unshift({ text, at: now });
+        if (state.loseAck) {
+          state.loseAck = false;
+          return 'timeout';
+        }
+      }
+      return { version: 1, from, summary, archive, ...(page ? { page } : {}) };
     }
     if (q.conversation) {
       const { conversation, open, before } = q.conversation;

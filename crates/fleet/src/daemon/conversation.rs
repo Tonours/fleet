@@ -2,6 +2,7 @@
 //! No worker session or chat response can approve work or create a watch.
 mod advice;
 pub(super) mod agent;
+mod resumption;
 use super::daemon::{Core, DaemonOneShotResult, OneShotRequest};
 use super::event_router::{EmptyDir, inspection_profile};
 use super::exchange::{DESKTOP_ADVICE_CHAIN, DESKTOP_CHAIN, INTERLOCUTOR};
@@ -647,6 +648,9 @@ enum Request {
         space: String,
         mark: bool,
         from: Option<i64>,
+        /// The end of the page the owner saw. Absent, a mark covers the cursor.
+        #[serde(default)]
+        through: Option<ReadPoint>,
     },
     Watch {
         epoch: String,
@@ -768,6 +772,7 @@ fn resume(
     space: &str,
     mark: bool,
     from: Option<i64>,
+    through: Option<ReadPoint>,
 ) -> CallResult<Value> {
     check(matches!(
         space,
@@ -792,59 +797,34 @@ fn resume(
         }
     }
     check(cursor.seq >= start)?;
-    let (total, questions, updates, autonomous) = db.changes_since(start, cursor.seq)?;
-    let gap = reset || total < cursor.seq - start;
-    let mut summary = None;
-    if space == "feed" && (gap || questions + updates + autonomous > 0) {
-        let mut parts = Vec::new();
-        if gap {
-            parts.push("historique incomplet".to_owned());
-        }
-        if autonomous > 0 {
-            parts.push(format!(
-                "{autonomous} {} par Fleet",
-                if autonomous == 1 {
-                    "souci réglé"
-                } else {
-                    "soucis réglés"
-                }
-            ));
-        }
-        if questions > 0 {
-            parts.push(format!(
-                "{questions} {} sur les décisions",
-                if questions == 1 {
-                    "changement"
-                } else {
-                    "changements"
-                }
-            ));
-        }
-        if updates > 0 {
-            parts.push(format!(
-                "{updates} {} de mission",
-                if updates == 1 {
-                    "nouvelle"
-                } else {
-                    "nouvelles"
-                }
-            ));
-        }
-        summary = Some(format!(
-            "Depuis ta dernière lecture, {}.",
-            parts.join(" · ")
-        ));
+    let counts = db.changes_since(start, cursor.seq)?;
+    let feed = space == "feed";
+    let summary = feed
+        .then(|| resumption::summary(reset || counts.total < cursor.seq - start, &counts))
+        .flatten();
+    let page = feed
+        .then(|| resumption::page(db, &cursor, start, reset, &counts))
+        .transpose()?;
+    if let Some(end) = &through {
+        check(page.as_ref().is_some_and(|p| &p.through == end))?;
     }
     if mark {
         writable(db)?;
-        if cursor.seq != start || reset {
+        let (point, text) = match (&through, &page) {
+            (Some(end), Some(page)) => (end, page.summary.as_deref()),
+            _ => (&cursor, summary.as_deref()),
+        };
+        if point.seq != start || reset {
             check(from == Some(start))?;
-            db.mark_point(space, &cursor, summary.as_deref(), now_ms())?;
+            db.mark_point(space, point, text, now_ms())?;
         }
     }
-    Ok(
-        json!({"version":1,"from":start,"summary":summary,"autonomous":autonomous,"archive":db.desktop_returns()?}),
-    )
+    let mut value = json!({"version":1,"from":start,"summary":summary,"autonomous":counts.autonomous,
+        "archive":resumption::archive(db.desktop_returns()?)});
+    if let Some(page) = page {
+        value["page"] = page.value;
+    }
+    Ok(value)
 }
 
 const DESKTOP_CHIEF_TIMEOUT_MS: i64 = 10 * 60_000;
@@ -1212,7 +1192,8 @@ fn apply(
             space,
             mark,
             from,
-        } => resume(db, cursor, &space, mark, from)?,
+            through,
+        } => resume(db, cursor, &space, mark, from, through)?,
         Request::Watch { change, .. } => {
             writable(db)?;
             super::attention::change(db, change, now_ms())?;
@@ -1850,7 +1831,7 @@ mod tests {
             }
         };
         raw.execute_batch("INSERT INTO journal(at,kind,subject,text) VALUES ('x','session','','running'),('x','wake','','rotated'),('x','wake','','dropped handover'),('x','wake','','dropped checks-passed'),('x','wake','','resumed: ok'),('x','ci','','repeat')").unwrap();
-        assert!(resume(&db, point(), "feed", false, None).unwrap()["summary"].is_null());
+        assert!(resume(&db, point(), "feed", false, None, None).unwrap()["summary"].is_null());
         for kind in [EventKind::Approved, EventKind::Thread, EventKind::Ticket] {
             db.apply_events(
                 &EventChanges {
@@ -1867,32 +1848,32 @@ mod tests {
             .unwrap();
         }
         let fixed = point();
-        let start = resume(&db, fixed.clone(), "feed", false, None).unwrap();
+        let start = resume(&db, fixed.clone(), "feed", false, None, None).unwrap();
         assert_eq!(
             start["summary"],
             "Depuis ta dernière lecture, 2 nouvelles de mission."
         );
         raw.execute_batch("WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<1200) INSERT INTO journal (at,kind,subject,text) SELECT 'x','question','','ask' FROM n").unwrap();
-        resume(&db, point(), "talk", true, Some(0)).unwrap();
-        let read = resume(&db, fixed.clone(), "feed", true, Some(0)).unwrap();
+        resume(&db, point(), "talk", true, Some(0), None).unwrap();
+        let read = resume(&db, fixed.clone(), "feed", true, Some(0), None).unwrap();
         assert_eq!(read["archive"][0]["text"], start["summary"]);
         assert!(
-            resume(&db, point(), "feed", false, None).unwrap()["summary"]
+            resume(&db, point(), "feed", false, None, None).unwrap()["summary"]
                 .as_str()
                 .unwrap()
                 .contains("1200")
         );
-        resume(&db, point(), "feed", true, Some(fixed.seq)).unwrap();
-        assert!(resume(&db, point(), "feed", false, None).unwrap()["summary"].is_null());
-        assert!(resume(&db, fixed, "feed", true, Some(0)).is_err());
+        resume(&db, point(), "feed", true, Some(fixed.seq), None).unwrap();
+        assert!(resume(&db, point(), "feed", false, None, None).unwrap()["summary"].is_null());
+        assert!(resume(&db, fixed, "feed", true, Some(0), None).is_err());
         raw.execute_batch("DELETE FROM journal").unwrap();
-        assert!(resume(&db, point(), "fleet", false, None).unwrap()["summary"].is_null());
+        assert!(resume(&db, point(), "fleet", false, None, None).unwrap()["summary"].is_null());
         raw.execute_batch(
             "INSERT INTO journal(at,kind,subject,text) VALUES ('x','question','','new')",
         )
         .unwrap();
         assert!(
-            resume(&db, point(), "feed", false, None).unwrap()["summary"]
+            resume(&db, point(), "feed", false, None, None).unwrap()["summary"]
                 .as_str()
                 .unwrap()
                 .contains("1 changement")
@@ -3086,18 +3067,16 @@ mod advice_tests {
             seq,
             witness: db.journal_witness(seq).unwrap(),
         };
-        let res = resume(&db, cursor.clone(), "chief", false, None).unwrap();
+        let res = resume(&db, cursor.clone(), "chief", false, None, None).unwrap();
         assert_eq!(res["autonomous"], 1);
-        assert!(
-            res["summary"]
-                .as_str()
-                .unwrap()
-                .contains("1 souci réglé par Fleet"),
+        assert_eq!(
+            res["summary"], "Depuis ta dernière lecture, 1 action de Fleet enregistrée.",
             "{res}"
         );
+        assert_eq!(res["page"]["groups"][0]["facts"][0]["category"], "resolved");
         // Mark as read via "chief" and confirm "feed" reads the same normalized point.
-        resume(&db, cursor.clone(), "chief", true, Some(0)).unwrap();
-        let after = resume(&db, cursor, "feed", false, None).unwrap();
+        resume(&db, cursor.clone(), "chief", true, Some(0), None).unwrap();
+        let after = resume(&db, cursor, "feed", false, None, None).unwrap();
         assert!(after["summary"].is_null(), "{after}");
     }
 }

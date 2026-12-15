@@ -62,34 +62,52 @@ export function VerificationsSection({
   target,
   compact,
   openQueue,
+  openAccess,
 }: {
   verifications: VerificationItem[];
   omitted: OmittedSummary;
   target: Target;
   compact: boolean;
   openQueue?: () => void;
+  /** Checks the repositories themselves. This summary only counts some of them. */
+  openAccess?: () => void;
 }) {
   if (verifications.length === 0 && omitted.total === 0) return null;
   const { questions, unknown, proposals, blocked, trust } = omitted.counts;
   const inQueue = questions + unknown + proposals > 0 ||
     verifications.some(item => item.kind === 'unknown' || item.kind === 'proposal');
-  const outside = blocked + trust > 0 ||
-    verifications.some(item => item.kind === 'blocked' || item.kind === 'trust');
+  const some = (kind: VerificationItem['kind']) => verifications.some(item => item.kind === kind);
+  const waiting = blocked > 0 || some('blocked');
+  const distrusted = trust > 0 || some('trust');
   const consult = inQueue && openQueue;
-  const recourse = consult ? (
+  const access = distrusted && openAccess;
+  // What no button reaches keeps its terminal guidance, named as such.
+  const left = [
+    inQueue && !consult && 'Autres points',
+    access ? waiting && 'Agents bloqués' : (waiting || distrusted) && 'Agents bloqués et accès',
+  ].filter(Boolean);
+  const recourse = consult || access ? (
     <>
-      <Button variant="link" className="h-auto p-0 text-sm text-foreground" onClick={consult}>
-        Consulter les demandes
-      </Button>
-      {outside && <span className="block">Agents bloqués et accès · {verificationRecourse(target)}</span>}
+      {consult && (
+        <Button variant="link" className="h-auto p-0 text-sm text-foreground" onClick={consult}>
+          Consulter les demandes
+        </Button>
+      )}
+      {consult && access && ' · '}
+      {access && (
+        <Button variant="link" className="h-auto p-0 text-sm text-foreground" onClick={access}>
+          Voir les accès par dépôt
+        </Button>
+      )}
+      {left.length > 0 && <span className="block">{left.join(' · ')} · {verificationRecourse(target)}</span>}
     </>
   ) : verificationRecourse(target);
-  const singleClass = consult && omitted.breakdown.length === 1;
+  const singleClass = (consult || access) && omitted.breakdown.length === 1;
   const missing = singleClass ? omitted.breakdown[0] : plural(omitted.total, 'besoin', 'besoins');
   const guidance = (
     <>
       {!singleClass && <p className="m-0 text-sm/5 text-foreground">{omitted.breakdown.join(' · ')}.</p>}
-      <p className="m-0 text-xs/5 text-muted-foreground">{!consult && 'Résumé seul · '}{recourse}</p>
+      <p className="m-0 text-xs/5 text-muted-foreground">{!consult && !access && 'Résumé seul · '}{recourse}</p>
     </>
   );
   const [primary, ...others] = verifications;

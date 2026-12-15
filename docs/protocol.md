@@ -168,6 +168,7 @@ Conflicts keep option keys and digests for draft reconciliation but omit PNG dat
 `desktop-attention` reads unknown effects, open questions and pending proposals past the
 summary limits of the board. It writes nothing and expires nothing. It grants no right to
 answer, settle or approve. Blocked agents and trust requests are not part of it.
+[Access checks](#access-checks) read the trust requests apart.
 
 Every reply has `version` 1 and a `state`:
 
@@ -197,6 +198,48 @@ Every reply has `version` 1 and a `state`:
   `decision` only if every linked question can be answered in Desktop. `editor` is then the
   `desktop-decision` revision to compare before showing the editor. Otherwise `route` is
   `ownerTerminal` and `editor` is null. Use `fleet context` with the returned ids on the host.
+
+## Access checks
+
+`desktop-access` checks which configured repositories Claude Code has not been told to trust on
+this host. It covers the projects whose threads run on Claude Code by default and those with a
+live Claude Code thread. It reads files only when asked, writes nothing and approves nothing.
+Clients negotiate `desktop-access` and `desktop-attention` independently.
+Its counts answer another question than the `trust` summary of the board. Do not compare them.
+
+Every reply has `version` 1 and a `state`.
+
+| State | Content |
+| --- | --- |
+| `page` | `instance`, `epoch`, `at`, `source`, `counts`, `observed`, `omitted`, `rows`, `next` |
+| `selected` | `instance`, `epoch`, `at` and one `row` |
+| `stale` | Nothing else. The list or the row changed, expired or came from another daemon run |
+| `busy` | Nothing else. Another check held the only reader for the whole time allowed |
+| `timedOut` | Nothing else. The files were not read within the time allowed |
+
+- One entry is one project with one configured repository. A repository shared by two projects
+  counts twice. `counts` gives `checked`, `notTrusted` and `unresolved`. `checked` includes
+  `notTrusted` and leaves out `unresolved`.
+- `unresolved` counts what could not be verified, including a live project missing from the
+  configuration. It is never listed and never means trusted. `source` is `unresolved` when the
+  Claude configuration could not be read. `checked` is then 0. Every check passes only if
+  `source` is `read`, `checked` is above 0, and `notTrusted` and `unresolved` are both 0.
+- A row has `reference`, `project`, `repository` (`ordinal` and `total` in the configured list),
+  `actor`, `state` (`notTrusted`) and `route` (`ownerTerminal`). `project` is a configured name
+  or null. Paths, folder names and file contents never appear in a reply, an error or a log.
+  `reference` is opaque and bound to one daemon run. Show its start to tell homonyms apart.
+- A page has at most 100 rows, ordered by project then configured rank. `next` follows the same
+  rules as the [owner queue](#owner-queue): signed, valid for two minutes from the first page
+  and never extended. Every page and every selection reads the files again. Continuation
+  returns `stale` if the ordered bindings or their trust states changed. Selection checks the
+  chosen binding alone and returns `stale` if it changed or can no longer be verified.
+  The daemon never falls back to the first page.
+- A linked worktree must have a registration under the common Git directory that points back
+  to its checkout. Missing or inconsistent registration leaves that repository unresolved.
+- A check has 3 seconds, the wait for another check included. The daemon then verifies again
+  that the caller is the owner, before it returns a result or an error.
+- Keep the sending side of the connection open until the reply arrives. Closing it cancels the
+  check with an `error`. Other methods still accept a closed sending side.
 
 ## Methods
 
@@ -237,6 +280,7 @@ version. Parameters below are required unless marked optional. Use the
 | `desktop-ticket` | `owner-terminal` | Epoch, action (`list`, `teams`, `detail`, `operation`, `import`, `create`, `check`, `retry`), id, idea, operation, stamp or before as applicable | Mission list, mapped destinations, [mission](desktop.md#missions-and-plans) with plan history, or operation outcome | `internal` |
 | `desktop-plan` | `owner-terminal` | Epoch, mission UUID, stamp, operation and action (`authorize`, `propose`, `modify`, `approve`, `pause`, `resume`, `abandon`), feedback for the authorization token or modification | Updated mission or typed refusal such as `changed` or `paused` | `internal` |
 | `desktop-attention` | `owner-terminal` | `epoch` alone, or with `instance` and exactly one of `cursor` or `row` (`kind`, `reference`, `revision`) | [Owner queue](#owner-queue) page, exact selection or `stale` | `internal` |
+| `desktop-access` | `owner-terminal` | `epoch` alone, or with `instance` and exactly one of `cursor` or `row` (`reference`) | [Access checks](#access-checks) page, exact selection, `stale`, `busy` or `timedOut` | `internal` |
 | `desktop-decision` | `owner-terminal` | Journal epoch and exactly one of `id` or `operation` | Ordered clarification with opaque revision and optional option images, conflict, committed receipt or absent operation | `internal` |
 | `desktop-answer` | `owner-terminal` | Epoch, id, revision, operation and all answers in order | One [decision receipt](desktop.md#decisions) or a conflict with current facts | `internal` |
 | `group-questions` | `any` | [Registration](cli.md#linked-questions) with current question tokens | Group id and current state. Owner, open chief or live coordinator in its own mission only | `internal` |

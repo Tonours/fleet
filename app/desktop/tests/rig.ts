@@ -123,10 +123,9 @@ export async function open(
     board.desktop.messageCapability =
       privateApi && eligible ? syntheticEligibleCapability : unverifiedMessageCapability;
     if (decisions) chat.decisions.adapt(board);
-    if (chat.queue.enabled) {
-      board.desktop.attention = true;
-      board.daemon = chat.queue.daemon;
-    }
+    if (chat.queue.enabled) board.desktop.attention = true;
+    if (chat.access.enabled) board.desktop.access = true;
+    if (chat.queue.enabled || chat.access.enabled) board.daemon = chat.queue.daemon;
     adjust?.(board);
     return options.legacy ? { ...board, desktop: null } : board;
   };

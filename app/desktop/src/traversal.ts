@@ -1,0 +1,108 @@
+import { useLayoutEffect, useRef, useState } from 'react';
+import { failureOf, failures } from './board';
+
+type Row = { reference: string };
+
+export const ended = {
+  lost: 'Fleet a redémarré ou la connexion a changé. La liste est effacée.',
+  unread: 'Réponse de Fleet illisible. La liste est effacée.',
+};
+
+/**
+ * One private list read page by page, then one exact row. Only a gesture reads: the caller
+ * asks, this keeps the latest answer. Whatever breaks the traversal erases it, and nothing
+ * replaces it without a new gesture.
+ */
+export function useTraversal<List extends { rows: Row[] }, Selection extends { row: Row }>(
+  /** The daemon run and the link it was read through, or null while the link is down. */
+  connection: string | null,
+  first: () => void,
+) {
+  const [list, setList] = useState<List>();
+  const [exact, setExact] = useState<Selection>();
+  const [end, setEnd] = useState<string>();
+  const [note, setNote] = useState<string>();
+  const [busy, setBusy] = useState(false);
+  const [seen, setSeen] = useState(connection);
+  const body = useRef<HTMLDivElement>(null);
+  const request = useRef(0);
+  const focus = useRef<string>(undefined);
+
+  function erase(reason?: string) {
+    setList(undefined);
+    setExact(undefined);
+    setNote(undefined);
+    setBusy(false);
+    setEnd(reason);
+  }
+  // Erased in the same render: no frame shows the rows of another daemon run.
+  if (seen !== connection) {
+    setSeen(connection);
+    erase(ended.lost);
+  }
+  // A read belongs to the run and the window that asked for it.
+  useLayoutEffect(
+    () => () => {
+      request.current++;
+    },
+    [connection],
+  );
+
+  /** The answer to the latest gesture, or nothing once another one or an erasure took over. */
+  async function ask<T>(read: () => Promise<T>): Promise<T | undefined> {
+    const mine = ++request.current;
+    setBusy(true);
+    setNote(undefined);
+    try {
+      const reply = await read();
+      if (mine === request.current) return reply;
+    } catch (error) {
+      if (mine === request.current)
+        erase(`${error === 'rejected' ? 'Lecture refusée par Fleet' : failures[failureOf(error)]}. La liste est effacée.`);
+    }
+    return undefined;
+  }
+
+  /** Keep what is shown, and say why the last gesture changed nothing. */
+  function hold(reason: string) {
+    setNote(reason);
+    setBusy(false);
+  }
+
+  function open(page: List) {
+    setList(page);
+    setBusy(false);
+  }
+
+  function extend(from: List, page: List) {
+    focus.current = `[data-reference="${page.rows[0].reference}"]`;
+    open({ ...page, rows: [...from.rows, ...page.rows] });
+  }
+
+  function show(selection: Selection) {
+    focus.current = '[data-part=exact]';
+    setExact(selection);
+    setBusy(false);
+  }
+
+  function back() {
+    if (exact) focus.current = `[data-reference="${exact.row.reference}"]`;
+    setExact(undefined);
+  }
+
+  // Opening the window is the gesture that asks for the first page.
+  useLayoutEffect(() => first(), []);
+  useLayoutEffect(() => {
+    if (end) focus.current = '[data-part=reload]';
+  }, [end]);
+  useLayoutEffect(() => {
+    if (!focus.current) return;
+    const target = body.current
+      ?.closest('[role=dialog]')
+      ?.querySelector<HTMLElement>(focus.current);
+    focus.current = undefined;
+    target?.focus();
+  });
+
+  return { list, exact, end, note, busy, body, erase, ask, hold, open, extend, show, back };
+}

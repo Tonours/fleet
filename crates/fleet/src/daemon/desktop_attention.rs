@@ -18,7 +18,7 @@ use serde_json::{Value, json};
 pub const METHOD: &str = "desktop-attention";
 const PAGE: usize = 100;
 /// A traversal lasts this long from its first page. Nothing renews it.
-const LIFETIME_MS: i64 = 120_000;
+pub(super) const LIFETIME_MS: i64 = 120_000;
 const LABEL_BYTES: usize = 96;
 
 #[derive(Clone, Copy, Deserialize, PartialEq, Serialize)]
@@ -76,17 +76,27 @@ struct Row {
 }
 
 /// Where a continuation starts and what the traversal froze.
-struct Cursor {
-    at: i64,
-    position: usize,
-    fingerprint: String,
+pub(super) struct Cursor {
+    pub at: i64,
+    pub position: usize,
+    pub fingerprint: String,
+}
+
+impl Cursor {
+    pub fn expired(&self, now: i64) -> bool {
+        self.at > now || now >= self.at.saturating_add(LIFETIME_MS)
+    }
 }
 
 /// One per daemon run. The instance is random, so neither a reused pid nor the
 /// same database lets a cursor or a reference outlive a restart.
-pub struct Attention {
-    instance: String,
+pub(super) struct Keys {
+    pub instance: String,
     secret: String,
+}
+
+pub struct Attention {
+    keys: Keys,
     clock: Box<Clock>,
 }
 
@@ -98,7 +108,7 @@ fn stale() -> Value {
     json!({"version":1,"state":"stale"})
 }
 
-fn hex(text: &str, len: usize) -> bool {
+pub(super) fn hex(text: &str, len: usize) -> bool {
     text.len() == len && text.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
@@ -107,7 +117,7 @@ fn random_hex() -> String {
 }
 
 /// A configured name, or nothing. A path, a sentence or a URL has no safe form.
-fn label(text: Option<&str>) -> Option<String> {
+pub(super) fn label(text: Option<&str>) -> Option<String> {
     text.filter(|s| {
         s.len() <= LABEL_BYTES
             && s.chars().any(char::is_alphanumeric)
@@ -121,34 +131,29 @@ fn digest(value: &Value) -> String {
     sha256_hex(&js_stringify(value))
 }
 
-impl Default for Attention {
+impl Default for Keys {
     fn default() -> Self {
-        Self::with_clock(Box::new(now_ms))
-    }
-}
-
-impl Attention {
-    pub fn with_clock(clock: Box<Clock>) -> Self {
         Self {
             instance: random_hex(),
             secret: random_hex() + &random_hex(),
-            clock,
         }
     }
+}
 
+impl Keys {
     /// Keyed digest. The outer pass prevents extending a known value.
-    fn seal(&self, purpose: &str, value: &Value) -> String {
+    pub fn seal(&self, purpose: &str, value: &Value) -> String {
         let inner = digest(&json!([self.secret, self.instance, purpose, value]));
         digest(&json!([self.secret, inner]))
     }
 
-    fn issue(&self, epoch: &str, cursor: &Cursor) -> String {
+    pub fn issue(&self, epoch: &str, cursor: &Cursor) -> String {
         let body = format!("{}.{}.{}", cursor.at, cursor.position, cursor.fingerprint);
         let mac = self.seal("cursor", &json!([epoch, body]));
         format!("{body}.{mac}")
     }
 
-    fn open(&self, epoch: &str, text: &str) -> Option<Cursor> {
+    pub fn open(&self, epoch: &str, text: &str) -> Option<Cursor> {
         if text.len() > 200 {
             return None;
         }
@@ -163,9 +168,24 @@ impl Attention {
             fingerprint: parts.next()?.to_owned(),
         })
     }
+}
+
+impl Default for Attention {
+    fn default() -> Self {
+        Self::with_clock(Box::new(now_ms))
+    }
+}
+
+impl Attention {
+    pub fn with_clock(clock: Box<Clock>) -> Self {
+        Self {
+            keys: Keys::default(),
+            clock,
+        }
+    }
 
     fn reference(&self, kind: Kind, id: &str) -> String {
-        self.seal("row", &json!([kind, id]))
+        self.keys.seal("row", &json!([kind, id]))
     }
 
     fn question(
@@ -194,7 +214,7 @@ impl Attention {
             .map(|id| (*id, facts.seen(id)))
             .collect();
         // The urgency band is left out: only the clock moves it.
-        let revision = self.seal(
+        let revision = self.keys.seal(
             "question",
             &json!([
                 entry.id(),
@@ -240,7 +260,7 @@ impl Attention {
         Row {
             kind,
             reference: self.reference(kind, &row.id),
-            revision: self.seal(
+            revision: self.keys.seal(
                 "proposal",
                 &json!([row.id, row.agent, row.project, row.facts]),
             ),
@@ -279,7 +299,7 @@ impl Attention {
             .iter()
             .map(|r| (&r.reference, &r.revision, r.route))
             .collect();
-        let fingerprint = self.seal("queue", &json!(identities));
+        let fingerprint = self.keys.seal("queue", &json!(identities));
         if from.is_some_and(|c| c.fingerprint != fingerprint || c.position >= rows.len()) {
             return stale();
         }
@@ -291,7 +311,7 @@ impl Attention {
             json!({"total":total,"observed":observed,"complete":total == observed})
         };
         let next = (end < rows.len()).then(|| {
-            self.issue(
+            self.keys.issue(
                 epoch,
                 &Cursor {
                     at,
@@ -301,7 +321,7 @@ impl Attention {
             )
         });
         json!({
-            "version":1, "state":"page", "instance":self.instance, "epoch":epoch, "at":at,
+            "version":1, "state":"page", "instance":self.keys.instance, "epoch":epoch, "at":at,
             "totals":{
                 "unknown":totals(Kind::Unknown),
                 "question":totals(Kind::Question),
@@ -330,7 +350,7 @@ impl Attention {
             Route::OwnerTerminal => None,
         };
         Ok(json!({
-            "version":1, "state":"selected", "instance":self.instance, "epoch":epoch, "at":now,
+            "version":1, "state":"selected", "instance":self.keys.instance, "epoch":epoch, "at":now,
             "row":row, "ids":row.ids, "editor":editor,
         }))
     }
@@ -354,7 +374,10 @@ impl Attention {
         }
         let now = (self.clock)();
         db.read_snapshot(|| {
-            if req.instance.as_ref().is_some_and(|id| *id != self.instance)
+            if req
+                .instance
+                .as_ref()
+                .is_some_and(|id| *id != self.keys.instance)
                 || db.journal_epoch()? != req.epoch
             {
                 return Ok(stale());
@@ -363,13 +386,10 @@ impl Attention {
                 return self.select(db, &req.epoch, wanted, now);
             }
             let cursor = match &req.cursor {
-                Some(text) => Some(self.open(&req.epoch, text).ok_or_else(invalid)?),
+                Some(text) => Some(self.keys.open(&req.epoch, text).ok_or_else(invalid)?),
                 None => None,
             };
-            if cursor
-                .as_ref()
-                .is_some_and(|c| c.at > now || now >= c.at.saturating_add(LIFETIME_MS))
-            {
+            if cursor.as_ref().is_some_and(|c| c.expired(now)) {
                 return Ok(stale());
             }
             let at = cursor.as_ref().map_or(now, |c| c.at);

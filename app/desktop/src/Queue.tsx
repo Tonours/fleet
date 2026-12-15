@@ -1,12 +1,12 @@
-import { useLayoutEffect, useRef, useState } from 'react';
 import { StatusLabel, type Tone } from '#components/status-label';
 import { Button } from '#components/ui/button';
 import { Dialog } from '#components/ui/dialog';
-import { dateLabel, failureOf, failures, verificationRecourse } from './board';
+import { dateLabel, verificationRecourse } from './board';
 import type { Scope } from './desktop';
 import type { Detail } from './decisions';
 import { exchange } from './dialogue';
 import { continuesQueue, type QueueKind, type QueuePage, type QueueRow, type QueueSelection } from './queue';
+import { ended, useTraversal } from './traversal';
 
 const plural = (n: number, one: string, many: string) => `${n} ${n > 1 ? many : one}`;
 
@@ -20,11 +20,9 @@ const kinds: Record<QueueKind, { tone: Tone; title: string; count: (n: number) =
   proposal: { tone: 'attention', title: 'Proposition', count: (n) => plural(n, 'proposition', 'propositions') },
 };
 
-const ended = {
-  lost: 'Fleet a redémarré ou la connexion a changé. La liste est effacée.',
+const changed = {
   stale: 'La liste a changé ou expiré depuis sa lecture. Aucune demande n’a été remplacée par une autre.',
   moved: 'Cette demande a changé pendant son ouverture. Rien n’a été ouvert.',
-  unread: 'Réponse de Fleet illisible. La liste est effacée.',
 };
 
 /** Why the row holds its place, with the date it rests on. Nothing is inferred beyond it. */
@@ -143,6 +141,8 @@ interface Props {
   blocked: number;
   trust: number;
   decide: (detail: Detail) => void;
+  /** Leaves for the repository checks, where this daemon offers them. */
+  openAccess?: () => void;
   close: () => void;
 }
 
@@ -151,63 +151,19 @@ interface Props {
  * continuing, reloading or choosing a row. Whatever breaks the traversal erases it,
  * and nothing replaces it without a new gesture.
  */
-export function Queue({ scope, connection, sending, blocked, trust, decide, close }: Props) {
-  const [list, setList] = useState<QueuePage>();
-  const [exact, setExact] = useState<QueueSelection>();
-  const [end, setEnd] = useState<string>();
-  const [busy, setBusy] = useState(false);
-  const [held, setHeld] = useState(false);
-  const [seen, setSeen] = useState(connection);
-  const body = useRef<HTMLDivElement>(null);
-  const request = useRef(0);
-  const focus = useRef<string>(undefined);
+export function Queue({ scope, connection, sending, blocked, trust, decide, openAccess, close }: Props) {
   const epoch = scope.board.desktop.feed.cursor.epoch;
-
-  function erase(reason: string) {
-    setList(undefined);
-    setExact(undefined);
-    setHeld(false);
-    setBusy(false);
-    setEnd(reason);
-  }
-  // Erased in the same render: no frame shows the rows of another daemon run.
-  if (seen !== connection) {
-    setSeen(connection);
-    erase(ended.lost);
-  }
-  // A read belongs to the run and the window that asked for it.
-  useLayoutEffect(
-    () => () => {
-      request.current++;
-    },
-    [connection],
-  );
-
-  /** The answer to the latest gesture, or nothing once another one or an erasure took over. */
-  async function ask<T>(read: () => Promise<T>): Promise<T | undefined> {
-    const mine = ++request.current;
-    setBusy(true);
-    setHeld(false);
-    try {
-      const reply = await read();
-      if (mine === request.current) return reply;
-    } catch (error) {
-      if (mine === request.current)
-        erase(`${error === 'rejected' ? 'Lecture refusée par Fleet' : failures[failureOf(error)]}. La liste est effacée.`);
-    }
-    return undefined;
-  }
+  const { list, exact, end, note, busy, body, erase, ask, hold, open, extend, show, back } =
+    useTraversal<QueuePage, QueueSelection>(connection, () => void first());
 
   async function first() {
     if (busy || !connection) return;
-    setEnd(undefined);
-    setList(undefined);
+    erase();
     const reply = await ask(() => exchange(scope, 'attention', { epoch }));
     if (!reply) return;
-    if (reply.state === 'stale') return erase(ended.stale);
+    if (reply.state === 'stale') return erase(changed.stale);
     if (reply.state !== 'page') return erase(ended.unread);
-    setList(reply);
-    setBusy(false);
+    open(reply);
   }
 
   async function next() {
@@ -215,30 +171,24 @@ export function Queue({ scope, connection, sending, blocked, trust, decide, clos
     const { instance, next: cursor } = list;
     const reply = await ask(() => exchange(scope, 'attention', { epoch, instance, cursor }));
     if (!reply) return;
-    if (reply.state === 'stale') return erase(ended.stale);
+    if (reply.state === 'stale') return erase(changed.stale);
     if (reply.state !== 'page' || !continuesQueue(list, reply))
       return erase(ended.unread);
-    focus.current = `[data-reference="${reply.rows[0].reference}"]`;
-    setList({ ...reply, rows: [...list.rows, ...reply.rows] });
-    setBusy(false);
+    extend(list, reply);
   }
 
   async function activate(row: QueueRow) {
     if (busy || !list) return;
-    if (row.route === 'decision' && sending) return setHeld(true);
+    if (row.route === 'decision' && sending)
+      return hold('Un envoi attend sa confirmation. Ouvre une autre décision ensuite.');
     const { kind, reference, revision } = row;
     const chosen = await ask(() =>
       exchange(scope, 'attention', { epoch, instance: list.instance, row: { kind, reference, revision } }),
     );
     if (!chosen) return;
-    if (chosen.state === 'stale') return erase(ended.stale);
+    if (chosen.state === 'stale') return erase(changed.stale);
     if (chosen.state !== 'selected') return erase(ended.unread);
-    if (chosen.row.route !== 'decision' || !scope.board.desktop.decisions) {
-      focus.current = '[data-part=exact]';
-      setExact(chosen);
-      setBusy(false);
-      return;
-    }
+    if (chosen.row.route !== 'decision' || !scope.board.desktop.decisions) return show(chosen);
     const id = chosen.ids[0];
     const detail = await ask(() => exchange(scope, 'decision', { epoch, id }));
     if (!detail) return;
@@ -249,28 +199,9 @@ export function Queue({ scope, connection, sending, blocked, trust, decide, clos
       detail.revision !== chosen.editor ||
       !detail.questions.length
     )
-      return erase(ended.moved);
+      return erase(changed.moved);
     decide(detail);
   }
-
-  function back() {
-    if (exact) focus.current = `[data-reference="${exact.row.reference}"]`;
-    setExact(undefined);
-  }
-
-  // Opening the window is the gesture that asks for the first page.
-  useLayoutEffect(() => void first(), []);
-  useLayoutEffect(() => {
-    if (end) focus.current = '[data-part=reload]';
-  }, [end]);
-  useLayoutEffect(() => {
-    if (!focus.current) return;
-    const target = body.current
-      ?.closest('[role=dialog]')
-      ?.querySelector<HTMLElement>(focus.current);
-    focus.current = undefined;
-    target?.focus();
-  });
 
   const apart = [
     blocked > 0 && plural(blocked, 'agent bloqué', 'agents bloqués'),
@@ -329,9 +260,9 @@ export function Queue({ scope, connection, sending, blocked, trust, decide, clos
     >
       <div role="status" className="text-sm/5 empty:hidden">
         {busy && !list && 'Lecture de la liste…'}
-        {held && (
+        {note && (
           <StatusLabel as="p" tone="warning" className="mt-0 mb-3">
-            Un envoi attend sa confirmation. Ouvre une autre décision ensuite.
+            {note}
           </StatusLabel>
         )}
         {end && (
@@ -368,7 +299,17 @@ export function Queue({ scope, connection, sending, blocked, trust, decide, clos
                 ? `Hors de cette liste · ${apart.join(' · ')}`
                 : 'Hors de cette liste · agents bloqués et accès à vérifier'}
             </p>
-            <p className="m-0">Un résumé partiel du relevé, sans lecture exacte. {verificationRecourse(scope.target)}</p>
+            {openAccess ? (
+              <>
+                <p className="m-0">Un résumé partiel du relevé.</p>
+                <Button variant="link" className="h-auto p-0 text-sm text-foreground" onClick={openAccess}>
+                  Voir les accès par dépôt
+                </Button>
+                {blocked > 0 && <p className="m-0">Agents bloqués · {verificationRecourse(scope.target)}</p>}
+              </>
+            ) : (
+              <p className="m-0">Un résumé partiel du relevé, sans lecture exacte. {verificationRecourse(scope.target)}</p>
+            )}
           </section>
         </div>
       )}

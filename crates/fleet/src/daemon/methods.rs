@@ -6,6 +6,7 @@ use super::daemon::{
     Core, DaemonOptions, async_method, config_applied, context_pane_states, no_params, sync_method,
     timeline,
 };
+use super::desktop_access::DesktopAccess;
 use super::exchange::{INTERLOCUTOR, actor, owner_or_exchange};
 use super::jobs::Jobs;
 use super::panes::{PaneStateFn, Panes};
@@ -13,7 +14,7 @@ use super::socket::{Access, CallError, CallResult, Methods};
 use super::tasks::Slot;
 use super::threads::cost::Cost;
 use crate::config::checks::check_start_in;
-use crate::config::schema::FleetConfig;
+use crate::config::schema::{FleetConfig, ProjectCatalog};
 use crate::harness::transcripts::{Budget, TurnCache, homedir};
 use crate::peer::caller::Caller;
 use crate::storage::db::{RunRecord, Storage};
@@ -22,7 +23,7 @@ use crate::tools::registry::ToolRegistry;
 use serde_json::{Value, json};
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -112,6 +113,26 @@ pub(super) fn decision_methods(
         super::desktop_attention::METHOD.into(),
         sync_method(Access::OwnerTerminal, move |params, _| {
             queue.call(&reader, params)
+        }),
+    );
+}
+
+/// The owner's access checks. They alone wait for files before they answer.
+pub(super) fn access_methods(
+    methods: &mut Methods,
+    storage: &Rc<Storage>,
+    projects: &ProjectCatalog,
+    claude_config: PathBuf,
+) {
+    let access = Rc::new(DesktopAccess::new(
+        Rc::clone(storage),
+        projects.clone(),
+        claude_config,
+    ));
+    methods.insert(
+        super::desktop_access::METHOD.into(),
+        async_method(Access::OwnerTerminal, move |params, ctx| {
+            Rc::clone(&access).call(params, ctx.signal)
         }),
     );
 }
@@ -541,6 +562,12 @@ pub(super) fn socket_methods(deps: MethodDeps<'_>) -> Methods {
         let threads = Rc::clone(&threads);
         decision_methods(&mut methods, &storage, move |t, q| threads.answered(t, q));
     }
+    access_methods(
+        &mut methods,
+        &storage,
+        &board_deps.fleet.projects,
+        Path::new(&config.homes.claude.clone().unwrap_or_else(homedir)).join(".claude.json"),
+    );
     for name in ["desktop-feed", "desktop-reviews"] {
         let orgs = config.github.orgs.clone();
         let storage = Rc::clone(&storage);

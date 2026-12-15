@@ -150,6 +150,15 @@ fn mark(method: Option<Rc<str>>) -> Option<Rc<str>> {
     ACTIVE.with(|active| active.replace(method))
 }
 
+/// Work a call hands to its own thread. A panic there is contained like one in
+/// the call: `None`, and the daemon stays up.
+pub(super) fn contained<T>(method: &'static str, work: impl FnOnce() -> T) -> Option<T> {
+    let previous = mark(Some(Rc::from(method)));
+    let done = catch_unwind(AssertUnwindSafe(work)).ok();
+    mark(previous);
+    done
+}
+
 /// One handler call. The marker is set only while this future is polled, and
 /// the handler is invoked inside the first poll so a panic before it returns
 /// its future is contained too.

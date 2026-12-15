@@ -8,9 +8,10 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 
 pub const METHOD: &str = "desktop-attention";
-/// A full page stays well under this. The board limit does not apply here.
+/// A full page stays well under this, here and for access checks. The board
+/// limit does not apply.
 pub(crate) const MAX_REPLY: u64 = 256 * 1024;
-const PAGE: usize = 100;
+pub(crate) const PAGE: usize = 100;
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -135,11 +136,11 @@ pub enum Reply {
     },
 }
 
-fn hex(text: &str, len: usize) -> bool {
+pub(crate) fn hex(text: &str, len: usize) -> bool {
     text.len() == len && text.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
-fn token(text: &str, max: usize) -> bool {
+pub(crate) fn token(text: &str, max: usize) -> bool {
     (1..=max).contains(&text.len())
         && text
             .bytes()
@@ -147,7 +148,7 @@ fn token(text: &str, max: usize) -> bool {
 }
 
 /// A configured name. A path, a sentence or a URL never passes.
-fn label(text: &Option<String>) -> bool {
+pub(crate) fn label(text: &Option<String>) -> bool {
     text.as_ref().is_none_or(|s| {
         (1..=96).contains(&s.len())
             && s.chars()

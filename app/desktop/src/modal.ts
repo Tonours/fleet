@@ -1,4 +1,4 @@
-import { useLayoutEffect, useState } from 'react';
+import { useLayoutEffect, useState, type ReactNode } from 'react';
 
 const layers = '[role=dialog][data-open], [role=alertdialog][data-open]';
 const shielded = new WeakSet<Event>();
@@ -77,4 +77,13 @@ function holdFocus() {
 export function useReturnFocus() {
   const [restore] = useState(holdFocus);
   useLayoutEffect(() => restore, []);
+}
+
+/**
+ * One way in for dialogs that replace each other: the focus goes back to what opened the
+ * first one. The opener each of them saw can be gone with the previous one.
+ */
+export function ReturnFocus({ children }: { children: ReactNode }) {
+  useReturnFocus();
+  return children;
 }

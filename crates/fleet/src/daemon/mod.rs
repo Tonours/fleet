@@ -17,6 +17,7 @@ pub mod daemon;
 pub mod decider;
 pub mod decisions;
 pub mod desktop;
+pub mod desktop_access;
 pub mod desktop_attention;
 pub mod effects;
 pub mod event_router;

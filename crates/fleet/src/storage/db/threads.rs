@@ -279,6 +279,18 @@ impl Storage {
         })
     }
 
+    /// Every project with a live Claude thread, kept ones included, sorted.
+    pub fn live_claude_projects(&self) -> Result<Vec<String>, StorageError> {
+        self.with("read live Claude projects", |conn| {
+            query_all(
+                conn,
+                "SELECT DISTINCT project FROM threads WHERE (state <> 'resolved' OR kept IS NOT NULL) AND harness = 'claude' ORDER BY project",
+                [],
+                |row| row.get(0),
+            )
+        })
+    }
+
     pub fn live_threads(
         &self,
         project: Option<&str>,

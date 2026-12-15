@@ -5,3 +5,4 @@ pub mod run;
 pub mod skills;
 pub mod transcripts;
 pub mod trust;
+pub mod trust_check;

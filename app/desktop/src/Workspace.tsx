@@ -34,8 +34,9 @@ import { isDesktopMessageAvailable } from './dialogueState';
 import { Decision } from './Decision';
 import { Help } from './Help';
 import { type Detail, type Draft, hasDecisionDraft, peek, pendingId } from './decisions';
-import { behindModal, focusTitle } from './modal';
+import { behindModal, focusTitle, ReturnFocus } from './modal';
 import { Palette, type Goal, type Loaded } from './Palette';
+import { Access } from './Access';
 import { Queue } from './Queue';
 import { ResultDialog } from './ResultDialog';
 import type { Pull } from './proofs';
@@ -261,12 +262,18 @@ export function Workspace(props: Props) {
   }, [readable]);
 
   const pending = d.decisions ? pendingId(props) : undefined;
-  const [dialog, setDialog] = useState<'help' | 'search' | 'queue'>();
+  const [dialog, setDialog] = useState<'help' | 'search' | 'queue' | 'access' | 'accessFromQueue'>();
   const entire = !!d.attention;
   useLayoutEffect(() => {
     // Offered again later, the queue waits for a new gesture.
     if (!entire) setDialog((open) => (open === 'queue' ? undefined : open));
   }, [entire]);
+  const checks = !!d.access;
+  // Another source or journal replaces this whole workspace, dialogs included.
+  const connection = props.disabled ? null : JSON.stringify(board.daemon ?? null);
+  useLayoutEffect(() => {
+    if (!checks) setDialog((open) => (open?.startsWith('access') ? undefined : open));
+  }, [checks]);
   const [recent, setRecent] = useState(false);
   const [filterReset, resetFilters] = useState({ personal: 0, reviews: 0 });
   const [personalJump, setPersonalJump] = useState<{ pull: string; seq: number }>();
@@ -731,16 +738,28 @@ export function Workspace(props: Props) {
           close={() => setDialog(undefined)}
         />
       )}
-      {dialog === 'queue' && entire && (
-        <Queue
-          scope={props}
-          connection={props.disabled ? null : JSON.stringify(board.daemon ?? null)}
-          sending={!!pending}
-          blocked={board.needsYou.blocked.items.length + omitted.counts.blocked}
-          trust={board.needsYou.trust.items.length + omitted.counts.trust}
-          decide={decideExactly}
-          close={() => setDialog(undefined)}
-        />
+      {((dialog === 'queue' && entire) || (dialog?.startsWith('access') && checks)) && (
+        <ReturnFocus>
+          {dialog === 'queue' ? (
+            <Queue
+              scope={props}
+              connection={connection}
+              sending={!!pending}
+              blocked={board.needsYou.blocked.items.length + omitted.counts.blocked}
+              trust={board.needsYou.trust.items.length + omitted.counts.trust}
+              decide={decideExactly}
+              openAccess={checks ? () => setDialog('accessFromQueue') : undefined}
+              close={() => setDialog(undefined)}
+            />
+          ) : (
+            <Access
+              scope={props}
+              connection={connection}
+              openQueue={dialog === 'accessFromQueue' && entire ? () => setDialog('queue') : undefined}
+              close={() => setDialog(undefined)}
+            />
+          )}
+        </ReturnFocus>
       )}
       {absent && (
         <p role="status" className="mb-4">
@@ -800,6 +819,11 @@ export function Workspace(props: Props) {
             {entire && (
               <Button variant="outline" aria-disabled={props.disabled} onClick={() => !props.disabled && setDialog('queue')}>
                 Toutes les demandes
+              </Button>
+            )}
+            {checks && (
+              <Button variant="outline" aria-disabled={props.disabled} onClick={() => !props.disabled && setDialog('access')}>
+                Accès par dépôt
               </Button>
             )}
           </div>
@@ -882,6 +906,7 @@ export function Workspace(props: Props) {
 
         <VerificationsSection
           openQueue={entire && !props.disabled ? () => setDialog('queue') : undefined}
+          openAccess={checks && !props.disabled ? () => setDialog('access') : undefined}
           verifications={verifications}
           omitted={omitted}
           target={props.target}

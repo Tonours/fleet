@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { personalPage } from './personal.ts';
+import { accessPeer } from './access.ts';
 import { queuePeer } from './queue.ts';
 import fixture from './board.json' with { type: 'json' };
 import type { Attempt, Entry, FeedPage, MessageCapability, Reading } from '../src/desktop';
@@ -259,10 +260,11 @@ export function scenario(now = Date.parse(fixture.at)) {
       forYou: true,
     }));
     return {
-      ...fixture,
+      // A test may reshape its board in place; the next one must not inherit it.
+      ...structuredClone(fixture),
       at: date(0),
       sources: [{ name: 'GitHub', readAt: date(2), stale: false }],
-      needsYou: { ...fixture.needsYou, questions: { items: q.slice(state.done), more: 0 } },
+      needsYou: { ...structuredClone(fixture.needsYou), questions: { items: q.slice(state.done), more: 0 } },
       threads: {
         items: members.map((m, i) => ({
           ...m,
@@ -378,6 +380,7 @@ export function dialogue(now = Date.now(), { eligible = false }: { eligible?: bo
   const planning = missionPeer();
   const proofs = proofPeer();
   const queue = queuePeer(now);
+  const access = accessPeer(now, queue);
   const turns: Turn[] = [];
   const direct: AgentMessage[] = [];
   const activity: (import('../src/dialogue').AgentEvent & {thread:string})[]=[];
@@ -440,6 +443,7 @@ export function dialogue(now = Date.now(), { eligible = false }: { eligible?: bo
     if (q.ticket || q.plan) return planning.handle(q.ticket ?? q.plan!);
     if (q.decision || q.answer) return decisions.handle(q);
     if (q.attention) return queue.handle(q.attention);
+    if (q.access) return access.handle(q.access);
     if (q.read) {
       const { cursor, mark, space, through } = q.read;
       const from = reads.get(space) ?? 0;
@@ -615,7 +619,7 @@ export function dialogue(now = Date.now(), { eligible = false }: { eligible?: bo
     }
     return { version: 1, turn: turn ?? null };
   }
-  return { handle, decisions, planning, proofs, queue, state, turns, reads, archive, watches, direct, activity };
+  return { handle, decisions, planning, proofs, queue, access, state, turns, reads, archive, watches, direct, activity };
 }
 
 import type { Detail, Receipt, Prompt } from '../src/decisions';

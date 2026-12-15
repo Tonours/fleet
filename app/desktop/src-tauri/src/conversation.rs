@@ -91,6 +91,7 @@ pub enum Request {
         message: Option<String>,
     },
     Attention(crate::attention::Request),
+    Access(crate::access::Request),
     Review(Box<crate::review_request::Request>),
     Personal(crate::personal::Request),
     Proof(Box<crate::proofs::Request>),
@@ -482,6 +483,7 @@ pub enum Reply {
     AgentHistory(AgentHistory),
     AgentMessage(Box<AgentReceipt>),
     Queue(Box<crate::attention::Reply>),
+    Access(Box<crate::access::Reply>),
     Review(Box<crate::review_request::View>),
     Personal(Box<crate::personal::View>),
     Proof(Box<crate::proofs::View>),
@@ -503,7 +505,12 @@ fn reading(result: serde_json::Value) -> Result<Reading, Failure> {
 }
 
 pub async fn exchange(target: Target, request: Request) -> Result<Reply, Failure> {
-    if matches!(&request, Request::Attention(r) if !r.valid()) {
+    let valid = match &request {
+        Request::Attention(request) => request.valid(),
+        Request::Access(request) => request.valid(),
+        _ => true,
+    };
+    if !valid {
         return Err(Failure::Rejected);
     }
     let value = serde_json::to_value(&request).map_err(|_| Failure::Invalid)?;
@@ -519,6 +526,10 @@ pub async fn exchange(target: Target, request: Request) -> Result<Reply, Failure
         Request::Attention(request) => {
             return crate::attention::reading(&request, result)
                 .map(|reply| Reply::Queue(Box::new(reply)));
+        }
+        Request::Access(request) => {
+            return crate::access::reading(&request, result)
+                .map(|reply| Reply::Access(Box::new(reply)));
         }
         Request::Review(_) => serde_json::from_value(result).map(Reply::Review),
         Request::Personal(_) => serde_json::from_value(result).map(Reply::Personal),

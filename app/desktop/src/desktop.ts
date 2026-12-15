@@ -141,6 +141,8 @@ export interface Desktop {
   proofs?: boolean;
   personalDetail?: boolean;
   reviewRequest?: boolean;
+  /** The owner's whole queue, negotiated apart from every other private method. */
+  attention?: boolean;
   version: 1;
   feed: FeedPage;
   history: HistoryPage;

@@ -132,6 +132,13 @@ fn protocol_document_has_a_method_table() {
         methods.get("config-show").map(String::as_str),
         Some("owner")
     );
+    for private in ["desktop-attention", "desktop-decision"] {
+        assert_eq!(
+            methods.get(private).map(String::as_str),
+            Some("owner-terminal"),
+            "{private}"
+        );
+    }
 }
 
 #[cfg(target_os = "macos")]

@@ -106,6 +106,14 @@ pub(super) fn decision_methods(
             super::decisions::submit(&writer, params, &after)
         }),
     );
+    let reader = Rc::clone(storage);
+    let queue = super::desktop_attention::Attention::default();
+    methods.insert(
+        super::desktop_attention::METHOD.into(),
+        sync_method(Access::OwnerTerminal, move |params, _| {
+            queue.call(&reader, params)
+        }),
+    );
 }
 
 impl super::proofs::Proofs {

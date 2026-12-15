@@ -31,6 +31,8 @@ export interface Question {
 
 export interface Snapshot {
   desktop?: Desktop | null;
+  /** The process behind this reading. A restart on the same database changes it. */
+  daemon?: { pid: number; startedAt?: string | null } | null;
   at: string;
   paused: boolean;
   sources: { name: string; stale: boolean; readAt?: string | null }[];

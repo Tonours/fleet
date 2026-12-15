@@ -36,6 +36,7 @@ import { Help } from './Help';
 import { type Detail, type Draft, hasDecisionDraft, peek, pendingId } from './decisions';
 import { behindModal, focusTitle } from './modal';
 import { Palette, type Goal, type Loaded } from './Palette';
+import { Queue } from './Queue';
 import { ResultDialog } from './ResultDialog';
 import type { Pull } from './proofs';
 import { identity } from './requests';
@@ -260,7 +261,12 @@ export function Workspace(props: Props) {
   }, [readable]);
 
   const pending = d.decisions ? pendingId(props) : undefined;
-  const [dialog, setDialog] = useState<'help' | 'search'>();
+  const [dialog, setDialog] = useState<'help' | 'search' | 'queue'>();
+  const entire = !!d.attention;
+  useLayoutEffect(() => {
+    // Offered again later, the queue waits for a new gesture.
+    if (!entire) setDialog((open) => (open === 'queue' ? undefined : open));
+  }, [entire]);
   const [recent, setRecent] = useState(false);
   const [filterReset, resetFilters] = useState({ personal: 0, reviews: 0 });
   const [personalJump, setPersonalJump] = useState<{ pull: string; seq: number }>();
@@ -373,6 +379,15 @@ export function Workspace(props: Props) {
       pick(found);
       setPinnedDecision(undefined);
     }
+  }
+
+  // A decision opened from the queue starts from the exact reading just verified.
+  const [opened, countOpened] = useState(0);
+  function decideExactly(detail: Detail) {
+    setDialog(undefined);
+    countOpened((n) => n + 1);
+    selectDecisionById(detail.id, detail);
+    aim({ space: 'chief', target: 'question:' + detail.id });
   }
 
   function search() {
@@ -716,6 +731,17 @@ export function Workspace(props: Props) {
           close={() => setDialog(undefined)}
         />
       )}
+      {dialog === 'queue' && entire && (
+        <Queue
+          scope={props}
+          connection={props.disabled ? null : JSON.stringify(board.daemon ?? null)}
+          sending={!!pending}
+          blocked={board.needsYou.blocked.items.length + omitted.counts.blocked}
+          trust={board.needsYou.trust.items.length + omitted.counts.trust}
+          decide={decideExactly}
+          close={() => setDialog(undefined)}
+        />
+      )}
       {absent && (
         <p role="status" className="mb-4">
           Absent du dernier relevé
@@ -767,9 +793,16 @@ export function Workspace(props: Props) {
                 : 'Lecture seule'}
             </span>
           </div>
-          {!pending && !showingPinned && questionEntries.length > 1 && selectedEntry && (
-            <DecisionPicker entries={questionEntries} current={selectedEntry} onPick={pick} />
-          )}
+          <div className="flex flex-wrap items-center gap-1 empty:hidden">
+            {!pending && !showingPinned && questionEntries.length > 1 && selectedEntry && (
+              <DecisionPicker entries={questionEntries} current={selectedEntry} onPick={pick} />
+            )}
+            {entire && (
+              <Button variant="outline" aria-disabled={props.disabled} onClick={() => !props.disabled && setDialog('queue')}>
+                Toutes les demandes
+              </Button>
+            )}
+          </div>
         </div>
 
         {(activeDecision || showReadOnlyCard) && (
@@ -777,7 +810,7 @@ export function Workspace(props: Props) {
             {activeDecision && (
               <div data-target={'question:' + activeDecision.id}>
                 <Decision
-                  key={activeDecision.id}
+                  key={activeDecision.id + ':' + opened}
                   inline={activeDecision.text || 'Décision'}
                   memory={props.drafts}
                   scope={props}
@@ -848,6 +881,7 @@ export function Workspace(props: Props) {
         )}
 
         <VerificationsSection
+          openQueue={entire && !props.disabled ? () => setDialog('queue') : undefined}
           verifications={verifications}
           omitted={omitted}
           target={props.target}

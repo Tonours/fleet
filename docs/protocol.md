@@ -163,6 +163,41 @@ text and images. Only the private open `desktop-decision` result includes a memb
 documented `deadline`. Crossing the one-hour threshold only changes the index rank.
 Conflicts keep option keys and digests for draft reconciliation but omit PNG data.
 
+## Owner queue
+
+`desktop-attention` reads unknown effects, open questions and pending proposals past the
+summary limits of the board. It writes nothing and expires nothing. It grants no right to
+answer, settle or approve. Blocked agents and trust requests are not part of it.
+
+Every reply has `version` 1 and a `state`:
+
+| State | Content |
+| --- | --- |
+| `page` | `instance`, `epoch`, `at`, `totals`, `observed`, `omitted`, `rows`, `next` |
+| `selected` | `instance`, `epoch`, `at`, one `row`, its exact `ids` and `editor` |
+| `stale` | Nothing else. The list or the row changed, expired or came from another daemon run |
+
+- `instance` is random for each daemon run. It is separate from the pid and the journal epoch,
+  so a restart on the same database invalidates every cursor and reference.
+- `totals` gives `total`, `observed` and `complete` for `unknown`, `question` and `proposal`.
+  Linked questions count as one entry. `observed` is cumulative over the pages read.
+- A row has `kind`, `reference`, `revision`, `project`, `subject`, `members`, `actor`, `state`,
+  `reason`, `since`, `deadline`, `expires` and `route`. Times are Unix milliseconds or null.
+  `reason` is `effectUnknown`, `deadline`, `blocked`, `escalated` or `approval`. `project` and
+  `subject` are configured names or null. Question text, group titles, proposal summaries,
+  arguments and paths are never included.
+- The order is unknown effects, questions due within one hour or overdue, questions with
+  blocked work, other questions, then pending proposals. Questions follow creation time and id.
+  Proposals follow expiry, creation time and insertion.
+- A page has at most 100 rows. `next` is an opaque signed cursor valid for two minutes from
+  the `at` of the first page. A continuation does not extend it. Any insertion, removal,
+  regrouping, expiry or revision change returns `stale`. An altered or malformed cursor is
+  `invalid`. The daemon never replaces a failed continuation with the first page.
+- Opening a row requires its exact `instance`, `kind`, `reference` and `revision`. `route` is
+  `decision` only if every linked question can be answered in Desktop. `editor` is then the
+  `desktop-decision` revision to compare before showing the editor. Otherwise `route` is
+  `ownerTerminal` and `editor` is null. Use `fleet context` with the returned ids on the host.
+
 ## Methods
 
 `stable` methods are supported for external clients under protocol 1.
@@ -201,6 +236,7 @@ version. Parameters below are required unless marked optional. Use the
 | `proof-report` | `session` | [Worker report](cli.md#report-a-check), detail or operation for an implementation PR | Working or blocked mission worker only. Live head, base tip, epoch and seen on read. Operation receipt on record | `internal` |
 | `desktop-ticket` | `owner-terminal` | Epoch, action (`list`, `teams`, `detail`, `operation`, `import`, `create`, `check`, `retry`), id, idea, operation, stamp or before as applicable | Mission list, mapped destinations, [mission](desktop.md#missions-and-plans) with plan history, or operation outcome | `internal` |
 | `desktop-plan` | `owner-terminal` | Epoch, mission UUID, stamp, operation and action (`authorize`, `propose`, `modify`, `approve`, `pause`, `resume`, `abandon`), feedback for the authorization token or modification | Updated mission or typed refusal such as `changed` or `paused` | `internal` |
+| `desktop-attention` | `owner-terminal` | `epoch` alone, or with `instance` and exactly one of `cursor` or `row` (`kind`, `reference`, `revision`) | [Owner queue](#owner-queue) page, exact selection or `stale` | `internal` |
 | `desktop-decision` | `owner-terminal` | Journal epoch and exactly one of `id` or `operation` | Ordered clarification with opaque revision and optional option images, conflict, committed receipt or absent operation | `internal` |
 | `desktop-answer` | `owner-terminal` | Epoch, id, revision, operation and all answers in order | One [decision receipt](desktop.md#decisions) or a conflict with current facts | `internal` |
 | `group-questions` | `any` | [Registration](cli.md#linked-questions) with current question tokens | Group id and current state. Owner, open chief or live coordinator in its own mission only | `internal` |
@@ -215,7 +251,7 @@ version. Parameters below are required unless marked optional. Use the
 | `desktop-watch` | `owner-terminal` | Epoch and change (start, stop or policy) | Recorded watches and silence policy | `internal` |
 | `desktop-feed` | `any` | Optional journal cursor and exclusive `before` or `after`, limit 1 to 100 | Ordered journal window with bounds and reset signal | `internal` |
 | `desktop-reviews` | `any` | Optional `before` key and limit 1 to 100 | Retained attempts, total and next key | `internal` |
-| `desktop-snapshot` | `any` | Optional journal cursor, thread ids and limit | [Desktop](desktop.md) v1 fields only, plus `daemon.pid`, journal and review heads. Use `board` for the full snapshot. | `internal` |
+| `desktop-snapshot` | `any` | Optional journal cursor, thread ids and limit | [Desktop](desktop.md) v1 fields only, plus `daemon.pid` and `daemon.startedAt`, journal and review heads. Use `board` for the full snapshot. | `internal` |
 | `followup-add` | `any` | `text`, `at` or `on` (`checks`, `resolved`), optional `thread` | Follow-up record | `internal` |
 | `followup-cancel` | `any` | `id` | `id`, `outcome` | `internal` |
 | `followup-list` | `any` | None | Open `followups`, oldest first | `internal` |

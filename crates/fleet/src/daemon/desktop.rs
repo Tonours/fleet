@@ -318,7 +318,7 @@ pub(super) fn attach_projection(
             "desktop", "at", "paused", "sources", "needsYou", "threads", "prs", "daemon",
         ],
     );
-    retain_fields(&mut raw["daemon"], &["pid"]);
+    retain_fields(&mut raw["daemon"], &["pid", "startedAt"]);
     retain_fields(
         &mut raw["needsYou"],
         &["questions", "unknown", "blocked", "trust", "proposals"],

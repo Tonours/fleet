@@ -1348,6 +1348,7 @@ mod health_tests {
         for method in [
             "desktop-decision",
             "desktop-answer",
+            "desktop-attention",
             "desktop-ticket",
             "desktop-plan",
         ] {

@@ -152,7 +152,8 @@ export type WireSpace = 'feed' | 'personal' | 'reviews';
 export type API = import('./ReviewRequest').ReviewAPI &
   import('./proofs').ProofAPI &
   import('./planning').PlanningAPI &
-  import('./decisions').DecisionAPI & {
+  import('./decisions').DecisionAPI &
+  import('./queue').QueueAPI & {
     personal: import('./PersonalDetail').PersonalRead;
     'agent-history': [
       { epoch: string; target?: AgentTarget; before?: number;eventBefore?:number },

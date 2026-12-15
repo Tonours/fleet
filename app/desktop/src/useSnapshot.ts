@@ -178,6 +178,7 @@ export function useSnapshot() {
               proofs: false,
               personalDetail: false,
               reviewRequest: false,
+              attention: false,
             },
           }
         : board, [privateDenied, board]);

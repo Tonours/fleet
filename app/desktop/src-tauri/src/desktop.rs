@@ -34,6 +34,8 @@ pub struct Desktop {
     pub personal_detail: bool,
     #[serde(default)]
     pub review_request: bool,
+    #[serde(default)]
+    pub attention: bool,
     pub version: u32,
     pub feed: Feed,
     pub history: History,

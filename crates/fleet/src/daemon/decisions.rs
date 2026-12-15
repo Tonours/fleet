@@ -6,9 +6,10 @@ use super::socket::{CallError, CallResult};
 use crate::ids::ulid;
 use crate::json::{js_stringify, sha256_hex};
 use crate::peer::caller::Caller;
+use crate::storage::db::board_rows::{Grouping, QuestionInfo};
 use crate::storage::db::{
-    Decision, Member, QuestionFrom, QuestionRecord, QuestionStatus, Registration, Storage,
-    StorageError, ThreadState,
+    Decision, DesktopWatch, Member, QuestionFrom, QuestionRecord, QuestionStatus, Registration,
+    Storage, StorageError, ThreadState,
 };
 use crate::time::{iso_string, now_ms};
 use serde::Deserialize;
@@ -246,9 +247,9 @@ pub fn register(db: &Storage, caller: &Caller, input: Option<Value>) -> CallResu
 
 // The revision includes the facts, not the clock-dependent urgency band.
 fn waiting_on<'a>(
-    sources: &BTreeMap<String, crate::storage::db::board_rows::QuestionInfo>,
+    sources: &BTreeMap<String, QuestionInfo>,
     members: impl Iterator<Item = &'a str>,
-    watches: &[crate::storage::db::DesktopWatch],
+    watches: &[DesktopWatch],
 ) -> (Vec<String>, Option<i64>) {
     let mut waiting = Vec::new();
     let mut deadline = None;
@@ -275,6 +276,137 @@ fn waiting_on<'a>(
     (waiting, deadline)
 }
 
+/// The escalated questions and what ranks them, read once.
+pub(super) struct Facts {
+    questions: Vec<QuestionRecord>,
+    groups: BTreeMap<String, Grouping>,
+    sources: BTreeMap<String, QuestionInfo>,
+    watches: Vec<DesktopWatch>,
+}
+
+/// One queue entry: an ordinary question, or a whole group at the place of
+/// its first escalated member.
+pub(super) struct Entry<'a> {
+    pub question: &'a QuestionRecord,
+    pub group: Option<&'a Grouping>,
+    pub members: Vec<&'a str>,
+    pub info: Option<&'a QuestionInfo>,
+    pub waiting: Vec<String>,
+    pub deadline: Option<i64>,
+    pub priority: u8,
+    pub reason: &'static str,
+}
+
+impl Entry<'_> {
+    pub fn id(&self) -> &str {
+        self.group.map_or(&self.question.id, |g| &g.id)
+    }
+}
+
+impl Facts {
+    pub fn load(db: &Storage) -> Result<Self, StorageError> {
+        Self::of(db, db.escalated_questions()?, true)
+    }
+
+    fn of(
+        db: &Storage,
+        questions: Vec<QuestionRecord>,
+        ranked: bool,
+    ) -> Result<Self, StorageError> {
+        let mut ids: Vec<_> = questions.iter().map(|q| q.id.as_str()).collect();
+        let groups = db.memberships(&ids)?;
+        if ranked {
+            ids.extend(
+                groups
+                    .values()
+                    .flat_map(|g| g.members.iter().map(|(id, _)| id.as_str())),
+            );
+        }
+        let sources = db.question_info(&ids)?;
+        let watches = if ranked {
+            db.desktop_watches()?
+        } else {
+            vec![]
+        };
+        Ok(Self {
+            questions,
+            groups,
+            sources,
+            watches,
+        })
+    }
+
+    /// Every entry in queue order. Groups collapse here, before any cut.
+    pub fn ranked(&self, at: i64) -> Vec<Entry<'_>> {
+        let mut rows = Vec::new();
+        let mut added = HashSet::new();
+        for q in &self.questions {
+            let group = self.groups.get(&q.id);
+            if !added.insert(group.map_or(&q.id, |g| &g.id)) {
+                continue;
+            }
+            let members = group.map_or_else(
+                || vec![q.id.as_str()],
+                |g| g.members.iter().map(|(id, _)| id.as_str()).collect(),
+            );
+            let (waiting, deadline) =
+                waiting_on(&self.sources, members.iter().copied(), &self.watches);
+            let (priority, reason) =
+                if deadline.is_some_and(|due| due <= at.saturating_add(3_600_000)) {
+                    (0, "deadline")
+                } else if !waiting.is_empty() {
+                    (1, "blocked")
+                } else {
+                    (2, "escalated")
+                };
+            rows.push(Entry {
+                question: q,
+                group,
+                members,
+                info: self.sources.get(&q.id),
+                waiting,
+                deadline,
+                priority,
+                reason,
+            });
+        }
+        rows.sort_by(|a, b| {
+            (a.priority, &a.question.created_at, a.id()).cmp(&(
+                b.priority,
+                &b.question.created_at,
+                b.id(),
+            ))
+        });
+        rows
+    }
+
+    /// The current `seen` digest of an escalated question.
+    pub fn seen(&self, id: &str) -> Option<String> {
+        self.escalated(id).map(question_seen)
+    }
+
+    fn escalated(&self, id: &str) -> Option<&QuestionRecord> {
+        self.questions.iter().find(|q| q.id == id)
+    }
+
+    /// Whether the desktop editor opens this entry. These are the membership
+    /// rules of `submission::detail`, applied to every member without its images.
+    pub fn editable(&self, db: &Storage, entry: &Entry<'_>) -> Result<bool, StorageError> {
+        let Some(g) = entry.group else {
+            return Ok(eligible(db, entry.question)?.is_some());
+        };
+        for (id, seen) in &g.members {
+            let Some(q) = self.escalated(id) else {
+                return Ok(false);
+            };
+            if eligible(db, q)?.as_ref() != Some(&g.root) || question_seen(q) != *seen {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+}
+
 /// Collapse before paging, keeping ordinary questions in the same queue.
 pub fn index(db: &Storage, at: i64) -> Result<Value, StorageError> {
     Ok(question_views(db, Some(at), 0)?.1)
@@ -291,89 +423,60 @@ pub(super) fn question_views(
     if at.is_none() {
         questions.truncate(take);
     }
-    let mut ids: Vec<_> = questions.iter().map(|q| q.id.as_str()).collect();
-    let groups = db.memberships(&ids)?;
-    if at.is_some() {
-        ids.extend(
-            groups
-                .values()
-                .filter(|g| g.active)
-                .flat_map(|g| g.definition.members.iter().map(|m| m.id.as_str())),
-        );
-    }
-    let sources = db.question_info(&ids)?;
-    let watches = if at.is_some() {
-        db.desktop_watches()?
-    } else {
-        vec![]
-    };
-    let mut topics = Vec::new();
-    let mut rows = Vec::new();
-    let mut added = HashSet::new();
-    for q in &questions {
-        let group = groups.get(&q.id).filter(|g| g.active);
-        let info = sources.get(&q.id);
+    let facts = Facts::of(db, questions, at.is_some())?;
+    let fields = |q: &QuestionRecord| {
         let asker = match &q.from {
             QuestionFrom::Agent(name) => name.clone(),
-            QuestionFrom::Thread(id) => info
+            QuestionFrom::Thread(id) => facts
+                .sources
+                .get(&q.id)
                 .and_then(|s| s.label.clone())
                 .unwrap_or_else(|| id.clone()),
         };
-        let mut item = super::board::question_fields(q, asker, group.is_some());
-        if topics.len() < take {
+        super::board::question_fields(q, asker, facts.groups.contains_key(&q.id))
+    };
+    let topics: Vec<_> = facts
+        .questions
+        .iter()
+        .take(take)
+        .map(|q| {
+            let item = fields(q);
             if at.is_none() {
-                topics.push(item);
-                continue;
+                return item;
             }
-            topics.push(json!({"id":q.id,"from":q.from,"text":item["text"],"asker":item["asker"],
-                "options":[],"status":q.status,"createdAt":q.created_at,"escalatedAt":q.escalated_at}));
-        }
-        let Some(at) = at else { continue };
-        let id = group.as_ref().map_or(&q.id, |g| &g.id);
-        if !added.insert(id.clone()) {
-            continue;
-        }
-        let members = match &group {
-            Some(g) => g
-                .definition
-                .members
-                .iter()
-                .map(|m| m.id.clone())
-                .collect::<Vec<_>>(),
-            None => vec![q.id.clone()],
-        };
-        let (waiting, deadline) =
-            waiting_on(&sources, members.iter().map(String::as_str), &watches);
-        let (priority, reason) = if deadline.is_some_and(|due| due <= at.saturating_add(3_600_000))
-        {
-            (0, "deadline")
-        } else if !waiting.is_empty() {
-            (1, "blocked")
-        } else {
-            (2, "escalated")
-        };
-        item["members"] = json!(members);
-        item["actionable"] = json!(info.is_some_and(|s| s.actionable));
-        item["priority"] = json!(priority);
-        item["priorityReason"] = json!(reason);
-        item["deadline"] = json!(deadline);
-        if let Some(g) = &group {
-            item["id"] = json!(g.id);
-            item["text"] = json!(g.definition.title);
-            item["options"] = json!([]);
-            item["recommended"] = Value::Null;
-            item["recommendedText"] = Value::Null;
-        }
-        rows.push(((priority, q.created_at.clone(), id.clone()), item));
-    }
-    rows.sort_by(|a, b| a.0.cmp(&b.0));
-    let more = rows.len().saturating_sub(100);
+            json!({"id":q.id,"from":q.from,"text":item["text"],"asker":item["asker"],
+                "options":[],"status":q.status,"createdAt":q.created_at,"escalatedAt":q.escalated_at})
+        })
+        .collect();
+    let rows = at.map_or_else(Vec::new, |at| facts.ranked(at));
+    let decisions: Vec<_> = rows
+        .iter()
+        .take(100)
+        .map(|entry| {
+            let mut item = fields(entry.question);
+            item["members"] = json!(entry.members);
+            item["actionable"] = json!(entry.info.is_some_and(|s| s.actionable));
+            item["priority"] = json!(entry.priority);
+            item["priorityReason"] = json!(entry.reason);
+            item["deadline"] = json!(entry.deadline);
+            if let Some(g) = entry.group {
+                item["id"] = json!(g.id);
+                item["text"] = json!(g.title);
+                item["options"] = json!([]);
+                item["recommended"] = Value::Null;
+                item["recommendedText"] = Value::Null;
+            }
+            item
+        })
+        .collect();
     let omitted = total - topics.len();
+    let more = rows.len() - decisions.len();
     Ok((
         json!({"items":topics,"more":omitted}),
-        json!({"items":rows.into_iter().take(100).map(|(_,q)|q).collect::<Vec<_>>(),"more":more}),
+        json!({"items":decisions,"more":more}),
     ))
 }
 
 mod submission;
+pub(super) use submission::open_revision;
 pub use submission::{read, submit};

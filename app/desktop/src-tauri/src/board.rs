@@ -7,12 +7,21 @@ use serde::{Deserialize, Serialize};
 #[serde(rename_all = "camelCase")]
 pub struct Snapshot {
     pub desktop: Option<Desktop>,
+    pub daemon: Option<Daemon>,
     pub at: String,
     pub paused: bool,
     pub sources: Vec<Source>,
     pub needs_you: Needs,
     pub threads: Page<Thread>,
     pub prs: Option<PullRequests>,
+}
+
+/// Which run answered. A restart keeps the journal epoch, and can reuse the pid.
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Daemon {
+    pub pid: u64,
+    pub started_at: Option<String>,
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -127,6 +136,25 @@ mod tests {
         assert_eq!(value["priorityReason"], "deadline");
         assert_eq!(value["deadline"], 3600001);
         assert!(value.get("source").is_none() && value.get("action").is_none());
+    }
+
+    #[test]
+    fn a_daemon_restart_is_visible_without_its_private_figures() {
+        let mut raw: Value = serde_json::from_str(include_str!("../../tests/board.json")).unwrap();
+        let legacy: Snapshot = serde_json::from_value(raw.clone()).unwrap();
+        assert_eq!(
+            serde_json::to_value(legacy).unwrap()["daemon"],
+            json!({"pid":42,"startedAt":null})
+        );
+        raw["daemon"] =
+            json!({"pid":42,"startedAt":"2026-12-15T09:00:00.000Z","rssBytes":9,"dir":"private"});
+        let value: Snapshot = serde_json::from_value(raw.clone()).unwrap();
+        assert_eq!(
+            serde_json::to_value(value).unwrap()["daemon"],
+            json!({"pid":42,"startedAt":"2026-12-15T09:00:00.000Z"})
+        );
+        raw.as_object_mut().unwrap().remove("daemon");
+        assert!(serde_json::from_value::<Snapshot>(raw).is_ok());
     }
 
     #[test]

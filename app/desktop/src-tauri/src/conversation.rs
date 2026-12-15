@@ -90,6 +90,7 @@ pub enum Request {
         operation: String,
         message: Option<String>,
     },
+    Attention(crate::attention::Request),
     Review(Box<crate::review_request::Request>),
     Personal(crate::personal::Request),
     Proof(Box<crate::proofs::Request>),
@@ -480,6 +481,7 @@ pub struct Attention {
 pub enum Reply {
     AgentHistory(AgentHistory),
     AgentMessage(Box<AgentReceipt>),
+    Queue(Box<crate::attention::Reply>),
     Review(Box<crate::review_request::View>),
     Personal(Box<crate::personal::View>),
     Proof(Box<crate::proofs::View>),
@@ -501,6 +503,9 @@ fn reading(result: serde_json::Value) -> Result<Reading, Failure> {
 }
 
 pub async fn exchange(target: Target, request: Request) -> Result<Reply, Failure> {
+    if matches!(&request, Request::Attention(r) if !r.valid()) {
+        return Err(Failure::Rejected);
+    }
     let value = serde_json::to_value(&request).map_err(|_| Failure::Invalid)?;
     let (key, params) = value
         .as_object()
@@ -511,6 +516,10 @@ pub async fn exchange(target: Target, request: Request) -> Result<Reply, Failure
     match request {
         Request::AgentHistory { .. } => serde_json::from_value(result).map(Reply::AgentHistory),
         Request::AgentMessage { .. } => serde_json::from_value(result).map(Reply::AgentMessage),
+        Request::Attention(request) => {
+            return crate::attention::reading(&request, result)
+                .map(|reply| Reply::Queue(Box::new(reply)));
+        }
         Request::Review(_) => serde_json::from_value(result).map(Reply::Review),
         Request::Personal(_) => serde_json::from_value(result).map(Reply::Personal),
         Request::Proof(_) => serde_json::from_value(result).map(Reply::Proof),

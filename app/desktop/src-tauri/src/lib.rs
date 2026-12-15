@@ -2,6 +2,7 @@
 //! Both the shell and the diagnostic probe use this exact transport.
 
 pub mod attachments;
+pub mod attention;
 mod board;
 pub mod conversation;
 pub mod decisions;
@@ -351,7 +352,11 @@ async fn pooled(
     // frame, timeout or cancellation discards the connection and its manifest.
     if !matches!(
         method,
-        "desktop-snapshot" | "desktop-feed" | "desktop-reviews" | "desktop-proof-file"
+        "desktop-snapshot"
+            | "desktop-feed"
+            | "desktop-reviews"
+            | "desktop-proof-file"
+            | attention::METHOD
     ) {
         return Session::open(endpoint).await?.send(method, params).await;
     }
@@ -448,7 +453,9 @@ async fn exchange(
             .all(|m| hello["methods"][*m] == "owner-terminal");
     let personal = supported && hello["methods"][personal::METHOD] == "owner-terminal";
     let review = supported && hello["methods"][review_request::METHOD] == "owner-terminal";
+    let queue = supported && hello["methods"][attention::METHOD] == "owner-terminal";
     if (method == personal::METHOD && !personal)
+        || (method == attention::METHOD && !queue)
         || (method == review_request::METHOD && !review)
         || (proofs::METHODS.contains(&method) && !proofs)
         || (missions::METHODS.contains(&method) && !missions)
@@ -485,6 +492,7 @@ async fn exchange(
             result["desktop"]["personalDetail"] = json!(personal);
             result["desktop"]["proofs"] = json!(proofs);
             result["desktop"]["reviewRequest"] = json!(review);
+            result["desktop"]["attention"] = json!(queue);
         }
         result
     } else if method == "desktop-snapshot" {
@@ -528,16 +536,18 @@ async fn request(
     }
     writer.write_all(line.as_bytes()).await?;
     writer.flush().await?;
+    let limit = if method == attention::METHOD {
+        attention::MAX_REPLY
+    } else {
+        MAX_REPLY
+    };
     let mut line = Vec::new();
-    reader
-        .take(MAX_REPLY + 1)
-        .read_until(b'\n', &mut line)
-        .await?;
+    reader.take(limit + 1).read_until(b'\n', &mut line).await?;
     if line.is_empty() {
         return Err(Failure::Offline);
     }
     if !line.ends_with(b"\n") {
-        return Err(if line.len() as u64 > MAX_REPLY {
+        return Err(if line.len() as u64 > limit {
             Failure::TooLarge
         } else {
             Failure::Invalid
@@ -553,6 +563,7 @@ async fn request(
                     || conversation::ADVICE.contains(&method)
                     || decisions::METHODS.contains(&method)
                     || method == personal::METHOD
+                    || method == attention::METHOD
                     || method == review_request::METHOD
                     || proofs::METHODS.contains(&method)
                     || missions::METHODS.contains(&method) =>
@@ -812,6 +823,66 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn the_owner_queue_is_negotiated_alone_and_bounded() {
+        let mut methods = json!({"status":"public","board":"any","desktop-snapshot":"any","desktop-feed":"any","desktop-reviews":"any"});
+        let peer = |methods: &Value, reply: Value| {
+            format!(
+                "{}\n{}\n{}\n",
+                json!({"id":"hello","ok":true,"result":{"protocol":1,"methods":methods}}),
+                json!({"id":"status","ok":true,"result":{"pid":1,"paused":false}}),
+                reply
+            )
+        };
+        let snapshot = json!({"id":"desktop-snapshot","ok":true,"result":{"daemon":{"pid":1},
+            "desktop":{"version":1,"attention":true}}});
+        for access in [None, Some("any"), Some("session"), Some("owner")] {
+            if let Some(access) = access {
+                methods[attention::METHOD] = json!(access);
+            }
+            let wire = peer(&methods, snapshot.clone());
+            let board = read_board(wire.as_bytes(), Vec::new(), "desktop-snapshot", json!({}))
+                .await
+                .unwrap();
+            assert_eq!(board["desktop"]["attention"], false, "{access:?}");
+            let mut sent = Vec::new();
+            assert_eq!(
+                read_board(wire.as_bytes(), &mut sent, attention::METHOD, json!({})).await,
+                Err(Failure::Incompatible)
+            );
+            assert_eq!(String::from_utf8(sent).unwrap().lines().count(), 2);
+        }
+        methods[attention::METHOD] = json!("owner-terminal");
+        let wire = peer(&methods, snapshot);
+        let board = read_board(wire.as_bytes(), Vec::new(), "desktop-snapshot", json!({}))
+            .await
+            .unwrap();
+        assert_eq!(board["desktop"]["attention"], true);
+        assert_eq!(board["desktop"]["decisions"], false);
+        assert_eq!(board["desktop"]["dialogue"], false);
+
+        for (reply, expected) in [
+            (json!({"ok":false,"code":"invalid"}), Failure::Rejected),
+            (json!({"ok":false,"code":"forbidden"}), Failure::Refused),
+            (
+                json!({"ok":false,"code":"unknown_method"}),
+                Failure::Incompatible,
+            ),
+            (json!({"ok":false,"code":"internal"}), Failure::Unavailable),
+            (
+                json!({"id":attention::METHOD,"ok":true,
+                    "result":{"version":1,"pad":"x".repeat(attention::MAX_REPLY as usize)}}),
+                Failure::TooLarge,
+            ),
+        ] {
+            let wire = peer(&methods, reply);
+            assert_eq!(
+                read_board(wire.as_bytes(), Vec::new(), attention::METHOD, json!({})).await,
+                Err(expected)
+            );
+        }
+    }
+
+    #[tokio::test]
     async fn private_calls_require_the_complete_owner_manifest() {
         for missing in conversation::METHODS {
             let mut methods = json!({"status":"public","board":"any","desktop-snapshot":"any",
@@ -926,5 +997,74 @@ mod session_tests {
         })
         .await
         .unwrap();
+    }
+
+    // it: after a transport loss the same continuation is sent once more, to a
+    // manifest read again. A lost right then stops before any call.
+    #[tokio::test]
+    async fn a_continuation_survives_one_reconnection_unchanged() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("socket");
+        let listener = tokio::net::UnixListener::bind(&path).unwrap();
+        let pool = Mutex::new(None);
+        let next = json!({"epoch":"e1","instance":"i1","cursor":"c1"});
+        let client = async {
+            let fetch = |params: Value| {
+                pooled(
+                    &pool,
+                    Endpoint::Local(path.clone(), 1, 1),
+                    attention::METHOD,
+                    params,
+                )
+            };
+            let page = fetch(json!({"epoch":"e1"})).await.unwrap();
+            assert_eq!(page["state"], "page");
+            assert_eq!(fetch(next.clone()).await.unwrap()["state"], "stale");
+            assert_eq!(fetch(next.clone()).await, Err(Failure::Incompatible));
+            assert!(pool.lock().unwrap().is_none());
+        };
+        let server = async {
+            let mut received = Vec::new();
+            for (access, state) in [
+                ("owner-terminal", "page"),
+                ("owner-terminal", "stale"),
+                ("any", "never"),
+            ] {
+                let (stream, _) = listener.accept().await.unwrap();
+                let (read, mut write) = stream.into_split();
+                let mut lines = BufReader::new(read).lines();
+                while let Some(line) = lines.next_line().await.unwrap() {
+                    let req: Value = serde_json::from_str(&line).unwrap();
+                    let (value, last) = match req["method"].as_str().unwrap() {
+                        "hello" => (
+                            json!({"protocol":1,"methods":{"status":"public","board":"any",
+                                "desktop-snapshot":"any","desktop-feed":"any","desktop-reviews":"any",
+                                "desktop-attention":access}}),
+                            false,
+                        ),
+                        "status" => (json!({"pid":7,"paused":false}), access == "any"),
+                        _ => {
+                            received.push(req["params"].clone());
+                            (json!({"version":1,"state":state}), true)
+                        }
+                    };
+                    let reply = json!({"ok":true,"id":req["id"],"result":value});
+                    write
+                        .write_all(format!("{reply}\n").as_bytes())
+                        .await
+                        .unwrap();
+                    if last {
+                        break;
+                    }
+                }
+            }
+            received
+        };
+        let (_, received) = timeout(Duration::from_secs(3), async {
+            tokio::join!(client, server)
+        })
+        .await
+        .unwrap();
+        assert_eq!(received, [json!({"epoch":"e1"}), next]);
     }
 }

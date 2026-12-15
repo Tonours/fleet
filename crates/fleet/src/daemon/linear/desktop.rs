@@ -143,7 +143,7 @@ fn issue_view(service: &Linear, m: &Mission, before: Option<i64>) -> CallResult<
         let th = threads.get(&link.thread);
         let decision = questions
             .get(&link.thread)
-            .map(|q| groups.get(q).filter(|g| g.active).map_or(q, |g| &g.id));
+            .map(|q| groups.get(q).map_or(q, |g| &g.id));
         activity.push(json!({"thread":link.thread,"role":link.role,"state":th.map(|t|t.state),"decision":decision,
             "label":th.map(|t|&t.slug),"pr":th.and_then(|t|t.pr.as_ref())}));
     }

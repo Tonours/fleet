@@ -1,5 +1,6 @@
 import { Disclosure } from '#components/disclosure';
 import { StatusLabel } from '#components/status-label';
+import { Button } from '#components/ui/button';
 import { verificationRecourse, type OmittedSummary, type Target, type VerificationItem } from '../board';
 
 function plural(n: number, singular: string, pluralForm: string) {
@@ -21,7 +22,7 @@ function RemainingList({
 }: {
   items: VerificationItem[];
   omitted: OmittedSummary;
-  recourse?: string;
+  recourse?: React.ReactNode;
 }) {
   return (
     <div className="space-y-2 pt-1">
@@ -60,14 +61,37 @@ export function VerificationsSection({
   omitted,
   target,
   compact,
+  openQueue,
 }: {
   verifications: VerificationItem[];
   omitted: OmittedSummary;
   target: Target;
   compact: boolean;
+  openQueue?: () => void;
 }) {
   if (verifications.length === 0 && omitted.total === 0) return null;
-  const recourse = verificationRecourse(target);
+  const { questions, unknown, proposals, blocked, trust } = omitted.counts;
+  const inQueue = questions + unknown + proposals > 0 ||
+    verifications.some(item => item.kind === 'unknown' || item.kind === 'proposal');
+  const outside = blocked + trust > 0 ||
+    verifications.some(item => item.kind === 'blocked' || item.kind === 'trust');
+  const consult = inQueue && openQueue;
+  const recourse = consult ? (
+    <>
+      <Button variant="link" className="h-auto p-0 text-sm text-foreground" onClick={consult}>
+        Consulter les demandes
+      </Button>
+      {outside && <span className="block">Agents bloqués et accès · {verificationRecourse(target)}</span>}
+    </>
+  ) : verificationRecourse(target);
+  const singleClass = consult && omitted.breakdown.length === 1;
+  const missing = singleClass ? omitted.breakdown[0] : plural(omitted.total, 'besoin', 'besoins');
+  const guidance = (
+    <>
+      {!singleClass && <p className="m-0 text-sm/5 text-foreground">{omitted.breakdown.join(' · ')}.</p>}
+      <p className="m-0 text-xs/5 text-muted-foreground">{!consult && 'Résumé seul · '}{recourse}</p>
+    </>
+  );
   const [primary, ...others] = verifications;
   const hasMore = others.length > 0 || (verifications.length > 0 && omitted.total > 0);
 
@@ -116,11 +140,10 @@ export function VerificationsSection({
                   Relevé incomplet
                 </StatusLabel>
                 <h2 className="m-0 min-w-0 flex-1 text-sm/5 font-medium text-foreground">
-                  {plural(omitted.total, 'besoin', 'besoins')} hors de ce relevé
+                  {missing} hors de ce relevé
                 </h2>
               </div>
-              <p className="m-0 text-xs/5 text-foreground">{omitted.breakdown.join(' · ')}.</p>
-              <p className="m-0 text-xs/5 text-muted-foreground">Résumé seul · {recourse}</p>
+              {guidance}
             </>
           )}
         </div>
@@ -162,10 +185,9 @@ export function VerificationsSection({
               Relevé incomplet
             </StatusLabel>
             <h2 className="m-0 text-base/6 font-semibold tracking-tight text-foreground">
-              {plural(omitted.total, 'besoin', 'besoins')} hors de ce relevé
+              {missing} hors de ce relevé
             </h2>
-            <p className="m-0 text-sm/5 text-foreground">{omitted.breakdown.join(' · ')}.</p>
-            <p className="m-0 text-xs/5 text-muted-foreground">Résumé seul · {recourse}</p>
+            {guidance}
           </>
         )}
       </article>

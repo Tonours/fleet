@@ -243,7 +243,7 @@ mod asks;
 pub(crate) mod board_rows;
 mod events;
 mod migrations;
-mod proposals;
+pub(crate) mod proposals;
 mod questions;
 mod queue;
 mod reviews;

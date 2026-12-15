@@ -942,23 +942,26 @@ export function Conversation({
   const above = useRef(0);
   const topOf = (list: HTMLElement, main: HTMLElement) =>
     list.getBoundingClientRect().top - main.getBoundingClientRect().top + main.scrollTop;
+  function anchorTranscript(list: HTMLElement, main: HTMLElement) {
+    const current = topOf(list, main);
+    const previous = above.current;
+    if (main.scrollTop > 0 && main.scrollTop >= previous && current !== previous) {
+      main.scrollTop += current - previous;
+    }
+    above.current = current;
+  }
   useLayoutEffect(() => {
     const list = transcript.current;
     const main = list?.closest('main');
     const workspace = list?.closest('[data-part=workspace]');
     if (!list || !main || !workspace) return;
+    // useSnapshot anchors this commit. Only compensate subsequent changes
+    // (for example the private decision detail), even within the same frame.
     above.current = topOf(list, main);
-    const observer = new ResizeObserver(() => {
-      const current = topOf(list, main);
-      const previous = above.current;
-      if (main.scrollTop > 0 && main.scrollTop >= previous && current !== previous) {
-        main.scrollTop += current - previous;
-      }
-      above.current = current;
-    });
+    const observer = new ResizeObserver(() => anchorTranscript(list, main));
     observer.observe(workspace);
     return () => observer.disconnect();
-  }, [page?.id]);
+  }, [page?.id, scope.board]);
   const [storageIssue, setStorageIssue] = useState(false);
   const alive = useRef(true);
   const sequence = useRef(0);
@@ -1092,6 +1095,9 @@ export function Conversation({
         next?.live?.text !== last?.live?.text ||
         next?.live?.steps?.length !== last?.live?.steps?.length
       ) {
+        // A decision detail may have arrived in this frame, before ResizeObserver.
+        // Settle it before deciding whether the reader was following the last turn.
+        if (el && transcript.current) anchorTranscript(transcript.current, el);
         const end = !!el && el.scrollHeight - el.scrollTop - el.clientHeight < 48;
         justSent.current = sent.current;
         // Opening alert settings from another space takes priority over the initial jump.

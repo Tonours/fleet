@@ -373,13 +373,18 @@ export function Workspace(props: Props) {
     if (!editor) return;
     return () => {
       decisionRoot.current = null;
-      if (!editor.contains(document.activeElement)) return;
+      const focused = document.activeElement;
+      if (!focused || !editor.contains(focused)) return;
+      // Wheel scrolling can leave keyboard focus inside a card above the reader.
+      const viewport = editor.closest('main')?.getBoundingClientRect();
+      const bounds = focused.getBoundingClientRect();
+      const visible = viewport && bounds.bottom > viewport.top && bounds.top < viewport.bottom;
       // Snapshot anchoring finishes after layout effects. Respect any newer focus.
       queueMicrotask(() => {
         if (document.activeElement !== document.body) return;
         const heading = decisionRoot.current?.querySelector('h2');
         heading?.focus({ preventScroll: true });
-        heading?.scrollIntoView({ block: 'nearest' });
+        if (visible) heading?.scrollIntoView({ block: 'nearest' });
       });
     };
   }, []);
@@ -681,9 +686,11 @@ export function Workspace(props: Props) {
     const cancel = () => setRevealComposer(false);
     document.addEventListener('focusin', cancel);
     document.addEventListener('pointerdown', cancel, true);
+    document.addEventListener('wheel', cancel, { capture: true, passive: true });
     return () => {
       document.removeEventListener('focusin', cancel);
       document.removeEventListener('pointerdown', cancel, true);
+      document.removeEventListener('wheel', cancel, true);
     };
   }, [revealComposer]);
 

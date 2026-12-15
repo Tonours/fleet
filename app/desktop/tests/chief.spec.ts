@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { attention, faint, filled, journal, open, warm } from './rig';
+import { attention, faint, filled, journal, open, seedMessages, warm } from './rig';
 import { personal } from './personal';
 import {
   syntheticDefaultIdentity,
@@ -1744,3 +1744,111 @@ test('D1 · a late conversation cannot take slash focus from a decision draft @f
   await expect(composer(page)).toHaveValue('');
   expect(rig.chat.decisions.calls).toEqual([]);
 });
+
+test('A wheel gesture cancels pending slash navigation while the conversation loads @flow', async ({ page }) => {
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  await open(page, undefined, true, true, {
+    prepare(chat) {
+      const original = chat.handle;
+      chat.handle = ((q: Parameters<typeof original>[0]) =>
+        q.conversation ? gate.then(() => original(q)) : original(q)) as typeof original;
+    },
+  });
+  await expect(askCard(page).getByRole('radio', { name: /Griser/ })).toBeVisible();
+  await page.keyboard.press('/');
+  await page.getByRole('main').dispatchEvent('wheel', { deltaY: 200 });
+  release();
+  await expect(composer(page)).toBeVisible();
+  await expect(composer(page)).not.toBeFocused();
+});
+
+for (const [width, height] of [[900, 650], [1280, 800], [1440, 900], [1680, 910]]) {
+  test(`A focused decision outside the viewport preserves the discussion at ${width}px @flow`, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    await page.clock.install();
+    let gone = false;
+    await open(page, b => {
+      b.needsYou.questions.items = [b.needsYou.questions.items[gone ? 1 : 0]];
+    }, true, true, { eligible: false, prepare: chat => seedMessages(chat, 9) });
+    const card = askCard(page);
+    await card.getByRole('radio', { name: /Griser/ }).check();
+    await card.getByRole('button', { name: 'Ajouter une précision' }).click();
+    await card.getByRole('textbox').fill('Préserver les raccourcis');
+    await page.getByRole('main').evaluate(el => { el.scrollTop = el.scrollHeight - el.clientHeight - 155; });
+    await page.clock.runFor(200);
+    await expect(card).not.toBeInViewport();
+    await expect(card.getByRole('textbox')).toBeFocused();
+    const top = () => page.locator('[data-part=transcript]').evaluate(el => el.getBoundingClientRect().top);
+    const position = await top();
+    for (const removed of [true, false]) {
+      gone = removed;
+      await page.clock.fastForward(5100);
+      if (removed) await expect(card).toContainText('absente du dernier relevé');
+      else await expect(card.getByRole('textbox')).toHaveValue('Préserver les raccourcis');
+      await page.clock.runFor(250);
+      await expect(card.locator('h2')).toBeFocused();
+      expect(Math.abs((await top()) - position)).toBeLessThanOrEqual(1);
+    }
+  });
+}
+
+test('A disconnected poll keeps the last board without shifting the transcript twice @flow', async ({ page }) => {
+  await page.clock.install();
+  const rig = await open(page, undefined, true, true, { eligible: false, prepare: chat => seedMessages(chat, 9) });
+  const card = askCard(page);
+  await card.getByRole('radio', { name: /Griser/ }).check();
+  await card.getByRole('button', { name: 'Ajouter une précision' }).click();
+  await card.getByRole('textbox').fill('Préserver les raccourcis');
+  await page.getByRole('main').evaluate(el => { el.scrollTop = el.scrollHeight - el.clientHeight - 155; });
+  await page.clock.runFor(200);
+  const top = () => page.locator('[data-part=transcript]').evaluate(el => el.getBoundingClientRect().top);
+  const position = await top();
+  for (const offline of [true, false]) {
+    rig.state.offline = offline;
+    await page.clock.fastForward(offline ? 5100 : 10500);
+    await expect(page.locator('[data-part=status]').getByRole('status')).toHaveText(offline ? 'Connexion interrompue' : 'Connecté');
+    await page.clock.runFor(250);
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    await expect(card.getByRole('textbox')).toHaveValue('Préserver les raccourcis');
+    expect(Math.abs((await top()) - position)).toBeLessThanOrEqual(1);
+  }
+});
+
+for (const gap of [0, 155]) {
+  test(`A reply and a decision detail arriving in one frame respect a reading gap of ${gap}px @flow`, async ({ page }) => {
+    await page.clock.install();
+    const rig = await open(page, undefined, true, true, { prepare: chat => seedMessages(chat, 9) });
+    await expect(askCard(page).getByRole('radio').first()).toBeVisible();
+    const messages = page.locator('[data-part=message]');
+    await expect(messages).toHaveCount(9);
+    const main = page.getByRole('main');
+    await main.evaluate((el, gap) => { el.scrollTop = el.scrollHeight - el.clientHeight - gap; }, gap);
+    await page.clock.runFor(200);
+    const position = await messages.nth(7).evaluate(el => el.getBoundingClientRect().top);
+    // Expand the detail just before the new reply, before ResizeObserver can run.
+    await page.evaluate(() => {
+      const host = window as Window & typeof globalThis & {
+        __TAURI_INTERNALS__: { invoke(name: string, args: { request?: { conversation?: unknown } }): Promise<unknown> };
+      };
+      const bridge = host.__TAURI_INTERNALS__;
+      const invoke = bridge.invoke;
+      bridge.invoke = async (name, args) => {
+        const response = await invoke(name, args);
+        if (name === 'exchange' && args.request?.conversation) {
+          document.querySelector<HTMLElement>('[data-part=priority]')!.style.paddingBottom = '335px';
+        }
+        return response;
+      };
+    });
+    seedMessages(rig.chat, 10);
+    await page.clock.fastForward(5100);
+    await expect(messages).toHaveCount(10);
+    await expect(page.locator('[data-part=priority]')).toHaveCSS('padding-bottom', '335px');
+    await page.clock.runFor(200);
+    const drift = gap
+      ? await messages.nth(7).evaluate(el => el.getBoundingClientRect().top) - position
+      : await main.evaluate(el => el.scrollHeight - el.scrollTop - el.clientHeight);
+    expect(Math.abs(drift)).toBeLessThanOrEqual(1);
+  });
+}

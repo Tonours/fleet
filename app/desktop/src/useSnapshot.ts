@@ -96,8 +96,16 @@ export function useSnapshot() {
               ':scope > :not([data-part=workspace]), [data-part=workspace] > :not([hidden]) > [data-anchor]',
             ),
           );
-      const anchor =
-        main.scrollTop > 0
+      // A returning decision can shrink to a placeholder before its detail arrives.
+      // Capture the transcript before scrollTop is clamped. Only a new board
+      // resets Conversation's resize observer. On errors it still owns the shift.
+      const transcript = next && !unchanged && main.scrollTop > 0
+        ? main.querySelector('[data-part=workspace] > :not([hidden]) [data-part=transcript]')
+        : null;
+      const bounds = transcript?.getBoundingClientRect();
+      const anchor = bounds && bounds.top <= top && bounds.bottom > top
+        ? transcript
+        : main.scrollTop > 0
           ? candidates.find((el) => el.getBoundingClientRect().bottom > top)
           : undefined;
       const offset = anchor?.getBoundingClientRect().top;

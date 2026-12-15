@@ -226,13 +226,23 @@ test('Readable transcript and motion preferences on a wide window', { tag: '@com
 
 test('Linear previews use the matching workspace ticket and refuse ambiguous keys', { tag: '@flow' }, async ({page}) => {
   let ambiguous = false;
+  let unscoped = false;
   const url = 'https://linear.app/atelier/issue/NAV-17/export';
   const rig = await open(page, b => {
     b.needsYou.questions.items = [];
     b.desktop.missions[0].ticket = {identifier: 'NAV-17', title: 'Exporter une vue', url};
-    if (ambiguous) b.desktop.missions[1].ticket = {
-      identifier: 'NAV-17', title: 'Autre équipe', url: 'https://linear.app/ailleurs/issue/NAV-17',
-    };
+    if (ambiguous) {
+      b.desktop.missions[1].ticket = {
+        identifier: 'NAV-17', title: 'Autre équipe', url: 'https://linear.app/ailleurs/issue/NAV-17',
+      };
+    }
+    // A later URL without a workspace cannot resolve the conflict.
+    if (unscoped) {
+      b.desktop.missions.push({
+        ...b.desktop.missions[0], id: 'third', members: [],
+        ticket: {identifier: 'NAV-17', title: 'Sans espace', url: 'https://linear.app/issue/NAV-17'},
+      });
+    }
   }, true, true);
   await observeLinks(page);
   seedMessages(rig.chat, 1);
@@ -244,6 +254,9 @@ test('Linear previews use the matching workspace ticket and refuse ambiguous key
   await link.click();
   expect(await opened(page)).toEqual([url]);
   ambiguous = true;
+  await rig.refresh();
+  await expect(link).toHaveCount(0);
+  unscoped = true;
   await rig.refresh();
   await expect(link).toHaveCount(0);
 });

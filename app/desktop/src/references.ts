@@ -65,7 +65,7 @@ export function referenceIndex(board?: Reading) {
       ticketPrefixes.add(issue.id.split('-')[0]);
       const known = tickets.get(issue.id);
       // A team key can occur in two Linear workspaces.
-      tickets.set(issue.id, known !== undefined && known?.team !== issue.team
+      tickets.set(issue.id, known === null || (known !== undefined && known.team !== issue.team)
         ? null
         : { url: url.href, team: issue.team, title: ticket.title });
     }

@@ -60,3 +60,8 @@ export function evaluateComparison({
     added: plan.added,
   };
 }
+
+// An intentional layout change can produce complete evidence without earning a green check.
+export function comparisonExitCode(transition) {
+  return transition.reviewRequired ? 2 : 0;
+}

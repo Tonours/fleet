@@ -4,6 +4,7 @@ import { mkdir, mkdtemp, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
+import { comparisonExitCode } from './visual/pixels.mjs';
 import { loadPrototype, runComparison } from './visual/runner.mjs';
 
 const { values } = parseArgs({
@@ -74,3 +75,4 @@ if (manifest.issues.length) throw new AggregateError(manifest.issues, 'Visual co
 const { comparable, changed, reviewRequired } = manifest.transition;
 console.log(comparable.length + ' shared scenes compared, ' + changed.length + ' changed.');
 if (reviewRequired) console.log('Visual review required before accepting the new layout.');
+process.exitCode = comparisonExitCode(manifest.transition);

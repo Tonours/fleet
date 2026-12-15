@@ -31,7 +31,7 @@ export const MANIFESTS = Object.freeze({
     fontSelectors: ['[data-part=priority] h1', '[data-part=priority] p'],
     spaces: [
       { key: 'feed', label: 'Fil', main: 'Fleet · Fil', expectReturn: true, freezeScroll: true },
-      { key: 'conversation', label: 'Avec Fleet', main: 'Fleet · Avec Fleet', expectComposer: true },
+      { key: 'conversation-space', label: 'Avec Fleet', main: 'Fleet · Avec Fleet', expectComposer: true },
       { key: 'fleet', label: 'Flotte', main: 'Fleet · Flotte' },
       { key: 'personal', label: 'Mes PR', main: 'Fleet · Mes PR' },
       { key: 'reviews', label: 'Reviews', main: 'Fleet · Reviews' },
@@ -78,6 +78,10 @@ export const MANIFESTS = Object.freeze({
 });
 
 export const RETIRED_SCENES = Object.freeze({
+  'conversation-space': Object.freeze({
+    replacedBy: Object.freeze(['conversation', 'chief']),
+    reason: 'The former standalone conversation space included its own navigation and scroll state.',
+  }),
   feed: Object.freeze({
     replacedBy: Object.freeze(['chief', 'compare', 'conversation']),
     reason: 'Fil is retired in the three-space desktop; Fleet unifies decisions, return summary and conversation.',
@@ -109,8 +113,12 @@ export const RETIRED_SCENES = Object.freeze({
 });
 
 export const ADDED_SCENES = Object.freeze({
+  conversation: Object.freeze({
+    replaces: Object.freeze(['conversation-space', 'feed', 'advice', 'agent']),
+    reason: 'Conversation is a task inside Fleet with no pending decision.',
+  }),
   chief: Object.freeze({
-    replaces: Object.freeze(['feed', 'fleet', 'focus', 'dependency', 'work', 'advice']),
+    replaces: Object.freeze(['feed', 'conversation-space', 'fleet', 'focus', 'dependency', 'work', 'advice']),
     reason: 'Unified Fleet Chief of Staff home combining decisions, return summary and conversation.',
   }),
 });

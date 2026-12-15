@@ -11,7 +11,7 @@ import {
   planComparison,
   sceneRole,
 } from './manifests.mjs';
-import { evaluateComparison, pixels, requireMatch, requirePresent } from './pixels.mjs';
+import { comparisonExitCode, evaluateComparison, pixels, requireMatch, requirePresent } from './pixels.mjs';
 
 const image = { width: 2, height: 1, data: Uint8ClampedArray.of(0, 0, 0, 255, 255, 255, 255, 255) };
 
@@ -106,6 +106,7 @@ test('same-manifest comparison is strictly zero-diff and catches missing scenes 
     changeCounts: zeroCounts(scenes),
   });
   assert.equal(ok.reviewRequired, false);
+  assert.equal(comparisonExitCode(ok), 0);
   assert.deepEqual(ok.changed, []);
   assert.equal(ok.unchanged.length, scenes.size);
 
@@ -168,6 +169,7 @@ test('five-space to three-space transition records retired replacements and keep
   const headManifest = MANIFESTS['three-space'];
   const baseScenes = expectedManifestScenes(baseManifest, SIZES, THEMES);
   baseScenes.add('1280-light-feed-1');
+  baseScenes.add('1280-light-conversation-space-1');
   baseScenes.add('1280-light-fleet-1');
   const headScenes = expectedManifestScenes(headManifest, SIZES, THEMES);
   headScenes.add('1280-light-chief-1');
@@ -175,10 +177,12 @@ test('five-space to three-space transition records retired replacements and keep
   const plan = planComparison({ baseManifest, headManifest, baseScenes, headScenes });
   assert.equal(plan.kind, 'manifest-transition');
   assert.equal(plan.reviewRequired, true);
-  assert.equal(plan.comparable.length, 12 * SIZES.length * THEMES.length);
+  assert.equal(plan.comparable.length, 11 * SIZES.length * THEMES.length);
   assert.deepEqual(Object.keys(plan.retired).sort(), Object.keys(RETIRED_SCENES).sort());
   assert.deepEqual(Object.keys(plan.added).sort(), Object.keys(ADDED_SCENES).sort());
   assert.ok(plan.retired.feed.scenes.includes('1280-light-feed-1'));
+  assert.ok(plan.retired['conversation-space'].scenes.includes('1280-light-conversation-space-1'));
+  assert.ok(plan.added.conversation.scenes.includes('1280-light-conversation'));
   assert.ok(plan.added.chief.scenes.includes('1280-light-chief-1'));
 
   const intentionalDiffs = Object.fromEntries(plan.comparable.map((key) => [key, 42]));
@@ -189,6 +193,13 @@ test('five-space to three-space transition records retired replacements and keep
     changeCounts: intentionalDiffs,
   });
   assert.equal(result.reviewRequired, true);
+  assert.equal(comparisonExitCode(result), 2);
+  assert.equal(comparisonExitCode(evaluateComparison({
+    plan,
+    repeatCounts: zeroCounts(baseScenes),
+    headRepeatCounts: zeroCounts(headScenes),
+    changeCounts: zeroCounts(plan.comparable),
+  })), 2, 'new scenes still need review even if every shared pixel matches');
   assert.equal(result.changed.length, plan.comparable.length);
   assert.deepEqual(result.unchanged, []);
 

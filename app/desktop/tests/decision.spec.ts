@@ -539,6 +539,7 @@ test(
     await expect(c).toContainText('Demander la permission au responsable');
 
     // Stale revision on submit yields conflict, keeps focus inside card (not body) and blocks stale write.
+    const conflictRefresh = rig.holdRequest('decision');
     rig.chat.decisions.flags.change = 'replace';
     const sendBtn = c.getByRole('button', { name: 'Envoyer les 3 réponses' });
     await sendBtn.focus();
@@ -552,7 +553,14 @@ test(
 
     // Open successor, verify changes, complete and submit -> receipt gets focus, then Tab reaches `Décision suivante`.
     const openCurrent = c.getByRole('button', { name: 'Ouvrir la version actuelle' });
+    // The conflict is visible before the post-submit refresh completes.
+    // Focusing a disabled button leaves Enter on the conflict heading.
+    await expect.poll(conflictRefresh.waiting).toBe(true);
+    await expect(openCurrent).toBeDisabled();
+    conflictRefresh.release(rig.chat.handle({ decision: { epoch: rig.state.epoch, id: 'group' } }));
+    await expect(openCurrent).toBeEnabled();
     await openCurrent.focus();
+    await expect(openCurrent).toBeFocused();
     await page.keyboard.press('Enter');
     await c.getByRole('button', { name: 'Vérifier et continuer' }).click();
     await page.keyboard.press('1');

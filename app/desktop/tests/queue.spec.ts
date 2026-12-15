@@ -3,6 +3,8 @@ import { entries, type QueueItem } from './queue';
 import { faint, filled, journal, open, reviewChoices } from './rig';
 import type { Reading } from '../src/desktop';
 
+test.use({ timezoneId: 'Europe/Paris' });
+
 const now = Date.parse('2026-12-15T10:00:00Z');
 const secret = '/Users/owner/clients/secret-path';
 const opener = (page: Page) => page.getByRole('button', { name: 'Toutes les demandes' });

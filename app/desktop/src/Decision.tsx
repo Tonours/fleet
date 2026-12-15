@@ -118,7 +118,9 @@ function Question({
   );
   const writing = useRef(false);
   const kind = nature(q, answer);
-  const isCustomActive = !multiple && q.options.length > 0 && (customOpen || (answer.keys.length === 0 && !!answer.text));
+  // Dialogs expose free text immediately. Keep the same textarea through the first keystroke.
+  const isCustomActive =
+    !multiple && q.options.length > 0 && (customOpen || (answer.keys.length === 0 && (!desk || !!answer.text)));
   const showDetailField = q.options.length === 0 || (!desk && !isCustomActive) || noteOpen || (answer.keys.length > 0 && !!answer.text);
 
   useLayoutEffect(() => {

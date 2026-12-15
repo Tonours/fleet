@@ -730,6 +730,7 @@ export function Fleet({
             {m.members.map((member, i) => (
               <Agent
                 key={member.id}
+                thread={threads.get(member.id)}
                 board={board}
                 mission={m}
                 member={member}

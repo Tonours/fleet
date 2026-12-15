@@ -198,11 +198,13 @@ export function PersonalDetail({
   discuss,
   talkAbout,
   omitted,
+  outsideHour,
 }: {
   scope: Scope;
   pr: Personal;
   active: boolean;
   omitted: boolean;
+  outsideHour: boolean;
   inspect?: ReviewResult;
   discuss?: Discuss;
   talkAbout?: DiscussionAction;
@@ -254,7 +256,8 @@ export function PersonalDetail({
     trigger.current = null;
     const previous = focused.current;
     const disabled = previous?.matches(':disabled');
-    if (!active) return;
+    // When the PR leaves the list, the result dialog restores its matching request.
+    if (!active || (omitted && previous?.matches('[data-part=pr-result]'))) return;
     if (document.activeElement !== document.body && !(disabled && document.activeElement === previous)) return;
     // Chromium drops focus while the pressed button is disabled for a remote read.
     if (origin?.isConnected && !origin.matches(':disabled')) {
@@ -418,6 +421,7 @@ export function PersonalDetail({
             <Revision head={pr.head} peers={[page?.base, ...(scope.board.prs?.groups ?? []).flatMap(g => g.items.map(item => item.head))]} />
           </p>
         </div>
+        {outsideHour && <p role="status" className="text-sm/5">Hors du filtre « Dernière heure »</p>}
         {!valid && <p>Lecture détaillée indisponible sans révision complète.</p>}
         {busy && detail && (
           <p role="status" className="text-xs">
@@ -467,7 +471,7 @@ export function PersonalDetail({
           <>
             <div className="space-y-1">
               <p className="text-sm">
-                {general} {general > 1 ? 'commentaires généraux' : 'commentaire général'} · {threads.length} fils
+                {general} {general > 1 ? 'commentaires généraux' : 'commentaire général'} · {threads.length} {threads.length === 1 ? 'fil' : 'fils'}
                 {threads.length > 0 && (
                   <> · {open} ouvert{open > 1 && 's'} · {resolved} résolu{resolved > 1 && 's'}
                     {unknown > 0 && ` · ${unknown} de statut inconnu`}</>

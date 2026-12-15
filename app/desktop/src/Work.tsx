@@ -882,17 +882,15 @@ export function Personal({
   const rows = groups.flatMap((group) => group.items);
   const totalListed = (prs?.groups ?? []).reduce((n, g) => n + g.items.length, 0);
   const [last, remember] = useState<(typeof rows)[number]>();
-  const chosen = allRows.find((row) => identity(row) === picked);
+  const chosen = prs?.groups?.flatMap(group => group.items).find(row => identity(row) === picked);
   // An incomplete poll cannot establish that the selected PR has left the list.
   const missing =
     !prs ||
     (prs.read < prs.total &&
       !chosen &&
       last &&
-      identity(last) === picked &&
-      (!recent || isRecent(last, at)));
-  const removed = !missing && !chosen && last && identity(last) === picked &&
-    !prs?.groups?.some(group => group.items.some(row => identity(row) === picked));
+      identity(last) === picked);
+  const removed = !missing && !chosen && last && identity(last) === picked;
   const selected = missing ? last : removed ? undefined : chosen ?? rows[0] ?? allRows[0];
   const selection = selected && identity(selected);
   useLayoutEffect(() => {
@@ -1041,6 +1039,7 @@ export function Personal({
             key={identity(selected)}
             scope={scope}
             omitted={!!missing}
+            outsideHour={!missing && recent && !isRecent(selected, at)}
             pr={selected}
             active={active}
             inspect={missing ? undefined : inspect}

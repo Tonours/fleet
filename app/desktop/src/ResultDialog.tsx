@@ -212,6 +212,9 @@ export function ResultDialog({
     ...pending.map(entry => entry.head),
     ...(shown?.history ?? []).map(proof => proof.head),
   ];
+  // The PR list and the evidence are read independently. Neither timestamp orders two commits.
+  const differentHead = shown && local?.head && /^[0-9a-f]{40}$/i.test(local.head) &&
+    local.head.toLowerCase() !== shown.head.toLowerCase() ? local.head : undefined;
   const listedHead = useRef(local?.head);
   useLayoutEffect(() => {
     const head = local?.head;
@@ -689,6 +692,11 @@ export function ResultDialog({
         )
       }
     >
+      {differentHead && (
+        <StatusLabel as="p" data-part="revision-difference" tone="warning" className="mt-0 mb-2 text-sm/5">
+          Mes PR indique une autre révision · <span className="font-mono">{shortRevision(differentHead, heads)}</span>
+        </StatusLabel>
+      )}
       {shown && (
         <small className="mb-2 block text-sm">
           {visibility(shown.visibility)}

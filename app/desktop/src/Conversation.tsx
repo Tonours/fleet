@@ -486,6 +486,12 @@ function TurnSteps({ steps, active }: { steps: LiveStep[]; active: boolean }) {
 /** Fleet books an alert before sending it, so only `sent` is a delivery. */
 const unconfirmed = (w: Watch) => !!w.alert && w.alert !== 'sent';
 
+function deadlineState(watch: Watch, at: string, quiet: boolean) {
+  if (watch.deadline == null || watch.state !== 'active' || watch.alert === 'sent') return;
+  if (watch.checked > watch.deadline || Date.parse(at) > watch.deadline) return 'passed';
+  if (!quiet && !watch.alert) return 'inactive';
+}
+
 function WatchLine({
   item,
   at,
@@ -511,8 +517,7 @@ function WatchLine({
       : item.state === 'failed'
         ? 'Suivi à vérifier · Mission en échec'
         : undefined;
-  const passed =
-    item.deadline != null && (item.checked > item.deadline || Date.parse(at) > item.deadline);
+  const deadline = deadlineState(item, at, quiet);
   return (
     <article className="mb-4">
       <div className="flex flex-wrap items-baseline justify-between gap-x-5 gap-y-1">
@@ -554,25 +559,19 @@ function WatchLine({
       </p>
       {item.deadline != null && (
         <p>
-          Échéance <time>{dateLabel(item.deadline, at)}</time> · {item.source} · {item.action}
+          Échéance <time>{dateLabel(item.deadline, at)}</time> · {item.source}
+          {item.action && <> · Action prévue · {item.action}</>}
         </p>
       )}
-      {item.deadline != null &&
-        item.state === 'active' &&
-        item.alert !== 'sent' &&
-        (passed ? (
-          <p className="text-sm/5 text-foreground">Échéance dépassée</p>
-        ) : (
-          !quiet &&
-          !item.alert && (
-            <p className="text-sm/5 text-foreground">
-              Alerte inactive · Active le silence coordonné dans {setting}.
-            </p>
-          )
-        ))}
+      {deadline === 'passed' && <p className="text-sm/5 text-foreground">Échéance dépassée</p>}
+      {deadline === 'inactive' && (
+        <p className="text-sm/5 text-foreground">
+          Aucune alerte avant l’échéance. Elle nécessite le silence coordonné, réglable dans {setting}.
+        </p>
+      )}
       {unconfirmed(item) && (
         <StatusLabel as="p" tone="warning" className="text-sm/5">
-          Envoi de l’alerte à vérifier · Aucun renvoi automatique.
+          Fleet ignore si l’alerte est partie. Vérifie l’échéance ici. Aucun renvoi automatique.
         </StatusLabel>
       )}
       {item.alert === 'sent' && <p>Alerte transmise</p>}
@@ -637,11 +636,12 @@ function Tracking({
   const setting = global
     ? '« Alertes », en bas de ce volet'
     : '« Alertes », au bas de « Ce que je suis pour toi » dans la conversation générale';
-  // Each doubt keeps its own words: one never stands in for the other.
+  const deadlines = new Set(watches.map(w => deadlineState(w, at, page.quiet)));
   const doubts = [
     (watches.some((w) => w.state === 'missing' || w.state === 'failed') || reviews.some(doubtful)) &&
       'Suivi à vérifier',
     watches.some(unconfirmed) && 'Envoi d’alerte à vérifier',
+    deadlines.has('passed') && 'Échéance dépassée',
   ].filter((doubt) => doubt !== false);
   return (
     <Disclosure
@@ -660,6 +660,7 @@ function Tracking({
               · <StatusLabel tone="warning">{doubt}</StatusLabel>
             </Fragment>
           ))}
+          {deadlines.has('inactive') && <span className="text-muted-foreground"> · Échéance sans alerte</span>}
         </>
       }
     >
@@ -698,7 +699,8 @@ function Tracking({
             aria-label="Alertes"
             className="border-t border-border pt-3.5"
           >
-            <label className="block">
+            <h3 className="mb-2 text-sm/5 font-semibold">Alertes</h3>
+            <label className="block text-sm/5">
               <input
                 type="checkbox"
                 className="mr-1 accent-foreground"
@@ -1794,7 +1796,7 @@ export function Conversation({
                       ? 'Poser une question sur cet élément…'
                       : subject
                         ? 'Parler de cette mission…'
-                        : 'Parler au Chief of Staff…'
+                        : messageAvailable ? 'Parler au Chief of Staff…' : 'Préparer un brouillon…'
                   }
                   rows={1}
                   readOnly={busy || uncertain}

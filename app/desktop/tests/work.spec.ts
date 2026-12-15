@@ -465,3 +465,58 @@ test('I1 · matching local and reported opinions do not conflict just because th
   await expect(row).toContainText('GitHub · Avis rapporté · Modifications demandées', { timeout: 1500 });
   await expect(row).not.toContainText('Avis divergents');
 });
+
+for (const width of [900, 1280]) {
+  test(`I3 · verification and incomplete readings stay distinct at ${width}px`, { tag: '@flow' }, async ({ page }) => {
+    await page.setViewportSize({ width, height: 800 });
+    await open(page, b => {
+      b.needsYou.questions.items = [{ ...b.needsYou.questions.items[0], actionable: false }];
+      b.prs = null;
+      b.desktop.watchError = true;
+    }, true, true);
+    const verification = page.locator('[data-part=readonly-decision]').getByText('À vérifier');
+    await expect.soft(verification).toHaveAttribute('data-tone', 'warning', { timeout: 1000 });
+    await page.keyboard.press('2');
+    for (const text of [/^Demandes GitHub indisponibles/, /^Relevé incomplet · Historique/]) {
+      await expect(page.getByText(text)).toHaveCSS('font-size', '14px');
+    }
+  });
+}
+
+test('T1 · Reviews preserves the first detail across reordered readings and never substitutes a neighbour', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  const rows = [{ number: 2, at: older, delivery: 'done' }, { number: 1, at: recent, delivery: 'done' }];
+  const rig = await openReviews(page, rows, [], true);
+  const panel = reviews(page);
+  const info = panel.getByRole('complementary', { name: 'PR d’un collègue' });
+  await expect(info.getByRole('heading', { level: 2 })).toContainText('#1');
+  rows[0].delivery = 'unavailable';
+  await rig.refresh();
+  await expect(panel.locator('button[data-item]').first()).toContainText('#2');
+  await expect(info.getByRole('heading', { level: 2 })).toContainText('#1');
+  rows.pop();
+  await rig.refresh();
+  await expect(panel.getByRole('status')).toContainText('absente du dernier relevé');
+  await expect(info).toHaveCount(0);
+  await panel.locator('button[data-item]').first().click();
+  await expect(info.getByRole('heading', { level: 2 })).toContainText('#2');
+  rows.pop();
+  await rig.refresh();
+  await expect(panel.getByText(/absente du dernier relevé/)).toBeVisible();
+});
+
+test('T1 · compact Reviews gives the same Slack instruction without a resend', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 900, height: 650 });
+  await openReviews(page, [{ number: 1, delivery: 'unavailable' }], [], true);
+  await reviews(page).locator('summary').first().click();
+  await expect(reviews(page).getByText('Vérifier la présence du message dans Slack.')).toBeVisible();
+});
+
+test('T1 continuity · an unconfirmed Slack publication never reads as clear', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await openReviews(page, [{ number: 1, posted: false, approved: false, verdict: 'commented' }], [], true);
+  const panel = reviews(page);
+  await expect(panel).toContainText('Publication non confirmée');
+  await expect(panel).not.toContainText('Aucune alerte dans ce relevé');
+  await expect(panel).toContainText('Vérifier la présence du message dans Slack.');
+});

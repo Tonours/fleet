@@ -574,7 +574,7 @@ export function ReviewRequest({
     return (
       <div className={actions}>
         {reachable && button}
-        {offer === 'new' && !published && !pending && !known && <small>{status('evidence')}</small>}
+        {offer === 'new' && !published && !pending && !known && <small className="text-sm/5">Tu peux préparer la demande. Pour l’envoyer, publie d’abord les vérifications à jour dans la PR.</small>}
         {doubtful && (
           <>
             <StatusLabel tone="warning" role="status">

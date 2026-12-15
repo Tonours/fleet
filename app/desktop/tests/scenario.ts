@@ -256,7 +256,7 @@ export function scenario(now = Date.parse(fixture.at)) {
       number: 42 + i,
       title: ['Affiner les droits', 'Navigation mobile', 'Liste des tickets'][i],
       fact: 'Retour de review',
-      head: 'dddddd4',
+      head: '1eea25e893388db5b4cb999009c2860dbabca7f9',
       updatedAt: age === null ? null : date(age),
       forYou: true,
     }));

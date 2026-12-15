@@ -63,7 +63,7 @@ const fontSize = (el: Element) => parseFloat(getComputedStyle(el).fontSize);
 
 test('G9 · the closed summary tells an unconfirmed alert, and nothing more than the truth', { tag: '@component' }, async ({ page }) => {
   const { summary, watches, refresh, changes, panel } = await start(page);
-  await expect(summary).toHaveText('Ce que je suis pour toi');
+  await expect(summary).toHaveText('Ce que je suis pour toi · Échéance sans alerte');
 
   watches[0].alert = 'unknown';
   await refresh();
@@ -98,7 +98,7 @@ test('G9 · an uncertain alert never hides another risk', { tag: '@component' },
   await expect(summary).toHaveText(both);
   watches[0].alert = null;
   await refresh();
-  await expect(summary).toHaveText('Ce que je suis pour toi · Suivi à vérifier');
+  await expect(summary).toHaveText('Ce que je suis pour toi · Suivi à vérifier · Échéance sans alerte');
   await summary.click();
   await expect(panel.locator('[data-part=followup]')).toContainText('La lecture prévue est en retard.');
 });
@@ -120,17 +120,17 @@ test('G9 · the open line explains the uncertain alert and still tells a passed 
   await summary.click();
   const line = panel.getByRole('article');
   const doubt = line.locator('[data-tone=warning]');
-  await expect(doubt).toHaveText('Envoi de l’alerte à vérifier · Aucun renvoi automatique.');
+  await expect(doubt).toHaveText('Fleet ignore si l’alerte est partie. Vérifie l’échéance ici. Aucun renvoi automatique.');
   expect(await doubt.evaluate(fontSize)).toBeGreaterThanOrEqual(14);
   await expect(line).not.toContainText('Échéance dépassée');
-  await expect(line).not.toContainText('Alerte inactive');
+  await expect(line).not.toContainText('Aucune alerte avant l’échéance');
 
   watches[0].deadline = now - minute;
   await refresh();
   const passed = line.getByText('Échéance dépassée');
   await expect(passed).toBeVisible();
   expect(await passed.evaluate(fontSize)).toBeGreaterThanOrEqual(14);
-  await expect(doubt).toHaveText('Envoi de l’alerte à vérifier · Aucun renvoi automatique.');
+  await expect(doubt).toHaveText('Fleet ignore si l’alerte est partie. Vérifie l’échéance ici. Aucun renvoi automatique.');
 
   watches[0].alert = 'sent';
   await refresh();
@@ -149,7 +149,7 @@ for (const width of [1280, 360])
   test(`G9 · a risk that arrives moves neither the reader, the focus nor the draft, ${width} px`, { tag: '@flow' }, async ({ page }) => {
     await page.clock.install({ time: now });
     await page.setViewportSize({ width, height: 640 });
-    const { summary, watches, refresh, chat, panel } = await start(page);
+    const { summary, watches, refresh, chat, panel } = await start(page, [{ deadline: null }]);
     seedMessages(chat, 20);
     await refresh();
     const read = page.locator('[data-part=message]').nth(8);
@@ -161,7 +161,7 @@ for (const width of [1280, 360])
     const height = (await summary.boundingBox())!.height;
 
     // The regular poll brings it: a click on « Actualiser » would move the focus by itself.
-    Object.assign(watches[0], { state: 'missing', alert: 'unknown' });
+    Object.assign(watches[0], { state: 'missing', alert: 'unknown', deadline: watch.deadline });
     await page.clock.fastForward(5000);
     await expect(summary).toContainText('Suivi à vérifier · Envoi d’alerte à vérifier');
     // Narrow, the summary takes a second line: the case that could push the text away.
@@ -174,7 +174,7 @@ for (const width of [1280, 360])
     await expect(page.getByRole('dialog')).toHaveCount(0);
 
     // An answer that arrives with the next change of the summary is not counted twice.
-    Object.assign(watches[0], { state: 'active', alert: null });
+    Object.assign(watches[0], { state: 'active', alert: null, deadline: null });
     seedMessages(chat, 21);
     await page.clock.fastForward(5000);
     await expect(summary).toHaveText('Ce que je suis pour toi');
@@ -194,7 +194,7 @@ test('G9 · the doubt survives a lost connection and a reload', { tag: '@flow' }
   await refresh();
   await expect(line).toContainText('Connexion interrompue · Suivi actif au dernier état reçu.');
   await expect(line).not.toContainText('Je vérifie');
-  await expect(line).toContainText('Envoi de l’alerte à vérifier');
+  await expect(line).toContainText('Fleet ignore si l’alerte est partie');
   await expect(summary).toContainText('Envoi d’alerte à vérifier');
   await expect(line.getByRole('button', { name: 'Arrêter le suivi' })).toBeDisabled();
   await expect(panel.getByRole('checkbox')).toBeDisabled();
@@ -220,7 +220,7 @@ test('G9 · the alert setting is one key away from a long list, and opening it c
   await page.keyboard.press('Enter');
   await expect(panel.getByRole('article')).toHaveCount(30);
   await expect(panel.getByRole('article').first()).toContainText(
-    'Alerte inactive · Active le silence coordonné dans « Alertes », en bas de ce volet.',
+    'Aucune alerte avant l’échéance. Elle nécessite le silence coordonné, réglable dans « Alertes », en bas de ce volet.',
   );
   await expect(page.getByText('Avec Fleet')).toHaveCount(0);
 
@@ -244,7 +244,7 @@ test('G9 · the alert setting is one key away from a long list, and opening it c
   await page.keyboard.press('Space');
   await expect(box).toBeChecked();
   expect(changes()).toEqual([{ kind: 'policy', quiet: true }]);
-  await expect(panel.getByText('Alerte inactive')).toHaveCount(0);
+  await expect(panel.getByText('Aucune alerte avant l’échéance')).toHaveCount(0);
 
   // Escape folds the list and gives the place back.
   await section.focus();
@@ -408,5 +408,28 @@ test('G9 · review intervention remains visible when collapsed and never points 
   chat.proofs.follow('working');
   await refresh();
   await expect(summary).toHaveText('Ce que je suis pour toi');
+  expect(changes()).toEqual([]);
+});
+
+test('I3 · only a pending deadline without an alert gets a neutral reminder', { tag: '@flow' }, async ({ page }) => {
+  const { summary, panel, watches, refresh, changes } = await start(page);
+  await expect(summary).toHaveText('Ce que je suis pour toi · Échéance sans alerte');
+  await expect(summary.locator('[data-tone=warning], [data-tone=attention]')).toHaveCount(0);
+  await summary.click();
+  await expect(panel.getByRole('heading', { name: 'Alertes' })).toBeVisible();
+  await expect(panel.getByText(/Aucune alerte avant l’échéance/)).toBeVisible();
+  await summary.click();
+  watches[0].state = 'complete';
+  await refresh();
+  await expect(summary).toHaveText('Ce que je suis pour toi');
+  Object.assign(watches[0], { state: 'active', deadline: now - minute });
+  await refresh();
+  await expect(summary).toHaveText('Ce que je suis pour toi · Échéance dépassée');
+  watches[0].alert = 'unknown';
+  await refresh();
+  await expect(summary).toContainText('Envoi d’alerte à vérifier');
+  await expect(summary).not.toContainText('sans alerte');
+  await summary.click();
+  await expect(panel.getByText(/Vérifie l’échéance ici/)).toBeVisible();
   expect(changes()).toEqual([]);
 });

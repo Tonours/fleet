@@ -1628,3 +1628,38 @@ for (const colorScheme of ['light', 'dark'] as const) {
     },
   );
 }
+
+for (const removed of [false, true]) {
+  test(`T1 continuity · ${removed ? 'a missing decision keeps the typed answer' : 'reading a decision survives an urgent arrival'}`, { tag: '@flow' }, async ({ page }) => {
+    let changed = false;
+    const rig = await open(page, b => {
+      const [a, bNext] = b.needsYou.questions.items;
+      b.needsYou.questions.items = changed
+        ? [{ ...bNext, priority: 0, createdAt: '2020-01-01T00:00:00Z' }, ...(removed ? [] : [a])]
+        : [a];
+    }, true, true);
+    const card = askCard(page);
+    const option = card.getByRole('radio', { name: /Griser/ });
+    await expect(option).toBeVisible();
+    if (removed) {
+      await option.check();
+      await card.getByRole('button', { name: 'Ajouter une précision' }).click();
+      await card.getByRole('textbox').fill('Ne pas supprimer le raccourci');
+    }
+    changed = true;
+    await rig.refresh();
+    if (removed) {
+      await expect(card).toContainText('absente du dernier relevé');
+      await expect(card).toContainText('Ne pas supprimer le raccourci');
+      await expect(card.getByRole('button', { name: /Envoyer|Continuer/ })).toHaveCount(0);
+      await card.getByRole('button', { name: 'Décision suivante' }).click();
+      await expect(page.locator('[data-target="question:q1"]')).toBeVisible();
+      expect(await page.evaluate(() => JSON.stringify(localStorage))).toContain('Ne pas supprimer le raccourci');
+    } else {
+      await expect(option).toBeVisible();
+      await expect(option).not.toBeChecked();
+      await expect(page.getByRole('combobox', { name: /2 décisions en attente/ })).toBeVisible();
+    }
+    expect(rig.chat.decisions.calls).toEqual([]);
+  });
+}

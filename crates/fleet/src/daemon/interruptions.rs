@@ -194,8 +194,9 @@ pub fn select(storage: &Storage, now: i64) -> Result<Selection, StorageError> {
     let since = iso_string(now - WINDOW_MS);
     let quiet = storage.desktop_quiet()?;
     let mut questions = storage.escalated_questions()?;
+    let paused = storage.paused()?;
     for waiting in storage.waiting_questions(&since, &iso_string(now - WAIT_MS))? {
-        if !storage.question_retrying_in_decider(&waiting.id, waiting.opened)? {
+        if paused || !storage.question_retrying_in_decider(&waiting.id, waiting.opened)? {
             questions.push(waiting);
         }
     }

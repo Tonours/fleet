@@ -188,9 +188,12 @@ function assess(group: ReviewGroup) {
   const observationFailed = group.observations.some((w) => w.state === 'failed');
   const failed = observationFailed || current.some((r) => r.failed);
   const uncertain = current.some((r) => r.uncertain);
+  const unconfirmed = current.some(run => !run.native && run.delivery !== null && !run.posted &&
+    !!(run.verdict || run.approved) && !run.verifying);
   const causes = [
     failed && reviewFailure,
     uncertain && unavailable,
+    !uncertain && unconfirmed && 'Publication non confirmée',
     candidates.size > 1 && unknownOrder,
   ].filter((cause) => cause !== false);
   // The recorded time may denote a request, not the verdict. Never use it to pick a winning opinion.
@@ -247,6 +250,14 @@ function Summary({ item }: { item: ReturnType<typeof assess> }) {
       {!current.length && !observationFailed && candidates.length <= 1 && headline}
     </span>
   );
+}
+
+function intervention(causes: string[]) {
+  return causes.map((cause) => {
+    if (cause === unavailable || cause === 'Publication non confirmée') return 'Vérifier la présence du message dans Slack.';
+    if (cause === unknownOrder) return 'Confirmer la révision actuelle sur GitHub.';
+    return 'Examiner l’échec de la relecture.';
+  }).join(' ');
 }
 
 function Review({
@@ -316,6 +327,7 @@ function Review({
             ))}
         </Disclosure>
       )}
+      {item.causes.length > 0 && <p className="text-sm/5">{intervention(item.causes)}</p>}
       {talkAbout && (
         <div className="mt-2">
           <Button
@@ -343,14 +355,14 @@ export function Reviews({
   retry,
   active,
   loaded,
-  resetFilter = 0,
+  jump,
   talkAbout,
 }: Scope & {
   retry: () => void;
   active: boolean;
   /** What this space currently lists, for the palette. */
   loaded: RefObject<Loaded[]>;
-  resetFilter?: number;
+  jump?: { target?: string };
   talkAbout?: DiscussionAction;
 }) {
   const desktop = useDesktop();
@@ -361,9 +373,10 @@ export function Reviews({
   const [query, setQuery] = useState('');
   const [onlyCheck, setOnlyCheck] = useState(false);
   const [selectedPull, setSelectedPull] = useState('');
-  const [lastReset, setLastReset] = useState(resetFilter);
-  if (lastReset !== resetFilter) {
-    setLastReset(resetFilter);
+  const [lastJump, setLastJump] = useState<typeof jump>();
+  if (lastJump !== jump) {
+    setLastJump(jump);
+    if (jump?.target?.startsWith('reviews:')) setSelectedPull(jump.target);
     setQuery('');
     setOnlyCheck(false);
   }
@@ -462,13 +475,35 @@ export function Reviews({
       void load(rotation.current++ % pages.length);
     }
   }, [d.history, active, poll]);
-  // Desktop 3-pane workspace matching Fleet-Desktop.html (`proto-4-reviews.png`).
+  // Pin even the initial detail. Only a deliberate change of filter or destination
+  // can choose another row when a reading changes the order or drops the selection.
+  const ordered = sections.flatMap(([, list]) => list);
+  const selected = selectedPull
+    ? ordered.find(item => pullKey('reviews', item.group) === selectedPull)
+    : ordered[0];
+  const group = selected?.group;
+  useLayoutEffect(() => {
+    if (active && desktop && d.dialogue && group && !selectedPull) {
+      setSelectedPull(pullKey('reviews', group));
+    }
+  }, [active, desktop, d.dialogue, group, selectedPull]);
+  const missing = selectedPull && !selected && (
+    <p role="status" className="px-5 py-4 text-sm/5">
+      {items.some(item => pullKey('reviews', item.group) === selectedPull)
+        ? 'Cette review ne correspond plus au filtre.'
+        : 'Review absente du dernier relevé.'}
+    </p>
+  );
+  function search(text: string) {
+    setQuery(text);
+    setSelectedPull('');
+  }
+  function filter(check: boolean) {
+    setOnlyCheck(check);
+    setSelectedPull('');
+  }
   if (desktop && d.dialogue && items.length > 0) {
-    const ordered = sections.flatMap(([, list]) => list);
-    const selected =
-      ordered.find((item) => item.group.pull.toLowerCase() === selectedPull) ?? ordered[0] ?? items[0];
-    const group = selected.group;
-    const latestSha = selected.candidates.length === 1 ? selected.candidates[0] : undefined;
+    const latestSha = selected?.candidates.length === 1 ? selected.candidates[0] : undefined;
     const shortSha = latestSha ? latestSha.slice(0, 9) : undefined;
     return (
       <div
@@ -488,12 +523,12 @@ export function Reviews({
             </span>
           </div>
           {!requests && (
-            <StatusLabel as="p" tone="warning" className="mx-1 mb-2 text-xs">
+            <StatusLabel as="p" tone="warning" className="mx-1 mb-2 text-sm/5">
               Demandes GitHub indisponibles · {githubDate(board)}
             </StatusLabel>
           )}
           {gaps.length > 0 && (
-            <p data-part="gaps" className="mx-1 mb-2 text-xs">
+            <p data-part="gaps" className="mx-1 mb-2 text-sm/5">
               Relevé incomplet · {gaps.join(' · ')}
             </p>
           )}
@@ -510,7 +545,7 @@ export function Reviews({
                   placeholder="Filtrer les reviews…"
                   className="bg-background pl-8"
                   value={query}
-                  onChange={(e) => setQuery(e.target.value)}
+                  onChange={(e) => search(e.target.value)}
                 />
               </div>
               {(attentionCount > 0 || onlyCheck) && (
@@ -519,7 +554,7 @@ export function Reviews({
                     variant="ghost"
                     aria-pressed={!onlyCheck}
                     className="h-7 px-2 text-xs aria-pressed:bg-surface-strong aria-pressed:font-semibold aria-pressed:text-foreground"
-                    onClick={() => setOnlyCheck(false)}
+                    onClick={() => filter(false)}
                   >
                     Toutes ({items.length})
                   </Button>
@@ -527,7 +562,7 @@ export function Reviews({
                     variant="ghost"
                     aria-pressed={onlyCheck}
                     className="h-7 px-2 text-xs aria-pressed:bg-surface-strong aria-pressed:font-semibold aria-pressed:text-foreground"
-                    onClick={() => setOnlyCheck(true)}
+                    onClick={() => filter(true)}
                   >
                     À vérifier ({attentionCount})
                   </Button>
@@ -547,8 +582,8 @@ export function Reviews({
                       </span>
                     </h2>
                     {rows.map((item) => {
-                      const key = item.group.pull.toLowerCase();
-                      const activeRow = selected.group.pull.toLowerCase() === key;
+                      const key = pullKey('reviews', item.group);
+                      const activeRow = selected === item;
                       return (
                         <Button
                           key={key}
@@ -601,128 +636,123 @@ export function Reviews({
             )}
           </div>
         </aside>
-        <section
-          hidden={!ordered.length}
-          aria-label="Détail de la review"
-          className="min-w-0 px-[clamp(1.5rem,3vw,4rem)] pb-10 min-h-[calc(100dvh-6.625rem)]"
-        >
-          <div className="mx-auto max-w-[54rem]">
-            <div className="flex h-14 items-center justify-between gap-3 text-xs text-muted-foreground">
-              <span className="flex min-w-0 items-center gap-1.5">
-                <span className="truncate">{group.repo}</span>
-                <ChevronRight aria-hidden className="size-3.5 shrink-0" />
-                <span className="font-medium text-foreground"><PullLink repo={group.repo} number={group.number} /></span>
-              </span>
-              <time className="shrink-0">Relevé à {dateLabel(board.at, board.at)}</time>
-            </div>
-            <div className="pt-3 pb-6">
-              <h2 className="m-0 text-[clamp(1.625rem,2.1vw,2.35rem)] leading-[1.18] font-semibold tracking-[-0.035em] text-foreground">
-                {selected.headline}.
-              </h2>
-              {group.requested?.author && (
-                <p className="mt-2.5 mb-0 max-w-[65ch] text-[0.9375rem]/6 text-muted-foreground">
-                  Auteur de la PR · {group.requested.author}
-                </p>
-              )}
-            </div>
-            <div className="border-t border-border pt-6">
-              <h3 className="m-0 mb-5 text-sm font-semibold text-foreground">Suivi automatique</h3>
-              <div className="space-y-5">
-                {group.observations.map((w, i) => {
-                  const bad = w.state === 'failed';
-                  const ok = w.state === 'done' || w.state === 'reviewed';
-                  return (
-                    <div key={'obs:' + i} className="flex items-start gap-3.5">
-                      <ReviewStepIcon status={bad ? 'bad' : ok ? 'ok' : 'wait'} />
-                      <div className="min-w-0 flex-1">
-                        <div className="flex items-baseline justify-between gap-3">
-                          <strong className={bad ? 'text-sm text-destructive' : 'text-sm text-foreground'}>
-                            Observation · {label(w.state)}
-                          </strong>
-                          {w.seenAt && <time className="text-xs">{dateLabel(w.seenAt, board.at)}</time>}
-                        </div>
-                        <p className="mt-0.5 mb-0 font-mono text-xs text-muted-foreground">
-                          {w.sha || 'Révision inconnue'}
-                        </p>
-                      </div>
-                    </div>
-                  );
-                })}
-                {selected.current.map((run) => (
-                  <Outcome key={run.id} run={run} />
-                ))}
-                {!group.observations.length && !selected.current.length && (
-                  <p className="text-sm text-muted-foreground">Aucun passage enregistré pour cette révision.</p>
+        {missing}
+        {selected && group && <Fragment key={pullKey('reviews', group)}>
+          <section
+            aria-label="Détail de la review"
+            className="min-w-0 px-[clamp(1.5rem,3vw,4rem)] pb-10 min-h-[calc(100dvh-6.625rem)]"
+          >
+            <div className="mx-auto max-w-[54rem]">
+              <div className="flex h-14 items-center justify-between gap-3 text-xs text-muted-foreground">
+                <span className="flex min-w-0 items-center gap-1.5">
+                  <span className="truncate">{group.repo}</span>
+                  <ChevronRight aria-hidden className="size-3.5 shrink-0" />
+                  <span className="font-medium text-foreground"><PullLink repo={group.repo} number={group.number} /></span>
+                </span>
+                <time className="shrink-0">Relevé à {dateLabel(board.at, board.at)}</time>
+              </div>
+              <div className="pt-3 pb-6">
+                <h2 className="m-0 text-[clamp(1.625rem,2.1vw,2.35rem)] leading-[1.18] font-semibold tracking-[-0.035em] text-foreground">
+                  {selected.headline}.
+                </h2>
+                {group.requested?.author && (
+                  <p className="mt-2.5 mb-0 max-w-[65ch] text-[0.9375rem]/6 text-muted-foreground">
+                    Auteur de la PR · {group.requested.author}
+                  </p>
                 )}
               </div>
-              {group.runs.length > selected.current.length && (
-                <Disclosure className="mt-6 border-t border-b-0 pt-3" item summary="Essais précédents">
-                  {group.runs
-                    .filter((r) => !selected.candidates.includes(r.head))
-                    .map((run) => (
-                      <Outcome key={run.id} run={run} latest={selected.latest?.head ?? undefined} />
-                    ))}
-                </Disclosure>
-              )}
+              <div className="border-t border-border pt-6">
+                <h3 className="m-0 mb-5 text-sm font-semibold text-foreground">Suivi automatique</h3>
+                <div className="space-y-5">
+                  {group.observations.map((w, i) => {
+                    const bad = w.state === 'failed';
+                    const ok = w.state === 'done' || w.state === 'reviewed';
+                    return (
+                      <div key={'obs:' + i} className="flex items-start gap-3.5">
+                        <ReviewStepIcon status={bad ? 'bad' : ok ? 'ok' : 'wait'} />
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-baseline justify-between gap-3">
+                            <strong className={bad ? 'text-sm text-destructive' : 'text-sm text-foreground'}>
+                              Observation · {label(w.state)}
+                            </strong>
+                            {w.seenAt && <time className="text-xs">{dateLabel(w.seenAt, board.at)}</time>}
+                          </div>
+                          <p className="mt-0.5 mb-0 font-mono text-xs text-muted-foreground">
+                            {w.sha || 'Révision inconnue'}
+                          </p>
+                        </div>
+                      </div>
+                    );
+                  })}
+                  {selected.current.map((run) => (
+                    <Outcome key={run.id} run={run} />
+                  ))}
+                  {!group.observations.length && !selected.current.length && (
+                    <p className="text-sm text-muted-foreground">Aucun passage enregistré pour cette révision.</p>
+                  )}
+                </div>
+                {group.runs.length > selected.current.length && (
+                  <Disclosure className="mt-6 border-t border-b-0 pt-3" item summary="Essais précédents">
+                    {group.runs
+                      .filter((r) => !selected.candidates.includes(r.head))
+                      .map((run) => (
+                        <Outcome key={run.id} run={run} latest={selected.latest?.head ?? undefined} />
+                      ))}
+                  </Disclosure>
+                )}
+              </div>
             </div>
-          </div>
-        </section>
-        <aside
-          hidden={!ordered.length}
-          aria-label="PR d’un collègue"
-          className="sticky top-0 h-[calc(100dvh-6.625rem)] overflow-y-auto overscroll-contain bg-surface-subtle px-[clamp(1.25rem,1.8vw,2.25rem)] pb-8"
-        >
-          <div className="flex h-14 items-center gap-2 text-xs text-muted-foreground">
-            <GitPullRequest aria-hidden className="size-4" />
-            <span>PR d’un collègue</span>
-          </div>
-          <h2 className="m-0 mt-2 text-lg font-semibold tracking-tight text-foreground">{group.pull}</h2>
-          {group.requested?.title && (
-            <div className="mt-1 text-sm text-muted-foreground">
-              <PullTitle text={group.requested.title} />
+          </section>
+          <aside
+            aria-label="PR d’un collègue"
+            className="sticky top-0 h-[calc(100dvh-6.625rem)] overflow-y-auto overscroll-contain bg-surface-subtle px-[clamp(1.25rem,1.8vw,2.25rem)] pb-8"
+          >
+            <div className="flex h-14 items-center gap-2 text-xs text-muted-foreground">
+              <GitPullRequest aria-hidden className="size-4" />
+              <span>PR d’un collègue</span>
             </div>
-          )}
-          {group.requested?.author && (
+            <h2 className="m-0 mt-2 text-lg font-semibold tracking-tight text-foreground">{group.pull}</h2>
+            {group.requested?.title && (
+              <div className="mt-1 text-sm text-muted-foreground">
+                <PullTitle text={group.requested.title} />
+              </div>
+            )}
+            {group.requested?.author && (
+              <div className="mt-5 pt-1">
+                <h3 className="text-sm font-semibold text-foreground">Auteur</h3>
+                <p className="mt-1 text-sm text-muted-foreground">{group.requested.author}</p>
+              </div>
+            )}
             <div className="mt-5 pt-1">
-              <h3 className="text-sm font-semibold text-foreground">Auteur</h3>
-              <p className="mt-1 text-sm text-muted-foreground">{group.requested.author}</p>
+              <h3 className="text-sm font-semibold text-foreground">Révision observée</h3>
+              <p className="mt-1 font-mono text-xs text-muted-foreground">{shortSha ?? (selected.candidates.length ? unknownOrder : 'Inconnue')}</p>
             </div>
-          )}
-          <div className="mt-5 pt-1">
-            <h3 className="text-sm font-semibold text-foreground">Révision observée</h3>
-            <p className="mt-1 font-mono text-xs text-muted-foreground">{shortSha ?? (selected.candidates.length ? unknownOrder : 'Inconnue')}</p>
-          </div>
-          <div className="mt-5 pt-1">
-            <h3 className="text-sm font-semibold text-foreground">Intervention</h3>
-            <p className="mt-1 text-sm text-muted-foreground">
-              {selected.causes.length > 0
-                ? selected.causes.map((cause) => {
-                    if (cause === unavailable) return 'Vérifier la présence du message dans Slack.';
-                    if (cause === unknownOrder) return 'Confirmer la révision actuelle sur GitHub.';
-                    return 'Examiner l’échec de la relecture.';
-                  }).join(' ')
-                : 'Aucune alerte dans ce relevé.'}
-            </p>
-          </div>
-          {talkAbout && (
             <div className="mt-5 pt-1">
-              <h3 className="text-sm font-semibold text-foreground">Chief of Staff</h3>
-              <Button
-                variant="soft"
-                className="mt-2.5"
-                onClick={() =>
-                  talkAbout.open({
-                    label: `Review ${group.pull}`,
-                    canonical: `review:${group.repo}#${group.number}`,
-                  })
-                }
-              >
-                {talkAbout.label}
-                <ArrowUpRight aria-hidden className="size-3.5" />
-              </Button>
+              <h3 className="text-sm font-semibold text-foreground">Intervention</h3>
+              <p className="mt-1 text-sm text-muted-foreground">
+                {intervention(selected.causes) || 'Aucune alerte dans ce relevé.'}
+              </p>
             </div>
-          )}
-        </aside>
+            {talkAbout && (
+              <div className="mt-5 pt-1">
+                <h3 className="text-sm font-semibold text-foreground">Chief of Staff</h3>
+                <Button
+                  variant="soft"
+                  className="mt-2.5"
+                  onClick={() =>
+                    talkAbout.open({
+                      label: `Review ${group.pull}`,
+                      canonical: `review:${group.repo}#${group.number}`,
+                    })
+                  }
+                >
+                  {talkAbout.label}
+                  <ArrowUpRight aria-hidden className="size-3.5" />
+                </Button>
+              </div>
+            )}
+          </aside>
+        </Fragment>}
       </div>
     );
   }
@@ -731,6 +761,7 @@ export function Reviews({
     <>
       <h1 data-anchor data-reviews-wide="">Reviews</h1>
       <p data-anchor>PR de tes collègues</p>
+      {desktop && missing}
       {requests ? (
         <p data-anchor>
           {requests.length >= 50
@@ -740,12 +771,12 @@ export function Reviews({
               ' parmi les 50 plus anciennes'}
         </p>
       ) : (
-        <StatusLabel as="p" tone="warning" data-anchor>
+        <StatusLabel as="p" tone="warning" data-anchor className="text-sm/5">
           Demandes GitHub indisponibles · {githubDate(board)}
         </StatusLabel>
       )}
       {gaps.length > 0 && (
-        <p data-anchor data-part="gaps">
+        <p data-anchor data-part="gaps" className="text-sm/5">
           Relevé incomplet · {gaps.join(' · ')}
         </p>
       )}
@@ -762,7 +793,7 @@ export function Reviews({
               placeholder="Filtrer les reviews…"
               className="pl-8"
               value={query}
-              onChange={(e) => setQuery(e.target.value)}
+              onChange={(e) => search(e.target.value)}
             />
           </div>
           {(attentionCount > 0 || onlyCheck) && (
@@ -771,7 +802,7 @@ export function Reviews({
                 variant="ghost"
                 aria-pressed={!onlyCheck}
                 className={!onlyCheck ? 'bg-surface-strong text-foreground' : undefined}
-                onClick={() => setOnlyCheck(false)}
+                onClick={() => filter(false)}
               >
                 Toutes ({items.length})
               </Button>
@@ -779,7 +810,7 @@ export function Reviews({
                 variant="ghost"
                 aria-pressed={onlyCheck}
                 className={onlyCheck ? 'bg-surface-strong text-foreground' : undefined}
-                onClick={() => setOnlyCheck(true)}
+                onClick={() => filter(true)}
               >
                 À vérifier ({attentionCount})
               </Button>

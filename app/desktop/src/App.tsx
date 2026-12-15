@@ -2,7 +2,7 @@ import { ReferenceScope } from './WebLink';
 import { PollClock, usePoll } from './pollClock';
 import type { Reading } from './desktop';
 import { RefreshCw } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { StatusLabel } from '#components/status-label';
 import { Button } from '#components/ui/button';
 import { Dialog } from '#components/ui/dialog';
@@ -259,12 +259,16 @@ export default function App() {
   const { clock, board, target, setTarget, loading, error, retry, feed, context, generation, stop, denyPrivate } =
     useSnapshot();
   const [space, announce] = useState<string>();
-  const [hasLocalDraft, setHasLocalDraft] = useState(false);
+  const workspaceKey = JSON.stringify([target, board?.desktop?.feed.cursor.epoch, generation]);
+  const [draftOwner, setDraftOwner] = useState<string>();
+  const hasLocalDraft = draftOwner === workspaceKey;
+  const reportDraft = useCallback((present: boolean) => {
+    setDraftOwner(present ? workspaceKey : undefined);
+  }, [workspaceKey]);
   const [diagnosticsOpen, setDiagnosticsOpen] = useState(false);
   // Rebuilding the feed for a cursor reset must not throw away quota drafts.
   const drafts = useMemo(() => new Map<string, Draft>(), [target, board?.desktop?.feed.cursor.epoch]);
   useEffect(() => {
-    setHasLocalDraft(false);
     setDiagnosticsOpen(false);
   }, [target, board?.desktop?.feed.cursor.epoch]);
   // The snapshot can drop an answered question before its receipt has been checked.
@@ -395,13 +399,13 @@ export default function App() {
           <ReferenceScope board={board as Reading}>
             <Workspace
               drafts={drafts}
-              key={target + board.desktop.feed.cursor.epoch + generation}
+              key={workspaceKey}
               board={board as Reading}
               target={target}
               disabled={!!error}
               main={feed}
               announce={announce}
-              onDraftStateChange={setHasLocalDraft}
+              onDraftStateChange={reportDraft}
               context={context}
               stop={stop}
               denyPrivate={denyPrivate}

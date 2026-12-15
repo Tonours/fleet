@@ -18,6 +18,7 @@ import {
   useEffect,
   useEffectEvent,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type RefObject,
@@ -29,18 +30,18 @@ import { StatusLabel } from '#components/status-label';
 import { VerificationsSection } from '#components/verifications';
 import { Button } from '#components/ui/button';
 import { Kbd } from '#components/ui/kbd';
-import { dateLabel, present, queueCueSummary, questionKey, type Question, type QuestionEntry } from './board';
+import { dateLabel, present, queueCueSummary, questionKey, type QuestionEntry } from './board';
 import { type Cursor, type Scope, type Space, keyOf, pullKey, shortcuts, spaces } from './desktop';
 import { isDesktopMessageAvailable } from './dialogueState';
 import { Decision } from './Decision';
 import { Help } from './Help';
-import { type Detail, type Draft, hasDecisionDraft, peek, pendingId } from './decisions';
+import { type Detail, type Draft, display, hasDecisionDraft, peek, pendingId } from './decisions';
 import { behindModal, focusTitle, ReturnFocus } from './modal';
 import { Palette, type Goal, type Loaded } from './Palette';
 import { Access } from './Access';
 import { AgentDetailDialog, AgentsDialog } from './AgentDetail';
 import { AgentOverview } from './AgentOverview';
-import { revalidateAgentRef, threadOnlyBlock, type AgentExactRef, type ObservedAgent } from './agents';
+import { blockedThreadLabel, needsActivityCheck, observedAgents, revalidateAgentRef, type AgentExactRef, type ObservedAgent } from './agents';
 import { Blockages } from './Blockages';
 import { Queue } from './Queue';
 import { ResultDialog } from './ResultDialog';
@@ -64,7 +65,7 @@ type Private = 'access' | 'blockages';
 type DialogState =
   | 'help'
   | 'search'
-  | { kind: 'agents'; filter?: string; blockedThreads?: boolean }
+  | { kind: 'agents'; filter?: string; activityFilter?: 'blocked' | 'check' }
   | 'queue'
   | Private
   | `${Private}FromQueue`
@@ -166,10 +167,6 @@ function resolveBookmarkAnchor(main: HTMLElement, bookmark: ReadingBookmark): HT
     if (blocks[bookmark.blockIndex]) return blocks[bookmark.blockIndex];
   }
   return turn;
-}
-
-function memberIds(q: Question) {
-  return q.members?.length ? q.members : q.id ? [q.id] : [];
 }
 
 function remember(main: HTMLElement, focus?: HTMLElement): Position {
@@ -301,22 +298,27 @@ export function Workspace(props: Props) {
   const checks = !!d.access;
   const blockages = !!d.blockages;
   const openBlockages = blockages && !props.disabled ? () => setDialog('blockages') : undefined;
-  const blockedThreads = d.missions.reduce((n, m) => n + m.members.filter(threadOnlyBlock).length, 0);
   // Another source or journal replaces this whole workspace, dialogs included.
   const connection = props.disabled ? null : JSON.stringify(board.daemon ?? null);
   const daemonKey = board.daemon ? JSON.stringify(board.daemon) : null;
+  const roster = useMemo(() => observedAgents(board, {
+    offline: props.disabled, target: props.target, connection: daemonKey,
+  }), [board, props.disabled, props.target, daemonKey]);
+  const checksNeeded = roster.items.filter(needsActivityCheck);
+  const threadsOnly = checksNeeded.every(item => item.statusLabel === blockedThreadLabel);
+  const count = checksNeeded.length;
   useLayoutEffect(() => {
     if (!checks) setDialog((open) => (typeof open === 'string' && open.startsWith('access') ? undefined : open));
     if (!blockages) setDialog((open) => (typeof open === 'string' && open.startsWith('blockages') ? undefined : open));
   }, [checks, blockages]);
   const [recent, setRecent] = useState(false);
-  const [filterReset, resetFilters] = useState({ personal: 0, reviews: 0 });
+  const [personalReset, resetPersonal] = useState(0);
+  const [reviewJump, setReviewJump] = useState<{ target?: string }>();
   const [personalJump, setPersonalJump] = useState<{ pull: string; seq: number }>();
   const [notice, setNotice] = useState(d.feed.reset);
   const positions = useRef<Partial<Record<Space, Position>>>({});
   const move = useRef(false);
   const [picked, pick] = useState<QuestionEntry>();
-  const displayedId = useRef<string | undefined>(undefined);
   const loaded = useRef<Loaded[]>([]);
   // What had the focus when the palette opened: the palette owns it from then on.
   const before = useRef<Element>(null);
@@ -351,23 +353,20 @@ export function Workspace(props: Props) {
 
   const Observation = typeof dialog === 'string' && dialog.startsWith('blockages') ? Blockages : Access;
 
-  const selectedEntry =
-    (picked && questionEntries.find((entry) => entry.key === picked.key)) ??
-    (picked &&
-      questionEntries.find((entry) =>
-        memberIds(entry.question).some((id) => memberIds(picked.question).includes(id)),
-      )) ??
-    (displayedId.current
-      ? questionEntries.find(
-          (entry) =>
-            entry.question.id === displayedId.current && !!peek(props, displayedId.current!, props.drafts),
-        )
-      : undefined) ??
-    questionEntries[0];
+  // Keep the exact question being read. Another group sharing a member can
+  // have different choices, and an omission does not prove a resolution.
+  const currentEntry = picked && questionEntries.find(entry => entry.key === picked.key);
+  const lost = picked?.question.id && d.decisions && picked.question.actionable &&
+    !currentEntry?.question.actionable && !pinnedDecision && !pending && !committed.includes(picked.question.id)
+    ? picked.question : undefined;
+  const selectedEntry = lost ? undefined : currentEntry ?? questionEntries[0];
   const selectedQuestion = selectedEntry?.question;
+  const saved = lost?.id && peek(props, lost.id, props.drafts);
   useLayoutEffect(() => {
-    displayedId.current = selectedQuestion?.id;
-  }, [selectedQuestion?.id]);
+    if (space === 'chief' && !pending && !pinnedDecision && !lost && selectedEntry?.key !== picked?.key) {
+      pick(selectedEntry);
+    }
+  }, [space, pending, pinnedDecision, lost, selectedEntry, picked]);
 
   const hasQuestionsOrPending = visibleQuestions.length > 0 || !!pending;
   const hasVerificationsOrOmitted = verifications.length > 0 || omitted.total > 0;
@@ -509,8 +508,8 @@ export function Workspace(props: Props) {
     const stayInChief = resolved.space === 'chief' && space === 'chief' && !resolved.question;
     go(resolved.space, stayInChief ? deferred : resolved.space === 'chief' && !resolved.question);
     setDialog(undefined);
-    if (resolved.space === 'personal') resetFilters((r) => ({ ...r, personal: r.personal + 1 }));
-    if (resolved.space === 'reviews') resetFilters((r) => ({ ...r, reviews: r.reviews + 1 }));
+    if (resolved.space === 'personal') resetPersonal(n => n + 1);
+    if (resolved.space === 'reviews') setReviewJump({ target: resolved.target });
     if (resolved.question) {
       setPinnedDecision(undefined);
       const matched =
@@ -735,6 +734,20 @@ export function Workspace(props: Props) {
     return () => document.removeEventListener('keydown', key);
   }, []);
 
+  // Reserve the header space across all tabs so polling cannot move their targets.
+  const activityCue = space === 'chief' && count > 0 && (
+    <button
+      type="button"
+      className="max-w-full cursor-pointer truncate rounded-md bg-secondary px-2 py-1 text-sm text-muted-foreground hover:text-foreground"
+      onClick={() => setDialog({ kind: 'agents', activityFilter: threadsOnly ? 'blocked' : 'check' })}
+    >
+      {threadsOnly
+        ? count === 1 ? '1 fil bloqué' : `${count} fils bloqués`
+        : count === 1 ? '1 activité à vérifier' : `${count} activités à vérifier`}
+      {(props.disabled || board.paused) && ' au dernier relevé'}
+    </button>
+  );
+
   const selectedAdvice =
     selectedQuestion?.options?.find((o) => o.key === selectedQuestion.recommended)?.label ||
     selectedQuestion?.recommendedText;
@@ -744,6 +757,7 @@ export function Workspace(props: Props) {
       {nav &&
         createPortal(
           <>
+            <div className="hidden w-44 shrink-0 min-[50rem]:block min-[94rem]:hidden">{activityCue}</div>
             <nav
               aria-label="Espaces"
               className="order-last flex w-full min-w-0 flex-wrap items-center justify-center gap-0.5 pb-1.5 @min-[50rem]:pb-0 @min-[67rem]:gap-1 @min-[50rem]:order-none @min-[50rem]:w-auto @min-[50rem]:flex-1"
@@ -860,7 +874,7 @@ export function Workspace(props: Props) {
           ) : typeof dialog === 'object' && dialog.kind === 'agents' ? (
             <AgentsDialog
               initialFilter={dialog.filter}
-              blockedThreads={dialog.blockedThreads}
+              activityFilter={dialog.activityFilter}
               onCheckBlockages={openBlockages}
               board={board}
               offline={props.disabled}
@@ -911,10 +925,7 @@ export function Workspace(props: Props) {
 
       {space === 'chief' && (
         <AgentOverview
-          board={board}
-          offline={props.disabled}
-          target={props.target}
-          connection={daemonKey}
+          roster={roster}
           onInspect={inspectAgent}
           onCheckBlockages={openBlockages}
           onOpenList={() => setDialog({ kind: 'agents' })}
@@ -965,17 +976,8 @@ export function Workspace(props: Props) {
                   : 'Chief of Staff'
                 : 'Lecture seule'}
             </span>
-            {blockedThreads > 0 && (
-              <button
-                type="button"
-                className="cursor-pointer rounded-sm bg-secondary px-2 py-1 text-sm hover:text-foreground min-[94rem]:hidden"
-                onClick={() => setDialog({ kind: 'agents', blockedThreads: true })}
-              >
-                {blockedThreads === 1 ? '1 fil bloqué' : `${blockedThreads} fils bloqués`}
-                {(props.disabled || board.paused) && ' au dernier relevé'}
-              </button>
-            )}
           </div>
+          {activityCue && <div className="min-w-0 min-[50rem]:hidden">{activityCue}</div>}
           <div className="flex flex-wrap items-center gap-1 empty:hidden">
             {!pending && !showingPinned && questionEntries.length > 1 && selectedEntry && (
               <DecisionPicker entries={questionEntries} current={selectedEntry} onPick={pick} />
@@ -997,8 +999,35 @@ export function Workspace(props: Props) {
           </div>
         </div>
 
-        {(activeDecision || showReadOnlyCard) && (
+        {(activeDecision || showReadOnlyCard || lost) && (
           <section data-anchor data-part="priority" aria-label="À décider" className="mb-2 grid gap-2.5 short:mb-1">
+            {lost && (
+              <article data-part="ask-decision" className="decision-surface grid gap-3">
+                <QuestionHeading as="h2" text={lost.text} compact />
+                <StatusLabel as="p" role="status" tone="warning" className="m-0 text-sm/5">
+                  Décision absente du dernier relevé des demandes à traiter. Envoi suspendu.
+                </StatusLabel>
+                {saved && (
+                  <section className="grid gap-2">
+                    <h3 className="text-sm font-semibold">Brouillon conservé</h3>
+                    {saved.detail.questions.map((q, i) => (
+                      <div key={q.id}>
+                        <p className="m-0 text-sm/5 text-muted-foreground">{q.text}</p>
+                        <p className="m-0 text-sm/5 whitespace-pre-wrap">{display(q, saved.answers[i]) || 'Sans réponse'}</p>
+                      </div>
+                    ))}
+                  </section>
+                )}
+                <Button variant="outline" className="justify-self-start" onClick={() => {
+                  const next = questionEntries[0];
+                  pick(next);
+                  if (next?.question.id) aim({ space: 'chief', target: 'question:' + next.question.id });
+                  else focusTitle();
+                }}>
+                  {questionEntries.length ? 'Décision suivante' : 'Fermer'}
+                </Button>
+              </article>
+            )}
             {activeDecision && (
               <div data-target={'question:' + activeDecision.id}>
                 <Decision
@@ -1017,7 +1046,7 @@ export function Workspace(props: Props) {
                   onConflict={() => {
                     setPinnedDecision({ id: activeDecision.id, text: activeDecision.text, kind: 'conflict' });
                   }}
-                  onDismiss={() => setPinnedDecision(undefined)}
+                  onDismiss={() => { pick(undefined); setPinnedDecision(undefined); }}
                   idle={space !== 'chief'}
                   refresh={retry}
                 />
@@ -1031,7 +1060,7 @@ export function Workspace(props: Props) {
                 className="decision-surface grid gap-2"
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <StatusLabel as="p" tone="attention" className="m-0 font-semibold">
+                  <StatusLabel as="p" tone={selectedQuestion.actionable ? 'attention' : 'warning'} className="m-0 font-semibold">
                     {selectedQuestion.actionable ? 'À décider' : 'À vérifier'}
                   </StatusLabel>
                   {selectedQuestion.createdAt && (
@@ -1079,7 +1108,7 @@ export function Workspace(props: Props) {
           verifications={verifications}
           omitted={omitted}
           target={props.target}
-          compact={Boolean(activeDecision || showReadOnlyCard)}
+          compact={Boolean(activeDecision || showReadOnlyCard || lost)}
         />
 
         {d.dialogue && summary}
@@ -1137,7 +1166,7 @@ export function Workspace(props: Props) {
             active={space === 'personal' && !result}
             recent={recent}
             setRecent={setRecent}
-            resetFilter={filterReset.personal}
+            resetFilter={personalReset}
             jump={personalJump}
             inspect={inspect}
             consult={consult}
@@ -1151,7 +1180,7 @@ export function Workspace(props: Props) {
           {...props}
           active={space === 'reviews'}
           loaded={loaded}
-          resetFilter={filterReset.reviews}
+          jump={reviewJump}
           talkAbout={discussion}
         />
       </section>

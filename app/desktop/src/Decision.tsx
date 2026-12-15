@@ -320,14 +320,14 @@ function Question({
                     <span className="flex min-w-0 flex-wrap items-start gap-x-2 gap-y-1 font-medium">
                       <Label text={o.label} />
                       {isRecommended && !q.reason && (
-                        <StatusLabel badge className="shrink-0 rounded-full border border-border bg-secondary px-2 text-xs text-muted-foreground">
+                        <StatusLabel badge className="shrink-0 rounded-full border border-border bg-secondary px-2 text-xs text-foreground">
                           Recommandé
                         </StatusLabel>
                       )}
                     </span>
                     {isRecommended && q.reason && (
                       <span className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-sm/5 font-normal text-muted-foreground">
-                        <StatusLabel badge className="shrink-0 rounded-full border border-border bg-secondary px-2 text-xs text-muted-foreground">
+                        <StatusLabel badge className="shrink-0 rounded-full border border-border bg-secondary px-2 text-xs text-foreground">
                           Recommandé
                         </StatusLabel>
                         <span data-part="recommendation-reason">{q.reason}</span>
@@ -394,7 +394,7 @@ function Question({
         </div>
       )}
       {q.comparison && (
-        <Disclosure summary="Comparer les options">
+        <Disclosure summary={<><span>Comparer les options</span> et leurs contraintes</>}>
           <p className="m-0 text-sm/5 whitespace-pre-wrap text-foreground">{q.comparison}</p>
         </Disclosure>
       )}
@@ -565,14 +565,14 @@ function Response({ q, answer }: { q: Prompt; answer: Answer }) {
   return (
     <>
       {answer.keys.map((key) => (
-        <p key={key} className="m-0 text-sm/5 whitespace-pre-wrap text-foreground">
+        <p key={key} className="m-0 text-sm/5 font-semibold whitespace-pre-wrap text-foreground">
           {q.options.find((o) => o.key === key)?.label}
         </p>
       ))}
       {answer.text?.trim() && (
         <div>
           <small className="text-xs text-muted-foreground">{nature(q, answer)}</small>
-          <p className="m-0 text-sm/5 whitespace-pre-wrap text-foreground">{answer.text}</p>
+          <p className="m-0 text-sm/5 font-semibold whitespace-pre-wrap text-foreground">{answer.text}</p>
         </div>
       )}
     </>
@@ -980,7 +980,7 @@ export function Decision({
         ref={cardRef}
         data-part="ask-decision"
         aria-busy={busy}
-        className="decision-surface"
+        className="decision-surface group/decision"
         onKeyDown={(e) => {
           // A preview dialog bubbles through this card too. Only the heading and
           // actual answer controls may handle choice keys.
@@ -1211,7 +1211,7 @@ export function Decision({
                   </Button>
                 )}
                 {current.options.length > 0 && (
-                  <span className="ml-auto hidden items-center gap-1.5 text-xs text-muted-foreground sm:inline-flex">
+                  <span className="ml-auto hidden items-center gap-1.5 text-xs text-muted-foreground sm:inline-flex group-has-[textarea:focus]/decision:hidden">
                     <Kbd aria-hidden>{maxKey === 1 ? '1' : `1–${maxKey}`}</Kbd>
                     <span>choisir</span>
                     <Kbd aria-hidden>Entrée</Kbd>

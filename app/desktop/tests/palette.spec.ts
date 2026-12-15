@@ -429,3 +429,24 @@ test(
     await expect(card.getByRole('radio', { name: /Griser/ })).toBeChecked();
   },
 );
+
+test('T1 · a palette jump selects the review in both the detail and the discussion', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  const rig = await open(page, board => {
+    adjust(board);
+    board.desktop.watch = [];
+    board.desktop.history.items = [];
+    board.prs!.requests!.unshift({ repo: 'atelier/portail', number: 42, title: 'Portail', author: 'alice' });
+  }, true, true);
+  await page.keyboard.press('2');
+  const info = page.getByRole('complementary', { name: 'PR d’un collègue' });
+  await expect(info).toContainText('Portail');
+  await find(page, 'atelier/docs#42 relu');
+  await entry(page, /Guide relu/).click();
+  await expect.poll(() => focused(page)).toBe('reviews:atelier/docs#42');
+  await expect(info).toContainText('Guide relu');
+  await rig.refresh();
+  await expect(info).toContainText('Guide relu');
+  await info.getByRole('button', { name: 'En parler à Fleet' }).click();
+  await expect(page.locator('[data-part=reference-chip]')).toHaveText('Réf · Review atelier/docs #42');
+});

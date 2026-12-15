@@ -128,7 +128,7 @@ fn category(event: &JournalEvent) -> Category {
         },
         _ => match rule(&event.text) {
             "checks-failed" | "turn-failed" => Category::Failure,
-            "checks-passed" | "job-done" => Category::Progress,
+            "checks-passed" => Category::Progress,
             _ => Category::Update,
         },
     }
@@ -255,7 +255,7 @@ fn conservative(text: &str) -> String {
         return UNKNOWN.to_owned();
     }
     let mut parts = Vec::new();
-    for part in body.split(" · ") {
+    for part in body.split(" · ").flat_map(|part| part.split(" et ")) {
         if part == "historique incomplet" {
             parts.push(part.to_owned());
             continue;
@@ -685,6 +685,17 @@ mod tests {
     }
 
     #[test]
+    fn job_completion_does_not_attest_progress() {
+        let (_dir, db, raw) = open();
+        // An exit code of 1 produces the same journal label as an exit code of 0.
+        row(&raw, "wake", None, "t:job:1", "job-done");
+        row(&raw, "wake", None, "t:job:2", "job-done: exit 1");
+        let read = resume(&db, point(&db), "feed", false, None, None).unwrap();
+        let categories: Vec<String> = facts(&read).into_iter().map(|(_, c)| c).collect();
+        assert_eq!(categories, ["update", "update"]);
+    }
+
+    #[test]
     fn independent_progress_and_failure_are_distinct_from_news() {
         let (_dir, db, raw) = open();
         for text in ["approved", "red", "thread"] {
@@ -737,6 +748,16 @@ mod tests {
             "Depuis ta dernière lecture, 1 action de Fleet, résultat non vérifié."
         );
         let plain = "Depuis ta dernière lecture, 1 changement sur les décisions.";
+        assert_eq!(
+            conservative(
+                "Depuis ta dernière lecture, historique incomplet et 1 changement sur les décisions et 2 nouvelles de mission."
+            ),
+            "Depuis ta dernière lecture, historique incomplet · 1 changement sur les décisions · 2 nouvelles de mission."
+        );
+        assert_eq!(
+            conservative("Depuis ta dernière lecture, historique incomplet et texte libre."),
+            "Activité passée, résultat non vérifié."
+        );
         assert_eq!(conservative(plain), plain);
         assert_eq!(
             conservative("Tout est réglé"),

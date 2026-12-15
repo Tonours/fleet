@@ -1,14 +1,19 @@
 import type { Ref } from 'react';
 import type { Mission, Personal, Reading } from './desktop';
 
+import { memberPull } from './agents';
+import { identity } from './requests';
 import { missionTitle } from './activity';
 export { missionTitle };
 
 /** Find a personal PR linked to any member of a mission. */
 export function linkedPr(mission: Mission, board: Reading): Personal | undefined {
-  const numbers = new Set(mission.members.flatMap((m) => (m.pr ? [m.pr.number] : [])));
-  if (!numbers.size) return undefined;
-  return board.prs?.groups?.flatMap((g) => g.items).find((pr) => numbers.has(pr.number));
+  const pulls = new Set(mission.members.flatMap((member) => {
+    const pull = memberPull(member);
+    return pull ? [identity(pull)] : [];
+  }));
+  if (pulls.size !== 1) return undefined;
+  return board.prs?.groups?.flatMap((g) => g.items).find((pr) => pulls.has(identity(pr)));
 }
 
 /**

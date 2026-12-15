@@ -941,13 +941,19 @@ fn retrying_question_is_excluded_from_waiting_interruptions_until_exhausted() {
                 .question_retrying_in_decider("q-retry", 0)
                 .expect("retrying")
         );
-        // Simulate 20 minutes passing: interruptions::select must NOT alert while retrying.
-        let future = fleet::time::parse_ms("2026-10-16T00:25:00.000Z").unwrap();
-        let selected = fleet::daemon::interruptions::select(&rig.storage, future).unwrap();
+        // The rig opened the question 59 minutes ago, inside the waiting window.
+        let now = now_ms();
+        let selected = fleet::daemon::interruptions::select(&rig.storage, now).unwrap();
         assert!(
             !selected.questions.iter().any(|q| q.id == "q-retry"),
             "retrying question must not fire premature waiting alert"
         );
+        rig.storage.set_paused(true).unwrap();
+        let held = fleet::daemon::interruptions::select(&rig.storage, now).unwrap();
+        assert!(held.questions.iter().any(|q| q.id == "q-retry"));
+        rig.storage.set_paused(false).unwrap();
+        let resumed = fleet::daemon::interruptions::select(&rig.storage, now).unwrap();
+        assert!(!resumed.questions.iter().any(|q| q.id == "q-retry"));
     });
 }
 

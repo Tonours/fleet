@@ -643,3 +643,32 @@ test('I2 review · distinguish same-project activities by PR and a blocked threa
   await expect(entry).toBeHidden();
   await expect(overview(page)).toContainText('Fil bloqué');
 });
+
+test('T1 · compact activities expose terminal gaps, blocks and failed ticks without counting people', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 900, height: 650 });
+  const rig = await open(page, b => {
+    sevenAgentsBoard(b);
+    b.desktop.missions[0].members[0].pane!.state = 'unreadable';
+    b.desktop.missions[1].members[0].pane!.state = 'gone';
+    b.desktop.agents[0].state = 'blocked';
+    b.desktop.agents[1].state = 'error';
+  }, true, true, { now, eligible: false, prepare: c => seedMessages(c, 9) });
+  const cue = page.getByRole('button', { name: '4 activités à vérifier' });
+  for (const width of [900, 1280, 1440]) {
+    await page.setViewportSize({ width, height: 800 });
+    await expect(cue).toBeInViewport({ ratio: 1 });
+    await expect(cue).toBeVisible();
+  }
+  await cue.click();
+  const list = page.getByRole('dialog', { name: 'Activités observées' });
+  await expect(list.getByRole('listitem')).toHaveCount(4);
+  for (const label of ['Terminal illisible', 'Terminal absent', 'Bloqué', 'Dernier passage en échec'])
+    await expect(list).toContainText(label);
+  await list.getByRole('searchbox').clear();
+  await expect(list.getByRole('listitem')).toHaveCount(7);
+  await page.keyboard.press('Escape');
+  await expect(cue).toBeFocused();
+  expect(rig.chat.blockages.calls).toEqual([]);
+  await page.setViewportSize({ width: 1680, height: 910 });
+  await expect(cue).toBeHidden();
+});

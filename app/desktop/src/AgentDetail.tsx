@@ -5,6 +5,7 @@ import { Dialog } from '#components/ui/dialog';
 import { Input } from '#components/ui/input';
 import {
   blockedThreadLabel,
+  needsActivityCheck,
   observedAgents,
   revalidateAgentRef,
   type AgentExactRef,
@@ -270,7 +271,7 @@ export function AgentDetailDialog({
 
 export function AgentsDialog({
   initialFilter = '',
-  blockedThreads = false,
+  activityFilter,
   onCheckBlockages,
   board,
   offline,
@@ -284,19 +285,22 @@ export function AgentsDialog({
   target: Target;
   connection: string | null;
   initialFilter?: string;
-  blockedThreads?: boolean;
+  activityFilter?: 'blocked' | 'check';
   onCheckBlockages?: () => void;
   onInspect: (item: ObservedAgent) => void;
   close: () => void;
 }) {
-  const [query, setQuery] = useState(blockedThreads ? blockedThreadLabel : initialFilter);
-  const [onlyBlocked, setOnlyBlocked] = useState(blockedThreads);
+  const [query, setQuery] = useState(
+    activityFilter === 'blocked' ? blockedThreadLabel : activityFilter === 'check' ? 'À vérifier' : initialFilter,
+  );
+  const [preset, setPreset] = useState(activityFilter);
   const input = useRef<HTMLInputElement>(null);
   const roster = observedAgents(board, { offline, target, connection });
   const words = plain(query).split(/\s+/).filter(Boolean);
   const filtered = words.length
     ? roster.items.filter((item) => {
-        if (onlyBlocked) return item.statusLabel === blockedThreadLabel;
+        if (preset === 'check') return needsActivityCheck(item);
+        if (preset === 'blocked') return item.statusLabel === blockedThreadLabel;
         const hay = plain(item.searchText);
         return words.every((w) => hay.includes(w));
       })
@@ -327,7 +331,7 @@ export function AgentsDialog({
           placeholder="Filtrer par nom, projet, statut, attente, PR ou source"
           value={query}
           onChange={(e) => {
-            setOnlyBlocked(false);
+            setPreset(undefined);
             setQuery(e.currentTarget.value);
           }}
           className="rounded-xl bg-surface-subtle text-sm"

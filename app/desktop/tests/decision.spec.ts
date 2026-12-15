@@ -354,6 +354,7 @@ test(
     await expect(imgs.nth(1)).toHaveAttribute('src', 'data:image/png;base64,' + greyRender);
 
     // Comparison evidence contradicts the wrong recommendation and stays readable at 14 px.
+    await expect(c.locator('summary').filter({ hasText: 'Comparer les options' })).toContainText('contraintes');
     await c.getByText('Comparer les options', { exact: true }).click();
     const proof = c.getByText(/Exporter doit rester visible/);
     await expect(proof).toBeVisible();
@@ -611,5 +612,18 @@ test('G7 · an enlarged option preview cannot edit the choice behind it', { tag:
   await expect(close).toBeFocused();
   await page.keyboard.press('Escape');
   await expect(c.locator('input:checked')).toHaveCount(0, { timeout: 500 });
+  expect(rig.chat.decisions.calls).toEqual([]);
+});
+
+test('T1 continuity · Enter is a line break in a free response', { tag: '@flow' }, async ({ page }) => {
+  const rig = await open(page, undefined, true, true);
+  const question = card(page);
+  await question.getByRole('radio', { name: /Griser/ }).check();
+  await question.getByRole('button', { name: 'Ajouter une précision' }).click();
+  const field = question.getByRole('textbox');
+  await field.fill('Ligne 1');
+  await field.press('Enter');
+  await expect(field).toHaveValue('Ligne 1\n');
+  await expect(question.getByText('continuer', { exact: true }).filter({ visible: true })).toHaveCount(0);
   expect(rig.chat.decisions.calls).toEqual([]);
 });

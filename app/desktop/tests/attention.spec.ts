@@ -538,3 +538,15 @@ for (const keyboard of [true, false]) {
     expect(Math.abs((await anchor.boundingBox())!.y - y)).toBeLessThanOrEqual(1);
   });
 }
+
+test('T1 · restored decisions are still announced on disconnect after reload', { tag: '@flow' }, async ({ page }) => {
+  const rig = await open(page, undefined, true, true, { eligible: false });
+  await expect(composer(page)).toHaveAttribute('placeholder', 'Préparer un brouillon…');
+  const choice = page.locator('[data-part=ask-decision]').getByRole('radio', { name: /Griser/ });
+  await choice.check();
+  await page.reload();
+  await expect(choice).toBeChecked();
+  rig.state.offline = true;
+  await rig.refresh();
+  await expect(statusBar(page)).toContainText('Brouillon local conservé');
+});

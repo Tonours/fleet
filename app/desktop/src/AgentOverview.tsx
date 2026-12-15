@@ -1,31 +1,22 @@
 import { ChevronDown, Users } from 'lucide-react';
 import { useState } from 'react';
 import { StatusLabel } from '#components/status-label';
-import { observedAgents, type ObservedAgent } from './agents';
-import type { Target } from './board';
-import type { Reading } from './desktop';
+import type { ObservedAgent, ObservedRoster } from './agents';
 import { AgentRow } from '#components/agent-row';
 
 export function AgentOverview({
-  board,
-  offline,
-  target,
-  connection,
+  roster,
   onInspect,
   onOpenList,
   onCheckBlockages,
 }: {
-  board: Reading;
-  offline: boolean;
-  target: Target;
-  connection: string | null;
+  roster: ObservedRoster;
   onInspect: (item: ObservedAgent) => void;
   onOpenList: () => void;
   onCheckBlockages?: () => void;
 }) {
   const [expanded, setExpanded] = useState(true);
   const [all, setAll] = useState(false);
-  const roster = observedAgents(board, { offline, target, connection });
   const rows = all ? roster.items : roster.items.slice(0, 5);
 
   return (

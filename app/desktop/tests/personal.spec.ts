@@ -832,3 +832,44 @@ for (const width of [900, 1440]) {
     expect(request.calls()).toBe(1);
   });
 }
+
+test('T1 · mission titles follow the repository even for equal PR numbers', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await open(page, b => {
+    personal(b);
+    const prs = b.prs!.groups![0].items;
+    prs.unshift({ ...prs[0], repo: 'atelier/docs', title: 'Mauvais dépôt' });
+    b.desktop.missions = b.desktop.missions.slice(0, 1);
+    const mission = b.desktop.missions[0];
+    mission.name = 'fix-42';
+    mission.members = mission.members.slice(0, 1);
+    mission.members[0].pr = { number: 42, state: 'open', url: 'https://github.com/Atelier/Portail/pull/42' };
+  }, true);
+  await page.keyboard.press('p');
+  await page.getByRole('button', { name: /Affiner les droits/ }).click();
+  await expect(page.getByText('Mission liée').locator('..')).toContainText('Affiner les droits');
+});
+
+test('T1 continuity · an hour boundary never replaces the inspected PR', { tag: '@flow' }, async ({ page }) => {
+  const now = Date.parse('2026-12-15T10:00:00Z');
+  let elapsed = 0;
+  const rig = await open(page, board => {
+    personal(board);
+    board.at = new Date(now + elapsed).toISOString();
+    const pr = board.prs!.groups![0].items[0];
+    pr.updatedAt = new Date(now - 59 * 60000).toISOString();
+    board.prs!.groups![0].items.push({ ...pr, number: 456, title: 'Une voisine', updatedAt: new Date(now).toISOString() });
+  }, true, false, { now });
+  await page.keyboard.press('p');
+  await page.keyboard.press('h');
+  const title = page.getByRole('heading', { name: /Affiner les droits/ });
+  await expect(title).toBeVisible();
+  elapsed = 65000;
+  await rig.refresh();
+  await expect(page.getByRole('button', { name: /Affiner les droits/ })).toHaveCount(0);
+  await expect(title).toBeVisible();
+  await expect(page.getByText('Hors du filtre « Dernière heure »')).toBeVisible();
+  await page.keyboard.press('h');
+  await expect(title).toBeVisible();
+  await expect(page.getByText('Hors du filtre « Dernière heure »')).toHaveCount(0);
+});

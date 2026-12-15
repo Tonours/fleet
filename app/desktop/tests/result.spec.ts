@@ -31,7 +31,7 @@ test('the result says what was checked before showing it', { tag: '@flow' }, asy
 
 test('after a push, what must be replayed comes first', { tag: '@flow' }, async ({ page }) => {
   const { dialog, peer } = await result(page);
-  const hint = dialog.getByText('Publie d’abord les vérifications à jour dans la PR.');
+  const hint = dialog.getByText('Tu peux préparer la demande. Pour l’envoyer, publie d’abord les vérifications à jour dans la PR.');
   await expect(dialog.locator('[data-part=repeat]')).toHaveCount(0);
   peer.flags.verified = true;
   await dialog.getByText('Préparer la section Vérifications').click();
@@ -344,4 +344,26 @@ test('G8 · a late publication preview cannot cross an outage', { tag: '@flow' }
   await expect(dialog.getByText('Vérification en cours…')).toHaveCount(0);
   await expect(dialog.getByText('Publier sur la PR')).toHaveCount(0);
   expect(calls.filter(q => q.proof?.action === 'publish')).toEqual([]);
+});
+
+test('I3 · a different listed revision is identified on the first result read', { tag: '@flow' }, async ({ page }) => {
+  await page.clock.install();
+  const tested = '1eea25e893388db5b4cb999009c2860dbabca7f9';
+  let listed = tested.slice(0, 10) + 'a'.repeat(30);
+  const rig = await open(page, b => {
+    b.prs!.groups![0].items[0].head = listed;
+  }, true, true);
+  await page.keyboard.press('p');
+  await page.getByText('Affiner les droits').click();
+  await page.getByRole('button', { name: 'Voir le résultat' }).click();
+  const dialog = page.getByRole('dialog');
+  const notice = dialog.locator('[data-part=revision-difference]');
+  await expect(notice).toContainText('Mes PR indique une autre révision · ' + listed.slice(0, 11));
+  await expect(notice).toBeInViewport({ ratio: 1 });
+  await expect(dialog.getByText('Révision ' + tested.slice(0, 11), { exact: true })).toBeVisible();
+  listed = tested;
+  await page.clock.fastForward(5100);
+  await expect(notice).toHaveCount(0);
+  await expect(dialog.getByText('Révision ' + tested.slice(0, 8), { exact: true })).toBeVisible();
+  expect(rig.chat.turns).toHaveLength(0);
 });

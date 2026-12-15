@@ -204,7 +204,14 @@ function parseIsoPast(raw: string | null | undefined, nowMs: number): number | n
 
 export const blockedThreadLabel = 'Fil bloqué';
 
-export function threadOnlyBlock(member: Member) {
+// Waiting on an expected dependency alone does not require the owner's attention.
+export function needsActivityCheck(item: ObservedAgent) {
+  return item.tone === 'destructive' || (item.tone === 'warning' && item.statusLabel !== waitingLabel);
+}
+
+const waitingLabel = 'En attente';
+
+function threadOnlyBlock(member: Member) {
   return member.state === 'blocked' && member.stage !== 'done' && member.pane?.state !== 'blocked';
 }
 
@@ -249,7 +256,7 @@ function describeMemberStatus(
     return { statusLabel: 'État du fil inconnu', terminalStateLabel, livePositive: false, tone: 'warning', sortRank: 0 };
   }
   if (reportedPhase === 'waiting') {
-    return { statusLabel: 'En attente', terminalStateLabel, livePositive: false, tone: 'warning', sortRank: 1 };
+    return { statusLabel: waitingLabel, terminalStateLabel, livePositive: false, tone: 'warning', sortRank: 1 };
   }
   if (member.activity?.stalled) {
     return { statusLabel: 'Sans activité récente', terminalStateLabel, livePositive: false, tone: 'warning', sortRank: 1 };
@@ -316,7 +323,7 @@ function describeCatalogueStatus(
     return { statusLabel: 'Bloqué', livePositive: false, tone: 'warning', sortRank: 6 };
   }
   if (state === 'waiting') {
-    return { statusLabel: 'En attente', livePositive: false, tone: 'warning', sortRank: 6 };
+    return { statusLabel: waitingLabel, livePositive: false, tone: 'warning', sortRank: 6 };
   }
   if (state === 'running' || state === 'working') {
     if (stale) {

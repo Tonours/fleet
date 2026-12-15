@@ -57,6 +57,53 @@ test('Steer · forgetting an unreadable receipt leaves the queue paused @flow', 
   await expect.poll(() => rig.sent().map((m) => m.message)).toEqual(['Vérifier la CI']);
 });
 
+for (const [label, raw] of [
+  ['invalid JSON', '{'],
+  ['invalid item', JSON.stringify({ after: 'seed', checking: false, items: [{ message: 'Invalide' }] })],
+  ['empty value', ''],
+]) {
+  test(`Steer · a new message can replace an unchanged outbox with ${label} @flow`, async ({ page }) => {
+    const rig = await setup(page);
+    const key = `fleet:dialogue:local:${rig.state.epoch}:global:outbox`;
+    await page.evaluate(([k, value]) => localStorage.setItem(k, value), [key, raw]);
+    await page.reload();
+    await expect(page.getByRole('button', { name: 'Mettre en file' })).toBeVisible();
+    await expect(queue(page)).toHaveCount(0);
+    expect(await page.evaluate((k) => localStorage.getItem(k), key)).toBe(raw);
+    await rig.enqueue('Message à retirer');
+    await queue(page).getByRole('button', { name: 'Retirer le message 1' }).click();
+    await expect(queue(page)).toHaveCount(0);
+    expect(await page.evaluate((k) => localStorage.getItem(k), key)).toBeNull();
+    await rig.enqueue('Nouvelle instruction');
+    rig.answer();
+    await expect.poll(() => rig.sent().map((m) => m.message)).toEqual(['Nouvelle instruction']);
+  });
+}
+
+test('Steer · recovery never overwrites an outbox changed since loading @flow', async ({ page }) => {
+  const rig = await setup(page);
+  const key = `fleet:dialogue:local:${rig.state.epoch}:global:outbox`;
+  await rig.enqueue('Déjà en file');
+  const newer = await page.evaluate((k) => {
+    const value = localStorage.getItem(k)!;
+    localStorage.setItem(k, '{');
+    return value;
+  }, key);
+  await page.reload();
+  await expect(page.getByRole('button', { name: 'Mettre en file' })).toBeVisible();
+  await page.evaluate(([k, value]) => localStorage.setItem(k, value), [key, newer]);
+  await composer(page).fill('À préserver');
+  await composer(page).press('Enter');
+  await expect(page.getByText('File locale indisponible. Brouillon conservé.')).toBeVisible();
+  await expect(composer(page)).toHaveValue('À préserver');
+  expect(await page.evaluate((k) => localStorage.getItem(k), key)).toBe(newer);
+  await page.reload();
+  await expect(queue(page)).toContainText('Déjà en file');
+  await expect(queue(page)).toContainText('File restaurée en pause');
+  await expect(composer(page)).toHaveValue('À préserver');
+  expect(rig.sent()).toHaveLength(0);
+});
+
 test('Steer · runs in order, cancels and preserves the next draft', { tag: '@flow' }, async ({ page }) => {
   const rig = await setup(page);
   await rig.enqueue('D’abord le rapport');

@@ -18,16 +18,18 @@ const changed = 'La conversation a changé. Vérifie le dernier message.';
 const interrupted = 'Réponse interrompue. Vérifie le dernier message.';
 const missing = 'Reçu introuvable. Un envoi en cours peut encore arriver.';
 
-function restore(key: string, epoch: string): Queue {
+function restore(key: string, epoch: string) {
+  let raw: string | null = null;
   try {
-    const raw = localStorage.getItem(key);
-    if (!raw) return empty;
+    raw = localStorage.getItem(key);
+    if (!raw) return { raw, queue: empty };
     const queue: Queue = JSON.parse(raw);
     if (
       typeof queue.after !== 'string' ||
       !queue.after ||
       typeof queue.checking !== 'boolean' ||
       !Array.isArray(queue.items) ||
+      !queue.items.length ||
       !queue.items.every(
         (item) =>
           parsePendingMessage(JSON.stringify(item))?.profileIdentity &&
@@ -36,10 +38,10 @@ function restore(key: string, epoch: string): Queue {
           typeof item.useDefault === 'boolean',
       )
     )
-      return empty;
-    return queue;
+      return { raw, queue: empty };
+    return { raw, queue };
   } catch {
-    return empty;
+    return { raw, queue: empty };
   }
 }
 
@@ -49,11 +51,13 @@ export function useChiefQueue(scope: Scope) {
   const epoch = scope.board.desktop.feed.cursor.epoch;
   const prefix = cachePrefix(scope) + 'global';
   const key = prefix + ':outbox';
-  const [queue, setQueue] = useState(() => restore(key, epoch));
+  const [stored, setStored] = useState(() => restore(key, epoch));
+  const { queue } = stored;
   const [stop, pause] = useState(queue.items.length ? 'File restaurée en pause.' : '');
   const [latest, setLatest] = useState<Turn>();
   const [confirmed, confirm] = useState<string>();
   const current = useRef(queue);
+  const expectedRaw = useRef(stored.raw);
   const owner = useRef(scope);
   const blocked = scope.disabled || scope.board.paused || !scope.board.desktop.dialogue;
   const first = queue.items[0];
@@ -63,12 +67,15 @@ export function useChiefQueue(scope: Scope) {
   }, [scope]);
 
   function persist(next: Queue) {
-    const expected = current.current.items.length ? JSON.stringify(current.current) : null;
-    if (localStorage.getItem(key) !== expected) throw Error('changed');
-    if (next.items.length) localStore.setItem(key, JSON.stringify(next));
-    else localStore.removeItem(key);
+    // A rejected record looks empty in the UI. Only replace the exact
+    // value we read, and only when the owner actually queues a new message.
+    if (localStorage.getItem(key) !== expectedRaw.current) throw Error('changed');
+    const raw = next.items.length ? JSON.stringify(next) : null;
+    if (raw === null) localStore.removeItem(key);
+    else localStore.setItem(key, raw);
+    expectedRaw.current = raw;
     current.current = next;
-    setQueue(next);
+    setStored({ raw, queue: next });
     if (!next.items.length) pause('');
   }
 

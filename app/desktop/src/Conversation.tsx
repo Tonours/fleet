@@ -929,6 +929,7 @@ export function Conversation({
   const [holdRecovery, setHoldRecovery] = useState(false);
   const transcript = useRef<HTMLDivElement>(null);
   const composerInput = useRef<HTMLTextAreaElement>(null);
+  const revealedAt = useRef<number | null>(null);
 
   // Auto-grow the borderless textarea cleanly like T3 Code (single line up to 220px).
   useLayoutEffect(() => {
@@ -944,7 +945,18 @@ export function Conversation({
     const workspace = list?.closest('[data-part=workspace]');
     if (!list || !main || !workspace) return;
     rememberTranscriptTop(list, main);
-    const observer = new ResizeObserver(() => anchorTranscript(list, main));
+    const observer = new ResizeObserver(() => {
+      // With an empty transcript a late decision can push the entire composer
+      // below the fold. Follow an explicit jump only until the reader moves.
+      const keepComposer = revealedAt.current === main.scrollTop && document.activeElement === composerInput.current;
+      anchorTranscript(list, main);
+      if (keepComposer) {
+        main.scrollTop = main.scrollHeight;
+        revealedAt.current = main.scrollTop;
+      } else {
+        revealedAt.current = null;
+      }
+    });
     observer.observe(workspace);
     return () => observer.disconnect();
   }, [page?.id]);
@@ -1477,6 +1489,7 @@ export function Conversation({
     if (!input) return;
     input.closest('[data-part=composer]')?.scrollIntoView({ block: 'nearest' });
     input.focus({ preventScroll: true });
+    if (!page?.turns.length) revealedAt.current = scroller()?.scrollTop ?? null;
     onRevealed?.();
   }, [revealComposer, before, paging, page, onRevealed]);
   const waiting = page?.turns.at(-1)?.state === 'pending';

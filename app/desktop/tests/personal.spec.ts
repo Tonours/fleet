@@ -560,6 +560,23 @@ for (const event of ['push', 'outage', 'command', 'unlinked command']) {
   });
 }
 
+test('G4 · a late decision keeps a requested empty conversation and its send status visible', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  const rig = await open(page, personal, true, true, { eligible: false });
+  const held = rig.holdRequest('decision');
+  await page.reload();
+  await expect.poll(held.waiting).toBe(true);
+  await page.keyboard.press('p');
+  await page.getByRole('button', { name: /Affiner les droits/ }).click();
+  await page.getByRole('button', { name: 'Préparer un brouillon' }).click();
+  const input = page.getByRole('textbox', { name: 'Message à Fleet' });
+  await expect(input).toBeFocused();
+  held.release(rig.chat.decisions.handle({ decision: { epoch: rig.state.epoch, id: 'group' } }));
+  await expect(page.getByRole('radio').first()).toBeVisible();
+  await expect(page.locator('[data-part=message-unavailable]')).toBeInViewport({ ratio: 1 });
+  await expect(input).toBeFocused();
+});
+
 test('G4 · a deliberate jump reveals the draft and returns to the comment after reflow', { tag: '@flow' }, async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.clock.install();

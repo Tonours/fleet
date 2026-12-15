@@ -654,6 +654,9 @@ export function Workspace(props: Props) {
     const targetEl = resolveBookmarkAnchor(scroller, bookmark);
     flushSync(() => {
       setReadingBookmark(null);
+      // Restore the docked composer before returning keyboard focus to it.
+      // Waiting for the scroll event can reveal the field at the end of the list.
+      setPriorityOffscreen(true);
     });
     if (targetEl && bookmark.offset !== undefined) {
       const currentOffset = targetEl.getBoundingClientRect().top - scroller.getBoundingClientRect().top;

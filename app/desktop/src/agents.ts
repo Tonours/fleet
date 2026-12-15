@@ -238,7 +238,7 @@ function describeMemberStatus(
   if (paneState === 'gone') {
     return { statusLabel: 'Terminal absent', terminalStateLabel, livePositive: false, tone: 'warning', sortRank: 0 };
   }
-  if (!paneState || paneState === 'unknown' || !Object.hasOwn(paneStateLabels, paneState)) {
+  if (paneState !== null && (paneState === 'unknown' || !Object.hasOwn(paneStateLabels, paneState))) {
     return { statusLabel: 'État inconnu', terminalStateLabel, livePositive: false, tone: 'warning', sortRank: 0 };
   }
   if (paneState === 'idle') {
@@ -252,6 +252,9 @@ function describeMemberStatus(
   }
   if (member.state === 'starting') {
     return { statusLabel: 'Démarrage', terminalStateLabel, livePositive: false, tone: 'muted', sortRank: 3 };
+  }
+  if (!paneState) {
+    return { statusLabel: 'État inconnu', terminalStateLabel, livePositive: false, tone: 'warning', sortRank: 0 };
   }
   if (member.state !== 'working') {
     return { statusLabel: 'État du fil inconnu', terminalStateLabel, livePositive: false, tone: 'warning', sortRank: 0 };

@@ -159,6 +159,19 @@ test(
     await expect(input).toHaveValue(draft + ' Suite.');
     await expect(cue).toBeVisible();
 
+    // A disclosure can resize above the bookmark in the same frame as the return.
+    // Wait for the workspace observer before asserting the final position.
+    await cue.click();
+    await expect(back).toBeVisible();
+    await page.evaluate(() => {
+      document.querySelector<HTMLElement>('[data-part=verifications] details summary')!.click();
+      document.querySelector<HTMLElement>('[data-part=return-reading]')!.click();
+    });
+    await expect(back).toHaveCount(0);
+    await page.waitForTimeout(100);
+    expect(Math.abs((await anchor.boundingBox())!.y - yBefore)).toBeLessThanOrEqual(1);
+    await expect(input).toBeFocused();
+
     // Returning to bottom follow still works cleanly.
     await page.getByRole('button', { name: 'Dernier message' }).click();
     const gap = await main.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop);

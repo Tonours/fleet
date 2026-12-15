@@ -1,3 +1,4 @@
+import { rememberTranscriptTop } from './transcriptAnchor';
 import { PollClock } from './pollClock';
 import { QuestionHeading, questionLabel } from './Titles';
 import {
@@ -666,6 +667,10 @@ export function Workspace(props: Props) {
     }
     if (pointer) scroller.setAttribute('data-pointer-focus', '');
     else scroller.removeAttribute('data-pointer-focus');
+    // A disclosure may have resized above the bookmark in this very frame.
+    // The restored offset already includes it. Do not apply it again on resize.
+    const transcript = scroller.querySelector<HTMLElement>('[data-part=transcript]');
+    if (transcript) rememberTranscriptTop(transcript, scroller);
     const restoreFocus = bookmark.returnFocus;
     if (restoreFocus && restoreFocus.isConnected && restoreFocus.getClientRects().length > 0) {
       restoreFocus.focus({ preventScroll: true });

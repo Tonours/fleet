@@ -543,6 +543,16 @@ export function Feed({
   const journalBody = (
     <>
       <h2 ref={journal} data-anchor>Activité récente</h2>
+      {(!atTopWindow || hasNewer) && (
+        <Button
+          variant="outline"
+          className="my-2"
+          disabled={disabled || pending}
+          onClick={() => void load('after')}
+        >
+          Événements plus récents
+        </Button>
+      )}
       {board.desktop.moreWork > 0 && (
         <p data-anchor>{board.desktop.moreWork} sujets hors du relevé actuel.</p>
       )}

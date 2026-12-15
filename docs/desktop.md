@@ -212,13 +212,21 @@ Both `desktop-decision` and `desktop-answer` must advertise owner-terminal acces
 
 **Toutes les demandes** lists every unknown effect, open question and pending proposal, including those past the board's summary limits. It needs [`desktop-attention`](protocol.md#owner-queue) advertised as `owner-terminal`, negotiated apart from conversations and decisions. Without it the window keeps its summaries and terminal guidance. The list is read when you open it, continue it, reload it or select an entry, never by the regular polling.
 
-An entry opens its editor only if the daemon says every linked question can be answered here and the editor then reads the same revision. Any other entry shows its ids and the `fleet context` command to run on the host. The list never approves, settles or sends. Blocked agents and access requests stay apart as a partial summary with their own guidance, or with a link to **Accès par dépôt** where the daemon offers it.
+An entry opens its editor only if the daemon says every linked question can be answered here and the editor then reads the same revision. Any other entry shows its ids and the `fleet context` command to run on the host. The list never approves, settles or sends. Blocked agents and access requests stay apart as a partial summary with their own guidance, or with a link to **Agents bloqués** and **Accès par dépôt** where the daemon offers them.
 
 The list is kept in memory only. A refusal, a lost or failed board read, a daemon restart or another source erases it. If an entry changed, or two minutes have passed since the first page, the window says so and waits for **Recharger la liste**. It opens neither a neighbour nor a successor. Drafts and receipts are not affected.
 
 **Accès par dépôt** lists the configured repositories Claude Code does not trust yet on the selected source. It needs [`desktop-access`](protocol.md#access-checks) advertised as `owner-terminal` and works without `desktop-attention`. The button stays available when the summary is empty. The files are checked when you open the list, continue it, reload it or select a repository, never by the regular polling.
 
 Each row gives the project, the repository's rank in its configuration and a short reference, never a path. An entry shows the `fleet config show` command that identifies the repository on the host. The window approves nothing. Trust itself is given in Claude Code. What could not be verified is counted apart and never shown as trusted. A busy or slow check keeps the dated list already shown. Anything else that breaks the reading erases it, as for the queue, and waits for **Vérifier à nouveau**.
+
+**Agents bloqués** lists the agents the selected source shows as blocked at the time of the check. It needs [`desktop-blockages`](protocol.md#blocked-agents) advertised as `owner-terminal` and works without the other two lists. The agents are checked when you open the list, continue it or select **Relever à nouveau**, never by the regular polling.
+
+Each row gives the agent, its rank among open sessions of the same name, when its session opened, when it was seen and a short reference. Under hc it reads **Bloqué ou en erreur**, because hc reports both the same way. The list tells neither how long an agent has been blocked nor what it waits for, so a row offers no action. Open the agent on the host to find out.
+
+Sessions whose state could not be established are counted apart with the reason, such as a trust dialog or a late reply. **Aucun agent bloqué vu** appears only when every open session was read. The time of each check stays on its rows, and the counts are separate from those of the home summary.
+
+When the daemon offers both checks, the header groups them under **Vérifications**. Opening this menu reads nothing. With a single one, its button stays in the header. The summary and **Toutes les demandes** link to the same lists.
 
 [Linking questions](cli.md#linked-questions) keeps each question's owner and opening. A new Herdr card redirects grouped choices to Desktop. A previously open simple card or another client can still resolve an independent choice. This invalidates the batch. The daemon refuses a partial legacy answer for a grouped multiple selection.
 

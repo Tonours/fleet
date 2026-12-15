@@ -143,6 +143,8 @@ interface Props {
   decide: (detail: Detail) => void;
   /** Leaves for the repository checks, where this daemon offers them. */
   openAccess?: () => void;
+  /** Leaves for the blocked agents, where this daemon offers them. */
+  openBlockages?: () => void;
   close: () => void;
 }
 
@@ -151,7 +153,7 @@ interface Props {
  * continuing, reloading or choosing a row. Whatever breaks the traversal erases it,
  * and nothing replaces it without a new gesture.
  */
-export function Queue({ scope, connection, sending, blocked, trust, decide, openAccess, close }: Props) {
+export function Queue({ scope, connection, sending, blocked, trust, decide, openAccess, openBlockages, close }: Props) {
   const epoch = scope.board.desktop.feed.cursor.epoch;
   const { list, exact, end, note, busy, body, erase, ask, hold, open, extend, show, back } =
     useTraversal<QueuePage, QueueSelection>(connection, () => void first());
@@ -206,6 +208,16 @@ export function Queue({ scope, connection, sending, blocked, trust, decide, open
   const apart = [
     blocked > 0 && plural(blocked, 'agent bloqué', 'agents bloqués'),
     trust > 0 && `${trust} accès à vérifier`,
+  ].filter(Boolean);
+  const exits = [
+    openBlockages && { label: 'Voir les agents bloqués', open: openBlockages },
+    openAccess && { label: 'Voir les accès par dépôt', open: openAccess },
+  ].filter((exit) => !!exit);
+  if (trust > 0 && !blocked) exits.reverse();
+  // What no exit reaches keeps its terminal guidance, named as such.
+  const left = [
+    blocked > 0 && !openBlockages && 'Agents bloqués',
+    trust > 0 && !openAccess && 'Accès à vérifier',
   ].filter(Boolean);
   const shown = list?.rows.length ?? 0;
 
@@ -299,13 +311,17 @@ export function Queue({ scope, connection, sending, blocked, trust, decide, open
                 ? `Hors de cette liste · ${apart.join(' · ')}`
                 : 'Hors de cette liste · agents bloqués et accès à vérifier'}
             </p>
-            {openAccess ? (
+            {exits.length > 0 ? (
               <>
                 <p className="m-0">Un résumé partiel du relevé.</p>
-                <Button variant="link" className="h-auto p-0 text-sm text-foreground" onClick={openAccess}>
-                  Voir les accès par dépôt
-                </Button>
-                {blocked > 0 && <p className="m-0">Agents bloqués · {verificationRecourse(scope.target)}</p>}
+                <div className="flex flex-wrap gap-x-4">
+                  {exits.map(({ label, open }) => (
+                    <Button key={label} variant="link" className="h-auto p-0 text-sm text-foreground" onClick={open}>
+                      {label}
+                    </Button>
+                  ))}
+                </div>
+                {left.length > 0 && <p className="m-0">{left.join(' · ')} · {verificationRecourse(scope.target)}</p>}
               </>
             ) : (
               <p className="m-0">Un résumé partiel du relevé, sans lecture exacte. {verificationRecourse(scope.target)}</p>

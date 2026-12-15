@@ -188,7 +188,6 @@ export function present(board: Snapshot, options: PresentOptions = {}) {
       kind: 'blocked',
       kindLabel: 'Agent bloqué',
       title: item.name,
-      detail: 'Attend ton aide',
       note: 'Résumé seul · inspection requise.',
     });
   }

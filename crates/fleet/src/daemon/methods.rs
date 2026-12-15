@@ -7,6 +7,7 @@ use super::daemon::{
     timeline,
 };
 use super::desktop_access::DesktopAccess;
+use super::desktop_blockages::DesktopBlockages;
 use super::exchange::{INTERLOCUTOR, actor, owner_or_exchange};
 use super::jobs::Jobs;
 use super::panes::{PaneStateFn, Panes};
@@ -133,6 +134,17 @@ pub(super) fn access_methods(
         super::desktop_access::METHOD.into(),
         async_method(Access::OwnerTerminal, move |params, ctx| {
             Rc::clone(&access).call(params, ctx.signal)
+        }),
+    );
+}
+
+/// The owner's dated look at the blocked agents. It waits for the host.
+pub(super) fn blockage_methods(methods: &mut Methods, storage: &Rc<Storage>, panes: &Rc<Panes>) {
+    let blockages = Rc::new(DesktopBlockages::new(Rc::clone(storage), Rc::clone(panes)));
+    methods.insert(
+        super::desktop_blockages::METHOD.into(),
+        async_method(Access::OwnerTerminal, move |params, ctx| {
+            Rc::clone(&blockages).call(params, ctx.signal)
         }),
     );
 }
@@ -568,6 +580,7 @@ pub(super) fn socket_methods(deps: MethodDeps<'_>) -> Methods {
         &board_deps.fleet.projects,
         Path::new(&config.homes.claude.clone().unwrap_or_else(homedir)).join(".claude.json"),
     );
+    blockage_methods(&mut methods, &storage, &panes);
     for name in ["desktop-feed", "desktop-reviews"] {
         let orgs = config.github.orgs.clone();
         let storage = Rc::clone(&storage);

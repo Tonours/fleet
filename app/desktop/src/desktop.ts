@@ -145,6 +145,8 @@ export interface Desktop {
   attention?: boolean;
   /** The trust of Claude Code per repository, negotiated apart from the queue. */
   access?: boolean;
+  /** The blocked pane agents, negotiated apart from the two others. */
+  blockages?: boolean;
   version: 1;
   feed: FeedPage;
   history: HistoryPage;

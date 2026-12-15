@@ -180,6 +180,7 @@ export function useSnapshot() {
               reviewRequest: false,
               attention: false,
               access: false,
+              blockages: false,
             },
           }
         : board, [privateDenied, board]);

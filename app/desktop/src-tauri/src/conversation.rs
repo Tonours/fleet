@@ -92,6 +92,7 @@ pub enum Request {
     },
     Attention(crate::attention::Request),
     Access(crate::access::Request),
+    Blockages(crate::blockages::Request),
     Review(Box<crate::review_request::Request>),
     Personal(crate::personal::Request),
     Proof(Box<crate::proofs::Request>),
@@ -484,6 +485,7 @@ pub enum Reply {
     AgentMessage(Box<AgentReceipt>),
     Queue(Box<crate::attention::Reply>),
     Access(Box<crate::access::Reply>),
+    Blockages(Box<crate::blockages::Reply>),
     Review(Box<crate::review_request::View>),
     Personal(Box<crate::personal::View>),
     Proof(Box<crate::proofs::View>),
@@ -508,6 +510,7 @@ pub async fn exchange(target: Target, request: Request) -> Result<Reply, Failure
     let valid = match &request {
         Request::Attention(request) => request.valid(),
         Request::Access(request) => request.valid(),
+        Request::Blockages(request) => request.valid(),
         _ => true,
     };
     if !valid {
@@ -530,6 +533,10 @@ pub async fn exchange(target: Target, request: Request) -> Result<Reply, Failure
         Request::Access(request) => {
             return crate::access::reading(&request, result)
                 .map(|reply| Reply::Access(Box::new(reply)));
+        }
+        Request::Blockages(request) => {
+            return crate::blockages::reading(&request, result)
+                .map(|reply| Reply::Blockages(Box::new(reply)));
         }
         Request::Review(_) => serde_json::from_value(result).map(Reply::Review),
         Request::Personal(_) => serde_json::from_value(result).map(Reply::Personal),

@@ -38,6 +38,8 @@ pub struct Desktop {
     pub attention: bool,
     #[serde(default)]
     pub access: bool,
+    #[serde(default)]
+    pub blockages: bool,
     pub version: u32,
     pub feed: Feed,
     pub history: History,

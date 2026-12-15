@@ -2,6 +2,7 @@
 //! identifies, tracks and reaps.
 
 use super::call_guard::named_loop;
+use super::desktop_blockages::{Gap, Seat};
 use super::socket::{CallError, CallResult, LocalFuture};
 use super::tasks::{Done, spawn_eager};
 use crate::config::schema::{HarnessKind, HarnessProfile};
@@ -1946,6 +1947,49 @@ impl Panes {
             .map_or(PaneStatus::Gone, PaneStatus::Agent))
     }
 
+    pub(super) fn runtime(&self) -> Rc<dyn PaneRuntime> {
+        Rc::clone(&self.deps.herdr)
+    }
+
+    /// The live pane of one open session, or why it has none. It reads the
+    /// process table and changes nothing: neither the pane, its dialog nor its
+    /// session. Two unknown start times never make an identity.
+    pub(super) fn seat(&self, session: &SessionRecord) -> Result<Seat, Gap> {
+        if session.runtime.is_none() && session.pane_id.is_none() {
+            return Err(Gap::Transition);
+        }
+        if !self.owns_runtime(session) {
+            return Err(Gap::Foreign);
+        }
+        let panes = self.panes.borrow();
+        let pane = panes.get(&session.id).ok_or(Gap::Identity)?;
+        if pane.starting.get() || pane.closing.get() || pane.closed.get() {
+            return Err(Gap::Transition);
+        }
+        if pane.dialog.get() {
+            return Err(Gap::Dialog);
+        }
+        let recorded = session
+            .pid_started_at_ms
+            .filter(|at| at.is_finite() && *at > 0.)
+            .ok_or(Gap::Identity)?;
+        let live = self.deps.table.process_info(pane.root_pid);
+        let proven = pane.root_started_at_ms == Some(recorded)
+            && live.is_some_and(|info| info.started_at_ms == recorded)
+            && session.pid == Some(i64::from(pane.root_pid))
+            && session.pane_id.as_ref() == Some(&pane.pane_id)
+            && session.workspace_id.as_ref() == Some(&pane.workspace_id);
+        if !proven {
+            return Err(Gap::Identity);
+        }
+        Ok(Seat {
+            workspace: pane.workspace_id.clone(),
+            pane: pane.pane_id.clone(),
+            root_pid: pane.root_pid,
+            started: recorded,
+        })
+    }
+
     pub async fn state(&self, id: &str) -> CallResult<PaneStatus> {
         let pane = self.open(id)?;
         if self.prove(&pane).await? == Proof::Gone {
@@ -2258,6 +2302,38 @@ fn choice(line: &str) -> &str {
         .filter(|(number, _)| !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit()))
         .map_or(line, |(_, rest)| rest)
         .trim()
+}
+
+/// How a test seeds a pane, as `start` or `sweep` would leave it.
+#[cfg(test)]
+#[derive(Clone, Copy, Default)]
+pub(super) struct Seed {
+    pub started: Option<f64>,
+    pub starting: bool,
+    pub closing: bool,
+    pub dialog: bool,
+}
+
+#[cfg(test)]
+impl Panes {
+    pub(super) fn seed(&self, session: &SessionRecord, seed: Seed) {
+        let pid = session.pid.expect("seeded pid") as i32;
+        let tracker = Rc::new(Tracker::new(Rc::clone(&self.deps.table), pid));
+        let pane = self.register(
+            &session.id,
+            session.workspace_id.as_deref().expect("seeded workspace"),
+            session.pane_id.as_deref().expect("seeded pane"),
+            tracker,
+            seed.started,
+            seed.starting,
+        );
+        pane.dialog.set(seed.dialog);
+        pane.closing.set(seed.closing);
+    }
+
+    pub(super) fn shows_dialog(&self, id: &str) -> bool {
+        self.panes.borrow()[id].dialog.get()
+    }
 }
 
 #[cfg(test)]

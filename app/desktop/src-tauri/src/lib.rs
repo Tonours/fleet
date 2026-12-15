@@ -4,6 +4,7 @@
 pub mod access;
 pub mod attachments;
 pub mod attention;
+pub mod blockages;
 mod board;
 pub mod conversation;
 pub mod decisions;
@@ -351,7 +352,8 @@ async fn pooled(
 ) -> Result<Value, Failure> {
     // Only replay idempotent reads after transport loss. A refusal, malformed
     // frame, timeout or cancellation discards the connection and its manifest.
-    // An access check scans the owner's files: one gesture, one attempt.
+    // An access check scans the owner's files and a look at the blocked agents
+    // asks their host: one gesture, one attempt.
     if !matches!(
         method,
         "desktop-snapshot"
@@ -457,9 +459,11 @@ async fn exchange(
     let review = supported && hello["methods"][review_request::METHOD] == "owner-terminal";
     let queue = supported && hello["methods"][attention::METHOD] == "owner-terminal";
     let checks = supported && hello["methods"][access::METHOD] == "owner-terminal";
+    let blocked = supported && hello["methods"][blockages::METHOD] == "owner-terminal";
     if (method == personal::METHOD && !personal)
         || (method == attention::METHOD && !queue)
         || (method == access::METHOD && !checks)
+        || (method == blockages::METHOD && !blocked)
         || (method == review_request::METHOD && !review)
         || (proofs::METHODS.contains(&method) && !proofs)
         || (missions::METHODS.contains(&method) && !missions)
@@ -498,6 +502,7 @@ async fn exchange(
             result["desktop"]["reviewRequest"] = json!(review);
             result["desktop"]["attention"] = json!(queue);
             result["desktop"]["access"] = json!(checks);
+            result["desktop"]["blockages"] = json!(blocked);
         }
         result
     } else if method == "desktop-snapshot" {
@@ -541,7 +546,7 @@ async fn request(
     }
     writer.write_all(line.as_bytes()).await?;
     writer.flush().await?;
-    let limit = if [attention::METHOD, access::METHOD].contains(&method) {
+    let limit = if [attention::METHOD, access::METHOD, blockages::METHOD].contains(&method) {
         attention::MAX_REPLY
     } else {
         MAX_REPLY
@@ -570,6 +575,7 @@ async fn request(
                     || method == personal::METHOD
                     || method == attention::METHOD
                     || method == access::METHOD
+                    || method == blockages::METHOD
                     || method == review_request::METHOD
                     || proofs::METHODS.contains(&method)
                     || missions::METHODS.contains(&method) =>
@@ -888,10 +894,15 @@ mod tests {
         }
     }
 
-    // it: access checks and the owner queue are two separate rights. Neither
-    // one stands in for the other, in the flag or in the call.
+    // it: access checks, the look at blocked agents and the owner queue are
+    // separate rights. None stands in for another, in the flag or in the call.
     #[tokio::test]
-    async fn access_checks_are_negotiated_alone_and_bounded() {
+    async fn owner_checks_are_negotiated_alone_and_bounded() {
+        negotiates_alone(access::METHOD, "access", blockages::METHOD, "blockages").await;
+        negotiates_alone(blockages::METHOD, "blockages", access::METHOD, "access").await;
+    }
+
+    async fn negotiates_alone(own: &str, flag: &str, other: &str, other_flag: &str) {
         let peer = |methods: &Value, reply: Value| {
             format!(
                 "{}\n{}\n{}\n",
@@ -900,10 +911,10 @@ mod tests {
                 reply
             )
         };
-        let manifest = |access: Option<&str>, queue: Option<&str>| {
+        let manifest = |right: Option<&str>, others: Option<&str>| {
             let mut methods = json!({"status":"public","board":"any","desktop-snapshot":"any",
                 "desktop-feed":"any","desktop-reviews":"any"});
-            for (method, right) in [(access::METHOD, access), (attention::METHOD, queue)] {
+            for (method, right) in [(own, right), (other, others), (attention::METHOD, others)] {
                 if let Some(right) = right {
                     methods[method] = json!(right);
                 }
@@ -911,22 +922,24 @@ mod tests {
             methods
         };
         let snapshot = json!({"id":"desktop-snapshot","ok":true,"result":{"daemon":{"pid":1},
-            "desktop":{"version":1,"access":true}}});
+            "desktop":{"version":1,"access":true,"blockages":true}}});
         let owner = Some("owner-terminal");
         for right in [None, Some("any"), Some("session"), Some("owner"), owner] {
-            for queue in [None, owner] {
-                let wire = peer(&manifest(right, queue), snapshot.clone());
+            for others in [None, owner] {
+                let wire = peer(&manifest(right, others), snapshot.clone());
                 let board = read_board(wire.as_bytes(), Vec::new(), "desktop-snapshot", json!({}))
                     .await
                     .unwrap();
-                assert_eq!(board["desktop"]["access"], right == owner, "{right:?}");
-                assert_eq!(board["desktop"]["attention"], queue == owner, "{right:?}");
+                assert_eq!(board["desktop"][flag], right == owner, "{flag} {right:?}");
+                for flag in [other_flag, "attention"] {
+                    assert_eq!(board["desktop"][flag], others == owner, "{flag} {right:?}");
+                }
                 if right == owner {
                     continue;
                 }
                 let mut sent = Vec::new();
                 assert_eq!(
-                    read_board(wire.as_bytes(), &mut sent, access::METHOD, json!({})).await,
+                    read_board(wire.as_bytes(), &mut sent, own, json!({})).await,
                     Err(Failure::Incompatible)
                 );
                 assert_eq!(String::from_utf8(sent).unwrap().lines().count(), 2);
@@ -946,14 +959,14 @@ mod tests {
                 Failure::Unavailable,
             ),
             (
-                json!({"id":access::METHOD,"ok":true,
+                json!({"id":own,"ok":true,
                     "result":{"version":1,"pad":"x".repeat(attention::MAX_REPLY as usize)}}),
                 Failure::TooLarge,
             ),
         ] {
             let wire = peer(&methods, reply);
             assert_eq!(
-                read_board(wire.as_bytes(), Vec::new(), access::METHOD, json!({})).await,
+                read_board(wire.as_bytes(), Vec::new(), own, json!({})).await,
                 Err(expected)
             );
         }
@@ -1148,7 +1161,12 @@ mod session_tests {
     // it: a check takes a session of its own and one attempt. The daemon
     // refuses it once the sending side closes, so that side stays open.
     #[tokio::test]
-    async fn an_access_check_is_never_pooled_nor_replayed() {
+    async fn an_owner_check_is_never_pooled_nor_replayed() {
+        never_replays(access::METHOD).await;
+        never_replays(blockages::METHOD).await;
+    }
+
+    async fn never_replays(check: &str) {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("socket");
         let listener = tokio::net::UnixListener::bind(&path).unwrap();
@@ -1158,7 +1176,7 @@ mod session_tests {
                 pooled(
                     &pool,
                     Endpoint::Local(path.clone(), 1, 1),
-                    access::METHOD,
+                    check,
                     json!({"epoch":"e1"}),
                 )
             };
@@ -1173,7 +1191,7 @@ mod session_tests {
                 let (stream, _) = listener.accept().await.unwrap();
                 let (read, mut write) = stream.into_split();
                 let mut lines = BufReader::new(read).lines();
-                for method in ["hello", "status", access::METHOD] {
+                for method in ["hello", "status", check] {
                     let line = lines.next_line().await.unwrap().unwrap();
                     let req: Value = serde_json::from_str(&line).unwrap();
                     assert_eq!(req["method"], method);
@@ -1181,7 +1199,7 @@ mod session_tests {
                         "hello" => {
                             json!({"protocol":1,"methods":{"status":"public","board":"any",
                                 "desktop-snapshot":"any","desktop-feed":"any",
-                                "desktop-reviews":"any","desktop-access":"owner-terminal"}})
+                                "desktop-reviews":"any",check:"owner-terminal"}})
                         }
                         "status" => json!({"pid":7,"paused":false}),
                         _ => {

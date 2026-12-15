@@ -19,6 +19,7 @@ pub mod decisions;
 pub mod desktop;
 pub mod desktop_access;
 pub mod desktop_attention;
+pub mod desktop_blockages;
 pub mod effects;
 pub mod event_router;
 pub mod exchange;

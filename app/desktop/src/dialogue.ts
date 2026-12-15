@@ -154,7 +154,8 @@ export type API = import('./ReviewRequest').ReviewAPI &
   import('./planning').PlanningAPI &
   import('./decisions').DecisionAPI &
   import('./queue').QueueAPI &
-  import('./access').AccessAPI & {
+  import('./access').AccessAPI &
+  import('./blockages').BlockageAPI & {
     personal: import('./PersonalDetail').PersonalRead;
     'agent-history': [
       { epoch: string; target?: AgentTarget; before?: number;eventBefore?:number },

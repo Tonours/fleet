@@ -168,7 +168,8 @@ Conflicts keep option keys and digests for draft reconciliation but omit PNG dat
 `desktop-attention` reads unknown effects, open questions and pending proposals past the
 summary limits of the board. It writes nothing and expires nothing. It grants no right to
 answer, settle or approve. Blocked agents and trust requests are not part of it.
-[Access checks](#access-checks) read the trust requests apart.
+[Access checks](#access-checks) read the trust requests apart and
+[blocked agents](#blocked-agents) have their own observation.
 
 Every reply has `version` 1 and a `state`:
 
@@ -239,7 +240,61 @@ Every reply has `version` 1 and a `state`.
 - A check has 3 seconds, the wait for another check included. The daemon then verifies again
   that the caller is the owner, before it returns a result or an error.
 - Keep the sending side of the connection open until the reply arrives. Closing it cancels the
-  check with an `error`. Other methods still accept a closed sending side.
+  check with an `error`. `desktop-blockages` does the same. Other methods still accept a closed
+  sending side.
+
+## Blocked agents
+
+`desktop-blockages` observes the open pane sessions of this host and lists the agents it shows as
+blocked. It looks only when asked, writes nothing and answers no dialog. It is negotiated apart
+from `desktop-access` and `desktop-attention`. Clients offer no action on a row.
+
+An observation is dated. It proves neither when a block began, nor what the agent waits for, nor
+that two observations saw the same block. Do not compare its counts with the board summary.
+
+Every reply has `version` 1 and a `state`.
+
+| State | Content |
+| --- | --- |
+| `page` | `instance`, `epoch`, `evaluatedAt`, `observedAt`, `partial`, `counts`, `observed`, `omitted`, `rows`, `next` |
+| `stale` | Nothing else. The sessions or their states changed, the list expired or it came from another daemon run |
+| `busy` | Nothing else. Another observation held the only reader for the whole time allowed |
+
+- `evaluatedAt` dates the first page and stays the same on the next ones. `observedAt` dates the
+  rows of this page. Keep the earlier date on the rows already shown.
+- `counts` gives `open`, `blocked`, `clear`, `unresolved` and `reasons`. Each open pane session
+  counts once, so `open` is the sum of the other three. `unresolved` never means not blocked.
+- `reasons` splits `unresolved`:
+
+| Reason | Meaning |
+| --- | --- |
+| `foreign` | Opened by another runtime, or by one that was not recorded |
+| `transition` | Starting or closing |
+| `dialog` | Behind a trust dialog, which stays open |
+| `identity` | No running process proven to be the recorded one |
+| `background` | The agent is not in the foreground of its pane |
+| `pane` | No pane at the recorded address, or several claims on it |
+| `unknown` | The runtime gave a status Fleet does not know |
+| `unreadable` | The runtime failed or its reply could not be read |
+| `timeout` | No reply within the time for one read |
+| `skipped` | Not read before the time for the whole observation ran out |
+
+- `partial` is false only when no agent is blocked and every session is resolved. Say that no
+  blocked agent was seen only if `partial` is false and `open` is above 0.
+- A row has `reference`, `agent`, `rank` (`ordinal` and `total` among the open sessions of the same
+  name), `openedAt` and `state`. `agent` is null when the session's name has no safe form. `state` is `blocked`, or
+  `blockedOrError` under hc, which reports both the same way. `reference` is opaque and bound to
+  one daemon run. Threads, commands, paths and runtime messages never appear in a reply, an error
+  or a log.
+- A page has at most 100 rows, ordered by opening time. `next` is signed and valid for two
+  minutes from `evaluatedAt`. Every page observes the host again. It returns `stale` if a session
+  opened, closed or changed state. Going from idle to working does not count as a change. `next`
+  is null when sessions were skipped. `omitted` then gives the blocked rows that cannot be read.
+- hc lists its terminals in one read. Herdr is read pane by pane, four at a time. Each read has
+  500 ms and the observation 3 seconds, the wait for another one included. The next observation
+  starts with the panes the last one skipped. The limit stops this wait only, never the shared
+  connection to the runtime. The daemon then verifies again that the caller is the owner, before
+  it returns a result or an error.
 
 ## Methods
 
@@ -281,6 +336,7 @@ version. Parameters below are required unless marked optional. Use the
 | `desktop-plan` | `owner-terminal` | Epoch, mission UUID, stamp, operation and action (`authorize`, `propose`, `modify`, `approve`, `pause`, `resume`, `abandon`), feedback for the authorization token or modification | Updated mission or typed refusal such as `changed` or `paused` | `internal` |
 | `desktop-attention` | `owner-terminal` | `epoch` alone, or with `instance` and exactly one of `cursor` or `row` (`kind`, `reference`, `revision`) | [Owner queue](#owner-queue) page, exact selection or `stale` | `internal` |
 | `desktop-access` | `owner-terminal` | `epoch` alone, or with `instance` and exactly one of `cursor` or `row` (`reference`) | [Access checks](#access-checks) page, exact selection, `stale`, `busy` or `timedOut` | `internal` |
+| `desktop-blockages` | `owner-terminal` | `epoch` alone, or with `instance` and `cursor` | [Blocked agents](#blocked-agents) page, `stale` or `busy` | `internal` |
 | `desktop-decision` | `owner-terminal` | Journal epoch and exactly one of `id` or `operation` | Ordered clarification with opaque revision and optional option images, conflict, committed receipt or absent operation | `internal` |
 | `desktop-answer` | `owner-terminal` | Epoch, id, revision, operation and all answers in order | One [decision receipt](desktop.md#decisions) or a conflict with current facts | `internal` |
 | `group-questions` | `any` | [Registration](cli.md#linked-questions) with current question tokens | Group id and current state. Owner, open chief or live coordinator in its own mission only | `internal` |

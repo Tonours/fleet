@@ -718,11 +718,15 @@ impl Inner {
                 reply
             }
         };
-        if method_name != super::desktop_access::METHOD {
+        if !matches!(
+            method_name,
+            super::desktop_access::METHOD | super::desktop_blockages::METHOD
+        ) {
             return reply;
         }
-        // This handler waited for files: whoever asked may have lost the right
-        // to its answer, or to its error, since the first check.
+        // This handler waited for files or for the host: whoever asked may
+        // have lost the right to its answer, or to its error, since the first
+        // check.
         let prepared = match &self.options.prepare_caller {
             Some(prepare) => prepare().await,
             None => Ok(()),
@@ -2190,12 +2194,14 @@ mod health_tests {
 /// `desktop-access` waits for files. The caller is verified again after it.
 #[cfg(test)]
 mod access_recheck_tests {
-    use super::super::desktop_access::METHOD;
+    use super::super::{desktop_access, desktop_blockages};
     use super::*;
     use crate::harness::run::Tracker;
     use crate::peer::native::{NativeError, ProcessInfo, ProcessTable, SnapshotReader};
 
     const PRIVATE: &str = "private-payload";
+    /// The methods that wait outside the daemon before they answer.
+    const METHODS: [&str; 2] = [desktop_access::METHOD, desktop_blockages::METHOD];
 
     #[derive(Clone, Copy, Debug, PartialEq)]
     enum During {
@@ -2328,7 +2334,10 @@ mod access_recheck_tests {
 
     #[tokio::test(flavor = "current_thread")]
     async fn a_caller_that_changed_during_the_read_gets_nothing() {
-        for during in [During::Read, During::FinalScan] {
+        for (method, during) in METHODS
+            .into_iter()
+            .flat_map(|method| [(method, During::Read), (method, During::FinalScan)])
+        {
             for succeeds in [true, false] {
                 for (change, code) in [
                     (Change::Session, "forbidden"),
@@ -2339,8 +2348,8 @@ mod access_recheck_tests {
                     (Change::Stopping, "error"),
                     (Change::Cancelled, "error"),
                 ] {
-                    let at = format!("{during:?} {succeeds} {change:?}");
-                    let (reply, rig) = answer(METHOD, succeeds, during, change).await;
+                    let at = format!("{method} {during:?} {succeeds} {change:?}");
+                    let (reply, rig) = answer(method, succeeds, during, change).await;
                     assert_eq!(reply["id"], 1, "{at}");
                     assert_eq!(reply["ok"], false, "{at}");
                     assert_eq!(reply["code"], code, "{at}: {reply}");
@@ -2354,8 +2363,11 @@ mod access_recheck_tests {
 
     #[tokio::test(flavor = "current_thread")]
     async fn the_same_owner_gets_either_outcome_after_one_fresh_check() {
-        for succeeds in [true, false] {
-            let (reply, rig) = answer(METHOD, succeeds, During::Read, Change::Nothing).await;
+        for (method, succeeds) in METHODS
+            .into_iter()
+            .flat_map(|method| [(method, true), (method, false)])
+        {
+            let (reply, rig) = answer(method, succeeds, During::Read, Change::Nothing).await;
             assert_eq!(reply["ok"], succeeds);
             assert!(reply.to_string().contains(PRIVATE));
             assert_eq!((rig.prepares.get(), rig.classified.get()), (2, 2));
@@ -2370,9 +2382,11 @@ mod access_recheck_tests {
             Change::Pending,
             Change::Cancelled,
         ] {
-            let (reply, rig) = answer("desktop-attention", true, During::Read, change).await;
-            assert_eq!(reply["ok"], true, "{change:?}");
-            assert_eq!((rig.prepares.get(), rig.classified.get()), (1, 1));
+            for method in ["desktop-attention", "desktop-review"] {
+                let (reply, rig) = answer(method, true, During::Read, change).await;
+                assert_eq!(reply["ok"], true, "{method} {change:?}");
+                assert_eq!((rig.prepares.get(), rig.classified.get()), (1, 1));
+            }
         }
     }
 
@@ -2400,7 +2414,10 @@ mod access_recheck_tests {
     async fn a_scan_started_just_before_classification_makes_it_retryable() {
         tokio::task::LocalSet::new()
             .run_until(async {
-                for restart in [false, true] {
+                for (method, restart) in METHODS
+                    .into_iter()
+                    .flat_map(|method| [(method, false), (method, true)])
+                {
                     let table: Rc<dyn ProcessTable> = Rc::new(Scans);
                     let scanner = ProcessScanner::with_interval(Rc::clone(&table), 600_000);
                     let pid = std::process::id() as i32;
@@ -2434,7 +2451,7 @@ mod access_recheck_tests {
                     }));
                     let server = create_socket_server(
                         Methods::from([(
-                            METHOD.into(),
+                            method.into(),
                             Method {
                                 access: Access::OwnerTerminal,
                                 handler: Rc::new(|_, _| {
@@ -2448,7 +2465,7 @@ mod access_recheck_tests {
                         fd: None,
                         connected_at_ms: 0.0,
                     };
-                    let line = json!({"method":METHOD}).to_string();
+                    let line = json!({"method":method}).to_string();
                     let reply = server
                         .inner
                         .handle(&line, connection, Rc::new(AbortSignal::default()))
@@ -2464,11 +2481,12 @@ mod access_recheck_tests {
     }
 
     #[tokio::test(flavor = "current_thread")]
-    async fn a_closed_write_half_is_refused_for_this_method_only() {
+    async fn a_closed_write_half_is_refused_for_these_methods_only() {
         tokio::task::LocalSet::new()
             .run_until(async {
-                let methods: Methods = [METHOD, "desktop-attention"]
+                let methods: Methods = METHODS
                     .into_iter()
+                    .chain(["desktop-attention"])
                     .map(|name| {
                         let handler: Handler = Rc::new(|_, _| {
                             Box::pin(async {
@@ -2494,8 +2512,10 @@ mod access_recheck_tests {
                 let path = dir.path().join("socket");
                 server.listen(&path).unwrap();
                 for (method, half, ok) in [
-                    (METHOD, true, false),
-                    (METHOD, false, true),
+                    (desktop_access::METHOD, true, false),
+                    (desktop_access::METHOD, false, true),
+                    (desktop_blockages::METHOD, true, false),
+                    (desktop_blockages::METHOD, false, true),
                     ("desktop-attention", true, true),
                 ] {
                     let mut client = UnixStream::connect(&path).await.unwrap();

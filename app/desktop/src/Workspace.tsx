@@ -23,6 +23,7 @@ import {
   type RefObject,
 } from 'react';
 import { createPortal, flushSync } from 'react-dom';
+import { ChecksMenu } from '#components/checks-menu';
 import { DecisionPicker } from '#components/decision-picker';
 import { StatusLabel } from '#components/status-label';
 import { VerificationsSection } from '#components/verifications';
@@ -37,6 +38,7 @@ import { type Detail, type Draft, hasDecisionDraft, peek, pendingId } from './de
 import { behindModal, focusTitle, ReturnFocus } from './modal';
 import { Palette, type Goal, type Loaded } from './Palette';
 import { Access } from './Access';
+import { Blockages } from './Blockages';
 import { Queue } from './Queue';
 import { ResultDialog } from './ResultDialog';
 import type { Pull } from './proofs';
@@ -52,6 +54,9 @@ const Tab = memo(
   ({ children }: { active: boolean; children: React.ReactNode; access: string }) => <>{children}</>,
   (prev, next) => !prev.active && !next.active && prev.access === next.access,
 );
+
+/** A private observation of its own, apart from the queue. */
+type Private = 'access' | 'blockages';
 
 interface Props extends Scope {
   drafts: Map<string, Draft>;
@@ -262,18 +267,20 @@ export function Workspace(props: Props) {
   }, [readable]);
 
   const pending = d.decisions ? pendingId(props) : undefined;
-  const [dialog, setDialog] = useState<'help' | 'search' | 'queue' | 'access' | 'accessFromQueue'>();
+  const [dialog, setDialog] = useState<'help' | 'search' | 'queue' | Private | `${Private}FromQueue`>();
   const entire = !!d.attention;
   useLayoutEffect(() => {
     // Offered again later, the queue waits for a new gesture.
     if (!entire) setDialog((open) => (open === 'queue' ? undefined : open));
   }, [entire]);
   const checks = !!d.access;
+  const blockages = !!d.blockages;
   // Another source or journal replaces this whole workspace, dialogs included.
   const connection = props.disabled ? null : JSON.stringify(board.daemon ?? null);
   useLayoutEffect(() => {
     if (!checks) setDialog((open) => (open?.startsWith('access') ? undefined : open));
-  }, [checks]);
+    if (!blockages) setDialog((open) => (open?.startsWith('blockages') ? undefined : open));
+  }, [checks, blockages]);
   const [recent, setRecent] = useState(false);
   const [filterReset, resetFilters] = useState({ personal: 0, reviews: 0 });
   const [personalJump, setPersonalJump] = useState<{ pull: string; seq: number }>();
@@ -304,6 +311,16 @@ export function Workspace(props: Props) {
   } = presented;
   const pendingExtra = !!pending && !visibleQuestions.some((q) => q.id === pending);
   const queueCue = queueCueSummary(presented, pendingExtra);
+  const blocked = board.needsYou.blocked.items.length + omitted.counts.blocked;
+  const trust = board.needsYou.trust.items.length + omitted.counts.trust;
+  // The observation the known needs call for comes first.
+  const observations = [
+    blockages && { label: 'Agents bloqués', open: () => setDialog('blockages') },
+    checks && { label: 'Accès par dépôt', open: () => setDialog('access') },
+  ].filter((check) => !!check);
+  if (trust > 0 && !blocked) observations.reverse();
+
+  const Observation = dialog?.startsWith('blockages') ? Blockages : Access;
 
   const selectedEntry =
     (picked && questionEntries.find((entry) => entry.key === picked.key)) ??
@@ -599,7 +616,7 @@ export function Workspace(props: Props) {
     }
     // Global shortcuts never fire inside inputs (including radios/checkboxes), textareas, or inline AskDecisionCard.
     if (e.target.closest(
-      'input, textarea, select, [role=combobox]:not([data-part=decision-picker]), [role=listbox], [contenteditable=true], [data-part=ask-decision]',
+      'input, textarea, select, [role=combobox]:not([data-part=decision-picker]), [role=listbox], [role=menu], [contenteditable=true], [data-part=ask-decision]',
     )) return;
     const item = e.target.closest<HTMLElement>('[data-item]');
     if (key === '?') setDialog('help');
@@ -738,24 +755,27 @@ export function Workspace(props: Props) {
           close={() => setDialog(undefined)}
         />
       )}
-      {((dialog === 'queue' && entire) || (dialog?.startsWith('access') && checks)) && (
+      {((dialog === 'queue' && entire) ||
+        (dialog?.startsWith('access') && checks) ||
+        (dialog?.startsWith('blockages') && blockages)) && (
         <ReturnFocus>
           {dialog === 'queue' ? (
             <Queue
               scope={props}
               connection={connection}
               sending={!!pending}
-              blocked={board.needsYou.blocked.items.length + omitted.counts.blocked}
-              trust={board.needsYou.trust.items.length + omitted.counts.trust}
+              blocked={blocked}
+              trust={trust}
               decide={decideExactly}
               openAccess={checks ? () => setDialog('accessFromQueue') : undefined}
+              openBlockages={blockages ? () => setDialog('blockagesFromQueue') : undefined}
               close={() => setDialog(undefined)}
             />
           ) : (
-            <Access
+            <Observation
               scope={props}
               connection={connection}
-              openQueue={dialog === 'accessFromQueue' && entire ? () => setDialog('queue') : undefined}
+              openQueue={dialog?.endsWith('FromQueue') && entire ? () => setDialog('queue') : undefined}
               close={() => setDialog(undefined)}
             />
           )}
@@ -821,10 +841,14 @@ export function Workspace(props: Props) {
                 Toutes les demandes
               </Button>
             )}
-            {checks && (
-              <Button variant="outline" aria-disabled={props.disabled} onClick={() => !props.disabled && setDialog('access')}>
-                Accès par dépôt
-              </Button>
+            {observations.length > 1 ? (
+              <ChecksMenu checks={observations} disabled={props.disabled} />
+            ) : (
+              observations.map(({ label, open }) => (
+                <Button key={label} variant="outline" aria-disabled={props.disabled} onClick={() => !props.disabled && open()}>
+                  {label}
+                </Button>
+              ))
             )}
           </div>
         </div>
@@ -907,6 +931,7 @@ export function Workspace(props: Props) {
         <VerificationsSection
           openQueue={entire && !props.disabled ? () => setDialog('queue') : undefined}
           openAccess={checks && !props.disabled ? () => setDialog('access') : undefined}
+          openBlockages={blockages && !props.disabled ? () => setDialog('blockages') : undefined}
           verifications={verifications}
           omitted={omitted}
           target={props.target}

@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import { open } from './rig';
 import { personal, personalPage } from './personal';
 
@@ -457,6 +457,18 @@ test(
   },
 );
 
+async function focusLastDecision(page: Page, picker: Locator) {
+  await picker.focus();
+  await page.keyboard.press('Enter');
+  const options = page.getByRole('listbox', { name: 'Décisions en attente' }).getByRole('option');
+  await expect(options).toHaveCount(8);
+  // The portal mounts before the keyboard focus moves off the trigger.
+  await expect(options.first()).toBeFocused();
+  await page.keyboard.press('End');
+  await expect(options.last()).toBeFocused();
+  return options;
+}
+
 test('Fleet keeps long decision queues in one keyboard-accessible selector', { tag: '@flow' }, async ({ page }) => {
   await page.setViewportSize({ width: 900, height: 720 });
   const rig = await open(page, personal, true, true);
@@ -467,14 +479,7 @@ test('Fleet keeps long decision queues in one keyboard-accessible selector', { t
   await expect(picker).toContainText('8 décisions en attente');
   const input = page.getByRole('textbox', { name: 'Message à Fleet' });
   await input.fill('Mon brouillon');
-  await picker.focus();
-  await page.keyboard.press('Enter');
-  const options = page.getByRole('listbox', { name: 'Décisions en attente' }).getByRole('option');
-  await expect(options).toHaveCount(8);
-  // The portal mounts before the keyboard focus moves off the trigger.
-  await expect(options.first()).toBeFocused();
-  await page.keyboard.press('End');
-  await expect(options.last()).toBeFocused();
+  const options = await focusLastDecision(page, picker);
   await expect(options.last()).toBeInViewport({ ratio: 0.99 });
   await page.keyboard.press('Escape');
   await expect(picker).toBeFocused();
@@ -542,10 +547,9 @@ test('Search keeps one scroll area and one search row at large text sizes', { ta
 test('A closed decision selector leaves navigation shortcuts to Fleet', { tag: '@flow' }, async ({ page }) => {
   await open(page, personal, true, true);
   const picker = page.getByRole('combobox', { name: /décisions en attente/ });
-  await picker.focus();
+  await focusLastDecision(page, picker);
   await page.keyboard.press('Enter');
-  await page.keyboard.press('End');
-  await page.keyboard.press('Enter');
+  await expect(page.getByRole('listbox', { name: 'Décisions en attente' })).toBeHidden();
   await expect(picker).toBeFocused();
   const question = page.locator('[data-part=readonly-decision]');
   await expect(question).toContainText('Autoriser une synchronisation manuelle');

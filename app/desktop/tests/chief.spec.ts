@@ -1870,7 +1870,16 @@ for (const [gap, shrink] of [[155, false], [155, true], [0, true]] as const) {
     await expect(message).toBeAttached();
     const priority = page.locator('[data-part=priority]');
     if (shrink) {
-      await priority.evaluate(el => { el.style.paddingBottom = '44px'; });
+      // The mock clock advances timers, but not the browser's ResizeObserver.
+      // Establish the expanded layout before measuring the subsequent shrink.
+      await priority.evaluate(el => new Promise<void>(resolve => {
+        el.style.paddingBottom = '44px';
+        const observer = new ResizeObserver(() => {
+          observer.disconnect();
+          resolve();
+        });
+        observer.observe(el);
+      }));
       await page.clock.runFor(200);
     }
     await page.getByRole('main').evaluate((el, gap) => { el.scrollTop = el.scrollHeight - el.clientHeight - gap; }, gap);

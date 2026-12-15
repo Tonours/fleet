@@ -13,6 +13,7 @@ export function AgentOverview({
   connection,
   onInspect,
   onOpenList,
+  onCheckBlockages,
 }: {
   board: Reading;
   offline: boolean;
@@ -20,6 +21,7 @@ export function AgentOverview({
   connection: string | null;
   onInspect: (item: ObservedAgent) => void;
   onOpenList: () => void;
+  onCheckBlockages?: () => void;
 }) {
   const [expanded, setExpanded] = useState(true);
   const [all, setAll] = useState(false);
@@ -41,7 +43,7 @@ export function AgentOverview({
         >
           <Users aria-hidden className="size-4 text-muted-foreground" />
           <span className="font-semibold">
-            {roster.stale ? 'Agents · dernier relevé' : 'Agents observés'}
+            {roster.stale ? 'Activités · dernier relevé' : 'Activités observées'}
           </span>
           <span
             className="text-xs text-muted-foreground tabular-nums"
@@ -68,8 +70,7 @@ export function AgentOverview({
                 </StatusLabel>
               ) : (
                 <p className="m-0 text-xs/5 text-muted-foreground tabular-nums">
-                  Relevé · {roster.timeLabel} · {roster.items.length}{' '}
-                  {roster.items.length > 1 ? 'activités' : 'activité'}
+                  Relevé de {roster.timeLabel}
                 </p>
               )}
               {roster.partial && (
@@ -89,29 +90,35 @@ export function AgentOverview({
               ))}
             </ul>
 
-            <div className="flex flex-wrap items-center justify-between gap-2 border-t py-2.5">
-              {roster.items.length > 5 && (
+            {rows.length === 0 && onCheckBlockages ? (
+              <button type="button" className="mb-3 cursor-pointer text-sm underline underline-offset-4" onClick={onCheckBlockages}>
+                Voir les agents bloqués
+              </button>
+            ) : (
+              <div className="flex flex-wrap items-center justify-between gap-2 border-t py-2.5">
+                {roster.items.length > 5 && (
+                  <button
+                    type="button"
+                    aria-expanded={all}
+                    onClick={() => setAll(!all)}
+                    className="cursor-pointer rounded-sm text-left text-xs font-medium text-muted-foreground hover:text-foreground focus-visible:-outline-offset-2"
+                  >
+                    {all
+                      ? 'Réduire la liste'
+                      : roster.items.length - 5 === 1
+                        ? 'Voir 1 autre'
+                        : `Voir les ${roster.items.length - 5} autres`}
+                  </button>
+                )}
                 <button
                   type="button"
-                  aria-expanded={all}
-                  onClick={() => setAll(!all)}
-                  className="cursor-pointer rounded-sm text-left text-xs font-medium text-muted-foreground hover:text-foreground focus-visible:-outline-offset-2"
+                  onClick={onOpenList}
+                  className="ml-auto cursor-pointer rounded-sm text-right text-xs font-medium text-muted-foreground hover:text-foreground focus-visible:-outline-offset-2"
                 >
-                  {all
-                    ? 'Réduire la liste'
-                    : roster.items.length - 5 === 1
-                      ? 'Voir 1 autre'
-                      : `Voir les ${roster.items.length - 5} autres`}
+                  Toute la liste
                 </button>
-              )}
-              <button
-                type="button"
-                onClick={onOpenList}
-                className="ml-auto cursor-pointer rounded-sm text-right text-xs font-medium text-muted-foreground hover:text-foreground focus-visible:-outline-offset-2"
-              >
-                Toute la liste
-              </button>
-            </div>
+              </div>
+            )}
           </div>
         )}
       </aside>

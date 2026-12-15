@@ -145,10 +145,10 @@ test('G6 · finds Iris at 900px and 1680px, shows 5 of 7 rows, expands, collapse
   await expect(overview(page).getByRole('listitem')).toHaveCount(5);
   await overview(page).getByRole('button', { name: /Voir les 2 autres/ }).click();
   await expect(overview(page).getByRole('listitem')).toHaveCount(7);
-  await overview(page).getByRole('button', { name: /Agents/ }).first().click();
+  await overview(page).getByRole('button', { name: /Activités observées/ }).first().click();
   await expect(overview(page).getByRole('listitem')).toHaveCount(0);
   expect(await transcript.boundingBox()).toEqual(beforeBox);
-  await overview(page).getByRole('button', { name: /Agents/ }).first().click();
+  await overview(page).getByRole('button', { name: /Activités observées/ }).first().click();
   await expect(overview(page).getByRole('listitem')).toHaveCount(7);
   await overview(page).getByRole('button', { name: 'Iris' }).first().click();
   await expect(detail).toBeVisible();
@@ -449,7 +449,7 @@ test('G6 · offline, help text, 14px limits/actors and single scroller for long 
   rig.state.offline = true;
   await rig.refresh();
   const aside = overview(page);
-  await expect(aside).toContainText('Agents · dernier relevé');
+  await expect(aside).toContainText('Activités · dernier relevé');
   await expect(aside.locator('.bg-success')).toHaveCount(0);
   const limitFont = await aside.locator('[data-tone=warning]').first().evaluate((el) => parseFloat(getComputedStyle(el).fontSize));
   expect(limitFont).toBeGreaterThanOrEqual(14);
@@ -524,7 +524,7 @@ test('G6 · Iris outside first 5 rows, daemon restart, target switch, githubOrgs
   await expect(aside).not.toContainText('Iris');
 
   // Collapse panel -> Iris STILL found via Ctrl+K search!
-  await aside.getByRole('button', { name: /Agents/ }).first().click();
+  await aside.getByRole('button', { name: /Activités observées/ }).first().click();
   await expect(aside.getByRole('listitem')).toHaveCount(0);
   await page.keyboard.press('Control+k');
   await searchBox(page).fill('Iris');
@@ -553,7 +553,7 @@ test('G6 · Iris outside first 5 rows, daemon restart, target switch, githubOrgs
   // Empty roster never claims rest.
   emptyMode = true;
   await page.getByRole('button', { name: 'Actualiser', exact: true }).click();
-  await aside.getByRole('button', { name: /Agents/ }).first().click();
+  await aside.getByRole('button', { name: /Activités observées/ }).first().click();
   await expect(aside).toContainText('Aucun agent en cours');
   await expect(aside).toContainText(/ne prouve pas le repos/i);
 });
@@ -613,4 +613,33 @@ test('G6 · distinguish same-name controls, keep the card readable and carry a s
   await expect(list.getByRole('listitem')).toContainText('Nora');
   await list.getByRole('searchbox').clear();
   await expect(list.getByRole('listitem')).toHaveCount(7);
+});
+
+test('I2 review · distinguish same-project activities by PR and a blocked thread from its terminal', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 900, height: 650 });
+  const rig = await open(page, b => {
+    sevenAgentsBoard(b);
+    b.desktop.missions[0].members[0].state = 'blocked';
+    b.desktop.missions[1].members[0].slug = 'fil-bloqué-hier';
+  }, true, true, { now, eligible: false });
+  await page.keyboard.press('Control+k');
+  await searchBox(page).fill('Iris');
+  const results = palette(page).getByRole('option');
+  await expect(results).toHaveCount(2);
+  await expect(results.first()).toContainText('#81');
+  await expect(results.first()).toContainText('Fil bloqué');
+  await expect(results.last()).toContainText('#82');
+  await page.keyboard.press('Escape');
+  const entry = page.getByRole('button', { name: '1 fil bloqué', exact: true });
+  await entry.click();
+  const list = page.getByRole('dialog', { name: 'Activités observées' });
+  await expect(list.getByRole('listitem')).toHaveCount(1);
+  await list.getByRole('button', { name: /Iris/ }).click();
+  await expect(page.getByRole('dialog')).toContainText('Terminal actif');
+  await page.keyboard.press('Escape');
+  await expect(entry).toBeFocused();
+  expect(rig.chat.blockages.calls).toEqual([]);
+  await page.setViewportSize({ width: 1680, height: 910 });
+  await expect(entry).toBeHidden();
+  await expect(overview(page)).toContainText('Fil bloqué');
 });

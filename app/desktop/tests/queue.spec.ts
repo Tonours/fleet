@@ -455,7 +455,7 @@ test('G5a · blocked agents and accesses stay a separate partial summary', { tag
   });
   await consult(page, 1);
   const apart = view(page).getByRole('note', { name: 'Hors de cette liste' });
-  await expect(apart).toContainText('3 agents bloqués · 1 accès à vérifier');
+  await expect(apart).toContainText('3 sessions bloquées · 1 accès à vérifier');
   await expect(apart).toContainText('résumé partiel du relevé');
   await expect(apart).toContainText('fleet control');
   await expect(view(page).getByText('1 demande affichée · fin de la liste')).toBeVisible();

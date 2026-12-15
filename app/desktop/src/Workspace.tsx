@@ -40,7 +40,7 @@ import { Palette, type Goal, type Loaded } from './Palette';
 import { Access } from './Access';
 import { AgentDetailDialog, AgentsDialog } from './AgentDetail';
 import { AgentOverview } from './AgentOverview';
-import { revalidateAgentRef, type AgentExactRef, type ObservedAgent } from './agents';
+import { revalidateAgentRef, threadOnlyBlock, type AgentExactRef, type ObservedAgent } from './agents';
 import { Blockages } from './Blockages';
 import { Queue } from './Queue';
 import { ResultDialog } from './ResultDialog';
@@ -64,7 +64,7 @@ type Private = 'access' | 'blockages';
 type DialogState =
   | 'help'
   | 'search'
-  | { kind: 'agents'; filter?: string }
+  | { kind: 'agents'; filter?: string; blockedThreads?: boolean }
   | 'queue'
   | Private
   | `${Private}FromQueue`
@@ -287,6 +287,8 @@ export function Workspace(props: Props) {
   }, [entire]);
   const checks = !!d.access;
   const blockages = !!d.blockages;
+  const openBlockages = blockages && !props.disabled ? () => setDialog('blockages') : undefined;
+  const blockedThreads = d.missions.reduce((n, m) => n + m.members.filter(threadOnlyBlock).length, 0);
   // Another source or journal replaces this whole workspace, dialogs included.
   const connection = props.disabled ? null : JSON.stringify(board.daemon ?? null);
   const daemonKey = board.daemon ? JSON.stringify(board.daemon) : null;
@@ -306,7 +308,7 @@ export function Workspace(props: Props) {
   // What had the focus when the palette opened: the palette owns it from then on.
   const before = useRef<Element>(null);
   const [goal, aim] = useState<Goal>();
-  const [absent, setAbsent] = useState(false);
+  const [absent, setAbsent] = useState<string>();
   // A general conversation reached through the palette checks no pending message by itself.
   const [deferred, defer] = useState(false);
   const { summary } = useReturn(props, space);
@@ -328,8 +330,8 @@ export function Workspace(props: Props) {
   const trust = board.needsYou.trust.items.length + omitted.counts.trust;
   // The observation the known needs call for comes first.
   const observations = [
-    blockages && { label: 'Agents bloqués', open: () => setDialog('blockages') },
-    checks && { label: 'Accès par dépôt', open: () => setDialog('access') },
+    blockages && { label: 'Agents bloqués', direct: 'Vérifier les blocages', open: () => setDialog('blockages') },
+    checks && { label: 'Accès par dépôt', direct: 'Accès par dépôt', open: () => setDialog('access') },
   ].filter((check) => !!check);
   if (trust > 0 && !blocked) observations.reverse();
 
@@ -383,7 +385,7 @@ export function Workspace(props: Props) {
 
   function go(to: Space, quiet = false) {
     defer(quiet);
-    setAbsent(false);
+    setAbsent(undefined);
     if (to === space || !main.current) return;
     const active = dialog === 'search' ? before.current : document.activeElement;
     const focus =
@@ -455,7 +457,15 @@ export function Workspace(props: Props) {
     }
 
     let resolved: Goal = to;
-    if (to.verification) {
+    if (to.accessList) {
+      const scope = to.accessList;
+      if (checks && !props.disabled && scope.target === props.target && scope.connection === daemonKey &&
+          scope.epoch === d.feed.cursor.epoch) {
+        setDialog('access');
+        return;
+      }
+      resolved = { space: 'chief', target: 'missing:verification' };
+    } else if (to.verification) {
       const v = to.verification;
       const sameScope = v.target === props.target && v.epoch === board.desktop.feed.cursor.epoch;
       if (!sameScope) {
@@ -654,7 +664,7 @@ export function Workspace(props: Props) {
       target.scrollIntoView({ block: 'center' });
       target.focus({ preventScroll: true });
     } else if (goal.target) {
-      setAbsent(true);
+      setAbsent(goal.question ? 'Décision' : goal.space === 'chief' ? 'Vérification' : 'Pull request');
       main.current.scrollTop = 0;
       focusTitle();
     } else if (!main.current.contains(document.activeElement)) focusTitle();
@@ -805,7 +815,10 @@ export function Workspace(props: Props) {
       )}
       {dialog === 'help' && <Help close={() => setDialog(undefined)} />}
       {(dialog === 'search' ||
-        typeof dialog === 'object') && (
+        typeof dialog === 'object' ||
+        (dialog === 'queue' && entire) ||
+        (typeof dialog === 'string' && dialog.startsWith('access') && checks) ||
+        (typeof dialog === 'string' && dialog.startsWith('blockages') && blockages)) && (
         <ReturnFocus>
           {dialog === 'search' ? (
             <Palette
@@ -819,9 +832,11 @@ export function Workspace(props: Props) {
               openAgents={() => setDialog({ kind: 'agents' })}
               close={() => setDialog(undefined)}
             />
-          ) : dialog.kind === 'agents' ? (
+          ) : typeof dialog === 'object' && dialog.kind === 'agents' ? (
             <AgentsDialog
               initialFilter={dialog.filter}
+              blockedThreads={dialog.blockedThreads}
+              onCheckBlockages={openBlockages}
               board={board}
               offline={props.disabled}
               target={props.target}
@@ -829,7 +844,7 @@ export function Workspace(props: Props) {
               onInspect={inspectAgent}
               close={() => setDialog(undefined)}
             />
-          ) : (
+          ) : typeof dialog === 'object' ? (
             <AgentDetailDialog
               board={board}
               offline={props.disabled}
@@ -841,14 +856,7 @@ export function Workspace(props: Props) {
               openList={() => setDialog({ kind: 'agents' })}
               close={() => setDialog(undefined)}
             />
-          )}
-        </ReturnFocus>
-      )}
-      {((dialog === 'queue' && entire) ||
-        (typeof dialog === 'string' && dialog.startsWith('access') && checks) ||
-        (typeof dialog === 'string' && dialog.startsWith('blockages') && blockages)) && (
-        <ReturnFocus>
-          {dialog === 'queue' ? (
+          ) : dialog === 'queue' ? (
             <Queue
               scope={props}
               connection={connection}
@@ -872,7 +880,7 @@ export function Workspace(props: Props) {
       )}
       {absent && (
         <p role="status" className="mb-4">
-          Absent du dernier relevé
+          {absent} · <span>Absent du dernier relevé</span>
         </p>
       )}
 
@@ -883,6 +891,7 @@ export function Workspace(props: Props) {
           target={props.target}
           connection={daemonKey}
           onInspect={inspectAgent}
+          onCheckBlockages={openBlockages}
           onOpenList={() => setDialog({ kind: 'agents' })}
         />
       )}
@@ -931,6 +940,16 @@ export function Workspace(props: Props) {
                   : 'Chief of Staff'
                 : 'Lecture seule'}
             </span>
+            {blockedThreads > 0 && (
+              <button
+                type="button"
+                className="cursor-pointer rounded-sm bg-secondary px-2 py-1 text-sm hover:text-foreground min-[94rem]:hidden"
+                onClick={() => setDialog({ kind: 'agents', blockedThreads: true })}
+              >
+                {blockedThreads === 1 ? '1 fil bloqué' : `${blockedThreads} fils bloqués`}
+                {(props.disabled || board.paused) && ' au dernier relevé'}
+              </button>
+            )}
           </div>
           <div className="flex flex-wrap items-center gap-1 empty:hidden">
             {!pending && !showingPinned && questionEntries.length > 1 && selectedEntry && (
@@ -944,9 +963,9 @@ export function Workspace(props: Props) {
             {observations.length > 1 ? (
               <ChecksMenu checks={observations} disabled={props.disabled} />
             ) : (
-              observations.map(({ label, open }) => (
+              observations.map(({ label, direct, open }) => (
                 <Button key={label} variant="outline" aria-disabled={props.disabled} onClick={() => !props.disabled && open()}>
-                  {label}
+                  {direct}
                 </Button>
               ))
             )}
@@ -1031,7 +1050,7 @@ export function Workspace(props: Props) {
         <VerificationsSection
           openQueue={entire && !props.disabled ? () => setDialog('queue') : undefined}
           openAccess={checks && !props.disabled ? () => setDialog('access') : undefined}
-          openBlockages={blockages && !props.disabled ? () => setDialog('blockages') : undefined}
+          openBlockages={openBlockages}
           verifications={verifications}
           omitted={omitted}
           target={props.target}

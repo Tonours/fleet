@@ -428,7 +428,7 @@ function TurnSteps({ steps, active }: { steps: LiveStep[]; active: boolean }) {
           >
             <div className="flex items-center gap-2 text-muted-foreground">
               {isRunning ? (
-                <Loader2 aria-hidden className="size-3.5 shrink-0 animate-spin text-foreground" />
+                <Loader2 aria-hidden className="size-3.5 shrink-0 motion-safe:animate-spin text-foreground" />
               ) : isError ? (
                 <CircleAlert aria-hidden className="size-3.5 shrink-0 text-destructive" />
               ) : isThinking ? (
@@ -1563,7 +1563,7 @@ export function Conversation({
                         <Reply body={t.live.text} />
                       ) : (
                         <p className={cn(said, 'mt-1.5 flex items-center gap-2 text-muted-foreground')}>
-                          <Loader2 aria-hidden className="size-3.5 animate-spin" />
+                          <Loader2 aria-hidden className="size-3.5 motion-safe:animate-spin" />
                           <span>
                             {t.live?.steps?.length
                               ? 'Fleet exécute…'

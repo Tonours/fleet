@@ -11,7 +11,7 @@ const secret = '/Users/owner/clients/secret-path';
 const name = 'Agents bloqués';
 const main = (page: Page) => page.getByRole('main');
 /** The direct entry, for a daemon that offers one observation only. */
-const opener = (page: Page) => main(page).getByRole('button', { name, exact: true });
+const opener = (page: Page) => main(page).getByRole('button', { name: 'Vérifier les blocages', exact: true });
 /** The shared entry, for a daemon that offers both. */
 const menu = (page: Page) => main(page).getByRole('button', { name: 'Vérifications', exact: true });
 const summary = (page: Page) => page.locator('[data-part=verifications]');
@@ -28,7 +28,7 @@ test.use({ timezoneId: 'Europe/Paris' });
 const opened = now - 3_600_000;
 /** Two open sessions named `iris` are blocked, a third is not, then one `nils` is. */
 const pair = () => [...sessions('iris', opened, 'blocked', 'clear', 'blocked'), ...sessions('nils', opened, 'blocked')];
-/** 130 blocked agents: past the board's cut and past one page. */
+/** 130 blocked sessions: past the board's cut and past one page. */
 const crowd = () => Array.from({ length: 65 }, (_, i) => sessions('a' + i, opened, 'blocked', 'blocked')).flat();
 
 function empty(b: Reading) {
@@ -71,7 +71,7 @@ test('G5c · homonyms read apart, dated, and no row leads anywhere', { tag: '@fl
   const { blockages, chat } = await start(page);
   const calls = journal(chat);
   await consult(page, 3);
-  await expect(view(page).getByText('3 bloqués · 1 non bloqué · 0 sans état établi')).toBeInViewport();
+  await expect(view(page).getByText('3 sessions bloquées · 1 non bloquée · 0 sans état établi')).toBeInViewport();
   await expect(view(page).getByText('Relevé de 11:00 · 4 sessions ouvertes sur ce poste')).toBeInViewport();
   await expect(rows(page).nth(0)).toContainText('iris · session 1 sur 3');
   await expect(rows(page).nth(1)).toContainText('iris · session 3 sur 3');
@@ -82,7 +82,7 @@ test('G5c · homonyms read apart, dated, and no row leads anywhere', { tag: '@fl
     await expect(rows(page).nth(at)).toContainText('Vu à 11:00');
     await expect(rows(page).nth(at)).toContainText('Session ouverte à ' + hour);
   }
-  await expect(view(page).getByText('3 agents affichés · fin de la liste')).toBeVisible();
+  await expect(view(page).getByText('3 sessions bloquées affichées · fin de la liste')).toBeVisible();
   // What was seen at one time says neither since when, nor what the agent needs.
   await expect(view(page)).not.toContainText(/depuis \d|attend ton aide|attend ta réponse/i);
   await expect(view(page)).toContainText('Ce relevé ne dit ni depuis quand, ni ce que l’agent attend.');
@@ -101,7 +101,8 @@ test('G5c · a host with one word for both says blocked or in error', { tag: '@f
   const { blockages } = await start(page);
   blockages.state = 'blockedOrError';
   await consult(page, 3);
-  await expect(view(page).getByText('3 bloqués ou en erreur · 1 non bloqué · 0 sans état établi')).toBeVisible();
+  await expect(view(page).getByText('3 sessions bloquées ou en erreur · 1 non bloquée · 0 sans état établi')).toBeVisible();
+  await expect(view(page)).toContainText('3 sessions bloquées ou en erreur affichées');
   for (let i = 0; i < 3; i++) await expect(rows(page).nth(i)).toContainText('Bloqué ou en erreur');
 });
 
@@ -112,14 +113,15 @@ test('G5c · an unsafe name or date is said missing, never replaced', { tag: '@f
   await expect(rows(page).first()).toContainText('Ouverture de la session inconnue');
 });
 
-test('G5c · the 101st agent is reached, and each page keeps its own date', { tag: '@flow' }, async ({ page }) => {
+test('G5c · the 101st session is reached, and each page keeps its own date', { tag: '@flow' }, async ({ page }) => {
   const { blockages } = await start(page, { items: crowd() });
   await consult(page, 100);
-  await expect(view(page).getByText('100 agents affichés sur 130')).toBeVisible();
+  await expect(view(page).getByText('100 sessions bloquées affichées sur 130')).toBeVisible();
   blockages.now = now + 60_000;
   await more(page).click();
   await expect(rows(page)).toHaveCount(130);
   await expect(rows(page).nth(100)).toBeFocused();
+  await expect(rows(page).nth(100)).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
   await expect(rows(page).nth(100)).toHaveAttribute('data-reference', blockages.reference(blockages.sessions[100]));
   await expect(rows(page).nth(99)).toContainText('Vu à 11:00');
   await expect(rows(page).nth(100)).toContainText('Vu à 11:01');
@@ -165,7 +167,7 @@ test('G5c · every gap shows its own count, trust dialogs first', { tag: '@flow'
   ];
   await start(page, { items: sessions('iris', opened, 'blocked', 'dialog', ...gaps.map(([gap]) => gap)) });
   await consult(page, 1);
-  await expect(view(page).getByText('1 bloqué · 0 non bloqué · 11 sans état établi')).toBeInViewport();
+  await expect(view(page).getByText('1 session bloquée · 0 non bloquée · 11 sans état établi')).toBeInViewport();
   const list = view(page).getByRole('list', { name: 'Sessions sans état établi' });
   await expect(list.getByRole('listitem')).toHaveText(gaps.map(([, says]) => says));
   await expect(view(page)).toContainText('11 sessions sans état établi. Un blocage reste possible.');
@@ -176,8 +178,8 @@ test('G5c · every gap shows its own count, trust dialogs first', { tag: '@flow'
 test('G5c · a cut observation says what it leaves out and offers no next page', { tag: '@flow' }, async ({ page }) => {
   await start(page, { items: [...crowd(), ...sessions('late', opened, 'skipped')] });
   await consult(page, 100);
-  await expect(view(page).getByText('100 agents affichés sur 130')).toBeVisible();
-  await expect(view(page).getByText(/Relevé interrompu faute de temps : les 30 autres ne peuvent pas être affichés/)).toBeInViewport();
+  await expect(view(page).getByText('100 sessions bloquées affichées sur 130')).toBeVisible();
+  await expect(view(page).getByText(/Relevé interrompu faute de temps : les 30 autres sessions ne peuvent pas être affichées/)).toBeInViewport();
   await expect(more(page)).toHaveCount(0);
 });
 
@@ -688,7 +690,72 @@ for (const [width, height] of [[900, 650], [1280, 800], [1680, 910]] as const)
       );
       expect(scrolls).toEqual([true]);
       // Without a button on the rows, the keyboard still reaches the end of the list.
-      await view(page).getByRole('list', { name: 'Agents bloqués ou en erreur' }).focus();
+      await view(page).getByRole('list', { name: 'Sessions bloquées ou en erreur' }).focus();
       await page.keyboard.press('End');
       await expect(rows(page).nth(99)).toBeInViewport();
     });
+
+test('I2 review · empty roster reaches a dated check only by gesture, returning to the field', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 1680, height: 910 });
+  const { chat } = await start(page, { checks: true, adjust(b) {
+    empty(b);
+    b.desktop.agents = [];
+    b.desktop.missions = [];
+    b.desktop.others = [];
+  } });
+  const rail = page.getByRole('complementary', { name: 'Agents' });
+  await expect(rail.getByRole('button', { name: 'Voir les agents bloqués' })).toBeVisible();
+  await page.setViewportSize({ width: 900, height: 650 });
+  const input = page.getByRole('textbox', { name: 'Message à Fleet' });
+  await input.fill('Mon brouillon');
+  await page.keyboard.press('Control+k');
+  await page.getByRole('button', { name: /Activités observées/ }).click();
+  expect(chat.blockages.calls).toEqual([]);
+  await page.getByRole('dialog').getByRole('button', { name: 'Voir les agents bloqués' }).click();
+  await expect(rows(page)).toHaveCount(3);
+  expect(chat.blockages.calls).toHaveLength(1);
+  await page.keyboard.press('Escape');
+  await expect(input).toBeFocused();
+  await expect(input).toHaveValue('Mon brouillon');
+  expect(chat.access.calls).toEqual([]);
+});
+
+test('I2 review · duplicate access summaries lead to one explicit list, never a guessed repository', { tag: '@flow' }, async ({ page }) => {
+  const { chat } = await start(page, { checks: true, adjust(b) {
+    empty(b);
+    b.needsYou.trust.items = [{ project: 'api' }, { project: 'api' }];
+  } });
+  chat.access.items = repositories('api', false, false);
+  await page.keyboard.press('Control+k');
+  await page.getByRole('searchbox').fill('api');
+  const group = page.getByRole('group', { name: 'À vérifier' });
+  await expect(group.getByRole('option')).toHaveCount(1);
+  await expect(group.getByRole('option')).toContainText('Accès par dépôt');
+  expect(chat.access.calls).toHaveLength(0);
+  await group.getByRole('option').click();
+  await expect(access(page)).toContainText('dépôt 1 sur 2');
+  await expect(access(page)).toContainText('dépôt 2 sur 2');
+  expect(chat.access.calls).toHaveLength(1);
+  expect(chat.blockages.calls).toHaveLength(0);
+});
+
+test('I2 review · dropping the link while searching for duplicate repositories makes no private read', { tag: '@flow' }, async ({ page }) => {
+  await page.clock.install({ time: now });
+  const rig = await start(page, { checks: true, adjust(b) {
+    empty(b);
+    b.needsYou.trust.items = [{ project: 'api' }, { project: 'api' }];
+  } });
+  await page.keyboard.press('Control+k');
+  await page.getByRole('searchbox').fill('api');
+  const item = page.getByRole('group', { name: 'À vérifier' }).getByRole('option');
+  await expect(item).toContainText('Accès par dépôt');
+  const held = rig.holdRequest('snapshot');
+  await page.clock.runFor(6_000);
+  await expect.poll(held.waiting).toBe(true);
+  held.release('unavailable');
+  await expect(page.locator('[data-part=status]')).toContainText('Dernier relevé');
+  await item.click();
+  await expect(access(page)).toHaveCount(0);
+  await expect(page.getByText('Absent du dernier relevé')).toBeVisible();
+  expect(rig.chat.access.calls).toEqual([]);
+});

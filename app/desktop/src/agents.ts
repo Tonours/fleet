@@ -202,6 +202,12 @@ function parseIsoPast(raw: string | null | undefined, nowMs: number): number | n
   return ms;
 }
 
+export const blockedThreadLabel = 'Fil bloqué';
+
+export function threadOnlyBlock(member: Member) {
+  return member.state === 'blocked' && member.stage !== 'done' && member.pane?.state !== 'blocked';
+}
+
 function describeMemberStatus(
   member: Member,
   stale: boolean,
@@ -212,7 +218,10 @@ function describeMemberStatus(
     ? (paneStateLabels[paneState] ?? 'État inconnu')
     : 'Terminal non observé';
 
-  if (paneState === 'blocked' || member.state === 'blocked') {
+  if (threadOnlyBlock(member)) {
+    return { statusLabel: blockedThreadLabel, terminalStateLabel, livePositive: false, tone: 'warning', sortRank: 0 };
+  }
+  if (paneState === 'blocked') {
     return { statusLabel: 'Bloqué', terminalStateLabel, livePositive: false, tone: 'warning', sortRank: 0 };
   }
   if (paneState === 'unreadable') {
@@ -313,7 +322,7 @@ function describeCatalogueStatus(
     if (stale) {
       return { statusLabel: 'Actif au relevé', livePositive: false, tone: 'muted', sortRank: 7 };
     }
-    return { statusLabel: 'En cours', livePositive: true, tone: 'success', sortRank: 7 };
+    return { statusLabel: 'Exécution en cours', livePositive: true, tone: 'success', sortRank: 7 };
   }
   return { statusLabel: 'État inconnu', livePositive: false, tone: 'warning', sortRank: 6 };
 }
@@ -526,7 +535,7 @@ export function observedAgents(board: Reading, ctx: ObservedContext): ObservedRo
       ...outsideMission,
       key: `catalogue:${index}:${name}:${project ?? ''}`,
       source: 'catalogue',
-      sourceLabel: 'Catalogue · dernier passage',
+      sourceLabel: 'Catalogue',
       route: 'section',
       exactRef: null,
       name,

@@ -157,10 +157,10 @@ test('The wide Fleet overview tracks actual agents without moving the conversati
   expect(frame.x).toBeGreaterThan(before.x + before.width);
   expect(1680 - frame.x - frame.width).toBeLessThanOrEqual(36);
   expect(1680 - frame.x - frame.width).toBeGreaterThanOrEqual(16);
-  await card.getByRole('button', { name: /Agents/ }).click();
+  await card.getByRole('button', { name: /Activités observées/ }).click();
   await expect(card.getByText('Iris')).toBeHidden();
   expect(await chat.boundingBox()).toEqual(before);
-  await card.getByRole('button', { name: /Agents/ }).click();
+  await card.getByRole('button', { name: /Activités observées/ }).click();
   running = false;
   await rig.refresh();
   await expect(card).toContainText('Aucun agent en cours');

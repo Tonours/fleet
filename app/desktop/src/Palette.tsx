@@ -28,6 +28,8 @@ export interface Goal {
   question?: Question;
   /** An unidentified verification from the frozen board snapshot, revalidated before focusing. */
   verification?: VerificationGoal;
+  /** A shared project label identifies only the list, never a repository. */
+  accessList?: { target: Target; epoch: string; connection: string | null };
   /** An exact unambiguous mission worker to inspect locally after revalidation. */
   agentRef?: AgentExactRef;
   agentName?: string;
@@ -78,21 +80,44 @@ function list(
     };
   };
 
-  const checks: Entry[] = view.verifications.map((item, index) => ({
-    id: 'verification:' + item.key,
-    space: 'chief',
-    target: index === 0 ? 'verifications' : 'verifications:more',
-    verification: {
-      kind: item.kind,
-      title: item.title,
-      detail: item.detail,
-      target,
-      epoch,
-    },
-    name: item.title,
-    detail: [item.kindLabel, item.detail, 'Section À vérifier'].filter(Boolean).join(' · '),
-    also: [item.kind, item.kindLabel, item.detail, item.note, 'section a verifier'].filter(Boolean).join(' '),
-  }));
+  const checks: Entry[] = [];
+  const projects = new Map<string, number>();
+  for (const { kind, title } of view.verifications) {
+    if (kind === 'trust') projects.set(title, (projects.get(title) ?? 0) + 1);
+  }
+  view.verifications.forEach((item, index) => {
+    if (item.kind === 'trust' && board.desktop.access && !offline) {
+      const count = projects.get(item.title);
+      if (!count) return;
+      if (count > 1) {
+        projects.delete(item.title);
+        checks.push({
+          id: 'access-list:' + index,
+          space: 'chief',
+          name: item.title,
+          detail: 'Accès par dépôt · Ouvrir la liste',
+          accessList: { target, epoch, connection },
+          also: 'accès à vérifier trust',
+        });
+        return;
+      }
+    }
+    checks.push({
+      id: 'verification:' + item.key,
+      space: 'chief',
+      target: index === 0 ? 'verifications' : 'verifications:more',
+      verification: {
+        kind: item.kind,
+        title: item.title,
+        detail: item.detail,
+        target,
+        epoch,
+      },
+      name: item.title,
+      detail: [item.kindLabel, item.detail, 'Section À vérifier'].filter(Boolean).join(' · '),
+      also: [item.kind, item.kindLabel, item.detail, item.note, 'section a verifier'].filter(Boolean).join(' '),
+    });
+  });
   if (view.omitted.total > 0) {
     checks.push({
       id: 'verification:omitted',
@@ -114,6 +139,7 @@ function list(
     const detail = [
       item.project ?? (item.source === 'other' ? 'Panneau hors mission' : 'Projet non renseigné'),
       item.source === 'catalogue' ? 'Catalogue' : null,
+      item.discriminator && (item.pull ? '#' + item.pull.number : item.slugTitle ?? item.missionTitle),
       item.discriminator,
       item.statusLabel,
       datedLabel,

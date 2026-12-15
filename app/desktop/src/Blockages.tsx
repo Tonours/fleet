@@ -39,8 +39,8 @@ const nameOf = ({ agent, rank: { ordinal, total } }: SeenBlockage) =>
   (agent ?? 'Agent sans nom lisible') + (total > 1 ? ` · session ${ordinal} sur ${total}` : '');
 /** One host gives the same word to both: Fleet does not choose between them. */
 const states = {
-  blocked: { row: 'Bloqué', one: 'bloqué', many: 'bloqués' },
-  blockedOrError: { row: 'Bloqué ou en erreur', one: 'bloqué ou en erreur', many: 'bloqués ou en erreur' },
+  blocked: { row: 'Bloqué', one: 'session bloquée', many: 'sessions bloquées' },
+  blockedOrError: { row: 'Bloqué ou en erreur', one: 'session bloquée ou en erreur', many: 'sessions bloquées ou en erreur' },
 };
 
 /** Text only: nothing here opens, selects or answers an agent. */
@@ -49,7 +49,7 @@ function Entry({ row, when }: { row: SeenBlockage; when: (at: number) => string 
     <li
       tabIndex={-1}
       data-reference={row.reference}
-      className="grid scroll-my-1 gap-0.5 border-t border-border py-2 first:border-t-0"
+      className="grid scroll-my-1 gap-0.5 border-t border-border px-2 py-2 first:border-t-0 focus:bg-surface-strong focus:outline-2 focus:-outline-offset-2 focus:outline-ring"
     >
       <span className="flex flex-wrap items-baseline justify-between gap-x-3">
         <span className="text-sm/5 font-medium">{nameOf(row)}</span>
@@ -132,7 +132,7 @@ export function Blockages({ scope, connection, openQueue, close }: Props) {
               <span>
                 {[
                   plural(list.counts.blocked, words.one, words.many),
-                  plural(list.counts.clear, 'non bloqué', 'non bloqués'),
+                  plural(list.counts.clear, 'non bloquée', 'non bloquées'),
                   `${list.counts.unresolved} sans état établi`,
                 ].join(' · ')}
               </span>
@@ -156,7 +156,7 @@ export function Blockages({ scope, connection, openQueue, close }: Props) {
           </div>
           {list && shown > 0 && (
             <p className="m-0 mr-auto text-sm/5">
-              {plural(shown, 'agent affiché', 'agents affichés')}
+              {plural(shown, words.one + ' affichée', words.many + ' affichées')}
               {list.omitted > 0 ? ` sur ${shown + list.omitted}` : ' · fin de la liste'}
             </p>
           )}
@@ -198,8 +198,8 @@ export function Blockages({ scope, connection, openQueue, close }: Props) {
           {list.omitted > 0 && !list.next && (
             <StatusLabel as="p" tone="warning" className="m-0 text-sm/5">
               {list.omitted > 1
-                ? `Relevé interrompu faute de temps : les ${list.omitted} autres ne peuvent pas être affichés.`
-                : 'Relevé interrompu faute de temps : le dernier ne peut pas être affiché.'}
+                ? `Relevé interrompu faute de temps : les ${list.omitted} autres sessions ne peuvent pas être affichées.`
+                : 'Relevé interrompu faute de temps : la dernière session ne peut pas être affichée.'}
             </StatusLabel>
           )}
           {list.counts.unresolved > 0 && (
@@ -222,7 +222,7 @@ export function Blockages({ scope, connection, openQueue, close }: Props) {
           )}
           {shown > 0 && (
             // No row holds a control: the list itself lets the keyboard scroll it.
-            <ul tabIndex={0} aria-label={`Agents ${words.many}`} aria-busy={busy} className="m-0 list-none p-0">
+            <ul tabIndex={0} aria-label={words.many[0].toUpperCase() + words.many.slice(1)} aria-busy={busy} className="m-0 list-none p-0">
               {list.rows.map((row) => (
                 <Entry key={row.reference} row={row} when={when} />
               ))}

@@ -206,7 +206,7 @@ export function Queue({ scope, connection, sending, blocked, trust, decide, open
   }
 
   const apart = [
-    blocked > 0 && plural(blocked, 'agent bloqué', 'agents bloqués'),
+    blocked > 0 && plural(blocked, 'session bloquée', 'sessions bloquées'),
     trust > 0 && `${trust} accès à vérifier`,
   ].filter(Boolean);
   const exits = [

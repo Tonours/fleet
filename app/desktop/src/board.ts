@@ -216,7 +216,7 @@ export function present(board: Snapshot, options: PresentOptions = {}) {
     breakdown.push(`${counts.unknown} résultat${counts.unknown > 1 ? 's' : ''} à vérifier`);
   if (counts.proposals > 0) breakdown.push(`${counts.proposals} proposition${counts.proposals > 1 ? 's' : ''}`);
   if (counts.blocked > 0)
-    breakdown.push(`${counts.blocked} agent${counts.blocked > 1 ? 's' : ''} bloqué${counts.blocked > 1 ? 's' : ''}`);
+    breakdown.push(`${counts.blocked} session${counts.blocked > 1 ? 's' : ''} bloquée${counts.blocked > 1 ? 's' : ''}`);
   if (counts.trust > 0) breakdown.push(`${counts.trust} accès à vérifier`);
 
   const omitted: OmittedSummary = { total: counts.total, counts, breakdown };

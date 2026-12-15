@@ -4,6 +4,7 @@ import { Button } from '#components/ui/button';
 import { Dialog } from '#components/ui/dialog';
 import { Input } from '#components/ui/input';
 import {
+  blockedThreadLabel,
   observedAgents,
   revalidateAgentRef,
   type AgentExactRef,
@@ -269,6 +270,8 @@ export function AgentDetailDialog({
 
 export function AgentsDialog({
   initialFilter = '',
+  blockedThreads = false,
+  onCheckBlockages,
   board,
   offline,
   target,
@@ -281,15 +284,19 @@ export function AgentsDialog({
   target: Target;
   connection: string | null;
   initialFilter?: string;
+  blockedThreads?: boolean;
+  onCheckBlockages?: () => void;
   onInspect: (item: ObservedAgent) => void;
   close: () => void;
 }) {
-  const [query, setQuery] = useState(initialFilter);
+  const [query, setQuery] = useState(blockedThreads ? blockedThreadLabel : initialFilter);
+  const [onlyBlocked, setOnlyBlocked] = useState(blockedThreads);
   const input = useRef<HTMLInputElement>(null);
   const roster = observedAgents(board, { offline, target, connection });
   const words = plain(query).split(/\s+/).filter(Boolean);
   const filtered = words.length
     ? roster.items.filter((item) => {
+        if (onlyBlocked) return item.statusLabel === blockedThreadLabel;
         const hay = plain(item.searchText);
         return words.every((w) => hay.includes(w));
       })
@@ -319,7 +326,10 @@ export function AgentsDialog({
           aria-label="Filtrer les activités observées"
           placeholder="Filtrer par nom, projet, statut, attente, PR ou source"
           value={query}
-          onChange={(e) => setQuery(e.currentTarget.value)}
+          onChange={(e) => {
+            setOnlyBlocked(false);
+            setQuery(e.currentTarget.value);
+          }}
           className="rounded-xl bg-surface-subtle text-sm"
         />
 
@@ -337,7 +347,12 @@ export function AgentsDialog({
         </p>
 
         {roster.items.length === 0 ? (
-          <p className="m-0 text-sm/5 text-muted-foreground">{roster.emptyNotice}</p>
+          <div className="grid justify-items-start gap-2">
+            <p className="m-0 text-sm/5 text-muted-foreground">{roster.emptyNotice}</p>
+            {onCheckBlockages && (
+              <Button variant="outline" onClick={onCheckBlockages}>Voir les agents bloqués</Button>
+            )}
+          </div>
         ) : filtered.length === 0 ? (
           <p role="status" className="m-0 text-sm/5 text-muted-foreground">
             Aucune activité ne correspond à « {query.trim()} ».

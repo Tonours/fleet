@@ -41,16 +41,24 @@ require('node:readline').createInterface({input:process.stdin}).on('line', line 
 const HERDR: &str = r#"#!/bin/sh
 for pane; do :; done
 echo "$1 $2 $pane" >> "$OBS_ROOT/calls"
-if [ -f "$OBS_ROOT/slow" ]; then
+if [ -f "$OBS_ROOT/slow" ]; then exec sleep "$(cat "$OBS_ROOT/slow")"; fi
+if [ -f "$OBS_ROOT/mixed" ]; then
   : > "$OBS_ROOT/marks/$$"
-  ls "$OBS_ROOT/marks" | wc -l >> "$OBS_ROOT/together"
-  sleep "$(cat "$OBS_ROOT/slow")"
-  rm -f "$OBS_ROOT/marks/$$"
+  # A timed-out process cannot remove its marker. Count only live commands.
+  n=0
+  for mark in "$OBS_ROOT/marks/"*; do
+    if kill -0 "${mark##*/}" 2>/dev/null; then n=$((n+1)); fi
+  done
+  echo "$n" >> "$OBS_ROOT/together"
+  case "$pane" in
+    *0|*5) ;; # Fast panes complete even on a busy runner.
+    *) exec sleep 3 ;;
+  esac
 fi
 file="$OBS_ROOT/$1-$pane"
 if [ "$1" = agent ] && [ -f "$file.swap" ]; then mv "$file.swap" "$OBS_ROOT/pane-$pane"; fi
 if [ -f "$file.err" ]; then cat "$file.err" >&2; exit "$(cat "$file.code")"; fi
-cat "$file"
+exec cat "$file"
 "#;
 
 #[derive(Default)]
@@ -1010,7 +1018,9 @@ fn slow_herdr_panes_share_the_budget_and_take_turns() {
             t.pane(i, "blocked");
         }
         t.shipped();
-        t.file("slow", "0.1");
+        // Mix immediate replies with panes that exceed READ. Sleeping on
+        // all three commands made success depend on process launch speed.
+        t.file("mixed", "");
         let mut asked = std::collections::HashSet::new();
         for _ in 0..2 {
             fs::write(t.dir.path().join("calls"), "").unwrap();
@@ -1042,6 +1052,7 @@ fn slow_herdr_panes_share_the_budget_and_take_turns() {
             asked.extend(panes);
         }
         let together = t.lines("together");
+        assert!(!together.is_empty());
         assert!(
             together.iter().all(|n| n.parse::<usize>().unwrap() <= 4),
             "{together:?}"

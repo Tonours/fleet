@@ -196,7 +196,7 @@ fn launchd_definition_is_optional_escaped_and_restart_uses_only_fixed_arguments(
 }
 
 #[test]
-fn fake_model_and_isolated_daemon_escalate_once_without_observer_writing_fleet_state() {
+fn fake_model_and_isolated_daemon_queue_once_for_the_chief_without_observer_writing_fleet_state() {
     run(async {
         let root = common::temp_dir();
         let fake = platform::install_fake_harness(root.path());
@@ -268,17 +268,23 @@ fn fake_model_and_isolated_daemon_escalate_once_without_observer_writing_fleet_s
         let result = sweep(&config, &setup.data_dir(), &daemon.socket_path, &state)
             .await
             .expect("sweep");
-        assert!(!result.is_empty(), "{result:?}");
-        assert_eq!(
-            db.escalated_questions().expect("escalated").len(),
-            1,
-            "{result:?}"
-        );
+        assert_eq!(result.len(), 1, "{result:?}");
+        assert_eq!(result[0]["thread"], "t1");
+        let report = &result[0]["result"]["Ok"];
+        assert_eq!(report["status"], "queued", "{result:?}");
+        let question = report["question"].as_str().expect("queued question");
+        let check_queue = || {
+            let pending = db.decider_questions(10).expect("Chief queue");
+            assert_eq!(pending.len(), 1);
+            assert_eq!(pending[0].id, question);
+            assert!(db.escalated_questions().expect("owner queue").is_empty());
+        };
+        check_queue();
         let again = sweep(&config, &setup.data_dir(), &daemon.socket_path, &state)
             .await
             .expect("second");
         assert!(again.is_empty());
-        assert_eq!(db.escalated_questions().expect("dedup").len(), 1);
+        check_queue();
         let mut stale = snapshot["result"].clone();
         stale["session"] = json!("old session");
         stale["fingerprint"] = json!("stale");

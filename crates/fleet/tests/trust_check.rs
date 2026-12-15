@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 use std::cell::Cell;
 use std::ffi::{CString, OsStr};
 use std::fs;
-use std::os::unix::ffi::{OsStrExt, OsStringExt};
+use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -410,16 +410,17 @@ fn an_unverified_root_is_never_guessed() {
     fs::remove_file(&common).unwrap();
     fs::create_dir(&common).unwrap();
     bad.push(("commondir is a folder", side));
-    let odd = t
-        .root
-        .join(OsStr::from_bytes(&[b'o', 0xff]))
-        .into_os_string()
-        .into_vec();
-    let odd = PathBuf::from(std::ffi::OsString::from_vec(odd));
-    store(&odd.join(".git"));
-    let alias = t.root.join("odd-alias");
-    symlink(&odd, &alias).unwrap();
-    bad.push(("root not UTF-8", alias));
+    let odd = t.root.join(OsStr::from_bytes(b"o\xff"));
+    match fs::create_dir(&odd) {
+        Ok(()) => {
+            store(&odd.join(".git"));
+            let alias = t.root.join("odd-alias");
+            symlink(&odd, &alias).unwrap();
+            bad.push(("root not UTF-8", alias));
+        }
+        // APFS rejects this name before the reader can encounter it.
+        Err(error) => assert_eq!(error.raw_os_error(), Some(libc::EILSEQ), "{error}"),
+    }
     if unsafe { libc::geteuid() } != 0 {
         let closed = t.repo("closed");
         fs::set_permissions(closed.join(".git"), fs::Permissions::from_mode(0o000)).unwrap();

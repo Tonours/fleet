@@ -603,9 +603,17 @@ impl Decider {
                 continue;
             }
             let (ikind, ikey, igen) = item.incident_key();
-            let attempts = self
-                .storage()
-                .bump_incident_attempt(ikind, &ikey, &igen, &at)?;
+            let attempts = match &item {
+                Item::FailedGroup { threads, .. } => {
+                    self.storage().bump_failure_attempts(threads, &at)?
+                }
+                _ => self
+                    .storage()
+                    .bump_incident_attempt(ikind, &ikey, &igen, &at)?,
+            };
+            if attempts == 0 {
+                continue;
+            }
             if attempts >= MAX_TRANSIENT_ATTEMPTS {
                 exhausted.push(item);
             } else {

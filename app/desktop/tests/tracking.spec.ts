@@ -220,7 +220,7 @@ test('G9 · the alert setting is one key away from a long list, and opening it c
   await page.keyboard.press('Enter');
   await expect(panel.getByRole('article')).toHaveCount(30);
   await expect(panel.getByRole('article').first()).toContainText(
-    'Aucune alerte avant l’échéance. Elle nécessite le silence coordonné, réglable dans « Alertes », en bas de ce volet.',
+    'Aucune alerte avant l’échéance. Pour activer cette alerte, règle le silence coordonné dans « Alertes », en bas de ce volet.',
   );
   await expect(page.getByText('Avec Fleet')).toHaveCount(0);
 

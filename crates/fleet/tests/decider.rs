@@ -865,37 +865,81 @@ fn fresh_decider_finds_surviving_members_after_replacement() {
     });
 }
 
+fn add_failed_thread(rig: &Rig, i: usize) {
+    let id = format!("tf{i}");
+    let slug = format!("spawn-fail-{i}");
+    rig.storage
+        .record_thread(&NewThread {
+            id: id.clone(),
+            project: "alpha".into(),
+            slug,
+            repo: None,
+            dir: "/tmp/alpha".into(),
+            task: "fix ci".into(),
+            created_by: "owner".into(),
+            kind: None,
+            parent: None,
+            model: None,
+            effort: None,
+            harness: None,
+            profile: None,
+            done_when: None,
+        })
+        .expect("create failed thread");
+    let db = rusqlite::Connection::open(&rig.path).expect("db");
+    db.execute(
+        "UPDATE threads SET state='failed', error=?1, updated_at='2026-10-16T00:10:00.000Z' WHERE id=?2",
+        rusqlite::params!["spawn-failed: worktree lock busy", id],
+    )
+    .expect("set failed");
+}
+
+#[test]
+fn growing_failure_group_escalates_on_third_timeout_and_a_new_episode_starts_fresh() {
+    run(async {
+        let rig = rig();
+        rig.acts(|_, _| ended(OneShotOutcome::Timeout));
+        for i in 1..=4 {
+            add_failed_thread(&rig, i);
+            rig.decider(Some(chief())).sweep().await;
+            let escalated = rig.storage.escalated_questions().unwrap();
+            assert_eq!(escalated.len(), usize::from(i >= 3), "attempt {i}");
+            if i >= 3 {
+                assert!(escalated[0].text.contains("3 threads en échec"));
+            }
+        }
+    });
+}
+
+#[test]
+fn retry_budget_follows_the_remaining_failed_member() {
+    run(async {
+        let rig = rig();
+        rig.acts(|_, _| ended(OneShotOutcome::Timeout));
+        add_failed_thread(&rig, 1);
+        add_failed_thread(&rig, 2);
+        let decider = rig.decider(Some(chief()));
+        decider.sweep().await;
+        decider.sweep().await;
+        assert!(rig.storage.escalated_questions().unwrap().is_empty());
+        rusqlite::Connection::open(&rig.path)
+            .unwrap()
+            .execute("UPDATE threads SET state='working' WHERE id='tf1'", [])
+            .unwrap();
+        decider.sweep().await;
+        let escalated = rig.storage.escalated_questions().unwrap();
+        assert_eq!(escalated.len(), 1);
+        assert!(escalated[0].text.contains("spawn-fail-2"));
+        assert!(!escalated[0].text.contains("spawn-fail-1"));
+    });
+}
+
 #[test]
 fn groups_identical_failed_threads_without_mutating_threads_decider_at() {
     run(async {
         let rig = rig();
         for i in 1..=5 {
-            let id = format!("tf{i}");
-            let slug = format!("spawn-fail-{i}");
-            rig.storage
-                .record_thread(&NewThread {
-                    id: id.clone(),
-                    project: "alpha".into(),
-                    slug,
-                    repo: None,
-                    dir: "/tmp/alpha".into(),
-                    task: "fix ci".into(),
-                    created_by: "owner".into(),
-                    kind: None,
-                    parent: None,
-                    model: None,
-                    effort: None,
-                    harness: None,
-                    profile: None,
-                    done_when: None,
-                })
-                .expect("create failed thread");
-            let db = rusqlite::Connection::open(&rig.path).expect("db");
-            db.execute(
-                "UPDATE threads SET state='failed', error=?1, updated_at='2026-10-16T00:10:00.000Z' WHERE id=?2",
-                rusqlite::params!["spawn-failed: worktree lock busy", id],
-            )
-            .expect("set failed");
+            add_failed_thread(&rig, i);
         }
         rig.acts(|_, req| {
             let items: Vec<serde_json::Value> = req

@@ -566,7 +566,7 @@ function WatchLine({
       {deadline === 'passed' && <p className="text-sm/5 text-foreground">Échéance dépassée</p>}
       {deadline === 'inactive' && (
         <p className="text-sm/5 text-foreground">
-          Aucune alerte avant l’échéance. Elle nécessite le silence coordonné, réglable dans {setting}.
+          Aucune alerte avant l’échéance. Pour activer cette alerte, règle le silence coordonné dans {setting}.
         </p>
       )}
       {unconfirmed(item) && (

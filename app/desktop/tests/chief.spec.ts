@@ -1663,3 +1663,30 @@ for (const removed of [false, true]) {
     expect(rig.chat.decisions.calls).toEqual([]);
   });
 }
+
+for (const writing of ['decision', 'conversation']) {
+  test(`Polling removes a decision while writing in the ${writing} @flow`, async ({ page }) => {
+    await page.clock.install();
+    let gone = false;
+    const rig = await open(page, b => {
+      b.needsYou.questions.items = [b.needsYou.questions.items[gone ? 1 : 0]];
+    }, true, true);
+    const card = askCard(page);
+    await card.getByRole('radio', { name: /Griser/ }).check();
+    await card.getByRole('button', { name: 'Ajouter une précision' }).click();
+    await card.getByRole('textbox').fill('Préserver les raccourcis');
+    if (writing === 'conversation') await composer(page).fill('À relire');
+    gone = true;
+    await page.clock.fastForward(5100);
+    await expect(card).toContainText('absente du dernier relevé');
+    await expect(writing === 'decision' ? card.locator('h2') : composer(page)).toBeFocused();
+    await expect(card.getByText(/Préserver les raccourcis/)).toHaveCSS('font-weight', '600');
+    await expect(card.getByText('Sans réponse').first()).toHaveCSS('font-weight', '400');
+    await expect(card).toContainText('1 autre demande');
+    gone = false;
+    await page.clock.fastForward(5100);
+    await expect(card.getByRole('textbox')).toHaveValue('Préserver les raccourcis');
+    if (writing === 'conversation') await expect(composer(page)).toBeFocused();
+    expect(rig.chat.decisions.calls).toEqual([]);
+  });
+}

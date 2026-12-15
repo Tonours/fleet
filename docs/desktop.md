@@ -121,7 +121,8 @@ Inspect `manifest.json`, the `base` and `head` folders and the highlighted pixel
 ### Desktop controls and interaction checks
 
 At the default text size, the type scale uses 12 px metadata, 13 px labels and controls,
-14–15 px options and 20 px page headings. Short windows reduce vertical padding. The shared
+14 px for important limits and actors, 14–15 px for options, 16 px for conversation messages,
+19 px for decision questions and 20 px for page headings. Short windows reduce vertical padding. The shared
 button and native field use an 8 px radius, a 20 px line and a 32 px single-line height.
 Icon buttons reserve 32 px with a 16 px glyph. Controls wrap before their labels overlap.
 Use the quiet surface for rails and secondary panels, raised surfaces for actionable rows,

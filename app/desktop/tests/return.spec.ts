@@ -112,7 +112,8 @@ type Mark = { from?: number; through?: { epoch: string; seq: number; witness: st
 
 /** Open Fleet on a recap of 21 facts, recording every mark without holding it. */
 async function paged(page: Page, prepare?: Prepare) {
-  const rig = await open(page, undefined, true, false, {
+  let snapshots = 0;
+  const rig = await open(page, () => { snapshots++; }, true, false, {
     prepare: (chat) => {
       chat.reads.set('feed', 1095);
       prepare?.(chat);
@@ -125,7 +126,7 @@ async function paged(page: Page, prepare?: Prepare) {
     return original(q);
   }) as unknown as typeof original;
   await expect(block(page)).toBeVisible();
-  return { ...rig, marks };
+  return { ...rig, marks, snapshots: () => snapshots };
 }
 
 const repaired = /réglé|réparé|corrigé|vérifié par Fleet/i;
@@ -275,5 +276,19 @@ for (const moved of [false, true]) {
     await expect(read(page)).toBeVisible();
     if (moved) await expect(input).toBeFocused();
     else await expect(block(page).locator('summary')).toBeFocused({ timeout: 1500 });
+  });
+}
+
+for (const lost of [false, true]) {
+  test(`T2 · returning to an unchanged window still loads page two, lost=${lost}`, { tag: '@flow' }, async ({ page }) => {
+    const { marks, snapshots } = await paged(page, (peer) => (peer.state.loseAck = lost));
+    const before = snapshots();
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await expect.poll(snapshots, { timeout: 2000 }).toBe(before + 1);
+    await block(page).locator('summary').click();
+    await lu(page).click();
+    if (lost) await page.locator('[data-part=return-error]').getByRole('button', { name: 'Recharger' }).click();
+    await expect(block(page)).toContainText('Depuis ton retour · 1 relance acceptée, résultat non vérifié');
+    expect(marks.map((mark) => mark.through?.seq)).toEqual([1195]);
   });
 }

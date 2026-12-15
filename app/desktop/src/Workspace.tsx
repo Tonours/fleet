@@ -14,6 +14,7 @@ import {
 import {
   Fragment,
   memo,
+  useCallback,
   useContext,
   useEffect,
   useEffectEvent,
@@ -324,6 +325,7 @@ export function Workspace(props: Props) {
   const before = useRef<Element>(null);
   const [goal, aim] = useState<Goal>();
   const [alertsVisit, visitAlerts] = useState(0);
+  const [blockedBySend, setBlockedBySend] = useState<string>();
   const [absent, setAbsent] = useState<string>();
   // A general conversation reached through the palette checks no pending message by itself.
   const [deferred, defer] = useState(false);
@@ -362,6 +364,16 @@ export function Workspace(props: Props) {
   const selectedEntry = lost ? undefined : currentEntry ?? questionEntries[0];
   const selectedQuestion = selectedEntry?.question;
   const saved = lost?.id && peek(props, lost.id, props.drafts);
+  const lostHeading = useRef<HTMLHeadingElement>(null);
+  const leavingEditor = useRef(false);
+  // Capture before the editor leaves the DOM. A poll must not take focus from the composer.
+  const editorRef = useCallback((editor: HTMLDivElement | null) => {
+    if (editor) return () => { leavingEditor.current = editor.contains(document.activeElement); };
+  }, []);
+  useLayoutEffect(() => {
+    if (leavingEditor.current && document.activeElement === document.body) lostHeading.current?.focus();
+    leavingEditor.current = false;
+  });
   useLayoutEffect(() => {
     if (space === 'chief' && !pending && !pinnedDecision && !lost && selectedEntry?.key !== picked?.key) {
       pick(selectedEntry);
@@ -399,6 +411,7 @@ export function Workspace(props: Props) {
   function go(to: Space, quiet = false) {
     defer(quiet);
     setAbsent(undefined);
+    setBlockedBySend(undefined);
     if (to === space || !main.current) return;
     const active = dialog === 'search' ? before.current : document.activeElement;
     const focus =
@@ -511,6 +524,11 @@ export function Workspace(props: Props) {
     if (resolved.space === 'personal') resetPersonal(n => n + 1);
     if (resolved.space === 'reviews') setReviewJump({ target: resolved.target });
     if (resolved.question) {
+      if (pending && resolved.question.id !== pending) {
+        setBlockedBySend(pending);
+        aim({ space: 'chief', target: 'question:' + pending });
+        return;
+      }
       setPinnedDecision(undefined);
       const matched =
         questionEntries.find((entry) => entry.question.id && entry.question.id === resolved.question!.id) ?? {
@@ -565,7 +583,7 @@ export function Workspace(props: Props) {
       if (off && scroller.scrollTop > 24) {
         const transcript = fleet.querySelector<HTMLElement>('[data-part=transcript]');
         if (transcript && transcript.getBoundingClientRect().top <= mainRect.top + 24) {
-          setReadingBookmark((prev) => (prev ? null : prev));
+          setReadingBookmark(null);
         }
       }
     };
@@ -725,7 +743,8 @@ export function Workspace(props: Props) {
     } else if (key === '/') {
       go('chief');
       const box = main.current?.querySelector<HTMLTextAreaElement>('[data-part=composer] textarea');
-      box?.focus();
+      if (box) box.focus();
+      else if (d.dialogue) setRevealComposer(true);
     } else return;
     e.preventDefault();
   });
@@ -741,10 +760,10 @@ export function Workspace(props: Props) {
       className="max-w-full cursor-pointer truncate rounded-md bg-secondary px-2 py-1 text-sm text-muted-foreground hover:text-foreground"
       onClick={() => setDialog({ kind: 'agents', activityFilter: threadsOnly ? 'blocked' : 'check' })}
     >
+      {roster.stale && <><span className="sr-only">Dernier relevé à </span>{roster.timeLabel} · </>}
       {threadsOnly
         ? count === 1 ? '1 fil bloqué' : `${count} fils bloqués`
-        : count === 1 ? '1 activité à vérifier' : `${count} activités à vérifier`}
-      {(props.disabled || board.paused) && ' au dernier relevé'}
+        : <>{count} <span className={roster.stale ? 'sr-only' : undefined}>{count === 1 ? 'activité' : 'activités'} </span>à vérifier</>}
     </button>
   );
 
@@ -1003,20 +1022,29 @@ export function Workspace(props: Props) {
           <section data-anchor data-part="priority" aria-label="À décider" className="mb-2 grid gap-2.5 short:mb-1">
             {lost && (
               <article data-part="ask-decision" className="decision-surface grid gap-3">
-                <QuestionHeading as="h2" text={lost.text} compact />
+                <QuestionHeading as="h2" heading={lostHeading} text={lost.text} compact />
                 <StatusLabel as="p" role="status" tone="warning" className="m-0 text-sm/5">
                   Décision absente du dernier relevé des demandes à traiter. Envoi suspendu.
                 </StatusLabel>
                 {saved && (
                   <section className="grid gap-2">
                     <h3 className="text-sm font-semibold">Brouillon conservé</h3>
-                    {saved.detail.questions.map((q, i) => (
-                      <div key={q.id}>
-                        <p className="m-0 text-sm/5 text-muted-foreground">{q.text}</p>
-                        <p className="m-0 text-sm/5 whitespace-pre-wrap">{display(q, saved.answers[i]) || 'Sans réponse'}</p>
-                      </div>
-                    ))}
+                    <p className="m-0 text-sm/5">Tu pourras retrouver ces réponses si la même décision revient.</p>
+                    {saved.detail.questions.map((q, i) => {
+                      const answer = display(q, saved.answers[i]);
+                      return (
+                        <div key={q.id}>
+                          <p className="m-0 text-sm/5">{q.text}</p>
+                          <p className="m-0 text-sm/5 whitespace-pre-wrap">
+                            {answer ? <strong className="text-foreground">{answer}</strong> : 'Sans réponse'}
+                          </p>
+                        </div>
+                      );
+                    })}
                   </section>
+                )}
+                {questionEntries.length > 0 && (
+                  <p className="m-0 text-sm/5">{questionEntries.length === 1 ? '1 autre demande' : `${questionEntries.length} autres demandes`}</p>
                 )}
                 <Button variant="outline" className="justify-self-start" onClick={() => {
                   const next = questionEntries[0];
@@ -1029,7 +1057,10 @@ export function Workspace(props: Props) {
               </article>
             )}
             {activeDecision && (
-              <div data-target={'question:' + activeDecision.id}>
+              <div ref={editorRef} data-target={'question:' + activeDecision.id}>
+                {pending && blockedBySend === pending && (
+                  <p role="status" className="mb-2 text-sm/5">Un envoi attend sa confirmation. Vérifie-le avant de changer de décision.</p>
+                )}
                 <Decision
                   key={activeDecision.id + ':' + opened}
                   inline={activeDecision.text || 'Décision'}

@@ -10857,3 +10857,28 @@ fn desktop_escalation_waits_for_a_concurrent_board_writer_before_reading() {
         Some("Ask owner")
     );
 }
+
+#[test]
+fn failed_group_waits_for_a_concurrent_board_writer_before_reading() {
+    let (dir, db) = opened_asks();
+    record(&db, "t1");
+    db.set_thread_state("t1", ThreadState::Failed, &no_fields())
+        .unwrap();
+    let members = vec![("t1".to_owned(), thread_of(&db, "t1").updated_at)];
+    let board = raw(&db_path(&dir));
+    board.execute_batch("BEGIN IMMEDIATE").unwrap();
+    let release = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(120));
+        board.execute_batch("COMMIT").unwrap();
+    });
+    let escalate = || {
+        db.escalate_failed_group_atomic(&members, "p:bad", "gen", "2026-10-16T00:01:00Z", |_| {
+            (question("q"), "Ask owner".to_owned())
+        })
+    };
+    let result = escalate();
+    release.join().unwrap();
+    assert_eq!(result.unwrap().unwrap().1, 1);
+    assert!(escalate().unwrap().is_none());
+    assert_eq!(db.escalated_questions().unwrap().len(), 1);
+}

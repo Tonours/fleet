@@ -64,7 +64,7 @@ function fits(page: ReturnPage, from: number, cursor: Cursor) {
  * - Explicit-click-only `Lu` acknowledgement (typing or scrolling in the Chief
  *   chat never silently dismisses an unread recap).
  */
-export function useReturn(scope: Scope, space: Space) {
+export function useReturn(scope: Scope & { retry: () => void }, space: Space) {
   const poll = usePoll(space === 'chief');
   const [visit, setVisit] = useState(0);
   const [retries, again] = useState(0);
@@ -80,8 +80,8 @@ export function useReturn(scope: Scope, space: Space) {
   const pending = useRef(new Set<WireSpace>());
   const alive = useRef(true);
   const here = useRef<WireSpace>(wireSpace(space));
-  const current = useRef({ ...scope, retry: () => {} });
-  current.current = { ...scope, retry: () => again((n) => n + 1) };
+  const current = useRef(scope);
+  current.current = scope;
   const mapped = wireSpace(space);
   const waiting = returning === scope.board.desktop;
   const enabled = scope.board.desktop.dialogue && !scope.disabled;
@@ -143,6 +143,12 @@ export function useReturn(scope: Scope, space: Space) {
     };
   }, [enabled, mapped, visit, waiting, retries]);
 
+  function reread() {
+    // An explicit read can use the current cursor even during a window refresh.
+    setReturning(undefined);
+    again((n) => n + 1);
+  }
+
   function acknowledge() {
     const saved = positions.current.get(mapped);
     if (!enabled || scope.board.paused || !saved || (saved.from === saved.cursor.seq && !saved.summary))
@@ -170,7 +176,7 @@ export function useReturn(scope: Scope, space: Space) {
           setPreview({ ...done, summary: page ? page.summary : saved.summary, read: true });
           setProblem(false);
         }
-        if (page?.hasMore) again((n) => n + 1);
+        if (page?.hasMore) reread();
       })
       .catch((error) => {
         if (!alive.current || error === 'refused') return;
@@ -236,7 +242,7 @@ export function useReturn(scope: Scope, space: Space) {
                   </StatusLabel>
                 )}
                 {partial && (
-                  <p data-part="return-range" className="m-0 text-foreground">
+                  <p data-part="return-range" className="m-0 text-sm/5 text-foreground">
                     {partial.shown} premiers faits sur {partial.total}
                     {last && (
                       <>
@@ -246,7 +252,7 @@ export function useReturn(scope: Scope, space: Space) {
                     . Lu ne couvre que ces faits.
                   </p>
                 )}
-                {page?.gap && <p className="m-0">Une partie de l’historique manque à ce relevé.</p>}
+                {page?.gap && <p className="m-0 text-sm/5">Une partie de l’historique manque à ce relevé.</p>}
                 {groups.map((group) => (
                   <div key={group.key} data-part="return-subject" className="space-y-0.5">
                     <p className="m-0 font-medium text-foreground">{group.label}</p>
@@ -284,7 +290,7 @@ export function useReturn(scope: Scope, space: Space) {
           )}
         </div>
         {problem ? (
-          <Button variant="ghost" className="h-7 px-2.5 text-xs" onClick={() => again((n) => n + 1)}>
+          <Button variant="ghost" className="h-7 px-2.5 text-xs" onClick={reread}>
             Recharger
           </Button>
         ) : headline ? (

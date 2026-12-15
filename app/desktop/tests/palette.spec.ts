@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import type { Reading } from '../src/desktop';
-import { journal, open, seedMessages, talk } from './rig';
+import { journal, open, reviewChoices, seedMessages, talk } from './rig';
 
 type Rig = Awaited<ReturnType<typeof open>>;
 
@@ -450,3 +450,32 @@ test('T1 · a palette jump selects the review in both the detail and the discuss
   await info.getByRole('button', { name: 'En parler à Fleet' }).click();
   await expect(page.locator('[data-part=reference-chip]')).toHaveText('Réf · Review atelier/docs #42');
 });
+
+test('T2 · explain the pending decision instead of reporting another as missing', { tag: '@flow' }, async ({ page }) => {
+  const rig = await open(page, undefined, true, true);
+  const card = await reviewChoices(page);
+  rig.chat.decisions.flags.lost = true;
+  const held = rig.holdRequest('decision');
+  await card.getByRole('button', { name: 'Envoyer les 3 réponses' }).click();
+  await expect.poll(() => rig.chat.decisions.calls.length).toBe(1);
+  await find(page, 'raccourcis');
+  await entry(page, /raccourcis du menu précédent/).click();
+  await expect(page.getByText(/Un envoi attend sa confirmation/)).toBeVisible();
+  await expect(page.getByText('Absent du dernier relevé')).toHaveCount(0);
+  expect(await focused(page)).toBe('question:group');
+  expect(rig.chat.decisions.calls).toHaveLength(1);
+  held.release('timeout');
+});
+
+for (const key of ['p', '2']) {
+  test(`T2 · slash from ${key} focuses the message after navigation`, { tag: '@flow' }, async ({ page }) => {
+    await open(page, undefined, true, true);
+    await page.keyboard.press(key);
+    await expect(here(page)).toContainText(key === 'p' ? 'Mes PR' : 'Reviews');
+    await page.keyboard.press('/');
+    const input = page.getByRole('textbox', { name: 'Message à Fleet' });
+    await expect(input).toBeFocused();
+    await page.keyboard.press('p');
+    await expect(input).toHaveValue('p');
+  });
+}

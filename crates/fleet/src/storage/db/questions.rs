@@ -1,6 +1,28 @@
 //! Questions, their answers and the deciders that escalate them.
 use super::*;
 
+fn eligible_failure(conn: &Connection, id: &str, updated: &str) -> Res<bool> {
+    Ok(query_one(
+        conn,
+        "SELECT 1 FROM threads t
+         WHERE t.id = ?1 AND t.state = 'failed' AND t.updated_at = ?2
+           AND NOT EXISTS (
+             SELECT 1 FROM questions q
+             WHERE q.from_thread = t.id AND q.status = 'open'
+           )
+           AND NOT EXISTS (
+             SELECT 1 FROM decider_incidents di
+             WHERE di.kind = 'failed-thread'
+               AND di.item_key = t.id
+               AND di.generation = t.updated_at
+               AND di.handled_at IS NOT NULL
+           )",
+        params![id, updated],
+        |_| Ok(()),
+    )?
+    .is_some())
+}
+
 impl Storage {
     /// `recordQuestion`: the record and whether this call created it.
     pub fn record_question(
@@ -384,10 +406,38 @@ impl Storage {
         })
     }
 
+    /// Each surviving failure retains its attempts when the group grows or shrinks.
+    /// Count one sweep in a single transaction even for a large group.
+    pub(crate) fn bump_failure_attempts(
+        &self,
+        members: &[ThreadRecord],
+        at: &str,
+    ) -> Result<i64, StorageError> {
+        self.with("count retries for failed threads", |conn| {
+            transaction(conn, true, || {
+                let mut highest = 0;
+                let mut bump = conn.prepare_cached(
+                    "INSERT INTO decider_incidents (kind, item_key, generation, attempts, updated_at)
+                     VALUES ('failed-thread', ?1, ?2, 1, ?3)
+                     ON CONFLICT(kind, item_key, generation) DO UPDATE SET
+                        attempts = attempts + 1, updated_at = excluded.updated_at
+                     RETURNING attempts",
+                )?;
+                for thread in members {
+                    if eligible_failure(conn, &thread.id, &thread.updated_at)? {
+                        let count: i64 = bump.query_row(params![thread.id, thread.updated_at, at], |r| r.get(0))?;
+                        highest = highest.max(count);
+                    }
+                }
+                Ok(highest)
+            })
+        })
+    }
+
     /// Atomically revalidates failed group members, builds the escalation copy and digest
     /// from only the surviving eligible members, creates and escalates the single
     /// `failed-group` question, marks every remaining member handled in `decider_incidents`,
-    /// and clears the group's transient retry counter.
+    /// and clears any legacy group retry counter.
     pub fn escalate_failed_group_atomic<F>(
         &self,
         members: &[(String, String)],
@@ -400,29 +450,11 @@ impl Storage {
         F: FnOnce(&[(&str, &str)]) -> (NewQuestion, String),
     {
         self.with("escalate failed group atomically", |conn| {
-            transaction(conn, false, || {
+            // Reserve the writer before revalidation, just as for one question.
+            transaction(conn, true, || {
                 let mut still_failed = Vec::new();
                 for (tid, expected_updated) in members {
-                    let eligible = query_one(
-                        conn,
-                        "SELECT 1 FROM threads t
-                         WHERE t.id = ?1 AND t.state = 'failed' AND t.updated_at = ?2
-                           AND NOT EXISTS (
-                             SELECT 1 FROM questions q
-                             WHERE q.from_thread = t.id AND q.status = 'open'
-                           )
-                           AND NOT EXISTS (
-                             SELECT 1 FROM decider_incidents di
-                             WHERE di.kind = 'failed-thread'
-                               AND di.item_key = t.id
-                               AND di.generation = t.updated_at
-                               AND di.handled_at IS NOT NULL
-                           )",
-                        params![tid, expected_updated],
-                        |_| Ok(()),
-                    )?
-                    .is_some();
-                    if eligible {
+                    if eligible_failure(conn, tid, expected_updated)? {
                         still_failed.push((tid.as_str(), expected_updated.as_str()));
                     }
                 }

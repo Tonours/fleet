@@ -99,6 +99,10 @@ type Props = {
   chiefHome?: boolean;
   /** Report resolved composer availability so the space header never contradicts the composer. */
   onMessageAvailabilityChange?: (available: boolean) => void;
+  /** Report whether a local conversation draft (text, attachment or reference) is currently held. */
+  onDraftChange?: (hasDraft: boolean) => void;
+  /** Keep the composer docked when scrolled below the off-screen priority queue so typing never jumps. */
+  stickyComposer?: boolean;
 };
 
 const said = 'm-0 text-base/[1.65] whitespace-pre-wrap text-foreground';
@@ -395,7 +399,7 @@ function UserMessageBubble({ raw, sent, at }: { raw: string; sent: number; at: s
         )}
         {parsed.text && <p className={said}><References text={parsed.text} /></p>}
       </div>
-      <time className="pr-1 text-[11px] text-muted-foreground/80">
+      <time className="pr-1 text-[11px] text-muted-foreground">
         {' '}
         {dateLabel(sent, at)}
       </time>
@@ -714,6 +718,8 @@ export function Conversation({
   onClearReference,
   chiefHome,
   onMessageAvailabilityChange,
+  onDraftChange,
+  stickyComposer,
 }: Props) {
   const epoch = scope.board.desktop.feed.cursor.epoch;
   const prefix = cachePrefix(scope);
@@ -771,6 +777,9 @@ export function Conversation({
   useEffect(() => {
     if (page) onMessageAvailabilityChange?.(messageAvailable);
   }, [page, messageAvailable, onMessageAvailabilityChange]);
+  useEffect(() => {
+    if (page) onDraftChange?.(hasDraft);
+  }, [page, hasDraft, onDraftChange]);
 
   function writeDraftAnchor(anchor: DraftDefaultAnchor | undefined, persist: boolean) {
     setDraftDefaultAnchor(anchor);
@@ -916,9 +925,14 @@ export function Conversation({
     }
     const distance = () => main.scrollHeight - main.clientHeight - main.scrollTop;
     let pinned = distance() < 48;
+    const composer = main.querySelector<HTMLElement>('[data-part=composer]');
     const onScroll = () => {
       pinned = distance() < 48;
-      setAway(!pinned && list.getBoundingClientRect().bottom > main.getBoundingClientRect().bottom);
+      const visibleBottom =
+        composer && getComputedStyle(composer).position === 'sticky'
+          ? composer.getBoundingClientRect().top
+          : main.getBoundingClientRect().bottom;
+      setAway(!pinned && list.getBoundingClientRect().bottom > visibleBottom + 1);
     };
     onScroll();
     const observer = new ResizeObserver(() => {
@@ -927,14 +941,13 @@ export function Conversation({
       onScroll();
     });
     observer.observe(list);
-    const composer = main.querySelector('[data-part=composer]');
     if (composer) observer.observe(composer);
     main.addEventListener('scroll', onScroll, { passive: true });
     return () => {
       observer.disconnect();
       main.removeEventListener('scroll', onScroll);
     };
-  }, [page?.id, last?.seq, before]);
+  }, [page?.id, last?.seq, before, stickyComposer]);
   useEffect(
     () => () => {
       alive.current = false;
@@ -1502,7 +1515,7 @@ export function Conversation({
           )}
           <div data-part="transcript" ref={transcript} aria-live="polite" className="flex-1 not-empty:pt-8 not-empty:pb-10">
             {page.turns.map((t) => (
-              <article key={t.operation} data-part="message" className="mt-10 first:mt-2 short:mt-7">
+              <article key={t.operation} data-part="message" data-turn-seq={t.seq} className="mt-10 first:mt-2 short:mt-7">
                 <UserMessageBubble raw={t.message} sent={t.sent} at={poll.at} />
                 <div className="mt-6 short:mt-5">
                   <h3 className="mb-2.5 flex items-center gap-2 text-sm font-semibold text-foreground">
@@ -1514,7 +1527,7 @@ export function Conversation({
                     </span>
                     <span>Fleet</span>
                     {t.finished && (
-                      <time className="text-xs font-normal text-muted-foreground/80">
+                      <time className="text-xs font-normal text-muted-foreground">
                         {dateLabel(t.finished, poll.at)}
                       </time>
                     )}
@@ -1564,7 +1577,7 @@ export function Conversation({
               data-part="composer"
               className={cn(
                 'relative mt-auto bg-background pt-3 pb-4 short:py-2',
-                main && 'bottom-0 z-10 [@media(min-height:30rem)]:sticky',
+                (main || stickyComposer) && 'bottom-0 z-10 [@media(min-height:30rem)]:sticky',
               )}
             >
               {away && (
@@ -1573,7 +1586,7 @@ export function Conversation({
                   data-part="follow-latest"
                   aria-label="Dernier message"
                   title="Revenir au dernier message"
-                  className="absolute -top-10 left-1/2 flex size-8 -translate-x-1/2 cursor-pointer items-center justify-center rounded-full bg-(--raised) text-foreground shadow-(--shadow-overlay) hover:bg-secondary"
+                  className="absolute -top-10 right-1 flex size-8 min-[56rem]:-right-11 cursor-pointer items-center justify-center rounded-full bg-(--raised) text-foreground shadow-(--shadow-overlay) hover:bg-secondary"
                   onClick={() => {
                     const el = scroller();
                     if (el) el.scrollTop = el.scrollHeight;

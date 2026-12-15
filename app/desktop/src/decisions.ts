@@ -75,13 +75,22 @@ export interface Draft {
   previous?: { questions: Prompt[]; answers: Answer[] };
 }
 
-export const prefix = (scope: Scope) => cachePrefix(scope) + 'decision:';
+type DecisionScope = Pick<Scope, 'target' | 'board'>;
+export const prefix = (scope: DecisionScope) => cachePrefix(scope) + 'decision:';
 export const slot = (scope: Scope, id: string) => prefix(scope) + id;
 const pendingKey = keySelection((names, start) => {
   const key = names.find((key) => key.startsWith(start) && key.endsWith(':pending'));
   return key?.slice(start.length, -':pending'.length);
 });
-export const pendingId = (scope: Scope) => pendingKey(prefix(scope));
+export const pendingId = (scope: DecisionScope) => pendingKey(prefix(scope));
+const draftKeys = keySelection((names, start) =>
+  names.filter((key) => key.startsWith(start) && key.endsWith(':draft')).map((key) => key.slice(start.length, -':draft'.length)),
+);
+
+export function hasDecisionDraft(scope: Scope, memory: Map<string, Draft>) {
+  const edited = (d?: Draft) => !!d?.answers.some((a) => a.keys.length || a.text?.trim());
+  return [...memory.values()].some(edited) || draftKeys(prefix(scope)).some((id) => edited(peek(scope, id, memory)));
+}
 
 export function ready(q: Prompt, a: Answer) {
   const n = a.keys.length;

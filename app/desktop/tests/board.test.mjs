@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fixture from './board.json' with { type: 'json' };
-import { dateLabel, failureOf, present } from '../src/board.ts';
+import { dateLabel, failureOf, present, queueCueSummary, sourceFreshness } from '../src/board.ts';
 
 test('a single priority, including hidden needs in the remaining count', () => {
   const snapshot = structuredClone(fixture);
@@ -277,4 +277,148 @@ test('S2.1 · deduplicates only reliable IDs, keeps homonyms, preserves grouping
   assert.equal(afterCommit.questions.length, 3);
   assert.ok(!afterCommit.questions.some((q) => q.id === 'q-group'));
   assert.equal(afterCommit.attention, 14);
+});
+
+test('G2 · sourceFreshness distinguishes confirmed idle, stale, partial, paused and disconnected', () => {
+  const empty = () => {
+    const snapshot = structuredClone(fixture);
+    snapshot.needsYou = {
+      questions: { items: [], more: 0 },
+      unknown: { items: [], more: 0 },
+      proposals: { items: [], more: 0 },
+      blocked: { items: [], more: 0 },
+      trust: { items: [], more: 0 },
+    };
+    snapshot.sources = [{ name: 'github', stale: false, readAt: snapshot.at }];
+    snapshot.prs = { total: 3, read: 3, requests: [] };
+    snapshot.threads = { items: [], more: 0 };
+    snapshot.paused = false;
+    return snapshot;
+  };
+
+  // Confirmed idle.
+  const idle = sourceFreshness(empty());
+  assert.equal(idle.kind, 'idle');
+  assert.equal(idle.confirmedIdle, true);
+  assert.equal(idle.tone, undefined);
+  assert.match(idle.label, /Repos confirmé/i);
+
+  // Active attention with fresh sources is NOT idle.
+  const active = sourceFreshness({ ...fixture, sources: empty().sources });
+  assert.equal(active.kind, 'fresh');
+  assert.equal(active.confirmedIdle, false);
+  assert.equal(active.tone, undefined);
+
+  // Stale source wins over idle, even when connected.
+  const staleSnap = empty();
+  staleSnap.sources = [{ name: 'github', stale: true }];
+  const stale = sourceFreshness(staleSnap);
+  assert.equal(stale.kind, 'stale');
+  assert.equal(stale.confirmedIdle, false);
+  assert.equal(stale.tone, 'warning');
+  assert.match(stale.label, /actualiser · github/i);
+
+  // Partial PR read.
+  const partialSnap = empty();
+  partialSnap.prs.read = 1;
+  const partial = sourceFreshness(partialSnap);
+  assert.equal(partial.kind, 'partial');
+  assert.equal(partial.confirmedIdle, false);
+  assert.equal(partial.tone, 'warning');
+  assert.match(partial.label, /Relevé partiel/i);
+
+  // Paused is never confirmed idle.
+  const pausedSnap = empty();
+  pausedSnap.paused = true;
+  const paused = sourceFreshness(pausedSnap);
+  assert.equal(paused.kind, 'paused');
+  assert.equal(paused.confirmedIdle, false);
+  assert.equal(paused.tone, undefined);
+
+  // Disconnected is never confirmed idle.
+  const offline = sourceFreshness(empty(), { error: 'offline' });
+  assert.equal(offline.kind, 'disconnected');
+  assert.equal(offline.confirmedIdle, false);
+  assert.equal(offline.tone, undefined);
+});
+
+test('G2 · queueCueSummary covers 8 decisions + uncertain + omissions, verifications alone, and empty', () => {
+  const empty = () => {
+    const snapshot = structuredClone(fixture);
+    snapshot.needsYou = {
+      questions: { items: [], more: 0 },
+      unknown: { items: [], more: 0 },
+      proposals: { items: [], more: 0 },
+      blocked: { items: [], more: 0 },
+      trust: { items: [], more: 0 },
+    };
+    return snapshot;
+  };
+
+  assert.equal(queueCueSummary(present(empty())), null);
+
+  // 8 decisions + 1 uncertain + 1 blocked + 2 trust + 1 omitted.
+  const mixed = empty();
+  mixed.needsYou.questions.items = Array.from({ length: 8 }, (_, i) => ({
+    id: `q${i}`,
+    asker: 'MCP',
+    text: `Question ${i}`,
+  }));
+  mixed.needsYou.unknown.items = [{ agent: 'slack', summary: 'Envoi Slack incertain' }];
+  mixed.needsYou.blocked.items = [{ name: 'worker-paiement' }];
+  mixed.needsYou.trust = { items: [{ project: 'api' }, { project: 'api' }], more: 1 };
+  const mixedCue = queueCueSummary(present(mixed));
+  assert.ok(mixedCue);
+  assert.equal(mixedCue.tone, 'attention');
+  assert.equal(mixedCue.decisions, 8);
+  assert.equal(mixedCue.verifications, 4);
+  assert.equal(mixedCue.uncertain, 1);
+  assert.equal(mixedCue.omitted, 1);
+  assert.match(mixedCue.label, /8 décisions/);
+  assert.match(mixedCue.label, /incertain/);
+  assert.match(mixedCue.label, /\+1 hors relevé/);
+
+  // Verifications alone (no decisions) uses warning tone, never attention/orange.
+  const verifOnly = empty();
+  verifOnly.needsYou.unknown.items = [{ agent: 'slack', summary: 'Envoi Slack incertain' }];
+  verifOnly.needsYou.trust = { items: [{ project: 'api' }], more: 2 };
+  const verifCue = queueCueSummary(present(verifOnly));
+  assert.ok(verifCue);
+  assert.equal(verifCue.tone, 'warning');
+  assert.equal(verifCue.decisions, 0);
+  assert.equal(verifCue.verifications, 2);
+  assert.equal(verifCue.uncertain, 1);
+  assert.equal(verifCue.omitted, 2);
+  assert.match(verifCue.label, /incertain/);
+  assert.match(verifCue.label, /\+2 hors relevé/);
+});
+
+test('G2 · missing observations and truncated agent or review lists cannot confirm idle', () => {
+  const clean = structuredClone(fixture);
+  clean.needsYou.questions.items = [];
+  clean.threads.items = [];
+  clean.sources[0].readAt = clean.at;
+  clean.prs.requests = [];
+  for (const patch of [
+    { sources: [] },
+    { sources: [{ name: 'github', stale: false, readAt: null }] },
+    { desktop: { watchError: true } },
+    { desktop: { watchMore: 1 } },
+    { desktop: { requestsMore: 1 } },
+    { desktop: { moreLive: 1 } },
+    { desktop: { moreWork: 1 } },
+  ]) {
+    const status = sourceFreshness({ ...clean, ...patch });
+    assert.equal(status.kind, 'partial', JSON.stringify(patch));
+    assert.ok(status.partialReasons.length);
+    assert.equal(status.confirmedIdle, false);
+  }
+  for (const patch of [
+    { desktop: { agents: [{ state: 'running' }] } },
+    { threads: fixture.threads },
+  ]) {
+    const status = sourceFreshness({ ...clean, ...patch });
+    assert.equal(status.kind, 'fresh');
+    assert.equal(status.confirmedIdle, false);
+  }
 });

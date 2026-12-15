@@ -1,19 +1,39 @@
 import { PollClock } from './pollClock';
 import { QuestionHeading, questionLabel } from './Titles';
-import { ChevronRight, CircleHelp, GitPullRequest, ListChecks, MessageCircle, Search } from 'lucide-react';
-import { Fragment, memo, useContext, useEffectEvent, useLayoutEffect, useRef, useState, type RefObject } from 'react';
-import { createPortal } from 'react-dom';
+import {
+  ArrowDown,
+  ArrowUp,
+  ChevronRight,
+  CircleHelp,
+  GitPullRequest,
+  ListChecks,
+  MessageCircle,
+  Search,
+  TriangleAlert,
+} from 'lucide-react';
+import {
+  Fragment,
+  memo,
+  useContext,
+  useEffect,
+  useEffectEvent,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type RefObject,
+} from 'react';
+import { createPortal, flushSync } from 'react-dom';
 import { DecisionPicker } from '#components/decision-picker';
 import { StatusLabel } from '#components/status-label';
 import { VerificationsSection } from '#components/verifications';
 import { Button } from '#components/ui/button';
 import { Kbd } from '#components/ui/kbd';
-import { dateLabel, present, questionKey, type Question, type QuestionEntry } from './board';
+import { dateLabel, present, queueCueSummary, questionKey, type Question, type QuestionEntry } from './board';
 import { type Cursor, type Scope, type Space, keyOf, pullKey, shortcuts, spaces } from './desktop';
 import { isDesktopMessageAvailable } from './dialogueState';
 import { Decision } from './Decision';
 import { Help } from './Help';
-import { type Detail, type Draft, peek, pendingId } from './decisions';
+import { type Detail, type Draft, hasDecisionDraft, peek, pendingId } from './decisions';
 import { behindModal, focusTitle } from './modal';
 import { Palette, type Goal, type Loaded } from './Palette';
 import { ResultDialog } from './ResultDialog';
@@ -38,9 +58,96 @@ interface Props extends Scope {
   retry: () => void;
   /** The scroller is announced under the name of the space it shows. */
   announce: (space: string) => void;
+  /** Report whether a local conversation or decision draft is preserved. */
+  onDraftStateChange?: (hasDraft: boolean) => void;
 }
 
 type Position = { top: number; focus?: HTMLElement; anchor?: HTMLElement; offset?: number };
+
+type ReadingBookmark = {
+  scrollTop: number;
+  anchor?: HTMLElement;
+  turnSeq?: string;
+  blockIndex?: number;
+  offset?: number;
+  returnFocus?: HTMLElement | null;
+};
+
+const READABLE_BLOCK_SELECTOR = 'h1, h2, h3, h4, p, li, pre, blockquote, [data-part=web-link]';
+
+function captureReadingBookmark(main: HTMLElement, lastReadingFocus: HTMLElement | null): ReadingBookmark {
+  const mainRect = main.getBoundingClientRect();
+  const transcript = main.querySelector<HTMLElement>('[data-part=transcript]');
+  let anchor: HTMLElement | undefined;
+  let turnSeq: string | undefined;
+  let blockIndex: number | undefined;
+
+  if (transcript) {
+    const turns = [...transcript.querySelectorAll<HTMLElement>('article[data-part=message][data-turn-seq]')];
+    const visibleTurns = turns.filter((turn) => {
+      const rect = turn.getBoundingClientRect();
+      return rect.height > 0 && rect.bottom > mainRect.top + 8 && rect.top < mainRect.bottom - 8;
+    });
+    for (const turn of visibleTurns) {
+      const blocks = [...turn.querySelectorAll<HTMLElement>(READABLE_BLOCK_SELECTOR)].filter(
+        (el) => el.getBoundingClientRect().height > 0,
+      );
+      const exactIndex = blocks.findIndex((el) => {
+        const rect = el.getBoundingClientRect();
+        return rect.top >= mainRect.top + 4 && rect.top < mainRect.bottom - 16;
+      });
+      const fallbackIndex =
+        exactIndex >= 0
+          ? exactIndex
+          : blocks.findIndex((el) => el.getBoundingClientRect().bottom > mainRect.top + 8);
+      if (fallbackIndex >= 0) {
+        anchor = blocks[fallbackIndex];
+        turnSeq = turn.dataset.turnSeq;
+        blockIndex = fallbackIndex;
+        break;
+      }
+    }
+    if (!anchor && visibleTurns[0]) {
+      anchor = visibleTurns[0];
+      turnSeq = visibleTurns[0].dataset.turnSeq;
+    }
+  }
+
+  const returnFocus =
+    lastReadingFocus &&
+    lastReadingFocus.isConnected &&
+    main.contains(lastReadingFocus) &&
+    !!lastReadingFocus.closest('[data-part=composer], [data-part=transcript]')
+      ? lastReadingFocus
+      : null;
+
+  return {
+    scrollTop: main.scrollTop,
+    anchor,
+    turnSeq,
+    blockIndex,
+    offset: anchor ? anchor.getBoundingClientRect().top - mainRect.top : undefined,
+    returnFocus,
+  };
+}
+
+function resolveBookmarkAnchor(main: HTMLElement, bookmark: ReadingBookmark): HTMLElement | undefined {
+  if (bookmark.anchor?.isConnected && bookmark.anchor.getClientRects().length > 0) {
+    return bookmark.anchor;
+  }
+  if (!bookmark.turnSeq) return undefined;
+  const turn = main.querySelector<HTMLElement>(
+    `[data-part=transcript] article[data-part=message][data-turn-seq="${CSS.escape(bookmark.turnSeq)}"]`,
+  );
+  if (!turn) return undefined;
+  if (bookmark.blockIndex !== undefined) {
+    const blocks = [...turn.querySelectorAll<HTMLElement>(READABLE_BLOCK_SELECTOR)].filter(
+      (el) => el.getBoundingClientRect().height > 0,
+    );
+    if (blocks[bookmark.blockIndex]) return blocks[bookmark.blockIndex];
+  }
+  return turn;
+}
 
 function memberIds(q: Question) {
   return q.members?.length ? q.members : q.id ? [q.id] : [];
@@ -76,7 +183,7 @@ const spaceIcons = {
 };
 
 export function Workspace(props: Props) {
-  const { board, main, retry, announce } = props;
+  const { board, main, retry, announce, onDraftStateChange } = props;
   const clock = useContext(PollClock);
   const d = board.desktop;
   const [space, setSpace] = useState<Space>('chief');
@@ -87,9 +194,18 @@ export function Workspace(props: Props) {
   >();
   const [chatRef, setChatRef] = useState<ChatReference | null>(null);
   const [conversationAvailable, setConversationAvailable] = useState<boolean>();
+  const [conversationDraft, setConversationDraft] = useState(false);
+  const [priorityOffscreen, setPriorityOffscreen] = useState(false);
+  const [readingBookmark, setReadingBookmark] = useState<ReadingBookmark | null>(null);
+  const fleetRef = useRef<HTMLElement>(null);
+  const lastReadingFocus = useRef<HTMLElement | null>(null);
   function markCommitted(id: string) {
     setCommitted((ids) => (ids.includes(id) ? ids : [...ids, id]));
   }
+  const decisionDraft = d.decisions && hasDecisionDraft(props, props.drafts);
+  useEffect(() => {
+    onDraftStateChange?.(conversationDraft || !!decisionDraft);
+  }, [conversationDraft, decisionDraft, onDraftStateChange]);
 
   // `review` opens the request panel at once, without waiting for GitHub.
   const [result, openResult] = useState<Pull & { review?: boolean }>();
@@ -119,16 +235,19 @@ export function Workspace(props: Props) {
   const [deferred, defer] = useState(false);
   const { summary } = useReturn(props, space);
   const nav = document.getElementById('spaces');
+  const prioritySlot = document.getElementById('fleet-priority');
 
+  const presented = present(board, { committed });
   const {
     attention,
     questions: visibleQuestions,
     questionEntries,
     verifications,
     omitted,
-    staleSources: stale,
     partial,
-  } = present(board, { committed });
+  } = presented;
+  const pendingExtra = !!pending && !visibleQuestions.some((q) => q.id === pending);
+  const queueCue = queueCueSummary(presented, pendingExtra);
 
   const selectedEntry =
     (picked && questionEntries.find((entry) => entry.key === picked.key)) ??
@@ -234,6 +353,118 @@ export function Workspace(props: Props) {
       setPersonalJump((prev) => ({ pull: identity(pr), seq: (prev?.seq ?? 0) + 1 }));
     }
     aim(to);
+  }
+
+  useEffect(() => {
+    const fleet = fleetRef.current;
+    if (!fleet) return;
+    const onFocusIn = (event: FocusEvent) => {
+      const target = event.target;
+      if (target instanceof HTMLElement && target.closest('[data-part=composer], [data-part=transcript]')) {
+        lastReadingFocus.current = target;
+      }
+    };
+    fleet.addEventListener('focusin', onFocusIn);
+    return () => fleet.removeEventListener('focusin', onFocusIn);
+  }, []);
+
+  useLayoutEffect(() => {
+    const scroller = main.current;
+    const fleet = fleetRef.current;
+    if (!scroller || !fleet || space !== 'chief') {
+      setPriorityOffscreen(false);
+      return;
+    }
+    const measure = () => {
+      const primary =
+        fleet.querySelector<HTMLElement>('[data-part=priority]') ??
+        fleet.querySelector<HTMLElement>('[data-part=verifications]');
+      if (!primary || !queueCue) {
+        setPriorityOffscreen(false);
+        return;
+      }
+      const mainRect = scroller.getBoundingClientRect();
+      const rect = primary.getBoundingClientRect();
+      const off = rect.height > 0 && (rect.bottom <= mainRect.top + 12 || rect.top >= mainRect.bottom - 12);
+      setPriorityOffscreen(off);
+      if (off && scroller.scrollTop > 24) {
+        const transcript = fleet.querySelector<HTMLElement>('[data-part=transcript]');
+        if (transcript && transcript.getBoundingClientRect().top <= mainRect.top + 24) {
+          setReadingBookmark((prev) => (prev ? null : prev));
+        }
+      }
+    };
+    measure();
+    scroller.addEventListener('scroll', measure, { passive: true });
+    const observer = new ResizeObserver(measure);
+    observer.observe(scroller);
+    observer.observe(fleet);
+    return () => {
+      scroller.removeEventListener('scroll', measure);
+      observer.disconnect();
+    };
+  }, [
+    main,
+    space,
+    queueCue?.label,
+    attention,
+    visibleQuestions.length,
+    verifications.length,
+    omitted.total,
+    Boolean(activeDecision),
+    showReadOnlyCard,
+  ]);
+
+  function jumpToPriority(pointer: boolean) {
+    const scroller = main.current;
+    const fleet = fleetRef.current;
+    if (!scroller || !fleet) return;
+    const bookmark = captureReadingBookmark(scroller, lastReadingFocus.current);
+    flushSync(() => {
+      setReadingBookmark(bookmark);
+      setPriorityOffscreen(false);
+    });
+    if (pointer) scroller.setAttribute('data-pointer-focus', '');
+    else scroller.removeAttribute('data-pointer-focus');
+    scroller.scrollTop = 0;
+    const heading =
+      fleet.querySelector<HTMLElement>(
+        '[data-part=priority] [data-part=ask-decision] :is(h1, h2), [data-part=priority] [data-part=readonly-decision] :is(h1, h2), [data-part=verifications] [data-part=verification-lead] h2',
+      ) ??
+      fleet.querySelector<HTMLElement>('[data-part=priority], [data-part=verifications]');
+    if (heading) {
+      if (heading.tabIndex < 0) heading.tabIndex = -1;
+      heading.focus({ preventScroll: true });
+    } else {
+      scroller.focus({ preventScroll: true });
+    }
+  }
+
+  function returnToReading(pointer: boolean) {
+    const scroller = main.current;
+    const bookmark = readingBookmark;
+    if (!scroller || !bookmark) return;
+    const targetEl = resolveBookmarkAnchor(scroller, bookmark);
+    flushSync(() => {
+      setReadingBookmark(null);
+    });
+    if (targetEl && bookmark.offset !== undefined) {
+      const currentOffset = targetEl.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
+      scroller.scrollTop += currentOffset - bookmark.offset;
+    } else {
+      scroller.scrollTop = bookmark.scrollTop;
+    }
+    if (pointer) scroller.setAttribute('data-pointer-focus', '');
+    else scroller.removeAttribute('data-pointer-focus');
+    const restoreFocus = bookmark.returnFocus;
+    if (restoreFocus && restoreFocus.isConnected && restoreFocus.getClientRects().length > 0) {
+      restoreFocus.focus({ preventScroll: true });
+    } else if (!pointer && targetEl && targetEl.isConnected) {
+      if (targetEl.tabIndex < 0) targetEl.tabIndex = -1;
+      targetEl.focus({ preventScroll: true });
+    } else {
+      scroller.focus({ preventScroll: true });
+    }
   }
 
   useLayoutEffect(() => announce(spaces[space]), [space, announce]);
@@ -418,11 +649,6 @@ export function Workspace(props: Props) {
           </Button>
         </p>
       )}
-      {stale.map((s) => (
-        <StatusLabel as="p" tone="warning" key={s.name} className="mb-4">
-          {s.name} à vérifier · {s.readAt ? 'Dernier succès ' + dateLabel(s.readAt) : 'Aucune lecture datée'}
-        </StatusLabel>
-      ))}
       {result && readable && (
         <ResultDialog
           scope={props}
@@ -447,7 +673,26 @@ export function Workspace(props: Props) {
         </p>
       )}
 
-      <section hidden={space !== 'chief'} aria-label="Fleet" className="flex min-h-[calc(100dvh-7.5rem)] flex-col">
+      <section ref={fleetRef} hidden={space !== 'chief'} aria-label="Fleet" className="flex min-h-[calc(100dvh-7.5rem)] flex-col">
+        {space === 'chief' && priorityOffscreen && queueCue && prioritySlot && createPortal(
+            <button
+              type="button"
+              data-part="offscreen-priority"
+              aria-label={queueCue.ariaLabel}
+              title={queueCue.ariaLabel}
+              onClick={(e) => jumpToPriority(e.detail > 0)}
+              className="inline-flex h-6 max-w-full cursor-pointer items-center gap-1.5 rounded-md bg-secondary px-2 text-xs font-medium text-foreground hover:bg-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+            >
+              {queueCue.tone === 'attention' ? (
+                <span aria-hidden data-part="dot" className="size-1.5 shrink-0 rounded-full bg-attention" />
+              ) : (
+                <TriangleAlert aria-hidden className="size-3.5 shrink-0 text-warning" />
+              )}
+              <ArrowUp aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
+              <span className="truncate">{queueCue.label}</span>
+            </button>,
+            prioritySlot,
+        )}
         <div data-anchor className="mb-2 flex min-h-11 flex-wrap items-center justify-between gap-1 short:mb-1.5 short:min-h-8">
           <div className="flex items-center gap-2 text-[0.8125rem] text-muted-foreground">
             <h1 className="m-0 text-sm font-medium tracking-tight">Fleet</h1>
@@ -460,8 +705,24 @@ export function Workspace(props: Props) {
                 : 'Lecture seule'}
             </span>
           </div>
-          {!pending && !showingPinned && questionEntries.length > 1 && selectedEntry && (
-            <DecisionPicker entries={questionEntries} current={selectedEntry} onPick={pick} />
+          {((readingBookmark && !priorityOffscreen) || (!pending && !showingPinned && questionEntries.length > 1 && selectedEntry)) && (
+            <div className="flex flex-wrap items-center gap-1.5">
+              {readingBookmark && !priorityOffscreen && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  data-part="return-reading"
+                  className="h-8 gap-1.5 px-2.5 text-xs"
+                  onClick={(e) => returnToReading(e.detail > 0)}
+                >
+                  <ArrowDown aria-hidden className="size-3.5 shrink-0" />
+                  <span>Revenir à la lecture</span>
+                </Button>
+              )}
+              {!pending && !showingPinned && questionEntries.length > 1 && selectedEntry && (
+                <DecisionPicker entries={questionEntries} current={selectedEntry} onPick={pick} />
+              )}
+            </div>
           )}
         </div>
 
@@ -565,6 +826,8 @@ export function Workspace(props: Props) {
               reference={chatRef}
               onClearReference={() => setChatRef(null)}
               onMessageAvailabilityChange={setConversationAvailable}
+              onDraftChange={setConversationDraft}
+              stickyComposer={priorityOffscreen}
               clearDecisions={() => props.drafts.clear()}
             />
           )

@@ -211,7 +211,7 @@ export function readAttachmentPreview(path: string): Promise<string> {
 
 export const operationId = () => crypto.getRandomValues(new Uint32Array(4)).join('-');
 
-export const cachePrefix = (scope: Scope) =>
+export const cachePrefix = (scope: Pick<Scope, 'target' | 'board'>) =>
   'fleet:dialogue:' + scope.target + ':' + scope.board.desktop.feed.cursor.epoch + ':';
 
 export function clearDrafts(scope: Scope) {

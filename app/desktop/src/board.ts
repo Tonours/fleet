@@ -257,6 +257,151 @@ export function present(board: Snapshot, options: PresentOptions = {}) {
   };
 }
 
+export type PresentedBoard = ReturnType<typeof present>;
+
+export interface SourceFreshness {
+  kind: 'stale' | 'partial' | 'paused' | 'disconnected' | 'idle' | 'fresh';
+  tone?: 'warning';
+  label: string;
+  staleSources: Snapshot['sources'];
+  partialReasons: string[];
+  confirmedIdle: boolean;
+}
+
+// During startup, a source may still be within its poll interval without a first success.
+export function observed(source: Snapshot['sources'][number]) {
+  return !!source.readAt && Number.isFinite(Date.parse(source.readAt));
+}
+
+export function sourceFreshness(
+  board: Snapshot,
+  options: { error?: Failure | null; committed?: readonly string[]; pending?: boolean } = {},
+): SourceFreshness {
+  const view = present(board, { committed: options.committed });
+  const { staleSources, omitted, partial, attention } = view;
+  const partialReasons: string[] = [];
+  if (!board.sources.length) partialReasons.push('Aucune source déclarée.');
+  const unread = board.sources.filter((s) => !s.stale && !observed(s));
+  if (unread.length) {
+    partialReasons.push(`Première lecture non confirmée · ${unread.map((s) => s.name).join(', ')}.`);
+  }
+  if (staleSources.length > 0) {
+    partialReasons.push(
+      `Source${staleSources.length > 1 ? 's' : ''} à actualiser : ${staleSources.map((s) => s.name).join(', ')}.`,
+    );
+  }
+  if (omitted.total > 0) {
+    partialReasons.push(`Hors de ce relevé : ${omitted.breakdown.join(' · ')}.`);
+  }
+  if (board.prs === null) {
+    partialReasons.push('PR GitHub indisponibles dans ce relevé.');
+  } else if (board.prs.read < board.prs.total) {
+    partialReasons.push(`${board.prs.read} PR lues sur ${board.prs.total}.`);
+  }
+  if (board.threads.more > 0) {
+    partialReasons.push(
+      `${board.threads.more} autre${board.threads.more > 1 ? 's' : ''} sujet${board.threads.more > 1 ? 's' : ''} hors du relevé.`,
+    );
+  }
+  if (board.desktop?.watchError) {
+    partialReasons.push('Surveillance des reviews en erreur.');
+  }
+  if (board.desktop && (board.desktop.moreLive > 0 || board.desktop.moreWork > 0)) {
+    partialReasons.push('Liste des agents actifs partielle.');
+  }
+
+  if (board.desktop && (board.desktop.watchMore > 0 || board.desktop.requestsMore > 0)) {
+    partialReasons.push('Liste des reviews partielle.');
+  }
+  const hasAttention = attention > 0 || !!options.pending;
+  if (staleSources.length > 0) {
+    const label =
+      staleSources.length <= 2
+        ? `Sources à actualiser · ${staleSources.map((s) => s.name).join(', ')}`
+        : `${staleSources.length} sources à actualiser`;
+    return { kind: 'stale', tone: 'warning', label, staleSources, partialReasons, confirmedIdle: false };
+  }
+  if (partial || partialReasons.length > 0) {
+    return { kind: 'partial', tone: 'warning', label: 'Relevé partiel', staleSources, partialReasons, confirmedIdle: false };
+  }
+  if (options.error) {
+    return { kind: 'disconnected', label: 'Dernier relevé', staleSources, partialReasons, confirmedIdle: false };
+  }
+  if (board.paused) {
+    return { kind: 'paused', label: 'Lecture en pause', staleSources, partialReasons, confirmedIdle: false };
+  }
+  const busy = board.threads.items.some((t) => t.state !== 'resolved') ||
+    board.desktop?.agents?.length || board.desktop?.others?.length ||
+    board.desktop?.missions?.some((mission) => mission.members.some((m) => m.stage !== 'done')) ||
+    board.desktop?.watch?.some((w) => w.state === 'running') || board.prs?.requests?.length;
+  if (!hasAttention && !busy) {
+    return {
+      kind: 'idle',
+      label: 'Repos confirmé · sources à jour',
+      staleSources,
+      partialReasons,
+      confirmedIdle: true,
+    };
+  }
+  return { kind: 'fresh', label: 'Sources à jour', staleSources, partialReasons, confirmedIdle: false };
+}
+
+export interface QueueCue {
+  tone: 'attention' | 'warning';
+  label: string;
+  ariaLabel: string;
+  decisions: number;
+  verifications: number;
+  uncertain: number;
+  omitted: number;
+}
+
+export function queueCueSummary(view: PresentedBoard, pendingExtra = false): QueueCue | null {
+  const decisions = view.questions.length + (pendingExtra ? 1 : 0);
+  const verifications = view.verifications.length;
+  const uncertain = view.verifications.filter((item) => item.kind === 'unknown').length;
+  const omitted = view.omitted.total;
+  if (decisions === 0 && verifications === 0 && omitted === 0) return null;
+
+  const tone: QueueCue['tone'] = decisions > 0 ? 'attention' : 'warning';
+  const parts: string[] = [];
+  if (decisions > 0) {
+    parts.push(decisions === 1 ? '1 décision' : `${decisions} décisions`);
+  }
+  if (verifications > 0) {
+    if (uncertain === verifications) {
+      parts.push(uncertain === 1 ? '1 effet incertain' : `${uncertain} effets incertains`);
+    } else if (uncertain > 0) {
+      parts.push(`${verifications} à vérifier dont ${uncertain} incertain${uncertain > 1 ? 's' : ''}`);
+    } else {
+      parts.push(verifications === 1 ? '1 vérification' : `${verifications} vérifications`);
+    }
+  }
+  if (omitted > 0) {
+    parts.push(`+${omitted} hors relevé`);
+  }
+
+  let label: string;
+  if (parts.length === 1) {
+    if (decisions > 0) label = `${parts[0]} en attente`;
+    else if (verifications > 0 && uncertain === verifications) label = `${parts[0]} à vérifier`;
+    else if (verifications > 0) label = `${parts[0]} en attente`;
+    else label = `${omitted} besoin${omitted > 1 ? 's' : ''} hors relevé`;
+  } else {
+    label = parts.join(' · ');
+  }
+
+  return {
+    tone,
+    label,
+    ariaLabel: `Aller aux priorités · ${label}`,
+    decisions,
+    verifications,
+    uncertain,
+    omitted,
+  };
+}
+
 const pad = (n: number) => String(n).padStart(2, '0');
 
 /** Every date of the app: the time on the day of the snapshot, else `dd/mm/yyyy HH:mm`. Local timezone. */

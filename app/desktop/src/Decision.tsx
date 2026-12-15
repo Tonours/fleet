@@ -4,7 +4,7 @@ import { QuestionHeading } from './Titles';
 import { OptionPreview, previewHeight, useOptionImages } from './OptionPreview';
 import { compareQuestions, dateLabel } from './board';
 import { Check, Clock3, CornerDownRight, MessageCircle, PenLine } from 'lucide-react';
-import { useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
+import { useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type RefObject, type Ref } from 'react';
 import { Disclosure } from '#components/disclosure';
 import { StatusLabel } from '#components/status-label';
 import { Button, firstClick } from '#components/ui/button';
@@ -35,6 +35,7 @@ import type { Scope } from './desktop';
 
 const title = 'm-0 text-base/6 font-semibold @max-[20rem]:text-sm/5 whitespace-pre-wrap text-foreground';
 const note = 'm-0 text-[0.8125rem]/5 whitespace-pre-wrap text-muted-foreground';
+const limit = 'm-0 text-sm/5 whitespace-pre-wrap text-muted-foreground';
 const card = 'grid gap-1 rounded-md border border-border px-3 py-2.5';
 
 function DecisionTiming({ deadline, at }: { deadline?: number | null; at: string }) {
@@ -68,7 +69,7 @@ function Label({ text }: { text: string }) {
     <span className="min-w-0 whitespace-pre-wrap">
       {end < 0 ? text : text.slice(0, end)}
       {end >= 0 && (
-        <span className="text-[0.8125rem]/5 font-normal text-muted-foreground">{text.slice(end)}</span>
+        <span className="text-sm/5 font-normal text-muted-foreground">{text.slice(end)}</span>
       )}
     </span>
   );
@@ -92,12 +93,14 @@ function Question({
   change,
   desk,
   onSubmitShortcut,
+  keyHandlerRef,
 }: {
   desk?: boolean;
   q: Prompt;
   answer: Answer;
   change: (a: Answer) => void;
   onSubmitShortcut?: () => void;
+  keyHandlerRef?: RefObject<((e: KeyboardEvent<HTMLElement>) => void) | null>;
 }) {
   const choice = useId();
   const images = useOptionImages(q);
@@ -143,7 +146,7 @@ function Question({
     if (answer.keys.length > 0) change({ ...answer, keys: [] });
   }
 
-  function handleKeyDown(e: KeyboardEvent<HTMLDivElement>) {
+  function handleKeyDown(e: KeyboardEvent<HTMLElement>) {
     if (
       e.nativeEvent.isComposing ||
       e.defaultPrevented ||
@@ -155,7 +158,6 @@ function Question({
     )
       return;
     if (!(e.target instanceof HTMLElement)) return;
-    if (e.target.closest('textarea, input[type=text], input[type=search], [contenteditable=true]')) return;
 
     if (desk && /^[1-9]$/.test(e.key) && ordered.length > 0) {
       const idx = Number(e.key) - 1;
@@ -197,13 +199,12 @@ function Question({
       if (!multiple) {
         const optionKey = target.getAttribute('data-option-key');
         if (optionKey) toggleOption(optionKey);
-        else if (target.hasAttribute('data-option-other')) openCustom();
       }
       return;
     }
 
     if (desk && e.key === 'Enter' && onSubmitShortcut) {
-      if (e.target.closest('button, a, summary')) return;
+      if (!e.target.closest('input[data-option-input]')) return;
       if (ready(q, answer)) {
         e.preventDefault();
         e.stopPropagation();
@@ -211,6 +212,14 @@ function Question({
       }
     }
   }
+
+  useLayoutEffect(() => {
+    if (!keyHandlerRef) return;
+    keyHandlerRef.current = handleKeyDown;
+    return () => {
+      if (keyHandlerRef.current === handleKeyDown) keyHandlerRef.current = null;
+    };
+  });
 
   const addNote = (
     <Button
@@ -226,8 +235,11 @@ function Question({
     </Button>
   );
 
+  const maxChoices = q.max ?? q.options.length;
+  const overMax = multiple && answer.keys.length > maxChoices;
+
   return (
-    <div className="grid gap-3 short:gap-1.5" onKeyDown={handleKeyDown}>
+    <div className="grid gap-3 short:gap-1.5">
       {!desk && (
         <div className="grid gap-1">
           <p className={note}>
@@ -236,22 +248,24 @@ function Question({
           <QuestionHeading text={q.text} compact />
         </div>
       )}
-      {desk && advice && (
-        <p className="m-0 text-sm/6 text-foreground">
-          <strong>Recommandation · {advice.split('\n')[0]}</strong>
-          {q.reason ? ` — ${q.reason}` : ''}
+      {advice && !advised && (
+        <p data-part="recommendation-note" className="m-0 text-sm/5 whitespace-pre-wrap text-foreground">
+          <strong>Recommandation · {advice}</strong>
+          {q.reason ? <span className="text-muted-foreground"> — {q.reason}</span> : ''}
         </p>
       )}
-      {!desk && advice && !advised && <p className={note}>Recommandation · {advice}</p>}
-      {q.reason && (!desk || !advice) && (
-        <p className={note}>
-          {advice ? 'Pourquoi cette recommandation' : 'Raison'} · {q.reason}
-        </p>
-      )}
+      {!advice && q.reason && <p className={limit}>Raison · {q.reason}</p>}
       {multiple && (
-        <p className={note} aria-live="polite">
-          Choisis entre {q.min ?? 1} et {q.max ?? q.options.length} options · {answer.keys.length} choisie
+        <p
+          className={cn(
+            'm-0 text-sm/5 whitespace-pre-wrap',
+            overMax ? 'font-medium text-warning' : 'text-muted-foreground',
+          )}
+          aria-live="polite"
+        >
+          Choisis entre {q.min ?? 1} et {maxChoices} options · {answer.keys.length} choisie
           {answer.keys.length > 1 ? 's' : ''}
+          {overMax ? ' · limite dépassée' : ''}
         </p>
       )}
       {ordered.length > 0 && (
@@ -279,17 +293,18 @@ function Question({
                     desk && 'text-[0.9375rem]/5',
                   )}
                 >
-                  <span
-                    aria-hidden
-                    className={cn(
-                      'inline-flex size-5 shrink-0 items-center justify-center rounded-md text-xs font-medium tabular-nums',
-                      checked
-                        ? 'bg-foreground text-background'
-                        : 'bg-secondary text-muted-foreground',
-                    )}
-                  >
-                    {index + 1}
-                  </span>
+                  {desk && index < 9 && (
+                    <Kbd
+                      aria-hidden
+                      data-part="choice-key"
+                      className={cn(
+                        'mt-0.5 size-5 shrink-0 px-0 tabular-nums',
+                        checked && 'border-foreground bg-foreground text-background shadow-none',
+                      )}
+                    >
+                      {index + 1}
+                    </Kbd>
+                  )}
                   <input
                     type={multiple ? 'checkbox' : 'radio'}
                     name={choice}
@@ -301,12 +316,22 @@ function Question({
                     checked={checked}
                     onChange={() => toggleOption(o.key)}
                   />
-                  <span className="flex min-w-0 flex-1 flex-wrap items-start gap-x-2 gap-y-1 font-medium">
-                    <Label text={o.label} />
-                    {isRecommended && (
-                      <StatusLabel badge className="shrink-0 rounded-full bg-secondary px-2 text-[0.6875rem] text-muted-foreground">
-                        Recommandé
-                      </StatusLabel>
+                  <span className="grid min-w-0 flex-1 gap-1">
+                    <span className="flex min-w-0 flex-wrap items-start gap-x-2 gap-y-1 font-medium">
+                      <Label text={o.label} />
+                      {isRecommended && !q.reason && (
+                        <StatusLabel badge className="shrink-0 rounded-full border border-border bg-secondary px-2 text-xs text-muted-foreground">
+                          Recommandé
+                        </StatusLabel>
+                      )}
+                    </span>
+                    {isRecommended && q.reason && (
+                      <span className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-sm/5 font-normal text-muted-foreground">
+                        <StatusLabel badge className="shrink-0 rounded-full border border-border bg-secondary px-2 text-xs text-muted-foreground">
+                          Recommandé
+                        </StatusLabel>
+                        <span data-part="recommendation-reason">{q.reason}</span>
+                      </span>
                     )}
                   </span>
                   {!multiple && <Check aria-hidden className={'mt-0.5 size-4 shrink-0' + (checked ? '' : ' invisible')} />}
@@ -318,7 +343,7 @@ function Question({
             <div
               data-part="option-other"
               className={cn(
-                'rounded-xl transition-colors',
+                'rounded-xl motion-safe:transition-colors',
                 images !== undefined && 'min-[64rem]:col-span-2',
                 isCustomActive ? 'bg-background p-3' : '@container flex flex-wrap items-center justify-between',
               )}
@@ -330,25 +355,27 @@ function Question({
                   className="flex cursor-pointer items-center gap-2.5 rounded-xl px-3 py-2.5 text-left text-sm/5 text-muted-foreground hover:bg-background/70 hover:text-foreground short:py-1.5"
                   onClick={openCustom}
                 >
-                  <span
-                    aria-hidden
-                    className="inline-flex size-5 shrink-0 items-center justify-center rounded-md bg-secondary text-xs font-medium tabular-nums"
-                  >
-                    {ordered.length + 1}
-                  </span>
+                  {desk && ordered.length < 9 && (
+                    <Kbd aria-hidden data-part="choice-key" className="size-5 shrink-0 px-0 tabular-nums">
+                      {ordered.length + 1}
+                    </Kbd>
+                  )}
                   <PenLine aria-hidden className="size-4 shrink-0" />
                   <span className="font-medium">Autre…</span>
                   <span className="hidden text-xs text-muted-foreground @min-[28rem]:inline">Répondre librement</span>
                 </button>
               ) : (
-                <label className="grid gap-1.5 text-[0.8125rem] font-medium text-foreground">
+                <label className="grid gap-1.5 text-sm/5 font-medium text-foreground">
                   <span className="flex items-center gap-2">
-                    <span
-                      aria-hidden
-                      className="inline-flex size-5 shrink-0 items-center justify-center rounded border border-foreground bg-foreground text-[0.6875rem] font-semibold text-background tabular-nums"
-                    >
-                      {ordered.length + 1}
-                    </span>
+                    {desk && ordered.length < 9 && (
+                      <Kbd
+                        aria-hidden
+                        data-part="choice-key"
+                        className="size-5 shrink-0 border-foreground bg-foreground px-0 text-background tabular-nums shadow-none"
+                      >
+                        {ordered.length + 1}
+                      </Kbd>
+                    )}
                     <span>Autre réponse</span>
                   </span>
                   <Textarea
@@ -368,13 +395,13 @@ function Question({
       )}
       {q.comparison && (
         <Disclosure summary="Comparer les options">
-          <p className={note}>{q.comparison}</p>
+          <p className="m-0 text-sm/5 whitespace-pre-wrap text-foreground">{q.comparison}</p>
         </Disclosure>
       )}
       {/* Optional precision for multiple-select or selected single option, or free-text answer when no options exist. */}
       {!isCustomActive &&
         (showDetailField ? (
-          <label key={kind} className="grid gap-1.5 text-[0.8125rem] text-muted-foreground">
+          <label key={kind} className="grid gap-1.5 text-sm/5 text-muted-foreground">
             {kind === 'Précision' ? 'Précision (facultative)' : kind}
             <Textarea
               ref={field}
@@ -426,7 +453,7 @@ function Compared({ row: { label, before, now }, typed }: { row: Change; typed?:
       </StatusLabel>
       {label === 'Modifiée' && before && now ? (
         <>
-          {!compatibleImages(before, now) && <p className={note}>Les aperçus ont changé.</p>}
+          {!compatibleImages(before, now) && <p className={limit}>Les aperçus ont changé.</p>}
           <Version name="Avant" q={before} />
           <Version name="Maintenant" q={now} />
         </>
@@ -436,12 +463,12 @@ function Compared({ row: { label, before, now }, typed }: { row: Change; typed?:
         </h3>
       )}
       {given && now && (
-        <p className={note}>
+        <p className={limit}>
           Réponse enregistrée{now.by ? ' · ' + now.by : ''} ·{' '}
           {display(now, { id: now.id, keys: given.key ? [given.key] : [], text: given.text })}
         </p>
       )}
-      {text && <p className={note}>Ancienne saisie · {text}</p>}
+      {text && <p className={limit}>Ancienne saisie · {text}</p>}
     </section>
   );
 }
@@ -461,7 +488,7 @@ function Changes({ now, old }: { now: Prompt[]; old?: Draft['previous'] }) {
 }
 
 const changedBanner = (
-  <StatusLabel as="p" tone="warning" role="status">
+  <StatusLabel as="p" tone="warning" role="status" className="m-0 text-sm/5">
     La décision a changé. Vérifie les réponses avant tout nouvel envoi.
   </StatusLabel>
 );
@@ -471,18 +498,22 @@ function Conflict({
   old,
   open,
   headingLevel = 'h1',
+  headingRef,
 }: {
   view: Detail;
   old?: Draft['previous'];
   open: (id: string) => void;
   headingLevel?: 'h1' | 'h2';
+  headingRef?: Ref<HTMLHeadingElement>;
 }) {
   const Heading = headingLevel;
   return (
     <>
       {changedBanner}
-      <Heading className={title}>Envoi suspendu</Heading>
-      {view.questions.length === 0 && <p className={note}>Cette décision n’est plus disponible.</p>}
+      <Heading ref={headingRef} tabIndex={headingRef ? -1 : undefined} className={title}>
+        Envoi suspendu
+      </Heading>
+      {view.questions.length === 0 && <p className={limit}>Cette décision n’est plus disponible.</p>}
       <Changes now={view.questions} old={old} />
       {!view.successor &&
         view.questions
@@ -498,15 +529,23 @@ function Conflict({
   );
 }
 
-function Confirmation({ receipt, headingLevel = 'h1' }: { receipt: Receipt; headingLevel?: 'h1' | 'h2' }) {
+function Confirmation({
+  receipt,
+  headingLevel = 'h1',
+  headingRef,
+}: {
+  receipt: Receipt;
+  headingLevel?: 'h1' | 'h2';
+  headingRef?: Ref<HTMLHeadingElement>;
+}) {
   const Heading = headingLevel;
   return (
     <>
-      <Heading role="status" className={title}>
+      <Heading ref={headingRef} tabIndex={headingRef ? -1 : undefined} role="status" className={title}>
         Réponses enregistrées
       </Heading>
       {receipt.recipients.map((r) => (
-        <p key={r.thread} className={note}>
+        <p key={r.thread} className={limit}>
           {r.label ?? 'Agent'} ·{' '}
           {
             {
@@ -526,14 +565,14 @@ function Response({ q, answer }: { q: Prompt; answer: Answer }) {
   return (
     <>
       {answer.keys.map((key) => (
-        <p key={key} className="m-0 text-[0.8125rem]/5 whitespace-pre-wrap text-foreground">
+        <p key={key} className="m-0 text-sm/5 whitespace-pre-wrap text-foreground">
           {q.options.find((o) => o.key === key)?.label}
         </p>
       ))}
       {answer.text?.trim() && (
         <div>
           <small className="text-xs text-muted-foreground">{nature(q, answer)}</small>
-          <p className="m-0 text-[0.8125rem]/5 whitespace-pre-wrap text-foreground">{answer.text}</p>
+          <p className="m-0 text-sm/5 whitespace-pre-wrap text-foreground">{answer.text}</p>
         </div>
       )}
     </>
@@ -544,18 +583,18 @@ function Response({ q, answer }: { q: Prompt; answer: Answer }) {
 function Offline({ sent, draft }: { sent: boolean; draft?: Draft }) {
   return (
     <>
-      <StatusLabel as="p" tone="warning" role="status">
+      <StatusLabel as="p" tone="warning" role="status" className="m-0 text-sm/5">
         {sent
           ? 'Hors connexion · Envoi à vérifier à la reconnexion'
           : 'Hors connexion · Les questions seront chargées à la reconnexion'}
       </StatusLabel>
       {draft && (
         <section data-part="saved" className="grid gap-2">
-          <h2 className={note}>Brouillon enregistré · à vérifier à la reconnexion</h2>
+          <h2 className={limit}>Brouillon enregistré · à vérifier à la reconnexion</h2>
           {draft.detail.questions.map((q, i) => (
             <div key={q.id} className={card}>
               <h3 className="m-0 text-sm/5 font-medium whitespace-pre-wrap">{q.text}</h3>
-              <p className={note}>{display(q, draft.answers[i]) || 'Sans réponse'}</p>
+              <p className={limit}>{display(q, draft.answers[i]) || 'Sans réponse'}</p>
             </div>
           ))}
         </section>
@@ -604,10 +643,13 @@ export function Decision({
   onDismiss,
   committed,
 }: Props & Presentation) {
+  const cardRef = useRef<HTMLDivElement>(null);
   const body = useRef<HTMLDivElement>(null);
   const heading = useRef<HTMLElement>(null);
   const inlineHeading = useRef<HTMLHeadingElement>(null);
+  const keyHandlerRef = useRef<((e: KeyboardEvent<HTMLElement>) => void) | null>(null);
   const moveFocus = useRef(false);
+  const [editingFromReview, setEditingFromReview] = useState(false);
   const initial = useRef(initialDetail);
   const live = useRef(false);
   const loading = useRef(false);
@@ -654,8 +696,23 @@ export function Decision({
     else show(nextId);
   }
 
+  function keepFocusInCard(allowBody = false) {
+    if (inline === undefined) return;
+    const active = document.activeElement;
+    if (cardRef.current?.contains(active) || (allowBody && (!active || active === document.body))) {
+      moveFocus.current = true;
+    }
+  }
+
   function save(d: Draft) {
-    if (inline !== undefined && draft && draft.step !== d.step) moveFocus.current = true;
+    if (
+      inline !== undefined &&
+      draft &&
+      (draft.step !== d.step || draft.checkedRevision !== d.checkedRevision)
+    ) {
+      moveFocus.current = true;
+      if (d.step >= d.detail.questions.length) setEditingFromReview(false);
+    }
     if (
       d.previous &&
       d !== draft &&
@@ -681,13 +738,15 @@ export function Decision({
     if (localStorage.getItem(pending) === op) localStore.removeItem(pending);
     setOperation(null);
   }
-  function confirm(r: Receipt) {
+  function confirm(r: Receipt, focusHeading = false) {
     // Recovery by operation has no loaded view. Read the lineage before clearing its draft.
     const detail = view ?? peek(scope, id, memory)?.detail;
     if (detail?.id === id) {
       for (const prior of predecessors(detail)) onCommit?.(prior);
       for (const question of detail.questions) onCommit?.(question.id);
     }
+    if (focusHeading) keepFocusInCard(true);
+    setEditingFromReview(false);
     setRefused('');
     forget(r.operation);
     memory.delete(id);
@@ -723,11 +782,13 @@ export function Decision({
       if (!live.current || request !== reading.current) return;
       if (!op && (!('id' in result) || result.id !== id || !['open', 'conflict'].includes(result.state)))
         throw new Error('Unexpected decision');
-      if (result.state === 'committed') confirm(result);
+      if (result.state === 'committed') confirm(result, !!op);
       else if (result.state === 'absent' && op) {
         forget(op);
         setProblem('Aucun envoi enregistré. Recharge le brouillon pour le relire.');
       } else if (result.state === 'conflict') {
+        keepFocusInCard(false);
+        setEditingFromReview(false);
         setConflict(result);
         onConflict?.(id);
       } else if (result.state === 'open') {
@@ -794,7 +855,7 @@ export function Decision({
       inlineHeading.current?.focus();
       moveFocus.current = false;
     }
-  }, [step, conflict?.revision, receipt?.operation]);
+  }, [step, draft?.checkedRevision, conflict?.revision, receipt?.operation]);
 
   async function send() {
     const canSendInlineSingle =
@@ -839,7 +900,7 @@ export function Decision({
       });
       if (!live.current) return;
       if (response.state === 'committed') {
-        confirm(response);
+        confirm(response, true);
         refresh?.();
       } else {
         forget(op);
@@ -851,6 +912,8 @@ export function Decision({
         setRefused(
           changed ? 'Envoi non effectué. Le contexte a changé. Relis tes réponses.' : 'Envoi non effectué.',
         );
+        keepFocusInCard(true);
+        setEditingFromReview(false);
         setConflict(response);
         onConflict?.(id);
         refresh?.();
@@ -885,6 +948,7 @@ export function Decision({
       q={view.questions[draft.step]}
       answer={draft.answers[draft.step]}
       onSubmitShortcut={inline !== undefined ? advanceInline : undefined}
+      keyHandlerRef={inline !== undefined ? keyHandlerRef : undefined}
       change={(a) => {
         setRefused('');
         const answers = draft.answers.slice();
@@ -909,11 +973,22 @@ export function Decision({
         ? draft.detail.questions[draft.step]
         : undefined;
     const sendDisabled = busy || scope.disabled || scope.board.paused || !!problem;
+    const maxKey = current ? Math.min(9, current.options.length + (current.mode === 'single' ? 1 : 0)) : 0;
+    const allReady = !!(draft && view && view.questions.every((q, i) => ready(q, draft.answers[i])));
     return (
       <div
+        ref={cardRef}
         data-part="ask-decision"
         aria-busy={busy}
         className="decision-surface"
+        onKeyDown={(e) => {
+          // A preview dialog bubbles through this card too. Only the heading and
+          // actual answer controls may handle choice keys.
+          if (!current || !(e.target instanceof HTMLElement)) return;
+          if (e.target === inlineHeading.current || e.target.matches('input[data-option-input], button[data-option-other]')) {
+            keyHandlerRef.current?.(e);
+          }
+        }}
       >
         {!receipt && (
           <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
@@ -933,36 +1008,36 @@ export function Decision({
         )}
         <div className="mt-2.5 grid gap-3 short:mt-1.5 short:gap-1.5">
           {scope.disabled && view && !operation && (
-            <StatusLabel as="p" tone="warning" role="status">
+            <StatusLabel as="p" tone="warning" role="status" className="m-0 text-sm/5">
               Hors connexion · Envoi suspendu
             </StatusLabel>
           )}
           {scope.board.paused && (
-            <StatusLabel as="p" tone="warning" role="status">
+            <StatusLabel as="p" tone="warning" role="status" className="m-0 text-sm/5">
               Fleet en pause · Envoi suspendu
             </StatusLabel>
           )}
           {unsaved && !receipt && (
-            <StatusLabel as="p" tone="warning" role="status">
+            <StatusLabel as="p" tone="warning" role="status" className="m-0 text-sm/5">
               Brouillon en mémoire uniquement. Garde cette fenêtre ouverte.
             </StatusLabel>
           )}
           {problem && (
-            <StatusLabel as="p" tone="warning" role="status">
+            <StatusLabel as="p" tone="warning" role="status" className="m-0 text-sm/5">
               {problem}
             </StatusLabel>
           )}
           {refused && (
-            <StatusLabel as="p" tone="warning" role="status">
+            <StatusLabel as="p" tone="warning" role="status" className="m-0 text-sm/5">
               {refused}
             </StatusLabel>
           )}
 
           {receipt ? (
             <div className="grid gap-2.5">
-              <Confirmation receipt={receipt} headingLevel="h2" />
+              <Confirmation receipt={receipt} headingLevel="h2" headingRef={inlineHeading} />
               {previousProject && next?.project && next.project !== previousProject && (
-                <p className={note}>
+                <p className={limit}>
                   {next.project} passe en premier{' '}
                   {!other
                     ? 'selon l’ordre des demandes visibles.'
@@ -994,6 +1069,7 @@ export function Decision({
             <div className="grid gap-3">
               <Conflict
                 headingLevel="h2"
+                headingRef={inlineHeading}
                 view={conflict}
                 old={draft && { questions: draft.detail.questions, answers: draft.answers }}
                 open={(target) => (target === id ? void load() : open(target))}
@@ -1016,7 +1092,7 @@ export function Decision({
             <Offline sent={!!operation} draft={peek(scope, id, memory)} />
           ) : operation ? (
             <div className="flex flex-wrap items-center gap-3">
-              <p role="status" className={note}>
+              <p role="status" className={limit}>
                 Vérification de l’envoi…
               </p>
               {retryButton}
@@ -1047,7 +1123,10 @@ export function Decision({
                       variant="outline"
                       className="h-7 px-2.5 text-xs"
                       aria-label={'Modifier la réponse ' + (i + 1)}
-                      onClick={firstClick(() => save({ ...draft, step: i }))}
+                      onClick={firstClick(() => {
+                        setEditingFromReview(true);
+                        save({ ...draft, step: i });
+                      })}
                     >
                       Modifier
                     </Button>
@@ -1072,20 +1151,20 @@ export function Decision({
             <>
               <div data-part="decision-context" className="grid gap-1 text-[0.875rem]/5">
                 {waiting.length > 0 ? (
-                  <p className="m-0 text-[0.875rem]/5 text-muted-foreground">
+                  <p className="m-0 text-sm/5 text-muted-foreground">
                     {new Intl.ListFormat('fr').format(waiting)}
                     {waiting.length === 1 ? ' attend ton choix' : ' attendent ton choix'}
                   </p>
                 ) : (
                   !view?.cost && (
-                    <p className="m-0 text-muted-foreground">
+                    <p className="m-0 text-sm/5 text-muted-foreground">
                       {current.project ? `${current.project} · ` : ''}
                       {current.asker} demande ton choix.
                     </p>
                   )
                 )}
                 {view?.cost && (
-                  <p className="m-0 flex items-start gap-2 text-[0.875rem]/5 font-medium text-foreground">
+                  <p className="m-0 flex items-start gap-2 text-sm/5 font-medium text-foreground">
                     <CornerDownRight aria-hidden className="mt-0.5 size-4 shrink-0" />
                     <span>{view.cost}</span>
                   </p>
@@ -1117,6 +1196,15 @@ export function Decision({
                     {draft.step + 1 === count ? 'Relire' : 'Continuer'}
                   </Button>
                 )}
+                {count > 1 && draft.step < count - 1 && (editingFromReview || allReady) && (
+                  <Button
+                    variant="outline"
+                    disabled={!allReady}
+                    onClick={() => save({ ...draft, step: count })}
+                  >
+                    Revenir à la relecture
+                  </Button>
+                )}
                 {draft.step > 0 && (
                   <Button variant="ghost" onClick={() => save({ ...draft, step: draft.step - 1 })}>
                     Retour
@@ -1124,17 +1212,17 @@ export function Decision({
                 )}
                 {current.options.length > 0 && (
                   <span className="ml-auto hidden items-center gap-1.5 text-xs text-muted-foreground sm:inline-flex">
-                    <Kbd aria-hidden>1–{Math.min(9, current.options.length + (current.mode === 'single' ? 1 : 0))}</Kbd>
+                    <Kbd aria-hidden>{maxKey === 1 ? '1' : `1–${maxKey}`}</Kbd>
                     <span>choisir</span>
                     <Kbd aria-hidden>Entrée</Kbd>
-                    <span>valider</span>
+                    <span>{count === 1 ? 'envoyer' : draft.step + 1 === count ? 'relire' : 'continuer'}</span>
                   </span>
                 )}
               </div>
             </>
           ) : (
             <div className="flex flex-wrap items-center gap-3">
-              <p role="status" className={note}>
+              <p role="status" className={limit}>
                 {problem || (busy ? 'Lecture en cours…' : 'Décision en attente de chargement.')}
               </p>
               {retryButton}

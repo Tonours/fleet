@@ -165,11 +165,8 @@ test(
       }
       expect.soft(at.toWord, width + ' px').toBeGreaterThanOrEqual(-1);
       expect.soft(at.toWord, width + ' px').toBeLessThanOrEqual(2);
-      expect.soft(at.toKey !== null, width + ' px').toBe(width >= 900);
-      if (at.toKey !== null) {
-        expect.soft(at.toKey, width + ' px').toBeGreaterThanOrEqual(0);
-        expect.soft(at.toKey, width + ' px').toBeGreaterThan(Math.max(0, at.toWord));
-      }
+      // G7: resting tabs hide the shortcut keycap so digits never read as counts.
+      expect.soft(at.toKey, width + ' px').toBeNull();
       expect.soft(at.target, width + ' px').toBeGreaterThanOrEqual(24);
     }
     await page.setViewportSize({ width: 420, height: 720 });
@@ -282,3 +279,53 @@ test('Filtering the palette keeps the search and close controls still', { tag: '
   await expect(dialog.getByText(/Aucun résultat/)).toBeVisible();
   expect(await bounds()).toEqual(before);
 });
+
+test(
+  'G7 · space tabs omit resting shortcut digits to avoid counter confusion while keeping shortcuts discoverable',
+  { tag: '@flow' },
+  async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await open(page, undefined, true, true);
+    const tabs = nav(page).getByRole('button');
+
+    // At rest, space tabs display only their names — no bare `1` or `2` that could read as counters.
+    const resting = await tabs.evaluateAll((buttons) => buttons.map((b) => (b as HTMLElement).innerText.trim()));
+    expect(resting).toEqual(['Fleet', 'Mes PR', 'Reviews']);
+    await expect(nav(page).locator('[data-part=shortcut-hint]:visible')).toHaveCount(0);
+
+    // Hovering and keyboard-focusing reveal the labeled shortcut hint without shifting header or tabs.
+    const headerBefore = await page.locator('header').boundingBox();
+    const tabsBefore = await tabs.evaluateAll((buttons) => buttons.map((b) => b.getBoundingClientRect().left));
+
+    await tabs.nth(2).hover();
+    const reviewsHint = tabs.nth(2).locator('[data-part=shortcut-hint]');
+    await expect(reviewsHint).toBeVisible();
+    await expect(reviewsHint).toContainText('Touche');
+    await expect(reviewsHint.locator('kbd')).toHaveText('2');
+    expect(await page.locator('header').boundingBox()).toEqual(headerBefore);
+    expect(await tabs.evaluateAll((buttons) => buttons.map((b) => b.getBoundingClientRect().left))).toEqual(
+      tabsBefore,
+    );
+
+    await page.mouse.move(0, 0);
+    await expect(reviewsHint).toBeHidden();
+
+    // Keyboard focus reveals the hint too, with zero horizontal overflow.
+    await page.keyboard.press('Tab');
+    for (let i = 0; i < 10; i++) {
+      if (await tabs.first().evaluate((el) => el === document.activeElement)) break;
+      await page.keyboard.press('Tab');
+    }
+    await expect(tabs.first()).toBeFocused();
+    const fleetHint = tabs.nth(0).locator('[data-part=shortcut-hint]');
+    await expect(fleetHint).toBeVisible();
+    await expect(fleetHint.locator('kbd')).toHaveText('1');
+    expect(
+      await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth),
+    ).toBe(0);
+
+    // Real counters stay explicitly labeled and distinct from shortcuts.
+    await expect(page.getByRole('combobox', { name: '8 décisions en attente' })).toBeVisible();
+    await expect(page.locator('[data-part=ask-decision]').getByText('Question 1 sur 3')).toBeVisible();
+  },
+);

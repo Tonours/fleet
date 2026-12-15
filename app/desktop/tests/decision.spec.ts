@@ -294,3 +294,322 @@ test('An off-list successor is read by exact ID and never replaced by another de
   expect(calls.some((q) => q.decision && 'id' in q.decision && q.decision.id === 'updated')).toBe(true);
   expect(calls.filter((q) => q.answer)).toEqual([]);
 });
+
+test(
+  'G7 · single motivated recommendation sits beside the option with zero preselection and lets the owner reject wrong advice',
+  { tag: '@flow' },
+  async ({ page }) => {
+    const now = Date.parse('2026-12-15T10:00:00Z');
+    const rig = await open(page, undefined, true, true, {
+      now,
+      compare: true,
+      eligible: false,
+      prepare: (chat) => {
+        Object.assign(chat.decisions.item, {
+          recommended: 'hide',
+          reason: 'Le menu serait plus court.',
+          comparison:
+            'Contraintes du projet · Exporter doit rester visible et indiquer la permission manquante. Masquer le bouton rend cette explication impossible.',
+        });
+      },
+    });
+    const c = card(page);
+    await expect(c.getByRole('radio', { name: /Griser/ })).toBeVisible();
+
+    // Zero preselection and single occurrence of the recommended option wording and badge.
+    await expect(c.locator('input:checked')).toHaveCount(0);
+    await expect(c.getByRole('button', { name: 'Continuer' })).toBeDisabled();
+    const facts = await c.evaluate((el) => {
+      const text = (el as HTMLElement).innerText;
+      return {
+        repeatedLabel: (text.match(/Masquer le bouton/g) ?? []).length,
+        repeatedBadge: (text.match(/Recommandé/g) ?? []).length,
+        headingSize: parseFloat(getComputedStyle(el.querySelector('h2')!).fontSize),
+        reasonInsideFirst: !!el
+          .querySelector('[data-part=option]')
+          ?.querySelector('[data-part=recommendation-reason]')
+          ?.textContent?.includes('Le menu serait plus court.'),
+        reasonSize: el.querySelector('[data-part=recommendation-reason]')
+          ? parseFloat(getComputedStyle(el.querySelector('[data-part=recommendation-reason]')!).fontSize)
+          : 0,
+        choiceKeys: [...el.querySelectorAll('kbd[data-part=choice-key]')].map((k) => k.textContent?.trim()),
+      };
+    });
+    expect(facts).toEqual({
+      repeatedLabel: 1,
+      repeatedBadge: 1,
+      headingSize: 19,
+      reasonInsideFirst: true,
+      reasonSize: 14,
+      choiceKeys: ['1', '2', '3'],
+    });
+    await expect(c.locator('[data-part=recommendation-note]')).toHaveCount(0);
+
+    // Option previews stay paired by stable option key after moving recommended first.
+    const imgs = c.locator('img');
+    await expect(imgs).toHaveCount(2);
+    const hideRender = rig.chat.decisions.item.renders!.find((r) => r.key === 'hide')!.png!;
+    const greyRender = rig.chat.decisions.item.renders!.find((r) => r.key === 'grey')!.png!;
+    await expect(imgs.nth(0)).toHaveAttribute('src', 'data:image/png;base64,' + hideRender);
+    await expect(imgs.nth(1)).toHaveAttribute('src', 'data:image/png;base64,' + greyRender);
+
+    // Comparison evidence contradicts the wrong recommendation and stays readable at 14 px.
+    await c.getByText('Comparer les options', { exact: true }).click();
+    const proof = c.getByText(/Exporter doit rester visible/);
+    await expect(proof).toBeVisible();
+    expect(await proof.evaluate((el) => parseFloat(getComputedStyle(el).fontSize))).toBeGreaterThanOrEqual(14);
+
+    // Owner rejects the wrong recommendation by selecting option 2; nothing is sent yet.
+    await c.getByRole('radio', { name: /Griser/ }).focus();
+    await page.keyboard.press('2');
+    await expect(c.getByRole('radio', { name: /Griser/ })).toBeChecked();
+    await expect(c.getByRole('radio', { name: /Masquer/ })).not.toBeChecked();
+    expect(rig.chat.decisions.calls).toEqual([]);
+  },
+);
+
+test(
+  'G7 · missing recommendation and text-only recommendation render cleanly without preselection',
+  { tag: '@flow' },
+  async ({ page }) => {
+    const rig = await open(page, undefined, true, true, {
+      compare: true,
+      eligible: false,
+      prepare: (chat) => {
+        delete chat.decisions.item.recommended;
+        delete chat.decisions.item.recommendedText;
+        delete chat.decisions.item.reason;
+      },
+    });
+    const c = card(page);
+    const options = c.locator('[data-part=option]');
+    await expect(options).toHaveCount(2);
+    await expect(options.nth(0)).toContainText('Griser le bouton Exporter');
+    await expect(options.nth(1)).toContainText('Masquer le bouton');
+    await expect(c.getByText(/Recommand/)).toHaveCount(0);
+    await expect(c.locator('input:checked')).toHaveCount(0);
+
+    // Switching to a free-text recommendation without matching option key shows it once.
+    rewrite(rig.chat, (d) => {
+      d.revision = 'rev-text-rec';
+      d.questions[0].recommended = undefined;
+      d.questions[0].recommendedText = 'Griser partout\nSauf sur mobile.';
+      d.questions[0].reason = 'Cohérence avec les autres écrans.';
+    });
+    await rig.refresh();
+    await expect(c.locator('[data-part=recommendation-note]')).toHaveCount(1);
+    await expect(c.locator('[data-part=recommendation-note]')).toContainText('Griser partout Sauf sur mobile.');
+    await expect(c.locator('[data-part=recommendation-note]')).toContainText('Cohérence avec les autres écrans.');
+    await expect(options.getByText('Recommandé')).toHaveCount(0);
+    await expect(c.locator('input:checked')).toHaveCount(0);
+  },
+);
+
+test(
+  'G7 · keyboard journey covers comparison, free text, multiple bounds, single fix, interruption, stale revision, receipt and next decision without unintended submit',
+  { tag: '@flow' },
+  async ({ page }) => {
+    const now = Date.parse('2026-12-15T10:00:00Z');
+    const rig = await open(page, undefined, true, true, {
+      now,
+      compare: true,
+      eligible: false,
+      prepare: (chat) => {
+        Object.assign(chat.decisions.item, {
+          recommended: 'hide',
+          reason: 'Le menu serait plus court.',
+          comparison: 'Contraintes du projet · Exporter doit rester visible.',
+        });
+      },
+    });
+    // Add a third option to the multiple-choice step in this test so max: 2 overflow is exercised.
+    rewrite(rig.chat, (d) => {
+      if (d.id !== 'group') return;
+      d.revision = d.revision + '-g7';
+      const multi = d.questions.find((q) => q.mode === 'multiple');
+      if (multi && multi.options.length === 2) {
+        multi.options.push({ key: 'search', label: 'Recherche' });
+      }
+    });
+    await rig.refresh();
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+
+    // Preserve Chief draft and refusal across the entire decision flow.
+    const chiefComposer = page.getByRole('textbox', { name: 'Message à Fleet' });
+    await chiefComposer.fill('Brouillon Chief à préserver');
+    await expect(page.getByRole('button', { name: 'Envoyer', exact: true })).toBeDisabled();
+
+    const c = card(page);
+    await expect(c.getByRole('radio', { name: /Griser/ })).toBeVisible();
+    const reducedTransition = await c
+      .locator('[data-part=option-other]')
+      .evaluate((el) => getComputedStyle(el).transitionDuration);
+    expect(reducedTransition).toBe('0s');
+
+    // Keyboard comparison toggle does not select or submit.
+    const summary = c.locator('summary', { hasText: 'Comparer les options' });
+    await summary.focus();
+    await page.keyboard.press('Enter');
+    await expect(c.getByText(/Exporter doit rester visible/)).toBeVisible();
+    await page.keyboard.press('Enter');
+    await expect(c.getByText(/Exporter doit rester visible/)).toBeHidden();
+    await expect(c.locator('input:checked')).toHaveCount(0);
+
+    // ArrowDown past the last radio focuses `Autre…` without erasing the selection or auto-opening the textarea.
+    const radios = c.getByRole('radio');
+    await radios.nth(0).focus();
+    await page.keyboard.press('2');
+    await expect(radios.nth(1)).toBeChecked();
+    await page.keyboard.press('ArrowDown');
+    await expect(c.locator('button[data-option-other]')).toBeFocused();
+    await expect(radios.nth(1)).toBeChecked();
+    await expect(c.getByRole('textbox', { name: /Autre réponse/ })).toHaveCount(0);
+    await page.keyboard.press('ArrowUp');
+    await expect(radios.nth(1)).toBeFocused();
+
+    // Activate `Autre…` explicitly via key `3`; Enter in textarea inserts newline without submitting.
+    await page.keyboard.press('3');
+    const custom = c.getByRole('textbox', { name: /Autre réponse/ });
+    await expect(custom).toBeFocused();
+    await custom.type('Selon le rôle');
+    await page.keyboard.press('Enter');
+    await custom.type('avec trace');
+    await expect(custom).toHaveValue('Selon le rôle\navec trace');
+    expect(rig.chat.decisions.calls).toEqual([]);
+
+    // Pick option 2 (`Griser`) and advance to Q2 with Enter on the radio.
+    await radios.nth(1).focus();
+    await page.keyboard.press('2');
+    await page.keyboard.press('Enter');
+    await expect(c.getByText('Question 2 sur 3')).toBeVisible();
+
+    // Type free text in Q2, interrupt with offline mid-typing: focus, draft and 14 px limit stay intact.
+    const q2Box = c.getByRole('textbox', { name: 'Ta réponse' });
+    await q2Box.focus();
+    await q2Box.fill('Demander la permission au responsable');
+    rig.state.offline = true;
+    const offlineNotice = c.getByText('Hors connexion · Envoi suspendu');
+    await expect(offlineNotice).toBeVisible({ timeout: 10000 });
+    expect(await offlineNotice.evaluate((el) => parseFloat(getComputedStyle(el).fontSize))).toBeGreaterThanOrEqual(14);
+    await expect(q2Box).toBeFocused();
+    await expect(q2Box).toHaveValue('Demander la permission au responsable');
+    await expect(chiefComposer).toHaveValue('Brouillon Chief à préserver');
+    rig.state.offline = false;
+    await expect(offlineNotice).toBeHidden({ timeout: 15000 });
+
+    // Advance to Q3 (multiple choice) via keyboard button activation.
+    const cont = c.getByRole('button', { name: 'Continuer' });
+    await cont.focus();
+    await page.keyboard.press('Enter');
+    await expect(c.getByText('Question 3 sur 3')).toBeVisible();
+    await expect(c.locator('h2')).toBeFocused();
+
+    // Multiple-choice bounds are readable at 14 px, and digit shortcuts work immediately from the Q3 heading.
+    const bounds = c.getByText(/Choisis entre 1 et 2 options/);
+    expect(await bounds.evaluate((el) => parseFloat(getComputedStyle(el).fontSize))).toBeGreaterThanOrEqual(14);
+    await page.keyboard.press('1');
+    await page.keyboard.press('2');
+    await page.keyboard.press('3');
+    // 3 selected > max 2: Relire stays disabled, limit warning appears, and Enter cannot advance or submit.
+    await expect(c.getByText(/limite dépassée/)).toBeVisible();
+    await expect(c.getByRole('button', { name: 'Relire' })).toBeDisabled();
+    await page.keyboard.press('Enter');
+    await expect(c.getByText('Question 3 sur 3')).toBeVisible();
+    await page.keyboard.press('3');
+    await expect(c.getByRole('button', { name: 'Relire' })).toBeEnabled();
+    await page.keyboard.press('Enter');
+    await expect(c.getByText('Relis tes réponses')).toBeVisible();
+    expect(rig.chat.decisions.calls).toEqual([]);
+
+    // Individual correction of answer 1 from review with one-step return to review.
+    const edit1 = c.getByRole('button', { name: 'Modifier la réponse 1' });
+    await edit1.focus();
+    await page.keyboard.press('Enter');
+    await expect(c.getByText('Question 1 sur 3')).toBeVisible();
+    await expect(c.locator('h2')).toBeFocused();
+    await page.keyboard.press('3');
+    await c.getByRole('textbox', { name: /Autre réponse/ }).fill('Griser avec info-bulle');
+    const backToReview = c.getByRole('button', { name: 'Revenir à la relecture' });
+    await expect(backToReview).toBeVisible();
+    await backToReview.focus();
+    await page.keyboard.press('Enter');
+    await expect(c.getByText('Relis tes réponses')).toBeVisible();
+    await expect(c).toContainText('Griser avec info-bulle');
+    await expect(c).toContainText('Demander la permission au responsable');
+
+    // Stale revision on submit yields conflict, keeps focus inside card (not body) and blocks stale write.
+    rig.chat.decisions.flags.change = 'replace';
+    const sendBtn = c.getByRole('button', { name: 'Envoyer les 3 réponses' });
+    await sendBtn.focus();
+    await page.keyboard.press('Enter');
+    const conflictHeading = c.getByRole('heading', { name: 'Envoi suspendu' });
+    await expect(conflictHeading).toBeVisible();
+    await expect(conflictHeading).toBeFocused();
+    await expect(c.getByText('Réponses enregistrées')).toHaveCount(0);
+    expect(rig.chat.decisions.calls).toHaveLength(1);
+    expect(rig.chat.decisions.calls[0].revision).toBe('rev-group-g7');
+
+    // Open successor, verify changes, complete and submit -> receipt gets focus, then Tab reaches `Décision suivante`.
+    const openCurrent = c.getByRole('button', { name: 'Ouvrir la version actuelle' });
+    await openCurrent.focus();
+    await page.keyboard.press('Enter');
+    await c.getByRole('button', { name: 'Vérifier et continuer' }).click();
+    await page.keyboard.press('1');
+    await c.getByRole('button', { name: 'Revenir à la relecture' }).click();
+    const submitFinal = c.getByRole('button', { name: 'Envoyer les 3 réponses' });
+    await submitFinal.focus();
+    await page.keyboard.press('Enter');
+
+    const receiptHeading = c.locator('h2', { hasText: 'Réponses enregistrées' });
+    await expect(receiptHeading).toBeVisible();
+    await expect(receiptHeading).toBeFocused();
+    const recipient = c.getByText(/Réponses transmises/).first();
+    expect(await recipient.evaluate((el) => parseFloat(getComputedStyle(el).fontSize))).toBeGreaterThanOrEqual(14);
+    expect(rig.chat.decisions.calls).toHaveLength(2);
+    expect(rig.chat.decisions.calls[1].revision).not.toBe('rev-group-g7');
+
+    // Tab from receipt heading reaches `Décision suivante` and Enter opens the next decision with focus inside it.
+    await page.keyboard.press('Tab');
+    const nextBtn = c.getByRole('button', { name: 'Décision suivante' });
+    await expect(nextBtn).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(c.locator('h2')).toBeFocused();
+    await expect(c.getByText('Réponses enregistrées')).toHaveCount(0);
+
+    // Chief draft and refusal survived the entire flow untouched.
+    await expect(chiefComposer).toHaveValue('Brouillon Chief à préserver');
+    await expect(page.getByRole('button', { name: 'Envoyer', exact: true })).toBeDisabled();
+    expect(rig.chat.state.dispatches).toBe(0);
+  },
+);
+
+test('G7 · reading a comparison or navigating the footer cannot select an answer', { tag: '@flow' }, async ({ page }) => {
+  const rig = await open(page, undefined, true, true, { eligible: false });
+  const c = card(page);
+  const summary = c.locator('summary', { hasText: 'Comparer les options' });
+  await summary.focus();
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('ArrowDown');
+  await expect.soft(summary).toBeFocused({ timeout: 500 });
+  await expect.soft(c.locator('input:checked')).toHaveCount(0, { timeout: 500 });
+  await c.getByRole('radio').last().check();
+  const next = c.getByRole('button', { name: 'Continuer' });
+  await next.focus();
+  await page.keyboard.press('1');
+  await expect.soft(next).toBeFocused({ timeout: 500 });
+  await expect(c.getByRole('radio').last()).toBeChecked({ timeout: 500 });
+  expect(rig.chat.decisions.calls).toEqual([]);
+});
+
+test('G7 · an enlarged option preview cannot edit the choice behind it', { tag: '@flow' }, async ({ page }) => {
+  const rig = await open(page, undefined, true, true, { compare: true, eligible: false });
+  const c = card(page);
+  await c.getByRole('button', { name: /Agrandir/ }).first().click();
+  const close = page.getByRole('dialog').getByRole('button', { name: 'Fermer' });
+  await expect(close).toBeFocused();
+  await page.keyboard.press('2');
+  await expect(close).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(c.locator('input:checked')).toHaveCount(0, { timeout: 500 });
+  expect(rig.chat.decisions.calls).toEqual([]);
+});

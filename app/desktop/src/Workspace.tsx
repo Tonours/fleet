@@ -417,7 +417,8 @@ export function Workspace(props: Props) {
     } else if (found) {
       pick(found);
       setPinnedDecision(undefined);
-    }
+    } else return;
+    aim({ space: 'chief', target: 'question:' + id });
   }
 
   // A decision opened from the queue starts from the exact reading just verified.
@@ -426,7 +427,6 @@ export function Workspace(props: Props) {
     setDialog(undefined);
     countOpened((n) => n + 1);
     selectDecisionById(detail.id, detail);
-    aim({ space: 'chief', target: 'question:' + detail.id });
   }
 
   function search() {
@@ -741,7 +741,7 @@ export function Workspace(props: Props) {
                     )}
                     <Button
                       variant="ghost"
-                      className="h-8 min-w-6 shrink-0 gap-2 rounded-[0.625rem] px-1 text-xs/5 hover:bg-secondary aria-[current]:bg-surface-strong aria-[current]:font-semibold aria-[current]:text-foreground @min-[34rem]:px-2 @min-[34rem]:text-[0.8125rem]/5 @min-[50rem]:h-[2.1875rem] @min-[67rem]:px-3 @min-[67rem]:text-sm"
+                      className="group relative h-8 min-w-6 shrink-0 gap-2 rounded-[0.625rem] px-1 text-xs/5 hover:bg-secondary aria-[current]:bg-surface-strong aria-[current]:font-semibold aria-[current]:text-foreground @min-[34rem]:px-2 @min-[34rem]:text-[0.8125rem]/5 @min-[50rem]:h-[2.1875rem] @min-[67rem]:px-3 @min-[67rem]:text-sm"
                       aria-current={space === id ? 'page' : undefined}
                       aria-keyshortcuts={key}
                       aria-describedby={id === 'chief' && waiting ? 'waiting' : undefined}
@@ -763,9 +763,14 @@ export function Workspace(props: Props) {
                           />
                         )}
                       </span>
-                      <Kbd aria-hidden className="hidden @min-[50rem]:inline-block">
-                        {key}
-                      </Kbd>
+                      <span
+                        aria-hidden
+                        data-part="shortcut-hint"
+                        className="pointer-events-none absolute top-full left-1/2 z-20 mt-1 hidden -translate-x-1/2 items-center gap-1 rounded-md border border-border bg-popover px-1.5 py-0.5 text-xs font-normal whitespace-nowrap text-muted-foreground shadow-sm @min-[50rem]:group-hover:inline-flex @min-[50rem]:group-focus-visible:inline-flex"
+                      >
+                        <span>Touche</span>
+                        <Kbd>{key}</Kbd>
+                      </span>
                     </Button>
                   </Fragment>
                 );
@@ -1087,13 +1092,13 @@ export function Workspace(props: Props) {
             data-anchor
             className="mt-2 rounded-xl border border-border bg-surface-subtle/60 p-4 text-sm text-muted-foreground"
           >
-            <p className="m-0 text-foreground">
+            <p className="m-0 text-sm/5 text-foreground">
               {d.decisions
                 ? 'Lecture seule · La conversation avec Fleet n’est pas activée sur ce poste.'
                 : 'Mode lecture seule · Les décisions et la conversation ne sont pas disponibles sur cette source.'}
             </p>
             {attention === 0 && !pending && !showingPinned && (
-              <p className="mt-1.5 mb-0">
+              <p className="mt-1.5 mb-0 text-sm/5 text-muted-foreground">
                 {partial || props.disabled
                   ? 'Dernier état connu · relevé partiel ou source à actualiser.'
                   : 'Aucune décision en attente.'}

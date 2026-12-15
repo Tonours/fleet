@@ -223,6 +223,12 @@ export function readAttachmentPreview(path: string): Promise<string> {
 
 export const operationId = () => crypto.getRandomValues(new Uint32Array(4)).join('-');
 
+export function submitsMessage(event: KeyboardEvent) {
+  // WebKit can finish composition just before the Enter keydown, retaining
+  // only the IME key code on the event that accepts the candidate.
+  return event.key === 'Enter' && !event.shiftKey && !event.altKey && !event.isComposing && event.keyCode !== 229;
+}
+
 export const cachePrefix = (scope: Pick<Scope, 'target' | 'board'>) =>
   'fleet:dialogue:' + scope.target + ':' + scope.board.desktop.feed.cursor.epoch + ':';
 

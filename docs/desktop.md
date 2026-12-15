@@ -19,7 +19,7 @@ The clock above a decision shows a documented deadline in local time. An overdue
 | 1–9, ↑ ↓, Enter | Pick an option or **Autre…**, move, continue or send inside a decision card |
 | /, Escape | Focus the Chief composer, close a dialog or return to **Fleet** |
 | H | In **Mes PR**, show the last hour only |
-| Enter / Shift+Enter | Send the Chief message / insert a newline |
+| Enter / Shift+Enter | Send to the Chief, or queue during a reply / insert a newline |
 | Ctrl or Command K, ? | Search spaces, decisions, checks, pull requests or observed agents, open help |
 | Ctrl or Command with +, -, 0 | Zoom in, zoom out, reset |
 
@@ -180,6 +180,12 @@ The five additional [owner operations](protocol.md) require the entire set adver
 - `desktop-reviews` returns retained attempts in descending observation time and id order with a total and an exclusive continuation key (`epoch`, `at`, `id`). Same page limits as the journal. This extends the recent board window without changing its cutoffs. External watchers provide their current observations only. State transitions do not date a push. When an undated observation differs from the dated revision, both are shown with unknown ordering. Each approval belongs only to its own SHA. The expanded detail includes all loaded attempts for each displayed revision, with its full SHA. While older pages remain, the top of the space says the history is partial. An earlier approval on the same revision can still be on an unloaded page. Native launch counts include a running or successful attempt. While Reviews is visible, the client refreshes one loaded archive page per snapshot in rotation. A changed continuation invalidates its suffix so no page gets skipped.
 
 ## Conversation and return
+
+**Mettre en file** saves your next instructions on this device while the Chief is replying. Open a row to read it or use its cross to remove it before dispatch. Fleet sends the messages in order, one per completed reply, even while you read **Mes PR** or **Reviews**. A queued message keeps its profile, reference and attachment paths. The current turn continues uninterrupted. The Chief sees the instruction only when its turn starts.
+
+The queue belongs to the selected host and database epoch. After reopening Desktop, read the queue and choose **Reprendre**. A changed conversation, an interrupted turn or a changed profile pauses delivery. If a receipt is missing, **Vérifier l’envoi** checks the original operation without resending it. Leaving verification cannot cancel an action already accepted by the daemon. Direct messages to individual agents use their existing daemon inbox.
+
+Desktop text fields disable spelling checks and automatic correction. System-wide keyboard settings are unchanged.
 
 **Fleet** hosts the single persistent conversation with the Chief of Staff. When sending is available, press `Enter` to send and `Shift+Enter` to insert a newline. While a turn is running, Fleet streams thinking blocks, live tool execution steps (`$ fleet …`, running/done/error) and partial Markdown reply text into the conversation; once complete, the steps fold into a collapsible disclosure (**Étapes**) above the final answer. Messages scroll with the page and the composer stays in reach at the bottom of the window. A new answer is followed only from the end of the conversation. Scrolling up pauses following while an answer or tool step grows. Select **Dernier message** or return to the bottom to resume.
 

@@ -50,6 +50,7 @@ import { ResultDialog } from './ResultDialog';
 import type { Pull } from './proofs';
 import { identity } from './requests';
 import { Conversation, type ChatReference } from './Conversation';
+import { useChiefQueue } from './ChiefQueue';
 import { useReturn } from './Return';
 import { Reviews } from './Reviews';
 import { isRecent, Personal } from './Work';
@@ -246,6 +247,7 @@ export function Workspace(props: Props) {
   const { board, main, retry, announce, onDraftStateChange } = props;
   const clock = useContext(PollClock);
   const d = board.desktop;
+  const outbox = useChiefQueue(props);
   const [space, setSpace] = useState<Space>('chief');
   const [committed, setCommitted] = useState<string[]>([]);
   const [pinnedDecision, setPinnedDecision] = useState<
@@ -265,8 +267,8 @@ export function Workspace(props: Props) {
   }
   const decisionDraft = d.decisions && hasDecisionDraft(props, props.drafts);
   useEffect(() => {
-    onDraftStateChange?.(conversationDraft || !!decisionDraft);
-  }, [conversationDraft, decisionDraft, onDraftStateChange]);
+    onDraftStateChange?.(conversationDraft || !!decisionDraft || outbox.items.length > 0);
+  }, [conversationDraft, decisionDraft, outbox.items.length, onDraftStateChange]);
 
   // `review` opens the request panel at once, without waiting for GitHub.
   const [result, openResult] = useState<Pull & { review?: boolean }>();
@@ -1185,6 +1187,7 @@ export function Workspace(props: Props) {
           space === 'chief' && (
             <Conversation
               chiefHome
+              outbox={outbox}
               alertsVisit={alertsVisit}
               inspect={inspect}
               consult={consult}

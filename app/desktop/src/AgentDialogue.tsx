@@ -8,7 +8,7 @@ import { Kbd } from '#components/ui/kbd';
 import { dateLabel } from './board';
 import type { Member, Mission, Scope } from './desktop';
 import {
-  cachePrefix, exchange, operationId,
+  cachePrefix, exchange, operationId, submitsMessage,
   type AgentMessage, type AgentLine, type AgentTarget, type AgentThread,
 } from './dialogue';
 
@@ -452,6 +452,8 @@ export function AgentDialogue({ scope, contact }: { scope: Scope; contact: Agent
       {pending && <p>{missing ? 'Aucun reçu pour le moment.' : 'Envoi à vérifier.'}</p>}
       <div className="rounded-[14px] border border-input bg-background px-4 pt-3 pb-2.5 shadow-[0_1px_3px_rgb(var(--shadow-color)/0.06)] has-[textarea:focus-visible]:outline-2 has-[textarea:focus-visible]:outline-offset-2 has-[textarea:focus-visible]:outline-ring">
         <textarea
+          spellCheck={false}
+          autoCorrect="off"
           ref={input}
           aria-label={'Message direct à ' + name}
           placeholder={'Question ou consigne pour ' + name + '…'}
@@ -461,14 +463,7 @@ export function AgentDialogue({ scope, contact }: { scope: Scope; contact: Agent
           readOnly={!!pending || live === false || !mission || !board.desktop.agentSend}
           aria-keyshortcuts="Enter Control+Enter Meta+Enter"
           onKeyDown={(e) => {
-            if (
-              e.key === 'Enter' &&
-              !e.shiftKey &&
-              !e.altKey &&
-              !e.nativeEvent.isComposing &&
-              !pending &&
-              !unsaved
-            ) {
+            if (submitsMessage(e.nativeEvent) && !pending && !unsaved) {
               e.preventDefault();
               void send(false);
             }

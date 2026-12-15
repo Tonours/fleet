@@ -471,6 +471,8 @@ test('Fleet keeps long decision queues in one keyboard-accessible selector', { t
   await page.keyboard.press('Enter');
   const options = page.getByRole('listbox', { name: 'Décisions en attente' }).getByRole('option');
   await expect(options).toHaveCount(8);
+  // The portal mounts before the keyboard focus moves off the trigger.
+  await expect(options.first()).toBeFocused();
   await page.keyboard.press('End');
   await expect(options.last()).toBeFocused();
   await expect(options.last()).toBeInViewport({ ratio: 0.99 });

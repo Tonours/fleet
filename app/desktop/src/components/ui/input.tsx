@@ -7,6 +7,6 @@ export const field =
 
 export function Input({ className, ...props }: ComponentProps<'input'>) {
   return (
-    <input className={cn(field, 'file:mr-3 file:cursor-pointer file:underline', className)} {...props} />
+    <input spellCheck={false} autoCorrect="off" className={cn(field, 'file:mr-3 file:cursor-pointer file:underline', className)} {...props} />
   );
 }

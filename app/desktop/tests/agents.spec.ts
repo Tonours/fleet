@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import type { Reading } from '../src/desktop';
-import { journal, open, seedMessages } from './rig';
+import { afterWorkspaceResize, journal, open, seedMessages } from './rig';
 
 const now = Date.parse('2026-12-15T10:00:00Z');
 const palette = (page: Page) => page.getByRole('dialog', { name: 'Rechercher' });
@@ -319,17 +319,20 @@ test('G6 · restores native textarea focus, selection [3,7], draft and 1px scrol
   const input = page.getByRole('textbox', { name: 'Message à Fleet' });
   const main = page.getByRole('main');
   const draft = 'Je dois confirmer la traduction de la page.';
+  // The snapshot and the private conversation finish independently.
+  await expect(page.locator('[data-turn-seq="9"]')).toBeVisible();
+  await afterWorkspaceResize(page);
   await input.fill(draft);
 
   const measure = () =>
     page.evaluate(() => {
-      const turn = document.querySelector('[data-turn-seq="9"]') || document.querySelector('[data-part=message]:last-of-type');
+      const turn = document.querySelector('[data-turn-seq="9"]')!;
       const inp = document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Message à Fleet"]')!;
       return {
         activeTag: document.activeElement?.tagName,
         activeLabel: document.activeElement?.getAttribute('aria-label'),
         selection: [inp.selectionStart, inp.selectionEnd],
-        anchorTop: turn?.getBoundingClientRect().top ?? 0,
+        anchorTop: turn.getBoundingClientRect().top,
         draft: inp.value,
       };
     });
@@ -851,12 +854,17 @@ test('Agent discussion interleaves peer exchanges, terminal and direct replies w
   await expect(dialog).toContainText('Je teste les raccourcis.');
   await expect(dialog).not.toContainText('Activité technique');
   const box=dialog.getByRole('textbox',{name:'Message direct à Iris'});
+  await expect(box).toHaveJSProperty('spellcheck', false);
+  await expect(box).toHaveAttribute('autocorrect', 'off');
   const send = dialog.getByRole('button', { name: 'Envoyer à Iris' });
   await expect(send).toBeInViewport({ ratio: 1 });
   const clearance = await dialog.locator('[data-part=agent-dialogue]').evaluate(el =>
     el.closest('[data-part=dialog-body]')!.getBoundingClientRect().bottom - el.getBoundingClientRect().bottom);
   expect(clearance).toBeGreaterThanOrEqual(0);
   await box.fill('Vérifie aussi');
+  await box.dispatchEvent('keydown', { key: 'Enter', keyCode: 229 });
+  await expect(box).toHaveValue('Vérifie aussi');
+  expect(rig.chat.direct).toHaveLength(0);
   await box.press('Shift+Enter');
   await box.pressSequentially('le focus');
   expect(rig.chat.direct).toHaveLength(0);

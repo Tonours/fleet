@@ -14,6 +14,7 @@ import {
   CircleAlert,
   FileText,
   Loader2,
+  ListPlus,
   Paperclip,
   Terminal,
   Upload,
@@ -43,6 +44,7 @@ import {
   operationId,
   readAttachmentPreview,
   saveAttachments,
+  submitsMessage,
   type Change,
   type LiveStep,
   type Message,
@@ -75,11 +77,13 @@ import { dateLabel, momentLabel } from './board';
 import { linearTicket } from './planning';
 import type { Scope } from './desktop';
 import { doubtful, Followup } from './Followup';
+import { QueuedMessages, type ChiefQueue } from './ChiefQueue';
 
 export type DiscussionAction = { label: string; open: (ref: ChatReference) => void };
 export type ChatReference = { label: string; canonical: string };
 
 type Props = {
+  outbox?: ChiefQueue;
   inspect?: import('./proofs').ReviewResult;
   consult?: import('./proofs').ReviewResult;
   clearDecisions: () => void;
@@ -779,6 +783,7 @@ function Tracking({
 }
 
 export function Conversation({
+  outbox,
   inspect,
   consult,
   scope,
@@ -1184,7 +1189,7 @@ export function Conversation({
       loading.current = false;
       sequence.current++;
     };
-  }, [revision, offset, before, scope.disabled, busy, paused, deferred]);
+  }, [revision, offset, before, scope.disabled, busy, paused, deferred, outbox?.latest?.operation]);
 
   // A slow operation lookup must finish even when snapshots arrive faster.
   const poll = usePoll();
@@ -1193,6 +1198,7 @@ export function Conversation({
   }, [poll]);
 
   const isPending = page?.turns.at(-1)?.state === 'pending';
+  const queueing = !!outbox && (isPending || outbox.items.length > 0 || (outbox.latest?.seq ?? 0) > (last?.seq ?? 0));
   const canStageFiles =
     !!page &&
     !disabled &&
@@ -1200,7 +1206,7 @@ export function Conversation({
     messageAvailable &&
     before.length === 0 &&
     page.loadedBefore === undefined &&
-    !isPending;
+    (!isPending || queueing);
   useEffect(() => {
     if (!canStageFiles && dragging) {
       dragDepth.current = 0;
@@ -1322,7 +1328,7 @@ export function Conversation({
       !identity ||
       before.length ||
       page.loadedBefore !== undefined ||
-      page.turns.at(-1)?.state === 'pending'
+      (isPending && !queueing)
     )
       return;
     setFeedback('');
@@ -1380,6 +1386,20 @@ export function Conversation({
       profile: identity.id,
       fingerprint: identity.fingerprint,
     };
+    if (queueing && outbox) {
+      if (!alive.current) return;
+      setBusy(false);
+      if (!outbox.add({ ...message, profileIdentity: identity, useDefault: profileSelection.kind === 'default' }, last)) {
+        setFeedback('File locale indisponible. Brouillon conservé.');
+        return;
+      }
+      save('');
+      writeDraftAnchor(undefined, true);
+      setAttachments([]);
+      if (reference) onClearReference?.();
+      composerInput.current?.focus({ preventScroll: true });
+      return;
+    }
     const pendingRecord: StoredPendingMessage = {
       ...message,
       profileIdentity: identity,
@@ -1492,7 +1512,6 @@ export function Conversation({
     if (!page?.turns.length) revealedAt.current = scroller()?.scrollTop ?? null;
     onRevealed?.();
   }, [revealComposer, before, paging, page, onRevealed]);
-  const waiting = page?.turns.at(-1)?.state === 'pending';
   const ticket = take && !uncertain && !busy ? linearTicket(draft) : undefined;
   return (
     <div
@@ -1700,6 +1719,7 @@ export function Conversation({
                   <ArrowDown aria-hidden className="size-4" />
                 </button>
               )}
+              {outbox && <QueuedMessages queue={outbox} last={last} />}
               {feedback && (
                 <StatusLabel as="p" tone="warning" role="alert" className="mb-2">
                   {feedback}
@@ -1792,12 +1812,16 @@ export function Conversation({
                   </div>
                 )}
                 <textarea
+                  spellCheck={false}
+                  autoCorrect="off"
                   ref={composerInput}
                   className="block max-h-[220px] min-h-[42px] w-full resize-none overflow-y-auto border-0 bg-transparent px-4 pt-3.5 pb-1.5 text-base/[1.55] text-foreground outline-none focus:outline-none focus-visible:outline-none placeholder:text-muted-foreground placeholder:opacity-100"
                   aria-label="Message à Fleet"
                   aria-keyshortcuts="Enter Control+Enter Meta+Enter"
                   placeholder={
-                    reference
+                    queueing && messageAvailable
+                      ? 'Ajouter une consigne après la réponse…'
+                      : reference
                       ? 'Poser une question sur cet élément…'
                       : subject
                         ? 'Parler de cette mission…'
@@ -1809,7 +1833,7 @@ export function Conversation({
                   onChange={(e) => save(e.target.value)}
                   onPaste={onPaste}
                   onKeyDown={(e) => {
-                    if (e.key === 'Enter' && !e.shiftKey && !e.altKey && !e.nativeEvent.isComposing) {
+                    if (submitsMessage(e.nativeEvent)) {
                       e.preventDefault();
                       void send();
                     }
@@ -1864,19 +1888,19 @@ export function Conversation({
                   <Button
                     type="submit"
                     variant={main ? 'default' : 'outline'}
-                    aria-label="Envoyer"
-                    title="Envoyer (Entrée · Maj+Entrée pour une ligne)"
+                    aria-label={queueing ? 'Mettre en file' : 'Envoyer'}
+                    title={queueing ? 'Mettre en file après la réponse (Entrée)' : 'Envoyer (Entrée · Maj+Entrée pour une ligne)'}
                     className="size-8 shrink-0 rounded-full p-0"
                     disabled={
                       disabled ||
                       uncertain ||
-                      waiting ||
+                      (isPending && !queueing) ||
                       !messageAvailable ||
                       (!draft.trim() && attachments.length === 0)
                     }
                   >
-                    <ArrowUp aria-hidden className="size-4" />
-                    <span className="sr-only">Envoyer</span>
+                    {queueing ? <ListPlus aria-hidden className="size-4" /> : <ArrowUp aria-hidden className="size-4" />}
+                    <span className="sr-only">{queueing ? 'Mettre en file' : 'Envoyer'}</span>
                   </Button>
                 </div>
               </form>

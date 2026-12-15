@@ -241,7 +241,7 @@ async function exchange(restarted) {
     assert.deepEqual(page.messageCapability, available);
     assert.deepEqual(page.profiles.find((p) => p.default).messageCapability, available);
     assert.equal(page.turns.length, 1);
-    const fresh = { epoch, operation: 'new-turn', conversation: page.id, message: 'New', previous: page.turns[0].seq };
+    const fresh = { epoch, operation: 'unbound-turn', conversation: page.id, message: 'New', previous: page.turns[0].seq };
     for (const send of [fresh, { ...fresh, profile: profileIdentity.id, fingerprint: former.fingerprint }]) {
       const refusal = await request('desktop-message', send);
       assert.equal(refusal.ok, false);
@@ -285,7 +285,7 @@ async function exchange(restarted) {
       assert.equal(rejected.code, 'invalid');
     }
     assert.deepEqual((await rpc('desktop-operation', { epoch, operation: 'bound' })).turn, saved);
-    const send = { ...fresh, conversation: 'global', previous: saved.seq, profile: profileIdentity.id, fingerprint };
+    const send = { ...fresh, operation: 'new-turn', conversation: 'global', previous: saved.seq, profile: profileIdentity.id, fingerprint };
     if (!restarted) {
       assert.equal(existsSync(home + '/calls'), false, 'invalid sends and old receipts must not launch');
       const started = (await rpc('desktop-message', send)).turn;

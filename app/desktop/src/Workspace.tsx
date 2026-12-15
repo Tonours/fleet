@@ -3,17 +3,17 @@ import { QuestionHeading, questionLabel } from './Titles';
 import { ChevronRight, CircleHelp, GitPullRequest, ListChecks, MessageCircle, Search } from 'lucide-react';
 import { Fragment, memo, useContext, useEffectEvent, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
-import { DecisionPicker, questionKey } from '#components/decision-picker';
-import { Disclosure } from '#components/disclosure';
+import { DecisionPicker } from '#components/decision-picker';
 import { StatusLabel } from '#components/status-label';
+import { VerificationsSection } from '#components/verifications';
 import { Button } from '#components/ui/button';
 import { Kbd } from '#components/ui/kbd';
-import { compareQuestions, dateLabel, type Question } from './board';
+import { dateLabel, present, questionKey, type Question, type QuestionEntry } from './board';
 import { type Cursor, type Scope, type Space, keyOf, pullKey, shortcuts, spaces } from './desktop';
 import { isDesktopMessageAvailable } from './dialogueState';
 import { Decision } from './Decision';
 import { Help } from './Help';
-import { type Detail, type Draft, pendingId } from './decisions';
+import { type Detail, type Draft, peek, pendingId } from './decisions';
 import { behindModal, focusTitle } from './modal';
 import { Palette, type Goal, type Loaded } from './Palette';
 import { ResultDialog } from './ResultDialog';
@@ -108,7 +108,8 @@ export function Workspace(props: Props) {
   const [notice, setNotice] = useState(d.feed.reset);
   const positions = useRef<Partial<Record<Space, Position>>>({});
   const move = useRef(false);
-  const [picked, pick] = useState<Question>();
+  const [picked, pick] = useState<QuestionEntry>();
+  const displayedId = useRef<string | undefined>(undefined);
   const loaded = useRef<Loaded[]>([]);
   // What had the focus when the palette opened: the palette owns it from then on.
   const before = useRef<Element>(null);
@@ -118,23 +119,43 @@ export function Workspace(props: Props) {
   const [deferred, defer] = useState(false);
   const { summary } = useReturn(props, space);
   const nav = document.getElementById('spaces');
-  const stale = board.sources.filter((s) => s.stale);
 
-  const sortedQuestions = [...board.needsYou.questions.items].sort(compareQuestions);
-  const visibleQuestions = sortedQuestions.filter((q) => !q.id || !committed.includes(q.id));
-  const selectedQuestion =
-    visibleQuestions.find((q) => picked && questionKey(q) === questionKey(picked)) ??
-    visibleQuestions.find((q) => picked && memberIds(q).some((id) => memberIds(picked).includes(id))) ??
-    visibleQuestions[0];
-  const waiting = space !== 'chief' && visibleQuestions.length > 0;
+  const {
+    attention,
+    questions: visibleQuestions,
+    questionEntries,
+    verifications,
+    omitted,
+    staleSources: stale,
+    partial,
+  } = present(board, { committed });
 
-  const { questions, blocked, trust, proposals, unknown } = board.needsYou;
-  const remaining = [
-    ...unknown.items.map((item) => 'Résultat à vérifier · ' + item.summary),
-    ...proposals.items.map((item) => item.agent + ' · ' + item.summary),
-    ...blocked.items.map((item) => item.name + ' attend ton aide'),
-    ...trust.items.map((item) => item.project + ' · Accès à vérifier'),
-  ];
+  const selectedEntry =
+    (picked && questionEntries.find((entry) => entry.key === picked.key)) ??
+    (picked &&
+      questionEntries.find((entry) =>
+        memberIds(entry.question).some((id) => memberIds(picked.question).includes(id)),
+      )) ??
+    (displayedId.current
+      ? questionEntries.find(
+          (entry) =>
+            entry.question.id === displayedId.current && !!peek(props, displayedId.current!, props.drafts),
+        )
+      : undefined) ??
+    questionEntries[0];
+  const selectedQuestion = selectedEntry?.question;
+  useLayoutEffect(() => {
+    displayedId.current = selectedQuestion?.id;
+  }, [selectedQuestion?.id]);
+
+  const hasQuestionsOrPending = visibleQuestions.length > 0 || !!pending;
+  const hasVerificationsOrOmitted = verifications.length > 0 || omitted.total > 0;
+  const waiting = space !== 'chief' && (attention > 0 || !!pending);
+  const waitingLabel = hasQuestionsOrPending
+    ? hasVerificationsOrOmitted
+      ? 'Décisions et vérifications en attente'
+      : 'Décisions en attente'
+    : 'Vérifications en attente';
 
   const hasAnotherActionable = visibleQuestions.some((q) => q.actionable && q.id);
   const activeDecision =
@@ -175,7 +196,7 @@ export function Workspace(props: Props) {
   }
 
   function selectDecisionById(id: string, detail?: Detail) {
-    const found = visibleQuestions.find((q) => q.id === id && q.actionable);
+    const found = questionEntries.find((entry) => entry.question.id === id && entry.question.actionable);
     if (detail) {
       const text = detail.title ?? detail.questions[0]?.text ?? 'Décision';
       setPinnedDecision({ id, text, kind: 'requested', detail });
@@ -200,7 +221,12 @@ export function Workspace(props: Props) {
     if (to.space === 'reviews') resetFilters((r) => ({ ...r, reviews: r.reviews + 1 }));
     if (to.question) {
       setPinnedDecision(undefined);
-      pick(to.question);
+      const matched =
+        questionEntries.find((entry) => entry.question.id && entry.question.id === to.question!.id) ?? {
+          key: questionKey(to.question),
+          question: to.question,
+        };
+      pick(matched);
     }
     const pr = board.prs?.groups?.flatMap((g) => g.items).find((x) => pullKey('personal', x) === to.target);
     if (pr && !isRecent(pr, clock.read().at)) setRecent(false);
@@ -221,7 +247,11 @@ export function Workspace(props: Props) {
     aim(undefined);
     const section = main.current.querySelector('[data-part=workspace] > section:not([hidden])');
     const found =
-      goal.target && section?.querySelector<HTMLElement>(`[data-target="${CSS.escape(goal.target)}"]`);
+      goal.target &&
+      (section?.querySelector<HTMLElement>(`[data-target="${CSS.escape(goal.target)}"]`) ??
+        (goal.target === 'verifications:more'
+          ? section?.querySelector<HTMLElement>('[data-target="verifications"]')
+          : null));
     if (found) {
       let ancestor = found.closest('details');
       while (ancestor) {
@@ -231,7 +261,9 @@ export function Workspace(props: Props) {
     }
     const row: HTMLElement | null =
       (found &&
-        (found.querySelector<HTMLElement>(':scope > :is(summary, h1, h2), :scope [data-part=ask-decision] h1, :scope [data-part=ask-decision] h2') ??
+        (found.querySelector<HTMLElement>(
+          ':scope > :is(summary, h1, h2), :scope [data-part=ask-decision] :is(h1, h2), :scope [data-part=verification-lead] h2',
+        ) ??
           found)) ||
       null;
     if (row) {
@@ -353,7 +385,7 @@ export function Workspace(props: Props) {
               })}
               {waiting && (
                 <span id="waiting" className="sr-only">
-                  Décisions en attente
+                  {waitingLabel}
                 </span>
               )}
             </nav>
@@ -401,7 +433,13 @@ export function Workspace(props: Props) {
       )}
       {dialog === 'help' && <Help close={() => setDialog(undefined)} />}
       {dialog === 'search' && (
-        <Palette board={board} loaded={loaded.current} go={reach} close={() => setDialog(undefined)} />
+        <Palette
+          board={board}
+          committed={committed}
+          loaded={loaded.current}
+          go={reach}
+          close={() => setDialog(undefined)}
+        />
       )}
       {absent && (
         <p role="status" className="mb-4">
@@ -422,8 +460,8 @@ export function Workspace(props: Props) {
                 : 'Lecture seule'}
             </span>
           </div>
-          {!pending && !showingPinned && visibleQuestions.length > 1 && selectedQuestion && (
-            <DecisionPicker questions={visibleQuestions} current={selectedQuestion} onPick={pick} />
+          {!pending && !showingPinned && questionEntries.length > 1 && selectedEntry && (
+            <DecisionPicker entries={questionEntries} current={selectedEntry} onPick={pick} />
           )}
         </div>
 
@@ -502,28 +540,12 @@ export function Workspace(props: Props) {
           </section>
         )}
 
-        {(questions.more > 0 || remaining.length > 0) && (
-          <div data-anchor className="mb-3 grid gap-1.5">
-            {questions.more > 0 && (
-              <p className="m-0 text-xs text-muted-foreground">
-                {questions.more} autres décisions dans Fleet.
-              </p>
-            )}
-            {remaining.length > 0 && (
-              <Disclosure
-                item
-                className="rounded-xl bg-surface-subtle px-3.5 py-0.5 open:pb-2.5"
-                summary={`${remaining.length} point${remaining.length > 1 ? 's' : ''} à vérifier dans Fleet`}
-              >
-                {remaining.map((v, i) => (
-                  <p key={i} className="text-sm text-foreground">
-                    {v}
-                  </p>
-                ))}
-              </Disclosure>
-            )}
-          </div>
-        )}
+        <VerificationsSection
+          verifications={verifications}
+          omitted={omitted}
+          target={props.target}
+          compact={Boolean(activeDecision || showReadOnlyCard)}
+        />
 
         {d.dialogue && summary}
 
@@ -556,8 +578,12 @@ export function Workspace(props: Props) {
                 ? 'Lecture seule · La conversation avec Fleet n’est pas activée sur ce poste.'
                 : 'Mode lecture seule · Les décisions et la conversation ne sont pas disponibles sur cette source.'}
             </p>
-            {!visibleQuestions.length && !pending && (
-              <p className="mt-1.5 mb-0">Aucune décision en attente.</p>
+            {attention === 0 && !pending && !showingPinned && (
+              <p className="mt-1.5 mb-0">
+                {partial || props.disabled
+                  ? 'Dernier état connu · relevé partiel ou source à actualiser.'
+                  : 'Aucune décision en attente.'}
+              </p>
             )}
           </div>
         )}

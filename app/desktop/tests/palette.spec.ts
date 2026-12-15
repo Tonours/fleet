@@ -333,3 +333,99 @@ test('Moving back up keeps each result below the sticky search field', { tag: '@
     expect((await selected.boundingBox())!.y).toBeGreaterThanOrEqual(field!.y + field!.height);
   }
 });
+
+test(
+  'S2.1 · the palette finds verifications and omissions, focuses their section reliably and writes nothing',
+  { tag: '@flow' },
+  async ({ page }) => {
+    let vanish = false;
+    let tick = 0;
+    const rig = await open(
+      page,
+      (b) => {
+        b.at = new Date(Date.parse(b.at) + 1000 * ++tick).toISOString();
+        b.needsYou.questions = { items: [], more: 0 };
+        if (vanish) {
+          b.needsYou.blocked = { items: [], more: 0 };
+          b.needsYou.trust = { items: [], more: 0 };
+          return;
+        }
+        b.needsYou.blocked = { items: [{ name: 'worker-paiement' }], more: 0 };
+        b.needsYou.trust = {
+          items: [{ project: 'api' }, { project: 'billing' }, { project: 'api' }],
+          more: 2,
+        };
+      },
+      true,
+      true,
+      { eligible: false },
+    );
+
+    await page.getByRole('main').focus();
+    await page.keyboard.press('p');
+    const before = await storage(page);
+    const calls = journal(rig.chat);
+
+    // Non-lead verification (billing) opens the disclosure and focuses its summary reliably.
+    await find(page, 'billing');
+    const billingOption = palette(page).getByRole('group', { name: 'À vérifier' }).getByRole('option', { name: /billing/ });
+    await expect(billingOption).toBeVisible();
+    await billingOption.click();
+    await expect(palette(page)).toHaveCount(0);
+    await expect(here(page)).toHaveAccessibleName('Fleet');
+    await expect.poll(() => focused(page)).toBe('verifications:more');
+    await expect(page.locator('[data-part=verifications] details')).toHaveAttribute('open', '');
+    await expect(page.locator('[data-part=verifications] details')).toContainText('billing');
+
+    // Homonyms both appear in Palette.
+    await find(page, 'api');
+    await expect(palette(page).getByRole('group', { name: 'À vérifier' }).getByRole('option', { name: /api/ })).toHaveCount(2);
+    await page.keyboard.press('Escape');
+
+    // Lead verification (worker-paiement) focuses the main verification section reliably.
+    await find(page, 'worker-paiement');
+    await palette(page).getByRole('option', { name: /worker-paiement/ }).click();
+    await expect.poll(() => focused(page)).toBe('verifications');
+
+    // Omissions entry is searchable and reaches the section cleanly.
+    await find(page, 'hors du relevé');
+    await palette(page).getByRole('option', { name: /hors du relevé/ }).click();
+    await expect.poll(() => focused(page)).toBe('verifications:more');
+
+    expect(await storage(page)).toBe(before);
+    onlyReads(calls);
+
+    // If all verifications disappear while palette is open, selecting one announces absence on h1.
+    await find(page, 'worker-paiement');
+    const goneOption = palette(page).getByRole('option', { name: /worker-paiement/ });
+    await expect(goneOption).toBeVisible();
+    vanish = true;
+    const beforePoll = tick;
+    await expect.poll(() => tick, { timeout: 15000 }).toBeGreaterThan(beforePoll);
+    await goneOption.click();
+    await expect(page.getByText('Absent du dernier relevé')).toBeVisible();
+    await expect(page.locator('h1:visible').first()).toBeFocused();
+  },
+);
+
+test(
+  'S2.1 · searching a verification during an active decision draft keeps the draft intact',
+  { tag: '@flow' },
+  async ({ page }) => {
+    await open(
+      page,
+      (b) => {
+        b.needsYou.trust = { items: [{ project: 'api' }, { project: 'billing' }], more: 0 };
+      },
+      true,
+      true,
+      { eligible: false },
+    );
+    const card = page.locator('[data-part=ask-decision]');
+    await card.getByRole('radio', { name: /Griser/ }).check();
+    await find(page, 'billing');
+    await palette(page).getByRole('option', { name: /billing/ }).click();
+    await expect.poll(() => focused(page)).toBe('verifications:more');
+    await expect(card.getByRole('radio', { name: /Griser/ })).toBeChecked();
+  },
+);

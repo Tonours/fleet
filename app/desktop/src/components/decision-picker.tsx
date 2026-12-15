@@ -1,28 +1,26 @@
 import { Select } from '@base-ui/react/select';
 import { Check, ChevronDown, Layers } from 'lucide-react';
-import type { Question } from '../board';
+import { questionKey, type QuestionEntry } from '../board';
 import { questionLabel } from '../Titles';
 
-export function questionKey(q: Question) {
-  return q.id ? `id:${q.id}` : JSON.stringify([q.project, q.asker, q.createdAt, q.text]);
-}
+export { questionKey };
 
 /** Navigation only. Picking a question never selects one of its answers. */
 export function DecisionPicker({
-  questions,
+  entries,
   current,
   onPick,
 }: {
-  questions: Question[];
-  current: Question;
-  onPick: (question: Question) => void;
+  entries: QuestionEntry[];
+  current: QuestionEntry;
+  onPick: (entry: QuestionEntry) => void;
 }) {
-  const count = `${questions.length} décisions en attente`;
+  const count = `${entries.length} décisions en attente`;
   return (
     <Select.Root
-      value={questionKey(current)}
+      value={current.key}
       onValueChange={(key) => {
-        const next = questions.find((q) => questionKey(q) === key);
+        const next = entries.find((entry) => entry.key === key);
         if (next) onPick(next);
       }}
     >
@@ -42,15 +40,15 @@ export function DecisionPicker({
       <Select.Portal>
         <Select.Positioner align="end" sideOffset={6} alignItemWithTrigger={false} className="z-30">
           <Select.Popup aria-label="Décisions en attente" className="picker-list w-[26rem]">
-            {questions.map((q) => (
+            {entries.map((entry) => (
               <Select.Item
-                key={questionKey(q)}
-                value={questionKey(q)}
+                key={entry.key}
+                value={entry.key}
                 className="flex cursor-pointer items-center gap-3 rounded-lg px-3 py-2 data-highlighted:bg-secondary"
               >
                 <span className="min-w-0 flex-1 wrap-anywhere">
-                  <span className="block text-xs text-muted-foreground">{q.project}</span>
-                  <Select.ItemText className="block text-sm/5">{questionLabel(q.text)}</Select.ItemText>
+                  <span className="block text-xs text-muted-foreground">{entry.question.project}</span>
+                  <Select.ItemText className="block text-sm/5">{questionLabel(entry.question.text)}</Select.ItemText>
                 </span>
                 <Select.ItemIndicator><Check className="size-4" aria-hidden /></Select.ItemIndicator>
               </Select.Item>

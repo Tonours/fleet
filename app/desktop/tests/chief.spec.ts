@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { filled, journal, open } from './rig';
+import { attention, faint, filled, journal, open, warm } from './rig';
 import { personal } from './personal';
 import {
   syntheticDefaultIdentity,
@@ -1264,3 +1264,367 @@ test('keyboard navigation keeps long v2 profile lists inside a short 900x420 win
   await expect(picker).toBeFocused();
   expect(rig.chat.state.dispatches).toBe(0);
 });
+
+test(
+  'S2.1 · four trust checks alone mark Fleet outside home, show primary check and compact access without false all-clear',
+  { tag: '@flow' },
+  async ({ page }) => {
+    const rig = await open(
+      page,
+      (b) => {
+        b.needsYou.questions = { items: [], more: 0 };
+        b.needsYou.trust = {
+          items: [{ project: 'api' }, { project: 'web' }, { project: 'billing' }, { project: 'docs' }],
+          more: 0,
+        };
+        b.desktop.hidden = 25;
+      },
+      true,
+      true,
+      { eligible: false },
+    );
+
+    const fleetTab = nav(page).getByRole('button', { name: 'Fleet', exact: true });
+    const dot = nav(page).locator('[data-part=dot]');
+
+    // Inside Fleet: no orange dot, no orange text, no warm surface, no false all-clear.
+    await expect(dot).toHaveCount(0);
+    await expect(page.getByText('Aucune décision en attente')).toHaveCount(0);
+    expect(await attention(page)).toEqual([]);
+    expect(await warm(page)).toEqual({ priority: 0, others: [] });
+
+    // Primary verification card clearly shows first trust check and sober CLI recourse (no pagination > 100).
+    const section = page.locator('[data-part=verifications]');
+    await expect(section).toBeVisible();
+    await expect(section).toContainText('Accès à vérifier');
+    await expect(section.getByRole('heading', { level: 2 })).toHaveText('api');
+    await expect(section).toContainText(/fleet control/);
+    await expect(section).toContainText(/fleet topo/);
+    await expect(section).toContainText(/100/);
+    // Summary-only: no invented link, approval button, or interpolated command.
+    await expect(section.locator('a')).toHaveCount(0);
+    await expect(section.getByRole('button')).toHaveCount(0);
+    await expect(section).not.toContainText('fleet control api');
+    await expect(section).not.toContainText('fleet topo api');
+
+    // Compact disclosure gives access to the remaining three trust checks.
+    const disclosure = section.locator('details');
+    await expect(disclosure).toBeVisible();
+    await expect(disclosure.locator('summary')).toContainText('3 autres');
+    await disclosure.locator('summary').click();
+    await expect(disclosure).toContainText('web');
+    await expect(disclosure).toContainText('billing');
+    await expect(disclosure).toContainText('docs');
+
+    // From Mes PR and Reviews, Fleet tab shows the orange dot and accessible description.
+    for (const key of ['p', '2'] as const) {
+      await page.getByRole('main').focus();
+      await page.keyboard.press(key);
+      await expect(dot).toBeVisible();
+      await expect(fleetTab).toHaveAccessibleDescription('Vérifications en attente');
+      expect(await attention(page)).toEqual(['pastille']);
+    }
+
+    // Returning to Fleet clears the dot and dispatches zero model turns.
+    await page.getByRole('main').focus();
+    await page.keyboard.press('1');
+    await expect(dot).toHaveCount(0);
+    expect(rig.chat.state.dispatches).toBe(0);
+  },
+);
+
+for (const [name, setup, heading, kindText] of [
+  [
+    'unknown alone',
+    (b: Parameters<NonNullable<Parameters<typeof open>[1]>>[0]) => {
+      b.needsYou.unknown = { items: [{ agent: 'slack', summary: 'Envoi Slack incertain' }], more: 0 };
+    },
+    'Envoi Slack incertain',
+    'Résultat à vérifier',
+  ],
+  [
+    'proposal alone',
+    (b: Parameters<NonNullable<Parameters<typeof open>[1]>>[0]) => {
+      b.needsYou.proposals = { items: [{ agent: 'deploy', summary: 'Publier la release' }], more: 0 };
+    },
+    'Publier la release',
+    'Proposition à vérifier',
+  ],
+  [
+    'blocked alone',
+    (b: Parameters<NonNullable<Parameters<typeof open>[1]>>[0]) => {
+      b.needsYou.blocked = { items: [{ name: 'worker-paiement' }], more: 0 };
+    },
+    'worker-paiement',
+    'Agent bloqué',
+  ],
+  [
+    'omitted need alone',
+    (b: Parameters<NonNullable<Parameters<typeof open>[1]>>[0]) => {
+      b.needsYou.trust.more = 3;
+      b.needsYou.questions.more = 2;
+    },
+    '5 besoins hors de ce relevé',
+    'Relevé incomplet',
+  ],
+] as const) {
+  test(`S2.1 · ${name} signals Fleet outside home and blocks false all-clear in read-only mode`, { tag: '@flow' }, async ({ page }) => {
+    await open(
+      page,
+      (b) => {
+        b.needsYou.questions = { items: [], more: 0 };
+        b.needsYou.unknown = { items: [], more: 0 };
+        b.needsYou.proposals = { items: [], more: 0 };
+        b.needsYou.blocked = { items: [], more: 0 };
+        b.needsYou.trust = { items: [], more: 0 };
+        setup(b);
+      },
+      false,
+      false,
+    );
+
+    const section = page.locator('[data-part=verifications]');
+    await expect(section).toBeVisible();
+    await expect(section).toContainText(kindText);
+    await expect(section.getByRole('heading', { level: 2 })).toHaveText(heading);
+    await expect(section).toContainText(/fleet control/);
+    await expect(section).toContainText(/fleet topo/);
+    await expect(page.getByText('Aucune décision en attente')).toHaveCount(0);
+    expect(await filled(page)).toEqual([]);
+
+    await page.getByRole('main').focus();
+    await page.keyboard.press('p');
+    await expect(nav(page).locator('[data-part=dot]')).toBeVisible();
+    await expect(nav(page).getByRole('button', { name: 'Fleet', exact: true })).toHaveAccessibleDescription(
+      'Vérifications en attente',
+    );
+  });
+}
+
+test(
+  'S2.1 · excludes kept/desktop.hidden/PRs/watches from tab dot and avoids false all-clear on stale or partial reads',
+  { tag: '@flow' },
+  async ({ page }) => {
+    let mode: 'clean' | 'stale' | 'partial-pr' = 'clean';
+    const { refresh } = await open(
+      page,
+      (b) => {
+        personal(b);
+        b.needsYou.questions = { items: [], more: 0 };
+        b.desktop.hidden = 25;
+        b.desktop.watch = [
+          { repo: 'atelier/portail', number: 42, sha: null, seenSha: null, seenAt: null, updatedAt: null, state: 'active' },
+        ];
+        b.desktop.watchMore = 3;
+        if (mode === 'stale') b.sources[0].stale = true;
+        if (mode === 'partial-pr') {
+          b.prs!.read = 2;
+          b.prs!.total = 3;
+        }
+      },
+      false,
+      false,
+    );
+
+    // Clean empty with desktop.hidden=25, PRs and watches -> NO verification card, NO tab dot.
+    await expect(page.locator('[data-part=verifications]')).toHaveCount(0);
+    await expect(page.getByText('Aucune décision en attente.')).toBeVisible();
+    await page.getByRole('main').focus();
+    await page.keyboard.press('p');
+    await expect(nav(page).locator('[data-part=dot]')).toHaveCount(0);
+
+    // Stale source with zero needs -> NO false green light.
+    await page.getByRole('main').focus();
+    await page.keyboard.press('1');
+    mode = 'stale';
+    await refresh();
+    await expect(page.getByText('Aucune décision en attente')).toHaveCount(0);
+    await expect(page.getByText(/Dernier état connu/)).toBeVisible();
+
+    // Partial PR readout with zero needs -> NO false green light.
+    mode = 'partial-pr';
+    await refresh();
+    await expect(page.getByText('Aucune décision en attente')).toHaveCount(0);
+    await expect(page.getByText(/Dernier état connu/)).toBeVisible();
+  },
+);
+
+test(
+  'S2.1 · mixed needs keep single decision foreground, compact verifications, homonyms and deduplicated IDs',
+  { tag: '@flow' },
+  async ({ page }) => {
+    await open(
+      page,
+      (b) => {
+        const first = b.needsYou.questions.items[0];
+        const second = b.needsYou.questions.items[1];
+        // Duplicate reliable ID must collapse to one; homonyms without ID must stay distinct.
+        b.needsYou.questions = { items: [first, { ...first }, second], more: 2 };
+        b.needsYou.unknown = { items: [{ agent: 'slack', summary: 'Envoi incertain' }], more: 0 };
+        b.needsYou.blocked = { items: [{ name: 'worker' }, { name: 'worker' }], more: 0 };
+        b.needsYou.trust = { items: [{ project: 'api' }, { project: 'api' }], more: 1 };
+      },
+      true,
+      true,
+      { eligible: false },
+    );
+
+    // Decision card stays primary with single filled CTA; picker shows 2 deduplicated questions.
+    await expect(askCard(page)).toBeVisible();
+    await expect(page.getByRole('combobox', { name: /2 décisions en attente/ })).toBeVisible();
+    expect(await filled(page)).toEqual(['Continuer']);
+    expect(await warm(page)).toEqual({ priority: 0, others: [] });
+
+    // Compact verification section below shows primary unknown check + compact access to 4 homonyms + 3 omitted.
+    const section = page.locator('[data-part=verifications]');
+    await expect(section).toBeVisible();
+    await expect(section).toContainText('Résultat à vérifier');
+    await expect(section).toContainText('Envoi incertain');
+    const disclosure = section.locator('details');
+    await disclosure.locator('summary').click();
+    await expect(disclosure.locator('li')).toHaveCount(4);
+    await expect(disclosure.locator('li', { hasText: 'worker' })).toHaveCount(2);
+    await expect(disclosure.locator('li', { hasText: 'api' })).toHaveCount(2);
+    await expect(disclosure).toContainText(/2 décisions/);
+    await expect(disclosure).toContainText(/1 accès à vérifier/);
+
+    // Outside Fleet, tab mark reflects both decisions and verifications.
+    await page.getByRole('main').focus();
+    await page.keyboard.press('p');
+    await expect(nav(page).locator('[data-part=dot]')).toBeVisible();
+    await expect(nav(page).getByRole('button', { name: 'Fleet', exact: true })).toHaveAccessibleDescription(
+      'Décisions et vérifications en attente',
+    );
+  },
+);
+
+test(
+  'S2.1 · refresh during an active decision and composer draft keeps selection, drafts and scroll intact',
+  { tag: '@flow' },
+  async ({ page }) => {
+    let arrived = false;
+    let tick = 0;
+    const rig = await open(
+      page,
+      (b) => {
+        b.at = new Date(Date.parse(b.at) + 1000 * ++tick).toISOString();
+        const base = b.needsYou.questions.items.slice(0, 2);
+        if (arrived) {
+          b.needsYou.questions = {
+            items: [
+              {
+                id: 'q-urgent',
+                priority: 0,
+                actionable: false,
+                asker: 'API',
+                project: 'API',
+                createdAt: '2026-12-12T07:00:00Z',
+                text: 'Urgence nouvellement arrivée',
+              },
+              ...base,
+            ],
+            more: 1,
+          };
+          b.needsYou.trust = {
+            items: [{ project: 'api' }, { project: 'web' }, { project: 'billing' }, { project: 'docs' }],
+            more: 0,
+          };
+        } else {
+          b.needsYou.questions = { items: base, more: 0 };
+        }
+      },
+      true,
+      true,
+      { eligible: false },
+    );
+
+    // Start drafting on the active decision and in the Chief composer.
+    const card = askCard(page);
+    await expect(card).toBeVisible();
+    await card.getByRole('radio', { name: /Griser/ }).check();
+    await card.getByRole('button', { name: 'Ajouter une précision' }).click();
+    await card.getByRole('textbox').fill('Brouillon décision en cours');
+    await composer(page).fill('Brouillon message Chief');
+
+    // Refresh injects a higher-priority question and 4 trust checks + 1 omitted.
+    arrived = true;
+    await rig.refresh();
+
+    // Open decision draft stays active and untouched; picker updates to 3; verifications appear below.
+    await expect(card.getByRole('radio', { name: /Griser/ })).toBeChecked();
+    await expect(card.getByRole('textbox')).toHaveValue('Brouillon décision en cours');
+    await expect(page.getByRole('combobox', { name: /3 décisions en attente/ })).toBeVisible();
+    await expect(page.locator('[data-part=verifications]')).toContainText('Accès à vérifier');
+    await expect(page.locator('[data-part=verifications]')).toContainText('api');
+    await expect(composer(page)).toHaveValue('Brouillon message Chief');
+    expect(rig.chat.state.dispatches).toBe(0);
+    expect(rig.chat.decisions.calls).toEqual([]);
+  },
+);
+
+for (const colorScheme of ['light', 'dark'] as const) {
+  test(
+    `S2.1 · verifications meet contrast and focus invariants and return to Fleet without scroll jump, ${colorScheme}`,
+    { tag: '@flow' },
+    async ({ page }) => {
+      await page.emulateMedia({ colorScheme });
+      await page.setViewportSize({ width: 900, height: 720 });
+      await open(
+        page,
+        (b) => {
+          b.needsYou.questions = { items: [], more: 0 };
+          b.needsYou.trust = {
+            items: Array.from({ length: 14 }, (_, i) => ({ project: `projet-${i + 1}` })),
+            more: 2,
+          };
+        },
+        true,
+        true,
+        { eligible: false },
+      );
+
+      const section = page.locator('[data-part=verifications]');
+      await expect(section).toBeVisible();
+      expect(await faint(page, 'texts')).toEqual([]);
+      expect(await faint(page, 'outlines')).toEqual([]);
+
+      // Keyboard focus on the verification disclosure shows a neutral focus ring (ink, not orange).
+      const summary = section.locator('details summary');
+      await page.getByRole('main').focus();
+      await page.keyboard.press('j');
+      await expect(summary).toBeFocused();
+      expect(
+        await summary.evaluate((el) => {
+          const s = getComputedStyle(el);
+          return {
+            style: s.outlineStyle,
+            drawn: parseFloat(s.outlineWidth) >= 1,
+            ink: s.outlineColor === getComputedStyle(document.body).color,
+          };
+        }),
+      ).toEqual({ style: 'solid', drawn: true, ink: true });
+
+      // Expand the compact list, scroll midway, switch to Mes PR and back: scroll stays put.
+      await summary.click();
+      expect(await faint(page, 'texts')).toEqual([]);
+      const main = page.getByRole('main');
+      await main.evaluate((el) => {
+        el.scrollTop = 180;
+      });
+      const beforeScroll = await main.evaluate((el) => el.scrollTop);
+      expect(beforeScroll).toBeGreaterThan(50);
+
+      await main.focus();
+      await page.keyboard.press('p');
+      await expect(nav(page).locator('[data-part=dot]')).toBeVisible();
+      await page.keyboard.press('1');
+      await expect(nav(page).locator('[data-part=dot]')).toHaveCount(0);
+      const afterScroll = await main.evaluate((el) => el.scrollTop);
+      expect(Math.abs(afterScroll - beforeScroll)).toBeLessThanOrEqual(2);
+
+      // Switching source to macbook-work names the remote host in the verified CLI recourse.
+      await page.getByLabel('Source Fleet').selectOption('macbook-work');
+      await expect(section).toContainText('sur macbook-work avec fleet control ou fleet topo');
+    },
+  );
+}

@@ -8,7 +8,7 @@ import { NativeSelect } from '#components/ui/native-select';
 import type { Draft } from './decisions';
 import { Workspace } from './Workspace';
 import logo from '../src-tauri/icons/icon.png';
-import { dateLabel, failures, present, type Failure, type Snapshot, type Target } from './board';
+import { dateLabel, failures, present, verificationRecourse, type Failure, type Snapshot, type Target } from './board';
 import { useSnapshot } from './useSnapshot';
 
 function guidance(error: Failure, target: Target) {
@@ -30,9 +30,9 @@ function guidance(error: Failure, target: Target) {
   }
 }
 
-function Board({ board, disconnected }: { board: Snapshot; disconnected: boolean }) {
-  const { priority, attention, threads } = present(board);
-  const stale = board.sources.filter((source) => source.stale).map((s) => s.name);
+function Board({ board, disconnected, target }: { board: Snapshot; disconnected: boolean; target: Target }) {
+  const { priority, attention, questions, verifications, omitted, staleSources, partial, threads } = present(board);
+  const stale = staleSources.map((s) => s.name);
   const reviews = board.prs?.requests?.length;
   return (
     <>
@@ -43,7 +43,7 @@ function Board({ board, disconnected }: { board: Snapshot; disconnected: boolean
       )}
       {priority ? (
         <section>
-          <StatusLabel as="p" tone="attention">
+          <StatusLabel as="p" tone={questions.length > 0 ? 'attention' : 'warning'}>
             À examiner · {priority.label}
           </StatusLabel>
           <h1>{priority.text}</h1>
@@ -52,9 +52,15 @@ function Board({ board, disconnected }: { board: Snapshot; disconnected: boolean
               {attention - 1} autre{attention > 2 ? 's' : ''} en attente
             </p>
           )}
+          {questions.length === 0 && (verifications.length > 0 || omitted.total > 0) && (
+            <>
+              {omitted.total > 0 && <p>Hors de ce relevé · {omitted.breakdown.join(' · ')}.</p>}
+              <p>{verificationRecourse(target)}</p>
+            </>
+          )}
         </section>
       ) : (
-        <h1>{stale.length || disconnected ? 'Dernier état connu' : 'Aucune décision en attente'}</h1>
+        <h1>{partial || disconnected ? 'Dernier état connu' : 'Aucune décision en attente'}</h1>
       )}
 
       <dl className="mt-5 flex flex-wrap gap-x-6.5 gap-y-1.5 border-b border-border pb-6 text-[0.8125rem]">
@@ -198,7 +204,7 @@ export default function App() {
             retry={retry}
           />
         ) : board ? (
-          <Board board={board} disconnected={!!error} />
+          <Board board={board} disconnected={!!error} target={target} />
         ) : (
           <section data-part="empty" className="mt-12 max-w-[46ch]">
             <h1>{error ? failures[error] : `Connexion à ${names[target]}…`}</h1>

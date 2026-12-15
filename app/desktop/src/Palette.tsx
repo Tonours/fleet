@@ -6,7 +6,7 @@ import { useRef, useState } from 'react';
 import { Dialog } from '#components/ui/dialog';
 import { Input } from '#components/ui/input';
 import { Kbd } from '#components/ui/kbd';
-import type { Question } from './board';
+import { present, type Question } from './board';
 import { keyOf, pullKey, spaces, type Reading, type Space } from './desktop';
 
 /** Where the palette leads: a space, and the row or the card to reach in it. */
@@ -34,7 +34,8 @@ interface Entry extends Goal {
   also?: string;
 }
 
-function list(board: Reading, loaded: Loaded[]): [string, Entry[]][] {
+function list(board: Reading, loaded: Loaded[], committed?: readonly string[]): [string, Entry[]][] {
+  const view = present(board, { committed });
   const pull = (space: 'personal' | 'reviews', pr: Loaded): Entry => {
     const target = pullKey(space, pr);
     const {subject, context} = pullHeading(pr.title ?? "");
@@ -48,11 +49,29 @@ function list(board: Reading, loaded: Loaded[]): [string, Entry[]][] {
       also: [pr.repo + '#' + pr.number, pr.title].join(' '),
     };
   };
+  const checks: Entry[] = view.verifications.map((item, index) => ({
+    id: 'verification:' + item.key,
+    space: 'chief',
+    target: index === 0 ? 'verifications' : 'verifications:more',
+    name: item.title,
+    detail: [item.kindLabel, item.detail].filter(Boolean).join(' · '),
+    also: [item.kind, item.kindLabel, item.detail, item.note].filter(Boolean).join(' '),
+  }));
+  if (view.omitted.total > 0) {
+    checks.push({
+      id: 'verification:omitted',
+      space: 'chief',
+      target: view.verifications.length > 0 ? 'verifications:more' : 'verifications',
+      name: `${view.omitted.total} besoin${view.omitted.total > 1 ? 's' : ''} hors du relevé`,
+      detail: `Relevé incomplet · ${view.omitted.breakdown.join(' · ')}`,
+      also: 'incomplet omis hors releve fleet control fleet topo',
+    });
+  }
   return [
     ['Espaces', (Object.keys(spaces) as Space[]).map((space) => ({ id: space, space, name: spaces[space] }))],
     [
       'Décisions',
-      board.needsYou.questions.items
+      view.questions
         .filter((q) => q.id)
         .map((q) => ({
           id: 'question:' + q.id,
@@ -64,6 +83,7 @@ function list(board: Reading, loaded: Loaded[]): [string, Entry[]][] {
           detail: q.project ?? q.asker,
         })),
     ],
+    ['À vérifier', checks],
     [
       'PR',
       [
@@ -82,7 +102,7 @@ const plain = (text: string) =>
     .toLowerCase();
 
 /** A long list says nothing before a first word: pull requests wait for it. */
-const brief = new Set(['Espaces', 'Décisions']);
+const brief = new Set(['Espaces', 'Décisions', 'À vérifier']);
 
 /**
  * Choose a place, nothing else: no command, no conversation, no draft. The list is
@@ -90,16 +110,18 @@ const brief = new Set(['Espaces', 'Décisions']);
  */
 export function Palette({
   board,
+  committed,
   loaded,
   go,
   close,
 }: {
   board: Reading;
+  committed?: readonly string[];
   loaded: Loaded[];
   go: (goal: Goal) => void;
   close: () => void;
 }) {
-  const [groups] = useState(() => list(board, loaded));
+  const [groups] = useState(() => list(board, loaded, committed));
   const [query, setQuery] = useState('');
   const input = useRef<HTMLInputElement>(null);
   const words = plain(query).split(/\s+/).filter(Boolean);

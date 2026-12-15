@@ -521,4 +521,5 @@ impl DesktopBlockages {
 }
 
 #[cfg(test)]
+#[path = "../../tests/common/desktop_blockages.rs"]
 mod tests;

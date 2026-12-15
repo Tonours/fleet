@@ -148,11 +148,11 @@ impl Storage {
     /// Whether an event of `kind` with `subject` was ever raised, open or closed.
     pub fn has_event(&self, kind: EventKind, subject: &str) -> Result<bool, StorageError> {
         self.with("read owner event by subject", |conn| {
-            Ok(conn.query_row(
-                "SELECT EXISTS (SELECT 1 FROM owner_events WHERE kind = ?1 AND subject = ?2)",
-                params![kind, subject],
-                |row| row.get::<_, bool>(0),
-            )?)
+            Ok(conn
+                .prepare_cached(
+                    "SELECT EXISTS (SELECT 1 FROM owner_events WHERE kind = ?1 AND subject = ?2)",
+                )?
+                .query_row(params![kind, subject], |row| row.get::<_, bool>(0))?)
         })
     }
 
@@ -396,7 +396,7 @@ impl Storage {
             let prefix = format!("{ROUTINE_SUBJECT}{name}:{label}:");
             query_one(
                 conn,
-                "SELECT * FROM owner_events WHERE kind = 'report' AND substr(subject, 1, length(?1)) = ?1 AND json_extract(body, '$.label') = ?2 ORDER BY rowid DESC LIMIT 1",
+                "SELECT * FROM owner_events WHERE kind = 'report' AND substr(subject,1,8)='routine:' AND substr(subject, 1, length(?1)) = ?1 AND json_extract(body, '$.label') = ?2 ORDER BY rowid DESC LIMIT 1",
                 params![prefix, label],
                 event_row,
             )
@@ -410,8 +410,8 @@ impl Storage {
         self.with("read routine reports to post", |conn| {
             query_all(
                 conn,
-                "SELECT e.* FROM owner_events e WHERE e.kind = 'report' AND substr(e.subject, 1, length(?1)) = ?1 AND NOT EXISTS (SELECT 1 FROM slack_posts p WHERE p.kind = 'event' AND p.item = e.id) AND NOT EXISTS (SELECT 1 FROM owner_events o WHERE o.kind = 'report' AND substr(o.subject, 1, length(?1)) = ?1 AND o.rowid < e.rowid AND json_extract(o.body, '$.routine') IS json_extract(e.body, '$.routine') AND json_extract(o.body, '$.label') IS json_extract(e.body, '$.label') AND NOT EXISTS (SELECT 1 FROM slack_posts q WHERE q.kind = 'event' AND q.item = o.id)) ORDER BY e.rowid",
-                params![ROUTINE_SUBJECT],
+                "SELECT e.* FROM owner_events e WHERE e.kind = 'report' AND substr(e.subject,1,8)='routine:' AND NOT EXISTS (SELECT 1 FROM slack_posts p WHERE p.kind = 'event' AND p.item = e.id) AND NOT EXISTS (SELECT 1 FROM owner_events o WHERE o.kind = 'report' AND substr(o.subject,1,8)='routine:' AND o.rowid < e.rowid AND json_extract(o.body, '$.routine') IS json_extract(e.body, '$.routine') AND json_extract(o.body, '$.label') IS json_extract(e.body, '$.label') AND NOT EXISTS (SELECT 1 FROM slack_posts q WHERE q.kind = 'event' AND q.item = o.id)) ORDER BY e.rowid",
+                [],
                 event_row,
             )
         })
@@ -422,8 +422,7 @@ impl Storage {
     /// report does not count.
     pub fn report_delivered(&self, prefix: &str, now: i64) -> Result<bool, StorageError> {
         self.with("read report delivery", |conn| {
-            Ok(conn.query_row(
-                "SELECT EXISTS (SELECT 1 FROM owner_events e WHERE e.kind = 'report' AND substr(e.subject, 1, length(?1)) = ?1 AND (EXISTS (SELECT 1 FROM slack_posts p WHERE p.kind = 'event' AND p.item = e.id) OR EXISTS (SELECT 1 FROM slack_sending s WHERE s.kind = 'event' AND s.item = e.id AND COALESCE(json_extract(e.body, '$.expires'), ?2 + 1) > ?2)))",
+            Ok(conn.prepare_cached("SELECT EXISTS (SELECT 1 FROM owner_events e WHERE e.kind = 'report' AND substr(e.subject, 1, length(?1)) = ?1 AND (EXISTS (SELECT 1 FROM slack_posts p WHERE p.kind = 'event' AND p.item = e.id) OR EXISTS (SELECT 1 FROM slack_sending s WHERE s.kind = 'event' AND s.item = e.id AND COALESCE(json_extract(e.body, '$.expires'), ?2 + 1) > ?2)))")?.query_row(
                 params![prefix, now],
                 |row| row.get::<_, bool>(0),
             )?)

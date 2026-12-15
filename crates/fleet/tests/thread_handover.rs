@@ -511,6 +511,7 @@ fn counts_the_pending_wakes_in_the_bound_of_a_handover() {
             env.panes.set_screen("s2", "❯");
             let wakes: Vec<NewWake> = (0..pending)
                 .map(|n| NewWake {
+                    head: None,
                     key: format!("k{n}"),
                     rule: WakeRuleName::Resumed,
                     event: "r".repeat(8000),
@@ -573,6 +574,7 @@ fn chains_claude_pi_and_claude_and_a_later_wake_keeps_the_last_step() {
             .record_wakes(
                 &part,
                 &[NewWake {
+                    head: None,
                     key: "k".into(),
                     rule: WakeRuleName::Resumed,
                     event: "resumed".into(),

@@ -577,6 +577,13 @@ fn board_worker_reads_live_wal_and_preserves_proposal_expiration() {
             seeded.storage.proposal("expired").unwrap().unwrap().status,
             ProposalStatus::Expired
         );
+        writer.execute_batch("BEGIN IMMEDIATE").unwrap();
+        let idle = tokio::time::timeout(Duration::from_secs(1), board_snapshot(&board))
+            .await
+            .expect("idle reads must not wait for another writer")
+            .unwrap();
+        assert_eq!(idle["needsYou"]["proposals"]["items"][0]["id"], "live");
+        writer.execute_batch("ROLLBACK").unwrap();
     });
 }
 
@@ -4574,7 +4581,7 @@ fn scheduled_tasks_show_only_the_selected_history_and_keep_fleet_rows_when_routi
     assert_eq!(snapshot["routines"]["error"], "source offline");
     let app = board_json(&snap(&snapshot), None).unwrap();
     assert_eq!(app["scheduledTasks"], snapshot["scheduledTasks"]);
-    let agent = show(&board, Some(&json!({"id":"agent:alpha:brief"}))).unwrap();
+    let agent = run(show(&board, Some(&json!({"id":"agent:alpha:brief"})))).unwrap();
     assert_eq!(agent["task"]["state"], "admitted");
     assert_eq!(agent["task"]["next"], "2026-10-19T06:15:00.000Z");
     assert!(
@@ -4595,17 +4602,17 @@ fn scheduled_tasks_show_only_the_selected_history_and_keep_fleet_rows_when_routi
         "a reused pane's lifetime is not the tick's duration"
     );
     assert_eq!(agent["history"]["partial"], true);
-    let sibling = show(&board, Some(&json!({"id":"agent:beta:brief"}))).unwrap();
+    let sibling = run(show(&board, Some(&json!({"id":"agent:beta:brief"})))).unwrap();
     assert_eq!(sibling["history"]["runs"], json!([]));
     assert_eq!(sibling["task"]["state"], "never");
-    let recap = show(&board, Some(&json!({"id":"recap:prs"}))).unwrap();
+    let recap = run(show(&board, Some(&json!({"id":"recap:prs"})))).unwrap();
     assert_eq!(recap["task"]["next"], "2026-10-19T07:00:00.000Z");
     assert_eq!(recap["history"]["runs"][0]["state"], "generated");
     storage.set_paused(true).unwrap();
-    let paused = show(&board, Some(&json!({"id":"agent:alpha:brief"}))).unwrap();
+    let paused = run(show(&board, Some(&json!({"id":"agent:alpha:brief"})))).unwrap();
     assert_eq!(paused["task"]["state"], "paused");
     assert!(paused["task"]["next"].is_null());
-    assert!(show(&board, Some(&json!({"id":"routine:../bogus"}))).is_err());
+    assert!(run(show(&board, Some(&json!({"id":"routine:../bogus"})))).is_err());
 }
 
 #[test]
@@ -5090,4 +5097,29 @@ fn board_feed_keeps_the_shape_pinned_by_the_shared_fixture() {
     let board = board_json(&snap(&panel_snapshot()), None).expect("json");
     assert_eq!(pinned["version"], board["version"]);
     assert_eq!(skeleton(&board), skeleton(&pinned));
+}
+
+#[test]
+fn board_worker_refuses_in_place_schema_version_skew_between_snapshots() {
+    let Seeded { storage, _dir, .. } = seeded();
+    let board = page_reader(&storage, _dir.path());
+    // First snapshot opens and caches the read/maint connections on the worker.
+    assert!(
+        run(async { board_snapshot(&board).await })
+            .expect("first snapshot")
+            .is_object()
+    );
+    // Bump user_version in place (same inode) from a separate connection.
+    let db_path = _dir.path().join("fleet.sqlite");
+    let raw = rusqlite::Connection::open(&db_path).expect("raw open");
+    raw.execute_batch("PRAGMA user_version = 999")
+        .expect("bump user_version");
+    drop(raw);
+    let err = run(async { board_snapshot(&board).await })
+        .expect_err("reused worker connection must reject schema skew");
+    assert!(
+        err.message().contains("read-only schema 999, expected"),
+        "expected schema skew error, got: {}",
+        err.message()
+    );
 }

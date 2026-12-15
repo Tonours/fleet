@@ -9,7 +9,7 @@ use super::run::{
     BoardEvent, BoardInput, BoardIo, BoardOutput, DataListener, EventListener, Writer,
 };
 use crate::peer::native::{TerminalMode, isatty, set_terminal_mode, terminal_mode, terminal_size};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::io::{Read, Write};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -136,13 +136,26 @@ impl BoardInput for Rc<TerminalInput> {
 }
 
 pub struct TerminalOutput {
+    size: Rc<Cell<Option<(usize, usize)>>>,
     resize: RefCell<Option<JoinHandle<()>>>,
     failure: RefCell<Option<Rc<dyn Fn()>>>,
 }
 
 impl TerminalOutput {
+    fn dimensions(&self) -> Option<(usize, usize)> {
+        if self.resize.borrow().is_none() {
+            return terminal_size(STDOUT);
+        }
+        self.size.get().or_else(|| {
+            let size = terminal_size(STDOUT);
+            self.size.set(size);
+            size
+        })
+    }
+
     pub fn new() -> Rc<Self> {
         Rc::new(Self {
+            size: Rc::new(Cell::new(None)),
             resize: RefCell::new(None),
             failure: RefCell::new(None),
         })
@@ -167,11 +180,11 @@ impl Writer for Rc<TerminalOutput> {
 
 impl BoardOutput for Rc<TerminalOutput> {
     fn columns(&self) -> Option<usize> {
-        terminal_size(STDOUT).map(|(columns, _)| columns)
+        self.dimensions().map(|(columns, _)| columns)
     }
 
     fn rows(&self) -> Option<usize> {
-        terminal_size(STDOUT).map(|(_, rows)| rows)
+        self.dimensions().map(|(_, rows)| rows)
     }
 
     fn is_tty(&self) -> bool {
@@ -179,17 +192,30 @@ impl BoardOutput for Rc<TerminalOutput> {
     }
 
     fn on_resize(&self, listener: Rc<dyn Fn()>) {
-        let Ok(mut winch) = signal(SignalKind::window_change()) else {
+        self.off_resize();
+        // A background process group can miss SIGWINCH while suspended.
+        let (Ok(mut winch), Ok(mut resumed)) = (
+            signal(SignalKind::window_change()),
+            signal(SignalKind::from_raw(libc::SIGCONT)),
+        ) else {
             return;
         };
+        let size = self.size.clone();
         *self.resize.borrow_mut() = Some(tokio::task::spawn_local(async move {
-            while winch.recv().await.is_some() {
+            loop {
+                tokio::select! {
+                    Some(()) = winch.recv() => {},
+                    Some(()) = resumed.recv() => {},
+                    else => break,
+                }
+                size.set(None);
                 listener();
             }
         }));
     }
 
     fn off_resize(&self) {
+        self.size.set(None);
         if let Some(task) = self.resize.borrow_mut().take() {
             task.abort();
         }

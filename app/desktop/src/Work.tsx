@@ -1,3 +1,4 @@
+import { usePoll } from './pollClock';
 import { missionDisplay, missionTitle, PullTitle, statusText } from './Titles';
 import { PersonalDetail } from './PersonalDetail';
 import type { ChatReference } from './Conversation';
@@ -11,7 +12,7 @@ import {
   Search,
   UsersRound,
 } from 'lucide-react';
-import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { Fragment, useMemo, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { CopyButton } from '#components/copy-button';
 import { Disclosure } from '#components/disclosure';
 import { StatusLabel, type BadgeTone } from '#components/status-label';
@@ -27,7 +28,6 @@ import { Requests } from './ExistingRequests';
 import { identity } from './requests';
 import {
   label,
-  missionOf,
   pullKey,
   type Discuss,
   type Member,
@@ -80,9 +80,8 @@ function State({ value, alert = false, children }: { value: string; alert?: bool
 }
 
 type Contact = { writeAgent?: import('./AgentDialogue').WriteAgent };
-type Row = Contact & { board: Reading; mission: Mission; member: Member; last: boolean; discuss: Discuss };
-function Agent({ board, mission, member, last, discuss, writeAgent }: Row) {
-  const thread = board.threads.items.find((t) => t.id === member.id);
+type Row = Contact & { thread?: Reading['threads']['items'][number]; board: Reading; mission: Mission; member: Member; last: boolean; discuss: Discuss };
+function Agent({ thread, board, mission, member, last, discuss, writeAgent }: Row) {
   const estimate = thread?.progress?.estimate;
   return (
     <Disclosure
@@ -176,6 +175,20 @@ export function Fleet({
 }) {
   const desktop = useDesktop();
   const { agents, missions, others, moreLive } = board.desktop;
+  const threads = useMemo(() => new Map(board.threads.items.map((t) => [t.id, t])), [board.threads.items]);
+  const assignments = useMemo(() => {
+    const names = new Map<string, Mission>();
+    for (const mission of missions) {
+      for (const member of mission.members) {
+        if (!member.pane) continue;
+        for (const project of [member.project, null]) {
+          const key = JSON.stringify([member.pane.agent, project]);
+          if (!names.has(key)) names.set(key, mission);
+        }
+      }
+    }
+    return names;
+  }, [missions]);
   const resolvedOnlyCount = missions.filter(isResolvedOnlyMission).length;
   const liveCount = missions.length - resolvedOnlyCount;
   const defaultFilter: 'all' | 'live' | 'attention' | 'active' | 'resolved' =
@@ -240,7 +253,7 @@ export function Fleet({
     const chosenMission = chosen?.mission;
     const chosenMember = chosen?.member;
     const chosenInfo = chosenMission ? missionDisplay(chosenMission, board) : undefined;
-    const chosenThread = chosenMember ? board.threads.items.find((t) => t.id === chosenMember.id) : undefined;
+    const chosenThread = chosenMember ? threads.get(chosenMember.id) : undefined;
     const chosenEstimate = chosenThread?.progress?.estimate;
     const chosenStage = chosenMember ? label(memberStateValue(chosenMember)) : undefined;
     return (
@@ -763,7 +776,7 @@ export function Fleet({
                 <State value={a.state} />
               </span>
               <span className={sentence}>
-                {[a.project, missionTitle(missionOf(missions, a)?.name ?? 'Sans mission')].filter(Boolean).join(' · ')}
+                {[a.project, missionTitle(assignments.get(JSON.stringify([a.name, a.project || null]))?.name ?? 'Sans mission')].filter(Boolean).join(' · ')}
               </span>
             </>
           }
@@ -791,12 +804,13 @@ const actions: Record<string, string> = {
 };
 
 /** Moved in the last hour, or at an unknown date. */
-export function isRecent(pr: { updatedAt: string | null }, board: Reading) {
-  const age = Date.parse(board.at) - Date.parse(pr.updatedAt ?? '');
+export function isRecent(pr: { updatedAt: string | null }, at: string) {
+  const age = Date.parse(at) - Date.parse(pr.updatedAt ?? '');
   return !Number.isFinite(age) || age <= 3600000;
 }
 
 type PersonalProps = Scope & {
+  visible: boolean;
   active: boolean;
   /** Show only what moved in the last hour. */
   recent: boolean;
@@ -812,6 +826,7 @@ type PersonalProps = Scope & {
 };
 export function Personal({
   active,
+  visible,
   recent,
   setRecent,
   resetFilter = 0,
@@ -846,10 +861,11 @@ export function Personal({
     }
   }, [listOpen]);
   const prWords = plain(prQuery).split(/\s+/).filter(Boolean);
-  const recentGroups = (prs?.groups ?? []).map((group) => ({
+  const { at } = usePoll(visible && recent);
+  const recentGroups = useMemo(() => (prs?.groups ?? []).map((group) => ({
     ...group,
-    items: group.items.filter((pr) => !recent || isRecent(pr, board)),
-  }));
+    items: group.items.filter((pr) => !recent || isRecent(pr, at)),
+  })), [prs, recent, at]);
   const allRows = recentGroups.flatMap((group) => group.items);
   const groups = recentGroups.map((group) => ({
     ...group,
@@ -872,7 +888,7 @@ export function Personal({
       !chosen &&
       last &&
       identity(last) === picked &&
-      (!recent || isRecent(last, board)));
+      (!recent || isRecent(last, at)));
   const selected = missing ? last : chosen ?? rows[0] ?? allRows[0];
   const selection = selected && identity(selected);
   useLayoutEffect(() => {

@@ -1,7 +1,7 @@
 //! The owner's open PRs grouped by their next action, one list for every board client
 //! (`docs/board.md` § Pull requests). The PR pass stores what it read; each snapshot
 //! classifies it again with the threads and the announcement channel as they are then.
-use super::prs::{POLL_MS, RequestedPr, SeenPr, branch_owner, pr_conflicting, pr_red};
+use super::prs::{POLL_MS, RequestedPr, SeenPr, pr_conflicting, pr_red, select_owner};
 use super::slack::TECH_PR_WINDOW_MS as WINDOW_MS;
 use crate::storage::db::{Checkout, Followup, Storage, StorageError, TechPrScan};
 use crate::time::iso_string;
@@ -258,16 +258,39 @@ pub fn overview_json(
         })
         .collect();
     let mut rows = Vec::new();
+    let branches: Vec<_> = read
+        .prs
+        .iter()
+        .filter(|p| !p.fork)
+        .map(|p| p.branch.as_str())
+        .collect();
+    let owners = storage.branch_threads(&branches)?;
+    let reads: Vec<_> = read
+        .prs
+        .iter()
+        .filter(|p| !p.fork)
+        .map(|p| crate::storage::db::FollowupRead {
+            repo: &p.repo,
+            number: p.number,
+            branch: &p.branch,
+            head: &p.head,
+            red: pr_red(p),
+            conflict: pr_conflicting(p),
+        })
+        .collect();
+    let mut followups = storage
+        .specialist_pr_followups(&reads, &checkouts)?
+        .into_iter();
     for pr in &read.prs {
         let mut classed = classify(pr, announced, now);
         let thread = if classed.group.handled() && !pr.fork {
-            branch_owner(
-                storage,
+            select_owner(
+                &owners,
                 watched(),
                 &pr.repo,
                 &pr.branch,
                 Some((pr.number, &pr.url)),
-            )?
+            )
             .map_or(
                 Value::Null,
                 |thread| json!({ "slug": thread.slug, "state": thread.state.as_str() }),
@@ -277,15 +300,7 @@ pub fn overview_json(
         };
         let mut owner_action = classed.group.handled() && thread.is_null();
         if !pr.fork
-            && let Some((status, posted)) = storage.specialist_pr_followup(
-                &pr.repo,
-                pr.number,
-                &pr.head,
-                &pr.branch,
-                pr_red(pr),
-                pr_conflicting(pr),
-                &checkouts,
-            )?
+            && let Some((status, posted)) = followups.next().flatten()
         {
             let status = if status == Followup::Missing
                 && (read.read_at > now || now.saturating_sub(read.read_at) > (POLL_MS * 2) as i64)

@@ -503,11 +503,17 @@ impl Interruptions {
         self.stuck
             .borrow_mut()
             .retain(|id, _| seen.contains_key(id));
-        for (id, pane) in &mut seen {
-            let status = match (self.pane_state)(id).await {
+        let ids: Vec<String> = seen.keys().cloned().collect();
+        let statuses =
+            futures_util::future::join_all(ids.iter().map(|id| (self.pane_state)(id))).await;
+        for (id, status) in ids.into_iter().zip(statuses) {
+            let status = match status {
                 Ok(status) => status,
                 Err(CallError::Storage(error)) => return Err(error),
                 Err(_) => continue,
+            };
+            let Some(pane) = seen.get_mut(&id) else {
+                continue;
             };
             pane.read = true;
             pane.stuck = match status {
@@ -522,13 +528,13 @@ impl Interruptions {
             match pane.stuck {
                 Some(stuck) => {
                     let mut tracked = self.stuck.borrow_mut();
-                    let entry = tracked.entry(id.clone()).or_insert((stuck, now));
+                    let entry = tracked.entry(id).or_insert((stuck, now));
                     if entry.0 != stuck {
                         *entry = (stuck, now);
                     }
                 }
                 None => {
-                    self.stuck.borrow_mut().remove(id);
+                    self.stuck.borrow_mut().remove(&id);
                 }
             }
         }

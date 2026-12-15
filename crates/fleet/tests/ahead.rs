@@ -2330,3 +2330,49 @@ fn raw_runner_uses_owned_birth_when_live_lookup_misses_and_cleans_same_session_c
         }
     });
 }
+
+#[test]
+fn inprocess_git_blob_sha1_matches_git_hash_object_across_block_boundaries() {
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+
+    let cases: Vec<Vec<u8>> = vec![
+        Vec::new(),
+        b"hello\n".to_vec(),
+        vec![b'a'; 47], // header "blob 47\0" (8) + 47 = 55 bytes
+        vec![b'b'; 48], // 8 + 48 = 56 bytes (triggers second padding block)
+        vec![b'c'; 55], // 8 + 55 = 63 bytes
+        vec![b'd'; 56], // 8 + 56 = 64 bytes (exact block boundary)
+        vec![b'e'; 57], // 8 + 57 = 65 bytes
+        vec![0u8, 1, 2, 0xff, 0x80, 0x7f, b'\n', 0],
+        (0..4099).map(|i| (i % 251) as u8).collect(),
+    ];
+    for payload in cases {
+        let mut child = Command::new("git")
+            .args(["hash-object", "--no-filters", "--stdin"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("spawn git hash-object");
+        child
+            .stdin
+            .take()
+            .expect("stdin")
+            .write_all(&payload)
+            .expect("write payload");
+        let output = child.wait_with_output().expect("wait git");
+        assert!(
+            output.status.success(),
+            "git failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let expected = String::from_utf8(output.stdout).expect("utf8");
+        assert_eq!(
+            fleet::daemon::ahead::git_blob_sha1_hex(&payload),
+            expected.trim(),
+            "mismatch for payload len {}",
+            payload.len()
+        );
+    }
+}

@@ -928,3 +928,191 @@ async fn command_preserves_overflow_with_an_inherited_pipe() {
     assert!(error.contains("printed over"), "{error}");
     assert!(started.elapsed() < Duration::from_secs(2));
 }
+
+#[test]
+fn indexed_tracker_scan_follows_deep_descendants_exited_leaders_and_rejects_reuse() {
+    use std::cell::RefCell;
+    use std::collections::HashMap;
+
+    struct FakeTable(RefCell<HashMap<i32, ProcessInfo>>);
+    impl ProcessTable for FakeTable {
+        fn process_info(&self, pid: i32) -> Option<ProcessInfo> {
+            self.0.borrow().get(&pid).copied()
+        }
+        fn list_pids(&self) -> Result<Vec<i32>, NativeError> {
+            Ok(self.0.borrow().keys().copied().collect())
+        }
+    }
+
+    let table = Rc::new(FakeTable(RefCell::new(HashMap::from([(
+        100,
+        ProcessInfo {
+            ppid: 1,
+            pgid: 100,
+            sid: 100,
+            started_at_ms: 1000.0,
+        },
+    )]))));
+    let tracker = Tracker::new(Rc::clone(&table) as Rc<dyn ProcessTable>, 100);
+    // Root 100 exits, leaving session 100; child 200 reparented to init (ppid 1) stays in sid 100;
+    // child 200 spawns session leader 300 (sid 300), which spawns grandchild 400 (sid 300);
+    // unrelated PID 500 in sid 100 with earlier start time must be rejected.
+    *table.0.borrow_mut() = HashMap::from([
+        (
+            200,
+            ProcessInfo {
+                ppid: 1,
+                pgid: 200,
+                sid: 100,
+                started_at_ms: 1100.0,
+            },
+        ),
+        (
+            300,
+            ProcessInfo {
+                ppid: 200,
+                pgid: 300,
+                sid: 300,
+                started_at_ms: 1200.0,
+            },
+        ),
+        (
+            400,
+            ProcessInfo {
+                ppid: 1,
+                pgid: 400,
+                sid: 300,
+                started_at_ms: 1300.0,
+            },
+        ),
+        (
+            500,
+            ProcessInfo {
+                ppid: 1,
+                pgid: 500,
+                sid: 100,
+                started_at_ms: 900.0,
+            },
+        ),
+    ]);
+    tracker.scan(None);
+    assert!(tracker.matches(200, 1100.0));
+    assert!(tracker.matches(300, 1200.0));
+    assert!(tracker.matches(400, 1300.0));
+    assert!(!tracker.matches(500, 900.0));
+    assert!(!tracker.matches(200, 1101.0));
+}
+
+#[tokio::test]
+async fn caller_scan_follows_parent_and_session_edges_without_pruning_other_members() {
+    local(async {
+        let table = fake_table(&[
+            (100, proc(1, 100, 10.0, None)),
+            (101, proc(100, 100, 11.0, None)),
+        ]);
+        let tracker = Rc::new(Tracker::new(table.clone(), 100));
+        tracker.scan(None);
+        let scanner = ProcessScanner::new(table.clone());
+        let _subscription = scanner.add(tracker.clone());
+        table.failing.set(true);
+        table.processes.borrow_mut().remove(&100);
+        table.processes.borrow_mut().extend([
+            (102, proc(1, 100, 12.0, None)),
+            (103, proc(102, 103, 13.0, None)),
+            (104, proc(1, 103, 14.0, None)),
+        ]);
+        let snapshot = scanner.caller_snapshot(104).unwrap();
+        assert_eq!(snapshot.len(), 3);
+        let classify = |tracked: bool| {
+            fleet::peer::caller::classify_caller(
+                104,
+                &|pid, birth| (tracked && tracker.matches(pid, birth)).then(|| "s1".into()),
+                &|_, _| None,
+                &|pid| snapshot.get(&pid).copied(),
+                14.0,
+            )
+        };
+        assert_eq!(classify(false), fleet::peer::caller::Caller::Owner);
+        assert_eq!(
+            classify(true),
+            fleet::peer::caller::Caller::Session {
+                session_id: "s1".into()
+            }
+        );
+        assert!(tracker.matches(104, 14.0));
+        assert!(tracker.matches(101, 11.0));
+        table.processes.borrow_mut().extend([
+            (100, proc(1, 100, 15.0, None)),
+            (105, proc(1, 100, 16.0, None)),
+        ]);
+        scanner.caller_snapshot(105).unwrap();
+        assert!(!tracker.matches(105, 16.0));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn caller_waits_for_discovery_before_classifying_a_reparented_session() {
+    struct Overlap;
+    impl ProcessTable for Overlap {
+        fn process_info(&self, pid: i32) -> Option<ProcessInfo> {
+            match pid {
+                100 => Some(proc(1, 100, 10.0, Some(222))),
+                102 => Some(proc(1, 102, 12.0, None)),
+                _ => None,
+            }
+        }
+        fn list_pids(&self) -> Result<Vec<i32>, NativeError> {
+            panic!("unexpected full scan")
+        }
+        fn snapshot_reader(&self) -> Option<fleet::peer::native::SnapshotReader> {
+            Some(|| {
+                Ok([
+                    (100, proc(1, 100, 10.0, None)),
+                    (101, proc(100, 101, 11.0, None)),
+                    (102, proc(101, 102, 12.0, None)),
+                ]
+                .into())
+            })
+        }
+    }
+    local(async {
+        let table: Rc<dyn ProcessTable> = Rc::new(Overlap);
+        let scanner = ProcessScanner::with_interval(table.clone(), 60000);
+        let tracker = Rc::new(Tracker::new(table, 100));
+        let _subscription = scanner.add(tracker.clone());
+        let published = Rc::new(Cell::new(0));
+        let seen = published.clone();
+        let _listener = scanner.on_scan(Rc::new(move |_| seen.set(seen.get() + 1)));
+        let scan = scanner.refresh(None);
+        tokio::pin!(scan);
+        // Poll once to admit the scan without yielding to its publisher.
+        tokio::select! {
+            biased;
+            _ = &mut scan => panic!("worker already published"),
+            _ = std::future::ready(()) => {}
+        }
+        assert!(scanner.caller_snapshot(102).is_err());
+        let prepare =
+            fleet::daemon::socket::scan_preparer(scanner.clone(), None, Duration::from_secs(2));
+        prepare().await.unwrap();
+        let snapshot = scanner.caller_snapshot(102).unwrap();
+        let caller = fleet::peer::caller::classify_caller(
+            102,
+            &|pid, birth| tracker.matches(pid, birth).then(|| "tracked".into()),
+            &|_, _| None,
+            &|pid| snapshot.get(&pid).copied(),
+            12.0,
+        );
+        assert_eq!(
+            caller,
+            fleet::peer::caller::Caller::Session {
+                session_id: "tracked".into()
+            }
+        );
+        scan.await.unwrap();
+        assert!(tracker.matches(101, 11.0));
+        assert_eq!(published.get(), 1);
+    })
+    .await;
+}

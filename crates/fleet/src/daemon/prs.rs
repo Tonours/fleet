@@ -709,9 +709,20 @@ pub fn branch_owner<'a>(
     branch: &str,
     pr: Option<(i64, &str)>,
 ) -> Result<Option<ThreadRecord>, StorageError> {
+    let candidates = storage.branch_threads(&[branch])?;
+    Ok(select_owner(&candidates, watched, repo, branch, pr).cloned())
+}
+
+pub(super) fn select_owner<'a, 'b>(
+    candidates: &'b crate::storage::db::board_rows::BranchThreads,
+    watched: impl Iterator<Item = (&'a str, &'a str)> + Clone,
+    repo: &str,
+    branch: &str,
+    pr: Option<(i64, &str)>,
+) -> Option<&'b ThreadRecord> {
     let repo = repo.to_lowercase();
     let mut unassigned = None;
-    for thread in storage.threads_on_branch(branch)? {
+    for (thread, target) in candidates.get(branch)? {
         if !live(thread.state)
             || !watched
                 .clone()
@@ -720,19 +731,19 @@ pub fn branch_owner<'a>(
             continue;
         }
         let Some((number, url)) = pr else {
-            return Ok(Some(thread));
+            return Some(thread);
         };
-        if let Some(target) = storage.thread_pr_target(&thread.id)? {
+        if let Some(target) = target {
             if target.eq_ignore_ascii_case(url) {
-                return Ok(Some(thread));
+                return Some(thread);
             }
-        } else if tracks_pr(&thread, number, url) {
-            return Ok(Some(thread));
+        } else if tracks_pr(thread, number, url) {
+            return Some(thread);
         } else if thread.pr.is_none() && unassigned.is_none() {
             unassigned = Some(thread);
         }
     }
-    Ok(unassigned)
+    unassigned
 }
 
 pub fn safe_branch(branch: &str) -> bool {
@@ -1696,6 +1707,7 @@ impl Prs {
         });
         self.storage().record_fixed_notices(&rounds, &at)?;
         self.fixed(&search).await?;
+        let mut bridged = Vec::new();
         for event in self.storage().unbridged_pr_feedback()? {
             let current = self.owner_of(
                 event.text("repo"),
@@ -1710,7 +1722,7 @@ impl Prs {
                 Some(&thread.id) == event.thread.as_ref()
                     && thread.kind == crate::storage::db::ThreadKind::Thread
             }) {
-                self.storage().mark_pr_feedback_bridged(&event)?;
+                bridged.push(event);
                 continue;
             }
             let current = current.expect("checked owner");
@@ -1722,17 +1734,26 @@ impl Prs {
                 event.body["number"].as_i64().unwrap_or_default(),
                 event.text("url"),
             ) {
-                self.storage().mark_pr_feedback_bridged(&event)?;
+                bridged.push(event);
                 continue;
             }
             match (self.deps.feedback)(&event) {
-                Ok(true) => self.storage().mark_pr_feedback_bridged(&event)?,
+                Ok(true) => bridged.push(event),
                 Ok(false) => {}
                 Err(error) => self.once(
                     &format!("feedback:{}", event.id),
                     &format!("prs: feedback wake held: {error}"),
                 ),
             }
+        }
+        if !bridged.is_empty() {
+            self.storage()
+                .snapshot(true, || -> Result<(), StorageError> {
+                    for event in bridged {
+                        self.storage().mark_pr_feedback_bridged(&event)?;
+                    }
+                    Ok(())
+                })?;
         }
         Ok(())
     }
@@ -1960,36 +1981,51 @@ impl Prs {
         open: &[OwnerEvent],
         changes: &mut EventChanges,
     ) {
-        for row in known {
-            if search
-                .prs
-                .iter()
-                .any(|pr| pr.repo.eq_ignore_ascii_case(&row.repo) && pr.number == row.number)
-            {
-                continue;
-            }
-            if !slugs.contains(&row.repo.to_lowercase()) {
-                if resolved {
-                    end(row, "No longer watched", None, open, changes);
-                }
-                continue;
-            }
-            if super::gh::paused() {
-                continue;
-            }
-            match self.state_of(&row.repo, row.number).await {
-                Ok(state) if state == "MERGED" || state == "CLOSED" => {
-                    let merged = state == "MERGED";
-                    let outcome = if merged { "PR merged" } else { "PR closed" };
-                    end(row, outcome, Some(merged), open, changes);
-                }
-                Ok(_) => {}
-                Err(error) => {
-                    let name = subject(&row.repo, row.number);
-                    self.once(
-                        &format!("view:{name}"),
-                        &format!("prs: cannot read {name}: {error}"),
-                    );
+        let missing: Vec<_> = known
+            .iter()
+            .filter(|row| {
+                !search
+                    .prs
+                    .iter()
+                    .any(|pr| pr.repo.eq_ignore_ascii_case(&row.repo) && pr.number == row.number)
+            })
+            .collect();
+        for group in missing.chunks(4) {
+            let paused = super::gh::paused();
+            let states = crate::exec::join_all(
+                group
+                    .iter()
+                    .map(|row| async move {
+                        if !slugs.contains(&row.repo.to_lowercase()) || paused {
+                            None
+                        } else {
+                            Some(self.state_of(&row.repo, row.number).await)
+                        }
+                    })
+                    .collect(),
+            )
+            .await;
+            for (row, state) in group.iter().zip(states) {
+                let Some(state) = state else {
+                    if resolved && !slugs.contains(&row.repo.to_lowercase()) {
+                        end(row, "No longer watched", None, open, changes);
+                    }
+                    continue;
+                };
+                match state {
+                    Ok(state) if state == "MERGED" || state == "CLOSED" => {
+                        let merged = state == "MERGED";
+                        let outcome = if merged { "PR merged" } else { "PR closed" };
+                        end(row, outcome, Some(merged), open, changes);
+                    }
+                    Ok(_) => {}
+                    Err(error) => {
+                        let name = subject(&row.repo, row.number);
+                        self.once(
+                            &format!("view:{name}"),
+                            &format!("prs: cannot read {name}: {error}"),
+                        );
+                    }
                 }
             }
         }

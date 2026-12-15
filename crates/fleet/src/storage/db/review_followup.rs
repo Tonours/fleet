@@ -95,6 +95,20 @@ impl Storage {
         })
     }
 
+    /// An approval or a replacement may have arrived during the PR lookup.
+    pub(crate) fn followup_current(&self, followup: &ReviewFollowup) -> Result<bool, StorageError> {
+        self.with("recheck review follow-up", |c| {
+            Ok(query_one(
+                c,
+                "SELECT * FROM review_followups WHERE id=? AND state='open'",
+                [followup.id],
+                followup_row,
+            )?
+            .as_ref()
+                == Some(followup))
+        })
+    }
+
     /// Every open follow-up, oldest first.
     pub fn open_review_followups(&self) -> Result<Vec<ReviewFollowup>, StorageError> {
         self.with("list review follow-ups", |conn| {

@@ -44,3 +44,16 @@ test('a chosen moment is read back with its timezone, clock changes included', (
   ])
     assert.equal(momentLabel(value), expected, value);
 });
+
+test('weekday and date agree after a timezone change', () => {
+  const value = '2026-03-10T23:30:00Z';
+  const zone = process.env.TZ;
+  try {
+    process.env.TZ = 'Europe/Paris';
+    assert.equal(dayLabel(value, now), 'mercredi 11/03/2026');
+    process.env.TZ = 'America/New_York';
+    assert.equal(dayLabel(value, now), 'mardi 10/03/2026');
+  } finally {
+    process.env.TZ = zone;
+  }
+});

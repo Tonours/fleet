@@ -269,7 +269,7 @@ impl Control {
             drop(drawn);
             state.terminal.backend_mut().take()
         };
-        if !self.finished.get() {
+        if !self.finished.get() && !text.is_empty() {
             self.output.write(&text);
         }
         if let Some(frame) = credit {

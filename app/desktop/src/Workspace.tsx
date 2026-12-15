@@ -1,6 +1,7 @@
+import { PollClock } from './pollClock';
 import { QuestionHeading, questionLabel } from './Titles';
 import { ChevronRight, CircleHelp, GitPullRequest, ListChecks, MessageCircle, Search } from 'lucide-react';
-import { Fragment, useLayoutEffect, useRef, useState, type RefObject } from 'react';
+import { Fragment, memo, useContext, useEffectEvent, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import { DecisionPicker, questionKey } from '#components/decision-picker';
 import { Disclosure } from '#components/disclosure';
@@ -22,6 +23,13 @@ import { Conversation, type ChatReference } from './Conversation';
 import { useReturn } from './Return';
 import { Reviews } from './Reviews';
 import { isRecent, Personal } from './Work';
+
+// Keep native disclosure state and scroll anchors mounted while hidden.
+// Always render both visibility transitions, including the latest callbacks.
+const Tab = memo(
+  ({ children }: { active: boolean; children: React.ReactNode; access: string }) => <>{children}</>,
+  (prev, next) => !prev.active && !next.active && prev.access === next.access,
+);
 
 interface Props extends Scope {
   drafts: Map<string, Draft>;
@@ -69,6 +77,7 @@ const spaceIcons = {
 
 export function Workspace(props: Props) {
   const { board, main, retry, announce } = props;
+  const clock = useContext(PollClock);
   const d = board.desktop;
   const [space, setSpace] = useState<Space>('chief');
   const [committed, setCommitted] = useState<string[]>([]);
@@ -196,7 +205,7 @@ export function Workspace(props: Props) {
       pick(to.question);
     }
     const pr = board.prs?.groups?.flatMap((g) => g.items).find((x) => pullKey('personal', x) === to.target);
-    if (pr && !isRecent(pr, board)) setRecent(false);
+    if (pr && !isRecent(pr, clock.read().at)) setRecent(false);
     if (to.space === 'personal' && pr) {
       setPersonalJump((prev) => ({ pull: identity(pr), seq: (prev?.seq ?? 0) + 1 }));
     }
@@ -244,50 +253,50 @@ export function Workspace(props: Props) {
     } else if (!main.current.contains(document.activeElement)) focusTitle();
   }, [goal, main]);
 
-  useLayoutEffect(() => {
-    function key(e: KeyboardEvent) {
-      main.current?.removeAttribute('data-pointer-focus');
-      if (e.isComposing || e.defaultPrevented || e.altKey || !(e.target instanceof HTMLElement)) return;
-      if (behindModal(e)) return;
-      const key = e.key.toLowerCase();
-      if (e.metaKey || e.ctrlKey) {
-        if (key === 'k') {
-          e.preventDefault();
-          search();
-        }
-        return;
+  const key = useEffectEvent((e: KeyboardEvent) => {
+    main.current?.removeAttribute('data-pointer-focus');
+    if (e.isComposing || e.defaultPrevented || e.altKey || !(e.target instanceof HTMLElement)) return;
+    if (behindModal(e)) return;
+    const key = e.key.toLowerCase();
+    if (e.metaKey || e.ctrlKey) {
+      if (key === 'k') {
+        e.preventDefault();
+        search();
       }
-      // Global shortcuts never fire inside inputs (including radios/checkboxes), textareas, or inline AskDecisionCard.
-      if (e.target.closest(
-        'input, textarea, select, [role=combobox]:not([data-part=decision-picker]), [role=listbox], [contenteditable=true], [data-part=ask-decision]',
-      )) return;
-      const item = e.target.closest<HTMLElement>('[data-item]');
-      if (key === '?') setDialog('help');
-      else if (Object.hasOwn(shortcuts, key)) go(shortcuts[key]);
-      else if (key === 'h' && space === 'personal') setRecent(!recent);
-      else if (key === 'escape') {
-        const open = e.target.closest('details[open]');
-        if (open instanceof HTMLDetailsElement) {
-          open.open = false;
-          open.querySelector('summary')?.focus();
-        } else go('chief');
-      } else if (key === 'j' || key === 'k') {
-        const items = [...(main.current?.querySelectorAll<HTMLElement>('[data-item]') ?? [])].filter(
-          (el) => el.getClientRects().length && !el.matches('details:not([open]) details > summary'),
-        );
-        const index = item ? items.indexOf(item) : -1;
-        const next = index === -1 ? (key === 'j' ? 0 : items.length - 1) : index + (key === 'j' ? 1 : -1);
-        items[next]?.focus();
-      } else if (key === '/') {
-        go('chief');
-        const box = main.current?.querySelector<HTMLTextAreaElement>('[data-part=composer] textarea');
-        box?.focus();
-      } else return;
-      e.preventDefault();
+      return;
     }
+    // Global shortcuts never fire inside inputs (including radios/checkboxes), textareas, or inline AskDecisionCard.
+    if (e.target.closest(
+      'input, textarea, select, [role=combobox]:not([data-part=decision-picker]), [role=listbox], [contenteditable=true], [data-part=ask-decision]',
+    )) return;
+    const item = e.target.closest<HTMLElement>('[data-item]');
+    if (key === '?') setDialog('help');
+    else if (Object.hasOwn(shortcuts, key)) go(shortcuts[key]);
+    else if (key === 'h' && space === 'personal') setRecent(!recent);
+    else if (key === 'escape') {
+      const open = e.target.closest('details[open]');
+      if (open instanceof HTMLDetailsElement) {
+        open.open = false;
+        open.querySelector('summary')?.focus();
+      } else go('chief');
+    } else if (key === 'j' || key === 'k') {
+      const items = [...(main.current?.querySelectorAll<HTMLElement>('[data-item]') ?? [])].filter(
+        (el) => el.getClientRects().length && !el.matches('details:not([open]) details > summary'),
+      );
+      const index = item ? items.indexOf(item) : -1;
+      const next = index === -1 ? (key === 'j' ? 0 : items.length - 1) : index + (key === 'j' ? 1 : -1);
+      items[next]?.focus();
+    } else if (key === '/') {
+      go('chief');
+      const box = main.current?.querySelector<HTMLTextAreaElement>('[data-part=composer] textarea');
+      box?.focus();
+    } else return;
+    e.preventDefault();
+  });
+  useLayoutEffect(() => {
     document.addEventListener('keydown', key);
     return () => document.removeEventListener('keydown', key);
-  });
+  }, []);
 
   const selectedAdvice =
     selectedQuestion?.options?.find((o) => o.key === selectedQuestion.recommended)?.label ||
@@ -556,17 +565,20 @@ export function Workspace(props: Props) {
       </section>
 
       <section hidden={space !== 'personal'} aria-label="Mes PR">
-        <Personal
-          {...props}
-          active={space === 'personal' && !result}
-          recent={recent}
-          setRecent={setRecent}
-          resetFilter={filterReset.personal}
-          jump={personalJump}
-          inspect={inspect}
-          consult={consult}
-          talkAbout={d.dialogue ? talkAbout : undefined}
-        />
+        <Tab active={space === 'personal'} access={JSON.stringify([props.disabled, d.dialogue, d.personalDetail, d.proofs, d.reviewRequest])}>
+          <Personal
+            visible={space === 'personal'}
+            {...props}
+            active={space === 'personal' && !result}
+            recent={recent}
+            setRecent={setRecent}
+            resetFilter={filterReset.personal}
+            jump={personalJump}
+            inspect={inspect}
+            consult={consult}
+            talkAbout={d.dialogue ? talkAbout : undefined}
+          />
+        </Tab>
       </section>
 
       <section hidden={space !== 'reviews'} aria-label="Reviews">

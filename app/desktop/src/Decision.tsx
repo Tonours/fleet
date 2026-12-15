@@ -1,3 +1,5 @@
+import { localStore } from './localKeys';
+import { usePoll } from './pollClock';
 import { QuestionHeading } from './Titles';
 import { OptionPreview, previewHeight, useOptionImages } from './OptionPreview';
 import { compareQuestions, dateLabel } from './board';
@@ -661,7 +663,7 @@ export function Decision({
     }
     setDraft(d);
     try {
-      localStorage.setItem(
+      localStore.setItem(
         cache,
         JSON.stringify(d, (key, value) => (key === 'png' ? undefined : value)),
       );
@@ -673,7 +675,7 @@ export function Decision({
     }
   }
   function forget(op: string) {
-    if (localStorage.getItem(pending) === op) localStorage.removeItem(pending);
+    if (localStorage.getItem(pending) === op) localStore.removeItem(pending);
     setOperation(null);
   }
   function confirm(r: Receipt) {
@@ -686,7 +688,7 @@ export function Decision({
     setRefused('');
     forget(r.operation);
     memory.delete(id);
-    localStorage.removeItem(cache);
+    localStore.removeItem(cache);
     setReceipt(r);
     onCommit?.(id);
   }
@@ -756,9 +758,10 @@ export function Decision({
     setConflict(returned.conflict);
     setRefused(returned.refused);
   }, [idle, returned]);
+  const poll = usePoll();
   useLayoutEffect(() => {
     if (!receipt || receipt.recipients.some((r) => r.state === 'pending')) void load();
-  }, [scope.board, scope.disabled, idle]);
+  }, [scope.board, poll, scope.disabled, idle]);
   useLayoutEffect(() => {
     if (body.current) body.current.scrollTop = 0;
     heading.current?.focus();
@@ -791,7 +794,7 @@ export function Decision({
     if (!draft.detail.questions.every((q, i) => ready(q, draft.answers[i]))) return;
     const op = operationId();
     try {
-      localStorage.setItem(pending, op);
+      localStore.setItem(pending, op);
     } catch {
       setProblem('Envoi impossible. Libère de l’espace local pour enregistrer le suivi de cet envoi.');
       return;
@@ -889,7 +892,7 @@ export function Decision({
       >
         {!receipt && (
           <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-            <DecisionTiming deadline={current ? view?.deadline : context?.deadline} at={scope.board.at} />
+            <DecisionTiming deadline={current ? view?.deadline : context?.deadline} at={poll.at} />
             {draft && !conflict && !operation && count > 1 && (
               <span className="text-xs font-medium text-muted-foreground tabular-nums">
                 {reviewing ? `Relecture · ${count} questions` : `Question ${draft.step + 1} sur ${count}`}
@@ -1219,7 +1222,7 @@ export function Decision({
         {!receipt && !operation && context && (waiting.length > 0 || context.deadline != null) && (
           <p className={note}>
             {waiting.length > 0 && <>En attente · {waiting.join(', ')} </>}
-            {context.deadline != null && <>Échéance · {dateLabel(context.deadline, scope.board.at)}</>}
+            {context.deadline != null && <>Échéance · {dateLabel(context.deadline, poll.at)}</>}
           </p>
         )}
         {receipt ? (

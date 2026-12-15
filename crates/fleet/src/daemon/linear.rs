@@ -890,7 +890,17 @@ pub async fn check_investigated(
     }
 }
 
+#[derive(Default)]
+struct Origins {
+    reads: HashMap<String, std::sync::Arc<tokio::sync::Mutex<()>>>,
+    revision: u64,
+    catalog: Option<std::sync::Arc<[ProjectSpec]>>,
+    by_path: HashMap<String, String>,
+}
+
 pub struct Linear {
+    credential: RefCell<Option<String>>,
+    origins: RefCell<Origins>,
     project_catalog: Option<ProjectCatalog>,
     deps: LinearDeps,
     now: Rc<dyn Fn() -> i64>,
@@ -913,6 +923,8 @@ pub(crate) fn linear_with_projects(
     project_catalog: Option<ProjectCatalog>,
 ) -> Rc<Linear> {
     Rc::new(Linear {
+        credential: RefCell::default(),
+        origins: RefCell::default(),
         project_catalog,
         now: deps.now.clone().unwrap_or_else(|| Rc::new(now_ms)),
         deps,
@@ -1036,7 +1048,10 @@ impl Linear {
     }
 
     async fn key(&self) -> Result<String, String> {
-        keychain_secret_recorded(
+        if let Some(key) = self.credential.borrow().as_ref() {
+            return Ok(key.clone());
+        }
+        let key = keychain_secret_recorded(
             &self.deps.security,
             &self.deps.config.keychain,
             &KEY,
@@ -1048,7 +1063,9 @@ impl Linear {
                 "linear: no API key in the Keychain ({})",
                 self.deps.config.keychain
             )
-        })
+        })?;
+        *self.credential.borrow_mut() = Some(key.clone());
+        Ok(key)
     }
 
     async fn graphql_reply(
@@ -1075,7 +1092,7 @@ impl Linear {
         .iter()
         .map(ToString::to_string)
         .collect();
-        let text = read_command(
+        let reply = read_command(
             &self.deps.curl,
             &args,
             COMMAND_TIMEOUT_MS,
@@ -1087,8 +1104,19 @@ impl Linear {
             }),
         )
         .await
-        .map_err(|error| scrub(&error, key))?;
-        serde_json::from_str(&text).map_err(|error| scrub(&format!("invalid reply: {error}"), key))
+        .map_err(|error| scrub(&error, key))
+        .and_then(|text| {
+            serde_json::from_str::<Value>(&text)
+                .map_err(|error| scrub(&format!("invalid reply: {error}"), key))
+        });
+        // A proxy can return an HTTP denial without GraphQL extensions.
+        // Invalidate on any failed reply, but never evict a newer key.
+        if !reply.as_ref().is_ok_and(|v| {
+            !(!v["data"].is_object() || v["errors"].as_array().is_some_and(|a| !a.is_empty()))
+        }) {
+            self.credential.borrow_mut().take_if(|cached| cached == key);
+        }
+        reply
     }
 
     async fn graphql(&self, key: &str, query: &str, variables: Value) -> Result<Value, String> {
@@ -2264,33 +2292,103 @@ impl Linear {
         Ok(())
     }
 
-    /// Reads, once a sweep, where a start of each live project's repository
-    /// goes, so that an approval names its destination and stays bound to it.
-    async fn read_destinations(&self) {
-        let mut destinations = HashMap::new();
-        for project in self.projects().iter() {
-            if !self.live(&project.slug) {
-                continue;
-            }
+    // A slow read of one repository must neither replace a later dispatch
+    // check nor invalidate a concurrent check of another repository.
+    async fn origin_guard(&self, repo: &str) -> tokio::sync::OwnedMutexGuard<()> {
+        let lock = self
+            .origins
+            .borrow_mut()
+            .reads
+            .entry(repo.to_owned())
+            .or_default()
+            .clone();
+        lock.lock_owned().await
+    }
+
+    pub(super) fn invalidate_origins(&self) {
+        let mut origins = self.origins.borrow_mut();
+        origins.revision += 1;
+        origins.by_path.clear();
+    }
+
+    /// Keep successful origin reads until reload. Resolve the specialist
+    /// after all awaits, so a newer desktop lookup wins even for earlier repos.
+    async fn read_destinations(&self) -> bool {
+        let catalog = self.project_catalog.as_ref().map(ProjectCatalog::snapshot);
+        let projects = catalog.clone().unwrap_or_else(|| self.projects());
+        if !ProjectCatalog::same_snapshot(&self.origins.borrow().catalog, &catalog) {
+            self.invalidate_origins();
+            self.origins.borrow_mut().catalog = catalog.clone();
+        }
+        let revision = self.origins.borrow().revision;
+        let mut repos = std::collections::HashSet::new();
+        for project in projects.iter().filter(|project| self.live(&project.slug)) {
             for repo in &project.repos {
-                if destinations.contains_key(repo) {
+                if !repos.insert(repo) || self.origins.borrow().by_path.contains_key(repo) {
                     continue;
                 }
-                let specialist = self.read_destination(repo).await;
-                destinations.insert(repo.clone(), specialist);
+                let _guard = self.origin_guard(repo).await;
+                if self.origins.borrow().by_path.contains_key(repo) {
+                    continue;
+                }
+                let origin =
+                    github_origin_recorded(&self.deps.git, repo, self.storage().health_recorder())
+                        .await;
+                let mut origins = self.origins.borrow_mut();
+                // A reload invalidates even an outstanding lookup.
+                if origins.revision != revision {
+                    return false;
+                }
+                if let Some(origin) = origin {
+                    origins.by_path.entry(repo.clone()).or_insert(origin);
+                }
             }
         }
-        *self.destinations.borrow_mut() = destinations;
+        let current = self.project_catalog.as_ref().map(ProjectCatalog::snapshot);
+        if self.origins.borrow().revision != revision
+            || !ProjectCatalog::same_snapshot(&current, &catalog)
+        {
+            return false;
+        }
+        let origins = self.origins.borrow();
+        *self.destinations.borrow_mut() = repos
+            .into_iter()
+            .map(|repo| {
+                let specialist = origins
+                    .by_path
+                    .get(repo)
+                    .and_then(|origin| self.storage().repo_specialist(origin));
+                (repo.clone(), specialist)
+            })
+            .collect();
+        true
     }
 
     /// Reads again where a start of `repo` goes and records it: a dispatch
     /// binds the approval to the destination it uses.
-    async fn read_destination(&self, repo: &str) -> Option<String> {
-        let specialist = repo_specialist_now(&self.deps.storage, &self.deps.git, repo).await;
-        self.destinations
-            .borrow_mut()
-            .insert(repo.to_string(), specialist.clone());
-        specialist
+    async fn read_destination(&self, repo: &str) {
+        let _guard = self.origin_guard(repo).await;
+        loop {
+            let revision = self.origins.borrow().revision;
+            let origin =
+                github_origin_recorded(&self.deps.git, repo, self.storage().health_recorder())
+                    .await;
+            let mut origins = self.origins.borrow_mut();
+            if revision != origins.revision {
+                continue;
+            }
+            let specialist = origin
+                .as_ref()
+                .and_then(|o| self.storage().repo_specialist(o));
+            origins.by_path.remove(repo);
+            if let Some(origin) = origin {
+                origins.by_path.insert(repo.to_owned(), origin);
+            }
+            self.destinations
+                .borrow_mut()
+                .insert(repo.to_owned(), specialist);
+            return;
+        }
     }
 
     /// Where a start of `ticket` on `triage` goes: the specialist registered
@@ -2831,24 +2929,33 @@ impl Linear {
 
     async fn sweep(self: &Rc<Self>, key: &str) -> Result<(), Fail> {
         let (viewer, found) = self.assigned(key).await.map_err(Fail::Other)?;
-        for issue in &found {
-            self.storage().snapshot(true, || {
-                if let Some(status) = &issue.state {
-                    self.observe_status(
-                        &issue.id,
-                        &issue.identifier,
-                        &status.name,
-                        Some(&issue.title),
-                    )?;
-                }
-                self.record(issue)
-            })?;
+        if !found.is_empty() {
+            self.storage()
+                .snapshot(true, || -> Result<(), StorageError> {
+                    for issue in &found {
+                        if let Some(status) = &issue.state {
+                            self.observe_status(
+                                &issue.id,
+                                &issue.identifier,
+                                &status.name,
+                                Some(&issue.title),
+                            )?;
+                        }
+                        self.record(issue)?;
+                    }
+                    Ok(())
+                })?;
         }
         self.reconcile(key, &viewer).await?;
         if self.stopped.get() || self.storage().paused()? {
             return Ok(());
         }
-        self.read_destinations().await;
+        if !self.read_destinations().await {
+            if !self.stopped.get() {
+                self.ended.notify_one();
+            }
+            return Ok(());
+        }
         self.route().await?;
         self.triages(key).await?;
         self.starts(key).await?;

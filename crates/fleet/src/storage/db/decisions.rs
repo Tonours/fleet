@@ -41,7 +41,7 @@ pub(crate) struct Decision {
     pub definition: Registration,
 }
 
-fn group(row: &Row<'_>) -> rusqlite::Result<Decision> {
+pub(super) fn group(row: &Row<'_>) -> rusqlite::Result<Decision> {
     Ok(Decision {
         id: row.get("id")?,
         root: row.get("root")?,
@@ -75,7 +75,8 @@ impl Storage {
     ) -> Result<(), StorageError> {
         self.with("group questions", |c| {
             let d = &g.definition;
-            c.execute(
+            execute(
+                c,
                 "INSERT INTO decision_groups(id,actor,request,digest,root,replaces,definition)
                  VALUES (?,?,?,?,?,?,?)",
                 params![
@@ -89,7 +90,8 @@ impl Storage {
                 ],
             )?;
             for (member, thread) in d.members.iter().zip(threads) {
-                c.execute(
+                execute(
+                    c,
                     "INSERT INTO decision_members VALUES(?,?,?)",
                     params![g.id, member.id, thread],
                 )?;
@@ -161,7 +163,8 @@ impl Storage {
         at: &str,
     ) -> Result<(), StorageError> {
         self.with("commit owner receipt", |c| {
-            c.execute(
+            execute(
+                c,
                 "INSERT INTO decision_receipts VALUES(?,?,?,?,?)",
                 params![operation, digest, id, json_text(answers)?, at],
             )?;
@@ -179,7 +182,7 @@ impl Storage {
         let representative = &ids[0];
         self.with("queue recipient answers", |c| {
             for id in ids {
-                c.execute(
+                execute(c,
                     "INSERT INTO decision_deliveries(question,representative,operation,thread,payload)
                      VALUES(?,?,?,?,?)",
                     params![id, representative, operation, thread, (id == representative).then_some(payload)],

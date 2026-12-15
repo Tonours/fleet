@@ -1,3 +1,4 @@
+import { localKeys, localStore } from './localKeys';
 import { useState } from 'react';
 import { operationId } from './dialogue';
 import type { Command } from './proofs';
@@ -25,7 +26,7 @@ export function read<T>(key: string): T | undefined {
 export function useProofReceipts(prefix: string) {
   const [pending, set] = useState(() => {
     try {
-      return Object.keys(localStorage)
+      return localKeys()
         .filter((key) => key.startsWith(prefix) && key.endsWith(':pending'))
         .flatMap((key) => read<Pending>(key) ?? []);
     } catch {
@@ -46,7 +47,7 @@ export function useProofReceipts(prefix: string) {
       // the original submission. It cannot acknowledge subsequent edits.
       editId: old?.editId ?? editor?.editId,
     };
-    localStorage.setItem(key, JSON.stringify(entry));
+    localStore.setItem(key, JSON.stringify(entry));
     set((all) => [...all.filter((p) => p.key !== key), entry]);
     // Only the direct response checks this exact payload's digest.
     return { ...entry, editId: editor?.editId };
@@ -58,10 +59,10 @@ export function useProofReceipts(prefix: string) {
       return;
     }
     if (read<Pending>(entry.key)?.operation === entry.operation) {
-      localStorage.removeItem(entry.key);
+      localStore.removeItem(entry.key);
       if (entry.slot && ['recorded', 'waiting', 'answered', 'unreachable'].includes(outcome)) {
         const key = draft(entry.head, entry.slot);
-        if (read<{ editId: string }>(key)?.editId === entry.editId) localStorage.removeItem(key);
+        if (read<{ editId: string }>(key)?.editId === entry.editId) localStore.removeItem(key);
       }
     }
     set((all) => all.filter((p) => p.operation !== entry.operation));

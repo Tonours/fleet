@@ -16,10 +16,11 @@ use jiff::tz::TimeZone;
 use regex::Regex;
 use serde::Serialize;
 use serde_json::{Map, Value};
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::fs::{self, File};
-use std::io;
-use std::os::unix::fs::FileExt;
+use std::io::{self, Read as _};
+use std::os::unix::fs::{FileExt, MetadataExt};
 use std::path::PathBuf;
 use std::sync::LazyLock;
 use std::time::UNIX_EPOCH;
@@ -29,7 +30,7 @@ const MAX_SCAN_BYTES: usize = 16 * CHUNK_BYTES;
 const MTIME_SLACK_MS: f64 = 1000.0;
 const DAY_MS: f64 = 24.0 * 60.0 * 60.0 * 1000.0;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum TranscriptKind {
     Claude,
     Codex,
@@ -136,6 +137,7 @@ pub fn resolve_homes(configured: &ConfiguredHomes, home: Option<&str>) -> Homes 
     }
 }
 
+mod turn_line;
 mod usage;
 pub use usage::{Budget, FILE_BYTES, REQUEST_BYTES, UsageEntry, UsageRead, read_usage};
 
@@ -181,7 +183,9 @@ struct LinesFromEnd {
     position: usize,
     scanned: usize,
     rest: Vec<u8>,
-    ready: Vec<String>,
+    chunk: Vec<u8>,
+    start: usize,
+    cursor: usize,
     done: bool,
     /// A read failed: the lines stop short of the file's start.
     failed: bool,
@@ -196,16 +200,28 @@ impl LinesFromEnd {
             position: size,
             scanned: 0,
             rest: Vec::new(),
-            ready: Vec::new(),
+            chunk: Vec::new(),
+            start: 0,
+            cursor: 0,
             done: false,
             failed: false,
         })
     }
 
-    fn next_line(&mut self) -> Option<String> {
+    fn next_line(&mut self) -> Option<Cow<'_, str>> {
         loop {
-            if let Some(line) = self.ready.pop() {
-                return Some(line);
+            while self.cursor > self.start {
+                let slice = &self.chunk[self.start..self.cursor];
+                let (next_cursor, line_start) = match slice.iter().rposition(|&byte| byte == b'\n')
+                {
+                    Some(pos) => (self.start + pos, self.start + pos + 1),
+                    None => (self.start, self.start),
+                };
+                let line_end = self.cursor;
+                self.cursor = next_cursor;
+                if line_start < line_end {
+                    return Some(String::from_utf8_lossy(&self.chunk[line_start..line_end]));
+                }
             }
             if self.done || self.position == 0 || self.scanned >= MAX_SCAN_BYTES {
                 return None;
@@ -226,40 +242,64 @@ impl LinesFromEnd {
                 return None;
             }
             chunk.extend_from_slice(&self.rest);
-            let buffer = chunk;
             let first = if self.position == 0 {
                 None
             } else {
-                buffer.iter().position(|byte| *byte == b'\n')
+                chunk.iter().position(|byte| *byte == b'\n')
             };
             if first.is_none() && self.position > 0 {
-                self.rest = buffer;
+                self.rest = chunk;
                 continue;
             }
-            let start = first.map_or(0, |first| first + 1);
-            let text = String::from_utf8_lossy(&buffer[start..]).into_owned();
-            self.ready = text
-                .split('\n')
-                .filter(|line| !line.is_empty())
-                .map(str::to_string)
-                .collect();
+            self.start = first.map_or(0, |first| first + 1);
+            self.cursor = chunk.len();
             self.rest = match first {
                 None => Vec::new(),
-                Some(first) => buffer[..first].to_vec(),
+                Some(first) => chunk[..first].to_vec(),
             };
+            self.chunk = chunk;
         }
     }
 }
 
+/// Reads the first line (up to `max_bytes`), stopping as soon as `\n` or EOF
+/// is reached. Returns `(line_without_newline, found_newline, bytes_read)`.
+pub(super) fn read_first_line(path: &str, max_bytes: usize) -> io::Result<(Vec<u8>, bool, usize)> {
+    let mut file = File::open(path)?;
+    let mut out = Vec::new();
+    let mut buf = [0u8; 4096];
+    let mut total = 0usize;
+    while total < max_bytes {
+        let want = buf.len().min(max_bytes - total);
+        let read = match file.read(&mut buf[..want]) {
+            Ok(0) => return Ok((out, false, total)),
+            Ok(read) => read,
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+            Err(error) => return Err(error),
+        };
+        total += read;
+        if let Some(pos) = buf[..read].iter().position(|&byte| byte == b'\n') {
+            out.extend_from_slice(&buf[..pos]);
+            return Ok((out, true, total));
+        }
+        out.extend_from_slice(&buf[..read]);
+    }
+    Ok((out, false, total))
+}
+
 fn head(path: &str) -> io::Result<String> {
     let file = File::open(path)?;
-    let mut buffer = vec![0u8; CHUNK_BYTES];
-    let read = file.read_at(&mut buffer, 0)?;
-    Ok(String::from_utf8_lossy(&buffer[..read]).into_owned())
+    let cap = usize::try_from(file.metadata()?.len())
+        .unwrap_or(CHUNK_BYTES)
+        .min(CHUNK_BYTES);
+    let mut buffer = Vec::with_capacity(cap);
+    file.take(CHUNK_BYTES as u64).read_to_end(&mut buffer)?;
+    Ok(String::from_utf8_lossy(&buffer).into_owned())
 }
 
 fn first_line(path: &str) -> io::Result<Option<Json>> {
-    Ok(parse(head(path)?.split('\n').next().unwrap_or("")))
+    let (line, _, _) = read_first_line(path, CHUNK_BYTES)?;
+    Ok(parse(&String::from_utf8_lossy(&line)))
 }
 
 fn prompted(path: &str, kind: TranscriptKind, marker: &str) -> io::Result<bool> {
@@ -274,6 +314,7 @@ fn prompted(path: &str, kind: TranscriptKind, marker: &str) -> io::Result<bool> 
 }
 
 struct Candidate {
+    identity: (u64, u64, i64, i64),
     path: String,
     mtime_ms: f64,
     len: u64,
@@ -320,6 +361,7 @@ fn candidates_in(dirs: &[String], matches: impl Fn(&str) -> bool, since_ms: f64)
                 let mtime = mtime_ms(&info);
                 if info.is_file() && mtime >= since_ms - MTIME_SLACK_MS {
                     found.push(Candidate {
+                        identity: (info.dev(), info.ino(), info.ctime(), info.ctime_nsec()),
                         path,
                         mtime_ms: mtime,
                         len: info.len(),
@@ -556,14 +598,14 @@ fn read_candidate(
     candidate: &Candidate,
     known: &HashSet<String>,
     marker_text: Option<&str>,
-) -> io::Result<Option<ContextSize>> {
+) -> io::Result<(Option<ContextSize>, bool)> {
     if !owns(kind, &candidate.path, known)? {
-        return Ok(None);
+        return Ok((None, true));
     }
     if let Some(text) = marker_text
         && !prompted(&candidate.path, kind, text)?
     {
-        return Ok(None);
+        return Ok((None, true));
     }
     let mut lines = LinesFromEnd::open(&candidate.path)?;
     let mut found = None;
@@ -579,12 +621,66 @@ fn read_candidate(
             break;
         }
     }
-    Ok(found.map(|tokens| ContextSize {
-        tokens,
-        transcript: candidate.path.clone(),
-        at: iso_string(candidate.mtime_ms as i64),
-        compactions,
-    }))
+    if lines.failed && found.is_none() {
+        return Err(io::Error::other("transcript read stopped short"));
+    }
+    Ok((
+        found.map(|tokens| ContextSize {
+            tokens,
+            transcript: candidate.path.clone(),
+            at: iso_string(candidate.mtime_ms as i64),
+            compactions,
+        }),
+        !lines.failed,
+    ))
+}
+
+#[derive(Hash, PartialEq, Eq)]
+struct TailKey {
+    kind: TranscriptKind,
+    forms: Vec<String>,
+    path: String,
+    identity: (u64, u64, i64, i64),
+    marker: Option<String>,
+    mtime: u64,
+    len: u64,
+}
+
+type Tails<T> = std::sync::Mutex<HashMap<TailKey, Option<T>>>;
+
+// Never hold the cache lock while touching disk. Old versions age out
+// together so many short-lived jobs cannot grow the cache indefinitely.
+fn memo<T: Clone>(
+    cache: &Tails<T>,
+    kind: TranscriptKind,
+    forms: &[String],
+    file: &Candidate,
+    marker: Option<&str>,
+    read: impl FnOnce() -> io::Result<(Option<T>, bool)>,
+) -> io::Result<Option<T>> {
+    let key = TailKey {
+        kind,
+        forms: forms.to_vec(),
+        path: file.path.clone(),
+        identity: file.identity,
+        marker: marker.map(str::to_owned),
+        mtime: file.mtime_ms.to_bits(),
+        len: file.len,
+    };
+    let lock = || cache.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(hit) = lock().get(&key).cloned() {
+        return Ok(hit);
+    }
+    let (result, complete) = read()?;
+    if !complete {
+        return Ok(result);
+    }
+    let mut entries = lock();
+    if entries.len() >= 256 {
+        entries.clear();
+    }
+    entries.insert(key, result.clone());
+    Ok(result)
 }
 
 /// The latest context size in the newest transcript of `kind` for `cwd`
@@ -601,7 +697,10 @@ pub fn read_context_size(
     let forms = cwd_forms(cwd);
     let known: HashSet<String> = forms.iter().cloned().collect();
     for candidate in candidates(kind, &forms, since_ms, homes.of(kind)) {
-        if let Ok(Some(found)) = read_candidate(kind, &candidate, &known, marker_text) {
+        static SIZES: LazyLock<Tails<ContextSize>> = LazyLock::new(Default::default);
+        if let Ok(Some(found)) = memo(&SIZES, kind, &forms, &candidate, marker_text, || {
+            read_candidate(kind, &candidate, &known, marker_text)
+        }) {
             return Some(found);
         }
     }
@@ -897,7 +996,7 @@ fn scan_turn(kind: TranscriptKind, path: &str, at: String) -> io::Result<Turn> {
                 break;
             }
         }
-        let Some(entry) = parse(&line) else {
+        let Some(entry) = turn_line::project(&line) else {
             continue;
         };
         let Some(found) = seen(kind, &entry) else {
@@ -954,11 +1053,11 @@ struct CachedTurn {
     turn: Option<Turn>,
 }
 
-/// Turns already read, by transcript path: kept while the file keeps its
-/// modification time and length. Only successful reads are kept.
+/// Turns already read, by `(cwd, transcript path, marker)`: kept while the
+/// file keeps its modification time and length. Only successful reads are kept.
 #[derive(Debug, Default)]
 pub struct TurnCache {
-    entries: HashMap<String, CachedTurn>,
+    entries: HashMap<(TranscriptKind, String, String, Option<String>), CachedTurn>,
     round: u64,
     /// How many transcripts were opened (a cache hit opens none).
     pub reads: usize,
@@ -1010,10 +1109,17 @@ pub fn read_turn_cached(
     let kind = TranscriptKind::parse(kind).filter(|kind| *kind != TranscriptKind::Codex)?;
     let forms = cwd_forms(cwd);
     let known: HashSet<String> = forms.iter().cloned().collect();
+    let marker_key = marker_text.map(str::to_string);
     for candidate in candidates(kind, &forms, since_ms, homes.of(kind)) {
         let key = (candidate.mtime_ms.to_bits(), candidate.len);
+        let cache_key = (
+            kind,
+            cwd.to_string(),
+            candidate.path.clone(),
+            marker_key.clone(),
+        );
         if let Some((cache, _)) = cache.as_mut()
-            && let Some(entry) = cache.entries.get_mut(&candidate.path)
+            && let Some(entry) = cache.entries.get_mut(&cache_key)
             && (entry.mtime, entry.len) == key
         {
             entry.round = cache.round;
@@ -1022,7 +1128,7 @@ pub fn read_turn_cached(
                 None => continue,
             }
         }
-        let read = (|| -> io::Result<Option<Turn>> {
+        let scan = || -> io::Result<Option<Turn>> {
             if !owns(kind, &candidate.path, &known)? {
                 return Ok(None);
             }
@@ -1032,13 +1138,21 @@ pub fn read_turn_cached(
                 return Ok(None);
             }
             scan_turn(kind, &candidate.path, iso_string(candidate.mtime_ms as i64)).map(Some)
-        })();
+        };
+        static TURNS: LazyLock<Tails<Turn>> = LazyLock::new(Default::default);
+        let read = if cache.is_none() {
+            memo(&TURNS, kind, &forms, &candidate, marker_text, || {
+                scan().map(|turn| (turn, true))
+            })
+        } else {
+            scan()
+        };
         if let Some((cache, _)) = cache.as_mut() {
             cache.reads += 1;
             // An error is not an answer: the next read tries again.
             if let Ok(turn) = &read {
                 cache.entries.insert(
-                    candidate.path.clone(),
+                    cache_key,
                     CachedTurn {
                         mtime: key.0,
                         len: key.1,
@@ -1053,4 +1167,32 @@ pub fn read_turn_cached(
         }
     }
     None
+}
+
+#[test]
+fn tail_memo_reuses_only_complete_results_with_the_same_marker_and_version() {
+    let cache: Tails<u32> = Default::default();
+    let mut file = Candidate {
+        identity: (1, 2, 3, 4),
+        path: "test".into(),
+        len: 1,
+        mtime_ms: 5.0,
+    };
+    let read = |file: &Candidate, marker, value, complete| {
+        memo(
+            &cache,
+            TranscriptKind::Claude,
+            &[],
+            file,
+            Some(marker),
+            || Ok((Some(value), complete)),
+        )
+        .unwrap()
+    };
+    assert_eq!(read(&file, "a", 1, false), Some(1));
+    assert_eq!(read(&file, "a", 2, true), Some(2));
+    assert_eq!(read(&file, "a", 3, true), Some(2));
+    assert_eq!(read(&file, "b", 4, true), Some(4));
+    file.len += 1;
+    assert_eq!(read(&file, "a", 5, true), Some(5));
 }

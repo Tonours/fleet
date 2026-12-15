@@ -91,6 +91,12 @@ pub enum PanePromptResult {
     RuntimeError { code: String, message: String },
 }
 
+#[derive(Default)]
+struct ReapPass {
+    panes: HashMap<String, Vec<PaneEntry>>,
+    parents: Option<HashSet<i32>>,
+}
+
 #[derive(PartialEq, Eq)]
 enum Spare {
     Busy,
@@ -567,7 +573,9 @@ impl Panes {
     /// holds another pane than idle shells: one the owner opened there.
     async fn close_quietly(&self, workspace_id: &str, pane_id: Option<&str>, id: &str) {
         if let Some(pane_id) = pane_id {
-            let shared = self.holds_others(workspace_id, Some(pane_id)).await;
+            let shared = self
+                .holds_others(workspace_id, Some(pane_id), &mut ReapPass::default())
+                .await;
             if let Err(error) = &shared {
                 self.log(&format!(
                     "pane session {id}: cannot list the panes of workspace {workspace_id}: {}",
@@ -1308,11 +1316,57 @@ impl Panes {
             .collect())
     }
 
+    async fn read_parents(&self) -> Result<HashSet<i32>, RuntimeError> {
+        let parents = self.deps.table.parent_pids();
+        let snapshot = self.deps.table.snapshot_reader();
+        if parents.is_some() || snapshot.is_some() {
+            return tokio::task::spawn_blocking(move || {
+                if let Some(read) = parents {
+                    return read();
+                }
+                let table = snapshot.expect("snapshot reader")()?;
+                Ok(table.values().map(|info| info.ppid).collect())
+            })
+            .await
+            .map_err(|error| RuntimeError {
+                code: String::new(),
+                message: format!("process snapshot worker: {error}"),
+            })?
+            .map_err(|error| RuntimeError {
+                code: String::new(),
+                message: error.0,
+            });
+        }
+        self.parents()
+    }
+
+    async fn first_panes(
+        &self,
+        id: &str,
+        pass: &mut ReapPass,
+    ) -> Result<Vec<PaneEntry>, RuntimeError> {
+        if let Some(panes) = pass.panes.remove(id) {
+            return Ok(panes);
+        }
+        self.deps.herdr.pane_list(id).await
+    }
+
+    async fn pass_parents<'a>(
+        &self,
+        pass: &'a mut ReapPass,
+    ) -> Result<&'a HashSet<i32>, RuntimeError> {
+        if pass.parents.is_none() {
+            pass.parents = Some(self.read_parents().await?);
+        }
+        Ok(pass.parents.as_ref().expect("loaded"))
+    }
+
     /// Whether the workspace holds a pane other than `own` and idle shells.
     async fn holds_others(
         &self,
         workspace_id: &str,
         own: Option<&str>,
+        pass: &mut ReapPass,
     ) -> Result<bool, RuntimeError> {
         let sessions = self
             .deps
@@ -1327,19 +1381,62 @@ impl Panes {
         }) {
             return Ok(true);
         }
-        let parents = self.parents()?;
         let fleet: HashSet<String> = sessions
             .into_iter()
             .filter(|session| self.owns_runtime(session))
             .filter_map(|session| session.pane_id)
             .collect();
+        let cached = pass.panes.contains_key(workspace_id);
+        let has_candidate = self
+            .first_panes(workspace_id, pass)
+            .await?
+            .into_iter()
+            .filter(|pane| Some(pane.pane_id.as_str()) != own)
+            .try_fold(false, |_, pane| {
+                if fleet.contains(&pane.pane_id) || pane.agent.is_some() {
+                    return Err(());
+                }
+                Ok(true)
+            });
+        match has_candidate {
+            Err(()) => return Ok(true),
+            Ok(false) if !cached => return Ok(false),
+            Ok(_) => {}
+        }
+        let reused = pass.parents.is_some();
+        let parents = self.pass_parents(pass).await?;
+        let sessions = self
+            .deps
+            .storage
+            .open_sessions()
+            .map_err(|error| RuntimeError {
+                code: String::new(),
+                message: error.to_string(),
+            })?;
+        if sessions.iter().any(|session| {
+            session.runtime.is_none() && session.workspace_id.as_deref() == Some(workspace_id)
+        }) {
+            return Ok(true);
+        }
+        let fleet: HashSet<String> = sessions
+            .into_iter()
+            .filter(|session| self.owns_runtime(session))
+            .filter_map(|session| session.pane_id)
+            .collect();
+        let mut idle = false;
         for pane in self.deps.herdr.pane_list(workspace_id).await? {
             if Some(pane.pane_id.as_str()) == own {
                 continue;
             }
-            if fleet.contains(&pane.pane_id) || self.spare(&pane, &parents).await? == Spare::Busy {
+            if fleet.contains(&pane.pane_id) || self.spare(&pane, parents).await? == Spare::Busy {
                 return Ok(true);
             }
+            idle = true;
+        }
+        // A foreground shell can have started a background job since the
+        // earlier workspace. Only a fresh parent set can authorize closing.
+        if reused && idle {
+            return Box::pin(self.holds_others(workspace_id, own, &mut ReapPass::default())).await;
         }
         Ok(false)
     }
@@ -1348,26 +1445,97 @@ impl Panes {
         &self,
         workspace_id: &str,
         kept: &HashSet<String>,
+        pass: &mut ReapPass,
     ) -> Result<(), RuntimeError> {
+        let first_panes = self.first_panes(workspace_id, pass).await?;
+        let initial_panes: HashSet<String> = first_panes
+            .iter()
+            .map(|pane| pane.pane_id.clone())
+            .collect();
         let mut tabs: Vec<(String, Vec<PaneEntry>)> = Vec::new();
-        for pane in self.deps.herdr.pane_list(workspace_id).await? {
+        for pane in first_panes {
             match tabs.iter_mut().find(|(tab, _)| *tab == pane.tab_id) {
                 Some((_, panes)) => panes.push(pane),
                 None => tabs.push((pane.tab_id.clone(), vec![pane])),
             }
         }
-        let parents = self.parents()?;
-        for (tab_id, panes) in tabs {
+        let has_candidate = tabs.iter().any(|(_, panes)| {
+            !panes
+                .iter()
+                .any(|pane| kept.contains(&pane.pane_id) || pane.agent.is_some())
+        });
+        if !has_candidate {
+            return Ok(());
+        }
+        let reused = pass.parents.is_some();
+        let parents = self.pass_parents(pass).await?;
+        if reused {
+            let mut candidate = false;
+            for (_, panes) in &tabs {
+                let mut idle = true;
+                for pane in panes {
+                    if kept.contains(&pane.pane_id)
+                        || self.spare(pane, parents).await? == Spare::Busy
+                    {
+                        idle = false;
+                        break;
+                    }
+                }
+                if idle {
+                    candidate = true;
+                    break;
+                }
+            }
+            if !candidate {
+                return Ok(());
+            }
+            pass.parents = Some(self.read_parents().await?);
+        }
+        let parents = pass.parents.as_ref().expect("loaded");
+        if self.stopping() || self.pending_any() {
+            return Ok(());
+        }
+        let sessions = self
+            .deps
+            .storage
+            .open_sessions()
+            .map_err(|error| RuntimeError {
+                code: String::new(),
+                message: error.to_string(),
+            })?;
+        if sessions.iter().any(|session| {
+            session.runtime.is_none() && session.workspace_id.as_deref() == Some(workspace_id)
+        }) {
+            return Ok(());
+        }
+        let mut fresh_kept = kept.clone();
+        for session in sessions {
+            if self.owns_runtime(&session)
+                && session.workspace_id.as_deref() == Some(workspace_id)
+                && let Some(pane_id) = session.pane_id
+            {
+                fresh_kept.insert(pane_id);
+            }
+        }
+        let mut fresh_tabs: Vec<(String, Vec<PaneEntry>)> = Vec::new();
+        for pane in self.deps.herdr.pane_list(workspace_id).await? {
+            match fresh_tabs.iter_mut().find(|(tab, _)| *tab == pane.tab_id) {
+                Some((_, panes)) => panes.push(pane),
+                None => fresh_tabs.push((pane.tab_id.clone(), vec![pane])),
+            }
+        }
+        for (tab_id, panes) in fresh_tabs {
             let mut idle = true;
             for pane in &panes {
-                if kept.contains(&pane.pane_id)
-                    || self.spare(pane, &parents).await? != Spare::IdleShell
+                if !initial_panes.contains(&pane.pane_id)
+                    || fresh_kept.contains(&pane.pane_id)
+                    || self.spare(pane, parents).await? != Spare::IdleShell
                 {
                     idle = false;
                     break;
                 }
             }
-            if !idle || self.stopping() {
+            if !idle || self.stopping() || self.pending_any() {
                 continue;
             }
             self.deps.herdr.tab_close(&tab_id).await?;
@@ -1378,8 +1546,13 @@ impl Panes {
         Ok(())
     }
 
-    async fn close_idle_tabs(&self, workspace_id: &str, kept: &HashSet<String>) {
-        match self.close_idle_tabs_inner(workspace_id, kept).await {
+    async fn close_idle_tabs(
+        &self,
+        workspace_id: &str,
+        kept: &HashSet<String>,
+        pass: &mut ReapPass,
+    ) {
+        match self.close_idle_tabs_inner(workspace_id, kept, pass).await {
             Ok(()) => *self.tab_failure.borrow_mut() = None,
             Err(error) => {
                 let text = error.message;
@@ -1397,7 +1570,10 @@ impl Panes {
         if self.pending_any() {
             return Ok(());
         }
-        let mut workspaces = match self.deps.herdr.workspace_list().await {
+        let crate::runtime::ReapInventory {
+            mut workspaces,
+            panes,
+        } = match self.deps.herdr.reap_inventory().await {
             Ok(workspaces) => {
                 *self.reap_failure.borrow_mut() = None;
                 workspaces
@@ -1416,6 +1592,10 @@ impl Panes {
         if self.stopping() {
             return Ok(());
         }
+        let mut pass = ReapPass {
+            panes,
+            parents: None,
+        };
         self.retry_legacy_sessions().await?;
         if self.stopping() || self.pending_any() {
             return Ok(());
@@ -1451,7 +1631,8 @@ impl Panes {
                 .filter_map(|session| session.pane_id.clone())
                 .collect();
             if !kept.is_empty() {
-                self.close_idle_tabs(&workspace.workspace_id, &kept).await;
+                self.close_idle_tabs(&workspace.workspace_id, &kept, &mut pass)
+                    .await;
             }
         }
         for workspace in &workspaces {
@@ -1485,7 +1666,11 @@ impl Panes {
             ];
             if !labels.contains(&workspace.label)
                 || self
-                    .holds_others(&workspace.workspace_id, session.pane_id.as_deref())
+                    .holds_others(
+                        &workspace.workspace_id,
+                        session.pane_id.as_deref(),
+                        &mut pass,
+                    )
                     .await
                     .unwrap_or(true)
             {
@@ -1692,11 +1877,15 @@ impl Panes {
             .await?)
     }
 
-    /// Board observation only. Decision reads and action proofs stay on `state`.
+    /// Shared pane observation for read-only displays (`board`, `context`).
+    /// Panes awaiting a trust dialog, decision reads, and action proofs use `state`.
     pub async fn observe(self: &Rc<Self>, id: &str) -> CallResult<PaneStatus> {
         let pane = self.open(id)?;
         if self.observation_stopped.get() {
             return Err(CallError::other("pane observations stopped"));
+        }
+        if pane.dialog.get() {
+            return self.state(id).await;
         }
         let alive_before = self.alive(&pane);
         let generation = self.deps.herdr.observation_generation();

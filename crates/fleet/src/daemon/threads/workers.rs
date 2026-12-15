@@ -3,82 +3,109 @@ use super::*;
 impl Threads {
     pub(super) async fn workers(self: &Rc<Self>) -> CallResult<()> {
         let mut changed: Vec<(String, Vec<Change>)> = Vec::new();
-        for child in self.storage.child_threads()? {
-            if self.halted() || self.storage.paused()? {
-                return Ok(());
-            }
-            let Some(parent) = child.parent.clone() else {
-                continue;
-            };
-            let question_id = self.storage.open_thread_question(&child.id)?;
-            let session = if matches!(child.state, ThreadState::Working | ThreadState::Blocked) {
-                self.open_session(&child)?
-            } else {
-                None
-            };
-            let mut idle = false;
-            let mut token = None;
-            if let Some(session) = &session {
-                if child.state == ThreadState::Working {
-                    match self.panes.state(session.id.clone()).await {
-                        Ok(state) => idle = self.rested(&child.id, &session.id, restful(state)),
-                        Err(error) if is_storage(&error) => return Err(error),
-                        Err(_) => continue,
+        let children = self.storage.child_threads()?;
+        for group in children.chunks(4) {
+            let mut pending = Vec::new();
+            for child in group {
+                if self.halted() || self.storage.paused()? {
+                    return Ok(());
+                }
+                let Some(parent) = child.parent.clone() else {
+                    continue;
+                };
+                let question_id = self.storage.open_thread_question(&child.id)?;
+                let session = if matches!(child.state, ThreadState::Working | ThreadState::Blocked)
+                {
+                    self.open_session(child)?
+                } else {
+                    None
+                };
+                let mut idle = false;
+
+                if let Some(session) = &session {
+                    if child.state == ThreadState::Working {
+                        match self.panes.sweep_state(session.id.clone()).await {
+                            Ok(state) => idle = self.rested(&child.id, &session.id, restful(state)),
+                            Err(error) if is_storage(&error) => return Err(error),
+                            Err(_) => continue,
+                        }
+                    } else {
+                        self.restful.borrow_mut().remove(&child.id);
                     }
                 } else {
                     self.restful.borrow_mut().remove(&child.id);
                 }
-                let told = format!("idle:{}:", session.id);
-                let open_pr = child
-                    .pr
-                    .as_ref()
-                    .is_some_and(|pr| pr.state == PrState::Open);
-                token = if idle && !open_pr {
-                    let head = self
-                        .git(&["-C", &child.dir, "rev-parse", "--verify", "--quiet", "HEAD"])
-                        .await
-                        .map_or_else(|_| "-".to_string(), |head| js_trim(&head).to_string());
-                    Some(format!("{told}{head}"))
-                } else {
-                    child
-                        .reported
-                        .as_deref()
-                        .and_then(|reported| reported.split('|').nth(1))
-                        .filter(|reported| reported.starts_with(&told))
-                        .map(str::to_string)
+                pending.push((child, parent, question_id, idle, session));
+            }
+            let tokens = crate::exec::join_all(
+                pending
+                    .iter()
+                    .map(|(child, _, _, idle, session)| async move {
+                        let session = session.as_ref()?;
+                        let told = format!("idle:{}:", session.id);
+                        let open_pr = child
+                            .pr
+                            .as_ref()
+                            .is_some_and(|pr| pr.state == PrState::Open);
+                        if *idle && !open_pr {
+                            let head = self
+                                .git(&[
+                                    "-C",
+                                    &child.dir,
+                                    "rev-parse",
+                                    "--verify",
+                                    "--quiet",
+                                    "HEAD",
+                                ])
+                                .await
+                                .map_or_else(
+                                    |_| "-".to_string(),
+                                    |head| js_trim(&head).to_string(),
+                                );
+                            Some(format!("{told}{head}"))
+                        } else {
+                            child
+                                .reported
+                                .as_deref()
+                                .and_then(|reported| reported.split('|').nth(1))
+                                .filter(|reported| reported.starts_with(&told))
+                                .map(str::to_string)
+                        }
+                    })
+                    .collect(),
+            )
+            .await;
+            for ((child, parent, question_id, idle, _), token) in pending.into_iter().zip(tokens) {
+                let question = match &question_id {
+                    None => None,
+                    Some(id) => self.storage.question(id)?,
                 };
-            } else {
-                self.restful.borrow_mut().remove(&child.id);
-            }
-            let question = match &question_id {
-                None => None,
-                Some(id) => self.storage.question(id)?,
-            };
-            let signature = worker_signature(&child, token.as_deref(), question.as_ref());
-            if child.reported.as_deref() == Some(signature.as_str()) {
-                continue;
-            }
-            let summary = worker_summary(&child, idle, question.as_ref());
-            if summary == "working" || signature == "working||||" {
-                self.storage.set_thread_reported(&child.id, &signature)?;
-                continue;
-            }
-            let foreign = self
-                .storage
-                .thread(&parent)?
-                .is_some_and(|parent| parent.project != child.project);
-            let change = Change {
-                child: child.id.clone(),
-                signature,
-                line: if foreign {
-                    format!("{}/{}: {summary}", child.project, child.slug)
-                } else {
-                    format!("{}: {summary}", child.slug)
-                },
-            };
-            match changed.iter_mut().find(|(name, _)| *name == parent) {
-                Some((_, list)) => list.push(change),
-                None => changed.push((parent, vec![change])),
+                let signature = worker_signature(child, token.as_deref(), question.as_ref());
+                if child.reported.as_deref() == Some(signature.as_str()) {
+                    continue;
+                }
+                let summary = worker_summary(child, idle, question.as_ref());
+                if summary == "working" || signature == "working||||" {
+                    self.storage.set_thread_reported(&child.id, &signature)?;
+                    continue;
+                }
+                let foreign = self
+                    .storage
+                    .thread(&parent)?
+                    .is_some_and(|parent| parent.project != child.project);
+                let change = Change {
+                    child: child.id.clone(),
+                    signature,
+                    line: if foreign {
+                        format!("{}/{}: {summary}", child.project, child.slug)
+                    } else {
+                        format!("{}: {summary}", child.slug)
+                    },
+                };
+                match changed.iter_mut().find(|(name, _)| *name == parent) {
+                    Some((_, list)) => list.push(change),
+                    None => changed.push((parent, vec![change])),
+                }
             }
         }
         for (parent, list) in changed {
@@ -98,10 +125,13 @@ impl Threads {
             return Ok(());
         };
         let told = || -> CallResult<()> {
-            for entry in list {
-                self.storage
-                    .set_thread_reported(&entry.child, &entry.signature)?;
-            }
+            self.storage.snapshot(true, || -> CallResult<()> {
+                for entry in list {
+                    self.storage
+                        .set_thread_reported(&entry.child, &entry.signature)?;
+                }
+                Ok(())
+            })?;
             self.worker_logs.borrow_mut().remove(id);
             Ok(())
         };
@@ -120,6 +150,7 @@ impl Threads {
                 let wakes: Vec<NewWake> = list
                     .iter()
                     .map(|entry| NewWake {
+                        head: None,
                         key: format!("{id}:worker:{}", ulid(now_ms())),
                         rule: WakeRuleName::Worker,
                         event: entry.line.clone(),
@@ -138,7 +169,7 @@ impl Threads {
         if self.asked.borrow().contains_key(id) || !self.storage.pending_wakes(id)?.is_empty() {
             return Ok(());
         }
-        let state = match self.panes.state(session.id.clone()).await {
+        let state = match self.panes.sweep_state(session.id.clone()).await {
             Ok(state) => state,
             Err(error) if is_storage(&error) => return Err(error),
             Err(error) => {
@@ -216,7 +247,7 @@ impl Threads {
             if self.is_foreign_session(&session) {
                 return Ok(());
             }
-            let state = self.panes.state(session.id.clone()).await?;
+            let state = self.panes.sweep_state(session.id.clone()).await?;
             if !restful(state) && state != PaneStatus::Gone {
                 return Ok(());
             }

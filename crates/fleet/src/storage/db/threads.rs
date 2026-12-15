@@ -2,6 +2,10 @@
 use super::*;
 
 impl Storage {
+    pub(crate) fn watchdog_ids(&self) -> Result<Vec<String>, StorageError> {
+        self.with("read watchdog candidates",|conn|query_all(conn,"SELECT id FROM threads WHERE state IN ('working','failed') ORDER BY created_at,rowid",[],|row|row.get(0)))
+    }
+
     pub fn record_thread(&self, thread: &NewThread) -> Result<ThreadRecord, StorageError> {
         self.record_thread_with_slack_review(thread, None)
     }
@@ -979,7 +983,7 @@ impl Storage {
                 run("DELETE FROM deferred_handovers WHERE state <> 'waiting' AND updated_at < ?")?;
                 let sessions = run(&format!("DELETE FROM sessions WHERE ended_at IS NOT NULL AND ended_at < ? AND (thread IS NULL OR thread NOT IN (SELECT id FROM threads)) AND coalesce(chain, '') NOT IN (SELECT '{ADVERSARY_CHAIN}' || id FROM threads) {}", thread_prune::SESSION_REFERENCES))?;
                 let runs = run("DELETE FROM daemon_runs WHERE ended_at IS NOT NULL AND ended_at < ? AND id NOT IN (SELECT run_id FROM sessions) AND id < (SELECT max(id) - 1 FROM daemon_runs)")?;
-                execute(conn, "DELETE FROM health_buckets WHERE hour + 3600000 <= ?", params![parse_ms(before).unwrap_or(i64::MIN)])?;
+                execute(conn, "DELETE FROM health_buckets WHERE hour <= ? - 3600000", params![parse_ms(before).unwrap_or(i64::MIN)])?;
                 Ok(PruneCounts {
                     threads,
                     wakes,

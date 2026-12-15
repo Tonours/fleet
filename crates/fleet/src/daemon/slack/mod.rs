@@ -368,6 +368,12 @@ pub struct Slack {
     stop_wake: Notify,
     chief_wake: Notify,
     writer: RefCell<Option<JoinHandle<()>>>,
+    review_task: RefCell<Option<JoinHandle<()>>>,
+    reviews: RefCell<VecDeque<Request>>,
+    reviewing: Cell<bool>,
+    review_wake: Notify,
+    review_done: Notify,
+    prepared: RefCell<Option<reviews::Prepared>>,
     timer: RefCell<Option<JoinHandle<()>>>,
     reader: RefCell<Option<JoinHandle<()>>>,
     incoming: RefCell<Vec<JoinHandle<()>>>,
@@ -428,6 +434,12 @@ pub fn create_slack(options: SlackOptions) -> Rc<Slack> {
         stop_wake: Notify::new(),
         chief_wake: Notify::new(),
         writer: RefCell::new(None),
+        review_task: RefCell::new(None),
+        reviews: RefCell::default(),
+        reviewing: Cell::new(false),
+        review_wake: Notify::new(),
+        review_done: Notify::new(),
+        prepared: RefCell::default(),
         timer: RefCell::new(None),
         reader: RefCell::new(None),
         incoming: RefCell::new(Vec::new()),
@@ -460,12 +472,19 @@ impl Slack {
         {
             return;
         }
+        if matches!(request, Request::Review { .. } | Request::FollowReviews) {
+            self.reviews.borrow_mut().push_back(request);
+            self.review_wake.notify_one();
+            return;
+        }
         self.queue.borrow_mut().push_back(request);
         self.wake.notify_one();
     }
 
     pub fn busy(&self) -> bool {
         self.in_flight.get()
+            || self.reviewing.get()
+            || !self.reviews.borrow().is_empty()
             || !self.queue.borrow().is_empty()
             || self.session_sending.get()
             || !self.sessions.borrow().is_empty()
@@ -712,7 +731,16 @@ impl Slack {
                 });
             }
         }
-        for post in self.storage.slack_posts_to_check()? {
+        let posts = self.storage.slack_posts_to_check()?;
+        let open: HashSet<_> = posts
+            .iter()
+            .filter(|p| p.kind == SlackKind::Progress && p.closed_at.is_none())
+            .map(|p| (&p.channel, &p.ts))
+            .collect();
+        self.rendered
+            .borrow_mut()
+            .retain(|(channel, ts), _| open.contains(&(channel, ts)));
+        for post in posts {
             if self.owes_render(&post, now)? || self.progress_changed(&post)? {
                 self.enqueue(Request::Render {
                     channel: post.channel,
@@ -759,6 +787,13 @@ impl Slack {
             return;
         }
         self.arm_reactions();
+        let this = Rc::clone(self);
+        *self.review_task.borrow_mut() = Some(tokio::task::spawn_local(named_loop(
+            "slack_reviews",
+            async move {
+                this.run_reviews().await;
+            },
+        )));
         let this = Rc::clone(self);
         *self.writer.borrow_mut() = Some(tokio::task::spawn_local(named_loop(
             "slack_writer",
@@ -818,6 +853,8 @@ impl Slack {
             let _ = handle.await;
         }
         self.wake.notify_one();
+        self.review_wake.notify_one();
+        self.review_done.notify_one();
         self.stop_wake.notify_one();
         self.chief_wake.notify_one();
         join_or_abort(&self.reader, READER_STOP_MS).await;
@@ -829,7 +866,12 @@ impl Slack {
             let _ = task.await;
         }
         join_or_abort(&self.chief_task, DRAIN_MS).await;
-        join_or_abort(&self.writer, DRAIN_MS).await;
+        let drain = tokio::time::Instant::now();
+        join_or_abort(&self.review_task, DRAIN_MS).await;
+        self.reviews.borrow_mut().clear();
+        self.reviewing.set(false);
+        let remaining = DRAIN_MS.saturating_sub(drain.elapsed().as_millis() as u64);
+        join_or_abort(&self.writer, remaining).await;
         self.sessions_closed.set(true);
         self.session_wake.notify_one();
         join_or_abort(&self.session_task, DRAIN_MS).await;

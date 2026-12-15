@@ -1,3 +1,4 @@
+import { keySelection, localStore } from './localKeys';
 import { cachePrefix } from './dialogue';
 import type { Scope } from './desktop';
 import type { Pull } from './proofs';
@@ -18,22 +19,24 @@ export const requestKeys = (scope: Scope, pr: Pull) => {
  */
 export function mark(key: string, pr: Pull | undefined) {
   try {
-    if (!pr) localStorage.removeItem(key);
+    if (!pr) localStore.removeItem(key);
     else if (!localStorage.getItem(key))
-      localStorage.setItem(key, JSON.stringify({ repo: pr.repo, number: pr.number }));
+      localStore.setItem(key, JSON.stringify({ repo: pr.repo, number: pr.number }));
     return true;
   } catch {
     return false;
   }
 }
 
+const requestNames = keySelection((names, prefix) =>
+  names.filter((key) => key.startsWith(prefix)).sort(),
+);
+
 /** Pull requests with an unconfirmed or known request for this source and instance. */
 export function localRequests(scope: Scope): Pull[] {
   const prefix = cachePrefix(scope) + 'review:';
   try {
-    return Object.keys(localStorage)
-      .filter((key) => key.startsWith(prefix))
-      .sort()
+    return requestNames(prefix)
       .flatMap((key) => {
         const [, repo, number] = /^(.+)#(\d+):(?:pending|known)$/.exec(key.slice(prefix.length)) ?? [];
         if (!repo) return [];

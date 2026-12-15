@@ -8,7 +8,7 @@ impl Storage {
         question: &NewQuestion,
     ) -> Result<(QuestionRecord, bool), StorageError> {
         self.with("record question", |conn| {
-            transaction(conn, false, || record_question_in(conn, question))
+            batchable(conn, false, || record_question_in(conn, question))
         })
     }
 
@@ -498,7 +498,7 @@ impl Storage {
         at: &str,
     ) -> Result<Vec<String>, StorageError> {
         self.with("remind plan questions", |conn| {
-            transaction(conn, false, || {
+            transaction(conn, true, || {
                 let ids: Vec<String> = query_all(
                     conn,
                     "SELECT id FROM questions WHERE status = 'open' AND plan = 1 AND escalated_at IS NOT NULL AND escalated_at <= ? AND reminded_at IS NULL ORDER BY created_at, rowid",
@@ -640,8 +640,7 @@ impl Storage {
 
     pub fn open_question_count(&self, project: Option<&str>) -> Result<i64, StorageError> {
         self.with("count open questions", |conn| {
-            Ok(conn.query_row(
-                "SELECT count(*) FROM questions WHERE status = 'open' AND (?1 IS NULL OR project = ?1)",
+            Ok(conn.prepare_cached("SELECT count(*) FROM questions WHERE status = 'open' AND (?1 IS NULL OR project = ?1)")?.query_row(
                 params![project],
                 |row| row.get(0),
             )?)

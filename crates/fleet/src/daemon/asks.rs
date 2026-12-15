@@ -32,6 +32,7 @@ use serde_json::{Map, Value, json};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::sync::Notify;
 
@@ -202,6 +203,25 @@ pub fn thread_view(storage: &Storage, thread: &ThreadRecord) -> CallResult<Value
             .is_some_and(|session| session.ended_at.is_none()),
         None => false,
     };
+    let ticket = super::linear::thread_ticket_or_parent(storage, thread)?;
+    let parent = if storage.is_orphan(thread)? {
+        None
+    } else {
+        thread.parent.as_deref()
+    };
+    let mut view = thread_fields(thread, open, parent, ticket.as_ref());
+    if let Some(relay) = storage.relay(&thread.id)? {
+        view["relay"] = super::threads::relay_view(&relay);
+    }
+    Ok(view)
+}
+
+pub(super) fn thread_fields(
+    thread: &ThreadRecord,
+    open: bool,
+    parent: Option<&str>,
+    ticket: Option<&crate::storage::db::TicketRecord>,
+) -> Value {
     let mut view = Map::new();
     view.insert("id".into(), json!(thread.id));
     view.insert("project".into(), json!(thread.project));
@@ -235,14 +255,7 @@ pub fn thread_view(storage: &Storage, thread: &ThreadRecord) -> CallResult<Value
     if let Some(reason) = &thread.resolve_reason {
         view.insert("resolveReason".into(), json!(reason));
     }
-    view.insert(
-        "parent".into(),
-        if storage.is_orphan(thread)? {
-            Value::Null
-        } else {
-            json!(thread.parent)
-        },
-    );
+    view.insert("parent".into(), json!(parent));
     view.insert("profile".into(), json!(thread.profile));
     if let Some(until) = &thread.limited_until {
         view.insert("limitedUntil".into(), json!(until));
@@ -251,16 +264,13 @@ pub fn thread_view(storage: &Storage, thread: &ThreadRecord) -> CallResult<Value
         view.insert("harness".into(), json!(harness.as_str()));
     }
     view.insert("createdAt".into(), json!(thread.created_at));
-    if let Some(relay) = storage.relay(&thread.id)? {
-        view.insert("relay".into(), super::threads::relay_view(&relay));
-    }
-    if let Some(ticket) = super::linear::thread_ticket_or_parent(storage, thread)? {
+    if let Some(ticket) = ticket {
         view.insert(
             "ticket".into(),
             json!({ "identifier": ticket.identifier, "title": ticket.title, "url": crate::board::model::linear_issue_url(&ticket.url) }),
         );
     }
-    Ok(Value::Object(view))
+    Value::Object(view)
 }
 
 pub async fn thread_activity(
@@ -279,6 +289,56 @@ pub async fn thread_activity(
         .await
 }
 
+/// Batch-read thread activities in a single blocking task using a shared
+/// [`TurnCache`]. When `prune` is true (full thread listing), drops entries not
+/// visited in this pass; when false (filtered listing), caps cache growth.
+pub async fn thread_activities(
+    storage: &Storage,
+    homes: &Homes,
+    items: &[(String, Value)],
+    now: i64,
+    cache: Arc<Mutex<TurnCache>>,
+    prune: bool,
+) -> CallResult<Vec<Value>> {
+    const MAX_UNPRUNED_ENTRIES: usize = 512;
+    let mut targets = Vec::with_capacity(items.len());
+    for (id, pane) in items {
+        targets.push((activity_target(storage, id)?, pane == "working"));
+    }
+    if targets.iter().all(|(target, _)| target.is_none()) {
+        if prune && let Ok(mut turns) = cache.try_lock() {
+            turns.begin();
+            turns.finish();
+        }
+        return Ok(vec![Value::Null; targets.len()]);
+    }
+    let homes = homes.clone();
+    super::tasks::read_harness_files(move || {
+        let mut turns = cache
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if prune {
+            turns.begin();
+        }
+        let out = targets
+            .into_iter()
+            .map(|(target, working)| {
+                target.map_or(Value::Null, |target| {
+                    activity_json(&homes, target, working, now, Some(&mut turns))
+                })
+            })
+            .collect();
+        if prune {
+            turns.finish();
+        } else if turns.len() > MAX_UNPRUNED_ENTRIES {
+            turns.begin();
+            turns.finish();
+        }
+        out
+    })
+    .await
+}
+
 /// Read a transcript only when the cache has not seen it in its present state.
 pub fn thread_activity_cached(
     storage: &Storage,
@@ -293,14 +353,14 @@ pub fn thread_activity_cached(
     }))
 }
 
-struct ActivityTarget {
+pub(super) struct ActivityTarget {
     harness: String,
     dir: String,
     since: f64,
     marker: String,
 }
 
-fn activity_target(storage: &Storage, id: &str) -> CallResult<Option<ActivityTarget>> {
+pub(super) fn activity_target(storage: &Storage, id: &str) -> CallResult<Option<ActivityTarget>> {
     let Some(thread) = storage.thread(id)? else {
         return Ok(None);
     };
@@ -314,17 +374,19 @@ fn activity_target(storage: &Storage, id: &str) -> CallResult<Option<ActivityTar
     else {
         return Ok(None);
     };
-    let since = parse_ms(&session.started_at).map_or(f64::NAN, |ms| ms as f64);
-    let marker = thread_marker(&thread.id, &thread.project, &thread.slug, thread.kind);
-    Ok(Some(ActivityTarget {
-        harness: session.harness,
-        dir: thread.dir,
-        since,
-        marker,
-    }))
+    Ok(Some(target_for(&thread, &session)))
 }
 
-fn activity_json(
+pub(super) fn target_for(thread: &ThreadRecord, session: &SessionRecord) -> ActivityTarget {
+    ActivityTarget {
+        harness: session.harness.clone(),
+        dir: thread.dir.clone(),
+        since: parse_ms(&session.started_at).map_or(f64::NAN, |ms| ms as f64),
+        marker: thread_marker(&thread.id, &thread.project, &thread.slug, thread.kind),
+    }
+}
+
+pub(super) fn activity_json(
     homes: &Homes,
     target: ActivityTarget,
     working: bool,
@@ -1996,11 +2058,15 @@ impl Asks {
         if let Some(thread) = thread_id {
             // Its workers in every project: a project's context lists only its own.
             let mut workers = Vec::new();
-            for child in self.storage.child_threads()? {
-                if child.parent.as_deref() == Some(thread)
-                    && !matches!(child.state, ThreadState::Resolved | ThreadState::Failed)
-                {
-                    workers.push(thread_view(&self.storage, &child)?);
+            if self
+                .storage
+                .thread(thread)?
+                .is_some_and(|t| !matches!(t.state, ThreadState::Resolved | ThreadState::Failed))
+            {
+                for child in self.storage.thread_children(thread)? {
+                    if !matches!(child.state, ThreadState::Resolved | ThreadState::Failed) {
+                        workers.push(thread_view(&self.storage, &child)?);
+                    }
                 }
             }
             view.insert("workers".into(), Value::Array(workers));

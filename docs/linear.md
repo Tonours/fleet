@@ -117,7 +117,9 @@ A start fleet refuses is not retried at each poll. `ticket ENG-1 is already on t
 | The coordinator | Start one worker, hand it over, answer its questions, escalate to you what it cannot answer | Merge |
 | The worker | Push its branch without asking, open its PR ready for review, edit its body | Merge, approve, request reviewers, post a review |
 
-The key stays in the Keychain and in one poll's memory. curl reads it on stdin, with no `.curlrc` and a bare environment. Threads run as you, so one can still read the key with `security`, like any of your processes. The ticket text reaches the coordinator and the worker as data, under the threat model of [ADR 0004](adr/0004-effects-gated-by-proposals-credentials-in-daemon.md).
+Approval previews reuse repository origins until the project catalog changes or dispatch checks the origin again. After changing a remote, reload the catalog to refresh previews. Dispatch always checks the live origin and may request a new approval.
+
+The key stays in the Keychain and in daemon memory until a failed request or restart. When rotating the key, revoke the old key or restart the daemon. curl reads it on stdin, with no `.curlrc` and a bare environment. Threads run as you, so one can still read the key with `security`, like any of your processes. The ticket text reaches the coordinator and the worker as data, under the threat model of [ADR 0004](adr/0004-effects-gated-by-proposals-credentials-in-daemon.md).
 
 ## Troubleshooting
 

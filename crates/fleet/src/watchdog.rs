@@ -9,7 +9,7 @@ use crate::harness::run::{
 use crate::json::sha256_hex;
 use crate::paths::{LABEL, default_config_dir, default_data_dir};
 use crate::peer::native::{LibcNative, peer_pid, process_started_at_ms};
-use crate::storage::db::{RunRecord, Storage, ThreadState};
+use crate::storage::db::{RunRecord, Storage};
 use crate::time::{now_ms, parse_ms};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
@@ -446,7 +446,9 @@ pub async fn sweep_with_launchctl(
     signal: Option<Rc<AbortSignal>>,
     launchctl: &str,
 ) -> Result<Vec<Value>, String> {
-    if let Some(result) = check_daemon(
+    let mut ids = Vec::new();
+    if let Some(result) = check_daemon_and_list(
+        Some(&mut ids),
         &config.superagent.watchdog,
         socket,
         state,
@@ -463,7 +465,7 @@ pub async fn sweep_with_launchctl(
     {
         return Ok(vec![result]);
     }
-    judge_threads(None, config, data, socket, state, signal).await
+    judge_threads(None, config, data, socket, state, signal, ids).await
 }
 
 const PROBE_TIMEOUT: Duration = Duration::from_secs(5);
@@ -633,7 +635,19 @@ async fn probe_daemon(socket: &Path, timeout: Duration) -> DaemonProbe {
     }
 }
 
+#[cfg(test)]
 async fn check_daemon(
+    policy: &WatchdogConfig,
+    socket: &Path,
+    state: &WatchdogState,
+    recovery: Recovery<'_>,
+    timeout: Duration,
+) -> Result<Option<Value>, String> {
+    check_daemon_and_list(None, policy, socket, state, recovery, timeout).await
+}
+
+async fn check_daemon_and_list(
+    ids: Option<&mut Vec<String>>,
     policy: &WatchdogConfig,
     socket: &Path,
     state: &WatchdogState,
@@ -668,6 +682,9 @@ async fn check_daemon(
                         params![LIVE_DAEMON, confirmed_peer],
                     )
                     .map_err(|error| error.to_string())?;
+            }
+            if let Some(ids) = ids {
+                *ids = watchdog_ids(&storage)?;
             }
             return Ok(None);
         }
@@ -806,6 +823,20 @@ async fn force_restart_ready(
     Ok(current.then_some(checked_job))
 }
 
+fn watchdog_ids(storage: &Storage) -> Result<Vec<String>, String> {
+    if storage.paused().map_err(|e| e.to_string())? {
+        return Ok(Vec::new());
+    }
+    storage.watchdog_ids().map_err(|e| e.to_string())
+}
+
+// Continuous observations run independently of liveness checks. Refresh the
+// list for each pass and release the handle before waiting on a thread RPC.
+fn observation_ids(data: &Path) -> Result<Vec<String>, String> {
+    let db = Storage::open_read_only(data.join("fleet.sqlite")).map_err(|e| e.to_string())?;
+    watchdog_ids(&db)
+}
+
 /// `config_dir` reloads the config of another mode a snapshot names; `None`
 /// keeps `config` with the snapshot's homes.
 async fn judge_threads(
@@ -815,28 +846,17 @@ async fn judge_threads(
     socket: &Path,
     state: &WatchdogState,
     signal: Option<Rc<AbortSignal>>,
+    ids: Vec<String>,
 ) -> Result<Vec<Value>, String> {
-    let storage =
-        Storage::open_read_only(data.join("fleet.sqlite")).map_err(|error| error.to_string())?;
-    if storage.paused().map_err(|error| error.to_string())? {
-        return Ok(Vec::new());
-    }
     let mut results = Vec::new();
-    for thread in storage
-        .live_threads(None, i64::MAX)
-        .map_err(|e| e.to_string())?
-        .items
-    {
+    for id in ids {
         if signal.as_ref().is_some_and(|signal| signal.is_aborted()) {
             break;
         }
-        if !matches!(thread.state, ThreadState::Working | ThreadState::Failed) {
-            continue;
-        }
-        let mut snapshot = match rpc(socket, "watchdog-snapshot", json!({"id":thread.id})).await {
+        let mut snapshot = match rpc(socket, "watchdog-snapshot", json!({"id":id})).await {
             Ok(snapshot) => snapshot,
             Err(error) => {
-                results.push(json!({"thread":thread.id,"status":"snapshot unavailable","error":crate::daemon::slack::redact::redact(&error)}));
+                results.push(json!({"thread":id,"status":"snapshot unavailable","error":crate::daemon::slack::redact::redact(&error)}));
                 continue;
             }
         };
@@ -845,11 +865,11 @@ async fn judge_threads(
         }
         let (config, inspection) = &launched(config_dir, &mut snapshot, fallback);
         let Some(previous) =
-            state.observe(&thread.id, &snapshot, now_ms(), &config.superagent.watchdog)?
+            state.observe(&id, &snapshot, now_ms(), &config.superagent.watchdog)?
         else {
             continue;
         };
-        let observations = state.evidence(&thread.id)?;
+        let observations = state.evidence(&id)?;
         let verdict = match evaluate(
             config,
             inspection.as_ref(),
@@ -862,18 +882,16 @@ async fn judge_threads(
         {
             Ok(verdict) => verdict,
             Err(error) => {
-                results.push(
-                    json!({"thread":thread.id,"status":"evaluation unavailable","error":error}),
-                );
+                results.push(json!({"thread":id,"status":"evaluation unavailable","error":error}));
                 continue;
             }
         };
-        state.evaluated(&thread.id)?;
+        state.evaluated(&id)?;
         if !matches!(verdict.verdict, Verdict::Drift | Verdict::Stalled) {
-            results.push(json!({"thread":thread.id,"judgment":verdict}));
+            results.push(json!({"thread":id,"judgment":verdict}));
             continue;
         }
-        let key = format!("{}:{}", thread.id, fingerprint(&snapshot));
+        let key = format!("{}:{}", id, fingerprint(&snapshot));
         if !state.claim_action(&key, now_ms())? {
             continue;
         }
@@ -891,7 +909,7 @@ async fn judge_threads(
                 "report failed; inspect before retry"
             },
         )?;
-        results.push(json!({"thread":thread.id,"result":report}));
+        results.push(json!({"thread":id,"result":report}));
     }
     Ok(results)
 }
@@ -924,6 +942,7 @@ async fn restart_stalled_daemon(launchctl: &str) -> Result<(), String> {
 }
 
 async fn managed_daemon_check(
+    ids: Option<&mut Vec<String>>,
     config_dir: &Path,
     data: &Path,
     socket: &Path,
@@ -949,7 +968,8 @@ async fn managed_daemon_check(
         }
         return Ok((Some(json!({"status":"paused"})), period));
     }
-    check_daemon(
+    check_daemon_and_list(
+        ids,
         &policy,
         socket,
         state,
@@ -1152,9 +1172,9 @@ pub fn main_entry(args: &[String]) -> i32 {
             tokio::task::spawn_local(async move {if stream.recv().await.is_some() {stopping.abort();}});
         }
         if args == ["--once"] {
-            let results = match managed_daemon_check(&config_dir, &data, &socket, &state, false, &stopping).await {
+            let mut ids=Vec::new(); let results = match managed_daemon_check(Some(&mut ids),&config_dir, &data, &socket, &state, false, &stopping).await {
                 Ok((Some(result), _)) => Ok(vec![result]),
-                Ok((None, _)) => judge_threads(Some(&config_dir), &config, &data, &socket, &state, Some(Rc::clone(&stopping))).await,
+                Ok((None, _)) => judge_threads(Some(&config_dir), &config, &data, &socket, &state, Some(Rc::clone(&stopping)),ids).await,
                 Err(error) => Err(error),
             };
             return match results {
@@ -1180,7 +1200,7 @@ pub fn main_entry(args: &[String]) -> i32 {
                 if !connected {
                     break;
                 }
-                match judge_threads(Some(&config_dir), &config, &data, &socket, &state, Some(Rc::clone(&stopping))).await {
+                match async {let ids=observation_ids(&data)?;judge_threads(Some(&config_dir), &config, &data, &socket, &state, Some(Rc::clone(&stopping)),ids).await}.await {
                     Ok(results) => for result in results { println!("{result}"); },
                     Err(error) => {
                         eprintln!("watchdog: {error}");
@@ -1193,7 +1213,7 @@ pub fn main_entry(args: &[String]) -> i32 {
         let liveness = async {
             while !stopping.is_aborted() {
                 // A claimed launchd request must settle before graceful exit.
-                let result = managed_daemon_check(&config_dir, &data, &socket, &state, true, &stopping).await;
+                let result = managed_daemon_check(None,&config_dir, &data, &socket, &state, true, &stopping).await;
                 ready.send_replace(matches!(result, Ok((None, _))));
                 let delay = match result {
                     Ok((observation, interval)) => {

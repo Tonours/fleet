@@ -74,7 +74,7 @@ impl Threads {
                 self.idle.borrow_mut().remove(&thread.id);
                 continue;
             };
-            let state = match self.panes.state(session.id.clone()).await {
+            let state = match self.panes.sweep_state(session.id.clone()).await {
                 Ok(state) => state,
                 Err(error) if is_storage(&error) => return Err(error),
                 Err(_) => {
@@ -178,7 +178,7 @@ impl Threads {
         since: i64,
         line: &str,
     ) -> CallResult<()> {
-        let state = match self.panes.state(session.id.clone()).await {
+        let state = match self.panes.sweep_state(session.id.clone()).await {
             Ok(state) => state,
             Err(error) if is_storage(&error) => return Err(error),
             Err(error) => {
@@ -288,7 +288,7 @@ impl Threads {
                 self.idle.borrow_mut().remove(&thread.id);
                 continue;
             };
-            let state = match self.panes.state(session.id.clone()).await {
+            let state = match self.panes.sweep_state(session.id.clone()).await {
                 Ok(state) => state,
                 Err(error) if is_storage(&error) => return Err(error),
                 Err(_) => continue,

@@ -53,6 +53,8 @@ const REQUESTER_QUERY: &str = r#"query($owner:String!,$name:String!,$number:Int!
   repository(owner:$owner,name:$name){
     pullRequest(number:$number){
       headRefOid
+      additions
+      deletions
       reviewRequests(first:50){
         nodes{
           requestedReviewer{__typename ... on User{id}}
@@ -130,6 +132,8 @@ struct RequestCheck {
     trust: RequestTrust,
     pending: bool,
     head: Option<String>,
+    additions: Option<u64>,
+    deletions: Option<u64>,
 }
 
 #[derive(Deserialize)]
@@ -160,6 +164,8 @@ struct RequestRepository {
 #[serde(rename_all = "camelCase")]
 struct RequestPull {
     head_ref_oid: Option<String>,
+    additions: Option<u64>,
+    deletions: Option<u64>,
     review_requests: Option<RequestReviewRequests>,
     timeline_items: RequestTimeline,
 }
@@ -446,6 +452,13 @@ pub(crate) fn reviews_with_projects(
     })
 }
 
+fn valid_oid(oid: &str) -> bool {
+    oid.len() == 40
+        && oid
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+}
+
 impl Reviews {
     fn log(&self, line: &str) {
         (self.deps.log)(line);
@@ -532,12 +545,7 @@ impl Reviews {
             ])
             .await?;
         let pulled: Pulled = serde_json::from_str(&text).map_err(|error| error.to_string())?;
-        let hex = pulled.head_ref_oid.len() == 40
-            && pulled
-                .head_ref_oid
-                .bytes()
-                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte));
-        if !hex {
+        if !valid_oid(&pulled.head_ref_oid) {
             return Err(format!("invalid headRefOid {}", pulled.head_ref_oid));
         }
         Ok(pulled)
@@ -561,6 +569,8 @@ impl Reviews {
             let pending = pending_of(&first, &viewer);
             let boundary = timeline_boundary(&first.timeline_items);
             let head = first.head_ref_oid;
+            let additions = first.additions;
+            let deletions = first.deletions;
             let mut timeline = first.timeline_items;
             let mut latest = latest_for(&timeline, &viewer);
             let mut before: Option<String> = None;
@@ -593,6 +603,8 @@ impl Reviews {
                     trust: trust_of(latest, &self.deps.trusted_requester_ids),
                     pending,
                     head,
+                    additions,
+                    deletions,
                 });
             }
             let again = pull_of(self.requester_page(owner, name, number, None).await?)?;
@@ -601,6 +613,8 @@ impl Reviews {
                     trust: trust_of(latest, &self.deps.trusted_requester_ids),
                     pending: pending_of(&again, &viewer),
                     head: again.head_ref_oid,
+                    additions: again.additions,
+                    deletions: again.deletions,
                 });
             }
         }
@@ -720,11 +734,14 @@ impl Reviews {
                 &["cat-file", "-e", &format!("{}^{{commit}}", review.head)],
             )
             .await?;
-            match fs::remove_dir_all(&path) {
-                Ok(()) => {}
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-                Err(error) => return Err(error.to_string()),
-            }
+            let remove_path = path.clone();
+            tokio::task::spawn_blocking(move || match fs::remove_dir_all(&remove_path) {
+                Ok(()) => Ok(()),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+                Err(error) => Err(error.to_string()),
+            })
+            .await
+            .map_err(|error| error.to_string())??;
             self.git(&dir, &["worktree", "prune"]).await?;
             self.git(
                 &dir,
@@ -906,11 +923,13 @@ impl Reviews {
                 trust: RequestTrust::Trusted,
                 head: Some(head),
                 pending: true,
+                ..
             }) if head == row.head => Last::Run,
             Ok(RequestCheck {
                 trust: RequestTrust::Trusted,
                 head: Some(head),
                 pending: true,
+                ..
             }) => Last::Gone(format!("the head moved to {}", &head[..8])),
             Ok(RequestCheck {
                 trust: RequestTrust::Trusted,
@@ -1075,91 +1094,125 @@ impl Reviews {
             return Err(Fail::Other("invalid pull request in search".to_string()));
         }
         let mut heads: HashMap<String, Option<String>> = HashMap::new();
-        for pr in &found {
-            let repo = &pr.repository.name_with_owner;
-            if pr.is_draft || !super::gh::in_orgs(&self.deps.orgs, repo) {
-                continue;
-            }
-            let key = format!("{repo}#{}", pr.number);
+        let eligible: Vec<_> = found
+            .iter()
+            .filter(|pr| {
+                !pr.is_draft && super::gh::in_orgs(&self.deps.orgs, &pr.repository.name_with_owner)
+            })
+            .collect();
+        for group in eligible.chunks(4) {
             if super::gh::paused() {
-                heads.insert(key, None);
+                for pr in group {
+                    heads.insert(
+                        format!("{}#{}", pr.repository.name_with_owner, pr.number),
+                        None,
+                    );
+                }
                 continue;
             }
-            let check = self.trusted_request(repo, pr.number).await;
-            let trust = match &check {
-                Ok(check) if check.trust == RequestTrust::Trusted => {
-                    if !check.pending {
+            let checks = crate::exec::join_all(
+                group
+                    .iter()
+                    .map(|pr| self.trusted_request(&pr.repository.name_with_owner, pr.number))
+                    .collect(),
+            )
+            .await;
+            for (pr, check) in group.iter().zip(checks) {
+                let repo = &pr.repository.name_with_owner;
+                let key = format!("{repo}#{}", pr.number);
+                let inline_pulled = match &check {
+                    Ok(check) if check.trust == RequestTrust::Trusted => {
+                        if !check.pending {
+                            continue;
+                        }
+                        self.said.borrow_mut().remove(&format!("requester:{key}"));
+                        match (check.head.as_deref(), check.additions, check.deletions) {
+                            (Some(head), Some(additions), Some(deletions)) if valid_oid(head) => {
+                                Some(Pulled {
+                                    head_ref_oid: head.to_string(),
+                                    additions,
+                                    deletions,
+                                })
+                            }
+                            _ => None,
+                        }
+                    }
+                    Ok(check) => {
+                        heads.insert(key.clone(), None);
+                        self.once(
+                            &format!("requester:{key}"),
+                            &Self::held_as(&key, check.trust),
+                        );
                         continue;
                     }
-                    self.said.borrow_mut().remove(&format!("requester:{key}"));
-                    None
-                }
-                Ok(check) => Some(check.trust),
-                Err(error) => {
-                    heads.insert(key.clone(), None);
-                    self.once(
-                        &format!("requester:{key}"),
-                        &format!("reviews: {key} requester not read: {error}"),
-                    );
-                    continue;
-                }
-            };
-            if let Some(trust) = trust {
-                heads.insert(key.clone(), None);
-                self.once(&format!("requester:{key}"), &Self::held_as(&key, trust));
-                continue;
-            }
-            let pulled = match self.view(repo, pr.number).await {
-                Ok(pulled) => pulled,
-                Err(error) => {
-                    heads.insert(key.clone(), None);
-                    self.once(
-                        &format!("view:{key}"),
-                        &format!("reviews: {key} not read: {error}"),
-                    );
-                    continue;
-                }
-            };
-            self.said.borrow_mut().remove(&format!("view:{key}"));
-            heads.insert(key, Some(pulled.head_ref_oid.clone()));
-            let login = &pr.author.login;
-            let lines = i64::try_from(pulled.additions + pulled.deletions).unwrap_or(i64::MAX);
-            let skip = if pr.author.is_bot == Some(true)
-                || pr.author.kind.as_deref() == Some("Bot")
-                || login.ends_with("[bot]")
-            {
-                Some(format!("bot author {login}"))
-            } else if lines > MAX_LINES {
-                Some(format!("{lines} changed lines, over {MAX_LINES}"))
-            } else {
-                None
-            };
-            let id = review_id(repo, pr.number, &pulled.head_ref_oid);
-            let created = self.storage().record_review(&NewReview {
-                id: id.clone(),
-                repo: repo.clone(),
-                number: pr.number,
-                head: pulled.head_ref_oid.clone(),
-                url: pr.url.clone(),
-                title: pr.title.clone(),
-                author: Some(login.clone()),
-                state: if skip.is_none() {
-                    ReviewState::Waiting
-                } else {
-                    ReviewState::Skipped
-                },
-                note: skip.clone(),
-                seen_at: self.iso(now),
-                ended_at: skip.as_ref().map(|_| self.iso(now)),
-            })?;
-            if created {
-                self.log(&format!(
-                    "reviews: {id} {}",
-                    match &skip {
-                        None => "waits".to_string(),
-                        Some(skip) => format!("skipped: {skip}"),
+                    Err(error) => {
+                        heads.insert(key.clone(), None);
+                        self.once(
+                            &format!("requester:{key}"),
+                            &format!("reviews: {key} requester not read: {error}"),
+                        );
+                        continue;
                     }
-                ));
+                };
+                let pulled = match inline_pulled {
+                    Some(pulled) => pulled,
+                    None if super::gh::paused() => {
+                        heads.insert(key, None);
+                        continue;
+                    }
+                    None => match self.view(repo, pr.number).await {
+                        Ok(pulled) => pulled,
+                        Err(error) => {
+                            heads.insert(key.clone(), None);
+                            self.once(
+                                &format!("view:{key}"),
+                                &format!("reviews: {key} not read: {error}"),
+                            );
+                            continue;
+                        }
+                    },
+                };
+                self.said.borrow_mut().remove(&format!("view:{key}"));
+                heads.insert(key, Some(pulled.head_ref_oid.clone()));
+                let login = &pr.author.login;
+                let lines = i64::try_from(pulled.additions + pulled.deletions).unwrap_or(i64::MAX);
+                let skip = if pr.author.is_bot == Some(true)
+                    || pr.author.kind.as_deref() == Some("Bot")
+                    || login.ends_with("[bot]")
+                {
+                    Some(format!("bot author {login}"))
+                } else if lines > MAX_LINES {
+                    Some(format!("{lines} changed lines, over {MAX_LINES}"))
+                } else {
+                    None
+                };
+                let id = review_id(repo, pr.number, &pulled.head_ref_oid);
+                let created = self.storage().record_review(&NewReview {
+                    id: id.clone(),
+                    repo: repo.clone(),
+                    number: pr.number,
+                    head: pulled.head_ref_oid.clone(),
+                    url: pr.url.clone(),
+                    title: pr.title.clone(),
+                    author: Some(login.clone()),
+                    state: if skip.is_none() {
+                        ReviewState::Waiting
+                    } else {
+                        ReviewState::Skipped
+                    },
+                    note: skip.clone(),
+                    seen_at: self.iso(now),
+                    ended_at: skip.as_ref().map(|_| self.iso(now)),
+                })?;
+                if created {
+                    self.log(&format!(
+                        "reviews: {id} {}",
+                        match &skip {
+                            None => "waits".to_string(),
+                            Some(skip) => format!("skipped: {skip}"),
+                        }
+                    ));
+                }
             }
         }
         Ok(heads)

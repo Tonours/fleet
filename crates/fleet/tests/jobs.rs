@@ -440,6 +440,29 @@ fn finds_a_running_job_by_leader_pid_and_start_time() {
         wait_for(|| !shell("pgrep -f '^sleep 63$'").is_empty(), 10_000).await;
         let pid: i32 = shell("pgrep -f '^sleep 63$'").parse().expect("pid");
         let started = process_info(pid).expect("info").started_at_ms;
+        let classify = |pgid| {
+            fleet::peer::caller::classify_caller(
+                pid + 1,
+                &|_, _| None,
+                &|_, info| j.jobs.group(info.pgid),
+                &|_| {
+                    Some(ProcessInfo {
+                        ppid: 1,
+                        pgid,
+                        sid: pid,
+                        started_at_ms: started,
+                    })
+                },
+                started,
+            )
+        };
+        assert_eq!(
+            classify(pid),
+            fleet::peer::caller::Caller::Unknown {
+                reason: format!("caller is fleet job {id}")
+            }
+        );
+        assert_eq!(classify(pid + 1), fleet::peer::caller::Caller::Owner);
         assert_eq!(j.jobs.find(pid, started), Some(id));
         assert_eq!(j.jobs.find(pid, started + 1000.0), None);
         assert_eq!(j.jobs.find(pid + 1, started), None);
@@ -508,6 +531,7 @@ fn a_job_done_wake_naming_an_old_session_is_delivered_after_a_rotation() {
             .record_wakes(
                 "t1",
                 &[NewWake {
+                    head: None,
                     key: "t1:checks-failed:x".into(),
                     rule: WakeRuleName::ChecksFailed,
                     event: "lint".into(),
@@ -525,6 +549,7 @@ fn a_job_done_wake_naming_an_old_session_is_delivered_after_a_rotation() {
             .record_wakes(
                 "t1",
                 &[NewWake {
+                    head: None,
                     key: "t1:job:j1".into(),
                     rule: WakeRuleName::JobDone,
                     event: "job j1 (`true`) exited 0 after 0 min; log /l".into(),

@@ -26,7 +26,7 @@ pub struct SampleKey {
     pub pr: bool,
 }
 
-fn step_row(row: &Row<'_>) -> rusqlite::Result<ThreadStep> {
+pub(super) fn step_row(row: &Row<'_>) -> rusqlite::Result<ThreadStep> {
     Ok(ThreadStep {
         seq: row.get("seq")?,
         kind: row.get("kind")?,

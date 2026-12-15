@@ -18,6 +18,7 @@ mod ci_recovery;
 pub(crate) mod work_results;
 pub use ci_recovery::{CiChecks, CiIncident, CiResults};
 mod specialist_pr;
+pub(crate) use specialist_pr::FollowupRead;
 pub use specialist_pr::{Checkout, Followup, SpecialistStart};
 mod attention;
 pub use attention::DesktopWatch;
@@ -239,6 +240,7 @@ macro_rules! string_enum {
 }
 
 mod asks;
+pub(crate) mod board_rows;
 mod events;
 mod migrations;
 mod proposals;
@@ -1517,6 +1519,7 @@ pub struct TicketPatch {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NewWake {
+    pub head: Option<String>,
     pub key: String,
     pub rule: WakeRuleName,
     pub event: String,
@@ -2455,6 +2458,25 @@ fn exists(conn: &Connection, sql: &str, params: impl Params) -> Res<bool> {
 }
 
 /// `db.transaction(fn)` (`BEGIN`) or `.immediate()` (`BEGIN IMMEDIATE`).
+// These operations also participate in a sweep's outer write snapshot.
+// A savepoint keeps a failed operation atomic even if a caller handles its error.
+fn batchable<T>(conn: &Connection, immediate: bool, body: impl FnOnce() -> Res<T>) -> Res<T> {
+    if conn.is_autocommit() {
+        return transaction(conn, immediate, body);
+    }
+    conn.execute_batch("SAVEPOINT sweep_row")?;
+    match body() {
+        Ok(value) => {
+            conn.execute_batch("RELEASE sweep_row")?;
+            Ok(value)
+        }
+        Err(error) => {
+            let _ = conn.execute_batch("ROLLBACK TO sweep_row; RELEASE sweep_row");
+            Err(error)
+        }
+    }
+}
+
 fn transaction<T>(conn: &Connection, immediate: bool, body: impl FnOnce() -> Res<T>) -> Res<T> {
     conn.execute_batch(if immediate {
         "BEGIN IMMEDIATE"
@@ -2515,15 +2537,74 @@ fn configure(conn: &Connection) -> Res<()> {
             "storage: cannot enable WAL (got {mode})"
         ))));
     }
-    conn.execute_batch("PRAGMA synchronous = FULL")?;
+    conn.execute_batch(
+        "PRAGMA synchronous = FULL; PRAGMA temp_store = MEMORY; PRAGMA cache_size = -16384",
+    )?;
     migrate(conn)?;
     // Read indexes add no writer requirement. Older daemons can reopen the same database.
-    conn.execute_batch("CREATE INDEX IF NOT EXISTS schedule_ticks_order ON ticks(agent, trigger, admitted_at);
+    conn.execute_batch(
+        "CREATE INDEX IF NOT EXISTS idx_reviews_seen ON reviews(seen_at DESC, id DESC);
+        CREATE INDEX IF NOT EXISTS idx_slack_history ON slack_reviews(created_at DESC, thread DESC) WHERE own=0;
+        CREATE INDEX IF NOT EXISTS idx_slack_reacted ON slack_reviews(reacted_at);
+        CREATE INDEX IF NOT EXISTS idx_questions_decided ON questions(status, answered_at) WHERE status='answered' AND answered_by IS NOT NULL AND answered_by!='owner';
+        CREATE INDEX IF NOT EXISTS idx_proposals_decided ON proposals(decided_at) WHERE decided_via IS NOT NULL;
+        CREATE INDEX IF NOT EXISTS idx_proposals_settled ON proposals(settled_at) WHERE settled_via IS NOT NULL;
+        CREATE INDEX IF NOT EXISTS idx_threads_live ON threads((state='resolved'), created_at) WHERE state<>'resolved' OR kept IS NOT NULL;
+        CREATE INDEX IF NOT EXISTS idx_threads_kept ON threads(state, resolved_at) WHERE state='resolved' AND kept IS NOT NULL;
+        CREATE INDEX IF NOT EXISTS idx_threads_live_slug ON threads(slug, created_at) WHERE state<>'resolved' OR kept IS NOT NULL;
+        CREATE INDEX IF NOT EXISTS idx_questions_board ON questions(from_thread, (escalated_at IS NOT NULL) DESC, coordinator DESC, created_at) WHERE status='open';
+        CREATE INDEX IF NOT EXISTS idx_questions_open_thread ON questions(from_thread, coordinator DESC, created_at) WHERE status='open';
+        CREATE INDEX IF NOT EXISTS idx_relays_live ON relays(created_at) WHERE phase<>'stopped';
+        CREATE INDEX IF NOT EXISTS idx_owner_events_feedback ON owner_events(kind, created_at) WHERE kind='feedback' AND thread IS NOT NULL;
+        CREATE INDEX IF NOT EXISTS idx_owner_events_routine ON owner_events(json_extract(body,'$.label'), json_extract(body,'$.routine')) WHERE kind='report' AND substr(subject,1,8)='routine:';
+        CREATE INDEX IF NOT EXISTS idx_owner_events_kind_subject ON owner_events(kind, subject);
+        CREATE INDEX IF NOT EXISTS idx_owner_events_tick ON owner_events(tick) WHERE tick IS NOT NULL;
+        CREATE INDEX IF NOT EXISTS idx_owner_events_thread ON owner_events(thread) WHERE thread IS NOT NULL;
+        CREATE INDEX IF NOT EXISTS idx_questions_tick ON questions(tick) WHERE tick IS NOT NULL;
+        CREATE INDEX IF NOT EXISTS idx_tickets_tick ON tickets(tick) WHERE tick IS NOT NULL;
+        CREATE INDEX IF NOT EXISTS idx_decisions_replaces ON decision_groups(replaces);
+        CREATE INDEX IF NOT EXISTS idx_choices_batch ON review_choices(batch, question);
+        CREATE INDEX IF NOT EXISTS idx_batches_request ON review_batches(request, id DESC);
+        CREATE INDEX IF NOT EXISTS idx_deliveries_ask ON source_deliveries(ask);
+        CREATE INDEX IF NOT EXISTS idx_source_recent ON source_events(created_at DESC, id DESC);
+        CREATE INDEX IF NOT EXISTS idx_followups_open ON followups(created_at) WHERE closed_at IS NULL;
+        CREATE INDEX IF NOT EXISTS idx_sessions_chain ON sessions(chain, started_at) WHERE chain IS NOT NULL;
+        CREATE INDEX IF NOT EXISTS idx_turns_sent ON desktop_turns(conversation, sent DESC);
+        CREATE INDEX IF NOT EXISTS schedule_ticks_order ON ticks(agent, trigger, admitted_at);
         CREATE INDEX IF NOT EXISTS schedule_ended_ticks ON ticks(agent, trigger, ended_at) WHERE ended_at IS NOT NULL;
         CREATE INDEX IF NOT EXISTS schedule_open_ticks ON ticks(agent, trigger) WHERE outcome IS NULL;
         CREATE INDEX IF NOT EXISTS schedule_attempts ON sessions(chain, agent) WHERE kind='one-shot';
         CREATE INDEX IF NOT EXISTS schedule_reports ON owner_events(created_at)
-            WHERE kind='report' AND subject GLOB 'pr-recap:*';")?;
+            WHERE kind='report' AND subject GLOB 'pr-recap:*';
+        CREATE INDEX IF NOT EXISTS idx_tickets_thread ON tickets(thread, updated_at DESC) WHERE thread IS NOT NULL;
+        CREATE INDEX IF NOT EXISTS idx_sessions_open ON sessions(started_at) WHERE ended_at IS NULL;
+        CREATE INDEX IF NOT EXISTS idx_sessions_oneshot_agent ON sessions(agent, started_at DESC) WHERE kind = 'one-shot';
+        CREATE INDEX IF NOT EXISTS idx_sessions_workspace ON sessions(workspace_id, started_at DESC) WHERE workspace_id IS NOT NULL;
+        CREATE INDEX IF NOT EXISTS idx_sessions_run ON sessions(run_id);
+        CREATE INDEX IF NOT EXISTS idx_threads_parent ON threads(parent, created_at) WHERE parent IS NOT NULL;
+        CREATE INDEX IF NOT EXISTS idx_threads_branch ON threads(branch, created_at DESC) WHERE branch IS NOT NULL;
+        CREATE INDEX IF NOT EXISTS idx_threads_handover ON threads(updated_at) WHERE handover_from IS NOT NULL;
+        CREATE INDEX IF NOT EXISTS idx_threads_resolved ON threads(state, resolved_at) WHERE state = 'resolved';
+        CREATE INDEX IF NOT EXISTS idx_threads_session ON threads(session_id) WHERE session_id IS NOT NULL;
+        CREATE INDEX IF NOT EXISTS idx_threads_created_by ON threads(created_by);
+        CREATE INDEX IF NOT EXISTS idx_owner_events_open_created ON owner_events(created_at) WHERE closed_at IS NULL;
+        CREATE INDEX IF NOT EXISTS idx_owner_events_subject_nocase ON owner_events(subject COLLATE NOCASE, closed_at);
+        CREATE INDEX IF NOT EXISTS idx_questions_undelivered ON questions(answered_at) WHERE status = 'answered' AND delivered_at IS NULL;
+        CREATE INDEX IF NOT EXISTS idx_questions_session ON questions(session_id) WHERE session_id IS NOT NULL;
+        CREATE INDEX IF NOT EXISTS idx_slack_reviews_reaction ON slack_reviews(reaction, created_at);
+        CREATE INDEX IF NOT EXISTS idx_asks_session ON asks(session_id) WHERE session_id IS NOT NULL;
+        CREATE INDEX IF NOT EXISTS idx_asks_answer_session ON asks(answer_session_id) WHERE answer_session_id IS NOT NULL;
+        CREATE INDEX IF NOT EXISTS idx_wakes_session ON wakes(session_id) WHERE session_id IS NOT NULL;
+        CREATE INDEX IF NOT EXISTS idx_wakes_question ON wakes(question_id) WHERE question_id IS NOT NULL;
+        CREATE INDEX IF NOT EXISTS idx_reviews_session ON reviews(session_id) WHERE session_id IS NOT NULL;
+        CREATE INDEX IF NOT EXISTS idx_ticks_session ON ticks(session_id) WHERE session_id IS NOT NULL;
+        CREATE INDEX IF NOT EXISTS idx_proposals_session ON proposals(session_id);
+        CREATE INDEX IF NOT EXISTS idx_followups_thread ON followups(thread) WHERE thread IS NOT NULL;
+        CREATE INDEX IF NOT EXISTS idx_queued_starts_thread ON queued_starts(thread) WHERE thread IS NOT NULL;
+        CREATE INDEX IF NOT EXISTS idx_watchdog_reports_thread ON watchdog_reports(thread, created_at);
+        CREATE INDEX IF NOT EXISTS idx_source_deliveries_thread ON source_deliveries(thread);",
+    )?;
+    conn.set_prepared_statement_cache_capacity(256);
     Ok(())
 }
 
@@ -2600,6 +2681,39 @@ impl Storage {
     }
 
     /// `guarded(what, body)` over the live connection.
+    // SQLite accepts a function pointer for its busy callback. The main
+    // connection lives on this thread. The worker alone owns the strong token,
+    // so cancellation or panic cannot strand a writer waiting for the runtime.
+    pub(crate) fn prune_wait(
+        &self,
+        worker: Option<std::sync::Weak<()>>,
+    ) -> Result<(), StorageError> {
+        thread_local! {
+            static LAST_PRUNE: std::cell::Cell<i32> = const { std::cell::Cell::new(0) };
+            static WORKER: RefCell<std::sync::Weak<()>> = const { RefCell::new(std::sync::Weak::new()) };
+        }
+        fn wait(attempt: i32) -> bool {
+            // Leave a full busy timeout for the next writer after prune commits.
+            if attempt == 0 || WORKER.with(|w| w.borrow().strong_count() != 0) {
+                LAST_PRUNE.set(attempt);
+            }
+            if attempt - LAST_PRUNE.get() >= 400 {
+                return false;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            true
+        }
+        self.with("prune contention", |conn| {
+            if let Some(worker) = worker {
+                WORKER.with(|w| *w.borrow_mut() = worker);
+                conn.busy_handler(Some(wait))?;
+            } else {
+                conn.busy_timeout(std::time::Duration::from_secs(2))?;
+            }
+            Ok(())
+        })
+    }
+
     fn with<T>(
         &self,
         what: &str,
@@ -2714,7 +2828,7 @@ impl Storage {
         recorder: crate::health::Recorder,
     ) -> Result<(), StorageError> {
         let keys = self.with("read health keys", |conn| {
-            query_all(conn, "SELECT DISTINCT key FROM health_buckets WHERE hour + 3600000 > ? ORDER BY key LIMIT 292", params![now_ms() - 30 * 24 * crate::health::HOUR_MS], |row| row.get::<_,String>(0))
+            query_all(conn, "SELECT DISTINCT key FROM health_buckets WHERE hour > ? - 3600000 ORDER BY key LIMIT 292", params![now_ms() - 30 * 24 * crate::health::HOUR_MS], |row| row.get::<_,String>(0))
         })?;
         recorder.retain_keys(&keys);
         *self.health.borrow_mut() = Some(recorder);

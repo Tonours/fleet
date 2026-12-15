@@ -57,5 +57,11 @@ fn main() -> tauri::Result<()> {
             save_attachments,
             read_attachment_preview
         ])
-        .run(tauri::generate_context!())
+        .build(tauri::generate_context!())?
+        .run(|_, event| {
+            if matches!(event, tauri::RunEvent::Exit) {
+                fleet_desktop::close_idle_sessions();
+            }
+        });
+    Ok(())
 }

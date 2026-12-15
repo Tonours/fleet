@@ -15,7 +15,7 @@ use crate::storage::db::StorageError;
 use crate::time::now_ms;
 use serde_json::{Map, Value, json};
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::os::fd::{AsRawFd, RawFd};
 use std::path::{Path, PathBuf};
@@ -191,18 +191,15 @@ pub type PrepareCaller = Rc<dyn Fn() -> LocalFuture<'static, Result<(), PrepareE
 /// Why the caller's process table could not be made fresh.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PrepareError {
-    /// The scan did not answer in time. A later request can succeed, so the
+    /// Discovery did not complete successfully. A later request can succeed, so the
     /// refusal is retryable (`unavailable`).
     Late(String),
     /// The scan failed. The refusal is final (`forbidden`).
     Failed(String),
 }
 
-/// The caller's identity needs a process scan that started after the request.
-/// Wait for it at most `total`. No retry belongs here: a second request would
-/// join the same scan and carry a later mark, so it could only wait longer.
-/// A late answer is `Late` (retryable by the client); the decision rule and
-/// the freshness barrier stay as they are.
+/// Join pending discovery without starting a system-wide read. The
+/// classifier then reads the caller's fresh ancestry synchronously.
 pub fn scan_preparer(
     scanner: Rc<ProcessScanner>,
     health: Option<crate::health::Recorder>,
@@ -211,22 +208,24 @@ pub fn scan_preparer(
     Rc::new(move || {
         let scanner = Rc::clone(&scanner);
         let span = health.as_ref().map(|health| health.caller_scan());
-        let requested = tokio::time::Instant::now();
         Box::pin(async move {
-            let result = match tokio::time::timeout(total, scanner.refresh(Some(requested))).await {
-                Ok(Ok(())) => Ok(()),
-                Ok(Err(error)) => Err(PrepareError::Failed(error.to_string())),
-                Err(_) => Err(PrepareError::Late(format!(
-                    "process scan did not answer within {} ms",
-                    total.as_millis()
-                ))),
+            use crate::health::Outcome;
+            let (result, outcome) = match tokio::time::timeout(total, scanner.join_pending()).await
+            {
+                Ok(Ok(())) => (Ok(()), Outcome::Ok),
+                // A failed background read gives no final evidence about
+                // this request. Refuse it for now and let the client retry.
+                Ok(Err(error)) => (Err(PrepareError::Late(error.to_string())), Outcome::Failed),
+                Err(_) => (
+                    Err(PrepareError::Late(format!(
+                        "process scan did not answer within {} ms",
+                        total.as_millis()
+                    ))),
+                    Outcome::Timeout,
+                ),
             };
             if let Some(span) = span {
-                span.finish(match &result {
-                    Ok(()) => crate::health::Outcome::Ok,
-                    Err(PrepareError::Late(_)) => crate::health::Outcome::Timeout,
-                    Err(PrepareError::Failed(_)) => crate::health::Outcome::Failed,
-                });
+                span.finish(outcome);
             }
             result
         })
@@ -238,6 +237,10 @@ pub struct SocketServerOptions {
     pub on_fatal: Rc<dyn Fn(&StorageError)>,
     pub classify: Classify,
     pub prepare_caller: Option<PrepareCaller>,
+    /// `Access::Any` methods whose handlers never inspect `ctx.caller`; they
+    /// skip `prepare_caller` when no `session` claim is present while keeping
+    /// their declared access class in the wire manifest.
+    pub skip_caller_scan: HashSet<String>,
     pub acts_as_owner: Rc<dyn Fn(&str) -> bool>,
     /// Centralized session/method refusal run before handler dispatch (e.g. Desktop Chief allowlist).
     pub desktop_gate: Rc<dyn Fn(&str, &str) -> Option<String>>,
@@ -253,6 +256,7 @@ impl SocketServerOptions {
             on_fatal,
             classify,
             prepare_caller: None,
+            skip_caller_scan: HashSet::new(),
             acts_as_owner: Rc::new(|_| false),
             desktop_gate: Rc::new(|_, _| None),
             log: Rc::new(|_| {}),
@@ -600,9 +604,11 @@ impl Inner {
         let mut late = false;
         let check_caller =
             entry.access != Access::Public || claim.is_some() || method_name == "mode";
-        let unknown = if check_caller
-            && let Some(prepare) = &self.options.prepare_caller
-        {
+        let needs_prepare = check_caller
+            && !(entry.access == Access::Any
+                && claim.is_none()
+                && self.options.skip_caller_scan.contains(method_name));
+        let unknown = if needs_prepare && let Some(prepare) = &self.options.prepare_caller {
             prepare().await.err().map(|error| {
                 late = matches!(error, PrepareError::Late(_));
                 let (PrepareError::Late(reason) | PrepareError::Failed(reason)) = error;
@@ -1784,9 +1790,9 @@ mod health_tests {
         }
     }
 
-    // One test owns SCAN_READS. The timer is far off, so only requests scan.
+    // One test owns SCAN_READS. The timer is far off, so only explicit refreshes scan.
     #[tokio::test(flavor = "current_thread")]
-    async fn the_preparer_waits_for_a_scan_that_started_after_the_request_and_bounds_the_wait() {
+    async fn the_preparer_only_joins_pending_discovery_and_bounds_the_wait() {
         use crate::harness::run::Tracker;
         use std::sync::atomic::Ordering::SeqCst;
         tokio::task::LocalSet::new()
@@ -1806,25 +1812,24 @@ mod health_tests {
                     Duration::from_millis(250),
                 );
 
-                // Nothing runs: one scan answers.
+                // An idle scanner has no evidence to publish.
                 let before = SCAN_READS.load(SeqCst);
                 assert_eq!(ample().await, Ok(()));
-                assert_eq!(SCAN_READS.load(SeqCst), before + 1);
+                assert_eq!(SCAN_READS.load(SeqCst), before);
 
-                // A scan is already in flight when the request arrives: it
-                // predates the request, so it cannot answer it.
+                // A pending scan must publish before classification.
                 let background = tokio::task::spawn_local({
                     let scanner = Rc::clone(&scanner);
                     async move { scanner.refresh(None).await }
                 });
-                while SCAN_READS.load(SeqCst) < before + 2 {
+                while SCAN_READS.load(SeqCst) < before + 1 {
                     tokio::time::sleep(Duration::from_millis(5)).await;
                 }
                 let mid = SCAN_READS.load(SeqCst);
-                assert_eq!(mid, before + 2, "a scan is in flight");
+                assert_eq!(mid, before + 1, "a scan is in flight");
                 let started = std::time::Instant::now();
                 assert_eq!(ample().await, Ok(()));
-                assert_eq!(SCAN_READS.load(SeqCst), mid + 1, "a second scan ran");
+                assert_eq!(SCAN_READS.load(SeqCst), mid, "no second scan");
                 assert!(started.elapsed() >= Duration::from_millis(200));
                 background.await.unwrap().expect("background scan");
 
@@ -1833,7 +1838,7 @@ mod health_tests {
                     let scanner = Rc::clone(&scanner);
                     async move { scanner.refresh(None).await }
                 });
-                while SCAN_READS.load(SeqCst) < mid + 2 {
+                while SCAN_READS.load(SeqCst) < mid + 1 {
                     tokio::time::sleep(Duration::from_millis(5)).await;
                 }
                 let started = std::time::Instant::now();
@@ -1841,19 +1846,57 @@ mod health_tests {
                 assert!(started.elapsed() >= Duration::from_millis(240));
                 assert!(started.elapsed() < Duration::from_millis(700));
                 background.await.unwrap().expect("background scan");
+
+                // A slow timer scan overruns its next tick. Hold the waiter
+                // after publication to force the timer to run first.
+                let table: Rc<dyn crate::peer::native::ProcessTable> = Rc::new(SlowTable);
+                let scanner = ProcessScanner::with_interval(table.clone(), 100);
+                let _tracker = scanner.add(Rc::new(Tracker::new(table, std::process::id() as i32)));
+                let prepare = scan_preparer(scanner.clone(), None, Duration::from_secs(3));
+                let idle = SCAN_READS.load(SeqCst);
+                prepare().await.unwrap();
+                assert_eq!(SCAN_READS.load(SeqCst), idle);
+                while SCAN_READS.load(SeqCst) == idle {
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                }
+                let mut waiting = prepare();
+                tokio::select! {
+                    biased;
+                    _ = &mut waiting => panic!("expected pending discovery"),
+                    _ = std::future::ready(()) => {}
+                }
+                tokio::time::sleep(Duration::from_millis(380)).await;
+                assert_eq!(SCAN_READS.load(SeqCst), idle + 1);
+                waiting.await.unwrap();
+                for _ in 0..50 {
+                    let before = SCAN_READS.load(SeqCst);
+                    prepare().await.unwrap();
+                    assert!(SCAN_READS.load(SeqCst) <= before + 2);
+                }
+                tokio::time::timeout(Duration::from_secs(2), async {
+                    while SCAN_READS.load(SeqCst) == idle + 1 {
+                        tokio::time::sleep(Duration::from_millis(5)).await;
+                    }
+                })
+                .await
+                .expect("timer resumes after the waiter leaves");
             })
             .await;
     }
 
     #[tokio::test(flavor = "current_thread")]
-    async fn the_preparer_reports_its_wait_and_a_scan_failure_as_final() {
-        struct BrokenTable;
+    async fn a_failed_pending_scan_is_retryable_and_counted_as_failed() {
+        struct BrokenTable(Cell<bool>);
         impl crate::peer::native::ProcessTable for BrokenTable {
             fn process_info(&self, _: i32) -> Option<crate::peer::native::ProcessInfo> {
                 None
             }
             fn list_pids(&self) -> Result<Vec<i32>, crate::peer::native::NativeError> {
-                Err(crate::peer::native::NativeError("table unreadable".into()))
+                if self.0.get() {
+                    Err(crate::peer::native::NativeError("table unreadable".into()))
+                } else {
+                    Ok(vec![])
+                }
             }
         }
         tokio::task::LocalSet::new()
@@ -1863,16 +1906,45 @@ mod health_tests {
                 let storage = Storage::open(dir.path().join("health.sqlite")).unwrap();
                 let recorder = Recorder::new(Rc::new(|_| {}), Rc::new(|| 0));
                 storage.set_health_recorder(recorder.clone()).unwrap();
-                let table: Rc<dyn crate::peer::native::ProcessTable> = Rc::new(BrokenTable);
+                let reader = Rc::new(BrokenTable(Cell::new(true)));
+                let table: Rc<dyn crate::peer::native::ProcessTable> = reader.clone();
                 let scanner = ProcessScanner::with_interval(Rc::clone(&table), 600_000);
                 let _pane = scanner.add(Rc::new(Tracker::new(table, 1)));
-                let prepare = scan_preparer(scanner, Some(recorder), Duration::from_secs(5));
-                assert!(matches!(prepare().await, Err(PrepareError::Failed(_))));
+                let prepare =
+                    scan_preparer(scanner.clone(), Some(recorder), Duration::from_secs(5));
+                let scan = scanner.refresh(None);
+                tokio::pin!(scan);
+                tokio::select! {
+                    biased;
+                    _ = &mut scan => panic!("worker already published"),
+                    _ = std::future::ready(()) => {}
+                }
+                let mut options = SocketServerOptions::new(
+                    Rc::new(|_| Ok(Caller::Owner)),
+                    Rc::new(|_| panic!("storage")),
+                );
+                options.prepare_caller = Some(prepare);
+                let server = create_socket_server(
+                    Methods::from([(
+                        "pause".into(),
+                        Method {
+                            access: Access::Owner,
+                            handler: Rc::new(|_, _| Box::pin(async { Ok(Value::Null) })),
+                        },
+                    )]),
+                    options,
+                );
+                let request = r#"{"id":1,"method":"pause"}"#;
+                assert_eq!(ask(&server, request).await["code"], "unavailable");
+                assert_eq!(ask(&server, request).await["code"], "unavailable");
+                reader.0.set(false);
+                scanner.refresh(None).await.unwrap();
+                assert_eq!(ask(&server, request).await["ok"], true);
                 let m = storage
                     .metrics("1970-01-01T00:00:00.000Z", "1970-01-01T00:00:00.001Z")
                     .unwrap()
                     .0;
-                assert_eq!(m["health"]["runtime"]["caller_scan"]["failed"], 1);
+                assert_eq!(m["health"]["runtime"]["caller_scan"]["failed"], 2);
             })
             .await;
     }

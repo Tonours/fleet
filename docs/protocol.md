@@ -34,7 +34,7 @@ below.
 | `bad_request` | The line is too long, the JSON request or method field is malformed, or the session claim is invalid. |
 | `unknown_method` | The daemon does not register the named method. |
 | `forbidden` | The session claim does not match the caller or the socket access check refuses the call. |
-| `unavailable` | The daemon could not classify the caller because its process scan was late. Nothing was decided. Retry after a short delay and keep showing the last result. `context` answers it too when the scan is late and the caller is unknown, instead of a reduced view. |
+| `unavailable` | The daemon could not classify the caller because process discovery has not recovered from a failed scan or the wait timed out. Nothing was decided. Retry after a short delay and keep showing the last result. `context` answers it too when discovery is incomplete and the caller is unknown, instead of a reduced view. |
 | `refused` | The handler refuses the action. |
 | `invalid` | The handler reports an invalid value or range. |
 | `storage` | A fatal storage error occurred. |
@@ -215,7 +215,7 @@ version. Parameters below are required unless marked optional. Use the
 | `desktop-watch` | `owner-terminal` | Epoch and change (start, stop or policy) | Recorded watches and silence policy | `internal` |
 | `desktop-feed` | `any` | Optional journal cursor and exclusive `before` or `after`, limit 1 to 100 | Ordered journal window with bounds and reset signal | `internal` |
 | `desktop-reviews` | `any` | Optional `before` key and limit 1 to 100 | Retained attempts, total and next key | `internal` |
-| `desktop-snapshot` | `any` | Optional journal cursor, thread ids and limit | Board with [desktop](desktop.md) projection v1, journal and review heads | `internal` |
+| `desktop-snapshot` | `any` | Optional journal cursor, thread ids and limit | [Desktop](desktop.md) v1 fields only, plus `daemon.pid`, journal and review heads. Use `board` for the full snapshot. | `internal` |
 | `followup-add` | `any` | `text`, `at` or `on` (`checks`, `resolved`), optional `thread` | Follow-up record | `internal` |
 | `followup-cancel` | `any` | `id` | `id`, `outcome` | `internal` |
 | `followup-list` | `any` | None | Open `followups`, oldest first | `internal` |

@@ -15,8 +15,11 @@ use desktop::{Cursor, Feed, History, HistoryKey};
 pub use board::Snapshot;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::path::PathBuf;
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 use tokio::io::{
     AsyncBufRead, AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader,
@@ -151,47 +154,230 @@ async fn call(target: Target, method: &str, params: Value) -> Result<Value, Fail
         .map_err(|_| Failure::Timeout)?
 }
 
-async fn connect(target: Target, method: &str, params: Value) -> Result<Value, Failure> {
-    if let Target::Local = target {
-        let mut stream = UnixStream::connect(local_socket()?).await?;
-        let (reader, writer) = stream.split();
-        return read_board(reader, writer, method, params).await;
-    }
+// Only the remote shell resolves the Mac's Fleet paths. No webview input
+// becomes part of either the command or the destination.
+const BRIDGE: &str = r#"exec /usr/bin/nc -U "${FLEET_SOCKET:-${FLEET_DATA_DIR:-$HOME/Library/Application Support/fleet}/fleet.sock}""#;
 
-    if std::env::var_os("FLEET_DESKTOP_DEMO").is_some() {
-        return Err(Failure::Refused);
-    }
-
-    // Only the remote shell resolves the Mac's Fleet paths. No webview input
-    // becomes part of either the command or the destination.
-    const BRIDGE: &str = r#"exec /usr/bin/nc -U "${FLEET_SOCKET:-${FLEET_DATA_DIR:-$HOME/Library/Application Support/fleet}/fleet.sock}""#;
-    let mut ssh = Command::new("/usr/bin/ssh")
-        .args([
-            "-T",
-            "-oBatchMode=yes",
-            "-oConnectTimeout=5",
-            "-oStrictHostKeyChecking=yes",
-            "-oClearAllForwardings=yes",
-            "macbook-work",
-            BRIDGE,
-        ])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .kill_on_drop(true)
-        .spawn()?;
-    let result = read_board(
-        ssh.stdout.take().ok_or(Failure::Offline)?,
-        ssh.stdin.take().ok_or(Failure::Offline)?,
-        method,
-        params,
-    )
-    .await;
-    // nc can wait for the daemon's idle timeout after stdin closes.
-    let _ = ssh.kill().await;
-    result
+struct ControlDir {
+    path: PathBuf,
+    dev: u64,
+    ino: u64,
+    uid: u32,
 }
 
+static SSH_CONTROL_DIR: Mutex<Option<ControlDir>> = Mutex::new(None);
+static SSH_DIR_SEQ: AtomicU64 = AtomicU64::new(0);
+
+fn same_private_dir(saved: &ControlDir) -> bool {
+    std::fs::symlink_metadata(&saved.path).is_ok_and(|meta| {
+        meta.is_dir()
+            && meta.dev() == saved.dev
+            && meta.ino() == saved.ino
+            && meta.uid() == saved.uid
+            && (meta.permissions().mode() & 0o777) == 0o700
+    })
+}
+
+fn create_private_control_dir(base: &Path) -> Option<ControlDir> {
+    let pid = std::process::id();
+    for _ in 0..16 {
+        let seq = SSH_DIR_SEQ.fetch_add(1, Ordering::Relaxed);
+        let candidate = base.join(format!("fssh-{pid}-{seq}"));
+        let text = candidate.to_str()?;
+        // Keep `<dir>/m` + OpenSSH's 17-char temporary suffix well under macOS's
+        // 104-byte Unix socket sun_path limit, and reject '%' token expansion.
+        if text.len() + 2 > 80 || text.contains('%') {
+            return None;
+        }
+        if std::fs::DirBuilder::new()
+            .mode(0o700)
+            .create(&candidate)
+            .is_ok()
+            && let Ok(meta) = std::fs::symlink_metadata(&candidate)
+            && meta.is_dir()
+            && (meta.permissions().mode() & 0o777) == 0o700
+        {
+            return Some(ControlDir {
+                path: candidate,
+                dev: meta.dev(),
+                ino: meta.ino(),
+                uid: meta.uid(),
+            });
+        }
+    }
+    None
+}
+
+fn ssh_control_dir() -> Option<PathBuf> {
+    let mut slot = SSH_CONTROL_DIR
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if let Some(saved) = slot.as_ref()
+        && same_private_dir(saved)
+    {
+        return Some(saved.path.clone());
+    }
+    *slot = create_private_control_dir(Path::new("/tmp"));
+    slot.as_ref().map(|saved| saved.path.clone())
+}
+
+fn ssh_args(control_dir: Option<&Path>) -> Vec<String> {
+    let mut args = vec![
+        "-T".to_string(),
+        "-oBatchMode=yes".to_string(),
+        "-oConnectTimeout=5".to_string(),
+        "-oStrictHostKeyChecking=yes".to_string(),
+        "-oClearAllForwardings=yes".to_string(),
+        "-oServerAliveInterval=5".to_string(),
+        "-oServerAliveCountMax=2".to_string(),
+    ];
+    if let Some(dir) = control_dir
+        && let Some(text) = dir.to_str()
+        && text.len() + 2 <= 80
+        && !text.contains('%')
+    {
+        args.push("-oControlMaster=auto".to_string());
+        args.push("-oControlPersist=60s".to_string());
+        args.push(format!("-oControlPath={text}/m"));
+    } else {
+        args.push("-oControlMaster=no".to_string());
+    }
+    args.push("macbook-work".to_string());
+    args.push(BRIDGE.to_string());
+    args
+}
+
+#[derive(PartialEq, Eq)]
+enum Endpoint {
+    Local(PathBuf, u64, u64),
+    Remote,
+}
+
+struct Session {
+    endpoint: Endpoint,
+    reader: BufReader<Box<dyn AsyncRead + Unpin + Send>>,
+    writer: Box<dyn AsyncWrite + Unpin + Send>,
+    _ssh: Option<tokio::process::Child>,
+    negotiated: Option<Negotiated>,
+    used: std::time::Instant,
+}
+
+struct Negotiated {
+    hello: Value,
+    pid: u64,
+    sequence: u64,
+}
+
+impl Session {
+    async fn open(endpoint: Endpoint) -> Result<Self, Failure> {
+        let used = std::time::Instant::now();
+        if let Endpoint::Local(path, ..) = &endpoint {
+            let (reader, writer) = UnixStream::connect(path).await?.into_split();
+            return Ok(Self {
+                endpoint,
+                reader: BufReader::new(Box::new(reader)),
+                writer: Box::new(writer),
+                _ssh: None,
+                negotiated: None,
+                used,
+            });
+        }
+        let args = ssh_args(ssh_control_dir().as_deref());
+        let mut ssh = Command::new("/usr/bin/ssh")
+            .args(&args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .kill_on_drop(true)
+            .spawn()?;
+        Ok(Self {
+            endpoint,
+            reader: BufReader::new(Box::new(ssh.stdout.take().ok_or(Failure::Offline)?)),
+            writer: Box::new(ssh.stdin.take().ok_or(Failure::Offline)?),
+            _ssh: Some(ssh),
+            negotiated: None,
+            used,
+        })
+    }
+    async fn send(&mut self, method: &str, params: Value) -> Result<Value, Failure> {
+        exchange(
+            &mut self.reader,
+            &mut self.writer,
+            &mut self.negotiated,
+            method,
+            params,
+        )
+        .await
+    }
+}
+
+static LOCAL: Mutex<Option<Session>> = Mutex::new(None);
+static REMOTE: Mutex<Option<Session>> = Mutex::new(None);
+
+/// Static slots have no destructor. Drop idle transports explicitly at exit
+/// so kill_on_drop also covers the last SSH child.
+pub fn close_idle_sessions() {
+    for slot in [&LOCAL, &REMOTE] {
+        let session = slot.lock().unwrap_or_else(|e| e.into_inner()).take();
+        drop(session);
+    }
+}
+
+async fn connect(target: Target, method: &str, params: Value) -> Result<Value, Failure> {
+    let (endpoint, pool) = match target {
+        Target::Local => {
+            let path = local_socket()?;
+            let metadata = std::fs::metadata(&path)?;
+            (
+                Endpoint::Local(path, metadata.dev(), metadata.ino()),
+                &LOCAL,
+            )
+        }
+        Target::MacbookWork if std::env::var_os("FLEET_DESKTOP_DEMO").is_some() => {
+            return Err(Failure::Refused);
+        }
+        Target::MacbookWork => (Endpoint::Remote, &REMOTE),
+    };
+    pooled(pool, endpoint, method, params).await
+}
+
+async fn pooled(
+    pool: &Mutex<Option<Session>>,
+    endpoint: Endpoint,
+    method: &str,
+    params: Value,
+) -> Result<Value, Failure> {
+    // Only replay idempotent reads after transport loss. A refusal, malformed
+    // frame, timeout or cancellation discards the connection and its manifest.
+    if !matches!(
+        method,
+        "desktop-snapshot" | "desktop-feed" | "desktop-reviews" | "desktop-proof-file"
+    ) {
+        return Session::open(endpoint).await?.send(method, params).await;
+    }
+    let slot = || pool.lock().unwrap_or_else(|e| e.into_inner());
+    let saved = slot()
+        .take()
+        .filter(|s| s.endpoint == endpoint && s.used.elapsed() < Duration::from_secs(20));
+    if let Some(mut session) = saved {
+        match session.send(method, params.clone()).await {
+            Ok(value) => {
+                session.used = std::time::Instant::now();
+                *slot() = Some(session);
+                return Ok(value);
+            }
+            Err(Failure::Offline) => {}
+            Err(error) => return Err(error),
+        }
+    }
+    let mut session = Session::open(endpoint).await?;
+    let value = session.send(method, params).await?;
+    session.used = std::time::Instant::now();
+    *slot() = Some(session);
+    Ok(value)
+}
+
+#[cfg(test)]
 async fn read_board(
     reader: impl AsyncRead + Unpin,
     mut writer: impl AsyncWrite + Unpin,
@@ -199,20 +385,42 @@ async fn read_board(
     params: Value,
 ) -> Result<Value, Failure> {
     let mut reader = BufReader::new(reader);
-    let hello = request(&mut reader, &mut writer, "hello", None).await?;
-    if hello["protocol"] != 1
-        || hello["methods"]["status"] != "public"
-        || hello["methods"]["board"] != "any"
-    {
-        return Err(Failure::Incompatible);
-    }
+    exchange(&mut reader, &mut writer, &mut None, method, params).await
+}
 
-    let status = request(&mut reader, &mut writer, "status", None).await?;
-    let pid = status["pid"].as_u64().ok_or(Failure::Invalid)?;
-    if !status["paused"].is_boolean() {
-        return Err(Failure::Invalid);
-    }
+async fn exchange(
+    mut reader: &mut (impl AsyncBufRead + Unpin),
+    mut writer: &mut (impl AsyncWrite + Unpin),
+    negotiated: &mut Option<Negotiated>,
+    method: &str,
+    params: Value,
+) -> Result<Value, Failure> {
+    if negotiated.is_none() {
+        let hello = request(&mut reader, &mut writer, "hello", None, 0).await?;
+        if hello["protocol"] != 1
+            || hello["methods"]["status"] != "public"
+            || hello["methods"]["board"] != "any"
+        {
+            return Err(Failure::Incompatible);
+        }
 
+        let status = request(&mut reader, &mut writer, "status", None, 0).await?;
+        let pid = status["pid"].as_u64().ok_or(Failure::Invalid)?;
+        if !status["paused"].is_boolean() {
+            return Err(Failure::Invalid);
+        }
+
+        *negotiated = Some(Negotiated {
+            hello,
+            pid,
+            sequence: 0,
+        });
+    }
+    let session = negotiated.as_mut().expect("negotiated");
+    let hello = &session.hello;
+    let pid = session.pid;
+    let sequence = session.sequence;
+    session.sequence += 1;
     let supported = ["desktop-snapshot", "desktop-feed", "desktop-reviews"]
         .iter()
         .all(|m| hello["methods"][*m] == "any");
@@ -254,7 +462,7 @@ async fn read_board(
         return Err(Failure::Incompatible);
     }
     let result = if supported {
-        let mut result = request(&mut reader, &mut writer, method, Some(params)).await?;
+        let mut result = request(&mut reader, &mut writer, method, Some(params), sequence).await?;
         let version = if method == "desktop-snapshot" {
             &result["desktop"]["version"]
         } else {
@@ -280,7 +488,7 @@ async fn read_board(
         }
         result
     } else if method == "desktop-snapshot" {
-        let mut legacy = request(&mut reader, &mut writer, "board", None).await?;
+        let mut legacy = request(&mut reader, &mut writer, "board", None, sequence).await?;
         if let Some(obj) = legacy.as_object_mut() {
             obj.remove("desktop");
             // L0 only consumes PR counts. Older peers can omit row fields.
@@ -303,8 +511,14 @@ async fn request(
     writer: &mut (impl AsyncWrite + Unpin),
     method: &str,
     params: Option<Value>,
+    sequence: u64,
 ) -> Result<Value, Failure> {
-    let mut request = json!({"method": method, "id": method});
+    let id = if sequence == 0 {
+        method.to_owned()
+    } else {
+        format!("{method}-{sequence}")
+    };
+    let mut request = json!({"method": method, "id": id});
     if let Some(params) = params {
         request["params"] = params;
     }
@@ -355,7 +569,7 @@ async fn request(
             _ => Failure::Unavailable,
         });
     }
-    if reply["id"] != method || reply["ok"] != true {
+    if reply["id"] != id || reply["ok"] != true {
         return Err(Failure::Invalid);
     }
     Ok(reply["result"].take())
@@ -618,5 +832,99 @@ mod tests {
             assert_eq!(result, Err(Failure::Incompatible));
             assert_eq!(String::from_utf8(sent).unwrap().lines().count(), 2);
         }
+    }
+
+    #[test]
+    fn ssh_args_enable_control_master_on_private_short_path_and_fall_back_safely() {
+        let root = tempfile::Builder::new().tempdir_in("/var/tmp").unwrap();
+        let created = create_private_control_dir(root.path()).expect("control dir");
+        assert!(same_private_dir(&created));
+        let mode = std::fs::symlink_metadata(&created.path)
+            .unwrap()
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o077, 0);
+
+        let args = ssh_args(Some(&created.path));
+        assert!(args.iter().any(|a| a == "-oBatchMode=yes"));
+        assert!(args.iter().any(|a| a == "-oStrictHostKeyChecking=yes"));
+        assert!(args.iter().any(|a| a == "-oClearAllForwardings=yes"));
+        assert!(args.iter().any(|a| a == "-oControlMaster=auto"));
+        assert!(args.iter().any(|a| a == "-oControlPersist=60s"));
+        let control_path = args
+            .iter()
+            .find_map(|a| a.strip_prefix("-oControlPath="))
+            .expect("control path");
+        assert!(control_path.ends_with("/m"));
+        assert!(control_path.len() <= 80);
+        assert_eq!(args[args.len() - 2], "macbook-work");
+        assert_eq!(args[args.len() - 1], BRIDGE);
+
+        let fallback = ssh_args(None);
+        assert!(fallback.iter().any(|a| a == "-oControlMaster=no"));
+        assert!(!fallback.iter().any(|a| a.starts_with("-oControlPath=")));
+
+        let with_percent = ssh_args(Some(Path::new("/tmp/bad%path")));
+        assert!(with_percent.iter().any(|a| a == "-oControlMaster=no"));
+    }
+}
+
+#[cfg(test)]
+mod session_tests {
+    use super::*;
+    #[tokio::test]
+    async fn reuse_then_disconnect_renegotiates_and_a_refusal_is_final() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("socket");
+        let listener = tokio::net::UnixListener::bind(&path).unwrap();
+        let pool = Mutex::new(None);
+        let client = async {
+            let fetch = || {
+                pooled(
+                    &pool,
+                    Endpoint::Local(path.clone(), 1, 1),
+                    "desktop-snapshot",
+                    json!({}),
+                )
+            };
+            for pid in [17, 17, 19] {
+                assert_eq!(fetch().await.unwrap()["daemon"]["pid"], pid);
+            }
+            assert_eq!(fetch().await, Err(Failure::Refused));
+            assert!(pool.lock().unwrap().is_none());
+        };
+        let server = async {
+            for pid in [17, 19] {
+                let (stream, _) = listener.accept().await.unwrap();
+                let (read, mut write) = stream.into_split();
+                let mut lines = BufReader::new(read).lines();
+                for method in ["hello", "status", "board", "board"] {
+                    let line = lines.next_line().await.unwrap().unwrap();
+                    let req: Value = serde_json::from_str(&line).unwrap();
+                    assert_eq!(req["method"], method);
+                    let value = match method {
+                        "hello" => {
+                            json!({"protocol":1,"methods":{"status":"public","board":"any"}})
+                        }
+                        "status" => json!({"pid":pid,"paused":false}),
+                        _ => json!({"daemon":{"pid":pid}}),
+                    };
+                    let reply = if pid == 19 && req["id"] == "board-1" {
+                        json!({"ok":false,"code":"forbidden"})
+                    } else {
+                        json!({"ok":true,"id":req["id"],"result":value})
+                    };
+                    write
+                        .write_all(format!("{reply}\n").as_bytes())
+                        .await
+                        .unwrap();
+                }
+            }
+        };
+        timeout(Duration::from_secs(3), async {
+            tokio::join!(client, server)
+        })
+        .await
+        .unwrap();
     }
 }

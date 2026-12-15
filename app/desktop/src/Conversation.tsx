@@ -1,4 +1,6 @@
 import { Select } from '@base-ui/react/select';
+import { localStore } from './localKeys';
+import { usePoll } from './pollClock';
 import { Reply } from './Markdown';
 import { missionTitle } from './Titles';
 import {
@@ -773,8 +775,8 @@ export function Conversation({
     if (!persist || !id.current) return;
     try {
       const storageKey = prefix + id.current + ':draft-profile';
-      if (anchor === undefined) localStorage.removeItem(storageKey);
-      else localStorage.setItem(storageKey, serializeDraftDefaultAnchor(anchor));
+      if (anchor === undefined) localStore.removeItem(storageKey);
+      else localStore.setItem(storageKey, serializeDraftDefaultAnchor(anchor));
     } catch {
       // ignore storage errors
     }
@@ -808,14 +810,14 @@ export function Conversation({
     if (identity) {
       setProfileSelection({ kind: 'bound', id: identity.id, fingerprint: identity.fingerprint });
       try {
-        localStorage.setItem(profileStorageKey, serializeStoredProfileSelection(identity));
+        localStore.setItem(profileStorageKey, serializeStoredProfileSelection(identity));
       } catch {
         // ignore storage errors
       }
     } else {
       setProfileSelection({ kind: 'inspect', id: profileId });
       try {
-        localStorage.setItem(profileStorageKey, serializeUnidentifiedProfileSelection(profileId));
+        localStore.setItem(profileStorageKey, serializeUnidentifiedProfileSelection(profileId));
       } catch {
         // ignore storage errors
       }
@@ -825,7 +827,7 @@ export function Conversation({
   function clearProfileSelection() {
     setProfileSelection({ kind: 'default' });
     try {
-      localStorage.removeItem(profileStorageKey);
+      localStore.removeItem(profileStorageKey);
     } catch {
       // ignore storage errors
     }
@@ -903,11 +905,11 @@ export function Conversation({
       writeDraftAnchor(draftDefaultAnchor === undefined ? currentDefaultAnchor() : draftDefaultAnchor, true);
     }
     try {
-      if (value) localStorage.setItem(prefix + id.current + ':draft', value);
+      if (value) localStore.setItem(prefix + id.current + ':draft', value);
       else {
-        localStorage.removeItem(prefix + id.current + ':draft');
+        localStore.removeItem(prefix + id.current + ':draft');
         if (attachments.length === 0 && !reference) {
-          localStorage.removeItem(prefix + id.current + ':draft-profile');
+          localStore.removeItem(prefix + id.current + ':draft-profile');
           setDraftDefaultAnchor(undefined);
         }
       }
@@ -993,7 +995,7 @@ export function Conversation({
         return;
       }
       if (!verifyTurnReceipt(request, turn, data.id, epoch).ok) throw 'mismatch';
-      localStorage.removeItem(key + ':pending');
+      localStore.removeItem(key + ':pending');
       const savedDraft = localStorage.getItem(key + ':draft');
       const recovered = matchRecoveredDraft(request, savedDraft);
       if (recovered.clearDraft) {
@@ -1029,9 +1031,10 @@ export function Conversation({
   }, [revision, offset, before, scope.disabled, busy, paused, deferred]);
 
   // A slow operation lookup must finish even when snapshots arrive faster.
+  const poll = usePoll();
   useEffect(() => {
     if (!loading.current && !scope.disabled && !busy) reload((n) => n + 1);
-  }, [scope.board.at]);
+  }, [poll.at]);
 
   const isPending = page?.turns.at(-1)?.state === 'pending';
   const canStageFiles =
@@ -1230,7 +1233,7 @@ export function Conversation({
     const pendingJson = JSON.stringify(pendingRecord);
     const key = prefix + page.id;
     try {
-      localStorage.setItem(key + ':pending', pendingJson);
+      localStore.setItem(key + ':pending', pendingJson);
     } catch {
       setBusy(false);
       setStorageIssue(true);
@@ -1245,7 +1248,7 @@ export function Conversation({
       if (!verifyTurnReceipt(pendingRecord, turn, page.id, epoch).ok) throw 'mismatch';
       if (!alive.current) return;
       if (localStorage.getItem(key + ':pending') === pendingJson) {
-        localStorage.removeItem(key + ':pending');
+        localStore.removeItem(key + ':pending');
         const savedDraft = localStorage.getItem(key + ':draft');
         const recovered = matchRecoveredDraft(pendingRecord, savedDraft);
         if (recovered.clearDraft) {
@@ -1268,7 +1271,7 @@ export function Conversation({
       sent.current = false;
       if (reason === 'rejected' || reason === 'refused') {
         if (localStorage.getItem(key + ':pending') === pendingJson)
-          localStorage.removeItem(key + ':pending');
+          localStore.removeItem(key + ':pending');
         pendingAttachmentIds.current = [];
         if (alive.current && reason === 'rejected')
           setFeedback('Envoi refusé. Vérifie la dernière réponse avant de réessayer.');
@@ -1366,7 +1369,7 @@ export function Conversation({
               inspect={inspect}
               consult={consult}
               page={page}
-              at={scope.board.at}
+              at={poll.at}
               disabled={disabled}
               change={change}
             />
@@ -1443,7 +1446,7 @@ export function Conversation({
           <div data-part="transcript" ref={transcript} aria-live="polite" className="flex-1 not-empty:pt-8 not-empty:pb-10">
             {page.turns.map((t) => (
               <article key={t.operation} data-part="message" className="mt-7 first:mt-2">
-                <UserMessageBubble raw={t.message} sent={t.sent} at={scope.board.at} />
+                <UserMessageBubble raw={t.message} sent={t.sent} at={poll.at} />
                 <div className="mt-5">
                   <h3 className="mb-2.5 flex items-center gap-2 text-sm font-semibold text-foreground">
                     <span
@@ -1455,7 +1458,7 @@ export function Conversation({
                     <span>Fleet</span>
                     {t.finished && (
                       <time className="text-xs font-normal text-muted-foreground/80">
-                        {dateLabel(t.finished, scope.board.at)}
+                        {dateLabel(t.finished, poll.at)}
                       </time>
                     )}
                   </h3>
@@ -1724,7 +1727,7 @@ export function Conversation({
                     onClick={() => {
                       const key = prefix + page.id + ':pending';
                       if (!missingPending || localStorage.getItem(key) !== missingPending) return;
-                      localStorage.removeItem(key);
+                      localStore.removeItem(key);
                       setMissingPending(undefined);
                       setHoldRecovery(false);
                       setUncertain(false);

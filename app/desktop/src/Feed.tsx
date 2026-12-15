@@ -1,7 +1,8 @@
+import { usePoll } from './pollClock';
 import { decisionTitle, missionDisplay, missionTitle, QuestionHeading, statusText, watchdog } from './Titles';
 import { MissionDesk } from './MissionDesk';
 import { activeMissions, kinds } from './activity';
-import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { Fragment, useMemo, useEffectEvent, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { flushSync } from 'react-dom';
 import { invoke } from '@tauri-apps/api/core';
 import { Disclosure } from '#components/disclosure';
@@ -47,6 +48,7 @@ type Choice = {
 };
 
 function Priority({
+  measureDesk,
   board,
   disabled,
   discuss,
@@ -59,14 +61,18 @@ function Priority({
   committed,
   pick,
 }: {
+  measureDesk: () => void;
   board: Reading;
   disabled: boolean;
   discuss: Discuss;
   decide: Decide;
   below: ReactNode;
 } & Choice) {
+  const { at } = usePoll();
+  // A clock tick can wrap a counter without rendering the parent Feed.
+  useLayoutEffect(measureDesk);
   const { questions, blocked, trust, proposals, unknown } = board.needsYou;
-  const items = [...questions.items].sort(compareQuestions);
+  const items = useMemo(() => [...questions.items].sort(compareQuestions), [questions.items]);
   const first =
     items.find((q) => q.id && q.id === picked?.id) ??
     items.find((q) => picked && memberIds(q).some((id) => memberIds(picked).includes(id))) ??
@@ -81,7 +87,7 @@ function Priority({
   const answerable = !!(!recorded && first?.actionable && first.id && board.desktop.decisions);
   const advice = first?.options?.find((o) => o.key === first.recommended)?.label || first?.recommendedText;
   const missions = board.desktop.missionActivity
-    ? activeMissions(board.desktop.missions, Date.parse(board.at))
+    ? activeMissions(board.desktop.missions, Date.parse(at))
     : [];
   const remaining = [
     ...missions.flatMap(({ mission, active }) => active.flatMap((agent) =>
@@ -136,7 +142,7 @@ function Priority({
       <MissionDesk
         writeAgent={writeAgent}
         scope={editor?.scope}
-        at={board.at}
+        at={at}
         rows={rows}
         discuss={discuss}
         summary={summary}
@@ -162,7 +168,7 @@ function Priority({
           selected={first}
           select={pick}
           mission={mission}
-          at={board.at}
+          at={at}
           below={trailing}
         >
           {recorded ? (
@@ -231,11 +237,13 @@ function eventText(entry: Entry) {
 
 function News({
   entries,
+  mission,
   board,
   id,
   discuss,
 }: {
   entries: Entry[];
+  mission?: Reading['desktop']['missions'][number];
   board: Reading;
   id: string | null;
   discuss: Discuss;
@@ -244,7 +252,6 @@ function News({
   const incomplete = entries.some(
     (e) => (e.thread ? board.desktop.feed.links[e.thread]?.incomplete : undefined) ?? e.incomplete,
   );
-  const mission = board.desktop.missions.find((m) => m.id === id);
   const title = mission?.name || row.slug || row.project || kinds[row.kind] || 'Activité';
   const displayTitle = mission ? missionDisplay(mission, board).title : missionTitle(title);
   const sessionFailed = row.kind === 'session' && /failed|error/i.test(row.text);
@@ -349,23 +356,43 @@ export function Feed({
   pick,
 }: FeedProps) {
   const journal = useRef<HTMLHeadingElement>(null);
+  const deskHeight = useRef(0);
   // A snapshot anchors the journal during its commit. The private question and
   // its previews can still grow independently after that commit, including on return.
   useLayoutEffect(() => {
     const section = journal.current?.parentElement;
     const main = section?.closest('main');
-    const desk = section?.querySelector('[data-part=priority]');
-    if (!active || !main || !desk) return;
-    let height = desk.getBoundingClientRect().height;
+    if (!active || !main || !section) return;
+    let desk: Element | null;
     const resize = new ResizeObserver(() => {
+      if (!desk) return;
       const box = desk.getBoundingClientRect();
-      if (main.scrollTop > 0 && box.top + height <= main.getBoundingClientRect().top + 1)
-        main.scrollTop += box.height - height;
-      height = box.height;
+      if (main.scrollTop > 0 && box.top + deskHeight.current <= main.getBoundingClientRect().top + 1)
+        main.scrollTop += box.height - deskHeight.current;
+      deskHeight.current = box.height;
     });
-    resize.observe(desk);
-    return () => resize.disconnect();
-  });
+    const observe = () => {
+      const current = section.querySelector('[data-part=priority]');
+      if (desk === current) return;
+      resize.disconnect();
+      desk = current;
+      if (desk) {
+        deskHeight.current = desk.getBoundingClientRect().height;
+        resize.observe(desk);
+      }
+    };
+    observe();
+    const changes = new MutationObserver(observe);
+    changes.observe(section, { childList: true });
+    return () => { changes.disconnect(); resize.disconnect(); };
+  }, [active]);
+  function measureDesk() {
+    // Snapshot errors and acknowledgement commits also anchor the journal
+    // without replacing the board. Only later, independent growth needs compensation.
+    if (!active) return;
+    const desk = journal.current?.parentElement?.querySelector('[data-part=priority]');
+    if (desk) deskHeight.current = desk.getBoundingClientRect().height;
+  }
   const head = board.desktop.feed;
   const [rows, setRows] = useState(() => bySeq(head.events));
   const [older, setOlder] = useState(head.older);
@@ -386,7 +413,9 @@ export function Feed({
   const highest = rows[0]?.seq ?? initial.current;
   const atTopWindow = rows.length === 0 || highest >= seenHead.current;
   const hasNewer = head.events.length > 0 && head.cursor.seq > seenHead.current && atTopWindow;
-  const groups = groupEntries(rows, head.links);
+  const groups = useMemo(() => groupEntries(rows, head.links), [rows, head.links]);
+  const days = useMemo(() => groups.map((group) => dayLabel(group.entries[0].at, board.at)), [groups, board]);
+  const missions = useMemo(() => new Map(board.desktop.missions.map((m) => [m.id, m])), [board.desktop.missions]);
   useLayoutEffect(() => {
     alive.current = true;
     return () => {
@@ -498,17 +527,18 @@ export function Feed({
     }
   }
 
+  const loadOlder = useEffectEvent(() => void load('before'));
   useLayoutEffect(() => {
     const button = bottom.current;
     const main = button?.closest('main');
     if (!active || disabled || !main || !button || !older || message) return;
     function nearBottom() {
       if (main && main.scrollTop > 0 && main.scrollHeight - main.clientHeight - main.scrollTop < 180)
-        void load('before');
+        loadOlder();
     }
     main.addEventListener('scroll', nearBottom);
     return () => main.removeEventListener('scroll', nearBottom);
-  });
+  }, [active, disabled, older, message]);
 
   const journalBody = (
     <>
@@ -517,9 +547,9 @@ export function Feed({
         <p data-anchor>{board.desktop.moreWork} sujets hors du relevé actuel.</p>
       )}
       {groups.map((group, i) => {
-        const day = dayLabel(group.entries[0].at, board.at);
+        const day = days[i];
         // A heading stands between two days. The rows stay direct children: scroll anchoring relies on it.
-        const before = i ? dayLabel(groups[i - 1].entries[0].at, board.at) : 'Aujourd’hui';
+        const before = i ? days[i - 1] : 'Aujourd’hui';
         return (
           <Fragment key={group.entries[0].seq}>
             {day !== before && (
@@ -530,7 +560,7 @@ export function Feed({
                 {day}
               </h3>
             )}
-            <News {...group} board={board} discuss={discuss} />
+            <News {...group} mission={group.id ? missions.get(group.id) : undefined} board={board} discuss={discuss} />
           </Fragment>
         );
       })}
@@ -565,6 +595,7 @@ export function Feed({
 
   return (
     <Priority
+      measureDesk={measureDesk}
       decide={decide}
       board={board}
       disabled={disabled}

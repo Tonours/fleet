@@ -8,11 +8,14 @@
 use super::markdown::highlight;
 use super::model::{BoardItem, Precondition, Proposal, Question};
 use super::render::{Clock, RenderError, asker_label, try_clock};
-use super::style::{Part, Tone, agrees, cut, graphemes, plain, tone, visible, width};
+use super::style::{
+    Part, Tone, agrees, columns, cut, graphemes, parts_width, plain, tone, visible, width,
+};
 use crate::daemon::proposals::{MAX_ARGS_DEPTH, deeper_than};
 use crate::json::{js_entries, js_stringify, js_stringify_pretty};
 use regex::Regex;
 use serde_json::Value;
+use std::fmt::Write;
 use std::sync::LazyLock;
 use unicode_width::UnicodeWidthStr;
 
@@ -36,37 +39,104 @@ enum Mode {
     Json,
 }
 
-fn revealed(char: char) -> Part {
-    tone(Tone::Alert, format!("\\u{{{:x}}}", char as u32))
+#[derive(Clone, Copy)]
+struct Unit {
+    tone: Option<Tone>,
+    ch: char,
+    escaped: bool,
+    cols: i64,
 }
 
-fn size(unit: &Part) -> i64 {
-    width(unit.text()) as i64
+fn escaped_width(ch: char) -> i64 {
+    let point = ch as u32;
+    let digits = if point < 0x10 {
+        1
+    } else if point < 0x100 {
+        2
+    } else if point < 0x1000 {
+        3
+    } else if point < 0x10000 {
+        4
+    } else if point < 0x100000 {
+        5
+    } else {
+        6
+    };
+    4 + digits
 }
 
-fn is_space(unit: Option<&Part>) -> bool {
-    unit.is_some_and(|unit| unit.text() == " ")
-}
+impl Unit {
+    fn plain(tone: Option<Tone>, ch: char, cols: i64) -> Self {
+        Self {
+            tone,
+            ch,
+            escaped: false,
+            cols,
+        }
+    }
 
-fn at(units: &[Part], index: usize) -> Option<&Part> {
-    units.get(index)
-}
+    fn escaped(ch: char) -> Self {
+        Self {
+            tone: Some(Tone::Alert),
+            ch,
+            escaped: true,
+            cols: escaped_width(ch),
+        }
+    }
 
-fn unit_of(part: &Part, char: char) -> Part {
-    match part {
-        Part::Plain(_) => Part::Plain(char.to_string()),
-        Part::Tone(name, _) => tone(*name, char.to_string()),
+    fn push_into(self, out: &mut String) {
+        if self.escaped {
+            let _ = write!(out, "\\u{{{:x}}}", self.ch as u32);
+        } else {
+            out.push(self.ch);
+        }
     }
 }
 
-fn reveal(parts: &[Part], mode: Mode) -> Vec<Part> {
-    let mut units: Vec<Part> = Vec::new();
+fn is_hidden(ch: char) -> bool {
+    if (' '..='~').contains(&ch) {
+        return false;
+    }
+    let mut buf = [0u8; 4];
+    HIDDEN.is_match(ch.encode_utf8(&mut buf))
+}
+
+fn is_space(unit: Option<&Unit>) -> bool {
+    unit.is_some_and(|unit| !unit.escaped && unit.ch == ' ')
+}
+
+fn at(units: &[Unit], index: usize) -> Option<&Unit> {
+    units.get(index)
+}
+
+fn reveal(parts: &[Part], mode: Mode) -> Vec<Unit> {
+    let capacity: usize = parts.iter().map(|part| part.text().len()).sum();
+    let mut units: Vec<Unit> = Vec::with_capacity(capacity);
     let mut clusters: Vec<(usize, usize, bool)> = Vec::new();
     for part in parts {
-        for cluster in graphemes(part.text()) {
-            let start = units.len();
-            units.extend(cluster.chars().map(|char| unit_of(part, char)));
-            clusters.push((start, units.len(), !agrees(cluster)));
+        let part_tone = match part {
+            Part::Plain(_) => None,
+            Part::Tone(name, _) => Some(*name),
+        };
+        let text = part.text();
+        if text.bytes().all(|byte| (0x20..0x7f).contains(&byte)) {
+            units.extend(
+                text.bytes()
+                    .map(|byte| Unit::plain(part_tone, byte as char, 1)),
+            );
+        } else {
+            for cluster in graphemes(text) {
+                let start = units.len();
+                units.extend(
+                    cluster
+                        .chars()
+                        .map(|ch| Unit::plain(part_tone, ch, columns(ch) as i64)),
+                );
+                let odd = !agrees(cluster);
+                if odd || units.len() - start > 1 {
+                    clusters.push((start, units.len(), odd));
+                }
+            }
         }
     }
     let mut end = units.len();
@@ -79,18 +149,11 @@ fn reveal(parts: &[Part], mode: Mode) -> Vec<Part> {
         .iter()
         .enumerate()
         .map(|(index, unit)| {
-            let text = unit.text();
-            let char = text.chars().next().unwrap_or(' ');
             let escape = mode != Mode::Json
-                && char == '\\'
-                && units
-                    .iter()
-                    .skip(index + 1)
-                    .take(2)
-                    .map(Part::text)
-                    .collect::<String>()
-                    == "u{";
-            index >= end || HIDDEN.is_match(text) || escape
+                && unit.ch == '\\'
+                && units.get(index + 1).is_some_and(|next| next.ch == 'u')
+                && units.get(index + 2).is_some_and(|next| next.ch == '{');
+            index >= end || is_hidden(unit.ch) || escape
         })
         .collect();
     // A cluster is drawn whole or not at all: a mark left behind would attach
@@ -100,28 +163,23 @@ fn reveal(parts: &[Part], mode: Mode) -> Vec<Part> {
             hide[start..stop].fill(true);
         }
     }
+    for (unit, hidden) in units.iter_mut().zip(hide) {
+        if hidden {
+            *unit = Unit::escaped(unit.ch);
+        }
+    }
     units
-        .iter()
-        .zip(hide)
-        .map(|(unit, hidden)| {
-            if hidden {
-                revealed(unit.text().chars().next().unwrap_or(' '))
-            } else {
-                unit.clone()
-            }
-        })
-        .collect()
 }
 
-fn rows(units: &[Part], room: i64, exact: bool) -> Vec<Vec<Part>> {
-    let space = size(&revealed(' '));
-    let mut done: Vec<Vec<Part>> = Vec::new();
+fn rows(units: &[Unit], room: i64, exact: bool) -> Vec<(usize, usize, bool)> {
+    let space = escaped_width(' ');
+    let mut done: Vec<(usize, usize, bool)> = Vec::new();
     let mut start = 0usize;
     loop {
         let mut end = start;
         let mut used = 0i64;
         while end < units.len() {
-            let step = size(&units[end]);
+            let step = units[end].cols;
             if end > start && used + step > room {
                 break;
             }
@@ -129,7 +187,7 @@ fn rows(units: &[Part], room: i64, exact: bool) -> Vec<Vec<Part>> {
             end += 1;
         }
         if end >= units.len() {
-            done.push(units[start.min(units.len())..].to_vec());
+            done.push((start.min(units.len()), units.len(), false));
             return done;
         }
         let mut next = end;
@@ -142,14 +200,12 @@ fn rows(units: &[Part], room: i64, exact: bool) -> Vec<Vec<Part>> {
                 next = run;
             } else if units[start..end].iter().all(|unit| is_space(Some(unit))) {
                 let kept = (room - space).min(end as i64 - start as i64 - 1).max(0) as usize;
-                let mut row = units[start..start + kept].to_vec();
-                row.push(revealed(' '));
-                done.push(row);
+                done.push((start, start + kept, true));
                 start += kept + 1;
                 continue;
             }
         } else if is_space(at(units, end)) {
-            done.push(units[start..end].to_vec());
+            done.push((start, end, false));
             start = end + 1;
             continue;
         } else {
@@ -165,41 +221,64 @@ fn rows(units: &[Part], room: i64, exact: bool) -> Vec<Vec<Part>> {
                 next = space_at + 1;
             }
         }
-        done.push(units[start..next].to_vec());
+        done.push((start, next, false));
         start = next;
     }
 }
 
-fn merge(units: &[Part]) -> Vec<Part> {
-    let mut parts: Vec<Part> = Vec::new();
-    for unit in units {
-        match (parts.last_mut(), unit) {
-            (Some(Part::Plain(last)), Part::Plain(text)) => last.push_str(text),
-            (Some(Part::Tone(name, last)), Part::Tone(other, text)) if name == other => {
-                last.push_str(text);
-            }
-            _ => parts.push(unit.clone()),
+fn push_unit(parts: &mut Vec<Part>, unit: Unit) {
+    match (parts.last_mut(), unit.tone) {
+        (Some(Part::Plain(last)), None) => unit.push_into(last),
+        (Some(Part::Tone(name, last)), Some(other)) if *name == other => unit.push_into(last),
+        (_, None) => {
+            let mut text = String::new();
+            unit.push_into(&mut text);
+            parts.push(Part::Plain(text));
         }
+        (_, Some(name)) => {
+            let mut text = String::new();
+            unit.push_into(&mut text);
+            parts.push(tone(name, text));
+        }
+    }
+}
+
+fn merge(units: &[Unit], trailing_space: bool) -> Vec<Part> {
+    let mut parts: Vec<Part> = Vec::new();
+    for &unit in units {
+        push_unit(&mut parts, unit);
+    }
+    if trailing_space {
+        push_unit(&mut parts, Unit::escaped(' '));
     }
     parts
 }
 
+fn plain_units(units: &[Unit]) -> String {
+    let mut out = String::with_capacity(units.len());
+    for &unit in units {
+        unit.push_into(&mut out);
+    }
+    out
+}
+
 /// `wrap`: a plain line cut to rows of at most `room` columns.
 pub fn wrap(line: &str, room: i64) -> Vec<String> {
-    let units: Vec<Part> = line
+    let units: Vec<Unit> = line
         .chars()
-        .map(|char| Part::Plain(char.to_string()))
+        .map(|ch| Unit::plain(None, ch, columns(ch) as i64))
         .collect();
     rows(&units, room, false)
-        .iter()
-        .map(|row| plain(row))
+        .into_iter()
+        .map(|(start, end, _)| plain_units(&units[start..end]))
         .collect()
 }
 
 fn text(parts: &[Part], room: i64) -> Vec<Vec<Part>> {
-    rows(&reveal(parts, Mode::Raw), room, false)
-        .iter()
-        .map(|row| merge(row))
+    let units = reveal(parts, Mode::Raw);
+    rows(&units, room, false)
+        .into_iter()
+        .map(|(start, end, trailing_space)| merge(&units[start..end], trailing_space))
         .collect()
 }
 
@@ -212,7 +291,7 @@ fn pad_start(label: &str, digits: usize) -> String {
     format!("{}{label}", " ".repeat(digits.saturating_sub(count)))
 }
 
-fn block(lines: &[Vec<Part>], indent: usize, room: i64, numbered: bool) -> Vec<Vec<Part>> {
+fn block(lines: &[Vec<Unit>], indent: usize, room: i64, numbered: bool) -> Vec<Vec<Part>> {
     let digits = if numbered {
         lines.len().to_string().len()
     } else {
@@ -221,7 +300,9 @@ fn block(lines: &[Vec<Part>], indent: usize, room: i64, numbered: bool) -> Vec<V
     let inside = (room - indent as i64 - digits as i64 - 2).max(1);
     let mut out = Vec::new();
     for (index, units) in lines.iter().enumerate() {
-        for (part, row) in rows(units, inside, true).into_iter().enumerate() {
+        for (part, (start, end, trailing_space)) in
+            rows(units, inside, true).into_iter().enumerate()
+        {
             let label = if part > 0 {
                 "↪".to_string()
             } else if numbered {
@@ -234,14 +315,14 @@ fn block(lines: &[Vec<Part>], indent: usize, room: i64, numbered: bool) -> Vec<V
                 shown.push(Part::Plain(" ".repeat(indent)));
             }
             shown.push(tone(Tone::Dim, format!("{} ▏", pad_start(&label, digits))));
-            shown.extend(merge(&row));
+            shown.extend(merge(&units[start..end], trailing_space));
             out.push(shown);
         }
     }
     out
 }
 
-fn json_lines(value: &Value, pretty: bool) -> Vec<Vec<Part>> {
+fn json_lines(value: &Value, pretty: bool) -> Vec<Vec<Unit>> {
     let text = if pretty {
         js_stringify_pretty(value)
     } else {
@@ -252,7 +333,7 @@ fn json_lines(value: &Value, pretty: bool) -> Vec<Vec<Part>> {
         .collect()
 }
 
-fn raw_lines(value: &str) -> Vec<Vec<Part>> {
+fn raw_lines(value: &str) -> Vec<Vec<Unit>> {
     let lines: Vec<String> = value.split('\n').map(str::to_string).collect();
     highlight(&lines)
         .iter()
@@ -280,17 +361,20 @@ fn argument_rows(args: &Value, room: i64) -> Vec<Vec<Part>> {
             let shown = if BARE.is_match(key) {
                 vec![Part::Plain(key.clone())]
             } else {
-                merge(&reveal(
-                    &[Part::Plain(js_stringify(&Value::String(key.clone())))],
-                    Mode::Json,
-                ))
+                merge(
+                    &reveal(
+                        &[Part::Plain(js_stringify(&Value::String(key.clone())))],
+                        Mode::Json,
+                    ),
+                    false,
+                )
             };
             (shown, value)
         })
         .collect();
     let widest = fields
         .iter()
-        .map(|(key, _)| width(&plain(key)) as i64)
+        .map(|(key, _)| parts_width(key) as i64)
         .max()
         .unwrap_or(0);
     let rest = room - widest - 4;
@@ -303,7 +387,7 @@ fn argument_rows(args: &Value, room: i64) -> Vec<Vec<Part>> {
     for (key, value) in fields {
         let mut lead = vec![Part::Plain("  ".to_string())];
         lead.extend(key.iter().cloned());
-        let gap = Part::Plain(" ".repeat((widest - width(&plain(&key)) as i64 + 2) as usize));
+        let gap = Part::Plain(" ".repeat((widest - parts_width(&key) as i64 + 2) as usize));
         if let Value::String(string) = value
             && string.contains('\n')
         {
@@ -328,10 +412,11 @@ fn argument_rows(args: &Value, room: i64) -> Vec<Vec<Part>> {
             .into_iter()
             .next()
             .unwrap_or_default();
-        if width(&plain(&inline)) as i64 <= rest {
+        let inline_width: i64 = inline.iter().map(|unit| unit.cols).sum();
+        if inline_width <= rest {
             let mut row = lead;
             row.push(gap);
-            row.extend(merge(&inline));
+            row.extend(merge(&inline, false));
             out.push(row);
         } else {
             out.push(lead);
@@ -343,7 +428,7 @@ fn argument_rows(args: &Value, room: i64) -> Vec<Vec<Part>> {
 
 /// `exact`: a text with every hidden character spelled out.
 pub fn exact(text: &str) -> String {
-    plain(&reveal(&[Part::Plain(text.to_string())], Mode::Json))
+    plain_units(&reveal(&[Part::Plain(text.to_string())], Mode::Json))
 }
 
 /// `tail`: the last `room` columns of a typed text.
@@ -352,14 +437,14 @@ pub fn tail(text: &str, room: i64) -> String {
     let mut start = units.len();
     let mut used = 0i64;
     while start > 0 {
-        let step = size(&units[start - 1]);
+        let step = units[start - 1].cols;
         if used + step > room {
             break;
         }
         used += step;
         start -= 1;
     }
-    plain(&units[start..])
+    plain_units(&units[start..])
 }
 
 fn condition(precondition: &Precondition) -> String {
@@ -481,7 +566,7 @@ fn question_rows(
         ));
         out.append(&mut answer_rows);
     }
-    let lines: Vec<Vec<Part>> = raw_lines(&question.text);
+    let lines = raw_lines(&question.text);
     out.extend(block(&lines, 0, room, false));
     if !question.options.is_empty() || choices.is_none() {
         out.extend(line("options:", room));

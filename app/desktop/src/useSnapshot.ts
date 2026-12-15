@@ -1,5 +1,6 @@
+import { createClock } from './pollClock';
 import type { Cursor } from './desktop';
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useMemo, useCallback, useLayoutEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { invoke } from '@tauri-apps/api/core';
 import { failureOf, type Failure, type Snapshot, type Target } from './board';
@@ -13,15 +14,18 @@ const empty: Reading = { board: null, error: null };
 
 export function useSnapshot() {
   const [target, setTarget] = useState<Target>('local');
+  const clock = useMemo(createClock, [target]);
   const [privateDenied, setPrivateDenied] = useState(false);
   const [generation, bump] = useState(0);
   const [reading, setReading] = useState(empty);
   const [loading, setLoading] = useState(true);
   const context = useRef<{ cursor?: Cursor; threads?: string[] }>({});
   const feed = useRef<HTMLElement>(null);
-  const denyPrivate = useRef<() => void>(() => {});
-  const stop = useRef<(reason: Failure) => void>(() => {});
-  const refresh = useRef<() => void>(() => {});
+  const actions = useMemo(() => ({
+    denyPrivate: () => {},
+    stop: (_reason: Failure) => {},
+    refresh: () => {},
+  }), [target]);
 
   useLayoutEffect(() => {
     const main = feed.current!;
@@ -29,6 +33,9 @@ export function useSnapshot() {
     main.scrollTop = 0;
     setReading(empty);
     setPrivateDenied(false);
+    setLoading(true);
+    let stopped = false;
+    let fingerprint: string | undefined;
     let active = true;
     let pending = false;
     let revision = 0;
@@ -37,12 +44,24 @@ export function useSnapshot() {
     let lastFailure: 'busy' | 'connection' | null = null;
 
     async function read(manual = false) {
-      if (pending) return;
-      if (manual) lastFailure = null;
+      if (pending) {
+        // A return to the window can join an already running read.
+        if (manual) {
+          fingerprint = undefined;
+          lastFailure = null;
+          setLoading(true);
+        }
+        return;
+      }
+      if (!manual && (stopped || document.hidden)) return;
+      if (manual) {
+        stopped = false;
+        lastFailure = null;
+      }
       clearTimeout(timer);
       const sequence = revision;
       pending = true;
-      setLoading(true);
+      if (manual) setLoading(true);
 
       let next: Snapshot | null = null;
       let error: Failure | null = null;
@@ -54,6 +73,16 @@ export function useSnapshot() {
       if (!active || sequence !== revision) return;
 
       const terminal = error === 'refused' || error === 'incompatible';
+      // Local dates can change at midnight or when the system timezone changes.
+      const payload = next && JSON.stringify({ ...next, at: [new Date(next.at).toDateString(), Intl.DateTimeFormat().resolvedOptions().timeZone] });
+      const unchanged = next && payload === fingerprint && !next.desktop?.feed.reset && !lastFailure && !manual;
+      if (next && unchanged && main.scrollTop === 0) {
+        clock.publish(next.at);
+        pending = false;
+        if (!document.hidden) timer = setTimeout(read, 5000);
+        return;
+      }
+      fingerprint = payload ?? undefined;
       // A wrapped status or a reordered board can move the first visible
       // block. Commit between measurements so user input cannot interleave.
       const top = main.getBoundingClientRect().top;
@@ -74,17 +103,22 @@ export function useSnapshot() {
       const offset = anchor?.getBoundingClientRect().top;
       if (next && main.querySelector('[data-part=empty] button:focus')) main.focus({ preventScroll: true });
       if (terminal || (next && !next.desktop)) context.current = {};
-      flushSync(() => {
+      const commit = () => {
+        if (next) clock.publish(next.at);
+        // The last-hour filter can remove a row even on a clock-only poll.
+        if (unchanged) return;
         if (next?.desktop?.feed.reset) bump((n) => n + 1);
         setReading((previous) => ({ board: terminal ? null : (next ?? previous.board), error }));
         setLoading(false);
-      });
+      };
+      if (anchor || next) flushSync(commit);
+      else commit();
       if (anchor?.isConnected && offset !== undefined) {
         main.scrollTop += anchor.getBoundingClientRect().top - offset;
       }
       pending = false;
 
-      if (terminal) return;
+      if (terminal) { stopped = true; return; }
       if (error) {
         const kind = error === 'unavailable' ? 'busy' : 'connection';
         const initial = kind === 'busy' ? 1000 : 10000;
@@ -94,13 +128,15 @@ export function useSnapshot() {
         delay = 5000;
         lastFailure = null;
       }
-      timer = setTimeout(read, delay);
+      if (!document.hidden) timer = setTimeout(read, delay);
     }
 
-    denyPrivate.current = () => {
+    actions.denyPrivate = () => {
       if (active) setPrivateDenied(true);
     };
-    stop.current = (reason) => {
+    actions.stop = (reason) => {
+      stopped = true;
+      fingerprint = undefined;
       revision++;
       clearTimeout(timer);
       pending = false;
@@ -108,22 +144,25 @@ export function useSnapshot() {
       setLoading(false);
       setReading({ board: null, error: reason });
     };
-    refresh.current = () => void read(true);
+    actions.refresh = () => void read(true);
+    function visibility() {
+      clearTimeout(timer);
+      if (!document.hidden) void read();
+    }
+    document.addEventListener('visibilitychange', visibility);
     void read();
     return () => {
+      document.removeEventListener('visibilitychange', visibility);
       active = false;
+      actions.stop = actions.refresh = () => {};
       clearTimeout(timer);
     };
-  }, [target]);
+  }, [target, clock, actions]);
 
   // The manifest describes the daemon. A caller allowed to read the board
   // may still be refused private operations. Stay read-only for this connection.
   const { board, error } = reading;
-  return {
-    context,
-    generation,
-    stop: stop.current,
-    board:
+  const visible = useMemo(() =>
       privateDenied && board?.desktop
         ? {
             ...board,
@@ -141,13 +180,19 @@ export function useSnapshot() {
               reviewRequest: false,
             },
           }
-        : board,
+        : board, [privateDenied, board]);
+  return {
+    clock,
+    context,
+    generation,
+    stop: useCallback((reason: Failure) => actions.stop(reason), [actions]),
+    board: visible,
     error,
-    denyPrivate: denyPrivate.current,
+    denyPrivate: useCallback(() => actions.denyPrivate(), [actions]),
     target,
     setTarget,
     loading,
     feed,
-    retry: () => refresh.current(),
+    retry: useCallback(() => actions.refresh(), [actions]),
   };
 }

@@ -140,6 +140,7 @@ impl Threads {
             self.storage.record_wakes(
                 id,
                 &[NewWake {
+                    head: None,
                     key: if payload.is_some() {
                         self.storage.answer_wake_key(id, &question.id)?
                     } else {
@@ -229,6 +230,7 @@ impl Threads {
             self.storage.record_wakes(
                 id,
                 &[NewWake {
+                    head: None,
                     key,
                     rule: WakeRuleName::Asked,
                     event: if private {

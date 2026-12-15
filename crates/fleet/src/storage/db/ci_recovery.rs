@@ -160,7 +160,7 @@ impl Storage {
         at: &str,
         results: &CiResults,
     ) -> Result<(), StorageError> {
-        self.with("observe PR checks", |conn| transaction(conn, true, || {
+        self.with("observe PR checks", |conn| batchable(conn, true, || {
             let previous = query_one(
                 conn,
                 "SELECT r.pr,r.head,r.checks,r.read_at,r.incident,i.failed_head FROM ci_reads r
@@ -249,12 +249,9 @@ impl Storage {
 
     pub fn ci_incidents(&self, thread: &str) -> Result<Vec<CiIncident>, StorageError> {
         self.with("read thread CI history", |conn| {
-            query_all(
-                conn,
-                "SELECT * FROM ci_incidents WHERE thread=? ORDER BY id DESC LIMIT 5",
-                params![thread],
-                |r| read_incident(conn, r),
-            )
+            Ok(incident_rows(conn, &json_text(&[thread])?)?
+                .remove(thread)
+                .unwrap_or_default())
         })
     }
 
@@ -274,4 +271,54 @@ impl Storage {
             Ok(Page {total,items:rows.into_iter().map(|(incident,_)|incident).collect()})
         })
     }
+}
+
+pub(super) fn incident_rows(
+    conn: &Connection,
+    ids: &str,
+) -> Res<BTreeMap<String, Vec<CiIncident>>> {
+    let mut stmt = conn.prepare_cached(
+        "WITH recent AS (
+                     SELECT i.id, i.thread, i.pr, i.failed_head, i.failed_at
+                     FROM json_each(?1) k JOIN ci_incidents i ON i.id IN (
+                         SELECT id FROM ci_incidents WHERE thread=k.value ORDER BY id DESC LIMIT 5
+                     )
+                 )
+                 SELECT r.id, r.pr, r.failed_head, r.failed_at, s.kind, s.head, s.at, r.thread
+                 FROM recent r
+                 LEFT JOIN ci_steps s ON s.incident = r.id
+                 ORDER BY r.id DESC, s.at ASC, s.id ASC",
+    )?;
+    let mut rows = stmt.query([ids])?;
+    let mut all = BTreeMap::<String, Vec<(i64, CiIncident)>>::new();
+    while let Some(row) = rows.next()? {
+        let incidents = all.entry(row.get(7)?).or_default();
+        let incident_id: i64 = row.get(0)?;
+        let incident = match incidents.last_mut() {
+            Some((id, incident)) if *id == incident_id => incident,
+            _ => {
+                incidents.push((
+                    incident_id,
+                    CiIncident {
+                        pr: row.get(1)?,
+                        failed_head: row.get(2)?,
+                        failed_at: row.get(3)?,
+                        steps: Vec::new(),
+                    },
+                ));
+                &mut incidents.last_mut().expect("pushed incident").1
+            }
+        };
+        if let Some(kind) = row.get::<_, Option<String>>(4)? {
+            incident.steps.push(CiStep {
+                kind,
+                head: row.get(5)?,
+                at: row.get(6)?,
+            });
+        }
+    }
+    Ok(all
+        .into_iter()
+        .map(|(id, rows)| (id, rows.into_iter().map(|(_, incident)| incident).collect()))
+        .collect())
 }

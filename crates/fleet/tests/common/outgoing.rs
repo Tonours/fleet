@@ -997,6 +997,7 @@ fn delegated_review_distinguishes_permission_from_activation_and_keeps_unrelated
             .record_wakes(
                 &worker,
                 &[NewWake {
+                    head: None,
                     key: key.clone(),
                     rule: WakeRuleName::Asked,
                     event: "old delivery".into(),
@@ -1421,6 +1422,7 @@ fn delegated_review_revisited_source_set_keeps_the_open_owner_choice() {
             .record_wakes(
                 &worker,
                 &[NewWake {
+                    head: None,
                     key: key.clone(),
                     rule: WakeRuleName::QuestionAnswered,
                     event: "previous answer".into(),

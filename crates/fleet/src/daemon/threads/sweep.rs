@@ -148,6 +148,7 @@ impl Threads {
     }
 
     pub async fn sweep(self: &Rc<Self>) -> CallResult<()> {
+        let _sweep_states = self.panes.begin_sweep();
         self.expire_handovers()?;
         let paused = self.storage.paused()?;
         if !self.cache_trash_recovered.get() {
@@ -280,6 +281,7 @@ impl Threads {
         }
         if self.gh.is_some() {
             self.watch().await?;
+            self.panes.clear_sweep();
         }
         self.clean_kept().await?;
         self.workers().await?;
@@ -390,6 +392,7 @@ impl Threads {
         self.storage.record_wakes(
             id,
             &[NewWake {
+                head: None,
                 key: format!("{prefix}{}", ulid(now_ms())),
                 rule: WakeRuleName::Resumed,
                 event: LOST_EVENT.to_string(),
@@ -477,6 +480,7 @@ impl Threads {
         let slept = self.storage.sleep_interrupted(
             id,
             &NewWake {
+                head: None,
                 key: format!("{id}:resumed:{session_id}"),
                 rule: WakeRuleName::Resumed,
                 event: RESUMED_EVENT.to_string(),

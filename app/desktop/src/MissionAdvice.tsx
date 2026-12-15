@@ -1,3 +1,4 @@
+import { localStore } from './localKeys';
 import { Reply } from './Markdown';
 import { missionTitle } from './activity';
 import { useEffect, useRef, useState } from 'react';
@@ -80,7 +81,7 @@ export function MissionAdvice({ scope, mission, root }: { scope: Scope; mission:
           if (latest.turn.operation !== candidate || latest.root !== root) throw new Error();
           const current = readReceipt();
           if (current.candidate === candidate && current.id === operation) {
-            localStorage.setItem(key, JSON.stringify({ id: candidate }));
+            localStore.setItem(key, JSON.stringify({ id: candidate }));
           }
           remember(readReceipt());
           show(undefined);
@@ -117,7 +118,7 @@ export function MissionAdvice({ scope, mission, root }: { scope: Scope; mission:
     if (action === 'approve' && (!revision || !scope.board.desktop.approveAdvice)) return;
     if (action === 'ask' || action === 'retry') {
       try {
-        localStorage.setItem(key, JSON.stringify(next));
+        localStore.setItem(key, JSON.stringify(next));
       } catch {
         warn('Impossible de conserver le reçu. Aucune demande envoyée.');
         return;
@@ -156,8 +157,8 @@ export function MissionAdvice({ scope, mission, root }: { scope: Scope; mission:
           candidate: (action === 'retry' || receipt.candidate === id) && saved === previous ? id : undefined,
         };
         remember(updated);
-        if (saved) localStorage.setItem(key, JSON.stringify(updated));
-        else localStorage.removeItem(key);
+        if (saved) localStore.setItem(key, JSON.stringify(updated));
+        else localStore.removeItem(key);
       } catch {
         inform('Impossible de mettre à jour le reçu sur ce poste.');
       }

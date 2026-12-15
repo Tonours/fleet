@@ -121,11 +121,12 @@ fn detail(db: &Storage, id: &str) -> CallResult<Detail> {
     }
     view["ancestors"] = json!(ancestors);
     if active {
+        let ids: Vec<_> = rows.iter().map(|(m, _)| m.id.as_str()).collect();
         let (waiting, deadline) = waiting_on(
-            db,
-            rows.iter().map(|(m, _)| m.id.as_str()),
+            &db.question_info(&ids)?,
+            ids.into_iter(),
             &db.desktop_watches()?,
-        )?;
+        );
         view["waiting"] = json!(waiting);
         view["deadline"] = json!(deadline);
     } else {

@@ -31,6 +31,17 @@ macro_rules! undo_desktop {
     ($rest:literal) => {
         concat!(
             "DROP TABLE decider_incidents; ",
+            "DROP INDEX IF EXISTS idx_questions_decided; ",
+            "DROP INDEX IF EXISTS idx_proposals_decided; ",
+            "DROP INDEX IF EXISTS idx_proposals_settled; ",
+            "DROP INDEX IF EXISTS idx_threads_live; ",
+            "DROP INDEX IF EXISTS idx_threads_kept; ",
+            "DROP INDEX IF EXISTS idx_threads_live_slug; ",
+            "DROP INDEX IF EXISTS idx_questions_board; ",
+            "DROP INDEX IF EXISTS idx_questions_open_thread; ",
+            "DROP INDEX IF EXISTS idx_questions_tick; ",
+            "DROP INDEX IF EXISTS idx_tickets_tick; ",
+            "DROP INDEX IF EXISTS idx_sessions_chain; ",
             "DROP TABLE desktop_agent_messages; DROP TABLE desktop_advice; ",
             "DROP TABLE work_dependencies; DROP TABLE work_activity; DROP TABLE work_results; ",
             "DROP TRIGGER review_withdrawn; DROP TRIGGER review_question; DROP TRIGGER review_choice; DROP TABLE review_actions; DROP TABLE review_choices; DROP TABLE review_batches; DROP TABLE review_tracking; ",
@@ -171,6 +182,7 @@ fn decision(at: &str, via: &str) -> ProposalDecision {
 
 fn wake(key: &str, rule: WakeRuleName, event: &str) -> NewWake {
     NewWake {
+        head: None,
         key: key.to_string(),
         rule,
         event: event.to_string(),
@@ -2730,7 +2742,7 @@ const UNDO_V25: &str = "ALTER TABLE questions DROP COLUMN coordinator";
 const UNDO_V26: &str = "ALTER TABLE sessions DROP COLUMN handoff_asked_at; ALTER TABLE sessions DROP COLUMN handoff_tokens";
 
 const UNDO_V30: &str = undo_desktop!(
-    "ALTER TABLE queue_caps DROP COLUMN hold; ALTER TABLE tickets DROP COLUMN move_attempts; ALTER TABLE questions DROP COLUMN reminded_at; DROP TABLE review_followups; DROP TABLE reaction_triggers; DROP TABLE reaction_gate; ALTER TABLE wakes DROP COLUMN head; DROP TABLE reviewer_slack; DROP TABLE fixed_notices; DROP TABLE followups; ALTER TABLE threads DROP COLUMN resolve_reason; ALTER TABLE threads DROP COLUMN done_evidence; ALTER TABLE threads DROP COLUMN done_when; DROP TABLE ladder; ALTER TABLE sessions DROP COLUMN launch; ALTER TABLE sessions DROP COLUMN follow_up; ALTER TABLE sessions DROP COLUMN mode; DROP TRIGGER thread_steps_question_delete; DROP TRIGGER thread_steps_question_update; DROP TRIGGER thread_steps_question_insert; DROP TRIGGER thread_steps_thread_delete; DROP TRIGGER thread_steps_thread_update; DROP TRIGGER thread_steps_thread_insert; DROP TABLE thread_steps; DROP INDEX wakes_started; DROP INDEX ticks_ended; DROP TABLE journal_meta; DROP TABLE journal; ALTER TABLE sessions DROP COLUMN runtime; DROP TABLE thread_pr_targets; DROP TABLE ci_steps; DROP TABLE ci_reads; DROP TABLE ci_incidents; DROP TABLE deferred_handovers; DROP TABLE queued_starts; DROP TABLE queue_caps; DROP TABLE health_buckets; ALTER TABLE owner_prs DROP COLUMN review; DROP TABLE tech_pr_messages; DROP TABLE tech_pr_scans; ALTER TABLE questions DROP COLUMN recommended_text; DROP TABLE pr_autofix; ALTER TABLE sessions DROP COLUMN stage; ALTER TABLE sessions DROP COLUMN profile; DROP TABLE relays; ALTER TABLE slack_reviews DROP COLUMN evidence_at; ALTER TABLE slack_reviews DROP COLUMN evidence_key; ALTER TABLE threads DROP COLUMN note; ALTER TABLE threads DROP COLUMN note_at; DROP INDEX sessions_one_shot; ALTER TABLE sessions DROP COLUMN ask_id; DROP TABLE slack_notification_routes; ALTER TABLE threads DROP COLUMN primary_profile; ALTER TABLE threads DROP COLUMN primary_until; DROP TABLE automation_runs; DROP TABLE automation_rules; DROP TABLE slack_review_sources; DROP TABLE slack_reviews; DROP TABLE ahead_processes; DROP TABLE ahead_runs; DROP TABLE ahead_jobs; DROP TABLE source_deliveries; DROP TABLE source_events; DROP TABLE subscriptions; DROP TABLE watchdog_reports; DROP TABLE owner_events; DROP TABLE owner_prs; DROP TABLE watched_repos; DROP TABLE slack_watch; DROP TABLE slack_sending; DROP TABLE slack_digest; DROP TABLE slack_inbox; DROP TABLE slack_posts; ALTER TABLE questions DROP COLUMN plan; ALTER TABLE questions DROP COLUMN opened; ALTER TABLE questions DROP COLUMN escalated_at; ALTER TABLE questions DROP COLUMN escalation; ALTER TABLE questions DROP COLUMN recommended; ALTER TABLE questions DROP COLUMN answered_by; ALTER TABLE questions DROP COLUMN decider_at; ALTER TABLE proposals DROP COLUMN decider_at; ALTER TABLE proposals DROP COLUMN settled_via; ALTER TABLE threads DROP COLUMN kept_attempts; ALTER TABLE threads DROP COLUMN kept_retry_at; ALTER TABLE threads DROP COLUMN decider_at; ALTER TABLE threads DROP COLUMN plan; ALTER TABLE threads DROP COLUMN budget_from; ALTER TABLE tickets DROP COLUMN tick; ALTER TABLE tickets DROP COLUMN specialist; ALTER TABLE questions DROP COLUMN tick; ALTER TABLE threads DROP COLUMN limited_until; ALTER TABLE threads DROP COLUMN profile"
+    "DROP INDEX IF EXISTS idx_threads_handover; DROP INDEX IF EXISTS idx_threads_parent; DROP INDEX IF EXISTS idx_threads_resolved; DROP INDEX IF EXISTS idx_threads_branch; DROP INDEX IF EXISTS idx_threads_session; DROP INDEX IF EXISTS idx_threads_created_by; DROP INDEX IF EXISTS idx_questions_session; DROP INDEX IF EXISTS idx_questions_undelivered; DROP INDEX IF EXISTS idx_wakes_session; DROP INDEX IF EXISTS idx_wakes_question; ALTER TABLE queue_caps DROP COLUMN hold; ALTER TABLE tickets DROP COLUMN move_attempts; ALTER TABLE questions DROP COLUMN reminded_at; DROP TABLE review_followups; DROP TABLE reaction_triggers; DROP TABLE reaction_gate; ALTER TABLE wakes DROP COLUMN head; DROP TABLE reviewer_slack; DROP TABLE fixed_notices; DROP TABLE followups; ALTER TABLE threads DROP COLUMN resolve_reason; ALTER TABLE threads DROP COLUMN done_evidence; ALTER TABLE threads DROP COLUMN done_when; DROP TABLE ladder; ALTER TABLE sessions DROP COLUMN launch; ALTER TABLE sessions DROP COLUMN follow_up; ALTER TABLE sessions DROP COLUMN mode; DROP TRIGGER thread_steps_question_delete; DROP TRIGGER thread_steps_question_update; DROP TRIGGER thread_steps_question_insert; DROP TRIGGER thread_steps_thread_delete; DROP TRIGGER thread_steps_thread_update; DROP TRIGGER thread_steps_thread_insert; DROP TABLE thread_steps; DROP INDEX wakes_started; DROP INDEX ticks_ended; DROP TABLE journal_meta; DROP TABLE journal; ALTER TABLE sessions DROP COLUMN runtime; DROP TABLE thread_pr_targets; DROP TABLE ci_steps; DROP TABLE ci_reads; DROP TABLE ci_incidents; DROP TABLE deferred_handovers; DROP TABLE queued_starts; DROP TABLE queue_caps; DROP TABLE health_buckets; ALTER TABLE owner_prs DROP COLUMN review; DROP TABLE tech_pr_messages; DROP TABLE tech_pr_scans; ALTER TABLE questions DROP COLUMN recommended_text; DROP TABLE pr_autofix; ALTER TABLE sessions DROP COLUMN stage; ALTER TABLE sessions DROP COLUMN profile; DROP TABLE relays; ALTER TABLE slack_reviews DROP COLUMN evidence_at; ALTER TABLE slack_reviews DROP COLUMN evidence_key; ALTER TABLE threads DROP COLUMN note; ALTER TABLE threads DROP COLUMN note_at; DROP INDEX sessions_one_shot; ALTER TABLE sessions DROP COLUMN ask_id; DROP TABLE slack_notification_routes; ALTER TABLE threads DROP COLUMN primary_profile; ALTER TABLE threads DROP COLUMN primary_until; DROP TABLE automation_runs; DROP TABLE automation_rules; DROP TABLE slack_review_sources; DROP TABLE slack_reviews; DROP TABLE ahead_processes; DROP TABLE ahead_runs; DROP TABLE ahead_jobs; DROP TABLE source_deliveries; DROP TABLE source_events; DROP TABLE subscriptions; DROP TABLE watchdog_reports; DROP TABLE owner_events; DROP TABLE owner_prs; DROP TABLE watched_repos; DROP TABLE slack_watch; DROP TABLE slack_sending; DROP TABLE slack_digest; DROP TABLE slack_inbox; DROP TABLE slack_posts; ALTER TABLE questions DROP COLUMN plan; ALTER TABLE questions DROP COLUMN opened; ALTER TABLE questions DROP COLUMN escalated_at; ALTER TABLE questions DROP COLUMN escalation; ALTER TABLE questions DROP COLUMN recommended; ALTER TABLE questions DROP COLUMN answered_by; ALTER TABLE questions DROP COLUMN decider_at; ALTER TABLE proposals DROP COLUMN decider_at; ALTER TABLE proposals DROP COLUMN settled_via; ALTER TABLE threads DROP COLUMN kept_attempts; ALTER TABLE threads DROP COLUMN kept_retry_at; ALTER TABLE threads DROP COLUMN decider_at; ALTER TABLE threads DROP COLUMN plan; ALTER TABLE threads DROP COLUMN budget_from; ALTER TABLE tickets DROP COLUMN tick; ALTER TABLE tickets DROP COLUMN specialist; ALTER TABLE questions DROP COLUMN tick; ALTER TABLE threads DROP COLUMN limited_until; ALTER TABLE threads DROP COLUMN profile"
 );
 
 const UNDO_V28: &str = "DROP TABLE tickets";
@@ -3232,6 +3244,7 @@ fn upgrades_a_v14_database_in_place_every_wake_row_kept_with_its_id_key_and_sess
         .record_wakes(
             "t1",
             &[NewWake {
+                head: None,
                 cause: None,
                 ..wake("t1:checks-failed:a", WakeRuleName::ChecksFailed, "lint")
             }],
@@ -3844,6 +3857,7 @@ fn reads_a_handoffs_cause_from_all_its_wakes_before_or_after_the_cutoff() {
     let storage = open(&db_path(&dir));
     record(&storage, "t1");
     let caused = |key: &str, cause: &str| NewWake {
+        head: None,
         cause: Some(cause.to_string()),
         ..wake(key, WakeRuleName::ReviewCommented, "e")
     };
@@ -3915,6 +3929,7 @@ fn marks_passing_checks_on_a_pr_write_reads_the_wakes_of_a_rule_and_another_caus
     assert_eq!(passed_at(pr(PrState::Open, Some("checks failed"))), passed);
     assert_eq!(storage.wake("k1").expect("wake"), None);
     let caused = |key: &str, rule, cause: Option<&str>| NewWake {
+        head: None,
         cause: cause.map(str::to_string),
         ..wake(key, rule, "e")
     };
@@ -4252,6 +4267,7 @@ fn stamps_a_wakes_session_at_its_insert_lists_the_working_threads_and_reads_a_se
     }
     assert_eq!(storage.rotated_at("t1", "s1").expect("rotated"), None);
     let stamped = |key: &str, rule, event: &str, session: &str| NewWake {
+        head: None,
         session_id: some(session),
         ..wake(key, rule, event)
     };
@@ -4325,6 +4341,7 @@ fn puts_an_interrupted_working_or_blocked_thread_to_sleep_with_its_resume_wake_i
             .sleep_interrupted(
                 "t1",
                 &NewWake {
+                    head: None,
                     key: "again".to_string(),
                     ..resume("t1")
                 },
@@ -4358,6 +4375,31 @@ fn puts_an_interrupted_working_or_blocked_thread_to_sleep_with_its_resume_wake_i
 }
 
 // it: records a thread's wakes once per key, lists the waking threads, stamps their session and finishes them
+#[test]
+fn inserting_review_wakes_keeps_the_first_head_on_duplicate_delivery() {
+    let dir = temp_dir();
+    let path = db_path(&dir);
+    let storage = open(&path);
+    record(&storage, "t");
+    let mut change = wake(
+        "t:review-commented:r",
+        WakeRuleName::ReviewCommented,
+        "feedback",
+    );
+    for head in ["first", "second"] {
+        change.head = some(head);
+        storage
+            .record_wakes("t", std::slice::from_ref(&change))
+            .unwrap();
+    }
+    let head: String = raw(&path)
+        .query_row("SELECT head FROM wakes WHERE key=?1", [change.key], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    assert_eq!(head, "first");
+}
+
 #[test]
 fn records_a_threads_wakes_once_per_key_lists_the_waking_threads_stamps_their_session_and_finishes_them()
  {
@@ -4414,6 +4456,7 @@ fn records_a_threads_wakes_once_per_key_lists_the_waking_threads_stamps_their_se
             &[
                 wake("t1:checks-failed:abc", WakeRuleName::ChecksFailed, "lint"),
                 NewWake {
+                    head: None,
                     question_id: some("q1"),
                     ..wake(
                         "t1:question-answered:q1",
@@ -4585,6 +4628,7 @@ fn records_a_threads_wakes_once_per_key_lists_the_waking_threads_stamps_their_se
         .record_wakes(
             "t1",
             &[NewWake {
+                head: None,
                 question_id: some("q1"),
                 ..wake(
                     "t1:question-answered:q1b",
@@ -9598,6 +9642,13 @@ fn upgrades_a_schema_65_database_and_keeps_its_events_and_prs() {
     assert_eq!(
         indexes,
         [
+            "idx_owner_events_feedback",
+            "idx_owner_events_kind_subject",
+            "idx_owner_events_open_created",
+            "idx_owner_events_routine",
+            "idx_owner_events_subject_nocase",
+            "idx_owner_events_thread",
+            "idx_owner_events_tick",
             "owner_events_created",
             "owner_events_one_open",
             "owner_events_open",
@@ -9697,6 +9748,13 @@ fn upgrades_a_schema_78_database_and_lets_a_spend_event_in() {
     assert_eq!(
         indexes,
         [
+            "idx_owner_events_feedback",
+            "idx_owner_events_kind_subject",
+            "idx_owner_events_open_created",
+            "idx_owner_events_routine",
+            "idx_owner_events_subject_nocase",
+            "idx_owner_events_thread",
+            "idx_owner_events_tick",
             "owner_events_created",
             "owner_events_one_open",
             "owner_events_open",
@@ -10640,4 +10698,138 @@ fn private_agent_history_starts_empty_and_preserves_existing_advice() {
         );
     }
     assert_eq!(user_version(&raw(&pre_migration_backups(&dir)[0])), 90);
+}
+
+#[test]
+fn record_ask_range_predicate_isolates_colon_prefix_and_preserves_full_sync_and_indexes() {
+    let dir = temp_dir();
+    let path = db_path(&dir);
+    let storage = open(&path);
+    assert_eq!(storage.settings().expect("settings").synchronous, 2);
+    let (run, _) = storage.begin_run(1).expect("run");
+    storage
+        .begin_session("s1", run.id, "claude", None, Some("alpha"), None, None)
+        .expect("session");
+    let make = |id: &str, at: &str, deadline: &str| NewAsk {
+        id: id.to_string(),
+        from: "alpha".to_string(),
+        to: "beta".to_string(),
+        chain: "c1".to_string(),
+        stack: vec!["alpha".to_string()],
+        request: "ping".to_string(),
+        session_id: "s1".to_string(),
+        created_at: at.to_string(),
+        deadline_at: deadline.to_string(),
+    };
+    // Insert unrelated ids near the ':' / ';' ASCII boundary (`0x3A` / `0x3B`).
+    let (semi, created) = storage
+        .record_ask(&make(
+            "ask;1",
+            "2026-11-01T00:00:00.000Z",
+            "2026-11-01T01:00:00.000Z",
+        ))
+        .expect("semi");
+    assert!(created && semi.id == "ask;1");
+    let (base, created) = storage
+        .record_ask(&make(
+            "ask",
+            "2026-11-01T00:00:01.000Z",
+            "2026-11-01T00:05:00.000Z",
+        ))
+        .expect("base");
+    assert!(created && base.id == "ask");
+    // After base's deadline, recording "ask" again increments to "ask:2" without colliding with "ask;1".
+    let (second, created) = storage
+        .record_ask(&make(
+            "ask",
+            "2026-11-01T00:10:00.000Z",
+            "2026-11-01T00:20:00.000Z",
+        ))
+        .expect("second");
+    assert!(created && second.id == "ask:2");
+    let (third, created) = storage
+        .record_ask(&make(
+            "ask",
+            "2026-11-01T00:25:00.000Z",
+            "2026-11-01T00:35:00.000Z",
+        ))
+        .expect("third");
+    assert!(created && third.id == "ask:3");
+    storage.close().expect("close");
+
+    let db = raw(&path);
+    let mut stmt = db
+        .prepare("SELECT name FROM sqlite_master WHERE type='index'")
+        .expect("stmt");
+    let names: Vec<String> = stmt
+        .query_map([], |row| row.get(0))
+        .expect("query")
+        .map(|row| row.expect("name"))
+        .collect();
+    for expected in [
+        "idx_tickets_thread",
+        "idx_sessions_open",
+        "idx_threads_parent",
+        "idx_asks_session",
+        "idx_wakes_session",
+        "idx_watchdog_reports_thread",
+    ] {
+        assert!(
+            names.iter().any(|n| n == expected),
+            "missing index {expected}"
+        );
+    }
+}
+
+#[test]
+fn board_history_and_retention_seek_by_their_read_keys() {
+    let dir = temp_dir();
+    let path = db_path(&dir);
+    let storage = open(&path);
+    assert_eq!(storage.settings().unwrap().synchronous, 2);
+    let db = raw(&path);
+    for (sql, expected) in [
+        (
+            "SELECT * FROM reviews WHERE (seen_at,id)<('today','key') ORDER BY seen_at DESC,id DESC LIMIT 50",
+            "idx_reviews_seen",
+        ),
+        (
+            "SELECT * FROM slack_reviews WHERE own=0 AND (created_at,thread)<('today','key') ORDER BY created_at DESC,thread DESC LIMIT 50",
+            "idx_slack_history",
+        ),
+        (
+            "SELECT * FROM work_results WHERE thread='t' AND observed<=123 ORDER BY coalesce(completed,observed) DESC,rowid DESC LIMIT 1",
+            "work_latest",
+        ),
+        (
+            "SELECT * FROM questions WHERE status='answered' AND answered_at>'today' AND answered_by IS NOT NULL AND answered_by!='owner'",
+            "idx_questions_decided",
+        ),
+        (
+            "SELECT * FROM questions WHERE from_thread='t' AND status='open' AND chain NOT LIKE 'breaker:%' AND chain NOT LIKE 'relay:%' ORDER BY (escalated_at IS NOT NULL) DESC,coordinator DESC,created_at,rowid LIMIT 1",
+            "idx_questions_board",
+        ),
+        (
+            "SELECT * FROM owner_events WHERE kind='report' AND subject='x'",
+            "idx_owner_events_kind_subject",
+        ),
+        (
+            "SELECT * FROM source_events ORDER BY created_at DESC,id DESC LIMIT 50",
+            "idx_source_recent",
+        ),
+        (
+            "DELETE FROM health_buckets WHERE hour<=7200000-3600000",
+            "hour<?",
+        ),
+    ] {
+        let plan = db
+            .prepare(&format!("EXPLAIN QUERY PLAN {sql}"))
+            .unwrap()
+            .query_map([], |r| r.get::<_, String>(3))
+            .unwrap()
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap()
+            .join(" ");
+        assert!(plan.contains(expected), "{sql} used {plan}");
+    }
 }

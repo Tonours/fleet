@@ -309,3 +309,26 @@ fn r03_the_socket_and_herdr_read_the_same_decisions_and_work() {
         daemon.stop().await.unwrap();
     });
 }
+
+#[test]
+fn a_history_cursor_separates_equal_dates_across_both_sources() {
+    let (_dir, store, raw) = fixture();
+    for id in ["a", "b", "c"] {
+        raw.execute("INSERT INTO reviews(id,repo,number,head,url,title,state,seen_at) VALUES(?1,'o/r',7,?1,'url','title','waiting','2026')",[id]).unwrap();
+        raw.execute("INSERT INTO slack_reviews(thread,channel,root_ts,request_ts,repo,number,head,reviewer,own,baseline_review,created_at,reaction) VALUES(?1,'ch','ts',?1,'o/r',7,'sha','user',0,0,'2026','pending')",[id]).unwrap();
+    }
+    let mut before = Value::Null;
+    for expected in [
+        "request:c",
+        "request:b",
+        "request:a",
+        "native:c",
+        "native:b",
+        "native:a",
+    ] {
+        let page = reviews(&store, Some(&json!({"limit":1,"before":before}))).unwrap();
+        assert_eq!(page["items"][0]["id"], expected);
+        before = page["next"].clone();
+    }
+    assert!(before.is_null());
+}

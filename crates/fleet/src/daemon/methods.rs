@@ -1,6 +1,6 @@
 //! The daemon's socket methods: each name, its access and its handler.
 
-use super::asks::{optional_text, record, text, thread_activity, to_json};
+use super::asks::{optional_text, record, text, thread_activities, to_json};
 use super::board::{BoardDeps, board_item, board_snapshot};
 use super::daemon::{
     Core, DaemonOptions, async_method, config_applied, context_pane_states, no_params, sync_method,
@@ -14,7 +14,7 @@ use super::tasks::Slot;
 use super::threads::cost::Cost;
 use crate::config::checks::check_start_in;
 use crate::config::schema::FleetConfig;
-use crate::harness::transcripts::{Budget, homedir};
+use crate::harness::transcripts::{Budget, TurnCache, homedir};
 use crate::peer::caller::Caller;
 use crate::storage::db::{RunRecord, Storage};
 use crate::time::{iso_string, now_ms, parse_ms};
@@ -24,6 +24,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::Path;
 use std::rc::Rc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 /// Emoji names a `react` call may list, per list.
@@ -35,6 +36,7 @@ pub(super) struct MethodDeps<'a> {
     pub asks: Rc<super::asks::Asks>,
     pub automations_slot: Rc<Slot<super::automations::Automations>>,
     pub board_deps: Rc<BoardDeps>,
+    pub routine_detail: tokio::sync::watch::Receiver<super::routines::Published>,
     pub config: &'a FleetConfig,
     pub config_slot: Rc<Slot<super::config_files::ConfigFiles>>,
     pub core: Rc<Core>,
@@ -156,6 +158,7 @@ pub(super) fn socket_methods(deps: MethodDeps<'_>) -> Methods {
         asks,
         automations_slot,
         board_deps,
+        routine_detail,
         config,
         config_slot,
         core,
@@ -407,9 +410,14 @@ pub(super) fn socket_methods(deps: MethodDeps<'_>) -> Methods {
         let dir = config.sources.routines.clone();
         methods.insert(
             "schedule-list".into(),
-            sync_method(Access::Any, move |params, ctx| {
-                super::exchange::owner_or_session(&deps.storage, &(ctx.caller)(), "schedule-list")?;
-                super::schedules::page(&deps, dir.as_deref(), params.as_ref())
+            async_method(Access::Any, move |params, ctx| {
+                let deps = Rc::clone(&deps);
+                let dir = dir.clone();
+                let caller = (ctx.caller)();
+                async move {
+                    super::exchange::owner_or_session(&deps.storage, &caller, "schedule-list")?;
+                    super::schedules::page(&deps, dir.as_deref(), params.as_ref()).await
+                }
             }),
         );
     }
@@ -421,11 +429,14 @@ pub(super) fn socket_methods(deps: MethodDeps<'_>) -> Methods {
             "schedule-show".into(),
             async_method(Access::Owner, move |params, ctx| {
                 let deps = Rc::clone(&deps);
+                let previous = routine_detail.borrow().1.clone();
                 let files = slot.get();
                 let dir = dir.clone();
                 let caller = (ctx.caller)();
                 async move {
-                    let mut detail = super::schedules::show(&deps, params.as_ref())?;
+                    let mut detail =
+                        super::schedules::show_with_previous(&deps, params.as_ref(), previous)
+                            .await?;
                     let task = &detail["task"];
                     let id = task["id"]
                         .as_str()
@@ -434,12 +445,19 @@ pub(super) fn socket_methods(deps: MethodDeps<'_>) -> Methods {
                     let editor = if !matches!(caller, Caller::Owner) {
                         Err(CallError::refused("Only the owner can edit this schedule."))
                     } else if external {
-                        match super::schedules::producer_for(
-                            dir.as_deref(),
-                            id,
-                            &deps.fleet.timezone,
-                            Path::new(&homedir()),
-                        ) {
+                        let timezone = deps.fleet.timezone.clone();
+                        let name = id.to_owned();
+                        let producer = tokio::task::spawn_blocking(move || {
+                            super::schedules::producer_for(
+                                dir.as_deref(),
+                                &name,
+                                &timezone,
+                                Path::new(&homedir()),
+                            )
+                        })
+                        .await
+                        .map_err(|e| CallError::other(e.to_string()))?;
+                        match producer {
                             Ok(producer) => producer.invoke(None).await,
                             Err(error) => Err(error),
                         }
@@ -588,6 +606,7 @@ pub(super) fn socket_methods(deps: MethodDeps<'_>) -> Methods {
         let core = Rc::clone(&core);
         let jobs = Rc::clone(&jobs);
         let starts = Rc::clone(&threads);
+        let context_turns = Arc::new(Mutex::new(TurnCache::default()));
         methods.insert(
             "context".into(),
             async_method(Access::Any, move |params, ctx| {
@@ -597,6 +616,7 @@ pub(super) fn socket_methods(deps: MethodDeps<'_>) -> Methods {
                 let core = Rc::clone(&core);
                 let jobs = Rc::clone(&jobs);
                 let starts = Rc::clone(&starts);
+                let context_turns = Arc::clone(&context_turns);
                 async move {
                     // A late scan may hide a session: refuse (retryable)
                     // rather than answer it with the reduced view.
@@ -620,17 +640,40 @@ pub(super) fn socket_methods(deps: MethodDeps<'_>) -> Methods {
                         _ => Vec::new(),
                     };
                     let states = context_pane_states(&listed, &pane_state).await?;
-                    let mut threads = Vec::new();
-                    for (thread, pane) in listed.into_iter().zip(states) {
-                        let mut thread = thread;
+                    let activity_items: Vec<(String, Value)> = listed
+                        .iter()
+                        .zip(&states)
+                        .map(|(thread, pane)| {
+                            let id = thread
+                                .as_object()
+                                .and_then(|map| map.get("id"))
+                                .and_then(Value::as_str)
+                                .unwrap_or_default()
+                                .to_string();
+                            (id, pane.clone())
+                        })
+                        .collect();
+                    let full_listing =
+                        ids.is_none() && context.get("project").is_none_or(Value::is_null);
+                    let activities = thread_activities(
+                        &storage,
+                        &core.homes,
+                        &activity_items,
+                        now_ms(),
+                        context_turns,
+                        full_listing,
+                    )
+                    .await?;
+                    let mut threads = Vec::with_capacity(listed.len());
+                    for ((mut thread, pane), activity) in
+                        listed.into_iter().zip(states).zip(activities)
+                    {
                         if let Value::Object(map) = &mut thread {
                             let id = map
                                 .get("id")
                                 .and_then(Value::as_str)
                                 .unwrap_or_default()
                                 .to_string();
-                            let activity =
-                                thread_activity(&storage, &core.homes, &id, &pane, now_ms()).await?;
                             map.insert("activity".into(), activity);
                             map.insert("jobs".into(), Value::Array(jobs.listed(&id)));
                             map.insert("pane".into(), pane);
@@ -897,12 +940,16 @@ pub(super) fn socket_methods(deps: MethodDeps<'_>) -> Methods {
                     {
                         let (id, rev, changes) =
                             super::schedules::producer::edit_args(params.as_ref())?;
-                        let producer = super::schedules::producer_for(
-                            dir.as_deref(),
-                            &id,
-                            &timezone,
-                            Path::new(&homedir()),
-                        )?;
+                        let producer = tokio::task::spawn_blocking(move || {
+                            super::schedules::producer_for(
+                                dir.as_deref(),
+                                &id,
+                                &timezone,
+                                Path::new(&homedir()),
+                            )
+                        })
+                        .await
+                        .map_err(|e| CallError::other(e.to_string()))??;
                         return producer.invoke(Some((rev, changes))).await;
                     }
                     files

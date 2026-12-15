@@ -91,6 +91,7 @@ impl Ladder {
     ) -> Result<(HashMap<String, (ThreadRecord, String)>, HashSet<String>), StorageError> {
         let mut idle = HashMap::new();
         let mut unread = HashSet::new();
+        let mut candidates = Vec::new();
         for session in self.storage().open_sessions()? {
             let (SessionKind::Pane, Some(_), Some(id)) =
                 (session.kind, &session.agent_name, &session.thread)
@@ -103,9 +104,27 @@ impl Ladder {
             if !self.waits_for_nothing(&thread, now)? {
                 continue;
             }
-            match (self.deps.pane_state)(&session.id).await {
+            candidates.push((thread, session.id));
+        }
+        let statuses = futures_util::future::join_all(
+            candidates
+                .iter()
+                .map(|(_, session_id)| (self.deps.pane_state)(session_id)),
+        )
+        .await;
+        for ((thread, session_id), status) in candidates.into_iter().zip(statuses) {
+            match status {
                 Ok(PaneStatus::Agent(AgentStatus::Idle | AgentStatus::Done)) => {
-                    idle.insert(thread.id.clone(), (thread, session.id));
+                    let Some(fresh) = self.storage().thread(&thread.id)? else {
+                        continue;
+                    };
+                    let still_open = self.storage().session(&session_id)?.is_some_and(|session| {
+                        session.ended_at.is_none()
+                            && session.thread.as_deref() == Some(fresh.id.as_str())
+                    });
+                    if still_open && self.waits_for_nothing(&fresh, now)? {
+                        idle.insert(fresh.id.clone(), (fresh, session_id));
+                    }
                 }
                 Ok(_) => {}
                 Err(CallError::Storage(error)) => return Err(error),
@@ -157,10 +176,27 @@ impl Ladder {
             .into_iter()
             .map(|row| (row.thread.clone(), row))
             .collect();
-        for thread in rows.keys().filter(|thread| !idle.contains_key(*thread)) {
-            if !unread.contains(thread) {
-                self.storage().ladder_end(thread, &at)?;
-            }
+        let ending: Vec<_> = rows
+            .iter()
+            .filter(|(id, row)| {
+                row.since.is_some() && !idle.contains_key(*id) && !unread.contains(*id)
+            })
+            .collect();
+        let starting: Vec<_> = idle
+            .keys()
+            .filter(|id| rows.get(*id).is_none_or(|row| row.since.is_none()))
+            .collect();
+        if !ending.is_empty() || !starting.is_empty() {
+            self.storage()
+                .snapshot(true, || -> Result<(), StorageError> {
+                    for (thread, _) in ending {
+                        self.storage().ladder_end(thread, &at)?;
+                    }
+                    for thread in starting {
+                        self.storage().ladder_begin(thread, &at)?;
+                    }
+                    Ok(())
+                })?;
         }
         let mut candidates: Vec<_> = idle.into_values().collect();
         candidates.sort_by(|a, b| a.0.id.cmp(&b.0.id));
@@ -169,17 +205,56 @@ impl Ladder {
                 return Ok(());
             }
             let Some(row) = rows.get(&thread.id).filter(|row| row.since.is_some()) else {
-                self.storage().ladder_begin(&thread.id, &at)?;
                 continue;
             };
             let since = row.since.as_deref().and_then(parse_ms).unwrap_or(now);
             let step_at = row.step_at.as_deref().and_then(parse_ms).unwrap_or(since);
-            if thread.kind == ThreadKind::Discussion {
-                if now - since >= IDLE_MS && (self.deps.has_report)(&thread) {
-                    self.raise_report(&thread, now)?;
+            let overdue = if thread.kind == ThreadKind::Discussion {
+                now - since >= IDLE_MS && (self.deps.has_report)(&thread)
+            } else {
+                now - since.max(step_at) >= IDLE_MS
+            };
+            if !overdue {
+                continue;
+            }
+            match (self.deps.pane_state)(&session).await {
+                Ok(PaneStatus::Agent(AgentStatus::Idle | AgentStatus::Done)) => {}
+                Ok(_) => {
+                    self.storage().ladder_end(&thread.id, &at)?;
+                    continue;
                 }
-            } else if now - since.max(step_at) >= IDLE_MS {
-                self.climb(&thread, &session, row, now).await?;
+                Err(CallError::Storage(error)) => return Err(error),
+                Err(_) => {
+                    let still_open = self.storage().session(&session)?.is_some_and(|open| {
+                        open.ended_at.is_none()
+                            && open.thread.as_deref() == Some(thread.id.as_str())
+                    });
+                    if !still_open {
+                        self.storage().ladder_end(&thread.id, &at)?;
+                    }
+                    continue;
+                }
+            }
+            if self.stopped.get() || self.storage().paused()? {
+                return Ok(());
+            }
+            let Some(fresh) = self.storage().thread(&thread.id)? else {
+                self.storage().ladder_end(&thread.id, &at)?;
+                continue;
+            };
+            let still_open = self.storage().session(&session)?.is_some_and(|open| {
+                open.ended_at.is_none() && open.thread.as_deref() == Some(fresh.id.as_str())
+            });
+            if !still_open || !self.waits_for_nothing(&fresh, now)? {
+                self.storage().ladder_end(&thread.id, &at)?;
+                continue;
+            }
+            if fresh.kind == ThreadKind::Discussion {
+                if (self.deps.has_report)(&fresh) {
+                    self.raise_report(&fresh, now)?;
+                }
+            } else {
+                self.climb(&fresh, &session, row, now).await?;
             }
         }
         Ok(())

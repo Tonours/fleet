@@ -29,9 +29,11 @@ const CURL: &str = r#"#!/bin/sh
 dir="$(dirname "$0")"
 while ! mkdir "$dir/lock" 2>/dev/null; do :; done
 n=$(( $(cat "$dir/n" 2>/dev/null || echo 0) + 1 ))
-echo $n > "$dir/n"
+# Readers poll n while the writer is running. Publish only complete requests.
+cat > "$dir/call.$n" || { rmdir "$dir/lock"; exit 1; }
+echo $n > "$dir/n.tmp"
+mv "$dir/n.tmp" "$dir/n"
 rmdir "$dir/lock"
-cat > "$dir/call.$n"
 method=$(sed -n 's/^url = ".*\/api\/\(.*\)"$/\1/p' "$dir/call.$n")
 queue="$dir/reply.$method"
 tab=$(printf '\t')
@@ -379,7 +381,11 @@ fn acting(
     });
     POSTED_REVIEW.with(|answer| *answer.borrow_mut() = Ok(None));
     POSTED_HANDLER.with(|handler| *handler.borrow_mut() = None);
-    actions.review_activity = Rc::new(|_, _| {
+    ACTIVITY_HANDLER.with(|handler| *handler.borrow_mut() = None);
+    actions.review_activity = Rc::new(|repo, number| {
+        if let Some(handler) = ACTIVITY_HANDLER.with(|h| h.borrow().clone()) {
+            return handler(repo, number);
+        }
         let answer = PR_ACTIVITY.with(|answer| answer.borrow().clone());
         Box::pin(async move { answer })
     });
@@ -406,6 +412,7 @@ thread_local! {
     static POSTED_HANDLER: RefCell<Option<fleet::daemon::slack::ReviewPostedFn>> = const { RefCell::new(None) };
     static POSTED_REVIEW: RefCell<Result<Option<String>, String>> = const { RefCell::new(Ok(None)) };
     static APPROVALS: RefCell<std::collections::VecDeque<Result<fleet::daemon::prs::Approval, String>>> = const { RefCell::new(std::collections::VecDeque::new()) };
+    static ACTIVITY_HANDLER: RefCell<Option<fleet::daemon::slack::ReviewActivityFn>> = const { RefCell::new(None) };
     static PR_ACTIVITY: RefCell<Result<fleet::daemon::prs::ReviewActivity, String>> = const { RefCell::new(Err(String::new())) };
     static REVIEW_HEAD: RefCell<String> = const { RefCell::new(String::new()) };
     static REVIEW_OWN: Cell<bool> = const { Cell::new(false) };
@@ -9233,6 +9240,104 @@ fn followup_never_opens_on_an_approved_review_or_an_own_pr() {
         REVIEW_OWN.with(|own| own.set(true));
         reviewed_with_findings(&rig).await;
         assert_eq!(followup_runs(&rig), None);
+        rig.slack.stop().await;
+    });
+}
+
+#[test]
+fn followup_reads_are_bounded_single_flight_and_do_not_block_slack_or_rewrite_idle_rows() {
+    run(async {
+        let rig = rig();
+        reviewed_with_findings(&rig).await;
+        let mut review = rig.storage.slack_review("th-2").unwrap().unwrap();
+        for n in 1..=5 {
+            review.root_ts = format!("r{n}");
+            rig.storage.open_review_followup(&review, T0, T0).unwrap();
+        }
+        let db = rusqlite::Connection::open(rig._db.path().join("fleet.sqlite")).unwrap();
+        db.execute_batch("CREATE TABLE saves(id INTEGER); CREATE TRIGGER followup_save AFTER UPDATE ON review_followups BEGIN INSERT INTO saves VALUES(NEW.id); END;").unwrap();
+        let calls = Rc::new(Cell::new(0));
+        let gate = Rc::new(tokio::sync::Notify::new());
+        ACTIVITY_HANDLER.with(|h| {
+            let calls = calls.clone();
+            let gate = gate.clone();
+            *h.borrow_mut() = Some(Rc::new(move |_, _| {
+                let gate = gate.clone();
+                calls.set(calls.get() + 1);
+                let wait = calls.get() <= 4;
+                Box::pin(async move {
+                    if wait {
+                        gate.notified().await;
+                    }
+                    Ok(pr_activity(FIRST_HEAD, None))
+                })
+            }));
+        });
+        rig.slack.sweep().await;
+        wait_for(|| calls.get() == 4).await;
+        rig.slack.sweep().await;
+        rig.slack.enqueue(fleet::daemon::slack::Request::React {
+            channel: "C9".into(),
+            ts: "88.1".into(),
+            name: "eyes",
+        });
+        wait_for(|| {
+            rig.sent("reactions.add")
+                .iter()
+                .any(|r| r["timestamp"] == "88.1")
+        })
+        .await;
+        assert!(rig.slack.busy());
+        assert_eq!(calls.get(), 4);
+        gate.notify_waiters();
+        rig.settled().await;
+        assert_eq!(calls.get(), 6);
+        assert_eq!(
+            db.query_row("SELECT count(*) FROM saves", [], |r| r.get::<_, i64>(0))
+                .unwrap(),
+            0
+        );
+        rig.slack.stop().await;
+    });
+}
+
+#[test]
+fn a_slow_review_approval_does_not_hold_the_slack_writer() {
+    run(async {
+        let rig = rig();
+        ask_in_thread(&rig, "5.1", "review https://github.com/o/r/pull/7").await;
+        finish_review_report(&rig, &review_report("approved"), true);
+        let gate = Rc::new(tokio::sync::Notify::new());
+        let started = Rc::new(Cell::new(false));
+        APPROVAL_HANDLER.with(|h| {
+            let gate = gate.clone();
+            let started = started.clone();
+            *h.borrow_mut() = Some(Rc::new(move |_| {
+                started.set(true);
+                let gate = gate.clone();
+                Box::pin(async move {
+                    gate.notified().await;
+                    Ok(fleet::daemon::prs::Approval::Pending)
+                })
+            }));
+        });
+        rig.slack.sweep().await;
+        wait_for(|| started.get()).await;
+        rig.slack.enqueue(fleet::daemon::slack::Request::React {
+            channel: "C9".into(),
+            ts: "88.1".into(),
+            name: "eyes",
+        });
+        wait_for(|| {
+            rig.sent("reactions.add")
+                .iter()
+                .any(|r| r["timestamp"] == "88.1")
+        })
+        .await;
+        assert!(rig.slack.busy());
+        gate.notify_one();
+        rig.settled().await;
+        assert!(review_results(&rig).is_empty());
         rig.slack.stop().await;
     });
 }

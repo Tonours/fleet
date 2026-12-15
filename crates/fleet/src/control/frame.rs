@@ -1,7 +1,7 @@
 //! The lines a cockpit view is made of, drawn in a rounded frame on the live
 //! screen or as flat rules for `--once`.
 
-use crate::board::style::{Part, Tone, plain, shown, tone, width as text_width};
+use crate::board::style::{Part, Tone, parts_width, plain, shown, tone, width as text_width};
 
 /// One line of a view before it is drawn.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -36,7 +36,7 @@ fn rule(start: Part, label: Vec<Part>, end: Part, width: usize) -> Vec<Part> {
         line.extend(shown(&label, room.saturating_sub(3) as i64));
         line.push(Part::Plain(" ".to_string()));
     }
-    let used = text_width(&plain(&line));
+    let used = parts_width(&line);
     let fill = (width.saturating_sub(text_width(end.text()))).saturating_sub(used);
     line.push(tone(Tone::Dim, "─".repeat(fill)));
     if !end.text().is_empty() {
@@ -93,7 +93,7 @@ fn side(parts: Vec<Part>, inner: usize, lit: Option<Tone>) -> Vec<Part> {
     if parts.is_empty() {
         body.clear();
     }
-    let used = text_width(&plain(&body));
+    let used = parts_width(&body);
     body.push(Part::Plain(" ".repeat(inner.saturating_sub(used))));
     let mut row = vec![tone(Tone::Dim, "│")];
     match lit {

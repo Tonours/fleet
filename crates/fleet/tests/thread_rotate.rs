@@ -306,6 +306,7 @@ fn answer(t: &T, id: &str, key: Option<&str>, text: Option<&str>) {
 fn tripped(t: &T) {
     let wakes: Vec<NewWake> = (1..=3)
         .map(|n| NewWake {
+            head: None,
             key: format!("t1:rotated:s1:{n}"),
             rule: WakeRuleName::Rotated,
             event: "rotated".into(),
@@ -972,6 +973,7 @@ fn drops_the_asked_note_when_the_thread_gets_a_wake_or_another_session() {
             .record_wakes(
                 "t1",
                 &[NewWake {
+                    head: None,
                     key: "k".into(),
                     rule: WakeRuleName::ChecksFailed,
                     event: "lint".into(),

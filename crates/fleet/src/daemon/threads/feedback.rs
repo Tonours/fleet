@@ -1,5 +1,11 @@
 use super::*;
 
+enum BreakerEvent {
+    Clear(String),
+    Hold(String),
+    Trip(String),
+}
+
 impl Threads {
     pub(super) fn forget(&self, id: &str) -> CallResult<()> {
         self.idle.borrow_mut().remove(id);
@@ -447,48 +453,52 @@ impl Threads {
                 },
             ))
         });
-        match observed {
-            Some((key, head, checks, successes)) => self
-                .storage
-                .observe_ci_results(&thread.id, &key, head, checks, &read_at, &successes)?,
-            None if found.as_ref().is_some_and(|pr| pr.state != PrState::Open) => self
-                .storage
-                .observe_ci(&thread.id, "", "", CiChecks::Unknown, &read_at)?,
-            None => self.storage.mark_ci_unobserved(&thread.id, &read_at)?,
-        }
-        let pr = found.as_ref().map(|found| ThreadPr {
-            number: found.number,
-            url: found.url.clone(),
-            state: found.state,
-            waiting: if found.is_draft.is_none()
-                && thread.pr.as_ref().map(|pr| pr.number) == Some(found.number)
-                && thread
-                    .pr
-                    .as_ref()
-                    .is_some_and(|pr| pr.waiting.as_deref() == Some("draft"))
-                && waiting_of(found).as_deref() == Some("awaiting review")
-            {
-                Some("draft".to_string())
-            } else {
-                waiting_of(found)
-            },
-        });
-        if thread.pr != pr {
-            self.storage.set_thread_pr(&thread.id, pr.as_ref())?;
-        }
-        let same_pr = thread.pr.as_ref().map(|pr| pr.number) == found.as_ref().map(|f| f.number);
-        self.storage.set_thread_ready(
-            &thread.id,
-            ready_head(
-                found.as_ref(),
-                if same_pr {
-                    current.pr_ready.as_deref()
+        let pr = self.storage.snapshot(true, || -> CallResult<_> {
+            match observed {
+                Some((key, head, checks, successes)) => self
+                    .storage
+                    .observe_ci_results(&thread.id, &key, head, checks, &read_at, &successes)?,
+                None if found.as_ref().is_some_and(|pr| pr.state != PrState::Open) => self
+                    .storage
+                    .observe_ci(&thread.id, "", "", CiChecks::Unknown, &read_at)?,
+                None => self.storage.mark_ci_unobserved(&thread.id, &read_at)?,
+            }
+            let pr = found.as_ref().map(|found| ThreadPr {
+                number: found.number,
+                url: found.url.clone(),
+                state: found.state,
+                waiting: if found.is_draft.is_none()
+                    && thread.pr.as_ref().map(|pr| pr.number) == Some(found.number)
+                    && thread
+                        .pr
+                        .as_ref()
+                        .is_some_and(|pr| pr.waiting.as_deref() == Some("draft"))
+                    && waiting_of(found).as_deref() == Some("awaiting review")
+                {
+                    Some("draft".to_string())
                 } else {
-                    None
+                    waiting_of(found)
                 },
-            )
-            .as_deref(),
-        )?;
+            });
+            if thread.pr != pr {
+                self.storage.set_thread_pr(&thread.id, pr.as_ref())?;
+            }
+            let same_pr =
+                thread.pr.as_ref().map(|pr| pr.number) == found.as_ref().map(|f| f.number);
+            self.storage.set_thread_ready(
+                &thread.id,
+                ready_head(
+                    found.as_ref(),
+                    if same_pr {
+                        current.pr_ready.as_deref()
+                    } else {
+                        None
+                    },
+                )
+                .as_deref(),
+            )?;
+            Ok(pr)
+        })?;
         if let Some(pr) = &pr
             && (thread.pr.as_ref().map(|old| old.number) != Some(pr.number)
                 || thread.pr.as_ref().map(|old| old.state) != Some(pr.state))
@@ -520,40 +530,49 @@ impl Threads {
             return self.fall_asleep(thread, branch, &found).await;
         }
         let head = format!(":{}", found.head_ref_oid);
-        for stale in self.storage.pending_wakes(&thread.id)? {
-            if matches!(
-                stale.rule,
-                WakeRuleName::ChecksFailed | WakeRuleName::ChecksPassed
-            ) && !stale.key.ends_with(&head)
-            {
-                self.storage.drop_wake(&stale.key)?;
+        self.storage.snapshot(true, || -> CallResult<()> {
+            for stale in self.storage.pending_wakes(&thread.id)? {
+                if matches!(
+                    stale.rule,
+                    WakeRuleName::ChecksFailed | WakeRuleName::ChecksPassed
+                ) && !stale.key.ends_with(&head)
+                {
+                    self.storage.drop_wake(&stale.key)?;
+                }
             }
-        }
+            Ok(())
+        })?;
         if let Some(project) = self.projects.get(&current.project) {
             let mut trusted_reviews = HashSet::new();
             if !review_wake_candidates(&found, current.slept_at.as_deref(), &project).is_empty() {
                 trusted_reviews = self.review_trust(gh, &cwd, &found, &thread.id).await;
             }
-            for next in pr_wakes(
-                &current.id,
-                current.slept_at.as_deref(),
-                &found,
-                &project,
-                &trusted_reviews,
-            ) {
-                if next.rule == WakeRuleName::ReviewCommented && self.delegated_url(&found.url)? {
-                    continue;
-                }
-                let head = &found.head_ref_oid;
-                if self.admit(&current, &next, Some(head))? {
-                    let recorded = self
-                        .storage
-                        .record_wakes(&thread.id, std::slice::from_ref(&next))?;
-                    if next.rule == WakeRuleName::ReviewCommented && !recorded.is_empty() {
-                        self.storage.stamp_wake_head(&next.key, head)?;
+            let mut events = Vec::new();
+            self.storage.snapshot(true, || -> CallResult<()> {
+                for mut next in pr_wakes(
+                    &current.id,
+                    current.slept_at.as_deref(),
+                    &found,
+                    &project,
+                    &trusted_reviews,
+                ) {
+                    if next.rule == WakeRuleName::ReviewCommented
+                        && self.delegated_url(&found.url)?
+                    {
+                        continue;
+                    }
+                    let head = &found.head_ref_oid;
+                    if self.admit(&current, &next, Some(head), &mut events)? {
+                        if next.rule == WakeRuleName::ReviewCommented {
+                            next.head = Some(head.clone());
+                        }
+                        self.storage
+                            .record_wakes(&thread.id, std::slice::from_ref(&next))?;
                     }
                 }
-            }
+                Ok(())
+            })?;
+            self.publish_breaker(&current, events);
         }
         self.wake(&thread.id).await
     }
@@ -631,7 +650,8 @@ impl Threads {
                 continue;
             };
             let who = clean(item["who"].as_str().unwrap_or("ghost"));
-            let wake = NewWake {
+            let mut wake = NewWake {
+                head: None,
                 key: format!("{id}:review-commented:{source}"),
                 rule: WakeRuleName::ReviewCommented,
                 event: match event.text("note") {
@@ -644,11 +664,12 @@ impl Threads {
             };
             let head = event.text("head");
             let head = Some(head).filter(|head| !head.is_empty());
-            if self.admit(&thread, &wake, head)? {
-                let recorded = self.storage.record_wakes(id, std::slice::from_ref(&wake))?;
-                if let Some(head) = head.filter(|_| !recorded.is_empty()) {
-                    self.storage.stamp_wake_head(&wake.key, head)?;
-                }
+            let mut events = Vec::new();
+            let admitted = self.admit(&thread, &wake, head, &mut events)?;
+            self.publish_breaker(&thread, events);
+            if admitted {
+                wake.head = head.map(str::to_owned);
+                self.storage.record_wakes(id, std::slice::from_ref(&wake))?;
             } else {
                 complete = false;
             }
@@ -656,23 +677,40 @@ impl Threads {
         Ok(complete)
     }
 
-    fn hold_wake(&self, thread: &ThreadRecord, label: &str) -> CallResult<bool> {
-        let fresh = self
-            .breaker_logs
-            .borrow_mut()
-            .entry(thread.id.clone())
-            .or_default()
-            .insert(label.to_string());
-        if fresh {
-            self.log(&format!(
-                "thread {}: wake held by the breaker: {label}",
-                thread.id
-            ));
+    fn publish_breaker(&self, thread: &ThreadRecord, events: Vec<BreakerEvent>) {
+        for event in events {
+            match event {
+                BreakerEvent::Clear(label) => {
+                    if let Some(logged) = self.breaker_logs.borrow_mut().get_mut(&thread.id) {
+                        logged.remove(&label);
+                    }
+                }
+                BreakerEvent::Hold(label) => {
+                    let fresh = self
+                        .breaker_logs
+                        .borrow_mut()
+                        .entry(thread.id.clone())
+                        .or_default()
+                        .insert(label.clone());
+                    if fresh {
+                        self.log(&format!(
+                            "thread {}: wake held by the breaker: {label}",
+                            thread.id
+                        ));
+                    }
+                }
+                BreakerEvent::Trip(line) => self.log(&line),
+            }
         }
-        Ok(false)
     }
 
-    fn admit(&self, thread: &ThreadRecord, wake: &NewWake, head: Option<&str>) -> CallResult<bool> {
+    fn admit(
+        &self,
+        thread: &ThreadRecord,
+        wake: &NewWake,
+        head: Option<&str>,
+        events: &mut Vec<BreakerEvent>,
+    ) -> CallResult<bool> {
         let Some(cause) = &wake.cause else {
             return Ok(true);
         };
@@ -695,7 +733,8 @@ impl Threads {
             .as_ref()
             .is_some_and(|last| last.status == crate::storage::db::QuestionStatus::Open)
         {
-            return self.hold_wake(thread, &label);
+            events.push(BreakerEvent::Hold(label));
+            return Ok(false);
         }
         let passed = if wake.rule == WakeRuleName::ChecksFailed {
             thread.checks_passed_at.clone()
@@ -705,7 +744,8 @@ impl Threads {
         let answer = last.as_ref().and_then(|last| last.answer.as_ref());
         let answered = answer.map(|answer| answer.at.clone());
         if answer.is_some_and(|answer| answer.key.as_deref() != Some("continue")) {
-            return self.hold_wake(thread, &label);
+            events.push(BreakerEvent::Hold(label));
+            return Ok(false);
         }
         let since = match (&passed, &answered) {
             (Some(passed), None) => Some(passed.clone()),
@@ -735,9 +775,7 @@ impl Threads {
                     && newest.head.as_deref() == head
             });
         let Some(newest) = recent.first().filter(|_| tripped || relaunched) else {
-            if let Some(logged) = self.breaker_logs.borrow_mut().get_mut(&thread.id) {
-                logged.remove(&label);
-            }
+            events.push(BreakerEvent::Clear(label));
             return Ok(true);
         };
         let pr = thread
@@ -782,11 +820,12 @@ impl Threads {
             ],
             created_at: iso_string(now_ms()),
         })?;
-        self.log(&format!(
+        events.push(BreakerEvent::Trip(format!(
             "breaker thread {} tripped {reason} on {label}: question {}",
             thread.id, question.id
-        ));
-        self.hold_wake(thread, &label)
+        )));
+        events.push(BreakerEvent::Hold(label));
+        Ok(false)
     }
 
     // A worker counts as idle once its pane has been restful for `sleep_after_ms`;

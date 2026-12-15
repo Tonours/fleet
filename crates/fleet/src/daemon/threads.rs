@@ -42,7 +42,7 @@ use super::panes::{
     RUNTIME_DOWN, start_timeout_ms,
 };
 use super::shows::with_settings;
-use super::socket::{CallError, CallResult};
+use super::socket::{CallError, CallResult, LocalFuture};
 use super::tasks::{Done, spawn_eager};
 use super::thread_context;
 use crate::board::render::clean;
@@ -1788,6 +1788,7 @@ pub fn pr_wakes(
             .collect();
         unique.sort_by_key(|name| name.encode_utf16().collect::<Vec<u16>>());
         wakes.push(NewWake {
+            head: None,
             key: format!("{thread_id}:checks-failed:{}", pr.head_ref_oid),
             rule: WakeRuleName::ChecksFailed,
             event: format!(
@@ -1810,6 +1811,7 @@ pub fn pr_wakes(
         && waiting_of(pr).as_deref() == Some("draft")
     {
         wakes.push(NewWake {
+            head: None,
             key: format!("{thread_id}:checks-passed:{}", pr.head_ref_oid),
             rule: WakeRuleName::ChecksPassed,
             event: format!(
@@ -1836,6 +1838,7 @@ pub fn pr_wakes(
         };
         let login = clean(review.author.as_deref().unwrap_or("ghost"));
         wakes.push(NewWake {
+            head: None,
             key: format!("{thread_id}:review-commented:{}", review.id),
             rule: WakeRuleName::ReviewCommented,
             event: format!(
@@ -2151,9 +2154,190 @@ struct Lessons {
 
 type Seen = RefCell<HashMap<String, String>>;
 
+const SWEEP_STATE_MAX_AGE: Duration = Duration::from_secs(1);
+
+struct SweepCache {
+    active: Cell<bool>,
+    generation: Cell<u64>,
+    entries: RefCell<HashMap<String, (tokio::time::Instant, PaneStatus)>>,
+}
+
+impl SweepCache {
+    fn clear(&self) {
+        self.entries.borrow_mut().clear();
+        self.generation.set(self.generation.get().wrapping_add(1));
+    }
+
+    fn invalidate(&self, id: &str) {
+        self.generation.set(self.generation.get().wrapping_add(1));
+        self.entries.borrow_mut().remove(id);
+    }
+}
+
+struct SweepPanes {
+    inner: Rc<dyn ExchangePanes>,
+    cache: Rc<SweepCache>,
+}
+
+struct SweepStateGuard(Rc<SweepCache>);
+
+impl Drop for SweepStateGuard {
+    fn drop(&mut self) {
+        self.0.active.set(false);
+        self.0.clear();
+    }
+}
+
+impl SweepPanes {
+    fn new(inner: Rc<dyn ExchangePanes>) -> Rc<Self> {
+        Rc::new(Self {
+            inner,
+            cache: Rc::new(SweepCache {
+                active: Cell::new(false),
+                generation: Cell::new(0),
+                entries: RefCell::new(HashMap::new()),
+            }),
+        })
+    }
+
+    fn begin_sweep(&self) -> SweepStateGuard {
+        self.cache.clear();
+        self.cache.active.set(true);
+        SweepStateGuard(Rc::clone(&self.cache))
+    }
+
+    fn clear_sweep(&self) {
+        self.cache.clear();
+    }
+
+    fn sweep_state(&self, id: String) -> LocalFuture<'static, CallResult<PaneStatus>> {
+        if self.cache.active.get()
+            && let Some((at, status)) = self.cache.entries.borrow().get(&id).copied()
+            && at.elapsed() <= SWEEP_STATE_MAX_AGE
+        {
+            return Box::pin(async move { Ok(status) });
+        }
+        let cache = Rc::clone(&self.cache);
+        let generation = self.cache.generation.get();
+        let read = self.inner.state(id.clone());
+        Box::pin(async move {
+            let status = read.await?;
+            if cache.active.get()
+                && cache.generation.get() == generation
+                && matches!(
+                    status,
+                    PaneStatus::Agent(AgentStatus::Working | AgentStatus::Blocked)
+                )
+            {
+                cache
+                    .entries
+                    .borrow_mut()
+                    .insert(id, (tokio::time::Instant::now(), status));
+            }
+            Ok(status)
+        })
+    }
+}
+
+impl ExchangePanes for SweepPanes {
+    fn start(&self, request: PaneRequest) -> LocalFuture<'static, CallResult<PaneStartResult>> {
+        self.cache.clear();
+        let cache = Rc::clone(&self.cache);
+        let fut = self.inner.start(request);
+        Box::pin(async move {
+            let result = fut.await;
+            cache.clear();
+            result
+        })
+    }
+
+    fn start_prepared(
+        &self,
+        request: PaneRequest,
+        before_launch: Option<super::panes::BeforePaneLaunch>,
+    ) -> LocalFuture<'static, CallResult<PaneStartResult>> {
+        self.cache.clear();
+        let cache = Rc::clone(&self.cache);
+        let fut = self.inner.start_prepared(request, before_launch);
+        Box::pin(async move {
+            let result = fut.await;
+            cache.clear();
+            result
+        })
+    }
+
+    fn prompt(
+        &self,
+        id: String,
+        text: String,
+        timeout_ms: i64,
+        wait: Option<bool>,
+    ) -> LocalFuture<'static, CallResult<PanePromptResult>> {
+        self.cache.invalidate(&id);
+        let cache = Rc::clone(&self.cache);
+        let key = id.clone();
+        let fut = self.inner.prompt(id, text, timeout_ms, wait);
+        Box::pin(async move {
+            let result = fut.await;
+            cache.invalidate(&key);
+            result
+        })
+    }
+
+    fn read(
+        &self,
+        id: String,
+        source: &'static str,
+        lines: i64,
+        ansi: bool,
+    ) -> LocalFuture<'static, CallResult<String>> {
+        self.inner.read(id, source, lines, ansi)
+    }
+
+    fn state(&self, id: String) -> LocalFuture<'static, CallResult<PaneStatus>> {
+        self.inner.state(id)
+    }
+
+    fn end(&self, id: String) -> LocalFuture<'static, CallResult<&'static str>> {
+        self.cache.invalidate(&id);
+        let cache = Rc::clone(&self.cache);
+        let key = id.clone();
+        let fut = self.inner.end(id);
+        Box::pin(async move {
+            let result = fut.await;
+            cache.invalidate(&key);
+            result
+        })
+    }
+
+    fn has_survivors(&self, id: &str) -> bool {
+        self.inner.has_survivors(id)
+    }
+
+    fn end_for_cleanup(&self, id: String) -> LocalFuture<'static, CallResult<bool>> {
+        self.cache.invalidate(&id);
+        let cache = Rc::clone(&self.cache);
+        let key = id.clone();
+        let fut = self.inner.end_for_cleanup(id);
+        Box::pin(async move {
+            let result = fut.await;
+            cache.invalidate(&key);
+            result
+        })
+    }
+
+    fn owns_runtime(&self, runtime: Option<&str>) -> bool {
+        self.inner.owns_runtime(runtime)
+    }
+
+    fn runtime_verification_pending(&self, session_id: &str) -> bool {
+        self.inner.runtime_verification_pending(session_id)
+    }
+}
+
 pub struct Threads {
     storage: Rc<Storage>,
-    panes: Rc<dyn ExchangePanes>,
+    panes: Rc<SweepPanes>,
     log: Rc<dyn Fn(&str)>,
     on_fatal: Rc<dyn Fn(&StorageError)>,
     stopping: Rc<dyn Fn() -> bool>,
@@ -2364,7 +2548,7 @@ pub fn create_threads(deps: ThreadDeps) -> Rc<Threads> {
     let projects = deps.fleet.projects;
     Rc::new(Threads {
         storage: deps.storage,
-        panes: deps.panes,
+        panes: SweepPanes::new(deps.panes),
         log: deps.log,
         on_fatal: deps.on_fatal,
         stopping: deps.stopping,

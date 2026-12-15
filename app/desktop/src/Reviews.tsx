@@ -1,3 +1,4 @@
+import { usePoll } from './pollClock';
 import { PullTitle } from './Titles';
 import {
   ArrowUpRight,
@@ -8,7 +9,7 @@ import {
   GitPullRequest,
   Search,
 } from 'lucide-react';
-import { Fragment, useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
+import { Fragment, useMemo, useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { Disclosure } from '#components/disclosure';
 import { StatusLabel } from '#components/status-label';
@@ -312,6 +313,7 @@ export function Reviews({
   const pending = useRef(false);
   const live = useRef(true);
   const rotation = useRef(0);
+  const poll = usePoll(active && pages.length > 0);
   const boundary = d.history.next;
   const key = JSON.stringify(boundary);
   const previous = useRef(key);
@@ -319,17 +321,17 @@ export function Reviews({
   const archive = previous.current === key ? pages : [];
   const next = (archive.at(-1) ?? d.history).next;
   const requests = board.prs?.requests;
-  const items = grouped(
+  const items = useMemo(() => grouped(
     board,
     archive.flatMap((page) => page.items),
-  ).map(assess);
+  ).map(assess), [board, archive]);
   useLayoutEffect(() => {
     loaded.current = items.map(({ group }) => ({
       repo: group.repo,
       number: group.number,
       title: group.requested?.title,
     }));
-  });
+  }, [items, loaded]);
   const words = plain(query).split(/\s+/).filter(Boolean);
   const filtered = items.filter((item) => {
     if (onlyCheck && !item.causes.length) return false;
@@ -397,7 +399,7 @@ export function Reviews({
       // Bound background traffic to one visible archive page per snapshot.
       void load(rotation.current++ % pages.length);
     }
-  }, [d.history, active]);
+  }, [d.history, active, poll]);
   // Desktop 3-pane workspace matching Fleet-Desktop.html (`proto-4-reviews.png`).
   if (desktop && d.dialogue && items.length > 0) {
     const ordered = sections.flatMap(([, list]) => list);

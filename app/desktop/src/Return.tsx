@@ -1,3 +1,4 @@
+import { usePoll } from './pollClock';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Disclosure } from '#components/disclosure';
 import { StatusLabel } from '#components/status-label';
@@ -18,6 +19,7 @@ const wireSpace = (space: Space): WireSpace => (space === 'chief' ? 'feed' : spa
  *   chat never silently dismisses an unread recap).
  */
 export function useReturn(scope: Scope, space: Space) {
+  const poll = usePoll(space === 'chief');
   const [visit, setVisit] = useState(0);
   const [retries, again] = useState(0);
   const [returning, setReturning] = useState<Desktop>();
@@ -147,7 +149,7 @@ export function useReturn(scope: Scope, space: Space) {
                   <p className="m-0 text-xs font-medium text-muted-foreground">Reprises précédentes</p>
                   {archive.map((item, i) => (
                     <p key={i} className="m-0 text-xs/5">
-                      <time>{dateLabel(item.at, scope.board.at)}</time> · {item.text}
+                      <time>{dateLabel(item.at, poll.at)}</time> · {item.text}
                     </p>
                   ))}
                 </div>

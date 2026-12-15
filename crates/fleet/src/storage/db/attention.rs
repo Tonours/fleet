@@ -18,9 +18,8 @@ impl Storage {
     pub fn desktop_quiet(&self) -> Result<bool, StorageError> {
         self.with("read desktop policy", |c| {
             Ok(
-                c.query_row("SELECT quiet FROM desktop_policy WHERE id=1", [], |r| {
-                    r.get(0)
-                })?,
+                c.prepare_cached("SELECT quiet FROM desktop_policy WHERE id=1")?
+                    .query_row([], |r| r.get(0))?,
             )
         })
     }

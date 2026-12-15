@@ -198,6 +198,10 @@ impl ModeConfigs {
         self.loaded.borrow_mut().insert(key, config.clone());
         config
     }
+
+    pub fn has_failures(&self) -> bool {
+        self.loaded.borrow().values().any(Option::is_none)
+    }
 }
 
 /// What a session launches with under one config: the profile and the home

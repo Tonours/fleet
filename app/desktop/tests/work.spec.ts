@@ -236,3 +236,46 @@ test('G7 · a pull request for you is neutral, an incident is not', { tag: '@flo
     icon: false,
   });
 });
+
+for (const dialog of [false, true]) {
+  test(`a clock-only poll anchors later PR groups as an earlier row expires (dialog: ${dialog})`, { tag: '@flow' }, async ({ page }) => {
+    await page.clock.install();
+    const now = Date.parse('2026-03-10T12:00:00Z');
+    let elapsed = 0;
+    await open(page, (board) => {
+      board.desktop.proofs = dialog;
+      board.desktop.personalDetail = false;
+      board.at = new Date(now + elapsed).toISOString();
+      const group = board.prs!.groups![0];
+      const rows = Array.from({ length: 16 }, (_, number) => ({
+        ...group.items[0], number, updatedAt: new Date(now).toISOString(),
+      }));
+      rows[0].updatedAt = new Date(now - 3600000).toISOString();
+      board.prs!.groups = [
+        { ...group, key: 'waiting', items: rows.slice(0, 6) },
+        { ...group, key: 'progress', items: rows.slice(6) },
+      ];
+    }, true, true, { now });
+    await page.keyboard.press('p');
+    await page.keyboard.press('h');
+    const list = own(page);
+    await expect(list.locator('summary')).toHaveCount(16);
+    const later = page.locator('[aria-label="Mes PR"] section[data-anchor]').last();
+    if (dialog) {
+      await later.locator('summary').first().click();
+      await later.getByRole('button', { name: 'Voir le résultat' }).click();
+      await expect(page.getByRole('dialog')).toBeVisible();
+    }
+    await later.evaluate(el => el.scrollIntoView());
+    const top = () => later.evaluate(el => el.getBoundingClientRect().top);
+    const before = await top();
+    elapsed = 5000;
+    await page.clock.fastForward(elapsed);
+    await expect(page.locator('[aria-label="Mes PR"] summary')).toHaveCount(15, { timeout: 1500 });
+    if (dialog) {
+      await page.keyboard.press('Escape');
+      await expect(page.getByRole('dialog')).toHaveCount(0);
+    }
+    expect(await top()).toBeCloseTo(before, 0);
+  });
+}

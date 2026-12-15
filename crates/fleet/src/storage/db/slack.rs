@@ -291,7 +291,8 @@ impl Storage {
         self.with("record delivered digest", |c| {
             transaction(c, true, || {
                 for (kind, item, generation, _, _) in lines {
-                    c.execute(
+                    execute(
+                        c,
                         "UPDATE slack_digest SET posted_at=?
                      WHERE kind=? AND item=? AND generation=? AND posted_at IS NULL",
                         params![at, kind, item, generation],

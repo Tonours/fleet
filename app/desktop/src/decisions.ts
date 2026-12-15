@@ -1,3 +1,4 @@
+import { keySelection } from './localKeys';
 import type { Scope } from './desktop';
 import { cachePrefix } from './dialogue';
 
@@ -76,11 +77,11 @@ export interface Draft {
 
 export const prefix = (scope: Scope) => cachePrefix(scope) + 'decision:';
 export const slot = (scope: Scope, id: string) => prefix(scope) + id;
-export function pendingId(scope: Scope) {
-  const start = prefix(scope);
-  const key = Object.keys(localStorage).find((key) => key.startsWith(start) && key.endsWith(':pending'));
+const pendingKey = keySelection((names, start) => {
+  const key = names.find((key) => key.startsWith(start) && key.endsWith(':pending'));
   return key?.slice(start.length, -':pending'.length);
-}
+});
+export const pendingId = (scope: Scope) => pendingKey(prefix(scope));
 
 export function ready(q: Prompt, a: Answer) {
   const n = a.keys.length;

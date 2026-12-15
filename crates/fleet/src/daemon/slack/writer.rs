@@ -993,20 +993,32 @@ impl Slack {
         thread: Option<&str>,
         generation: &str,
     ) -> Result<(), StorageError> {
+        self.post_outcome(kind, item, thread, generation)
+            .await
+            .map(|_| ())
+    }
+
+    pub(super) async fn post_outcome(
+        &self,
+        kind: SlackKind,
+        item: &str,
+        thread: Option<&str>,
+        generation: &str,
+    ) -> Result<PostOutcome, StorageError> {
         let label = format!("post {kind} {item}");
         if self
             .storage
             .slack_post_of(kind, item, generation)?
             .is_some()
         {
-            return Ok(());
+            return Ok(PostOutcome::Continue);
         }
         if let Some(sending) = self.storage.slack_sending(kind, item, generation)? {
             match self
                 .reconcile(kind, item, thread, generation, &sending)
                 .await?
             {
-                Reconciled::Adopted | Reconciled::Unknown => return Ok(()),
+                Reconciled::Adopted | Reconciled::Unknown => return Ok(PostOutcome::Continue),
                 Reconciled::Absent => {
                     self.storage.end_slack_sending(kind, item, generation)?;
                     self.drop_check(kind, item, generation);
@@ -1015,10 +1027,10 @@ impl Slack {
         }
         if kind == SlackKind::Review {
             if !generation.is_empty() && generation != super::reviews::DIAGNOSTIC {
-                return Ok(());
+                return Ok(PostOutcome::Continue);
             }
             if generation.is_empty() && !self.prepare_review_post(item).await? {
-                return Ok(());
+                return Ok(PostOutcome::Deferred);
             }
         }
         let channel = if kind == SlackKind::Review {
@@ -1040,7 +1052,7 @@ impl Slack {
             self.target().await?
         };
         let Some(channel) = channel else {
-            return Ok(());
+            return Ok(PostOutcome::Continue);
         };
         let build = || {
             let built = self.build_post(kind, item, thread, generation, &channel)?;
@@ -1087,7 +1099,7 @@ impl Slack {
                     (response["channel"].as_str(), response["ts"].as_str())
                 else {
                     (self.log)(&format!("slack: {label} dropped: no ts"));
-                    return Ok(());
+                    return Ok(PostOutcome::Continue);
                 };
                 self.storage.insert_slack_post(&NewSlackPost {
                     channel: channel.to_string(),
@@ -1098,7 +1110,7 @@ impl Slack {
                     generation: generation.to_string(),
                     posted_at: sent_at.clone(),
                 })?;
-                if kind == SlackKind::Progress {
+                if kind == SlackKind::Progress && !built.closed {
                     self.rendered
                         .borrow_mut()
                         .insert((channel.to_string(), ts.to_string()), hash);
@@ -1138,7 +1150,7 @@ impl Slack {
                 }
             }
         }
-        Ok(())
+        Ok(PostOutcome::Continue)
     }
 
     /// Checks the unresolved attempt of the notice `item` against Slack. `Some` when the
@@ -1269,7 +1281,11 @@ impl Slack {
                     self.storage.slack_set_unsure(channel, ts, &sent_at)?;
                 }
                 let post = self.storage.slack_post(channel, ts)?;
-                if post
+                if built.closed {
+                    self.rendered
+                        .borrow_mut()
+                        .remove(&(channel.into(), ts.into()));
+                } else if post
                     .as_ref()
                     .is_some_and(|post| post.kind == SlackKind::Progress)
                 {
@@ -1282,6 +1298,9 @@ impl Slack {
                 }
             }
             Delivery::Failed(SlackError::Gone(_)) => {
+                self.rendered
+                    .borrow_mut()
+                    .remove(&(channel.into(), ts.into()));
                 if let Some(post) = self.storage.slack_post(channel, ts)? {
                     let at = iso_string((self.now)());
                     self.storage
@@ -1629,7 +1648,7 @@ impl Slack {
             Request::Digest => self.digest().await,
             Request::Home => self.home().await,
             Request::Watch => self.watch().await,
-            Request::FollowReviews => self.follow_reviews().await,
+            Request::FollowReviews => unreachable!("review queue only"),
             Request::TechPr => self.sync_tech_pr().await,
             Request::FixedNotice {
                 repo,
@@ -1644,9 +1663,14 @@ impl Slack {
         }
     }
 
+    fn pop_next_request(&self, consecutive_interactive: &mut usize) -> Option<Request> {
+        pop_prioritized(&mut self.queue.borrow_mut(), consecutive_interactive)
+    }
+
     pub(super) async fn run_writer(&self) {
+        let mut consecutive_interactive = 0usize;
         loop {
-            let next = self.queue.borrow_mut().pop_front();
+            let next = self.pop_next_request(&mut consecutive_interactive);
             let Some(request) = next else {
                 if self.stopped.get() {
                     return;
@@ -1658,7 +1682,10 @@ impl Slack {
             if let Err(error) = self.handle(&request).await {
                 self.fatal(&error);
             }
-            if let Some(key) = request.key() {
+            if matches!(request, Request::Review { .. }) {
+                self.prepared.borrow_mut().take();
+                self.review_done.notify_one();
+            } else if let Some(key) = request.key() {
                 self.pending.borrow_mut().remove(&key);
             }
             self.in_flight.set(false);
@@ -1676,4 +1703,107 @@ pub(super) fn ambiguous(error: &SlackError) -> bool {
 
 fn missing_root(error: &SlackError) -> bool {
     matches!(error, SlackError::Other(code) | SlackError::Gone(code) if code == "thread_not_found" || code == "message_not_found")
+}
+
+fn is_background_request(request: &Request) -> bool {
+    matches!(
+        request,
+        Request::Digest
+            | Request::Home
+            | Request::Watch
+            | Request::FollowReviews
+            | Request::TechPr
+            | Request::FixedNotice { .. }
+            | Request::Review { .. }
+    )
+}
+
+fn pop_prioritized(
+    queue: &mut std::collections::VecDeque<Request>,
+    consecutive_interactive: &mut usize,
+) -> Option<Request> {
+    const MAX_CONSECUTIVE_INTERACTIVE: usize = 8;
+    if queue.is_empty() {
+        return None;
+    }
+    if *consecutive_interactive < MAX_CONSECUTIVE_INTERACTIVE
+        && let Some(index) = queue.iter().position(|req| !is_background_request(req))
+    {
+        *consecutive_interactive += 1;
+        return queue.remove(index);
+    }
+    *consecutive_interactive = 0;
+    queue.pop_front()
+}
+
+pub(super) enum PostOutcome {
+    Continue,
+    // Pending evidence must prevent settlement even if the Slack root is gone.
+    Deferred,
+}
+
+#[cfg(test)]
+mod priority_tests {
+    use super::*;
+    use std::collections::VecDeque;
+
+    fn react(ts: &str) -> Request {
+        Request::React {
+            channel: "C1".into(),
+            ts: ts.into(),
+            name: "eyes",
+        }
+    }
+
+    #[test]
+    fn interactive_bypasses_background_without_starving_background() {
+        let mut queue = VecDeque::new();
+        queue.push_back(Request::Home);
+        queue.push_back(Request::FollowReviews);
+        for i in 0..10 {
+            queue.push_back(react(&format!("t{i}")));
+        }
+        let mut streak = 0usize;
+        let mut order = Vec::new();
+        while let Some(req) = pop_prioritized(&mut queue, &mut streak) {
+            match req {
+                Request::Home => order.push("home".to_string()),
+                Request::FollowReviews => order.push("follow".to_string()),
+                Request::React { ts, .. } => order.push(ts),
+                _ => unreachable!(),
+            }
+        }
+        // First 8 interactive items run ahead of background in FIFO order;
+        // item 9 lets Home run to prevent starvation; remaining 2 interactive then FollowReviews.
+        assert_eq!(
+            order,
+            vec![
+                "t0", "t1", "t2", "t3", "t4", "t5", "t6", "t7", "home", "t8", "t9", "follow"
+            ]
+        );
+    }
+
+    #[test]
+    fn tech_pr_sync_stays_ahead_of_fixed_notice_in_background_fifo() {
+        let mut queue = VecDeque::new();
+        queue.push_back(Request::TechPr);
+        queue.push_back(Request::FixedNotice {
+            repo: "o/r".into(),
+            number: 1,
+            reviewer: "alice".into(),
+            event: "e1".into(),
+        });
+        queue.push_back(react("r1"));
+        let mut streak = 0usize;
+        let mut order = Vec::new();
+        while let Some(req) = pop_prioritized(&mut queue, &mut streak) {
+            match req {
+                Request::TechPr => order.push("tech_pr".to_string()),
+                Request::FixedNotice { .. } => order.push("fixed_notice".to_string()),
+                Request::React { ts, .. } => order.push(ts),
+                _ => unreachable!(),
+            }
+        }
+        assert_eq!(order, vec!["r1", "tech_pr", "fixed_notice"]);
+    }
 }

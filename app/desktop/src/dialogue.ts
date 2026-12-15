@@ -1,3 +1,4 @@
+import { localKeys, localStore } from './localKeys';
 import { invoke } from '@tauri-apps/api/core';
 import type { Scope, Space, Cursor } from './desktop';
 import type { MessageCapability, ProfileIdentity } from './dialogueState';
@@ -178,9 +179,9 @@ export const cachePrefix = (scope: Scope) =>
 
 export function clearDrafts(scope: Scope) {
   const prefix = cachePrefix(scope);
-  for (const key of Object.keys(localStorage)) {
+  for (const key of localKeys()) {
     if (key.startsWith(prefix) && (key.endsWith(':draft') || key.endsWith(':draft-profile'))) {
-      localStorage.removeItem(key);
+      localStore.removeItem(key);
     }
   }
 }

@@ -138,7 +138,7 @@ impl Threads {
             || !matches!(thread.state, ThreadState::Working | ThreadState::Blocked)
             || !self.projects.contains(&thread.project)
             || !self.storage.pending_wakes(id)?.is_empty()
-            || !restful(self.panes.state(session.id.clone()).await?)
+            || !restful(self.panes.sweep_state(session.id.clone()).await?)
         {
             return Ok(());
         }
@@ -205,6 +205,7 @@ impl Threads {
         self.storage.record_wakes(
             id,
             &[NewWake {
+                head: None,
                 key,
                 rule: WakeRuleName::TurnFailed,
                 event: format!(
@@ -442,6 +443,7 @@ impl Threads {
                     self.storage.record_wakes(
                         id,
                         &[NewWake {
+                            head: None,
                             key: format!("{id}:primary:{}", ulid(now_ms())),
                             rule: WakeRuleName::Resumed,
                             event: format!(
@@ -568,6 +570,7 @@ impl Threads {
         self.storage.record_wakes(
             id,
             &[NewWake {
+                head: None,
                 key,
                 rule: WakeRuleName::Resumed,
                 event: format!(
@@ -649,7 +652,7 @@ impl Threads {
             .get(id)
             .map(|ask| (ask.session.clone(), ask.asked_at, ask.tokens));
         let generation = self.question_generation(id);
-        let state = self.panes.state(session.id.clone()).await?;
+        let state = self.panes.sweep_state(session.id.clone()).await?;
         if !restful(state) {
             return Ok(());
         }
@@ -919,6 +922,7 @@ impl Threads {
         self.storage.record_wakes(
             id,
             &[NewWake {
+                head: None,
                 key: key.clone(),
                 rule: WakeRuleName::Rotated,
                 event,

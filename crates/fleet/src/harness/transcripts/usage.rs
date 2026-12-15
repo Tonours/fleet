@@ -5,13 +5,18 @@
 //! and writes included, `cached` the cache reads, `output` the output.
 
 use super::{
-    Homes, Json, MTIME_SLACK_MS, TranscriptKind, claude_folder, codex_day_dirs, count, cwd_forms,
-    head, is_jsonl, join, mtime_ms, object, parse, pi_folder, str_of,
+    CHUNK_BYTES, Homes, MTIME_SLACK_MS, TranscriptKind, claude_folder, codex_day_dirs, cwd_forms,
+    is_jsonl, join, mtime_ms, object, parse, pi_folder, read_first_line, str_of,
 };
 use crate::time::parse_ms;
+use serde::de::{Deserialize, DeserializeSeed, Deserializer, MapAccess, SeqAccess, Visitor};
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
+use std::fmt;
 use std::fs::{self, File};
-use std::io::{BufRead, BufReader, Read as _};
+use std::io::{BufRead, BufReader, Read as _, Seek as _};
+use std::os::unix::fs::{FileExt, MetadataExt};
+use std::sync::{LazyLock, Mutex};
 
 /// The default cap on the bytes read of one transcript.
 pub const FILE_BYTES: u64 = 256 * 1024 * 1024;
@@ -92,13 +97,7 @@ pub fn read_usage(
     }
     let forms = cwd_forms(cwd);
     let known: HashSet<String> = forms.iter().cloned().collect();
-    let mut scan = Scan {
-        kind,
-        known: &known,
-        entries: Vec::new(),
-        keyed: HashMap::new(),
-        lines: Vec::new(),
-    };
+    let mut scan = Summary::default();
     let (paths, unlisted) = files(kind, &forms, home, from_ms, codex_since_ms);
     read.partial = unlisted;
     for path in paths {
@@ -125,7 +124,19 @@ pub fn read_usage(
             read.partial = true;
             continue;
         }
-        let scanned = scan.file(&path, size);
+        let (part, scanned) = file_summary(kind, &forms, &known, &path, size);
+        scan.entries.extend(part.entries);
+        scan.lines.extend(part.lines);
+        for (key, entry) in part.keyed {
+            scan.keyed
+                .entry(key)
+                .and_modify(|previous| {
+                    if kind == TranscriptKind::Claude {
+                        *previous = merged(*previous, entry);
+                    }
+                })
+                .or_insert(entry);
+        }
         if scanned.is_err() || info.len() > budget.file_bytes {
             read.partial = true;
         }
@@ -169,15 +180,23 @@ fn files(
         TranscriptKind::Claude => {
             for form in forms {
                 let folder = join(&[home, "projects", &claude_folder(form)]);
-                let names = listing(&folder).unwrap_or_else(|| {
-                    unlisted = true;
-                    Vec::new()
-                });
-                for name in names {
-                    let agents = join(&[&folder, &name, "subagents"]);
-                    if fs::metadata(&agents).is_ok_and(|info| info.is_dir()) {
-                        dirs.push(agents);
+                match fs::read_dir(&folder) {
+                    Ok(entries) => {
+                        for entry in entries.flatten() {
+                            if entry
+                                .file_type()
+                                .is_ok_and(|kind| !kind.is_dir() && !kind.is_symlink())
+                            {
+                                continue;
+                            }
+                            let agents = entry.path().join("subagents");
+                            if fs::metadata(&agents).is_ok_and(|m| m.is_dir()) {
+                                dirs.push(agents.to_string_lossy().into_owned());
+                            }
+                        }
                     }
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                    Err(_) => unlisted = true,
                 }
                 dirs.push(folder);
             }
@@ -229,11 +248,11 @@ fn owned(
     len: u64,
     known: &HashSet<String>,
 ) -> std::io::Result<bool> {
-    let text = head(path)?;
-    if !text.contains('\n') && len > text.len() as u64 {
+    let (line, found_newline, bytes_read) = read_first_line(path, CHUNK_BYTES)?;
+    if !found_newline && len > bytes_read as u64 {
         return Err(std::io::Error::other("first line longer than the probe"));
     }
-    let first = parse(text.split('\n').next().unwrap_or(""));
+    let first = parse(&String::from_utf8_lossy(&line));
     Ok(first.is_some_and(|meta| match kind {
         TranscriptKind::Codex => {
             str_of(&meta, "type") == Some("session_meta")
@@ -250,14 +269,483 @@ fn owned(
     }))
 }
 
-fn instant(entry: &Json) -> Option<i64> {
-    str_of(entry, "timestamp").and_then(parse_ms)
+pub(super) struct Key<'de>(pub(super) Cow<'de, str>);
+
+impl<'de> Deserialize<'de> for Key<'de> {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct KeyVisitor;
+        impl<'de> Visitor<'de> for KeyVisitor {
+            type Value = Key<'de>;
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("a JSON object key")
+            }
+            fn visit_borrowed_str<E>(self, value: &'de str) -> Result<Self::Value, E> {
+                Ok(Key(Cow::Borrowed(value)))
+            }
+            fn visit_str<E>(self, value: &str) -> Result<Self::Value, E> {
+                Ok(Key(Cow::Owned(value.to_string())))
+            }
+            fn visit_string<E>(self, value: String) -> Result<Self::Value, E> {
+                Ok(Key(Cow::Owned(value)))
+            }
+        }
+        deserializer.deserialize_str(KeyVisitor)
+    }
 }
 
-/// The entries found so far across the files of one read.
-struct Scan<'a> {
-    kind: TranscriptKind,
-    known: &'a HashSet<String>,
+/// Discards any JSON value without heap allocation while preserving full
+/// `serde_json::Value` validation (lone surrogates, numeric range, recursion limit).
+pub(super) struct StrictDiscard;
+
+impl<'de> Deserialize<'de> for StrictDiscard {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct StrictDiscardVisitor;
+        impl<'de> Visitor<'de> for StrictDiscardVisitor {
+            type Value = StrictDiscard;
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("any valid JSON value")
+            }
+            fn visit_bool<E>(self, _: bool) -> Result<Self::Value, E> {
+                Ok(StrictDiscard)
+            }
+            fn visit_i64<E>(self, _: i64) -> Result<Self::Value, E> {
+                Ok(StrictDiscard)
+            }
+            fn visit_u64<E>(self, _: u64) -> Result<Self::Value, E> {
+                Ok(StrictDiscard)
+            }
+            fn visit_f64<E>(self, _: f64) -> Result<Self::Value, E> {
+                Ok(StrictDiscard)
+            }
+            fn visit_borrowed_str<E>(self, _: &'de str) -> Result<Self::Value, E> {
+                Ok(StrictDiscard)
+            }
+            fn visit_str<E>(self, _: &str) -> Result<Self::Value, E> {
+                Ok(StrictDiscard)
+            }
+            fn visit_unit<E>(self) -> Result<Self::Value, E> {
+                Ok(StrictDiscard)
+            }
+            fn visit_none<E>(self) -> Result<Self::Value, E> {
+                Ok(StrictDiscard)
+            }
+            fn visit_seq<A: SeqAccess<'de>>(self, seq: A) -> Result<Self::Value, A::Error> {
+                drain_seq(seq)?;
+                Ok(StrictDiscard)
+            }
+            fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<Self::Value, A::Error> {
+                drain_map(map)?;
+                Ok(StrictDiscard)
+            }
+        }
+        deserializer.deserialize_any(StrictDiscardVisitor)
+    }
+}
+
+fn drain_seq<'de, A: SeqAccess<'de>>(mut seq: A) -> Result<(), A::Error> {
+    while seq.next_element::<StrictDiscard>()?.is_some() {}
+    Ok(())
+}
+
+fn drain_map<'de, A: MapAccess<'de>>(mut map: A) -> Result<(), A::Error> {
+    while map.next_entry::<StrictDiscard, StrictDiscard>()?.is_some() {}
+    Ok(())
+}
+
+struct Text<'de>(Option<Cow<'de, str>>);
+
+impl<'de> Deserialize<'de> for Text<'de> {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct TextVisitor;
+        impl<'de> Visitor<'de> for TextVisitor {
+            type Value = Text<'de>;
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("any JSON value")
+            }
+            fn visit_borrowed_str<E>(self, value: &'de str) -> Result<Self::Value, E> {
+                Ok(Text(Some(Cow::Borrowed(value))))
+            }
+            fn visit_str<E>(self, value: &str) -> Result<Self::Value, E> {
+                Ok(Text(Some(Cow::Owned(value.to_string()))))
+            }
+            fn visit_string<E>(self, value: String) -> Result<Self::Value, E> {
+                Ok(Text(Some(Cow::Owned(value))))
+            }
+            fn visit_bool<E>(self, _: bool) -> Result<Self::Value, E> {
+                Ok(Text(None))
+            }
+            fn visit_i64<E>(self, _: i64) -> Result<Self::Value, E> {
+                Ok(Text(None))
+            }
+            fn visit_u64<E>(self, _: u64) -> Result<Self::Value, E> {
+                Ok(Text(None))
+            }
+            fn visit_f64<E>(self, _: f64) -> Result<Self::Value, E> {
+                Ok(Text(None))
+            }
+            fn visit_unit<E>(self) -> Result<Self::Value, E> {
+                Ok(Text(None))
+            }
+            fn visit_none<E>(self) -> Result<Self::Value, E> {
+                Ok(Text(None))
+            }
+            fn visit_seq<A: SeqAccess<'de>>(self, seq: A) -> Result<Self::Value, A::Error> {
+                drain_seq(seq)?;
+                Ok(Text(None))
+            }
+            fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<Self::Value, A::Error> {
+                drain_map(map)?;
+                Ok(Text(None))
+            }
+        }
+        deserializer.deserialize_any(TextVisitor)
+    }
+}
+
+struct OptCount(Option<u64>);
+
+impl<'de> Deserialize<'de> for OptCount {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct OptCountVisitor;
+        impl<'de> Visitor<'de> for OptCountVisitor {
+            type Value = OptCount;
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("any JSON value")
+            }
+            fn visit_u64<E>(self, value: u64) -> Result<Self::Value, E> {
+                Ok(OptCount(Some(value)))
+            }
+            fn visit_i64<E>(self, value: i64) -> Result<Self::Value, E> {
+                Ok(OptCount(u64::try_from(value).ok()))
+            }
+            fn visit_f64<E>(self, number: f64) -> Result<Self::Value, E> {
+                let whole = (number.is_finite()
+                    && number >= 0.0
+                    && number.fract() == 0.0
+                    && number < 1.8e19)
+                    .then_some(number as u64);
+                Ok(OptCount(whole))
+            }
+            fn visit_bool<E>(self, _: bool) -> Result<Self::Value, E> {
+                Ok(OptCount(None))
+            }
+            fn visit_str<E>(self, _: &str) -> Result<Self::Value, E> {
+                Ok(OptCount(None))
+            }
+            fn visit_unit<E>(self) -> Result<Self::Value, E> {
+                Ok(OptCount(None))
+            }
+            fn visit_none<E>(self) -> Result<Self::Value, E> {
+                Ok(OptCount(None))
+            }
+            fn visit_seq<A: SeqAccess<'de>>(self, seq: A) -> Result<Self::Value, A::Error> {
+                drain_seq(seq)?;
+                Ok(OptCount(None))
+            }
+            fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<Self::Value, A::Error> {
+                drain_map(map)?;
+                Ok(OptCount(None))
+            }
+        }
+        deserializer.deserialize_any(OptCountVisitor)
+    }
+}
+
+trait MapParse<'de>: Sized {
+    fn from_map<A: MapAccess<'de>>(map: A) -> Result<Self, A::Error>;
+}
+
+struct OptObj<T>(Option<T>);
+
+impl<'de, T: MapParse<'de>> Deserialize<'de> for OptObj<T> {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct OptObjVisitor<T>(std::marker::PhantomData<T>);
+        impl<'de, T: MapParse<'de>> Visitor<'de> for OptObjVisitor<T> {
+            type Value = OptObj<T>;
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("any JSON value")
+            }
+            fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<Self::Value, A::Error> {
+                Ok(OptObj(Some(T::from_map(map)?)))
+            }
+            fn visit_bool<E>(self, _: bool) -> Result<Self::Value, E> {
+                Ok(OptObj(None))
+            }
+            fn visit_i64<E>(self, _: i64) -> Result<Self::Value, E> {
+                Ok(OptObj(None))
+            }
+            fn visit_u64<E>(self, _: u64) -> Result<Self::Value, E> {
+                Ok(OptObj(None))
+            }
+            fn visit_f64<E>(self, _: f64) -> Result<Self::Value, E> {
+                Ok(OptObj(None))
+            }
+            fn visit_str<E>(self, _: &str) -> Result<Self::Value, E> {
+                Ok(OptObj(None))
+            }
+            fn visit_unit<E>(self) -> Result<Self::Value, E> {
+                Ok(OptObj(None))
+            }
+            fn visit_none<E>(self) -> Result<Self::Value, E> {
+                Ok(OptObj(None))
+            }
+            fn visit_seq<A: SeqAccess<'de>>(self, seq: A) -> Result<Self::Value, A::Error> {
+                drain_seq(seq)?;
+                Ok(OptObj(None))
+            }
+        }
+        deserializer.deserialize_any(OptObjVisitor(std::marker::PhantomData))
+    }
+}
+
+#[derive(Default)]
+struct ClaudeUsageFields {
+    input_tokens: Option<u64>,
+    cache_creation_input_tokens: Option<u64>,
+    cache_read_input_tokens: Option<u64>,
+    output_tokens: Option<u64>,
+}
+
+impl<'de> MapParse<'de> for ClaudeUsageFields {
+    fn from_map<A: MapAccess<'de>>(mut map: A) -> Result<Self, A::Error> {
+        let mut out = Self::default();
+        while let Some(Key(key)) = map.next_key::<Key<'de>>()? {
+            match key.as_ref() {
+                "input_tokens" => out.input_tokens = map.next_value::<OptCount>()?.0,
+                "cache_creation_input_tokens" => {
+                    out.cache_creation_input_tokens = map.next_value::<OptCount>()?.0
+                }
+                "cache_read_input_tokens" => {
+                    out.cache_read_input_tokens = map.next_value::<OptCount>()?.0
+                }
+                "output_tokens" => out.output_tokens = map.next_value::<OptCount>()?.0,
+                _ => {
+                    let _: StrictDiscard = map.next_value()?;
+                }
+            }
+        }
+        Ok(out)
+    }
+}
+
+#[derive(Default)]
+struct ClaudeMessageFields<'de> {
+    id: Option<Cow<'de, str>>,
+    usage: Option<ClaudeUsageFields>,
+}
+
+impl<'de> MapParse<'de> for ClaudeMessageFields<'de> {
+    fn from_map<A: MapAccess<'de>>(mut map: A) -> Result<Self, A::Error> {
+        let mut out = Self::default();
+        while let Some(Key(key)) = map.next_key::<Key<'de>>()? {
+            match key.as_ref() {
+                "id" => out.id = map.next_value::<Text<'de>>()?.0,
+                "usage" => out.usage = map.next_value::<OptObj<ClaudeUsageFields>>()?.0,
+                _ => {
+                    let _: StrictDiscard = map.next_value()?;
+                }
+            }
+        }
+        Ok(out)
+    }
+}
+
+#[derive(Default)]
+struct CodexTotalFields {
+    input_tokens: Option<u64>,
+    cached_input_tokens: Option<u64>,
+    output_tokens: Option<u64>,
+}
+
+impl<'de> MapParse<'de> for CodexTotalFields {
+    fn from_map<A: MapAccess<'de>>(mut map: A) -> Result<Self, A::Error> {
+        let mut out = Self::default();
+        while let Some(Key(key)) = map.next_key::<Key<'de>>()? {
+            match key.as_ref() {
+                "input_tokens" => out.input_tokens = map.next_value::<OptCount>()?.0,
+                "cached_input_tokens" => out.cached_input_tokens = map.next_value::<OptCount>()?.0,
+                "output_tokens" => out.output_tokens = map.next_value::<OptCount>()?.0,
+                _ => {
+                    let _: StrictDiscard = map.next_value()?;
+                }
+            }
+        }
+        Ok(out)
+    }
+}
+
+#[derive(Default)]
+struct CodexInfoFields {
+    total_token_usage: Option<CodexTotalFields>,
+}
+
+impl<'de> MapParse<'de> for CodexInfoFields {
+    fn from_map<A: MapAccess<'de>>(mut map: A) -> Result<Self, A::Error> {
+        let mut out = Self::default();
+        while let Some(Key(key)) = map.next_key::<Key<'de>>()? {
+            match key.as_ref() {
+                "total_token_usage" => {
+                    out.total_token_usage = map.next_value::<OptObj<CodexTotalFields>>()?.0
+                }
+                _ => {
+                    let _: StrictDiscard = map.next_value()?;
+                }
+            }
+        }
+        Ok(out)
+    }
+}
+
+#[derive(Default)]
+struct CodexPayloadFields<'de> {
+    kind: Option<Cow<'de, str>>,
+    info: Option<CodexInfoFields>,
+}
+
+impl<'de> MapParse<'de> for CodexPayloadFields<'de> {
+    fn from_map<A: MapAccess<'de>>(mut map: A) -> Result<Self, A::Error> {
+        let mut out = Self::default();
+        while let Some(Key(key)) = map.next_key::<Key<'de>>()? {
+            match key.as_ref() {
+                "type" => out.kind = map.next_value::<Text<'de>>()?.0,
+                "info" => out.info = map.next_value::<OptObj<CodexInfoFields>>()?.0,
+                _ => {
+                    let _: StrictDiscard = map.next_value()?;
+                }
+            }
+        }
+        Ok(out)
+    }
+}
+
+#[derive(Default)]
+struct PiUsageFields {
+    input: Option<u64>,
+    cache_read: Option<u64>,
+    cache_write: Option<u64>,
+    output: Option<u64>,
+}
+
+impl<'de> MapParse<'de> for PiUsageFields {
+    fn from_map<A: MapAccess<'de>>(mut map: A) -> Result<Self, A::Error> {
+        let mut out = Self::default();
+        while let Some(Key(key)) = map.next_key::<Key<'de>>()? {
+            match key.as_ref() {
+                "input" => out.input = map.next_value::<OptCount>()?.0,
+                "cacheRead" => out.cache_read = map.next_value::<OptCount>()?.0,
+                "cacheWrite" => out.cache_write = map.next_value::<OptCount>()?.0,
+                "output" => out.output = map.next_value::<OptCount>()?.0,
+                _ => {
+                    let _: StrictDiscard = map.next_value()?;
+                }
+            }
+        }
+        Ok(out)
+    }
+}
+
+#[derive(Default)]
+struct PiMessageFields<'de> {
+    role: Option<Cow<'de, str>>,
+    usage: Option<PiUsageFields>,
+}
+
+impl<'de> MapParse<'de> for PiMessageFields<'de> {
+    fn from_map<A: MapAccess<'de>>(mut map: A) -> Result<Self, A::Error> {
+        let mut out = Self::default();
+        while let Some(Key(key)) = map.next_key::<Key<'de>>()? {
+            match key.as_ref() {
+                "role" => out.role = map.next_value::<Text<'de>>()?.0,
+                "usage" => out.usage = map.next_value::<OptObj<PiUsageFields>>()?.0,
+                _ => {
+                    let _: StrictDiscard = map.next_value()?;
+                }
+            }
+        }
+        Ok(out)
+    }
+}
+
+#[derive(Default)]
+struct UsageLine<'de> {
+    timestamp: Option<Cow<'de, str>>,
+    cwd: Option<Cow<'de, str>>,
+    kind: Option<Cow<'de, str>>,
+    entrypoint: Option<Cow<'de, str>>,
+    request_id: Option<Cow<'de, str>>,
+    uuid: Option<Cow<'de, str>>,
+    id: Option<Cow<'de, str>>,
+    claude_message: Option<ClaudeMessageFields<'de>>,
+    codex_payload: Option<CodexPayloadFields<'de>>,
+    pi_message: Option<PiMessageFields<'de>>,
+}
+
+struct UsageLineSeed(TranscriptKind);
+
+impl<'de> DeserializeSeed<'de> for UsageLineSeed {
+    type Value = UsageLine<'de>;
+
+    fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<Self::Value, D::Error> {
+        struct LineVisitor(TranscriptKind);
+        impl<'de> Visitor<'de> for LineVisitor {
+            type Value = UsageLine<'de>;
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("a JSON object")
+            }
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                let mut out = UsageLine::default();
+                while let Some(Key(key)) = map.next_key::<Key<'de>>()? {
+                    match (self.0, key.as_ref()) {
+                        (_, "timestamp") => out.timestamp = map.next_value::<Text<'de>>()?.0,
+                        (_, "type") => out.kind = map.next_value::<Text<'de>>()?.0,
+                        (TranscriptKind::Claude, "cwd") => {
+                            out.cwd = map.next_value::<Text<'de>>()?.0
+                        }
+                        (TranscriptKind::Claude, "entrypoint") => {
+                            out.entrypoint = map.next_value::<Text<'de>>()?.0
+                        }
+                        (TranscriptKind::Claude, "requestId") => {
+                            out.request_id = map.next_value::<Text<'de>>()?.0
+                        }
+                        (TranscriptKind::Claude, "uuid") => {
+                            out.uuid = map.next_value::<Text<'de>>()?.0
+                        }
+                        (TranscriptKind::Claude, "message") => {
+                            out.claude_message =
+                                map.next_value::<OptObj<ClaudeMessageFields<'de>>>()?.0
+                        }
+                        (TranscriptKind::Codex, "payload") => {
+                            out.codex_payload =
+                                map.next_value::<OptObj<CodexPayloadFields<'de>>>()?.0
+                        }
+                        (TranscriptKind::Pi, "id") => out.id = map.next_value::<Text<'de>>()?.0,
+                        (TranscriptKind::Pi, "message") => {
+                            out.pi_message = map.next_value::<OptObj<PiMessageFields<'de>>>()?.0
+                        }
+                        _ => {
+                            let _: StrictDiscard = map.next_value()?;
+                        }
+                    }
+                }
+                Ok(out)
+            }
+        }
+        deserializer.deserialize_map(LineVisitor(self.0))
+    }
+}
+
+fn parse_usage_line(kind: TranscriptKind, line: &str) -> Option<UsageLine<'_>> {
+    let mut de = serde_json::Deserializer::from_str(line);
+    let entry = UsageLineSeed(kind).deserialize(&mut de).ok()?;
+    de.end().ok()?;
+    Some(entry)
+}
+
+#[derive(Clone, Default)]
+struct Summary {
+    offset: u64,
+    tail: Vec<u8>,
+    before: [u64; 3],
     entries: Vec<UsageEntry>,
     /// Calls by key: a streamed Claude call repeats on several lines, and a
     /// forked Pi session copies its parent's entries with their ids.
@@ -265,30 +753,133 @@ struct Scan<'a> {
     lines: Vec<i64>,
 }
 
-impl Scan<'_> {
-    /// Reads the first `size` bytes of `path` forward.
-    fn file(&mut self, path: &str, size: u64) -> std::io::Result<()> {
-        let mut reader = BufReader::new(File::open(path)?.take(size));
+type UsageKey = (TranscriptKind, Vec<String>, String);
+type Stamp = (u64, u64, i64, i64, i64, i64, u64);
+fn stamp(m: &fs::Metadata) -> Stamp {
+    (
+        m.dev(),
+        m.ino(),
+        m.mtime(),
+        m.mtime_nsec(),
+        m.ctime(),
+        m.ctime_nsec(),
+        m.len(),
+    )
+}
+struct Saved {
+    version: Stamp,
+    summary: Summary,
+    bytes: usize,
+}
+static HISTORY: LazyLock<Mutex<HashMap<UsageKey, Saved>>> = LazyLock::new(Default::default);
+
+fn file_summary(
+    kind: TranscriptKind,
+    forms: &[String],
+    known: &HashSet<String>,
+    path: &str,
+    size: u64,
+) -> (Summary, std::io::Result<()>) {
+    let mut part = Summary::default();
+    let result = (|| {
+        let mut file = File::open(path)?;
+        let version = stamp(&file.metadata()?);
+        let key = (kind, forms.to_vec(), path.to_owned());
+        let lock = || HISTORY.lock().unwrap_or_else(|e| e.into_inner());
+        if version.6 == size {
+            let saved = lock().remove(&key);
+            if let Some(saved) = saved
+                && (saved.version == version || saved.appended(&file, version))
+            {
+                part = saved.summary;
+            }
+        }
+        part.read(kind, known, path, &mut file, size)?;
+        if part.offset == size && size == version.6 && stamp(&file.metadata()?) == version {
+            let bytes = part.lines.len() * 8
+                + part.entries.len() * 32
+                + part.keyed.keys().map(|k| k.len() + 96).sum::<usize>();
+            const LIMIT: usize = 32 * 1024 * 1024;
+            if bytes <= LIMIT {
+                let mut history = lock();
+                if history.len() >= 128
+                    || history.values().map(|s| s.bytes).sum::<usize>() + bytes > LIMIT
+                {
+                    history.clear();
+                }
+                history.insert(
+                    key,
+                    Saved {
+                        version,
+                        summary: part.clone(),
+                        bytes,
+                    },
+                );
+            }
+        }
+        Ok(())
+    })();
+    (part, result)
+}
+
+impl Saved {
+    // Rollouts are append-only. Check the last complete record's suffix
+    // before resuming so a truncate and regrow also invalidates the offset.
+    fn appended(&self, file: &File, now: Stamp) -> bool {
+        let old = self.version;
+        if old.0 != now.0 || old.1 != now.1 || old.6 >= now.6 || (old.2, old.3) > (now.2, now.3) {
+            return false;
+        }
+        let tail = &self.summary.tail;
+        let mut buf = vec![0; tail.len()];
+        file.read_exact_at(&mut buf, old.6 - tail.len() as u64)
+            .is_ok()
+            && buf == *tail
+    }
+}
+
+impl Summary {
+    fn read(
+        &mut self,
+        kind: TranscriptKind,
+        known: &HashSet<String>,
+        path: &str,
+        file: &mut File,
+        size: u64,
+    ) -> std::io::Result<()> {
+        if self.offset == size {
+            return Ok(());
+        }
+        file.seek(std::io::SeekFrom::Start(self.offset))?;
+        let mut reader = BufReader::with_capacity(64 * 1024, file.take(size - self.offset));
         let mut buffer = Vec::new();
-        let mut codex_before = [0u64; 3];
         loop {
             buffer.clear();
             if reader.read_until(b'\n', &mut buffer)? == 0 {
                 return Ok(());
             }
-            let Some(entry) = parse(&String::from_utf8_lossy(&buffer)) else {
+            // An unterminated record still counts for this request, but
+            // may change when the writer finishes it. Never publish that cut.
+            if buffer.ends_with(b"\n") {
+                self.offset += buffer.len() as u64;
+                self.tail.clear();
+                self.tail
+                    .extend_from_slice(&buffer[buffer.len().saturating_sub(256)..]);
+            }
+            let line = String::from_utf8_lossy(&buffer);
+            let Some(entry) = parse_usage_line(kind, &line) else {
                 continue;
             };
-            if self.kind == TranscriptKind::Claude
-                && !str_of(&entry, "cwd").is_some_and(|cwd| self.known.contains(cwd))
+            if kind == TranscriptKind::Claude
+                && !entry.cwd.as_deref().is_some_and(|cwd| known.contains(cwd))
             {
                 continue;
             }
-            let Some(at_ms) = instant(&entry) else {
+            let Some(at_ms) = entry.timestamp.as_deref().and_then(parse_ms) else {
                 continue;
             };
             self.lines.push(at_ms);
-            match self.kind {
+            match kind {
                 TranscriptKind::Claude => {
                     if let Some((key, usage)) = claude_usage(&entry, at_ms, path) {
                         self.keyed
@@ -299,8 +890,8 @@ impl Scan<'_> {
                 }
                 TranscriptKind::Codex => {
                     if let Some(total) = codex_total(&entry) {
-                        let [input, cached, output] = increase(total, codex_before);
-                        codex_before = total;
+                        let [input, cached, output] = increase(total, self.before);
+                        self.before = total;
                         if input + cached + output > 0 {
                             self.entries.push(UsageEntry {
                                 at_ms,
@@ -313,7 +904,7 @@ impl Scan<'_> {
                 }
                 TranscriptKind::Pi => {
                     if let Some(usage) = pi_usage(&entry, at_ms) {
-                        match str_of(&entry, "id") {
+                        match entry.id.as_deref() {
                             Some(id) => {
                                 self.keyed.entry(format!("{id}@{at_ms}")).or_insert(usage);
                             }
@@ -355,64 +946,65 @@ fn increase(total: [u64; 3], before: [u64; 3]) -> [u64; 3] {
 
 /// A Claude assistant entry's call key and tokens; print-mode runs
 /// (`entrypoint` `sdk-cli`) are left out.
-fn claude_usage(entry: &Json, at_ms: i64, path: &str) -> Option<(String, UsageEntry)> {
-    if str_of(entry, "type") != Some("assistant") || str_of(entry, "entrypoint") == Some("sdk-cli")
+fn claude_usage(entry: &UsageLine<'_>, at_ms: i64, path: &str) -> Option<(String, UsageEntry)> {
+    if entry.kind.as_deref() != Some("assistant") || entry.entrypoint.as_deref() == Some("sdk-cli")
     {
         return None;
     }
-    let message = object(entry.get("message"))?;
-    let usage = object(message.get("usage"))?;
-    let field = |key: &str| count(usage.get(key)).unwrap_or(0);
-    let cached = field("cache_read_input_tokens");
-    let key = str_of(message, "id")
-        .or_else(|| str_of(entry, "requestId"))
+    let message = entry.claude_message.as_ref()?;
+    let usage = message.usage.as_ref()?;
+    let cached = usage.cache_read_input_tokens.unwrap_or(0);
+    let key = message
+        .id
+        .as_deref()
+        .or(entry.request_id.as_deref())
         .map(str::to_string)
-        .or_else(|| str_of(entry, "uuid").map(|uuid| format!("{path}#{uuid}")))?;
+        .or_else(|| entry.uuid.as_deref().map(|uuid| format!("{path}#{uuid}")))?;
     Some((
         key,
         UsageEntry {
             at_ms,
-            input: field("input_tokens") + field("cache_creation_input_tokens") + cached,
+            input: usage.input_tokens.unwrap_or(0)
+                + usage.cache_creation_input_tokens.unwrap_or(0)
+                + cached,
             cached,
-            output: field("output_tokens"),
+            output: usage.output_tokens.unwrap_or(0),
         },
     ))
 }
 
 /// A Codex `token_count` event's cumulative input, cached and output.
-fn codex_total(entry: &Json) -> Option<[u64; 3]> {
-    if str_of(entry, "type") != Some("event_msg") {
+fn codex_total(entry: &UsageLine<'_>) -> Option<[u64; 3]> {
+    if entry.kind.as_deref() != Some("event_msg") {
         return None;
     }
-    let payload = object(entry.get("payload"))?;
-    if str_of(payload, "type") != Some("token_count") {
+    let payload = entry.codex_payload.as_ref()?;
+    if payload.kind.as_deref() != Some("token_count") {
         return None;
     }
-    let total = object(object(payload.get("info"))?.get("total_token_usage"))?;
-    let field = |key: &str| count(total.get(key)).unwrap_or(0);
+    let total = payload.info.as_ref()?.total_token_usage.as_ref()?;
     Some([
-        field("input_tokens"),
-        field("cached_input_tokens"),
-        field("output_tokens"),
+        total.input_tokens.unwrap_or(0),
+        total.cached_input_tokens.unwrap_or(0),
+        total.output_tokens.unwrap_or(0),
     ])
 }
 
 /// A Pi assistant message's tokens; Pi's `input` leaves the cache out.
-fn pi_usage(entry: &Json, at_ms: i64) -> Option<UsageEntry> {
-    if str_of(entry, "type") != Some("message") {
+fn pi_usage(entry: &UsageLine<'_>, at_ms: i64) -> Option<UsageEntry> {
+    if entry.kind.as_deref() != Some("message") {
         return None;
     }
-    let message = object(entry.get("message"))?;
-    if str_of(message, "role") != Some("assistant") {
+    let message = entry.pi_message.as_ref()?;
+    if message.role.as_deref() != Some("assistant") {
         return None;
     }
-    let usage = object(message.get("usage"))?;
-    let field = |key: &str| count(usage.get(key)).unwrap_or(0);
-    let cached = field("cacheRead");
+    let usage = message.usage.as_ref()?;
+    let cached = usage.cache_read.unwrap_or(0);
     Some(UsageEntry {
         at_ms,
-        input: field("input") + cached + field("cacheWrite"),
+        input: usage.input.unwrap_or(0) + cached + usage.cache_write.unwrap_or(0),
         cached,
-        output: field("output"),
+        output: usage.output.unwrap_or(0),
     })
 }

@@ -5,8 +5,8 @@ mod common;
 use common::{temp_dir, text};
 use fleet::config::schema::ConfiguredHomes;
 use fleet::harness::transcripts::{
-    Budget, Failed, Homes, Turn, UsageEntry, limit_reset, read_context_size, read_turn, read_usage,
-    resolve_homes,
+    Budget, Failed, Homes, Turn, TurnCache, UsageEntry, limit_reset, read_context_size, read_turn,
+    read_turn_cached, read_usage, resolve_homes,
 };
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
@@ -1495,4 +1495,224 @@ fn marks_a_read_partial_on_an_unlisted_folder_or_an_unjudged_header() {
     )
     .expect("kind");
     assert!(read.entries.is_empty() && read.partial);
+}
+
+#[test]
+fn read_usage_streaming_parser_preserves_duplicate_keys_and_type_lenience() {
+    let ctx = homes();
+    let (_dir, cwd) = work_dir();
+    let big_ignored = "x".repeat(128 * 1024);
+    let claude_path = join(&[&claude_dir(&ctx.homes.claude, &cwd), "dup.jsonl"]);
+    let claude_lines = [
+        // Duplicate keys (last wins), float whole count, invalid negative/string/array counts, large ignored field
+        format!(
+            "{{\"type\":\"assistant\",\"cwd\":\"{cwd}\",\"timestamp\":\"2026-11-14T10:00:00.000Z\",\"big\":\"{big_ignored}\",\"message\":{{\"id\":\"m1\",\"usage\":{{\"input_tokens\":1,\"input_tokens\":10.0,\"cache_creation_input_tokens\":-5,\"cache_read_input_tokens\":\"bad\",\"output_tokens\":2.0}},\"content\":[{{\"type\":\"text\",\"text\":\"{big_ignored}\"}}]}}}}"
+        ),
+        // Non-object message still records line timestamp without failing
+        format!(
+            "{{\"type\":\"assistant\",\"cwd\":\"{cwd}\",\"timestamp\":\"2026-11-14T10:00:01.000Z\",\"message\":\"not-an-object\"}}"
+        ),
+        // Duplicate timestamp where last is non-string drops line
+        format!(
+            "{{\"type\":\"assistant\",\"cwd\":\"{cwd}\",\"timestamp\":\"2026-11-14T10:00:02.000Z\",\"timestamp\":123}}"
+        ),
+        // Non-object and malformed JSON skipped
+        "[\"not-an-object\"]".to_string(),
+        format!("{{\"cwd\":\"{cwd}\",\"timestamp\":\"2026-11-14T10:00:03.000Z\",\"broken\":"),
+        // Fractional float treated as missing (0), oversized >1.8e19 treated as missing (0)
+        format!(
+            "{{\"type\":\"assistant\",\"cwd\":\"{cwd}\",\"timestamp\":\"2026-11-14T10:00:04.000Z\",\"message\":{{\"id\":\"m2\",\"usage\":{{\"input_tokens\":1.5,\"cache_read_input_tokens\":1e20,\"output_tokens\":3}}}}}}"
+        ),
+        // Invalid JSON inside ignored fields (lone surrogate, overflowing exponent, excessive nesting)
+        // must reject the entire line just like `serde_json::Value`.
+        format!(
+            "{{\"type\":\"assistant\",\"cwd\":\"{cwd}\",\"timestamp\":\"2026-11-14T10:00:05.000Z\",\"message\":{{\"id\":\"m3\",\"content\":\"\\uD800\",\"usage\":{{\"input_tokens\":99,\"output_tokens\":9}}}}}}"
+        ),
+        format!(
+            "{{\"type\":\"assistant\",\"cwd\":\"{cwd}\",\"timestamp\":\"2026-11-14T10:00:06.000Z\",\"extra\":1e999,\"message\":{{\"id\":\"m4\",\"usage\":{{\"input_tokens\":99,\"output_tokens\":9}}}}}}"
+        ),
+        format!(
+            "{{\"type\":\"assistant\",\"cwd\":\"{cwd}\",\"timestamp\":\"2026-11-14T10:00:07.000Z\",\"deep\":{}{},\"message\":{{\"id\":\"m5\",\"usage\":{{\"input_tokens\":99,\"output_tokens\":9}}}}}}",
+            "[".repeat(200),
+            "]".repeat(200)
+        ),
+    ];
+    write(
+        &claude_path,
+        &format!("{}\n", claude_lines.join("\n")),
+        now_ms(),
+    );
+    let read = read_usage(
+        "claude",
+        &cwd,
+        since(),
+        since(),
+        &ctx.homes,
+        &mut Budget::default(),
+    )
+    .expect("claude");
+    assert_eq!(
+        read.entries,
+        [
+            usage("2026-11-14T10:00:00.000Z", 10, 0, 2),
+            usage("2026-11-14T10:00:04.000Z", 0, 0, 3),
+        ]
+    );
+    assert_eq!(read.lines.len(), 3);
+}
+
+#[test]
+fn turn_cache_isolates_distinct_markers_in_same_directory() {
+    let ctx = homes();
+    let (_dir, cwd) = work_dir();
+    let dir = claude_dir(&ctx.homes.claude, &cwd);
+    let now = now_ms();
+    write(
+        &join(&[&dir, "shared.jsonl"]),
+        &jsonl(&[
+            json!({"type": "user", "cwd": cwd, "message": {"role": "user", "content": "marker-beta"}}),
+            json!({"type": "assistant", "cwd": cwd, "timestamp": "2026-11-14T10:00:00.000Z", "message": {"role": "assistant", "content": [{"type": "tool_use", "id": "t1", "name": "Bash", "input": {"command": "ls"}}]}}),
+        ]),
+        now,
+    );
+    let mut cache = TurnCache::default();
+    cache.begin();
+    // Thread A misses on shared.jsonl (caches None for marker-alpha)
+    let alpha = read_turn_cached(
+        "claude",
+        &cwd,
+        since(),
+        &ctx.homes,
+        Some("marker-alpha"),
+        Some((&mut cache, now as i64)),
+    );
+    assert!(alpha.is_none());
+    // Thread B in the same cwd MUST still find shared.jsonl for marker-beta
+    let beta = read_turn_cached(
+        "claude",
+        &cwd,
+        since(),
+        &ctx.homes,
+        Some("marker-beta"),
+        Some((&mut cache, now as i64)),
+    );
+    assert_eq!(
+        beta.as_ref().and_then(|t| t.tool.as_deref()),
+        Some("Bash: ls")
+    );
+    // Second read for marker-beta hits cache (0 extra reads)
+    let before = cache.reads;
+    let beta_again = read_turn_cached(
+        "claude",
+        &cwd,
+        since(),
+        &ctx.homes,
+        Some("marker-beta"),
+        Some((&mut cache, now as i64)),
+    );
+    assert_eq!(beta_again, beta);
+    assert_eq!(cache.reads, before);
+    cache.finish();
+}
+
+#[test]
+fn usage_resumes_at_complete_records_and_resets_after_replacement() {
+    let ctx = homes();
+    let (_dir, cwd) = work_dir();
+    let path = join(&[
+        &codex_dir(&ctx.homes.codex, now_ms()),
+        "rollout-cached.jsonl",
+    ]);
+    let a = "2026-11-14T10:00:00.000Z";
+    let b = "2026-11-14T10:00:01.000Z";
+    let read = || {
+        read_usage(
+            "codex",
+            &cwd,
+            since(),
+            since(),
+            &ctx.homes,
+            &mut Budget::default(),
+        )
+        .unwrap()
+        .entries
+    };
+    let first = codex_rollout(&cwd, "cli", &[(a, 100, 10, 5)]);
+    let both = codex_rollout(&cwd, "cli", &[(a, 100, 10, 5), (b, 130, 12, 8)]);
+    write(&path, &first, now_ms());
+    assert_eq!(read(), [usage(a, 100, 10, 5)]);
+    assert_eq!(read(), [usage(a, 100, 10, 5)]);
+    write(&path, &both, now_ms());
+    assert_eq!(read(), [usage(a, 100, 10, 5), usage(b, 30, 2, 3)]);
+    write(&path, &both[..both.len() - 5], now_ms());
+    assert_eq!(read(), [usage(a, 100, 10, 5)]);
+    write(&path, &both, now_ms());
+    assert_eq!(read().len(), 2);
+    let other = format!("{path}.new");
+    write(
+        &other,
+        &codex_rollout(&cwd, "cli", &[(a, 42, 1, 1)]),
+        now_ms(),
+    );
+    fs::rename(other, path).unwrap();
+    assert_eq!(read(), [usage(a, 42, 1, 1)]);
+}
+
+#[test]
+fn usage_merges_a_claude_call_across_appends_even_after_a_budget_cut() {
+    let ctx = homes();
+    let (_dir, cwd) = work_dir();
+    let path = join(&[&claude_dir(&ctx.homes.claude, &cwd), "cached.jsonl"]);
+    let a = "2026-11-14T10:00:00.000Z";
+    let b = "2026-11-14T10:00:01.000Z";
+    let read = |budget: &mut Budget| {
+        read_usage("claude", &cwd, since(), since(), &ctx.homes, budget).unwrap()
+    };
+    let first = claude_snapshot(&cwd, "one", a, 1, json!({}));
+    write(&path, &jsonl(std::slice::from_ref(&first)), now_ms());
+    assert_eq!(read(&mut Budget::default()).entries[0].output, 1);
+    assert!(
+        read(&mut Budget {
+            file_bytes: 5,
+            ..Budget::default()
+        })
+        .partial
+    );
+    write(
+        &path,
+        &jsonl(&[first, claude_snapshot(&cwd, "one", b, 10, json!({}))]),
+        now_ms(),
+    );
+    assert_eq!(read(&mut Budget::default()).entries, [usage(a, 60, 30, 10)]);
+}
+
+#[test]
+fn claude_usage_follows_session_links_and_ignores_non_directory_subagents() {
+    let ctx = homes();
+    let (_dir, cwd) = work_dir();
+    let folder = claude_dir(&ctx.homes.claude, &cwd);
+    let other = temp_dir();
+    let at = "2026-11-14T10:00:00.000Z";
+    write(
+        &join(&[&text(other.path()), "subagents", "agent-a.jsonl"]),
+        &jsonl(&[claude_snapshot(&cwd, "call", at, 5, json!({}))]),
+        now_ms(),
+    );
+    write(
+        &join(&[&folder, "other", "subagents"]),
+        "regular file",
+        now_ms(),
+    );
+    std::os::unix::fs::symlink(other.path(), join(&[&folder, "linked"])).unwrap();
+    let result = read_usage(
+        "claude",
+        &cwd,
+        since(),
+        since(),
+        &ctx.homes,
+        &mut Budget::default(),
+    )
+    .unwrap();
+    assert!(!result.partial);
+    assert_eq!(result.entries, [usage(at, 60, 30, 5)]);
 }

@@ -92,6 +92,7 @@ impl Threads {
             .flatten()
             .and_then(|record| record.session_id);
         let wake = NewWake {
+            head: None,
             key: format!("{}:{name}", thread.id),
             rule: WakeRuleName::JobDone,
             event,

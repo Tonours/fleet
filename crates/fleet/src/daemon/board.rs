@@ -2,7 +2,9 @@
 //!
 //! Keep local pane observations on the daemon and render durable state on a worker.
 
-use super::asks::{record, text, thread_activity_cached, thread_view, to_json};
+use super::asks::{
+    ActivityTarget, activity_json, record, target_for, text, thread_fields, to_json,
+};
 use super::panes::{PaneStateFn, PaneStatus};
 use super::pr_overview::{PrFeed, PrRead, overview_json};
 use super::progress::{Phase, progress};
@@ -17,6 +19,7 @@ use crate::health::{Outcome, Recorder, Span};
 use crate::runtime::AgentStatus;
 use crate::sources::review_watch::ReviewWatch;
 use crate::sources::routines::Routines;
+use crate::storage::db::board_rows::BoardRows;
 use crate::storage::db::{
     OneShotRow, Page, PrState, ProposalRecord, ProposalStatus, QuestionRecord, ReviewRecord,
     STEP_SAMPLE, SampleKey, SessionKind, SessionRecord, SlackReviewStatus, Storage, StorageError,
@@ -26,11 +29,12 @@ use crate::time::{iso_string, now_ms};
 use serde_json::{Map, Value, json};
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
-use std::path::PathBuf;
+use std::os::unix::fs::MetadataExt;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
-use tokio::sync::{OwnedSemaphorePermit, Semaphore};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore, oneshot};
 
 const LIMIT: i64 = 100;
 const PANE_READ_MS: u64 = 500;
@@ -126,11 +130,88 @@ pub struct BoardDeps {
 }
 
 type Trust<'a> = dyn Fn(&[String]) -> Vec<String> + 'a;
+type WorkerJob = Box<dyn FnOnce(&mut WorkerState) + Send + 'static>;
+type FileId = (u64, u64);
+
+fn file_id(path: &Path) -> Option<FileId> {
+    let meta = std::fs::metadata(path).ok()?;
+    Some((meta.dev(), meta.ino()))
+}
+
+struct WorkerState {
+    database: PathBuf,
+    read_conn: Option<(FileId, Storage)>,
+    maint_conn: Option<(FileId, Storage)>,
+    turns: TurnCache,
+    reader: TrustReader,
+}
+
+impl WorkerState {
+    fn read_storage(&mut self) -> Result<&Storage, StorageError> {
+        let current = file_id(&self.database);
+        let valid = self
+            .read_conn
+            .as_ref()
+            .is_some_and(|(id, _)| Some(*id) == current);
+        if valid {
+            if let Err(error) = self
+                .read_conn
+                .as_ref()
+                .expect("cached read storage")
+                .1
+                .verify_schema_version()
+            {
+                self.read_conn = None;
+                return Err(error);
+            }
+        } else {
+            self.read_conn = None;
+            let opened = Storage::open_read_only(&self.database)?;
+            if let Some(id) = current.or_else(|| file_id(&self.database)) {
+                self.read_conn = Some((id, opened));
+            } else {
+                // Unlikely race: store with sentinel (0, 0) and invalidate on next check.
+                self.read_conn = Some(((0, 0), opened));
+            }
+        }
+        Ok(&self.read_conn.as_ref().expect("opened read storage").1)
+    }
+
+    fn maint_storage(&mut self) -> Result<&Storage, StorageError> {
+        let current = file_id(&self.database);
+        let valid = self
+            .maint_conn
+            .as_ref()
+            .is_some_and(|(id, _)| Some(*id) == current);
+        if valid {
+            if let Err(error) = self
+                .maint_conn
+                .as_ref()
+                .expect("cached maint storage")
+                .1
+                .verify_schema_version()
+            {
+                self.maint_conn = None;
+                return Err(error);
+            }
+        } else {
+            self.maint_conn = None;
+            let opened = Storage::open_board_maintenance(&self.database)?;
+            if let Some(id) = current.or_else(|| file_id(&self.database)) {
+                self.maint_conn = Some((id, opened));
+            } else {
+                self.maint_conn = Some(((0, 0), opened));
+            }
+        }
+        Ok(&self.maint_conn.as_ref().expect("opened maint storage").1)
+    }
+}
 
 pub struct BoardWorker {
     database: PathBuf,
+    trust_file: PathBuf,
     gate: Arc<Semaphore>,
-    cache: Arc<Mutex<(TurnCache, TrustReader)>>,
+    tx: RefCell<Option<mpsc::Sender<WorkerJob>>>,
     has_reviewer: bool,
 }
 
@@ -138,24 +219,72 @@ impl BoardWorker {
     pub fn new(database: PathBuf, trust_file: PathBuf, has_reviewer: bool) -> Self {
         Self {
             database,
+            trust_file,
             gate: Arc::new(Semaphore::new(1)),
-            cache: Arc::new(Mutex::new((
-                TurnCache::default(),
-                create_trust_reader(trust_file),
-            ))),
+            tx: RefCell::new(None),
             has_reviewer,
         }
     }
-}
 
-async fn run_worker<T: Send + 'static>(
-    permit: OwnedSemaphorePermit,
-    work: impl FnOnce() -> CallResult<T> + Send + 'static,
-) -> CallResult<(OwnedSemaphorePermit, T)> {
-    tokio::task::spawn_blocking(move || work().map(|value| (permit, value)))
+    fn sender(&self) -> Result<mpsc::Sender<WorkerJob>, CallError> {
+        if let Some(tx) = self.tx.borrow().as_ref() {
+            return Ok(tx.clone());
+        }
+        let (tx, rx) = mpsc::channel::<WorkerJob>();
+        let database = self.database.clone();
+        let trust_file = self.trust_file.clone();
+        std::thread::Builder::new()
+            .name("fleet-board".into())
+            .spawn(move || {
+                let mut state = WorkerState {
+                    database,
+                    read_conn: None,
+                    maint_conn: None,
+                    turns: TurnCache::default(),
+                    reader: create_trust_reader(trust_file),
+                };
+                while let Ok(job) = rx.recv() {
+                    job(&mut state);
+                }
+            })
+            .map_err(|error| CallError::other(format!("board worker: {error}")))?;
+        *self.tx.borrow_mut() = Some(tx.clone());
+        Ok(tx)
+    }
+
+    async fn acquire(&self) -> CallResult<OwnedSemaphorePermit> {
+        tokio::time::timeout(
+            Duration::from_secs(2),
+            Arc::clone(&self.gate).acquire_owned(),
+        )
         .await
-        .map_err(|error| CallError::other(format!("board worker: {error}")))?
-        .map_err(|error| CallError::other(format!("board snapshot: {error}")))
+        .map_err(|_| CallError::other("board snapshot is busy"))?
+        .map_err(|_| CallError::other("board worker is closed"))
+    }
+    async fn run<T: Send + 'static>(
+        &self,
+        permit: OwnedSemaphorePermit,
+        work: impl FnOnce(&mut WorkerState) -> CallResult<T> + Send + 'static,
+    ) -> CallResult<(OwnedSemaphorePermit, T)> {
+        let tx = self.sender()?;
+        let (reply_tx, reply_rx) = oneshot::channel();
+        let job: WorkerJob = Box::new(move |state| {
+            let result = work(state);
+            let _ = reply_tx.send((permit, result));
+        });
+        if tx.send(job).is_err() {
+            self.tx.borrow_mut().take();
+            return Err(CallError::other("board worker: stopped"));
+        }
+        match reply_rx.await {
+            Ok((permit, Ok(value))) => Ok((permit, value)),
+            Ok((_permit, Err(error))) => Err(CallError::other(format!("board snapshot: {error}"))),
+            Err(_) => {
+                self.tx.borrow_mut().take();
+                Err(CallError::other("board worker: stopped"))
+            }
+        }
+    }
 }
 
 fn open_panes(storage: &Storage) -> CallResult<Vec<SessionRecord>> {
@@ -178,7 +307,9 @@ fn expire(storage: &Storage, at: &str) -> CallResult<()> {
     Ok(())
 }
 
+#[derive(Clone)]
 struct BoardInput {
+    desktop: bool,
     now: i64,
     at: String,
     pid: u32,
@@ -240,26 +371,31 @@ fn ticket_json(ticket: &TicketRecord) -> Value {
     })
 }
 
-fn board_thread_view(storage: &Storage, thread: &ThreadRecord) -> CallResult<Value> {
-    let mut view = thread_view(storage, thread)?;
-    let incidents = storage.ci_incidents(&thread.id)?;
-    if !incidents.is_empty() {
-        view["ciHistory"] = to_json(&incidents);
+fn board_thread_view(rows: &BoardRows, thread: &ThreadRecord) -> Value {
+    let mut view = thread_fields(
+        thread,
+        rows.session(thread).is_some(),
+        rows.links.parent(thread),
+        rows.links.ticket(thread),
+    );
+    if let Some(incidents) = rows.incidents.get(&thread.id) {
+        view["ciHistory"] = to_json(incidents);
     }
-    Ok(view)
+    view
 }
 
 /// The additive `progress` of each thread row that has recorded steps. The
 /// sample of comparable resolved threads is read once per group key.
 fn add_progress(
     storage: &Storage,
+    rows: &BoardRows,
     records: &[ThreadRecord],
     views: &mut [Value],
     samples: &mut HashMap<SampleKey, Vec<Vec<ThreadStep>>>,
     now: i64,
 ) -> CallResult<()> {
     for (thread, view) in records.iter().zip(views.iter_mut()) {
-        let steps = storage.thread_steps(&thread.id)?;
+        let steps = rows.steps.get(&thread.id).map_or(&[][..], Vec::as_slice);
         let resolved = thread.state == ThreadState::Resolved;
         let sample: &[Vec<ThreadStep>] = if resolved || steps.is_empty() {
             &[]
@@ -287,7 +423,7 @@ fn add_progress(
         } else {
             Phase::Open
         };
-        if let Some(progress) = progress(&steps, sample, now, phase) {
+        if let Some(progress) = progress(steps, sample, now, phase) {
             view["progress"] = to_json(&progress);
         }
     }
@@ -321,21 +457,24 @@ fn one_shot_json(shot: &OneShotRow) -> Value {
 /// Longest proposal args the snapshot carries, in characters.
 const ARGS_CHARS: usize = 4000;
 
-fn queued(page: Page<ProposalRecord>) -> Value {
+fn queued(page: Page<ProposalRecord>, desktop: bool) -> Value {
     listed(
         page.items
             .iter()
             .map(|proposal| {
-                let args = format!("{:#}", proposal.args);
-                json!({
-                    "args": (args.chars().count() <= ARGS_CHARS).then_some(args),
+                let mut row = json!({
                     "project": proposal.project,
                     "id": proposal.id,
                     "agent": proposal.agent,
                     "tool": proposal.tool,
                     "summary": proposal.summary,
                     "expiresAt": proposal.expires_at,
-                })
+                });
+                if !desktop {
+                    let args = format!("{:#}", proposal.args);
+                    row["args"] = json!((args.chars().count() <= ARGS_CHARS).then_some(args));
+                }
+                row
             })
             .collect(),
         page.total,
@@ -390,8 +529,9 @@ pub(super) async fn snapshot_with_window(
 ) -> CallResult<Value> {
     let health = deps.storage.health_recorder();
     let mut phase = health.as_ref().map(|health| health.board("sessions"));
+    let desktop = window.is_some();
     let mut result = snapshot_phases(deps, &mut phase, health.as_ref(), window).await;
-    if let (Ok(snapshot), Some(mode)) = (&mut result, &deps.mode) {
+    if !desktop && let (Ok(snapshot), Some(mode)) = (&mut result, &deps.mode) {
         snapshot["mode"] = mode()?;
     }
     if let Some(phase) = phase {
@@ -412,27 +552,38 @@ async fn snapshot_phases(
 ) -> CallResult<Value> {
     let now = deps.now.as_ref().map_or_else(now_ms, |now| now());
     let at = iso_string(now);
-    let (permit, sessions) = match &deps.worker {
+    let sessions = match &deps.worker {
         Some(worker) => {
-            let permit = tokio::time::timeout(
-                Duration::from_secs(2),
-                Arc::clone(&worker.gate).acquire_owned(),
-            )
-            .await
-            .map_err(|_| CallError::other("board snapshot is busy"))?
-            .map_err(|_| CallError::other("board worker is closed"))?;
-            let database = worker.database.clone();
+            let permit = worker.acquire().await?;
             let at = at.clone();
-            let (permit, sessions) = run_worker(permit, move || {
-                expire(&Storage::open_board_maintenance(&database)?, &at)?;
-                open_panes(&Storage::open_read_only(&database)?)
-            })
-            .await?;
-            (Some(permit), sessions)
+            let (permit, sessions) = worker
+                .run(permit, move |state| {
+                    let expired = if state.read_storage()?.board_expiry_due(&at)? {
+                        let maint = state.maint_storage()?;
+                        expire(maint, &at)
+                    } else {
+                        Ok(())
+                    };
+                    if let Err(error) = expired {
+                        state.maint_conn = None;
+                        return Err(error);
+                    }
+                    let panes = {
+                        let read = state.read_storage()?;
+                        open_panes(read)
+                    };
+                    if panes.is_err() {
+                        state.read_conn = None;
+                    }
+                    panes
+                })
+                .await?;
+            drop(permit);
+            sessions
         }
         None => {
             expire(&deps.storage, &at)?;
-            (None, open_panes(&deps.storage)?)
+            open_panes(&deps.storage)?
         }
     };
     let pendings: Vec<Option<String>> = sessions
@@ -482,6 +633,7 @@ async fn snapshot_phases(
         deps.storage.note_read("watcher", now);
     }
     let mut input = BoardInput {
+        desktop: window.is_some(),
         now,
         at,
         panes,
@@ -503,61 +655,89 @@ async fn snapshot_phases(
             .and_then(|feed| Some((feed.slot.borrow().clone()?, feed.channel.clone()))),
         sources: sources_json(&deps.storage, now),
     };
-    if let (Some(worker), Some(permit)) = (&deps.worker, permit) {
+    if let Some(worker) = &deps.worker {
+        let permit = worker.acquire().await?;
         if let Some(prior) = phase.take() {
             prior.finish(Outcome::Ok);
         }
         let fleet = deps.fleet.clone();
         let homes = deps.homes.clone();
-        let database = worker.database.clone();
-        let cache = Arc::clone(&worker.cache);
         let routines = deps.routines.clone();
         let has_reviewer = worker.has_reviewer;
-        let (_, (result, elapsed)) = run_worker(permit, move || {
-            let storage = Storage::open_read_only(&database)?;
-            input.routines = routines.and_then(|read| read());
-            let mut cache = cache.lock().unwrap_or_else(|poison| poison.into_inner());
-            let (turns, reader) = &mut *cache;
-            let untrusted = |repos: &[String]| reader.untrusted(repos);
-            let mut elapsed = Vec::new();
-            let mut started = Instant::now();
-            let mut current = "threads";
-            let mut next = |name| {
-                elapsed.push((current, started.elapsed(), Outcome::Ok));
-                started = Instant::now();
-                current = name;
-            };
-            let result: CallResult<_> = storage.read_snapshot(|| {
-                if has_reviewer {
-                    input.pr_reviews =
-                        Some(storage.reviews_in(crate::storage::db::REVIEW_STATES, 20)?);
+        let (_, (result, elapsed)) = worker
+            .run(permit, move |state| {
+                input.routines = routines.and_then(|read| read());
+                let mut elapsed = Vec::new();
+                let mut started = Instant::now();
+                let mut current = "threads";
+                let mut next = |name| {
+                    elapsed.push((current, started.elapsed(), Outcome::Ok));
+                    started = Instant::now();
+                    current = name;
+                };
+                let result: CallResult<_> = match state.read_storage() {
+                    Err(error) => Err(error.into()),
+                    Ok(_) => {
+                        let storage = &state.read_conn.as_ref().expect("opened read storage").1;
+                        let turns = &mut state.turns;
+                        let reader = &mut state.reader;
+                        let untrusted = |repos: &[String]| reader.untrusted(repos);
+                        (|| -> CallResult<_> {
+                            let mut collect = |mut input: BoardInput| {
+                                if has_reviewer {
+                                    input.pr_reviews = Some(
+                                        storage
+                                            .reviews_in(crate::storage::db::REVIEW_STATES, 20)?,
+                                    );
+                                }
+                                render_snapshot(storage, &fleet, input, &mut next)
+                            };
+                            let Some(w) = window.as_ref() else {
+                                return Ok(storage
+                                    .read_snapshot(|| collect(input))?
+                                    .finish(homes.as_ref(), Some(&untrusted), turns)
+                                    .0);
+                            };
+                            // Keep one logical SQLite generation without pinning the WAL
+                            // during disk reads or topic projection. If a writer intervenes,
+                            // use the original single snapshot path once, without spinning.
+                            let version = storage.board_version()?;
+                            let pending = storage.read_snapshot(|| collect(input.clone()))?;
+                            let (raw, data) =
+                                pending.finish(homes.as_ref(), Some(&untrusted), turns);
+                            let projection = super::desktop::project(&raw)?;
+                            let attached = storage.read_snapshot(|| {
+                                super::desktop::attach_projection(storage, raw, w, projection, data)
+                            });
+                            if storage.board_version()? == version {
+                                return attached;
+                            }
+                            storage.read_snapshot(|| {
+                                let (raw, data) =
+                                    collect(input)?.finish(homes.as_ref(), Some(&untrusted), turns);
+                                super::desktop::attach(storage, raw, Some(w), data)
+                            })
+                        })()
+                    }
+                };
+                if result.is_err() {
+                    state.read_conn = None;
                 }
-                render_snapshot(
-                    &storage,
-                    &fleet,
-                    homes.as_ref(),
-                    input,
-                    Some(&untrusted),
-                    turns,
-                    &mut next,
-                )
-                .and_then(|raw| super::desktop::attach(&storage, raw, window.as_ref()))
-            });
-            elapsed.push((
-                current,
-                started.elapsed(),
-                if result.is_ok() {
-                    Outcome::Ok
-                } else {
-                    Outcome::Failed
-                },
-            ));
-            Ok((
-                result.map_err(|error| CallError::other(format!("board snapshot: {error}"))),
-                elapsed,
-            ))
-        })
-        .await?;
+                elapsed.push((
+                    current,
+                    started.elapsed(),
+                    if result.is_ok() {
+                        Outcome::Ok
+                    } else {
+                        Outcome::Failed
+                    },
+                ));
+                Ok((
+                    result.map_err(|error| CallError::other(format!("board snapshot: {error}"))),
+                    elapsed,
+                ))
+            })
+            .await?;
         if let Some(health) = health {
             for (name, duration, outcome) in elapsed {
                 health.board_elapsed(name, duration, outcome);
@@ -567,35 +747,90 @@ async fn snapshot_phases(
     }
     next_phase(phase, health, "threads");
     input.routines = deps.routines.as_ref().and_then(|read| read());
+    let desktop = input.desktop;
     let read = || {
-        render_snapshot(
-            &deps.storage,
-            &deps.fleet,
-            deps.homes.as_ref(),
-            input,
-            deps.untrusted.as_deref(),
-            &mut deps.turns.borrow_mut(),
-            &mut |name| next_phase(phase, health, name),
-        )
-        .and_then(|raw| super::desktop::attach(&deps.storage, raw, window.as_ref()))
+        render_snapshot(&deps.storage, &deps.fleet, input, &mut |name| {
+            next_phase(phase, health, name)
+        })
+        .map(|pending| {
+            pending.finish(
+                deps.homes.as_ref(),
+                deps.untrusted.as_deref(),
+                &mut deps.turns.borrow_mut(),
+            )
+        })
+        .and_then(|(raw, data)| super::desktop::attach(&deps.storage, raw, window.as_ref(), data))
     };
-    if window.is_some() {
+    if desktop {
         deps.storage.read_snapshot(read)
     } else {
         read()
     }
 }
 
+struct PendingBoard {
+    data: super::desktop::BoardData,
+    raw: Value,
+    now: i64,
+    claude_repos: Vec<(String, String)>,
+    targets: Vec<(usize, Option<ActivityTarget>)>,
+}
+impl PendingBoard {
+    fn finish(
+        self,
+        homes: Option<&Homes>,
+        untrusted: Option<&Trust<'_>>,
+        turns: &mut TurnCache,
+    ) -> (Value, super::desktop::BoardData) {
+        let Self {
+            data,
+            mut raw,
+            now,
+            claude_repos,
+            targets,
+        } = self;
+        let untrusted: HashSet<String> = match untrusted {
+            Some(untrusted) if !claude_repos.is_empty() => {
+                let repos: Vec<String> =
+                    claude_repos.iter().map(|(_, repo)| repo.clone()).collect();
+                untrusted(&repos).into_iter().collect()
+            }
+            _ => HashSet::new(),
+        };
+        let trust: Vec<Value> = claude_repos
+            .iter()
+            .filter(|(_, repo)| untrusted.contains(repo))
+            .map(|(project, repo)| json!({ "project": project, "repo": repo }))
+            .collect();
+
+        let total = trust.len() as i64;
+        raw["needsYou"]["trust"] = listed(trust.into_iter().take(LIMIT as usize).collect(), total);
+        turns.begin();
+        if let Some(homes) = homes {
+            for (index, target) in targets {
+                let mut activity = target.map_or(Value::Null, |target| {
+                    activity_json(homes, target, true, now, Some(turns))
+                });
+                // Tool input can contain secrets. Only publish the tool name.
+                if let Some(tool) = activity["tool"].as_str() {
+                    activity["tool"] = json!(tool.split(':').next().unwrap_or_default().trim());
+                }
+                raw["threads"]["items"][index]["activity"] = activity;
+            }
+        }
+        turns.finish();
+        (raw, data)
+    }
+}
+
 fn render_snapshot(
     storage: &Storage,
     fleet: &FleetSpec,
-    homes: Option<&Homes>,
     input: BoardInput,
-    untrusted: Option<&Trust<'_>>,
-    turns: &mut TurnCache,
     phase: &mut impl FnMut(&'static str),
-) -> CallResult<Value> {
+) -> CallResult<PendingBoard> {
     let BoardInput {
+        desktop,
         now,
         at,
         panes,
@@ -626,23 +861,24 @@ fn render_snapshot(
             }
         }
     }
-    let untrusted: HashSet<String> = match untrusted {
-        Some(untrusted) if !claude_repos.is_empty() => {
-            let repos: Vec<String> = claude_repos.iter().map(|(_, repo)| repo.clone()).collect();
-            untrusted(&repos).into_iter().collect()
-        }
-        _ => HashSet::new(),
-    };
-    let trust: Vec<Value> = claude_repos
-        .iter()
-        .filter(|(_, repo)| untrusted.contains(repo))
-        .map(|(project, repo)| json!({ "project": project, "repo": repo }))
-        .collect();
     let kept = storage.kept_threads(LIMIT)?;
     let asks = storage.open_ask_counts()?;
-    let brief = storage.latest_brief()?;
+    let brief = if desktop {
+        None
+    } else {
+        storage.latest_brief()?
+    };
+    let since = iso_string(now - DECIDED_MS);
+    let recent = storage.recent_families(&since, LIMIT)?;
+    let records = threads
+        .items
+        .iter()
+        .chain(&recent.items)
+        .chain(&kept.items)
+        .collect::<Vec<_>>();
+    let rows = storage.board_rows(&records)?;
     let blocked_total = i64::try_from(blocked.len()).unwrap_or(0);
-    let trust_total = i64::try_from(trust.len()).unwrap_or(0);
+
     let take = LIMIT as usize;
     let relays = storage.live_relays()?;
     let relay_of = |id: &str| {
@@ -655,23 +891,35 @@ fn render_snapshot(
     };
     let mut kept_items = Vec::new();
     for thread in &kept.items {
-        let mut view = board_thread_view(storage, thread)?;
+        let mut view = board_thread_view(&rows, thread);
         view["relay"] = relay_of(&thread.id);
         kept_items.push(view);
     }
     phase("activity_signals");
     let mut thread_items = Vec::new();
-    turns.begin();
+    let mut targets = Vec::new();
     for thread in &threads.items {
-        let mut view = board_thread_view(storage, thread)?;
-        add_signals(storage, homes, turns, thread, &mut view, &panes, now)?;
+        let mut view = board_thread_view(&rows, thread);
+        if let Some(session) = view["session"].as_str()
+            && panes
+                .iter()
+                .find(|pane| pane["session"] == session)
+                .is_some_and(|p| p["state"] == "working")
+        {
+            targets.push((
+                thread_items.len(),
+                rows.session(thread)
+                    .map(|session| target_for(thread, session)),
+            ));
+        }
+        add_signals(&rows, thread, &mut view);
         view["relay"] = relay_of(&thread.id);
         if matches!(
             thread.state,
             ThreadState::Working | ThreadState::Blocked | ThreadState::Sleeping
         ) {
             view["nextActor"] = thread_actor(
-                storage,
+                &rows,
                 fleet,
                 thread,
                 prs.as_ref().map(|(read, _)| read),
@@ -680,26 +928,38 @@ fn render_snapshot(
         }
         thread_items.push(view);
     }
-    turns.finish();
     phase("progress");
-    let since = iso_string(now - DECIDED_MS);
-    let recent = storage.recent_families(&since, LIMIT)?;
     let mut recent_items = Vec::new();
     for thread in &recent.items {
-        let mut view = board_thread_view(storage, thread)?;
+        let mut view = board_thread_view(&rows, thread);
         view["relay"] = relay_of(&thread.id);
         recent_items.push(view);
     }
     let mut samples = HashMap::new();
     add_progress(
         storage,
+        &rows,
         &threads.items,
         &mut thread_items,
         &mut samples,
         now,
     )?;
-    add_progress(storage, &recent.items, &mut recent_items, &mut samples, now)?;
-    add_progress(storage, &kept.items, &mut kept_items, &mut samples, now)?;
+    add_progress(
+        storage,
+        &rows,
+        &recent.items,
+        &mut recent_items,
+        &mut samples,
+        now,
+    )?;
+    add_progress(
+        storage,
+        &rows,
+        &kept.items,
+        &mut kept_items,
+        &mut samples,
+        now,
+    )?;
     phase("rest");
     let mut agents = Vec::new();
     for agent in &fleet.agents {
@@ -743,20 +1003,23 @@ fn render_snapshot(
             "openAsks": asks.get(&agent.name).copied().unwrap_or(0),
         }));
     }
-    let escalated = storage.escalated_questions()?;
-    let escalated_total = i64::try_from(escalated.len()).unwrap_or(0);
-    let questions = listed(
-        escalated
-            .iter()
-            .take(take)
-            .map(|question| question_json(storage, question))
-            .collect::<Result<_, _>>()?,
-        escalated_total,
-    );
+    let (questions, decisions) =
+        super::decisions::question_views(storage, desktop.then_some(now), take)?;
     let review_requests = storage.recent_slack_reviews(&since, LIMIT)?;
-    let decided = storage.decided_since(&since)?;
+    let decided = if desktop {
+        vec![]
+    } else {
+        storage.decided_since(&since)?
+    };
     let tickets = storage.board_tickets(&OPEN_TICKETS, &CLOSED_TICKETS, &since, LIMIT)?;
-    let one_shots = storage.recent_one_shots(&iso_string(now - ONE_SHOT_MS), LIMIT)?;
+    let shot_since = iso_string(now - ONE_SHOT_MS);
+    let one_shots = if desktop {
+        let omitted = (storage.recent_shot_count(&shot_since)? - LIMIT).max(0);
+        listed(vec![], omitted)
+    } else {
+        let shots = storage.recent_one_shots(&shot_since, LIMIT)?;
+        listed(shots.items.iter().map(one_shot_json).collect(), shots.total)
+    };
     let prs = match prs {
         Some((read, channel)) => {
             let projects = super::prs::project_repos(&fleet.projects.snapshot());
@@ -765,7 +1028,18 @@ fn render_snapshot(
         None => Value::Null,
     };
     let paused = storage.paused()?;
-    let tasks = super::schedules::list(storage, fleet, &recap_at, routines.as_ref(), now, paused)?;
+    let tasks = if desktop {
+        Value::Null
+    } else {
+        to_json(&super::schedules::list(
+            storage,
+            fleet,
+            &recap_at,
+            routines.as_ref(),
+            now,
+            paused,
+        )?)
+    };
     let mut snapshot = json!({
         "at": at,
         "scheduledTasks":tasks,
@@ -777,12 +1051,12 @@ fn render_snapshot(
             "rssBytes": rss_bytes,
         },
         "needsYou": {
-            "unknown": queued(storage.owner_queue(ProposalStatus::Unknown, LIMIT)?),
-            "proposals": queued(storage.owner_queue(ProposalStatus::Pending, LIMIT)?),
+            "unknown": queued(storage.owner_queue(ProposalStatus::Unknown, LIMIT)?, desktop),
+            "proposals": queued(storage.owner_queue(ProposalStatus::Pending, LIMIT)?, desktop),
             "questions": questions,
             "blocked": listed(blocked.into_iter().take(take).collect(), blocked_total),
             "kept": listed(kept_items, kept.total),
-            "trust": listed(trust.into_iter().take(take).collect(), trust_total),
+
         },
         "decided": decided,
         "tickets": listed(
@@ -793,7 +1067,7 @@ fn render_snapshot(
         "panes": panes,
         "threads": listed(thread_items, threads.total),
         "agents": agents,
-        "oneShots": listed(one_shots.items.iter().map(one_shot_json).collect(), one_shots.total),
+        "oneShots": one_shots,
         "sources": sources,
         "reviews": watch.map_or(Value::Null, |watch| to_json(&watch)),
         "prReviews": pr_reviews.map_or(Value::Null, |records| to_json(&records)),
@@ -815,39 +1089,29 @@ fn render_snapshot(
     if let Some(routines) = routines {
         snapshot["routines"] = to_json(&routines);
     }
-    Ok(snapshot)
+    Ok(PendingBoard {
+        data: super::desktop::BoardData {
+            decisions,
+            records: if desktop {
+                threads
+                    .items
+                    .into_iter()
+                    .chain(recent.items)
+                    .chain(kept.items)
+                    .collect()
+            } else {
+                Vec::new()
+            },
+            relations: rows.links,
+        },
+        raw: snapshot,
+        now,
+        claude_repos,
+        targets,
+    })
 }
 
-/// The live signals of a thread row: last tool and stall (`activity`), the
-/// pending wake's cause, and the PR's checks and review state.
-fn add_signals(
-    storage: &Storage,
-    homes: Option<&Homes>,
-    turns: &mut TurnCache,
-    thread: &ThreadRecord,
-    view: &mut Value,
-    panes: &[Value],
-    now: i64,
-) -> CallResult<()> {
-    let pane = view["session"]
-        .as_str()
-        .and_then(|session| panes.iter().find(|pane| pane["session"] == session))
-        .and_then(|pane| pane["state"].as_str())
-        .unwrap_or("gone");
-    if let Some(homes) = homes
-        && pane == "working"
-    {
-        let mut activity =
-            thread_activity_cached(storage, homes, &thread.id, &json!(pane), now, Some(turns))
-                // One row's activity failing to read leaves that row without it, not the board.
-                .unwrap_or(Value::Null);
-        // The tool's name only: its input (a command, a path, a prompt) can
-        // hold secrets and the board is public.
-        if let Some(tool) = activity["tool"].as_str() {
-            activity["tool"] = json!(tool.split(':').next().unwrap_or_default().trim());
-        }
-        view["activity"] = activity;
-    }
+fn add_signals(rows: &BoardRows, thread: &ThreadRecord, view: &mut Value) {
     // A finished thread's last phase says nothing about what it does now.
     let live = matches!(
         thread.state,
@@ -860,7 +1124,7 @@ fn add_signals(
             .as_ref()
             .filter(|_| live && thread.note.is_some())
     );
-    view["wake"] = match storage.pending_wakes(&thread.id)?.first() {
+    view["wake"] = match rows.wakes.get(&thread.id) {
         Some(wake) => json!(wake_label(wake.rule, wake.cause.as_deref())),
         None => Value::Null,
     };
@@ -877,32 +1141,32 @@ fn add_signals(
         Some("approved, waiting for a merge") => json!("approved"),
         _ => Value::Null,
     };
-    Ok(())
 }
 
 /// Report the current recipient without publishing the text of an internal question.
 fn thread_actor(
-    storage: &Storage,
+    rows: &BoardRows,
     fleet: &FleetSpec,
     thread: &ThreadRecord,
     read: Option<&PrRead>,
     now: i64,
 ) -> CallResult<Value> {
-    if let Some(q) = storage.board_thread_question(&thread.id)? {
-        let id = q.id;
-        if let Some(at) = q.escalated_at {
+    if let Some(q) = rows.questions.get(&thread.id) {
+        let id = &q.id;
+        if let Some(at) = &q.escalated_at {
             return Ok(
                 json!({"actor":"owner","label":"You","reason":format!("Open question {id} escalated to you"),"at":at}),
             );
         }
         if q.coordinator {
             let controller = match &thread.parent {
-                Some(parent) if storage.has_open_coordinator(thread)? => {
+                Some(parent) if rows.links.parent(thread).is_some() => {
                     Some(format!("Coordinator {parent}"))
                 }
-                None => storage
-                    .session(&thread.created_by)?
-                    .and_then(|s| s.agent)
+                None => rows
+                    .sessions
+                    .get(&thread.created_by)
+                    .and_then(|s| s.agent.clone())
                     .filter(|name| {
                         fleet
                             .agents
@@ -930,12 +1194,12 @@ fn thread_actor(
                 && thread.branch.as_deref() == Some(current.branch.as_str())
         })
         && matches!(current.rollup.as_deref(), Some("PENDING" | "EXPECTED"))
-        && storage.ci_allows_pending(
+        && rows.allows_pending(
             &thread.id,
             &format!("{}#{}", current.repo, current.number),
             &current.head,
             &iso_string(read.read_at),
-        )?
+        )
     {
         return Ok(
             json!({"actor":"ci","label":"CI","reason":format!("Checks running on {}#{}",current.repo,current.number),"at":iso_string(read.read_at)}),
@@ -948,16 +1212,24 @@ pub(super) fn question_json(
     storage: &Storage,
     question: &QuestionRecord,
 ) -> Result<Value, StorageError> {
+    Ok(question_fields(
+        question,
+        storage.asker_label(&question.from)?,
+        storage.membership(&question.id)?.is_some_and(|g| g.active),
+    ))
+}
+
+pub(super) fn question_fields(question: &QuestionRecord, asker: String, grouped: bool) -> Value {
     let mut value = to_json(question);
     if let Some(escalation) = &question.escalation {
         value["text"] = Value::String(escalation.clone());
     }
-    value["asker"] = Value::String(storage.asker_label(&question.from)?);
-    if storage.membership(&question.id)?.is_some_and(|g| g.active) {
+    value["asker"] = Value::String(asker);
+    if grouped {
         value["grouped"] = Value::Bool(true);
     }
     value["seen"] = Value::String(question_seen(question));
-    Ok(value)
+    value
 }
 
 /// `boardItem`: one proposal or question by id.

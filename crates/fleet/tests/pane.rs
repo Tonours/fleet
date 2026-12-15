@@ -1002,7 +1002,22 @@ fn reads_the_herdr_version_once_and_fails_a_pane_whose_shell_or_agent_cannot_be_
                 "é".repeat(500)
             ))
         );
-        assert_eq!(rig.outcomes(), vec![json!("spawn-failed"); 6]);
+        rig.fake.set(
+            "start-mode.json",
+            &json!({
+                "delayMs": 1000,
+                "screen": format!("$ claude {}\ngeder: E_PREFLIGHT: sp2\n", "x".repeat(600))
+            }),
+        );
+        let mut quick = pane(cwd.path(), "a");
+        quick.timeout_ms = Some(50);
+        let reason = "x / geder: E_PREFLIGHT: sp2";
+        let tail = format!("{}{reason}", "x".repeat(500 - reason.chars().count()));
+        assert_eq!(
+            daemon.start_pane_session(quick).await.expect("start"),
+            failed(&format!("agent a did not start; the pane shows: {tail}"))
+        );
+        assert_eq!(rig.outcomes(), vec![json!("spawn-failed"); 7]);
         assert_eq!(
             rig.calls()
                 .iter()

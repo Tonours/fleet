@@ -26,7 +26,7 @@ export function AgentRow({
   const showPull = pull && !(summary && new RegExp(`#${pull.number}(?!\\d)`).test(summary));
   const result = item.verifiedResult;
   return (
-    <li className="grid min-w-0 gap-1 py-2.5 wrap-anywhere">
+    <li className="relative grid min-w-0 gap-1 py-2.5 wrap-anywhere has-[:hover:enabled]:bg-accent/50 motion-safe:transition-colors">
       <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
         <span aria-hidden className={`size-1.5 shrink-0 rounded-full ${dot}`} />
         {compact || item.route === 'detail' ? (
@@ -34,7 +34,7 @@ export function AgentRow({
             type="button"
             aria-label={[item.name, context, item.route === 'section' && 'Filtrer les activités'].filter(Boolean).join(' · ')}
             onClick={() => onInspect(item)}
-            className="min-w-0 max-w-[90%] cursor-pointer rounded-sm text-left text-sm/5 font-medium text-foreground hover:underline focus-visible:-outline-offset-2"
+            className="min-w-0 max-w-[90%] cursor-pointer rounded-sm text-left text-sm/5 font-medium text-foreground after:absolute after:inset-0 hover:underline focus-visible:-outline-offset-2"
           >
             {item.name}
           </button>
@@ -44,7 +44,7 @@ export function AgentRow({
         <span className={`ml-auto text-[0.8125rem]/5 ${text}`}>{item.statusLabel}</span>
       </div>
       {(context || summary || showPull) && (
-        <div className="pl-3.5 text-[0.8125rem]/5 text-muted-foreground">
+        <div className="pl-3.5 text-[0.8125rem]/5 text-muted-foreground [&_button]:relative">
           {context}
           {summary && summary !== item.project && (
             <>{context && ' · '}<References text={summary} repo={pull?.repo} /></>

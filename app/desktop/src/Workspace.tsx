@@ -935,9 +935,7 @@ export function Workspace(props: Props) {
             />
           ) : typeof dialog === 'object' ? (
             <AgentDetailDialog
-              board={board}
-              offline={props.disabled}
-              target={props.target}
+              scope={props}
               connection={daemonKey}
               exactRef={dialog.ref}
               initialName={dialog.initialName}

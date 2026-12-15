@@ -672,3 +672,109 @@ test('T1 · compact activities expose terminal gaps, blocks and failed ticks wit
   await page.setViewportSize({ width: 1680, height: 910 });
   await expect(cue).toBeHidden();
 });
+
+test('Agent journal follows only the chosen thread, pauses for reading and stops on close', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 1680, height: 910 });
+  await page.clock.install({ time: now });
+  const rig = await open(page, b => {
+    sevenAgentsBoard(b, 'wait');
+    b.desktop.agentDialogue = true;
+    b.desktop.missions[0].members[0].privateRoot = 'parent';
+  }, true, true, { now });
+  const calls = journal(rig.chat);
+  const reads = () => calls.flatMap(c => c['agent-history'] ?? []);
+  const event = (seq: number, thread = 't0') => ({
+    thread, seq, kind: 'session', subject: '', text: thread + ' événement ' + seq,
+    at: new Date(now - 60000 + seq * 1000).toISOString(),
+  });
+  rig.chat.activity.push(event(1, 't1'), ...Array.from({ length: 41 }, (_, i) => event(i + 2)));
+  expect(reads()).toHaveLength(0);
+  const row = overview(page).getByRole('listitem').filter({ hasText: 'Contrôler App' });
+  await row.click({ position: { x: 8, y: 8 } });
+  const detail = page.getByRole('dialog', { name: /Iris/ });
+  const log = detail.getByRole('region', { name: 'Journal du fil' });
+  await expect(log).toContainText('t0 événement 42');
+  await expect(log).not.toContainText('t1 événement');
+  await expect(log.getByRole('listitem')).toHaveCount(40);
+  expect(reads()[0].target).toEqual({ root: 'parent', thread: 't0', generation: '1'.repeat(64) });
+  const gap = () => log.evaluate(el => el.scrollHeight - el.scrollTop - el.clientHeight);
+  await expect.poll(gap).toBeLessThanOrEqual(1);
+  await page.setViewportSize({ width: 900, height: 650 });
+  await expect.poll(gap).toBeLessThanOrEqual(1);
+  await expect(log.getByText('t0 événement 42')).toBeInViewport();
+  rig.chat.activity.push(event(43));
+  await page.clock.fastForward(2200);
+  await expect(log).toContainText('t0 événement 43');
+  await expect.poll(gap).toBeLessThanOrEqual(1);
+  await log.evaluate(el => { el.scrollTop = 0; });
+  const resume = detail.getByRole('button', { name: 'Reprendre' });
+  await expect(resume).toBeVisible();
+  const count = reads().length;
+  rig.chat.activity.push(event(44));
+  await page.clock.fastForward(6000);
+  expect(reads()).toHaveLength(count);
+  await expect(log).not.toContainText('t0 événement 44');
+  await resume.click();
+  await expect(log).toContainText('t0 événement 44');
+  await expect.poll(gap).toBeLessThanOrEqual(1);
+  await page.keyboard.press('Escape');
+  await expect(detail).toHaveCount(0);
+  const finalCount = reads().length;
+  await page.clock.fastForward(6000);
+  expect(reads()).toHaveLength(finalCount);
+  expect(calls.some(c => c['agent-message'])).toBe(false);
+});
+
+test('Agent journal checks the private root without a pane and discards late results after replacement', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 900, height: 650 });
+  await page.clock.install({ time: now });
+  let root = 'original';
+  const rig = await open(page, b => {
+    sevenAgentsBoard(b);
+    b.desktop.agentDialogue = true;
+    Object.assign(b.desktop.missions[0].members[0], { privateRoot: root, session: null, pane: null });
+  }, true, true, { now });
+  const held = rig.holdRequest('agent-history');
+  await page.keyboard.press('Control+k');
+  await searchBox(page).fill('suivi-app');
+  await palette(page).getByRole('group', { name: 'Agents' }).getByRole('option').first().click();
+  await expect.poll(held.waiting).toBe(true);
+  root = 'changed';
+  await page.clock.fastForward(6100);
+  await expect(page.getByRole('dialog')).toContainText('Cette activité a changé');
+  expect(held.calls()).toBe(1);
+  held.release({ version: 1, live: true, messages: [], more: false,
+    events: [{ seq: 1, at: new Date(now).toISOString(), kind: 'event', subject: '', text: 'Ancien journal' }] });
+  await page.clock.fastForward(3000);
+  await expect(page.getByRole('dialog')).not.toContainText('Ancien journal');
+});
+
+test('Agent journal retries a failed read and clears private rows when access disappears', { tag: '@flow' }, async ({ page }) => {
+  await page.clock.install({ time: now });
+  await page.setViewportSize({ width: 1680, height: 910 });
+  let allowed = true;
+  const rig = await open(page, b => {
+    sevenAgentsBoard(b, 'wait');
+    b.desktop.agentDialogue = allowed;
+    b.desktop.missions[0].members[0].privateRoot = 'parent';
+  }, true, true, { now });
+  const held = rig.holdRequest('agent-history');
+  const calls = journal(rig.chat);
+  await overview(page).getByRole('button', { name: /Iris · App/ }).click();
+  const detail = page.getByRole('dialog', { name: /Iris/ });
+  await expect.poll(held.waiting).toBe(true);
+  held.release('timeout');
+  await expect(detail).toContainText('Actualisation interrompue');
+  await detail.getByRole('button', { name: 'Réessayer' }).click();
+  await expect(detail).toContainText('Aucun événement pour ce fil');
+  rig.chat.activity.push({ thread: 't0', seq: 1, kind: 'ci', at: new Date(now).toISOString(), subject: '', text: 'Compilation commencée' });
+  await page.clock.fastForward(2500);
+  await expect(detail).toContainText('Compilation commencée');
+  allowed = false;
+  await page.clock.fastForward(5500);
+  await expect(detail).toContainText('Journal indisponible');
+  await expect(detail).not.toContainText('Compilation commencée');
+  const count = calls.filter(c => c['agent-history']).length;
+  await page.clock.fastForward(5500);
+  expect(calls.filter(c => c['agent-history'])).toHaveLength(count);
+});

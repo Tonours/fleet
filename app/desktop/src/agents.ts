@@ -13,7 +13,8 @@ export interface AgentExactRef {
   missionId: string;
   memberId: string;
   generation: string;
-  session: string;
+  session: string | null;
+  privateRoot: string | null;
   agentName: string;
 }
 
@@ -54,7 +55,7 @@ export interface ObservedAgent {
   key: string;
   source: AgentSource;
   sourceLabel: string;
-  /** Exact local detail only when unambiguous thread+generation+session exists; else dated section. */
+  /** Exact local detail only when unambiguous thread and generation have a session or a verified parent; else dated section. */
   route: 'detail' | 'section';
   exactRef: AgentExactRef | null;
   name: string;
@@ -367,8 +368,8 @@ export function observedAgents(board: Reading, ctx: ObservedContext): ObservedRo
     for (const member of mission.members) {
       if (!isIncludedMember(member)) continue;
       activeMembers.push({ mission, member, index: memberSeq++ });
-      if (mission.id && member.id && member.generation && member.session) {
-        const sig = JSON.stringify([member.id, member.generation, member.session]);
+      if (mission.id && member.id && member.generation) {
+        const sig = JSON.stringify([member.id, member.generation]);
         exactCounts.set(sig, (exactCounts.get(sig) ?? 0) + 1);
       }
     }
@@ -419,8 +420,8 @@ export function observedAgents(board: Reading, ctx: ObservedContext): ObservedRo
       mission.id &&
       member.id &&
       member.generation &&
-      member.session &&
-      exactCounts.get(JSON.stringify([member.id, member.generation, member.session])) === 1
+      (member.session || member.privateRoot) &&
+      exactCounts.get(JSON.stringify([member.id, member.generation])) === 1
     );
     const exactRef: AgentExactRef | null = hasExactIdentity
       ? {
@@ -430,7 +431,8 @@ export function observedAgents(board: Reading, ctx: ObservedContext): ObservedRo
           missionId: mission.id,
           memberId: member.id,
           generation: member.generation!,
-          session: member.session!,
+          session: member.session,
+          privateRoot: member.privateRoot ?? null,
           agentName: name,
         }
       : null;
@@ -633,6 +635,7 @@ export function revalidateAgentRef(
       item.exactRef.memberId === ref.memberId &&
       item.exactRef.generation === ref.generation &&
       item.exactRef.session === ref.session &&
+      item.exactRef.privateRoot === ref.privateRoot &&
       item.exactRef.agentName === ref.agentName,
   );
   return matches.length === 1 ? matches[0] : null;

@@ -12,7 +12,8 @@ import {
   type ObservedAgent,
 } from './agents';
 import { dateLabel, type Target } from './board';
-import type { Reading } from './desktop';
+import type { Reading, Scope } from './desktop';
+import { AgentLog } from './AgentLog';
 import { AgentRow } from '#components/agent-row';
 import { References, WebLink } from './WebLink';
 
@@ -25,9 +26,7 @@ const plain = (text: string) =>
 const plural = (n: number, one: string, many: string) => `${n} ${n > 1 ? many : one}`;
 
 export function AgentDetailDialog({
-  board,
-  offline,
-  target,
+  scope,
   connection,
   exactRef,
   initialName,
@@ -35,9 +34,7 @@ export function AgentDetailDialog({
   openList,
   close,
 }: {
-  board: Reading;
-  offline: boolean;
-  target: Target;
+  scope: Scope;
   connection: string | null;
   exactRef: AgentExactRef;
   initialName: string;
@@ -45,6 +42,7 @@ export function AgentDetailDialog({
   openList: () => void;
   close: () => void;
 }) {
+  const { board, target, disabled: offline } = scope;
   const ctx = { offline, target, connection };
   const item = invalid ? null : revalidateAgentRef(board, exactRef, ctx);
   const roster = observedAgents(board, ctx);
@@ -55,10 +53,10 @@ export function AgentDetailDialog({
     <Dialog
       label={`Activité · ${heading}`}
       close={close}
-      className="w-[min(94vw,42rem)]"
+      className={item ? "w-[min(94vw,67rem)]" : "w-[min(94vw,42rem)]"}
       header={
         <>
-          <h2 className="m-0 text-sm/5 font-semibold text-foreground">
+          <h2 className="m-0 text-base/6 font-semibold text-foreground">
             {heading}
             {item?.project && <span className="font-normal text-muted-foreground"> · {item.project}</span>}
           </h2>
@@ -89,180 +87,189 @@ export function AgentDetailDialog({
           </p>
         </div>
       ) : (
-        <div className="grid gap-4">
-          {roster.staleNotice && (
-            <StatusLabel as="p" tone="warning" className="m-0 text-sm/5">
-              {roster.staleNotice}
-            </StatusLabel>
-          )}
-          {roster.partialNotice && (
-            <p className="m-0 text-sm/5 text-muted-foreground">{roster.partialNotice}</p>
-          )}
-
-          <section className="grid gap-1.5 rounded-xl bg-surface-subtle p-3">
-            <h3 className="m-0 text-xs/5 font-semibold text-muted-foreground">État du terminal</h3>
-            <div className="flex flex-wrap items-baseline justify-between gap-2">
-              <StatusLabel
-                tone={item.tone}
-                className="text-sm/5 font-medium"
-              >
-                {item.statusLabel}
-              </StatusLabel>
-              {item.harness && <span className="text-xs/5 text-muted-foreground">{item.harness}</span>}
-            </div>
-            <p className="m-0 text-sm/5 text-foreground">
-              {[
-                item.terminalStateLabel !== item.statusLabel && item.terminalStateLabel,
-                item.threadStateLabel !== item.statusLabel && item.threadStateLabel,
-              ]
-                .filter(Boolean)
-                .join(' · ')}
-            </p>
-            {item.stalled && (
+        <div className="-mt-3 grid items-start gap-4 @min-[49rem]:grid-cols-[minmax(0,4fr)_minmax(0,5fr)]">
+          <div className="grid gap-2.5">
+            {roster.staleNotice && (
               <StatusLabel as="p" tone="warning" className="m-0 text-sm/5">
-                Sans activité récente observée dans le terminal.
+                {roster.staleNotice}
               </StatusLabel>
             )}
-            {item.tool && (
-              <p className="m-0 text-xs/5 text-muted-foreground">
-                Dernier outil observé · {item.tool}
-                {item.toolAt != null ? ` (${when(item.toolAt)})` : ''}
-              </p>
+            {roster.partialNotice && (
+              <p className="m-0 text-sm/5 text-muted-foreground">{roster.partialNotice}</p>
             )}
-          </section>
 
-          <section className="grid gap-1.5 rounded-xl bg-surface-subtle p-3">
-            <h3 className="m-0 text-xs/5 font-semibold text-muted-foreground">
-              Déclaration de l’agent
-            </h3>
-            {item.phaseLabel || item.nextStep || item.correction || item.dependencies.length > 0 ? (
-              <>
-                <div className="flex flex-wrap items-baseline justify-between gap-2">
-                  <span className="text-sm/5 font-medium text-foreground">
-                    {item.phaseLabel ? `Phase annoncée · ${item.phaseLabel}` : 'Annonce de l’agent'}
-                  </span>
-                  {item.workObservedAt != null && (
-                    <span className="text-xs/5 text-muted-foreground tabular-nums">
-                      Annoncé à {when(item.workObservedAt)}
+            <section className="grid gap-1 rounded-xl bg-surface-subtle px-3 py-2.5">
+              <h3 className="m-0 text-xs/5 font-semibold text-muted-foreground">État du terminal</h3>
+              <div className="flex flex-wrap items-baseline justify-between gap-2">
+                <StatusLabel
+                  tone={item.tone}
+                  className="text-sm/5 font-medium"
+                >
+                  {item.statusLabel}
+                </StatusLabel>
+                {item.harness && <span className="text-xs/5 text-muted-foreground">{item.harness}</span>}
+              </div>
+              <p className="m-0 text-sm/5 text-foreground">
+                {[
+                  item.terminalStateLabel !== item.statusLabel && item.terminalStateLabel,
+                  item.threadStateLabel !== item.statusLabel && item.threadStateLabel,
+                ]
+                  .filter(Boolean)
+                  .join(' · ')}
+              </p>
+              {item.stalled && (
+                <StatusLabel as="p" tone="warning" className="m-0 text-sm/5">
+                  Sans activité récente observée dans le terminal.
+                </StatusLabel>
+              )}
+              {item.tool && (
+                <p className="m-0 text-xs/5 text-muted-foreground">
+                  Dernier outil observé · {item.tool}
+                  {item.toolAt != null ? ` (${when(item.toolAt)})` : ''}
+                </p>
+              )}
+            </section>
+
+            <section className="grid gap-1 rounded-xl bg-surface-subtle px-3 py-2.5">
+              <h3 className="m-0 text-xs/5 font-semibold text-muted-foreground">
+                Déclaration de l’agent
+              </h3>
+              {item.phaseLabel || item.nextStep || item.correction || item.dependencies.length > 0 ? (
+                <>
+                  <div className="flex flex-wrap items-baseline justify-between gap-2">
+                    <span className="text-sm/5 font-medium text-foreground">
+                      {item.phaseLabel ? `Phase annoncée · ${item.phaseLabel}` : 'Annonce de l’agent'}
+                    </span>
+                    {item.workObservedAt != null && (
+                      <span className="text-xs/5 text-muted-foreground tabular-nums">
+                        Annoncé à {when(item.workObservedAt)}
+                      </span>
+                    )}
+                  </div>
+                  {item.workObservedInvalid && (
+                    <StatusLabel as="p" tone="warning" className="m-0 text-sm/5">
+                      Horodatage de l’annonce non vérifié.
+                    </StatusLabel>
+                  )}
+                  {item.nextStep && (
+                    <p className="m-0 text-sm/5 text-foreground">
+                      Prochaine étape · <References text={item.nextStep} repo={item.pull?.repo} />
+                    </p>
+                  )}
+                  {item.correction && (
+                    <p className="m-0 text-sm/5 text-foreground">
+                      Correction déclarée · <References text={item.correction} repo={item.pull?.repo} />
+                    </p>
+                  )}
+                  {item.dependencies.length > 0 && (
+                    <ul className="m-0 list-none space-y-1.5 border-t border-border pt-2 p-0">
+                      {item.dependencies.map((dep, i) => (
+                        <li key={`${dep.kind}:${dep.label}:${i}`} className="grid gap-0.5 text-sm/5">
+                          <div className="flex flex-wrap items-baseline justify-between gap-2">
+                            <StatusLabel
+                              tone={dep.failed ? 'destructive' : 'warning'}
+                              className="text-sm/5 font-medium"
+                            >
+                              {dep.label}
+                            </StatusLabel>
+                            {dep.since != null ? (
+                              <span className="text-xs/5 text-muted-foreground tabular-nums">
+                                Depuis {when(dep.since)}
+                              </span>
+                            ) : dep.sinceInvalid ? (
+                              <span className="text-xs/5 text-warning">Date non vérifiée</span>
+                            ) : null}
+                          </div>
+                          {dep.reason && <p className="m-0 text-sm/5 text-muted-foreground">{dep.reason}</p>}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </>
+              ) : (
+                <p className="m-0 text-sm/5 text-muted-foreground">Aucune phase déclarée dans ce relevé.</p>
+              )}
+            </section>
+
+            <section className="grid gap-1 rounded-xl bg-surface-subtle px-3 py-2.5">
+              <h3 className="m-0 text-xs/5 font-semibold text-muted-foreground">
+                Dernière réussite vérifiée (ce fil)
+              </h3>
+              {item.verifiedResult ? (
+                <>
+                  <div className="flex flex-wrap items-baseline justify-between gap-2">
+                    <StatusLabel tone="success" className="text-sm/5 font-medium">
+                      {item.verifiedResult.label}
+                    </StatusLabel>
+                    <span className="text-xs/5 text-muted-foreground">
+                      Source · {item.verifiedResult.sourceLabel}
+                    </span>
+                  </div>
+                  <p className="m-0 text-sm/5 text-foreground tabular-nums">
+                    {item.verifiedResult.completedAt != null
+                      ? `Réussi à ${when(item.verifiedResult.completedAt)}`
+                      : `Succès observé à ${when(item.verifiedResult.observedAt)} · heure de fin inconnue`}
+                  </p>
+                  {item.verifiedResult.revision && (
+                    <p className="m-0 text-xs/5 text-muted-foreground">
+                      Révision ·{' '}
+                      <code className="rounded bg-secondary px-1 py-0.5 text-foreground">
+                        {item.verifiedResult.shortRevision}
+                      </code>
+                      {item.verifiedResult.revision.length > 7 && (
+                        <span className="ml-1.5 break-all">{item.verifiedResult.revision}</span>
+                      )}
+                    </p>
+                  )}
+                  {item.verifiedResult.reference && (
+                    <p className="m-0 text-xs/5 text-muted-foreground">
+                      Référence · {item.verifiedResult.reference}
+                    </p>
+                  )}
+                </>
+              ) : (
+                <p className="m-0 text-sm/5 text-muted-foreground">
+                  Aucune réussite vérifiée pour ce fil dans ce relevé.
+                </p>
+              )}
+            </section>
+
+            <section className="grid gap-1 rounded-xl bg-surface-subtle px-3 py-2.5">
+              <h3 className="m-0 text-xs/5 font-semibold text-muted-foreground">Mission et liens</h3>
+              <p className="m-0 text-sm/5 text-foreground">
+                {[item.missionTitle, item.slugTitle && item.slugTitle !== item.missionTitle ? item.slugTitle : null]
+                  .filter(Boolean)
+                  .join(' · ') || 'Fil sans libellé'}
+              </p>
+              {(item.pull || item.ticket) ? (
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm/5">
+                  {item.pull && (
+                    <span>
+                      PR · <WebLink href={item.pull.url} text={'#' + item.pull.number} />{' '}
+                      <span className="text-xs/5 text-muted-foreground">({item.pull.repo})</span>
+                    </span>
+                  )}
+                  {item.ticket && (
+                    <span>
+                      Ticket · <WebLink href={item.ticket.url} text={item.ticket.identifier} />
+                      {item.ticket.title && (
+                        <span className="text-xs/5 text-muted-foreground"> · {item.ticket.title}</span>
+                      )}
                     </span>
                   )}
                 </div>
-                {item.workObservedInvalid && (
-                  <StatusLabel as="p" tone="warning" className="m-0 text-sm/5">
-                    Horodatage de l’annonce non vérifié.
-                  </StatusLabel>
-                )}
-                {item.nextStep && (
-                  <p className="m-0 text-sm/5 text-foreground">
-                    Prochaine étape · <References text={item.nextStep} repo={item.pull?.repo} />
-                  </p>
-                )}
-                {item.correction && (
-                  <p className="m-0 text-sm/5 text-foreground">
-                    Correction déclarée · <References text={item.correction} repo={item.pull?.repo} />
-                  </p>
-                )}
-                {item.dependencies.length > 0 && (
-                  <ul className="m-0 list-none space-y-1.5 border-t border-border pt-2 p-0">
-                    {item.dependencies.map((dep, i) => (
-                      <li key={`${dep.kind}:${dep.label}:${i}`} className="grid gap-0.5 text-sm/5">
-                        <div className="flex flex-wrap items-baseline justify-between gap-2">
-                          <StatusLabel
-                            tone={dep.failed ? 'destructive' : 'warning'}
-                            className="text-sm/5 font-medium"
-                          >
-                            {dep.label}
-                          </StatusLabel>
-                          {dep.since != null ? (
-                            <span className="text-xs/5 text-muted-foreground tabular-nums">
-                              Depuis {when(dep.since)}
-                            </span>
-                          ) : dep.sinceInvalid ? (
-                            <span className="text-xs/5 text-warning">Date non vérifiée</span>
-                          ) : null}
-                        </div>
-                        {dep.reason && <p className="m-0 text-sm/5 text-muted-foreground">{dep.reason}</p>}
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </>
-            ) : (
-              <p className="m-0 text-sm/5 text-muted-foreground">Aucune phase déclarée dans ce relevé.</p>
-            )}
-          </section>
-
-          <section className="grid gap-1.5 rounded-xl bg-surface-subtle p-3">
-            <h3 className="m-0 text-xs/5 font-semibold text-muted-foreground">
-              Dernière réussite vérifiée (ce fil)
-            </h3>
-            {item.verifiedResult ? (
-              <>
-                <div className="flex flex-wrap items-baseline justify-between gap-2">
-                  <StatusLabel tone="success" className="text-sm/5 font-medium">
-                    {item.verifiedResult.label}
-                  </StatusLabel>
-                  <span className="text-xs/5 text-muted-foreground">
-                    Source · {item.verifiedResult.sourceLabel}
-                  </span>
-                </div>
-                <p className="m-0 text-sm/5 text-foreground tabular-nums">
-                  {item.verifiedResult.completedAt != null
-                    ? `Réussi à ${when(item.verifiedResult.completedAt)}`
-                    : `Succès observé à ${when(item.verifiedResult.observedAt)} · heure de fin inconnue`}
-                </p>
-                {item.verifiedResult.revision && (
-                  <p className="m-0 text-xs/5 text-muted-foreground">
-                    Révision ·{' '}
-                    <code className="rounded bg-secondary px-1 py-0.5 text-foreground">
-                      {item.verifiedResult.shortRevision}
-                    </code>
-                    {item.verifiedResult.revision.length > 7 && (
-                      <span className="ml-1.5 break-all">{item.verifiedResult.revision}</span>
-                    )}
-                  </p>
-                )}
-                {item.verifiedResult.reference && (
-                  <p className="m-0 text-xs/5 text-muted-foreground">
-                    Référence · {item.verifiedResult.reference}
-                  </p>
-                )}
-              </>
-            ) : (
-              <p className="m-0 text-sm/5 text-muted-foreground">
-                Aucune réussite vérifiée pour ce fil dans ce relevé.
-              </p>
-            )}
-          </section>
-
-          <section className="grid gap-1.5 rounded-xl bg-surface-subtle p-3">
-            <h3 className="m-0 text-xs/5 font-semibold text-muted-foreground">Mission et liens</h3>
-            <p className="m-0 text-sm/5 text-foreground">
-              {[item.missionTitle, item.slugTitle && item.slugTitle !== item.missionTitle ? item.slugTitle : null]
-                .filter(Boolean)
-                .join(' · ') || 'Fil sans libellé'}
+              ) : (
+                <p className="m-0 text-sm/5 text-muted-foreground">Aucun lien associé à ce fil.</p>
+              )}
+            </section>
+          </div>
+          {exactRef.privateRoot && board.desktop.agentDialogue && !roster.stale ? (
+            <AgentLog scope={scope} identity={exactRef} root={exactRef.privateRoot} />
+          ) : (
+            <p className="m-0 rounded-xl border p-4 text-sm/5 text-muted-foreground">
+              {roster.stale ? 'Journal suspendu jusqu’à la reprise de la connexion et du suivi.' : 'Journal indisponible pour ce fil sur cet hôte.'}
             </p>
-            {(item.pull || item.ticket) ? (
-              <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm/5">
-                {item.pull && (
-                  <span>
-                    PR · <WebLink href={item.pull.url} text={'#' + item.pull.number} />{' '}
-                    <span className="text-xs/5 text-muted-foreground">({item.pull.repo})</span>
-                  </span>
-                )}
-                {item.ticket && (
-                  <span>
-                    Ticket · <WebLink href={item.ticket.url} text={item.ticket.identifier} />
-                    {item.ticket.title && (
-                      <span className="text-xs/5 text-muted-foreground"> · {item.ticket.title}</span>
-                    )}
-                  </span>
-                )}
-              </div>
-            ) : (
-              <p className="m-0 text-sm/5 text-muted-foreground">Aucun lien associé à ce fil.</p>
-            )}
-          </section>
+          )}
         </div>
       )}
     </Dialog>
@@ -347,7 +354,7 @@ export function AgentsDialog({
         )}
 
         <p className="m-0 text-sm/5 text-muted-foreground">
-          Un même agent peut avoir plusieurs activités. Chaque ligne indique son projet ou sa source.
+          Un même agent peut avoir plusieurs activités. Seuls les fils de mission identifiés donnent accès au journal.
         </p>
 
         {roster.items.length === 0 ? (

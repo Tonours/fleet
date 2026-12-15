@@ -147,7 +147,7 @@ function Outcome({ run, latest }: { run: ReviewRun; latest?: string }) {
             <span className="font-sans font-normal text-muted-foreground"> · Ancienne révision</span>
           )}
           {run.state && (
-            <span className="font-sans font-normal text-muted-foreground"> · {label(run.state)}</span>
+            <span className="font-sans font-normal text-muted-foreground"> · {run.native ? 'Analyse locale' : 'Fil de travail'} · {label(run.state)}</span>
           )}
         </strong>
         <time className="text-xs text-muted-foreground">
@@ -193,15 +193,25 @@ function assess(group: ReviewGroup) {
     uncertain && unavailable,
     candidates.size > 1 && unknownOrder,
   ].filter((cause) => cause !== false);
+  // The recorded time may denote a request, not the verdict. Never use it to pick a winning opinion.
+  const opinions = new Map<string, ReviewRun>();
+  for (const run of current) {
+    const verdict = run.verdict;
+    const meaning = run.approved ? verdicts.approve
+      : verdict && verdict !== 'failed' && verdict !== 'approved' ? verdicts[verdict] ?? verdict : null;
+    if (!meaning) continue;
+    // An agreeing local note must not displace a reported GitHub opinion.
+    if (!opinions.has(meaning) || !run.native) opinions.set(meaning, run);
+  }
+  const opinion = opinions.size > 1 ? 'Avis divergents' : opinions.values().next().value?.github;
   const headline = failed ? reviewFailure
     : candidates.size > 1 ? 'Révision courante à confirmer'
-    : uncertain ? 'Réactions Slack indisponibles'
+    : opinion ? opinion
     : current.some((r) => r.verifying) ? 'Vérification en cours'
     : current.length > 1 ? 'Plusieurs essais sur cette révision'
-    : current.some((r) => r.approved) ? 'Approbation GitHub confirmée'
     : group.observations.some((w) => w.state === 'running') ? 'Analyse en cours'
     : 'Suivi automatique';
-  return { group, latest, candidates: [...candidates], current, causes, headline, observationFailed };
+  return { group, latest, candidates: [...candidates], current, causes, headline, opinion, observationFailed };
 }
 
 function Summary({ item }: { item: ReturnType<typeof assess> }) {
@@ -212,6 +222,7 @@ function Summary({ item }: { item: ReturnType<typeof assess> }) {
     return (
       <span className="mt-1 flex flex-wrap items-center gap-1 text-muted-foreground">
         <span className="w-full">{current.length} essais · {candidates.length === 1 ? 'même révision' : 'plusieurs révisions'}</span>
+        {item.opinion && <span className="w-full text-foreground">{item.opinion}</span>}
         {item.causes.map((cause) => (
           <StatusLabel key={cause} badge tone={cause === reviewFailure ? 'destructive' : 'warning'}>
             {cause}
@@ -258,6 +269,7 @@ function Review({
   return (
     <Disclosure
       data-anchor
+      className="group/review"
       data-target={pullKey('reviews', group)}
       item
       summary={
@@ -268,7 +280,9 @@ function Review({
           </span>
           {latest ? <time>{requestedAt && 'Demande · '}{dateLabel(latest.at!, at)}</time> : <span aria-hidden />}
           <span className={sentence + ' mt-0 min-[64rem]:mt-0'}>
-            <Summary item={item} />
+            <span className={current.length === 1 && candidates.length === 1 && !item.observationFailed ? 'group-open/review:hidden' : undefined}>
+              <Summary item={item} />
+            </span>
             {revisions.length > 1
               ? revisions.join(' / ')
               : revisions.length
@@ -682,7 +696,11 @@ export function Reviews({
             <h3 className="text-sm font-semibold text-foreground">Intervention</h3>
             <p className="mt-1 text-sm text-muted-foreground">
               {selected.causes.length > 0
-                ? `À vérifier · ${selected.causes.join(' · ')}.`
+                ? selected.causes.map((cause) => {
+                    if (cause === unavailable) return 'Vérifier la présence du message dans Slack.';
+                    if (cause === unknownOrder) return 'Confirmer la révision actuelle sur GitHub.';
+                    return 'Examiner l’échec de la relecture.';
+                  }).join(' ')
                 : 'Aucune alerte dans ce relevé.'}
             </p>
           </div>

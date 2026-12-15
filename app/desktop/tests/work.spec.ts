@@ -421,3 +421,47 @@ test('G3 · the wide filter never leaves an unrelated PR visible for an empty re
   await input.clear();
   await expect(detail).toBeVisible();
 });
+
+test('I1 · review heading and thread state are independent of Slack reactions', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await openReviews(page, [{ number: 1, state: 'working', approved: false, verdict: 'commented', delivery: 'unavailable' }], [], true);
+  const panel = reviews(page);
+  await expect(panel.getByRole('region', { name: 'Détail de la review' }).getByRole('heading', { level: 2 })).toContainText('Commentaire', { timeout: 1500 });
+  await expect(panel.locator('[data-part=outcome]')).toContainText('Fil de travail · En cours');
+  await expect(panel.getByRole('complementary', { name: 'PR d’un collègue' })).toContainText('Vérifier la présence du message dans Slack');
+});
+
+for (const width of [900, 1280]) {
+  test(`I1 · ${width} · distinguish disagreement from a shared review verdict`, { tag: '@flow' }, async ({ page }) => {
+    await page.setViewportSize({ width, height: 650 });
+    const requested = { approved: false, verdict: 'changes-requested' };
+    await openReviews(page, [{ number: 1 }, { number: 1, ...requested }, { number: 2, ...requested }, { number: 2, ...requested }], [], true);
+    const rows = reviews(page).locator(width === 900 ? 'summary[data-item]' : 'button[data-item]');
+    await expect(rows.filter({ hasText: '#1' })).toContainText('Avis divergents', { timeout: 1500 });
+    await expect(rows.filter({ hasText: '#2' })).toContainText('Modifications demandées');
+  });
+}
+
+test('I1 · expanded compact review shows a single visible set of facts', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 900, height: 650 });
+  await openReviews(page, [{ number: 1, delivery: 'unavailable' }], [], true);
+  const panel = reviews(page);
+  const row = panel.locator('summary').first();
+  await expect(row.getByText(unavailable)).toBeVisible();
+  await row.press('Enter');
+  await expect(panel.getByText(unavailable).filter({ visible: true })).toHaveCount(1, { timeout: 1500 });
+  await expect(panel.locator('[data-part=outcome]').getByText(unavailable)).toBeVisible();
+  await row.press('Enter');
+  await expect(row.getByText(unavailable)).toBeVisible();
+});
+
+test('I1 · matching local and reported opinions do not conflict just because their provenance differs', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await openReviews(page, [
+    { number: 1, approved: false, verdict: 'request-changes', attempts: 2, delivery: null, posted: false },
+    { number: 1, approved: false, verdict: 'changes-requested' },
+  ], [], true);
+  const row = reviews(page).locator('button[data-item]').first();
+  await expect(row).toContainText('GitHub · Avis rapporté · Modifications demandées', { timeout: 1500 });
+  await expect(row).not.toContainText('Avis divergents');
+});

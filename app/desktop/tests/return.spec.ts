@@ -252,3 +252,28 @@ for (const mode of ['missing page', 'wrong witness', 'wrong start'] as const) {
     expect(marks).toHaveLength(1);
   });
 }
+
+test('I1 · failures lead the page without reordering the facts of a subject', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 900, height: 650 });
+  await paged(page);
+  await block(page).locator('summary').click();
+  const first = block(page).locator('[data-part=return-subject]').first();
+  await expect(first).toContainText('portail-ci', { timeout: 1500 });
+  await expect(first.locator('[data-category=failure]').last()).toBeInViewport({ ratio: 1 });
+  const dates = await first.locator('time').evaluateAll((times) => times.map((t) => t.getAttribute('datetime')));
+  expect(dates).toEqual([...dates].sort());
+});
+
+for (const moved of [false, true]) {
+  test(`I1 · Lu keeps a visible reading focus after acknowledgement, moved=${moved}`, { tag: '@flow' }, async ({ page }) => {
+    const { confirm, marks } = await start(page);
+    const input = page.getByRole('textbox', { name: 'Message à Fleet' });
+    await lu(page).press('Enter');
+    await expect.poll(() => marks.length).toBe(1);
+    if (moved) await input.focus();
+    confirm();
+    await expect(read(page)).toBeVisible();
+    if (moved) await expect(input).toBeFocused();
+    else await expect(block(page).locator('summary')).toBeFocused({ timeout: 1500 });
+  });
+}

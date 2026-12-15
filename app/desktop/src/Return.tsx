@@ -72,6 +72,9 @@ export function useReturn(scope: Scope, space: Space) {
   const [preview, setPreview] = useState<Saved>();
   const [problem, setProblem] = useState(false);
   const [opened, setOpened] = useState<number>();
+  const recapRoot = useRef<HTMLDivElement>(null);
+  const readButton = useRef<HTMLButtonElement>(null);
+  const restoreFocus = useRef(false);
   const details = useRef<HTMLDetailsElement>(null);
   const positions = useRef(new Map<WireSpace, Saved>());
   const pending = useRef(new Set<WireSpace>());
@@ -163,6 +166,7 @@ export function useReturn(scope: Scope, space: Space) {
         const done = { ...saved, from: until, summary: null, page: undefined, archive: result.archive };
         positions.current.set(mapped, done);
         if (mapped === 'feed') {
+          restoreFocus.current = document.activeElement === readButton.current;
           setPreview({ ...done, summary: page ? page.summary : saved.summary, read: true });
           setProblem(false);
         }
@@ -181,7 +185,17 @@ export function useReturn(scope: Scope, space: Space) {
   const read = !!preview?.read;
   const archive = preview?.archive ?? [];
   const page = read ? undefined : preview?.page;
-  const groups = page?.groups ?? [];
+  // Prioritize affected subjects without changing the order or boundary of their facts.
+  const groups = [...(page?.groups ?? [])];
+  const failed = (group: (typeof groups)[number]) => group.facts.some((fact) => fact.category === 'failure');
+  groups.sort((a, b) => Number(failed(b)) - Number(failed(a)));
+  useLayoutEffect(() => {
+    if (!restoreFocus.current) return;
+    restoreFocus.current = false;
+    if (read && (document.activeElement === readButton.current || document.activeElement === document.body)) {
+      (details.current?.querySelector('summary') ?? recapRoot.current)?.focus({ preventScroll: true });
+    }
+  }, [read]);
   const headline = page ? page.summary : (preview?.summary ?? null);
   const partial = page?.hasMore ? page : undefined;
   const last = partial && groups.flatMap((g) => g.facts).find((f) => f.seq === partial.through.seq);
@@ -199,6 +213,8 @@ export function useReturn(scope: Scope, space: Space) {
       : `Reprises précédentes (${archive.length})`;
   const recap = hasContent ? (
     <div
+      ref={recapRoot}
+      tabIndex={-1}
       data-part={problem ? 'return-error' : headline ? 'return' : 'recaps-bar'}
       className="mb-3 rounded-xl px-2.5 py-1.5 hover:bg-surface-subtle short:mb-1 short:py-0.5"
     >
@@ -280,6 +296,7 @@ export function useReturn(scope: Scope, space: Space) {
             )}
             <div className="grid shrink-0 items-center justify-items-end *:[grid-area:1/1]">
               <Button
+                ref={readButton}
                 data-action="read"
                 variant="ghost"
                 className={cn('h-7 px-2.5 text-xs', read && 'invisible')}

@@ -192,7 +192,9 @@ impl Item {
                 text.len(),
                 question.id
             ),
-            Item::FailedGroup { project, threads, .. } => format!(
+            Item::FailedGroup {
+                project, threads, ..
+            } => format!(
                 "{} bytes ({} failed threads in {}): inspect via `fleet context --project {}`",
                 text.len(),
                 threads.len(),
@@ -369,7 +371,10 @@ impl Decider {
                     && open.opened == q.opened
             }),
             Item::Proposal(p) => self.storage().proposal(&p.id)?.is_some_and(|open| {
-                matches!(open.status, ProposalStatus::Pending | ProposalStatus::Unknown)
+                matches!(
+                    open.status,
+                    ProposalStatus::Pending | ProposalStatus::Unknown
+                )
             }),
             Item::Kept(t) => self
                 .storage()
@@ -379,11 +384,9 @@ impl Decider {
             Item::FailedGroup { threads, .. } => {
                 let mut any = false;
                 for t in threads {
-                    if self
-                        .storage()
-                        .thread(&t.id)?
-                        .is_some_and(|cur| cur.state == ThreadState::Failed && cur.updated_at == t.updated_at)
-                    {
+                    if self.storage().thread(&t.id)?.is_some_and(|cur| {
+                        cur.state == ThreadState::Failed && cur.updated_at == t.updated_at
+                    }) {
                         any = true;
                         break;
                     }

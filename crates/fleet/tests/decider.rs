@@ -917,7 +917,10 @@ fn groups_identical_failed_threads_without_mutating_threads_decider_at() {
         assert!(escalated[0].text.contains("5 threads en échec"));
         for i in 1..=5 {
             let t = rig.storage.thread(&format!("tf{i}")).unwrap().unwrap();
-            assert_eq!(t.decider_at, None, "threads.decider_at must remain untouched");
+            assert_eq!(
+                t.decider_at, None,
+                "threads.decider_at must remain untouched"
+            );
         }
         // Next sweep does not re-queue the already handled group.
         decider.sweep().await;

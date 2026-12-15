@@ -387,8 +387,7 @@ pub(super) struct Core {
     bin_dir: PathBuf,
     pub(super) socket_path: PathBuf,
     base_env: Vec<(String, String)>,
-    pub(super) live_turns:
-        Rc<RefCell<HashMap<String, super::conversation::LiveProgress>>>,
+    pub(super) live_turns: Rc<RefCell<HashMap<String, super::conversation::LiveProgress>>>,
 }
 
 impl Core {
@@ -1913,10 +1912,7 @@ pub async fn start_daemon(options: DaemonOptions) -> Result<Daemon, StartupError
             budget: Budget::default(),
             lock: Rc::clone(&spend_lock),
         }),
-        has_interlocutor: config
-            .agents
-            .iter()
-            .any(|agent| agent.name == INTERLOCUTOR),
+        has_interlocutor: config.agents.iter().any(|agent| agent.name == INTERLOCUTOR),
     });
     let ladder = super::ladder::create_ladder(super::ladder::LadderDeps {
         storage: Rc::clone(&storage),

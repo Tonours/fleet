@@ -84,7 +84,10 @@ pub async fn report(
     caller: &Caller,
     params: Option<&Value>,
 ) -> CallResult<Value> {
-    report_for_daemon(storage, panes, homes, threads, config, caller, params, false).await
+    report_for_daemon(
+        storage, panes, homes, threads, config, caller, params, false,
+    )
+    .await
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -172,8 +175,6 @@ pub async fn report_for_daemon(
                 &id,
                 &format!("watchdog-recovery:{key}"),
                 Some(&id),
-                Some(&target.project),
-                Some(&target.slug),
                 "Thread relancé automatiquement par le watchdog",
             );
             return Ok(json!({"status":"recovered","thread":id}));

@@ -1138,10 +1138,16 @@ fn chief_approve_reject_and_settle_record_confirmed_autonomous_journal_entries()
         .approve(&chief, Some(&json!({"id": p_approve["id"]})))
         .expect("chief approve");
     unit.proposals
-        .reject(&chief, Some(&json!({"id": p_reject["id"], "reason": "wrong"})))
+        .reject(
+            &chief,
+            Some(&json!({"id": p_reject["id"], "reason": "wrong"})),
+        )
         .expect("chief reject");
     unit.proposals
-        .settle(&chief, Some(&json!({"id": p_settle["id"], "outcome": "done"})))
+        .settle(
+            &chief,
+            Some(&json!({"id": p_settle["id"], "outcome": "done"})),
+        )
         .expect("chief settle");
 
     let conn = rusqlite::Connection::open(&unit.path).expect("open db");

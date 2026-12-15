@@ -174,7 +174,8 @@ impl Storage {
     pub(crate) fn start_turn(&self, turn: NewTurn<'_>) -> Result<(), StorageError> {
         let profile = turn.profile.map(|(_, identity)| identity);
         self.with("start desktop turn", |c| {
-            execute(c,
+            execute(
+                c,
                 "INSERT INTO desktop_turns(
                      operation,conversation,previous,message,recipient,sent,state,
                      profile_id,profile_provider,profile_model,profile_fingerprint,profile_epoch
@@ -223,7 +224,8 @@ impl Storage {
 
     pub(crate) fn save_turn_steps(&self, op: &str, steps_json: &str) -> Result<(), StorageError> {
         self.with("save desktop turn steps", |c| {
-            execute(c,
+            execute(
+                c,
                 "UPDATE desktop_turns SET steps=? WHERE operation=?",
                 params![steps_json, op],
             )?;
@@ -318,8 +320,6 @@ impl Storage {
         entity_id: &str,
         transition: &str,
         thread: Option<&str>,
-        _project: Option<&str>,
-        _slug: Option<&str>,
         text: &str,
     ) -> Result<(), StorageError> {
         let subject = format!("{entity_kind}:{entity_id}:{transition}");

@@ -26,8 +26,6 @@ impl Threads {
                             &id,
                             "handover",
                             Some(&id),
-                            Some(&project.slug),
-                            None,
                             &format!("Relance autonome du thread {id}"),
                         );
                     }
@@ -441,8 +439,6 @@ impl Threads {
                         id,
                         "handover",
                         Some(id),
-                        Some(&project.slug),
-                        None,
                         &format!("Relance autonome du thread {id}"),
                     );
                 }

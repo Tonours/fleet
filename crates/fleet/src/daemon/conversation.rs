@@ -120,11 +120,14 @@ fn push_bounded(buf: &mut String, chunk: &str, max_bytes: usize) {
 }
 
 fn summarize_tool_title(name: &str, input: &Value) -> (String, Option<String>) {
-    if name == "Bash" {
-        if let Some(cmd) = input.get("command").and_then(Value::as_str) {
-            let clean = cmd.trim();
-            return (format!("$ {}", compact(clean, 84)), Some(compact(clean, 400)));
-        }
+    if name == "Bash"
+        && let Some(cmd) = input.get("command").and_then(Value::as_str)
+    {
+        let clean = cmd.trim();
+        return (
+            format!("$ {}", compact(clean, 84)),
+            Some(compact(clean, 400)),
+        );
     }
     if matches!(name, "Read" | "Grep" | "Glob") {
         let arg = input
@@ -177,10 +180,8 @@ impl LiveProgress {
                                         self.seq += 1;
                                         format!("tool-{}", self.seq)
                                     });
-                                let name = cb
-                                    .get("name")
-                                    .and_then(Value::as_str)
-                                    .unwrap_or("Outil");
+                                let name =
+                                    cb.get("name").and_then(Value::as_str).unwrap_or("Outil");
                                 self.active_tool_id = Some(id.clone());
                                 if !self.steps.iter().any(|s| s.id == id) {
                                     self.steps.push(LiveStep {
@@ -322,10 +323,7 @@ impl LiveProgress {
                                     self.seq += 1;
                                     format!("tool-{}", self.seq)
                                 });
-                            let name = block
-                                .get("name")
-                                .and_then(Value::as_str)
-                                .unwrap_or("Outil");
+                            let name = block.get("name").and_then(Value::as_str).unwrap_or("Outil");
                             let input = block.get("input").unwrap_or(&Value::Null);
                             let (title, detail) = summarize_tool_title(name, input);
                             if let Some(step) = self.steps.iter_mut().find(|s| s.id == id) {
@@ -843,7 +841,9 @@ fn resume(
             db.mark_point(space, &cursor, summary.as_deref(), now_ms())?;
         }
     }
-    Ok(json!({"version":1,"from":start,"summary":summary,"autonomous":autonomous,"archive":db.desktop_returns()?}))
+    Ok(
+        json!({"version":1,"from":start,"summary":summary,"autonomous":autonomous,"archive":db.desktop_returns()?}),
+    )
 }
 
 const DESKTOP_CHIEF_TIMEOUT_MS: i64 = 10 * 60_000;
@@ -874,7 +874,8 @@ fn extract_codex_effort(args: Option<&[String]>) -> Option<String> {
             i += 1;
             args.get(i).map(String::as_str)
         } else {
-            arg.strip_prefix("--config=").or_else(|| arg.strip_prefix("-c="))
+            arg.strip_prefix("--config=")
+                .or_else(|| arg.strip_prefix("-c="))
         };
         if let Some(raw) = val
             && let Some(effort) = raw.strip_prefix("model_reasoning_effort=")
@@ -1330,17 +1331,27 @@ fn prepare(
     Ok((value, launch, advice_profile))
 }
 
+pub(super) struct ProfileCatalog {
+    pub agent: Option<AgentSpec>,
+    pub profiles: BTreeMap<String, HarnessProfile>,
+}
+
 pub(super) fn call(
     db: Rc<Storage>,
     core: Rc<Core>,
-    agent: Option<&AgentSpec>,
-    profiles: &BTreeMap<String, HarnessProfile>,
+    catalog: &ProfileCatalog,
     exchange_dir: &str,
     on_fatal: Rc<dyn Fn(&StorageError)>,
     method: &str,
     params: Option<Value>,
 ) -> CallResult<Value> {
-    let (mut value, launch, advice_profile) = prepare(&db, agent, profiles, method, params)?;
+    let (mut value, launch, advice_profile) = prepare(
+        &db,
+        catalog.agent.as_ref(),
+        &catalog.profiles,
+        method,
+        params,
+    )?;
     // Attach live streaming progress (thinking, tool calls, partial text) to any pending turn.
     {
         let live = core.live_turns.borrow();
@@ -1439,8 +1450,7 @@ pub(super) fn call(
                         {
                             session = session_id;
                             if result.outcome == OneShotOutcome::Ok
-                                && let Some(mut text) =
-                                    result.text.filter(|s| !s.trim().is_empty())
+                                && let Some(mut text) = result.text.filter(|s| !s.trim().is_empty())
                             {
                                 if text.len() > 16384 {
                                     text.truncate(text.floor_char_boundary(16380));
@@ -2565,7 +2575,9 @@ mod advice_tests {
     #[test]
     fn live_progress_parses_codex_reasoning_command_and_message_events() {
         let mut lp = LiveProgress::default();
-        lp.ingest_line(r#"{"type":"item.started","item":{"id":"r1","type":"reasoning","text":"Checking QA"}}"#);
+        lp.ingest_line(
+            r#"{"type":"item.started","item":{"id":"r1","type":"reasoning","text":"Checking QA"}}"#,
+        );
         assert_eq!(lp.steps.len(), 1);
         assert_eq!(lp.steps[0].kind, "thinking");
         assert_eq!(lp.steps[0].status, "running");
@@ -2592,7 +2604,7 @@ mod advice_tests {
         use super::super::exchange::{DESKTOP_CHIEF_METHODS, desktop_method_refusal};
 
         let dir = tempfile::tempdir().unwrap();
-        let db = Storage::open(&dir.path().join("db")).unwrap();
+        let db = Storage::open(dir.path().join("db")).unwrap();
         let (run, _) = db.begin_run(1).unwrap();
         for chain in ["desktop-proposal:", "desktop-proposal:op-1"] {
             db.begin_session(
@@ -2642,7 +2654,7 @@ mod advice_tests {
         use crate::peer::caller::Caller;
 
         let dir = tempfile::tempdir().unwrap();
-        let db = Storage::open(&dir.path().join("db")).unwrap();
+        let db = Storage::open(dir.path().join("db")).unwrap();
         let (run, _) = db.begin_run(1).unwrap();
         db.set_specialists([("specialist".into(), vec![])]);
         let classify = |caller| actor(&db, &caller, "act", "acts");
@@ -2699,7 +2711,7 @@ mod advice_tests {
         use crate::peer::caller::Caller;
 
         let dir = tempfile::tempdir().unwrap();
-        let db = Storage::open(&dir.path().join("db")).unwrap();
+        let db = Storage::open(dir.path().join("db")).unwrap();
         let (run, _) = db.begin_run(1).unwrap();
         db.start_turn(NewTurn {
             operation: "op-1",
@@ -2726,21 +2738,77 @@ mod advice_tests {
         // Before bind_turn_session: MUST be refused!
         let s1 = db.session("s1").unwrap().unwrap();
         assert!(!desktop_turn_active(&db, &s1).unwrap());
-        assert!(desktop_method_refusal(&db, "s1", "thread-start").unwrap().is_some());
-        assert!(actor(&db, &Caller::Session { session_id: "s1".into() }, "act", "acts").is_err());
+        assert!(
+            desktop_method_refusal(&db, "s1", "thread-start")
+                .unwrap()
+                .is_some()
+        );
+        assert!(
+            actor(
+                &db,
+                &Caller::Session {
+                    session_id: "s1".into()
+                },
+                "act",
+                "acts"
+            )
+            .is_err()
+        );
 
         // After bind_turn_session: active allowlisted methods pass; disallowed methods fail.
         db.bind_turn_session("op-1", "s1").unwrap();
         let s1 = db.session("s1").unwrap().unwrap();
         assert!(desktop_turn_active(&db, &s1).unwrap());
         assert!(owner_triggered_chief(&db, &s1).unwrap());
-        assert!(actor(&db, &Caller::Session { session_id: "s1".into() }, "act", "acts").is_ok());
+        assert!(
+            actor(
+                &db,
+                &Caller::Session {
+                    session_id: "s1".into()
+                },
+                "act",
+                "acts"
+            )
+            .is_ok()
+        );
         assert_eq!(crate::daemon::exchange::DESKTOP_CHIEF_METHODS.len(), 23);
-        for ok_method in ["context", "board", "topo", "thread-start", "thread-steer", "thread-handover", "thread-resolve", "remember"] {
-            assert!(desktop_method_refusal(&db, "s1", ok_method).unwrap().is_none(), "{ok_method}");
+        for ok_method in [
+            "context",
+            "board",
+            "topo",
+            "thread-start",
+            "thread-steer",
+            "thread-handover",
+            "thread-resolve",
+            "remember",
+        ] {
+            assert!(
+                desktop_method_refusal(&db, "s1", ok_method)
+                    .unwrap()
+                    .is_none(),
+                "{ok_method}"
+            );
         }
-        for bad_method in ["pause", "resume", "restart", "config-put", "config-remove", "project-add", "thread-prune", "thread-sleep", "mode", "merge", "review", "desktop-message"] {
-            assert!(desktop_method_refusal(&db, "s1", bad_method).unwrap().is_some(), "{bad_method}");
+        for bad_method in [
+            "pause",
+            "resume",
+            "restart",
+            "config-put",
+            "config-remove",
+            "project-add",
+            "thread-prune",
+            "thread-sleep",
+            "mode",
+            "merge",
+            "review",
+            "desktop-message",
+        ] {
+            assert!(
+                desktop_method_refusal(&db, "s1", bad_method)
+                    .unwrap()
+                    .is_some(),
+                "{bad_method}"
+            );
         }
 
         // Foreign session claiming the same op is refused.
@@ -2754,7 +2822,11 @@ mod advice_tests {
             None,
         )
         .unwrap();
-        assert!(desktop_method_refusal(&db, "s-other", "thread-start").unwrap().is_some());
+        assert!(
+            desktop_method_refusal(&db, "s-other", "thread-start")
+                .unwrap()
+                .is_some()
+        );
 
         // Nested session (stack len > 1) is refused.
         db.begin_session(
@@ -2767,21 +2839,55 @@ mod advice_tests {
             Some(&["parent".into(), "s-nested".into()]),
         )
         .unwrap();
-        assert!(desktop_method_refusal(&db, "s-nested", "thread-start").unwrap().is_some());
+        assert!(
+            desktop_method_refusal(&db, "s-nested", "thread-start")
+                .unwrap()
+                .is_some()
+        );
 
         // Pausing + synchronous recover_turns permanently revokes the active desktop turn
         // even if resume runs before the OS child process exits.
         db.set_paused(true).unwrap();
         db.recover_turns().unwrap();
-        assert!(desktop_method_refusal(&db, "s1", "thread-start").unwrap().is_some());
-        assert!(desktop_method_refusal(&db, "s1", "remember").unwrap().is_some());
-        assert!(actor(&db, &Caller::Session { session_id: "s1".into() }, "act", "acts").is_err());
+        assert!(
+            desktop_method_refusal(&db, "s1", "thread-start")
+                .unwrap()
+                .is_some()
+        );
+        assert!(
+            desktop_method_refusal(&db, "s1", "remember")
+                .unwrap()
+                .is_some()
+        );
+        assert!(
+            actor(
+                &db,
+                &Caller::Session {
+                    session_id: "s1".into()
+                },
+                "act",
+                "acts"
+            )
+            .is_err()
+        );
         db.set_paused(false).unwrap();
         assert!(
-            desktop_method_refusal(&db, "s1", "thread-start").unwrap().is_some(),
+            desktop_method_refusal(&db, "s1", "thread-start")
+                .unwrap()
+                .is_some(),
             "rapid pause -> resume must not re-authorize an interrupted desktop turn"
         );
-        assert!(actor(&db, &Caller::Session { session_id: "s1".into() }, "act", "acts").is_err());
+        assert!(
+            actor(
+                &db,
+                &Caller::Session {
+                    session_id: "s1".into()
+                },
+                "act",
+                "acts"
+            )
+            .is_err()
+        );
 
         // Desktop advice session is unconditionally refused for everything except hello/status
         // (including Access::Public methods like `mode`).
@@ -2795,12 +2901,42 @@ mod advice_tests {
             None,
         )
         .unwrap();
-        assert!(desktop_method_refusal(&db, "s-adv", "status").unwrap().is_none());
-        assert!(desktop_method_refusal(&db, "s-adv", "hello").unwrap().is_none());
-        assert!(desktop_method_refusal(&db, "s-adv", "mode").unwrap().is_some());
-        assert!(desktop_method_refusal(&db, "s-adv", "context").unwrap().is_some());
-        assert!(desktop_method_refusal(&db, "s-adv", "thread-start").unwrap().is_some());
-        assert!(actor(&db, &Caller::Session { session_id: "s-adv".into() }, "act", "acts").is_err());
+        assert!(
+            desktop_method_refusal(&db, "s-adv", "status")
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            desktop_method_refusal(&db, "s-adv", "hello")
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            desktop_method_refusal(&db, "s-adv", "mode")
+                .unwrap()
+                .is_some()
+        );
+        assert!(
+            desktop_method_refusal(&db, "s-adv", "context")
+                .unwrap()
+                .is_some()
+        );
+        assert!(
+            desktop_method_refusal(&db, "s-adv", "thread-start")
+                .unwrap()
+                .is_some()
+        );
+        assert!(
+            actor(
+                &db,
+                &Caller::Session {
+                    session_id: "s-adv".into()
+                },
+                "act",
+                "acts"
+            )
+            .is_err()
+        );
     }
 
     #[test]
@@ -2818,7 +2954,13 @@ mod advice_tests {
         assert_eq!(p.steps.len(), 2);
         assert_eq!(p.steps[0].kind, "thinking");
         assert_eq!(p.steps[0].status, "done");
-        assert!(p.steps[0].detail.as_deref().unwrap().contains("Vérification"));
+        assert!(
+            p.steps[0]
+                .detail
+                .as_deref()
+                .unwrap()
+                .contains("Vérification")
+        );
         assert_eq!(p.steps[1].kind, "tool");
         assert_eq!(p.steps[1].title, "$ fleet topo");
         assert_eq!(p.steps[1].status, "done");
@@ -2856,11 +2998,11 @@ mod advice_tests {
     #[test]
     fn resume_normalizes_chief_space_and_counts_confirmed_autonomous_transitions() {
         let dir = tempfile::tempdir().unwrap();
-        let db = Storage::open(&dir.path().join("db")).unwrap();
+        let db = Storage::open(dir.path().join("db")).unwrap();
         // Record a confirmed autonomous resolution (deduplicated)
-        db.record_autonomous("thread", "t1", "resolved", Some("t1"), Some("api"), Some("fix"), "Résolu")
+        db.record_autonomous("thread", "t1", "resolved", Some("t1"), "Résolu")
             .unwrap();
-        db.record_autonomous("thread", "t1", "resolved", Some("t1"), Some("api"), Some("fix"), "Résolu")
+        db.record_autonomous("thread", "t1", "resolved", Some("t1"), "Résolu")
             .unwrap();
         let seq = db.journal_window(None, None, 1).unwrap().newest;
         let cursor = ReadPoint {

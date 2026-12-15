@@ -47,7 +47,9 @@ pub fn read_attachment_preview(path: &str) -> Result<String, Failure> {
 }
 
 fn attachments_root() -> Result<PathBuf, Failure> {
-    Ok(crate::local_data_dir()?.join("exchange").join("attachments"))
+    Ok(crate::local_data_dir()?
+        .join("exchange")
+        .join("attachments"))
 }
 
 fn valid_operation(op: &str) -> bool {
@@ -274,7 +276,10 @@ mod tests {
         assert!(saved[0].path.ends_with("op-123/01-_cran_capture.png"));
 
         let data_url = read_attachment_preview_in(&root, &saved[0].path).unwrap();
-        assert_eq!(data_url, format!("data:image/png;base64,{}", encode_base64(png)));
+        assert_eq!(
+            data_url,
+            format!("data:image/png;base64,{}", encode_base64(png))
+        );
 
         // Path outside attachments root must be refused.
         let outside = tmp.path().join("secret.png");

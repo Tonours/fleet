@@ -485,6 +485,14 @@ pub(super) fn socket_methods(deps: MethodDeps<'_>) -> Methods {
     mission_methods(&mut methods, &linear_slot);
     proofs.register(&mut methods);
     proofs.register_review(&mut methods, slack_slot.clone());
+    let catalog = Rc::new(super::conversation::ProfileCatalog {
+        agent: config
+            .agents
+            .iter()
+            .find(|a| a.name == super::exchange::INTERLOCUTOR)
+            .cloned(),
+        profiles: config.profiles.clone(),
+    });
     for name in [
         "desktop-conversation",
         "desktop-message",
@@ -504,20 +512,14 @@ pub(super) fn socket_methods(deps: MethodDeps<'_>) -> Methods {
             .join("exchange")
             .to_string_lossy()
             .into_owned();
-        let agent = config
-            .agents
-            .iter()
-            .find(|a| a.name == super::exchange::INTERLOCUTOR)
-            .cloned();
-        let profiles = config.profiles.clone();
+        let catalog = Rc::clone(&catalog);
         methods.insert(
             name.into(),
             sync_method(Access::OwnerTerminal, move |params, _| {
                 super::conversation::call(
                     Rc::clone(&storage),
                     Rc::clone(&core),
-                    agent.as_ref(),
-                    &profiles,
+                    &catalog,
                     &exchange_dir,
                     Rc::clone(&on_fatal),
                     name,

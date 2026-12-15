@@ -1053,15 +1053,10 @@ async fn run_command(
                     }
                     _ => {
                         if let Some(on_line) = &options.on_stdout_line
-                            && !line_buf.is_empty()
+                            && let Ok(text) = std::str::from_utf8(&line_buf)
+                            && !text.trim().is_empty()
                         {
-                            let raw_line: Vec<u8> = line_buf.drain(..).collect();
-                            if let Ok(text) = std::str::from_utf8(&raw_line) {
-                                let trimmed = text.trim();
-                                if !trimmed.is_empty() {
-                                    on_line(trimmed);
-                                }
-                            }
+                            on_line(text.trim());
                         }
                         out_open = false;
                     }

@@ -92,8 +92,6 @@ impl Threads {
         }
         let is_chief = matches!(role, Actor::Exchange(_));
         let thread_id = thread.id.clone();
-        let thread_project = thread.project.clone();
-        let thread_slug = thread.slug.clone();
         let res = self
             .resolve_record(thread, no_report, reason, discard)
             .await?;
@@ -103,8 +101,6 @@ impl Threads {
                 &thread_id,
                 "resolved",
                 Some(&thread_id),
-                Some(&thread_project),
-                Some(&thread_slug),
                 "Thread résolu par Fleet",
             );
         }

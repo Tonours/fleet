@@ -678,8 +678,6 @@ impl Proposals {
                 &record.id,
                 "approved",
                 None,
-                record.project.as_deref(),
-                None,
                 &format!("Proposition {} approuvée par le Chief", record.id),
             );
         }
@@ -753,8 +751,6 @@ impl Proposals {
                 "proposal",
                 &record.id,
                 "rejected",
-                None,
-                record.project.as_deref(),
                 None,
                 &format!("Proposition {} rejetée par le Chief", record.id),
             );
@@ -862,8 +858,6 @@ impl Proposals {
                 "proposal",
                 &record.id,
                 "settled",
-                None,
-                record.project.as_deref(),
                 None,
                 &format!("Proposition {} réglée ({outcome}) par le Chief", record.id),
             );

@@ -1761,8 +1761,6 @@ impl Asks {
                 &id,
                 "answered",
                 thread,
-                answered.project.as_deref(),
-                None,
                 "Question réglée par Fleet",
             );
         }

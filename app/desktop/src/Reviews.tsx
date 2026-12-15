@@ -1,3 +1,5 @@
+import { PullLink } from './WebLink';
+import { Markdown } from './Markdown';
 import { usePoll } from './pollClock';
 import { PullTitle } from './Titles';
 import {
@@ -140,9 +142,9 @@ function Outcome({ run, latest }: { run: Attempt; latest?: string }) {
       {local && (
         <p className="mt-1 mb-0 text-xs text-muted-foreground">
           {run.attempts} tentative{run.attempts === 1 ? '' : 's'} · Dernière note uniquement
-          {run.note && ' · ' + run.note}
         </p>
       )}
+      {run.note && <Markdown repo={run.repo} body={run.note} />}
       {!local && (
         <p className="mt-1 mb-0 text-xs text-muted-foreground">
           {run.delivery === null
@@ -236,6 +238,7 @@ function Review({
         </span>
       }
     >
+      <PullLink repo={group.repo} number={group.number} />
       {group.requested && (
         <p className="text-sm text-foreground">
           Review demandée{group.requested.author && ' par ' + group.requested.author}
@@ -556,7 +559,7 @@ export function Reviews({
               <span className="flex min-w-0 items-center gap-1.5">
                 <span className="truncate">{group.repo}</span>
                 <ChevronRight aria-hidden className="size-3.5 shrink-0" />
-                <span className="font-medium text-foreground">#{group.number}</span>
+                <span className="font-medium text-foreground"><PullLink repo={group.repo} number={group.number} /></span>
               </span>
               <time className="shrink-0">Relevé à {dateLabel(board.at, board.at)}</time>
             </div>
@@ -619,8 +622,8 @@ export function Reviews({
                         <p className="mt-1 mb-0 text-sm text-muted-foreground">
                           GitHub · <code className="font-mono text-xs">{run.head.slice(0, 9)}</code>
                           {run.state && ` · ${label(run.state)}`}
-                          {run.note && ` · ${run.note}`}
                         </p>
+                        {run.note && <Markdown repo={run.repo} body={run.note} />}
                         {run.attempts === null && (
                           <p className="mt-0.5 mb-0 text-xs text-muted-foreground">
                             {run.delivery === null

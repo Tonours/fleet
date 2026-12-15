@@ -1,3 +1,5 @@
+import { AgentOverview } from './AgentOverview';
+import { ReferenceScope } from './WebLink';
 import { PollClock, usePoll } from './pollClock';
 import type { Reading } from './desktop';
 import { RefreshCw } from 'lucide-react';
@@ -190,19 +192,22 @@ export default function App() {
         className="column min-h-0 flex-1 has-[[data-part=composer]]:scroll-pb-44 has-[[data-part=composer]]:pb-0 overflow-y-auto pt-2.5 pb-11 wrap-anywhere focus-visible:outline-1 focus-visible:-outline-offset-1 [overflow-anchor:none] [scrollbar-gutter:stable] [scrollbar-width:thin]"
       >
         {board?.desktop ? (
-          <Workspace
-            drafts={drafts}
-            key={target + board.desktop.feed.cursor.epoch + generation}
-            board={board as Reading}
-            target={target}
-            disabled={!!error}
-            main={feed}
-            announce={announce}
-            context={context}
-            stop={stop}
-            denyPrivate={denyPrivate}
-            retry={retry}
-          />
+          <ReferenceScope board={board as Reading}>
+            {space === 'Fleet' && <AgentOverview board={board as Reading} offline={!!error} />}
+            <Workspace
+              drafts={drafts}
+              key={target + board.desktop.feed.cursor.epoch + generation}
+              board={board as Reading}
+              target={target}
+              disabled={!!error}
+              main={feed}
+              announce={announce}
+              context={context}
+              stop={stop}
+              denyPrivate={denyPrivate}
+              retry={retry}
+            />
+          </ReferenceScope>
         ) : board ? (
           <Board board={board} disconnected={!!error} target={target} />
         ) : (

@@ -23,7 +23,9 @@ The clock above a decision shows a documented deadline in local time. An overdue
 | Ctrl or Command K, ? | Search spaces, decisions or pull requests, open help |
 | Ctrl or Command with +, -, 0 | Zoom in, zoom out, reset |
 
-Shortcuts stop while a dialog is open. Escape closes one level at a time. Outside **Fleet**, a dot on its tab means a decision is waiting.
+Shortcuts stop while a dialog is open. Escape closes one level at a time. Outside **Fleet**, a dot on its tab signals a decision or a check for the owner. Search also finds these checks. If Fleet only has a summary, the card explains where to inspect it on the target machine.
+
+On wide windows **Agents en cours** sits in the right margin. Collapse it to keep just the count, or expand the list to see more than five workers. The card shares the current snapshot with the conversation. A pause or disconnection changes the heading to **Agents · dernier relevé**. The card disappears below 94 rem so the conversation stays centered.
 
 **Mes PR** groups personal PRs by next action with a full 3-pane detail inspector (Description, Commentaires, CI, Fichiers, Démo) and an **En parler à Fleet** button that switches to **Fleet** with a dismissible canonical reference chip (`pr:<repo>#<n>`). The hour filter uses GitHub's last update relative to the snapshot, keeping undated rows visible. GitHub returns up to the oldest 50 requested reviews before organization and parsing filters. Even a zero in this sample cannot prove an empty queue.
 
@@ -172,7 +174,13 @@ The five additional [owner operations](protocol.md) require the entire set adver
 
 ## Conversation and return
 
-**Fleet** hosts the single persistent conversation with the Chief of Staff. When sending is available, press `Enter` to send and `Shift+Enter` to insert a newline. While a turn is running, Fleet streams thinking blocks, live tool execution steps (`$ fleet …`, running/done/error) and partial Markdown reply text into the conversation; once complete, the steps fold into a collapsible disclosure (**Étapes**) above the final answer. Messages scroll with the page and the composer stays in reach at the bottom of the window. A new answer is followed only from the end of the conversation. Reading further up, the text stays still.
+**Fleet** hosts the single persistent conversation with the Chief of Staff. When sending is available, press `Enter` to send and `Shift+Enter` to insert a newline. While a turn is running, Fleet streams thinking blocks, live tool execution steps (`$ fleet …`, running/done/error) and partial Markdown reply text into the conversation; once complete, the steps fold into a collapsible disclosure (**Étapes**) above the final answer. Messages scroll with the page and the composer stays in reach at the bottom of the window. A new answer is followed only from the end of the conversation. Scrolling up pauses following while an answer or tool step grows. Select **Dernier message** or return to the bottom to resume.
+
+Hover or focus a PR or Linear reference for a preview. Standalone GitHub PR and Linear URLs appear as cards. Fleet uses the current snapshot and the link itself. Previewing a link makes no network request. Click or press Enter to open an HTTPS destination in the system browser. HTML and remote images stay inert. GitHub task checkboxes show the recorded state and cannot edit GitHub.
+
+Use `owner/repo#42` for an explicit PR. A repository heading can supply the owner and repository for a list of short references. Without context Fleet only links a number when the snapshot identifies one repository. A matching Linear ticket supplies its workspace URL and title. Otherwise only `PRD`, `ENG` and team prefixes confirmed by the snapshot use the Linear issue shortcut. Ambiguous references remain text.
+
+The selected daemon supplies [`github.orgs`](configuration.md) as `desktop.githubOrgs`. For example, `orgs = ["ForestAdmin"]` under `[github]` scopes automatic GitHub work and the Desktop PR and review views on the work machine. The setting follows the daemon, including connections through **Ce poste**. Previously recorded messages remain readable. The client leaves references to other GitHub owners as text. Deploy the matching daemon and client together to enforce both parts.
 
 **New Chief messages are temporarily disabled for Claude, Codex and Pi.** This build cannot yet verify that the provider process and its descendants are confined. The picker shows the configured profiles and why sending is unavailable. You can edit your draft, read history, look up an earlier receipt and answer owner decisions. If a remembered profile disappears, choose a profile explicitly. Fleet will not redirect your message to another provider or send it as advice.
 

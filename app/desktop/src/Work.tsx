@@ -1,3 +1,4 @@
+import { PullLink } from './WebLink';
 import { usePoll } from './pollClock';
 import { missionDisplay, missionTitle, PullTitle, statusText } from './Titles';
 import { PersonalDetail } from './PersonalDetail';
@@ -1077,7 +1078,7 @@ export function Personal({
                   </>
                 }
               >
-                <p>Révision {pr.head ?? 'inconnue'}</p>
+                <p><PullLink repo={pr.repo} number={pr.number} /> · Révision {pr.head ?? 'inconnue'}</p>
                 <div className="flex flex-wrap gap-2">
                   {inspect && (
                     <Button variant="outline" onClick={() => inspect({ repo: pr.repo, number: pr.number })}>

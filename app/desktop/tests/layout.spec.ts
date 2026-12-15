@@ -251,7 +251,7 @@ test('Fleet formats replies while keeping the original request literal', { tag: 
   await expect(message.locator('code')).toHaveText('prd-42-export');
   await expect(message.getByRole('listitem')).toHaveCount(2);
   await expect(message.locator('pre')).toHaveText('git status');
-  await expect(message.locator('p + pre')).toHaveCSS('margin-top', '12px');
+  await expect(message.locator('p + pre')).toHaveCSS('margin-top', '14px');
   await expect(message.getByRole('separator')).toHaveCount(1);
   await expect(message.locator('img,iframe,a,script')).toHaveCount(0);
 });

@@ -326,3 +326,32 @@
     .review-summary > :last-child { width: 100% }
   }
 }
+
+@layer components {
+  /* Give long answers a steady baseline, with more air between topics than list items. */
+  .reading-copy p { margin: 0; font: inherit; color: inherit }
+  .reading-copy > * + * { margin-top: 0.875rem }
+  .reading-copy > :is(ul,ol,pre,blockquote) + p { margin-top: 1.25rem }
+  .reading-copy > :first-child { margin-top: 0 }
+  .reading-copy > :last-child { margin-bottom: 0 }
+  .reading-copy li > :is(ul,ol) { margin-block: 0.375rem 0 }
+  .reading-copy li > p + p { margin-top: 0.5rem }
+  .reading-copy strong { font-weight: 600 }
+
+  /* Feedback only on direct interaction. Polling, scroll position and live output never animate. */
+  @media (prefers-reduced-motion: no-preference) {
+    .desk-row, [data-part=agent-overview] button,
+    [data-part=web-link], [data-part=follow-latest] {
+      transition: background-color 100ms ease-out,
+        text-decoration-color 100ms ease-out, box-shadow 120ms ease-out, scale 90ms ease-out;
+    }
+    [data-part=follow-latest]:active, [data-part=web-link].inline-block:active { scale: 0.98 }
+    .reference-preview {
+      transition: opacity 100ms ease-out, translate 100ms ease-out;
+    }
+    .reference-preview:is([data-starting-style], [data-ending-style]) {
+      opacity: 0;
+      translate: 0 2px;
+    }
+  }
+}

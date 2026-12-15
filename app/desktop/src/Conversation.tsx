@@ -1,9 +1,11 @@
 import { Select } from '@base-ui/react/select';
 import { localStore } from './localKeys';
 import { usePoll } from './pollClock';
+import { References } from './WebLink';
 import { Reply } from './Markdown';
 import { missionTitle } from './Titles';
 import {
+  ArrowDown,
   ArrowUp,
   Brain,
   Check,
@@ -99,7 +101,7 @@ type Props = {
   onMessageAvailabilityChange?: (available: boolean) => void;
 };
 
-const said = 'm-0 text-[0.9375rem]/[1.6] whitespace-pre-wrap text-foreground';
+const said = 'm-0 text-base/[1.65] whitespace-pre-wrap text-foreground';
 
 const MAX_ATTACHMENTS = 8;
 const MAX_ATTACHMENT_BYTES = 15 * 1024 * 1024;
@@ -381,7 +383,7 @@ function UserMessageBubble({ raw, sent, at }: { raw: string; sent: number; at: s
         <h3 className="sr-only">Toi</h3>
         {parsed.ref && (
           <div className="mb-1.5 inline-flex max-w-full items-center gap-1.5 rounded-md bg-background/60 px-2 py-0.5 text-[11px] font-medium text-muted-foreground">
-            <span className="truncate">Réf · {parsed.ref}</span>
+            <span className="truncate">Réf · <References text={parsed.ref} /></span>
           </div>
         )}
         {parsed.attachments.length > 0 && (
@@ -391,7 +393,7 @@ function UserMessageBubble({ raw, sent, at }: { raw: string; sent: number; at: s
             ))}
           </div>
         )}
-        {parsed.text && <p className={said}>{parsed.text}</p>}
+        {parsed.text && <p className={said}><References text={parsed.text} /></p>}
       </div>
       <time className="pr-1 text-[11px] text-muted-foreground/80">
         {' '}
@@ -878,6 +880,7 @@ export function Conversation({
   const last = page?.turns.at(-1);
   // Reveal the latest response on entry and after sending. Never move a reader who scrolled up.
   // The answer is measured just before the page changes: a panel can grow above without a scroll.
+  const [away, setAway] = useState(false);
   const follow = useRef(false);
   const sent = useRef(false);
   const justSent = useRef(false);
@@ -902,6 +905,36 @@ export function Conversation({
     justSent.current = false;
     held.current = undefined;
   }, [last?.seq, last?.state, last?.live?.text, last?.live?.steps?.length, before]);
+  // The number of steps need not change when a tool streams its output. Follow
+  // actual size changes too, using the reader's position *before* the resize.
+  useLayoutEffect(() => {
+    const list = transcript.current;
+    const main = list?.closest('main');
+    if (!list || !main || before.length || !last) {
+      setAway(false);
+      return;
+    }
+    const distance = () => main.scrollHeight - main.clientHeight - main.scrollTop;
+    let pinned = distance() < 48;
+    const onScroll = () => {
+      pinned = distance() < 48;
+      setAway(!pinned && list.getBoundingClientRect().bottom > main.getBoundingClientRect().bottom);
+    };
+    onScroll();
+    const observer = new ResizeObserver(() => {
+      if (pinned && !list.querySelector('details[open]:focus-within') && distance() > 0)
+        main.scrollTop = main.scrollHeight;
+      onScroll();
+    });
+    observer.observe(list);
+    const composer = main.querySelector('[data-part=composer]');
+    if (composer) observer.observe(composer);
+    main.addEventListener('scroll', onScroll, { passive: true });
+    return () => {
+      observer.disconnect();
+      main.removeEventListener('scroll', onScroll);
+    };
+  }, [page?.id, last?.seq, before]);
   useEffect(
     () => () => {
       alive.current = false;
@@ -1469,9 +1502,9 @@ export function Conversation({
           )}
           <div data-part="transcript" ref={transcript} aria-live="polite" className="flex-1 not-empty:pt-8 not-empty:pb-10">
             {page.turns.map((t) => (
-              <article key={t.operation} data-part="message" className="mt-7 first:mt-2">
+              <article key={t.operation} data-part="message" className="mt-10 first:mt-2 short:mt-7">
                 <UserMessageBubble raw={t.message} sent={t.sent} at={poll.at} />
-                <div className="mt-5">
+                <div className="mt-6 short:mt-5">
                   <h3 className="mb-2.5 flex items-center gap-2 text-sm font-semibold text-foreground">
                     <span
                       aria-hidden
@@ -1530,10 +1563,26 @@ export function Conversation({
             <div
               data-part="composer"
               className={cn(
-                'mt-auto bg-background pt-3 pb-4 short:py-2',
+                'relative mt-auto bg-background pt-3 pb-4 short:py-2',
                 main && 'bottom-0 z-10 [@media(min-height:30rem)]:sticky',
               )}
             >
+              {away && (
+                <button
+                  type="button"
+                  data-part="follow-latest"
+                  aria-label="Dernier message"
+                  title="Revenir au dernier message"
+                  className="absolute -top-10 left-1/2 flex size-8 -translate-x-1/2 cursor-pointer items-center justify-center rounded-full bg-(--raised) text-foreground shadow-(--shadow-overlay) hover:bg-secondary"
+                  onClick={() => {
+                    const el = scroller();
+                    if (el) el.scrollTop = el.scrollHeight;
+                    composerInput.current?.focus({ preventScroll: true });
+                  }}
+                >
+                  <ArrowDown aria-hidden className="size-4" />
+                </button>
+              )}
               {feedback && (
                 <StatusLabel as="p" tone="warning" role="alert" className="mb-2">
                   {feedback}
@@ -1627,7 +1676,7 @@ export function Conversation({
                 )}
                 <textarea
                   ref={composerInput}
-                  className="block max-h-[220px] min-h-[42px] w-full resize-none overflow-y-auto border-0 bg-transparent px-4 pt-3.5 pb-1.5 text-[0.9375rem]/[1.55] text-foreground outline-none focus:outline-none focus-visible:outline-none placeholder:text-muted-foreground placeholder:opacity-100"
+                  className="block max-h-[220px] min-h-[42px] w-full resize-none overflow-y-auto border-0 bg-transparent px-4 pt-3.5 pb-1.5 text-base/[1.55] text-foreground outline-none focus:outline-none focus-visible:outline-none placeholder:text-muted-foreground placeholder:opacity-100"
                   aria-label="Message à Fleet"
                   aria-keyshortcuts="Enter Control+Enter Meta+Enter"
                   placeholder={

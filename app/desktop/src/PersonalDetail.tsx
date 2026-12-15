@@ -1,3 +1,4 @@
+import { PullLink } from './WebLink';
 import { missionDisplay, PullTitle, statusText } from './Titles';
 import { Markdown, Reply } from './Markdown';
 import {
@@ -73,7 +74,7 @@ export type PersonalRead = [
   Page,
 ];
 
-function Comments({ data, now }: { data: Discussion; now: string }) {
+function Comments({ data, now, repo }: { data: Discussion; now: string; repo: string }) {
   return (
     <div className="divide-y divide-border">
       {data.items.map((row, i) => (
@@ -87,7 +88,7 @@ function Comments({ data, now }: { data: Discussion; now: string }) {
               <CopyButton compact value={row.url} label="Copier le lien du commentaire" />
             )}
           </div>
-          <Reply body={row.text} />
+          <Reply repo={repo} body={row.text} />
         </article>
       ))}
       {data.partial && <p className="pt-2">Commentaires ou extraits partiels</p>}
@@ -361,7 +362,7 @@ export function PersonalDetail({
           <span className="flex items-center gap-1.5">
             <span>{pr.repo}</span>
             <ChevronRight aria-hidden className="size-3.5" />
-            <span className="font-medium text-foreground">#{pr.number}</span>
+            <span className="font-medium text-foreground"><PullLink repo={pr.repo} number={pr.number} /></span>
           </span>
           {(detail || problem) && (
             <Button
@@ -445,7 +446,7 @@ export function PersonalDetail({
               <>
                 <h3 className="sr-only">Description</h3>
                 {detail.body.trim() ? (
-                  <Markdown body={detail.body} className="max-w-[78ch]" />
+                  <Markdown repo={pr.repo} body={detail.body} className="max-w-[78ch]" />
                 ) : (
                   <p>Aucune description.</p>
                 )}
@@ -503,7 +504,7 @@ export function PersonalDetail({
                 {detail.comments.partial && (
                   <p>Les 20 derniers commentaires au maximum, 750 caractères par commentaire.</p>
                 )}
-                <Comments data={detail.comments} now={now} />
+                <Comments repo={pr.repo} data={detail.comments} now={now} />
                 <h3 className="pt-2">Fils de review · {detail.threads.length}</h3>
                 {detail.partial && (
                   <p>
@@ -532,7 +533,7 @@ export function PersonalDetail({
                           ? ' · Révision inconnue'
                           : ''}
                     </p>
-                    <Comments data={thread.discussion} now={now} />
+                    <Comments repo={pr.repo} data={thread.discussion} now={now} />
                   </div>
                 ))}
               </>

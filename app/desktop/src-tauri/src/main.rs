@@ -1,3 +1,4 @@
+mod web_link;
 use fleet_desktop::desktop::{Cursor, Feed, History, HistoryKey};
 use fleet_desktop::{Failure, Snapshot, Target};
 
@@ -50,6 +51,7 @@ async fn read_attachment_preview(path: String) -> Result<String, Failure> {
 fn main() -> tauri::Result<()> {
     tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![
+            web_link::open_web_link,
             snapshot,
             feed,
             reviews,

@@ -48,26 +48,6 @@ function useDesktop() {
   return desktop;
 }
 
-function reviewHeadline(item: ReturnType<typeof assess>) {
-  if (item.causes.includes('Incident Slack')) return 'Livraison Slack à vérifier.';
-  if (item.causes.includes('Échec')) return 'Échec de la relecture automatique.';
-  if (item.causes.includes('Ordre inconnu')) return 'Révision courante à confirmer.';
-  if (item.current.some((r) => r.verifying)) return 'Fleet vérifie la livraison dans Slack.';
-  if (item.current.some((r) => r.approved)) return 'Approbation GitHub confirmée.';
-  if (item.group.observations.some((w) => w.state === 'running')) return 'Analyse en cours.';
-  return 'Suivi automatique.';
-}
-
-function reviewStatusShort(item: ReturnType<typeof assess>) {
-  if (item.causes.length) return item.causes.join(' · ');
-  if (item.current.some((r) => r.verifying)) return 'Livraison Slack en vérification';
-  if (item.current.some((r) => r.approved)) return 'Approuvée sur GitHub';
-  if (item.group.observations.some((w) => w.state === 'running')) return 'Analyse en cours';
-  const verdict = item.current[0]?.verdict;
-  if (verdict) return verdicts[verdict] || verdict;
-  return 'Suivie par Fleet';
-}
-
 function ReviewStepIcon({ status }: { status: 'ok' | 'bad' | 'wait' }) {
   if (status === 'bad') return <CircleX aria-hidden className="mt-0.5 size-4 shrink-0 text-destructive" />;
   if (status === 'ok') return <CircleCheck aria-hidden className="mt-0.5 size-4 shrink-0 text-foreground" />;
@@ -80,7 +60,7 @@ interface ReviewGroup {
   number: number;
   /** GitHub asks the owner for this review. Only then are the title and the author known. */
   requested?: { title?: string; author?: string };
-  runs: Attempt[];
+  runs: ReviewRun[];
   observations: Watch[];
 }
 
@@ -97,7 +77,7 @@ function grouped(board: Reading, history: Attempt[]) {
   const unique = new Map<string, Attempt>();
   for (const a of [...history, ...board.desktop.history.items]) unique.set(a.id, a);
   for (const a of [...unique.values()].sort((a, b) => b.at.localeCompare(a.at) || b.id.localeCompare(a.id)))
-    get(a).runs.push(a);
+    get(a).runs.push(projectReview(a));
   for (const pr of board.prs?.requests ?? []) get(pr).requested = pr;
   return [...groups.values()];
 }
@@ -106,57 +86,83 @@ const verdicts: Record<string, string> = {
   'changes-requested': 'Modifications demandées',
   commented: 'Commentaire',
   inconclusive: 'Sans conclusion',
-  failed: 'Échec',
   approve: 'Favorable',
   comment: 'Commentaire',
   'request-changes': 'Modifications demandées',
 };
 
-function Outcome({ run, latest }: { run: Attempt; latest?: string }) {
-  const local = run.attempts !== null;
-  const evidence = run.approved
+const reviewFailure = 'Échec de la relecture';
+const unavailable = 'Réactions indisponibles';
+const unknownOrder = 'Ordre inconnu';
+
+function projectReview(run: Attempt) {
+  const native = run.attempts !== null;
+  const failed = run.state === 'failed' || run.verdict === 'failed';
+  const github = run.approved
     ? 'Approbation GitHub confirmée'
-    : run.verifying
-      ? 'Vérification en cours'
-      : run.verdict
-        ? (local ? 'Avis local · ' : 'Avis rapporté · ') + (verdicts[run.verdict] || run.verdict)
-        : 'Aucune approbation confirmée';
+    : run.verdict && run.verdict !== 'failed' && run.verdict !== 'approved'
+      ? (native ? 'Avis local · ' : 'GitHub · Avis rapporté · ') + (verdicts[run.verdict] || run.verdict)
+      : 'GitHub · Aucune approbation confirmée';
+  const slack = !native && run.delivery !== null;
+  const uncertain = slack && run.delivery === 'unavailable';
+  const reactions = !slack ? null
+    : uncertain ? unavailable
+    : run.delivery === 'done' ? 'Traitement des réactions terminé'
+    : run.delivery === 'pending' ? 'Réactions en attente'
+    : 'État des réactions inconnu';
+  const post = native ? null
+    : !slack ? 'Aucune publication Slack prévue'
+    : !run.posted ? 'Publication non confirmée'
+    : uncertain ? 'Envoi enregistré · présence du message à revérifier'
+    : 'Envoi enregistré';
+  return { ...run, native, failed, github, reactions, post, uncertain };
+}
+
+type ReviewRun = ReturnType<typeof projectReview>;
+
+function Facts({ run, badge = false }: { run: ReviewRun; badge?: boolean }) {
+  return (
+    <>
+      {run.failed && <StatusLabel tone="destructive" badge={badge}>{reviewFailure}</StatusLabel>}
+      <span className="block text-foreground">{run.github}</span>
+      {run.verifying && <span className="block">Vérification en cours</span>}
+      {run.post && <span className="block">{run.reactions && 'Slack · '}{run.post}</span>}
+      {run.uncertain
+        ? <StatusLabel tone="warning" badge={badge}>{unavailable}</StatusLabel>
+        : run.reactions && <span className="block">{run.reactions}</span>}
+    </>
+  );
+}
+
+function Outcome({ run, latest }: { run: ReviewRun; latest?: string }) {
   return (
     <div
       data-part="outcome"
       className="rounded-md border border-border bg-surface-subtle/50 px-3.5 py-2.5"
     >
       <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
-        <strong className="font-mono text-xs text-foreground">
+        <strong className="break-all font-mono text-xs text-foreground">
           {run.head}
           {latest && run.head !== latest && (
             <span className="font-sans font-normal text-muted-foreground"> · Ancienne révision</span>
           )}
+          {run.state && (
+            <span className="font-sans font-normal text-muted-foreground"> · {label(run.state)}</span>
+          )}
         </strong>
-        <time className="text-xs text-muted-foreground">· {dateLabel(run.at)}</time>
+        <time className="text-xs text-muted-foreground">
+          {run.native ? 'Observation' : 'Demande'} · {dateLabel(run.at)}
+        </time>
       </div>
-      <p className="mt-1 mb-0 text-sm text-foreground">
-        {evidence}
-        {run.state && <span className="text-muted-foreground"> · {label(run.state)}</span>}
-      </p>
-      {local && (
+      <div className="mt-1 text-sm text-muted-foreground">
+        <Facts run={run} />
+      </div>
+      {run.native && (
         <p className="mt-1 mb-0 text-xs text-muted-foreground">
           {run.attempts} tentative{run.attempts === 1 ? '' : 's'} · Dernière note uniquement
         </p>
       )}
       {run.note && <Markdown repo={run.repo} body={run.note} />}
-      {!local && (
-        <p className="mt-1 mb-0 text-xs text-muted-foreground">
-          {run.delivery === null
-            ? 'Aucune publication Slack prévue'
-            : (run.posted ? 'Message Slack publié' : 'Publication Slack non confirmée') +
-              (run.delivery === 'unavailable'
-                ? ' · Réactions indisponibles'
-                : run.delivery === 'done'
-                  ? ' · Réactions livrées'
-                  : ' · Réactions en attente')}
-        </p>
-      )}
     </div>
   );
 }
@@ -179,14 +185,57 @@ function assess(group: ReviewGroup) {
   }
   const current = group.runs.filter((r) => candidates.has(r.head));
   // An incident or a failure on an older revision is read in its own attempt.
+  const observationFailed = group.observations.some((w) => w.state === 'failed');
+  const failed = observationFailed || current.some((r) => r.failed);
+  const uncertain = current.some((r) => r.uncertain);
   const causes = [
-    current.some((r) => r.delivery === 'unavailable') && 'Incident Slack',
-    (current.some((r) => r.state === 'failed' || r.verdict === 'failed') ||
-      group.observations.some((w) => w.state === 'failed')) &&
-      'Échec',
-    candidates.size > 1 && 'Ordre inconnu',
+    failed && reviewFailure,
+    uncertain && unavailable,
+    candidates.size > 1 && unknownOrder,
   ].filter((cause) => cause !== false);
-  return { group, latest, candidates: [...candidates], current, causes };
+  const headline = failed ? reviewFailure
+    : candidates.size > 1 ? 'Révision courante à confirmer'
+    : uncertain ? 'Réactions Slack indisponibles'
+    : current.some((r) => r.verifying) ? 'Vérification en cours'
+    : current.length > 1 ? 'Plusieurs essais sur cette révision'
+    : current.some((r) => r.approved) ? 'Approbation GitHub confirmée'
+    : group.observations.some((w) => w.state === 'running') ? 'Analyse en cours'
+    : 'Suivi automatique';
+  return { group, latest, candidates: [...candidates], current, causes, headline, observationFailed };
+}
+
+function Summary({ item }: { item: ReturnType<typeof assess> }) {
+  const { current, candidates, observationFailed, headline } = item;
+  // A row can cover many runs on the same head. Keep each receipt with its own
+  // verdict in the detail, and preserve every kind of alert in the list.
+  if (current.length > 1) {
+    return (
+      <span className="mt-1 flex flex-wrap items-center gap-1 text-muted-foreground">
+        <span className="w-full">{current.length} essais · {candidates.length === 1 ? 'même révision' : 'plusieurs révisions'}</span>
+        {item.causes.map((cause) => (
+          <StatusLabel key={cause} badge tone={cause === reviewFailure ? 'destructive' : 'warning'}>
+            {cause}
+          </StatusLabel>
+        ))}
+        {current.some((run) => run.verifying) && <span>Vérification en cours</span>}
+      </span>
+    );
+  }
+  return (
+    <span className="block text-muted-foreground">
+      {observationFailed && !current.some((r) => r.failed) && (
+        <StatusLabel badge tone="destructive">{reviewFailure}</StatusLabel>
+      )}
+      {candidates.length > 1 && <StatusLabel badge tone="warning">{unknownOrder}</StatusLabel>}
+      {current.map((run) => (
+        <span key={run.id} className="mt-1 block">
+          {candidates.length > 1 && <span className="block break-all font-mono">{run.head}</span>}
+          <Facts run={run} badge />
+        </span>
+      ))}
+      {!current.length && !observationFailed && candidates.length <= 1 && headline}
+    </span>
+  );
 }
 
 function Review({
@@ -198,16 +247,14 @@ function Review({
   at: string;
   talkAbout?: (ref: ChatReference) => void;
 }) {
-  const { group, latest, candidates, current, causes } = item;
+  const { group, latest, candidates, current } = item;
   const short = (sha: string) =>
     candidates.some((other) => other !== sha && other.slice(0, 9) === sha.slice(0, 9))
       ? sha
       : sha.slice(0, 9);
-  const revisions = candidates.map(
-    (sha) =>
-      short(sha) + (current.some((r) => r.head === sha && r.approved) ? ' · Approuvée sur GitHub' : ''),
-  );
+  const revisions = candidates.map(short);
   const title = group.requested?.title;
+  const requestedAt = latest && current.some((r) => !r.native && r.at === latest.at);
   return (
     <Disclosure
       data-anchor
@@ -219,16 +266,9 @@ function Review({
             <PullTitle text={title ?? group.pull} />
             {title && <span className="mt-0.5 block font-mono text-xs text-muted-foreground">{group.pull}</span>}
           </span>
-          {latest ? <time>{dateLabel(latest.at!, at)}</time> : <span aria-hidden />}
+          {latest ? <time>{requestedAt && 'Demande · '}{dateLabel(latest.at!, at)}</time> : <span aria-hidden />}
           <span className={sentence + ' mt-0 min-[64rem]:mt-0'}>
-            {causes.length > 0 && (
-              <>
-                <StatusLabel badge tone="warning">
-                  {causes.join(' · ')}
-                </StatusLabel>{' '}
-                ·{' '}
-              </>
-            )}
+            <Summary item={item} />
             {revisions.length > 1
               ? revisions.join(' / ')
               : revisions.length
@@ -241,7 +281,7 @@ function Review({
       <PullLink repo={group.repo} number={group.number} />
       {group.requested && (
         <p className="text-sm text-foreground">
-          Review demandée{group.requested.author && ' par ' + group.requested.author}
+          Review demandée{group.requested.author && ' · Auteur de la PR · ' + group.requested.author}
         </p>
       )}
       {group.observations.map((w, i) => (
@@ -340,9 +380,14 @@ export function Reviews({
     if (onlyCheck && !item.causes.length) return false;
     if (!words.length) return true;
     const hay = plain(
-      [item.group.pull, item.group.requested?.title ?? '', item.group.requested?.author ?? '', ...item.causes].join(
-        ' ',
-      ),
+      [
+        item.group.pull,
+        item.group.requested?.title,
+        item.group.requested?.author,
+        item.headline,
+        ...item.causes,
+        ...item.current.flatMap((run) => [run.github, run.reactions && 'Slack', run.post, run.reactions]),
+      ].join(' '),
     );
     return words.every((w) => hay.includes(w));
   });
@@ -409,7 +454,7 @@ export function Reviews({
     const selected =
       ordered.find((item) => item.group.pull.toLowerCase() === selectedPull) ?? ordered[0] ?? items[0];
     const group = selected.group;
-    const latestSha = selected.latest?.head ?? selected.candidates[0];
+    const latestSha = selected.candidates.length === 1 ? selected.candidates[0] : undefined;
     const shortSha = latestSha ? latestSha.slice(0, 9) : undefined;
     return (
       <div
@@ -490,8 +535,6 @@ export function Reviews({
                     {rows.map((item) => {
                       const key = item.group.pull.toLowerCase();
                       const activeRow = selected.group.pull.toLowerCase() === key;
-                      const bad = item.causes.length > 0;
-                      const ok = !bad && item.current.some((r) => r.approved);
                       return (
                         <Button
                           key={key}
@@ -514,14 +557,8 @@ export function Reviews({
                               item.group.pull
                             )}
                           </span>
-                          <span
-                            className={
-                              'mt-1 flex items-center gap-1.5 text-xs ' +
-                              (bad ? 'font-medium text-destructive' : 'text-muted-foreground')
-                            }
-                          >
-                            <ReviewStepIcon status={bad ? 'bad' : ok ? 'ok' : 'wait'} />
-                            <span className="truncate">{reviewStatusShort(item)}</span>
+                          <span className="mt-1 block whitespace-normal text-xs">
+                            <Summary item={item} />
                           </span>
                         </Button>
                       );
@@ -551,6 +588,7 @@ export function Reviews({
           </div>
         </aside>
         <section
+          hidden={!ordered.length}
           aria-label="Détail de la review"
           className="min-w-0 px-[clamp(1.5rem,3vw,4rem)] pb-10 min-h-[calc(100dvh-6.625rem)]"
         >
@@ -565,15 +603,13 @@ export function Reviews({
             </div>
             <div className="pt-3 pb-6">
               <h2 className="m-0 text-[clamp(1.625rem,2.1vw,2.35rem)] leading-[1.18] font-semibold tracking-[-0.035em] text-foreground">
-                {reviewHeadline(selected)}
+                {selected.headline}.
               </h2>
-              <p className="mt-2.5 mb-0 max-w-[65ch] text-[0.9375rem]/6 text-muted-foreground">
-                {group.requested?.author
-                  ? `Review demandée par ${group.requested.author}.`
-                  : selected.causes.length > 0
-                    ? `À vérifier · ${selected.causes.join(' · ')}.`
-                    : 'Fleet suit automatiquement cette révision.'}
-              </p>
+              {group.requested?.author && (
+                <p className="mt-2.5 mb-0 max-w-[65ch] text-[0.9375rem]/6 text-muted-foreground">
+                  Auteur de la PR · {group.requested.author}
+                </p>
+              )}
             </div>
             <div className="border-t border-border pt-6">
               <h3 className="m-0 mb-5 text-sm font-semibold text-foreground">Suivi automatique</h3>
@@ -598,48 +634,9 @@ export function Reviews({
                     </div>
                   );
                 })}
-                {selected.current.map((run) => {
-                  const bad =
-                    run.state === 'failed' || run.verdict === 'failed' || run.delivery === 'unavailable';
-                  const ok = !bad && (run.approved || run.delivery === 'done');
-                  const title = run.approved
-                    ? 'Approbation publiée'
-                    : run.verifying
-                      ? 'Vérification Slack en cours'
-                      : run.verdict
-                        ? verdicts[run.verdict] || run.verdict
-                        : 'Analyse enregistrée';
-                  return (
-                    <div key={run.id} className="flex items-start gap-3.5">
-                      <ReviewStepIcon status={bad ? 'bad' : ok ? 'ok' : 'wait'} />
-                      <div className="min-w-0 flex-1">
-                        <div className="flex items-baseline justify-between gap-3">
-                          <strong className={bad ? 'text-sm text-destructive' : 'text-sm text-foreground'}>
-                            {title}
-                          </strong>
-                          <time className="text-xs">{dateLabel(run.at, board.at)}</time>
-                        </div>
-                        <p className="mt-1 mb-0 text-sm text-muted-foreground">
-                          GitHub · <code className="font-mono text-xs">{run.head.slice(0, 9)}</code>
-                          {run.state && ` · ${label(run.state)}`}
-                        </p>
-                        {run.note && <Markdown repo={run.repo} body={run.note} />}
-                        {run.attempts === null && (
-                          <p className="mt-0.5 mb-0 text-xs text-muted-foreground">
-                            {run.delivery === null
-                              ? 'Aucune publication Slack prévue'
-                              : (run.posted ? 'Message Slack publié' : 'Publication Slack non confirmée') +
-                                (run.delivery === 'unavailable'
-                                  ? ' · Réactions indisponibles'
-                                  : run.delivery === 'done'
-                                    ? ' · Réactions livrées'
-                                    : ' · Réactions en attente')}
-                          </p>
-                        )}
-                      </div>
-                    </div>
-                  );
-                })}
+                {selected.current.map((run) => (
+                  <Outcome key={run.id} run={run} />
+                ))}
                 {!group.observations.length && !selected.current.length && (
                   <p className="text-sm text-muted-foreground">Aucun passage enregistré pour cette révision.</p>
                 )}
@@ -657,6 +654,7 @@ export function Reviews({
           </div>
         </section>
         <aside
+          hidden={!ordered.length}
           aria-label="PR d’un collègue"
           className="sticky top-0 h-[calc(100dvh-6.625rem)] overflow-y-auto overscroll-contain bg-surface-subtle px-[clamp(1.25rem,1.8vw,2.25rem)] pb-8"
         >
@@ -677,15 +675,15 @@ export function Reviews({
             </div>
           )}
           <div className="mt-5 pt-1">
-            <h3 className="text-sm font-semibold text-foreground">Dernier commit</h3>
-            <p className="mt-1 font-mono text-xs text-muted-foreground">{shortSha ?? 'Inconnu'}</p>
+            <h3 className="text-sm font-semibold text-foreground">Révision observée</h3>
+            <p className="mt-1 font-mono text-xs text-muted-foreground">{shortSha ?? (selected.candidates.length ? unknownOrder : 'Inconnue')}</p>
           </div>
           <div className="mt-5 pt-1">
             <h3 className="text-sm font-semibold text-foreground">Intervention</h3>
             <p className="mt-1 text-sm text-muted-foreground">
               {selected.causes.length > 0
                 ? `À vérifier · ${selected.causes.join(' · ')}.`
-                : 'Aucune action de ta part. Fleet poursuit le suivi.'}
+                : 'Aucune alerte dans ce relevé.'}
             </p>
           </div>
           {talkAbout && (

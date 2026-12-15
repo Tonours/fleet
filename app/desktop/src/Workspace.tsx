@@ -321,6 +321,7 @@ export function Workspace(props: Props) {
   // What had the focus when the palette opened: the palette owns it from then on.
   const before = useRef<Element>(null);
   const [goal, aim] = useState<Goal>();
+  const [alertsVisit, visitAlerts] = useState(0);
   const [absent, setAbsent] = useState<string>();
   // A general conversation reached through the palette checks no pending message by itself.
   const [deferred, defer] = useState(false);
@@ -406,7 +407,10 @@ export function Workspace(props: Props) {
         ? active
         : positions.current[space]?.focus;
     positions.current[space] = remember(main.current, focus);
-    if (space === 'chief') setRevealComposer(false);
+    if (space === 'chief') {
+      setRevealComposer(false);
+      visitAlerts(0);
+    }
     move.current = true;
     setSpace(to);
   }
@@ -521,7 +525,10 @@ export function Workspace(props: Props) {
     if (resolved.space === 'personal' && pr) {
       setPersonalJump((prev) => ({ pull: identity(pr), seq: (prev?.seq ?? 0) + 1 }));
     }
-    aim(resolved);
+    // The conversation can still be loading when the palette closes.
+    if (resolved.target === 'alert-settings' && d.dialogue && !props.disabled) {
+      visitAlerts(visit => visit + 1);
+    } else aim(resolved);
   }
 
   useEffect(() => {
@@ -1081,6 +1088,7 @@ export function Workspace(props: Props) {
           space === 'chief' && (
             <Conversation
               chiefHome
+              alertsVisit={alertsVisit}
               inspect={inspect}
               consult={consult}
               key="global"

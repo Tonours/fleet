@@ -347,7 +347,7 @@ version. Parameters below are required unless marked optional. Use the
 | `desktop-advice` | `owner-terminal` | Epoch, root thread and operation | Private advice turn and optional proposal | `internal` |
 | `desktop-approve-advice` | `owner-terminal` | Epoch, operation and proposal revision | Coordination receipt by thread | `internal` |
 | `desktop-operation` | `owner-terminal` | Epoch and operation | Recorded turn or null | `internal` |
-| `desktop-read` | `owner-terminal` | Space, cursor, mark flag and starting sequence for acknowledgement | Bounded return summary and archive | `internal` |
+| `desktop-read` | `owner-terminal` | Space, cursor, mark flag, starting sequence and optional page cursor `through` for acknowledgement | Bounded return summary, optional page of up to 20 facts and archive | `internal` |
 | `desktop-watch` | `owner-terminal` | Epoch and change (start, stop or policy) | Recorded watches and silence policy | `internal` |
 | `desktop-feed` | `any` | Optional journal cursor and exclusive `before` or `after`, limit 1 to 100 | Ordered journal window with bounds and reset signal | `internal` |
 | `desktop-reviews` | `any` | Optional `before` key and limit 1 to 100 | Retained attempts, total and next key | `internal` |

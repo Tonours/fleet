@@ -19,6 +19,7 @@ import {
   X,
 } from 'lucide-react';
 import {
+  Fragment,
   useEffect,
   useLayoutEffect,
   useRef,
@@ -72,7 +73,7 @@ import {
 import { dateLabel, momentLabel } from './board';
 import { linearTicket } from './planning';
 import type { Scope } from './desktop';
-import { Followup } from './Followup';
+import { doubtful, Followup } from './Followup';
 
 export type DiscussionAction = { label: string; open: (ref: ChatReference) => void };
 export type ChatReference = { label: string; canonical: string };
@@ -100,6 +101,8 @@ type Props = {
   onClearReference?: () => void;
   /** Unified Chief-of-Staff home mode: hides legacy mission history noise. */
   chiefHome?: boolean;
+  /** A search request can precede the first conversation page. */
+  alertsVisit?: number;
   /** Report resolved composer availability so the space header never contradicts the composer. */
   onMessageAvailabilityChange?: (available: boolean) => void;
   /** Report whether a local conversation draft (text, attachment or reference) is currently held. */
@@ -480,16 +483,25 @@ function TurnSteps({ steps, active }: { steps: LiveStep[]; active: boolean }) {
   );
 }
 
+/** Fleet books an alert before sending it, so only `sent` is a delivery. */
+const unconfirmed = (w: Watch) => !!w.alert && w.alert !== 'sent';
+
 function WatchLine({
   item,
   at,
   stop,
   busy,
   quiet,
+  setting,
+  offline,
 }: {
   item: Watch;
   at: string;
   quiet: boolean;
+  /** Where the coordinated silence is switched, read from here. */
+  setting: string;
+  /** The line is the last one received, not a check in progress. */
+  offline: boolean;
   stop: () => void;
   busy: boolean;
 }) {
@@ -499,6 +511,8 @@ function WatchLine({
       : item.state === 'failed'
         ? 'Suivi à vérifier · Mission en échec'
         : undefined;
+  const passed =
+    item.deadline != null && (item.checked > item.deadline || Date.parse(at) > item.deadline);
   return (
     <article className="mb-4">
       <div className="flex flex-wrap items-baseline justify-between gap-x-5 gap-y-1">
@@ -521,11 +535,13 @@ function WatchLine({
           <p className="mt-2">La mission continue. Aucun suivi ne reprend tout seul.</p>
         </AlertDialog>
       </div>
-      <StatusLabel as="p" tone={trouble && 'warning'}>
+      <StatusLabel as="p" tone={trouble || (offline && item.state === 'active') ? 'warning' : undefined}>
         {trouble ??
           (item.state === 'complete'
             ? 'Mission terminée'
-            : 'Je vérifie la fin de la mission et je la signale ici.')}
+            : offline
+              ? 'Connexion interrompue · Suivi actif au dernier état reçu.'
+              : 'Je vérifie la fin de la mission et je la signale ici.')}
       </StatusLabel>
       <p>
         Dernière vérification <time>{dateLabel(item.checked, at)}</time>
@@ -543,13 +559,23 @@ function WatchLine({
       )}
       {item.deadline != null &&
         item.state === 'active' &&
-        !item.alert &&
-        (item.checked > item.deadline || Date.parse(at) > item.deadline ? (
-          <p>Échéance dépassée</p>
+        item.alert !== 'sent' &&
+        (passed ? (
+          <p className="text-sm/5 text-foreground">Échéance dépassée</p>
         ) : (
-          !quiet && <p>Alerte inactive · Active le silence coordonné dans « Avec Fleet ».</p>
+          !quiet &&
+          !item.alert && (
+            <p className="text-sm/5 text-foreground">
+              Alerte inactive · Active le silence coordonné dans {setting}.
+            </p>
+          )
         ))}
-      {item.alert && <p>{item.alert === 'sent' ? 'Alerte transmise' : 'Envoi de l’alerte à vérifier'}</p>}
+      {unconfirmed(item) && (
+        <StatusLabel as="p" tone="warning" className="text-sm/5">
+          Envoi de l’alerte à vérifier · Aucun renvoi automatique.
+        </StatusLabel>
+      )}
+      {item.alert === 'sent' && <p>Alerte transmise</p>}
     </article>
   );
 }
@@ -560,6 +586,8 @@ function Tracking({
   page,
   at,
   disabled,
+  offline,
+  alertsVisit,
   change,
 }: {
   inspect?: Props['inspect'];
@@ -567,10 +595,28 @@ function Tracking({
   page: Page;
   at: string;
   disabled: boolean;
+  offline: boolean;
+  alertsVisit?: number;
   change: (c: Change) => void;
 }) {
   const [dated, setDated] = useState(false);
   const [due, setDue] = useState('');
+  const alerts = useRef<HTMLElement>(null);
+  function focusAlerts() {
+    const section = alerts.current;
+    const panel = section?.closest('details');
+    if (!section || !panel) return;
+    panel.open = true;
+    section.scrollIntoView({ block: 'center' });
+    // Repeating Enter must not toggle the setting.
+    section.focus({ preventScroll: true });
+  }
+  useLayoutEffect(() => {
+    if (!alertsVisit) return;
+    // Wait for the palette to release focus before navigating.
+    const frame = requestAnimationFrame(focusAlerts);
+    return () => cancelAnimationFrame(frame);
+  }, [alertsVisit]);
   const global = page.id === 'global';
   const watches = page.watches.filter((w) => global || w.conversation === page.id);
   function start(e: FormEvent<HTMLFormElement>) {
@@ -587,9 +633,16 @@ function Tracking({
     });
   }
   if (!global && !page.root && !watches.length) return null;
-  const doubtful =
-    watches.some((w) => w.state === 'missing' || w.state === 'failed') ||
-    (global && page.reviews?.some((w) => ['unavailable', 'stalled', 'unknown'].includes(w.phase)));
+  const reviews = (global && page.reviews) || [];
+  const setting = global
+    ? '« Alertes », en bas de ce volet'
+    : '« Alertes », au bas de « Ce que je suis pour toi » dans la conversation générale';
+  // Each doubt keeps its own words: one never stands in for the other.
+  const doubts = [
+    (watches.some((w) => w.state === 'missing' || w.state === 'failed') || reviews.some(doubtful)) &&
+      'Suivi à vérifier',
+    watches.some(unconfirmed) && 'Envoi d’alerte à vérifier',
+  ].filter((doubt) => doubt !== false);
   return (
     <Disclosure
       data-part="tracking"
@@ -601,33 +654,50 @@ function Tracking({
             : watches.length
               ? 'Suivi de la mission'
               : 'Suivre cette mission'}
-          {doubtful && (
-            <>
+          {doubts.map((doubt) => (
+            <Fragment key={doubt}>
               {' '}
-              · <StatusLabel tone="warning">Suivi à vérifier</StatusLabel>
-            </>
-          )}
+              · <StatusLabel tone="warning">{doubt}</StatusLabel>
+            </Fragment>
+          ))}
         </>
       }
     >
+      {global && watches.length + reviews.length > 0 && (
+        <Button
+          variant="link"
+          className="px-0"
+          onClick={focusAlerts}
+        >
+          Aller au réglage des alertes
+        </Button>
+      )}
       {watches.map((item) => (
         <WatchLine
           key={item.conversation}
           item={item}
           at={at}
           quiet={page.quiet}
+          setting={setting}
           stop={() => change({ kind: 'stop', conversation: item.conversation })}
           busy={disabled}
+          offline={offline}
         />
       ))}
       {global && (
         <>
-          {page.reviews?.map((w) => (
+          {reviews.map((w) => (
             <Followup key={w.request} watch={w} at={at} inspect={inspect} consult={consult} />
           ))}
-          {!watches.length && !page.reviews?.length && <p>Aucun suivi en cours.</p>}
+          {!watches.length && !reviews.length && <p>Aucun suivi en cours.</p>}
           {/* A setting for every watch: a rule keeps it apart from the last one listed. */}
-          <section data-part="silence" aria-label="Alertes" className="border-t border-border pt-3.5">
+          <section
+            ref={alerts}
+            tabIndex={-1}
+            data-part="silence"
+            aria-label="Alertes"
+            className="border-t border-border pt-3.5"
+          >
             <label className="block">
               <input
                 type="checkbox"
@@ -692,7 +762,7 @@ function Tracking({
               <p>
                 {page.quiet
                   ? 'Une seule alerte si cette mission est bloquée dans la dernière heure.'
-                  : 'Active le silence coordonné dans Avec Fleet pour recevoir l’alerte de risque.'}
+                  : `Pour recevoir l’alerte de risque, active ensuite le silence coordonné dans ${setting}.`}
               </p>
             </>
           )}
@@ -722,6 +792,7 @@ export function Conversation({
   onRevealed,
   onClearReference,
   chiefHome,
+  alertsVisit,
   onMessageAvailabilityChange,
   onDraftChange,
   stickyComposer,
@@ -864,21 +935,24 @@ export function Conversation({
     el.style.height = `${Math.min(el.scrollHeight, 220)}px`;
   }, [draft]);
   const scroller = () => transcript.current?.closest('main') ?? undefined;
-  // The decision, its private detail and the recap can arrive in separate commits.
+  // The decision, its private detail, the recap and the follow-ups can arrive in separate commits.
   // Keep the transcript's position in the scrollable content independent of user scrolling.
+  const above = useRef(0);
+  const topOf = (list: HTMLElement, main: HTMLElement) =>
+    list.getBoundingClientRect().top - main.getBoundingClientRect().top + main.scrollTop;
   useLayoutEffect(() => {
-    const list = transcript.current?.parentElement;
+    const list = transcript.current;
     const main = list?.closest('main');
     const workspace = list?.closest('[data-part=workspace]');
     if (!list || !main || !workspace) return;
-    const offset = () => list.getBoundingClientRect().top - main.getBoundingClientRect().top + main.scrollTop;
-    let previous = offset();
+    above.current = topOf(list, main);
     const observer = new ResizeObserver(() => {
-      const current = offset();
+      const current = topOf(list, main);
+      const previous = above.current;
       if (main.scrollTop > 0 && main.scrollTop >= previous && current !== previous) {
         main.scrollTop += current - previous;
       }
-      previous = current;
+      above.current = current;
     });
     observer.observe(workspace);
     return () => observer.disconnect();
@@ -913,6 +987,8 @@ export function Conversation({
       if (!alreadyVisible) el.scrollTop = el.scrollHeight;
     } else if (el && held.current?.el.isConnected)
       el.scrollTop += held.current.el.getBoundingClientRect().top - held.current.top;
+    // The place is settled here: the observer must not add the same growth again.
+    if (el && transcript.current) above.current = topOf(transcript.current, el);
     follow.current = false;
     justSent.current = false;
     held.current = undefined;
@@ -939,7 +1015,7 @@ export function Conversation({
     };
     onScroll();
     const observer = new ResizeObserver(() => {
-      if (pinned && !list.querySelector('details[open]:focus-within') && distance() > 0)
+      if (pinned && !main.querySelector('details[open]:focus-within') && distance() > 0)
         main.scrollTop = main.scrollHeight;
       onScroll();
     });
@@ -1016,7 +1092,8 @@ export function Conversation({
       ) {
         const end = !!el && el.scrollHeight - el.scrollTop - el.clientHeight < 48;
         justSent.current = sent.current;
-        follow.current = page?.turns.length ? sent.current || end : main;
+        // Opening alert settings from another space takes priority over the initial jump.
+        follow.current = page?.turns.length ? sent.current || end : main && !alertsVisit;
         sent.current = false;
         const view = el?.getBoundingClientRect().top ?? 0;
         const top = [...(transcript.current?.children ?? [])].find(
@@ -1451,13 +1528,16 @@ export function Conversation({
               Conversation du coordinateur
             </Button>
           )}
-          {(!chiefHome || page.watches.length > 0 || (page.reviews?.length ?? 0) > 0) && (
+          {/* An active silence stays in reach even once nothing is followed. */}
+          {(!chiefHome || !!alertsVisit || page.quiet || page.watches.length > 0 || (page.reviews?.length ?? 0) > 0) && (
             <Tracking
+              alertsVisit={alertsVisit}
               inspect={inspect}
               consult={consult}
               page={page}
               at={poll.at}
               disabled={disabled}
+              offline={scope.disabled}
               change={change}
             />
           )}

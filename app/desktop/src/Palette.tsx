@@ -193,6 +193,19 @@ function list(
       ['À vérifier', checks],
       ['Agents', agentEntries],
       [
+        'Réglages',
+        board.desktop.dialogue && !offline
+          ? [{
+              id: 'alert-settings',
+              space: 'chief',
+              target: 'alert-settings',
+              name: 'Réglage des alertes',
+              detail: 'Silence coordonné avec Herdr et Slack',
+              also: 'notifications',
+            }]
+          : [],
+      ],
+      [
         'PR',
         [
           ...(board.prs?.groups ?? []).flatMap((g) => g.items).map((pr) => pull('personal', pr)),

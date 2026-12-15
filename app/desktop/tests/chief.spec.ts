@@ -1052,8 +1052,47 @@ test(
     await expect(composer(page)).toHaveValue('Nouveau brouillon');
     expect(await page.evaluate((k) => localStorage.getItem(k + ':pending'), key)).toBe(pendingPayload);
     expect(rig.chat.state.dispatches).toBe(0);
+    await page.getByRole('button', { name: 'Oublier le suivi local' }).click();
+    await page.getByRole('alertdialog').getByRole('button', { name: 'Oublier le suivi' }).click();
+    await expect(composer(page)).toBeEditable();
+    await expect(composer(page)).toHaveValue('Nouveau brouillon');
+    await expect(page.getByText('Réponse historique visible malgré désaccord.')).toBeVisible();
+    expect(await page.evaluate((k) => localStorage.getItem(k + ':pending'), key)).toBeNull();
+    expect(rig.chat.state.dispatches).toBe(0);
   },
 );
+
+test('A corrupt pending receipt needs explicit confirmation and cannot erase a newer one @flow', async ({ page }) => {
+  const rig = await open(page, undefined, true, true);
+  const key = `fleet:dialogue:local:${rig.state.epoch}:global`;
+  await page.evaluate((k) => {
+    localStorage.setItem(k + ':pending', '{invalid');
+    localStorage.setItem(k + ':draft', 'Brouillon à préserver');
+  }, key);
+  await page.reload();
+  const forget = page.getByRole('button', { name: 'Oublier le suivi local' });
+  const dialog = page.getByRole('alertdialog');
+  const confirm = dialog.getByRole('button', { name: 'Oublier le suivi' });
+  await expect(composer(page)).not.toBeEditable();
+  await forget.click();
+  await expect(dialog).toContainText('déjà été envoyé');
+  await dialog.getByRole('button', { name: 'Annuler' }).click();
+  expect(await page.evaluate((k) => localStorage.getItem(k + ':pending'), key)).toBe('{invalid');
+  await forget.click();
+  await page.evaluate((k) => localStorage.setItem(k + ':pending', '{other'), key);
+  await confirm.click();
+  expect(await page.evaluate((k) => localStorage.getItem(k + ':pending'), key)).toBe('{other');
+  await expect(composer(page)).not.toBeEditable();
+  await page.reload();
+  await forget.click();
+  await confirm.click();
+  await expect(composer(page)).toBeEditable();
+  await page.reload();
+  await expect(composer(page)).toHaveValue('Brouillon à préserver');
+  await expect(composer(page)).toBeEditable();
+  await expect(forget).toHaveCount(0);
+  expect(rig.chat.state.dispatches).toBe(0);
+});
 
 test(
   'S0b · legacy unbound recovery after lost ack handles v92 null-identity receipt safely and preserves newer substring draft while paused',

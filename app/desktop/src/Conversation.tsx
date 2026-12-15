@@ -931,6 +931,8 @@ export function Conversation({
   const [uncertain, setUncertain] = useState(false);
   const [feedback, setFeedback] = useState('');
   const [missingPending, setMissingPending] = useState<string>();
+  const [conflictingPending, setConflictingPending] = useState<string>();
+  const confirmingPending = useRef<string | undefined>(undefined);
   const [holdRecovery, setHoldRecovery] = useState(false);
   const transcript = useRef<HTMLDivElement>(null);
   const composerInput = useRef<HTMLTextAreaElement>(null);
@@ -1138,24 +1140,34 @@ export function Conversation({
         return;
       }
       // A late rejection can clear the receipt after this view has reopened.
-      if (!pending) {
+      if (pending === null) {
         setUncertain(false);
         setMissingPending(undefined);
+        setConflictingPending(undefined);
         return;
       }
       setUncertain(true);
       setMissingPending(undefined);
+      setConflictingPending((old) => old === pending ? old : undefined);
       if (deferred || holdRecovery) return;
       const request = parsePendingMessage(pending);
-      if (!request || request.epoch !== epoch || request.conversation !== data.id) throw 'mismatch';
+      if (!request || request.epoch !== epoch || request.conversation !== data.id) {
+        setConflictingPending(pending);
+        throw 'mismatch';
+      }
       const { turn } = await exchange(scope, 'operation', { epoch, operation: request.operation });
       if (!active()) return;
       if (localStorage.getItem(key + ':pending') !== pending) return;
       if (!turn) {
+        setConflictingPending(undefined);
         setMissingPending(pending);
         return;
       }
-      if (!verifyTurnReceipt(request, turn, data.id, epoch).ok) throw 'mismatch';
+      if (!verifyTurnReceipt(request, turn, data.id, epoch).ok) {
+        setConflictingPending(pending);
+        throw 'mismatch';
+      }
+      setConflictingPending(undefined);
       localStore.removeItem(key + ':pending');
       const savedDraft = localStorage.getItem(key + ':draft');
       const recovered = matchRecoveredDraft(request, savedDraft);
@@ -1196,6 +1208,28 @@ export function Conversation({
   useEffect(() => {
     if (!loading.current && !scope.disabled && !busy) reload((n) => n + 1);
   }, [poll]);
+
+  function forgetTracking() {
+    const key = prefix + page?.id + ':pending';
+    if (conflictingPending === undefined || confirmingPending.current !== conflictingPending) return;
+    try {
+      if (localStorage.getItem(key) !== conflictingPending) {
+        reload((v) => v + 1);
+        return;
+      }
+      localStore.removeItem(key);
+    } catch {
+      setStorageIssue(true);
+      return;
+    }
+    // Drop only the tracking record. The draft, files and history are independent.
+    pendingAttachmentIds.current = [];
+    setConflictingPending(undefined);
+    setUncertain(false);
+    setError('');
+    setFeedback('');
+    reload((v) => v + 1);
+  }
 
   const isPending = page?.turns.at(-1)?.state === 'pending';
   const queueing = !!outbox && (isPending || outbox.items.length > 0 || (outbox.latest?.seq ?? 0) > (last?.seq ?? 0));
@@ -1949,6 +1983,21 @@ export function Conversation({
                   >
                     Reprendre le brouillon
                   </Button>
+                  {conflictingPending !== undefined && (
+                    <AlertDialog
+                      trigger={<Button variant="outline" disabled={disabled}>Oublier le suivi local</Button>}
+                      title="Oublier le suivi de cet envoi ?"
+                      action="Oublier le suivi"
+                      disabled={disabled || (!!outbox?.items.length && !outbox.stop)}
+                      toggled={(open) => {
+                        if (open) confirmingPending.current = conflictingPending;
+                      }}
+                      confirm={forgetTracking}
+                    >
+                      Le message a peut-être déjà été envoyé. Vérifie la discussion avant de le renvoyer.
+                      Fleet conserve ton brouillon et ne renvoie rien.
+                    </AlertDialog>
+                  )}
                 </StatusLabel>
               )}
             </div>

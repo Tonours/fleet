@@ -185,6 +185,8 @@ The five additional [owner operations](protocol.md) require the entire set adver
 
 The queue belongs to the selected host and database epoch. After reopening Desktop, read the queue and choose **Reprendre**. A changed conversation, an interrupted turn or a changed profile pauses delivery. If a receipt is missing, **Vérifier l’envoi** checks the original operation without resending it. Leaving verification cannot cancel an action already accepted by the daemon. Direct messages to individual agents use their existing daemon inbox.
 
+If the local record is unreadable or the receipt does not match, check the conversation first. The message may already have arrived. After verification, **Oublier le suivi local** asks for confirmation before removing only that local tracking record. It keeps the draft and history, sends nothing and leaves queued messages paused.
+
 Desktop text fields disable spelling checks and automatic correction. System-wide keyboard settings are unchanged.
 
 **Fleet** hosts the single persistent conversation with the Chief of Staff. When sending is available, press `Enter` to send and `Shift+Enter` to insert a newline. While a turn is running, Fleet streams thinking blocks, live tool execution steps (`$ fleet …`, running/done/error) and partial Markdown reply text into the conversation; once complete, the steps fold into a collapsible disclosure (**Étapes**) above the final answer. Messages scroll with the page and the composer stays in reach at the bottom of the window. A new answer is followed only from the end of the conversation. Scrolling up pauses following while an answer or tool step grows. Select **Dernier message** or return to the bottom to resume.

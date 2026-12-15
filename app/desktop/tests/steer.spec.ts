@@ -38,6 +38,25 @@ test('Steer · WebKit composition confirmation does not enqueue a partial word',
   expect(rig.sent()).toHaveLength(0);
 });
 
+test('Steer · forgetting an unreadable receipt leaves the queue paused @flow', async ({ page }) => {
+  const rig = await setup(page);
+  await rig.enqueue('Vérifier la CI');
+  await page.evaluate(
+    (epoch) => localStorage.setItem(`fleet:dialogue:local:${epoch}:global:pending`, ''),
+    rig.state.epoch,
+  );
+  rig.answer();
+  await rig.refresh();
+  await expect(queue(page)).toContainText('File suspendue');
+  await page.getByRole('button', { name: 'Oublier le suivi local' }).click();
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Oublier le suivi' }).click();
+  await rig.refresh();
+  await expect(queue(page)).toContainText('Vérifier la CI');
+  expect(rig.sent()).toHaveLength(0);
+  await queue(page).getByRole('button', { name: 'Reprendre' }).click();
+  await expect.poll(() => rig.sent().map((m) => m.message)).toEqual(['Vérifier la CI']);
+});
+
 test('Steer · runs in order, cancels and preserves the next draft', { tag: '@flow' }, async ({ page }) => {
   const rig = await setup(page);
   await rig.enqueue('D’abord le rapport');

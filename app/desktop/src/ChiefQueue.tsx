@@ -174,8 +174,8 @@ export function useChiefQueue(scope: Scope) {
           pause('Profil indisponible ou modifié. Vérifie le profil avant de reprendre.');
           return;
         }
-        if (localStorage.getItem(prefix + ':pending')) {
-          pause('Vérifie d’abord le reçu précédent.');
+        if (localStorage.getItem(prefix + ':pending') !== null) {
+          pause('File suspendue lors de la vérification du reçu précédent.');
           return;
         }
         // Persist the exact predecessor before dispatch. Never replay a

@@ -305,10 +305,13 @@ done
 
 #[test]
 fn restarting_preserves_binary_key_admission_cap() {
+    // Reopening reads only the last 30 days of the real clock.
+    let hour_ms = fleet::health::HOUR_MS;
+    let at = fleet::time::now_ms().div_euclid(hour_ms) * hour_ms;
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("health.sqlite");
     let storage = Storage::open(&path).unwrap();
-    let recorder = Recorder::new(Rc::new(|_| {}), Rc::new(|| AT));
+    let recorder = Recorder::new(Rc::new(|_| {}), Rc::new(move || at));
     storage.set_health_recorder(recorder.clone()).unwrap();
     for i in 0..32 {
         recorder
@@ -317,13 +320,13 @@ fn restarting_preserves_binary_key_admission_cap() {
     }
     storage.close().unwrap();
     let storage = Storage::open(&path).unwrap();
-    let recorder = Recorder::new(Rc::new(|_| {}), Rc::new(|| AT));
+    let recorder = Recorder::new(Rc::new(|_| {}), Rc::new(move || at));
     storage.set_health_recorder(recorder.clone()).unwrap();
     recorder
         .command("/bin/new-after-restart")
         .finish(Outcome::Ok);
     recorder.command("/bin/binary0").finish(Outcome::Ok);
-    let m = metrics(&storage, AT, AT + 1);
+    let m = metrics(&storage, at, at + 1);
     assert_eq!(m["health"]["command"].as_object().unwrap().len(), 33);
     assert_eq!(m["health"]["command"]["other"]["calls"], 1);
     assert_eq!(m["health"]["command"]["binary0"]["calls"], 2);

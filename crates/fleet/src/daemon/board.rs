@@ -497,7 +497,7 @@ fn review_request_json(status: &SlackReviewStatus) -> Value {
             posted
                 && matches!(
                     *verdict,
-                    "approved" | "changes-requested" | "commented" | "inconclusive"
+                    "approved" | "changes-requested" | "commented" | "clean" | "inconclusive"
                 )
         });
     let intake = match review.receipt.as_deref() {

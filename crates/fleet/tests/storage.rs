@@ -8475,9 +8475,13 @@ fn metrics_github_comparison_checks_verdict_head_reviewer_and_link() {
     changed["id"] = json!(12);
     changed["html_url"] = json!("https://github.com/O/R/pull/2#pullrequestreview-12");
     changed["submitted_at"] = json!("2026-11-08T00:00:01.000Z");
-    assert!(fleet::storage::db::metrics_review_matches(
-        changes, &changed
-    ));
+    for state in ["CHANGES_REQUESTED", "COMMENTED"] {
+        changed["state"] = json!(state);
+        assert!(
+            fleet::storage::db::metrics_review_matches(changes, &changed),
+            "{state}"
+        );
+    }
     let mut bad = approved.clone();
     bad.result = Some(r#"{"verdict":"approved","review_url":"https://evil.test/O/R/pull/1#pullrequestreview-11"}"#.into());
     assert!(fleet::storage::db::metrics_review_endpoint(&bad).is_none());

@@ -864,75 +864,7 @@ pub fn thread_task(event: &OwnerEvent) -> String {
     lines.join("\n")
 }
 
-const REPORT: &str = "Write your detailed report: the verdict, the findings left, and whether you approved. End it with exactly one raw line (no backticks or code fence) containing JSON prefixed `fleet-review-result: `, for example `fleet-review-result: {\"verdict\":\"changes-requested\",\"summary\":\"2 retours à corriger\",\"review_url\":null}`. The only verdicts are `approved` (only after GitHub accepted APPROVE), `changes-requested` (findings or a required follow-up check remain), `commented` (nonblocking comments or a clean own PR, whose summary must say approval was not published), and `inconclusive` (the run could not produce a reliable review result). Any remaining feedback, however minor, uses changes-requested or commented, which get ping-pong reactions. A requested security check is changes-requested even with zero code findings: do not label actionable review feedback inconclusive just because approval is pending. Execution failures and auth/login problems must be inconclusive, never changes-requested or commented. For an inconclusive result, summary is an owner-only diagnostic: state the actual failure and next step; Fleet publishes a fixed generic error in the source thread and sends the diagnostic separately to the owner. For successful reviews and actionable PR feedback, summary goes to the source Slack thread: apply the owner's write-direct voice, reading `~/.claude/skills/write-direct/SKILL.md` when available, for this summary only. Write one short conversational sentence in French. Lead with the outcome or what remains to do; keep familiar terms like review, approved, runner and check. Examples: `C'est approved` only after actual approval; `2 retours à corriger` only for two confirmed findings; `all good, il faut runner le security check pour approve` only when the review found no remaining defect and that check is still required. For nonblocking comments say they are nonblocking; for an own PR say approval was not published. Do not call serious findings petits or micro, invent a count, promise a relaunch, or imply pending work is done. Keep council passes, discarded findings and execution details in the report, out of the Slack summary. No heading, list, decorative emoji or recap. Use the actual same-PR GitHub review URL when known, else null. Never infer approval from a clean exit, a conforming validator or the absence of findings. Then run `fleet thread done`.";
-
-struct Verdict<'a> {
-    repo: &'a str,
-    number: i64,
-    head: &'a str,
-    marker: Option<&'a str>,
-}
-
-impl Verdict<'_> {
-    fn unposted(&self, marker: &str) -> String {
-        let head = self.head;
-        format!(
-            "the validator posted no review on {head} and its run marker (the council output's `{marker}` line with `\"kind\":\"run\"`) has `\"sha\":\"{head}\"` and `\"findings\":0`"
-        )
-    }
-
-    fn record(&self, marker: &str) -> String {
-        format!(
-            "add `-F body=@<file>`, the file holding `Passed /validator run <run> on {}: 0 findings at or above <floor>.`, an empty line, then `<!-- {marker} <marker> -->`, with `<run>` and `<floor>` from the run marker and `<marker>` its JSON unchanged",
-            short_sha(self.head)
-        )
-    }
-
-    fn own(&self) -> String {
-        let Verdict {
-            repo,
-            number,
-            head,
-            marker,
-        } = self;
-        let Some(marker) = marker else {
-            return "Do not approve: the PR is the owner's own.".to_string();
-        };
-        let (unposted, record) = (self.unposted(marker), self.record(marker));
-        format!(
-            "Do not approve: the PR is the owner's own. When every `----- <pass> (exit N) -----` line of the council's output says `exit 0` and {unposted}, run `gh api repos/{repo}/pulls/{number}/reviews -f event=COMMENT -f commit_id={head}` and {record}, so the PR keeps the validator's record."
-        )
-    }
-
-    fn approval(&self, verify_fixes: Option<&str>) -> String {
-        let Verdict {
-            repo,
-            number,
-            head,
-            marker,
-        } = self;
-        let alternative = marker
-            .map(|marker| format!(", or {}", self.unposted(marker)))
-            .unwrap_or_default();
-        let phase_a = marker
-            .map(|_| " when the council ran phase A only, its run marker also says `\"findings\":0`;")
-            .unwrap_or_default();
-        let verified = verify_fixes
-            .map(|skill| format!("; {skill}, when it ran, left no finding open"))
-            .unwrap_or_default();
-        let record = marker
-            .map(|marker| {
-                format!(
-                    "; when the validator posted no review on {head}, {}, so the approval carries the validator's record",
-                    self.record(marker)
-                )
-            })
-            .unwrap_or_default();
-        format!(
-            "Approve only when all of these hold: `gh pr view {number} --repo {repo} --json headRefOid` still gives {head}; every `----- <pass> (exit N) -----` line of the council's output says `exit 0` and no line says a pass failed or was skipped; the latest review on {head} that starts with `Passed /validator run` or `**Spec (` says it conforms (`Passed /validator run`, or `**Spec (…)**: conforms`){alternative};{phase_a} neither the council's output nor its review on {head} reports a finding, whatever its severity{verified}. First run `gh api repos/{repo}/pulls/{number}/reviews --paginate`: when the highest-`id` review on {head} (`commit_id`) from the account `gh api user -q .login` names in state `APPROVED`, `CHANGES_REQUESTED` or `DISMISSED` is `APPROVED` (a later change request, or the approval's dismissal, cancels it), an earlier run of yours already posted the approval and was interrupted: post nothing, report the verdict `approved` and give that review's `html_url` as the review URL. Otherwise run `gh api repos/{repo}/pulls/{number}/reviews -f event=APPROVE -f commit_id={head}`{record}. On any failure, missing output or doubt, do not approve, and say why in your report."
-        )
-    }
-}
+const REPORT: &str = "Write your detailed report: the verdict, the findings left, and how many threads you resolved. End it with exactly one raw line (no backticks or code fence) containing JSON prefixed `fleet-review-result: `, for example `fleet-review-result: {\"verdict\":\"changes-requested\",\"summary\":\"2 retours à corriger\",\"review_url\":null}`. The only verdicts are `changes-requested` (findings or a required follow-up check remain), `commented` (only nonblocking comments remain), `clean` (the run ended with no finding, and no unresolved review thread this account opened earlier on the PR still holds at the head: check them first. This is not an approval), and `inconclusive` (the run could not produce a reliable review result). Any remaining feedback, however minor, uses changes-requested or commented, which get ping-pong reactions. A requested security check is changes-requested even with zero code findings: do not label actionable review feedback inconclusive. Execution failures and auth/login problems must be inconclusive, never clean, changes-requested or commented. For an inconclusive result, summary is an owner-only diagnostic: state the actual failure and next step; Fleet publishes a fixed generic error in the source thread and sends the diagnostic separately to the owner. For the other verdicts, summary goes to the source Slack thread: apply the owner's write-direct voice, reading `~/.claude/skills/write-direct/SKILL.md` when available, for this summary only. Write one short conversational sentence in French. Lead with the outcome or what remains to do; keep familiar terms like review, runner and check. Examples: `2 retours à corriger` only for two confirmed findings; `rien à signaler sur ce commit` only for a clean run. Never write that the PR is approved or ready to merge: the owner decides. For nonblocking comments say they are nonblocking. Do not call serious findings petits or micro, invent a count, promise a relaunch, or imply pending work is done. Keep discarded findings and execution details in the report, out of the Slack summary. No heading, list, decorative emoji or recap. Use the actual same-PR GitHub review URL when known, else null. Then run `fleet thread done`.";
 
 /// The council runs on Claude: the daemon starts it there whatever its
 /// project's harness (`on_claude`).
@@ -942,7 +874,6 @@ pub fn council_task(
     url: &str,
     head: &str,
     dir: Option<&str>,
-    own: bool,
     skills: &CouncilSkills,
 ) -> String {
     let clone = match dir {
@@ -951,47 +882,27 @@ pub fn council_task(
         ),
         None => format!("`gh repo clone {repo} repo`"),
     };
-    let marker = skills.marker.as_deref();
-    let verdict = Verdict {
-        repo,
-        number,
-        head,
-        marker,
-    };
-    let decision = if own {
-        verdict.own()
-    } else {
-        verdict.approval(skills.verify_fixes.as_deref())
-    };
-    let authorized = match (own, marker) {
-        (true, Some(_)) => "posting the council's review and the validator's record on this PR",
-        (true, None) => "posting the council's review on this PR",
-        (false, Some(_)) => {
-            "posting the council's review and the validator's record on this PR and approving it under the rule below"
-        }
-        (false, None) => {
-            "posting the council's review on this PR and approving it under the rule below"
-        }
-    };
     let authorized = match skills.verify_fixes {
-        Some(_) => format!("{authorized}, and resolving the review threads the step below names"),
-        None => authorized.to_string(),
+        Some(_) => {
+            "posting the review's comments on this PR, and resolving the review threads the step below names"
+        }
+        None => "posting the review's comments on this PR",
     };
     let mut steps = vec![
         format!("In this folder only, make a clone named `repo`: {clone}. Change no other folder."),
         format!(
-            "If `gh pr view {number} --repo {repo} --json headRefOid` no longer gives {head}, stop: run nothing, approve nothing, and say so in your report. Else, from `repo`, run `{}`.",
+            "If `gh pr view {number} --repo {repo} --json headRefOid` no longer gives {head}, stop: run nothing, post nothing, and say so in your report. Else, from `repo`, run `{}` once and wait for its last line, one JSON object. Take its findings, and its `review_url` when it is a link. `INCOMPLETE` or no JSON is an inconclusive result, whatever else it printed; when its `review_url` starts with `unknown`, look for the review on the PR and never post it again.",
             invoke(HarnessKind::Claude, COUNCIL, &format!("{url} --post"))
         ),
     ];
     if let Some(skill) = &skills.verify_fixes {
         steps.push(format!(
-            "If the PR had a validator review before this run (`gh api repos/{repo}/pulls/{number}/reviews`: a review whose body starts with `Passed /validator run` or `**Spec (`, on an earlier commit), then run `{skill} {url}` from `repo`. When it ran, resolve on GitHub each review thread it reported closed at {head} that is still unresolved and whose first comment was written by the account `gh api user -q .login` names: list them with `gh api graphql -f query='query{{repository(owner:\"{owner}\",name:\"{name}\"){{pullRequest(number:{number}){{reviewThreads(first:100){{nodes{{id isResolved comments(first:1){{nodes{{author{{login}} path body}}}}}}}}}}}}}}'`, then run `gh api graphql -f query='mutation($id:ID!){{resolveReviewThread(input:{{threadId:$id}}){{thread{{isResolved}}}}}}' -f id=<thread id>` for each. Leave every other thread open: another account's, one {skill} reopened, accepted or declined, and any you are unsure of. Say in your report how many threads you resolved.",
+            "If the account `gh api user -q .login` names reviewed an earlier commit of this PR (`gh api repos/{repo}/pulls/{number}/reviews --paginate`: one of its reviews has another `commit_id` than {head}), then run `{skill} {url}` from `repo`. When it ran, resolve on GitHub each review thread it reported closed at {head} that is still unresolved and whose first comment was written by the account `gh api user -q .login` names: list them with `gh api graphql -f query='query{{repository(owner:\"{owner}\",name:\"{name}\"){{pullRequest(number:{number}){{reviewThreads(first:100){{nodes{{id isResolved comments(first:1){{nodes{{author{{login}} path body}}}}}}}}}}}}}}'`, then run `gh api graphql -f query='mutation($id:ID!){{resolveReviewThread(input:{{threadId:$id}}){{thread{{isResolved}}}}}}' -f id=<thread id>` for each. Leave every other thread open: another account's, one {skill} reopened, accepted or declined, and any you are unsure of. Say in your report how many threads you resolved.",
             owner = repo.split_once('/').map_or(repo, |(owner, _)| owner),
             name = repo.split_once('/').map_or(repo, |(_, name)| name),
         ));
     }
-    steps.push(decision);
+    steps.push("Post nothing else on the PR: never approve it and never request changes. The absence of a finding is not an approval; the owner approves.".to_string());
     steps.push(REPORT.to_string());
     let steps = steps
         .iter()
@@ -1002,7 +913,7 @@ pub fn council_task(
             "Review PR #{number} of {repo} ({url}) for the owner, who asked from Slack. Its head is {head}: review that commit only."
         ),
         format!("The owner authorized, from Slack, {authorized}: do not ask for it."),
-        "For this review only, the clone below and the temporary worktrees the council makes are allowed; change no other repository.".to_string(),
+        "For this review only, the clone below and the temporary worktrees the review makes are allowed; change no other repository.".to_string(),
     ]
     .into_iter()
     .chain(steps)
@@ -2615,7 +2526,6 @@ impl Prs {
             number,
             branch,
             head,
-            own,
             ..
         } = target;
         let (watched, _, _) = self.watched().await;
@@ -2640,7 +2550,6 @@ impl Prs {
                 &url,
                 head,
                 dir.as_deref(),
-                *own,
                 &self.deps.council,
             ),
             "discussion": true,

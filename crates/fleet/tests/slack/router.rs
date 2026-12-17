@@ -1694,6 +1694,7 @@ fn shortcut_reselection_after_gc_clears_old_verdict() {
             .unwrap();
         for name in [
             "white_check_mark",
+            "ok_hand",
             "table_tennis_paddle_and_ball",
             "warning",
             "x",
@@ -1737,7 +1738,7 @@ fn shortcut_reselection_after_gc_clears_old_verdict() {
                 .iter()
                 .filter(|(m, n)| m == "reactions.remove" && n != "eyes")
                 .count(),
-            4
+            5
         );
         rig.slack.stop().await;
     });
@@ -9073,6 +9074,45 @@ fn followup_reruns_the_review_after_a_quiet_push_until_it_approves() {
         at_minute(60);
         sweep_review(&rig).await;
         assert_eq!(starts().len(), 3, "an approved PR is no longer followed");
+        rig.slack.stop().await;
+    });
+}
+
+// it: a clean review ends the follow-up with its own reaction and never claims an approval
+#[test]
+fn followup_ends_on_a_clean_review_without_an_approval() {
+    run(async {
+        let rig = self::rig();
+        reviewed_with_findings(&rig).await;
+        push(SECOND_HEAD);
+        at_minute(1);
+        sweep_review(&rig).await;
+        at_minute(6);
+        sweep_review(&rig).await;
+        assert_eq!(starts().len(), 2);
+        finish_thread_report(&rig, "th-2-2", &review_report("clean"), true);
+        sweep_review(&rig).await;
+        let results = review_results(&rig);
+        assert_eq!(results.len(), 2);
+        let text = results[1]["text"].as_str().unwrap();
+        for part in ["rien à signaler, pas d'approval", "Le suivi s'arrête."] {
+            assert!(text.contains(part), "{part}: {text}");
+        }
+        assert!(!text.contains("corrections sont vérifiées"), "{text}");
+        assert_eq!(request_reaction(&rig), "ok_hand");
+        assert!(
+            !rig.reacted_in("C9")
+                .iter()
+                .any(|(_, name)| name == "white_check_mark")
+        );
+        assert_eq!(followup_runs(&rig), None);
+
+        push(THIRD_HEAD);
+        at_minute(30);
+        sweep_review(&rig).await;
+        at_minute(36);
+        sweep_review(&rig).await;
+        assert_eq!(starts().len(), 2, "a clean PR is no longer followed");
         rig.slack.stop().await;
     });
 }

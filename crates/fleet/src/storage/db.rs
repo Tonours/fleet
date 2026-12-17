@@ -1612,14 +1612,17 @@ pub fn metrics_review_matches(review: &SlackReview, actual: &Value) -> bool {
     else {
         return false;
     };
-    let state = match result["verdict"].as_str() {
-        Some("approved") => "APPROVED",
-        Some("changes-requested") => "CHANGES_REQUESTED",
-        Some("commented") => "COMMENTED",
+    // A review only posts comments; older rows may link a change request.
+    let states: &[&str] = match result["verdict"].as_str() {
+        Some("approved") => &["APPROVED"],
+        Some("changes-requested") => &["COMMENTED", "CHANGES_REQUESTED"],
+        Some("commented") => &["COMMENTED"],
         _ => return false,
     };
     metrics_review_endpoint(review).is_some()
-        && actual["state"] == state
+        && actual["state"]
+            .as_str()
+            .is_some_and(|state| states.contains(&state))
         && actual["commit_id"] == review.head
         && actual["user"]["login"]
             .as_str()
@@ -2774,7 +2777,7 @@ impl Storage {
                 let settled = review.reacted_at.as_deref().filter(|at| *at >= review.created_at.as_str() && *at < until);
                 let verdict = if settled.is_none() { "pending" } else {
                     result.as_ref().and_then(|r| r["verdict"].as_str())
-                        .filter(|v| matches!(*v, "approved" | "changes-requested" | "commented" | "inconclusive" | "failed"))
+                        .filter(|v| matches!(*v, "approved" | "changes-requested" | "commented" | "clean" | "inconclusive" | "failed"))
                         .unwrap_or("unknown")
                 };
                 *by_verdict.entry(verdict.into()).or_default() += 1;

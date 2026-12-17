@@ -2367,7 +2367,6 @@ fn the_load_check_lists_every_skill_the_tasks_run() {
         "https://github.com/o/r/pull/7",
         "abc",
         None,
-        false,
         &fleet::config::schema::CouncilSkills::default(),
     );
     let found: Vec<&str> = named

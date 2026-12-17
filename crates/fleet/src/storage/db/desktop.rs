@@ -137,7 +137,12 @@ fn history_row(r: &Row<'_>) -> rusqlite::Result<Value> {
                 || (settled
                     && matches!(
                         *v,
-                        "approved" | "changes-requested" | "commented" | "inconclusive" | "failed"
+                        "approved"
+                            | "changes-requested"
+                            | "commented"
+                            | "clean"
+                            | "inconclusive"
+                            | "failed"
                     ))
         })
         .map(str::to_owned);

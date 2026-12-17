@@ -601,46 +601,33 @@ fn takes_the_review_watch_folder_as_an_optional_absolute_path_in_sources() {
     );
 }
 
-// it: takes the council marker and verify-fixes skill as optional strings in [council], none by default
+// it: takes the verify-fixes skill as an optional string in [council], none by default, and ignores the retired marker
 #[test]
-fn takes_the_council_marker_and_verify_fixes_skill_as_optional_strings_in_council_none_by_default()
-{
+fn takes_the_verify_fixes_skill_in_council_and_ignores_the_retired_marker() {
     let bin = temp_dir();
     let node = text(&fake_binary(bin.path(), "node"));
     let base = format!("timezone = \"UTC\"\n[binaries]\nnode = \"{node}\"\nherdr = \"{node}\"\n");
-    let absent = loaded(load_config_dir(
-        &write_fleet(toml_fixture(base.clone())).config_dir(),
-    ));
-    assert_eq!(absent.council.marker, None);
-    assert_eq!(absent.council.verify_fixes, None);
-    let both = loaded(load_config_dir(
-        &write_fleet(toml_fixture(format!(
-            "{base}[council]\nmarker = \"review:v1\"\nverify-fixes = \"/verify-fixes\"\n"
-        )))
-        .config_dir(),
-    ));
-    assert_eq!(both.council.marker.as_deref(), Some("review:v1"));
-    assert_eq!(both.council.verify_fixes.as_deref(), Some("/verify-fixes"));
-    let marker = loaded(load_config_dir(
-        &write_fleet(toml_fixture(format!(
-            "{base}[council]\nmarker = \"review:v1\"\n"
-        )))
-        .config_dir(),
-    ));
-    assert_eq!(marker.council.marker.as_deref(), Some("review:v1"));
-    assert_eq!(marker.council.verify_fixes, None);
+    for (council, verify_fixes) in [
+        ("", None),
+        ("[council]\nmarker = \"review:v1\"\n", None),
+        (
+            "[council]\nmarker = \"review:v1\"\nverify-fixes = \"/verify-fixes\"\n",
+            Some("/verify-fixes"),
+        ),
+    ] {
+        let config = loaded(load_config_dir(
+            &write_fleet(toml_fixture(format!("{base}{council}"))).config_dir(),
+        ));
+        assert_eq!(config.council.verify_fixes.as_deref(), verify_fixes);
+    }
 }
 
-// it: refuses an empty council marker or verify-fixes skill and unknown keys in [council]
+// it: refuses an empty verify-fixes skill and unknown keys in [council]
 #[test]
-fn refuses_an_empty_council_marker_or_verify_fixes_skill_and_unknown_keys_in_council() {
+fn refuses_an_empty_verify_fixes_skill_and_unknown_keys_in_council() {
     let bin = temp_dir();
     let node = text(&fake_binary(bin.path(), "node"));
     let base = format!("timezone = \"UTC\"\n[binaries]\nnode = \"{node}\"\nherdr = \"{node}\"\n");
-    expect_refused(
-        &write_fleet(toml_fixture(format!("{base}[council]\nmarker = \"\"\n"))).config_dir(),
-        &["fleet.toml: council.marker: Too small: expected string to have >=1 characters"],
-    );
     expect_refused(
         &write_fleet(toml_fixture(format!(
             "{base}[council]\nverify-fixes = \"\"\n"
@@ -649,10 +636,7 @@ fn refuses_an_empty_council_marker_or_verify_fixes_skill_and_unknown_keys_in_cou
         &["fleet.toml: council.verify-fixes: Too small: expected string to have >=1 characters"],
     );
     expect_refused(
-        &write_fleet(toml_fixture(format!(
-            "{base}[council]\nmarker = \"review:v1\"\nskill = \"x\"\n"
-        )))
-        .config_dir(),
+        &write_fleet(toml_fixture(format!("{base}[council]\nskill = \"x\"\n"))).config_dir(),
         &["fleet.toml: council: Unrecognized key: \"skill\""],
     );
 }

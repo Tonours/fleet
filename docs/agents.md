@@ -122,7 +122,7 @@ fleet posts nothing itself, and a finished review sends no notification. `fleet 
 
 Fleet supplies the observer with no shell, write tool, MCP service or authenticated Fleet socket authority. A macOS sandbox blocks outbound Unix socket connections for the review process and its descendants, except the system name resolver. Diff-only sessions run in a disposable directory. Review runs share the daemon OS account. The operator’s installed provider and managed policies are trusted. [Role and harness limits](development.md#enforcement-boundaries)
 
-A [review requested through a Slack mention](slack.md#commands-in-a-mention) uses a separate path: a discussion runs the council with `--post` and may approve another person's clean PR. `[reviews]` does not enable that path.
+A [review requested through a Slack mention](slack.md#commands-in-a-mention) uses a separate path: a discussion runs `pr-council-review` with `--post`, which comments on the PR and never approves it. `[reviews]` does not enable that path.
 
 ## Specialists
 

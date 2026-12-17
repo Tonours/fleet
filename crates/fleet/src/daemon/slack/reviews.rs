@@ -21,6 +21,7 @@ pub(crate) const DIAGNOSTIC: &str = "diagnostic";
 const PUBLIC_ERROR: &str = "Une erreur est survenue pendant la review";
 const POSTED: &str = "Des retours sont postés sur la PR";
 const FOLLOWUP_DONE: &str = "\nToutes les corrections sont vérifiées, le suivi s'arrête.";
+const FOLLOWUP_CLEAN: &str = "\nLe suivi s'arrête.";
 
 pub struct ReviewOrigin {
     pub channel: String,
@@ -75,6 +76,8 @@ enum Verdict {
     Approved,
     ChangesRequested,
     Commented,
+    /// No finding, and no approval either: the owner approves.
+    Clean,
     Inconclusive,
     Failed,
 }
@@ -88,11 +91,13 @@ struct Result {
 }
 
 const APPROVED_REACTION: &str = "white_check_mark";
+const CLEAN_REACTION: &str = "ok_hand";
 const FEEDBACK_REACTION: &str = "table_tennis_paddle_and_ball";
 const INCONCLUSIVE_REACTION: &str = "warning";
 const FAILED_REACTION: &str = "x";
-const VERDICT_REACTIONS: [&str; 4] = [
+const VERDICT_REACTIONS: [&str; 5] = [
     APPROVED_REACTION,
+    CLEAN_REACTION,
     FEEDBACK_REACTION,
     INCONCLUSIVE_REACTION,
     FAILED_REACTION,
@@ -443,6 +448,7 @@ impl Slack {
             let status = match result.verdict {
                 Verdict::Approved => "Approved",
                 Verdict::ChangesRequested => "Des retours restent à corriger",
+                Verdict::Clean => "Rien à signaler, pas d'approval",
                 Verdict::Commented if run.own => "Review terminée, sans auto-approval",
                 _ => "Review terminée, approval non confirmée",
             };
@@ -520,18 +526,24 @@ impl Slack {
                 {"type":"section","text":{"type":"mrkdwn","text":lead}}
             ]})));
         }
-        if result.verdict == Verdict::Approved && followup::is_run(&run.request_ts) {
-            result.summary.push_str(FOLLOWUP_DONE);
+        if followup::is_run(&run.request_ts) {
+            match result.verdict {
+                Verdict::Approved => result.summary.push_str(FOLLOWUP_DONE),
+                Verdict::Clean => result.summary.push_str(FOLLOWUP_CLEAN),
+                _ => {}
+            }
         }
         let lead = match result.verdict {
             Verdict::Approved => "approved",
             Verdict::ChangesRequested => "à corriger",
+            Verdict::Clean => "clean",
             Verdict::Commented if run.own => "ta PR",
             _ => "commenté",
         };
         let status = match result.verdict {
             Verdict::Approved => "approved",
             Verdict::ChangesRequested => "à corriger",
+            Verdict::Clean => "rien à signaler, pas d'approval",
             Verdict::Commented if run.own => "ta PR, approval non publiée",
             Verdict::Commented if run.executor == SlackReviewExecutor::Watcher => {
                 "retours publiés, approval non confirmée"
@@ -631,6 +643,8 @@ impl Slack {
                 FAILED_REACTION
             } else if has(&[Verdict::Inconclusive]) {
                 INCONCLUSIVE_REACTION
+            } else if has(&[Verdict::Clean]) {
+                CLEAN_REACTION
             } else {
                 APPROVED_REACTION
             },
@@ -818,7 +832,7 @@ impl Slack {
         Ok(())
     }
     /// A Slack review with findings opens the follow-up of its Slack thread and PR; an approval
-    /// closes it. Follow-up runs with findings leave it running, local and own reviews skip it.
+    /// or a clean review closes it. Follow-up runs with findings leave it running, local and own reviews skip it.
     fn settle_followup(
         &self,
         run: &SlackReview,
@@ -828,13 +842,17 @@ impl Slack {
             return Ok(());
         }
         match result.verdict {
-            Verdict::Approved => {
+            Verdict::Approved | Verdict::Clean => {
                 self.storage.close_review_followup(
                     &run.channel,
                     &run.root_ts,
                     &run.repo,
                     run.number,
-                    "approved",
+                    if result.verdict == Verdict::Clean {
+                        "clean"
+                    } else {
+                        "approved"
+                    },
                 )?;
             }
             Verdict::ChangesRequested | Verdict::Commented

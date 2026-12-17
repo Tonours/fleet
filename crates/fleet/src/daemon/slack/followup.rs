@@ -1,6 +1,6 @@
 //! A Slack review that ended with findings keeps following its PR: after a push or an author
 //! reply and 5 quiet minutes, the sweep starts the same review again in the same Slack thread,
-//! until the PR is approved, merged or closed, or quiet for 7 days.
+//! until the PR is approved, reviewed clean, merged or closed, or quiet for 7 days.
 use super::{ReviewOrigin, Slack};
 use crate::storage::db::{ReviewFollowup, StorageError};
 use crate::time::iso_string;
@@ -11,7 +11,7 @@ pub(super) const RUN_PREFIX: &str = "followup-";
 /// A push or a reply restarts this wait, so a series of pushes starts one run.
 const QUIET_MS: i64 = 5 * 60_000;
 const LIFETIME_MS: i64 = 7 * 24 * 60 * 60_000;
-/// Automatic runs per follow-up: each one is a full council review.
+/// Automatic runs per follow-up: each one is a full review.
 const MAX_RUNS: i64 = 5;
 
 pub(super) fn is_run(request_ts: &str) -> bool {

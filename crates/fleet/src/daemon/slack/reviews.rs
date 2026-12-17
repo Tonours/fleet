@@ -21,6 +21,7 @@ pub(crate) const DIAGNOSTIC: &str = "diagnostic";
 const PUBLIC_ERROR: &str = "Une erreur est survenue pendant la review";
 const POSTED: &str = "Des retours sont postés sur la PR";
 const FOLLOWUP_DONE: &str = "\nToutes les corrections sont vérifiées, le suivi s'arrête.";
+const FOLLOWUP_CLEAN: &str = "\nLe suivi s'arrête, sauf si la PR a bougé depuis.";
 
 pub struct ReviewOrigin {
     pub channel: String,
@@ -75,6 +76,8 @@ enum Verdict {
     Approved,
     ChangesRequested,
     Commented,
+    /// No finding, and no approval either: the owner approves.
+    Clean,
     Inconclusive,
     Failed,
 }
@@ -88,11 +91,13 @@ struct Result {
 }
 
 const APPROVED_REACTION: &str = "white_check_mark";
+const CLEAN_REACTION: &str = "ok_hand";
 const FEEDBACK_REACTION: &str = "table_tennis_paddle_and_ball";
 const INCONCLUSIVE_REACTION: &str = "warning";
 const FAILED_REACTION: &str = "x";
-const VERDICT_REACTIONS: [&str; 4] = [
+const VERDICT_REACTIONS: [&str; 5] = [
     APPROVED_REACTION,
+    CLEAN_REACTION,
     FEEDBACK_REACTION,
     INCONCLUSIVE_REACTION,
     FAILED_REACTION,
@@ -112,8 +117,20 @@ impl Result {
     }
 }
 
+fn pr_url(run: &SlackReview) -> String {
+    format!("https://github.com/{}/pull/{}", run.repo, run.number)
+}
+
+/// The stored verdict of a run is a review with nothing to report.
+pub(super) fn is_clean(run: &SlackReview) -> bool {
+    run.result
+        .as_deref()
+        .and_then(|text| serde_json::from_str::<Result>(text).ok())
+        .is_some_and(|result| result.verdict == Verdict::Clean)
+}
+
 fn review_link(link: &str, run: &SlackReview) -> bool {
-    let prefix = format!("https://github.com/{}/pull/{}", run.repo, run.number);
+    let prefix = pr_url(run);
     link.rsplit_once("#pullrequestreview-")
         .is_some_and(|(path, id)| {
             path.eq_ignore_ascii_case(&prefix)
@@ -260,6 +277,9 @@ impl Slack {
                 SourceProof::Checked(None)
             } else if result.verdict == Verdict::Approved {
                 SourceProof::Checked(result.review_url.clone())
+            } else if result.verdict == Verdict::Clean {
+                // A clean review posts nothing on GitHub: the PR itself is the link.
+                SourceProof::Checked(Some(pr_url(&run)))
             } else if self.source_returns.borrow().contains_key(item) {
                 SourceProof::Checked(
                     (self.actions.review_posted)(run.clone())
@@ -301,13 +321,13 @@ impl Slack {
         }
         let Some(thread) = self.storage.thread(&run.thread)? else {
             return Ok(Some(Result::inconclusive(
-                "Je ne retrouve plus la review, je ne peux pas confirmer l'approval",
+                "Je ne retrouve plus la review, je n'ai pas de verdict",
             )));
         };
         if thread.state == ThreadState::Failed {
             return Ok(Some(Result {
                 verdict: Verdict::Failed,
-                summary: "La review a planté, je ne peux pas confirmer l'approval".to_string(),
+                summary: "La review a planté, je n'ai pas de verdict".to_string(),
                 review_url: None,
             }));
         }
@@ -316,7 +336,7 @@ impl Slack {
         }
         if thread.done_at.is_none() {
             return Ok(Some(Result::inconclusive(
-                "La review a été arrêtée avant la fin, je ne peux pas confirmer l'approval",
+                "La review a été arrêtée avant la fin, je n'ai pas de verdict",
             )));
         }
         let project = Path::new(&thread.dir).parent().and_then(Path::parent);
@@ -439,12 +459,15 @@ impl Slack {
         else {
             return Ok(false);
         };
-        if let Some(link) = source_link.filter(|url| review_link(url, &run)) {
+        if let Some(link) =
+            source_link.filter(|url| result.verdict == Verdict::Clean || review_link(url, &run))
+        {
             let status = match result.verdict {
                 Verdict::Approved => "Approved",
                 Verdict::ChangesRequested => "Des retours restent à corriger",
+                Verdict::Clean => "Rien à signaler, pas d'approval",
                 Verdict::Commented if run.own => "Review terminée, sans auto-approval",
-                _ => "Review terminée, approval non confirmée",
+                _ => "Review terminée, des commentaires à lire",
             };
             let text = format!(
                 "{status} · commit {} · {link}",
@@ -520,18 +543,24 @@ impl Slack {
                 {"type":"section","text":{"type":"mrkdwn","text":lead}}
             ]})));
         }
-        if result.verdict == Verdict::Approved && followup::is_run(&run.request_ts) {
-            result.summary.push_str(FOLLOWUP_DONE);
+        if followup::is_run(&run.request_ts) {
+            match result.verdict {
+                Verdict::Approved => result.summary.push_str(FOLLOWUP_DONE),
+                Verdict::Clean => result.summary.push_str(FOLLOWUP_CLEAN),
+                _ => {}
+            }
         }
         let lead = match result.verdict {
             Verdict::Approved => "approved",
             Verdict::ChangesRequested => "à corriger",
+            Verdict::Clean => "clean",
             Verdict::Commented if run.own => "ta PR",
             _ => "commenté",
         };
         let status = match result.verdict {
             Verdict::Approved => "approved",
             Verdict::ChangesRequested => "à corriger",
+            Verdict::Clean => "rien à signaler, pas d'approval",
             Verdict::Commented if run.own => "ta PR, approval non publiée",
             Verdict::Commented if run.executor == SlackReviewExecutor::Watcher => {
                 "retours publiés, approval non confirmée"
@@ -539,9 +568,7 @@ impl Slack {
             Verdict::Commented => "commentaires non bloquants",
             Verdict::Inconclusive | Verdict::Failed => return Ok(None),
         };
-        let reference = result
-            .review_url
-            .unwrap_or_else(|| format!("https://github.com/{}/pull/{}", run.repo, run.number));
+        let reference = result.review_url.unwrap_or_else(|| pr_url(&run));
         let context = format!(
             "{status} · commit {} · {reference}",
             &run.head[..run.head.len().min(7)],
@@ -631,6 +658,8 @@ impl Slack {
                 FAILED_REACTION
             } else if has(&[Verdict::Inconclusive]) {
                 INCONCLUSIVE_REACTION
+            } else if has(&[Verdict::Clean]) {
+                CLEAN_REACTION
             } else {
                 APPROVED_REACTION
             },
@@ -818,7 +847,9 @@ impl Slack {
         Ok(())
     }
     /// A Slack review with findings opens the follow-up of its Slack thread and PR; an approval
-    /// closes it. Follow-up runs with findings leave it running, local and own reviews skip it.
+    /// closes it. A clean review leaves the close to the follow-up sweep, which first compares
+    /// the PR's head with the reviewed one. Follow-up runs with findings leave it running, local
+    /// and own reviews skip it.
     fn settle_followup(
         &self,
         run: &SlackReview,
@@ -827,7 +858,8 @@ impl Slack {
         if run.channel.is_empty() || run.own || run.executor != SlackReviewExecutor::Thread {
             return Ok(());
         }
-        match result.verdict {
+        let requested = !followup::is_run(&run.request_ts);
+        let opens = match result.verdict {
             Verdict::Approved => {
                 self.storage.close_review_followup(
                     &run.channel,
@@ -836,15 +868,25 @@ impl Slack {
                     run.number,
                     "approved",
                 )?;
+                false
             }
-            Verdict::ChangesRequested | Verdict::Commented
-                if !followup::is_run(&run.request_ts) =>
-            {
-                let now = (self.now)();
-                let started_at = parse_ms(&run.created_at).unwrap_or(now);
-                self.storage.open_review_followup(run, started_at, now)?;
+            Verdict::ChangesRequested | Verdict::Commented => requested,
+            // A clean review asked for by hand takes over the follow-up it finds open.
+            Verdict::Clean => {
+                requested
+                    && self.storage.open_review_followups()?.iter().any(|open| {
+                        open.channel == run.channel
+                            && open.root_ts == run.root_ts
+                            && open.repo == run.repo
+                            && open.number == run.number
+                    })
             }
-            _ => {}
+            Verdict::Inconclusive | Verdict::Failed => false,
+        };
+        if opens {
+            let now = (self.now)();
+            let started_at = parse_ms(&run.created_at).unwrap_or(now);
+            self.storage.open_review_followup(run, started_at, now)?;
         }
         Ok(())
     }

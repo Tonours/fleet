@@ -217,7 +217,6 @@ pub struct Sources {
 /// `fleet.toml` `[council]`: the review skills the council task names.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CouncilSkills {
-    pub marker: Option<String>,
     pub verify_fixes: Option<String>,
 }
 
@@ -1979,13 +1978,10 @@ fn fleet_toml(ctx: &mut Ctx, value: &Value) -> Option<FleetToml> {
         "council",
         |ctx, inner| {
             let before = ctx.count();
-            let marker = optional(ctx, inner, "marker", non_empty);
             let verify_fixes = optional(ctx, inner, "verify-fixes", non_empty);
+            // `marker` no longer does anything: a host that still sets it must keep starting.
             unrecognized(ctx, inner, &["marker", "verify-fixes"]);
-            (ctx.count() == before).then_some(CouncilSkills {
-                marker,
-                verify_fixes,
-            })
+            (ctx.count() == before).then_some(CouncilSkills { verify_fixes })
         },
         CouncilSkills::default(),
     );

@@ -49,3 +49,4 @@ Decisions live in this directory. Run `/adr` to record one.
 - [0045](0045-pr-evidence-belongs-to-the-tested-head.md) — PR evidence belongs to the tested head [accepted]
 - [0046](0046-fleet-desktop-owns-a-tailwind-and-shadcn-design-system.md) — Fleet Desktop owns a Tailwind and shadcn design system [accepted]
 - [0047](0047-fleet-desktop-centers-on-an-actionable-chief-of-staff-and-three-spaces.md) — Fleet Desktop centers on an actionable Chief of Staff and three spaces [accepted]
+- [0048](0048-a-slack-review-only-comments.md) — A Slack review only comments on the PR [accepted]

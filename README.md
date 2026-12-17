@@ -71,7 +71,7 @@ The chief and the coordinators answer what fleet, its memory, Linear, GitHub and
 | "Where is the login thread?" | `fleet context` |
 | "On its question, go with option a." | `fleet answer-question` |
 | "Approve that proposal." | `fleet approve` |
-| "Review this PR: `<pr-url>`." It posts the review on GitHub and may approve the PR. | `fleet review` |
+| "Review this PR: `<pr-url>`." It posts its findings on GitHub as comments and never approves the PR. | `fleet review` |
 | "The login thread is done, clean it up." | `fleet thread resolve` |
 | "Pause everything." Then "Resume." | `fleet pause`, `fleet resume` |
 
@@ -96,7 +96,7 @@ All off by default.
 | Feature | What it adds |
 | --- | --- |
 | [Linear intake](docs/linear.md) | Takes the tickets assigned to you to a ready PR. Shadow mode first; in live mode each start waits for your approval. |
-| [Slack](docs/slack.md) | What needs you lands in a DM. Answer, approve and start threads from your phone, or mention `@fleet` in a channel. React :eyes: to a PR announcement to review it and follow findings until approved; a colleague whose feedback is fixed is told. |
+| [Slack](docs/slack.md) | What needs you lands in a DM. Answer, approve and start threads from your phone, or mention `@fleet` in a channel. React :eyes: to a PR announcement to review it and follow findings until a review is clean or you approve; a colleague whose feedback is fixed is told. |
 | [PR reviews](docs/agents.md) | Reviews the PRs awaiting yours and saves a local report. |
 | [Automations](docs/automations.md) | Rules that press a Slack DM button for you. |
 | [Source routing](docs/superagent.md) | Sends Slack, GitHub or Linear events to the threads that follow them. |

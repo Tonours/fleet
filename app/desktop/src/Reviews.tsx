@@ -85,6 +85,7 @@ function grouped(board: Reading, history: Attempt[]) {
 const verdicts: Record<string, string> = {
   'changes-requested': 'Modifications demandées',
   commented: 'Commentaire',
+  clean: 'Rien à signaler',
   inconclusive: 'Sans conclusion',
   approve: 'Favorable',
   comment: 'Commentaire',

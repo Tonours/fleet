@@ -426,6 +426,7 @@ fn pr_activity(head: &str, replied_at: Option<i64>) -> fleet::daemon::prs::Revie
         open: true,
         head: head.to_string(),
         replied_at,
+        approved_by: Vec::new(),
     }
 }
 
@@ -1283,6 +1284,8 @@ fn shortcut_delivery_anchors_in_owner_dm_and_only_returns_a_fixed_final_verdict(
             (DM, "commented", false, true, 0),
             ("D123HUMAN", "inconclusive", false, false, 1),
             ("D123HUMAN", "commented", true, true, 1),
+            ("D123HUMAN", "clean", false, false, 2),
+            (DM, "clean", false, false, 0),
         ] {
             let rig = rig();
             let value = json!({"type":"interactive","payload":{
@@ -1326,6 +1329,12 @@ fn shortcut_delivery_anchors_in_owner_dm_and_only_returns_a_fixed_final_verdict(
                 assert_eq!(hooks[1]["replace_original"], false);
                 assert!(!hooks[1]["text"].as_str().unwrap().contains("MODEL PRIVATE"));
                 assert!(hooks[1]["text"].as_str().unwrap().contains("0123456"));
+                if verdict == "clean" {
+                    assert_eq!(
+                        hooks[1]["text"],
+                        "Rien à signaler, pas d'approval · commit 0123456 · https://github.com/o/r/pull/7"
+                    );
+                }
             }
             assert!(!rig.lines.borrow().join("\n").contains("SecretReturn123"));
             for file in ["fleet.sqlite", "fleet.sqlite-wal"] {
@@ -1694,6 +1703,7 @@ fn shortcut_reselection_after_gc_clears_old_verdict() {
             .unwrap();
         for name in [
             "white_check_mark",
+            "ok_hand",
             "table_tennis_paddle_and_ball",
             "warning",
             "x",
@@ -1737,7 +1747,7 @@ fn shortcut_reselection_after_gc_clears_old_verdict() {
                 .iter()
                 .filter(|(m, n)| m == "reactions.remove" && n != "eyes")
                 .count(),
-            4
+            5
         );
         rig.slack.stop().await;
     });
@@ -9073,6 +9083,148 @@ fn followup_reruns_the_review_after_a_quiet_push_until_it_approves() {
         at_minute(60);
         sweep_review(&rig).await;
         assert_eq!(starts().len(), 3, "an approved PR is no longer followed");
+        rig.slack.stop().await;
+    });
+}
+
+// it: a clean review ends the follow-up with its own reaction and never claims an approval
+#[test]
+fn followup_ends_on_a_clean_review_without_an_approval() {
+    run(async {
+        let rig = self::rig();
+        reviewed_with_findings(&rig).await;
+        push(SECOND_HEAD);
+        at_minute(1);
+        sweep_review(&rig).await;
+        at_minute(6);
+        sweep_review(&rig).await;
+        assert_eq!(starts().len(), 2);
+        finish_thread_report(&rig, "th-2-2", &review_report("clean"), true);
+        sweep_review(&rig).await;
+        let results = review_results(&rig);
+        assert_eq!(results.len(), 2);
+        let text = results[1]["text"].as_str().unwrap();
+        for part in [
+            "rien à signaler, pas d'approval",
+            "Le suivi s'arrête, sauf si la PR a bougé depuis.",
+        ] {
+            assert!(text.contains(part), "{part}: {text}");
+        }
+        assert!(!text.contains("corrections sont vérifiées"), "{text}");
+        assert_eq!(request_reaction(&rig), "ok_hand");
+        assert!(
+            !rig.reacted_in("C9")
+                .iter()
+                .any(|(_, name)| name == "white_check_mark")
+        );
+        assert_eq!(followup_runs(&rig), None);
+
+        push(THIRD_HEAD);
+        at_minute(30);
+        sweep_review(&rig).await;
+        at_minute(36);
+        sweep_review(&rig).await;
+        assert_eq!(starts().len(), 2, "a clean PR is no longer followed");
+        rig.slack.stop().await;
+    });
+}
+
+// it: a push during a clean run keeps the follow-up, which reviews the new head
+#[test]
+fn followup_reviews_a_head_pushed_during_a_clean_run() {
+    run(async {
+        let rig = self::rig();
+        reviewed_with_findings(&rig).await;
+        push(SECOND_HEAD);
+        at_minute(1);
+        sweep_review(&rig).await;
+        at_minute(6);
+        sweep_review(&rig).await;
+        assert_eq!(starts().len(), 2);
+
+        push(THIRD_HEAD);
+        finish_thread_report(&rig, "th-2-2", &review_report("clean"), true);
+        at_minute(7);
+        sweep_review(&rig).await;
+        assert_eq!(request_reaction(&rig), "ok_hand");
+        assert_eq!(followup_runs(&rig), Some(1), "the new head is unreviewed");
+        at_minute(12);
+        sweep_review(&rig).await;
+        assert_eq!(starts().len(), 3);
+        let run = rig.storage.slack_review("th-2-3").unwrap().unwrap();
+        assert_eq!(run.head, THIRD_HEAD);
+
+        PR_ACTIVITY.with(|answer| *answer.borrow_mut() = Err("gh is down".into()));
+        finish_thread_report(&rig, "th-2-3", &review_report("clean"), true);
+        at_minute(13);
+        sweep_review(&rig).await;
+        assert_eq!(
+            followup_runs(&rig),
+            Some(2),
+            "an unread head closes nothing"
+        );
+        PR_ACTIVITY.with(|answer| {
+            // A thank-you on the reviewed head asks for no other run.
+            *answer.borrow_mut() = Ok(pr_activity(THIRD_HEAD, Some(T0 + 13 * 60_000)))
+        });
+        at_minute(14);
+        sweep_review(&rig).await;
+        assert_eq!(followup_runs(&rig), None);
+        assert_eq!(starts().len(), 3);
+        rig.slack.stop().await;
+    });
+}
+
+// it: a clean review asked for by hand in the same thread takes over the open follow-up
+#[test]
+fn a_clean_review_by_hand_ends_the_followup_only_at_its_head() {
+    run(async {
+        for moved in [false, true] {
+            let rig = self::rig();
+            reviewed_with_findings(&rig).await;
+            push(SECOND_HEAD);
+            ask_in_thread(&rig, "5.2", "review https://github.com/o/r/pull/7").await;
+            assert_eq!(starts().len(), 2);
+            if moved {
+                push(THIRD_HEAD);
+            }
+            finish_thread_report(&rig, "th-2-2", &review_report("clean"), true);
+            at_minute(1);
+            sweep_review(&rig).await;
+            assert_eq!(followup_runs(&rig), moved.then_some(0));
+            at_minute(6);
+            sweep_review(&rig).await;
+            assert_eq!(starts().len(), if moved { 3 } else { 2 });
+            rig.slack.stop().await;
+        }
+    });
+}
+
+// it: the owner's own approval of the head ends the follow-up, another account's does not
+#[test]
+fn followup_ends_when_the_owner_approves_the_head_by_hand() {
+    run(async {
+        let rig = self::rig();
+        reviewed_with_findings(&rig).await;
+        let approved_by = |who: &str| {
+            PR_ACTIVITY.with(|answer| {
+                *answer.borrow_mut() = Ok(fleet::daemon::prs::ReviewActivity {
+                    approved_by: vec![who.into()],
+                    ..pr_activity(SECOND_HEAD, None)
+                })
+            });
+        };
+        approved_by("someone");
+        at_minute(1);
+        sweep_review(&rig).await;
+        assert_eq!(followup_runs(&rig), Some(0));
+        approved_by("Me");
+        at_minute(2);
+        sweep_review(&rig).await;
+        assert_eq!(followup_runs(&rig), None);
+        at_minute(10);
+        sweep_review(&rig).await;
+        assert_eq!(starts().len(), 1);
         rig.slack.stop().await;
     });
 }

@@ -79,7 +79,7 @@ With `[linear]` set, the daemon takes the Linear tickets assigned to you to a re
 
 With `[slack]` set, the daemon posts what needs you to your Slack DM, or to the channel you set: escalated questions, the proposals the decider left you, and your own PRs once ready, with new feedback, red CI or a merge conflict. You answer and approve from its buttons, start, pause and resolve threads, read `topo`, and send anything else to the chief, which replies in the thread.
 
-Mention `@fleet` in any other channel and the chief reads that conversation and answers in its thread. A mention carries your rights, like your DM, since you wrote it, although your colleagues wrote part of what it reads. A mention that asks for a review or an investigation starts work as you: a review is a discussion that runs the council on the PR, posts its review on GitHub and approves only a clean PR, and an investigation, asked in a thread, is one that digs into the bug. See [Slack](slack.md).
+Mention `@fleet` in any other channel and the chief reads that conversation and answers in its thread. A mention carries your rights, like your DM, since you wrote it, although your colleagues wrote part of what it reads. A mention that asks for a review or an investigation starts work as you: a review is a discussion that reviews the PR and posts its findings on GitHub as comments, never an approval, and an investigation, asked in a thread, is one that digs into the bug. See [Slack](slack.md).
 
 ## Questions, proposals and effects
 

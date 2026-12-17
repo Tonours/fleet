@@ -5299,6 +5299,7 @@ fn review_activity_reads_the_head_and_the_latest_reply_of_the_pr_author_only() {
                 open: true,
                 head: HEAD.to_string(),
                 replied_at: parse_ms("2026-12-02T10:00:00Z"),
+                approved_by: Vec::new(),
             }
         );
         answer(json!({
@@ -5308,6 +5309,28 @@ fn review_activity_reads_the_head_and_the_latest_reply_of_the_pr_author_only() {
         assert_eq!(
             rig.prs.review_activity("o/r", 7).await.unwrap().replied_at,
             None
+        );
+        let review = |who: &str, state: &str, head: &str, minute: u32| {
+            json!({
+                "author": {"login": who}, "state": state, "commit": {"oid": head},
+                "submittedAt": format!("2026-12-02T10:{minute:02}:00Z")
+            })
+        };
+        let old = "f".repeat(40);
+        answer(json!({
+            "state": "OPEN", "headRefOid": HEAD, "author": {"login": "author"}, "comments": [],
+            "reviews": [
+                review("Me", "APPROVED", HEAD, 1),
+                review("Me", "COMMENTED", HEAD, 2),
+                review("stale", "APPROVED", &old, 3),
+                review("changed", "APPROVED", HEAD, 4),
+                review("changed", "CHANGES_REQUESTED", HEAD, 5),
+                review("dismissed", "DISMISSED", HEAD, 6)
+            ]
+        }));
+        assert_eq!(
+            rig.prs.review_activity("o/r", 7).await.unwrap().approved_by,
+            ["me"]
         );
         answer(json!({
             "state": "MERGED", "headRefOid": HEAD, "author": {"login": "author"},

@@ -209,6 +209,9 @@ pub struct ReviewActivity {
     pub head: String,
     /// The latest comment or review by the PR author, in milliseconds.
     pub replied_at: Option<i64>,
+    /// The logins whose effective review on this head is an approval, as in
+    /// [`ReviewTarget::approved_at_head`].
+    pub approved_by: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -2377,6 +2380,7 @@ impl Prs {
                 open: false,
                 head: String::new(),
                 replied_at: None,
+                approved_by: Vec::new(),
             });
         }
         let head = text_at(&value, "/headRefOid")
@@ -2398,10 +2402,35 @@ impl Prs {
                     .filter_map(move |item| item[field].as_str().and_then(parse_ms))
             })
             .max();
+        let mut effective = std::collections::BTreeMap::new();
+        for review in value["reviews"].as_array().into_iter().flatten() {
+            let (Some(login), Some(state), Some(at)) = (
+                text_at(review, "/author/login"),
+                text_at(review, "/state"),
+                review["submittedAt"].as_str().and_then(parse_ms),
+            ) else {
+                continue;
+            };
+            if text_at(review, "/commit/oid") != Some(head)
+                || !matches!(state, "APPROVED" | "CHANGES_REQUESTED" | "DISMISSED")
+            {
+                continue;
+            }
+            let latest = effective.entry(login.to_lowercase()).or_insert((at, state));
+            if at >= latest.0 {
+                *latest = (at, state);
+            }
+        }
+        let approved_by = effective
+            .into_iter()
+            .filter(|(_, (_, state))| *state == "APPROVED")
+            .map(|(login, _)| login)
+            .collect();
         Ok(ReviewActivity {
             open: true,
             head: head.to_string(),
             replied_at,
+            approved_by,
         })
     }
 

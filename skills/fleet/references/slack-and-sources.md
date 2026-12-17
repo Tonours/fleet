@@ -18,8 +18,8 @@ Elsewhere, only the owner's mentions run, and the owner's :eyes: reaction in the
 
 ### Review verdicts in the thread
 
-- The final verdict returns in the original Slack thread: confirmed approval ✅; changes or nonblocking comments 🏓 (any remaining feedback, however minor); inconclusive ⚠️; failed run ❌, on both the owner's request and the parent PR message. Progress is 👀 on both; fleet removes only its own eyes. `Started` is not an approval.
-- A message carrying several reviews shows one aggregate reaction: 👀 while any is pending, else 🏓 if any has feedback, else ❌ or ⚠️, else ✅. With several PRs in one request, each verdict reply starts with its PR link.
+- The final verdict returns in the original Slack thread: no finding 👌; changes or nonblocking comments 🏓 (any remaining feedback, however minor); inconclusive ⚠️; failed run ❌, on both the owner's request and the parent PR message. Progress is 👀 on both; fleet removes only its own eyes. ✅ only marks an approval GitHub confirmed for a review started before Fleet stopped approving. `Started` is not an approval.
+- A message carrying several reviews shows one aggregate reaction: 👀 while any is pending, else 🏓 if any has feedback, else ❌ or ⚠️, else 👌 if any is clean, else ✅. With several PRs in one request, each verdict reply starts with its PR link.
 - A requested security check is ChangesRequested even with zero code findings. Keep Inconclusive for an unreliable review result.
 - A council task specifies a structured final report line: preserve it before `fleet thread done`. Free-text approval claims do not count.
 - A completed review with PR feedback sends its summary to Slack in write-direct: one short French sentence with the outcome or the remaining action, everyday engineering English. A review with no finding is `clean` (👌) and never reads as an approval.
@@ -29,8 +29,8 @@ Elsewhere, only the owner's mentions run, and the owner's :eyes: reaction in the
 ### Review follow-up
 
 - A Slack review that ends with 🏓 keeps following its PR every minute: a new head or a new author comment/review restarts a 5-minute quiet wait, then runs the same review again in the same Slack thread (one run per PR at a time).
-- The follow-up updates the reaction on the original request and parent: 🏓 while findings remain, or 👌 with `Le suivi s'arrête.` when the review is clean. A run without a report alerts only the owner and keeps 🏓 until the next push.
-- It stops when a review is clean, when the PR is merged or closed, after 7 quiet days, after 5 automatic runs, or if the route hands the PR to `review-watch`. The owner's own PRs and terminal `fleet review` requests are not followed.
+- The follow-up updates the reaction on the original request and parent: 🏓 while findings remain, or 👌 when the review is clean. A run without a report alerts only the owner and keeps 🏓 until the next push.
+- It stops when a review is clean and the PR still has that head, when the owner approves the current head on GitHub, when the PR is merged or closed, after 7 quiet days, after 5 automatic runs, or if the route hands the PR to `review-watch`. The owner's own PRs and terminal `fleet review` requests are not followed.
 
 ### Review fixed notice
 

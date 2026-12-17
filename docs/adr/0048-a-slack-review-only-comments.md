@@ -9,7 +9,7 @@ affected_components: [crates/fleet/src/daemon/prs.rs, crates/fleet/src/daemon/sl
 
 A review requested from Slack could approve another person's PR when the council and its validator reported nothing. On nine labelled PRs, the single-command review that replaces the council still missed 4 of 15 known defects, so the absence of a finding is not enough to approve with the owner's account. The review now posts its findings as one GitHub comment review, never approves and never requests changes.
 
-A review with no finding gets its own `clean` verdict instead of `approved`: :ok_hand: on the request, `rien à signaler, pas d'approval` in the thread, and the end of the follow-up. Reusing `commented` would have kept a clean PR under follow-up and reviewed it again at every push.
+A review with no finding gets its own `clean` verdict instead of `approved`: :ok_hand: on the request, `rien à signaler, pas d'approval` in the thread, and the end of the follow-up once the PR is seen at the reviewed head. The owner's own approval of the current head ends it too. Reusing `commented` would have kept a clean PR under follow-up and reviewed it again at every push.
 
 `approved` stays readable for reviews already stored or running at the upgrade, always with GitHub's confirmation. `[council] marker` no longer does anything; the key is still accepted so a host that sets it keeps starting.
 

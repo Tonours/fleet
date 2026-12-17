@@ -1,7 +1,8 @@
 //! A Slack review that ended with findings keeps following its PR: after a push or an author
 //! reply and 5 quiet minutes, the sweep starts the same review again in the same Slack thread,
-//! until the PR is approved, reviewed clean, merged or closed, or quiet for 7 days.
-use super::{ReviewOrigin, Slack};
+//! until the owner approves the PR, a review of its head is clean, or it is merged, closed or
+//! quiet for 7 days.
+use super::{ReviewOrigin, Slack, reviews};
 use crate::storage::db::{ReviewFollowup, StorageError};
 use crate::time::iso_string;
 use serde_json::json;
@@ -78,13 +79,23 @@ impl Slack {
             followup.replied_at = at;
             followup.last_event_at = now;
         }
+        let last = self.storage.slack_review(&followup.thread)?;
+        let running = last.as_ref().is_some_and(|run| run.reaction == "pending");
+        if let Some(run) = &last {
+            let approved = activity
+                .approved_by
+                .iter()
+                .any(|who| who.eq_ignore_ascii_case(&run.reviewer));
+            if approved {
+                return self.close_followup(&followup, "approved");
+            }
+            if !running && run.head == followup.head && reviews::is_clean(run) {
+                return self.close_followup(&followup, "clean");
+            }
+        }
         if now - followup.last_event_at > LIFETIME_MS {
             return self.close_followup(&followup, "expired");
         }
-        let running = self
-            .storage
-            .slack_review(&followup.thread)?
-            .is_some_and(|run| run.reaction == "pending");
         let changed =
             followup.head != followup.verified_head || followup.replied_at > followup.verified_at;
         if running || !changed || now - followup.last_event_at < QUIET_MS {

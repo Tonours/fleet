@@ -2,7 +2,7 @@
 
 With `[slack]` set, the daemon reaches you in a Slack DM, or in a channel you pick. It posts what needs you, your own PRs included, and takes your answers, approvals and rejections from its buttons. You start, pause, resolve and relaunch threads from there, read `topo`, and send anything else to the chief of staff.
 
-Outside the DM, mention `@fleet` in any channel: the chief reads the conversation and answers in its thread, and a mention can start a PR review or an investigation. Your :eyes: on a PR announcement starts its reviews too, reviews with findings follow the PR until it is approved, and a colleague whose feedback a thread fixed is told `Fixed`. The daemon connects out to Slack over Socket Mode, so the Mac needs no public URL. The reasons and limits are in [ADR 0020](adr/0020-the-owner-acts-from-a-slack-dm.md).
+Outside the DM, mention `@fleet` in any channel: the chief reads the conversation and answers in its thread, and a mention can start a PR review or an investigation. Your :eyes: on a PR announcement starts its reviews too, reviews with findings follow the PR until a review is clean or you approve it, and a colleague whose feedback a thread fixed is told `Fixed`. The daemon connects out to Slack over Socket Mode, so the Mac needs no public URL. The reasons and limits are in [ADR 0020](adr/0020-the-owner-acts-from-a-slack-dm.md).
 
 ## Set it up
 
@@ -95,7 +95,7 @@ The first acknowledgement is visible only to you, and Fleet keeps a durable anch
 
 Slack's return URL lasts 30 minutes, and Fleet keeps it only in memory. When it expires, the daemon restarts or Slack refuses the return, the result arrives in your Fleet DM. An action on a threaded reply may return to the parent conversation. An action inside your Fleet DM uses ordinary delivery without an extra return. A review already running is linked, not relaunched, and the linked request keeps its original result delivery.
 
-On messages the bot can access, Fleet adds 👀 while the review is pending, then replaces it with the verdict reaction (✅ or 🏓, or an error status). Each selected message can follow the same review, a distinct message in your Fleet DM included, and Fleet keeps up to 64 source messages per review across restarts. Selecting the same message for a new review transfers its status and clears Fleet's previous verdict reactions; older runs keep their original result delivery. A message joining an active delivery may wait up to a minute for its status. A verdict already available is posted directly, without late eyes. Slack may refuse reactions where the bot lacks access, a DM between humans in particular; the result in your Fleet DM is still delivered.
+On messages the bot can access, Fleet adds 👀 while the review is pending, then replaces it with the verdict reaction (👌 or 🏓, or an error status). Each selected message can follow the same review, a distinct message in your Fleet DM included, and Fleet keeps up to 64 source messages per review across restarts. Selecting the same message for a new review transfers its status and clears Fleet's previous verdict reactions; older runs keep their original result delivery. A message joining an active delivery may wait up to a minute for its status. A verdict already available is posted directly, without late eyes. Slack may refuse reactions where the bot lacks access, a DM between humans in particular; the result in your Fleet DM is still delivered.
 
 One route serves every entry: this shortcut, the text command and mention, and
 `fleet review <pr-url>` ([CLI](cli.md#fleet-review-pr-url)), which the chief also
@@ -408,11 +408,14 @@ The thread's messages go in the task the way the chief reads them: between `<unt
 
 ![Animated diagram: a Slack review with findings puts a ping-pong reaction on the message and follows the PR; the author pushes twice and the second push resets the 5-minute quiet timer; once quiet, fleet runs the council review again in the same thread with eyes; once GitHub confirms approval, the reaction becomes a check and the follow-up stops.](../assets/docs/review-followup.gif)
 
-A Slack review that ends with :table_tennis_paddle_and_ball: keeps following its PR. Every sweep (each minute) reads the PR's state, head and the latest comment or review by its author. A new head or a new author reply starts the same review again, once 5 minutes pass with no other push or reply: a push during the wait or during a run restarts it, so a series of pushes starts one run. The run posts its verdict in the same Slack thread and moves its reaction to the original request and parent: :table_tennis_paddle_and_ball: when findings remain, :ok_hand: with `Le suivi s'arrête.` when the review is clean.
+The animation predates the clean verdict: a review that finds nothing now ends with :ok_hand:, not a check.
+
+A Slack review that ends with :table_tennis_paddle_and_ball: keeps following its PR. Every sweep (each minute) reads the PR's state, head and the latest comment or review by its author. A new head or a new author reply starts the same review again, once 5 minutes pass with no other push or reply: a push during the wait or during a run restarts it, so a series of pushes starts one run. The run posts its verdict in the same Slack thread and moves its reaction to the original request and parent: :table_tennis_paddle_and_ball: when findings remain, :ok_hand: when the review is clean.
 
 - One run per PR at a time; a head or reply already verified starts nothing.
 - A run that ends without a report sends only the owner alert, keeps :table_tennis_paddle_and_ball: on the public messages, and the next push starts another run.
-- The follow-up stops when a review is clean, when the PR is merged or closed, after 7 days with no push or author reply, or after 5 automatic runs (logged).
+- The follow-up stops when a review is clean and the PR still has the head it read, when the owner approves the PR's current head on GitHub, when the PR is merged or closed, after 7 days with no push or author reply, or after 5 automatic runs (logged).
+- A push during a run that ends clean keeps the follow-up open, and the new head is reviewed after the same 5 minutes. An author reply alone does not reopen a clean head.
 - A start the review route refuses (paused fleet, GitHub unavailable) is retried at the next sweep without counting as a run. A PR the route sends to the [review watcher](#review-watcher-routing-and-progress) stops the follow-up.
 - The owner's own PRs are never followed, and `fleet review` requests from the terminal have no Slack thread to follow. Quiet hours and the digest apply to follow-up verdicts as to any review verdict.
 

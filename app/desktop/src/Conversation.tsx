@@ -32,6 +32,7 @@ import {
   type ReactNode,
 } from 'react';
 import { Disclosure } from '#components/disclosure';
+import { ImagePreview } from '#components/image-preview';
 import { StatusLabel } from '#components/status-label';
 import { AlertDialog } from '#components/ui/alert-dialog';
 import { Button } from '#components/ui/button';
@@ -218,11 +219,13 @@ function SentAttachmentChip({ item }: { item: ParsedAttachment }) {
         data-part="sent-attachment"
         className="m-0 overflow-hidden rounded-xl border border-border/70 bg-background/60"
       >
-        <img
+        <ImagePreview
           src={src}
-          alt={item.name}
-          className="block max-h-40 max-w-52 object-cover"
-        />
+          name={item.name}
+          className="block cursor-zoom-in focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
+        >
+          <img src={src} alt="" className="block max-h-40 min-h-10 max-w-52 min-w-10 object-cover" />
+        </ImagePreview>
         <figcaption className="max-w-52 truncate px-2 py-1 text-[11px] text-muted-foreground">
           {item.name}
         </figcaption>

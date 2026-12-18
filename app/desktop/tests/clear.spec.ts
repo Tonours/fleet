@@ -1,0 +1,111 @@
+import { expect, test, type Page } from '@playwright/test';
+import { journal, open, seedMessages } from './rig';
+import type { Reading } from '../src/desktop';
+
+const composer = (page: Page) => page.getByRole('textbox', { name: 'Message à Fleet' });
+const turns = (page: Page) => page.locator('[data-part=message]');
+const marker = (page: Page) =>
+  page.evaluate(() => {
+    const key = Object.keys(localStorage).find((name) => name.endsWith(':global:cleared'));
+    return key ? localStorage.getItem(key) : null;
+  });
+
+/** Snapshots that move forward, so an open conversation is read again. */
+function clock(fresh = false) {
+  let tick = 0;
+  return (b: Reading) => {
+    b.at = new Date(Date.parse(b.at) + 1000 * ++tick).toISOString();
+    b.needsYou.questions.items = [];
+    b.desktop.chiefFresh = fresh;
+  };
+}
+
+test('clearing hides the chief chat on this device and the history comes back', { tag: '@flow' }, async ({ page }) => {
+  const rig = await open(page, clock(), true, true);
+  const calls = journal(rig.chat);
+  seedMessages(rig.chat, 3);
+  await rig.refresh();
+  await expect(turns(page)).toHaveCount(3);
+  await expect(page.getByRole('button', { name: 'Nouvelle conversation…' })).toHaveCount(0);
+
+  await page.getByRole('button', { name: 'Effacer l’affichage' }).click();
+  await expect(turns(page)).toHaveCount(0);
+  await expect(page.getByText('Historique masqué sur ce poste.')).toBeVisible();
+  expect(await marker(page)).toBe('3');
+
+  seedMessages(rig.chat, 4);
+  await rig.refresh();
+  await expect(turns(page)).toHaveCount(1);
+  await expect(turns(page)).toContainText('Tour 3');
+
+  await page.getByRole('button', { name: 'Afficher l’historique' }).click();
+  await expect(turns(page)).toHaveCount(4);
+  await expect(page.getByText('Historique masqué sur ce poste.')).toHaveCount(0);
+  expect(await marker(page)).toBeNull();
+
+  await composer(page).fill('/clear');
+  await composer(page).press('Enter');
+  await expect(turns(page)).toHaveCount(0);
+  await expect(composer(page)).toHaveValue('');
+  expect(await marker(page)).toBe('4');
+  expect(calls.filter((q) => q.message?.message === '/clear')).toEqual([]);
+  expect(calls.filter((q) => q.fresh)).toEqual([]);
+});
+
+test('after a clear, turns newer than the marker stay reachable through the pager', { tag: '@component' }, async ({ page }) => {
+  const rig = await open(page, clock(), true, true);
+  seedMessages(rig.chat, 3);
+  await rig.refresh();
+  await page.getByRole('button', { name: 'Effacer l’affichage' }).click();
+  await expect(turns(page)).toHaveCount(0);
+
+  seedMessages(rig.chat, 30);
+  await rig.refresh();
+  await expect(turns(page)).toHaveCount(20);
+  await page.getByRole('button', { name: 'Messages précédents' }).click();
+  await expect(turns(page)).toHaveCount(7);
+  await expect(turns(page).first()).toContainText('Tour 3');
+  await expect(page.getByRole('button', { name: 'Messages précédents' })).toHaveCount(0);
+});
+
+test('clearing still hides the chat when local storage refuses writes', { tag: '@component' }, async ({ page }) => {
+  const rig = await open(page, clock(), true, true);
+  seedMessages(rig.chat, 2);
+  await rig.refresh();
+  await expect(turns(page)).toHaveCount(2);
+  await page.evaluate(() => {
+    Storage.prototype.setItem = () => {
+      throw new DOMException('full', 'QuotaExceededError');
+    };
+  });
+  await page.getByRole('button', { name: 'Effacer l’affichage' }).click();
+  await expect(turns(page)).toHaveCount(0);
+  await expect(page.getByText('Stockage local indisponible.', { exact: false })).toBeVisible();
+  await page.getByRole('button', { name: 'Afficher l’historique' }).click();
+  await expect(turns(page)).toHaveCount(2);
+});
+
+test('a new conversation starts the chief without context after a confirmation', { tag: '@flow' }, async ({ page }) => {
+  const rig = await open(page, clock(true), true, true);
+  const calls = journal(rig.chat);
+  seedMessages(rig.chat, 2);
+  await rig.refresh();
+  await expect(turns(page)).toHaveCount(2);
+
+  await page.getByRole('button', { name: 'Nouvelle conversation…' }).click();
+  const dialog = page.getByRole('alertdialog', { name: 'Nouvelle conversation ?' });
+  await expect(dialog).toContainText('fleet fresh');
+  await dialog.getByRole('button', { name: 'Annuler' }).click();
+  expect(calls.filter((q) => q.fresh)).toEqual([]);
+  await expect(turns(page)).toHaveCount(2);
+
+  await page.getByRole('button', { name: 'Nouvelle conversation…' }).click();
+  await dialog.getByRole('button', { name: 'Nouvelle conversation', exact: true }).click();
+  await expect(turns(page)).toHaveCount(0);
+  expect(calls.filter((q) => q.fresh)).toEqual([{ fresh: { epoch: 'demo', conversation: 'global' } }]);
+  expect(rig.chat.state.fresh).toBe(2);
+  expect(await marker(page)).toBe('2');
+
+  await page.getByRole('button', { name: 'Afficher l’historique' }).click();
+  await expect(turns(page)).toHaveCount(2);
+});

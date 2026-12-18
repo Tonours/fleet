@@ -712,6 +712,16 @@ function Tracking({
   );
 }
 
+/** The last turn hidden on this device, 0 when nothing is hidden or storage is unreadable. */
+function clearedThrough(key: string | undefined) {
+  if (!key) return 0;
+  try {
+    return Number(localStorage.getItem(key)) || 0;
+  } catch {
+    return 0;
+  }
+}
+
 export function Conversation({
   outbox,
   inspect,
@@ -1162,6 +1172,45 @@ export function Conversation({
   }
 
   const isPending = page?.turns.at(-1)?.state === 'pending';
+  const clearKey = !subject && page ? prefix + page.id + ':cleared' : undefined;
+  const [clearMark, setClearMark] = useState<{ key: string; seq: number }>();
+  const cleared = clearKey && clearMark?.key === clearKey ? clearMark.seq : clearedThrough(clearKey);
+  const shownTurns = page ? page.turns.filter((t) => t.seq > cleared) : [];
+  const hiddenTurns = !!page && cleared > 0;
+  // Older pages hold only cleared turns once this one reaches the marker; before that they still page back to it.
+  const reachesMark = hiddenTurns && (page.turns[0]?.seq ?? 0) <= cleared;
+  function hideThrough(seq: number) {
+    if (!clearKey) return;
+    setClearMark({ key: clearKey, seq });
+    try {
+      if (seq > 0) localStore.setItem(clearKey, String(seq));
+      else localStore.removeItem(clearKey);
+    } catch {
+      setStorageIssue(true);
+    }
+  }
+  function clearView() {
+    const settled = page?.turns.filter((t) => t.state !== 'pending').at(-1)?.seq;
+    if (settled) hideThrough(Math.max(settled, cleared));
+  }
+  async function startFresh() {
+    if (!page || !clearKey) return;
+    setFeedback('');
+    setBusy(true);
+    try {
+      const { fresh } = await exchange(scope, 'fresh', { epoch, conversation: page.id });
+      if (alive.current) hideThrough(fresh);
+    } catch (reason) {
+      if (alive.current)
+        setFeedback(
+          reason === 'rejected'
+            ? 'Nouvelle conversation impossible pendant une réponse ou une pause.'
+            : 'Nouvelle conversation non confirmée. Réessaie.',
+        );
+    } finally {
+      if (alive.current) setBusy(false);
+    }
+  }
   const queueing = !!outbox && (isPending || outbox.items.length > 0 || (outbox.latest?.seq ?? 0) > (last?.seq ?? 0));
   const canStageFiles =
     !!page &&
@@ -1281,6 +1330,11 @@ export function Conversation({
   }
 
   async function send() {
+    if (clearKey && draft.trim() === '/clear' && attachments.length === 0) {
+      clearView();
+      save('');
+      return;
+    }
     const hasContent = !!draft.trim() || attachments.length > 0;
     const identity = resolvedCapability.effectiveIdentity;
     if (
@@ -1588,7 +1642,7 @@ export function Conversation({
       </div>
       {page && (
         <>
-          {page.more && (
+          {page.more && !reachesMark && (
             <Button
               variant="link"
               className="self-start px-0"
@@ -1600,8 +1654,48 @@ export function Conversation({
               Messages précédents
             </Button>
           )}
+          {clearKey && before.length === 0 && (page.turns.length > 0 || hiddenTurns) && (
+            <div data-part="chat-clear" className="flex flex-wrap items-center justify-end gap-1 text-xs text-muted-foreground">
+              {hiddenTurns && (
+                <span className="mr-auto">
+                  Historique masqué sur ce poste.{' '}
+                  <Button variant="link" className="h-auto px-0 text-xs" onClick={() => hideThrough(0)}>
+                    Afficher l’historique
+                  </Button>
+                </span>
+              )}
+              <Button
+                variant="ghost"
+                className="h-7 px-2 text-xs"
+                disabled={!shownTurns.some((t) => t.state !== 'pending')}
+                title="Masque les messages sur ce poste. Fleet garde le contexte. Raccourci : /clear"
+                onClick={clearView}
+              >
+                Effacer l’affichage
+              </Button>
+              {scope.board.desktop.chiefFresh && (
+                <AlertDialog
+                  trigger={
+                    <Button variant="ghost" className="h-7 px-2 text-xs" disabled={disabled || uncertain || isPending}>
+                      Nouvelle conversation…
+                    </Button>
+                  }
+                  title="Nouvelle conversation ?"
+                  action="Nouvelle conversation"
+                  variant="default"
+                  disabled={disabled || uncertain || isPending}
+                  confirm={() => void startFresh()}
+                >
+                  <p>
+                    Le Chief of Staff repart sans le contexte des messages précédents, comme <code>fleet fresh</code>.
+                  </p>
+                  <p className="mt-2">L’historique reste consultable avec « Afficher l’historique ».</p>
+                </AlertDialog>
+              )}
+            </div>
+          )}
           <div data-part="transcript" ref={transcript} aria-live="polite" className="flex-1 not-empty:pt-8 not-empty:pb-10">
-            {page.turns.map((t) => (
+            {shownTurns.map((t) => (
               <article key={t.operation} data-part="message" data-turn-seq={t.seq} className="mt-10 first:mt-2 short:mt-7">
                 <UserMessageBubble raw={t.message} sent={t.sent} at={poll.at} />
                 <div className="mt-6 short:mt-5">

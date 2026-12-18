@@ -444,6 +444,7 @@ async fn exchange(
     let [ask_method, approve_method] = conversation::ADVICE;
     let advice = dialogue && hello["methods"][ask_method] == "owner-terminal";
     let approve_advice = advice && hello["methods"][approve_method] == "owner-terminal";
+    let chief_fresh = dialogue && hello["methods"][conversation::FRESH] == "owner-terminal";
     let decisions = supported
         && decisions::METHODS
             .iter()
@@ -473,6 +474,7 @@ async fn exchange(
         || (method == send_method && !agent_send)
         || (method == ask_method && !advice)
         || (method == approve_method && !approve_advice)
+        || (method == conversation::FRESH && !chief_fresh)
         || (conversation::METHODS.contains(&method) && !dialogue)
         || (decisions::METHODS.contains(&method) && !decisions)
     {
@@ -497,6 +499,7 @@ async fn exchange(
             result["desktop"]["agentSend"] = json!(agent_send);
             result["desktop"]["advice"] = json!(advice);
             result["desktop"]["approveAdvice"] = json!(approve_advice);
+            result["desktop"]["chiefFresh"] = json!(chief_fresh);
             result["desktop"]["dialogue"] = json!(dialogue);
             result["desktop"]["decisions"] = json!(decisions);
             result["desktop"]["planning"] = json!(missions);
@@ -582,6 +585,7 @@ async fn request(
                     || method == conversation::STREAM
                     || conversation::AGENT.contains(&method)
                     || conversation::ADVICE.contains(&method)
+                    || method == conversation::FRESH
                     || decisions::METHODS.contains(&method)
                     || method == personal::METHOD
                     || method == attention::METHOD
@@ -707,6 +711,78 @@ mod tests {
             assert_eq!(board["desktop"]["advice"], available > 0);
             assert_eq!(board["desktop"]["approveAdvice"], available == 2);
         }
+    }
+
+    #[tokio::test]
+    async fn chief_fresh_needs_its_own_method_and_the_dialogue() {
+        let mut methods = json!({"status":"public","board":"any","desktop-snapshot":"any","desktop-feed":"any","desktop-reviews":"any"});
+        for name in conversation::METHODS {
+            methods[name] = json!("owner-terminal");
+        }
+        let peer = |methods: &Value, reply: Value| {
+            format!(
+                "{}\n{}\n{}\n",
+                json!({"id":"hello","ok":true,"result":{"protocol":1,"methods":methods}}),
+                json!({"id":"status","ok":true,"result":{"pid":1,"paused":false}}),
+                reply
+            )
+        };
+        let snapshot = json!({"id":"desktop-snapshot","ok":true,"result":{"daemon":{"pid":1},"desktop":{"version":1}}});
+        let fresh = json!({"epoch":"e","conversation":"global"});
+        let board = read_board(
+            peer(&methods, snapshot.clone()).as_bytes(),
+            Vec::new(),
+            "desktop-snapshot",
+            json!({}),
+        )
+        .await
+        .unwrap();
+        assert_eq!(board["desktop"]["chiefFresh"], false);
+        assert_eq!(
+            read_board(
+                peer(&methods, json!({})).as_bytes(),
+                Vec::new(),
+                conversation::FRESH,
+                fresh.clone()
+            )
+            .await,
+            Err(Failure::Incompatible)
+        );
+        methods[conversation::FRESH] = json!("owner-terminal");
+        let board = read_board(
+            peer(&methods, snapshot).as_bytes(),
+            Vec::new(),
+            "desktop-snapshot",
+            json!({}),
+        )
+        .await
+        .unwrap();
+        assert_eq!(board["desktop"]["chiefFresh"], true);
+        let started = peer(
+            &methods,
+            json!({"id":"desktop-fresh","ok":true,"result":{"version":1,"fresh":7}}),
+        );
+        let result = read_board(
+            started.as_bytes(),
+            Vec::new(),
+            conversation::FRESH,
+            fresh.clone(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(result["fresh"], 7);
+        methods["desktop-message"] = json!("any");
+        assert_eq!(
+            read_board(
+                peer(&methods, json!({})).as_bytes(),
+                Vec::new(),
+                conversation::FRESH,
+                fresh
+            )
+            .await,
+            Err(Failure::Incompatible),
+            "a fresh start without the dialogue it resets is never sent"
+        );
     }
 
     #[tokio::test]

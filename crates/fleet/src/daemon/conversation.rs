@@ -625,6 +625,11 @@ enum Request {
         before: Option<i64>,
         offset: Option<i64>,
     },
+    /// Start the Chief's context after the latest turn, like `fleet fresh`.
+    Fresh {
+        epoch: String,
+        conversation: String,
+    },
     Message {
         epoch: String,
         conversation: String,
@@ -664,6 +669,7 @@ impl Request {
             Self::Read { mark, .. } => *mark,
             Self::Advice { .. }
             | Self::ApproveAdvice { .. }
+            | Self::Fresh { .. }
             | Self::Message { .. }
             | Self::Watch { .. } => true,
         }
@@ -1043,6 +1049,7 @@ fn context(
     let (label, root) = db
         .conversation(id)?
         .ok_or_else(|| CallError::range("Unknown conversation"))?;
+    let fresh = db.desktop_fresh(id)?;
     let mut facts = Vec::new();
     if id == "global" {
         let work = db.live_threads(None, 20)?;
@@ -1062,7 +1069,11 @@ fn context(
     {
         facts.push(json!([t.slug, t.state, compact(&t.task, 2000), t.step]));
     }
-    let turns = history
+    let since_fresh = history
+        .iter()
+        .position(|t| t.seq <= fresh)
+        .unwrap_or(history.len());
+    let turns = history[..since_fresh]
         .iter()
         .take(if actionable { 10 } else { 6 })
         .rev()
@@ -1126,6 +1137,7 @@ fn apply(
         | Request::Advice { epoch, .. }
         | Request::ApproveAdvice { epoch, .. }
         | Request::Conversation { epoch, .. }
+        | Request::Fresh { epoch, .. }
         | Request::Message { epoch, .. }
         | Request::Operation { epoch, .. }
         | Request::Watch { epoch, .. } => epoch,
@@ -1179,6 +1191,15 @@ fn apply(
             value
         }
         Request::Operation { operation, .. } => advice::response(db, &operation)?,
+        Request::Fresh { conversation, .. } => {
+            writable(db)?;
+            db.conversation(&conversation)?
+                .ok_or_else(|| CallError::range("Unknown conversation"))?;
+            let latest = db.desktop_turns(&conversation, i64::MAX)?;
+            let answering = latest.first().is_some_and(|t| t.state == "pending");
+            check(!answering)?;
+            json!({"version":1,"fresh":db.start_fresh(&conversation)?})
+        }
         Request::Read {
             cursor,
             space,
@@ -1609,6 +1630,47 @@ mod tests {
         assert_eq!(data["history"][0]["fleet"], "Test lu");
         assert_eq!(data["history"][1]["state"], "interrupted");
         assert_eq!(data["user"], "Lis le résultat");
+    }
+
+    #[test]
+    fn fresh_starts_the_chief_context_after_the_latest_turn_and_keeps_the_history() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Storage::open(dir.path().join("db")).unwrap();
+        let fresh = |conversation: &str| {
+            run_req(
+                &db,
+                Request::Fresh {
+                    epoch: db.journal_epoch().unwrap(),
+                    conversation: conversation.into(),
+                },
+            )
+        };
+        let history = |prompt: &str| -> Value {
+            serde_json::from_str::<Value>(prompt.rsplit_once('\n').unwrap().1).unwrap()["history"]
+                .clone()
+        };
+        stage_turn(&db, "global", "a", 0, "Ancien sujet").unwrap();
+        assert!(fresh("global").is_err(), "a pending turn keeps its context");
+        db.end_turn("a", Some("Vu"), Some("s1")).unwrap();
+        assert!(fresh("unknown").is_err());
+        let (value, launch) = fresh("global").unwrap();
+        assert!(launch.is_none());
+        assert_eq!(value, json!({"version":1,"fresh":1}));
+        let (_, prompt) = stage_turn(&db, "global", "b", 1, "Nouveau sujet").unwrap();
+        assert_eq!(history(&prompt), json!([]));
+        db.end_turn("b", Some("Ok"), Some("s2")).unwrap();
+        let (_, prompt) = stage_turn(&db, "global", "c", 2, "Suite").unwrap();
+        assert_eq!(history(&prompt)[0]["user"], "Nouveau sujet");
+        assert_eq!(history(&prompt).as_array().unwrap().len(), 1);
+        let p = page(&db, &[], "global", None, 0, true).unwrap();
+        assert_eq!(
+            p["turns"].as_array().unwrap().len(),
+            3,
+            "the owner still reads every turn"
+        );
+        db.end_turn("c", Some("Ok"), Some("s3")).unwrap();
+        db.set_paused(true).unwrap();
+        assert!(fresh("global").is_err());
     }
 
     #[test]

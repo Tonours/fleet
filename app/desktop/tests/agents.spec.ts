@@ -824,7 +824,7 @@ test('Agent discussion refreshes older pending replies and stops revisiting sett
   Object.assign(rig.chat.direct[0], { answered: now + 1000, reply: 'Réponse tardive' });
   await page.clock.fastForward(2500);
   await expect(dialog).toContainText('#1 · Répondu');
-  await expect(dialog.getByText('Réponse tardive', { exact: true })).toHaveCount(1);
+  await expect(dialog.getByRole('region', { name: 'Conversation de l’agent' }).getByText('Réponse tardive', { exact: true })).toHaveCount(1);
   const reads = cursors().length;
   await page.clock.fastForward(2500);
   await expect.poll(() => cursors().slice(reads)).toEqual([undefined]);
@@ -896,6 +896,78 @@ test('Agent discussion interleaves peer exchanges, terminal and direct replies w
   await page.keyboard.press('Escape');
   await overview(page).getByRole('button',{name:/Iris · App/}).click();
   await expect(box).toHaveValue('Un brouillon');
+});
+
+test('Agent discussion lays out the brief as a bubble, replies as Markdown and folds terminal steps', { tag: '@component' }, async ({ page }) => {
+  await page.setViewportSize({ width: 1680, height: 910 });
+  await page.clock.install({ time: now });
+  const rig = await open(page, b => {
+    sevenAgentsBoard(b, 'wait');
+    Object.assign(b.desktop, { agentDialogue: true, agentStream: true });
+    b.desktop.missions[0].members[0].privateRoot = 'parent';
+  }, true, true, { now });
+  rig.chat.stream.push(
+    { thread: 't0', id: '1', source: 'task', at: now - 5000, text: '## Objectif\n\nCorriger **le formulaire**.' },
+    { thread: 't0', id: '2', source: 'terminal', at: now - 4000, text: 'npm test\n12 passed' },
+    { thread: 't0', id: '3', source: 'terminal', at: now - 3000, text: 'git status' },
+    { thread: 't0', id: '4', source: 'agent', at: now - 2000, text: 'Formulaire **corrigé**.' });
+  await overview(page).getByRole('button', { name: /Iris · App/ }).click();
+  const log = page.getByRole('dialog', { name: /Iris/ }).getByRole('region', { name: 'Conversation de l’agent' });
+  const brief = log.getByRole('article').filter({ hasText: 'Objectif' });
+  await expect(brief.getByRole('heading', { name: 'Objectif' })).toBeVisible();
+  await expect(brief.locator('strong', { hasText: 'le formulaire' })).toBeVisible();
+  const [box, area] = await Promise.all([brief.boundingBox(), log.boundingBox()]);
+  expect(box!.x + box!.width).toBeGreaterThan(area!.x + area!.width - 24);
+  expect(box!.x).toBeGreaterThan(area!.x + 24);
+  const steps = log.getByRole('article').filter({ hasText: 'Étapes' });
+  await expect(steps).toHaveCount(1);
+  await expect(steps).toContainText('Étapes · 2 actions');
+  await expect(steps.getByText('git status')).toBeHidden();
+  await steps.getByText('Étapes · 2 actions').click();
+  await expect(steps.getByText('git status')).toBeVisible();
+  await expect(steps).toContainText('12 passed');
+  const reply = log.getByRole('article').filter({ hasText: 'Formulaire corrigé' });
+  await expect(reply.locator('strong', { hasText: 'corrigé' })).toBeVisible();
+  await expect(reply).toContainText('Iris');
+});
+
+test('Agent detail opens on what happens now and folds a long brief', { tag: '@component' }, async ({ page }) => {
+  await page.setViewportSize({ width: 1680, height: 910 });
+  await page.clock.install({ time: now });
+  const rig = await open(page, b => {
+    sevenAgentsBoard(b, 'wait');
+    Object.assign(b.desktop, { agentDialogue: true, agentStream: true });
+    Object.assign(b.desktop.missions[0].members[0], {
+      privateRoot: 'parent',
+      activity: { tool: 'Bash', at: new Date(now - 120000).toISOString(), stalled: false },
+    });
+  }, true, true, { now });
+  const brief = Array.from({ length: 12 }, (_, i) => `Consigne ligne ${i + 1}`).join('\n\n');
+  rig.chat.stream.push(
+    { thread: 't0', id: '1', source: 'task', at: now - 5000, text: brief },
+    { thread: 't0', id: '2', source: 'agent', at: now - 1000, text: 'Je **relance** les tests.\n\nPuis la revue.' });
+  await overview(page).getByRole('button', { name: /Iris · App/ }).click();
+  const detail = page.getByRole('dialog', { name: /Iris/ });
+  const summary = detail.getByRole('region', { name: 'Maintenant' });
+  await expect(summary).toContainText('Phase annoncée · Tests');
+  await expect(summary).toContainText(/Dernier outil · Bash · \d\d:\d\d/);
+  await expect(summary).toContainText('Prochaine étape · Contrôler App');
+  await expect(summary).toContainText(/Dernier message · \d\d:\d\d · Je relance les tests\. Puis la revue\./);
+  await expect(summary).not.toContainText('Attente ·');
+  const log = detail.getByRole('region', { name: 'Conversation de l’agent' });
+  await expect.poll(() => log.evaluate(el => el.scrollHeight - el.scrollTop - el.clientHeight)).toBeLessThanOrEqual(1);
+  await expect(log.getByText('Consigne ligne 1', { exact: true })).toBeVisible();
+  await expect(log.getByText('Consigne ligne 12', { exact: true })).not.toBeInViewport();
+  const more = log.getByRole('button', { name: 'Voir la consigne complète' });
+  await expect(more).toHaveAttribute('aria-expanded', 'false');
+  await more.click();
+  await expect(log.getByRole('button', { name: 'Réduire' })).toHaveAttribute('aria-expanded', 'true');
+  await expect(log.getByText('Consigne ligne 12', { exact: true })).toBeVisible();
+  await expect(detail.getByRole('button', { name: 'Reprendre' })).toBeVisible();
+  // Empty-state cards give way to one compact line; real cards stay.
+  await expect(detail).toContainText('Dernière réussite vérifiée (ce fil)');
+  await expect(detail).not.toContainText('Aucun lien associé');
+  await expect(detail).not.toContainText('Aucune phase déclarée');
 });
 
 test('A Chief reply opens the thread it names by slug or id, and leaves code blocks and unknown names inert', { tag: '@flow' }, async ({ page }) => {

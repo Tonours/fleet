@@ -656,9 +656,11 @@ export function revalidateAgentRef(
  */
 export function threadLinks(board: Reading, ctx: ObservedContext): (token: string) => ObservedAgent | null {
   const owners = new Map<string, string[]>();
+  const asleep = new Set<string>();
   for (const mission of board.desktop.missions) {
     for (const member of mission.members) {
       const owner = JSON.stringify([mission.id, member.id]);
+      if (member.state === 'sleeping') asleep.add(owner);
       for (const token of new Set([member.slug, member.id])) {
         if (token) owners.set(token, [...(owners.get(token) ?? []), owner]);
       }
@@ -670,6 +672,9 @@ export function threadLinks(board: Reading, ctx: ObservedContext): (token: strin
   }
   return (token) => {
     const found = owners.get(token);
-    return found?.length === 1 ? items.get(found[0]) ?? null : null;
+    if (found?.length !== 1) return null;
+    const item = items.get(found[0]) ?? null;
+    // The lists hide sleeping threads, so only an exact detail can open one.
+    return item && asleep.has(found[0]) && !item.exactRef ? null : item;
   };
 }

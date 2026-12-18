@@ -368,7 +368,8 @@ test('A reply names a thread by its unique slug or id, never an ambiguous or unk
     missions: [
       mission('product', [
         makeMember({ id: 'twydzx2bfm', slug: 'verify-10572', session: 's1' }),
-        makeMember({ id: 'tjc9pfjbqm', slug: 'prd-2828', session: null, state: 'sleeping', pane: null }),
+        makeMember({ id: 'tjc9pfjbqm', slug: 'prd-2828', session: 's2', generation: 'e'.repeat(64), state: 'sleeping', pane: null }),
+        makeMember({ id: 'tnosession', slug: 'asleep-no-session', session: null, state: 'sleeping', pane: null }),
         makeMember({ id: 'ta', slug: 'shared', session: 's3', generation: 'b'.repeat(64) }),
         makeMember({ id: 'old', slug: 'done-thread', state: 'resolved', stage: 'done' }),
       ]),
@@ -386,6 +387,8 @@ test('A reply names a thread by its unique slug or id, never an ambiguous or unk
   // A sleeping thread stays openable.
   assert.equal(find('prd-2828')?.thread?.member, 'tjc9pfjbqm');
   assert.equal(find('tjc9pfjbqm')?.thread?.member, 'tjc9pfjbqm');
+  // A sleeping thread without an exact detail would open an empty list.
+  assert.equal(find('asleep-no-session'), null);
   // Two members share the slug, or a slug equals another member's id.
   assert.equal(find('shared'), null);
   assert.equal(find('ta'), null);

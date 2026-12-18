@@ -1246,7 +1246,9 @@ export function Conversation({
   const [clearMark, setClearMark] = useState<{ key: string; seq: number }>();
   const cleared = clearKey && clearMark?.key === clearKey ? clearMark.seq : clearedThrough(clearKey);
   const shownTurns = page ? page.turns.filter((t) => t.seq > cleared) : [];
-  const hiddenTurns = !!page && cleared > 0 && (page.more || shownTurns.length < page.turns.length);
+  const hiddenTurns = !!page && cleared > 0;
+  // Older pages hold only cleared turns once this one reaches the marker; before that they still page back to it.
+  const reachesMark = hiddenTurns && (page.turns[0]?.seq ?? 0) <= cleared;
   function hideThrough(seq: number) {
     if (!clearKey) return;
     setClearMark({ key: clearKey, seq });
@@ -1710,7 +1712,7 @@ export function Conversation({
       </div>
       {page && (
         <>
-          {page.more && !hiddenTurns && (
+          {page.more && !reachesMark && (
             <Button
               variant="link"
               className="self-start px-0"

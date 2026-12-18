@@ -52,6 +52,22 @@ test('clearing hides the chief chat on this device and the history comes back', 
   expect(calls.filter((q) => q.fresh)).toEqual([]);
 });
 
+test('after a clear, turns newer than the marker stay reachable through the pager', { tag: '@component' }, async ({ page }) => {
+  const rig = await open(page, clock(), true, true);
+  seedMessages(rig.chat, 3);
+  await rig.refresh();
+  await page.getByRole('button', { name: 'Effacer l’affichage' }).click();
+  await expect(turns(page)).toHaveCount(0);
+
+  seedMessages(rig.chat, 30);
+  await rig.refresh();
+  await expect(turns(page)).toHaveCount(20);
+  await page.getByRole('button', { name: 'Messages précédents' }).click();
+  await expect(turns(page)).toHaveCount(7);
+  await expect(turns(page).first()).toContainText('Tour 3');
+  await expect(page.getByRole('button', { name: 'Messages précédents' })).toHaveCount(0);
+});
+
 test('clearing still hides the chat when local storage refuses writes', { tag: '@component' }, async ({ page }) => {
   const rig = await open(page, clock(), true, true);
   seedMessages(rig.chat, 2);

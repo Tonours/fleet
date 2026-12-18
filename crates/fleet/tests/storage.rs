@@ -4992,7 +4992,7 @@ fn schema_parity() {
     let dir = temp_dir();
     let path = db_path(&dir);
     open(&path).close().expect("close");
-    let expected = fs::read_to_string(fixture("schema-v93.txt")).expect("schema fixture");
+    let expected = fs::read_to_string(fixture("schema-v94.txt")).expect("schema fixture");
     assert_eq!(schema_dump(&raw(&path)), expected);
 }
 
@@ -5013,7 +5013,7 @@ fn desktop_profile_upgrade_preserves_populated_v92_and_leaves_identity_unverifie
     drop(old);
     open(&path).close().unwrap();
     let db = raw(&path);
-    assert_eq!(user_version(&db), 93);
+    assert_eq!(user_version(&db), 94);
     assert_eq!(
         db.query_row(
             "SELECT count(*) FROM desktop_turns

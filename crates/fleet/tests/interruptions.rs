@@ -2409,7 +2409,7 @@ fn watched(seed: &Seeded, due: i64) -> rusqlite::Connection {
     thread(&seed.storage, "t", "zendesk", None);
     let raw = rusqlite::Connection::open(&seed.path).unwrap();
     raw.execute(
-        "INSERT INTO desktop_conversations VALUES ('m','Zendesk','t',0)",
+        "INSERT INTO desktop_conversations(id,label,root,created) VALUES ('m','Zendesk','t',0)",
         [],
     )
     .unwrap();
@@ -2608,7 +2608,7 @@ fn shutdown_finishes_one_alert_without_reserving_another() {
         let raw = watched(&seed, now() + MINUTE);
         thread(&seed.storage, "u", "mcp", None);
         raw.execute_batch("UPDATE threads SET state='blocked' WHERE id IN ('t','u');
-            INSERT INTO desktop_conversations VALUES ('n','MCP','u',0);
+            INSERT INTO desktop_conversations(id,label,root,created) VALUES ('n','MCP','u',0);
             INSERT INTO desktop_watches SELECT 'n','u','MCP',deadline,source,action,checked,success,state FROM desktop_watches WHERE conversation='m'").unwrap();
         let rig = rig(&seed.storage);
         rig.notifier.hold(true);

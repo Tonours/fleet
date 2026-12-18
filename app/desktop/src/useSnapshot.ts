@@ -187,6 +187,7 @@ export function useSnapshot() {
               agentSend: false,
               advice: false,
               approveAdvice: false,
+              chiefFresh: false,
               decisions: false,
               planning: false,
               proofs: false,

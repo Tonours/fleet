@@ -402,6 +402,8 @@ export function dialogue(now = Date.now(), { eligible = false }: { eligible?: bo
     refuse: false,
     /** A daemon with return pages. False plays an older daemon that refuses `through`. */
     paged: true,
+    /** The last turn left out of the Chief's context by `desktop-fresh`. */
+    fresh: 0,
     /** Apply the next mark, then lose its acknowledgement. */
     loseAck: false,
     available: eligible,
@@ -505,6 +507,12 @@ export function dialogue(now = Date.now(), { eligible = false }: { eligible?: bo
         }
       }
       return { version: 1, from, summary, archive, ...(page ? { page } : {}) };
+    }
+    if (q.fresh) {
+      const own = turns.filter((t) => t.conversation === q.fresh!.conversation);
+      if (own.some((t) => t.state === 'pending')) return 'rejected';
+      state.fresh = Math.max(0, ...own.map((t) => t.seq));
+      return { version: 1, fresh: state.fresh };
     }
     if (q.conversation) {
       const { conversation, open, before } = q.conversation;

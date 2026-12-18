@@ -113,6 +113,9 @@ pub struct AgentReceipt {
 
 pub const ADVICE: [&str; 2] = ["desktop-advice", "desktop-approve-advice"];
 
+/// Starts the Chief's context after the latest turn, negotiated apart from the dialogue.
+pub const FRESH: &str = "desktop-fresh";
+
 pub const METHODS: [&str; 5] = [
     "desktop-conversation",
     "desktop-message",
@@ -184,6 +187,10 @@ pub enum Request {
         profile: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         fingerprint: Option<String>,
+    },
+    Fresh {
+        epoch: String,
+        conversation: String,
     },
     Advice {
         epoch: String,
@@ -533,6 +540,13 @@ pub struct Attention {
     watches: Vec<Watch>,
 }
 
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Fresh {
+    version: u8,
+    fresh: u64,
+}
+
 #[derive(Debug, Serialize)]
 #[serde(untagged)]
 pub enum Reply {
@@ -552,6 +566,7 @@ pub enum Reply {
     Outcome(Outcome),
     Reading(Reading),
     Attention(Attention),
+    Fresh(Fresh),
 }
 
 /// A read reply, refused whole when its page is malformed.
@@ -604,6 +619,7 @@ pub async fn exchange(target: Target, request: Request) -> Result<Reply, Failure
             serde_json::from_value(result).map(Reply::Decision)
         }
         Request::Conversation { .. } => serde_json::from_value(result).map(Reply::Page),
+        Request::Fresh { .. } => serde_json::from_value(result).map(Reply::Fresh),
         Request::Advice { .. }
         | Request::ApproveAdvice { .. }
         | Request::Message { .. }

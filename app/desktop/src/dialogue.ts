@@ -188,6 +188,7 @@ export type API = import('./ReviewRequest').ReviewAPI &
     advice: [{ epoch: string; thread: string; operation: string }, Advice];
     'approve-advice': [{ epoch: string; operation: string; revision: string }, Advice];
     operation: [{ epoch: string; operation: string }, Advice];
+    fresh: [{ epoch: string; conversation: string }, { fresh: number }];
     read: [{ cursor: Cursor; space: WireSpace; mark: boolean; from?: number; through?: Cursor }, Return];
     watch: [{ epoch: string; change: Change }, Attention];
   };

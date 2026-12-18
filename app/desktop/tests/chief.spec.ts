@@ -347,6 +347,48 @@ test(
   },
 );
 
+test('Sent image thumbnail opens full size and hands the focus back', { tag: '@component' }, async ({ page }) => {
+  await open(
+    page,
+    (b) => {
+      b.needsYou.questions.items = [];
+      b.desktop.chiefActions = true;
+    },
+    true,
+    true,
+  );
+  await page.locator('input[type=file]').setInputFiles({
+    name: 'capture.png',
+    mimeType: 'image/png',
+    buffer: Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
+      'base64',
+    ),
+  });
+  const input = composer(page);
+  await input.fill('Voici la capture.');
+  await input.press('Enter');
+
+  const thumbnail = page
+    .locator('[data-part=message]')
+    .last()
+    .getByRole('button', { name: 'Agrandir · capture.png' });
+  await thumbnail.click();
+  const dialog = page.getByRole('dialog', { name: 'capture.png' });
+  await expect(dialog).toBeVisible();
+  await expect(dialog.locator('[data-part=image-preview]')).toHaveAttribute('alt', 'capture.png');
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+  await expect(thumbnail).toBeFocused();
+
+  // The keyboard opens it too, and a click on the backdrop closes it.
+  await page.keyboard.press('Enter');
+  await expect(dialog).toBeVisible();
+  await page.mouse.click(5, 5);
+  await expect(dialog).toHaveCount(0);
+  await expect(thumbnail).toBeFocused();
+});
+
 test(
   'Provider & model selector · lists v2 fleet.toml profiles across Claude, Codex, and Pi and sends bound profile + fingerprint',
   { tag: '@flow' },

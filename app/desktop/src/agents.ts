@@ -386,6 +386,7 @@ export function observedAgents(board: Reading, ctx: ObservedContext): ObservedRo
 
   // 1. Mission members (each retains ONLY its own pane, work, dependencies, PR, and verified thread result).
   for (const { mission, member, index } of activeMembers) {
+    if (member.state === 'sleeping' && !ctx.sleeping) continue;
     const name =
       safeAgentName(member.pane?.agent === member.session ? null : member.pane?.agent) ??
       safeAgentName(missionTitle(member.slug)) ??
@@ -636,7 +637,7 @@ export function revalidateAgentRef(
   if (ref.target !== ctx.target) return null;
   if (ref.connection !== ctx.connection) return null;
   if (ref.epoch !== board.desktop.feed.cursor.epoch) return null;
-  const roster = observedAgents(board, ctx);
+  const roster = observedAgents(board, { ...ctx, sleeping: true });
   const matches = roster.items.filter(
     (item) =>
       item.exactRef !== null &&

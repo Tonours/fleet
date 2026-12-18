@@ -353,10 +353,21 @@ test('A thread can sleep or start without a terminal, but an unreadable terminal
   for (const [state, label] of [['sleeping', 'En veille'], ['starting', 'Démarrage'], ['working', 'État inconnu']]) {
     const member = makeMember({ state, pane: null, session: null });
     const board = makeBoard({ missions: [{ id: 'm', name: 'Projet', members: [member] }] });
-    const status = () => observedAgents(board, { offline: false, target: 'local', connection: 'test' }).items[0];
+    const status = () => observedAgents(board, { offline: false, target: 'local', connection: 'test', sleeping: true }).items[0];
     assert.equal(status().statusLabel, label);
     assert.equal(needsActivityCheck(status()), state === 'working');
     member.pane = { agent: 'Iris', state: 'unreadable' };
     assert.equal(needsActivityCheck(status()), true);
   }
+});
+
+test('The lists hide sleeping threads, but an open discussion still finds its sleeping thread', () => {
+  const sleeping = makeMember({ id: 'w2', state: 'sleeping', pane: { agent: 'Nova', state: 'working' } });
+  const board = makeBoard({ missions: [{ id: 'm1', name: 'Portail', members: [makeMember(), sleeping] }] });
+  const ctx = { offline: false, target: 'local', connection: '{"pid":4242}' };
+  assert.deepEqual(observedAgents(board, ctx).items.map(item => item.name), ['Iris']);
+  const asleep = observedAgents(board, { ...ctx, sleeping: true }).items.find(item => item.name === 'Nova');
+  assert.equal(asleep.statusLabel, 'En veille');
+  assert.ok(asleep.exactRef);
+  assert.equal(revalidateAgentRef(board, asleep.exactRef, ctx)?.name, 'Nova');
 });

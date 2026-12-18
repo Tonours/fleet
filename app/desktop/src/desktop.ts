@@ -137,6 +137,8 @@ export interface Desktop {
   agentSend?: boolean;
   advice?: boolean;
   approveAdvice?: boolean;
+  /** Start the Chief's context after the latest turn, like `fleet fresh`. */
+  chiefFresh?: boolean;
   decisions?: boolean;
   planning?: boolean;
   proofs?: boolean;

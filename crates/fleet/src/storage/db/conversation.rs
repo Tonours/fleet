@@ -98,7 +98,7 @@ impl Storage {
     ) -> Result<(), StorageError> {
         self.with("bind conversation", |c| {
             execute(c,
-                "INSERT INTO desktop_conversations VALUES (?,?,?,?)
+                "INSERT INTO desktop_conversations(id,label,root,created) VALUES (?,?,?,?)
                  ON CONFLICT(id) DO UPDATE SET root=excluded.root, label=excluded.label
                  WHERE excluded.root IS NOT NULL AND (
                      desktop_conversations.root IS NULL OR EXISTS (
@@ -133,6 +133,37 @@ impl Storage {
                 [id],
                 |r| Ok((r.get(0)?, r.get(1)?)),
             )
+        })
+    }
+
+    /// The last turn left out of the Chief's context; 0 keeps every turn.
+    pub(crate) fn desktop_fresh(&self, id: &str) -> Result<i64, StorageError> {
+        self.with("read conversation start", |c| {
+            Ok(query_value(
+                c,
+                "SELECT fresh FROM desktop_conversations WHERE id=?",
+                [id],
+            )?
+            .unwrap_or(0))
+        })
+    }
+
+    /// Start the Chief's context after the conversation's latest turn.
+    pub(crate) fn start_fresh(&self, id: &str) -> Result<i64, StorageError> {
+        self.with("start fresh conversation", |c| {
+            execute(
+                c,
+                "UPDATE desktop_conversations
+                 SET fresh=(SELECT coalesce(max(seq),0) FROM desktop_turns WHERE conversation=?1)
+                 WHERE id=?1",
+                [id],
+            )?;
+            Ok(query_value(
+                c,
+                "SELECT fresh FROM desktop_conversations WHERE id=?",
+                [id],
+            )?
+            .unwrap_or(0))
         })
     }
 

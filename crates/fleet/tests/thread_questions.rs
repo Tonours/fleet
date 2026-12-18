@@ -2334,7 +2334,7 @@ fn r07_a_due_or_overdue_choice_stays_urgent_only_with_evidence() {
             "deadline"
         );
         raw.execute_batch(
-            "INSERT INTO desktop_conversations VALUES ('root','Export','root',0);
+            "INSERT INTO desktop_conversations(id,label,root,created) VALUES ('root','Export','root',0);
             INSERT INTO desktop_watches
             (conversation,thread,label,deadline,source,action,checked,success,state)
             VALUES ('root','root','API',3600002,'Planning','Review',0,0,'active')",

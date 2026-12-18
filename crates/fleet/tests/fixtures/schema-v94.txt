@@ -1,4 +1,4 @@
-93
+94
 index|ahead_jobs_state|ahead_jobs|CREATE INDEX ahead_jobs_state ON ahead_jobs (state, created_at)
 index|ahead_runs_started|ahead_runs|CREATE INDEX ahead_runs_started ON ahead_runs (started_at)
 index|asks_from|asks|CREATE INDEX asks_from ON asks (from_agent, created_at)
@@ -400,7 +400,7 @@ table|desktop_aliases|desktop_aliases|CREATE TABLE desktop_aliases (
     )
 table|desktop_conversations|desktop_conversations|CREATE TABLE desktop_conversations (
         id TEXT PRIMARY KEY, label TEXT NOT NULL, root TEXT, created INTEGER NOT NULL
-    )
+    , fresh INTEGER NOT NULL DEFAULT 0)
 table|desktop_missions|desktop_missions|CREATE TABLE desktop_missions (
     issue TEXT PRIMARY KEY,
     identifier TEXT,

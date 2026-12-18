@@ -4992,7 +4992,7 @@ fn schema_parity() {
     let dir = temp_dir();
     let path = db_path(&dir);
     open(&path).close().expect("close");
-    let expected = fs::read_to_string(fixture("schema-v93.txt")).expect("schema fixture");
+    let expected = fs::read_to_string(fixture("schema-v94.txt")).expect("schema fixture");
     assert_eq!(schema_dump(&raw(&path)), expected);
 }
 
@@ -5013,7 +5013,7 @@ fn desktop_profile_upgrade_preserves_populated_v92_and_leaves_identity_unverifie
     drop(old);
     open(&path).close().unwrap();
     let db = raw(&path);
-    assert_eq!(user_version(&db), 93);
+    assert_eq!(user_version(&db), 94);
     assert_eq!(
         db.query_row(
             "SELECT count(*) FROM desktop_turns
@@ -10217,8 +10217,10 @@ fn backs_up_before_an_upgrade_and_skips_fresh_and_current_databases() {
 fn a_failed_migration_leaves_a_restorable_backup() {
     let dir = temp_dir();
     let path = db_path(&dir);
-    let db = seed_at(&path, SCHEMA_VERSION as usize - 1);
-    // Fail on the last column after the migration has already added the others.
+    // Migration 93 adds several desktop_turns columns: fail on its last one after
+    // it has already added the others.
+    let before: i64 = 92;
+    let db = seed_at(&path, before as usize);
     db.execute_batch("ALTER TABLE desktop_turns ADD COLUMN profile_epoch TEXT")
         .expect("conflict");
     drop(db);
@@ -10229,7 +10231,7 @@ fn a_failed_migration_leaves_a_restorable_backup() {
         std::thread::sleep(std::time::Duration::from_millis(2));
     }
     let failed = raw(&path);
-    assert_eq!(user_version(&failed), SCHEMA_VERSION - 1);
+    assert_eq!(user_version(&failed), before);
     assert!(
         failed
             .prepare("SELECT profile_id FROM desktop_turns")
@@ -10244,7 +10246,7 @@ fn a_failed_migration_leaves_a_restorable_backup() {
         .query_row("PRAGMA integrity_check", [], |row| row.get(0))
         .expect("check");
     assert_eq!(check, "ok");
-    assert_eq!(user_version(&backup), SCHEMA_VERSION - 1);
+    assert_eq!(user_version(&backup), before);
     let pid: i64 = backup
         .query_row("SELECT pid FROM daemon_runs", [], |row| row.get(0))
         .expect("row");

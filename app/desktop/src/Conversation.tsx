@@ -49,6 +49,7 @@ import {
   type Page,
   type ProfileOption,
   type Subject,
+  type Turn,
   type Watch,
 } from './dialogue';
 import {
@@ -415,6 +416,26 @@ function UserMessageBubble({ raw, sent, at }: { raw: string; sent: number; at: s
         {dateLabel(sent, at)}
       </time>
     </div>
+  );
+}
+
+/** Only the latest exchanges of the Chief chat stay open; earlier ones fold to one line. */
+const FOLD_AFTER = 3;
+
+/** The owner's question and the start of the reply, on one line. */
+function FoldedTurn({ turn }: { turn: Turn }) {
+  const question = parseUserMessage(turn.message).text.replace(/\s+/g, ' ').trim() || 'Pièce jointe';
+  const answer =
+    turn.state === 'answered'
+      ? (turn.reply ?? '').replace(/[#*_`>[\]]/g, '').replace(/\s+/g, ' ').trim()
+      : turn.state === 'interrupted'
+        ? 'Réponse interrompue au redémarrage.'
+        : 'Fleet n’a pas pu répondre.';
+  return (
+    <span data-part="turn-fold" className="flex min-w-0 items-baseline gap-2">
+      <span className="max-w-[45%] shrink-0 truncate font-medium text-foreground">{question}</span>
+      <span className="min-w-0 truncate text-muted-foreground">{answer}</span>
+    </span>
   );
 }
 
@@ -1049,9 +1070,17 @@ export function Conversation({
         follow.current = page?.turns.length ? sent.current || end : main && !alertsVisit;
         sent.current = false;
         const view = el?.getBoundingClientRect().top ?? 0;
-        const top = [...(transcript.current?.children ?? [])].find(
-          (x) => x.getBoundingClientRect().bottom > view,
-        );
+        const middle = el ? (view + el.getBoundingClientRect().bottom) / 2 : 0;
+        const shown = [...(transcript.current?.children ?? [])];
+        /* A new turn folds the earliest open one: hold the turn nearest the middle of the view that keeps its height. */
+        const folding = shown.find((x) => !x.hasAttribute('data-folded'));
+        const offCentre = (x: Element) => {
+          const rect = x.getBoundingClientRect();
+          return Math.max(rect.top - middle, middle - rect.bottom, 0);
+        };
+        const top = shown
+          .filter((x) => x !== folding && x.getBoundingClientRect().bottom > view)
+          .reduce<Element | undefined>((best, x) => (!best || offCentre(x) < offCentre(best) ? x : best), undefined);
         held.current = top && { el: top, top: top.getBoundingClientRect().top };
       }
       setPage({ ...data, loadedBefore: before.at(-1) });
@@ -1695,59 +1724,79 @@ export function Conversation({
             </div>
           )}
           <div data-part="transcript" ref={transcript} aria-live="polite" className="flex-1 not-empty:pt-8 not-empty:pb-10">
-            {shownTurns.map((t) => (
-              <article key={t.operation} data-part="message" data-turn-seq={t.seq} className="mt-10 first:mt-2 short:mt-7">
-                <UserMessageBubble raw={t.message} sent={t.sent} at={poll.at} />
-                <div className="mt-6 short:mt-5">
-                  <h3 className="mb-2.5 flex items-center gap-2 text-sm font-semibold text-foreground">
-                    <span
-                      aria-hidden
-                      className="inline-flex size-5 items-center justify-center rounded-[5px] bg-secondary font-mono text-[11px] font-bold tracking-tight text-foreground"
-                    >
-                      f_
-                    </span>
-                    <span>Fleet</span>
-                    {t.finished && (
-                      <time className="text-xs font-normal text-muted-foreground">
-                        {dateLabel(t.finished, poll.at)}
-                      </time>
+            {shownTurns.map((t, i) => {
+              const body = (
+                <>
+                  <UserMessageBubble raw={t.message} sent={t.sent} at={poll.at} />
+                  <div className="mt-6 short:mt-5">
+                    <h3 className="mb-2.5 flex items-center gap-2 text-sm font-semibold text-foreground">
+                      <span
+                        aria-hidden
+                        className="inline-flex size-5 items-center justify-center rounded-[5px] bg-secondary font-mono text-[11px] font-bold tracking-tight text-foreground"
+                      >
+                        f_
+                      </span>
+                      <span>Fleet</span>
+                      {t.finished && (
+                        <time className="text-xs font-normal text-muted-foreground">
+                          {dateLabel(t.finished, poll.at)}
+                        </time>
+                      )}
+                    </h3>
+                    {t.state === 'answered' ? (
+                      <>
+                        {t.steps && t.steps.length > 0 && <TurnSteps steps={t.steps} active={false} />}
+                        <Reply body={t.reply ?? ''} />
+                      </>
+                    ) : t.state === 'pending' ? (
+                      <>
+                        {t.live?.steps && t.live.steps.length > 0 && (
+                          <TurnSteps steps={t.live.steps} active />
+                        )}
+                        {t.live?.text ? (
+                          <Reply body={t.live.text} />
+                        ) : (
+                          <p className={cn(said, 'mt-1.5 flex items-center gap-2 text-muted-foreground')}>
+                            <Loader2 aria-hidden className="size-3.5 motion-safe:animate-spin" />
+                            <span>
+                              {t.live?.steps?.length
+                                ? 'Fleet exécute…'
+                                : isDesktopMessageAvailable(scope.board.desktop)
+                                  ? 'Fleet examine la situation…'
+                                  : 'Je regarde…'}
+                            </span>
+                          </p>
+                        )}
+                      </>
+                    ) : (
+                      <p className={cn(said, 'mt-1.5 text-muted-foreground')}>
+                        {t.state === 'interrupted'
+                          ? 'Réponse interrompue au redémarrage.'
+                          : 'Fleet n’a pas pu répondre.'}
+                      </p>
                     )}
-                  </h3>
-                  {t.state === 'answered' ? (
-                    <>
-                      {t.steps && t.steps.length > 0 && <TurnSteps steps={t.steps} active={false} />}
-                      <Reply body={t.reply ?? ''} />
-                    </>
-                  ) : t.state === 'pending' ? (
-                    <>
-                      {t.live?.steps && t.live.steps.length > 0 && (
-                        <TurnSteps steps={t.live.steps} active />
-                      )}
-                      {t.live?.text ? (
-                        <Reply body={t.live.text} />
-                      ) : (
-                        <p className={cn(said, 'mt-1.5 flex items-center gap-2 text-muted-foreground')}>
-                          <Loader2 aria-hidden className="size-3.5 motion-safe:animate-spin" />
-                          <span>
-                            {t.live?.steps?.length
-                              ? 'Fleet exécute…'
-                              : isDesktopMessageAvailable(scope.board.desktop)
-                                ? 'Fleet examine la situation…'
-                                : 'Je regarde…'}
-                          </span>
-                        </p>
-                      )}
-                    </>
+                  </div>
+                </>
+              );
+              const folded = !subject && i < shownTurns.length - FOLD_AFTER && t.state !== 'pending';
+              return (
+                <article
+                  key={t.operation}
+                  data-part="message"
+                  data-turn-seq={t.seq}
+                  data-folded={folded ? '' : undefined}
+                  className={cn('mt-10 first:mt-2 short:mt-7', folded && 'mt-1 short:mt-1')}
+                >
+                  {folded ? (
+                    <Disclosure className="border-0" summary={<FoldedTurn turn={t} />}>
+                      {body}
+                    </Disclosure>
                   ) : (
-                    <p className={cn(said, 'mt-1.5 text-muted-foreground')}>
-                      {t.state === 'interrupted'
-                        ? 'Réponse interrompue au redémarrage.'
-                        : 'Fleet n’a pas pu répondre.'}
-                    </p>
+                    body
                   )}
-                </div>
-              </article>
-            ))}
+                </article>
+              );
+            })}
           </div>
           {before.length > 0 ? (
             <Button variant="outline" onClick={() => setBefore((v) => v.slice(0, -1))}>

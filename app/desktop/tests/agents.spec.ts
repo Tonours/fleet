@@ -897,3 +897,40 @@ test('Agent discussion interleaves peer exchanges, terminal and direct replies w
   await overview(page).getByRole('button',{name:/Iris · App/}).click();
   await expect(box).toHaveValue('Un brouillon');
 });
+
+test('A Chief reply opens the thread it names by slug or id, and leaves code blocks and unknown names inert', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  const rig = await open(page, (b) => sevenAgentsBoard(b, 'wait'), true, true, { now, eligible: false });
+  rig.chat.turns.push({
+    seq: 1,
+    operation: 'thread-names',
+    conversation: 'global',
+    previous: 0,
+    message: 'Où en est Docs ?',
+    recipient: 'chief-of-staff',
+    sent: now - 60000,
+    state: 'answered',
+    reply: 'Le thread `suivi-docs` (id `t1`) attend. `suivi-inconnu` est absent.\n\n```\nsuivi-docs\n```',
+    finished: now - 50000,
+    profileIdentity: null,
+  });
+  await page.reload();
+
+  const transcript = page.locator('[data-part=transcript]');
+  await expect(transcript.getByText('suivi-inconnu')).toBeVisible();
+  await expect(transcript.getByRole('link', { name: /suivi-inconnu/ })).toHaveCount(0);
+  await expect(transcript.locator('pre')).toHaveText('suivi-docs');
+  await expect(transcript.locator('pre').getByRole('link')).toHaveCount(0);
+  await expect(transcript.getByRole('link', { name: 'Ouvrir le fil t1' })).toBeVisible();
+
+  await transcript.getByRole('link', { name: 'Ouvrir le fil suivi-docs' }).click();
+  const detail = page.getByRole('dialog', { name: /Iris/ });
+  await expect(detail).toBeVisible();
+  await expect(detail).toContainText('Attend Équipe Docs');
+  await page.keyboard.press('Escape');
+  await expect(detail).toHaveCount(0);
+
+  await transcript.getByRole('link', { name: 'Ouvrir le fil t1' }).click();
+  await expect(detail).toContainText('Attend Équipe Docs');
+  expect(rig.chat.state.dispatches).toBe(0);
+});

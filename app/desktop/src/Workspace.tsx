@@ -43,7 +43,8 @@ import { Palette, type Goal, type Loaded } from './Palette';
 import { Access } from './AccessDialog';
 import { AgentDetailDialog, AgentsDialog } from './AgentDetail';
 import { AgentOverview } from './AgentOverview';
-import { blockedThreadLabel, needsActivityCheck, observedAgents, revalidateAgentRef, type AgentExactRef, type ObservedAgent } from './agents';
+import { blockedThreadLabel, needsActivityCheck, observedAgents, revalidateAgentRef, threadLinks, type AgentExactRef, type ObservedAgent } from './agents';
+import { ThreadLinks, type ThreadLink } from './Markdown';
 import { Blockages } from './BlockagesDialog';
 import { Queue } from './QueueDialog';
 import { ResultDialog } from './ResultDialog';
@@ -494,6 +495,14 @@ export function Workspace(props: Props) {
     });
     setDialog({ kind: 'agentDetail', ref, initialName: ref.agentName, invalid: !matched });
   }
+  // A thread named in a reply opens like its observed activity. `inspectAgent` reads the board this lookup was built from.
+  const threadLink = useMemo<ThreadLink>(() => {
+    const find = threadLinks(board, { offline: props.disabled, target: props.target, connection: daemonKey });
+    return (token) => {
+      const item = find(token);
+      return item ? () => inspectAgent(item) : null;
+    };
+  }, [board, props.disabled, props.target, daemonKey]);
 
   /** Follow the palette. It only moves the view and the focus. */
   function reach(to: Goal) {
@@ -813,6 +822,7 @@ export function Workspace(props: Props) {
     selectedQuestion?.recommendedText;
 
   return (
+    <ThreadLinks.Provider value={threadLink}>
     <div data-part="workspace" data-reading-priority={readingBookmark ? '' : undefined} className={space === 'chief' ? '' : 'pb-6'}>
       {nav &&
         createPortal(
@@ -1256,5 +1266,6 @@ export function Workspace(props: Props) {
         />
       </section>
     </div>
+    </ThreadLinks.Provider>
   );
 }

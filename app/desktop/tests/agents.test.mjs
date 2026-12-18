@@ -5,6 +5,7 @@ import {
   needsActivityCheck,
   revalidateAgentRef,
   safeAgentName,
+  threadLinks,
   validateWorkResult,
   validateWorkTimestamp,
 } from '../src/agents.ts';
@@ -359,6 +360,43 @@ test('A thread can sleep or start without a terminal, but an unreadable terminal
     member.pane = { agent: 'Iris', state: 'unreadable' };
     assert.equal(needsActivityCheck(status()), true);
   }
+});
+
+test('A reply names a thread by its unique slug or id, never an ambiguous or unknown one', () => {
+  const mission = (id, members) => ({ id, name: id, fact: 'En cours', decisions: [], members });
+  const board = makeBoard({
+    missions: [
+      mission('product', [
+        makeMember({ id: 'twydzx2bfm', slug: 'verify-10572', session: 's1' }),
+        makeMember({ id: 'tjc9pfjbqm', slug: 'prd-2828', session: 's2', generation: 'e'.repeat(64), state: 'sleeping', pane: null }),
+        makeMember({ id: 'tnosession', slug: 'asleep-no-session', session: null, state: 'sleeping', pane: null }),
+        makeMember({ id: 'ta', slug: 'shared', session: 's3', generation: 'b'.repeat(64) }),
+        makeMember({ id: 'old', slug: 'done-thread', state: 'resolved', stage: 'done' }),
+      ]),
+      mission('docs', [makeMember({ id: 'tb', slug: 'shared', session: 's4', generation: 'c'.repeat(64) })]),
+      mission('other', [makeMember({ id: 'ta-twin', slug: 'ta', session: 's5', generation: 'd'.repeat(64) })]),
+    ],
+  });
+  const ctx = { offline: false, target: 'local', connection: '{"pid":4242}' };
+  const find = threadLinks(board, ctx);
+
+  const verify = find('verify-10572');
+  assert.equal(verify?.thread?.member, 'twydzx2bfm');
+  assert.equal(verify?.route, 'detail');
+  assert.equal(find('twydzx2bfm'), verify);
+  // A sleeping thread stays openable.
+  assert.equal(find('prd-2828')?.thread?.member, 'tjc9pfjbqm');
+  assert.equal(find('tjc9pfjbqm')?.thread?.member, 'tjc9pfjbqm');
+  // A sleeping thread without an exact detail would open an empty list.
+  assert.equal(find('asleep-no-session'), null);
+  // Two members share the slug, or a slug equals another member's id.
+  assert.equal(find('shared'), null);
+  assert.equal(find('ta'), null);
+  assert.equal(find('tb')?.thread?.member, 'tb');
+  // Unknown or no longer observed.
+  assert.equal(find('verify'), null);
+  assert.equal(find('done-thread'), null);
+  assert.equal(find(''), null);
 });
 
 test('The lists hide sleeping threads, but an open discussion still finds its sleeping thread', () => {

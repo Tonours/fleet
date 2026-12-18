@@ -1,8 +1,31 @@
-import { memo, type ReactNode } from 'react';
+import { createContext, memo, useContext, type ReactNode } from 'react';
 import { Check } from 'lucide-react';
 import { References, WebLink } from './WebLink';
 import { sectionRepo } from './references';
 import { marked, type Token, type Tokens } from 'marked';
+
+/** Resolve inline code naming a known thread to the action that opens it. */
+export type ThreadLink = (token: string) => (() => void) | null;
+export const ThreadLinks = createContext<ThreadLink | null>(null);
+
+const codeClass = 'rounded-md bg-secondary/90 px-1.5 py-0.5 font-mono text-[0.8125rem] text-foreground';
+
+function InlineCode({ text }: { text: string }) {
+  const open = useContext(ThreadLinks)?.(text);
+  if (!open) return <code className={codeClass}>{text}</code>;
+  return (
+    <button
+      type="button"
+      role="link"
+      data-part="thread-link"
+      aria-label={`Ouvrir le fil ${text}`}
+      onClick={open}
+      className="inline cursor-pointer rounded-sm text-left underline decoration-muted-foreground/60 underline-offset-[3px] hover:decoration-current"
+    >
+      <code className={codeClass}>{text}</code>
+    </button>
+  );
+}
 
 // Render React children only. HTML and remote images stay inert.
 function content(tokens: Token[] = [], context?: string): ReactNode {
@@ -67,11 +90,7 @@ function content(tokens: Token[] = [], context?: string): ReactNode {
       case 'text':
         return token.tokens ? content(token.tokens, repo) : <References key={i} text={token.text} repo={repo} />;
       case 'codespan':
-        return (
-          <code key={i} className="rounded-md bg-secondary/90 px-1.5 py-0.5 font-mono text-[0.8125rem] text-foreground">
-            {token.text}
-          </code>
-        );
+        return <InlineCode key={i} text={token.text} />;
       case 'code':
         return (
           <pre key={i} className="overflow-auto rounded-xl border border-border/70 bg-surface-subtle px-4 py-3 font-mono text-[0.8125rem]/[1.55]">

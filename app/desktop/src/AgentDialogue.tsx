@@ -2,10 +2,11 @@ import { localStore } from './localKeys';
 import { Reply } from './Markdown';
 import { TurnSteps } from './TurnSteps';
 import { missionTitle } from './Titles';
-import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { ArrowUp } from 'lucide-react';
 import { Button, firstClick } from '#components/ui/button';
 import { Kbd } from '#components/ui/kbd';
+import { cn } from '#lib/utils';
 import { dateLabel } from './board';
 import type { Member, Mission, Scope } from './desktop';
 import {
@@ -15,6 +16,7 @@ import {
 
 export type AgentContact = { target: AgentTarget; name: string; mission: string };
 export type WriteAgent = (mission: Mission, member: Member) => void;
+export type AgentLatest = { body: string; time: number };
 
 // The brief and the owner's messages are instructions, shown as right bubbles.
 // Terminal lines are tool noise, folded into steps like the Chief chat.
@@ -32,6 +34,33 @@ function group(lines: Entry[]) {
     else rows.push([line]);
   }
   return rows;
+}
+
+// A long brief opens on its first lines. Reading it whole pauses the live
+// follow, so the expanded text does not slide away under the reader.
+function Brief({ body, expand }: { body: string; expand: () => void }) {
+  const box = useRef<HTMLDivElement>(null);
+  const [open, setOpen] = useState(false);
+  const [long, setLong] = useState(false);
+  useLayoutEffect(() => {
+    const el = box.current;
+    if (el && !open) setLong(el.scrollHeight > el.clientHeight + 1);
+  }, [body, open]);
+  return (
+    <>
+      <div ref={box} className={cn(!open && 'max-h-[4.95rem] overflow-hidden')}>
+        <Reply body={body} />
+      </div>
+      {long && (
+        <Button variant="link" className="h-auto p-0 text-xs" aria-expanded={open} onClick={() => {
+          if (!open) expand();
+          setOpen(!open);
+        }}>
+          {open ? 'Réduire' : 'Voir la consigne complète'}
+        </Button>
+      )}
+    </>
+  );
 }
 
 function step(line: Entry): LiveStep {
@@ -151,7 +180,9 @@ export function AgentArchive({ scope, select }: { scope: Scope; select: (contact
   );
 }
 
-export function AgentDialogue({ scope, contact }: { scope: Scope; contact: AgentContact }) {
+export function AgentDialogue({ scope, contact, summary }: {
+  scope: Scope; contact: AgentContact; summary?: (latest?: AgentLatest) => ReactNode;
+}) {
   const { board, disabled } = scope;
   const { target, name } = contact;
   const epoch = board.desktop.feed.cursor.epoch;
@@ -409,8 +440,10 @@ export function AgentDialogue({ scope, contact }: { scope: Scope; contact: Agent
   }
   lines.sort((a,b) => a.time - b.time);
   const rows = group(lines);
+  const latest = lines.filter(line => line.kind === 'reply' && line.source === name).at(-1);
   return (
     <section className="flex min-w-0 flex-col gap-2" data-part="agent-dialogue" data-interactive="true">
+      {summary?.(latest && { body: latest.body, time: latest.time })}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h3 className="m-0 text-base/6 font-semibold">Discussion avec {name}</h3>
         <Button variant="ghost" disabled={loading} onClick={() => pause(!paused)}>
@@ -425,7 +458,7 @@ export function AgentDialogue({ scope, contact }: { scope: Scope; contact: Agent
         </p>
       )}
       <div ref={list} role="region" aria-label="Conversation de l’agent" tabIndex={0}
-        className="h-[clamp(12rem,calc(85dvh-20rem),26rem)] overflow-y-auto overscroll-contain border-y pr-2 focus-visible:-outline-offset-2"
+        className="h-[clamp(12rem,calc(85dvh-29rem),26rem)] overflow-y-auto overscroll-contain border-y pr-2 focus-visible:-outline-offset-2"
         onScroll={e => {
           const el = e.currentTarget;
           const bottom = el.scrollHeight - el.clientHeight;
@@ -445,9 +478,9 @@ export function AgentDialogue({ scope, contact }: { scope: Scope; contact: Agent
             </article>
           ) : row.kind === 'mine' || row.kind === 'brief' ? (
             <article key={row.key} className="my-4 ml-auto flex w-fit max-w-[84%] flex-col items-end gap-1">
-              <div className="w-full rounded-[1.125rem] bg-secondary px-4 py-2.5 [&>:nth-child(2)]:mt-0">
+              <div className="w-full rounded-[1.125rem] bg-secondary px-4 py-2.5 [&_.reading-copy]:mt-0 [&_.reading-copy>:first-child]:mt-0">
                 <span className="sr-only">{row.source}</span>
-                {row.kind === 'brief' ? <Reply body={row.body} />
+                {row.kind === 'brief' ? <Brief body={row.body} expand={() => pause(true)} />
                   : <p className="m-0 text-base/[1.65] whitespace-pre-wrap text-foreground">{row.body}</p>}
               </div>
               <div className="pr-1 text-right text-[11px] text-muted-foreground">

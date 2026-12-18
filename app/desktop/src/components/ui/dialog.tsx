@@ -9,8 +9,9 @@ const inset = 'px-[min(1rem,5vw)]';
 
 /**
  * A modal that is open while it is mounted. The header and the footer stay in
- * place, only the body scrolls. A click beside it never closes it. When a large
- * text leaves the body too little height, the whole modal scrolls to its footer.
+ * place, only the body scrolls. A click beside it closes it only when it is
+ * dismissible. When a large text leaves the body too little height, the whole
+ * modal scrolls to its footer.
  */
 export function Dialog({
   label,
@@ -18,6 +19,7 @@ export function Dialog({
   footer,
   dismiss = 'Fermer',
   close,
+  dismissible = false,
   focus,
   body,
   className,
@@ -31,6 +33,8 @@ export function Dialog({
   /** The label of the closing button. */
   dismiss?: string;
   close: () => void;
+  /** A click beside it closes it, for a modal that holds nothing to lose. */
+  dismissible?: boolean;
   /** What takes the focus first, when it is not the closing button. */
   focus?: RefObject<HTMLElement | null>;
   /** The scrolling part. */
@@ -60,7 +64,7 @@ export function Dialog({
     return () => observer.disconnect();
   }, [popup, hasHeader, hasFooter]);
   return (
-    <Base.Root open onOpenChange={(open) => !open && close()} disablePointerDismissal>
+    <Base.Root open onOpenChange={(open) => !open && close()} disablePointerDismissal={!dismissible}>
       <Base.Portal>
         <Base.Backdrop className="fixed inset-0 z-40 bg-black/35 backdrop-blur-[2px]" />
         <Base.Popup

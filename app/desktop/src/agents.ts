@@ -58,6 +58,8 @@ export interface ObservedAgent {
   /** Exact local detail only when unambiguous thread and generation have a session or a verified parent; else dated section. */
   route: 'detail' | 'section';
   exactRef: AgentExactRef | null;
+  /** Mission thread behind a member activity, so a reply naming it can open it. */
+  thread: { mission: string; member: string } | null;
   name: string;
   project: string | null;
   /** Safe disambiguator when homonyms share the same name and project/source. */
@@ -93,6 +95,8 @@ export interface ObservedContext {
   offline: boolean;
   target: Target;
   connection: string | null;
+  /** Keep sleeping threads, which the lists hide; an open discussion must still find its own. */
+  sleeping?: boolean;
 }
 
 export interface ObservedRoster {
@@ -382,6 +386,7 @@ export function observedAgents(board: Reading, ctx: ObservedContext): ObservedRo
 
   // 1. Mission members (each retains ONLY its own pane, work, dependencies, PR, and verified thread result).
   for (const { mission, member, index } of activeMembers) {
+    if (member.state === 'sleeping' && !ctx.sleeping) continue;
     const name =
       safeAgentName(member.pane?.agent === member.session ? null : member.pane?.agent) ??
       safeAgentName(missionTitle(member.slug)) ??
@@ -463,6 +468,7 @@ export function observedAgents(board: Reading, ctx: ObservedContext): ObservedRo
       sourceLabel: 'Mission',
       route: exactRef ? 'detail' : 'section',
       exactRef,
+      thread: { mission: mission.id, member: member.id },
       name,
       project,
       discriminator: null,
@@ -494,6 +500,7 @@ export function observedAgents(board: Reading, ctx: ObservedContext): ObservedRo
   }
 
   const outsideMission = {
+    thread: null,
     threadStateLabel: null,
     phaseKey: null,
     phaseLabel: null,
@@ -630,7 +637,7 @@ export function revalidateAgentRef(
   if (ref.target !== ctx.target) return null;
   if (ref.connection !== ctx.connection) return null;
   if (ref.epoch !== board.desktop.feed.cursor.epoch) return null;
-  const roster = observedAgents(board, ctx);
+  const roster = observedAgents(board, { ...ctx, sleeping: true });
   const matches = roster.items.filter(
     (item) =>
       item.exactRef !== null &&
@@ -642,4 +649,33 @@ export function revalidateAgentRef(
       item.exactRef.agentName === ref.agentName,
   );
   return matches.length === 1 ? matches[0] : null;
+}
+
+/**
+ * Resolve a thread slug or id named in a reply to its observed activity, sleeping threads included.
+ * A name shared by two mission members, or absent from the observed activities, stays unresolved.
+ */
+export function threadLinks(board: Reading, ctx: ObservedContext): (token: string) => ObservedAgent | null {
+  const owners = new Map<string, string[]>();
+  const asleep = new Set<string>();
+  for (const mission of board.desktop.missions) {
+    for (const member of mission.members) {
+      const owner = JSON.stringify([mission.id, member.id]);
+      if (member.state === 'sleeping') asleep.add(owner);
+      for (const token of new Set([member.slug, member.id])) {
+        if (token) owners.set(token, [...(owners.get(token) ?? []), owner]);
+      }
+    }
+  }
+  const items = new Map<string, ObservedAgent>();
+  for (const item of observedAgents(board, { ...ctx, sleeping: true }).items) {
+    if (item.thread) items.set(JSON.stringify([item.thread.mission, item.thread.member]), item);
+  }
+  return (token) => {
+    const found = owners.get(token);
+    if (found?.length !== 1) return null;
+    const item = items.get(found[0]) ?? null;
+    // The lists hide sleeping threads, so only an exact detail can open one.
+    return item && asleep.has(found[0]) && !item.exactRef ? null : item;
+  };
 }

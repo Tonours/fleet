@@ -897,3 +897,36 @@ test('Agent discussion interleaves peer exchanges, terminal and direct replies w
   await overview(page).getByRole('button',{name:/Iris · App/}).click();
   await expect(box).toHaveValue('Un brouillon');
 });
+
+test('Agent discussion lays out the brief as a bubble, replies as Markdown and folds terminal steps', { tag: '@component' }, async ({ page }) => {
+  await page.setViewportSize({ width: 1680, height: 910 });
+  await page.clock.install({ time: now });
+  const rig = await open(page, b => {
+    sevenAgentsBoard(b, 'wait');
+    Object.assign(b.desktop, { agentDialogue: true, agentStream: true });
+    b.desktop.missions[0].members[0].privateRoot = 'parent';
+  }, true, true, { now });
+  rig.chat.stream.push(
+    { thread: 't0', id: '1', source: 'task', at: now - 5000, text: '## Objectif\n\nCorriger **le formulaire**.' },
+    { thread: 't0', id: '2', source: 'terminal', at: now - 4000, text: 'npm test\n12 passed' },
+    { thread: 't0', id: '3', source: 'terminal', at: now - 3000, text: 'git status' },
+    { thread: 't0', id: '4', source: 'agent', at: now - 2000, text: 'Formulaire **corrigé**.' });
+  await overview(page).getByRole('button', { name: /Iris · App/ }).click();
+  const log = page.getByRole('dialog', { name: /Iris/ }).getByRole('region', { name: 'Conversation de l’agent' });
+  const brief = log.getByRole('article').filter({ hasText: 'Objectif' });
+  await expect(brief.getByRole('heading', { name: 'Objectif' })).toBeVisible();
+  await expect(brief.locator('strong', { hasText: 'le formulaire' })).toBeVisible();
+  const [box, area] = await Promise.all([brief.boundingBox(), log.boundingBox()]);
+  expect(box!.x + box!.width).toBeGreaterThan(area!.x + area!.width - 24);
+  expect(box!.x).toBeGreaterThan(area!.x + 24);
+  const steps = log.getByRole('article').filter({ hasText: 'Étapes' });
+  await expect(steps).toHaveCount(1);
+  await expect(steps).toContainText('Étapes · 2 actions');
+  await expect(steps.getByText('git status')).toBeHidden();
+  await steps.getByText('Étapes · 2 actions').click();
+  await expect(steps.getByText('git status')).toBeVisible();
+  await expect(steps).toContainText('12 passed');
+  const reply = log.getByRole('article').filter({ hasText: 'Formulaire corrigé' });
+  await expect(reply.locator('strong', { hasText: 'corrigé' })).toBeVisible();
+  await expect(reply).toContainText('Iris');
+});

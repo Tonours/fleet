@@ -1,5 +1,6 @@
 import { localStore } from './localKeys';
 import { Reply } from './Markdown';
+import { TurnSteps } from './TurnSteps';
 import { missionTitle } from './Titles';
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react';
 import { ArrowUp } from 'lucide-react';
@@ -9,11 +10,35 @@ import { dateLabel } from './board';
 import type { Member, Mission, Scope } from './desktop';
 import {
   cachePrefix, exchange, operationId, submitsMessage,
-  type AgentMessage, type AgentLine, type AgentTarget, type AgentThread,
+  type AgentMessage, type AgentLine, type AgentTarget, type AgentThread, type LiveStep,
 } from './dialogue';
 
 export type AgentContact = { target: AgentTarget; name: string; mission: string };
 export type WriteAgent = (mission: Mission, member: Member) => void;
+
+// The brief and the owner's messages are instructions, shown as right bubbles.
+// Terminal lines are tool noise, folded into steps like the Chief chat.
+type Entry = {
+  key: string; time: number; source: string; body: string; status: string;
+  kind: 'mine' | 'brief' | 'reply' | 'terminal';
+};
+
+function group(lines: Entry[]) {
+  const rows: (Entry | Entry[])[] = [];
+  for (const line of lines) {
+    const last = rows.at(-1);
+    if (line.kind !== 'terminal') rows.push(line);
+    else if (Array.isArray(last)) last.push(line);
+    else rows.push([line]);
+  }
+  return rows;
+}
+
+function step(line: Entry): LiveStep {
+  const [title = '', ...rest] = line.body.trim().split('\n');
+  const detail = rest.join('\n').trim();
+  return { id: line.key, kind: 'tool', status: 'done', title, detail: detail || null };
+}
 
 function saved(key: string) {
   try {
@@ -349,12 +374,12 @@ export function AgentDialogue({ scope, contact }: { scope: Scope; contact: Agent
       wait(false);
     }
   }
-  const lines: { key: string; time: number; source: string; body: string; reply?: boolean; mine?: boolean; status: string }[] = messages.flatMap((m) => {
-    const row = {
+  const lines: Entry[] = messages.flatMap((m): Entry[] => {
+    const row: Entry = {
       key: 'request' + m.seq,
       time: m.sent,
       source: 'Toi',
-      mine: true,
+      kind: 'mine',
       body: m.message,
       status:
         '#' + m.seq + ' · ' + (m.answered != null ? 'Répondu' : m.received != null ? 'Reçu' : 'En file'),
@@ -367,7 +392,7 @@ export function AgentDialogue({ scope, contact }: { scope: Scope; contact: Agent
             time: m.answered,
             source: name,
             body: m.reply,
-            reply: true,
+            kind: 'reply',
             status: 'Réponse au message #' + m.seq,
           },
         ]
@@ -380,9 +405,10 @@ export function AgentDialogue({ scope, contact }: { scope: Scope; contact: Agent
       outgoing: name + ' → ' + other, incoming: other + ' → ' + name,
     };
     lines.push({ key: entry.id, time: entry.at, body: entry.text, source: sources[entry.source],
-      reply: entry.source === 'agent', status: '' });
+      kind: entry.source === 'task' ? 'brief' : entry.source === 'terminal' ? 'terminal' : 'reply', status: '' });
   }
   lines.sort((a,b) => a.time - b.time);
+  const rows = group(lines);
   return (
     <section className="flex min-w-0 flex-col gap-2" data-part="agent-dialogue" data-interactive="true">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -412,21 +438,30 @@ export function AgentDialogue({ scope, contact }: { scope: Scope; contact: Agent
               setOlder(true);
             }}>Messages précédents</Button>
           )}
-          {lines.map(row => row.mine ? (
-            <article key={row.key} className="my-4 ml-auto w-fit max-w-[88%] rounded-2xl rounded-br-sm bg-secondary px-4 py-3">
-              <span className="sr-only">Toi</span>
-              <p className="m-0 text-base/6 whitespace-pre-wrap text-foreground">{row.body}</p>
-              <div className="mt-1 text-right text-xs/5 text-muted-foreground">{row.status} · {dateLabel(row.time, board.at)}</div>
+          {rows.map(row => Array.isArray(row) ? (
+            <article key={row[0].key} className="my-4">
+              <span className="sr-only">Terminal</span>
+              <TurnSteps active={false} steps={row.map(step)} />
+            </article>
+          ) : row.kind === 'mine' || row.kind === 'brief' ? (
+            <article key={row.key} className="my-4 ml-auto flex w-fit max-w-[84%] flex-col items-end gap-1">
+              <div className="w-full rounded-[1.125rem] bg-secondary px-4 py-2.5 [&>:nth-child(2)]:mt-0">
+                <span className="sr-only">{row.source}</span>
+                {row.kind === 'brief' ? <Reply body={row.body} />
+                  : <p className="m-0 text-base/[1.65] whitespace-pre-wrap text-foreground">{row.body}</p>}
+              </div>
+              <div className="pr-1 text-right text-[11px] text-muted-foreground">
+                {row.kind === 'brief' ? 'Mission' : row.status} · {dateLabel(row.time, board.at)}
+              </div>
             </article>
           ) : (
             <article key={row.key} className="my-4">
-              <div className="mb-1 flex flex-wrap items-baseline gap-2 text-sm/5 text-muted-foreground">
-                <strong className="font-semibold text-foreground">{row.source}</strong>
-                <time className="text-xs tabular-nums">{dateLabel(row.time, board.at)}</time>
-                {row.status && <span className="text-xs">{row.status}</span>}
+              <div className="mb-2.5 flex flex-wrap items-baseline gap-2 text-sm text-foreground">
+                <strong className="font-semibold">{row.source}</strong>
+                <time className="text-xs tabular-nums text-muted-foreground">{dateLabel(row.time, board.at)}</time>
+                {row.status && <span className="text-xs text-muted-foreground">{row.status}</span>}
               </div>
-              {row.reply ? <Reply body={row.body} /> :
-                <p className="m-0 text-base/6 whitespace-pre-wrap text-foreground">{row.body}</p>}
+              <Reply body={row.body} />
             </article>
           ))}
           {!lines.length && !readFailed && <p className="text-sm/5">

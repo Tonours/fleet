@@ -803,6 +803,7 @@ fn a_ticket_report_gives_its_last_result_line() {
     for report in [
         "Found ENG-1760.\nfleet-ticket-result: ENG-1760\n\n## Remember\n- login loops\n",
         "Found ENG-1760.\n## Remember\n- login loops\nfleet-ticket-result: ENG-1760",
+        "Found ENG-1760.\r\nfleet-ticket-result: ENG-1760\r\n## Remember\u{feff}\r\n- login loops\r\n",
     ] {
         assert_eq!(
             ticket_result_key(report),
@@ -818,6 +819,8 @@ fn a_ticket_report_gives_its_last_result_line() {
         "fleet-ticket-result: <https://evil.example|ENG-1760>",
         "fleet-ticket-result: ENG-1760\n\nNo ticket after all.",
         "fleet-ticket-result: ENG-1760\nNo ticket.\n## Remember\n- login loops",
+        "fleet-ticket-result: ENG-1760\n## Remember\n- login loops\n## Correction\nNo ticket.",
+        "fleet-ticket-result: ENG-1760\n## Remember\n- a\n## Correction\nNo ticket.\n## Remember\n- b",
     ] {
         assert_eq!(ticket_result_key(report), None, "{report}");
     }

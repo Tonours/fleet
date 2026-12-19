@@ -8518,17 +8518,120 @@ fn an_investigation_mention_carries_the_thread() {
                 .any(|(thread, text)| thread == "5.0"
                     && text.starts_with("Not started: cannot read this thread: "))
         );
+        rig.slack.stop().await;
+    });
+}
+
+// it: a ticket or an investigation asked at top level starts with the message as its root
+#[test]
+fn a_top_level_ticket_mention_starts_under_its_message() {
+    run(async {
+        let rig = rig();
+        fs::write(
+            rig.fake.path("replies.1"),
+            page(
+                json!([{"user": "U0OWNER", "ts": "6.1", "text": "<@U0BOT> crée un ticket stp"}]),
+                "",
+            ),
+        )
+        .unwrap();
         rig.send(mention(
             "U0OWNER",
             "6.1",
+            "C9",
+            "<@U0BOT> crée un ticket stp",
+            json!({}),
+        ))
+        .await;
+        assert_eq!(
+            row_target(&rig, "6.1"),
+            (SlackInboxKind::Command, Some("ticket".to_string()))
+        );
+        let (kind, params) = starts()[0].clone();
+        assert_eq!(kind, "investigate");
+        assert_eq!(params["mode"], "ticket");
+        assert_eq!(params["thread"], "6.1");
+        assert_eq!(params["channel"], "C9");
+        rig.send(mention(
+            "U0OWNER",
+            "6.2",
             "C9",
             "<@U0BOT> peux tu investiguer",
             json!({}),
         ))
         .await;
         assert_eq!(
-            rig.storage.slack_inbox("C9", "6.1").unwrap().unwrap().kind,
-            SlackInboxKind::Mention
+            row_target(&rig, "6.2"),
+            (SlackInboxKind::Command, Some("investigate".to_string()))
+        );
+        rig.slack.stop().await;
+    });
+}
+
+// it: the configured channel takes a ticket or an investigation at top level and in a thread, the DM does not
+#[test]
+fn the_configured_channel_takes_ticket_and_investigation_commands() {
+    run(async {
+        let rig = rig_in(
+            crate::common::temp_dir(),
+            |_| crate::support::idle_chief(),
+            Some("C0FLEET"),
+        );
+        rig.slack.start();
+        let said = |ts: &str, text: &str, extra: Value| {
+            let mut extra = extra;
+            extra["channel"] = json!("C0FLEET");
+            extra["channel_type"] = json!("group");
+            let mut envelope = message("U0OWNER", ts, text, extra);
+            envelope["payload"]["authorizations"] = json!([{"user_id": "U0BOT"}]);
+            envelope
+        };
+        let target = |ts: &str| {
+            let row = rig.storage.slack_inbox("C0FLEET", ts).unwrap().unwrap();
+            (row.kind, row.target)
+        };
+        rig.send(said("7.1", "<@U0BOT> crée un ticket stp", json!({})))
+            .await;
+        assert_eq!(
+            target("7.1"),
+            (SlackInboxKind::Command, Some("ticket".to_string()))
+        );
+        rig.send(said(
+            "7.3",
+            "<@U0BOT> peux tu investiguer",
+            json!({"thread_ts": "7.2"}),
+        ))
+        .await;
+        assert_eq!(
+            target("7.3"),
+            (SlackInboxKind::Command, Some("investigate".to_string()))
+        );
+        rig.send(said("7.4", "<@U0BOT> topo", json!({}))).await;
+        assert_eq!(target("7.4").0, SlackInboxKind::Topo);
+        rig.ask("q1", "100.1");
+        rig.storage
+            .insert_slack_post(&NewSlackPost {
+                channel: "C0FLEET".to_string(),
+                ts: "100.2".to_string(),
+                kind: SlackKind::Question,
+                item: "q1".to_string(),
+                thread: None,
+                generation: "1".to_string(),
+                posted_at: iso_string(T0),
+            })
+            .expect("post");
+        rig.send(said(
+            "7.5",
+            "<@U0BOT> crée un ticket stp",
+            json!({"thread_ts": "100.2"}),
+        ))
+        .await;
+        assert_eq!(target("7.5").0, SlackInboxKind::Answer);
+        rig.send(message("U0OWNER", "8.1", "crée un ticket stp", json!({})))
+            .await;
+        assert_eq!(
+            rig.storage.slack_inbox(DM, "8.1").unwrap().unwrap().kind,
+            SlackInboxKind::Chief
         );
         rig.slack.stop().await;
     });

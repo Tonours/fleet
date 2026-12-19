@@ -897,12 +897,11 @@ static RESULT_LINE: LazyLock<Regex> = LazyLock::new(|| {
         .expect("valid pattern")
 });
 
-/// The key of a ticket discussion's report: its last `fleet-ticket-result: <KEY>` line.
+/// The key of a ticket discussion's report: its last non-empty line when that line is
+/// `fleet-ticket-result: <KEY>`, so a line quoted earlier in the report is not taken.
 pub fn ticket_result_key(report: &str) -> Option<String> {
-    RESULT_LINE
-        .captures_iter(report)
-        .last()
-        .map(|found| found[1].to_string())
+    let last = report.lines().rev().find(|line| !line.trim().is_empty())?;
+    RESULT_LINE.captures(last).map(|found| found[1].to_string())
 }
 
 /// What a `@fleet ticket` discussion gives its Slack thread. `report` reads the
@@ -1253,16 +1252,11 @@ impl Linear {
     }
 
     /// The identifier and URL of `identifier` for a public link: `None` when Linear has
-    /// no such issue, its team maps no fleet project, or no API key is set; `Err` when
-    /// Linear cannot answer now.
+    /// no such issue or its team maps no fleet project; `Err` when Linear cannot answer now
+    /// or no API key can be read.
     pub async fn ticket_link(&self, identifier: &str) -> Result<Option<(String, String)>, String> {
-        let key = match self.key().await {
-            Ok(key) => key,
-            Err(error) => {
-                self.log(&error);
-                return Ok(None);
-            }
-        };
+        // A Keychain read that failed looks like a missing key: both wait for a later sweep.
+        let key = self.key().await?;
         let data = match self.graphql(&key, LINK, json!({ "id": identifier })).await {
             Ok(data) => data,
             Err(error) if error.contains("Entity not found") => return Ok(None),

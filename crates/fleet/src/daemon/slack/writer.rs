@@ -1645,6 +1645,13 @@ impl Slack {
                 Ok(())
             }
             Request::Review { thread } => self.finish_review(thread).await,
+            Request::TicketPost {
+                thread,
+                key,
+                identifier,
+                url,
+            } => self.post_ticket(thread, key, identifier, url).await,
+            Request::Ticket { .. } => unreachable!("review queue only"),
             Request::Digest => self.digest().await,
             Request::Home => self.home().await,
             Request::Watch => self.watch().await,
@@ -1715,6 +1722,8 @@ fn is_background_request(request: &Request) -> bool {
             | Request::TechPr
             | Request::FixedNotice { .. }
             | Request::Review { .. }
+            | Request::Ticket { .. }
+            | Request::TicketPost { .. }
     )
 }
 

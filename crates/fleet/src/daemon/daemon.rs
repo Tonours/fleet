@@ -1075,8 +1075,24 @@ fn ticket_task(projects: &[ProjectSpec], skill: &str, request: &str) -> String {
          2. First search Linear for an open ticket that already covers the request, the tickets the thread names included; if one does, reuse it and create nothing.\n\
          3. Otherwise create one ticket, one behavior, in a Backlog state{teams}. Write its title and description in your own words: copy no secret, token or personal data from the thread.\n\
          4. Implement nothing, change no code, start no thread. Ask the owner with `fleet question` only when an ambiguity blocks, in at most two short sentences with no secret or personal data from the thread.\n\
-         5. Your report is at most two short sentences: the ticket key, title and URL, and whether it was found or created.\n\n{request}"
+         5. Your report is at most two short sentences: the ticket key, title and URL, and whether it was found or created. End it with the line `fleet-ticket-result: <KEY>`, the ticket key alone, when a ticket was found or created.\n\n{request}"
     )
+}
+
+/// Starts a thread for the owner from Slack: its label `project/slug (id)` and its id.
+async fn start_labelled(
+    threads: &Rc<super::threads::Threads>,
+    params: &Value,
+) -> Result<(String, String), String> {
+    let started = threads
+        .start(&Caller::Owner, Some(params))
+        .await
+        .map_err(|error| error.message().to_string())?;
+    let word = |key: &str| params[key].as_str().unwrap_or_default().to_string();
+    Ok((
+        format!("{}/{} ({})", word("project"), word("slug"), started.thread),
+        started.thread,
+    ))
 }
 
 pub async fn start_investigation<Start, Started>(
@@ -2573,19 +2589,7 @@ pub async fn start_daemon(options: DaemonOptions) -> Result<Daemon, StartupError
         let threads = Rc::clone(&threads);
         Rc::new(move |params: Value| {
             let threads = Rc::clone(&threads);
-            Box::pin(async move {
-                let started = threads
-                    .start(&Caller::Owner, Some(&params))
-                    .await
-                    .map_err(|error| error.message().to_string())?;
-                let word = |key: &str| params[key].as_str().unwrap_or_default().to_string();
-                Ok(format!(
-                    "{}/{} ({})",
-                    word("project"),
-                    word("slug"),
-                    started.thread
-                ))
-            })
+            Box::pin(async move { Ok(start_labelled(&threads, &params).await?.0) })
         })
     };
     let on_claude = {
@@ -2765,7 +2769,8 @@ pub async fn start_daemon(options: DaemonOptions) -> Result<Daemon, StartupError
         let prs = prs.clone();
         let linear = Rc::clone(&linear_slot);
         let log = Rc::clone(&log);
-        let start = Rc::clone(&slack_start);
+        let threads = Rc::clone(&threads);
+        let storage = Rc::clone(&storage);
         let projects = fleet.projects.clone();
         let skills = skill_dirs(
             HarnessKind::Claude,
@@ -2785,7 +2790,8 @@ pub async fn start_daemon(options: DaemonOptions) -> Result<Daemon, StartupError
             })
             .unwrap_or_default();
         Rc::new(move |params: Value| {
-            let (prs, start, on_claude) = (prs.clone(), Rc::clone(&start), on_claude.clone());
+            let (prs, threads, on_claude) = (prs.clone(), Rc::clone(&threads), on_claude.clone());
+            let storage = Rc::clone(&storage);
             let (projects, fallbacks, skills) =
                 (projects.clone(), fallbacks.clone(), skills.clone());
             let (linear, log) = (linear.get(), Rc::clone(&log));
@@ -2809,6 +2815,14 @@ pub async fn start_daemon(options: DaemonOptions) -> Result<Daemon, StartupError
                     }
                 }
                 let fallbacks: Vec<Option<&str>> = fallbacks.iter().map(Option::as_deref).collect();
+                // A ticket discussion owes its Slack thread the ticket's link.
+                let origin = (params["mode"] == "ticket")
+                    .then(|| {
+                        let word = |key: &str| params[key].as_str().unwrap_or_default();
+                        (word("channel").to_string(), word("thread").to_string())
+                    })
+                    .filter(|(channel, root)| !channel.is_empty() && !root.is_empty());
+                let noted = Rc::clone(&log);
                 start_investigation(
                     InvestigationAsk {
                         projects: &projects.snapshot(),
@@ -2827,7 +2841,22 @@ pub async fn start_daemon(options: DaemonOptions) -> Result<Daemon, StartupError
                     linear.as_deref(),
                     &*log,
                     &on_claude,
-                    |started| start(started),
+                    |started| async move {
+                        let (label, thread) = start_labelled(&threads, &started).await?;
+                        if let Some((channel, root)) = origin
+                            && let Err(error) = storage.insert_slack_ticket(
+                                &thread,
+                                &channel,
+                                &root,
+                                &iso_string(now_ms()),
+                            )
+                        {
+                            noted(&format!(
+                                "slack: ticket request of thread {thread} not recorded: {error}"
+                            ));
+                        }
+                        Ok(label)
+                    },
                 )
                 .await
             })
@@ -2876,6 +2905,31 @@ pub async fn start_daemon(options: DaemonOptions) -> Result<Daemon, StartupError
                     })
                 },
                 start: slack_start,
+                ticket_result: {
+                    let (threads, storage) = (Rc::clone(&threads), Rc::clone(&storage));
+                    let (linear, log) = (Rc::clone(&linear_slot), Rc::clone(&log));
+                    Rc::new(move |thread: String| {
+                        let (threads, linear, log) =
+                            (Rc::clone(&threads), linear.get(), Rc::clone(&log));
+                        let record = storage.thread(&thread);
+                        Box::pin(async move {
+                            let record = match record {
+                                Ok(record) => record,
+                                Err(error) => {
+                                    log(&format!("slack: cannot read thread {thread}: {error}"));
+                                    return super::slack::TicketResult::Waiting;
+                                }
+                            };
+                            super::linear::ticket_result(
+                                linear.as_deref(),
+                                record.as_ref().map(|record| record.state),
+                                || record.as_ref().map_or(Ok(None), |r| threads.report_text(r)),
+                                &*log,
+                            )
+                            .await
+                        })
+                    })
+                },
                 review: Rc::clone(&review_route),
                 review_approval: {
                     let prs = prs.clone();

@@ -18,7 +18,9 @@ mod router;
 mod shortcut;
 mod socket;
 mod tech_pr;
+mod tickets;
 pub(crate) use tech_pr::WINDOW_MS as TECH_PR_WINDOW_MS;
+pub use tickets::ticket_reply;
 mod topo;
 mod watch;
 mod writer;
@@ -146,6 +148,23 @@ pub type ThreadFn = Rc<dyn Fn(String) -> Pin<Box<dyn Future<Output = Result<(), 
 
 pub type ActivityFn = Rc<dyn Fn(&str) -> Vec<String>>;
 
+/// What a `@fleet ticket` discussion gives its Slack thread.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TicketResult {
+    /// The discussion has not resolved, or Linear cannot answer now.
+    Waiting,
+    /// Nothing to post: the row settles `unavailable`.
+    None,
+    /// Linear's identifier and URL of the reported `key`.
+    Post {
+        key: String,
+        identifier: String,
+        url: String,
+    },
+}
+
+pub type TicketResultFn = Rc<dyn Fn(String) -> Pin<Box<dyn Future<Output = TicketResult>>>>;
+
 pub struct SlackActions {
     pub asks: Rc<Asks>,
     pub act: EventFn,
@@ -155,6 +174,7 @@ pub struct SlackActions {
     pub review_posted: ReviewPostedFn,
     pub review_activity: ReviewActivityFn,
     pub investigate: StartFn,
+    pub ticket_result: TicketResultFn,
     pub pause: ControlFn,
     pub resume: ControlFn,
     pub resolve: ThreadFn,
@@ -241,6 +261,17 @@ pub enum Request {
     Review {
         thread: String,
     },
+    /// Reads a ticket discussion's result, on the review queue (it may call Linear).
+    Ticket {
+        thread: String,
+    },
+    /// Posts a ticket discussion's link in its Slack thread.
+    TicketPost {
+        thread: String,
+        key: String,
+        identifier: String,
+        url: String,
+    },
     Session {
         channel: String,
         thread_ts: String,
@@ -289,6 +320,8 @@ impl Request {
                 event,
             } => Some(format!("fixed:{repo}:{number}:{reviewer}:{event}")),
             Request::Review { thread } => Some(format!("review-result:{thread}")),
+            Request::Ticket { thread } => Some(format!("ticket:{thread}")),
+            Request::TicketPost { thread, .. } => Some(format!("ticket-post:{thread}")),
             Request::Reply { .. }
             | Request::Blocks { .. }
             | Request::React { .. }
@@ -472,7 +505,10 @@ impl Slack {
         {
             return;
         }
-        if matches!(request, Request::Review { .. } | Request::FollowReviews) {
+        if matches!(
+            request,
+            Request::Review { .. } | Request::FollowReviews | Request::Ticket { .. }
+        ) {
             self.reviews.borrow_mut().push_back(request);
             self.review_wake.notify_one();
             return;
@@ -601,6 +637,8 @@ impl Slack {
                 thread: review.thread,
             });
         }
+        // A ticket reply expires without any Slack call, token or not.
+        self.expire_tickets()?;
         if self.status.get() == SlackStatus::Disconnected(SlackReason::NoToken)
             && self.reader.borrow().is_some()
         {
@@ -612,6 +650,11 @@ impl Slack {
         for review in slack {
             self.enqueue(Request::Review {
                 thread: review.thread,
+            });
+        }
+        for ticket in self.storage.pending_slack_tickets()? {
+            self.enqueue(Request::Ticket {
+                thread: ticket.thread,
             });
         }
         if self.config.silent_after.is_some() {

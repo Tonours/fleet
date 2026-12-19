@@ -69,7 +69,8 @@ impl Storage {
         })
     }
 
-    /// Settles a pending row as `done` or `unavailable`; false when it was settled already.
+    /// Settles a pending row as `done` or `unavailable` and drops the send line of its
+    /// reply in the same transaction; false when it was settled already.
     pub fn settle_slack_ticket(
         &self,
         thread: &str,
@@ -77,11 +78,30 @@ impl Storage {
         at: &str,
     ) -> Result<bool, StorageError> {
         self.with("settle slack ticket", |conn| {
-            Ok(execute(
+            transaction(conn, true, || {
+                execute(
+                    conn,
+                    "DELETE FROM slack_sending WHERE kind = 'notice' AND generation = '' AND item IN (SELECT root_ts || '/ticket:' || thread FROM slack_tickets WHERE thread = ? AND state = 'pending')",
+                    params![thread],
+                )?;
+                Ok(execute(
+                    conn,
+                    "UPDATE slack_tickets SET state = ?, settled_at = ? WHERE thread = ? AND state = 'pending'",
+                    params![state, at, thread],
+                )? == 1)
+            })
+        })
+    }
+
+    /// Forgets the first send of a row whose send verifiably did not happen.
+    pub fn clear_slack_ticket_attempt(&self, thread: &str) -> Result<(), StorageError> {
+        self.with("clear slack ticket attempt", |conn| {
+            execute(
                 conn,
-                "UPDATE slack_tickets SET state = ?, settled_at = ? WHERE thread = ? AND state = 'pending'",
-                params![state, at, thread],
-            )? == 1)
+                "UPDATE slack_tickets SET attempted_at = NULL WHERE thread = ? AND state = 'pending'",
+                params![thread],
+            )?;
+            Ok(())
         })
     }
 

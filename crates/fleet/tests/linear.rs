@@ -11,8 +11,10 @@ use fleet::daemon::daemon::{
 };
 use fleet::daemon::event_router::inspection_profile;
 use fleet::daemon::linear::{
-    Linear, LinearDeps, Triage, coordinator_task, create_linear, ticket_views,
+    Linear, LinearDeps, Triage, coordinator_task, create_linear, ticket_result, ticket_result_key,
+    ticket_views,
 };
+use fleet::daemon::slack::TicketResult;
 use fleet::daemon::socket::{CallResult, LocalFuture};
 use fleet::harness::run::{OneShotOutcome, OneShotResult};
 use fleet::harness::skills::{COUNCIL, LINEAR_WORKER};
@@ -736,6 +738,145 @@ fn check_ticket_passes_when_linear_cannot_answer() {
     });
 }
 
+fn issue_link(identifier: &str, url: &str, team: &str) -> Value {
+    json!({ "data": { "issue": { "identifier": identifier, "url": url, "team": { "key": team } } } })
+}
+
+const ENG_URL: &str = "https://linear.app/acme/issue/ENG-1760/login-fails";
+
+// it: gives a ticket's link only when Linear has the issue in a team a fleet project maps
+#[test]
+fn ticket_link_gives_only_an_issue_of_a_mapped_team() {
+    run(async {
+        let fake = fake();
+        let linear = fake.linear(LinearMode::Shadow);
+
+        fake.respond("issue-ENG-1760", &issue_link("ENG-1760", ENG_URL, "ENG"));
+        assert_eq!(
+            linear.ticket_link("ENG-1760").await,
+            Ok(Some(("ENG-1760".to_string(), ENG_URL.to_string())))
+        );
+        fake.respond("issue-ENG-1760", &issue_link("ENG-1760", ENG_URL, "OPS"));
+        assert_eq!(linear.ticket_link("ENG-1760").await, Ok(None));
+        assert!(
+            fake.logged()
+                .contains("linear: ENG-1760 is in team OPS, which maps no fleet project")
+        );
+        fake.respond("issue-ENG-1760", &json!({ "data": { "issue": null } }));
+        assert_eq!(linear.ticket_link("ENG-1760").await, Ok(None));
+        fake.respond(
+            "issue-ENG-1760",
+            &json!({ "errors": [{ "message": "Entity not found: Issue" }] }),
+        );
+        assert_eq!(linear.ticket_link("ENG-1760").await, Ok(None));
+        fake.respond(
+            "issue-ENG-1760",
+            &json!({ "data": { "issue": { "identifier": "ENG-1760", "team": { "key": "ENG" } } } }),
+        );
+        assert!(linear.ticket_link("ENG-1760").await.is_err());
+        fake.fail("issue-ENG-1760", "curl: (22) HTTP 500");
+        assert!(linear.ticket_link("ENG-1760").await.is_err());
+        assert!(!fake.logged().contains(KEY));
+    });
+}
+
+// it: reads the last result line of a report, alone on its line
+#[test]
+fn a_ticket_report_gives_its_last_result_line() {
+    assert_eq!(
+        ticket_result_key(
+            "Found ENG-1.\nfleet-ticket-result: ENG-1\nfleet-ticket-result: ENG-2\r\n"
+        ),
+        Some("ENG-2".to_string())
+    );
+    for report in [
+        "Created ENG-1760.",
+        "see fleet-ticket-result: ENG-1760",
+        "fleet-ticket-result: ENG-1760 and more",
+        "fleet-ticket-result: eng-1760",
+        "fleet-ticket-result: <https://evil.example|ENG-1760>",
+    ] {
+        assert_eq!(ticket_result_key(report), None, "{report}");
+    }
+}
+
+// it: posts a resolved discussion's ticket, waits on a running one or on Linear, drops the rest
+#[test]
+fn a_ticket_result_follows_the_discussion_and_linear() {
+    run(async {
+        let fake = fake();
+        let linear = fake.linear(LinearMode::Shadow);
+        let logged = RefCell::new(Vec::<String>::new());
+        let log = |line: &str| logged.borrow_mut().push(line.to_string());
+        let report = |text: &str| {
+            let text = text.to_string();
+            move || Ok(Some(text))
+        };
+        let done = Some(ThreadState::Resolved);
+        let found = "Found it.\nfleet-ticket-result: ENG-1760";
+        fake.respond("issue-ENG-1760", &issue_link("ENG-1760", ENG_URL, "ENG"));
+
+        assert_eq!(
+            ticket_result(Some(&linear), done, report(found), &log).await,
+            TicketResult::Post {
+                key: "ENG-1760".into(),
+                identifier: "ENG-1760".into(),
+                url: ENG_URL.into(),
+            }
+        );
+        let unread = || -> Result<Option<String>, String> { panic!("read before it resolved") };
+        for state in [
+            ThreadState::Starting,
+            ThreadState::Working,
+            ThreadState::Blocked,
+            ThreadState::Sleeping,
+        ] {
+            assert_eq!(
+                ticket_result(Some(&linear), Some(state), unread, &log).await,
+                TicketResult::Waiting
+            );
+        }
+        for state in [None, Some(ThreadState::Failed)] {
+            assert_eq!(
+                ticket_result(Some(&linear), state, unread, &log).await,
+                TicketResult::None
+            );
+        }
+        assert_eq!(
+            ticket_result(Some(&linear), done, report("No ticket."), &log).await,
+            TicketResult::None
+        );
+        assert_eq!(
+            ticket_result(Some(&linear), done, || Ok(None), &log).await,
+            TicketResult::None
+        );
+        assert_eq!(
+            ticket_result(Some(&linear), done, || Err("unreadable".to_string()), &log).await,
+            TicketResult::None
+        );
+        assert_eq!(
+            ticket_result(None, done, report(found), &log).await,
+            TicketResult::None
+        );
+        fake.fail("issue-ENG-1760", "curl: (22) HTTP 500");
+        assert_eq!(
+            ticket_result(Some(&linear), done, report(found), &log).await,
+            TicketResult::Waiting
+        );
+        let logged = logged.borrow().join("\n");
+        assert!(
+            logged.contains("slack: cannot read a ticket report: unreadable"),
+            "{logged}"
+        );
+        assert!(
+            logged.contains("slack: ticket ENG-1760 not posted, no working [linear] intake"),
+            "{logged}"
+        );
+        assert!(logged.contains("linear: cannot read ENG-1760"), "{logged}");
+        assert!(!logged.contains(KEY));
+    });
+}
+
 fn linear_team(team: &str) -> Option<ProjectLinear> {
     Some(ProjectLinear {
         team: team.to_string(),
@@ -941,7 +1082,7 @@ fn a_slack_ticket_request_runs_the_ticket_skill() {
                  2. First search Linear for an open ticket that already covers the request, the tickets the thread names included; if one does, reuse it and create nothing.\n\
                  3. Otherwise create one ticket, one behavior, in a Backlog state, in one of the teams ENG. Write its title and description in your own words: copy no secret, token or personal data from the thread.\n\
                  4. Implement nothing, change no code, start no thread. Ask the owner with `fleet question` only when an ambiguity blocks, in at most two short sentences with no secret or personal data from the thread.\n\
-                 5. Your report is at most two short sentences: the ticket key, title and URL, and whether it was found or created.\n\n\
+                 5. Your report is at most two short sentences: the ticket key, title and URL, and whether it was found or created. End it with the line `fleet-ticket-result: <KEY>`, the ticket key alone, when a ticket was found or created.\n\n\
                  Why does login fail?"
             )
         );

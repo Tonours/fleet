@@ -250,6 +250,8 @@ mod reviews;
 mod runs_sessions;
 mod slack;
 mod slack_reviews;
+mod slack_tickets;
+pub use slack_tickets::SlackTicket;
 mod threads;
 mod ticks;
 mod wakes;

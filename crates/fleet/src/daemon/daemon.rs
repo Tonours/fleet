@@ -1117,10 +1117,13 @@ where
             let slug = match &chosen.ticket {
                 Some(ticket) => format!("{}-ticket", ticket.to_lowercase()),
                 None => {
-                    let digits: String = ask.thread.chars().filter(char::is_ascii_digit).collect();
-                    format!("ticket-{}", &digits[digits.len().saturating_sub(6)..])
-                        .trim_end_matches('-')
-                        .to_string()
+                    let digits: String = ask
+                        .thread
+                        .chars()
+                        .filter(char::is_ascii_digit)
+                        .take(super::slack::intent::SLUG_MAX - "ticket-".len())
+                        .collect();
+                    format!("ticket-{digits}").trim_end_matches('-').to_string()
                 }
             };
             (slug, ticket_task(ask.projects, skill, ask.task))

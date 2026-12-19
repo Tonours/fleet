@@ -946,7 +946,7 @@ fn a_slack_ticket_request_runs_the_ticket_skill() {
             )
         );
         assert_eq!(started[1]["project"], "web");
-        assert_eq!(started[1]["slug"], "ticket-123456");
+        assert_eq!(started[1]["slug"], "ticket-1734567890123456");
     });
 }
 

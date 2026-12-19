@@ -177,6 +177,8 @@ fn a_ticket_is_asked_in_a_thread() {
         "crée un ticket pour corriger le bug de login",
         "create a ticket to implement dark mode",
         "create a ticket to fix the export",
+        "Can you create a new Linear ticket?",
+        "crée un ticket pour <@UALICE>",
     ] {
         assert_eq!(intent(text, true), Some(Intent::Ticket), "{text}");
         assert_eq!(intent(text, false), None, "{text}");
@@ -214,6 +216,14 @@ fn a_ticket_is_asked_in_a_thread() {
         "fais un linear-ticket-create suivi d'un plan-implement",
         "create a ticket and fix it",
         "list open tickets",
+        "Please do not:\ncreate a ticket for this",
+        "surtout pas :\ncrée un ticket",
+        "Can <@UALICE> create a ticket for this?",
+        "<@UALICE> crée un ticket",
+        ":ticket:",
+        ":ticket: stp",
+        "Create a ticket. I also need you to fix the crash.",
+        "Crée un ticket. J’aimerais aussi que tu corriges le bug.",
         "close the ticket, then log ticket numbers",
     ] {
         assert_eq!(intent(text, true), None, "{text}");
@@ -223,6 +233,7 @@ fn a_ticket_is_asked_in_a_thread() {
         "investigate open tickets",
         "debug open ticket crash",
         "investigue et crée un ticket",
+        "Please investigate open tickets",
     ] {
         assert_eq!(intent(text, true), Some(Intent::Investigate), "{text}");
     }

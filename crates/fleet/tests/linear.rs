@@ -801,12 +801,23 @@ fn a_ticket_report_gives_its_last_result_line() {
         Some("ENG-2".to_string())
     );
     for report in [
+        "Found ENG-1760.\nfleet-ticket-result: ENG-1760\n\n## Remember\n- login loops\n",
+        "Found ENG-1760.\n## Remember\n- login loops\nfleet-ticket-result: ENG-1760",
+    ] {
+        assert_eq!(
+            ticket_result_key(report),
+            Some("ENG-1760".to_string()),
+            "{report}"
+        );
+    }
+    for report in [
         "Created ENG-1760.",
         "see fleet-ticket-result: ENG-1760",
         "fleet-ticket-result: ENG-1760 and more",
         "fleet-ticket-result: eng-1760",
         "fleet-ticket-result: <https://evil.example|ENG-1760>",
         "fleet-ticket-result: ENG-1760\n\nNo ticket after all.",
+        "fleet-ticket-result: ENG-1760\nNo ticket.\n## Remember\n- login loops",
     ] {
         assert_eq!(ticket_result_key(report), None, "{report}");
     }
@@ -1094,7 +1105,7 @@ fn a_slack_ticket_request_runs_the_ticket_skill() {
                  2. First search Linear for an open ticket that already covers the request, the tickets the thread names included; if one does, reuse it and create nothing.\n\
                  3. Otherwise create one ticket, one behavior, in a Backlog state, in one of the teams ENG. Write its title and description in your own words: copy no secret, token or personal data from the thread.\n\
                  4. Implement nothing, change no code, start no thread. Ask the owner with `fleet question` only when an ambiguity blocks, in at most two short sentences with no secret or personal data from the thread.\n\
-                 5. Your report is at most two short sentences: the ticket key, title and URL, and whether it was found or created. End it with the line `fleet-ticket-result: <KEY>`, the ticket key alone, when a ticket was found or created.\n\n\
+                 5. Your report is at most two short sentences: the ticket key, title and URL, and whether it was found or created. When a ticket was found or created, end it, before its `## Remember` section, with the line `fleet-ticket-result: <KEY>`, the ticket key alone.\n\n\
                  Why does login fail?"
             )
         );

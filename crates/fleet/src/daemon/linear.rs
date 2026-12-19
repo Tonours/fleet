@@ -897,11 +897,21 @@ static RESULT_LINE: LazyLock<Regex> = LazyLock::new(|| {
         .expect("valid pattern")
 });
 
-/// The key of a ticket discussion's report: its last non-empty line when that line is
-/// `fleet-ticket-result: <KEY>`, so a line quoted earlier in the report is not taken.
+/// The key of a ticket discussion's report: the line `fleet-ticket-result: <KEY>` when it
+/// is the last non-empty line of the report's body (before its `## Remember` section, as
+/// the discussion preamble asks for that section last) or of the whole report. A line
+/// quoted anywhere else is not taken.
 pub fn ticket_result_key(report: &str) -> Option<String> {
-    let last = report.lines().rev().find(|line| !line.trim().is_empty())?;
-    RESULT_LINE.captures(last).map(|found| found[1].to_string())
+    let last = |lines: &[&str]| -> Option<String> {
+        let line = lines.iter().rev().find(|line| !line.trim().is_empty())?;
+        RESULT_LINE.captures(line).map(|found| found[1].to_string())
+    };
+    let lines: Vec<&str> = report.lines().collect();
+    let body = lines
+        .iter()
+        .position(|line| line.trim() == "## Remember")
+        .map_or(&lines[..], |start| &lines[..start]);
+    last(body).or_else(|| last(&lines))
 }
 
 /// What a `@fleet ticket` discussion gives its Slack thread. `report` reads the

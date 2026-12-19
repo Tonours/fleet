@@ -41,6 +41,8 @@ const REFUSALS: [&str; 4] = ["sans", "without", "never", "jamais"];
 const SUBJECTS: [&str; 13] = [
     "i", "je", "j", "we", "nous", "on", "il", "elle", "ils", "elles", "he", "she", "they",
 ];
+// The subjects that make a fix the owner's own act.
+const FIRST: [&str; 5] = ["i", "je", "j", "we", "nous"];
 const QUESTIONS: [&str; 16] = [
     "qui", "who", "quand", "when", "comment", "how", "what", "quoi", "quel", "quelle", "which",
     "combien", "pourquoi", "why", "où", "where",
@@ -120,6 +122,15 @@ const LEAD: [&str; 30] = [
     "aussi",
     "now",
     "maintenant",
+];
+// A definite article may follow a create verb, but not `ouvre`/`open`:
+// `open the ticket` reads an existing one, `crée le ticket` asks one.
+const DEFINITE: [&str; 4] = ["le", "la", "l", "the"];
+const OPENS: [&str; 5] = ["ouvre", "ouvres", "ouvrez", "ouvrir", "open"];
+// After `the ticket`, these name a part of an existing one: `write the ticket
+// ID`.
+const REFERS: [&str; 9] = [
+    "id", "number", "numéro", "numero", "link", "lien", "url", "key", "ref",
 ];
 const MODALS: [&str; 9] = [
     "can", "could", "would", "will", "peux", "pourrais", "pouvez", "pourriez", "peut",
@@ -273,8 +284,13 @@ fn clauses(text: &str) -> Vec<Vec<String>> {
         let negates = clause.iter().any(|word| {
             NEGATIONS.contains(&word.as_str()) || REFUSALS.contains(&word.as_str()) || word == "pas"
         });
+        // A clause that negates its own fix or ticket spends its negation:
+        // `ne corrige pas le bug : crée un ticket`. One that negates a bare
+        // `do` heads a list: `what you must not do for this ticket:`.
+        let has = |set: &[&str]| clause.iter().any(|word| set.contains(&word.as_str()));
+        let spent = has(&FIX) || (has(&["ticket", "tickets"]) && !has(&["do", "does", "faire"]));
         let carries = match end {
-            Some(':') => negates,
+            Some(':') => negates && !spent,
             Some(_) => negates && only_negates(&clause),
             None => false,
         };
@@ -333,7 +349,14 @@ fn verb_before(clause: &[String], at: usize) -> bool {
 }
 
 fn tickets_in(clause: &[String]) -> bool {
-    let ticket = |at: usize| clause[at] == "ticket" || clause[at] == "tickets";
+    let ticket = |at: usize| {
+        (clause[at] == "ticket" || clause[at] == "tickets")
+            && !(at > 0
+                && DEFINITE.contains(&clause[at - 1].as_str())
+                && clause
+                    .get(at + 1)
+                    .is_some_and(|word| REFERS.contains(&word.as_str())))
+    };
     let created = |at: usize| {
         (at.saturating_sub(4)..at).any(|verb| {
             CREATE.contains(&clause[verb].as_str())
@@ -347,9 +370,11 @@ fn tickets_in(clause: &[String]) -> bool {
                     .iter()
                     .any(|word| ["you", "tu", "vous"].contains(&word.as_str()))
                     || clause[..verb].iter().any(|word| MODALS.contains(&word.as_str())))
-                && clause[verb + 1..at]
-                    .iter()
-                    .all(|word| BETWEEN.contains(&word.as_str()))
+                && clause[verb + 1..at].iter().all(|word| {
+                    BETWEEN.contains(&word.as_str())
+                        || (DEFINITE.contains(&word.as_str())
+                            && !OPENS.contains(&clause[verb].as_str()))
+                })
         })
     };
     let skill = |at: usize| {
@@ -361,12 +386,43 @@ fn tickets_in(clause: &[String]) -> bool {
 }
 
 fn fixes_in(clause: &[String]) -> bool {
+    // `to`, `pour` or `afin de` before the fix, after a created ticket of the
+    // same clause with no `and` between: `a ticket with enough detail to fix
+    // it`, not `use the ticket as a checklist to fix it`.
     let purpose = |at: usize| {
         PURPOSE.iter().any(|lead| {
-            at > lead.len()
-                && clause[at - lead.len()..at] == **lead
-                && ["ticket", "tickets"].contains(&clause[at - lead.len() - 1].as_str())
+            if at <= lead.len() || clause[at - lead.len()..at] != **lead {
+                return false;
+            }
+            let span = &clause[..at - lead.len()];
+            let from = span
+                .iter()
+                .rposition(|word| ["and", "et"].contains(&word.as_str()))
+                .map_or(0, |and| and + 1);
+            tickets_in(&span[from..])
         })
+    };
+    // A fix whose subject is the owner is their own act (`I'll update you and
+    // fix it`), unless they hand it to fleet (`je te demande de`, `I need you
+    // to`, `que tu`; a bare `you`, `tu` or `te` only with no `and` before the
+    // fix) or a `please` asks it.
+    let own = |at: usize| {
+        clause[..at]
+            .iter()
+            .rposition(|word| SUBJECTS.contains(&word.as_str()))
+            .filter(|subject| FIRST.contains(&clause[*subject].as_str()))
+            .is_some_and(|subject| {
+                let handed = |n: usize| {
+                    let (word, next) = (clause[n].as_str(), clause[n + 1].as_str());
+                    (word == "you" && next == "to")
+                        || (["que", "qu"].contains(&word) && ["tu", "vous"].contains(&next))
+                        || (["te", "t", "you", "tu", "vous"].contains(&word)
+                            && !clause[n + 1..at]
+                                .iter()
+                                .any(|word| ["and", "et"].contains(&word.as_str())))
+                };
+                !(subject + 1..at).any(|n| handed(n) || polite(&clause[n]))
+            })
     };
     (0..clause.len()).any(|at| {
         let word = clause[at].as_str();
@@ -384,7 +440,7 @@ fn fixes_in(clause: &[String]) -> bool {
             || clause
                 .get(at + 1)
                 .is_some_and(|word| ["pas", "not", "jamais", "rien"].contains(&word.as_str()));
-        (fix || plan) && !negated && !purpose(at)
+        (fix || plan) && !negated && !purpose(at) && !own(at)
     })
 }
 

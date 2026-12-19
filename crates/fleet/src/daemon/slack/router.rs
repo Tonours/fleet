@@ -365,6 +365,7 @@ impl Slack {
         } else {
             Ok(match intent(&text, thread.is_some()) {
                 Some(Intent::Review) => (SlackInboxKind::Command, Some("review".to_string())),
+                Some(Intent::Ticket) => (SlackInboxKind::Command, Some("ticket".to_string())),
                 Some(Intent::Investigate) => {
                     (SlackInboxKind::Command, Some("investigate".to_string()))
                 }
@@ -662,7 +663,7 @@ impl Slack {
 
     async fn command(&self, row: &SlackInboxRow, thread: &str) {
         let (reply, ok) = match row.target.as_deref() {
-            Some(name @ ("start" | "review" | "investigate")) => {
+            Some(name @ ("start" | "review" | "investigate" | "ticket")) => {
                 match self.start_from(name, row, thread).await {
                     Ok(started) => (format!("Started {started}"), true),
                     Err(error) => (format!("Not started: {error}"), false),
@@ -899,10 +900,12 @@ impl Slack {
                     tickets.extend(ticket_ids(text));
                 }
                 (self.actions.investigate)(json!({
+                    "mode": name,
                     "task": transcript(&row.text, Ok(messages)),
                     "text": row.text,
                     "repos": repos,
                     "tickets": tickets,
+                    "thread": root,
                 }))
                 .await
             }

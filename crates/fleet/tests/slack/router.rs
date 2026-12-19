@@ -8277,8 +8277,8 @@ fn a_found_ticket_is_posted_once_in_the_thread() {
         assert_eq!(posts[0]["channel"], "C9");
         assert_eq!(posts[0]["thread_ts"], "5.0");
         assert_eq!(
-            posts[0]["text"],
-            format!("Ticket Linear : <{ENG_URL}|ENG-1881>")
+            posts[0]["text"], "Ticket Linear : <https://linear.app/acme/issue/ENG-1881|ENG-1881>",
+            "the title slug of Linear's URL stays out of the channel"
         );
         assert_eq!(posts[0]["unfurl_links"], false);
         assert_eq!(posts[0]["unfurl_media"], false);
@@ -8375,6 +8375,62 @@ fn an_uncertain_ticket_reply_is_adopted_not_reposted() {
         sweep_review(&rig).await;
         assert_eq!(ticket_posts(&rig).len(), 1, "the uncertain post is adopted");
         assert_eq!(ticket_state(&rig), "done");
+        rig.slack.stop().await;
+    });
+}
+
+// it: a reply whose rate limit wait a stop cut was not sent, and stays pending to be sent again
+#[test]
+fn a_ticket_reply_cut_by_a_stop_in_a_rate_limit_stays_pending() {
+    run(async {
+        let rig = ticket_rig();
+        ticket_found("ENG-1881", "ENG-1881", ENG_URL);
+        rig.queue(
+            "chat.postMessage",
+            r#"{"ok":false,"error":"ratelimited"}"#,
+            "429 30",
+        );
+        rig.sleep_held.set(true);
+        rig.slack.sweep().await;
+        wait_for(|| ticket_posts(&rig).len() == 1).await;
+        let held = Rc::clone(&rig.sleep_held);
+        tokio::join!(rig.slack.stop(), async move {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            held.set(false);
+        });
+        let row = rig.storage.slack_ticket("th-3").unwrap().unwrap();
+        assert_eq!(row.state, "pending");
+        assert_eq!(row.attempted_at, None);
+    });
+}
+
+// it: a reply the sweep settled while the writer waited does not leave
+#[test]
+fn a_ticket_reply_settled_while_it_waits_is_not_sent() {
+    run(async {
+        let rig = ticket_rig();
+        ticket_found("ENG-1881", "ENG-1881", ENG_URL);
+        rig.queue(
+            "chat.postMessage",
+            r#"{"ok":false,"error":"ratelimited"}"#,
+            "429 1",
+        );
+        rig.sleep_held.set(true);
+        rig.slack.sweep().await;
+        wait_for(|| ticket_posts(&rig).len() == 1).await;
+        rig.storage
+            .settle_slack_ticket("th-3", "unavailable", &iso_string(T0))
+            .unwrap();
+        rig.sleep_held.set(false);
+        rig.settled().await;
+        assert_eq!(ticket_posts(&rig).len(), 1, "no second attempt leaves");
+        assert_eq!(ticket_state(&rig), "unavailable");
+        assert!(
+            rig.storage
+                .slack_sending(SlackKind::Notice, "5.0/ticket:th-3", "")
+                .unwrap()
+                .is_none()
+        );
         rig.slack.stop().await;
     });
 }

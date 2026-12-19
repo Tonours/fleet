@@ -1210,6 +1210,9 @@ impl Slack {
         };
         let floor = self.storage.last_slack_post_ts(channel)?;
         let may_send = || {
+            if let Some(open) = self.ticket_may_leave(item) {
+                return open;
+            }
             let Some((_, pr)) = item.split_once("/fixed:") else {
                 return true;
             };

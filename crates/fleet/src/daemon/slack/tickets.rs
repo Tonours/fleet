@@ -16,18 +16,21 @@ static KEY: LazyLock<Regex> =
 const TICKET_TTL_MS: i64 = 24 * 60 * 60 * 1000;
 
 /// The public reply for `key`: `None` unless Linear's identifier is `key` and its URL is
-/// a plain Linear issue URL of `key`, so nothing else reaches the thread.
+/// a plain Linear issue URL of `key`. The link drops the URL's title slug, so nothing but
+/// the workspace and the key reaches the thread.
 pub fn ticket_reply(key: &str, identifier: &str, url: &str) -> Option<String> {
     if identifier != key || !KEY.is_match(key) {
         return None;
     }
     let link = Regex::new(&format!(
-        r"^https://linear\.app/[A-Za-z0-9_-]+/issue/{}(/[A-Za-z0-9_-]*)?$",
+        r"^https://linear\.app/([A-Za-z0-9_-]+)/issue/{}(/[A-Za-z0-9_-]*)?$",
         regex::escape(key)
     ))
     .expect("valid pattern");
-    link.is_match(url)
-        .then(|| format!("Ticket Linear : <{url}|{key}>"))
+    let workspace = link.captures(url)?.get(1)?.as_str().to_string();
+    Some(format!(
+        "Ticket Linear : <https://linear.app/{workspace}/issue/{key}|{key}>"
+    ))
 }
 
 fn item(root: &str, thread: &str) -> String {
@@ -51,6 +54,21 @@ impl Slack {
             ));
         }
         Ok(())
+    }
+
+    /// For a ticket reply `item`, whether it may still leave: its row is pending and not
+    /// past its day, as the sweep may settle it while the writer waits. `None` for any
+    /// other item.
+    pub(super) fn ticket_may_leave(&self, item: &str) -> Option<bool> {
+        let (_, thread) = item.split_once("/ticket:")?;
+        let open_since = iso_string((self.now)() - TICKET_TTL_MS);
+        Some(
+            self.storage
+                .slack_ticket(thread)
+                .ok()
+                .flatten()
+                .is_some_and(|row| row.state == "pending" && row.created_at >= open_since),
+        )
     }
 
     /// Reads a pending ticket discussion's result; a link to post goes to the writer.
@@ -126,7 +144,9 @@ impl Slack {
         let settle = match &sent {
             Recorded::Sent | Recorded::Adopted => Some("done"),
             Recorded::Failed(error) if ambiguous(error) => None,
-            Recorded::Failed(SlackError::Auth(_)) | Recorded::Pending => None,
+            // A rate limit (a stop cut its wait) or a missing token sent nothing: retry.
+            Recorded::Failed(SlackError::Auth(_) | SlackError::RateLimited { .. })
+            | Recorded::Pending => None,
             Recorded::Failed(_) => Some("unavailable"),
         };
         match settle {

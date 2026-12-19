@@ -51,3 +51,4 @@ Decisions live in this directory. Run `/adr` to record one.
 - [0047](0047-fleet-desktop-centers-on-an-actionable-chief-of-staff-and-three-spaces.md) — Fleet Desktop centers on an actionable Chief of Staff and three spaces [accepted]
 - [0048](0048-a-slack-review-only-comments.md) — A Slack review only comments on the PR [accepted]
 - [0049](0049-a-slack-mention-delegates-a-ticket.md) — A Slack mention delegates a ticket [accepted]
+- [0050](0050-a-ticket-result-is-posted-from-linear.md) — A ticket result is posted from Linear [accepted]

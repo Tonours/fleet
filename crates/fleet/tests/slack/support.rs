@@ -143,6 +143,9 @@ pub(crate) fn slack_actions(
             Box::pin(async { Err("no review activity".to_string()) })
         }),
         investigate: std::rc::Rc::new(|_| Box::pin(async { Err("no investigate".to_string()) })),
+        ticket_result: std::rc::Rc::new(|_| {
+            Box::pin(async { fleet::daemon::slack::TicketResult::Waiting })
+        }),
         pause: std::rc::Rc::new(|| Box::pin(async { Ok("fleet is paused.".to_string()) })),
         resume: std::rc::Rc::new(|| Box::pin(async { Ok("fleet resumed.".to_string()) })),
         resolve: std::rc::Rc::new(|_| Box::pin(async { Ok(()) })),

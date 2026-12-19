@@ -906,6 +906,7 @@ impl Slack {
                     "repos": repos,
                     "tickets": tickets,
                     "thread": root,
+                    "channel": row.channel,
                 }))
                 .await
             }

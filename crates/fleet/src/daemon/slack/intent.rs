@@ -135,6 +135,20 @@ const REFERS: [&str; 9] = [
 const MODALS: [&str; 9] = [
     "can", "could", "would", "will", "peux", "pourrais", "pouvez", "pourriez", "peut",
 ];
+/// The verbs that head an `@fleet fix` command. No `patch`, `implement` or
+/// `solve`: those read as nouns or plans.
+const FIX_HEAD: [&str; 16] = [
+    "fix", "fixe", "fixez", "fixer", "corrige", "corriges", "corrigez", "corriger", "répare",
+    "répares", "réparez", "réparer", "repare", "repares", "reparez", "reparer",
+];
+/// Anywhere in a fix command, these make it no command: `t` is the tail of
+/// `can't`, `won't`.
+const FIX_VETO: [&str; 4] = ["pas", "rien", "t", "nothing"];
+/// Right after a fix verb, these make it a noun: `fix for ENG-12 is ready`.
+const FIX_NOUN: [&str; 15] = [
+    "for", "is", "was", "has", "landed", "merged", "ready", "shipped", "done", "pour", "est", "a",
+    "été", "de", "du",
+];
 // Right after `ticket`, these make a fix word the ticket's purpose, not a
 // request: `crée un ticket pour corriger le login`.
 const PURPOSE: [&[&str]; 4] = [&["pour"], &["to"], &["afin", "de"], &["afin", "d"]];
@@ -175,6 +189,7 @@ pub enum Intent {
     Review,
     Ticket,
     Investigate,
+    Fix,
 }
 
 pub fn polite(word: &str) -> bool {
@@ -474,8 +489,47 @@ fn ticket(text: &str) -> bool {
         && !clauses.iter().any(|clause| fixes_in(clause))
 }
 
-/// The owner's command in `text`. A ticket or an investigation is asked only
-/// where `delegates` allows one: not in the DM.
+/// A fix is asked only as a command head: polite or lead words, then a fix
+/// verb. A false fix moves a Linear ticket and starts code work, a missed one
+/// only reaches the chief, so any negation, a PR link or a question without a
+/// modal (`fix status?`) makes it none.
+fn fix_asked(raw: &str, marked: &str) -> bool {
+    if !pr_links(raw).is_empty() {
+        return false;
+    }
+    let words = words(&LINEAR_KEY.replace_all(marked, " ticket "));
+    let Some(verb) = words
+        .iter()
+        .position(|word| FIX_HEAD.contains(&word.as_str()))
+    else {
+        return false;
+    };
+    if words
+        .get(verb + 1)
+        .is_some_and(|word| FIX_NOUN.contains(&word.as_str()))
+    {
+        return false;
+    }
+    let lead = &words[..verb];
+    let modal = lead.iter().any(|word| MODALS.contains(&word.as_str()));
+    let addressed = lead
+        .iter()
+        .any(|word| ["you", "tu", "vous"].contains(&word.as_str()));
+    let text = marked.trim_end();
+    let question = text.contains('?');
+    lead.iter()
+        .all(|word| polite(word) || LEAD.contains(&word.as_str()))
+        && (!addressed || modal)
+        && (!question || (modal && text.ends_with('?') && text.matches('?').count() == 1))
+        && !words.iter().any(|word| {
+            let word = word.as_str();
+            NEGATIONS.contains(&word) || REFUSALS.contains(&word) || FIX_VETO.contains(&word)
+        })
+}
+
+/// The owner's command in `text`. A fix, a ticket or an investigation is asked
+/// only where `delegates` allows one: not in the DM. A fix head wins over a
+/// review word: `fix ENG-12: checkout review screen crashes`.
 pub fn intent(text: &str, delegates: bool) -> Option<Intent> {
     let unlinked = LINK.replace_all(text, " ");
     let unquoted = QUOTED.replace_all(&unlinked, " ");
@@ -484,6 +538,9 @@ pub fn intent(text: &str, delegates: bool) -> Option<Intent> {
         .into_owned();
     let marked = LINK.replace_all(&marked, " ");
     let marked = QUOTED.replace_all(&marked, " ");
+    if delegates && fix_asked(text, &marked) {
+        return Some(Intent::Fix);
+    }
     let words = words(&unquoted);
     if words.first().is_some_and(|word| word == "fleet:review") {
         return Some(Intent::Review);
@@ -562,6 +619,44 @@ pub fn ticket_ids(text: &str) -> Vec<String> {
         if !found.contains(&id) {
             found.push(id);
         }
+    }
+    found
+}
+
+static LINEAR_KEY: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r"(?i)(?:^|[^A-Za-z0-9_-])([a-z][a-z0-9_]{0,31}-[1-9][0-9]{0,12})(?:$|[^A-Za-z0-9_-])",
+    )
+    .expect("valid pattern")
+});
+static LINEAR_ISSUE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)^https://linear\.app/[a-z0-9_-]+/issue/([a-z][a-z0-9_]{0,31}-[1-9][0-9]{0,12})(?:[/?#].*)?$")
+        .expect("valid pattern")
+});
+
+/// The Linear keys `text` names, upper-cased, first seen first, with the
+/// grammar Desktop accepts (`MY_TEAM-12`). A Linear issue link counts as its
+/// key; any other link and any mention count for nothing.
+pub fn linear_keys(text: &str) -> Vec<String> {
+    let mut found: Vec<String> = Vec::new();
+    let mut push = |key: &str| {
+        let key = key.to_ascii_uppercase();
+        if !found.contains(&key) {
+            found.push(key);
+        }
+    };
+    for href in hrefs(text) {
+        if let Some(key) = LINEAR_ISSUE.captures(href) {
+            push(&key[1]);
+        }
+    }
+    let unmentioned = MENTION.replace_all(text, " ");
+    let bare = LINK.replace_all(&unmentioned, " ");
+    let mut at = 0;
+    while let Some(key) = LINEAR_KEY.captures_at(&bare, at) {
+        let key = key.get(1).expect("key group");
+        push(key.as_str());
+        at = key.end();
     }
     found
 }

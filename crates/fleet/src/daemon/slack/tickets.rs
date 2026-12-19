@@ -33,6 +33,19 @@ pub fn ticket_reply(key: &str, identifier: &str, url: &str) -> Option<String> {
     ))
 }
 
+static REPLY: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r"^Ticket Linear : <https://linear\.app/[A-Za-z0-9_-]+/issue/([A-Z][A-Z0-9]{0,9}-[0-9]{1,9})\|([A-Z][A-Z0-9]{0,9}-[0-9]{1,9})>$",
+    )
+    .expect("valid pattern")
+});
+
+/// The key of a text that is exactly one of Fleet's ticket replies.
+pub fn ticket_reply_key(text: &str) -> Option<String> {
+    let found = REPLY.captures(text)?;
+    (found[1] == found[2]).then(|| found[1].to_string())
+}
+
 fn item(root: &str, thread: &str) -> String {
     notice_item(Some(root), &format!("ticket:{thread}"))
 }

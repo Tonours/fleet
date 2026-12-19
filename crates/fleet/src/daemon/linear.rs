@@ -1,4 +1,5 @@
 pub(super) mod desktop;
+pub(super) mod fix;
 use super::automations::DispatchError;
 use super::call_guard::named_loop;
 use super::daemon::OneShotRequest;
@@ -1348,9 +1349,12 @@ impl Linear {
         project: &ProjectSpec,
         explicit: bool,
     ) -> Result<(), StorageError> {
+        let granted = !OPEN.contains(&ticket.state)
+            && self.grant_reopens(ticket, &issue.team.key, &project.slug)?;
         if OPEN.contains(&ticket.state)
             || (ticket.seen_updated_at == issue.updated_at
-                && !(explicit && ticket.state == TicketState::Skipped))
+                && !(explicit && ticket.state == TicketState::Skipped)
+                && !granted)
             || self
                 .storage()
                 .mission(&ticket.id)?
@@ -1387,6 +1391,9 @@ impl Linear {
                 ..TicketPatch::default()
             },
         )?;
+        if granted {
+            self.storage().mark_fix_reopened(&ticket.id)?;
+        }
         self.log(&format!(
             "linear: {} back in Todo after {}: triaged again",
             issue.identifier, ticket.state
@@ -2286,7 +2293,7 @@ impl Linear {
             "linear: {} asks the owner: question {}",
             ticket.identifier, question.id
         ));
-        Ok(())
+        self.grant_answers(ticket, &question.id)
     }
 
     async fn answered(
@@ -2327,6 +2334,7 @@ impl Linear {
                 };
                 match answer_key.as_deref() {
                     Some("skip") => {
+                        self.storage().drop_fix_grant(&ticket.id)?;
                         self.close(ticket, TicketState::Skipped, "the owner skipped it")
                     }
                     Some("go") => {
@@ -2600,6 +2608,7 @@ impl Linear {
         if !stored {
             return Ok(false);
         }
+        self.storage().drop_fix_grant(&ticket.id)?;
         self.log(&format!(
             "linear: {} {state}{}",
             ticket.identifier,
@@ -2629,7 +2638,12 @@ impl Linear {
             }
             let repo_current = project.repos.contains(&triage.repo);
             match ticket.state {
-                TicketState::Asking => self.answered(&ticket, &triage, repo_current).await?,
+                TicketState::Asking => {
+                    if repo_current && let Some(question) = &ticket.question {
+                        self.grant_answers(&ticket, question)?;
+                    }
+                    self.answered(&ticket, &triage, repo_current).await?
+                }
                 _ if !repo_current => {
                     self.retriage_changed_repo(&ticket, TicketPatch::default())?
                 }

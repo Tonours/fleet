@@ -1,4 +1,4 @@
-96
+97
 index|ahead_jobs_state|ahead_jobs|CREATE INDEX ahead_jobs_state ON ahead_jobs (state, created_at)
 index|ahead_runs_started|ahead_runs|CREATE INDEX ahead_runs_started ON ahead_runs (started_at)
 index|asks_from|asks|CREATE INDEX asks_from ON asks (from_agent, created_at)
@@ -152,6 +152,7 @@ index|sqlite_autoindex_followups_1|followups|
 index|sqlite_autoindex_health_buckets_1|health_buckets|
 index|sqlite_autoindex_interruptions_1|interruptions|
 index|sqlite_autoindex_ladder_1|ladder|
+index|sqlite_autoindex_linear_fix_grants_1|linear_fix_grants|
 index|sqlite_autoindex_memory_1|memory|
 index|sqlite_autoindex_mission_operations_1|mission_operations|
 index|sqlite_autoindex_mission_plans_1|mission_plans|
@@ -468,6 +469,15 @@ table|journal|journal|CREATE TABLE journal (
     )
 table|journal_meta|journal_meta|CREATE TABLE journal_meta (epoch TEXT NOT NULL)
 table|ladder|ladder|CREATE TABLE ladder (thread TEXT PRIMARY KEY REFERENCES threads(id), since TEXT, step INTEGER NOT NULL DEFAULT 0, step_at TEXT, updated_at TEXT NOT NULL)
+table|linear_fix_grants|linear_fix_grants|CREATE TABLE linear_fix_grants (
+        ticket_id TEXT PRIMARY KEY,
+        identifier TEXT NOT NULL,
+        project TEXT NOT NULL,
+        team TEXT NOT NULL,
+        content TEXT NOT NULL,
+        reopened INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL
+    )
 table|memory|memory|CREATE TABLE "memory" (
 		id TEXT PRIMARY KEY,
 		scope TEXT NOT NULL CHECK (scope IN ('agent', 'project', 'shared')),

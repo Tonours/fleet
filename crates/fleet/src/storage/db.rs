@@ -242,6 +242,8 @@ macro_rules! string_enum {
 mod asks;
 pub(crate) mod board_rows;
 mod events;
+mod fix_grants;
+pub use fix_grants::FixGrant;
 mod migrations;
 pub(crate) mod proposals;
 mod questions;

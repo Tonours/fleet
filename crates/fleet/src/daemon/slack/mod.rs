@@ -20,7 +20,7 @@ mod socket;
 mod tech_pr;
 mod tickets;
 pub(crate) use tech_pr::WINDOW_MS as TECH_PR_WINDOW_MS;
-pub use tickets::ticket_reply;
+pub use tickets::{ticket_reply, ticket_reply_key};
 mod topo;
 mod watch;
 mod writer;
@@ -174,6 +174,8 @@ pub struct SlackActions {
     pub review_posted: ReviewPostedFn,
     pub review_activity: ReviewActivityFn,
     pub investigate: StartFn,
+    /// Takes `{"ticket": KEY}` and answers the owner's `@fleet fix` as is.
+    pub fix: StartFn,
     pub ticket_result: TicketResultFn,
     pub pause: ControlFn,
     pub resume: ControlFn,

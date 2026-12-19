@@ -19,8 +19,8 @@ use fleet::daemon::socket::{CallResult, LocalFuture};
 use fleet::harness::run::{OneShotOutcome, OneShotResult};
 use fleet::harness::skills::{COUNCIL, LINEAR_WORKER};
 use fleet::storage::db::{
-    NewThread, QuestionAnswer, QuestionStatus, Resolved, Storage, ThreadFields, ThreadResolution,
-    ThreadState, TicketPatch, TicketRecord, TicketState,
+    FixGrant, NewThread, NewTicket, QuestionAnswer, QuestionStatus, Resolved, Storage,
+    ThreadFields, ThreadResolution, ThreadState, TicketPatch, TicketRecord, TicketState,
 };
 use regex::Regex;
 use serde_json::{Value, json};
@@ -55,6 +55,7 @@ for arg in "$@"; do
   prev="$arg"
 done
 case "$body" in
+  *FixRead*) name=fixread ;;
   *DesktopTeams*) name=teams ;;
   *DesktopObserve*) name=observe ;;
   *DesktopCreate*) printf '%s\n' "$body" >> "$dir/creates"; name=create ;;
@@ -4693,5 +4694,601 @@ fn successful_polls_reuse_the_key_and_failed_authentication_invalidates_it() {
         fs::remove_file(fake.bin.join("assigned.fail")).unwrap();
         linear.poll().await;
         assert!(fake.file("security.args").contains("find-generic-password"));
+    });
+}
+
+fn todo_states() -> Value {
+    json!([
+        { "id": "st-next", "name": "Next", "position": 5.0 },
+        { "id": "st-todo", "name": "Todo", "position": 2.0 },
+    ])
+}
+
+fn fix_read(issue: &Issue, state: (&str, &str), assignee: Option<&str>, states: Value) -> Value {
+    let mut node = full(issue)["data"]["issue"].clone();
+    node["state"] = json!({ "name": state.0, "type": state.1 });
+    node["assignee"] = assignee.map_or(Value::Null, |id| json!({ "id": id }));
+    node["team"] = json!({
+        "id": format!("team-{}", issue.team),
+        "key": issue.team,
+        "states": { "nodes": states },
+    });
+    json!({ "data": { "viewer": { "id": VIEWER }, "issue": node } })
+}
+
+impl Fake {
+    fn fix_takes(&self) -> Vec<Value> {
+        let count: usize = self.file("count").trim().parse().unwrap_or(0);
+        (1..=count)
+            .filter_map(|n| {
+                let args = self.file(&format!("curl.{n}.args"));
+                let lines: Vec<&str> = args.lines().collect();
+                let at = lines.iter().position(|line| *line == "--data-binary")?;
+                let body = lines.get(at + 1)?;
+                body.contains("FixTake").then(|| {
+                    serde_json::from_str::<Value>(body).expect("body")["variables"].clone()
+                })
+            })
+            .collect()
+    }
+
+    fn grant(&self, id: &str) -> Option<FixGrant> {
+        self.storage.fix_grant(id).expect("grant")
+    }
+
+    fn regrant(&self, id: &str, change: impl FnOnce(&mut FixGrant)) {
+        let mut grant = self.grant(id).expect("grant");
+        change(&mut grant);
+        self.storage.grant_fix(&grant).expect("regrant");
+    }
+
+    fn manage(&self, id: &str) {
+        let db = rusqlite::Connection::open(self._dir.path().join("fleet.sqlite")).expect("db");
+        let data = json!({
+            "id": id, "identifier": null, "managed": true, "paused": false, "abandoned": false,
+            "revision": 0, "creation": null, "delivery": "observed", "operation": null,
+            "observed": null, "status": null, "observedTitle": null,
+        });
+        db.execute(
+            "INSERT INTO desktop_missions VALUES (?, NULL, ?, '2026-10-27T08:00:00.000Z')",
+            rusqlite::params![id, data.to_string()],
+        )
+        .expect("mission");
+    }
+
+    fn row(&self, id: &str, state: TicketState) {
+        self.storage
+            .record_ticket(&NewTicket {
+                id: id.to_string(),
+                identifier: "ENG-1".to_string(),
+                team: "ENG".to_string(),
+                team_id: "team-ENG".to_string(),
+                project: "app".to_string(),
+                title: "Fix ENG-1".to_string(),
+                url: "https://linear.app/t/issue/ENG-1".to_string(),
+                state,
+                seen_updated_at: "2026-10-27T08:00:00.000Z".to_string(),
+                note: None,
+                created_at: "2026-10-27T08:00:00.000Z".to_string(),
+            })
+            .expect("row");
+    }
+
+    fn settle(&self, id: &str, state: TicketState) {
+        self.storage
+            .set_ticket(
+                id,
+                &TicketPatch {
+                    state: Some(state),
+                    ..TicketPatch::default()
+                },
+                "2026-10-27T09:30:00.000Z",
+            )
+            .expect("settle");
+    }
+
+    fn question_of(&self, ticket: &TicketRecord) -> fleet::storage::db::QuestionRecord {
+        self.storage
+            .question(ticket.question.as_deref().expect("question"))
+            .expect("read question")
+            .expect("question")
+    }
+}
+
+/// An unassigned backlog ticket: Fleet assigns it and moves it to the lowest Todo, then
+/// the grant answers the intake's own question for the owner, the ticket starts, the grant ends.
+#[test]
+fn a_fix_takes_a_backlog_ticket_and_its_grant_answers_the_intake() {
+    run(async {
+        let fake = fake();
+        let mut one = issue("i-1", "ENG-1");
+        one.assignee = None;
+        one.state = "backlog";
+        fake.linear_sees(&[&one]);
+        fake.respond(
+            "fixread",
+            &fix_read(&one, ("Backlog", "backlog"), None, todo_states()),
+        );
+        let linear = create_linear(fake.deps(LinearMode::Live));
+        assert_eq!(
+            linear.fix("eng-1", None).await,
+            Ok("Fixing ENG-1: Fleet starts it after triage.".to_string())
+        );
+        assert_eq!(
+            fake.fix_takes(),
+            vec![json!({ "id": "i-1", "input": { "assigneeId": VIEWER, "stateId": "st-todo" } })]
+        );
+        let grant = fake.grant("i-1").expect("grant");
+        assert_eq!(
+            (
+                grant.identifier.as_str(),
+                grant.project.as_str(),
+                grant.team.as_str(),
+                grant.reopened
+            ),
+            ("ENG-1", "app", "ENG", false)
+        );
+
+        one.assignee = Some(VIEWER);
+        one.state = "unstarted";
+        fake.linear_sees(&[&one]);
+        linear.poll().await;
+        let asking = fake.ticket("i-1");
+        linear.poll().await;
+        assert_eq!(fake.ticket("i-1").state, TicketState::Started);
+        assert_eq!(fake.starts.borrow().len(), 1);
+        let asked = fake.question_of(&asking);
+        assert_eq!(asked.answered_by.as_deref(), Some("owner"));
+        assert_eq!(
+            asked
+                .answer
+                .as_ref()
+                .and_then(|answer| answer.key.as_deref()),
+            Some("go")
+        );
+        assert_eq!(fake.grant("i-1"), None);
+        assert!(
+            fake.logged()
+                .contains("linear: ENG-1 approved by the owner's fix")
+        );
+    });
+}
+
+/// Fleet sends only what differs: the assignee, the state, both or nothing.
+#[test]
+fn a_fix_updates_only_what_differs() {
+    run(async {
+        let fake = fake();
+        let linear = create_linear(fake.deps(LinearMode::Live));
+        let cases = [
+            (("Todo", "unstarted"), None, json!({ "assigneeId": VIEWER })),
+            (
+                ("Triage", "triage"),
+                Some(VIEWER),
+                json!({ "stateId": "st-todo" }),
+            ),
+            (("Todo", "unstarted"), Some(VIEWER), Value::Null),
+        ];
+        for (n, (state, assignee, input)) in cases.into_iter().enumerate() {
+            let id: &'static str = ["i-1", "i-2", "i-3"][n];
+            let one = issue(id, "ENG-1");
+            fake.respond("fixread", &fix_read(&one, state, assignee, todo_states()));
+            let before = fake.fix_takes().len();
+            assert!(linear.fix("ENG-1", None).await.is_ok(), "{state:?}");
+            let takes = fake.fix_takes();
+            if input.is_null() {
+                assert_eq!(takes.len(), before, "{state:?}");
+            } else {
+                assert_eq!(
+                    takes.last(),
+                    Some(&json!({ "id": id, "input": input })),
+                    "{state:?}"
+                );
+            }
+            assert!(fake.grant(id).is_some(), "{state:?}");
+        }
+    });
+}
+
+/// Every refusal leaves Linear and the grants untouched.
+#[test]
+fn a_fix_refuses_without_writing() {
+    run(async {
+        let todo = ("Todo", "unstarted");
+        type Setup = Box<dyn Fn(&Fake)>;
+        let cases: Vec<(&str, LinearMode, Setup)> = vec![
+            (
+                "Fleet is paused.",
+                LinearMode::Live,
+                Box::new(|fake: &Fake| {
+                    fake.storage.set_paused(true).expect("pause");
+                }),
+            ),
+            (
+                "ENG-1 is canceled in Linear.",
+                LinearMode::Live,
+                Box::new(|fake: &Fake| {
+                    fake.respond(
+                        "fixread",
+                        &fix_read(
+                            &issue("i-1", "ENG-1"),
+                            ("Canceled", "canceled"),
+                            Some(VIEWER),
+                            todo_states(),
+                        ),
+                    );
+                }),
+            ),
+            (
+                "ENG-1 is completed in Linear.",
+                LinearMode::Live,
+                Box::new(|fake: &Fake| {
+                    fake.respond(
+                        "fixread",
+                        &fix_read(
+                            &issue("i-1", "ENG-1"),
+                            ("Done", "completed"),
+                            Some(VIEWER),
+                            todo_states(),
+                        ),
+                    );
+                }),
+            ),
+            (
+                "ENG-1 is already in progress in Linear.",
+                LinearMode::Live,
+                Box::new(|fake: &Fake| {
+                    fake.respond(
+                        "fixread",
+                        &fix_read(
+                            &issue("i-1", "ENG-1"),
+                            ("In Progress", "started"),
+                            Some(VIEWER),
+                            todo_states(),
+                        ),
+                    );
+                }),
+            ),
+            (
+                "ENG-1 has the fleet:skip label.",
+                LinearMode::Live,
+                Box::new(move |fake: &Fake| {
+                    let mut one = issue("i-1", "ENG-1");
+                    one.labels = vec!["fleet:skip"];
+                    fake.respond(
+                        "fixread",
+                        &fix_read(&one, todo, Some(VIEWER), todo_states()),
+                    );
+                }),
+            ),
+            (
+                "ENG-1 belongs to a Desktop mission.",
+                LinearMode::Live,
+                Box::new(move |fake: &Fake| {
+                    fake.manage("i-1");
+                    fake.respond(
+                        "fixread",
+                        &fix_read(&issue("i-1", "ENG-1"), todo, Some(VIEWER), todo_states()),
+                    );
+                }),
+            ),
+            (
+                "OPS-1 is in team OPS, which no Fleet project takes.",
+                LinearMode::Live,
+                Box::new(move |fake: &Fake| {
+                    let mut one = issue("i-1", "OPS-1");
+                    one.team = "OPS";
+                    fake.respond(
+                        "fixread",
+                        &fix_read(&one, todo, Some(VIEWER), todo_states()),
+                    );
+                }),
+            ),
+            (
+                "ENG-1 is not in Linear.",
+                LinearMode::Live,
+                Box::new(|fake: &Fake| {
+                    fake.respond(
+                        "fixread",
+                        &json!({ "data": { "viewer": { "id": VIEWER }, "issue": null } }),
+                    );
+                }),
+            ),
+            (
+                "ENG-1 is not in Linear.",
+                LinearMode::Live,
+                Box::new(|fake: &Fake| {
+                    fake.respond(
+                        "fixread",
+                        &json!({ "errors": [{ "message": "Entity not found: Issue" }] }),
+                    );
+                }),
+            ),
+            (
+                "team ENG has no Todo state.",
+                LinearMode::Live,
+                Box::new(|fake: &Fake| {
+                    fake.respond(
+                        "fixread",
+                        &fix_read(
+                            &issue("i-1", "ENG-1"),
+                            ("Backlog", "backlog"),
+                            None,
+                            json!([]),
+                        ),
+                    );
+                }),
+            ),
+            (
+                "project app does not start Linear tickets.",
+                LinearMode::Shadow,
+                Box::new(move |fake: &Fake| {
+                    fake.respond(
+                        "fixread",
+                        &fix_read(&issue("i-1", "ENG-1"), todo, Some(VIEWER), todo_states()),
+                    );
+                }),
+            ),
+            (
+                "Fleet already works on ENG-1.",
+                LinearMode::Live,
+                Box::new(move |fake: &Fake| {
+                    fake.row("i-1", TicketState::Stopping);
+                    fake.respond(
+                        "fixread",
+                        &fix_read(&issue("i-1", "ENG-1"), todo, Some(VIEWER), todo_states()),
+                    );
+                }),
+            ),
+            (
+                "Fleet already works on ENG-1.",
+                LinearMode::Live,
+                Box::new(move |fake: &Fake| {
+                    fake.row("i-1", TicketState::Queued);
+                    fake.respond(
+                        "fixread",
+                        &fix_read(&issue("i-1", "ENG-1"), todo, Some(VIEWER), todo_states()),
+                    );
+                }),
+            ),
+            (
+                "Linear cannot be read now.",
+                LinearMode::Live,
+                Box::new(|fake: &Fake| {
+                    fake.fail("fixread", "curl: (7) Failed to connect");
+                }),
+            ),
+            (
+                "ENG-1 is assigned to someone else.",
+                LinearMode::Live,
+                Box::new(move |fake: &Fake| {
+                    fake.respond(
+                        "fixread",
+                        &fix_read(&issue("i-1", "ENG-1"), todo, Some("user-2"), todo_states()),
+                    );
+                }),
+            ),
+        ];
+        for (refusal, mode, setup) in cases {
+            let fake = fake();
+            setup(&fake);
+            let linear = create_linear(fake.deps(mode));
+            assert_eq!(linear.fix("ENG-1", None).await, Err(refusal.to_string()));
+            assert!(fake.fix_takes().is_empty(), "{refusal}");
+            assert_eq!(fake.grant("i-1"), None, "{refusal}");
+        }
+    });
+}
+
+/// A ticket already asking the owner: the next poll answers its open question through the grant.
+#[test]
+fn a_fix_grant_answers_an_open_ask() {
+    run(async {
+        let fake = fake();
+        let one = issue("i-1", "ENG-1");
+        fake.linear_sees(&[&one]);
+        let linear = create_linear(fake.deps(LinearMode::Live));
+        linear.poll().await;
+        let asking = fake.ticket("i-1");
+        assert_eq!(asking.state, TicketState::Asking);
+        fake.respond(
+            "fixread",
+            &fix_read(&one, ("Todo", "unstarted"), Some(VIEWER), todo_states()),
+        );
+        assert!(linear.fix("ENG-1", None).await.is_ok());
+        assert!(fake.fix_takes().is_empty());
+        linear.poll().await;
+        assert_eq!(fake.ticket("i-1").state, TicketState::Started);
+        assert_eq!(
+            fake.question_of(&asking).answered_by.as_deref(),
+            Some("owner")
+        );
+        assert_eq!(fake.grant("i-1"), None);
+    });
+}
+
+/// A grant answers nothing when the triaged content, team, project or age differ, or a
+/// Desktop mission holds the ticket: the question stays open for the owner.
+#[test]
+fn a_fix_grant_binds_content_team_project_and_age() {
+    run(async {
+        type Read = fn(&mut Value);
+        type Later = fn(&Fake);
+        let cases: Vec<(&str, Read, Later)> = vec![
+            (
+                "description",
+                |read| read["data"]["issue"]["description"] = json!("Another bug."),
+                |_| {},
+            ),
+            (
+                "priority",
+                |read| read["data"]["issue"]["priorityLabel"] = json!("Low"),
+                |_| {},
+            ),
+            (
+                "comment",
+                |read| {
+                    read["data"]["issue"]["comments"]["nodes"][0]["body"] = json!("Seen on Chrome.")
+                },
+                |_| {},
+            ),
+            (
+                "team",
+                |_| {},
+                |fake| fake.regrant("i-1", |grant| grant.team = "WEB".into()),
+            ),
+            (
+                "project",
+                |_| {},
+                |fake| fake.regrant("i-1", |grant| grant.project = "web".into()),
+            ),
+            (
+                "age",
+                |_| {},
+                |fake| {
+                    fake.regrant("i-1", |grant| {
+                        grant.created_at = "2026-01-01T00:00:00.000Z".into()
+                    })
+                },
+            ),
+            ("mission", |_| {}, |fake| fake.manage("i-1")),
+        ];
+        for (case, change, later) in cases {
+            let fake = fake();
+            let one = issue("i-1", "ENG-1");
+            fake.linear_sees(&[&one]);
+            let linear = create_linear(fake.deps(LinearMode::Live));
+            linear.poll().await;
+            let asking = fake.ticket("i-1");
+            let mut read = fix_read(&one, ("Todo", "unstarted"), Some(VIEWER), todo_states());
+            change(&mut read);
+            fake.respond("fixread", &read);
+            assert!(linear.fix("ENG-1", None).await.is_ok(), "{case}");
+            later(&fake);
+            linear.poll().await;
+            assert_eq!(fake.ticket("i-1").state, TicketState::Asking, "{case}");
+            assert_eq!(
+                fake.question_of(&asking).status,
+                QuestionStatus::Open,
+                "{case}"
+            );
+            assert!(fake.starts.borrow().is_empty(), "{case}");
+        }
+    });
+}
+
+/// The owner's skip wins over a grant: it drops the grant and no later poll reopens the ticket.
+#[test]
+fn a_skip_drops_the_fix_grant() {
+    run(async {
+        let fake = fake();
+        let one = issue("i-1", "ENG-1");
+        fake.linear_sees(&[&one]);
+        let linear = create_linear(fake.deps(LinearMode::Live));
+        linear.poll().await;
+        let asking = fake.ticket("i-1");
+        fake.respond(
+            "fixread",
+            &fix_read(&one, ("Todo", "unstarted"), Some(VIEWER), todo_states()),
+        );
+        assert!(linear.fix("ENG-1", None).await.is_ok());
+        answer(&fake.storage, &asking, Some("skip"), None);
+        linear.poll().await;
+        assert_eq!(fake.ticket("i-1").state, TicketState::Skipped);
+        assert_eq!(fake.grant("i-1"), None);
+        linear.poll().await;
+        assert_eq!(fake.ticket("i-1").state, TicketState::Skipped);
+        assert!(fake.starts.borrow().is_empty());
+    });
+}
+
+/// A grant reopens a settled ticket whose Linear `updatedAt` did not move, once.
+#[test]
+fn a_fix_grant_reopens_a_settled_ticket_once() {
+    run(async {
+        let fake = fake();
+        let one = issue("i-1", "ENG-1");
+        let two = issue("i-2", "ENG-2");
+        fake.linear_sees(&[&one, &two]);
+        let linear = create_linear(fake.deps(LinearMode::Live));
+        linear.poll().await;
+        fake.settle("i-1", TicketState::Failed);
+        fake.settle("i-2", TicketState::Failed);
+        let mut edited = issue("i-1", "ENG-1");
+        edited.description = "Seen by the owner only.".to_string();
+        fake.respond(
+            "fixread",
+            &fix_read(&edited, ("Todo", "unstarted"), Some(VIEWER), todo_states()),
+        );
+        assert!(linear.fix("ENG-1", None).await.is_ok());
+        linear.poll().await;
+        assert_eq!(fake.ticket("i-1").state, TicketState::Asking);
+        assert!(fake.grant("i-1").expect("grant").reopened);
+        assert_eq!(fake.ticket("i-2").state, TicketState::Failed);
+        fake.settle("i-1", TicketState::Failed);
+        linear.poll().await;
+        assert_eq!(fake.ticket("i-1").state, TicketState::Failed);
+        assert!(fake.starts.borrow().is_empty());
+    });
+}
+
+/// A failed update leaves no grant behind: the owner was told nothing started.
+#[test]
+fn a_refused_fix_update_drops_its_grant() {
+    run(async {
+        let fake = fake();
+        let mut one = issue("i-1", "ENG-1");
+        one.assignee = None;
+        fake.respond(
+            "fixread",
+            &fix_read(&one, ("Backlog", "backlog"), None, todo_states()),
+        );
+        fake.respond(
+            "update",
+            &json!({ "data": { "issueUpdate": { "success": false } } }),
+        );
+        let linear = create_linear(fake.deps(LinearMode::Live));
+        assert_eq!(
+            linear.fix("ENG-1", None).await,
+            Err("Linear refused to update ENG-1.".to_string())
+        );
+        assert_eq!(fake.fix_takes().len(), 1);
+        assert_eq!(fake.grant("i-1"), None);
+    });
+}
+
+/// An edit or a comment newer than the owner's message refuses: the owner did not see it.
+#[test]
+fn a_fix_refuses_a_ticket_changed_after_the_message() {
+    run(async {
+        let one = issue("i-1", "ENG-1");
+        let read = fix_read(&one, ("Todo", "unstarted"), Some(VIEWER), todo_states());
+        let mut commented = read.clone();
+        commented["data"]["issue"]["comments"]["nodes"][0]["createdAt"] =
+            json!("2026-10-27T08:30:00.000Z");
+        let cases = [
+            (&read, "1793088000.000000", true),
+            (&read, "1793087999.999", false),
+            (&commented, "1793088000.5", false),
+        ];
+        for (reply, since, granted) in cases {
+            let fake = fake();
+            fake.respond("fixread", reply);
+            let linear = create_linear(fake.deps(LinearMode::Live));
+            let fixed = linear.fix("ENG-1", Some(since)).await;
+            if granted {
+                assert!(fixed.is_ok(), "{since}");
+            } else {
+                assert_eq!(
+                    fixed,
+                    Err(
+                        "ENG-1 changed after your message: read it, then send the fix again."
+                            .to_string()
+                    ),
+                    "{since}"
+                );
+            }
+            assert_eq!(fake.grant("i-1").is_some(), granted, "{since}");
+        }
     });
 }

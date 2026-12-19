@@ -2870,6 +2870,19 @@ pub async fn start_daemon(options: DaemonOptions) -> Result<Daemon, StartupError
             })
         })
     };
+    let slack_fix: super::slack::StartFn = {
+        let linear = Rc::clone(&linear_slot);
+        Rc::new(move |params: Value| {
+            let linear = linear.get();
+            Box::pin(async move {
+                let ticket = params["ticket"].as_str().unwrap_or_default().to_string();
+                linear
+                    .ok_or_else(|| "Linear is not set up.".to_string())?
+                    .fix(&ticket, params["since"].as_str())
+                    .await
+            })
+        })
+    };
     let slack_control = |run: &Rc<dyn Fn() -> CallResult<Value>>, said: &'static str| {
         let run = Rc::clone(run);
         let on_fatal = Rc::clone(&on_fatal);
@@ -2969,6 +2982,7 @@ pub async fn start_daemon(options: DaemonOptions) -> Result<Daemon, StartupError
                     })
                 },
                 investigate: slack_investigate,
+                fix: slack_fix,
                 pause: slack_control(&pause_fn, "fleet is paused."),
                 resume: slack_control(&resume_fn, "fleet resumed."),
                 resolve: {

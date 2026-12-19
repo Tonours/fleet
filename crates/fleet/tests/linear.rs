@@ -753,6 +753,20 @@ async fn investigate(
     starts: &RefCell<Vec<Value>>,
     log: &dyn Fn(&str),
 ) -> Result<String, String> {
+    delegate(linear, "investigate", None, tickets, text, starts, log).await
+}
+
+const SKILL: &str = "/c/skills/linear-ticket-create/SKILL.md";
+
+async fn delegate(
+    linear: Option<&Linear>,
+    mode: &str,
+    skill: Option<&str>,
+    tickets: &[&str],
+    text: &str,
+    starts: &RefCell<Vec<Value>>,
+    log: &dyn Fn(&str),
+) -> Result<String, String> {
     let projects = [
         spec("web", "/w", Vec::new(), None),
         spec("eng", "/p", Vec::new(), linear_team("ENG")),
@@ -766,6 +780,12 @@ async fn investigate(
             tickets: &tickets,
             text,
             task: "Why does login fail?",
+            mode,
+            thread: "1734567890.123456",
+            skill: &|name| {
+                assert_eq!(name, "linear-ticket-create");
+                skill.map(str::to_string)
+            },
         },
         linear,
         log,
@@ -816,10 +836,9 @@ fn a_slack_investigation_starts_only_when_its_ticket_check_passes() {
         assert_eq!(started[0]["slug"], "eng-1760-investigate");
         assert_eq!(started[0]["discussion"], true);
         assert_eq!(started[0]["harness"], "claude");
-        assert!(
-            started[0]["task"]
-                .as_str()
-                .is_some_and(|task| task.ends_with("Why does login fail?"))
+        assert_eq!(
+            started[0]["task"],
+            "Investigate this for the owner, who asked from Slack: find the cause, and write it with the fix you recommend in your report.\n\nWhy does login fail?"
         );
         assert!(said.borrow().is_empty());
 
@@ -868,6 +887,66 @@ fn a_slack_investigation_starts_only_when_its_ticket_check_passes() {
                     .to_string()
             ]
         );
+    });
+}
+
+// it: a Slack ticket request finds or creates one Backlog ticket with the skill, after the same ticket check
+#[test]
+fn a_slack_ticket_request_runs_the_ticket_skill() {
+    run(async {
+        let fake = fake();
+        let linear = fake.linear(LinearMode::Shadow);
+        let starts = RefCell::new(Vec::<Value>::new());
+        let log = |_: &str| {};
+        let ask = |mode, skill, tickets, text| {
+            delegate(Some(&linear), mode, skill, tickets, text, &starts, &log)
+        };
+
+        assert_eq!(
+            ask("ticket", None, &[], "crée un ticket").await,
+            Err("the Claude home has no skill linear-ticket-create".to_string())
+        );
+        fake.respond(
+            "issue-ENG-1760",
+            &issue_in(&json!({ "name": "Canceled", "type": "canceled" })),
+        );
+        assert_eq!(
+            ask("ticket", Some(SKILL), &["ENG-1760"], ASKED).await,
+            Err("ticket ENG-1760 is canceled (Canceled)".to_string())
+        );
+        assert!(starts.borrow().is_empty());
+
+        fake.respond(
+            "issue-ENG-1760",
+            &issue_in(&json!({ "name": "Todo", "type": "unstarted" })),
+        );
+        assert_eq!(
+            ask("ticket", Some(SKILL), &["ENG-1760"], ASKED).await,
+            Ok("started".to_string())
+        );
+        assert_eq!(
+            ask("ticket", Some(SKILL), &[], "crée un ticket stp").await,
+            Ok("started".to_string())
+        );
+        let started = starts.borrow().clone();
+        assert_eq!(started[0]["project"], "eng");
+        assert_eq!(started[0]["slug"], "eng-1760-ticket");
+        assert_eq!(started[0]["discussion"], true);
+        assert_eq!(started[0]["harness"], "claude");
+        assert_eq!(
+            started[0]["task"],
+            format!(
+                "Find or create the Linear ticket for this, for the owner, who asked from Slack with `@fleet ticket`.\n\
+                 1. Run `/linear-ticket-create` on the request below. If the Skill tool refuses it, read `{SKILL}` and follow it: the owner asked for it.\n\
+                 2. First search Linear for an open ticket that already covers the request, the tickets the thread names included; if one does, reuse it and create nothing.\n\
+                 3. Otherwise create one ticket, one behavior, in a Backlog state, in one of the teams ENG.\n\
+                 4. Implement nothing, change no code, start no thread. Ask the owner with `fleet question` only when an ambiguity blocks, in at most two short sentences with no secret or personal data from the thread.\n\
+                 5. Your report gives the ticket key, title and URL, and whether it was found or created.\n\n\
+                 Why does login fail?"
+            )
+        );
+        assert_eq!(started[1]["project"], "web");
+        assert_eq!(started[1]["slug"], "ticket-123456");
     });
 }
 

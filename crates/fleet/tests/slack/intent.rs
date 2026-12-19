@@ -172,6 +172,11 @@ fn a_ticket_is_asked_in_a_thread() {
         "analyse ce thread puis crée un ticket",
         "crée un ticket, je le corrigerai après",
         "open a new ticket please",
+        "tu peux me créer un ticket stp",
+        "can you file a ticket",
+        "crée un ticket pour corriger le bug de login",
+        "create a ticket to implement dark mode",
+        "create a ticket to fix the export",
     ] {
         assert_eq!(intent(text, true), Some(Intent::Ticket), "{text}");
         assert_eq!(intent(text, false), None, "{text}");
@@ -208,13 +213,19 @@ fn a_ticket_is_asked_in_a_thread() {
         "crée un ticket puis corrige-le",
         "fais un linear-ticket-create suivi d'un plan-implement",
         "create a ticket and fix it",
+        "list open tickets",
+        "close the ticket, then log ticket numbers",
     ] {
         assert_eq!(intent(text, true), None, "{text}");
     }
-    assert_eq!(
-        intent("crée un ticket et investigue, puis fixe-le", true),
-        Some(Intent::Investigate)
-    );
+    for text in [
+        "crée un ticket et investigue, puis fixe-le",
+        "investigate open tickets",
+        "debug open ticket crash",
+        "investigue et crée un ticket",
+    ] {
+        assert_eq!(intent(text, true), Some(Intent::Investigate), "{text}");
+    }
 }
 
 // it: reads PR links from hrefs and bare urls only, on github.com, with a positive number

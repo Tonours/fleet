@@ -397,6 +397,11 @@ fn acting(
         Box::pin(async { Ok("p1/eng-1881-investigate (th-3)".to_string()) })
     });
     STARTS.with(|starts| starts.borrow_mut().clear());
+    actions.ticket_result = Rc::new(|_| {
+        let result = TICKET_RESULT.with(|result| result.borrow().clone());
+        Box::pin(async move { result })
+    });
+    TICKET_RESULT.with(|result| *result.borrow_mut() = fleet::daemon::slack::TicketResult::Waiting);
     JOIN_REVIEWS.with(|join| join.set(false));
     REFUSE_REVIEW.with(|refuse| refuse.set(None));
     actions
@@ -416,6 +421,7 @@ thread_local! {
     static PR_ACTIVITY: RefCell<Result<fleet::daemon::prs::ReviewActivity, String>> = const { RefCell::new(Err(String::new())) };
     static REVIEW_HEAD: RefCell<String> = const { RefCell::new(String::new()) };
     static REVIEW_OWN: Cell<bool> = const { Cell::new(false) };
+    static TICKET_RESULT: RefCell<fleet::daemon::slack::TicketResult> = const { RefCell::new(fleet::daemon::slack::TicketResult::Waiting) };
 }
 
 /// The head every faked review starts on until a test pushes another one.
@@ -8196,6 +8202,215 @@ fn a_ticket_mention_carries_the_thread() {
             rig.private_in("C9")
                 .iter()
                 .any(|(thread, text)| thread == "5.0" && text.starts_with("Started "))
+        );
+        rig.slack.stop().await;
+    });
+}
+
+/// A rig whose `@fleet ticket` discussion `th-3`, asked under the root 5.0 of C9, waits
+/// for its reply.
+fn ticket_rig() -> Rig {
+    let rig = rig();
+    rig.storage
+        .insert_slack_ticket("th-3", "C9", "5.0", &iso_string(T0))
+        .unwrap();
+    rig
+}
+
+fn ticket_found(key: &str, identifier: &str, url: &str) {
+    TICKET_RESULT.with(|result| {
+        *result.borrow_mut() = fleet::daemon::slack::TicketResult::Post {
+            key: key.into(),
+            identifier: identifier.into(),
+            url: url.into(),
+        }
+    });
+}
+
+fn ticket_posts(rig: &Rig) -> Vec<Value> {
+    rig.sent("chat.postMessage")
+        .into_iter()
+        .filter(|body| body["metadata"]["event_payload"]["item"] == "5.0/ticket:th-3")
+        .collect()
+}
+
+fn ticket_state(rig: &Rig) -> String {
+    rig.storage.slack_ticket("th-3").unwrap().unwrap().state
+}
+
+const ENG_URL: &str = "https://linear.app/acme/issue/ENG-1881/export-fails";
+
+// it: a ticket mention gives its channel, so the reply can find the thread
+#[test]
+fn a_ticket_mention_carries_its_channel() {
+    run(async {
+        let rig = rig();
+        fs::write(
+            rig.fake.path("replies.1"),
+            page(
+                json!([{"user": "U0OWNER", "ts": "5.0", "text": "the export fails"}]),
+                "",
+            ),
+        )
+        .unwrap();
+        ask_in_thread(&rig, "5.1", "crée un ticket stp").await;
+        assert_eq!(starts()[0].1["channel"], "C9");
+        rig.slack.stop().await;
+    });
+}
+
+// it: a resolved ticket discussion posts only Linear's link, once, in the mention's thread
+#[test]
+fn a_found_ticket_is_posted_once_in_the_thread() {
+    run(async {
+        let rig = ticket_rig();
+        sweep_review(&rig).await;
+        assert!(
+            ticket_posts(&rig).is_empty(),
+            "nothing while the discussion runs"
+        );
+        assert_eq!(ticket_state(&rig), "pending");
+        ticket_found("ENG-1881", "ENG-1881", ENG_URL);
+        sweep_review(&rig).await;
+        let posts = ticket_posts(&rig);
+        assert_eq!(posts.len(), 1);
+        assert_eq!(posts[0]["channel"], "C9");
+        assert_eq!(posts[0]["thread_ts"], "5.0");
+        assert_eq!(
+            posts[0]["text"],
+            format!("Ticket Linear : <{ENG_URL}|ENG-1881>")
+        );
+        assert_eq!(posts[0]["unfurl_links"], false);
+        assert_eq!(posts[0]["unfurl_media"], false);
+        assert_eq!(ticket_state(&rig), "done");
+        sweep_review(&rig).await;
+        assert_eq!(ticket_posts(&rig).len(), 1);
+        rig.slack.stop().await;
+    });
+}
+
+// it: a discussion with no ticket, or a link Linear does not vouch for, posts nothing
+#[test]
+fn a_ticket_without_a_trusted_link_posts_nothing() {
+    run(async {
+        for found in [
+            None,
+            Some(("ENG-1881", "ENG-1882", ENG_URL)),
+            Some((
+                "ENG-1881",
+                "ENG-1881",
+                "https://evil.example/issue/ENG-1881",
+            )),
+            Some((
+                "ENG-1881",
+                "ENG-1881",
+                "https://linear.app/acme/issue/ENG-1881/x?<!channel>",
+            )),
+            Some((
+                "ENG-1881",
+                "ENG-1881",
+                "https://linear.app/acme/issue/ENG-18810",
+            )),
+        ] {
+            let rig = ticket_rig();
+            match found {
+                None => TICKET_RESULT
+                    .with(|result| *result.borrow_mut() = fleet::daemon::slack::TicketResult::None),
+                Some((key, identifier, url)) => ticket_found(key, identifier, url),
+            }
+            sweep_review(&rig).await;
+            assert!(ticket_posts(&rig).is_empty(), "{found:?}");
+            assert_eq!(ticket_state(&rig), "unavailable", "{found:?}");
+            rig.slack.stop().await;
+        }
+    });
+}
+
+// it: a reply whose send began before a restart and left no send line is not sent again
+#[test]
+fn a_ticket_reply_begun_before_a_restart_is_not_sent_again() {
+    run(async {
+        let rig = ticket_rig();
+        rig.storage
+            .attempt_slack_ticket("th-3", &iso_string(T0))
+            .unwrap();
+        rig.slack.stop().await;
+        rig.storage.close().unwrap();
+        let replay = rig_on(rig._db, |_| crate::support::idle_chief());
+        replay.slack.start();
+        ticket_found("ENG-1881", "ENG-1881", ENG_URL);
+        sweep_review(&replay).await;
+        assert!(ticket_posts(&replay).is_empty());
+        assert_eq!(
+            replay.storage.slack_ticket("th-3").unwrap().unwrap().state,
+            "done"
+        );
+        replay.slack.stop().await;
+    });
+}
+
+// it: a send with an unknown outcome stays pending and is adopted from Slack, not reposted
+#[test]
+fn an_uncertain_ticket_reply_is_adopted_not_reposted() {
+    run(async {
+        let rig = ticket_rig();
+        ticket_found("ENG-1881", "ENG-1881", ENG_URL);
+        rig.queue(
+            "chat.postMessage",
+            r#"{"ok":false,"error":"internal_error"}"#,
+            "500 ",
+        );
+        sweep_review(&rig).await;
+        assert_eq!(ticket_posts(&rig).len(), 1);
+        assert_eq!(ticket_state(&rig), "pending");
+        assert!(
+            rig.storage
+                .slack_sending(SlackKind::Notice, "5.0/ticket:th-3", "")
+                .unwrap()
+                .is_some()
+        );
+        wait_check();
+        rig.queue("auth.test", r#"{"ok":true,"bot_id":"B0FLEET"}"#, "200 ");
+        rig.queue("conversations.replies", &json!({"ok":true,"messages":[{"ts":"6.1","thread_ts":"5.0","bot_id":"B0FLEET","metadata":{"event_type":"fleet_item","event_payload":{"kind":"notice","item":"5.0/ticket:th-3","generation":""}}}],"response_metadata":{"next_cursor":""}}).to_string(), "200 ");
+        sweep_review(&rig).await;
+        assert_eq!(ticket_posts(&rig).len(), 1, "the uncertain post is adopted");
+        assert_eq!(ticket_state(&rig), "done");
+        rig.slack.stop().await;
+    });
+}
+
+// it: a ticket reply pending for a day is dropped with its send line, token or not
+#[test]
+fn a_ticket_reply_expires_after_a_day_without_a_token() {
+    run(async {
+        let rig = ticket_rig();
+        rig.storage
+            .begin_slack_sending(
+                SlackKind::Notice,
+                "5.0/ticket:th-3",
+                "",
+                "C9",
+                &iso_string(T0),
+            )
+            .unwrap();
+        fs::remove_file(rig.fake.path("key")).unwrap();
+        ticket_found("ENG-1881", "ENG-1881", ENG_URL);
+        ROUTER_NOW.with(|clock| clock.set(T0 + 24 * 60 * 60 * 1000 - 1));
+        sweep_review(&rig).await;
+        assert_eq!(ticket_state(&rig), "pending");
+        ROUTER_NOW.with(|clock| clock.set(T0 + 24 * 60 * 60 * 1000 + 1));
+        sweep_review(&rig).await;
+        assert_eq!(ticket_state(&rig), "unavailable");
+        assert!(
+            rig.storage
+                .slack_sending(SlackKind::Notice, "5.0/ticket:th-3", "")
+                .unwrap()
+                .is_none()
+        );
+        assert!(rig.sent("chat.postMessage").is_empty());
+        assert!(
+            rig.log()
+                .contains("slack: 1 ticket reply(ies) dropped after a day")
         );
         rig.slack.stop().await;
     });

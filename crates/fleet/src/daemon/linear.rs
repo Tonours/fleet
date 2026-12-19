@@ -4,6 +4,7 @@ use super::call_guard::named_loop;
 use super::daemon::OneShotRequest;
 use super::event_router::{EmptyDir, inspection_profile};
 use super::reviews::Ended;
+use super::slack::TicketResult;
 use super::socket::CallError;
 use super::tasks::{Done, spawn_eager};
 use super::threads::{github_origin_recorded, ticket_of, valid_branch};
@@ -87,6 +88,7 @@ static ROUND: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^r[0-9]+$").expect
 const ASSIGNED: &str = "query($after: String, $teams: [String!]) { viewer { id assignedIssues(first: 50, after: $after, filter: { state: { type: { eq: \"unstarted\" } }, team: { key: { in: $teams } } }) { nodes { id identifier title url updatedAt state { name } team { id key } labels { nodes { name } } } pageInfo { hasNextPage endCursor } } } }";
 const LIGHT: &str = "query($ids: [ID!]) { issues(first: 50, filter: { id: { in: $ids } }) { nodes { id identifier title updatedAt state { type name } assignee { id } team { id key } labels { nodes { name } } } } }";
 const ISSUE: &str = "query($id: String!) { issue(id: $id) { id identifier title description url updatedAt priorityLabel state { name type } labels { nodes { name } } parent { identifier title } children(first: 50) { nodes { identifier title state { name } } pageInfo { hasNextPage } } comments(first: 50) { nodes { body createdAt user { name } } pageInfo { hasNextPage } } } }";
+const LINK: &str = "query($id: String!) { issue(id: $id) { identifier url team { key } } }";
 const STATES: &str = "query($id: String!) { team(id: $id) { states(filter: { type: { eq: \"started\" } }) { nodes { id name position } } } }";
 const UPDATE: &str = "mutation($id: String!, $state: String!) { issueUpdate(id: $id, input: { stateId: $state }) { success } }";
 
@@ -890,6 +892,63 @@ pub async fn check_investigated(
     }
 }
 
+static RESULT_LINE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?m)^fleet-ticket-result: ([A-Z][A-Z0-9]{0,9}-[0-9]{1,9})[ \t]*\r?$")
+        .expect("valid pattern")
+});
+
+/// The key of a ticket discussion's report: its last `fleet-ticket-result: <KEY>` line.
+pub fn ticket_result_key(report: &str) -> Option<String> {
+    RESULT_LINE
+        .captures_iter(report)
+        .last()
+        .map(|found| found[1].to_string())
+}
+
+/// What a `@fleet ticket` discussion gives its Slack thread. `report` reads the
+/// discussion's report, called only once the discussion resolved.
+pub async fn ticket_result(
+    linear: Option<&Linear>,
+    state: Option<ThreadState>,
+    report: impl FnOnce() -> Result<Option<String>, String>,
+    log: &dyn Fn(&str),
+) -> TicketResult {
+    match state {
+        None | Some(ThreadState::Failed) => return TicketResult::None,
+        Some(ThreadState::Resolved) => {}
+        Some(_) => return TicketResult::Waiting,
+    }
+    let key = match report() {
+        Ok(Some(text)) => ticket_result_key(&text),
+        Ok(None) => None,
+        Err(error) => {
+            log(&format!("slack: cannot read a ticket report: {error}"));
+            None
+        }
+    };
+    let Some(key) = key else {
+        return TicketResult::None;
+    };
+    let Some(linear) = linear else {
+        log(&format!(
+            "slack: ticket {key} not posted, no working [linear] intake"
+        ));
+        return TicketResult::None;
+    };
+    match linear.ticket_link(&key).await {
+        Ok(Some((identifier, url))) => TicketResult::Post {
+            key,
+            identifier,
+            url,
+        },
+        Ok(None) => TicketResult::None,
+        Err(error) => {
+            log(&format!("linear: cannot read {key}: {error}"));
+            TicketResult::Waiting
+        }
+    }
+}
+
 #[derive(Default)]
 struct Origins {
     reads: HashMap<String, std::sync::Arc<tokio::sync::Mutex<()>>>,
@@ -1191,6 +1250,44 @@ impl Linear {
         let state: StateName = serde_json::from_value(issue["state"].clone())
             .map_err(|error| format!("invalid issue: {error}"))?;
         Ok(Some((state.kind.unwrap_or_default(), state.name)))
+    }
+
+    /// The identifier and URL of `identifier` for a public link: `None` when Linear has
+    /// no such issue, its team maps no fleet project, or no API key is set; `Err` when
+    /// Linear cannot answer now.
+    pub async fn ticket_link(&self, identifier: &str) -> Result<Option<(String, String)>, String> {
+        let key = match self.key().await {
+            Ok(key) => key,
+            Err(error) => {
+                self.log(&error);
+                return Ok(None);
+            }
+        };
+        let data = match self.graphql(&key, LINK, json!({ "id": identifier })).await {
+            Ok(data) => data,
+            Err(error) if error.contains("Entity not found") => return Ok(None),
+            Err(error) => return Err(error),
+        };
+        let issue = match data.get("issue") {
+            None => return Err("reply without issue".to_string()),
+            Some(Value::Null) => return Ok(None),
+            Some(issue) => issue,
+        };
+        let text = |value: &Value| value.as_str().map(str::to_string);
+        let (Some(found), Some(url), Some(team)) = (
+            text(&issue["identifier"]),
+            text(&issue["url"]),
+            text(&issue["team"]["key"]),
+        ) else {
+            return Err("invalid issue".to_string());
+        };
+        if self.project_of_team(&team).is_none() {
+            self.log(&format!(
+                "linear: {identifier} is in team {team}, which maps no fleet project"
+            ));
+            return Ok(None);
+        }
+        Ok(Some((found, url)))
     }
 
     async fn issue(&self, key: &str, id: &str) -> Result<Issue, String> {

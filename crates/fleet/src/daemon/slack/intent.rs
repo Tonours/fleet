@@ -51,10 +51,13 @@ const CREATE: [&str; 28] = [
     "ouvrez", "ouvrir", "fais", "faire", "écris", "ecris", "écrire", "ecrire", "rédige", "redige",
     "rédiger", "rediger", "create", "open", "file", "make", "write", "raise",
 ];
-const BETWEEN: [&str; 10] = [
-    "moi", "me", "nouveau", "new", "linear", "autre", "another", "juste", "just", "petit",
+// What may stand between a create verb and `ticket`: an indefinite article
+// and a few modifiers. `open the ticket` reads an existing one.
+const BETWEEN: [&str; 19] = [
+    "a", "an", "un", "une", "des", "moi", "me", "nouveau", "new", "linear", "autre", "another",
+    "juste", "just", "petit", "also", "aussi", "quick", "rapide",
 ];
-const FIX: [&str; 23] = [
+const FIX: [&str; 28] = [
     "fix",
     "fixe",
     "fixer",
@@ -78,24 +81,56 @@ const FIX: [&str; 23] = [
     "solve",
     "repair",
     "patch",
+    "implement",
+    "implémente",
+    "implemente",
+    "implémenter",
+    "implementer",
 ];
 // What may come before a create verb in its clause: a create verb after any
 // other word is a noun or an adjective (`investigate open tickets`).
-const LEAD: [&str; 26] = [
-    "tu", "peux", "pourrais", "pouvez", "pourriez", "vous", "me", "m", "moi", "merci", "de", "d",
-    "you", "can", "could", "would", "will", "just", "juste", "go", "ahead", "ok", "okay", "hey",
-    "salut", "alors",
+const LEAD: [&str; 30] = [
+    "tu",
+    "peux",
+    "pourrais",
+    "pouvez",
+    "pourriez",
+    "vous",
+    "me",
+    "m",
+    "moi",
+    "merci",
+    "de",
+    "d",
+    "you",
+    "can",
+    "could",
+    "would",
+    "will",
+    "just",
+    "juste",
+    "go",
+    "ahead",
+    "ok",
+    "okay",
+    "hey",
+    "salut",
+    "alors",
+    "also",
+    "aussi",
+    "now",
+    "maintenant",
 ];
-// After `ticket`, these make a fix word the ticket's purpose, not a request:
-// `crée un ticket pour corriger le login`.
-const PURPOSE: [&str; 4] = ["pour", "to", "afin", "de"];
+// Right after `ticket`, these make a fix word the ticket's purpose, not a
+// request: `crée un ticket pour corriger le login`.
+const PURPOSE: [&[&str]; 4] = [&["pour"], &["to"], &["afin", "de"], &["afin", "d"]];
 
 static LINK: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"<([^<>|\s]+)(?:\|[^<>]*)?>|(https://[^\s<>]+)").expect("valid pattern")
 });
 static QUOTED: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
-        r#"(?s)```.*?```|`[^`]*`|"[^"]*"|“[^”]*”|‘[^’]*’|«[^»]*»|(?m:^[ \t]*(?:>|&gt;)[^\n]*$)"#,
+        r#"(?s)```.*?```|`[^`]*`|"[^"]*"|“[^”]*”|‘(?:[^’]|’\p{L})*’|«[^»]*»|(?m:^[ \t]*(?:>|&gt;)[^\n]*$)"#,
     )
     .expect("valid pattern")
 });
@@ -210,34 +245,51 @@ fn asked(words: &[String], at: usize, bare: bool) -> bool {
 /// that chain two requests, so a negation never reaches the next request.
 /// `et`/`and` do not split: `ne crée pas de ticket et …` stays negated.
 fn clauses(text: &str) -> Vec<Vec<String>> {
+    // Each clause with the separator that ends it, if any.
     let mut clauses = Vec::new();
-    for part in text.split([',', ';', '.', '!', '?', ':', '\n']) {
+    for part in text.split_inclusive([',', ';', '.', '!', '?', ':', '\n']) {
+        let end = part.chars().last().filter(|end| ":\n".contains(*end));
         let mut clause = Vec::new();
         for word in words(part) {
             if JOINS.contains(&word.as_str()) {
-                clauses.push(std::mem::take(&mut clause));
+                clauses.push((std::mem::take(&mut clause), None));
             } else {
                 clause.push(word);
             }
         }
-        clauses.push(clause);
+        clauses.push((clause, end));
     }
-    clauses.retain(|clause| !clause.is_empty());
-    // A clause that only negates (`please do not:`) carries to the next one.
+    // A negation before a colon (`please do not do the following:`), or a
+    // line that only negates, carries to the next clause.
     let mut joined: Vec<Vec<String>> = Vec::new();
-    for clause in clauses {
-        match joined.last_mut() {
-            Some(last) if only_negates(last) => last.extend(clause),
-            _ => joined.push(clause),
+    let mut carried: Vec<String> = Vec::new();
+    for (clause, end) in clauses {
+        if clause.is_empty() {
+            continue;
         }
+        let negates = clause.iter().any(|word| {
+            NEGATIONS.contains(&word.as_str()) || REFUSALS.contains(&word.as_str()) || word == "pas"
+        });
+        let carries = match end {
+            Some(':') => negates,
+            Some(_) => negates && only_negates(&clause),
+            None => false,
+        };
+        let mut clause = [std::mem::take(&mut carried), clause].concat();
+        if carries {
+            carried = std::mem::take(&mut clause);
+        } else {
+            joined.push(clause);
+        }
+    }
+    if !carried.is_empty() {
+        joined.push(carried);
     }
     joined
 }
 
 fn only_negates(clause: &[String]) -> bool {
-    clause.iter().any(|word| {
-        NEGATIONS.contains(&word.as_str()) || REFUSALS.contains(&word.as_str()) || word == "pas"
-    }) && clause.iter().all(|word| {
+    clause.iter().all(|word| {
         polite(word)
             || NEGATIONS.contains(&word.as_str())
             || REFUSALS.contains(&word.as_str())
@@ -249,14 +301,17 @@ fn only_negates(clause: &[String]) -> bool {
 /// negates it, gives it another subject or makes it a question.
 fn commanded(clause: &[String], at: usize) -> bool {
     let before = &clause[..at];
-    // `I need you to fix it`: a `you` after the subject is fleet again.
+    // `I need you to fix it`, `il faut que tu corriges`: fleet is the subject
+    // again.
     let other = before
         .iter()
         .rposition(|word| SUBJECTS.contains(&word.as_str()))
         .is_some_and(|subject| {
-            !before[subject + 1..]
-                .iter()
-                .any(|word| ["you", "tu", "te", "t", "vous"].contains(&word.as_str()))
+            !before[subject + 1..].windows(2).any(|pair| {
+                (pair[0] == "you" && pair[1] == "to")
+                    || (["que", "qu"].contains(&pair[0].as_str())
+                        && ["tu", "vous"].contains(&pair[1].as_str()))
+            })
         });
     !other
         && !before.iter().any(|word| {
@@ -283,9 +338,9 @@ fn tickets_in(clause: &[String]) -> bool {
                 && clause[..verb]
                     .iter()
                     .all(|word| polite(word) || LEAD.contains(&word.as_str()))
-                && clause[verb + 1..at].iter().all(|word| {
-                    NOUNISH.contains(&word.as_str()) || BETWEEN.contains(&word.as_str())
-                })
+                && clause[verb + 1..at]
+                    .iter()
+                    .all(|word| BETWEEN.contains(&word.as_str()))
         })
     };
     let skill = |at: usize| {
@@ -298,11 +353,11 @@ fn tickets_in(clause: &[String]) -> bool {
 
 fn fixes_in(clause: &[String]) -> bool {
     let purpose = |at: usize| {
-        at > 0
-            && PURPOSE.contains(&clause[at - 1].as_str())
-            && clause[..at - 1]
-                .iter()
-                .any(|word| word == "ticket" || word == "tickets")
+        PURPOSE.iter().any(|lead| {
+            at > lead.len()
+                && clause[at - lead.len()..at] == **lead
+                && ["ticket", "tickets"].contains(&clause[at - lead.len() - 1].as_str())
+        })
     };
     (0..clause.len()).any(|at| {
         let word = clause[at].as_str();

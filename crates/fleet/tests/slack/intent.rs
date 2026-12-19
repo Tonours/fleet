@@ -156,6 +156,67 @@ fn natural_phrasings_start_a_review_or_an_investigation() {
     }
 }
 
+// it: a ticket is asked in a thread by keyword or a create phrase, unless the owner also asks a fix
+#[test]
+fn a_ticket_is_asked_in_a_thread() {
+    for text in [
+        "ticket",
+        "ticket stp",
+        "Ticket pour ce bug",
+        "crée un ticket stp",
+        "create a ticket for this",
+        "fais un linear-ticket-create",
+        "linear-ticket-create stp",
+        "ouvre-moi un ticket",
+        "ne corrige rien, crée juste un ticket",
+        "analyse ce thread puis crée un ticket",
+        "crée un ticket, je le corrigerai après",
+        "open a new ticket please",
+    ] {
+        assert_eq!(intent(text, true), Some(Intent::Ticket), "{text}");
+        assert_eq!(intent(text, false), None, "{text}");
+    }
+    assert_eq!(
+        intent("ne crée pas de ticket, investigue", true),
+        Some(Intent::Investigate)
+    );
+    assert_eq!(
+        intent("crée un ticket et investigue", true),
+        Some(Intent::Ticket)
+    );
+    for text in [
+        "who can create a ticket?",
+        "qui a créé ce ticket ?",
+        "Can you explain how to create a ticket?",
+        "ticket status?",
+        "ticket create a comment",
+        "regarde si un ticket existe",
+        "passe le ticket en done",
+        "check the open tickets",
+        "ajoute au ticket",
+        "add a comment to the ticket",
+        "don't create a ticket",
+        "sans créer de ticket",
+        "je vais créer un ticket",
+        "il a créé un ticket",
+        "le skill linear-ticket-create plante",
+        "explique \"crée un ticket\"",
+        "explique ‘crée un ticket’",
+        "explique `crée un ticket`",
+        "&gt; crée un ticket\nqu'en penses-tu",
+        "crée un ticket et corrige le bug",
+        "crée un ticket puis corrige-le",
+        "fais un linear-ticket-create suivi d'un plan-implement",
+        "create a ticket and fix it",
+    ] {
+        assert_eq!(intent(text, true), None, "{text}");
+    }
+    assert_eq!(
+        intent("crée un ticket et investigue, puis fixe-le", true),
+        Some(Intent::Investigate)
+    );
+}
+
 // it: reads PR links from hrefs and bare urls only, on github.com, with a positive number
 #[test]
 fn reads_strict_pr_links() {

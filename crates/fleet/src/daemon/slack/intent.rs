@@ -99,6 +99,12 @@ static QUOTED: LazyLock<Regex> = LazyLock::new(|| {
     )
     .expect("valid pattern")
 });
+// Someone else's mention reads as another subject (`can <@U1> create a
+// ticket`), and an emoji code (`:ticket:`) is no word.
+static MENTION: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"<@[A-Z0-9]+(?:\|[^<>]*)?>").expect("valid pattern"));
+static EMOJI: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r":[a-z0-9_+-]+:").expect("valid pattern"));
 // A PR link names its PR in the path: only the PR's own tabs may follow, so
 // `/pull/7/../8` is no link at all.
 static PULL: LazyLock<Regex> = LazyLock::new(|| {
@@ -217,21 +223,49 @@ fn clauses(text: &str) -> Vec<Vec<String>> {
         clauses.push(clause);
     }
     clauses.retain(|clause| !clause.is_empty());
-    clauses
+    // A clause that only negates (`please do not:`) carries to the next one.
+    let mut joined: Vec<Vec<String>> = Vec::new();
+    for clause in clauses {
+        match joined.last_mut() {
+            Some(last) if only_negates(last) => last.extend(clause),
+            _ => joined.push(clause),
+        }
+    }
+    joined
+}
+
+fn only_negates(clause: &[String]) -> bool {
+    clause.iter().any(|word| {
+        NEGATIONS.contains(&word.as_str()) || REFUSALS.contains(&word.as_str()) || word == "pas"
+    }) && clause.iter().all(|word| {
+        polite(word)
+            || NEGATIONS.contains(&word.as_str())
+            || REFUSALS.contains(&word.as_str())
+            || ["do", "does", "t", "pas", "surtout"].contains(&word.as_str())
+    })
 }
 
 /// The owner commands the word at `at`: nothing before it in its clause
 /// negates it, gives it another subject or makes it a question.
 fn commanded(clause: &[String], at: usize) -> bool {
-    !clause[..at].iter().any(|word| {
-        let word = word.as_str();
-        NEGATIONS.contains(&word)
-            || REFUSALS.contains(&word)
-            || SUBJECTS.contains(&word)
-            || QUESTIONS.contains(&word)
-    }) && !clause
-        .get(at + 1)
-        .is_some_and(|word| ["pas", "not", "jamais", "rien"].contains(&word.as_str()))
+    let before = &clause[..at];
+    // `I need you to fix it`: a `you` after the subject is fleet again.
+    let other = before
+        .iter()
+        .rposition(|word| SUBJECTS.contains(&word.as_str()))
+        .is_some_and(|subject| {
+            !before[subject + 1..]
+                .iter()
+                .any(|word| ["you", "tu", "te", "t", "vous"].contains(&word.as_str()))
+        });
+    !other
+        && !before.iter().any(|word| {
+            let word = word.as_str();
+            NEGATIONS.contains(&word) || REFUSALS.contains(&word) || QUESTIONS.contains(&word)
+        })
+        && !clause
+            .get(at + 1)
+            .is_some_and(|word| ["pas", "not", "jamais", "rien"].contains(&word.as_str()))
 }
 
 fn verb_before(clause: &[String], at: usize) -> bool {
@@ -243,7 +277,7 @@ fn verb_before(clause: &[String], at: usize) -> bool {
 fn tickets_in(clause: &[String]) -> bool {
     let ticket = |at: usize| clause[at] == "ticket" || clause[at] == "tickets";
     let created = |at: usize| {
-        (at.saturating_sub(3)..at).any(|verb| {
+        (at.saturating_sub(4)..at).any(|verb| {
             CREATE.contains(&clause[verb].as_str())
                 && commanded(clause, verb)
                 && clause[..verb]
@@ -305,6 +339,11 @@ fn ticket(text: &str) -> bool {
 pub fn intent(text: &str, in_thread: bool) -> Option<Intent> {
     let unlinked = LINK.replace_all(text, " ");
     let unquoted = QUOTED.replace_all(&unlinked, " ");
+    let marked = EMOJI
+        .replace_all(&MENTION.replace_all(text, " il "), " ")
+        .into_owned();
+    let marked = LINK.replace_all(&marked, " ");
+    let marked = QUOTED.replace_all(&marked, " ");
     let words = words(&unquoted);
     if words.first().is_some_and(|word| word == "fleet:review") {
         return Some(Intent::Review);
@@ -329,7 +368,7 @@ pub fn intent(text: &str, in_thread: bool) -> Option<Intent> {
     if !in_thread {
         return None;
     }
-    if ticket(&unquoted) {
+    if ticket(&marked) {
         return Some(Intent::Ticket);
     }
     (0..words.len())

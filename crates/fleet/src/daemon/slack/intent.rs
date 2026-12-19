@@ -121,6 +121,9 @@ const LEAD: [&str; 30] = [
     "now",
     "maintenant",
 ];
+const MODALS: [&str; 9] = [
+    "can", "could", "would", "will", "peux", "pourrais", "pouvez", "pourriez", "peut",
+];
 // Right after `ticket`, these make a fix word the ticket's purpose, not a
 // request: `crée un ticket pour corriger le login`.
 const PURPOSE: [&[&str]; 4] = [&["pour"], &["to"], &["afin", "de"], &["afin", "d"]];
@@ -338,6 +341,12 @@ fn tickets_in(clause: &[String]) -> bool {
                 && clause[..verb]
                     .iter()
                     .all(|word| polite(word) || LEAD.contains(&word.as_str()))
+                // `you open a ticket?` asks how fleet works: `you` needs a
+                // modal, as in `can you`, `tu peux`.
+                && (!clause[..verb]
+                    .iter()
+                    .any(|word| ["you", "tu", "vous"].contains(&word.as_str()))
+                    || clause[..verb].iter().any(|word| MODALS.contains(&word.as_str())))
                 && clause[verb + 1..at]
                     .iter()
                     .all(|word| BETWEEN.contains(&word.as_str()))
@@ -367,7 +376,15 @@ fn fixes_in(clause: &[String]) -> bool {
                 || !NOUNISH.contains(&clause[at - 1].as_str())
                 || verb_before(clause, at));
         let plan = clause[at..].starts_with(&["plan".into(), "implement".into()]);
-        (fix || plan) && commanded(clause, at) && !purpose(at)
+        // Any subject may ask the fix (`je te demande de corriger`, `if you
+        // could fix`): only a negation keeps the ticket alone.
+        let negated = clause[..at]
+            .iter()
+            .any(|word| NEGATIONS.contains(&word.as_str()) || REFUSALS.contains(&word.as_str()))
+            || clause
+                .get(at + 1)
+                .is_some_and(|word| ["pas", "not", "jamais", "rien"].contains(&word.as_str()));
+        (fix || plan) && !negated && !purpose(at)
     })
 }
 

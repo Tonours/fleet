@@ -180,7 +180,6 @@ fn a_ticket_is_asked_in_a_thread() {
         "Can you create a new Linear ticket?",
         "crée un ticket pour <@UALICE>",
         "No, but create a ticket for the crash.",
-        "Create a ticket. I’ll update you and fix the crash.",
         "Can you also create a ticket?",
         "crée un ticket afin d’implémenter l’export",
         "I don't know why it fails\ncreate a ticket",
@@ -236,6 +235,11 @@ fn a_ticket_is_asked_in_a_thread() {
         "Create a ticket. Implement the fix.",
         "Open the ticket for the login bug so I can read it",
         "Crée un ticket. Il faut que tu corriges le bug.",
+        "Crée un ticket. Je te demande aussi de corriger le bug.",
+        "Create a ticket. I’d appreciate it if you could fix the crash too.",
+        "You now open a ticket automatically when CI fails?",
+        // Any fix in the message keeps the ticket out, even one the owner does.
+        "Create a ticket. I’ll update you and fix the crash.",
     ] {
         assert_eq!(intent(text, true), None, "{text}");
     }

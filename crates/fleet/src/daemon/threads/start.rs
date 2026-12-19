@@ -495,7 +495,7 @@ impl Threads {
         caller: &Caller,
         params: Option<&Value>,
     ) -> TResult<ThreadStartResult> {
-        self.start_with_slack_review(caller, params, None).await
+        self.start_with_slack(caller, params, None).await
     }
 
     pub async fn start_pr(
@@ -568,11 +568,12 @@ impl Threads {
         )
         .await
     }
-    pub(crate) async fn start_with_slack_review(
+    /// Starts a thread that records what its Slack start owes in its admission transaction.
+    pub(crate) async fn start_with_slack(
         self: &Rc<Self>,
         caller: &Caller,
         params: Option<&Value>,
-        slack_review: Option<crate::storage::db::SlackReview>,
+        slack: Option<crate::storage::db::SlackStart>,
     ) -> TResult<ThreadStartResult> {
         let (created_by, parent) = self.starter(caller, &StartMode::Now)?;
         let fields = record(params)?;
@@ -580,7 +581,7 @@ impl Threads {
             created_by,
             parent,
             fields,
-            slack_review,
+            slack,
             StartMode::Now,
             None,
             None,
@@ -599,7 +600,7 @@ impl Threads {
         created_by: String,
         parent: Option<ThreadRecord>,
         mut fields: super::super::asks::Params,
-        mut slack_review: Option<crate::storage::db::SlackReview>,
+        mut slack: Option<crate::storage::db::SlackStart>,
         mode: StartMode,
         admitted: Option<&Cell<bool>>,
         pin: Option<(&str, &str)>,
@@ -1016,7 +1017,7 @@ impl Threads {
             ),
             None => task,
         };
-        if let Some(review) = &mut slack_review {
+        if let Some(crate::storage::db::SlackStart::Review(review)) = &mut slack {
             review.thread = id.clone();
         }
         // GitHub preparation can yield while a compatible config write
@@ -1155,7 +1156,7 @@ impl Threads {
                 }
                 _ => self
                     .storage
-                    .record_thread_with_slack_review(&new_thread, slack_review.as_ref())?,
+                    .record_thread_with_slack(&new_thread, slack.as_ref())?,
             }
         };
         if let Some(admitted) = admitted {

@@ -957,7 +957,9 @@ async fn delegate(
         linear,
         log,
         &|params| params["harness"] = json!("claude"),
-        |params| async {
+        |params, slack| async move {
+            // Every Slack-started discussion keeps its questions in the owner's DM.
+            assert_eq!(slack, fleet::storage::db::SlackStart::Origin);
             starts.borrow_mut().push(params);
             Ok("started".to_string())
         },

@@ -1,4 +1,4 @@
-95
+96
 index|ahead_jobs_state|ahead_jobs|CREATE INDEX ahead_jobs_state ON ahead_jobs (state, created_at)
 index|ahead_runs_started|ahead_runs|CREATE INDEX ahead_runs_started ON ahead_runs (started_at)
 index|asks_from|asks|CREATE INDEX asks_from ON asks (from_agent, created_at)
@@ -187,6 +187,7 @@ index|sqlite_autoindex_sessions_1|sessions|
 index|sqlite_autoindex_slack_digest_1|slack_digest|
 index|sqlite_autoindex_slack_inbox_1|slack_inbox|
 index|sqlite_autoindex_slack_notification_routes_1|slack_notification_routes|
+index|sqlite_autoindex_slack_origins_1|slack_origins|
 index|sqlite_autoindex_slack_posts_1|slack_posts|
 index|sqlite_autoindex_slack_posts_2|slack_posts|
 index|sqlite_autoindex_slack_review_sources_1|slack_review_sources|
@@ -765,6 +766,10 @@ table|slack_notification_routes|slack_notification_routes|CREATE TABLE slack_not
         retired INTEGER NOT NULL DEFAULT 0 CHECK (retired IN (0,1)),
         created_at TEXT NOT NULL,
         PRIMARY KEY (kind, item, generation)
+    )
+table|slack_origins|slack_origins|CREATE TABLE slack_origins (
+        thread TEXT PRIMARY KEY,
+        created_at TEXT NOT NULL
     )
 table|slack_posts|slack_posts|CREATE TABLE "slack_posts" (
         channel TEXT NOT NULL, ts TEXT NOT NULL,

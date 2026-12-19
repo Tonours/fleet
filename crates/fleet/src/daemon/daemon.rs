@@ -1079,13 +1079,15 @@ fn ticket_task(projects: &[ProjectSpec], skill: &str, request: &str) -> String {
     )
 }
 
-/// Starts a thread for the owner from Slack: its label `project/slug (id)` and its id.
+/// Starts a thread for the owner from Slack: its label `project/slug (id)` and its id. The
+/// thread records `slack` as it is admitted, before its session can ask anything.
 async fn start_labelled(
     threads: &Rc<super::threads::Threads>,
     params: &Value,
+    slack: Option<crate::storage::db::SlackStart>,
 ) -> Result<(String, String), String> {
     let started = threads
-        .start(&Caller::Owner, Some(params))
+        .start_with_slack(&Caller::Owner, Some(params), slack)
         .await
         .map_err(|error| error.message().to_string())?;
     let word = |key: &str| params[key].as_str().unwrap_or_default().to_string();
@@ -1103,7 +1105,7 @@ pub async fn start_investigation<Start, Started>(
     start: Start,
 ) -> Result<String, String>
 where
-    Start: FnOnce(Value) -> Started,
+    Start: FnOnce(Value, crate::storage::db::SlackStart) -> Started,
     Started: Future<Output = Result<String, String>>,
 {
     let chosen = super::slack::intent::investigation(
@@ -1164,7 +1166,8 @@ where
         "discussion": true,
     });
     on_claude(&mut started);
-    start(started).await
+    // Its questions stay in the owner's DM.
+    start(started, crate::storage::db::SlackStart::Origin).await
 }
 
 pub async fn start_daemon(options: DaemonOptions) -> Result<Daemon, StartupError> {
@@ -2589,7 +2592,7 @@ pub async fn start_daemon(options: DaemonOptions) -> Result<Daemon, StartupError
         let threads = Rc::clone(&threads);
         Rc::new(move |params: Value| {
             let threads = Rc::clone(&threads);
-            Box::pin(async move { Ok(start_labelled(&threads, &params).await?.0) })
+            Box::pin(async move { Ok(start_labelled(&threads, &params, None).await?.0) })
         })
     };
     let on_claude = {
@@ -2739,7 +2742,11 @@ pub async fn start_daemon(options: DaemonOptions) -> Result<Daemon, StartupError
                         .await
                         .map_err(|e| e.message().to_string())?;
                     let started = threads
-                        .start_with_slack_review(&Caller::Owner, Some(&params), Some(row))
+                        .start_with_slack(
+                            &Caller::Owner,
+                            Some(&params),
+                            Some(crate::storage::db::SlackStart::Review(Box::new(row))),
+                        )
                         .await
                         .map_err(|e| e.message().to_string())?;
                     Ok(super::slack::ReviewStarted {
@@ -2841,8 +2848,9 @@ pub async fn start_daemon(options: DaemonOptions) -> Result<Daemon, StartupError
                     linear.as_deref(),
                     &*log,
                     &on_claude,
-                    |started| async move {
-                        let (label, thread) = start_labelled(&threads, &started).await?;
+                    |started, slack| async move {
+                        let (label, thread) =
+                            start_labelled(&threads, &started, Some(slack)).await?;
                         if let Some((channel, root)) = origin
                             && let Err(error) = storage.insert_slack_ticket(
                                 &thread,

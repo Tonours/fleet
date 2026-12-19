@@ -30,6 +30,7 @@ use std::path::{Path, PathBuf};
 macro_rules! undo_desktop {
     ($rest:literal) => {
         concat!(
+            "DROP TABLE slack_tickets; ",
             "DROP TABLE decider_incidents; ",
             "DROP INDEX IF EXISTS idx_questions_decided; ",
             "DROP INDEX IF EXISTS idx_proposals_decided; ",
@@ -4992,7 +4993,7 @@ fn schema_parity() {
     let dir = temp_dir();
     let path = db_path(&dir);
     open(&path).close().expect("close");
-    let expected = fs::read_to_string(fixture("schema-v94.txt")).expect("schema fixture");
+    let expected = fs::read_to_string(fixture("schema-v95.txt")).expect("schema fixture");
     assert_eq!(schema_dump(&raw(&path)), expected);
 }
 
@@ -5013,7 +5014,7 @@ fn desktop_profile_upgrade_preserves_populated_v92_and_leaves_identity_unverifie
     drop(old);
     open(&path).close().unwrap();
     let db = raw(&path);
-    assert_eq!(user_version(&db), 94);
+    assert_eq!(user_version(&db), SCHEMA_VERSION);
     assert_eq!(
         db.query_row(
             "SELECT count(*) FROM desktop_turns
@@ -10887,4 +10888,116 @@ fn failed_group_waits_for_a_concurrent_board_writer_before_reading() {
     assert_eq!(result.unwrap().unwrap().1, 1);
     assert!(escalate().unwrap().is_none());
     assert_eq!(db.escalated_questions().unwrap().len(), 1);
+}
+
+// it: (no TS counterpart) a ticket request settles once, its reply line expires with it, and prune drops settled rows
+#[test]
+fn slack_tickets_settle_once_and_expire_with_their_send_line() {
+    let dir = temp_dir();
+    let path = db_path(&dir);
+    let storage = open(&path);
+    storage
+        .insert_slack_ticket("t-1", "C1", "1.0", "2026-12-19T10:00:00.000Z")
+        .unwrap();
+    storage
+        .insert_slack_ticket("t-1", "C2", "2.0", "2026-12-19T11:00:00.000Z")
+        .unwrap();
+    storage
+        .insert_slack_ticket("t-2", "C1", "3.0", "2026-12-19T12:00:00.000Z")
+        .unwrap();
+    let first = storage.slack_ticket("t-1").unwrap().unwrap();
+    assert_eq!(
+        (first.channel.as_str(), first.root_ts.as_str()),
+        ("C1", "1.0")
+    );
+    assert_eq!(first.state, "pending");
+    assert_eq!(first.attempted_at, None);
+    storage
+        .attempt_slack_ticket("t-1", "2026-12-19T10:05:00.000Z")
+        .unwrap();
+    storage
+        .attempt_slack_ticket("t-1", "2026-12-19T10:06:00.000Z")
+        .unwrap();
+    assert_eq!(
+        storage
+            .slack_ticket("t-1")
+            .unwrap()
+            .unwrap()
+            .attempted_at
+            .as_deref(),
+        Some("2026-12-19T10:05:00.000Z")
+    );
+    assert!(
+        storage
+            .settle_slack_ticket("t-1", "done", "2026-12-19T10:07:00.000Z")
+            .unwrap()
+    );
+    assert!(
+        !storage
+            .settle_slack_ticket("t-1", "unavailable", "2026-12-19T10:08:00.000Z")
+            .unwrap()
+    );
+    assert_eq!(storage.slack_ticket("t-1").unwrap().unwrap().state, "done");
+    storage
+        .begin_slack_sending(SlackKind::Notice, "3.0/ticket:t-2", "", "C1", "then")
+        .unwrap();
+    storage
+        .begin_slack_sending(SlackKind::Notice, "3.0/fixed:other", "", "C1", "then")
+        .unwrap();
+    assert_eq!(
+        storage
+            .expire_slack_tickets("2026-12-19T12:00:00.000Z", "2026-12-20T13:00:00.000Z")
+            .unwrap(),
+        0
+    );
+    assert_eq!(
+        storage
+            .pending_slack_tickets()
+            .unwrap()
+            .iter()
+            .map(|t| t.thread.as_str())
+            .collect::<Vec<_>>(),
+        ["t-2"]
+    );
+    assert_eq!(
+        storage
+            .expire_slack_tickets("2026-12-19T12:00:00.001Z", "2026-12-20T13:00:00.000Z")
+            .unwrap(),
+        1
+    );
+    assert_eq!(
+        storage.slack_ticket("t-2").unwrap().unwrap().state,
+        "unavailable"
+    );
+    assert!(
+        storage
+            .slack_sending(SlackKind::Notice, "3.0/ticket:t-2", "")
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        storage
+            .slack_sending(SlackKind::Notice, "3.0/fixed:other", "")
+            .unwrap()
+            .is_some()
+    );
+    storage.prune("2026-12-20T00:00:00.000Z").unwrap();
+    assert!(storage.slack_ticket("t-1").unwrap().is_none());
+    assert!(storage.slack_ticket("t-2").unwrap().is_some());
+    storage.close().unwrap();
+}
+
+// it: (no TS counterpart) a v94 database gains the ticket request table on upgrade
+#[test]
+fn upgrade_from_v94_adds_slack_tickets() {
+    let dir = temp_dir();
+    let path = db_path(&dir);
+    drop(seed_at(&path, 94));
+    let storage = open(&path);
+    storage
+        .insert_slack_ticket("t-1", "C1", "1.0", "2026-12-19T10:00:00.000Z")
+        .unwrap();
+    assert_eq!(storage.pending_slack_tickets().unwrap().len(), 1);
+    storage.close().unwrap();
+    assert_eq!(user_version(&raw(&path)), SCHEMA_VERSION);
 }

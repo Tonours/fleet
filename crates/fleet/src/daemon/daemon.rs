@@ -1073,9 +1073,9 @@ fn ticket_task(projects: &[ProjectSpec], skill: &str, request: &str) -> String {
         "Find or create the Linear ticket for this, for the owner, who asked from Slack with `@fleet ticket`.\n\
          1. Run `/{TICKET_SKILL}` on the request below. If the Skill tool refuses it, read `{skill}` and follow it: the owner asked for it.\n\
          2. First search Linear for an open ticket that already covers the request, the tickets the thread names included; if one does, reuse it and create nothing.\n\
-         3. Otherwise create one ticket, one behavior, in a Backlog state{teams}.\n\
+         3. Otherwise create one ticket, one behavior, in a Backlog state{teams}. Write its title and description in your own words: copy no secret, token or personal data from the thread.\n\
          4. Implement nothing, change no code, start no thread. Ask the owner with `fleet question` only when an ambiguity blocks, in at most two short sentences with no secret or personal data from the thread.\n\
-         5. Your report gives the ticket key, title and URL, and whether it was found or created.\n\n{request}"
+         5. Your report is at most two short sentences: the ticket key, title and URL, and whether it was found or created.\n\n{request}"
     )
 }
 

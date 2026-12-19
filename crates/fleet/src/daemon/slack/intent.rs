@@ -46,15 +46,15 @@ const QUESTIONS: [&str; 16] = [
     "combien", "pourquoi", "why", "où", "where",
 ];
 const JOINS: [&str; 5] = ["puis", "then", "ensuite", "mais", "but"];
-const CREATE: [&str; 29] = [
+const CREATE: [&str; 28] = [
     "crée", "crées", "créez", "créer", "cree", "crees", "creez", "creer", "ouvre", "ouvres",
     "ouvrez", "ouvrir", "fais", "faire", "écris", "ecris", "écrire", "ecrire", "rédige", "redige",
-    "rédiger", "rediger", "create", "open", "file", "make", "write", "raise", "log",
+    "rédiger", "rediger", "create", "open", "file", "make", "write", "raise",
 ];
 const BETWEEN: [&str; 10] = [
     "moi", "me", "nouveau", "new", "linear", "autre", "another", "juste", "just", "petit",
 ];
-const FIX: [&str; 28] = [
+const FIX: [&str; 23] = [
     "fix",
     "fixe",
     "fixer",
@@ -78,12 +78,17 @@ const FIX: [&str; 28] = [
     "solve",
     "repair",
     "patch",
-    "implement",
-    "implémente",
-    "implemente",
-    "implémenter",
-    "implementer",
 ];
+// What may come before a create verb in its clause: a create verb after any
+// other word is a noun or an adjective (`investigate open tickets`).
+const LEAD: [&str; 26] = [
+    "tu", "peux", "pourrais", "pouvez", "pourriez", "vous", "me", "m", "moi", "merci", "de", "d",
+    "you", "can", "could", "would", "will", "just", "juste", "go", "ahead", "ok", "okay", "hey",
+    "salut", "alors",
+];
+// After `ticket`, these make a fix word the ticket's purpose, not a request:
+// `crée un ticket pour corriger le login`.
+const PURPOSE: [&str; 4] = ["pour", "to", "afin", "de"];
 
 static LINK: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"<([^<>|\s]+)(?:\|[^<>]*)?>|(https://[^\s<>]+)").expect("valid pattern")
@@ -241,7 +246,9 @@ fn tickets_in(clause: &[String]) -> bool {
         (at.saturating_sub(3)..at).any(|verb| {
             CREATE.contains(&clause[verb].as_str())
                 && commanded(clause, verb)
-                && (verb == 0 || !NOUNISH.contains(&clause[verb - 1].as_str()))
+                && clause[..verb]
+                    .iter()
+                    .all(|word| polite(word) || LEAD.contains(&word.as_str()))
                 && clause[verb + 1..at].iter().all(|word| {
                     NOUNISH.contains(&word.as_str()) || BETWEEN.contains(&word.as_str())
                 })
@@ -256,14 +263,22 @@ fn tickets_in(clause: &[String]) -> bool {
 }
 
 fn fixes_in(clause: &[String]) -> bool {
+    let purpose = |at: usize| {
+        at > 0
+            && PURPOSE.contains(&clause[at - 1].as_str())
+            && clause[..at - 1]
+                .iter()
+                .any(|word| word == "ticket" || word == "tickets")
+    };
     (0..clause.len()).any(|at| {
         let word = clause[at].as_str();
-        FIX.contains(&word)
-            && commanded(clause, at)
+        let fix = FIX.contains(&word)
             && (!["fix", "patch"].contains(&word)
                 || at == 0
                 || !NOUNISH.contains(&clause[at - 1].as_str())
-                || verb_before(clause, at))
+                || verb_before(clause, at));
+        let plan = clause[at..].starts_with(&["plan".into(), "implement".into()]);
+        (fix || plan) && commanded(clause, at) && !purpose(at)
     })
 }
 

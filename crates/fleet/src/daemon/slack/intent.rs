@@ -35,13 +35,64 @@ const LOOK: [&str; 14] = [
     "figure",
 ];
 const WHY: [&str; 5] = ["pourquoi", "why", "cause", "origine", "raison"];
+// A ticket or a fix is asked only in a clause the owner commands: these words,
+// earlier in the clause, make it a negation, someone else's act or a question.
+const REFUSALS: [&str; 4] = ["sans", "without", "never", "jamais"];
+const SUBJECTS: [&str; 13] = [
+    "i", "je", "j", "we", "nous", "on", "il", "elle", "ils", "elles", "he", "she", "they",
+];
+const QUESTIONS: [&str; 16] = [
+    "qui", "who", "quand", "when", "comment", "how", "what", "quoi", "quel", "quelle", "which",
+    "combien", "pourquoi", "why", "où", "where",
+];
+const JOINS: [&str; 5] = ["puis", "then", "ensuite", "mais", "but"];
+const CREATE: [&str; 29] = [
+    "crée", "crées", "créez", "créer", "cree", "crees", "creez", "creer", "ouvre", "ouvres",
+    "ouvrez", "ouvrir", "fais", "faire", "écris", "ecris", "écrire", "ecrire", "rédige", "redige",
+    "rédiger", "rediger", "create", "open", "file", "make", "write", "raise", "log",
+];
+const BETWEEN: [&str; 10] = [
+    "moi", "me", "nouveau", "new", "linear", "autre", "another", "juste", "just", "petit",
+];
+const FIX: [&str; 28] = [
+    "fix",
+    "fixe",
+    "fixer",
+    "fixez",
+    "corrige",
+    "corriges",
+    "corrigez",
+    "corriger",
+    "répare",
+    "répares",
+    "réparez",
+    "réparer",
+    "repare",
+    "repares",
+    "reparez",
+    "reparer",
+    "résous",
+    "resous",
+    "résoudre",
+    "resoudre",
+    "solve",
+    "repair",
+    "patch",
+    "implement",
+    "implémente",
+    "implemente",
+    "implémenter",
+    "implementer",
+];
 
 static LINK: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"<([^<>|\s]+)(?:\|[^<>]*)?>|(https://[^\s<>]+)").expect("valid pattern")
 });
 static QUOTED: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r#"(?s)```.*?```|`[^`]*`|"[^"]*"|“[^”]*”|«[^»]*»|(?m:^[ \t]*(?:>|&gt;)[^\n]*$)"#)
-        .expect("valid pattern")
+    Regex::new(
+        r#"(?s)```.*?```|`[^`]*`|"[^"]*"|“[^”]*”|‘[^’]*’|«[^»]*»|(?m:^[ \t]*(?:>|&gt;)[^\n]*$)"#,
+    )
+    .expect("valid pattern")
 });
 // A PR link names its PR in the path: only the PR's own tabs may follow, so
 // `/pull/7/../8` is no link at all.
@@ -62,6 +113,7 @@ static TICKET: LazyLock<Regex> = LazyLock::new(|| {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Intent {
     Review,
+    Ticket,
     Investigate,
 }
 
@@ -143,8 +195,102 @@ fn asked(words: &[String], at: usize, bare: bool) -> bool {
             .any(|(n, word)| VERBS.contains(&word.as_str()) && !negated(words, from + n))
 }
 
+/// The clauses of a message, as words: split on punctuation and on the words
+/// that chain two requests, so a negation never reaches the next request.
+/// `et`/`and` do not split: `ne crée pas de ticket et …` stays negated.
+fn clauses(text: &str) -> Vec<Vec<String>> {
+    let mut clauses = Vec::new();
+    for part in text.split([',', ';', '.', '!', '?', ':', '\n']) {
+        let mut clause = Vec::new();
+        for word in words(part) {
+            if JOINS.contains(&word.as_str()) {
+                clauses.push(std::mem::take(&mut clause));
+            } else {
+                clause.push(word);
+            }
+        }
+        clauses.push(clause);
+    }
+    clauses.retain(|clause| !clause.is_empty());
+    clauses
+}
+
+/// The owner commands the word at `at`: nothing before it in its clause
+/// negates it, gives it another subject or makes it a question.
+fn commanded(clause: &[String], at: usize) -> bool {
+    !clause[..at].iter().any(|word| {
+        let word = word.as_str();
+        NEGATIONS.contains(&word)
+            || REFUSALS.contains(&word)
+            || SUBJECTS.contains(&word)
+            || QUESTIONS.contains(&word)
+    }) && !clause
+        .get(at + 1)
+        .is_some_and(|word| ["pas", "not", "jamais", "rien"].contains(&word.as_str()))
+}
+
+fn verb_before(clause: &[String], at: usize) -> bool {
+    clause[at.saturating_sub(3)..at]
+        .iter()
+        .any(|word| VERBS.contains(&word.as_str()) || CREATE.contains(&word.as_str()))
+}
+
+fn tickets_in(clause: &[String]) -> bool {
+    let ticket = |at: usize| clause[at] == "ticket" || clause[at] == "tickets";
+    let created = |at: usize| {
+        (at.saturating_sub(3)..at).any(|verb| {
+            CREATE.contains(&clause[verb].as_str())
+                && commanded(clause, verb)
+                && (verb == 0 || !NOUNISH.contains(&clause[verb - 1].as_str()))
+                && clause[verb + 1..at].iter().all(|word| {
+                    NOUNISH.contains(&word.as_str()) || BETWEEN.contains(&word.as_str())
+                })
+        })
+    };
+    let skill = |at: usize| {
+        clause[at..].starts_with(&["linear".into(), "ticket".into(), "create".into()])
+            && commanded(clause, at)
+            && (at == 0 || verb_before(clause, at))
+    };
+    (0..clause.len()).any(|at| (ticket(at) && created(at)) || skill(at))
+}
+
+fn fixes_in(clause: &[String]) -> bool {
+    (0..clause.len()).any(|at| {
+        let word = clause[at].as_str();
+        FIX.contains(&word)
+            && commanded(clause, at)
+            && (!["fix", "patch"].contains(&word)
+                || at == 0
+                || !NOUNISH.contains(&clause[at - 1].as_str())
+                || verb_before(clause, at))
+    })
+}
+
+/// A ticket is asked by a create phrase the owner commands, or by a message
+/// that is only `ticket` with polite or filler words. A fix asked with it
+/// wins: that is no ticket alone.
+fn ticket(text: &str) -> bool {
+    let clauses = clauses(text);
+    let all: Vec<&String> = clauses.iter().flatten().collect();
+    let bare = all
+        .first()
+        .is_some_and(|word| *word == "ticket" || *word == "tickets")
+        && all[1..].iter().all(|word| {
+            polite(word)
+                || NOUNISH.contains(&word.as_str())
+                || FILLER.contains(&word.as_str())
+                || *word == "pour"
+                || *word == "for"
+        });
+    (bare || clauses.iter().any(|clause| tickets_in(clause)))
+        && !clauses.iter().any(|clause| fixes_in(clause))
+}
+
 pub fn intent(text: &str, in_thread: bool) -> Option<Intent> {
-    let words = words(&QUOTED.replace_all(&LINK.replace_all(text, " "), " "));
+    let unlinked = LINK.replace_all(text, " ");
+    let unquoted = QUOTED.replace_all(&unlinked, " ");
+    let words = words(&unquoted);
     if words.first().is_some_and(|word| word == "fleet:review") {
         return Some(Intent::Review);
     }
@@ -165,9 +311,15 @@ pub fn intent(text: &str, in_thread: bool) -> Option<Intent> {
     {
         return Some(Intent::Review);
     }
-    (in_thread
-        && (0..words.len()).any(|at| investigate(at) && asked(&words, at, only(&investigate))))
-    .then_some(Intent::Investigate)
+    if !in_thread {
+        return None;
+    }
+    if ticket(&unquoted) {
+        return Some(Intent::Ticket);
+    }
+    (0..words.len())
+        .any(|at| investigate(at) && asked(&words, at, only(&investigate)))
+        .then_some(Intent::Investigate)
 }
 
 pub fn pr_links(text: &str) -> Vec<(String, i64)> {

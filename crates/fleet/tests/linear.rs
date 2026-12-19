@@ -777,6 +777,17 @@ fn ticket_link_gives_only_an_issue_of_a_mapped_team() {
         fake.fail("issue-ENG-1760", "curl: (22) HTTP 500");
         assert!(linear.ticket_link("ENG-1760").await.is_err());
         assert!(!fake.logged().contains(KEY));
+
+        let keyless = crate::fake();
+        fs::remove_file(keyless.bin.join("key")).expect("rm key");
+        assert!(
+            keyless
+                .linear(LinearMode::Shadow)
+                .ticket_link("ENG-1760")
+                .await
+                .is_err(),
+            "an unreadable key waits for a later sweep"
+        );
     });
 }
 
@@ -795,6 +806,7 @@ fn a_ticket_report_gives_its_last_result_line() {
         "fleet-ticket-result: ENG-1760 and more",
         "fleet-ticket-result: eng-1760",
         "fleet-ticket-result: <https://evil.example|ENG-1760>",
+        "fleet-ticket-result: ENG-1760\n\nNo ticket after all.",
     ] {
         assert_eq!(ticket_result_key(report), None, "{report}");
     }

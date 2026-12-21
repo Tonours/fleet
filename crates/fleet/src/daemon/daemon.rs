@@ -1089,6 +1089,10 @@ fn ticket_task(projects: &[ProjectSpec], skill: &str, request: &str) -> String {
     )
 }
 
+/// Ends every discussion asked from Slack. Its draft once stayed in a chat reply,
+/// and the thread worked on until the owner ended it by hand.
+const SLACK_END: &str = "\n\nThe owner asked from Slack and waits for your report, not a reply in this pane: once your task is done, write your report to the report file named above, then run `fleet thread done`. Fleet reads only that file.";
+
 /// The task of a keyless fix's discussion: a draft only, since Fleet creates the ticket
 /// itself and checks it against what it sent before taking it.
 fn fix_task(projects: &[ProjectSpec], skill: &str, request: &str) -> String {
@@ -1197,6 +1201,7 @@ where
             "\n\nThe code of {repo} is at {dir}: read it there and change nothing in it."
         ));
     }
+    task.push_str(SLACK_END);
     let mut started = json!({
         "project": chosen.project,
         "slug": slug,

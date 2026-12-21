@@ -4,7 +4,8 @@ use super::blocks::{
 };
 use super::chief::quoted;
 use super::intent::{
-    Intent, SLUG_MAX, derived_slug, intent, lone_pr_link, polite, pr_links, repo_links, ticket_ids,
+    Intent, SLUG_MAX, derived_slug, intent, linear_keys, lone_pr_link, polite, pr_links,
+    repo_links, ticket_ids,
 };
 use super::{Accepted, Ack, ReplyStyle, Request, Slack, proposal_open, question_open};
 use crate::config::schema::is_slack_channel;
@@ -35,6 +36,8 @@ const START_USAGE: &str =
 const START_FLAGS: [&str; 5] = ["--repo", "--slug", "--pr", "--plan", "--no-plan"];
 const OFFER: &str = "offer";
 const NO_PR: &str = "No PR found in this thread.";
+const NO_FIX_TICKET: &str = "name the ticket to fix.";
+const LONG_THREAD: &str = "this thread is too long to find the ticket, name it.";
 /// The most PRs one review mention starts reviews for.
 const REVIEW_MAX: usize = 5;
 const SHARED: &str = "fleet does not answer in channels shared with other organizations.";
@@ -153,6 +156,7 @@ fn command_of(intent: Option<Intent>) -> Option<String> {
             Intent::Review => "review",
             Intent::Ticket => "ticket",
             Intent::Investigate => "investigate",
+            Intent::Fix => "fix",
         }
         .to_string(),
     )
@@ -507,7 +511,7 @@ impl Slack {
                     Some(Intent::Review) if !pr_links(text).is_empty() => {
                         return Ok((SlackInboxKind::Command, Some("review".to_string())));
                     }
-                    found @ Some(Intent::Ticket | Intent::Investigate) => {
+                    found @ Some(Intent::Ticket | Intent::Investigate | Intent::Fix) => {
                         return Ok((SlackInboxKind::Command, command_of(found)));
                     }
                     _ => {}
@@ -531,6 +535,9 @@ impl Slack {
             && post.kind == SlackKind::Question
         {
             return Ok((SlackInboxKind::Answer, Some(post.item.clone())));
+        }
+        if delegates && intent(text, true) == Some(Intent::Fix) && !linear_keys(text).is_empty() {
+            return Ok((SlackInboxKind::Command, Some("fix".into())));
         }
         let implicit = self
             .source_policy
@@ -687,6 +694,10 @@ impl Slack {
                     Err(error) => (format!("Not started: {error}"), false),
                 }
             }
+            Some("fix") => match self.fix_from(row, thread).await {
+                Ok(done) => (done, true),
+                Err(error) => (format!("Not started: {error}"), false),
+            },
             Some(name) => {
                 let control = if name == "pause" {
                     &self.actions.pause
@@ -844,6 +855,43 @@ impl Slack {
             }
         }
         Ok(started.label)
+    }
+
+    /// The one ticket an `@fleet fix` names: the owner's own keys first, else
+    /// the keys of the owner's thread messages and of Fleet's ticket replies.
+    /// Several, none or a thread read only in part refuse.
+    async fn fix_from(&self, row: &SlackInboxRow, root: &str) -> Result<String, String> {
+        let mut keys = linear_keys(&row.text);
+        if keys.is_empty() && row.thread_ts.is_some() {
+            let (messages, cut) = self
+                .readable(self.thread_window(row, root, true).await)
+                .map_err(|error| format!("cannot read this thread: {error}"))?;
+            if cut {
+                return Err(LONG_THREAD.into());
+            }
+            for message in &messages {
+                let text = message["text"].as_str().unwrap_or_default();
+                let found = match message["from"].as_str() {
+                    Some("owner") => linear_keys(text),
+                    Some("fleet") => super::ticket_reply_key(text).into_iter().collect(),
+                    _ => Vec::new(),
+                };
+                for key in found {
+                    if !keys.contains(&key) {
+                        keys.push(key);
+                    }
+                }
+            }
+        }
+        match keys.as_slice() {
+            [] => Err(NO_FIX_TICKET.into()),
+            [key] => (self.actions.fix)(json!({ "ticket": key, "since": row.ts })).await,
+            many => Err(format!(
+                "name one ticket to fix: {}{}.",
+                many[..many.len().min(3)].join(", "),
+                if many.len() > 3 { ", …" } else { "" }
+            )),
+        }
     }
 
     pub(super) async fn start_from(

@@ -2,7 +2,7 @@ use fleet::config::schema::{
     HarnessKind, HarnessProfile, LinearMode, ProjectLinear, ProjectSpec, Rules,
 };
 use fleet::daemon::slack::intent::{
-    Intent, intent, investigation, pr_links, repo_links, ticket_ids,
+    Intent, intent, investigation, linear_keys, pr_links, repo_links, ticket_ids,
 };
 
 const PR: &str = "<https://github.com/o/r/pull/7>";
@@ -282,6 +282,63 @@ fn a_ticket_is_asked_in_a_thread() {
     ] {
         assert_eq!(intent(text, true), Some(Intent::Investigate), "{text}");
     }
+}
+
+// it: a fix is a command head: a fix verb after polite or lead words, no negation, no question unless asked with a modal
+#[test]
+fn a_fix_is_a_command_head() {
+    for text in [
+        "fix ENG-12",
+        "corrige ENG-12 stp",
+        "tu peux corriger ça ?",
+        "can you fix ENG-12?",
+        "please fix this",
+        "répare le login",
+        "fix ENG-12: checkout review screen crashes",
+        "Corrige <https://linear.app/acme/issue/ENG-12/login-loop|ENG-12>",
+        "fix T-12",
+        "fixez ENG-12 svp",
+    ] {
+        assert_eq!(intent(text, true), Some(Intent::Fix), "{text}");
+        assert_ne!(intent(text, false), Some(Intent::Fix), "{text}");
+    }
+    for text in [
+        "fix status?",
+        "fix status? thanks",
+        "Can you explain how to fix this?",
+        "I can probably help fix this",
+        "Don't investigate and fix this",
+        "Do not do the following: fix A; fix B",
+        "ne corrige pas ENG-1",
+        "who will fix ENG-1",
+        "the fix is in ENG-1",
+        "patch ENG-12 was merged",
+        "corrige ENG-12 sans toucher à l'API",
+        "fix the review on <https://github.com/o/r/pull/7>",
+        "you fix ENG-12",
+        "fix ENG-12 ? or not ?",
+        "ne corrige rien",
+        "don't fix ENG-12",
+        "<@UALICE> fix ENG-12",
+        "Fix for ENG-12 is ready.",
+        "fix merged, thanks",
+        "corrige pour ENG-12 en review",
+    ] {
+        assert_ne!(intent(text, true), Some(Intent::Fix), "{text}");
+    }
+}
+
+// it: reads Linear keys from the text and from linear.app issue links, upper-cased and once each
+#[test]
+fn reads_linear_keys() {
+    assert_eq!(linear_keys("fix eng-12 and ENG-12"), vec!["ENG-12"]);
+    assert_eq!(
+        linear_keys("fix <https://linear.app/acme/issue/my_team-7/title|the bug> or WEB-3"),
+        vec!["MY_TEAM-7", "WEB-3"]
+    );
+    assert_eq!(linear_keys("<@U12-3> fix"), Vec::<String>::new());
+    assert_eq!(linear_keys("ENG-0 x-ENG-1 ENG-1x"), Vec::<String>::new());
+    assert_eq!(linear_keys("(ENG-4), ENG-5."), vec!["ENG-4", "ENG-5"]);
 }
 
 // it: reads PR links from hrefs and bare urls only, on github.com, with a positive number

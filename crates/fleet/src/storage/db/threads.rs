@@ -1004,6 +1004,7 @@ impl Storage {
                 )?;
                 run("DELETE FROM journal WHERE at < ?")?;
                 run("DELETE FROM slack_tickets WHERE state <> 'pending' AND settled_at < ?")?;
+                run("DELETE FROM linear_fix_grants WHERE created_at < ?")?;
                 run("DELETE FROM slack_origins WHERE created_at < ? AND thread NOT IN (SELECT id FROM threads WHERE state <> 'resolved')")?;
                 run("DELETE FROM review_followups WHERE state = 'closed' AND updated_at < ?")?;
                 run("DELETE FROM slack_inbox WHERE state IN ('done', 'interrupted') AND created_at < ? AND NOT (kind = 'chief' AND target IS NOT NULL AND ts = (SELECT max(ts) FROM slack_inbox AS mark WHERE mark.channel = slack_inbox.channel AND mark.kind = 'chief' AND mark.target IS NOT NULL AND coalesce(mark.thread_ts, mark.ts) = coalesce(slack_inbox.thread_ts, slack_inbox.ts)))")?;

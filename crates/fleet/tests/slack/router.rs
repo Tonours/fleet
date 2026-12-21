@@ -396,6 +396,11 @@ fn acting(
         STARTS.with(|starts| starts.borrow_mut().push(("investigate", params)));
         Box::pin(async { Ok("p1/eng-1881-investigate (th-3)".to_string()) })
     });
+    actions.fix = Rc::new(|params| {
+        let ticket = params["ticket"].as_str().unwrap_or_default().to_string();
+        STARTS.with(|starts| starts.borrow_mut().push(("fix", params)));
+        Box::pin(async move { Ok(format!("Fixing {ticket}: Fleet starts it after triage.")) })
+    });
     STARTS.with(|starts| starts.borrow_mut().clear());
     actions.ticket_result = Rc::new(|_| {
         let result = TICKET_RESULT.with(|result| result.borrow().clone());
@@ -8517,6 +8522,216 @@ fn an_investigation_mention_carries_the_thread() {
                 .iter()
                 .any(|(thread, text)| thread == "5.0"
                     && text.starts_with("Not started: cannot read this thread: "))
+        );
+        rig.slack.stop().await;
+    });
+}
+
+fn fix_tickets() -> Vec<String> {
+    starts()
+        .iter()
+        .filter(|(kind, _)| *kind == "fix")
+        .map(|(_, params)| params["ticket"].as_str().unwrap_or_default().to_string())
+        .collect()
+}
+
+// it: a fix takes the owner's own key first, else one key the owner or Fleet's ticket link gave in the thread
+#[test]
+fn a_fix_mention_picks_one_ticket_from_the_owner_or_fleets_link() {
+    run(async {
+        let rig = rig();
+        let thread = json!([
+            {"user": "U0OWNER", "ts": "5.0", "text": "login loops, see ENG-2"},
+            {"user": "U0A", "ts": "5.01", "text": "or maybe WEB-9"},
+            {"user": "U0BOT", "bot_id": "B0BOT", "ts": "5.02", "text": "I think ENG-77 is related"},
+            {"bot_id": "B0LINEAR", "ts": "5.03", "text": "Created issue ENG-88"},
+        ]);
+        fs::write(rig.fake.path("replies.1"), page(thread, "")).unwrap();
+        ask_in_thread(&rig, "5.1", "corrige stp").await;
+        assert_eq!(
+            row_target(&rig, "5.1"),
+            (SlackInboxKind::Command, Some("fix".to_string()))
+        );
+        assert_eq!(fix_tickets(), vec!["ENG-2"]);
+        assert!(
+            starts()
+                .iter()
+                .any(|(kind, params)| *kind == "fix" && params["since"] == "5.1")
+        );
+        assert!(rig.private_in("C9").contains(&(
+            "5.0".to_string(),
+            "Fixing ENG-2: Fleet starts it after triage.".to_string()
+        )));
+
+        ask_in_thread(&rig, "5.2", "fix MY_TEAM-12").await;
+        assert_eq!(fix_tickets(), vec!["ENG-2", "MY_TEAM-12"]);
+
+        ask_in_thread(&rig, "5.3", "fix ENG-1 and ENG-2").await;
+        assert_eq!(fix_tickets().len(), 2);
+        assert!(rig.private_in("C9").contains(&(
+            "5.0".to_string(),
+            "Not started: name one ticket to fix: ENG-1, ENG-2.".to_string()
+        )));
+
+        let linked = json!([
+            {"user": "U0A", "ts": "5.0", "text": "login loops in ENG-3"},
+            {"user": "U0BOT", "bot_id": "B0BOT", "ts": "5.04",
+             "text": "Ticket Linear : <https://linear.app/acme/issue/ENG-4|ENG-4>"},
+        ]);
+        fs::write(rig.fake.path("replies.2"), page(linked, "")).unwrap();
+        ask_in_thread(&rig, "5.4", "please fix this").await;
+        assert_eq!(fix_tickets().last().map(String::as_str), Some("ENG-4"));
+
+        let both = json!([
+            {"user": "U0OWNER", "ts": "5.0", "text": "ENG-5 and ENG-6 and WEB-1 and WEB-2"},
+        ]);
+        fs::write(rig.fake.path("replies.3"), page(both, "")).unwrap();
+        ask_in_thread(&rig, "5.5", "fix").await;
+        assert!(rig.private_in("C9").contains(&(
+            "5.0".to_string(),
+            "Not started: name one ticket to fix: ENG-5, ENG-6, WEB-1, ….".to_string()
+        )));
+
+        let none = json!([{"user": "U0A", "ts": "5.0", "text": "it loops"}]);
+        fs::write(rig.fake.path("replies.4"), page(none, "")).unwrap();
+        ask_in_thread(&rig, "5.6", "fix").await;
+        assert!(rig.private_in("C9").contains(&(
+            "5.0".to_string(),
+            "Not started: name the ticket to fix.".to_string()
+        )));
+
+        let long: Vec<Value> =
+            std::iter::once(json!({"user": "U0OWNER", "ts": "5.0", "text": "ENG-7"}))
+                .chain((0..40).map(
+                    |n| json!({"user": "U0A", "ts": format!("5.{:03}", n + 100), "text": "more"}),
+                ))
+                .collect();
+        fs::write(rig.fake.path("replies.5"), page(json!(long), "")).unwrap();
+        ask_in_thread(&rig, "5.7", "fix").await;
+        assert!(rig.private_in("C9").contains(&(
+            "5.0".to_string(),
+            "Not started: this thread is too long to find the ticket, name it.".to_string()
+        )));
+        assert_eq!(fix_tickets().len(), 3);
+        rig.slack.stop().await;
+    });
+}
+
+// it: in the configured channel a fix reaches the fix action before a followed thread's pass-through, a card reply stays an answer, the DM never fixes
+#[test]
+fn a_fix_in_a_followed_thread_is_a_command_and_a_card_reply_an_answer() {
+    run(async {
+        let rig = rig_in(
+            crate::common::temp_dir(),
+            |_| crate::support::idle_chief(),
+            Some("C0FLEET"),
+        );
+        rig.slack.start();
+        let said = |ts: &str, text: &str, extra: Value| {
+            let mut extra = extra;
+            extra["channel"] = json!("C0FLEET");
+            extra["channel_type"] = json!("group");
+            let mut envelope = message("U0OWNER", ts, text, extra);
+            envelope["payload"]["authorizations"] = json!([{"user_id": "U0BOT"}]);
+            envelope
+        };
+        let target = |ts: &str| {
+            let row = rig.storage.slack_inbox("C0FLEET", ts).unwrap().unwrap();
+            (row.kind, row.target)
+        };
+        rig.storage
+            .record_thread(&fleet::storage::db::NewThread {
+                id: "t1".into(),
+                project: "p1".into(),
+                slug: "t1".into(),
+                repo: None,
+                dir: "/tmp/t1".into(),
+                task: "Task".into(),
+                created_by: "owner".into(),
+                kind: None,
+                parent: None,
+                model: None,
+                effort: None,
+                harness: None,
+                profile: None,
+                done_when: None,
+            })
+            .unwrap();
+        rig.storage
+            .set_thread_state(
+                "t1",
+                fleet::storage::db::ThreadState::Sleeping,
+                &Default::default(),
+            )
+            .unwrap();
+        rig.storage
+            .set_subscription(&fleet::storage::db::Subscription {
+                thread: "t1".into(),
+                source: "slack".into(),
+                key: "C0FLEET:7.0".into(),
+                following: true,
+            })
+            .unwrap();
+        rig.send(said(
+            "7.1",
+            "<@U0BOT> please change the approach",
+            json!({"thread_ts": "7.0"}),
+        ))
+        .await;
+        assert_eq!(
+            target("7.1"),
+            (SlackInboxKind::Command, Some("pass-through".to_string()))
+        );
+        rig.send(said(
+            "7.2",
+            "<@U0BOT> fix ENG-12",
+            json!({"thread_ts": "7.0"}),
+        ))
+        .await;
+        assert_eq!(
+            target("7.2"),
+            (SlackInboxKind::Command, Some("fix".to_string()))
+        );
+        rig.send(said(
+            "7.21",
+            "<@U0BOT> corrige ça stp",
+            json!({"thread_ts": "7.0"}),
+        ))
+        .await;
+        assert_eq!(
+            target("7.21"),
+            (SlackInboxKind::Command, Some("pass-through".to_string()))
+        );
+        rig.send(said("7.3", "<@U0BOT> corrige ENG-13 stp", json!({})))
+            .await;
+        assert_eq!(
+            target("7.3"),
+            (SlackInboxKind::Command, Some("fix".to_string()))
+        );
+        rig.ask("q1", "100.1");
+        rig.storage
+            .insert_slack_post(&NewSlackPost {
+                channel: "C0FLEET".to_string(),
+                ts: "100.2".to_string(),
+                kind: SlackKind::Question,
+                item: "q1".to_string(),
+                thread: None,
+                generation: "1".to_string(),
+                posted_at: iso_string(T0),
+            })
+            .unwrap();
+        rig.send(said(
+            "7.4",
+            "<@U0BOT> fix ENG-12",
+            json!({"thread_ts": "100.2"}),
+        ))
+        .await;
+        assert_eq!(target("7.4").0, SlackInboxKind::Answer);
+        rig.send(message("U0OWNER", "8.1", "fix ENG-12", json!({})))
+            .await;
+        assert_eq!(
+            rig.storage.slack_inbox(DM, "8.1").unwrap().unwrap().kind,
+            SlackInboxKind::Chief
         );
         rig.slack.stop().await;
     });

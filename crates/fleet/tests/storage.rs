@@ -4,7 +4,6 @@
 mod common;
 
 use common::temp_dir;
-use fleet::storage::db::NewTicket;
 use fleet::storage::db::{
     AskRecord, AskStatus, BriefRecord, BriefStatus, BriefSynthesis, EffectEnd, EffectFields,
     EndedTick, EventKind, MIGRATIONS, MemoryChange, MemoryScope, NewAsk, NewBrief, NewProposal,
@@ -20,6 +19,7 @@ use fleet::storage::db::{
 use fleet::storage::db::{
     DeferredHandoverState, NewDeferredHandover, NewQueuedStart, QueuedStartState,
 };
+use fleet::storage::db::{FixGrant, NewTicket};
 use rusqlite::Connection;
 use serde_json::json;
 use std::fs;
@@ -30,6 +30,7 @@ use std::path::{Path, PathBuf};
 macro_rules! undo_desktop {
     ($rest:literal) => {
         concat!(
+            "DROP TABLE linear_fix_grants; ",
             "DROP TABLE slack_origins; ",
             "DROP TABLE slack_tickets; ",
             "DROP TABLE decider_incidents; ",
@@ -4994,7 +4995,7 @@ fn schema_parity() {
     let dir = temp_dir();
     let path = db_path(&dir);
     open(&path).close().expect("close");
-    let expected = fs::read_to_string(fixture("schema-v96.txt")).expect("schema fixture");
+    let expected = fs::read_to_string(fixture("schema-v97.txt")).expect("schema fixture");
     assert_eq!(schema_dump(&raw(&path)), expected);
 }
 
@@ -11084,4 +11085,45 @@ fn upgrade_from_v94_adds_slack_tickets() {
     assert_eq!(storage.pending_slack_tickets().unwrap().len(), 1);
     storage.close().unwrap();
     assert_eq!(user_version(&raw(&path)), SCHEMA_VERSION);
+}
+
+#[test]
+fn upgrades_a_schema_96_database_with_fix_grants_that_replace_reopen_and_prune() {
+    let dir = temp_dir();
+    let path = db_path(&dir);
+    drop(seed_at(&path, 96));
+    let storage = open(&path);
+    assert_eq!(
+        storage.settings().expect("settings").schema_version,
+        SCHEMA_VERSION
+    );
+    let grant = |content: &str, at: &str| FixGrant {
+        ticket_id: "issue-1".into(),
+        identifier: "ENG-12".into(),
+        project: "app".into(),
+        team: "ENG".into(),
+        content: content.into(),
+        reopened: false,
+        created_at: at.into(),
+    };
+    assert_eq!(storage.fix_grant("issue-1").expect("read"), None);
+    storage
+        .grant_fix(&grant("old", "2026-12-19T08:00:00.000Z"))
+        .expect("grant");
+    storage
+        .grant_fix(&grant("new", "2026-12-19T09:00:00.000Z"))
+        .expect("replace");
+    storage.mark_fix_reopened("issue-1").expect("reopened");
+    let stored = storage.fix_grant("issue-1").expect("read").expect("grant");
+    assert_eq!(stored.content, "new");
+    assert!(stored.reopened);
+    storage.prune("2026-12-19T08:30:00.000Z").expect("prune");
+    assert!(storage.fix_grant("issue-1").expect("read").is_some());
+    storage.prune("2026-12-19T10:00:00.000Z").expect("prune");
+    assert_eq!(storage.fix_grant("issue-1").expect("read"), None);
+    storage
+        .grant_fix(&grant("again", "2026-12-19T11:00:00.000Z"))
+        .expect("grant");
+    storage.drop_fix_grant("issue-1").expect("drop");
+    assert_eq!(storage.fix_grant("issue-1").expect("read"), None);
 }

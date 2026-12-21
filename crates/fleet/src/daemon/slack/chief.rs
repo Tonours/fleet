@@ -601,10 +601,7 @@ impl Slack {
         self.readable(read)
     }
 
-    pub(super) fn readable(
-        &self,
-        read: Result<VecDeque<Value>, SlackError>,
-    ) -> Result<VecDeque<Value>, String> {
+    pub(super) fn readable<T>(&self, read: Result<T, SlackError>) -> Result<T, String> {
         read.map_err(|error| {
             (self.log)(&format!("slack: context failed: {error}"));
             error.to_string().trim_start_matches("slack: ").to_string()
@@ -787,7 +784,19 @@ impl Slack {
         root: &str,
         foreign: bool,
     ) -> Result<VecDeque<Value>, SlackError> {
+        Ok(self.thread_window(row, root, foreign).await?.0)
+    }
+
+    /// The thread's root and its latest messages up to `row`, and whether
+    /// older messages were left out.
+    pub(super) async fn thread_window(
+        &self,
+        row: &SlackInboxRow,
+        root: &str,
+        foreign: bool,
+    ) -> Result<(VecDeque<Value>, bool), SlackError> {
         let (token, bot) = self.reader().await?;
+        let mut cut = false;
         let mut kept = VecDeque::new();
         let mut first = None;
         let mut cursor = String::new();
@@ -817,6 +826,7 @@ impl Slack {
                     kept.push_back(entry);
                     if kept.len() > HISTORY_MAX - usize::from(first.is_some()) {
                         kept.pop_front();
+                        cut = true;
                     }
                 }
             }
@@ -832,7 +842,7 @@ impl Slack {
         if let Some(first) = first {
             kept.push_front(first);
         }
-        Ok(kept)
+        Ok((kept, cut || !cursor.is_empty()))
     }
 }
 

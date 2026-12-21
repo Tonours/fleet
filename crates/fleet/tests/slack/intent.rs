@@ -254,6 +254,8 @@ fn a_ticket_is_asked_in_a_thread() {
         "You now open a ticket automatically when CI fails?",
         "ouvre le ticket",
         "Create a ticket, we need you to fix the crash",
+        "Create a ticket I need you to fix the crash",
+        "Crée un ticket il faut que tu corriges le bug",
         "Crée un ticket. Je veux que tu corriges le bug.",
         "Crée un ticket et corrige-le pour que ça marche",
         "Create a ticket with details and then try to fix it",

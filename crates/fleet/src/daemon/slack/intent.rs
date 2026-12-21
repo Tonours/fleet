@@ -387,8 +387,9 @@ fn tickets_in(clause: &[String]) -> bool {
 
 fn fixes_in(clause: &[String]) -> bool {
     // `to`, `pour` or `afin de` before the fix, after a created ticket of the
-    // same clause with no `and` between: `a ticket with enough detail to fix
-    // it`, not `use the ticket as a checklist to fix it`.
+    // same clause with no `and` nor subject between: `a ticket with enough
+    // detail to fix it`, not `use the ticket as a checklist to fix it` nor
+    // `a ticket I need you to fix it`.
     let purpose = |at: usize| {
         PURPOSE.iter().any(|lead| {
             if at <= lead.len() || clause[at - lead.len()..at] != **lead {
@@ -399,7 +400,16 @@ fn fixes_in(clause: &[String]) -> bool {
                 .iter()
                 .rposition(|word| ["and", "et"].contains(&word.as_str()))
                 .map_or(0, |and| and + 1);
-            tickets_in(&span[from..])
+            let span = &span[from..];
+            let after = span
+                .iter()
+                .rposition(|word| ["ticket", "tickets"].contains(&word.as_str()))
+                .map_or(span.len(), |ticket| ticket + 1);
+            tickets_in(span)
+                && !span[after..].iter().any(|word| {
+                    SUBJECTS.contains(&word.as_str())
+                        || ["you", "tu", "vous", "te", "t"].contains(&word.as_str())
+                })
         })
     };
     // A fix whose subject is the owner is their own act (`I'll update you and

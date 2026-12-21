@@ -267,7 +267,7 @@ export function Fleet({
         data-anchor
         data-part="fleet-desk"
         data-interactive="true"
-        className="decision-desk grid grid-cols-[clamp(292px,23vw,400px)_minmax(0,1fr)_clamp(260px,21vw,360px)]"
+        className="decision-desk grid grid-cols-[clamp(292px,23cqw,400px)_minmax(0,1fr)_clamp(260px,21cqw,360px)]"
       >
         <aside
           aria-label="Liste de la flotte"
@@ -425,7 +425,7 @@ export function Fleet({
         </aside>
         <section
           aria-label="Détail de l’agent"
-          className="min-w-0 px-[clamp(1.5rem,3vw,4rem)] pb-10 min-h-[calc(100dvh-6.625rem)]"
+          className="min-w-0 px-[clamp(1.5rem,3cqw,4rem)] pb-10 min-h-[calc(100dvh-6.625rem)]"
         >
           {chosenMission && chosenInfo ? (
             <div className="mx-auto max-w-[54rem]">
@@ -443,7 +443,7 @@ export function Fleet({
                 <time className="shrink-0">Relevé à {dateLabel(board.at, board.at)}</time>
               </div>
               <div className="pt-3 pb-5">
-                <h2 className="m-0 text-[clamp(1.625rem,2vw,2.25rem)] leading-tight font-semibold tracking-[-0.03em] text-foreground">
+                <h2 className="m-0 text-[clamp(1.625rem,2cqw,2.25rem)] leading-tight font-semibold tracking-[-0.03em] text-foreground">
                   {(() => {
                     if (!chosenMember) return chosenInfo.title;
                     const memberName = chosenMember.pane?.agent || missionTitle(chosenMember.slug);
@@ -557,7 +557,7 @@ export function Fleet({
         </section>
         <aside
           aria-label="Mission"
-          className="sticky top-0 h-[calc(100dvh-6.625rem)] overflow-y-auto overscroll-contain border-l border-border px-[clamp(1.25rem,1.8vw,2.25rem)] pb-8"
+          className="sticky top-0 h-[calc(100dvh-6.625rem)] overflow-y-auto overscroll-contain border-l border-border px-[clamp(1.25rem,1.8cqw,2.25rem)] pb-8"
         >
           <div className="flex h-14 items-center gap-2 text-xs text-muted-foreground">
             <UsersRound aria-hidden className="size-4" />
@@ -961,7 +961,7 @@ export function Personal({
         data-anchor
         data-interactive="true"
         data-part="personal-desk"
-        className="decision-desk min-[64rem]:grid min-[64rem]:grid-cols-[clamp(292px,23vw,420px)_minmax(0,1fr)]"
+        className="decision-desk min-[64rem]:grid min-[64rem]:grid-cols-[clamp(292px,23cqw,420px)_minmax(0,1fr)]"
       >
         <aside
           aria-label="Liste des PR"

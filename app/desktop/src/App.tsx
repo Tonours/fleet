@@ -389,11 +389,14 @@ export default function App() {
           close={() => setDiagnosticsOpen(false)}
         />
       )}
+      <div data-part="split" className="relative flex min-h-0 flex-1">
+      {/* The width of main gives its percentage insets, not the width of the row. */}
+      <div className="@container flex min-w-0 flex-1 flex-col">
       <main
         ref={feed}
         tabIndex={0}
         aria-label={board?.desktop && space ? 'Fleet · ' + space : 'Activité Fleet'}
-        className="column min-h-0 flex-1 has-[[data-part=composer]:not(:focus-within)]:scroll-pb-44 has-[[data-part=composer]]:pb-0 overflow-y-auto pt-2.5 pb-11 wrap-anywhere focus-visible:outline-1 focus-visible:-outline-offset-1 [overflow-anchor:none] [scrollbar-gutter:stable] [scrollbar-width:thin]"
+        className="column min-h-0 min-w-0 flex-1 has-[[data-part=composer]:not(:focus-within)]:scroll-pb-44 has-[[data-part=composer]]:pb-0 overflow-y-auto pt-2.5 pb-11 wrap-anywhere focus-visible:outline-1 focus-visible:-outline-offset-1 [overflow-anchor:none] [scrollbar-gutter:stable] [scrollbar-width:thin]"
       >
         {board?.desktop ? (
           <ReferenceScope board={board as Reading}>
@@ -431,6 +434,9 @@ export default function App() {
           </section>
         )}
       </main>
+      </div>
+      <div id="side-pane" className="contents" />
+      </div>
     </PollClock>
   );
 }

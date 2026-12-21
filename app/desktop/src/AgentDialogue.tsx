@@ -442,7 +442,7 @@ export function AgentDialogue({ scope, contact, summary }: {
   const rows = group(lines);
   const latest = lines.filter(line => line.kind === 'reply' && line.source === name).at(-1);
   return (
-    <section className="flex min-w-0 flex-col gap-2" data-part="agent-dialogue" data-interactive="true">
+    <section className="flex h-full min-w-0 flex-col gap-2" data-part="agent-dialogue" data-interactive="true">
       {summary?.(latest && { body: latest.body, time: latest.time })}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h3 className="m-0 text-base/6 font-semibold">Discussion avec {name}</h3>
@@ -458,7 +458,7 @@ export function AgentDialogue({ scope, contact, summary }: {
         </p>
       )}
       <div ref={list} role="region" aria-label="Conversation de l’agent" tabIndex={0}
-        className="h-[clamp(12rem,calc(85dvh-29rem),26rem)] overflow-y-auto overscroll-contain border-y pr-2 focus-visible:-outline-offset-2"
+        className="min-h-48 flex-1 overflow-y-auto overscroll-contain border-y pr-2 focus-visible:-outline-offset-2"
         onScroll={e => {
           const el = e.currentTarget;
           const bottom = el.scrollHeight - el.clientHeight;

@@ -141,7 +141,7 @@ export function questionLabel(text: string) {
 }
 
 export const decisionTitle =
-  'mt-3 mb-4 text-[clamp(1.625rem,2.1vw,2.5625rem)] leading-[1.18] font-semibold tracking-[-0.035em] text-balance';
+  'mt-3 mb-4 text-[clamp(1.625rem,2.1cqw,2.5625rem)] leading-[1.18] font-semibold tracking-[-0.035em] text-balance';
 
 export function QuestionHeading({
   text,

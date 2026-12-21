@@ -21,11 +21,13 @@ let html = """
 <!doctype html><style>\(styles)</style>
 <div id="app" class="flex h-screen flex-col">
   <div class="column" data-part="status">OK</div>
-  <main class="column overflow-y-auto"><div data-part="workspace">
+  <div data-part="split" class="relative flex min-h-0 flex-1"><div class="@container flex min-w-0 flex-1 flex-col">
+  <main class="column min-h-0 min-w-0 flex-1 overflow-y-auto"><div data-part="workspace">
     <section aria-label="Fleet"><div>Fleet</div></section>
     <section aria-label="Mes PR" hidden><div class="decision-desk" data-interactive="true">Mes PR</div></section>
     <section aria-label="Reviews" hidden><div class="decision-desk" data-interactive="true">Reviews</div></section>
   </div></main>
+  </div><div id="side-pane" class="contents"></div></div>
 </div>
 """
 

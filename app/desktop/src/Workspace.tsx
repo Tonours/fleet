@@ -41,7 +41,7 @@ import { type Detail, type Draft, display, hasDecisionDraft, peek, pendingId } f
 import { behindModal, focusTitle, ReturnFocus } from './modal';
 import { Palette, type Goal, type Loaded } from './Palette';
 import { Access } from './AccessDialog';
-import { AgentDetailDialog, AgentsDialog } from './AgentDetail';
+import { AgentPane, AgentsDialog } from './AgentDetail';
 import { AgentOverview } from './AgentOverview';
 import { blockedThreadLabel, needsActivityCheck, observedAgents, revalidateAgentRef, threadLinks, type AgentExactRef, type ObservedAgent } from './agents';
 import { ThreadLinks, type ThreadLink } from './Markdown';
@@ -72,8 +72,9 @@ type DialogState =
   | { kind: 'agents'; filter?: string; activityFilter?: 'blocked' | 'check' }
   | 'queue'
   | Private
-  | `${Private}FromQueue`
-  | { kind: 'agentDetail'; ref: AgentExactRef; initialName: string; invalid?: boolean };
+  | `${Private}FromQueue`;
+
+type Pane = { ref: AgentExactRef; initialName: string; invalid: boolean };
 
 interface Props extends Scope {
   drafts: Map<string, Draft>;
@@ -295,6 +296,8 @@ export function Workspace(props: Props) {
 
   const pending = d.decisions ? pendingId(props) : undefined;
   const [dialog, setDialog] = useState<DialogState>();
+  const [pane, setPane] = useState<Pane>();
+  const paneSlot = document.getElementById('side-pane');
   const entire = !!d.attention;
   useLayoutEffect(() => {
     // Offered again later, the queue waits for a new gesture.
@@ -493,7 +496,8 @@ export function Workspace(props: Props) {
       target: props.target,
       connection: daemonKey,
     });
-    setDialog({ kind: 'agentDetail', ref, initialName: ref.agentName, invalid: !matched });
+    setDialog(undefined);
+    setPane({ ref, initialName: ref.agentName, invalid: !matched });
   }
   // A thread named in a reply opens like its observed activity. `inspectAgent` reads the board this lookup was built from.
   const threadLink = useMemo<ThreadLink>(() => {
@@ -782,7 +786,8 @@ export function Workspace(props: Props) {
       if (open instanceof HTMLDetailsElement) {
         open.open = false;
         open.querySelector('summary')?.focus();
-      } else go('chief');
+      } else if (pane) setPane(undefined);
+      else go('chief');
     } else if (key === 'j' || key === 'k') {
       const items = [...(main.current?.querySelectorAll<HTMLElement>('[data-item]') ?? [])].filter(
         (el) => el.getClientRects().length && !el.matches('details:not([open]) details > summary'),
@@ -953,16 +958,6 @@ export function Workspace(props: Props) {
               onInspect={inspectAgent}
               close={() => setDialog(undefined)}
             />
-          ) : typeof dialog === 'object' ? (
-            <AgentDetailDialog
-              scope={props}
-              connection={daemonKey}
-              exactRef={dialog.ref}
-              initialName={dialog.initialName}
-              invalid={dialog.invalid}
-              openList={() => setDialog({ kind: 'agents' })}
-              close={() => setDialog(undefined)}
-            />
           ) : dialog === 'queue' ? (
             <Queue
               scope={props}
@@ -985,6 +980,19 @@ export function Workspace(props: Props) {
           )}
         </ReturnFocus>
       )}
+      {pane && paneSlot && createPortal(
+        <AgentPane
+          key={`${pane.ref.memberId}:${pane.ref.generation}`}
+          scope={props}
+          connection={daemonKey}
+          exactRef={pane.ref}
+          initialName={pane.initialName}
+          invalid={pane.invalid}
+          openList={() => setDialog({ kind: 'agents' })}
+          close={() => setPane(undefined)}
+        />,
+        paneSlot,
+      )}
       {absent && (
         <p role="status" className="mb-4">
           {absent} · <span>Absent du dernier relevé</span>
@@ -993,6 +1001,7 @@ export function Workspace(props: Props) {
 
       {space === 'chief' && (
         <AgentOverview
+          hidden={!!pane}
           roster={roster}
           onInspect={inspectAgent}
           onCheckBlockages={openBlockages}

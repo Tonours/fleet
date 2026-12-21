@@ -106,7 +106,7 @@ test('G6 · finds Iris at 900px and 1680px, shows 5 of 7 rows, expands, collapse
 
   // Open waiting/blocked Iris (Docs, no member success -> must NOT borrow family success!).
   await irisOptions.filter({ hasText: 'Docs' }).click();
-  const detail = page.getByRole('dialog', { name: /Iris/ });
+  const detail = page.getByRole('complementary', { name: /Iris/ });
   await expect(detail).toBeVisible();
   await expect(detail).toContainText('Docs');
   await expect(detail).toContainText('Bloqué');
@@ -114,6 +114,7 @@ test('G6 · finds Iris at 900px and 1680px, shows 5 of 7 rows, expands, collapse
   await expect(detail).toContainText('Validation des traductions');
   await expect(detail).toContainText('Aucune réussite vérifiée');
   await expect(detail).not.toContainText('Succès famille');
+  await detail.getByRole('tab', { name: 'État et liens' }).click();
   await expect(detail.getByRole('link', { name: '#82' })).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(detail).toHaveCount(0);
@@ -126,6 +127,7 @@ test('G6 · finds Iris at 900px and 1680px, shows 5 of 7 rows, expands, collapse
   await expect(detail).toContainText('Tests unitaires');
   await expect(detail).toContainText('abc1234');
   await expect(detail).toContainText('Contrôle');
+  await detail.getByRole('tab', { name: 'État et liens' }).click();
   await expect(detail.getByRole('link', { name: '#81' })).toBeVisible();
   await page.keyboard.press('Escape');
 
@@ -251,7 +253,7 @@ test('G6 · separates same-project homonyms, catalogue, desktop.others and avoid
 
   // Opening unreadable member detail flags the future work timestamp.
   await aside.getByRole('button', { name: 'Iris' }).first().click();
-  const detail = page.getByRole('dialog', { name: /Iris/ });
+  const detail = page.getByRole('complementary', { name: /Iris/ });
   await expect(detail).toContainText('Horodatage');
   await expect(detail).toContainText('Terminal illisible');
   await page.keyboard.press('Escape');
@@ -287,11 +289,11 @@ test('G6 · revalidates exact detail on selection and while open, never substitu
   const beforePoll1 = tick;
   await expect.poll(() => tick, { timeout: 15000 }).toBeGreaterThan(beforePoll1);
   await opt.click();
-  const detail = page.getByRole('dialog', { name: /Iris/ });
+  const detail = page.getByRole('complementary', { name: /Iris/ });
   await expect(detail).toBeVisible();
   await expect(detail).toContainText(/changé ou ne figure plus/i);
   await expect(detail).toContainText(/Aucune autre session n’a été substituée/i);
-  await expect(page.getByRole('dialog', { name: /Nova/ })).toHaveCount(0);
+  await expect(page.getByRole('complementary', { name: /Nova/ })).toHaveCount(0);
 
   // 2. Open valid Iris Docs detail, then mutate session/generation on poll while open -> invalidates cleanly.
   await page.keyboard.press('Escape');
@@ -351,7 +353,7 @@ test('G6 · restores native textarea focus, selection [3,7], draft and 1px scrol
       await palette(page).getByRole('button', { name: 'Fermer', exact: true }).click();
     } else {
       await palette(page).getByRole('group', { name: 'Agents' }).getByRole('option', { name: /Iris/ }).first().click();
-      await expect(page.getByRole('dialog', { name: /Iris/ })).toBeVisible();
+      await expect(page.getByRole('complementary', { name: /Iris/ })).toBeVisible();
       await page.keyboard.press('Escape');
     }
 
@@ -536,8 +538,10 @@ test('G6 · Iris outside first 5 rows, daemon restart, target switch, githubOrgs
 
   // Open Iris Docs (ExternalOrg PR #86 -> githubOrgs=['ForestAdmin'] keeps link inert!).
   await opts.filter({ hasText: 'Docs' }).click();
-  const detail = page.getByRole('dialog', { name: /Iris/ });
+  const detail = page.getByRole('complementary', { name: /Iris/ });
   await expect(detail).toBeVisible();
+  await detail.getByRole('tab', { name: 'État et liens' }).click();
+  await expect(detail.getByRole('tabpanel', { name: 'État et liens' })).toContainText('#86');
   await expect(detail.getByRole('link', { name: '#86' })).toHaveCount(0);
   await page.keyboard.press('Escape');
 
@@ -638,7 +642,7 @@ test('I2 review · distinguish same-project activities by PR and a blocked threa
   const list = page.getByRole('dialog', { name: 'Activités observées' });
   await expect(list.getByRole('listitem')).toHaveCount(1);
   await list.getByRole('button', { name: /Iris/ }).click();
-  await expect(page.getByRole('dialog')).toContainText('Terminal actif');
+  await expect(page.getByRole('complementary')).toContainText('Terminal actif');
   await page.keyboard.press('Escape');
   await expect(entry).toBeFocused();
   expect(rig.chat.blockages.calls).toEqual([]);
@@ -695,7 +699,7 @@ test('Agent discussion follows only the chosen thread, pauses for reading and st
   expect(reads()).toHaveLength(0);
   const row = overview(page).getByRole('listitem').filter({ hasText: 'Contrôler App' });
   await row.click({ position: { x: 8, y: 8 } });
-  const detail = page.getByRole('dialog', { name: /Iris/ });
+  const detail = page.getByRole('complementary', { name: /Iris/ });
   const log = detail.getByRole('region', { name: 'Conversation de l’agent' });
   await expect(log).toContainText('t0 réponse 62');
   await expect(log).not.toContainText('t1 réponse');
@@ -756,12 +760,12 @@ test('Agent discussion checks the private root without a pane and discards late 
   await expect.poll(held.waiting).toBe(true);
   root = 'changed';
   await page.clock.fastForward(6100);
-  await expect(page.getByRole('dialog')).toContainText('Cette activité a changé');
+  await expect(page.getByRole('complementary')).toContainText('Cette activité a changé');
   expect(held.calls()).toBe(1);
   held.release({ version: 1, live: true, messages: [], more: false,
     events: [{ seq: 1, at: new Date(now).toISOString(), kind: 'event', subject: '', text: 'Ancien journal' }] });
   await page.clock.fastForward(3000);
-  await expect(page.getByRole('dialog')).not.toContainText('Ancien journal');
+  await expect(page.getByRole('complementary')).not.toContainText('Ancien journal');
 });
 
 test('Agent discussion retries a failed read and clears private rows when access disappears', { tag: '@flow' }, async ({ page }) => {
@@ -777,7 +781,7 @@ test('Agent discussion retries a failed read and clears private rows when access
   const held = rig.holdRequest('agent-history');
   const calls = journal(rig.chat);
   await overview(page).getByRole('button', { name: /Iris · App/ }).click();
-  const detail = page.getByRole('dialog', { name: /Iris/ });
+  const detail = page.getByRole('complementary', { name: /Iris/ });
   await expect.poll(held.waiting).toBe(true);
   held.release('timeout');
   await expect(detail).toContainText('Lecture du fil privé impossible');
@@ -814,7 +818,7 @@ test('Agent discussion refreshes older pending replies and stops revisiting sett
     });
   }
   await overview(page).getByRole('button', { name: /Iris · App/ }).click();
-  const dialog = page.getByRole('dialog', { name: /Iris/ });
+  const dialog = page.getByRole('complementary', { name: /Iris/ });
   await dialog.getByRole('button', { name: 'Messages précédents' }).click();
   await expect(dialog).toContainText('#1 · En file');
   rig.chat.direct[0].received = now;
@@ -849,7 +853,7 @@ test('Agent discussion interleaves peer exchanges, terminal and direct replies w
     {thread:'t0',id:'4',source:'terminal',at:now-2000,text:'Et le clavier ?'},
     {thread:'t0',id:'5',source:'agent',at:now-1000,text:'Je teste les raccourcis.'});
   await overview(page).getByRole('button',{name:/Iris · App/}).click();
-  const dialog=page.getByRole('dialog',{name:/Iris/});
+  const dialog=page.getByRole('complementary',{name:/Iris/});
   await expect(dialog).toContainText('Maud → Iris');
   await expect(dialog).toContainText('Je teste les raccourcis.');
   await expect(dialog).not.toContainText('Activité technique');
@@ -859,7 +863,7 @@ test('Agent discussion interleaves peer exchanges, terminal and direct replies w
   const send = dialog.getByRole('button', { name: 'Envoyer à Iris' });
   await expect(send).toBeInViewport({ ratio: 1 });
   const clearance = await dialog.locator('[data-part=agent-dialogue]').evaluate(el =>
-    el.closest('[data-part=dialog-body]')!.getBoundingClientRect().bottom - el.getBoundingClientRect().bottom);
+    el.closest('[role=tabpanel]')!.getBoundingClientRect().bottom - el.getBoundingClientRect().bottom);
   expect(clearance).toBeGreaterThanOrEqual(0);
   await box.fill('Vérifie aussi');
   await box.dispatchEvent('keydown', { key: 'Enter', keyCode: 229 });
@@ -912,7 +916,7 @@ test('Agent discussion lays out the brief as a bubble, replies as Markdown and f
     { thread: 't0', id: '3', source: 'terminal', at: now - 3000, text: 'git status' },
     { thread: 't0', id: '4', source: 'agent', at: now - 2000, text: 'Formulaire **corrigé**.' });
   await overview(page).getByRole('button', { name: /Iris · App/ }).click();
-  const log = page.getByRole('dialog', { name: /Iris/ }).getByRole('region', { name: 'Conversation de l’agent' });
+  const log = page.getByRole('complementary', { name: /Iris/ }).getByRole('region', { name: 'Conversation de l’agent' });
   const brief = log.getByRole('article').filter({ hasText: 'Objectif' });
   await expect(brief.getByRole('heading', { name: 'Objectif' })).toBeVisible();
   await expect(brief.locator('strong', { hasText: 'le formulaire' })).toBeVisible();
@@ -947,7 +951,7 @@ test('Agent detail opens on what happens now and folds a long brief', { tag: '@c
     { thread: 't0', id: '1', source: 'task', at: now - 5000, text: brief },
     { thread: 't0', id: '2', source: 'agent', at: now - 1000, text: 'Je **relance** les tests.\n\nPuis la revue.' });
   await overview(page).getByRole('button', { name: /Iris · App/ }).click();
-  const detail = page.getByRole('dialog', { name: /Iris/ });
+  const detail = page.getByRole('complementary', { name: /Iris/ });
   const summary = detail.getByRole('region', { name: 'Maintenant' });
   await expect(summary).toContainText('Phase annoncée · Tests');
   await expect(summary).toContainText(/Dernier outil · Bash · \d\d:\d\d/);
@@ -996,7 +1000,7 @@ test('A Chief reply opens the thread it names by slug or id, and leaves code blo
   await expect(transcript.getByRole('link', { name: 'Ouvrir le fil t1' })).toBeVisible();
 
   await transcript.getByRole('link', { name: 'Ouvrir le fil suivi-docs' }).click();
-  const detail = page.getByRole('dialog', { name: /Iris/ });
+  const detail = page.getByRole('complementary', { name: /Iris/ });
   await expect(detail).toBeVisible();
   await expect(detail).toContainText('Attend Équipe Docs');
   await page.keyboard.press('Escape');
@@ -1005,4 +1009,103 @@ test('A Chief reply opens the thread it names by slug or id, and leaves code blo
   await transcript.getByRole('link', { name: 'Ouvrir le fil t1' }).click();
   await expect(detail).toContainText('Attend Équipe Docs');
   expect(rig.chat.state.dispatches).toBe(0);
+});
+
+test('A thread opens in a resizable pane that leaves the workspace 52rem and covers it in a narrow window', { tag: '@flow' }, async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.setViewportSize({ width: 1680, height: 910 });
+  await open(page, (b) => sevenAgentsBoard(b, 'wait'), true, true, { now, eligible: false });
+  const detail = page.getByRole('complementary', { name: /Iris/ });
+  const share = () => detail.evaluate((el) => Math.round(100 * el.getBoundingClientRect().width / el.closest('[data-part=split]')!.getBoundingClientRect().width));
+  const opener = overview(page).getByRole('button', { name: /Iris · App/ });
+  await opener.click();
+  await expect(detail).toContainText('App');
+  await expect(overview(page)).toBeHidden();
+  expect(await share()).toBe(50);
+  const main = await page.getByRole('main').boundingBox();
+  const pane = await detail.boundingBox();
+  expect(main!.x + main!.width).toBeLessThanOrEqual(pane!.x + 1);
+
+  const divider = detail.getByRole('separator', { name: 'Largeur de la discussion' });
+  const grip = (await divider.boundingBox())!;
+  await page.mouse.move(grip.x + grip.width / 2, grip.y + 200);
+  await page.mouse.down();
+  await page.mouse.move(1675, grip.y + 200, { steps: 4 });
+  await expect(divider).toHaveAttribute('aria-valuenow', '30');
+  await page.mouse.move(5, grip.y + 200, { steps: 4 });
+  await page.mouse.up();
+  await expect(divider).toHaveAttribute('aria-valuemax', '50');
+  await expect(divider).toHaveAttribute('aria-valuenow', '50');
+  expect((await page.getByRole('main').boundingBox())!.width).toBeGreaterThanOrEqual(52 * 16);
+
+  await divider.focus();
+  for (let i = 0; i < 3; i++) await page.keyboard.press('ArrowRight');
+  await expect(divider).toHaveAttribute('aria-valuenow', '35');
+  await page.keyboard.press('Escape');
+  await expect(detail).toHaveCount(0);
+  await expect(opener).toBeFocused();
+  await opener.click();
+  await expect(divider).toHaveAttribute('aria-valuenow', '35');
+  await divider.dblclick();
+  await expect(divider).toHaveAttribute('aria-valuenow', '50');
+  await divider.focus();
+  await page.keyboard.press('ArrowLeft');
+  await expect(divider).toHaveAttribute('aria-valuenow', '50');
+  for (let i = 0; i < 6; i++) await page.keyboard.press('ArrowRight');
+  await expect(divider).toHaveAttribute('aria-valuenow', '30');
+  expect(await share()).toBe(30);
+  await page.keyboard.press('ArrowLeft');
+  await page.keyboard.press('ArrowLeft');
+  await page.keyboard.press('ArrowLeft');
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await expect(divider).toHaveAttribute('aria-valuemax', '35');
+  await expect(divider).toHaveAttribute('aria-valuenow', '35');
+  expect((await page.getByRole('main').boundingBox())!.width).toBeGreaterThanOrEqual(52 * 16);
+  await page.setViewportSize({ width: 1680, height: 910 });
+  await expect(divider).toHaveAttribute('aria-valuenow', '45');
+  await divider.evaluate((el) => (el as HTMLElement).blur());
+  await page.keyboard.press('Escape');
+  await expect(detail).toHaveCount(0);
+  await opener.click();
+
+  await detail.getByRole('tab', { name: 'État et liens' }).click();
+  await detail.getByRole('button', { name: 'Activités observées' }).click();
+  const list = page.getByRole('dialog', { name: 'Activités observées' });
+  await list.getByRole('button', { name: /Iris · Docs/ }).click();
+  await expect(list).toHaveCount(0);
+  await expect(detail).toContainText('Attend Équipe Docs');
+  await expect(detail).toHaveCount(1);
+  await expect(detail.getByRole('tab', { name: 'Discussion' })).toHaveAttribute('aria-selected', 'true');
+  await expect(detail.getByRole('heading', { name: /Iris/ })).toBeFocused();
+
+  await page.setViewportSize({ width: 900, height: 650 });
+  await expect(divider).toBeHidden();
+  await expect(page.getByRole('main')).toBeHidden();
+  const narrowMain = (await page.locator('main').boundingBox())!;
+  const narrowPane = (await detail.boundingBox())!;
+  expect(narrowPane.x).toBe(narrowMain.x);
+  expect(narrowPane.width).toBeGreaterThanOrEqual(narrowMain.width);
+  await detail.getByRole('button', { name: 'Fermer' }).click();
+  await expect(detail).toHaveCount(0);
+  await expect(page.getByRole('main')).toBeVisible();
+  expect((await page.getByRole('main').boundingBox())!.width).toBe(narrowMain.width);
+});
+
+test('A pane swapped to another thread never carries the previous thread draft', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 1680, height: 910 });
+  await page.clock.install({ time: now });
+  await open(page, (b) => {
+    sevenAgentsBoard(b, 'wait');
+    Object.assign(b.desktop, { agentDialogue: true, agentSend: true });
+    b.desktop.missions[0].members[0].privateRoot = 'parent';
+    b.desktop.missions[1].members[0].privateRoot = 'docs-parent';
+  }, true, true, { now });
+  await overview(page).getByRole('button', { name: /Iris · App/ }).click();
+  const detail = page.getByRole('complementary', { name: /Iris/ });
+  const box = detail.getByRole('textbox', { name: /Message direct à Iris/ });
+  await box.fill('Brouillon pour App');
+  await detail.getByRole('button', { name: 'Activités observées' }).click();
+  await page.getByRole('dialog', { name: 'Activités observées' }).getByRole('button', { name: /Iris · Docs/ }).click();
+  await expect(detail).toContainText('Attend Équipe Docs');
+  await expect(box).toHaveValue('');
 });

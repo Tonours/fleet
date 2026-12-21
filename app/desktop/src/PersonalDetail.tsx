@@ -364,7 +364,7 @@ export function PersonalDetail({
   const sample = received ? received + (received === 1 ? ' contrôle reçu' : ' contrôles reçus') : 'Aucun contrôle reçu';
   return (
     <div
-      className="min-w-0 min-[64rem]:grid min-[64rem]:grid-cols-[minmax(0,1fr)_clamp(270px,21.5vw,390px)]"
+      className="min-w-0 min-[64rem]:grid min-[64rem]:grid-cols-[minmax(0,1fr)_clamp(270px,21.5cqw,390px)]"
       onFocusCapture={(event) => {
         focused.current = event.target;
         trigger.current = null;
@@ -373,7 +373,7 @@ export function PersonalDetail({
     >
       <section
         aria-label="Détail GitHub"
-        className="min-w-0 space-y-4 wrap-anywhere px-[clamp(1.25rem,3vw,4rem)] pb-8"
+        className="min-w-0 space-y-4 wrap-anywhere px-[clamp(1.25rem,3cqw,4rem)] pb-8"
       >
         <div className="flex min-h-14 flex-wrap items-center justify-between gap-2 py-2 text-xs text-muted-foreground">
           <span className="flex items-center gap-1.5">
@@ -645,7 +645,7 @@ export function PersonalDetail({
       </section>
       <aside
         aria-label="État de la PR"
-        className="flex flex-col gap-5 px-[clamp(1.25rem,1.8vw,2.25rem)] pb-8 min-[64rem]:sticky min-[64rem]:top-0 min-[64rem]:h-[calc(100dvh-6.625rem)] min-[64rem]:max-h-[calc(100dvh-6.625rem)] min-[64rem]:overflow-y-auto min-[64rem]:bg-surface-subtle overscroll-contain wrap-anywhere"
+        className="flex flex-col gap-5 px-[clamp(1.25rem,1.8cqw,2.25rem)] pb-8 min-[64rem]:sticky min-[64rem]:top-0 min-[64rem]:h-[calc(100dvh-6.625rem)] min-[64rem]:max-h-[calc(100dvh-6.625rem)] min-[64rem]:overflow-y-auto min-[64rem]:bg-surface-subtle overscroll-contain wrap-anywhere"
       >
         <div className="flex h-14 shrink-0 items-center gap-2 text-xs text-muted-foreground">
           <GitPullRequest aria-hidden className="size-4" />

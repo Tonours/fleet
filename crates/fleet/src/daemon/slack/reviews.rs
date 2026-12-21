@@ -218,6 +218,7 @@ impl Slack {
             let result = match &request {
                 Request::FollowReviews => self.follow_reviews().await,
                 Request::Review { thread } => self.stage_review(thread).await,
+                Request::Ticket { thread } => self.stage_ticket(thread).await,
                 _ => unreachable!("only review work enters this queue"),
             };
             if let Err(error) = result {

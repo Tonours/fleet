@@ -1,4 +1,4 @@
-94
+95
 index|ahead_jobs_state|ahead_jobs|CREATE INDEX ahead_jobs_state ON ahead_jobs (state, created_at)
 index|ahead_runs_started|ahead_runs|CREATE INDEX ahead_runs_started ON ahead_runs (started_at)
 index|asks_from|asks|CREATE INDEX asks_from ON asks (from_agent, created_at)
@@ -118,6 +118,7 @@ index|slack_notification_subject|slack_notification_routes|CREATE INDEX slack_no
 index|slack_posts_to_check|slack_posts|CREATE INDEX slack_posts_to_check ON slack_posts (posted_at, ts) WHERE closed_at IS NULL OR rendered_rev < rev OR unsure_at IS NOT NULL
 index|slack_review_sources_message|slack_review_sources|CREATE INDEX slack_review_sources_message ON slack_review_sources(channel, ts)
 index|slack_review_sources_thread|slack_review_sources|CREATE INDEX slack_review_sources_thread ON slack_review_sources(thread, id)
+index|slack_tickets_pending|slack_tickets|CREATE INDEX slack_tickets_pending ON slack_tickets(state)
 index|source_events_state|source_events|CREATE INDEX source_events_state ON source_events (state, created_at)
 index|sqlite_autoindex_ahead_jobs_1|ahead_jobs|
 index|sqlite_autoindex_ahead_jobs_2|ahead_jobs|
@@ -192,6 +193,7 @@ index|sqlite_autoindex_slack_review_sources_1|slack_review_sources|
 index|sqlite_autoindex_slack_reviews_1|slack_reviews|
 index|sqlite_autoindex_slack_reviews_2|slack_reviews|
 index|sqlite_autoindex_slack_sending_1|slack_sending|
+index|sqlite_autoindex_slack_tickets_1|slack_tickets|
 index|sqlite_autoindex_source_deliveries_1|source_deliveries|
 index|sqlite_autoindex_source_events_1|source_events|
 index|sqlite_autoindex_source_events_2|source_events|
@@ -813,6 +815,15 @@ table|slack_sending|slack_sending|CREATE TABLE slack_sending (
 		started_at TEXT NOT NULL,
 		PRIMARY KEY (kind, item, generation)
 	)
+table|slack_tickets|slack_tickets|CREATE TABLE slack_tickets (
+        thread TEXT PRIMARY KEY,
+        channel TEXT NOT NULL,
+        root_ts TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        state TEXT NOT NULL DEFAULT 'pending' CHECK (state IN ('pending','done','unavailable')),
+        attempted_at TEXT,
+        settled_at TEXT
+    )
 table|slack_watch|slack_watch|CREATE TABLE slack_watch (
 		id INTEGER PRIMARY KEY CHECK (id = 1),
 		channel TEXT NOT NULL,

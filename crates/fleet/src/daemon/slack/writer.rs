@@ -1210,6 +1210,9 @@ impl Slack {
         };
         let floor = self.storage.last_slack_post_ts(channel)?;
         let may_send = || {
+            if let Some(open) = self.ticket_may_leave(item) {
+                return open;
+            }
             let Some((_, pr)) = item.split_once("/fixed:") else {
                 return true;
             };
@@ -1645,6 +1648,13 @@ impl Slack {
                 Ok(())
             }
             Request::Review { thread } => self.finish_review(thread).await,
+            Request::TicketPost {
+                thread,
+                key,
+                identifier,
+                url,
+            } => self.post_ticket(thread, key, identifier, url).await,
+            Request::Ticket { .. } => unreachable!("review queue only"),
             Request::Digest => self.digest().await,
             Request::Home => self.home().await,
             Request::Watch => self.watch().await,
@@ -1715,6 +1725,8 @@ fn is_background_request(request: &Request) -> bool {
             | Request::TechPr
             | Request::FixedNotice { .. }
             | Request::Review { .. }
+            | Request::Ticket { .. }
+            | Request::TicketPost { .. }
     )
 }
 

@@ -310,6 +310,11 @@ impl Threads {
         read_report_text(&self.report_of(thread))
     }
 
+    /// A discussion's report, read only: no proposal is made from it here.
+    pub fn report_text(&self, thread: &ThreadRecord) -> Result<Option<String>, String> {
+        read_report(&self.report_of(thread))
+    }
+
     /// A non-discussion thread says its work is done: the claim goes to the
     /// chief as one question, which resolves the thread or sends it back.
     fn claim_done(&self, thread: &ThreadRecord, evidence: &str) -> CallResult<ThreadDoneResult> {

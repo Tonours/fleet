@@ -918,6 +918,17 @@ pub fn ticket_result_key(report: &str) -> Option<String> {
     last(&lines).or_else(|| body.and_then(last))
 }
 
+/// What Linear says of a reported ticket.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TicketLink {
+    /// No such issue.
+    Missing,
+    /// The issue is in a team no fleet project maps.
+    Unmapped,
+    /// Its identifier and URL.
+    Found(String, String),
+}
+
 /// What a `@fleet ticket` discussion gives its Slack thread. `report` reads the
 /// discussion's report, called only once the discussion resolved.
 pub async fn ticket_result(
@@ -949,12 +960,13 @@ pub async fn ticket_result(
         return TicketResult::None;
     };
     match linear.ticket_link(&key).await {
-        Ok(Some((identifier, url))) => TicketResult::Post {
+        Ok(TicketLink::Found(identifier, url)) => TicketResult::Post {
             key,
             identifier,
             url,
         },
-        Ok(None) => TicketResult::None,
+        Ok(TicketLink::Unmapped) => TicketResult::Unposted { key },
+        Ok(TicketLink::Missing) => TicketResult::None,
         Err(error) => {
             log(&format!("linear: cannot read {key}: {error}"));
             TicketResult::Waiting
@@ -1356,20 +1368,19 @@ impl Linear {
         Ok(Some((state.kind.unwrap_or_default(), state.name)))
     }
 
-    /// The identifier and URL of `identifier` for a public link: `None` when Linear has
-    /// no such issue or its team maps no fleet project; `Err` when Linear cannot answer now
-    /// or no API key can be read.
-    pub async fn ticket_link(&self, identifier: &str) -> Result<Option<(String, String)>, String> {
+    /// The identifier and URL of `identifier` for a public link; `Err` when Linear cannot
+    /// answer now or no API key can be read.
+    pub async fn ticket_link(&self, identifier: &str) -> Result<TicketLink, String> {
         // A Keychain read that failed looks like a missing key: both wait for a later sweep.
         let key = self.key().await?;
         let data = match self.graphql(&key, LINK, json!({ "id": identifier })).await {
             Ok(data) => data,
-            Err(error) if error.contains("Entity not found") => return Ok(None),
+            Err(error) if error.contains("Entity not found") => return Ok(TicketLink::Missing),
             Err(error) => return Err(error),
         };
         let issue = match data.get("issue") {
             None => return Err("reply without issue".to_string()),
-            Some(Value::Null) => return Ok(None),
+            Some(Value::Null) => return Ok(TicketLink::Missing),
             Some(issue) => issue,
         };
         let text = |value: &Value| value.as_str().map(str::to_string);
@@ -1384,9 +1395,9 @@ impl Linear {
             self.log(&format!(
                 "linear: {identifier} is in team {team}, which maps no fleet project"
             ));
-            return Ok(None);
+            return Ok(TicketLink::Unmapped);
         }
-        Ok(Some((found, url)))
+        Ok(TicketLink::Found(found, url))
     }
 
     async fn issue(&self, key: &str, id: &str) -> Result<Issue, String> {

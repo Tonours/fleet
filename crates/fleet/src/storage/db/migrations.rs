@@ -1248,6 +1248,7 @@ CREATE INDEX ticks_ended ON ticks (ended_at);"##,
     ALTER TABLE slack_tickets ADD COLUMN fix_take_at TEXT;
     ALTER TABLE slack_tickets ADD COLUMN fix_reply TEXT;
     ALTER TABLE slack_tickets ADD COLUMN fix_settled_at TEXT;
+    ALTER TABLE linear_fix_grants ADD COLUMN grant_id TEXT;
     CREATE INDEX slack_tickets_root ON slack_tickets(channel, root_ts) WHERE state = 'pending';"##,
 ];
 

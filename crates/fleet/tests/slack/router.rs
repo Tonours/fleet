@@ -8379,7 +8379,7 @@ fn a_found_ticket_is_posted_once_in_the_thread() {
     });
 }
 
-// it: a discussion with no ticket, or a link Linear does not vouch for, posts nothing; a reported ticket still holds the thread
+// it: a discussion with no ticket, or a link Linear does not vouch for or in an unmapped team, posts nothing; a reported ticket still holds the thread
 #[test]
 fn a_ticket_without_a_trusted_link_posts_nothing() {
     run(async {
@@ -8418,6 +8418,17 @@ fn a_ticket_without_a_trusted_link_posts_nothing() {
             );
             rig.slack.stop().await;
         }
+        let rig = ticket_rig();
+        TICKET_RESULT.with(|result| {
+            *result.borrow_mut() = fleet::daemon::slack::TicketResult::Unposted {
+                key: "ENG-1881".into(),
+            }
+        });
+        sweep_review(&rig).await;
+        assert!(ticket_posts(&rig).is_empty());
+        assert_eq!(ticket_state(&rig), "unavailable");
+        assert!(rig.storage.posted_slack_ticket_at("C9", "5.0").unwrap());
+        rig.slack.stop().await;
     });
 }
 

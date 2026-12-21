@@ -280,6 +280,7 @@ impl Linear {
             content: fix_hash(&snapshot_text(&read.found.issue)),
             reopened: false,
             created_at,
+            grant_id: crate::ids::uuid_v4(),
         }
     }
 

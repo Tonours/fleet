@@ -11105,6 +11105,7 @@ fn upgrades_a_schema_96_database_with_fix_grants_that_replace_reopen_and_prune()
         content: content.into(),
         reopened: false,
         created_at: at.into(),
+        grant_id: format!("{content}-{at}"),
     };
     assert_eq!(storage.fix_grant("issue-1").expect("read"), None);
     storage
@@ -11125,6 +11126,20 @@ fn upgrades_a_schema_96_database_with_fix_grants_that_replace_reopen_and_prune()
         .grant_fix(&grant("again", "2026-12-19T11:00:00.000Z"))
         .expect("grant");
     storage.drop_fix_grant("issue-1").expect("drop");
+    assert_eq!(storage.fix_grant("issue-1").expect("read"), None);
+    let first = grant("same", "2026-12-19T12:00:00.000Z");
+    let second = FixGrant {
+        grant_id: "second".into(),
+        ..first.clone()
+    };
+    storage.grant_fix(&first).expect("grant");
+    storage.grant_fix(&second).expect("replace");
+    storage.withdraw_fix_grant(&first).expect("withdraw");
+    assert_eq!(
+        storage.fix_grant("issue-1").expect("read"),
+        Some(second.clone())
+    );
+    storage.withdraw_fix_grant(&second).expect("withdraw");
     assert_eq!(storage.fix_grant("issue-1").expect("read"), None);
 }
 

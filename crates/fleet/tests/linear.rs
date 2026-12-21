@@ -11,8 +11,9 @@ use fleet::daemon::daemon::{
 };
 use fleet::daemon::event_router::inspection_profile;
 use fleet::daemon::linear::{
-    FIX_LATE, Linear, LinearDeps, Triage, coordinator_task, create_linear, fix_deadline, fix_draft,
-    fix_start, take_fix, ticket_draft, ticket_result, ticket_result_key, ticket_views,
+    FIX_LATE, Linear, LinearDeps, TicketLink, Triage, coordinator_task, create_linear,
+    fix_deadline, fix_draft, fix_start, take_fix, ticket_draft, ticket_result, ticket_result_key,
+    ticket_views,
 };
 use fleet::daemon::slack::{
     FixCreateOutcome, FixDraft, FixLookup, OwnerOnlyFn, TakeFix, TicketDraft, TicketResult,
@@ -764,21 +765,33 @@ fn ticket_link_gives_only_an_issue_of_a_mapped_team() {
         fake.respond("issue-ENG-1760", &issue_link("ENG-1760", ENG_URL, "ENG"));
         assert_eq!(
             linear.ticket_link("ENG-1760").await,
-            Ok(Some(("ENG-1760".to_string(), ENG_URL.to_string())))
+            Ok(TicketLink::Found(
+                "ENG-1760".to_string(),
+                ENG_URL.to_string()
+            ))
         );
         fake.respond("issue-ENG-1760", &issue_link("ENG-1760", ENG_URL, "OPS"));
-        assert_eq!(linear.ticket_link("ENG-1760").await, Ok(None));
+        assert_eq!(
+            linear.ticket_link("ENG-1760").await,
+            Ok(TicketLink::Unmapped)
+        );
         assert!(
             fake.logged()
                 .contains("linear: ENG-1760 is in team OPS, which maps no fleet project")
         );
         fake.respond("issue-ENG-1760", &json!({ "data": { "issue": null } }));
-        assert_eq!(linear.ticket_link("ENG-1760").await, Ok(None));
+        assert_eq!(
+            linear.ticket_link("ENG-1760").await,
+            Ok(TicketLink::Missing)
+        );
         fake.respond(
             "issue-ENG-1760",
             &json!({ "errors": [{ "message": "Entity not found: Issue" }] }),
         );
-        assert_eq!(linear.ticket_link("ENG-1760").await, Ok(None));
+        assert_eq!(
+            linear.ticket_link("ENG-1760").await,
+            Ok(TicketLink::Missing)
+        );
         fake.respond(
             "issue-ENG-1760",
             &json!({ "data": { "issue": { "identifier": "ENG-1760", "team": { "key": "ENG" } } } }),
@@ -893,6 +906,13 @@ fn a_ticket_result_follows_the_discussion_and_linear() {
         assert_eq!(
             ticket_result(None, done, report(found), &log).await,
             TicketResult::None
+        );
+        fake.respond("issue-ENG-1760", &issue_link("ENG-1760", ENG_URL, "OPS"));
+        assert_eq!(
+            ticket_result(Some(&linear), done, report(found), &log).await,
+            TicketResult::Unposted {
+                key: "ENG-1760".into()
+            }
         );
         fake.fail("issue-ENG-1760", "curl: (22) HTTP 500");
         assert_eq!(
@@ -6025,20 +6045,27 @@ fn a_failed_take_keeps_a_newer_grant() {
         );
         fs::write(fake.bin.join("update.hold"), "").expect("hold");
         let linear = linear_at(&fake, FIX_SINCE_MS + 60_000);
-        let newer = "2026-10-27T08:30:00.000Z";
         let regrant = async {
-            while !fake.bin.join("update.held").exists() {
+            for _ in 0..500 {
+                if fake.bin.join("update.held").exists() {
+                    break;
+                }
                 tokio::time::sleep(std::time::Duration::from_millis(10)).await;
             }
-            fake.regrant(FIX_ID, |grant| grant.created_at = newer.to_string());
+            assert!(
+                fake.bin.join("update.held").exists(),
+                "the take never reached Linear's update"
+            );
+            // The same grant, written again within the same millisecond by another fix.
+            fake.regrant(FIX_ID, |grant| grant.grant_id = "newer".to_string());
             fs::write(fake.bin.join("update.go"), "").expect("go");
         };
         let take = fix_take_of(true);
         let (reply, ()) = tokio::join!(linear.fix_take(&take, owner_only(true)), regrant);
         assert_eq!(reply, "Not started: Linear refused to update ENG-7.");
         assert_eq!(
-            fake.grant(FIX_ID).map(|grant| grant.created_at),
-            Some(newer.to_string())
+            fake.grant(FIX_ID).map(|grant| grant.grant_id),
+            Some("newer".to_string())
         );
     });
 }

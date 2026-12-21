@@ -1587,14 +1587,43 @@ fn read_profile(profile: &HarnessProfile, checkout: bool) -> HarnessProfile {
     with_own_effort(profile, args)
 }
 
-/// `profile`'s kind, model, effort and context limit with none of its other
-/// arguments, so nothing the profile declares (an MCP config, settings) reaches the run.
-pub fn bare_profile(profile: &HarnessProfile) -> HarnessProfile {
-    let mut bare = with_own_effort(profile, Vec::new());
-    bare.model = effective_model(profile).map(str::to_string);
-    bare.context_limit = profile.context_limit;
-    bare
+/// `profile` without the arguments that load MCP servers, plugins or settings sources,
+/// keeping its permissions: `--strict-mcp-config` alone still reads every
+/// `--mcp-config` the profile names.
+pub fn without_servers(profile: &HarnessProfile) -> HarnessProfile {
+    let Some(args) = &profile.args else {
+        return profile.clone();
+    };
+    let (head, tail) = split_args(args);
+    let mut kept = Vec::new();
+    let mut values = false;
+    for arg in head {
+        if values && !arg.starts_with('-') {
+            continue;
+        }
+        values = false;
+        if arg == "--strict-mcp-config" {
+            continue;
+        }
+        if let Some(flag) = SERVER_FLAGS
+            .iter()
+            .find(|flag| arg == **flag || arg.starts_with(&format!("{flag}=")))
+        {
+            values = arg == *flag;
+            continue;
+        }
+        kept.push(arg.clone());
+    }
+    kept.extend(tail.iter().cloned());
+    HarnessProfile {
+        args: Some(kept),
+        ..profile.clone()
+    }
 }
+
+/// Claude flags whose values name servers or settings to load; `--mcp-config`
+/// and `--plugin-dir` take several.
+const SERVER_FLAGS: [&str; 3] = ["--mcp-config", "--plugin-dir", "--setting-sources"];
 
 /// `profile`'s kind and model with `args` alone, plus the effort its own
 /// arguments carry.

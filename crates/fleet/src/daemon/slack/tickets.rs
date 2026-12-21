@@ -116,6 +116,11 @@ impl Slack {
                 self.storage
                     .settle_slack_ticket(thread, "unavailable", &self.now_iso())?;
             }
+            TicketResult::Unposted { key } => {
+                self.storage.hold_slack_ticket_key(thread, &key)?;
+                self.storage
+                    .settle_slack_ticket(thread, "unavailable", &self.now_iso())?;
+            }
             TicketResult::Post {
                 key,
                 identifier,

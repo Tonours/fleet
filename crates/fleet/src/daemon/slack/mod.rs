@@ -155,6 +155,9 @@ pub enum TicketResult {
     Waiting,
     /// Nothing to post: the row settles `unavailable`.
     None,
+    /// Linear has the reported `key` in a team no fleet project maps: nothing is posted,
+    /// and the row keeps the key so a keyless fix in the thread still refuses.
+    Unposted { key: String },
     /// Linear's identifier and URL of the reported `key`.
     Post {
         key: String,

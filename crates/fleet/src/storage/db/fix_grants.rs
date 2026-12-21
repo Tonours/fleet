@@ -17,6 +17,8 @@ pub struct FixGrant {
     /// Whether the grant already reopened a settled ticket.
     pub reopened: bool,
     pub created_at: String,
+    /// Names this write alone, so withdrawing it never takes an equal grant written later.
+    pub grant_id: String,
 }
 
 fn grant_row(row: &Row<'_>) -> rusqlite::Result<FixGrant> {
@@ -28,6 +30,9 @@ fn grant_row(row: &Row<'_>) -> rusqlite::Result<FixGrant> {
         content: row.get("content")?,
         reopened: row.get::<_, i64>("reopened")? != 0,
         created_at: row.get("created_at")?,
+        grant_id: row
+            .get::<_, Option<String>>("grant_id")?
+            .unwrap_or_default(),
     })
 }
 
@@ -37,7 +42,7 @@ impl Storage {
         self.with("grant fix", |conn| {
             execute(
                 conn,
-                "INSERT OR REPLACE INTO linear_fix_grants (ticket_id, identifier, project, team, content, reopened, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                "INSERT OR REPLACE INTO linear_fix_grants (ticket_id, identifier, project, team, content, reopened, created_at, grant_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
                 params![
                     grant.ticket_id,
                     grant.identifier,
@@ -45,7 +50,8 @@ impl Storage {
                     grant.team,
                     grant.content,
                     i64::from(grant.reopened),
-                    grant.created_at
+                    grant.created_at,
+                    grant.grant_id
                 ],
             )?;
             Ok(())
@@ -80,14 +86,8 @@ impl Storage {
         self.with("withdraw fix grant", |conn| {
             execute(
                 conn,
-                "DELETE FROM linear_fix_grants WHERE ticket_id = ? AND project = ? AND team = ? AND content = ? AND created_at = ?",
-                params![
-                    grant.ticket_id,
-                    grant.project,
-                    grant.team,
-                    grant.content,
-                    grant.created_at
-                ],
+                "DELETE FROM linear_fix_grants WHERE ticket_id = ? AND grant_id = ?",
+                params![grant.ticket_id, grant.grant_id],
             )?;
             Ok(())
         })

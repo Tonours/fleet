@@ -422,9 +422,9 @@ fn session_harness_keeps_a_fix_discussion_on_claude_without_mcp() {
     assert!(!chosen.args.unwrap_or_default().contains(&strict[0]));
 }
 
-// it: drops a Claude project profile's own MCP config and settings from a fix discussion, keeping its model and effort
+// it: drops a Claude project profile's MCP servers, plugins and settings sources from a fix discussion, keeping its permissions, model and effort
 #[test]
-fn session_harness_drops_a_claude_profiles_own_args_from_a_fix_discussion() {
+fn session_harness_drops_a_claude_profiles_servers_from_a_fix_discussion() {
     let claude = profile(
         HarnessKind::Claude,
         None,
@@ -435,8 +435,15 @@ fn session_harness_drops_a_claude_profiles_own_args_from_a_fix_discussion() {
             "high",
             "--mcp-config",
             "linear.json",
-            "--settings",
-            "mine.json",
+            "github.json",
+            "--permission-mode",
+            "default",
+            "--strict-mcp-config",
+            "--plugin-dir=plugins",
+            "--setting-sources",
+            "user",
+            "--disallowedTools",
+            "Bash",
         ]),
     );
     let fix = SessionThread {
@@ -445,13 +452,27 @@ fn session_harness_drops_a_claude_profiles_own_args_from_a_fix_discussion() {
         ..session_thread()
     };
     let chosen = session_harness(&claude, &fix);
-    assert_eq!(chosen.model.as_deref(), Some("opus"));
     let args = chosen.args.unwrap_or_default();
-    for gone in ["linear.json", "--settings", "mine.json"] {
+    for gone in ["linear.json", "github.json", "--plugin-dir=plugins", "user"] {
         assert!(!args.iter().any(|arg| arg == gone), "{args:?}");
     }
-    assert!(
-        args.windows(2).any(|two| two == ["--effort", "high"]),
+    for kept in [
+        ["--model", "opus"],
+        ["--effort", "high"],
+        ["--permission-mode", "default"],
+        ["--disallowedTools", "Bash"],
+        ["--setting-sources", ""],
+    ] {
+        assert!(
+            args.windows(2).any(|two| two == kept),
+            "{kept:?} in {args:?}"
+        );
+    }
+    assert_eq!(
+        args.iter()
+            .filter(|arg| *arg == "--strict-mcp-config")
+            .count(),
+        1,
         "{args:?}"
     );
     let plain = SessionThread {

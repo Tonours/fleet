@@ -15,7 +15,18 @@ impl Storage {
         thread: &NewThread,
         review: Option<&SlackReview>,
     ) -> Result<ThreadRecord, StorageError> {
-        self.record_thread_for(thread, review, None, None, None, None)
+        let review = review.map(|review| SlackStart::Review(Box::new(review.clone())));
+        self.record_thread_with_slack(thread, review.as_ref())
+    }
+
+    /// Records `thread` with what its Slack start owes in one transaction: when that
+    /// fails, nothing is written, thread included.
+    pub fn record_thread_with_slack(
+        &self,
+        thread: &NewThread,
+        slack: Option<&SlackStart>,
+    ) -> Result<ThreadRecord, StorageError> {
+        self.record_thread_for(thread, slack, None, None, None, None)
     }
 
     /// Records the thread queued start `item` becomes and sets the item
@@ -62,7 +73,7 @@ impl Storage {
     pub(crate) fn record_thread_for(
         &self,
         thread: &NewThread,
-        review: Option<&SlackReview>,
+        slack: Option<&SlackStart>,
         item: Option<&str>,
         guard: Option<&SpecialistStart>,
         target: Option<(i64, &str)>,
@@ -79,7 +90,7 @@ impl Storage {
                     return Err(Failure::Message(status.fact().into()));
                 }
             }
-            if review.is_some_and(|review| review.thread != thread.id || thread.kind != Some(ThreadKind::Discussion)) {
+            if matches!(slack, Some(SlackStart::Review(review)) if review.thread != thread.id || thread.kind != Some(ThreadKind::Discussion)) {
                 return Err(Failure::Message("a Slack review must bind its admitted discussion".into()));
             }
             let at = now();
@@ -127,8 +138,16 @@ impl Storage {
                 execute(conn,"INSERT INTO thread_pr_targets(thread,url) VALUES(?,?)",params![thread.id,url])?;
                 execute(conn,"UPDATE threads SET pr_number=?,pr_url=?,pr_state=? WHERE id=?",params![number,url,PrState::Open,thread.id])?;
             }
-            if let Some(review) = review {
-                insert_slack_review_on(conn, review)?;
+            match slack {
+                Some(SlackStart::Review(review)) => insert_slack_review_on(conn, review)?,
+                Some(SlackStart::Origin) => {
+                    execute(
+                        conn,
+                        "INSERT INTO slack_origins (thread, created_at) VALUES (?, ?)",
+                        params![thread.id, at],
+                    )?;
+                }
+                None => {}
             }
             if let Some(item) = item
                 && execute(
@@ -985,6 +1004,7 @@ impl Storage {
                 )?;
                 run("DELETE FROM journal WHERE at < ?")?;
                 run("DELETE FROM slack_tickets WHERE state <> 'pending' AND settled_at < ?")?;
+                run("DELETE FROM slack_origins WHERE created_at < ? AND thread NOT IN (SELECT id FROM threads WHERE state <> 'resolved')")?;
                 run("DELETE FROM review_followups WHERE state = 'closed' AND updated_at < ?")?;
                 run("DELETE FROM slack_inbox WHERE state IN ('done', 'interrupted') AND created_at < ? AND NOT (kind = 'chief' AND target IS NOT NULL AND ts = (SELECT max(ts) FROM slack_inbox AS mark WHERE mark.channel = slack_inbox.channel AND mark.kind = 'chief' AND mark.target IS NOT NULL AND coalesce(mark.thread_ts, mark.ts) = coalesce(slack_inbox.thread_ts, slack_inbox.ts)))")?;
                 run(&format!("DELETE FROM owner_events WHERE closed_at < ? AND id NOT IN (SELECT item FROM slack_posts WHERE kind = 'event') AND id NOT IN (SELECT event FROM automation_runs WHERE outcome IN ('reserved','verify-needed')) AND NOT (kind IN ('red','feedback','conflict') AND thread IS NOT NULL AND thread IN (SELECT id FROM threads WHERE state IN ('starting','working','blocked','sleeping'))) AND NOT (kind IN ('red','feedback','conflict') AND tick IS NOT NULL AND tick IN (SELECT id FROM ticks WHERE ended_at IS NULL AND trigger='events')) AND NOT ({ROUTINE_REPORT})"))?;

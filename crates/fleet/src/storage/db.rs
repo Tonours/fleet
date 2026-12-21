@@ -249,6 +249,7 @@ mod queue;
 mod reviews;
 mod runs_sessions;
 mod slack;
+mod slack_origins;
 mod slack_reviews;
 mod slack_tickets;
 pub use slack_tickets::SlackTicket;
@@ -1072,6 +1073,15 @@ pub struct SlackReviewSource {
     pub channel: String,
     pub ts: String,
     pub eyes_done: bool,
+}
+
+/// What a thread started from Slack records with it, in its admission transaction.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SlackStart {
+    /// A Slack review run bound to its discussion.
+    Review(Box<SlackReview>),
+    /// A discussion started by a Slack command: its questions stay in the owner's DM.
+    Origin,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -13,8 +13,9 @@ use crate::config::schema::SLACK_IMMEDIATE_CLASSES;
 use crate::daemon::interruptions::topic_root;
 use crate::daemon::notification_groups::event_subject;
 use crate::storage::db::{
-    EventKind, NewSlackPost, ProposalRecord, QuestionRecord, QuestionStatus, SlackKind, SlackMode,
-    SlackNotificationRoute, SlackPost, SlackSending, StorageError, ThreadState,
+    EventKind, NewSlackPost, ProposalRecord, QuestionFrom, QuestionRecord, QuestionStatus,
+    SlackKind, SlackMode, SlackNotificationRoute, SlackPost, SlackSending, StorageError,
+    ThreadState,
 };
 use crate::time::iso_string;
 use serde_json::{Value, json};
@@ -626,6 +627,14 @@ impl Slack {
         }
     }
 
+    /// A question of a discussion started by a Slack command stays in the owner's DM.
+    fn asked_from_slack(&self, item: &str) -> Result<bool, StorageError> {
+        match self.storage.question(item)?.map(|question| question.from) {
+            Some(QuestionFrom::Thread(thread)) => self.storage.is_slack_origin(&thread),
+            _ => Ok(false),
+        }
+    }
+
     async fn target(&self) -> Result<Option<String>, StorageError> {
         if let Some(channel) = &self.config.channel {
             return Ok(Some(channel.clone()));
@@ -1048,6 +1057,8 @@ impl Slack {
                 Some(origin) => Some(origin.channel),
                 None => None,
             }
+        } else if kind == SlackKind::Question && self.asked_from_slack(item)? {
+            self.dm_channel().await?
         } else {
             self.target().await?
         };

@@ -7,8 +7,8 @@ use fleet::daemon::slack::api::SlackApi;
 use fleet::daemon::slack::{Request, Slack, SlackOptions, create_slack};
 use fleet::storage::db::{
     NewProposal, NewQuestion, NewThread, PrState, ProposalDecision, ProposalStatus, QuestionAnswer,
-    QuestionFrom, QuestionOption, SlackKind, SlackMode, Storage, ThreadFields, ThreadPr,
-    ThreadState,
+    QuestionFrom, QuestionOption, SlackKind, SlackMode, SlackStart, Storage, ThreadFields,
+    ThreadKind, ThreadPr, ThreadState,
 };
 use fleet::time::iso_string;
 use serde_json::{Value, json};
@@ -318,11 +318,15 @@ impl Rig {
     }
 
     fn ask(&self, id: &str, at: i64) {
+        self.ask_from(id, at, QuestionFrom::Agent("alpha".to_string()));
+    }
+
+    fn ask_from(&self, id: &str, at: i64, from: QuestionFrom) {
         self.storage
             .ask_question(
                 &NewQuestion {
                     id: id.to_string(),
-                    from: QuestionFrom::Agent("alpha".to_string()),
+                    from,
                     project: None,
                     chain: id.to_string(),
                     digest: id.to_string(),
@@ -401,6 +405,52 @@ fn posts_to_the_configured_channel() {
         let posts = rig.sent("chat.postMessage");
         assert_eq!(posts.len(), 1);
         assert_eq!(posts[0]["channel"], "C0FLEET");
+    });
+}
+
+// it: a question of a discussion started by a Slack command goes to the DM, not the channel
+#[test]
+fn a_slack_started_discussion_asks_in_the_dm() {
+    run(async {
+        let rig = rig_to(Some("C0FLEET"));
+        rig.storage
+            .record_thread_with_slack(
+                &NewThread {
+                    id: "t-slack".to_string(),
+                    project: "p1".to_string(),
+                    slug: "s-slack".to_string(),
+                    repo: None,
+                    dir: "/d/t-slack".to_string(),
+                    task: "t".to_string(),
+                    created_by: "owner".to_string(),
+                    kind: Some(ThreadKind::Discussion),
+                    parent: None,
+                    model: None,
+                    effort: None,
+                    harness: None,
+                    profile: None,
+                    done_when: None,
+                },
+                Some(&SlackStart::Origin),
+            )
+            .expect("admit");
+        // The discussion asks while it is still starting.
+        rig.ask_from("q1", T0, QuestionFrom::Thread("t-slack".to_string()));
+        rig.ask_from("q2", T0 + 1000, QuestionFrom::Thread("t-other".to_string()));
+        rig.ask("q3", T0 + 2000);
+        rig.sweep().await;
+        rig.sweep().await;
+        let channels_of = |id: &str| {
+            rig.sent("chat.postMessage")
+                .iter()
+                .filter(|body| body["metadata"]["event_payload"]["item"] == id)
+                .map(|body| body["channel"].clone())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(channels_of("q1"), vec![json!("D0DMCHAN")]);
+        assert_eq!(channels_of("q2"), vec![json!("C0FLEET")]);
+        assert_eq!(channels_of("q3"), vec![json!("C0FLEET")]);
+        assert_eq!(rig.sent("conversations.open")[0]["users"], "U0OWNER");
     });
 }
 

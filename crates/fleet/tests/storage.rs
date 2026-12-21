@@ -30,6 +30,7 @@ use std::path::{Path, PathBuf};
 macro_rules! undo_desktop {
     ($rest:literal) => {
         concat!(
+            "DROP TABLE slack_origins; ",
             "DROP TABLE slack_tickets; ",
             "DROP TABLE decider_incidents; ",
             "DROP INDEX IF EXISTS idx_questions_decided; ",
@@ -4993,7 +4994,7 @@ fn schema_parity() {
     let dir = temp_dir();
     let path = db_path(&dir);
     open(&path).close().expect("close");
-    let expected = fs::read_to_string(fixture("schema-v95.txt")).expect("schema fixture");
+    let expected = fs::read_to_string(fixture("schema-v96.txt")).expect("schema fixture");
     assert_eq!(schema_dump(&raw(&path)), expected);
 }
 
@@ -10985,6 +10986,89 @@ fn slack_tickets_settle_once_and_expire_with_their_send_line() {
     assert!(storage.slack_ticket("t-1").unwrap().is_none());
     assert!(storage.slack_ticket("t-2").unwrap().is_some());
     storage.close().unwrap();
+}
+
+// it: (no TS counterpart) a Slack origin is recorded once and pruned only once old and its thread is gone or resolved
+#[test]
+fn slack_origins_record_once_and_prune_with_their_thread() {
+    let dir = temp_dir();
+    let path = db_path(&dir);
+    let storage = open(&path);
+    seed_threads(&path, &["t-live"]);
+    storage
+        .insert_slack_origin("t-live", "2026-12-19T10:00:00.000Z")
+        .unwrap();
+    storage
+        .insert_slack_origin("t-1", "2026-12-19T10:00:00.000Z")
+        .unwrap();
+    storage
+        .insert_slack_origin("t-1", "2026-12-21T10:00:00.000Z")
+        .unwrap();
+    storage
+        .insert_slack_origin("t-2", "2026-12-21T10:00:00.000Z")
+        .unwrap();
+    assert!(storage.is_slack_origin("t-1").unwrap());
+    assert!(!storage.is_slack_origin("t-3").unwrap());
+    storage.prune("2026-12-20T00:00:00.000Z").unwrap();
+    assert!(!storage.is_slack_origin("t-1").unwrap());
+    assert!(storage.is_slack_origin("t-2").unwrap());
+    assert!(storage.is_slack_origin("t-live").unwrap());
+    storage.close().unwrap();
+}
+
+// it: (no TS counterpart) a Slack-started discussion records its origin in its admission
+#[test]
+fn a_slack_origin_is_admitted_atomically_with_its_discussion() {
+    let dir = temp_dir();
+    let path = db_path(&dir);
+    let storage = open(&path);
+    let mut thread = new_thread("origin-1");
+    thread.kind = Some(fleet::storage::db::ThreadKind::Discussion);
+    let origin = fleet::storage::db::SlackStart::Origin;
+    storage
+        .record_thread_with_slack(&thread, Some(&origin))
+        .unwrap();
+    assert!(storage.is_slack_origin("origin-1").unwrap());
+    thread.id = "origin-2".into();
+    thread.slug = "origin-2".into();
+    storage
+        .insert_slack_origin("origin-2", "2026-12-19T10:00:00.000Z")
+        .unwrap();
+    assert!(
+        storage
+            .record_thread_with_slack(&thread, Some(&origin))
+            .is_err(),
+        "an origin that cannot be written rejects the whole admission"
+    );
+    assert!(storage.thread("origin-2").unwrap().is_none());
+    thread.id = "origin-3".into();
+    thread.slug = "origin-3".into();
+    storage.record_thread_with_slack(&thread, None).unwrap();
+    assert!(!storage.is_slack_origin("origin-3").unwrap());
+    storage.close().unwrap();
+}
+
+// it: (no TS counterpart) a v95 database gains the Slack origin table on upgrade
+#[test]
+fn upgrade_from_v95_adds_slack_origins() {
+    let dir = temp_dir();
+    let path = db_path(&dir);
+    let db = seed_at(&path, 95);
+    db.execute(
+        "INSERT INTO slack_tickets (thread, channel, root_ts, created_at) VALUES ('t-ticket', 'C1', '1.0', '2026-12-18T10:00:00.000Z')",
+        [],
+    )
+    .unwrap();
+    drop(db);
+    let storage = open(&path);
+    // A ticket discussion started before the upgrade keeps its questions in the DM.
+    assert!(storage.is_slack_origin("t-ticket").unwrap());
+    storage
+        .insert_slack_origin("t-1", "2026-12-19T10:00:00.000Z")
+        .unwrap();
+    assert!(storage.is_slack_origin("t-1").unwrap());
+    storage.close().unwrap();
+    assert_eq!(user_version(&raw(&path)), SCHEMA_VERSION);
 }
 
 // it: (no TS counterpart) a v94 database gains the ticket request table on upgrade

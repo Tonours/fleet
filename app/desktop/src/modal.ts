@@ -43,7 +43,7 @@ export function focusTitle() {
  * dialog is gone: to the opener, else to its row, else to wherever the same pull
  * request (`data-pull`) is listed by now, else to the title of the space.
  */
-function holdFocus() {
+export function holdFocus() {
   const active = document.activeElement;
   const raw = active && active !== document.body ? active : clicked;
   const opener = raw?.closest('button, summary, a, input, textarea, select, [tabindex]') ?? raw;

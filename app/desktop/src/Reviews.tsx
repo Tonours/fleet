@@ -511,7 +511,7 @@ export function Reviews({
         data-anchor
         data-part="reviews-desk"
         data-interactive="true"
-        className="decision-desk grid grid-cols-[clamp(292px,23vw,400px)_minmax(0,1fr)_clamp(260px,21vw,360px)]"
+        className="decision-desk grid grid-cols-[clamp(292px,23cqw,400px)_minmax(0,1fr)_clamp(260px,21cqw,360px)]"
       >
         <aside
           aria-label="Liste des reviews"
@@ -641,7 +641,7 @@ export function Reviews({
         {selected && group && <Fragment key={pullKey('reviews', group)}>
           <section
             aria-label="Détail de la review"
-            className="min-w-0 px-[clamp(1.5rem,3vw,4rem)] pb-10 min-h-[calc(100dvh-6.625rem)]"
+            className="min-w-0 px-[clamp(1.5rem,3cqw,4rem)] pb-10 min-h-[calc(100dvh-6.625rem)]"
           >
             <div className="mx-auto max-w-[54rem]">
               <div className="flex h-14 items-center justify-between gap-3 text-xs text-muted-foreground">
@@ -653,7 +653,7 @@ export function Reviews({
                 <time className="shrink-0">Relevé à {dateLabel(board.at, board.at)}</time>
               </div>
               <div className="pt-3 pb-6">
-                <h2 className="m-0 text-[clamp(1.625rem,2.1vw,2.35rem)] leading-[1.18] font-semibold tracking-[-0.035em] text-foreground">
+                <h2 className="m-0 text-[clamp(1.625rem,2.1cqw,2.35rem)] leading-[1.18] font-semibold tracking-[-0.035em] text-foreground">
                   {selected.headline}.
                 </h2>
                 {group.requested?.author && (
@@ -706,7 +706,7 @@ export function Reviews({
           </section>
           <aside
             aria-label="PR d’un collègue"
-            className="sticky top-0 h-[calc(100dvh-6.625rem)] overflow-y-auto overscroll-contain bg-surface-subtle px-[clamp(1.25rem,1.8vw,2.25rem)] pb-8"
+            className="sticky top-0 h-[calc(100dvh-6.625rem)] overflow-y-auto overscroll-contain bg-surface-subtle px-[clamp(1.25rem,1.8cqw,2.25rem)] pb-8"
           >
             <div className="flex h-14 items-center gap-2 text-xs text-muted-foreground">
               <GitPullRequest aria-hidden className="size-4" />

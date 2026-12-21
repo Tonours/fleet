@@ -45,7 +45,7 @@ function MissionAside({
       className={
         compact
           ? 'mt-5 border-t border-border pt-4'
-          : 'sticky top-0 h-[calc(100dvh-6.625rem)] w-[clamp(260px,21vw,370px)] shrink-0 overflow-y-auto overscroll-contain border-l border-border px-[clamp(1rem,2vw,2.25rem)] pb-6'
+          : 'sticky top-0 h-[calc(100dvh-6.625rem)] w-[clamp(260px,21cqw,370px)] shrink-0 overflow-y-auto overscroll-contain border-l border-border px-[clamp(1rem,2cqw,2.25rem)] pb-6'
       }
     >
       <div className="flex min-h-14 items-center gap-2 text-[0.8125rem] text-muted-foreground">
@@ -113,7 +113,7 @@ function Projects({
       aria-label="Décisions par projet"
       hidden={hidden}
       data-part="projects"
-      className="shrink-0 border-border bg-surface-subtle min-[64rem]:sticky min-[64rem]:top-0 min-[64rem]:flex min-[64rem]:h-[calc(100dvh-6.625rem)] min-[64rem]:w-[clamp(290px,22vw,380px)] min-[64rem]:flex-col min-[64rem]:border-r"
+      className="shrink-0 border-border bg-surface-subtle min-[64rem]:sticky min-[64rem]:top-0 min-[64rem]:flex min-[64rem]:h-[calc(100dvh-6.625rem)] min-[64rem]:w-[clamp(290px,22cqw,380px)] min-[64rem]:flex-col min-[64rem]:border-r"
     >
       <div className="flex min-h-14 shrink-0 items-center justify-between gap-2 px-5">
         <strong className="text-base tracking-tight">
@@ -245,7 +245,7 @@ export function DecisionDesk({
         toggle={toggle}
         hide={() => hide(true)}
       />
-      <div className="min-w-0 flex-1 min-[64rem]:px-[clamp(1.25rem,3.1vw,4rem)] pb-10">
+      <div className="min-w-0 flex-1 min-[64rem]:px-[clamp(1.25rem,3.1cqw,4rem)] pb-10">
         <div data-part="feed-column" className="mx-auto w-full max-w-[54rem]">
           {summary && <div className="pt-4">{summary}</div>}
           <section

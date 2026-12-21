@@ -9,18 +9,21 @@ export function AgentOverview({
   onInspect,
   onOpenList,
   onCheckBlockages,
+  hidden,
 }: {
   roster: ObservedRoster;
   onInspect: (item: ObservedAgent) => void;
   onOpenList: () => void;
   onCheckBlockages?: () => void;
+  /** Kept mounted while hidden so its folding survives. */
+  hidden: boolean;
 }) {
   const [expanded, setExpanded] = useState(true);
   const [all, setAll] = useState(false);
   const rows = all ? roster.items : roster.items.slice(0, 5);
 
   return (
-    <div className="sticky top-5 z-10 hidden h-0 min-[94rem]:block">
+    <div hidden={hidden} className="sticky top-5 z-10 hidden h-0 min-[94rem]:block">
       <aside
         data-part="agent-overview"
         aria-label="Agents"

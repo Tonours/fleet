@@ -117,7 +117,7 @@ export function MissionDesk({
         }}
         hidden={hidden}
         aria-label="Missions en cours"
-        className="max-h-[42dvh] shrink-0 overflow-y-auto overscroll-contain border-border bg-surface-subtle px-5 py-7 min-[64rem]:sticky min-[64rem]:top-0 min-[64rem]:h-[calc(100dvh-6.625rem)] min-[64rem]:max-h-none min-[64rem]:w-[clamp(23rem,39vw,48rem)] min-[64rem]:border-r"
+        className="max-h-[42dvh] shrink-0 overflow-y-auto overscroll-contain border-border bg-surface-subtle px-5 py-7 min-[64rem]:sticky min-[64rem]:top-0 min-[64rem]:h-[calc(100dvh-6.625rem)] min-[64rem]:max-h-none min-[64rem]:w-[clamp(23rem,39cqw,48rem)] min-[64rem]:border-r"
       >
         <h1 className="mx-3 text-2xl">
           Missions en cours <span className="font-normal text-muted-foreground">{rows.length}</span>
@@ -145,7 +145,7 @@ export function MissionDesk({
           </div>
         ))}
       </section>
-      <div className="min-w-0 flex-1 px-[clamp(1rem,3.8vw,5rem)] py-6 pb-10 wrap-anywhere">
+      <div className="min-w-0 flex-1 px-[clamp(1rem,3.8cqw,5rem)] py-6 pb-10 wrap-anywhere">
         <div data-part="feed-column" className="mx-auto w-full max-w-[54rem]">
           {summary}
           <article data-part="priority" data-interactive="true" className="border-b border-border pb-8">

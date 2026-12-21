@@ -214,7 +214,7 @@ fn investigation(name: &str, row: &SlackInboxRow, root: &str, messages: VecDeque
 }
 
 /// A ticket start's hold on its Slack thread, released when the start ends or is dropped.
-struct TicketClaim<'a> {
+pub(super) struct TicketClaim<'a> {
     starts: &'a RefCell<HashSet<(String, String)>>,
     key: (String, String),
 }
@@ -741,21 +741,28 @@ impl Slack {
         root: &str,
         busy: &str,
     ) -> Result<TicketClaim<'_>, String> {
-        let key = (channel.to_string(), root.to_string());
-        if self.ticket_starts.borrow().contains(&key)
-            || self
-                .storage
-                .pending_slack_ticket_at(channel, root)
-                .map_err(|error| error.message().to_string())?
-                .is_some()
+        if self
+            .storage
+            .pending_slack_ticket_at(channel, root)
+            .map_err(|error| error.message().to_string())?
+            .is_some()
         {
             return Err(busy.into());
         }
-        self.ticket_starts.borrow_mut().insert(key.clone());
-        Ok(TicketClaim {
-            starts: &self.ticket_starts,
-            key,
-        })
+        self.hold_ticket(channel, root).ok_or_else(|| busy.into())
+    }
+
+    /// Holds a Slack thread from ticket starts, or `None` while a start or a ticket
+    /// result read holds it.
+    pub(super) fn hold_ticket(&self, channel: &str, root: &str) -> Option<TicketClaim<'_>> {
+        let key = (channel.to_string(), root.to_string());
+        self.ticket_starts
+            .borrow_mut()
+            .insert(key.clone())
+            .then(|| TicketClaim {
+                starts: &self.ticket_starts,
+                key,
+            })
     }
 
     async fn command(&self, row: &SlackInboxRow, thread: &str) {

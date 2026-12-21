@@ -422,7 +422,7 @@ fn session_harness_keeps_a_fix_discussion_on_claude_without_mcp() {
     assert!(!chosen.args.unwrap_or_default().contains(&strict[0]));
 }
 
-// it: keeps only a Claude project profile's model, effort and permissions in a fix discussion, so no server, plugin, agent, settings file or prompt it names loads
+// it: keeps only a Claude project profile's model, effort, tools and permissions in a fix discussion, each joined to its value, so no server, plugin, agent, settings file or prompt it names loads and no dangling flag reads Fleet's
 #[test]
 fn session_harness_keeps_only_a_claude_profiles_permissions_in_a_fix_discussion() {
     let claude = profile(
@@ -444,6 +444,13 @@ fn session_harness_keeps_only_a_claude_profiles_permissions_in_a_fix_discussion(
             "user",
             "--disallowedTools",
             "Bash",
+            "--tools",
+            "Read,Edit",
+            "--disallowed-tools",
+            "Read",
+            "-",
+            "WebFetch",
+            "--effort",
             "--plugin-url",
             "https://plugins.example/fleet.zip",
             "--agents",
@@ -477,17 +484,21 @@ fn session_harness_keeps_only_a_claude_profiles_permissions_in_a_fix_discussion(
         assert!(!args.iter().any(|arg| arg == gone), "{args:?}");
     }
     for kept in [
-        ["--model", "opus"],
-        ["--effort", "high"],
-        ["--permission-mode", "default"],
-        ["--disallowedTools", "Bash"],
-        ["--setting-sources", ""],
+        "--model=opus",
+        "--effort=high",
+        "--permission-mode=default",
+        "--disallowedTools=Bash",
+        "--tools=Read,Edit",
+        "--disallowed-tools=-",
+        "--disallowed-tools=WebFetch",
     ] {
-        assert!(
-            args.windows(2).any(|two| two == kept),
-            "{kept:?} in {args:?}"
-        );
+        assert!(args.iter().any(|arg| arg == kept), "{kept:?} in {args:?}");
     }
+    assert!(!args.iter().any(|arg| arg == "--effort"), "{args:?}");
+    assert!(
+        args.windows(2).any(|two| two == ["--setting-sources", ""]),
+        "{args:?}"
+    );
     assert_eq!(
         args.iter()
             .filter(|arg| *arg == "--strict-mcp-config")

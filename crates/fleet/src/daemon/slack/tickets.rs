@@ -110,6 +110,10 @@ impl Slack {
         if let Some(fix) = &row.fix {
             return self.stage_fix(&row, fix).await;
         }
+        // A start waits for this read, which may report a ticket after the row expires.
+        let Some(_reading) = self.hold_ticket(&row.channel, &row.root_ts) else {
+            return Ok(());
+        };
         match (self.actions.ticket_result)(thread.to_string()).await {
             TicketResult::Waiting => {}
             TicketResult::None => {
@@ -125,12 +129,15 @@ impl Slack {
                 key,
                 identifier,
                 url,
-            } => self.enqueue(Request::TicketPost {
-                thread: thread.to_string(),
-                key,
-                identifier,
-                url,
-            }),
+            } => {
+                self.storage.hold_slack_ticket_key(thread, &key)?;
+                self.enqueue(Request::TicketPost {
+                    thread: thread.to_string(),
+                    key,
+                    identifier,
+                    url,
+                });
+            }
         }
         Ok(())
     }

@@ -1587,39 +1587,54 @@ fn read_profile(profile: &HarnessProfile, checkout: bool) -> HarnessProfile {
     with_own_effort(profile, args)
 }
 
-/// `profile` with only its model, effort and permission arguments: a fix discussion
-/// loads no MCP server, plugin, agent, settings file or prompt its profile names.
+/// `profile` with only its model, effort, tool and permission arguments, each value
+/// joined to its flag so no kept flag reads the next argument: a fix discussion loads
+/// no MCP server, plugin, agent, settings file or prompt its profile names.
 pub fn only_permissions(profile: &HarnessProfile) -> HarnessProfile {
     let Some(args) = &profile.args else {
         return profile.clone();
     };
     let (head, _) = split_args(args);
     let mut kept = Vec::new();
-    let mut taken = Taken::None;
+    let mut taken: Option<(&str, Taken)> = None;
     for arg in head {
-        if !arg.starts_with('-') {
-            if !matches!(taken, Taken::None) {
-                kept.push(arg.clone());
-            }
-            if matches!(taken, Taken::One) {
-                taken = Taken::None;
+        if let Some((flag, values)) = taken
+            && (arg == "-" || !arg.starts_with('-'))
+        {
+            kept.extend(operand(flag, arg));
+            if matches!(values, Taken::One) {
+                taken = None;
             }
             continue;
         }
-        taken = Taken::None;
-        let name = arg.split_once('=').map_or(arg.as_str(), |(name, _)| name);
-        let Some((_, values)) = KEPT_FLAGS.iter().find(|(kept, _)| *kept == name) else {
+        taken = None;
+        let (name, value) = arg
+            .split_once('=')
+            .map_or((arg.as_str(), None), |(name, value)| (name, Some(value)));
+        let Some(&(flag, values)) = KEPT_FLAGS.iter().find(|(kept, _)| *kept == name) else {
             continue;
         };
-        kept.push(arg.clone());
-        if name == arg {
-            taken = *values;
+        match (values, value) {
+            (Taken::None, None) => kept.push(arg.clone()),
+            (Taken::None, Some(_)) => {}
+            (_, Some(value)) => kept.extend(operand(flag, value)),
+            (_, None) => taken = Some((flag, values)),
         }
     }
     HarnessProfile {
         args: Some(kept),
         ..profile.clone()
     }
+}
+
+/// `flag=value`, or nothing for a value Claude would not take as this flag's.
+fn operand(flag: &str, value: &str) -> Option<String> {
+    let valid = if flag == "--effort" {
+        crate::config::schema::is_effort(value)
+    } else {
+        !value.is_empty()
+    };
+    valid.then(|| format!("{flag}={value}"))
 }
 
 #[derive(Clone, Copy)]
@@ -1630,10 +1645,11 @@ enum Taken {
 }
 
 /// The Claude flags a fix discussion keeps from its profile, with the values each takes.
-const KEPT_FLAGS: [(&str, Taken); 9] = [
+static KEPT_FLAGS: [(&str, Taken); 10] = [
     ("--model", Taken::One),
     ("--effort", Taken::One),
     ("--permission-mode", Taken::One),
+    ("--tools", Taken::Many),
     ("--allowedTools", Taken::Many),
     ("--allowed-tools", Taken::Many),
     ("--disallowedTools", Taken::Many),

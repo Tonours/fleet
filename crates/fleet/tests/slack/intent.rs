@@ -156,6 +156,104 @@ fn natural_phrasings_start_a_review_or_an_investigation() {
     }
 }
 
+// it: a ticket is asked in a thread by keyword or a create phrase, unless the owner also asks a fix
+#[test]
+fn a_ticket_is_asked_in_a_thread() {
+    for text in [
+        "ticket",
+        "ticket stp",
+        "Ticket pour ce bug",
+        "crée un ticket stp",
+        "create a ticket for this",
+        "fais un linear-ticket-create",
+        "linear-ticket-create stp",
+        "ouvre-moi un ticket",
+        "ne corrige rien, crée juste un ticket",
+        "analyse ce thread puis crée un ticket",
+        "crée un ticket, je le corrigerai après",
+        "open a new ticket please",
+        "tu peux me créer un ticket stp",
+        "can you file a ticket",
+        "crée un ticket pour corriger le bug de login",
+        "create a ticket to implement dark mode",
+        "create a ticket to fix the export",
+        "Can you create a new Linear ticket?",
+        "crée un ticket pour <@UALICE>",
+        "No, but create a ticket for the crash.",
+        "Can you also create a ticket?",
+        "crée un ticket afin d’implémenter l’export",
+        "I don't know why it fails\ncreate a ticket",
+    ] {
+        assert_eq!(intent(text, true), Some(Intent::Ticket), "{text}");
+        assert_eq!(intent(text, false), None, "{text}");
+    }
+    assert_eq!(
+        intent("ne crée pas de ticket, investigue", true),
+        Some(Intent::Investigate)
+    );
+    assert_eq!(
+        intent("crée un ticket et investigue", true),
+        Some(Intent::Ticket)
+    );
+    for text in [
+        "who can create a ticket?",
+        "qui a créé ce ticket ?",
+        "Can you explain how to create a ticket?",
+        "ticket status?",
+        "ticket create a comment",
+        "regarde si un ticket existe",
+        "passe le ticket en done",
+        "check the open tickets",
+        "ajoute au ticket",
+        "add a comment to the ticket",
+        "don't create a ticket",
+        "sans créer de ticket",
+        "je vais créer un ticket",
+        "il a créé un ticket",
+        "le skill linear-ticket-create plante",
+        "explique \"crée un ticket\"",
+        "explique ‘crée un ticket’",
+        "explique `crée un ticket`",
+        "&gt; crée un ticket\nqu'en penses-tu",
+        "crée un ticket et corrige le bug",
+        "crée un ticket puis corrige-le",
+        "fais un linear-ticket-create suivi d'un plan-implement",
+        "create a ticket and fix it",
+        "list open tickets",
+        "Please do not:\ncreate a ticket for this",
+        "surtout pas :\ncrée un ticket",
+        "Can <@UALICE> create a ticket for this?",
+        "<@UALICE> crée un ticket",
+        ":ticket:",
+        ":ticket: stp",
+        "Create a ticket. I also need you to fix the crash.",
+        "Crée un ticket. J’aimerais aussi que tu corriges le bug.",
+        "close the ticket, then log ticket numbers",
+        "Please do not do the following:\ncreate a ticket",
+        "Please explain ‘I’ll do this: create a ticket’",
+        "Create a ticket and remember to fix the crash",
+        "Create a ticket. Implement the fix.",
+        "Open the ticket for the login bug so I can read it",
+        "Crée un ticket. Il faut que tu corriges le bug.",
+        "Crée un ticket. Je te demande aussi de corriger le bug.",
+        "Create a ticket. I’d appreciate it if you could fix the crash too.",
+        "You now open a ticket automatically when CI fails?",
+        // Any fix in the message keeps the ticket out, even one the owner does.
+        "Create a ticket. I’ll update you and fix the crash.",
+    ] {
+        assert_eq!(intent(text, true), None, "{text}");
+    }
+    for text in [
+        "crée un ticket et investigue, puis fixe-le",
+        "investigate open tickets",
+        "debug open ticket crash",
+        "investigue et crée un ticket",
+        "Please investigate open tickets",
+    ] {
+        assert_eq!(intent(text, true), Some(Intent::Investigate), "{text}");
+    }
+}
+
 // it: reads PR links from hrefs and bare urls only, on github.com, with a positive number
 #[test]
 fn reads_strict_pr_links() {

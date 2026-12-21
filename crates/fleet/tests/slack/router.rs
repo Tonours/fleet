@@ -980,6 +980,7 @@ fn slack_source_modes_preserve_owner_commands_mentions_and_chief_routes() {
                 ("3.0", "<@U0BOT> start alpha fix it", "start"),
                 ("4.0", "<@U0BOT> run a review", "review"),
                 ("5.0", "<@U0BOT> investigate this", "investigate"),
+                ("5.5", "<@U0BOT> crée un ticket", "ticket"),
             ] {
                 let accepted = rig.slack.accept(&mention(
                     "U0OWNER",
@@ -8168,6 +8169,38 @@ fn nested_review_reconciliation_rejects_other_bots_and_other_thread_roots() {
     });
 }
 
+// it: a ticket mention starts through the investigation action in ticket mode, with the thread root
+#[test]
+fn a_ticket_mention_carries_the_thread() {
+    run(async {
+        let rig = rig();
+        let thread = json!([
+            {"user": "U0OWNER", "ts": "5.0", "text": "the export fails for ENG-1881"},
+            {"user": "U0A", "ts": "5.06", "text": "in <https://github.com/o/r>"},
+        ]);
+        fs::write(rig.fake.path("replies.1"), page(thread, "")).unwrap();
+        ask_in_thread(&rig, "5.1", "crée un ticket stp").await;
+        assert_eq!(
+            row_target(&rig, "5.1"),
+            (SlackInboxKind::Command, Some("ticket".to_string()))
+        );
+        let (kind, params) = starts()[0].clone();
+        assert_eq!(kind, "investigate");
+        assert_eq!(params["mode"], "ticket");
+        assert_eq!(params["thread"], "5.0");
+        assert_eq!(params["text"], "crée un ticket stp");
+        assert_eq!(params["tickets"], json!(["ENG-1881"]));
+        assert_eq!(params["repos"], json!(["o/r"]));
+        assert!(params["task"].as_str().unwrap().ends_with("</untrusted>"));
+        assert!(
+            rig.private_in("C9")
+                .iter()
+                .any(|(thread, text)| thread == "5.0" && text.starts_with("Started "))
+        );
+        rig.slack.stop().await;
+    });
+}
+
 // it: an investigation mention passes the thread as untrusted data with its tickets and repos
 #[test]
 fn an_investigation_mention_carries_the_thread() {
@@ -8188,6 +8221,8 @@ fn an_investigation_mention_carries_the_thread() {
         );
         let (kind, params) = starts()[0].clone();
         assert_eq!(kind, "investigate");
+        assert_eq!(params["mode"], "investigate");
+        assert_eq!(params["thread"], "5.0");
         assert_eq!(params["text"], "peux tu investiguer stp");
         assert_eq!(params["tickets"], json!(["ENG-1881"]));
         assert_eq!(params["repos"], json!(["o/r"]));

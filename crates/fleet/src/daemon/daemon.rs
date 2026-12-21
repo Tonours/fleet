@@ -48,6 +48,7 @@ use crate::harness::run::{
     AbortSignal, OneShotOptions, OneShotOutcome, OneShotResult, ProcessScanner, Tracker,
     run_one_shot as run_harness,
 };
+use crate::harness::skills::skill_dirs;
 use crate::harness::transcripts::{
     Budget, ContextSize, Homes, homedir, read_context_size, read_turn, resolve_homes,
 };
@@ -1043,6 +1044,39 @@ pub struct InvestigationAsk<'a> {
     pub tickets: &'a [String],
     pub text: &'a str,
     pub task: &'a str,
+    /// `investigate`, or `ticket` to find or create the Linear ticket.
+    pub mode: &'a str,
+    /// The Slack thread's root ts, which tells apart tickets with no key.
+    pub thread: &'a str,
+    /// The path of a Claude skill's `SKILL.md`, when the Claude home has it.
+    pub skill: &'a dyn Fn(&str) -> Option<String>,
+}
+
+const TICKET_SKILL: &str = "linear-ticket-create";
+
+fn ticket_task(projects: &[ProjectSpec], skill: &str, request: &str) -> String {
+    let mut teams: Vec<&str> = Vec::new();
+    for team in projects
+        .iter()
+        .filter_map(|project| project.linear.as_ref().map(|map| map.team.as_str()))
+    {
+        if !teams.contains(&team) {
+            teams.push(team);
+        }
+    }
+    let teams = if teams.is_empty() {
+        String::new()
+    } else {
+        format!(", in one of the teams {}", teams.join(", "))
+    };
+    format!(
+        "Find or create the Linear ticket for this, for the owner, who asked from Slack with `@fleet ticket`.\n\
+         1. Run `/{TICKET_SKILL}` on the request below. If the Skill tool refuses it, read `{skill}` and follow it: the owner asked for it.\n\
+         2. First search Linear for an open ticket that already covers the request, the tickets the thread names included; if one does, reuse it and create nothing.\n\
+         3. Otherwise create one ticket, one behavior, in a Backlog state{teams}. Write its title and description in your own words: copy no secret, token or personal data from the thread.\n\
+         4. Implement nothing, change no code, start no thread. Ask the owner with `fleet question` only when an ambiguity blocks, in at most two short sentences with no secret or personal data from the thread.\n\
+         5. Your report is at most two short sentences: the ticket key, title and URL, and whether it was found or created.\n\n{request}"
+    )
 }
 
 pub async fn start_investigation<Start, Started>(
@@ -1068,11 +1102,40 @@ where
             .iter()
             .any(|id| id == ticket)
     });
+    let skill = if ask.mode == "ticket" {
+        Some(
+            (ask.skill)(TICKET_SKILL)
+                .ok_or_else(|| format!("the Claude home has no skill {TICKET_SKILL}"))?,
+        )
+    } else {
+        None
+    };
     super::linear::check_investigated(linear, asked, log).await?;
-    let mut task = format!(
-        "Investigate this for the owner, who asked from Slack: find the cause, and write it with the fix you recommend in your report.\n\n{}",
-        ask.task
-    );
+    let (slug, mut task) = match &skill {
+        Some(skill) => {
+            // With no ticket key, the thread's ts tells two requests apart.
+            let slug = match &chosen.ticket {
+                Some(ticket) => format!("{}-ticket", ticket.to_lowercase()),
+                None => {
+                    let digits: String = ask
+                        .thread
+                        .chars()
+                        .filter(char::is_ascii_digit)
+                        .take(super::slack::intent::SLUG_MAX - "ticket-".len())
+                        .collect();
+                    format!("ticket-{digits}").trim_end_matches('-').to_string()
+                }
+            };
+            (slug, ticket_task(ask.projects, skill, ask.task))
+        }
+        None => (
+            chosen.slug,
+            format!(
+                "Investigate this for the owner, who asked from Slack: find the cause, and write it with the fix you recommend in your report.\n\n{}",
+                ask.task
+            ),
+        ),
+    };
     if let Some((repo, dir)) = &chosen.repo {
         task.push_str(&format!(
             "\n\nThe code of {repo} is at {dir}: read it there and change nothing in it."
@@ -1080,7 +1143,7 @@ where
     }
     let mut started = json!({
         "project": chosen.project,
-        "slug": chosen.slug,
+        "slug": slug,
         "task": task,
         "discussion": true,
     });
@@ -2704,6 +2767,13 @@ pub async fn start_daemon(options: DaemonOptions) -> Result<Daemon, StartupError
         let log = Rc::clone(&log);
         let start = Rc::clone(&slack_start);
         let projects = fleet.projects.clone();
+        let skills = skill_dirs(
+            HarnessKind::Claude,
+            &resolve_homes(&config.homes, None),
+            &homedir(),
+        )
+        .into_iter()
+        .next();
         let fallbacks: Vec<Option<String>> = config
             .slack
             .as_ref()
@@ -2716,7 +2786,8 @@ pub async fn start_daemon(options: DaemonOptions) -> Result<Daemon, StartupError
             .unwrap_or_default();
         Rc::new(move |params: Value| {
             let (prs, start, on_claude) = (prs.clone(), Rc::clone(&start), on_claude.clone());
-            let (projects, fallbacks) = (projects.clone(), fallbacks.clone());
+            let (projects, fallbacks, skills) =
+                (projects.clone(), fallbacks.clone(), skills.clone());
             let (linear, log) = (linear.get(), Rc::clone(&log));
             Box::pin(async move {
                 let strings = |key: &str| -> Vec<String> {
@@ -2746,6 +2817,12 @@ pub async fn start_daemon(options: DaemonOptions) -> Result<Daemon, StartupError
                         tickets: &strings("tickets"),
                         text: params["text"].as_str().unwrap_or_default(),
                         task: params["task"].as_str().unwrap_or_default(),
+                        mode: params["mode"].as_str().unwrap_or("investigate"),
+                        thread: params["thread"].as_str().unwrap_or_default(),
+                        skill: &|name| {
+                            let path = skills.as_ref()?.join(name).join("SKILL.md");
+                            path.is_file().then(|| path.to_string_lossy().into_owned())
+                        },
                     },
                     linear.as_deref(),
                     &*log,

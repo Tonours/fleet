@@ -1589,6 +1589,15 @@ fn read_profile(profile: &HarnessProfile, checkout: bool) -> HarnessProfile {
 
 /// `profile`'s kind and model with `args` alone, plus the effort its own
 /// arguments carry.
+/// `profile`'s kind, model, effort and context limit with none of its other
+/// arguments, so nothing the profile declares (an MCP config, settings) reaches the run.
+pub fn bare_profile(profile: &HarnessProfile) -> HarnessProfile {
+    let mut bare = with_own_effort(profile, Vec::new());
+    bare.model = effective_model(profile).map(str::to_string);
+    bare.context_limit = profile.context_limit;
+    bare
+}
+
 fn with_own_effort(profile: &HarnessProfile, args: Vec<String>) -> HarnessProfile {
     let bare = HarnessProfile {
         kind: profile.kind,

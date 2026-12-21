@@ -215,12 +215,8 @@ impl Linear {
         if has_label(&found.issue.labels, SKIP_LABEL) {
             return Ok(Err(format!("{name} has the {SKIP_LABEL} label.")));
         }
-        if self
-            .storage()
-            .mission(&found.id)?
-            .is_some_and(|mission| mission.managed || mission.abandoned)
-        {
-            return Ok(Err(format!("{name} belongs to a Desktop mission.")));
+        if let Some(held) = self.held_locally(found)? {
+            return Ok(Err(held));
         }
         if found
             .assignee
@@ -249,16 +245,29 @@ impl Linear {
         if let Some(changed) = changed(found) {
             return Ok(Err(changed));
         }
-        if self.storage().ticket(&found.id)?.is_some_and(|ticket| {
-            LIVE.contains(&ticket.state) || ticket.state == TicketState::Queued
-        }) {
-            return Ok(Err(format!("Fleet already works on {name}.")));
-        }
         Ok(Ok(FixPlan {
             project,
             todo: todo.id.clone(),
             kind,
         }))
+    }
+
+    /// Why a Desktop mission or Fleet's own intake already holds the issue, from local state.
+    fn held_locally(&self, found: &FixIssue) -> Result<Option<String>, StorageError> {
+        let name = &found.issue.identifier;
+        if self
+            .storage()
+            .mission(&found.id)?
+            .is_some_and(|mission| mission.managed || mission.abandoned)
+        {
+            return Ok(Some(format!("{name} belongs to a Desktop mission.")));
+        }
+        if self.storage().ticket(&found.id)?.is_some_and(|ticket| {
+            LIVE.contains(&ticket.state) || ticket.state == TicketState::Queued
+        }) {
+            return Ok(Some(format!("Fleet already works on {name}.")));
+        }
+        Ok(None)
     }
 
     /// The grant this fix records for the intake, fresh from `created_at`.
@@ -333,14 +342,14 @@ impl Linear {
             Ok(plan) => plan,
             Err(refused) => return Ok(Err(refused)),
         };
-        self.storage()
-            .grant_fix(&self.fix_grant(&read, &plan, self.iso()))?;
+        let grant = self.fix_grant(&read, &plan, self.iso());
+        self.storage().grant_fix(&grant)?;
         if self.halted()? {
-            self.storage().drop_fix_grant(&read.found.id)?;
+            self.storage().withdraw_fix_grant(&grant)?;
             return Ok(Err("Fleet is paused.".to_string()));
         }
         if !matches!(self.fix_update(&read, &plan).await, Updated::Done) {
-            self.storage().drop_fix_grant(&read.found.id)?;
+            self.storage().withdraw_fix_grant(&grant)?;
             return Ok(Err(format!("Linear refused to update {name}.")));
         }
         self.log(&format!("linear: {name} fix granted by the owner"));
@@ -592,19 +601,25 @@ impl Linear {
                 "team {team} is not a team Fleet takes tickets from."
             )));
         }
-        if direct {
+        // A Desktop import or the intake may have taken the issue during the thread read.
+        if let Some(held) = self.held_locally(&read.found)? {
+            return Ok(Err(held));
+        }
+        let grant = if direct {
             // The grant ends with the fix's deadline, two hours after the owner's message.
-            let since = iso_string(deadline - FIX_GRANT_TTL_MS);
-            self.storage()
-                .grant_fix(&self.fix_grant(&read, &plan, since))?;
+            let grant = self.fix_grant(&read, &plan, iso_string(deadline - FIX_GRANT_TTL_MS));
+            self.storage().grant_fix(&grant)?;
             if self.halted()? {
-                self.storage().drop_fix_grant(&read.found.id)?;
+                self.storage().withdraw_fix_grant(&grant)?;
                 return Ok(Err("Fleet is paused.".to_string()));
             }
-        }
+            Some(grant)
+        } else {
+            None
+        };
         let updated = self.fix_update(&read, &plan).await;
-        if direct && !matches!(updated, Updated::Done) {
-            self.storage().drop_fix_grant(&read.found.id)?;
+        if let Some(grant) = grant.filter(|_| !matches!(updated, Updated::Done)) {
+            self.storage().withdraw_fix_grant(&grant)?;
         }
         match updated {
             Updated::Done => {}

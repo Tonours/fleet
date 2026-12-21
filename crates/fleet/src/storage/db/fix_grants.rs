@@ -74,6 +74,25 @@ impl Storage {
         })
     }
 
+    /// Drops `grant` only while it is still the ticket's grant, so a failed attempt
+    /// never deletes a newer grant another fix wrote meanwhile.
+    pub fn withdraw_fix_grant(&self, grant: &FixGrant) -> Result<(), StorageError> {
+        self.with("withdraw fix grant", |conn| {
+            execute(
+                conn,
+                "DELETE FROM linear_fix_grants WHERE ticket_id = ? AND project = ? AND team = ? AND content = ? AND created_at = ?",
+                params![
+                    grant.ticket_id,
+                    grant.project,
+                    grant.team,
+                    grant.content,
+                    grant.created_at
+                ],
+            )?;
+            Ok(())
+        })
+    }
+
     /// Marks that the grant reopened its ticket, so it never reopens it again.
     pub fn mark_fix_reopened(&self, ticket_id: &str) -> Result<(), StorageError> {
         self.with("mark fix reopened", |conn| {

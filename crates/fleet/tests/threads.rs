@@ -422,6 +422,47 @@ fn session_harness_keeps_a_fix_discussion_on_claude_without_mcp() {
     assert!(!chosen.args.unwrap_or_default().contains(&strict[0]));
 }
 
+// it: drops a Claude project profile's own MCP config and settings from a fix discussion, keeping its model and effort
+#[test]
+fn session_harness_drops_a_claude_profiles_own_args_from_a_fix_discussion() {
+    let claude = profile(
+        HarnessKind::Claude,
+        None,
+        Some(&[
+            "--model",
+            "opus",
+            "--effort",
+            "high",
+            "--mcp-config",
+            "linear.json",
+            "--settings",
+            "mine.json",
+        ]),
+    );
+    let fix = SessionThread {
+        slug: "ticket-fix-1734567890123456".into(),
+        kind: ThreadKind::Discussion,
+        ..session_thread()
+    };
+    let chosen = session_harness(&claude, &fix);
+    assert_eq!(chosen.model.as_deref(), Some("opus"));
+    let args = chosen.args.unwrap_or_default();
+    for gone in ["linear.json", "--settings", "mine.json"] {
+        assert!(!args.iter().any(|arg| arg == gone), "{args:?}");
+    }
+    assert!(
+        args.windows(2).any(|two| two == ["--effort", "high"]),
+        "{args:?}"
+    );
+    let plain = SessionThread {
+        slug: "ticket-1734567890123456".into(),
+        kind: ThreadKind::Discussion,
+        ..session_thread()
+    };
+    let args = session_harness(&claude, &plain).args.unwrap_or_default();
+    assert!(args.iter().any(|arg| arg == "linear.json"), "{args:?}");
+}
+
 // it: lets a Claude Code thread write its handoff note, after the owner's args, and leaves the other harnesses as they are
 #[test]
 fn session_harness_lets_claude_write_its_note_and_leaves_the_others() {

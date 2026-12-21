@@ -200,6 +200,19 @@ impl Storage {
         })
     }
 
+    /// Stores the key a plain ticket request reported, before its link is posted, so the
+    /// thread stays held even when that post never lands.
+    pub fn hold_slack_ticket_key(&self, thread: &str, key: &str) -> Result<(), StorageError> {
+        self.with("hold slack ticket key", |conn| {
+            execute(
+                conn,
+                "UPDATE slack_tickets SET fix_key = ? WHERE thread = ? AND state = 'pending' AND fix_since IS NULL AND fix_key IS NULL",
+                params![key, thread],
+            )?;
+            Ok(())
+        })
+    }
+
     /// Marks the first send of a pending row, before its `slack_sending` line exists.
     pub fn attempt_slack_ticket(&self, thread: &str, at: &str) -> Result<(), StorageError> {
         self.with("attempt slack ticket", |conn| {
@@ -248,7 +261,8 @@ impl Storage {
     }
 
     /// Whether a ticket request of a Slack thread posted its link, or may have, or wrote a
-    /// ticket whose link it could not post.
+    /// ticket whose link it could not post: a plain request keeps the key it reported in
+    /// `fix_key` too.
     pub fn posted_slack_ticket_at(
         &self,
         channel: &str,

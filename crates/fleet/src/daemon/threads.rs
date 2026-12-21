@@ -53,8 +53,8 @@ use crate::config::schema::{
 use crate::errno;
 use crate::exec::{ExecError, ExecOptions, exec_file, shell_quote};
 use crate::harness::kinds::{
-    DEFAULT_LIMIT_TOKENS, effective_context_limit, effective_model, format_token_limit_exceeded,
-    with_effort, with_model, with_pi_guard,
+    DEFAULT_LIMIT_TOKENS, bare_profile, effective_context_limit, effective_model,
+    format_token_limit_exceeded, with_effort, with_model, with_pi_guard,
 };
 use crate::harness::run::{READ_COMMAND_BYTES, ReadCommandOptions, read_command};
 use crate::harness::transcripts::{ContextSize, Failed, Turn};
@@ -979,6 +979,9 @@ pub fn session_harness(harness: &HarnessProfile, thread: &SessionThread) -> Harn
     }
     if let Some(effort) = &thread.effort {
         chosen = with_effort(chosen, effort);
+    }
+    if fix {
+        chosen = bare_profile(&chosen);
     }
     if chosen.kind != HarnessKind::Claude {
         return chosen;

@@ -82,6 +82,10 @@ if [ "$name" = create ] && [ -f "$dir/confirm" ]; then
   printf '{"data":{"issueCreate":{"success":true,"issue":{"id":"%s"}}}}\n' "$issue"
   exit 0
 fi
+if [ -f "$dir/$name.hold" ]; then
+  touch "$dir/$name.held"
+  while [ ! -f "$dir/$name.go" ]; do sleep 0.01; done
+fi
 if [ -f "$dir/$name.fail" ]; then cat "$dir/$name.fail" >&2; exit 22; fi
 cat "$dir/$name.json"
 "#;
@@ -4833,6 +4837,21 @@ fn fix_read(issue: &Issue, state: (&str, &str), assignee: Option<&str>, states: 
     json!({ "data": { "viewer": { "id": VIEWER }, "issue": node } })
 }
 
+/// Records `id` as a managed Desktop mission, straight in the database at `path`.
+fn manage_at(path: &Path, id: &str) {
+    let db = rusqlite::Connection::open(path).expect("db");
+    let data = json!({
+        "id": id, "identifier": null, "managed": true, "paused": false, "abandoned": false,
+        "revision": 0, "creation": null, "delivery": "observed", "operation": null,
+        "observed": null, "status": null, "observedTitle": null,
+    });
+    db.execute(
+        "INSERT INTO desktop_missions VALUES (?, NULL, ?, '2026-10-27T08:00:00.000Z')",
+        rusqlite::params![id, data.to_string()],
+    )
+    .expect("mission");
+}
+
 impl Fake {
     fn fix_takes(&self) -> Vec<Value> {
         let count: usize = self.file("count").trim().parse().unwrap_or(0);
@@ -4860,17 +4879,7 @@ impl Fake {
     }
 
     fn manage(&self, id: &str) {
-        let db = rusqlite::Connection::open(self._dir.path().join("fleet.sqlite")).expect("db");
-        let data = json!({
-            "id": id, "identifier": null, "managed": true, "paused": false, "abandoned": false,
-            "revision": 0, "creation": null, "delivery": "observed", "operation": null,
-            "observed": null, "status": null, "observedTitle": null,
-        });
-        db.execute(
-            "INSERT INTO desktop_missions VALUES (?, NULL, ?, '2026-10-27T08:00:00.000Z')",
-            rusqlite::params![id, data.to_string()],
-        )
-        .expect("mission");
+        manage_at(&self._dir.path().join("fleet.sqlite"), id);
     }
 
     fn row(&self, id: &str, state: TicketState) {
@@ -5980,6 +5989,57 @@ fn a_pause_during_the_thread_check_stops_the_take() {
         );
         assert!(fake.fix_takes().is_empty());
         assert_eq!(fake.grant(FIX_ID), None);
+    });
+}
+
+/// A Desktop mission imported while Fleet reads the thread again stops the take before any write.
+#[test]
+fn a_desktop_import_during_the_thread_check_stops_the_take() {
+    run(async {
+        let fake = fake();
+        fake.respond("fixread", &created_read());
+        let linear = linear_at(&fake, FIX_SINCE_MS + 60_000);
+        let db = fake._dir.path().join("fleet.sqlite");
+        let importing: OwnerOnlyFn = Box::new(move || {
+            manage_at(&db, FIX_ID);
+            Box::pin(async { true })
+        });
+        assert_eq!(
+            linear.fix_take(&fix_take_of(true), importing).await,
+            "Not started: ENG-7 belongs to a Desktop mission."
+        );
+        assert!(fake.fix_takes().is_empty());
+        assert_eq!(fake.grant(FIX_ID), None);
+    });
+}
+
+/// A failed take withdraws only its own grant, not one a newer fix wrote during the update.
+#[test]
+fn a_failed_take_keeps_a_newer_grant() {
+    run(async {
+        let fake = fake();
+        fake.respond("fixread", &created_read());
+        fake.respond(
+            "update",
+            &json!({ "data": { "issueUpdate": { "success": false } } }),
+        );
+        fs::write(fake.bin.join("update.hold"), "").expect("hold");
+        let linear = linear_at(&fake, FIX_SINCE_MS + 60_000);
+        let newer = "2026-10-27T08:30:00.000Z";
+        let regrant = async {
+            while !fake.bin.join("update.held").exists() {
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+            fake.regrant(FIX_ID, |grant| grant.created_at = newer.to_string());
+            fs::write(fake.bin.join("update.go"), "").expect("go");
+        };
+        let take = fix_take_of(true);
+        let (reply, ()) = tokio::join!(linear.fix_take(&take, owner_only(true)), regrant);
+        assert_eq!(reply, "Not started: Linear refused to update ENG-7.");
+        assert_eq!(
+            fake.grant(FIX_ID).map(|grant| grant.created_at),
+            Some(newer.to_string())
+        );
     });
 }
 

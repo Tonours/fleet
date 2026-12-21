@@ -8379,7 +8379,7 @@ fn a_found_ticket_is_posted_once_in_the_thread() {
     });
 }
 
-// it: a discussion with no ticket, or a link Linear does not vouch for, posts nothing
+// it: a discussion with no ticket, or a link Linear does not vouch for, posts nothing; a reported ticket still holds the thread
 #[test]
 fn a_ticket_without_a_trusted_link_posts_nothing() {
     run(async {
@@ -8411,6 +8411,11 @@ fn a_ticket_without_a_trusted_link_posts_nothing() {
             sweep_review(&rig).await;
             assert!(ticket_posts(&rig).is_empty(), "{found:?}");
             assert_eq!(ticket_state(&rig), "unavailable", "{found:?}");
+            assert_eq!(
+                rig.storage.posted_slack_ticket_at("C9", "5.0").unwrap(),
+                found.is_some(),
+                "a reported ticket holds the thread from a keyless fix: {found:?}"
+            );
             rig.slack.stop().await;
         }
     });

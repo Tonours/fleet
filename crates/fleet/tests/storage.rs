@@ -11336,6 +11336,35 @@ fn a_fix_ticket_whose_link_failed_still_holds_the_thread() {
     storage.close().unwrap();
 }
 
+// it: (no TS counterpart) a plain ticket request whose link post failed still holds its thread by the key it reported
+#[test]
+fn a_plain_ticket_whose_link_failed_still_holds_the_thread() {
+    let dir = temp_dir();
+    let storage = open(&db_path(&dir));
+    let thread = new_thread("plain-1");
+    storage
+        .record_thread_with_slack(&thread, Some(&ticket_start(None)))
+        .unwrap();
+    storage
+        .settle_slack_ticket("plain-1", "unavailable", "t")
+        .unwrap();
+    assert!(
+        !storage.posted_slack_ticket_at("C1", "1.0").unwrap(),
+        "a request that reported no ticket wrote nothing"
+    );
+
+    let thread = new_thread("plain-2");
+    storage
+        .record_thread_with_slack(&thread, Some(&ticket_start(None)))
+        .unwrap();
+    storage.hold_slack_ticket_key("plain-2", "ENG-1").unwrap();
+    storage
+        .settle_slack_ticket("plain-2", "unavailable", "t")
+        .unwrap();
+    assert!(storage.posted_slack_ticket_at("C1", "1.0").unwrap());
+    storage.close().unwrap();
+}
+
 // it: (no TS counterpart) a fix row with an open outcome never expires; a settled one expires a day after its reply
 #[test]
 fn slack_fix_rows_expire_a_day_after_their_reply_only() {

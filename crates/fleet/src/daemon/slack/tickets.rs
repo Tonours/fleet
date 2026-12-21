@@ -363,6 +363,8 @@ impl Slack {
         if row.state != "pending" {
             return Ok(());
         }
+        // Even a link that fails the check below names a ticket the discussion wrote.
+        self.storage.hold_slack_ticket_key(thread, key)?;
         let Some(text) = ticket_reply(key, identifier, url) else {
             (self.log)(&format!(
                 "slack: ticket {key} of thread {thread} not posted, Linear's link does not match"

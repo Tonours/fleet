@@ -3,7 +3,7 @@ use super::*;
 
 /// The migrations, 1 to 23 verbatim from `src/storage/db.ts`; migration `n` takes the
 /// database from `user_version` `n - 1` to `n`.
-pub const MIGRATIONS: [&str; 97] = [
+pub const MIGRATIONS: [&str; 98] = [
     r##"CREATE TABLE daemon_runs (
 		id INTEGER PRIMARY KEY AUTOINCREMENT,
 		pid INTEGER NOT NULL,
@@ -1235,6 +1235,21 @@ CREATE INDEX ticks_ended ON ticks (ended_at);"##,
         reopened INTEGER NOT NULL DEFAULT 0,
         created_at TEXT NOT NULL
     );"##,
+    r##"ALTER TABLE slack_tickets ADD COLUMN fix_since TEXT;
+    ALTER TABLE slack_tickets ADD COLUMN fix_direct INTEGER;
+    ALTER TABLE slack_tickets ADD COLUMN fix_issue TEXT;
+    ALTER TABLE slack_tickets ADD COLUMN fix_create TEXT CHECK (fix_create IN ('pending','created','found','absent'));
+    ALTER TABLE slack_tickets ADD COLUMN fix_missed_at TEXT;
+    ALTER TABLE slack_tickets ADD COLUMN fix_key TEXT;
+    ALTER TABLE slack_tickets ADD COLUMN fix_url TEXT;
+    ALTER TABLE slack_tickets ADD COLUMN fix_team TEXT;
+    ALTER TABLE slack_tickets ADD COLUMN fix_title TEXT;
+    ALTER TABLE slack_tickets ADD COLUMN fix_description TEXT;
+    ALTER TABLE slack_tickets ADD COLUMN fix_take_at TEXT;
+    ALTER TABLE slack_tickets ADD COLUMN fix_reply TEXT;
+    ALTER TABLE slack_tickets ADD COLUMN fix_settled_at TEXT;
+    ALTER TABLE linear_fix_grants ADD COLUMN grant_id TEXT;
+    CREATE INDEX slack_tickets_root ON slack_tickets(channel, root_ts) WHERE state = 'pending';"##,
 ];
 
 /// `SCHEMA_VERSION`.

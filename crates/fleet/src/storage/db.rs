@@ -254,7 +254,7 @@ mod slack;
 mod slack_origins;
 mod slack_reviews;
 mod slack_tickets;
-pub use slack_tickets::SlackTicket;
+pub use slack_tickets::{FixCreated, SlackTicket, TicketFix};
 mod threads;
 mod ticks;
 mod wakes;
@@ -1084,6 +1084,25 @@ pub enum SlackStart {
     Review(Box<SlackReview>),
     /// A discussion started by a Slack command: its questions stay in the owner's DM.
     Origin,
+    /// A ticket discussion started by a Slack command, as `Origin`, that owes its Slack
+    /// thread the ticket's link.
+    Ticket(SlackTicketStart),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SlackTicketStart {
+    pub channel: String,
+    pub root_ts: String,
+    /// Set for a keyless `@fleet fix`: Fleet creates the drafted ticket and takes it.
+    pub fix: Option<SlackFixStart>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SlackFixStart {
+    /// The ts of the owner's fix message.
+    pub since: String,
+    /// Whether only the owner wrote the thread, so the take also grants the intake's go.
+    pub direct: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

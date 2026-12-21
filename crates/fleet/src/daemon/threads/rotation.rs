@@ -285,8 +285,12 @@ impl Threads {
             None => 0,
         };
         let taken = self.taken_families(id)?;
+        let claude_only = fix_discussion(thread.kind, &thread.slug);
         let chosen = names[after..].iter().find_map(|name| {
-            let profile = self.profiles.get(name)?;
+            let profile = self
+                .profiles
+                .get(name)
+                .filter(|profile| !claude_only || profile.kind == HarnessKind::Claude)?;
             let family = family(profile.kind, effective_model(profile));
             (!taken.iter().any(|other| conflicts(other, &family))).then_some((name, profile))
         });

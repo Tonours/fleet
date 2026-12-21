@@ -11,10 +11,13 @@ use fleet::daemon::daemon::{
 };
 use fleet::daemon::event_router::inspection_profile;
 use fleet::daemon::linear::{
-    Linear, LinearDeps, Triage, coordinator_task, create_linear, ticket_result, ticket_result_key,
+    FIX_LATE, Linear, LinearDeps, TicketLink, Triage, coordinator_task, create_linear,
+    fix_deadline, fix_draft, fix_start, take_fix, ticket_draft, ticket_result, ticket_result_key,
     ticket_views,
 };
-use fleet::daemon::slack::TicketResult;
+use fleet::daemon::slack::{
+    FixCreateOutcome, FixDraft, FixLookup, OwnerOnlyFn, TakeFix, TicketDraft, TicketResult,
+};
 use fleet::daemon::socket::{CallResult, LocalFuture};
 use fleet::harness::run::{OneShotOutcome, OneShotResult};
 use fleet::harness::skills::{COUNCIL, LINEAR_WORKER};
@@ -56,6 +59,9 @@ for arg in "$@"; do
 done
 case "$body" in
   *FixRead*) name=fixread ;;
+  *FixTeam*) name=fixteam ;;
+  *FixCreate*) printf '%s\n' "$body" >> "$dir/fixcreates"; name=fixcreate ;;
+  *FixLookup*) name=fixlookup ;;
   *DesktopTeams*) name=teams ;;
   *DesktopObserve*) name=observe ;;
   *DesktopCreate*) printf '%s\n' "$body" >> "$dir/creates"; name=create ;;
@@ -76,6 +82,10 @@ if [ "$name" = create ] && [ -f "$dir/confirm" ]; then
   issue=$(printf '%s' "$body" | sed -n 's/.*"id":"\([^"]*\)".*/\1/p')
   printf '{"data":{"issueCreate":{"success":true,"issue":{"id":"%s"}}}}\n' "$issue"
   exit 0
+fi
+if [ -f "$dir/$name.hold" ]; then
+  touch "$dir/$name.held"
+  while [ ! -f "$dir/$name.go" ]; do sleep 0.01; done
 fi
 if [ -f "$dir/$name.fail" ]; then cat "$dir/$name.fail" >&2; exit 22; fi
 cat "$dir/$name.json"
@@ -755,21 +765,33 @@ fn ticket_link_gives_only_an_issue_of_a_mapped_team() {
         fake.respond("issue-ENG-1760", &issue_link("ENG-1760", ENG_URL, "ENG"));
         assert_eq!(
             linear.ticket_link("ENG-1760").await,
-            Ok(Some(("ENG-1760".to_string(), ENG_URL.to_string())))
+            Ok(TicketLink::Found(
+                "ENG-1760".to_string(),
+                ENG_URL.to_string()
+            ))
         );
         fake.respond("issue-ENG-1760", &issue_link("ENG-1760", ENG_URL, "OPS"));
-        assert_eq!(linear.ticket_link("ENG-1760").await, Ok(None));
+        assert_eq!(
+            linear.ticket_link("ENG-1760").await,
+            Ok(TicketLink::Unmapped)
+        );
         assert!(
             fake.logged()
                 .contains("linear: ENG-1760 is in team OPS, which maps no fleet project")
         );
         fake.respond("issue-ENG-1760", &json!({ "data": { "issue": null } }));
-        assert_eq!(linear.ticket_link("ENG-1760").await, Ok(None));
+        assert_eq!(
+            linear.ticket_link("ENG-1760").await,
+            Ok(TicketLink::Missing)
+        );
         fake.respond(
             "issue-ENG-1760",
             &json!({ "errors": [{ "message": "Entity not found: Issue" }] }),
         );
-        assert_eq!(linear.ticket_link("ENG-1760").await, Ok(None));
+        assert_eq!(
+            linear.ticket_link("ENG-1760").await,
+            Ok(TicketLink::Missing)
+        );
         fake.respond(
             "issue-ENG-1760",
             &json!({ "data": { "issue": { "identifier": "ENG-1760", "team": { "key": "ENG" } } } }),
@@ -885,10 +907,19 @@ fn a_ticket_result_follows_the_discussion_and_linear() {
             ticket_result(None, done, report(found), &log).await,
             TicketResult::None
         );
+        fake.respond("issue-ENG-1760", &issue_link("ENG-1760", ENG_URL, "OPS"));
+        assert_eq!(
+            ticket_result(Some(&linear), done, report(found), &log).await,
+            TicketResult::Unposted {
+                key: "ENG-1760".into()
+            }
+        );
         fake.fail("issue-ENG-1760", "curl: (22) HTTP 500");
         assert_eq!(
             ticket_result(Some(&linear), done, report(found), &log).await,
-            TicketResult::Waiting
+            TicketResult::Retry {
+                key: "ENG-1760".into()
+            }
         );
         let logged = logged.borrow().join("\n");
         assert!(
@@ -926,6 +957,8 @@ async fn investigate(
 
 const SKILL: &str = "/c/skills/linear-ticket-create/SKILL.md";
 
+const THREAD: &str = "1734567890.123456";
+
 async fn delegate(
     linear: Option<&Linear>,
     mode: &str,
@@ -933,6 +966,40 @@ async fn delegate(
     tickets: &[&str],
     text: &str,
     starts: &RefCell<Vec<Value>>,
+    log: &dyn Fn(&str),
+) -> Result<String, String> {
+    let slacks = RefCell::new(Vec::new());
+    let started = delegate_as(
+        linear, mode, skill, tickets, text, None, starts, &slacks, log,
+    )
+    .await;
+    for slack in slacks.into_inner() {
+        // A ticket discussion records its Slack thread with the thread itself; every
+        // Slack-started discussion keeps its questions in the owner's DM.
+        let expected = if mode == "ticket" {
+            fleet::storage::db::SlackStart::Ticket(fleet::storage::db::SlackTicketStart {
+                channel: "C1".to_string(),
+                root_ts: THREAD.to_string(),
+                fix: None,
+            })
+        } else {
+            fleet::storage::db::SlackStart::Origin
+        };
+        assert_eq!(slack, expected);
+    }
+    started
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn delegate_as(
+    linear: Option<&Linear>,
+    mode: &str,
+    skill: Option<&str>,
+    tickets: &[&str],
+    text: &str,
+    fix: Option<&fleet::storage::db::SlackFixStart>,
+    starts: &RefCell<Vec<Value>>,
+    slacks: &RefCell<Vec<fleet::storage::db::SlackStart>>,
     log: &dyn Fn(&str),
 ) -> Result<String, String> {
     let projects = [
@@ -949,7 +1016,9 @@ async fn delegate(
             text,
             task: "Why does login fail?",
             mode,
-            thread: "1734567890.123456",
+            thread: THREAD,
+            channel: "C1",
+            fix,
             skill: &|name| {
                 assert_eq!(name, "linear-ticket-create");
                 skill.map(str::to_string)
@@ -957,11 +1026,15 @@ async fn delegate(
         },
         linear,
         log,
-        &|params| params["harness"] = json!("claude"),
+        // A fix discussion pins Claude itself, whatever the project's harness.
+        &|params| {
+            if fix.is_none() {
+                params["harness"] = json!("claude");
+            }
+        },
         |params, slack| async move {
-            // Every Slack-started discussion keeps its questions in the owner's DM.
-            assert_eq!(slack, fleet::storage::db::SlackStart::Origin);
             starts.borrow_mut().push(params);
+            slacks.borrow_mut().push(slack);
             Ok("started".to_string())
         },
     )
@@ -1117,6 +1190,76 @@ fn a_slack_ticket_request_runs_the_ticket_skill() {
         );
         assert_eq!(started[1]["project"], "web");
         assert_eq!(started[1]["slug"], "ticket-1734567890123456");
+    });
+}
+
+// it: a keyless fix starts a draft-only discussion pinned to Claude, under one slug per fix, recording its ticket row with the thread
+#[test]
+fn a_slack_fix_request_starts_a_draft_only_discussion() {
+    run(async {
+        let fake = fake();
+        let linear = fake.linear(LinearMode::Shadow);
+        let starts = RefCell::new(Vec::<Value>::new());
+        let slacks = RefCell::new(Vec::new());
+        let log = |_: &str| {};
+        let fix = fleet::storage::db::SlackFixStart {
+            since: "1734567999.000100".to_string(),
+            direct: true,
+        };
+        let ask = |linear, mode| {
+            delegate_as(
+                linear,
+                mode,
+                Some(SKILL),
+                &[],
+                "corrige ça",
+                Some(&fix),
+                &starts,
+                &slacks,
+                &log,
+            )
+        };
+
+        assert_eq!(
+            ask(None, "ticket").await,
+            Err("Linear is not set up.".to_string())
+        );
+        assert_eq!(
+            ask(Some(&linear), "investigate").await,
+            Err("invalid fix request.".to_string())
+        );
+        assert!(starts.borrow().is_empty());
+
+        assert_eq!(
+            ask(Some(&linear), "ticket").await,
+            Ok("started".to_string())
+        );
+        let started = starts.borrow().clone();
+        assert_eq!(started[0]["slug"], "ticket-fix-1734567999000100");
+        assert_eq!(started[0]["discussion"], true);
+        assert_eq!(started[0]["harness"], "claude");
+        assert_eq!(
+            started[0]["task"],
+            format!(
+                "Draft the Linear ticket for this, for the owner, who asked from Slack with `@fleet fix`. Fleet creates the ticket from your draft, then fixes it.\n\
+                 1. Run `/linear-ticket-create` in its draft-only mode on the request below. If the Skill tool refuses it, read `{SKILL}` and follow its draft-only mode: the owner asked for it.\n\
+                 2. Create or edit nothing in Linear: Fleet creates the ticket itself, and this thread has no Linear tools.\n\
+                 3. Draft one ticket, one behavior, for one of the teams ENG. Write its title and description in your own words: copy no secret, token or personal data from the thread.\n\
+                 4. Implement nothing, change no code, start no thread. Ask the owner with `fleet question` only when an ambiguity blocks, in at most two short sentences with no secret or personal data from the thread.\n\
+                 5. Your report is at most two short sentences: the draft's team and title. End it, before its `## Remember` section, with one line `fleet-ticket-draft: {{\"team\":\"<KEY>\",\"title\":\"<title>\",\"description\":\"<description>\"}}`: strict JSON on that one line, the team key alone, a title of at most 240 characters, a Markdown description of at most 8000 characters with its newlines written as \\n.\n\n\
+                 Why does login fail?"
+            )
+        );
+        assert_eq!(
+            slacks.borrow().clone(),
+            vec![fleet::storage::db::SlackStart::Ticket(
+                fleet::storage::db::SlackTicketStart {
+                    channel: "C1".to_string(),
+                    root_ts: THREAD.to_string(),
+                    fix: Some(fix.clone()),
+                }
+            )]
+        );
     });
 }
 
@@ -4716,6 +4859,21 @@ fn fix_read(issue: &Issue, state: (&str, &str), assignee: Option<&str>, states: 
     json!({ "data": { "viewer": { "id": VIEWER }, "issue": node } })
 }
 
+/// Records `id` as a managed Desktop mission, straight in the database at `path`.
+fn manage_at(path: &Path, id: &str) {
+    let db = rusqlite::Connection::open(path).expect("db");
+    let data = json!({
+        "id": id, "identifier": null, "managed": true, "paused": false, "abandoned": false,
+        "revision": 0, "creation": null, "delivery": "observed", "operation": null,
+        "observed": null, "status": null, "observedTitle": null,
+    });
+    db.execute(
+        "INSERT INTO desktop_missions VALUES (?, NULL, ?, '2026-10-27T08:00:00.000Z')",
+        rusqlite::params![id, data.to_string()],
+    )
+    .expect("mission");
+}
+
 impl Fake {
     fn fix_takes(&self) -> Vec<Value> {
         let count: usize = self.file("count").trim().parse().unwrap_or(0);
@@ -4743,17 +4901,7 @@ impl Fake {
     }
 
     fn manage(&self, id: &str) {
-        let db = rusqlite::Connection::open(self._dir.path().join("fleet.sqlite")).expect("db");
-        let data = json!({
-            "id": id, "identifier": null, "managed": true, "paused": false, "abandoned": false,
-            "revision": 0, "creation": null, "delivery": "observed", "operation": null,
-            "observed": null, "status": null, "observedTitle": null,
-        });
-        db.execute(
-            "INSERT INTO desktop_missions VALUES (?, NULL, ?, '2026-10-27T08:00:00.000Z')",
-            rusqlite::params![id, data.to_string()],
-        )
-        .expect("mission");
+        manage_at(&self._dir.path().join("fleet.sqlite"), id);
     }
 
     fn row(&self, id: &str, state: TicketState) {
@@ -5290,5 +5438,657 @@ fn a_fix_refuses_a_ticket_changed_after_the_message() {
             }
             assert_eq!(fake.grant("i-1").is_some(), granted, "{since}");
         }
+    });
+}
+
+const FIX_SINCE: &str = "1793088000.000000";
+const FIX_SINCE_MS: i64 = 1_793_088_000_000;
+const FIX_ID: &str = "3f1c2b8e-1d2a-4c3b-9e8f-0a1b2c3d4e5f";
+const FIX_TEAM_ID: &str = "0b6e7d1a-5c4f-4e3d-8a2b-9c1d0e2f3a4b";
+
+fn linear_at(fake: &Fake, now: i64) -> Rc<Linear> {
+    let mut deps = fake.deps(LinearMode::Live);
+    deps.now = Some(Rc::new(move || now));
+    create_linear(deps)
+}
+
+fn draft_line(value: &Value) -> String {
+    format!("fleet-ticket-draft: {value}")
+}
+
+fn eng_draft() -> FixDraft {
+    FixDraft {
+        team: "ENG".to_string(),
+        title: "Login loops on Safari".to_string(),
+        description: "The login page reloads forever.".to_string(),
+    }
+}
+
+/// The draft is the report's last line, or the last one before its final `## Remember`,
+/// and only a strict three-key object within its limits.
+#[test]
+fn a_fix_draft_reads_only_a_strict_final_line() {
+    let good = json!({ "team": "ENG", "title": "Login loops on Safari", "description": "The login page reloads forever." });
+    let line = draft_line(&good);
+    let wanted = Some(eng_draft());
+    assert_eq!(fix_draft(&format!("Found it.\n{line}\n")), wanted);
+    assert_eq!(
+        fix_draft(&format!("{line}\n## Remember\n- Safari only")),
+        wanted
+    );
+    assert_eq!(
+        fix_draft(&format!(
+            "## Remember\nnotes\n{line}\n## Remember\n- Safari only"
+        )),
+        wanted
+    );
+    let refused = [
+        format!("{line}\nOne more thing."),
+        format!("{line}\n## Remember\n- a\n# Next"),
+        good.to_string(),
+        draft_line(&json!({ "team": "ENG", "title": "T", "description": "D", "priority": 1 })),
+        draft_line(&json!({ "team": "ENG", "title": "T" })),
+        draft_line(&json!({ "team": "eng", "title": "T", "description": "D" })),
+        draft_line(&json!({ "team": "ENG", "title": "Two\nlines", "description": "D" })),
+        draft_line(&json!({ "team": "ENG", "title": "x".repeat(241), "description": "D" })),
+        draft_line(&json!({ "team": "ENG", "title": "T", "description": "x".repeat(8001) })),
+        draft_line(&json!({ "team": "ENG", "title": " ", "description": "D" })),
+        draft_line(&json!({ "team": "ENG", "title": "T", "description": 3 })),
+        draft_line(&json!(["ENG", "T", "D"])),
+        r#"fleet-ticket-draft: {"team":"ENG","title":"T","title":"U","description":"D"}"#
+            .to_string(),
+    ];
+    for report in refused {
+        assert_eq!(fix_draft(&report), None, "{report}");
+    }
+    let longest =
+        json!({ "team": "ENG", "title": "x".repeat(240), "description": "y".repeat(8000) });
+    assert!(fix_draft(&draft_line(&longest)).is_some());
+}
+
+/// A resolved fix discussion gives its draft only for a team a live project takes.
+#[test]
+fn a_fix_draft_needs_a_live_team() {
+    run(async {
+        let fake = fake();
+        let linear = create_linear(fake.deps(LinearMode::Live));
+        let log = |_: &str| {};
+        let report = |team: &str| {
+            let line = draft_line(&json!({ "team": team, "title": "T", "description": "D" }));
+            move || Ok(Some(line))
+        };
+        let resolved = Some(ThreadState::Resolved);
+        assert!(matches!(
+            ticket_draft(Some(&linear), resolved, report("ENG"), &log),
+            TicketDraft::Draft(draft) if draft.team == "ENG"
+        ));
+        assert_eq!(
+            ticket_draft(Some(&linear), resolved, report("OPS"), &log),
+            TicketDraft::None
+        );
+        assert_eq!(
+            ticket_draft(None, resolved, report("ENG"), &log),
+            TicketDraft::None
+        );
+        assert_eq!(
+            ticket_draft(
+                Some(&linear),
+                Some(ThreadState::Working),
+                report("ENG"),
+                &log
+            ),
+            TicketDraft::Waiting
+        );
+        assert_eq!(
+            ticket_draft(
+                Some(&linear),
+                Some(ThreadState::Failed),
+                report("ENG"),
+                &log
+            ),
+            TicketDraft::None
+        );
+    });
+}
+
+/// The start and the take accept only the exact shapes Fleet stores.
+#[test]
+fn fix_requests_validate_strictly() {
+    let invalid = Err("invalid fix request.".to_string());
+    let start = fix_start(&json!({ "since": FIX_SINCE, "direct": true })).expect("start");
+    assert_eq!((start.since.as_str(), start.direct), (FIX_SINCE, true));
+    for value in [
+        json!({ "since": FIX_SINCE, "direct": true, "ticket": "ENG-1" }),
+        json!({ "since": "1793088000.5", "direct": true }),
+        json!({ "since": "1793088000000.000000", "direct": true }),
+        json!({ "since": FIX_SINCE, "direct": "yes" }),
+        json!({ "since": FIX_SINCE }),
+        json!([FIX_SINCE, true]),
+    ] {
+        assert_eq!(fix_start(&value).map(|_| ()), invalid, "{value}");
+    }
+    assert_eq!(fix_deadline(FIX_SINCE), Some(FIX_SINCE_MS + 7_200_000));
+    assert_eq!(
+        fix_deadline("1793088000.123999"),
+        Some(FIX_SINCE_MS + 123 + 7_200_000)
+    );
+    assert_eq!(
+        fix_deadline("999999999999.999999"),
+        Some(999_999_999_999_999 + 7_200_000)
+    );
+
+    let take = fix_take_of(true);
+    assert_eq!(take_fix(&take), Ok(()));
+    let changes: [fn(&mut TakeFix); 6] = [
+        |take| take.issue_id = take.issue_id.to_uppercase(),
+        |take| take.issue_id = "3f1c2b8e-1d2a-1c3b-9e8f-0a1b2c3d4e5f".to_string(),
+        |take| take.team_id = "team-ENG".to_string(),
+        |take| take.title = " ".to_string(),
+        |take| take.description = String::new(),
+        |take| take.since = "1793088000".to_string(),
+    ];
+    for change in changes {
+        let mut take = fix_take_of(true);
+        change(&mut take);
+        assert_eq!(take_fix(&take), invalid, "{take:?}");
+    }
+}
+
+fn team_reply(states: Value) -> Value {
+    json!({ "data": { "teams": { "nodes": [
+        { "id": "other", "key": "ENGX", "states": { "nodes": [{ "id": "st-x" }] } },
+        { "id": FIX_TEAM_ID, "key": "ENG", "states": { "nodes": states } },
+    ] } } })
+}
+
+/// The preflight gives the team id of a live mapped team with a Todo state, before the
+/// deadline and while Fleet runs, also once the team read returns, and waits when Linear
+/// cannot answer.
+#[test]
+fn a_fix_preflight_checks_team_pause_and_deadline() {
+    run(async {
+        let early = FIX_SINCE_MS + 60_000;
+        let fake = fake();
+        fake.respond("fixteam", &team_reply(json!([{ "id": "st-todo" }])));
+        let linear = linear_at(&fake, early);
+        assert_eq!(
+            linear.fix_preflight("ENG", FIX_SINCE).await,
+            Ok(Some(FIX_TEAM_ID.to_string()))
+        );
+        assert_eq!(
+            linear.fix_preflight("OPS", FIX_SINCE).await,
+            Err("Not started: team OPS is not a team Fleet takes tickets from.".to_string())
+        );
+
+        let late = linear_at(&fake, FIX_SINCE_MS + 7_200_000);
+        fake.clear_calls();
+        assert_eq!(
+            late.fix_preflight("ENG", FIX_SINCE).await,
+            Err(FIX_LATE.to_string())
+        );
+        assert!(fake.calls().is_empty());
+
+        fake.respond("fixteam", &team_reply(json!([])));
+        assert_eq!(
+            linear.fix_preflight("ENG", FIX_SINCE).await,
+            Err("Not started: team ENG has no Todo state.".to_string())
+        );
+        fake.respond("fixteam", &json!({ "data": { "teams": { "nodes": [] } } }));
+        assert_eq!(
+            linear.fix_preflight("ENG", FIX_SINCE).await,
+            Err("Not started: Linear has no team ENG.".to_string())
+        );
+        let calls = fake.bin.join("calls");
+        let mut deps = fake.deps(LinearMode::Live);
+        deps.now = Some(Rc::new(move || {
+            if calls.exists() {
+                FIX_SINCE_MS + 7_200_000
+            } else {
+                early
+            }
+        }));
+        let outlasted = create_linear(deps);
+        fake.respond("fixteam", &team_reply(json!([{ "id": "st-todo" }])));
+        fake.clear_calls();
+        assert_eq!(
+            outlasted.fix_preflight("ENG", FIX_SINCE).await,
+            Err(FIX_LATE.to_string())
+        );
+        assert_eq!(fake.calls().len(), 1);
+
+        fake.fail("fixteam", "curl: (28) Operation timed out");
+        assert_eq!(linear.fix_preflight("ENG", FIX_SINCE).await, Ok(None));
+
+        fake.storage.set_paused(true).expect("pause");
+        assert_eq!(
+            linear.fix_preflight("ENG", FIX_SINCE).await,
+            Err("Not started: Fleet is paused.".to_string())
+        );
+    });
+}
+
+fn created_reply(id: &str) -> Value {
+    json!({ "data": { "issueCreate": { "success": true, "issue": {
+        "id": id, "identifier": "ENG-7", "url": "https://linear.app/t/issue/ENG-7",
+        "title": "Login loops on Safari", "description": "The login page reloads forever.\n",
+        "team": { "id": FIX_TEAM_ID },
+    } } } })
+}
+
+/// Only Linear's explicit success with Fleet's id creates, only its explicit rejection
+/// refuses; anything else stays unknown for the lookup to settle.
+#[test]
+fn a_fix_create_settles_only_on_an_explicit_answer() {
+    run(async {
+        let fake = fake();
+        let linear = linear_at(&fake, FIX_SINCE_MS);
+        let draft = eng_draft();
+        let create = || linear.fix_create_issue(FIX_ID, FIX_TEAM_ID, &draft, FIX_SINCE);
+        fake.respond("fixcreate", &created_reply(FIX_ID));
+        assert_eq!(
+            create().await,
+            FixCreateOutcome::Created(fleet::storage::db::FixCreated {
+                key: "ENG-7".to_string(),
+                url: "https://linear.app/t/issue/ENG-7".to_string(),
+                team: FIX_TEAM_ID.to_string(),
+                title: draft.title.clone(),
+                description: "The login page reloads forever.\n".to_string(),
+            })
+        );
+        let sent: Value =
+            serde_json::from_str(fake.file("fixcreates").lines().next().expect("create"))
+                .expect("body");
+        assert_eq!(
+            sent["variables"],
+            json!({ "input": {
+                "id": FIX_ID, "teamId": FIX_TEAM_ID,
+                "title": draft.title, "description": draft.description,
+            } })
+        );
+
+        let validation = json!({ "data": null, "errors": [
+            { "message": "bad input", "extensions": { "code": "GRAPHQL_VALIDATION_FAILED" } }
+        ] });
+        let declined = json!({ "data": { "issueCreate": { "success": false, "issue": null } } });
+        let resolver = json!({ "data": null, "errors": [
+            { "message": "internal", "path": ["issueCreate"] }
+        ] });
+        let cases = [
+            (validation, FixCreateOutcome::Refused),
+            (declined, FixCreateOutcome::Refused),
+            (resolver, FixCreateOutcome::Unknown),
+            (created_reply("another-id"), FixCreateOutcome::Unknown),
+            (
+                json!({ "data": { "issueCreate": { "success": true, "issue": { "id": FIX_ID } } } }),
+                FixCreateOutcome::Unknown,
+            ),
+        ];
+        for (reply, outcome) in cases {
+            fake.respond("fixcreate", &reply);
+            assert_eq!(create().await, outcome, "{reply}");
+        }
+        fake.fail("fixcreate", "curl: (28) Operation timed out");
+        assert_eq!(create().await, FixCreateOutcome::Unknown);
+
+        fake.respond("fixcreate", &created_reply(FIX_ID));
+        fake.clear_calls();
+        let other = eng_draft();
+        let other = fleet::daemon::slack::FixDraft {
+            team: "OPS".into(),
+            ..other
+        };
+        assert_eq!(
+            linear
+                .fix_create_issue(FIX_ID, FIX_TEAM_ID, &other, FIX_SINCE)
+                .await,
+            FixCreateOutcome::Stopped(
+                "Not started: team OPS is not a team Fleet takes tickets from.".into()
+            )
+        );
+        let late = linear_at(&fake, FIX_SINCE_MS + 7_200_000);
+        assert_eq!(
+            late.fix_create_issue(FIX_ID, FIX_TEAM_ID, &draft, FIX_SINCE)
+                .await,
+            FixCreateOutcome::Stopped(FIX_LATE.into())
+        );
+        fake.storage.set_paused(true).expect("pause");
+        assert_eq!(
+            create().await,
+            FixCreateOutcome::Stopped("Not started: Fleet is paused.".into())
+        );
+        assert!(fake.calls().is_empty(), "nothing is sent once stopped");
+    });
+}
+
+/// The lookup finds the issue by Fleet's id, calls it missing only when Linear says so.
+#[test]
+fn a_fix_lookup_tells_missing_from_unknown() {
+    run(async {
+        let fake = fake();
+        let linear = linear_at(&fake, FIX_SINCE_MS);
+        let found = json!({ "data": { "issue": {
+            "id": FIX_ID, "identifier": "ENG-7", "url": "https://linear.app/t/issue/ENG-7",
+        } } });
+        let missing = json!({ "data": null, "errors": [{ "message": "Entity not found: Issue" }] });
+        let cases = [
+            (
+                found,
+                FixLookup::Found {
+                    key: "ENG-7".to_string(),
+                    url: "https://linear.app/t/issue/ENG-7".to_string(),
+                },
+            ),
+            (missing, FixLookup::Missing),
+            (json!({ "data": { "issue": null } }), FixLookup::Missing),
+            (json!({ "data": {} }), FixLookup::Unknown),
+            (
+                json!({ "data": null, "errors": [{ "message": "rate limited" }] }),
+                FixLookup::Unknown,
+            ),
+            (
+                json!({ "data": { "issue": { "id": "other", "identifier": "ENG-8", "url": "u" } } }),
+                FixLookup::Unknown,
+            ),
+        ];
+        for (reply, outcome) in cases {
+            fake.respond("fixlookup", &reply);
+            assert_eq!(linear.fix_lookup(FIX_ID).await, outcome, "{reply}");
+        }
+        fake.fail("fixlookup", "curl: (6) Could not resolve host");
+        assert_eq!(linear.fix_lookup(FIX_ID).await, FixLookup::Unknown);
+    });
+}
+
+fn fix_take_of(direct: bool) -> TakeFix {
+    TakeFix {
+        issue_id: FIX_ID.to_string(),
+        team_id: FIX_TEAM_ID.to_string(),
+        title: "Fix ENG-7".to_string(),
+        description: "The login page loops.".to_string(),
+        since: FIX_SINCE.to_string(),
+        direct,
+    }
+}
+
+/// The issue as Fleet created it: unassigned, in Backlog, priority 0, nothing attached.
+fn created_read() -> Value {
+    let mut one = issue(FIX_ID, "ENG-7");
+    one.assignee = None;
+    let mut read = fix_read(&one, ("Backlog", "backlog"), None, todo_states());
+    let node = &mut read["data"]["issue"];
+    node["priority"] = json!(0);
+    node["comments"]["nodes"] = json!([]);
+    node["team"]["id"] = json!(FIX_TEAM_ID);
+    read
+}
+
+fn owner_only(answer: bool) -> OwnerOnlyFn {
+    Box::new(move || Box::pin(async move { answer }))
+}
+
+/// A direct take grants the fix; a take for a shared thread, or one the owner no longer
+/// holds alone, only assigns the issue and moves it to Todo.
+#[test]
+fn a_created_fix_is_granted_only_when_direct() {
+    run(async {
+        let cases = [
+            (
+                true,
+                true,
+                "Fixing ENG-7: Fleet starts it after triage.",
+                true,
+            ),
+            (
+                true,
+                false,
+                "Took ENG-7: Fleet asks you before fixing it.",
+                false,
+            ),
+            (
+                false,
+                true,
+                "Took ENG-7: Fleet asks you before fixing it.",
+                false,
+            ),
+        ];
+        for (direct, alone, reply, granted) in cases {
+            let fake = fake();
+            fake.respond("fixread", &created_read());
+            fake.respond(
+                "update",
+                &json!({ "data": { "issueUpdate": { "success": true } } }),
+            );
+            let linear = linear_at(&fake, FIX_SINCE_MS + 60_000);
+            let asked = Rc::new(Cell::new(false));
+            let seen = Rc::clone(&asked);
+            let alone: OwnerOnlyFn = Box::new(move || {
+                seen.set(true);
+                Box::pin(async move { alone })
+            });
+            assert_eq!(
+                linear.fix_take(&fix_take_of(direct), alone).await,
+                reply,
+                "{direct} {granted}"
+            );
+            assert_eq!(
+                asked.get(),
+                direct,
+                "the thread is read again only for a direct take"
+            );
+            assert_eq!(
+                fake.grant(FIX_ID).map(|grant| grant.created_at),
+                granted.then(|| "2026-10-27T08:00:00.000Z".to_string()),
+                "the grant runs from the owner's message"
+            );
+            assert_eq!(
+                fake.fix_takes(),
+                vec![
+                    json!({ "id": FIX_ID, "input": { "assigneeId": VIEWER, "stateId": "st-todo" } })
+                ]
+            );
+        }
+    });
+}
+
+/// Anything added to the issue since Fleet created it stops the take before any write.
+#[test]
+fn a_created_fix_changed_before_the_take_is_left_alone() {
+    run(async {
+        type Change = fn(&mut Value);
+        let changes: [Change; 10] = [
+            |issue| issue["id"] = json!("another-issue"),
+            |issue| issue["title"] = json!("Fix ENG-7 now"),
+            |issue| issue["description"] = json!("The login page loops!"),
+            |issue| issue["description"] = Value::Null,
+            |issue| issue["priority"] = json!(2),
+            |issue| issue["team"]["id"] = json!("another-team"),
+            |issue| issue["labels"]["nodes"] = json!([{ "name": "bug" }]),
+            |issue| issue["parent"] = json!({ "identifier": "ENG-1", "title": "Epic" }),
+            |issue| {
+                issue["comments"]["nodes"] = json!([
+                    { "body": "Not this one.", "createdAt": "2026-10-27T08:00:30.000Z", "user": { "name": "Ana" } }
+                ]);
+            },
+            |issue| issue["comments"]["pageInfo"]["hasNextPage"] = json!(true),
+        ];
+        for change in changes {
+            let fake = fake();
+            let mut read = created_read();
+            change(&mut read["data"]["issue"]);
+            fake.respond("fixread", &read);
+            let linear = linear_at(&fake, FIX_SINCE_MS + 60_000);
+            assert_eq!(
+                linear.fix_take(&fix_take_of(true), owner_only(true)).await,
+                "Not started: ENG-7 changed before Fleet took it: read it, then send @fleet fix in the thread.",
+                "{read}"
+            );
+            assert!(fake.fix_takes().is_empty());
+            assert_eq!(fake.grant(FIX_ID), None);
+        }
+    });
+}
+
+/// A late, paused or failed take writes no grant it cannot honor.
+#[test]
+fn a_created_fix_take_fails_closed() {
+    run(async {
+        let fake = fake();
+        fake.respond("fixread", &created_read());
+        let late = linear_at(&fake, FIX_SINCE_MS + 7_200_000);
+        assert_eq!(
+            late.fix_take(&fix_take_of(true), owner_only(true)).await,
+            FIX_LATE
+        );
+        assert!(fake.calls().is_empty());
+
+        let linear = linear_at(&fake, FIX_SINCE_MS + 60_000);
+        let mut bad = fix_take_of(true);
+        bad.issue_id = "ENG-7".to_string();
+        assert_eq!(
+            linear.fix_take(&bad, owner_only(true)).await,
+            "Not started: invalid fix request."
+        );
+        assert!(fake.calls().is_empty());
+
+        fake.respond(
+            "update",
+            &json!({ "data": { "issueUpdate": { "success": false } } }),
+        );
+        assert_eq!(
+            linear.fix_take(&fix_take_of(true), owner_only(true)).await,
+            "Not started: Linear refused to update ENG-7."
+        );
+        assert_eq!(fake.grant(FIX_ID), None);
+
+        fake.fail("update", "curl: (28) Operation timed out");
+        assert_eq!(
+            linear.fix_take(&fix_take_of(true), owner_only(true)).await,
+            "Not sure Fleet took ENG-7: check it in Linear."
+        );
+        assert_eq!(fake.grant(FIX_ID), None);
+
+        fake.storage.set_paused(true).expect("pause");
+        assert_eq!(
+            linear.fix_take(&fix_take_of(true), owner_only(true)).await,
+            "Not started: Fleet is paused."
+        );
+    });
+}
+
+/// A team that maps no live Fleet project is not taken, even for an issue Fleet created.
+#[test]
+fn a_created_fix_of_a_team_fleet_does_not_take_is_left_alone() {
+    run(async {
+        let fake = fake();
+        fake.respond("fixread", &created_read());
+        let mut deps = fake.deps(LinearMode::Shadow);
+        deps.now = Some(Rc::new(|| FIX_SINCE_MS + 60_000));
+        let linear = create_linear(deps);
+        assert_eq!(
+            linear.fix_take(&fix_take_of(true), owner_only(true)).await,
+            "Not started: project app does not start Linear tickets."
+        );
+        assert!(fake.fix_takes().is_empty());
+        assert_eq!(fake.grant(FIX_ID), None);
+    });
+}
+
+/// The owner's thread check runs after the read; a pause it outlasts stops the grant.
+#[test]
+fn a_pause_during_the_thread_check_stops_the_take() {
+    run(async {
+        let fake = fake();
+        fake.respond("fixread", &created_read());
+        let linear = linear_at(&fake, FIX_SINCE_MS + 60_000);
+        let storage = Rc::clone(&fake.storage);
+        let pausing: OwnerOnlyFn = Box::new(move || {
+            storage.set_paused(true).expect("pause");
+            Box::pin(async { true })
+        });
+        assert_eq!(
+            linear.fix_take(&fix_take_of(true), pausing).await,
+            "Not started: Fleet is paused."
+        );
+        assert!(fake.fix_takes().is_empty());
+        assert_eq!(fake.grant(FIX_ID), None);
+    });
+}
+
+/// A Desktop mission imported while Fleet reads the thread again stops the take before any write.
+#[test]
+fn a_desktop_import_during_the_thread_check_stops_the_take() {
+    run(async {
+        let fake = fake();
+        fake.respond("fixread", &created_read());
+        let linear = linear_at(&fake, FIX_SINCE_MS + 60_000);
+        let db = fake._dir.path().join("fleet.sqlite");
+        let importing: OwnerOnlyFn = Box::new(move || {
+            manage_at(&db, FIX_ID);
+            Box::pin(async { true })
+        });
+        assert_eq!(
+            linear.fix_take(&fix_take_of(true), importing).await,
+            "Not started: ENG-7 belongs to a Desktop mission."
+        );
+        assert!(fake.fix_takes().is_empty());
+        assert_eq!(fake.grant(FIX_ID), None);
+    });
+}
+
+/// A failed take withdraws only its own grant, not one a newer fix wrote during the update.
+#[test]
+fn a_failed_take_keeps_a_newer_grant() {
+    run(async {
+        let fake = fake();
+        fake.respond("fixread", &created_read());
+        fake.respond(
+            "update",
+            &json!({ "data": { "issueUpdate": { "success": false } } }),
+        );
+        fs::write(fake.bin.join("update.hold"), "").expect("hold");
+        let linear = linear_at(&fake, FIX_SINCE_MS + 60_000);
+        let regrant = async {
+            for _ in 0..500 {
+                if fake.bin.join("update.held").exists() {
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+            assert!(
+                fake.bin.join("update.held").exists(),
+                "the take never reached Linear's update"
+            );
+            // The same grant, written again within the same millisecond by another fix.
+            fake.regrant(FIX_ID, |grant| grant.grant_id = "newer".to_string());
+            fs::write(fake.bin.join("update.go"), "").expect("go");
+        };
+        let take = fix_take_of(true);
+        let (reply, ()) = tokio::join!(linear.fix_take(&take, owner_only(true)), regrant);
+        assert_eq!(reply, "Not started: Linear refused to update ENG-7.");
+        assert_eq!(
+            fake.grant(FIX_ID).map(|grant| grant.grant_id),
+            Some("newer".to_string())
+        );
+    });
+}
+
+/// A thread check that outlasts the fix's two hours stops the take before any write.
+#[test]
+fn a_take_that_outlasts_the_deadline_writes_nothing() {
+    run(async {
+        let fake = fake();
+        fake.respond("fixread", &created_read());
+        let clock = Rc::new(Cell::new(FIX_SINCE_MS + 60_000));
+        let mut deps = fake.deps(LinearMode::Live);
+        let now = Rc::clone(&clock);
+        deps.now = Some(Rc::new(move || now.get()));
+        let linear = create_linear(deps);
+        let slow: OwnerOnlyFn = Box::new(move || {
+            clock.set(FIX_SINCE_MS + 7_200_000);
+            Box::pin(async { true })
+        });
+        assert_eq!(linear.fix_take(&fix_take_of(true), slow).await, FIX_LATE);
+        assert!(fake.fix_takes().is_empty());
+        assert_eq!(fake.grant(FIX_ID), None);
     });
 }

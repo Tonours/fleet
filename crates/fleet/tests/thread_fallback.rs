@@ -359,6 +359,38 @@ fn hands_a_limited_thread_to_its_first_free_fallback_then_back_to_its_primary_af
     });
 }
 
+/// A keyless fix's discussion runs only on Claude: with no Claude fallback it waits.
+#[test]
+fn a_fix_discussion_waits_rather_than_leave_claude() {
+    run(async {
+        let t = setup();
+        let id = t
+            .start(
+                &owner(),
+                "ticket-fix-1734567890123456",
+                &[
+                    ("profile", json!("main")),
+                    ("discussion", json!(true)),
+                    ("task", json!("Draft the ticket.")),
+                ],
+            )
+            .await;
+        t.screens();
+        let until = t.limit(30 * 60_000);
+        t.sweep().await;
+        let thread = t.env.thread(&id);
+        assert_eq!(thread.profile.as_deref(), Some("main"));
+        assert_eq!(thread.harness, Some(HarnessKind::Claude));
+        assert_eq!(thread.limited_until.as_deref(), Some(until.as_str()));
+        assert_eq!(
+            t.lines(&format!(
+                "thread {id}: no fallback of main is free and independent; it waits for the reset at {until}"
+            )),
+            1
+        );
+    });
+}
+
 #[test]
 fn skips_a_fallback_a_sibling_ran_or_a_limited_thread_holds_and_waits_when_none_is_left() {
     run(async {

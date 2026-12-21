@@ -4995,7 +4995,7 @@ fn schema_parity() {
     let dir = temp_dir();
     let path = db_path(&dir);
     open(&path).close().expect("close");
-    let expected = fs::read_to_string(fixture("schema-v97.txt")).expect("schema fixture");
+    let expected = fs::read_to_string(fixture("schema-v98.txt")).expect("schema fixture");
     assert_eq!(schema_dump(&raw(&path)), expected);
 }
 
@@ -11105,6 +11105,7 @@ fn upgrades_a_schema_96_database_with_fix_grants_that_replace_reopen_and_prune()
         content: content.into(),
         reopened: false,
         created_at: at.into(),
+        grant_id: format!("{content}-{at}"),
     };
     assert_eq!(storage.fix_grant("issue-1").expect("read"), None);
     storage
@@ -11126,4 +11127,358 @@ fn upgrades_a_schema_96_database_with_fix_grants_that_replace_reopen_and_prune()
         .expect("grant");
     storage.drop_fix_grant("issue-1").expect("drop");
     assert_eq!(storage.fix_grant("issue-1").expect("read"), None);
+    let first = grant("same", "2026-12-19T12:00:00.000Z");
+    let second = FixGrant {
+        grant_id: "second".into(),
+        ..first.clone()
+    };
+    storage.grant_fix(&first).expect("grant");
+    storage.grant_fix(&second).expect("replace");
+    storage.withdraw_fix_grant(&first).expect("withdraw");
+    assert_eq!(
+        storage.fix_grant("issue-1").expect("read"),
+        Some(second.clone())
+    );
+    storage.withdraw_fix_grant(&second).expect("withdraw");
+    assert_eq!(storage.fix_grant("issue-1").expect("read"), None);
+}
+
+fn ticket_start(fix: Option<(&str, bool)>) -> fleet::storage::db::SlackStart {
+    fleet::storage::db::SlackStart::Ticket(fleet::storage::db::SlackTicketStart {
+        channel: "C1".into(),
+        root_ts: "1.0".into(),
+        fix: fix.map(|(since, direct)| fleet::storage::db::SlackFixStart {
+            since: since.into(),
+            direct,
+        }),
+    })
+}
+
+// it: (no TS counterpart) a ticket request is admitted with its discussion, and a failed write leaves neither
+#[test]
+fn a_slack_ticket_is_admitted_atomically_with_its_discussion() {
+    let dir = temp_dir();
+    let path = db_path(&dir);
+    let storage = open(&path);
+    let mut thread = new_thread("ticket-1");
+    thread.kind = Some(fleet::storage::db::ThreadKind::Discussion);
+    storage
+        .record_thread_with_slack(&thread, Some(&ticket_start(Some(("5.000100", true)))))
+        .unwrap();
+    assert!(storage.is_slack_origin("ticket-1").unwrap());
+    let row = storage.slack_ticket("ticket-1").unwrap().unwrap();
+    let fix = row.fix.as_ref().expect("fix");
+    assert_eq!((fix.since.as_str(), fix.direct), ("5.000100", true));
+    assert_eq!(
+        storage
+            .pending_slack_ticket_at("C1", "1.0")
+            .unwrap()
+            .map(|row| row.thread),
+        Some("ticket-1".into())
+    );
+    assert_eq!(storage.pending_slack_ticket_at("C1", "2.0").unwrap(), None);
+    thread.id = "ticket-2".into();
+    thread.slug = "ticket-2".into();
+    storage
+        .insert_slack_ticket("ticket-2", "C9", "9.0", "2026-12-19T10:00:00.000Z")
+        .unwrap();
+    assert!(
+        storage
+            .record_thread_with_slack(&thread, Some(&ticket_start(None)))
+            .is_err(),
+        "a ticket row that cannot be written rejects the whole admission"
+    );
+    assert!(storage.thread("ticket-2").unwrap().is_none());
+    assert!(!storage.is_slack_origin("ticket-2").unwrap());
+    thread.id = "ticket-3".into();
+    storage
+        .record_thread_with_slack(&thread, Some(&ticket_start(None)))
+        .expect("the same slug starts once the failed start rolled back");
+    assert_eq!(storage.slack_ticket("ticket-3").unwrap().unwrap().fix, None);
+    storage.close().unwrap();
+}
+
+// it: (no TS counterpart) each fix transition writes once, after its previous state, and the reply settles the row
+#[test]
+fn slack_fix_transitions_write_once_in_order() {
+    let dir = temp_dir();
+    let path = db_path(&dir);
+    let storage = open(&path);
+    let mut thread = new_thread("fix-1");
+    thread.kind = Some(fleet::storage::db::ThreadKind::Discussion);
+    storage
+        .record_thread_with_slack(&thread, Some(&ticket_start(Some(("5.000100", true)))))
+        .unwrap();
+    let fix = |storage: &Storage| storage.slack_ticket("fix-1").unwrap().unwrap().fix.unwrap();
+    assert!(
+        !storage.begin_fix_take("fix-1", "t").unwrap(),
+        "no create yet"
+    );
+    assert!(
+        !storage
+            .fix_created(
+                "fix-1",
+                &fleet::storage::db::FixCreated {
+                    key: "ENG-1".into(),
+                    url: "u".into(),
+                    team: "team-1".into(),
+                    title: "T".into(),
+                    description: "D".into(),
+                }
+            )
+            .unwrap(),
+        "created needs a pending create"
+    );
+    assert!(storage.begin_fix_create("fix-1", "id-1").unwrap());
+    assert!(!storage.begin_fix_create("fix-1", "id-2").unwrap());
+    assert_eq!(
+        fix(&storage).issue.as_deref(),
+        Some("id-1"),
+        "the id is durable before the create"
+    );
+    assert!(
+        !storage.fix_replied("fix-1", "no", "t").unwrap(),
+        "no reply while a create is in flight"
+    );
+    assert!(
+        storage
+            .fix_missed("fix-1", "2026-12-19T10:00:00.000Z")
+            .unwrap()
+    );
+    assert!(
+        !storage
+            .fix_missed("fix-1", "2026-12-19T10:05:00.000Z")
+            .unwrap()
+    );
+    let created = fleet::storage::db::FixCreated {
+        key: "ENG-1".into(),
+        url: "https://linear.app/x/issue/ENG-1".into(),
+        team: "team-1".into(),
+        title: "Title".into(),
+        description: "Body".into(),
+    };
+    assert!(storage.fix_created("fix-1", &created).unwrap());
+    assert!(!storage.fix_absent("fix-1", "gone", "t").unwrap());
+    assert!(storage.fix_take_only("fix-1").unwrap());
+    assert!(
+        storage
+            .begin_fix_take("fix-1", "2026-12-19T10:06:00.000Z")
+            .unwrap()
+    );
+    assert!(
+        !storage
+            .begin_fix_take("fix-1", "2026-12-19T10:07:00.000Z")
+            .unwrap()
+    );
+    assert!(
+        !storage.fix_take_only("fix-1").unwrap(),
+        "already take only"
+    );
+    assert!(
+        storage
+            .fix_replied("fix-1", "Took ENG-1.", "2026-12-19T10:08:00.000Z")
+            .unwrap()
+    );
+    assert!(
+        !storage
+            .fix_replied("fix-1", "again", "2026-12-19T10:09:00.000Z")
+            .unwrap()
+    );
+    let stored = fix(&storage);
+    assert_eq!(
+        (
+            stored.create.as_deref(),
+            stored.key.as_deref(),
+            stored.team.as_deref(),
+            stored.title.as_deref(),
+            stored.description.as_deref(),
+            stored.direct,
+            stored.reply.as_deref(),
+            stored.settled_at.as_deref()
+        ),
+        (
+            Some("created"),
+            Some("ENG-1"),
+            Some("team-1"),
+            Some("Title"),
+            Some("Body"),
+            false,
+            Some("Took ENG-1."),
+            Some("2026-12-19T10:08:00.000Z")
+        )
+    );
+    storage.close().unwrap();
+}
+
+// it: (no TS counterpart) a thread holds a ticket once its link posted, or once a fix wrote one whose link did not post
+#[test]
+fn a_fix_ticket_whose_link_failed_still_holds_the_thread() {
+    let dir = temp_dir();
+    let storage = open(&db_path(&dir));
+    let mut thread = new_thread("fix-1");
+    thread.kind = Some(fleet::storage::db::ThreadKind::Discussion);
+    storage
+        .record_thread_with_slack(&thread, Some(&ticket_start(Some(("5.000100", true)))))
+        .unwrap();
+    assert!(storage.begin_fix_create("fix-1", "id-1").unwrap());
+    assert!(storage.fix_absent("fix-1", "gone", "t").unwrap());
+    storage
+        .settle_slack_ticket("fix-1", "unavailable", "t")
+        .unwrap();
+    assert!(
+        !storage.posted_slack_ticket_at("C1", "1.0").unwrap(),
+        "an absent create wrote nothing"
+    );
+
+    let mut thread = new_thread("fix-2");
+    thread.kind = Some(fleet::storage::db::ThreadKind::Discussion);
+    storage
+        .record_thread_with_slack(&thread, Some(&ticket_start(Some(("5.000200", true)))))
+        .unwrap();
+    assert!(storage.begin_fix_create("fix-2", "id-2").unwrap());
+    let created = fleet::storage::db::FixCreated {
+        key: "ENG-1".into(),
+        url: "https://linear.app/x/issue/ENG-1".into(),
+        team: "team-1".into(),
+        title: "Title".into(),
+        description: "Body".into(),
+    };
+    assert!(storage.fix_created("fix-2", &created).unwrap());
+    storage
+        .settle_slack_ticket("fix-2", "unavailable", "t")
+        .unwrap();
+    assert!(storage.posted_slack_ticket_at("C1", "1.0").unwrap());
+    storage.close().unwrap();
+}
+
+// it: (no TS counterpart) a plain ticket request whose link post failed still holds its thread by the key it reported
+#[test]
+fn a_plain_ticket_whose_link_failed_still_holds_the_thread() {
+    let dir = temp_dir();
+    let storage = open(&db_path(&dir));
+    let thread = new_thread("plain-1");
+    storage
+        .record_thread_with_slack(&thread, Some(&ticket_start(None)))
+        .unwrap();
+    storage
+        .settle_slack_ticket("plain-1", "unavailable", "t")
+        .unwrap();
+    assert!(
+        !storage.posted_slack_ticket_at("C1", "1.0").unwrap(),
+        "a request that reported no ticket wrote nothing"
+    );
+
+    let thread = new_thread("plain-2");
+    storage
+        .record_thread_with_slack(&thread, Some(&ticket_start(None)))
+        .unwrap();
+    storage
+        .settle_slack_ticket("plain-2", "unavailable", "t")
+        .unwrap();
+    storage.hold_slack_ticket_key("plain-2", "ENG-1").unwrap();
+    assert!(
+        storage.posted_slack_ticket_at("C1", "1.0").unwrap(),
+        "a key Linear reported after the row expired still holds the thread"
+    );
+    storage.close().unwrap();
+}
+
+// it: (no TS counterpart) a fix row with an open outcome never expires; a settled one expires a day after its reply
+#[test]
+fn slack_fix_rows_expire_a_day_after_their_reply_only() {
+    let dir = temp_dir();
+    let path = db_path(&dir);
+    let storage = open(&path);
+    let mut thread = new_thread("fix-open");
+    thread.kind = Some(fleet::storage::db::ThreadKind::Discussion);
+    let mut start = |id: &str| {
+        thread.id = id.into();
+        thread.slug = id.into();
+        storage
+            .record_thread_with_slack(&thread, Some(&ticket_start(Some(("5.000100", false)))))
+            .unwrap();
+    };
+    start("fix-open");
+    start("fix-found");
+    start("fix-absent");
+    storage.begin_fix_create("fix-open", "id-open").unwrap();
+    storage.begin_fix_create("fix-found", "id-found").unwrap();
+    storage
+        .fix_found(
+            "fix-found",
+            "ENG-2",
+            "u",
+            "lost",
+            "2026-12-19T10:00:00.000Z",
+        )
+        .unwrap();
+    storage.begin_fix_create("fix-absent", "id-absent").unwrap();
+    storage
+        .fix_absent("fix-absent", "refused", "2026-12-20T10:00:00.000Z")
+        .unwrap();
+    let later = "2099-01-01T00:00:00.000Z";
+    let open_rows = |storage: &Storage, before: &str| -> Vec<(String, bool)> {
+        ["fix-open", "fix-found", "fix-absent"]
+            .iter()
+            .map(|id| {
+                let row = storage.slack_ticket(id).unwrap().unwrap();
+                (id.to_string(), row.open_since(before))
+            })
+            .collect()
+    };
+    assert_eq!(
+        open_rows(&storage, "2026-12-19T12:00:00.000Z"),
+        vec![
+            ("fix-open".into(), true),
+            ("fix-found".into(), false),
+            ("fix-absent".into(), true)
+        ]
+    );
+    assert_eq!(
+        storage
+            .expire_slack_tickets("2026-12-19T12:00:00.000Z", later)
+            .unwrap(),
+        1
+    );
+    assert_eq!(
+        storage.slack_ticket("fix-found").unwrap().unwrap().state,
+        "unavailable"
+    );
+    assert_eq!(
+        storage
+            .expire_slack_tickets("2099-01-01T00:00:00.000Z", later)
+            .unwrap(),
+        1,
+        "the open row stays"
+    );
+    assert_eq!(
+        storage.slack_ticket("fix-open").unwrap().unwrap().state,
+        "pending"
+    );
+    assert_eq!(
+        storage.slack_ticket("fix-absent").unwrap().unwrap().state,
+        "unavailable"
+    );
+    storage.close().unwrap();
+}
+
+// it: (no TS counterpart) a v97 database gains the fix columns, and its pending rows stay plain
+#[test]
+fn upgrade_from_v97_keeps_pending_ticket_rows_plain() {
+    let dir = temp_dir();
+    let path = db_path(&dir);
+    let db = seed_at(&path, 97);
+    db.execute(
+        "INSERT INTO slack_tickets (thread, channel, root_ts, created_at) VALUES ('t-old', 'C1', '1.0', '2026-12-18T10:00:00.000Z')",
+        [],
+    )
+    .unwrap();
+    drop(db);
+    let storage = open(&path);
+    let row = storage.slack_ticket("t-old").unwrap().unwrap();
+    assert_eq!((row.state.as_str(), row.fix.is_none()), ("pending", true));
+    assert!(row.open_since("2026-12-18T09:00:00.000Z"));
+    assert!(!row.open_since("2026-12-18T11:00:00.000Z"));
+    storage.close().unwrap();
+    assert_eq!(user_version(&raw(&path)), SCHEMA_VERSION);
 }

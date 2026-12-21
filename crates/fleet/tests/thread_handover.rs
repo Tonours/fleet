@@ -175,6 +175,54 @@ fn lets_a_coordinator_start_a_worker_in_another_project() {
     });
 }
 
+/// A keyless fix's discussion drafts its ticket on Claude, where Linear is denied: it
+/// starts no thread and is handed to no other harness.
+#[test]
+fn a_fix_discussion_starts_no_thread_and_stays_on_claude() {
+    run(async {
+        let env = setup(vec![claude_project()]);
+        let fix = env
+            .threads
+            .start(
+                &owner(),
+                Some(&params(&[
+                    ("slug", json!("ticket-fix-1734567890123456")),
+                    ("discussion", json!(true)),
+                ])),
+            )
+            .await
+            .expect("fix discussion")
+            .thread;
+        let refused = env
+            .threads
+            .start(&as_session("s1"), Some(&params(&[("slug", json!("part"))])))
+            .await
+            .map(|_| ())
+            .map_err(|error| error.message().to_string());
+        assert_eq!(
+            refused,
+            Err(format!(
+                "thread start refused: thread {fix} drafts a ticket and starts no thread"
+            ))
+        );
+        env.panes.set_screen("s1", "❯");
+        let handed = hand(
+            &env,
+            &owner(),
+            json!({"id": fix, "step": "Draft the ticket.", "harness": "pi"}),
+        )
+        .await
+        .map(|_| ());
+        assert_eq!(
+            handed,
+            Err(format!(
+                "thread {fix} drafts a ticket and runs only on Claude"
+            ))
+        );
+        assert_eq!(env.panes.starts.borrow().len(), 1);
+    });
+}
+
 #[test]
 fn hands_a_worker_over_to_pi_in_the_same_folder_with_the_whole_step() {
     run(async {

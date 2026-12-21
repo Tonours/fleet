@@ -151,10 +151,16 @@ pub type ActivityFn = Rc<dyn Fn(&str) -> Vec<String>>;
 /// What a `@fleet ticket` discussion gives its Slack thread.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TicketResult {
-    /// The discussion has not resolved, or Linear cannot answer now.
+    /// The discussion has not resolved, or cannot be read now.
     Waiting,
+    /// Linear cannot answer now about the reported `key`: the row keeps the key, so a
+    /// keyless fix in the thread refuses even once the row expires, and stays pending.
+    Retry { key: String },
     /// Nothing to post: the row settles `unavailable`.
     None,
+    /// Linear has the reported `key` in a team no fleet project maps: nothing is posted,
+    /// and the row keeps the key so a keyless fix in the thread still refuses.
+    Unposted { key: String },
     /// Linear's identifier and URL of the reported `key`.
     Post {
         key: String,
@@ -164,6 +170,82 @@ pub enum TicketResult {
 }
 
 pub type TicketResultFn = Rc<dyn Fn(String) -> Pin<Box<dyn Future<Output = TicketResult>>>>;
+
+/// The ticket a keyless `@fleet fix` discussion drafted, for Fleet to create.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FixDraft {
+    pub team: String,
+    pub title: String,
+    pub description: String,
+}
+
+/// What a fix discussion gives so far.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TicketDraft {
+    /// The discussion has not resolved.
+    Waiting,
+    /// It failed, or its report has no valid draft line.
+    None,
+    Draft(FixDraft),
+}
+
+/// How Linear answered the create of the issue Fleet asked for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FixCreateOutcome {
+    Created(crate::storage::db::FixCreated),
+    /// Linear explicitly did not create it.
+    Refused,
+    /// Fleet stopped before asking Linear: the owner's reply.
+    Stopped(String),
+    /// The answer was lost or unclear: the issue may exist.
+    Unknown,
+}
+
+/// The issue Fleet asked Linear to create, read back by its id.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FixLookup {
+    Found {
+        key: String,
+        url: String,
+    },
+    Missing,
+    /// Linear cannot answer now.
+    Unknown,
+}
+
+/// The issue Fleet created for a keyless fix, as the take checks it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TakeFix {
+    pub issue_id: String,
+    /// The team id, title and description Linear returned on create.
+    pub team_id: String,
+    pub title: String,
+    pub description: String,
+    /// The ts of the owner's fix message.
+    pub since: String,
+    pub direct: bool,
+}
+
+type Boxed<T> = Pin<Box<dyn Future<Output = T>>>;
+
+/// Whether only the owner still wrote the fix's Slack thread, read right before the grant.
+pub type OwnerOnlyFn = Box<dyn FnOnce() -> Boxed<bool>>;
+
+/// The Linear side of a keyless `@fleet fix`.
+pub struct FixActions {
+    /// The draft of the fix discussion `thread`.
+    pub draft: Rc<dyn Fn(String) -> Boxed<TicketDraft>>,
+    /// Checks the draft can be created before the fix's deadline (ts `since`): the team id,
+    /// `None` while Linear cannot answer, or the owner's refusal.
+    pub preflight: Rc<dyn Fn(FixDraft, String) -> Boxed<Result<Option<String>, String>>>,
+    /// Creates the drafted issue with the id Fleet chose, in the team id, before the fix's
+    /// deadline (ts `since`).
+    pub create: Rc<dyn Fn(String, String, FixDraft, String) -> Boxed<FixCreateOutcome>>,
+    /// Reads the issue Fleet asked for by its id.
+    pub lookup: Rc<dyn Fn(String) -> Boxed<FixLookup>>,
+    /// Takes the created issue; the reply text either way.
+    pub take: Rc<dyn Fn(TakeFix, OwnerOnlyFn) -> Boxed<String>>,
+}
 
 pub struct SlackActions {
     pub asks: Rc<Asks>,
@@ -176,6 +258,7 @@ pub struct SlackActions {
     pub investigate: StartFn,
     /// Takes `{"ticket": KEY}` and answers the owner's `@fleet fix` as is.
     pub fix: StartFn,
+    pub fix_ticket: FixActions,
     pub ticket_result: TicketResultFn,
     pub pause: ControlFn,
     pub resume: ControlFn,
@@ -392,6 +475,8 @@ pub struct Slack {
     orphaned: RefCell<HashSet<String>>,
     queue: RefCell<VecDeque<Request>>,
     pending: RefCell<HashSet<String>>,
+    /// The `(channel, root)` of the ticket starts running now.
+    ticket_starts: RefCell<HashSet<(String, String)>>,
     in_flight: Cell<bool>,
     reactions_off: Cell<bool>,
     watch_dirty: Cell<bool>,
@@ -458,6 +543,7 @@ pub fn create_slack(options: SlackOptions) -> Rc<Slack> {
         orphaned: RefCell::new(HashSet::new()),
         queue: RefCell::new(VecDeque::new()),
         pending: RefCell::new(HashSet::new()),
+        ticket_starts: RefCell::new(HashSet::new()),
         in_flight: Cell::new(false),
         reactions_off: Cell::new(false),
         watch_dirty: Cell::new(true),

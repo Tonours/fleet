@@ -1,4 +1,4 @@
-use super::api::SlackError;
+use super::api::{SlackApi, SlackError};
 use super::blocks::split_text;
 use super::redact::redact;
 use super::{Ack, Request, Slack};
@@ -796,54 +796,119 @@ impl Slack {
         foreign: bool,
     ) -> Result<(VecDeque<Value>, bool), SlackError> {
         let (token, bot) = self.reader().await?;
+        let read = read_thread(&self.api, &token, &row.channel, root, Some(&row.ts)).await?;
+        Ok(self.window(&read, &bot, root, foreign, &row.ts))
+    }
+
+    /// The root and the latest [`HISTORY_MAX`] entries of `read`, and whether older
+    /// messages were left out.
+    pub(super) fn window(
+        &self,
+        read: &ThreadRead,
+        bot: &str,
+        root: &str,
+        foreign: bool,
+        own: &str,
+    ) -> (VecDeque<Value>, bool) {
         let mut cut = false;
         let mut kept = VecDeque::new();
         let mut first = None;
-        let mut cursor = String::new();
-        for _ in 0..PAGES_MAX {
-            let mut params = json!({
-                "channel": row.channel,
-                "ts": root,
-                "latest": row.ts,
-                "inclusive": true,
-                "limit": 200,
-            });
-            if !cursor.is_empty() {
-                params["cursor"] = json!(cursor);
-            }
-            let page = self.api.replies(&token, &params).await?;
-            for message in page
-                .get("messages")
-                .and_then(Value::as_array)
-                .into_iter()
-                .flatten()
-            {
-                if let Some(entry) = self.entry(message, &bot, foreign, &row.ts) {
-                    if first.is_none() && entry["ts"] == root {
-                        first = Some(entry);
-                        continue;
-                    }
-                    kept.push_back(entry);
-                    if kept.len() > HISTORY_MAX - usize::from(first.is_some()) {
-                        kept.pop_front();
-                        cut = true;
-                    }
+        for message in &read.messages {
+            if let Some(entry) = self.entry(message, bot, foreign, own) {
+                if first.is_none() && entry["ts"] == root {
+                    first = Some(entry);
+                    continue;
                 }
-            }
-            cursor = page
-                .pointer("/response_metadata/next_cursor")
-                .and_then(Value::as_str)
-                .unwrap_or_default()
-                .to_string();
-            if cursor.is_empty() {
-                break;
+                kept.push_back(entry);
+                if kept.len() > HISTORY_MAX - usize::from(first.is_some()) {
+                    kept.pop_front();
+                    cut = true;
+                }
             }
         }
         if let Some(first) = first {
             kept.push_front(first);
         }
-        Ok((kept, cut || !cursor.is_empty()))
+        (kept, cut || read.cursor_left)
     }
+}
+
+/// A thread's messages as Slack returned them, unfiltered, over at most [`PAGES_MAX`]
+/// pages.
+pub(super) struct ThreadRead {
+    pub messages: Vec<Value>,
+    /// The last page read pointed to another.
+    pub cursor_left: bool,
+    /// A page had no `messages` array, or said it had more with no cursor to them.
+    pub gap: bool,
+}
+
+/// Reads the thread of `root` up to `latest`, now when `None`.
+pub(super) async fn read_thread(
+    api: &SlackApi,
+    token: &str,
+    channel: &str,
+    root: &str,
+    latest: Option<&str>,
+) -> Result<ThreadRead, SlackError> {
+    let mut read = ThreadRead {
+        messages: Vec::new(),
+        cursor_left: false,
+        gap: false,
+    };
+    let mut cursor = String::new();
+    for _ in 0..PAGES_MAX {
+        let mut params = json!({
+            "channel": channel,
+            "ts": root,
+            "inclusive": true,
+            "limit": 200,
+        });
+        if let Some(latest) = latest {
+            params["latest"] = json!(latest);
+        }
+        if !cursor.is_empty() {
+            params["cursor"] = json!(cursor);
+        }
+        let page = api.replies(token, &params).await?;
+        match page.get("messages").and_then(Value::as_array) {
+            Some(messages) => read.messages.extend(messages.iter().cloned()),
+            None => read.gap = true,
+        }
+        cursor = page
+            .pointer("/response_metadata/next_cursor")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string();
+        if cursor.is_empty() {
+            read.gap |= page.get("has_more").and_then(Value::as_bool) == Some(true);
+            break;
+        }
+    }
+    read.cursor_left = !cursor.is_empty();
+    Ok(read)
+}
+
+/// Whether only `owner` wrote the thread of `root`, judged on the whole thread: its root
+/// is there, nothing was left unread, and every message is the owner's own, with no bot
+/// marker and no subtype. Fleet's messages count as someone else's.
+pub(super) fn owner_only(read: &ThreadRead, owner: &str, root: &str) -> bool {
+    fn field<'a>(message: &'a Value, name: &str) -> Option<&'a str> {
+        message.get(name).and_then(Value::as_str)
+    }
+    !owner.is_empty()
+        && !read.gap
+        && !read.cursor_left
+        && read
+            .messages
+            .iter()
+            .any(|message| field(message, "ts") == Some(root))
+        && read.messages.iter().all(|message| {
+            field(message, "user") == Some(owner)
+                && message.get("bot_id").is_none()
+                && message.get("bot_profile").is_none()
+                && message.get("subtype").is_none()
+        })
 }
 
 #[cfg(test)]

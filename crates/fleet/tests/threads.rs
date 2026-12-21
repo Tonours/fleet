@@ -364,6 +364,165 @@ fn profile(kind: HarnessKind, model: Option<&str>, args: Option<&[&str]>) -> Har
     }
 }
 
+/// A keyless fix's discussion drafts the ticket Fleet creates, so it gets no Linear tool;
+/// other discussions keep theirs.
+#[test]
+fn session_harness_denies_linear_to_a_fix_discussion_only() {
+    let claude = profile(HarnessKind::Claude, None, None);
+    let denied = |slug: &str, kind: ThreadKind| {
+        let thread = SessionThread {
+            slug: slug.into(),
+            kind,
+            ..session_thread()
+        };
+        let args = session_harness(&claude, &thread).args.unwrap_or_default();
+        ["mcp__claude_ai_Linear", "mcp__linear"]
+            .iter()
+            .filter(|server| args.contains(&(**server).to_string()))
+            .count()
+    };
+    assert_eq!(
+        denied("ticket-fix-1734567890123456", ThreadKind::Discussion),
+        2
+    );
+    assert_eq!(denied("ticket-1734567890123456", ThreadKind::Discussion), 0);
+    assert_eq!(denied("ticket-fix-login", ThreadKind::Thread), 0);
+}
+
+/// A fix discussion launches on Claude with no MCP server, whatever harness its project, its
+/// profile or a reload stored; another discussion keeps the stored one.
+#[test]
+fn session_harness_keeps_a_fix_discussion_on_claude_without_mcp() {
+    let pi = profile(HarnessKind::Pi, Some("qwen"), None);
+    let strict = [
+        "--strict-mcp-config",
+        "--mcp-config",
+        r#"{"mcpServers":{}}"#,
+    ]
+    .map(String::from);
+    for stored in [None, Some(HarnessKind::Pi)] {
+        let thread = SessionThread {
+            slug: "ticket-fix-1734567890123456".into(),
+            kind: ThreadKind::Discussion,
+            harness: stored,
+            ..session_thread()
+        };
+        let chosen = session_harness(&pi, &thread);
+        assert_eq!(chosen.kind, HarnessKind::Claude, "{stored:?}");
+        let args = chosen.args.unwrap_or_default();
+        assert!(args.windows(3).any(|three| three == strict), "{args:?}");
+    }
+    let other = SessionThread {
+        slug: "ticket-1734567890123456".into(),
+        kind: ThreadKind::Discussion,
+        ..session_thread()
+    };
+    let chosen = session_harness(&pi, &other);
+    assert_eq!(chosen.kind, HarnessKind::Pi);
+    assert!(!chosen.args.unwrap_or_default().contains(&strict[0]));
+}
+
+// it: keeps only a Claude project profile's model, effort, tools (an empty list too) and permissions in a fix discussion, each joined to its value, so no server, plugin, agent, settings file or prompt it names loads and no dangling flag reads Fleet's
+#[test]
+fn session_harness_keeps_only_a_claude_profiles_permissions_in_a_fix_discussion() {
+    let claude = profile(
+        HarnessKind::Claude,
+        None,
+        Some(&[
+            "--model",
+            "opus",
+            "--effort",
+            "high",
+            "--mcp-config",
+            "linear.json",
+            "github.json",
+            "--permission-mode",
+            "default",
+            "--strict-mcp-config",
+            "--plugin-dir=plugins",
+            "--setting-sources",
+            "user",
+            "--disallowedTools",
+            "Bash",
+            "--tools",
+            "Read,Edit",
+            "--tools",
+            "",
+            "--tools=",
+            "--disallowed-tools",
+            "Read",
+            "-",
+            "WebFetch",
+            "--effort",
+            "--plugin-url",
+            "https://plugins.example/fleet.zip",
+            "--agents",
+            r#"{"linear":{"mcpServers":["linear"]}}"#,
+            "--settings",
+            "plugins.json",
+            "--bare",
+            "--",
+            "prompt",
+        ]),
+    );
+    let fix = SessionThread {
+        slug: "ticket-fix-1734567890123456".into(),
+        kind: ThreadKind::Discussion,
+        ..session_thread()
+    };
+    let chosen = session_harness(&claude, &fix);
+    let args = chosen.args.unwrap_or_default();
+    for gone in [
+        "linear.json",
+        "github.json",
+        "--plugin-dir=plugins",
+        "user",
+        "--plugin-url",
+        "--agents",
+        "--settings",
+        "--bare",
+        "--",
+        "prompt",
+    ] {
+        assert!(!args.iter().any(|arg| arg == gone), "{args:?}");
+    }
+    for kept in [
+        "--model=opus",
+        "--effort=high",
+        "--permission-mode=default",
+        "--disallowedTools=Bash",
+        "--tools=Read,Edit",
+        "--disallowed-tools=-",
+        "--disallowed-tools=WebFetch",
+    ] {
+        assert!(args.iter().any(|arg| arg == kept), "{kept:?} in {args:?}");
+    }
+    assert!(!args.iter().any(|arg| arg == "--effort"), "{args:?}");
+    assert_eq!(
+        args.iter().filter(|arg| *arg == "--tools=").count(),
+        2,
+        "an empty tool list keeps meaning no tool: {args:?}"
+    );
+    assert!(
+        args.windows(2).any(|two| two == ["--setting-sources", ""]),
+        "{args:?}"
+    );
+    assert_eq!(
+        args.iter()
+            .filter(|arg| *arg == "--strict-mcp-config")
+            .count(),
+        1,
+        "{args:?}"
+    );
+    let plain = SessionThread {
+        slug: "ticket-1734567890123456".into(),
+        kind: ThreadKind::Discussion,
+        ..session_thread()
+    };
+    let args = session_harness(&claude, &plain).args.unwrap_or_default();
+    assert!(args.iter().any(|arg| arg == "linear.json"), "{args:?}");
+}
+
 // it: lets a Claude Code thread write its handoff note, after the owner's args, and leaves the other harnesses as they are
 #[test]
 fn session_harness_lets_claude_write_its_note_and_leaves_the_others() {

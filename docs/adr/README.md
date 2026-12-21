@@ -53,3 +53,4 @@ Decisions live in this directory. Run `/adr` to record one.
 - [0049](0049-a-slack-mention-delegates-a-ticket.md) — A Slack mention delegates a ticket [accepted]
 - [0050](0050-a-ticket-result-is-posted-from-linear.md) — A ticket result is posted from Linear [accepted]
 - [0051](0051-a-slack-fix-is-the-owners-go-for-a-linear-ticket.md) — A Slack fix is the owner's go for a Linear ticket [accepted]
+- [0052](0052-a-keyless-slack-fix-has-fleet-create-the-ticket.md) — A keyless Slack fix has fleet create the ticket [accepted]

@@ -54,7 +54,7 @@ use crate::errno;
 use crate::exec::{ExecError, ExecOptions, exec_file, shell_quote};
 use crate::harness::kinds::{
     DEFAULT_LIMIT_TOKENS, effective_context_limit, effective_model, format_token_limit_exceeded,
-    with_effort, with_model, with_pi_guard,
+    only_permissions, with_effort, with_model, with_pi_guard,
 };
 use crate::harness::run::{READ_COMMAND_BYTES, ReadCommandOptions, read_command};
 use crate::harness::transcripts::{ContextSize, Failed, Turn};
@@ -955,13 +955,33 @@ pub fn thread_profile(project: &HarnessProfile, harness: Option<HarnessKind>) ->
     }
 }
 
+/// The slug prefix of a keyless `@fleet fix` discussion, which drafts a ticket Fleet creates.
+pub const FIX_DISCUSSION: &str = "ticket-fix-";
+
+/// Whether a thread drafts a keyless fix's ticket: it runs only on Claude, which can deny
+/// it every MCP server, since Fleet alone writes that ticket.
+pub fn fix_discussion(kind: ThreadKind, slug: &str) -> bool {
+    kind == ThreadKind::Discussion && slug.starts_with(FIX_DISCUSSION)
+}
+
 pub fn session_harness(harness: &HarnessProfile, thread: &SessionThread) -> HarnessProfile {
-    let mut chosen = thread_profile(harness, thread.harness);
+    let fix = fix_discussion(thread.kind, &thread.slug);
+    // Every launch resolves here, so a reload or a profile that moved the thread off
+    // Claude cannot give a fix discussion a harness without the deny below.
+    let kind = if fix {
+        Some(HarnessKind::Claude)
+    } else {
+        thread.harness
+    };
+    let mut chosen = thread_profile(harness, kind);
     if let Some(model) = &thread.model {
         chosen = with_model(chosen, model);
     }
     if let Some(effort) = &thread.effort {
         chosen = with_effort(chosen, effort);
+    }
+    if fix {
+        chosen = only_permissions(&chosen);
     }
     if chosen.kind != HarnessKind::Claude {
         return chosen;
@@ -975,10 +995,25 @@ pub fn session_harness(harness: &HarnessProfile, thread: &SessionThread) -> Harn
         ));
     }
     let mut args = chosen.args.clone().unwrap_or_default();
+    if fix {
+        args.extend(
+            [
+                "--strict-mcp-config",
+                "--mcp-config",
+                r#"{"mcpServers":{}}"#,
+                "--setting-sources",
+                "",
+            ]
+            .map(String::from),
+        );
+    }
     args.push("--allowedTools".into());
     args.extend(paths.iter().map(|path| format!("Edit(/{path})")));
     args.extend(["--disallowedTools".into(), HERDR_AGENT_START.into()]);
     args.extend(HC_DENIED.map(String::from));
+    if fix {
+        args.extend(super::shows::CHIEF_LINEAR_SERVERS.map(String::from));
+    }
     HarnessProfile {
         kind: chosen.kind,
         model: chosen.model,

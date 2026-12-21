@@ -1629,10 +1629,11 @@ pub fn only_permissions(profile: &HarnessProfile) -> HarnessProfile {
 
 /// `flag=value`, or nothing for a value Claude would not take as this flag's.
 fn operand(flag: &str, value: &str) -> Option<String> {
-    let valid = if flag == "--effort" {
-        crate::config::schema::is_effort(value)
-    } else {
-        !value.is_empty()
+    let valid = match flag {
+        "--effort" => crate::config::schema::is_effort(value),
+        // An empty list is Claude's "no tool at all", not a missing value.
+        "--tools" => true,
+        _ => !value.is_empty(),
     };
     valid.then(|| format!("{flag}={value}"))
 }

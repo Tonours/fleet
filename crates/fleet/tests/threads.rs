@@ -422,7 +422,7 @@ fn session_harness_keeps_a_fix_discussion_on_claude_without_mcp() {
     assert!(!chosen.args.unwrap_or_default().contains(&strict[0]));
 }
 
-// it: keeps only a Claude project profile's model, effort, tools and permissions in a fix discussion, each joined to its value, so no server, plugin, agent, settings file or prompt it names loads and no dangling flag reads Fleet's
+// it: keeps only a Claude project profile's model, effort, tools (an empty list too) and permissions in a fix discussion, each joined to its value, so no server, plugin, agent, settings file or prompt it names loads and no dangling flag reads Fleet's
 #[test]
 fn session_harness_keeps_only_a_claude_profiles_permissions_in_a_fix_discussion() {
     let claude = profile(
@@ -446,6 +446,9 @@ fn session_harness_keeps_only_a_claude_profiles_permissions_in_a_fix_discussion(
             "Bash",
             "--tools",
             "Read,Edit",
+            "--tools",
+            "",
+            "--tools=",
             "--disallowed-tools",
             "Read",
             "-",
@@ -495,6 +498,11 @@ fn session_harness_keeps_only_a_claude_profiles_permissions_in_a_fix_discussion(
         assert!(args.iter().any(|arg| arg == kept), "{kept:?} in {args:?}");
     }
     assert!(!args.iter().any(|arg| arg == "--effort"), "{args:?}");
+    assert_eq!(
+        args.iter().filter(|arg| *arg == "--tools=").count(),
+        2,
+        "an empty tool list keeps meaning no tool: {args:?}"
+    );
     assert!(
         args.windows(2).any(|two| two == ["--setting-sources", ""]),
         "{args:?}"

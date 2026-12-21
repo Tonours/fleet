@@ -969,7 +969,7 @@ pub async fn ticket_result(
         Ok(TicketLink::Missing) => TicketResult::None,
         Err(error) => {
             log(&format!("linear: cannot read {key}: {error}"));
-            TicketResult::Waiting
+            TicketResult::Retry { key }
         }
     }
 }

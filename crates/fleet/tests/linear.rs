@@ -917,7 +917,9 @@ fn a_ticket_result_follows_the_discussion_and_linear() {
         fake.fail("issue-ENG-1760", "curl: (22) HTTP 500");
         assert_eq!(
             ticket_result(Some(&linear), done, report(found), &log).await,
-            TicketResult::Waiting
+            TicketResult::Retry {
+                key: "ENG-1760".into()
+            }
         );
         let logged = logged.borrow().join("\n");
         assert!(

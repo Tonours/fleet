@@ -151,8 +151,11 @@ pub type ActivityFn = Rc<dyn Fn(&str) -> Vec<String>>;
 /// What a `@fleet ticket` discussion gives its Slack thread.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TicketResult {
-    /// The discussion has not resolved, or Linear cannot answer now.
+    /// The discussion has not resolved, or cannot be read now.
     Waiting,
+    /// Linear cannot answer now about the reported `key`: the row keeps the key, so a
+    /// keyless fix in the thread refuses even once the row expires, and stays pending.
+    Retry { key: String },
     /// Nothing to post: the row settles `unavailable`.
     None,
     /// Linear has the reported `key` in a team no fleet project maps: nothing is posted,

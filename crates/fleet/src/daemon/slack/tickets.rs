@@ -116,6 +116,7 @@ impl Slack {
         };
         match (self.actions.ticket_result)(thread.to_string()).await {
             TicketResult::Waiting => {}
+            TicketResult::Retry { key } => self.storage.hold_slack_ticket_key(thread, &key)?,
             TicketResult::None => {
                 self.storage
                     .settle_slack_ticket(thread, "unavailable", &self.now_iso())?;

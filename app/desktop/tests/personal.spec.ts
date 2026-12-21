@@ -743,7 +743,8 @@ for (const count of [0, 1]) {
     await expect(detail).toContainText('Discussions partielles');
     await expect(detail.getByText('CI partielle')).toHaveCSS('font-size', '14px');
     await expect(detail.getByText(/Discussions partielles/)).toHaveCSS('font-size', '14px');
-    await expect(detail).not.toContainText('1/1');
+    // A date such as 21/12 holds 1/1, so the ratio must stand alone.
+    await expect(detail).not.toContainText(/(?<![\d/])1\/1(?![\d/])/);
     await detail.getByRole('button', { name: 'CI', exact: true }).click();
     await expect(detail).toContainText(count ? '1 contrôle reçu' : 'Aucun contrôle reçu');
     await expect(detail).not.toContainText('Bilan réussi');

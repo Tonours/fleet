@@ -5362,7 +5362,7 @@ fn automatic_council_pins_one_run_and_reports_only_confirmed_approvals() {
     assert_eq!(task.matches("run.mjs").count(), 1);
     assert!(!task.contains("--post"));
     assert!(!task.contains("verify-fixes"));
-    assert!(task.contains("CLEAN with an approval link means approved"));
+    assert!(task.contains("CLEAN with an approval link means approved, and without one clean."));
     assert!(task.contains("fleet-review-result: "));
     assert!(task.contains("fleet thread done"));
 }

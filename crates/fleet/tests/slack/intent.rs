@@ -183,6 +183,20 @@ fn a_ticket_is_asked_in_a_thread() {
         "Can you also create a ticket?",
         "crée un ticket afin d’implémenter l’export",
         "I don't know why it fails\ncreate a ticket",
+        "crée le ticket",
+        "write the ticket please",
+        "Ne corrige pas le bug : crée un ticket.",
+        "Create a ticket with enough detail to fix the crash.",
+        "crée un ticket avec assez de détails pour corriger le crash",
+        "Create a ticket. I’ll update you and fix the crash.",
+        "Crée un ticket, je vais corriger le bug moi-même.",
+        "Create a ticket, we will fix it next sprint",
+        "Create a ticket. I’ll send you the logs and fix the crash myself.",
+        "Ne corrige rien : crée un ticket pour chaque test.",
+        "Create a ticket. If I fix the crash today, I'll close it.",
+        "linear-ticket-create to fix the crash.",
+        "Please don't touch the existing ticket: create a new ticket instead.",
+        "Create a ticket (link it to the incident).",
     ] {
         assert_eq!(intent(text, true), Some(Intent::Ticket), "{text}");
         assert_eq!(intent(text, false), None, "{text}");
@@ -238,8 +252,24 @@ fn a_ticket_is_asked_in_a_thread() {
         "Crée un ticket. Je te demande aussi de corriger le bug.",
         "Create a ticket. I’d appreciate it if you could fix the crash too.",
         "You now open a ticket automatically when CI fails?",
-        // Any fix in the message keeps the ticket out, even one the owner does.
-        "Create a ticket. I’ll update you and fix the crash.",
+        "ouvre le ticket",
+        "Create a ticket, we need you to fix the crash",
+        "Create a ticket I need you to fix the crash",
+        "Crée un ticket il faut que tu corriges le bug",
+        "Crée un ticket. Je veux que tu corriges le bug.",
+        "Crée un ticket et corrige-le pour que ça marche",
+        "Create a ticket with details and then try to fix it",
+        "Create a ticket with details and try to fix it",
+        "Crée un ticket, il faut corriger le bug",
+        "What you must not do for this ticket: create a ticket for each failing test.",
+        "Create a ticket. Please use the ticket as a checklist to fix the crash today.",
+        "Create a ticket. After I send the logs please fix the crash.",
+        "Create a ticket. I need you to reproduce and fix the crash.",
+        "Crée un ticket. Je veux que tu le reproduises et le corriges.",
+        "Create a ticket. Open the ticket to fix the crash.",
+        "Write the ticket ID here.",
+        "Create a ticket. We are blocked so please fix the crash.",
+        "Donne-moi le numéro du ticket, écris le ticket numéro ici",
     ] {
         assert_eq!(intent(text, true), None, "{text}");
     }

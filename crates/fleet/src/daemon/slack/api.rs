@@ -103,6 +103,7 @@ impl fmt::Display for SlackError {
 
 impl std::error::Error for SlackError {}
 
+#[derive(Clone)]
 pub struct SlackApi {
     health: Option<crate::health::Recorder>,
     curl: String,

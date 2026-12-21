@@ -1,12 +1,17 @@
 //! The link of a `@fleet ticket` discussion's ticket, posted once in the thread of the
 //! mention. The text holds only Linear's identifier and URL.
 use super::api::SlackError;
+use super::chief::{owner_only, read_thread};
 use super::writer::{Recorded, ambiguous, notice_item};
-use super::{Request, Slack, TicketResult};
-use crate::storage::db::{SlackKind, StorageError};
+use super::{
+    FixCreateOutcome, FixLookup, OwnerOnlyFn, Request, Slack, TakeFix, TicketDraft, TicketResult,
+};
+use crate::daemon::linear::{FIX_LATE, fix_deadline};
+use crate::storage::db::{SlackKind, SlackTicket, StorageError, TicketFix};
 use crate::time::iso_string;
 use regex::Regex;
 use serde_json::json;
+use std::rc::Rc;
 use std::sync::LazyLock;
 
 static KEY: LazyLock<Regex> =
@@ -14,6 +19,14 @@ static KEY: LazyLock<Regex> =
 
 /// A ticket reply not settled after this long is dropped.
 const TICKET_TTL_MS: i64 = 24 * 60 * 60 * 1000;
+
+/// A create Linear may still commit is declared absent only on a miss this long after the
+/// first.
+const FIX_MISS_GAP_MS: i64 = 10 * 60 * 1000;
+
+const FIX_NO_DRAFT: &str = "Not started: the discussion gave no ticket.";
+const FIX_REFUSED: &str = "Not started: Linear refused to create the ticket.";
+const FIX_ABSENT: &str = "Not started: Linear did not create the ticket; send @fleet fix again.";
 
 /// The public reply for `key`: `None` unless Linear's identifier is `key` and its URL is
 /// a plain Linear issue URL of `key`. The link drops the URL's title slug, so nothing but
@@ -87,12 +100,15 @@ impl Slack {
 
     /// Reads a pending ticket discussion's result; a link to post goes to the writer.
     pub(super) async fn stage_ticket(&self, thread: &str) -> Result<(), StorageError> {
-        if !self
+        let Some(row) = self
             .storage
             .slack_ticket(thread)?
-            .is_some_and(|row| row.state == "pending")
-        {
+            .filter(|row| row.state == "pending")
+        else {
             return Ok(());
+        };
+        if let Some(fix) = &row.fix {
+            return self.stage_fix(&row, fix).await;
         }
         match (self.actions.ticket_result)(thread.to_string()).await {
             TicketResult::Waiting => {}
@@ -112,6 +128,225 @@ impl Slack {
             }),
         }
         Ok(())
+    }
+
+    /// One step of a keyless fix's row. Each transition is one guarded write, and what
+    /// follows it runs only when that write changed the row, so a step a restart cut
+    /// never runs twice.
+    async fn stage_fix(&self, row: &SlackTicket, fix: &TicketFix) -> Result<(), StorageError> {
+        if fix.reply.is_some() {
+            return self.post_fix(row, fix);
+        }
+        if fix.take_at.is_some() {
+            let key = fix.key.as_deref().unwrap_or("the ticket");
+            let text = format!(
+                "Not sure Fleet took {key}: a restart cut the fix. Check it in Linear, then send @fleet fix in the thread if needed."
+            );
+            let changed = self
+                .storage
+                .fix_replied(&row.thread, &text, &self.now_iso())?;
+            return self.fix_said(row, changed, &text);
+        }
+        match fix.create.as_deref() {
+            None => self.create_fix(row, fix).await,
+            Some("pending") => self.recover_fix(row, fix).await,
+            Some("created") => self.take_created(row, fix).await,
+            // Found and absent rows store their reply with their state.
+            Some(_) => {
+                self.storage
+                    .settle_slack_ticket(&row.thread, "unavailable", &self.now_iso())?;
+                Ok(())
+            }
+        }
+    }
+
+    /// Sends a fix's reply privately, once: only the sweep whose write stored it.
+    fn fix_said(&self, row: &SlackTicket, changed: bool, text: &str) -> Result<(), StorageError> {
+        if !changed {
+            return Ok(());
+        }
+        self.say(&row.channel, &row.root_ts, text);
+        match self.storage.slack_ticket(&row.thread)? {
+            Some(row) if row.state == "pending" => match &row.fix {
+                Some(fix) => self.post_fix(&row, fix),
+                None => Ok(()),
+            },
+            _ => Ok(()),
+        }
+    }
+
+    /// The public link of a replied fix, from the values stored with it.
+    fn post_fix(&self, row: &SlackTicket, fix: &TicketFix) -> Result<(), StorageError> {
+        match (&fix.key, &fix.url) {
+            (Some(key), Some(url)) => self.enqueue(Request::TicketPost {
+                thread: row.thread.clone(),
+                key: key.clone(),
+                identifier: key.clone(),
+                url: url.clone(),
+            }),
+            _ => {
+                self.storage
+                    .settle_slack_ticket(&row.thread, "unavailable", &self.now_iso())?;
+            }
+        }
+        Ok(())
+    }
+
+    fn fix_late(&self, fix: &TicketFix) -> bool {
+        fix_deadline(&fix.since).is_none_or(|deadline| (self.now)() >= deadline)
+    }
+
+    /// Creates the drafted issue under an id stored before Linear is asked.
+    async fn create_fix(&self, row: &SlackTicket, fix: &TicketFix) -> Result<(), StorageError> {
+        let thread = row.thread.as_str();
+        let refuse = |text: &str| -> Result<(), StorageError> {
+            let changed = self.storage.fix_replied(thread, text, &self.now_iso())?;
+            self.fix_said(row, changed, text)
+        };
+        if self.fix_late(fix) {
+            return refuse(FIX_LATE);
+        }
+        let draft = match (self.actions.fix_ticket.draft)(thread.to_string()).await {
+            TicketDraft::Waiting => return Ok(()),
+            TicketDraft::None => return refuse(FIX_NO_DRAFT),
+            TicketDraft::Draft(draft) => draft,
+        };
+        let team = match (self.actions.fix_ticket.preflight)(draft.clone(), fix.since.clone()).await
+        {
+            Err(text) => return refuse(&text),
+            Ok(None) => return Ok(()),
+            Ok(Some(team)) => team,
+        };
+        let issue = crate::ids::uuid_v4();
+        if !self.storage.begin_fix_create(thread, &issue)? {
+            return Ok(());
+        }
+        match (self.actions.fix_ticket.create)(issue, team, draft).await {
+            FixCreateOutcome::Created(created) => {
+                if !self.storage.fix_created(thread, &created)? {
+                    return Ok(());
+                }
+                match self.storage.slack_ticket(thread)? {
+                    Some(row) if row.state == "pending" => match &row.fix {
+                        Some(fix) => self.take_created(&row, fix).await,
+                        None => Ok(()),
+                    },
+                    _ => Ok(()),
+                }
+            }
+            FixCreateOutcome::Refused => {
+                let changed = self
+                    .storage
+                    .fix_absent(thread, FIX_REFUSED, &self.now_iso())?;
+                self.fix_said(row, changed, FIX_REFUSED)
+            }
+            // The next sweeps look the issue up by its id.
+            FixCreateOutcome::Unknown => Ok(()),
+        }
+    }
+
+    /// Settles a create whose answer was lost, by reading the issue under its stored id.
+    async fn recover_fix(&self, row: &SlackTicket, fix: &TicketFix) -> Result<(), StorageError> {
+        let thread = row.thread.as_str();
+        let Some(issue) = fix.issue.clone() else {
+            self.storage
+                .settle_slack_ticket(thread, "unavailable", &self.now_iso())?;
+            return Ok(());
+        };
+        match (self.actions.fix_ticket.lookup)(issue).await {
+            // Without the create's answer the take has nothing to check the issue against.
+            FixLookup::Found { key, url } => {
+                let text = format!(
+                    "Fleet created {key} but lost Linear's answer: read it, then send @fleet fix in the thread."
+                );
+                let changed = self
+                    .storage
+                    .fix_found(thread, &key, &url, &text, &self.now_iso())?;
+                self.fix_said(row, changed, &text)
+            }
+            FixLookup::Missing => match &fix.missed_at {
+                None => {
+                    self.storage.fix_missed(thread, &self.now_iso())?;
+                    Ok(())
+                }
+                Some(first) if *first <= iso_string((self.now)() - FIX_MISS_GAP_MS) => {
+                    let changed = self
+                        .storage
+                        .fix_absent(thread, FIX_ABSENT, &self.now_iso())?;
+                    self.fix_said(row, changed, FIX_ABSENT)
+                }
+                Some(_) => Ok(()),
+            },
+            FixLookup::Unknown => Ok(()),
+        }
+    }
+
+    /// Takes the issue Fleet created, checked against the create's answer.
+    async fn take_created(&self, row: &SlackTicket, fix: &TicketFix) -> Result<(), StorageError> {
+        let thread = row.thread.as_str();
+        if self.fix_late(fix) {
+            let changed = self
+                .storage
+                .fix_replied(thread, FIX_LATE, &self.now_iso())?;
+            return self.fix_said(row, changed, FIX_LATE);
+        }
+        if !self.storage.begin_fix_take(thread, &self.now_iso())? {
+            return Ok(());
+        }
+        let field = |value: &Option<String>| value.clone().unwrap_or_default();
+        let take = TakeFix {
+            issue_id: field(&fix.issue),
+            team_id: field(&fix.team),
+            title: field(&fix.title),
+            description: field(&fix.description),
+            since: fix.since.clone(),
+            direct: fix.direct,
+        };
+        let owner_only = self.owner_check(row, fix.direct).await;
+        let reply = (self.actions.fix_ticket.take)(take, owner_only).await;
+        let changed = self.storage.fix_replied(thread, &reply, &self.now_iso())?;
+        self.fix_said(row, changed, &reply)
+    }
+
+    /// Re-reads the whole Slack thread right before the grant: a thread someone else
+    /// wrote in turns the fix to take only, stored, as does any read error.
+    async fn owner_check(&self, row: &SlackTicket, direct: bool) -> OwnerOnlyFn {
+        let token = if direct { self.bot_token().await } else { None };
+        let (api, storage, log) = (
+            self.api.clone(),
+            Rc::clone(&self.storage),
+            Rc::clone(&self.log),
+        );
+        let owner = self.config.owner.clone();
+        let (channel, root, thread) =
+            (row.channel.clone(), row.root_ts.clone(), row.thread.clone());
+        Box::new(move || {
+            Box::pin(async move {
+                let only = match &token {
+                    Some(token) => match read_thread(&api, token, &channel, &root, None).await {
+                        Ok(read) => owner_only(&read, &owner, &root),
+                        Err(error) => {
+                            log(&format!(
+                                "slack: thread of fix {thread} not read before its grant: {error}"
+                            ));
+                            false
+                        }
+                    },
+                    None => false,
+                };
+                if !only {
+                    log(&format!(
+                        "slack: fix {thread} takes its ticket without the grant"
+                    ));
+                    if let Err(error) = storage.fix_take_only(&thread) {
+                        log(&format!(
+                            "slack: fix {thread} not turned to take only: {error}"
+                        ));
+                    }
+                }
+                only
+            })
+        })
     }
 
     /// Posts the link once: a row whose first send began and left no send line was sent

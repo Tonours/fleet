@@ -931,6 +931,8 @@ async fn investigate(
 
 const SKILL: &str = "/c/skills/linear-ticket-create/SKILL.md";
 
+const THREAD: &str = "1734567890.123456";
+
 async fn delegate(
     linear: Option<&Linear>,
     mode: &str,
@@ -938,6 +940,40 @@ async fn delegate(
     tickets: &[&str],
     text: &str,
     starts: &RefCell<Vec<Value>>,
+    log: &dyn Fn(&str),
+) -> Result<String, String> {
+    let slacks = RefCell::new(Vec::new());
+    let started = delegate_as(
+        linear, mode, skill, tickets, text, None, starts, &slacks, log,
+    )
+    .await;
+    for slack in slacks.into_inner() {
+        // A ticket discussion records its Slack thread with the thread itself; every
+        // Slack-started discussion keeps its questions in the owner's DM.
+        let expected = if mode == "ticket" {
+            fleet::storage::db::SlackStart::Ticket(fleet::storage::db::SlackTicketStart {
+                channel: "C1".to_string(),
+                root_ts: THREAD.to_string(),
+                fix: None,
+            })
+        } else {
+            fleet::storage::db::SlackStart::Origin
+        };
+        assert_eq!(slack, expected);
+    }
+    started
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn delegate_as(
+    linear: Option<&Linear>,
+    mode: &str,
+    skill: Option<&str>,
+    tickets: &[&str],
+    text: &str,
+    fix: Option<&fleet::storage::db::SlackFixStart>,
+    starts: &RefCell<Vec<Value>>,
+    slacks: &RefCell<Vec<fleet::storage::db::SlackStart>>,
     log: &dyn Fn(&str),
 ) -> Result<String, String> {
     let projects = [
@@ -954,7 +990,9 @@ async fn delegate(
             text,
             task: "Why does login fail?",
             mode,
-            thread: "1734567890.123456",
+            thread: THREAD,
+            channel: "C1",
+            fix,
             skill: &|name| {
                 assert_eq!(name, "linear-ticket-create");
                 skill.map(str::to_string)
@@ -962,11 +1000,15 @@ async fn delegate(
         },
         linear,
         log,
-        &|params| params["harness"] = json!("claude"),
+        // A fix discussion pins Claude itself, whatever the project's harness.
+        &|params| {
+            if fix.is_none() {
+                params["harness"] = json!("claude");
+            }
+        },
         |params, slack| async move {
-            // Every Slack-started discussion keeps its questions in the owner's DM.
-            assert_eq!(slack, fleet::storage::db::SlackStart::Origin);
             starts.borrow_mut().push(params);
+            slacks.borrow_mut().push(slack);
             Ok("started".to_string())
         },
     )
@@ -1122,6 +1164,76 @@ fn a_slack_ticket_request_runs_the_ticket_skill() {
         );
         assert_eq!(started[1]["project"], "web");
         assert_eq!(started[1]["slug"], "ticket-1734567890123456");
+    });
+}
+
+// it: a keyless fix starts a draft-only discussion pinned to Claude, under one slug per fix, recording its ticket row with the thread
+#[test]
+fn a_slack_fix_request_starts_a_draft_only_discussion() {
+    run(async {
+        let fake = fake();
+        let linear = fake.linear(LinearMode::Shadow);
+        let starts = RefCell::new(Vec::<Value>::new());
+        let slacks = RefCell::new(Vec::new());
+        let log = |_: &str| {};
+        let fix = fleet::storage::db::SlackFixStart {
+            since: "1734567999.000100".to_string(),
+            direct: true,
+        };
+        let ask = |linear, mode| {
+            delegate_as(
+                linear,
+                mode,
+                Some(SKILL),
+                &[],
+                "corrige ça",
+                Some(&fix),
+                &starts,
+                &slacks,
+                &log,
+            )
+        };
+
+        assert_eq!(
+            ask(None, "ticket").await,
+            Err("Linear is not set up.".to_string())
+        );
+        assert_eq!(
+            ask(Some(&linear), "investigate").await,
+            Err("invalid fix request.".to_string())
+        );
+        assert!(starts.borrow().is_empty());
+
+        assert_eq!(
+            ask(Some(&linear), "ticket").await,
+            Ok("started".to_string())
+        );
+        let started = starts.borrow().clone();
+        assert_eq!(started[0]["slug"], "ticket-fix-1734567999000100");
+        assert_eq!(started[0]["discussion"], true);
+        assert_eq!(started[0]["harness"], "claude");
+        assert_eq!(
+            started[0]["task"],
+            format!(
+                "Draft the Linear ticket for this, for the owner, who asked from Slack with `@fleet fix`. Fleet creates the ticket from your draft, then fixes it.\n\
+                 1. Run `/linear-ticket-create` in its draft-only mode on the request below. If the Skill tool refuses it, read `{SKILL}` and follow its draft-only mode: the owner asked for it.\n\
+                 2. Create or edit nothing in Linear: Fleet creates the ticket itself, and this thread has no Linear tools.\n\
+                 3. Draft one ticket, one behavior, for one of the teams ENG. Write its title and description in your own words: copy no secret, token or personal data from the thread.\n\
+                 4. Implement nothing, change no code, start no thread. Ask the owner with `fleet question` only when an ambiguity blocks, in at most two short sentences with no secret or personal data from the thread.\n\
+                 5. Your report is at most two short sentences: the draft's team and title. End it, before its `## Remember` section, with one line `fleet-ticket-draft: {{\"team\":\"<KEY>\",\"title\":\"<title>\",\"description\":\"<description>\"}}`: strict JSON on that one line, the team key alone, a title of at most 240 characters, a Markdown description of at most 8000 characters with its newlines written as \\n.\n\n\
+                 Why does login fail?"
+            )
+        );
+        assert_eq!(
+            slacks.borrow().clone(),
+            vec![fleet::storage::db::SlackStart::Ticket(
+                fleet::storage::db::SlackTicketStart {
+                    channel: "C1".to_string(),
+                    root_ts: THREAD.to_string(),
+                    fix: Some(fix.clone()),
+                }
+            )]
+        );
     });
 }
 

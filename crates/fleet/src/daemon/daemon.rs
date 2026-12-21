@@ -1048,13 +1048,18 @@ pub struct InvestigationAsk<'a> {
     pub mode: &'a str,
     /// The Slack thread's root ts, which tells apart tickets with no key.
     pub thread: &'a str,
+    /// The Slack channel of `thread`, where a ticket discussion posts its ticket's link.
+    pub channel: &'a str,
+    /// Set for a keyless `@fleet fix`: the discussion only drafts the ticket, and Fleet
+    /// creates and takes it.
+    pub fix: Option<&'a crate::storage::db::SlackFixStart>,
     /// The path of a Claude skill's `SKILL.md`, when the Claude home has it.
     pub skill: &'a dyn Fn(&str) -> Option<String>,
 }
 
 const TICKET_SKILL: &str = "linear-ticket-create";
 
-fn ticket_task(projects: &[ProjectSpec], skill: &str, request: &str) -> String {
+fn mapped_teams(projects: &[ProjectSpec]) -> Vec<&str> {
     let mut teams: Vec<&str> = Vec::new();
     for team in projects
         .iter()
@@ -1064,6 +1069,11 @@ fn ticket_task(projects: &[ProjectSpec], skill: &str, request: &str) -> String {
             teams.push(team);
         }
     }
+    teams
+}
+
+fn ticket_task(projects: &[ProjectSpec], skill: &str, request: &str) -> String {
+    let teams = mapped_teams(projects);
     let teams = if teams.is_empty() {
         String::new()
     } else {
@@ -1076,6 +1086,20 @@ fn ticket_task(projects: &[ProjectSpec], skill: &str, request: &str) -> String {
          3. Otherwise create one ticket, one behavior, in a Backlog state{teams}. Write its title and description in your own words: copy no secret, token or personal data from the thread.\n\
          4. Implement nothing, change no code, start no thread. Ask the owner with `fleet question` only when an ambiguity blocks, in at most two short sentences with no secret or personal data from the thread.\n\
          5. Your report is at most two short sentences: the ticket key, title and URL, and whether it was found or created. When a ticket was found or created, end it, before its `## Remember` section, with the line `fleet-ticket-result: <KEY>`, the ticket key alone.\n\n{request}"
+    )
+}
+
+/// The task of a keyless fix's discussion: a draft only, since Fleet creates the ticket
+/// itself and checks it against what it sent before taking it.
+fn fix_task(projects: &[ProjectSpec], skill: &str, request: &str) -> String {
+    let teams = mapped_teams(projects).join(", ");
+    format!(
+        "Draft the Linear ticket for this, for the owner, who asked from Slack with `@fleet fix`. Fleet creates the ticket from your draft, then fixes it.\n\
+         1. Run `/{TICKET_SKILL}` in its draft-only mode on the request below. If the Skill tool refuses it, read `{skill}` and follow its draft-only mode: the owner asked for it.\n\
+         2. Create or edit nothing in Linear: Fleet creates the ticket itself, and this thread has no Linear tools.\n\
+         3. Draft one ticket, one behavior, for one of the teams {teams}. Write its title and description in your own words: copy no secret, token or personal data from the thread.\n\
+         4. Implement nothing, change no code, start no thread. Ask the owner with `fleet question` only when an ambiguity blocks, in at most two short sentences with no secret or personal data from the thread.\n\
+         5. Your report is at most two short sentences: the draft's team and title. End it, before its `## Remember` section, with one line `fleet-ticket-draft: {{\"team\":\"<KEY>\",\"title\":\"<title>\",\"description\":\"<description>\"}}`: strict JSON on that one line, the team key alone, a title of at most 240 characters, a Markdown description of at most 8000 characters with its newlines written as \\n.\n\n{request}"
     )
 }
 
@@ -1108,6 +1132,14 @@ where
     Start: FnOnce(Value, crate::storage::db::SlackStart) -> Started,
     Started: Future<Output = Result<String, String>>,
 {
+    if ask.fix.is_some()
+        && (ask.mode != "ticket" || ask.channel.is_empty() || ask.thread.is_empty())
+    {
+        return Err("invalid fix request.".to_string());
+    }
+    if ask.fix.is_some() && linear.is_none() {
+        return Err("Linear is not set up.".to_string());
+    }
     let chosen = super::slack::intent::investigation(
         ask.projects,
         ask.fallbacks,
@@ -1130,19 +1162,25 @@ where
     };
     super::linear::check_investigated(linear, asked, log).await?;
     let (slug, mut task) = match &skill {
+        Some(skill) if ask.fix.is_some() => {
+            // One slug per fix command, so a failed draft never holds the next one's.
+            let since = ask.fix.map(|fix| fix.since.as_str()).unwrap_or_default();
+            (
+                format!(
+                    "{}{}",
+                    super::threads::FIX_DISCUSSION,
+                    slug_digits(since, super::threads::FIX_DISCUSSION)
+                ),
+                fix_task(ask.projects, skill, ask.task),
+            )
+        }
         Some(skill) => {
             // With no ticket key, the thread's ts tells two requests apart.
             let slug = match &chosen.ticket {
                 Some(ticket) => format!("{}-ticket", ticket.to_lowercase()),
-                None => {
-                    let digits: String = ask
-                        .thread
-                        .chars()
-                        .filter(char::is_ascii_digit)
-                        .take(super::slack::intent::SLUG_MAX - "ticket-".len())
-                        .collect();
-                    format!("ticket-{digits}").trim_end_matches('-').to_string()
-                }
+                None => format!("ticket-{}", slug_digits(ask.thread, "ticket-"))
+                    .trim_end_matches('-')
+                    .to_string(),
             };
             (slug, ticket_task(ask.projects, skill, ask.task))
         }
@@ -1166,8 +1204,29 @@ where
         "discussion": true,
     });
     on_claude(&mut started);
-    // Its questions stay in the owner's DM.
-    start(started, crate::storage::db::SlackStart::Origin).await
+    if ask.fix.is_some() {
+        // Only Claude's session denies the Linear tools to a fix discussion.
+        started["harness"] = json!("claude");
+    }
+    // Its questions stay in the owner's DM; a ticket discussion owes its thread a link.
+    let slack = if ask.mode == "ticket" && !ask.channel.is_empty() && !ask.thread.is_empty() {
+        crate::storage::db::SlackStart::Ticket(crate::storage::db::SlackTicketStart {
+            channel: ask.channel.to_string(),
+            root_ts: ask.thread.to_string(),
+            fix: ask.fix.cloned(),
+        })
+    } else {
+        crate::storage::db::SlackStart::Origin
+    };
+    start(started, slack).await
+}
+
+/// The digits of a Slack ts, as many as fit a slug after `prefix`.
+fn slug_digits(ts: &str, prefix: &str) -> String {
+    ts.chars()
+        .filter(char::is_ascii_digit)
+        .take(super::slack::intent::SLUG_MAX - prefix.len())
+        .collect()
 }
 
 pub async fn start_daemon(options: DaemonOptions) -> Result<Daemon, StartupError> {
@@ -2777,7 +2836,6 @@ pub async fn start_daemon(options: DaemonOptions) -> Result<Daemon, StartupError
         let linear = Rc::clone(&linear_slot);
         let log = Rc::clone(&log);
         let threads = Rc::clone(&threads);
-        let storage = Rc::clone(&storage);
         let projects = fleet.projects.clone();
         let skills = skill_dirs(
             HarnessKind::Claude,
@@ -2798,7 +2856,6 @@ pub async fn start_daemon(options: DaemonOptions) -> Result<Daemon, StartupError
             .unwrap_or_default();
         Rc::new(move |params: Value| {
             let (prs, threads, on_claude) = (prs.clone(), Rc::clone(&threads), on_claude.clone());
-            let storage = Rc::clone(&storage);
             let (projects, fallbacks, skills) =
                 (projects.clone(), fallbacks.clone(), skills.clone());
             let (linear, log) = (linear.get(), Rc::clone(&log));
@@ -2822,14 +2879,10 @@ pub async fn start_daemon(options: DaemonOptions) -> Result<Daemon, StartupError
                     }
                 }
                 let fallbacks: Vec<Option<&str>> = fallbacks.iter().map(Option::as_deref).collect();
-                // A ticket discussion owes its Slack thread the ticket's link.
-                let origin = (params["mode"] == "ticket")
-                    .then(|| {
-                        let word = |key: &str| params[key].as_str().unwrap_or_default();
-                        (word("channel").to_string(), word("thread").to_string())
-                    })
-                    .filter(|(channel, root)| !channel.is_empty() && !root.is_empty());
-                let noted = Rc::clone(&log);
+                let fix = match params.get("fix") {
+                    None => None,
+                    Some(fix) => Some(super::linear::fix_start(fix)?),
+                };
                 start_investigation(
                     InvestigationAsk {
                         projects: &projects.snapshot(),
@@ -2840,6 +2893,8 @@ pub async fn start_daemon(options: DaemonOptions) -> Result<Daemon, StartupError
                         task: params["task"].as_str().unwrap_or_default(),
                         mode: params["mode"].as_str().unwrap_or("investigate"),
                         thread: params["thread"].as_str().unwrap_or_default(),
+                        channel: params["channel"].as_str().unwrap_or_default(),
+                        fix: fix.as_ref(),
                         skill: &|name| {
                             let path = skills.as_ref()?.join(name).join("SKILL.md");
                             path.is_file().then(|| path.to_string_lossy().into_owned())
@@ -2849,21 +2904,7 @@ pub async fn start_daemon(options: DaemonOptions) -> Result<Daemon, StartupError
                     &*log,
                     &on_claude,
                     |started, slack| async move {
-                        let (label, thread) =
-                            start_labelled(&threads, &started, Some(slack)).await?;
-                        if let Some((channel, root)) = origin
-                            && let Err(error) = storage.insert_slack_ticket(
-                                &thread,
-                                &channel,
-                                &root,
-                                &iso_string(now_ms()),
-                            )
-                        {
-                            noted(&format!(
-                                "slack: ticket request of thread {thread} not recorded: {error}"
-                            ));
-                        }
-                        Ok(label)
+                        Ok(start_labelled(&threads, &started, Some(slack)).await?.0)
                     },
                 )
                 .await

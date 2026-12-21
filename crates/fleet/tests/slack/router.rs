@@ -407,6 +407,50 @@ fn acting(
         Box::pin(async move { result })
     });
     TICKET_RESULT.with(|result| *result.borrow_mut() = fleet::daemon::slack::TicketResult::Waiting);
+    FIX.with(|fix| *fix.borrow_mut() = FixFake::default());
+    actions.fix_ticket = fleet::daemon::slack::FixActions {
+        draft: Rc::new(|thread| {
+            let draft = fix_call(format!("draft {thread}"), |fix| fix.draft.clone());
+            Box::pin(async move { draft })
+        }),
+        preflight: Rc::new(|draft, since| {
+            let answer = fix_call(format!("preflight {} {since}", draft.team), |fix| {
+                fix.preflight.clone()
+            });
+            Box::pin(async move { answer })
+        }),
+        create: Rc::new(|id, team, draft| {
+            let answer = fix_call(format!("create {id} {team} {}", draft.title), |fix| {
+                fix.create.clone()
+            });
+            Box::pin(async move { answer })
+        }),
+        lookup: Rc::new(|id| {
+            let answer = fix_call(format!("lookup {id}"), |fix| fix.lookup.clone());
+            Box::pin(async move { answer })
+        }),
+        take: Rc::new(|take, owner_only| {
+            let reply = fix_call(
+                format!(
+                    "take {} {} {} {} {} direct={}",
+                    take.issue_id,
+                    take.team_id,
+                    take.title,
+                    take.description,
+                    take.since,
+                    take.direct
+                ),
+                |fix| fix.take.clone(),
+            );
+            Box::pin(async move {
+                if take.direct {
+                    let granted = owner_only().await;
+                    fix_call(format!("granted {granted}"), |_| ());
+                }
+                reply
+            })
+        }),
+    };
     JOIN_REVIEWS.with(|join| join.set(false));
     REFUSE_REVIEW.with(|refuse| refuse.set(None));
     actions
@@ -427,6 +471,38 @@ thread_local! {
     static REVIEW_HEAD: RefCell<String> = const { RefCell::new(String::new()) };
     static REVIEW_OWN: Cell<bool> = const { Cell::new(false) };
     static TICKET_RESULT: RefCell<fleet::daemon::slack::TicketResult> = const { RefCell::new(fleet::daemon::slack::TicketResult::Waiting) };
+    static FIX: RefCell<FixFake> = RefCell::new(FixFake::default());
+}
+
+/// What the faked Linear side of a keyless fix answers, and the calls it got.
+struct FixFake {
+    draft: fleet::daemon::slack::TicketDraft,
+    preflight: Result<Option<String>, String>,
+    create: fleet::daemon::slack::FixCreateOutcome,
+    lookup: fleet::daemon::slack::FixLookup,
+    take: String,
+    calls: Vec<String>,
+}
+
+impl Default for FixFake {
+    fn default() -> Self {
+        FixFake {
+            draft: fleet::daemon::slack::TicketDraft::Waiting,
+            preflight: Ok(None),
+            create: fleet::daemon::slack::FixCreateOutcome::Unknown,
+            lookup: fleet::daemon::slack::FixLookup::Unknown,
+            take: "no take".to_string(),
+            calls: Vec::new(),
+        }
+    }
+}
+
+fn fix_call<T>(call: String, answer: impl FnOnce(&FixFake) -> T) -> T {
+    FIX.with(|fix| {
+        let mut fix = fix.borrow_mut();
+        fix.calls.push(call);
+        answer(&fix)
+    })
 }
 
 /// The head every faked review starts on until a test pushes another one.
@@ -10114,6 +10190,511 @@ fn a_slow_review_approval_does_not_hold_the_slack_writer() {
         gate.notify_one();
         rig.settled().await;
         assert!(review_results(&rig).is_empty());
+        rig.slack.stop().await;
+    });
+}
+
+/// The ts of the owner's keyless fix: the rig's clock starts on it.
+const FIX_SINCE: &str = "1792000000.000000";
+const FIX_URL: &str = "https://linear.app/acme/issue/ENG-9/export-fails";
+const FIX_LINK: &str = "Ticket Linear : <https://linear.app/acme/issue/ENG-9|ENG-9>";
+const FIX_TAKEN: &str = "Fixing ENG-9: Fleet starts it after triage.";
+/// Two hours after the fix: its deadline.
+const FIX_LATE_AT: i64 = T0 + 2 * 60 * 60 * 1000;
+
+/// A rig whose keyless fix discussion `th-3`, asked under the root 5.0 of C9, was
+/// admitted with its row, as the start writes it.
+fn fix_rig(direct: bool) -> Rig {
+    let rig = rig();
+    rig.storage
+        .record_thread_with_slack(
+            &fleet::storage::db::NewThread {
+                id: "th-3".into(),
+                project: "p1".into(),
+                slug: "ticket-fix-1792000000000000".into(),
+                repo: None,
+                dir: "/tmp/th-3".into(),
+                task: "Draft".into(),
+                created_by: "owner".into(),
+                kind: Some(fleet::storage::db::ThreadKind::Discussion),
+                parent: None,
+                model: None,
+                effort: None,
+                harness: None,
+                profile: None,
+                done_when: None,
+            },
+            Some(&fleet::storage::db::SlackStart::Ticket(
+                fleet::storage::db::SlackTicketStart {
+                    channel: "C9".into(),
+                    root_ts: "5.0".into(),
+                    fix: Some(fleet::storage::db::SlackFixStart {
+                        since: FIX_SINCE.into(),
+                        direct,
+                    }),
+                },
+            )),
+        )
+        .unwrap();
+    rig
+}
+
+fn fix_row(rig: &Rig) -> fleet::storage::db::SlackTicket {
+    rig.storage.slack_ticket("th-3").unwrap().unwrap()
+}
+
+fn fix_calls() -> Vec<String> {
+    FIX.with(|fix| std::mem::take(&mut fix.borrow_mut().calls))
+}
+
+fn fix_set(set: impl FnOnce(&mut FixFake)) {
+    FIX.with(|fix| set(&mut fix.borrow_mut()));
+}
+
+fn fix_draft() -> fleet::daemon::slack::TicketDraft {
+    fleet::daemon::slack::TicketDraft::Draft(fleet::daemon::slack::FixDraft {
+        team: "ENG".into(),
+        title: "Export fails".into(),
+        description: "The export fails.".into(),
+    })
+}
+
+fn fix_created() -> fleet::storage::db::FixCreated {
+    fleet::storage::db::FixCreated {
+        key: "ENG-9".into(),
+        url: FIX_URL.into(),
+        team: "team-eng".into(),
+        title: "Export fails".into(),
+        description: "The export fails.\n".into(),
+    }
+}
+
+/// The fix's private replies, in the DM under its thread.
+fn fix_replies(rig: &Rig) -> Vec<String> {
+    rig.private_in("C9")
+        .into_iter()
+        .filter(|(thread, _)| thread == "5.0")
+        .map(|(_, text)| text)
+        .collect()
+}
+
+fn fix_links(rig: &Rig) -> Vec<String> {
+    ticket_posts(rig)
+        .iter()
+        .map(|post| post["text"].as_str().unwrap_or_default().to_string())
+        .collect()
+}
+
+fn owner_thread() -> String {
+    page(
+        json!([
+            {"user": "U0OWNER", "ts": "5.0", "text": "the export fails"},
+            {"user": "U0OWNER", "ts": FIX_SINCE, "text": "<@U0FLEET> fix"},
+        ]),
+        "",
+    )
+}
+
+/// Seeds the row as a create Linear answered, with the values it returned.
+fn seed_created(rig: &Rig) -> String {
+    let issue = "8b0c9d4e-1f2a-4b3c-8d4e-5f6a7b8c9d0e";
+    assert!(rig.storage.begin_fix_create("th-3", issue).unwrap());
+    assert!(rig.storage.fix_created("th-3", &fix_created()).unwrap());
+    issue.to_string()
+}
+
+// it: a keyless fix waits for its draft, then creates the ticket under the id it stored, takes it with the grant when only the owner wrote, replies privately once and posts the link once
+#[test]
+fn a_keyless_fix_creates_then_takes_its_drafted_ticket() {
+    run(async {
+        let rig = fix_rig(true);
+        sweep_review(&rig).await;
+        let calls = fix_calls();
+        assert!(
+            !calls.is_empty() && calls.iter().all(|call| call == "draft th-3"),
+            "{calls:?}"
+        );
+        assert_eq!(fix_row(&rig).fix.unwrap().create, None);
+        assert!(fix_replies(&rig).is_empty());
+
+        fix_set(|fix| {
+            fix.draft = fix_draft();
+            fix.preflight = Ok(Some("team-eng".into()));
+            fix.create = fleet::daemon::slack::FixCreateOutcome::Created(fix_created());
+            fix.take = FIX_TAKEN.into();
+        });
+        fs::write(rig.fake.path("replies.1"), owner_thread()).unwrap();
+        sweep_review(&rig).await;
+        let row = fix_row(&rig);
+        let fix = row.fix.clone().unwrap();
+        let issue = fix.issue.clone().unwrap();
+        assert!(
+            regex::Regex::new(
+                "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+            )
+            .unwrap()
+            .is_match(&issue),
+            "{issue}"
+        );
+        assert_eq!(
+            fix_calls(),
+            [
+                "draft th-3".to_string(),
+                format!("preflight ENG {FIX_SINCE}"),
+                format!("create {issue} team-eng Export fails"),
+                format!(
+                    "take {issue} team-eng Export fails The export fails.\n {FIX_SINCE} direct=true"
+                ),
+                "granted true".to_string(),
+            ],
+            "the take checks the issue against the create's answer, not the draft"
+        );
+        assert_eq!(fix.reply.as_deref(), Some(FIX_TAKEN));
+        assert!(fix.direct);
+        assert_eq!(fix_replies(&rig), [FIX_TAKEN]);
+        assert_eq!(fix_links(&rig), [FIX_LINK]);
+        assert_eq!(row.state, "done");
+
+        sweep_review(&rig).await;
+        assert!(fix_calls().is_empty());
+        assert_eq!(fix_replies(&rig).len(), 1);
+        assert_eq!(fix_links(&rig).len(), 1);
+        rig.slack.stop().await;
+    });
+}
+
+// it: a thread someone else wrote in by the grant turns the fix to take only, stored, as an unreadable thread does
+#[test]
+fn a_thread_written_by_someone_else_takes_without_the_grant() {
+    for thread in [
+        Some(json!([
+            {"user": "U0OWNER", "ts": "5.0", "text": "the export fails"},
+            {"user": "U0A", "ts": "5.5", "text": "also on mobile"},
+        ])),
+        Some(json!([
+            {"user": "U0OWNER", "ts": "5.0", "text": "the export fails"},
+            {"user": "U0OWNER", "ts": "5.5", "subtype": "thread_broadcast", "text": "fyi"},
+        ])),
+        Some(json!([{"user": "U0OWNER", "ts": "5.5", "text": "no root"}])),
+        None,
+    ] {
+        run(async {
+            let rig = fix_rig(true);
+            fix_set(|fix| {
+                fix.draft = fix_draft();
+                fix.preflight = Ok(Some("team-eng".into()));
+                fix.create = fleet::daemon::slack::FixCreateOutcome::Created(fix_created());
+                fix.take = "Took ENG-9: Fleet asks you before fixing it.".into();
+            });
+            if let Some(thread) = &thread {
+                fs::write(rig.fake.path("replies.1"), page(thread.clone(), "")).unwrap();
+            }
+            sweep_review(&rig).await;
+            let calls = fix_calls();
+            assert_eq!(
+                calls.last().map(String::as_str),
+                Some("granted false"),
+                "{thread:?}"
+            );
+            assert!(!fix_row(&rig).fix.unwrap().direct, "{thread:?}");
+            assert_eq!(fix_links(&rig), [FIX_LINK]);
+            rig.slack.stop().await;
+        });
+    }
+}
+
+// it: a thread whose read leaves pages, or says it has more with no cursor, is not owner-only
+#[test]
+fn an_incomplete_thread_read_takes_without_the_grant() {
+    for (pages, more) in [(50, false), (1, true)] {
+        run(async {
+            let rig = fix_rig(true);
+            fix_set(|fix| {
+                fix.draft = fix_draft();
+                fix.preflight = Ok(Some("team-eng".into()));
+                fix.create = fleet::daemon::slack::FixCreateOutcome::Created(fix_created());
+                fix.take = "Took ENG-9: Fleet asks you before fixing it.".into();
+            });
+            for n in 1..=pages {
+                let mut body = json!({
+                    "ok": true,
+                    "messages": [{"user": "U0OWNER", "ts": if n == 1 { "5.0".to_string() } else { format!("5.{n}") }, "text": "me"}],
+                    "response_metadata": {"next_cursor": if more { String::new() } else { format!("c{n}") }},
+                });
+                if more {
+                    body["has_more"] = json!(true);
+                }
+                fs::write(
+                    rig.fake.path(&format!("replies.{n}")),
+                    format!("{body}\n200 "),
+                )
+                .unwrap();
+            }
+            sweep_review(&rig).await;
+            assert_eq!(
+                fix_calls().last().map(String::as_str),
+                Some("granted false"),
+                "pages {pages}, has_more {more}"
+            );
+            assert!(!fix_row(&rig).fix.unwrap().direct);
+            rig.slack.stop().await;
+        });
+    }
+}
+
+// it: a take-only fix never reads the thread nor asks for the grant
+#[test]
+fn a_take_only_fix_never_asks_for_the_grant() {
+    run(async {
+        let rig = fix_rig(false);
+        seed_created(&rig);
+        fix_set(|fix| fix.take = "Took ENG-9: Fleet asks you before fixing it.".into());
+        sweep_review(&rig).await;
+        let calls = fix_calls();
+        assert_eq!(calls.len(), 1, "{calls:?}");
+        assert!(calls[0].ends_with("direct=false"), "{calls:?}");
+        assert!(rig.sent("conversations.replies").is_empty());
+        assert_eq!(
+            fix_replies(&rig),
+            ["Took ENG-9: Fleet asks you before fixing it."]
+        );
+        assert_eq!(fix_links(&rig), [FIX_LINK]);
+        rig.slack.stop().await;
+    });
+}
+
+// it: a create whose answer was lost is settled by reading its stored id: absent only on a miss ten minutes after the first
+#[test]
+fn a_lost_create_is_absent_only_on_a_second_miss() {
+    run(async {
+        let rig = fix_rig(true);
+        fix_set(|fix| {
+            fix.draft = fix_draft();
+            fix.preflight = Ok(Some("team-eng".into()));
+        });
+        sweep_review(&rig).await;
+        let issue = fix_row(&rig).fix.unwrap().issue.unwrap();
+        assert_eq!(
+            fix_row(&rig).fix.unwrap().create.as_deref(),
+            Some("pending")
+        );
+        fix_calls();
+
+        sweep_review(&rig).await;
+        assert_eq!(
+            fix_calls(),
+            [format!("lookup {issue}")],
+            "a lost answer stays open"
+        );
+        fix_set(|fix| fix.lookup = fleet::daemon::slack::FixLookup::Missing);
+        sweep_review(&rig).await;
+        assert!(fix_row(&rig).fix.unwrap().missed_at.is_some());
+        ROUTER_NOW.with(|clock| clock.set(T0 + 9 * 60_000));
+        sweep_review(&rig).await;
+        assert_eq!(fix_row(&rig).fix.unwrap().reply, None);
+        assert!(fix_replies(&rig).is_empty());
+        ROUTER_NOW.with(|clock| clock.set(T0 + 10 * 60_000));
+        sweep_review(&rig).await;
+        let calls = fix_calls();
+        assert_eq!(calls.len(), 3);
+        assert!(calls.iter().all(|call| *call == format!("lookup {issue}")));
+        assert_eq!(
+            fix_replies(&rig),
+            ["Not started: Linear did not create the ticket; send @fleet fix again."]
+        );
+        assert!(fix_links(&rig).is_empty());
+        assert_eq!(fix_row(&rig).state, "unavailable");
+        rig.slack.stop().await;
+    });
+}
+
+// it: a create found only by its stored id posts the link and takes nothing, since nothing checks the issue
+#[test]
+fn a_create_found_after_a_lost_answer_posts_the_link_without_a_take() {
+    run(async {
+        let rig = fix_rig(true);
+        let issue = "8b0c9d4e-1f2a-4b3c-8d4e-5f6a7b8c9d0e";
+        assert!(rig.storage.begin_fix_create("th-3", issue).unwrap());
+        // A day later: an open create never expires.
+        ROUTER_NOW.with(|clock| clock.set(T0 + 25 * 60 * 60 * 1000));
+        sweep_review(&rig).await;
+        let calls = fix_calls();
+        assert!(
+            !calls.is_empty() && calls.iter().all(|call| *call == format!("lookup {issue}")),
+            "{calls:?}"
+        );
+        assert_eq!(fix_row(&rig).state, "pending");
+        fix_set(|fix| {
+            fix.lookup = fleet::daemon::slack::FixLookup::Found {
+                key: "ENG-9".into(),
+                url: FIX_URL.into(),
+            }
+        });
+        sweep_review(&rig).await;
+        assert_eq!(fix_calls(), [format!("lookup {issue}")]);
+        assert_eq!(
+            fix_replies(&rig),
+            [
+                "Fleet created ENG-9 but lost Linear's answer: read it, then send @fleet fix in the thread."
+            ]
+        );
+        assert_eq!(fix_links(&rig), [FIX_LINK]);
+        assert_eq!(fix_row(&rig).state, "done");
+        rig.slack.stop().await;
+    });
+}
+
+// it: a create Linear refused settles the row with a private reply, and creates or takes nothing more
+#[test]
+fn a_refused_create_settles_the_fix() {
+    run(async {
+        let rig = fix_rig(true);
+        fix_set(|fix| {
+            fix.draft = fix_draft();
+            fix.preflight = Ok(Some("team-eng".into()));
+            fix.create = fleet::daemon::slack::FixCreateOutcome::Refused;
+        });
+        sweep_review(&rig).await;
+        assert_eq!(fix_calls().len(), 3);
+        assert_eq!(
+            fix_replies(&rig),
+            ["Not started: Linear refused to create the ticket."]
+        );
+        assert_eq!(fix_row(&rig).state, "unavailable");
+        assert!(
+            rig.storage
+                .pending_slack_ticket_at("C9", "5.0")
+                .unwrap()
+                .is_none(),
+            "the thread admits a new ticket"
+        );
+        sweep_review(&rig).await;
+        assert!(fix_calls().is_empty());
+        rig.slack.stop().await;
+    });
+}
+
+// it: no draft, a refused preflight or a preflight that could not read Linear create nothing
+#[test]
+fn a_fix_with_no_usable_draft_creates_nothing() {
+    for (draft, preflight, reply) in [
+        (
+            fleet::daemon::slack::TicketDraft::None,
+            Ok(None),
+            Some("Not started: the discussion gave no ticket."),
+        ),
+        (
+            fix_draft(),
+            Err("Not started: team ENG has no Todo state.".to_string()),
+            Some("Not started: team ENG has no Todo state."),
+        ),
+        (fix_draft(), Ok(None), None),
+    ] {
+        run(async {
+            let rig = fix_rig(true);
+            fix_set(|fix| {
+                fix.draft = draft.clone();
+                fix.preflight = preflight.clone();
+            });
+            sweep_review(&rig).await;
+            assert!(
+                !fix_calls().iter().any(|call| call.starts_with("create")),
+                "{reply:?}"
+            );
+            let row = fix_row(&rig);
+            assert_eq!(row.fix.as_ref().unwrap().create, None);
+            match reply {
+                Some(reply) => {
+                    assert_eq!(fix_replies(&rig), [reply]);
+                    assert_eq!(row.state, "unavailable");
+                }
+                None => {
+                    assert!(fix_replies(&rig).is_empty());
+                    assert_eq!(row.state, "pending");
+                }
+            }
+            rig.slack.stop().await;
+        });
+    }
+}
+
+// it: past the two-hour deadline a fix creates and takes nothing, yet a created ticket still gets its link
+#[test]
+fn a_fix_past_its_deadline_writes_nothing() {
+    run(async {
+        let rig = fix_rig(true);
+        fix_set(|fix| {
+            fix.draft = fix_draft();
+            fix.preflight = Ok(Some("team-eng".into()));
+        });
+        ROUTER_NOW.with(|clock| clock.set(FIX_LATE_AT));
+        sweep_review(&rig).await;
+        assert!(fix_calls().is_empty());
+        assert_eq!(
+            fix_replies(&rig),
+            [
+                "Not started: the ticket came over 2 hours after your message; send @fleet fix in the thread."
+            ]
+        );
+        assert!(fix_links(&rig).is_empty());
+        rig.slack.stop().await;
+    });
+    run(async {
+        let rig = fix_rig(true);
+        seed_created(&rig);
+        ROUTER_NOW.with(|clock| clock.set(FIX_LATE_AT));
+        sweep_review(&rig).await;
+        assert!(fix_calls().is_empty());
+        assert_eq!(fix_row(&rig).fix.unwrap().take_at, None);
+        assert_eq!(
+            fix_replies(&rig),
+            [
+                "Not started: the ticket came over 2 hours after your message; send @fleet fix in the thread."
+            ]
+        );
+        assert_eq!(fix_links(&rig), [FIX_LINK]);
+        rig.slack.stop().await;
+    });
+}
+
+// it: a take a restart cut is not run again: the owner is told to check Linear, and the link is posted
+#[test]
+fn a_take_cut_by_a_restart_is_not_run_again() {
+    run(async {
+        let rig = fix_rig(true);
+        seed_created(&rig);
+        assert!(rig.storage.begin_fix_take("th-3", &iso_string(T0)).unwrap());
+        sweep_review(&rig).await;
+        assert!(fix_calls().is_empty());
+        assert_eq!(
+            fix_replies(&rig),
+            [
+                "Not sure Fleet took ENG-9: a restart cut the fix. Check it in Linear, then send @fleet fix in the thread if needed."
+            ]
+        );
+        assert_eq!(fix_links(&rig), [FIX_LINK]);
+        rig.slack.stop().await;
+    });
+}
+
+// it: a reply stored before a crash cut its link is not sent again, and the link is posted once
+#[test]
+fn a_replied_fix_posts_its_link_after_a_restart() {
+    run(async {
+        let rig = fix_rig(true);
+        seed_created(&rig);
+        assert!(rig.storage.begin_fix_take("th-3", &iso_string(T0)).unwrap());
+        assert!(
+            rig.storage
+                .fix_replied("th-3", FIX_TAKEN, &iso_string(T0))
+                .unwrap()
+        );
+        sweep_review(&rig).await;
+        assert!(fix_calls().is_empty());
+        assert!(fix_replies(&rig).is_empty());
+        assert_eq!(fix_links(&rig), [FIX_LINK]);
+        sweep_review(&rig).await;
+        assert_eq!(fix_links(&rig).len(), 1);
         rig.slack.stop().await;
     });
 }

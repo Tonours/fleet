@@ -267,13 +267,14 @@ impl Storage {
         })
     }
 
-    /// Turns a fix to take only: the take no longer grants the intake's go.
+    /// Turns a fix to take only: the take no longer grants the intake's go. A take that
+    /// already began re-reads the thread before its grant, and a retried one reads this.
     pub fn fix_take_only(&self, thread: &str) -> Result<bool, StorageError> {
         self.fix_step(
             "fix take only",
             thread,
             "fix_direct = 0",
-            "fix_take_at IS NULL",
+            "fix_direct = 1",
             &[],
         )
     }

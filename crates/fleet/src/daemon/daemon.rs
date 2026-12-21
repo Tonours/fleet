@@ -2883,6 +2883,80 @@ pub async fn start_daemon(options: DaemonOptions) -> Result<Daemon, StartupError
             })
         })
     };
+    let slack_fix_ticket = {
+        let none = "Not started: Linear is not set up.";
+        let linear = Rc::clone(&linear_slot);
+        let (preflight_linear, create_linear, lookup_linear) =
+            (Rc::clone(&linear), Rc::clone(&linear), Rc::clone(&linear));
+        super::slack::FixActions {
+            draft: {
+                let (threads, storage) = (Rc::clone(&threads), Rc::clone(&storage));
+                let (linear, log) = (Rc::clone(&linear_slot), Rc::clone(&log));
+                Rc::new(move |thread: String| {
+                    let (threads, linear, log) =
+                        (Rc::clone(&threads), linear.get(), Rc::clone(&log));
+                    let record = storage.thread(&thread);
+                    Box::pin(async move {
+                        let record = match record {
+                            Ok(record) => record,
+                            Err(error) => {
+                                log(&format!("slack: cannot read thread {thread}: {error}"));
+                                return super::slack::TicketDraft::Waiting;
+                            }
+                        };
+                        super::linear::ticket_draft(
+                            linear.as_deref(),
+                            record.as_ref().map(|record| record.state),
+                            || record.as_ref().map_or(Ok(None), |r| threads.report_text(r)),
+                            &*log,
+                        )
+                    })
+                })
+            },
+            preflight: Rc::new(move |draft: super::slack::FixDraft, since: String| {
+                let linear = preflight_linear.get();
+                Box::pin(async move {
+                    match linear {
+                        Some(linear) => linear.fix_preflight(&draft.team, &since).await,
+                        None => Err(none.to_string()),
+                    }
+                })
+            }),
+            create: Rc::new(
+                move |id: String, team: String, draft: super::slack::FixDraft| {
+                    let linear = create_linear.get();
+                    Box::pin(async move {
+                        match linear {
+                            Some(linear) => {
+                                linear
+                                    .fix_create_issue(&id, &team, &draft.title, &draft.description)
+                                    .await
+                            }
+                            None => super::slack::FixCreateOutcome::Unknown,
+                        }
+                    })
+                },
+            ),
+            lookup: Rc::new(move |id: String| {
+                let linear = lookup_linear.get();
+                Box::pin(async move {
+                    match linear {
+                        Some(linear) => linear.fix_lookup(&id).await,
+                        None => super::slack::FixLookup::Unknown,
+                    }
+                })
+            }),
+            take: Rc::new(move |take: super::slack::TakeFix, owner_only| {
+                let linear = linear.get();
+                Box::pin(async move {
+                    match linear {
+                        Some(linear) => linear.fix_take(&take, owner_only).await,
+                        None => none.to_string(),
+                    }
+                })
+            }),
+        }
+    };
     let slack_control = |run: &Rc<dyn Fn() -> CallResult<Value>>, said: &'static str| {
         let run = Rc::clone(run);
         let on_fatal = Rc::clone(&on_fatal);
@@ -2983,6 +3057,7 @@ pub async fn start_daemon(options: DaemonOptions) -> Result<Daemon, StartupError
                 },
                 investigate: slack_investigate,
                 fix: slack_fix,
+                fix_ticket: slack_fix_ticket,
                 pause: slack_control(&pause_fn, "fleet is paused."),
                 resume: slack_control(&resume_fn, "fleet resumed."),
                 resolve: {

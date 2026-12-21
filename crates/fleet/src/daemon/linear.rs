@@ -5,7 +5,7 @@ use super::call_guard::named_loop;
 use super::daemon::OneShotRequest;
 use super::event_router::{EmptyDir, inspection_profile};
 use super::reviews::Ended;
-use super::slack::TicketResult;
+use super::slack::{FixDraft, TicketDraft, TicketResult};
 use super::socket::CallError;
 use super::tasks::{Done, spawn_eager};
 use super::threads::{github_origin_recorded, ticket_of, valid_branch};
@@ -25,6 +25,7 @@ use crate::storage::db::{
 };
 use crate::time::{iso_string, now_ms};
 use crate::tools::registry::LocalFuture;
+pub use fix::{FIX_LATE, fix_deadline, fix_start, take_fix};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -959,6 +960,92 @@ pub async fn ticket_result(
             TicketResult::Waiting
         }
     }
+}
+
+const DRAFT_PREFIX: &str = "fleet-ticket-draft: ";
+const DRAFT_TITLE_MAX: usize = 240;
+const DRAFT_DESCRIPTION_MAX: usize = 8000;
+
+static TEAM_KEY: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^[A-Z][A-Z0-9]{0,9}$").expect("valid pattern"));
+
+/// The draft of a fix discussion's report: the line `fleet-ticket-draft: <JSON>` when it is
+/// the last non-empty line of the whole report, or of its body when the report's final
+/// `## Remember` heading has no `#` line after it. The JSON holds exactly `team`, `title`
+/// (one line) and `description`, all strings within their limits.
+pub fn fix_draft(report: &str) -> Option<FixDraft> {
+    let last = |lines: &[&str]| -> Option<FixDraft> {
+        let line = lines.iter().rev().find(|line| !js_trim(line).is_empty())?;
+        let json = line
+            .trim_end_matches(['\r', ' ', '\t'])
+            .strip_prefix(DRAFT_PREFIX)?;
+        let Value::Object(map) = serde_json::from_str::<Value>(json).ok()? else {
+            return None;
+        };
+        let text = |key: &str| map.get(key).and_then(Value::as_str).map(str::to_string);
+        let (Some(team), Some(title), Some(description)) =
+            (text("team"), text("title"), text("description"))
+        else {
+            return None;
+        };
+        let title_ok = !js_trim(&title).is_empty()
+            && title.chars().count() <= DRAFT_TITLE_MAX
+            && !title.contains(['\n', '\r']);
+        let description_ok = !js_trim(&description).is_empty()
+            && description.chars().count() <= DRAFT_DESCRIPTION_MAX;
+        (map.len() == 3 && TEAM_KEY.is_match(&team) && title_ok && description_ok).then_some(
+            FixDraft {
+                team,
+                title,
+                description,
+            },
+        )
+    };
+    let lines: Vec<&str> = report.lines().collect();
+    let body = lines
+        .iter()
+        .rposition(|line| js_trim(line) == "## Remember")
+        .filter(|start| !lines[start + 1..].iter().any(|line| line.starts_with('#')))
+        .map(|start| &lines[..start]);
+    last(&lines).or_else(|| body.and_then(last))
+}
+
+/// What a keyless fix discussion gives so far: its draft once it resolved, when the draft's
+/// team maps a live Fleet project.
+pub fn ticket_draft(
+    linear: Option<&Linear>,
+    state: Option<ThreadState>,
+    report: impl FnOnce() -> Result<Option<String>, String>,
+    log: &dyn Fn(&str),
+) -> TicketDraft {
+    match state {
+        None | Some(ThreadState::Failed) => return TicketDraft::None,
+        Some(ThreadState::Resolved) => {}
+        Some(_) => return TicketDraft::Waiting,
+    }
+    let draft = match report() {
+        Ok(Some(text)) => fix_draft(&text),
+        Ok(None) => None,
+        Err(error) => {
+            log(&format!("slack: cannot read a fix report: {error}"));
+            None
+        }
+    };
+    let Some(draft) = draft else {
+        return TicketDraft::None;
+    };
+    let Some(linear) = linear else {
+        log("slack: fix draft not created, no working [linear] intake");
+        return TicketDraft::None;
+    };
+    if !linear.team_takes(&draft.team) {
+        log(&format!(
+            "slack: fix draft in team {}, which no live Fleet project takes",
+            draft.team
+        ));
+        return TicketDraft::None;
+    }
+    TicketDraft::Draft(draft)
 }
 
 #[derive(Default)]

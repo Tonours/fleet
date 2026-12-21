@@ -144,6 +144,19 @@ pub(crate) fn slack_actions(
         }),
         investigate: std::rc::Rc::new(|_| Box::pin(async { Err("no investigate".to_string()) })),
         fix: std::rc::Rc::new(|_| Box::pin(async { Err("no fix".to_string()) })),
+        fix_ticket: fleet::daemon::slack::FixActions {
+            draft: std::rc::Rc::new(|_| {
+                Box::pin(async { fleet::daemon::slack::TicketDraft::Waiting })
+            }),
+            preflight: std::rc::Rc::new(|_, _| Box::pin(async { Ok(None) })),
+            create: std::rc::Rc::new(|_, _, _| {
+                Box::pin(async { fleet::daemon::slack::FixCreateOutcome::Unknown })
+            }),
+            lookup: std::rc::Rc::new(|_| {
+                Box::pin(async { fleet::daemon::slack::FixLookup::Unknown })
+            }),
+            take: std::rc::Rc::new(|_, _| Box::pin(async { "no take".to_string() })),
+        },
         ticket_result: std::rc::Rc::new(|_| {
             Box::pin(async { fleet::daemon::slack::TicketResult::Waiting })
         }),

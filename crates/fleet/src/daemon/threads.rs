@@ -955,6 +955,15 @@ pub fn thread_profile(project: &HarnessProfile, harness: Option<HarnessKind>) ->
     }
 }
 
+/// The slug prefix of a keyless `@fleet fix` discussion, which drafts a ticket Fleet creates.
+pub const FIX_DISCUSSION: &str = "ticket-fix-";
+
+/// Whether a thread drafts a keyless fix's ticket: it runs only on Claude, which can deny
+/// it every Linear tool, since Fleet alone writes that ticket.
+pub fn fix_discussion(kind: ThreadKind, slug: &str) -> bool {
+    kind == ThreadKind::Discussion && slug.starts_with(FIX_DISCUSSION)
+}
+
 pub fn session_harness(harness: &HarnessProfile, thread: &SessionThread) -> HarnessProfile {
     let mut chosen = thread_profile(harness, thread.harness);
     if let Some(model) = &thread.model {
@@ -979,6 +988,9 @@ pub fn session_harness(harness: &HarnessProfile, thread: &SessionThread) -> Harn
     args.extend(paths.iter().map(|path| format!("Edit(/{path})")));
     args.extend(["--disallowedTools".into(), HERDR_AGENT_START.into()]);
     args.extend(HC_DENIED.map(String::from));
+    if fix_discussion(thread.kind, &thread.slug) {
+        args.extend(super::shows::CHIEF_LINEAR_SERVERS.map(String::from));
+    }
     HarnessProfile {
         kind: chosen.kind,
         model: chosen.model,

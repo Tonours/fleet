@@ -11255,7 +11255,10 @@ fn slack_fix_transitions_write_once_in_order() {
             .begin_fix_take("fix-1", "2026-12-19T10:07:00.000Z")
             .unwrap()
     );
-    assert!(!storage.fix_take_only("fix-1").unwrap(), "the take began");
+    assert!(
+        !storage.fix_take_only("fix-1").unwrap(),
+        "already take only"
+    );
     assert!(
         storage
             .fix_replied("fix-1", "Took ENG-1.", "2026-12-19T10:08:00.000Z")

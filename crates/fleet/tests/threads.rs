@@ -364,6 +364,31 @@ fn profile(kind: HarnessKind, model: Option<&str>, args: Option<&[&str]>) -> Har
     }
 }
 
+/// A keyless fix's discussion drafts the ticket Fleet creates, so it gets no Linear tool;
+/// other discussions keep theirs.
+#[test]
+fn session_harness_denies_linear_to_a_fix_discussion_only() {
+    let claude = profile(HarnessKind::Claude, None, None);
+    let denied = |slug: &str, kind: ThreadKind| {
+        let thread = SessionThread {
+            slug: slug.into(),
+            kind,
+            ..session_thread()
+        };
+        let args = session_harness(&claude, &thread).args.unwrap_or_default();
+        ["mcp__claude_ai_Linear", "mcp__linear"]
+            .iter()
+            .filter(|server| args.contains(&(**server).to_string()))
+            .count()
+    };
+    assert_eq!(
+        denied("ticket-fix-1734567890123456", ThreadKind::Discussion),
+        2
+    );
+    assert_eq!(denied("ticket-1734567890123456", ThreadKind::Discussion), 0);
+    assert_eq!(denied("ticket-fix-login", ThreadKind::Thread), 0);
+}
+
 // it: lets a Claude Code thread write its handoff note, after the owner's args, and leaves the other harnesses as they are
 #[test]
 fn session_harness_lets_claude_write_its_note_and_leaves_the_others() {

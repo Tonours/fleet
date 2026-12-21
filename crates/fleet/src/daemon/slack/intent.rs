@@ -527,6 +527,27 @@ fn fix_asked(raw: &str, marked: &str) -> bool {
         })
 }
 
+/// Words that name nothing to fix: `fix this`, `s'il te plaît`.
+const FIX_BLANK: [&str; 10] = [
+    "ça", "ca", "this", "it", "s", "il", "te", "vous", "plaît", "plait",
+];
+
+/// Whether `text` is a fix verb with nothing that could describe what to fix:
+/// `fix stp`, `tu peux corriger ça ?`.
+pub fn fix_only(text: &str) -> bool {
+    let unmentioned = MENTION.replace_all(text, " ");
+    words(&EMOJI.replace_all(&unmentioned, " "))
+        .iter()
+        .all(|word| {
+            let word = word.as_str();
+            polite(word)
+                || FIX_HEAD.contains(&word)
+                || LEAD.contains(&word)
+                || MODALS.contains(&word)
+                || FIX_BLANK.contains(&word)
+        })
+}
+
 /// The owner's command in `text`. A fix, a ticket or an investigation is asked
 /// only where `delegates` allows one: not in the DM. A fix head wins over a
 /// review word: `fix ENG-12: checkout review screen crashes`.

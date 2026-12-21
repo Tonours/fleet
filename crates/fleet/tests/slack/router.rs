@@ -394,8 +394,15 @@ fn acting(
     REVIEW_OWN.with(|own| own.set(false));
     actions.investigate = Rc::new(|params| {
         STARTS.with(|starts| starts.borrow_mut().push(("investigate", params)));
-        Box::pin(async { Ok("p1/eng-1881-investigate (th-3)".to_string()) })
+        let gate = INVESTIGATE_GATE.with(|gate| gate.borrow().clone());
+        Box::pin(async move {
+            if let Some(gate) = gate {
+                gate.notified().await;
+            }
+            Ok("p1/eng-1881-investigate (th-3)".to_string())
+        })
     });
+    INVESTIGATE_GATE.with(|gate| *gate.borrow_mut() = None);
     actions.fix = Rc::new(|params| {
         let ticket = params["ticket"].as_str().unwrap_or_default().to_string();
         STARTS.with(|starts| starts.borrow_mut().push(("fix", params)));
@@ -460,6 +467,7 @@ thread_local! {
     static ROUTER_NOW: Cell<i64> = const { Cell::new(T0) };
     static ROUTER_MONO: Cell<i64> = const { Cell::new(0) };
     static STARTS: RefCell<Vec<(&'static str, Value)>> = const { RefCell::new(Vec::new()) };
+    static INVESTIGATE_GATE: RefCell<Option<Rc<tokio::sync::Notify>>> = const { RefCell::new(None) };
     static JOIN_REVIEWS: Cell<bool> = const { Cell::new(false) };
     static REFUSE_REVIEW: Cell<Option<i64>> = const { Cell::new(None) };
     static APPROVAL_HANDLER: RefCell<Option<fleet::daemon::slack::ReviewApprovalFn>> = const { RefCell::new(None) };
@@ -8671,9 +8679,15 @@ fn a_fix_mention_picks_one_ticket_from_the_owner_or_fleets_link() {
         let none = json!([{"user": "U0A", "ts": "5.0", "text": "it loops"}]);
         fs::write(rig.fake.path("replies.4"), page(none, "")).unwrap();
         ask_in_thread(&rig, "5.6", "fix").await;
+        assert_eq!(
+            starts()
+                .last()
+                .map(|(kind, params)| (*kind, params["fix"].clone())),
+            Some(("investigate", json!({"since": "5.6", "direct": false})))
+        );
         assert!(rig.private_in("C9").contains(&(
             "5.0".to_string(),
-            "Not started: name the ticket to fix.".to_string()
+            "Writing the ticket in p1/eng-1881-investigate (th-3); Fleet takes it once written and asks you before the fix.".to_string()
         )));
 
         let long: Vec<Value> =
@@ -8805,10 +8819,14 @@ fn a_fix_in_a_followed_thread_is_a_command_and_a_card_reply_an_answer() {
         assert_eq!(target("7.4").0, SlackInboxKind::Answer);
         rig.send(message("U0OWNER", "8.1", "fix ENG-12", json!({})))
             .await;
-        assert_eq!(
-            rig.storage.slack_inbox(DM, "8.1").unwrap().unwrap().kind,
-            SlackInboxKind::Chief
-        );
+        rig.send(message("U0OWNER", "8.2", "corrige l'export stp", json!({})))
+            .await;
+        for ts in ["8.1", "8.2"] {
+            assert_eq!(
+                rig.storage.slack_inbox(DM, ts).unwrap().unwrap().kind,
+                SlackInboxKind::Chief
+            );
+        }
         rig.slack.stop().await;
     });
 }
@@ -10695,6 +10713,300 @@ fn a_replied_fix_posts_its_link_after_a_restart() {
         assert_eq!(fix_links(&rig), [FIX_LINK]);
         sweep_review(&rig).await;
         assert_eq!(fix_links(&rig).len(), 1);
+        rig.slack.stop().await;
+    });
+}
+
+const WRITING_DIRECT: &str =
+    "Writing the ticket in p1/eng-1881-investigate (th-3); Fleet fixes it once written.";
+const WRITING_TAKE: &str = "Writing the ticket in p1/eng-1881-investigate (th-3); Fleet takes it once written and asks you before the fix.";
+const FIX_BUSY: &str =
+    "Not started: a ticket is being written in this thread; send the fix once its link is here.";
+const TICKET_BUSY: &str = "Not started: a ticket is being written in this thread.";
+
+/// The `fix` of the last start, when it was a ticket discussion.
+fn last_fix_start() -> Option<Value> {
+    starts()
+        .last()
+        .filter(|(kind, params)| *kind == "investigate" && params["mode"] == "ticket")
+        .map(|(_, params)| params["fix"].clone())
+}
+
+/// Serves `messages` to the `n`th thread read.
+fn serve_thread(rig: &Rig, n: usize, messages: Value) {
+    fs::write(rig.fake.path(&format!("replies.{n}")), page(messages, "")).unwrap();
+}
+
+/// Follows the owner's mention `text` at `ts` under the thread 5.0 of C9 in the
+/// background, for a start held at the investigate gate.
+fn ask_held(rig: &Rig, ts: &str, text: &str) -> tokio::task::JoinHandle<()> {
+    let accepted = rig.slack.accept(&mention(
+        "U0OWNER",
+        ts,
+        "C9",
+        &format!("<@U0BOT> {text}"),
+        json!({"thread_ts": "5.0"}),
+    ));
+    let slack = Rc::clone(&rig.slack);
+    tokio::task::spawn_local(async move { slack.follow(accepted).await })
+}
+
+// it: a keyless fix starts the draft discussion, direct only for a top-level fix or a thread only the owner wrote
+#[test]
+fn a_keyless_fix_starts_the_discussion_that_writes_its_ticket() {
+    run(async {
+        let rig = rig();
+        rig.send(mention(
+            "U0OWNER",
+            "6.0",
+            "C9",
+            "<@U0BOT> fix the export that fails on large files",
+            json!({}),
+        ))
+        .await;
+        let (kind, params) = starts().last().cloned().unwrap();
+        assert_eq!(kind, "investigate");
+        assert_eq!(params["mode"], "ticket");
+        assert_eq!(params["thread"], "6.0");
+        assert_eq!(params["channel"], "C9");
+        assert_eq!(params["fix"], json!({"since": "6.0", "direct": true}));
+        assert!(
+            params["task"]
+                .as_str()
+                .unwrap()
+                .starts_with("fix the export that fails on large files\n\n")
+        );
+        assert!(
+            rig.private_in("C9")
+                .contains(&("6.0".to_string(), WRITING_DIRECT.to_string()))
+        );
+
+        let fix = json!({"user": "U0OWNER", "ts": "5.9", "text": "<@U0BOT> fix"});
+        let cases = [
+            (
+                "owner only",
+                json!({"user": "U0OWNER", "ts": "5.1", "text": "export fails"}),
+                true,
+            ),
+            (
+                "colleague",
+                json!({"user": "U0A", "ts": "5.1", "text": "export fails"}),
+                false,
+            ),
+            (
+                "fleet reply",
+                json!({"user": "U0BOT", "ts": "5.1", "text": "Started p1/x (th-1)"}),
+                false,
+            ),
+            (
+                "bot",
+                json!({"bot_id": "B0X", "ts": "5.1", "text": "export fails"}),
+                false,
+            ),
+            (
+                "owner bot profile",
+                json!({"user": "U0OWNER", "bot_profile": {}, "ts": "5.1", "text": "x"}),
+                false,
+            ),
+            (
+                "filtered subtype",
+                json!({"user": "U0OWNER", "subtype": "channel_join", "ts": "5.1", "text": "joined"}),
+                false,
+            ),
+        ];
+        for (n, (case, other, direct)) in cases.into_iter().enumerate() {
+            let root = json!({"user": "U0OWNER", "ts": "5.0", "text": "the export fails"});
+            serve_thread(&rig, n + 1, json!([root, other, fix]));
+            let ts = format!("5.9{n}");
+            ask_in_thread(&rig, &ts, "fix").await;
+            assert_eq!(
+                last_fix_start(),
+                Some(json!({"since": ts, "direct": direct})),
+                "{case}"
+            );
+            let reply = if direct { WRITING_DIRECT } else { WRITING_TAKE };
+            assert_eq!(
+                rig.private_in("C9").last(),
+                Some(&("5.0".to_string(), reply.to_string())),
+                "{case}"
+            );
+        }
+        let (_, params) = starts().last().cloned().unwrap();
+        assert!(
+            params["task"]
+                .as_str()
+                .unwrap()
+                .contains("the export fails")
+        );
+
+        let count = starts().len();
+        for (ts, text) in [
+            ("6.1", "fix stp"),
+            ("6.2", "tu peux corriger ça s'il te plaît ?"),
+        ] {
+            rig.send(mention(
+                "U0OWNER",
+                ts,
+                "C9",
+                &format!("<@U0BOT> {text}"),
+                json!({}),
+            ))
+            .await;
+            assert_eq!(
+                rig.private_in("C9").last(),
+                Some(&(
+                    ts.to_string(),
+                    "Not started: name the ticket to fix.".to_string()
+                )),
+                "{text}"
+            );
+        }
+        assert_eq!(starts().len(), count);
+        rig.slack.stop().await;
+    });
+}
+
+// it: a keyless fix in a thread a Fleet thread follows asks for the ticket instead of starting
+#[test]
+fn a_keyless_fix_in_a_followed_thread_asks_for_the_ticket() {
+    run(async {
+        let rig = rig();
+        rig.storage
+            .record_thread(&fleet::storage::db::NewThread {
+                id: "t1".into(),
+                project: "p1".into(),
+                slug: "t1".into(),
+                repo: None,
+                dir: "/tmp/t1".into(),
+                task: "Task".into(),
+                created_by: "owner".into(),
+                kind: None,
+                parent: None,
+                model: None,
+                effort: None,
+                harness: None,
+                profile: None,
+                done_when: None,
+            })
+            .unwrap();
+        rig.storage
+            .set_subscription(&fleet::storage::db::Subscription {
+                thread: "t1".into(),
+                source: "slack".into(),
+                key: "C9:5.0".into(),
+                following: true,
+            })
+            .unwrap();
+        rig.storage
+            .set_thread_state(
+                "t1",
+                fleet::storage::db::ThreadState::Sleeping,
+                &Default::default(),
+            )
+            .unwrap();
+        serve_thread(
+            &rig,
+            1,
+            json!([{"user": "U0OWNER", "ts": "5.0", "text": "export fails"}]),
+        );
+        ask_in_thread(&rig, "5.1", "fix").await;
+        assert_eq!(
+            row_target(&rig, "5.1"),
+            (SlackInboxKind::Command, Some("fix".to_string()))
+        );
+        assert!(starts().is_empty());
+        assert_eq!(
+            rig.private_in("C9").last(),
+            Some(&(
+                "5.0".to_string(),
+                "Not started: name the ticket to fix.".to_string()
+            ))
+        );
+        rig.slack.stop().await;
+    });
+}
+
+// it: one ticket start per thread: a running start or a pending ticket refuses the next fix or ticket, and the hold ends with the start
+#[test]
+fn a_thread_admits_one_ticket_start_at_a_time() {
+    run(async {
+        let rig = rig();
+        // Lets the start-up resume run first: it would cut a held command as a restart does.
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        let gate = Rc::new(tokio::sync::Notify::new());
+        INVESTIGATE_GATE.with(|held| *held.borrow_mut() = Some(gate.clone()));
+        let thread = json!([{"user": "U0OWNER", "ts": "5.0", "text": "the export fails"}]);
+        for n in 1..=12 {
+            serve_thread(&rig, n, thread.clone());
+        }
+        let refused = |rig: &Rig, text: &str| {
+            rig.private_in("C9").last() == Some(&("5.0".to_string(), text.to_string()))
+        };
+        let pairs = [
+            ("fix", "crée un ticket stp", TICKET_BUSY),
+            ("fix", "fix", FIX_BUSY),
+            ("crée un ticket stp", "fix", FIX_BUSY),
+        ];
+        for (n, (first, next, refusal)) in pairs.into_iter().enumerate() {
+            let running = ask_held(&rig, &format!("5.{n}1"), first);
+            wait_for(|| starts().len() == n + 1).await;
+            let ts = format!("5.{n}2");
+            tokio::time::timeout(Duration::from_secs(10), ask_in_thread(&rig, &ts, next))
+                .await
+                .unwrap_or_else(|_| panic!("{first} then {next}: a second start ran"));
+            assert!(refused(&rig, refusal), "{first} then {next}");
+            assert_eq!(starts().len(), n + 1, "{first} then {next}");
+            gate.notify_one();
+            running.await.unwrap();
+        }
+
+        let running = ask_held(&rig, "5.41", "fix");
+        wait_for(|| starts().len() == 4).await;
+        running.abort();
+        let _ = running.await;
+        INVESTIGATE_GATE.with(|held| *held.borrow_mut() = None);
+        ask_in_thread(&rig, "5.42", "fix").await;
+        assert_eq!(starts().len(), 5);
+        assert!(refused(&rig, WRITING_DIRECT));
+
+        rig.storage
+            .insert_slack_ticket("th-9", "C9", "5.0", &iso_string(T0))
+            .unwrap();
+        ask_in_thread(&rig, "5.51", "fix").await;
+        assert!(refused(&rig, FIX_BUSY));
+        ask_in_thread(&rig, "5.52", "crée un ticket stp").await;
+        assert!(refused(&rig, TICKET_BUSY));
+        assert_eq!(starts().len(), 5);
+        rig.slack.stop().await;
+    });
+}
+
+// it: a pending fix ticket holds its thread against a plain ticket and another keyless fix
+#[test]
+fn a_pending_fix_ticket_holds_its_thread() {
+    run(async {
+        let rig = fix_rig(true);
+        serve_thread(
+            &rig,
+            1,
+            json!([{"user": "U0OWNER", "ts": "5.0", "text": "the export fails"}]),
+        );
+        serve_thread(
+            &rig,
+            2,
+            json!([{"user": "U0OWNER", "ts": "5.0", "text": "the export fails"}]),
+        );
+        ask_in_thread(&rig, "5.1", "fix").await;
+        assert_eq!(
+            rig.private_in("C9").last(),
+            Some(&("5.0".to_string(), FIX_BUSY.to_string()))
+        );
+        ask_in_thread(&rig, "5.2", "crée un ticket stp").await;
+        assert_eq!(
+            rig.private_in("C9").last(),
+            Some(&("5.0".to_string(), TICKET_BUSY.to_string()))
+        );
+        assert!(starts().is_empty());
         rig.slack.stop().await;
     });
 }

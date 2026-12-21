@@ -466,6 +466,8 @@ pub struct Slack {
     orphaned: RefCell<HashSet<String>>,
     queue: RefCell<VecDeque<Request>>,
     pending: RefCell<HashSet<String>>,
+    /// The `(channel, root)` of the ticket starts running now.
+    ticket_starts: RefCell<HashSet<(String, String)>>,
     in_flight: Cell<bool>,
     reactions_off: Cell<bool>,
     watch_dirty: Cell<bool>,
@@ -532,6 +534,7 @@ pub fn create_slack(options: SlackOptions) -> Rc<Slack> {
         orphaned: RefCell::new(HashSet::new()),
         queue: RefCell::new(VecDeque::new()),
         pending: RefCell::new(HashSet::new()),
+        ticket_starts: RefCell::new(HashSet::new()),
         in_flight: Cell::new(false),
         reactions_off: Cell::new(false),
         watch_dirty: Cell::new(true),

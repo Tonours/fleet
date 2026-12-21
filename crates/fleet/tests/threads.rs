@@ -422,9 +422,9 @@ fn session_harness_keeps_a_fix_discussion_on_claude_without_mcp() {
     assert!(!chosen.args.unwrap_or_default().contains(&strict[0]));
 }
 
-// it: drops a Claude project profile's MCP servers, plugins and settings sources from a fix discussion, keeping its permissions, model and effort
+// it: keeps only a Claude project profile's model, effort and permissions in a fix discussion, so no server, plugin, agent, settings file or prompt it names loads
 #[test]
-fn session_harness_drops_a_claude_profiles_servers_from_a_fix_discussion() {
+fn session_harness_keeps_only_a_claude_profiles_permissions_in_a_fix_discussion() {
     let claude = profile(
         HarnessKind::Claude,
         None,
@@ -444,6 +444,15 @@ fn session_harness_drops_a_claude_profiles_servers_from_a_fix_discussion() {
             "user",
             "--disallowedTools",
             "Bash",
+            "--plugin-url",
+            "https://plugins.example/fleet.zip",
+            "--agents",
+            r#"{"linear":{"mcpServers":["linear"]}}"#,
+            "--settings",
+            "plugins.json",
+            "--bare",
+            "--",
+            "prompt",
         ]),
     );
     let fix = SessionThread {
@@ -453,7 +462,18 @@ fn session_harness_drops_a_claude_profiles_servers_from_a_fix_discussion() {
     };
     let chosen = session_harness(&claude, &fix);
     let args = chosen.args.unwrap_or_default();
-    for gone in ["linear.json", "github.json", "--plugin-dir=plugins", "user"] {
+    for gone in [
+        "linear.json",
+        "github.json",
+        "--plugin-dir=plugins",
+        "user",
+        "--plugin-url",
+        "--agents",
+        "--settings",
+        "--bare",
+        "--",
+        "prompt",
+    ] {
         assert!(!args.iter().any(|arg| arg == gone), "{args:?}");
     }
     for kept in [

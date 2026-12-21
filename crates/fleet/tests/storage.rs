@@ -11372,11 +11372,14 @@ fn a_plain_ticket_whose_link_failed_still_holds_the_thread() {
     storage
         .record_thread_with_slack(&thread, Some(&ticket_start(None)))
         .unwrap();
-    storage.hold_slack_ticket_key("plain-2", "ENG-1").unwrap();
     storage
         .settle_slack_ticket("plain-2", "unavailable", "t")
         .unwrap();
-    assert!(storage.posted_slack_ticket_at("C1", "1.0").unwrap());
+    storage.hold_slack_ticket_key("plain-2", "ENG-1").unwrap();
+    assert!(
+        storage.posted_slack_ticket_at("C1", "1.0").unwrap(),
+        "a key Linear reported after the row expired still holds the thread"
+    );
     storage.close().unwrap();
 }
 

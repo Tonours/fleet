@@ -1587,43 +1587,60 @@ fn read_profile(profile: &HarnessProfile, checkout: bool) -> HarnessProfile {
     with_own_effort(profile, args)
 }
 
-/// `profile` without the arguments that load MCP servers, plugins or settings sources,
-/// keeping its permissions: `--strict-mcp-config` alone still reads every
-/// `--mcp-config` the profile names.
-pub fn without_servers(profile: &HarnessProfile) -> HarnessProfile {
+/// `profile` with only its model, effort and permission arguments: a fix discussion
+/// loads no MCP server, plugin, agent, settings file or prompt its profile names.
+pub fn only_permissions(profile: &HarnessProfile) -> HarnessProfile {
     let Some(args) = &profile.args else {
         return profile.clone();
     };
-    let (head, tail) = split_args(args);
+    let (head, _) = split_args(args);
     let mut kept = Vec::new();
-    let mut values = false;
+    let mut taken = Taken::None;
     for arg in head {
-        if values && !arg.starts_with('-') {
+        if !arg.starts_with('-') {
+            if !matches!(taken, Taken::None) {
+                kept.push(arg.clone());
+            }
+            if matches!(taken, Taken::One) {
+                taken = Taken::None;
+            }
             continue;
         }
-        values = false;
-        if arg == "--strict-mcp-config" {
+        taken = Taken::None;
+        let name = arg.split_once('=').map_or(arg.as_str(), |(name, _)| name);
+        let Some((_, values)) = KEPT_FLAGS.iter().find(|(kept, _)| *kept == name) else {
             continue;
-        }
-        if let Some(flag) = SERVER_FLAGS
-            .iter()
-            .find(|flag| arg == **flag || arg.starts_with(&format!("{flag}=")))
-        {
-            values = arg == *flag;
-            continue;
-        }
+        };
         kept.push(arg.clone());
+        if name == arg {
+            taken = *values;
+        }
     }
-    kept.extend(tail.iter().cloned());
     HarnessProfile {
         args: Some(kept),
         ..profile.clone()
     }
 }
 
-/// Claude flags whose values name servers or settings to load; `--mcp-config`
-/// and `--plugin-dir` take several.
-const SERVER_FLAGS: [&str; 3] = ["--mcp-config", "--plugin-dir", "--setting-sources"];
+#[derive(Clone, Copy)]
+enum Taken {
+    None,
+    One,
+    Many,
+}
+
+/// The Claude flags a fix discussion keeps from its profile, with the values each takes.
+const KEPT_FLAGS: [(&str, Taken); 9] = [
+    ("--model", Taken::One),
+    ("--effort", Taken::One),
+    ("--permission-mode", Taken::One),
+    ("--allowedTools", Taken::Many),
+    ("--allowed-tools", Taken::Many),
+    ("--disallowedTools", Taken::Many),
+    ("--disallowed-tools", Taken::Many),
+    ("--dangerously-skip-permissions", Taken::None),
+    ("--allow-dangerously-skip-permissions", Taken::None),
+];
 
 /// `profile`'s kind and model with `args` alone, plus the effort its own
 /// arguments carry.

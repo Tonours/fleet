@@ -201,12 +201,12 @@ impl Storage {
     }
 
     /// Stores the key a plain ticket request reported, before its link is posted, so the
-    /// thread stays held even when that post never lands.
+    /// thread stays held even when that post never lands or the row expired meanwhile.
     pub fn hold_slack_ticket_key(&self, thread: &str, key: &str) -> Result<(), StorageError> {
         self.with("hold slack ticket key", |conn| {
             execute(
                 conn,
-                "UPDATE slack_tickets SET fix_key = ? WHERE thread = ? AND state = 'pending' AND fix_since IS NULL AND fix_key IS NULL",
+                "UPDATE slack_tickets SET fix_key = ? WHERE thread = ? AND fix_since IS NULL AND fix_key IS NULL",
                 params![key, thread],
             )?;
             Ok(())

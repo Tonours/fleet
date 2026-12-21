@@ -11295,6 +11295,47 @@ fn slack_fix_transitions_write_once_in_order() {
     storage.close().unwrap();
 }
 
+// it: (no TS counterpart) a thread holds a ticket once its link posted, or once a fix wrote one whose link did not post
+#[test]
+fn a_fix_ticket_whose_link_failed_still_holds_the_thread() {
+    let dir = temp_dir();
+    let storage = open(&db_path(&dir));
+    let mut thread = new_thread("fix-1");
+    thread.kind = Some(fleet::storage::db::ThreadKind::Discussion);
+    storage
+        .record_thread_with_slack(&thread, Some(&ticket_start(Some(("5.000100", true)))))
+        .unwrap();
+    assert!(storage.begin_fix_create("fix-1", "id-1").unwrap());
+    assert!(storage.fix_absent("fix-1", "gone", "t").unwrap());
+    storage
+        .settle_slack_ticket("fix-1", "unavailable", "t")
+        .unwrap();
+    assert!(
+        !storage.posted_slack_ticket_at("C1", "1.0").unwrap(),
+        "an absent create wrote nothing"
+    );
+
+    let mut thread = new_thread("fix-2");
+    thread.kind = Some(fleet::storage::db::ThreadKind::Discussion);
+    storage
+        .record_thread_with_slack(&thread, Some(&ticket_start(Some(("5.000200", true)))))
+        .unwrap();
+    assert!(storage.begin_fix_create("fix-2", "id-2").unwrap());
+    let created = fleet::storage::db::FixCreated {
+        key: "ENG-1".into(),
+        url: "https://linear.app/x/issue/ENG-1".into(),
+        team: "team-1".into(),
+        title: "Title".into(),
+        description: "Body".into(),
+    };
+    assert!(storage.fix_created("fix-2", &created).unwrap());
+    storage
+        .settle_slack_ticket("fix-2", "unavailable", "t")
+        .unwrap();
+    assert!(storage.posted_slack_ticket_at("C1", "1.0").unwrap());
+    storage.close().unwrap();
+}
+
 // it: (no TS counterpart) a fix row with an open outcome never expires; a settled one expires a day after its reply
 #[test]
 fn slack_fix_rows_expire_a_day_after_their_reply_only() {

@@ -2964,14 +2964,12 @@ pub async fn start_daemon(options: DaemonOptions) -> Result<Daemon, StartupError
                 })
             }),
             create: Rc::new(
-                move |id: String, team: String, draft: super::slack::FixDraft| {
+                move |id: String, team: String, draft: super::slack::FixDraft, since: String| {
                     let linear = create_linear.get();
                     Box::pin(async move {
                         match linear {
                             Some(linear) => {
-                                linear
-                                    .fix_create_issue(&id, &team, &draft.title, &draft.description)
-                                    .await
+                                linear.fix_create_issue(&id, &team, &draft, &since).await
                             }
                             None => super::slack::FixCreateOutcome::Unknown,
                         }

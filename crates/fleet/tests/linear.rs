@@ -5652,8 +5652,7 @@ fn a_fix_create_settles_only_on_an_explicit_answer() {
         let fake = fake();
         let linear = linear_at(&fake, FIX_SINCE_MS);
         let draft = eng_draft();
-        let create =
-            || linear.fix_create_issue(FIX_ID, FIX_TEAM_ID, &draft.title, &draft.description);
+        let create = || linear.fix_create_issue(FIX_ID, FIX_TEAM_ID, &draft, FIX_SINCE);
         fake.respond("fixcreate", &created_reply(FIX_ID));
         assert_eq!(
             create().await,
@@ -5699,6 +5698,34 @@ fn a_fix_create_settles_only_on_an_explicit_answer() {
         }
         fake.fail("fixcreate", "curl: (28) Operation timed out");
         assert_eq!(create().await, FixCreateOutcome::Unknown);
+
+        fake.respond("fixcreate", &created_reply(FIX_ID));
+        fake.clear_calls();
+        let other = eng_draft();
+        let other = fleet::daemon::slack::FixDraft {
+            team: "OPS".into(),
+            ..other
+        };
+        assert_eq!(
+            linear
+                .fix_create_issue(FIX_ID, FIX_TEAM_ID, &other, FIX_SINCE)
+                .await,
+            FixCreateOutcome::Stopped(
+                "Not started: team OPS is not a team Fleet takes tickets from.".into()
+            )
+        );
+        let late = linear_at(&fake, FIX_SINCE_MS + 7_200_000);
+        assert_eq!(
+            late.fix_create_issue(FIX_ID, FIX_TEAM_ID, &draft, FIX_SINCE)
+                .await,
+            FixCreateOutcome::Stopped(FIX_LATE.into())
+        );
+        fake.storage.set_paused(true).expect("pause");
+        assert_eq!(
+            create().await,
+            FixCreateOutcome::Stopped("Not started: Fleet is paused.".into())
+        );
+        assert!(fake.calls().is_empty(), "nothing is sent once stopped");
     });
 }
 

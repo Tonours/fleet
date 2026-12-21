@@ -426,10 +426,11 @@ fn acting(
             });
             Box::pin(async move { answer })
         }),
-        create: Rc::new(|id, team, draft| {
-            let answer = fix_call(format!("create {id} {team} {}", draft.title), |fix| {
-                fix.create.clone()
-            });
+        create: Rc::new(|id, team, draft, since| {
+            let answer = fix_call(
+                format!("create {id} {team} {} {since}", draft.title),
+                |fix| fix.create.clone(),
+            );
             Box::pin(async move { answer })
         }),
         lookup: Rc::new(|id| {
@@ -10359,7 +10360,7 @@ fn a_keyless_fix_creates_then_takes_its_drafted_ticket() {
             [
                 "draft th-3".to_string(),
                 format!("preflight ENG {FIX_SINCE}"),
-                format!("create {issue} team-eng Export fails"),
+                format!("create {issue} team-eng Export fails {FIX_SINCE}"),
                 format!(
                     "take {issue} team-eng Export fails The export fails.\n {FIX_SINCE} direct=true"
                 ),
@@ -10592,6 +10593,30 @@ fn a_refused_create_settles_the_fix() {
     });
 }
 
+// it: a create Fleet stopped before asking Linear settles the row with its reply
+#[test]
+fn a_stopped_create_settles_the_fix() {
+    run(async {
+        let rig = fix_rig(true);
+        fix_set(|fix| {
+            fix.draft = fix_draft();
+            fix.preflight = Ok(Some("team-eng".into()));
+            fix.create = fleet::daemon::slack::FixCreateOutcome::Stopped(
+                "Not started: Fleet is paused.".into(),
+            );
+        });
+        sweep_review(&rig).await;
+        assert_eq!(fix_calls().len(), 3);
+        assert_eq!(fix_replies(&rig), ["Not started: Fleet is paused."]);
+        let row = fix_row(&rig);
+        assert_eq!(row.state, "unavailable");
+        assert_eq!(row.fix.unwrap().create.as_deref(), Some("absent"));
+        sweep_review(&rig).await;
+        assert!(fix_calls().is_empty());
+        rig.slack.stop().await;
+    });
+}
+
 // it: no draft, a refused preflight or a preflight that could not read Linear create nothing
 #[test]
 fn a_fix_with_no_usable_draft_creates_nothing() {
@@ -10675,26 +10700,15 @@ fn a_fix_past_its_deadline_writes_nothing() {
     });
 }
 
-// it: a take a restart cut is not run again: its grant is dropped, the owner is told to check Linear, and the link is posted
+// it: a take a restart cut is not run again: the owner is told to check Linear, and the link is posted
 #[test]
 fn a_take_cut_by_a_restart_is_not_run_again() {
     run(async {
         let rig = fix_rig(true);
-        let issue = seed_created(&rig);
+        seed_created(&rig);
         assert!(rig.storage.begin_fix_take("th-3", &iso_string(T0)).unwrap());
-        let grant = fleet::storage::db::FixGrant {
-            ticket_id: issue.clone(),
-            identifier: "ENG-9".into(),
-            project: "app".into(),
-            team: "ENG".into(),
-            content: "hash".into(),
-            reopened: false,
-            created_at: iso_string(T0),
-        };
-        rig.storage.grant_fix(&grant).unwrap();
         sweep_review(&rig).await;
         assert!(fix_calls().is_empty());
-        assert_eq!(rig.storage.fix_grant(&issue).unwrap(), None);
         assert_eq!(
             fix_replies(&rig),
             [

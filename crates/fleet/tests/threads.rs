@@ -389,6 +389,39 @@ fn session_harness_denies_linear_to_a_fix_discussion_only() {
     assert_eq!(denied("ticket-fix-login", ThreadKind::Thread), 0);
 }
 
+/// A fix discussion launches on Claude with no MCP server, whatever harness its project, its
+/// profile or a reload stored; another discussion keeps the stored one.
+#[test]
+fn session_harness_keeps_a_fix_discussion_on_claude_without_mcp() {
+    let pi = profile(HarnessKind::Pi, Some("qwen"), None);
+    let strict = [
+        "--strict-mcp-config",
+        "--mcp-config",
+        r#"{"mcpServers":{}}"#,
+    ]
+    .map(String::from);
+    for stored in [None, Some(HarnessKind::Pi)] {
+        let thread = SessionThread {
+            slug: "ticket-fix-1734567890123456".into(),
+            kind: ThreadKind::Discussion,
+            harness: stored,
+            ..session_thread()
+        };
+        let chosen = session_harness(&pi, &thread);
+        assert_eq!(chosen.kind, HarnessKind::Claude, "{stored:?}");
+        let args = chosen.args.unwrap_or_default();
+        assert!(args.windows(3).any(|three| three == strict), "{args:?}");
+    }
+    let other = SessionThread {
+        slug: "ticket-1734567890123456".into(),
+        kind: ThreadKind::Discussion,
+        ..session_thread()
+    };
+    let chosen = session_harness(&pi, &other);
+    assert_eq!(chosen.kind, HarnessKind::Pi);
+    assert!(!chosen.args.unwrap_or_default().contains(&strict[0]));
+}
+
 // it: lets a Claude Code thread write its handoff note, after the owner's args, and leaves the other harnesses as they are
 #[test]
 fn session_harness_lets_claude_write_its_note_and_leaves_the_others() {

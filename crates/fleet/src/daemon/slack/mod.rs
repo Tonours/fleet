@@ -189,6 +189,8 @@ pub enum FixCreateOutcome {
     Created(crate::storage::db::FixCreated),
     /// Linear explicitly did not create it.
     Refused,
+    /// Fleet stopped before asking Linear: the owner's reply.
+    Stopped(String),
     /// The answer was lost or unclear: the issue may exist.
     Unknown,
 }
@@ -230,8 +232,9 @@ pub struct FixActions {
     /// Checks the draft can be created before the fix's deadline (ts `since`): the team id,
     /// `None` while Linear cannot answer, or the owner's refusal.
     pub preflight: Rc<dyn Fn(FixDraft, String) -> Boxed<Result<Option<String>, String>>>,
-    /// Creates the drafted issue with the id Fleet chose, in the team id.
-    pub create: Rc<dyn Fn(String, String, FixDraft) -> Boxed<FixCreateOutcome>>,
+    /// Creates the drafted issue with the id Fleet chose, in the team id, before the fix's
+    /// deadline (ts `since`).
+    pub create: Rc<dyn Fn(String, String, FixDraft, String) -> Boxed<FixCreateOutcome>>,
     /// Reads the issue Fleet asked for by its id.
     pub lookup: Rc<dyn Fn(String) -> Boxed<FixLookup>>,
     /// Takes the created issue; the reply text either way.

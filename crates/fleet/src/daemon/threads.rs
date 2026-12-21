@@ -959,13 +959,21 @@ pub fn thread_profile(project: &HarnessProfile, harness: Option<HarnessKind>) ->
 pub const FIX_DISCUSSION: &str = "ticket-fix-";
 
 /// Whether a thread drafts a keyless fix's ticket: it runs only on Claude, which can deny
-/// it every Linear tool, since Fleet alone writes that ticket.
+/// it every MCP server, since Fleet alone writes that ticket.
 pub fn fix_discussion(kind: ThreadKind, slug: &str) -> bool {
     kind == ThreadKind::Discussion && slug.starts_with(FIX_DISCUSSION)
 }
 
 pub fn session_harness(harness: &HarnessProfile, thread: &SessionThread) -> HarnessProfile {
-    let mut chosen = thread_profile(harness, thread.harness);
+    let fix = fix_discussion(thread.kind, &thread.slug);
+    // Every launch resolves here, so a reload or a profile that moved the thread off
+    // Claude cannot give a fix discussion a harness without the deny below.
+    let kind = if fix {
+        Some(HarnessKind::Claude)
+    } else {
+        thread.harness
+    };
+    let mut chosen = thread_profile(harness, kind);
     if let Some(model) = &thread.model {
         chosen = with_model(chosen, model);
     }
@@ -984,11 +992,21 @@ pub fn session_harness(harness: &HarnessProfile, thread: &SessionThread) -> Harn
         ));
     }
     let mut args = chosen.args.clone().unwrap_or_default();
+    if fix {
+        args.extend(
+            [
+                "--strict-mcp-config",
+                "--mcp-config",
+                r#"{"mcpServers":{}}"#,
+            ]
+            .map(String::from),
+        );
+    }
     args.push("--allowedTools".into());
     args.extend(paths.iter().map(|path| format!("Edit(/{path})")));
     args.extend(["--disallowedTools".into(), HERDR_AGENT_START.into()]);
     args.extend(HC_DENIED.map(String::from));
-    if fix_discussion(thread.kind, &thread.slug) {
+    if fix {
         args.extend(super::shows::CHIEF_LINEAR_SERVERS.map(String::from));
     }
     HarnessProfile {

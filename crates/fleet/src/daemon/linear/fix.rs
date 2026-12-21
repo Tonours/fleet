@@ -3,7 +3,7 @@
 //! answers the intake's own approval question once, like the owner's click.
 //! A keyless fix has Fleet create the drafted issue, then take it the same way.
 use super::*;
-use crate::daemon::slack::{FixCreateOutcome, FixLookup, OwnerOnlyFn, TakeFix};
+use crate::daemon::slack::{FixCreateOutcome, FixDraft, FixLookup, OwnerOnlyFn, TakeFix};
 use crate::storage::db::{FixCreated, FixGrant, QuestionAnswer, SlackFixStart};
 use crate::time::parse_ms;
 
@@ -71,15 +71,7 @@ enum Updated {
 
 /// Milliseconds of a Slack ts written exactly as Slack does (`1734567890.123456`).
 fn strict_slack_ms(ts: &str) -> Option<i64> {
-    if !STRICT_TS.is_match(ts) {
-        return None;
-    }
-    let (seconds, micros) = ts.split_once('.')?;
-    seconds
-        .parse::<i64>()
-        .ok()?
-        .checked_mul(1000)?
-        .checked_add(micros.get(..3)?.parse::<i64>().ok()?)
+    STRICT_TS.is_match(ts).then(|| slack_ms(ts)).flatten()
 }
 
 /// When a keyless fix sent at Slack ts `since` may no longer write to Linear.
@@ -121,8 +113,6 @@ pub fn take_fix(take: &TakeFix) -> Result<(), String> {
     valid.then_some(()).ok_or_else(|| INVALID_FIX.to_string())
 }
 
-/// The snapshot's hash with the state name blanked, so Fleet's own move to Todo
-/// keeps the grant while every other change (priority included) breaks it.
 /// Milliseconds of a Slack ts (`1734567890.123456`).
 fn slack_ms(ts: &str) -> Option<i64> {
     let (seconds, micros) = ts.split_once('.').unwrap_or((ts, "0"));
@@ -130,6 +120,8 @@ fn slack_ms(ts: &str) -> Option<i64> {
     Some(seconds.parse::<i64>().ok()? * 1000 + micros.get(..3)?.parse::<i64>().ok()?)
 }
 
+/// The snapshot's hash with the state name blanked, so Fleet's own move to Todo
+/// keeps the grant while every other change (priority included) breaks it.
 pub fn fix_hash(snapshot: &str) -> String {
     let lines: Vec<String> = snapshot
         .split('\n')
@@ -366,29 +358,33 @@ impl Linear {
             .is_some_and(|project| self.live(&project.slug))
     }
 
+    /// Why a keyless fix in team `team`, due by ts `since`, may not be created now: the
+    /// owner's reply.
+    fn fix_stop(&self, team: &str, since: &str) -> Option<String> {
+        let refused = |why: &str| Some(format!("Not started: {why}"));
+        let Some(deadline) = fix_deadline(since) else {
+            return refused(INVALID_FIX);
+        };
+        match self.halted() {
+            Err(error) => {
+                (self.deps.on_fatal)(&error);
+                refused("Fleet cannot read its database.")
+            }
+            Ok(true) => refused("Fleet is paused."),
+            Ok(false) if self.late(deadline) => Some(FIX_LATE.to_string()),
+            Ok(false) if !self.team_takes(team) => refused(&format!(
+                "team {team} is not a team Fleet takes tickets from."
+            )),
+            Ok(false) => None,
+        }
+    }
+
     /// Checks a keyless fix's draft may be created now: the team id; `Ok(None)` when
     /// Linear cannot answer yet; else the owner's refusal.
     pub async fn fix_preflight(&self, team: &str, since: &str) -> Result<Option<String>, String> {
         let refused = |why: &str| Err(format!("Not started: {why}"));
-        let Some(deadline) = fix_deadline(since) else {
-            return refused(INVALID_FIX);
-        };
-        let gates = |this: &Self| -> Option<Result<Option<String>, String>> {
-            match this.halted() {
-                Err(error) => {
-                    (this.deps.on_fatal)(&error);
-                    Some(refused("Fleet cannot read its database."))
-                }
-                Ok(true) => Some(refused("Fleet is paused.")),
-                Ok(false) if this.late(deadline) => Some(Err(FIX_LATE.to_string())),
-                Ok(false) if !this.team_takes(team) => Some(refused(&format!(
-                    "team {team} is not a team Fleet takes tickets from."
-                ))),
-                Ok(false) => None,
-            }
-        };
-        if let Some(stop) = gates(self) {
-            return stop;
+        if let Some(stop) = self.fix_stop(team, since) {
+            return Err(stop);
         }
         let Ok(key) = self.key().await else {
             return refused("Linear is not set up.");
@@ -419,26 +415,32 @@ impl Linear {
             return refused(&format!("team {team} has no Todo state."));
         }
         // The team read may outlast the pause, the deadline or the project's mapping.
-        if let Some(stop) = gates(self) {
-            return stop;
+        if let Some(stop) = self.fix_stop(team, since) {
+            return Err(stop);
         }
         Ok(Some(id.to_string()))
     }
 
-    /// Asks Linear to create the drafted issue with the id `id` Fleet stored first, in team
-    /// id `team`, with no assignee, priority or label. Only Linear's explicit success with
-    /// that id, or its explicit rejection, settles the create.
+    /// Asks Linear to create `draft` with the id `id` Fleet stored first, in team id `team`,
+    /// with no assignee, priority or label, before the deadline of ts `since`. Only Linear's
+    /// explicit success with that id, or its explicit rejection, settles the create.
     pub async fn fix_create_issue(
         &self,
         id: &str,
         team: &str,
-        title: &str,
-        description: &str,
+        draft: &FixDraft,
+        since: &str,
     ) -> FixCreateOutcome {
         let Ok(key) = self.key().await else {
             return FixCreateOutcome::Refused;
         };
-        let input = json!({ "id": id, "teamId": team, "title": title, "description": description });
+        // The key read may outlast the pause, the deadline or the project's mapping.
+        if let Some(stop) = self.fix_stop(&draft.team, since) {
+            return FixCreateOutcome::Stopped(stop);
+        }
+        let input = json!({
+            "id": id, "teamId": team, "title": draft.title, "description": draft.description,
+        });
         let Ok(data) = self
             .graphql_reply(&key, FIX_CREATE, json!({ "input": input }))
             .await
@@ -581,7 +583,11 @@ impl Linear {
             return late();
         }
         let team = &read.found.team.key;
-        if !self.team_takes(team) {
+        // The team must still map the live project the checks chose, not just any project.
+        let same_project = self
+            .project_of_team(team)
+            .is_some_and(|project| project.slug == plan.project.slug);
+        if !same_project || !self.live(&plan.project.slug) {
             return Ok(Err(format!(
                 "team {team} is not a team Fleet takes tickets from."
             )));

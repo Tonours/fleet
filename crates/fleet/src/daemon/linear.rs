@@ -966,9 +966,6 @@ const DRAFT_PREFIX: &str = "fleet-ticket-draft: ";
 const DRAFT_TITLE_MAX: usize = 240;
 const DRAFT_DESCRIPTION_MAX: usize = 8000;
 
-static TEAM_KEY: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^[A-Z][A-Z0-9]{0,9}$").expect("valid pattern"));
-
 /// The draft of a fix discussion's report: the line `fleet-ticket-draft: <JSON>` when it is
 /// the last non-empty line of the whole report, or of its body when the report's final
 /// `## Remember` heading has no `#` line after it. The JSON holds exactly `team`, `title`
@@ -1001,11 +998,13 @@ pub fn fix_draft(report: &str) -> Option<FixDraft> {
             && !title.contains(['\n', '\r']);
         let description_ok = !js_trim(&description).is_empty()
             && description.chars().count() <= DRAFT_DESCRIPTION_MAX;
-        (TEAM_KEY.is_match(&team) && title_ok && description_ok).then_some(FixDraft {
-            team,
-            title,
-            description,
-        })
+        (crate::config::schema::is_linear_team(&team) && title_ok && description_ok).then_some(
+            FixDraft {
+                team,
+                title,
+                description,
+            },
+        )
     };
     let lines: Vec<&str> = report.lines().collect();
     let body = lines

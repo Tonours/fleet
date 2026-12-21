@@ -149,7 +149,7 @@ pub(crate) fn slack_actions(
                 Box::pin(async { fleet::daemon::slack::TicketDraft::Waiting })
             }),
             preflight: std::rc::Rc::new(|_, _| Box::pin(async { Ok(None) })),
-            create: std::rc::Rc::new(|_, _, _| {
+            create: std::rc::Rc::new(|_, _, _, _| {
                 Box::pin(async { fleet::daemon::slack::FixCreateOutcome::Unknown })
             }),
             lookup: std::rc::Rc::new(|_| {

@@ -247,7 +247,8 @@ impl Storage {
         })
     }
 
-    /// Whether a ticket request of a Slack thread posted its link, or may have.
+    /// Whether a ticket request of a Slack thread posted its link, or may have, or wrote a
+    /// ticket whose link it could not post.
     pub fn posted_slack_ticket_at(
         &self,
         channel: &str,
@@ -256,7 +257,7 @@ impl Storage {
         self.with("read posted slack ticket", |conn| {
             exists(
                 conn,
-                "SELECT 1 FROM slack_tickets WHERE channel = ? AND root_ts = ? AND state = 'done'",
+                "SELECT 1 FROM slack_tickets WHERE channel = ? AND root_ts = ? AND (state = 'done' OR fix_key IS NOT NULL)",
                 params![channel, root_ts],
             )
         })

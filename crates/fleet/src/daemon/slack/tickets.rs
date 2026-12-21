@@ -138,18 +138,11 @@ impl Slack {
             return self.post_fix(row, fix);
         }
         if fix.take_at.is_some() {
-            // A grant the cut take recorded is the owner's go only for a take that finished.
-            if let Some(issue) = &fix.issue {
-                self.storage.drop_fix_grant(issue)?;
-            }
             let key = fix.key.as_deref().unwrap_or("the ticket");
             let text = format!(
                 "Not sure Fleet took {key}: a restart cut the fix. Check it in Linear, then send @fleet fix in the thread if needed."
             );
-            let changed = self
-                .storage
-                .fix_replied(&row.thread, &text, &self.now_iso())?;
-            return self.fix_said(row, changed, &text);
+            return self.reply_fix(row, &text);
         }
         match fix.create.as_deref() {
             None => self.create_fix(row, fix).await,
@@ -162,6 +155,22 @@ impl Slack {
                 Ok(())
             }
         }
+    }
+
+    /// Stores `text` as the fix's reply and sends it.
+    fn reply_fix(&self, row: &SlackTicket, text: &str) -> Result<(), StorageError> {
+        let changed = self
+            .storage
+            .fix_replied(&row.thread, text, &self.now_iso())?;
+        self.fix_said(row, changed, text)
+    }
+
+    /// Stores that the fix's issue does not exist, with the reply `text`, and sends it.
+    fn absent_fix(&self, row: &SlackTicket, text: &str) -> Result<(), StorageError> {
+        let changed = self
+            .storage
+            .fix_absent(&row.thread, text, &self.now_iso())?;
+        self.fix_said(row, changed, text)
     }
 
     /// Sends a fix's reply privately, once: only the sweep whose write stored it.
@@ -203,10 +212,7 @@ impl Slack {
     /// Creates the drafted issue under an id stored before Linear is asked.
     async fn create_fix(&self, row: &SlackTicket, fix: &TicketFix) -> Result<(), StorageError> {
         let thread = row.thread.as_str();
-        let refuse = |text: &str| -> Result<(), StorageError> {
-            let changed = self.storage.fix_replied(thread, text, &self.now_iso())?;
-            self.fix_said(row, changed, text)
-        };
+        let refuse = |text: &str| self.reply_fix(row, text);
         if self.fix_late(fix) {
             return refuse(FIX_LATE);
         }
@@ -225,7 +231,7 @@ impl Slack {
         if !self.storage.begin_fix_create(thread, &issue)? {
             return Ok(());
         }
-        match (self.actions.fix_ticket.create)(issue, team, draft).await {
+        match (self.actions.fix_ticket.create)(issue, team, draft, fix.since.clone()).await {
             FixCreateOutcome::Created(created) => {
                 if !self.storage.fix_created(thread, &created)? {
                     return Ok(());
@@ -238,12 +244,8 @@ impl Slack {
                     _ => Ok(()),
                 }
             }
-            FixCreateOutcome::Refused => {
-                let changed = self
-                    .storage
-                    .fix_absent(thread, FIX_REFUSED, &self.now_iso())?;
-                self.fix_said(row, changed, FIX_REFUSED)
-            }
+            FixCreateOutcome::Refused => self.absent_fix(row, FIX_REFUSED),
+            FixCreateOutcome::Stopped(text) => self.absent_fix(row, &text),
             // The next sweeps look the issue up by its id.
             FixCreateOutcome::Unknown => Ok(()),
         }
@@ -274,10 +276,7 @@ impl Slack {
                     Ok(())
                 }
                 Some(first) if *first <= iso_string((self.now)() - FIX_MISS_GAP_MS) => {
-                    let changed = self
-                        .storage
-                        .fix_absent(thread, FIX_ABSENT, &self.now_iso())?;
-                    self.fix_said(row, changed, FIX_ABSENT)
+                    self.absent_fix(row, FIX_ABSENT)
                 }
                 Some(_) => Ok(()),
             },
@@ -289,10 +288,7 @@ impl Slack {
     async fn take_created(&self, row: &SlackTicket, fix: &TicketFix) -> Result<(), StorageError> {
         let thread = row.thread.as_str();
         if self.fix_late(fix) {
-            let changed = self
-                .storage
-                .fix_replied(thread, FIX_LATE, &self.now_iso())?;
-            return self.fix_said(row, changed, FIX_LATE);
+            return self.reply_fix(row, FIX_LATE);
         }
         if !self.storage.begin_fix_take(thread, &self.now_iso())? {
             return Ok(());
@@ -308,8 +304,7 @@ impl Slack {
         };
         let owner_only = self.owner_check(row, fix.direct).await;
         let reply = (self.actions.fix_ticket.take)(take, owner_only).await;
-        let changed = self.storage.fix_replied(thread, &reply, &self.now_iso())?;
-        self.fix_said(row, changed, &reply)
+        self.reply_fix(row, &reply)
     }
 
     /// Re-reads the whole Slack thread right before the grant: a thread someone else

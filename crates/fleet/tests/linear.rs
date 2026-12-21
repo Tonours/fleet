@@ -1081,7 +1081,7 @@ fn a_slack_investigation_starts_only_when_its_ticket_check_passes() {
         assert_eq!(started[0]["harness"], "claude");
         assert_eq!(
             started[0]["task"],
-            "Investigate this for the owner, who asked from Slack: find the cause, and write it with the fix you recommend in your report.\n\nWhy does login fail?"
+            "Investigate this for the owner, who asked from Slack: find the cause, and write it with the fix you recommend in your report.\n\nWhy does login fail?\n\nThe owner asked from Slack and waits for your report, not a reply in this pane: once your task is done, write your report to the report file named above, then run `fleet thread done`. Fleet reads only that file."
         );
         assert!(said.borrow().is_empty());
 
@@ -1185,7 +1185,7 @@ fn a_slack_ticket_request_runs_the_ticket_skill() {
                  3. Otherwise create one ticket, one behavior, in a Backlog state, in one of the teams ENG. Write its title and description in your own words: copy no secret, token or personal data from the thread.\n\
                  4. Implement nothing, change no code, start no thread. Ask the owner with `fleet question` only when an ambiguity blocks, in at most two short sentences with no secret or personal data from the thread.\n\
                  5. Your report is at most two short sentences: the ticket key, title and URL, and whether it was found or created. When a ticket was found or created, end it, before its `## Remember` section, with the line `fleet-ticket-result: <KEY>`, the ticket key alone.\n\n\
-                 Why does login fail?"
+                 Why does login fail?\n\nThe owner asked from Slack and waits for your report, not a reply in this pane: once your task is done, write your report to the report file named above, then run `fleet thread done`. Fleet reads only that file."
             )
         );
         assert_eq!(started[1]["project"], "web");
@@ -1247,7 +1247,7 @@ fn a_slack_fix_request_starts_a_draft_only_discussion() {
                  3. Draft one ticket, one behavior, for one of the teams ENG. Write its title and description in your own words: copy no secret, token or personal data from the thread.\n\
                  4. Implement nothing, change no code, start no thread. Ask the owner with `fleet question` only when an ambiguity blocks, in at most two short sentences with no secret or personal data from the thread.\n\
                  5. Your report is at most two short sentences: the draft's team and title. End it, before its `## Remember` section, with one line `fleet-ticket-draft: {{\"team\":\"<KEY>\",\"title\":\"<title>\",\"description\":\"<description>\"}}`: strict JSON on that one line, the team key alone, a title of at most 240 characters, a Markdown description of at most 8000 characters with its newlines written as \\n.\n\n\
-                 Why does login fail?"
+                 Why does login fail?\n\nThe owner asked from Slack and waits for your report, not a reply in this pane: once your task is done, write your report to the report file named above, then run `fleet thread done`. Fleet reads only that file."
             )
         );
         assert_eq!(

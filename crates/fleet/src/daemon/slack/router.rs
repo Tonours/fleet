@@ -146,6 +146,18 @@ fn start_params(text: &str) -> Result<Value, String> {
 
 const TRANSCRIPT_MAX: usize = 96 * 1024;
 
+/// The command a mention's intent names.
+fn command_of(intent: Option<Intent>) -> Option<String> {
+    Some(
+        match intent? {
+            Intent::Review => "review",
+            Intent::Ticket => "ticket",
+            Intent::Investigate => "investigate",
+        }
+        .to_string(),
+    )
+}
+
 fn texts(messages: &VecDeque<Value>) -> impl Iterator<Item = &str> {
     messages
         .iter()
@@ -363,12 +375,8 @@ impl Slack {
         }) {
             Ok((SlackInboxKind::Command, Some("start".to_string())))
         } else {
-            Ok(match intent(&text, thread.is_some()) {
-                Some(Intent::Review) => (SlackInboxKind::Command, Some("review".to_string())),
-                Some(Intent::Ticket) => (SlackInboxKind::Command, Some("ticket".to_string())),
-                Some(Intent::Investigate) => {
-                    (SlackInboxKind::Command, Some("investigate".to_string()))
-                }
+            Ok(match command_of(intent(&text, true)) {
+                Some(command) => (SlackInboxKind::Command, Some(command)),
                 None => (SlackInboxKind::Mention, None),
             })
         };
@@ -482,6 +490,7 @@ impl Slack {
         {
             return Ok((SlackInboxKind::Command, Some("review".into())));
         }
+        let delegates = !channel.starts_with('D');
         let Some(thread) = thread else {
             let mut words = text.split_whitespace();
             let first = words.next().unwrap_or_default().to_ascii_lowercase();
@@ -494,8 +503,14 @@ impl Slack {
                 return Ok((SlackInboxKind::Command, Some(bare.to_string())));
             }
             if first.trim_end_matches(['.', ',', '!', '?', ':', ';', '…']) != "topo" {
-                if intent(text, false) == Some(Intent::Review) && !pr_links(text).is_empty() {
-                    return Ok((SlackInboxKind::Command, Some("review".to_string())));
+                match intent(text, delegates) {
+                    Some(Intent::Review) if !pr_links(text).is_empty() => {
+                        return Ok((SlackInboxKind::Command, Some("review".to_string())));
+                    }
+                    found @ Some(Intent::Ticket | Intent::Investigate) => {
+                        return Ok((SlackInboxKind::Command, command_of(found)));
+                    }
+                    _ => {}
                 }
                 // A bare PR link in the DM is offered a review, not sent to the chief.
                 if channel.starts_with('D') && lone_pr_link(text).is_some() {
@@ -531,6 +546,9 @@ impl Slack {
             .is_empty()
         {
             return Ok((SlackInboxKind::Command, Some("pass-through".into())));
+        }
+        if delegates && let Some(command) = command_of(intent(text, true)) {
+            return Ok((SlackInboxKind::Command, Some(command)));
         }
         if post.is_some()
             || self

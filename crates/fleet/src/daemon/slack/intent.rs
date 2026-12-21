@@ -474,7 +474,9 @@ fn ticket(text: &str) -> bool {
         && !clauses.iter().any(|clause| fixes_in(clause))
 }
 
-pub fn intent(text: &str, in_thread: bool) -> Option<Intent> {
+/// The owner's command in `text`. A ticket or an investigation is asked only
+/// where `delegates` allows one: not in the DM.
+pub fn intent(text: &str, delegates: bool) -> Option<Intent> {
     let unlinked = LINK.replace_all(text, " ");
     let unquoted = QUOTED.replace_all(&unlinked, " ");
     let marked = EMOJI
@@ -503,7 +505,7 @@ pub fn intent(text: &str, in_thread: bool) -> Option<Intent> {
     {
         return Some(Intent::Review);
     }
-    if !in_thread {
+    if !delegates {
         return None;
     }
     if ticket(&marked) {

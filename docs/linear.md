@@ -134,6 +134,17 @@ A grant is valid for 2 hours, while its project is `live`, fleet is not paused, 
 
 Linear has no conditional update: a change made to the ticket during fleet's round trip can be overwritten by its assignment or state move. A content edit in that window changes the hash, so the grant does not apply. A ticket whose `updatedAt` or a comment is newer than your Slack message is refused (`ENG-12 changed after your message: read it, then send the fix again.`), so the grant binds only what you could have seen.
 
+### A ticket Fleet writes for the fix
+
+A `@fleet fix` that names no ticket starts a draft-only discussion ([Slack](slack.md#commands-in-a-mention), [ADR 0052](adr/0052-a-keyless-slack-fix-has-fleet-create-the-ticket.md)). The agent never writes to Linear: its report ends with a `fleet-ticket-draft:` line, and fleet creates the issue itself. Each sweep moves the fix one step:
+
+1. When the discussion resolves, fleet takes the draft line, checks it (team a live project maps, title and description limits) and reads the team: `Linear has no team ENG.`, `team ENG has no Todo state.`, `Fleet is paused.` refuse; a Linear error waits for the next sweep. The pause, the deadline and the team's mapping are checked again after that read.
+2. It stores a random issue id first, then sends `issueCreate` with that id, the team, the title and the description, and no assignee, priority or label. Only Linear's explicit success with that id stores the key, the URL and the team, title and description Linear returned. An explicit rejection answers `Linear refused to create the ticket.`
+3. A lost answer leaves the create open: each sweep reads the issue by its stored id. Found: fleet posts the link and asks you to fix it by hand (`Fleet created ENG-12 but lost Linear's answer: …`), with no take, since it has no values to compare. Not found twice, 10 minutes apart: `Linear did not create the ticket; send @fleet fix again.`
+4. A created issue gets its public link, then the take. fleet reads the issue and refuses when its team, title or description differ from what Linear returned at creation, or it has a priority, a comment, a label, a parent, a child or an assignee other than you, plus the usual checks of `@fleet fix`. It then reads the Slack thread again up to now. When the fix is at top level or every message is still yours, it records the grant and moves the issue as above (direct). Otherwise it only moves the issue, records no grant, and the intake asks you go or skip (take).
+
+The deadline is 2 hours after your fix message, checked before the create, before the take and right before the grant or the move: past it, `the ticket came over 2 hours after your message`, and a created issue still gets its link. A restart after the take began answers `Not sure Fleet took ENG-12: a restart cut the fix. …` rather than taking twice. A fix whose create is still open keeps its thread's admission and never expires, so Linear down for hours delays the answer instead of letting a second ticket start. Once settled, the row expires like a ticket reply.
+
 ## Troubleshooting
 
 - `linear: no API key in the Keychain (fleet-linear)`: the item is missing, or not a `lin_api_` key.

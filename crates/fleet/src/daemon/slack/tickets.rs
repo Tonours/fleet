@@ -69,8 +69,9 @@ impl Slack {
         Ok(())
     }
 
-    /// For a ticket reply `item`, whether it may still leave: its row is pending and not
-    /// past its day, as the sweep may settle it while the writer waits. `None` for any
+    /// For a ticket reply `item`, whether it may still leave: its row is pending and the
+    /// sweep would not expire it ([`crate::storage::db::SlackTicket::open_since`]), as the sweep may settle it
+    /// while the writer waits. `None` for any
     /// other item.
     pub(super) fn ticket_may_leave(&self, item: &str) -> Option<bool> {
         let (_, thread) = item.split_once("/ticket:")?;
@@ -80,7 +81,7 @@ impl Slack {
                 .slack_ticket(thread)
                 .ok()
                 .flatten()
-                .is_some_and(|row| row.state == "pending" && row.created_at >= open_since),
+                .is_some_and(|row| row.state == "pending" && row.open_since(&open_since)),
         )
     }
 

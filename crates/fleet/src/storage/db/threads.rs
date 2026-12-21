@@ -147,6 +147,14 @@ impl Storage {
                         params![thread.id, at],
                     )?;
                 }
+                Some(SlackStart::Ticket(ticket)) => {
+                    execute(
+                        conn,
+                        "INSERT INTO slack_origins (thread, created_at) VALUES (?, ?)",
+                        params![thread.id, at],
+                    )?;
+                    slack_tickets::insert_slack_ticket_on(conn, &thread.id, ticket, &at)?;
+                }
                 None => {}
             }
             if let Some(item) = item

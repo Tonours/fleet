@@ -5569,7 +5569,8 @@ fn team_reply(states: Value) -> Value {
 }
 
 /// The preflight gives the team id of a live mapped team with a Todo state, before the
-/// deadline and while Fleet runs, and waits when Linear cannot answer.
+/// deadline and while Fleet runs, also once the team read returns, and waits when Linear
+/// cannot answer.
 #[test]
 fn a_fix_preflight_checks_team_pause_and_deadline() {
     run(async {
@@ -5604,6 +5605,24 @@ fn a_fix_preflight_checks_team_pause_and_deadline() {
             linear.fix_preflight("ENG", FIX_SINCE).await,
             Err("Not started: Linear has no team ENG.".to_string())
         );
+        let calls = fake.bin.join("calls");
+        let mut deps = fake.deps(LinearMode::Live);
+        deps.now = Some(Rc::new(move || {
+            if calls.exists() {
+                FIX_SINCE_MS + 7_200_000
+            } else {
+                early
+            }
+        }));
+        let outlasted = create_linear(deps);
+        fake.respond("fixteam", &team_reply(json!([{ "id": "st-todo" }])));
+        fake.clear_calls();
+        assert_eq!(
+            outlasted.fix_preflight("ENG", FIX_SINCE).await,
+            Err(FIX_LATE.to_string())
+        );
+        assert_eq!(fake.calls().len(), 1);
+
         fake.fail("fixteam", "curl: (28) Operation timed out");
         assert_eq!(linear.fix_preflight("ENG", FIX_SINCE).await, Ok(None));
 

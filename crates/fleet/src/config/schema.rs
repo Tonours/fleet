@@ -217,6 +217,7 @@ pub struct Sources {
 /// `fleet.toml` `[council]`: the review skills the council task names.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CouncilSkills {
+    pub auto_verdict: bool,
     pub verify_fixes: Option<String>,
 }
 
@@ -1979,9 +1980,18 @@ fn fleet_toml(ctx: &mut Ctx, value: &Value) -> Option<FleetToml> {
         |ctx, inner| {
             let before = ctx.count();
             let verify_fixes = optional(ctx, inner, "verify-fixes", non_empty);
+            let auto_verdict = optional(ctx, inner, "auto-verdict", boolean).unwrap_or(false);
+            if auto_verdict && verify_fixes.is_some() {
+                ctx.issue(
+                    "auto-verdict delegates verification to the council; remove verify-fixes",
+                );
+            }
             // `marker` no longer does anything: a host that still sets it must keep starting.
-            unrecognized(ctx, inner, &["marker", "verify-fixes"]);
-            (ctx.count() == before).then_some(CouncilSkills { verify_fixes })
+            unrecognized(ctx, inner, &["marker", "verify-fixes", "auto-verdict"]);
+            (ctx.count() == before).then_some(CouncilSkills {
+                verify_fixes,
+                auto_verdict,
+            })
         },
         CouncilSkills::default(),
     );

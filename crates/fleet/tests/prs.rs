@@ -2082,6 +2082,7 @@ async fn council_text(verify_fixes: bool, own: bool) -> String {
         &[],
     );
     deps.council = CouncilSkills {
+        auto_verdict: false,
         verify_fixes: verify_fixes.then(|| "/verify-fixes".to_string()),
     };
     let council = create_prs(deps)
@@ -5340,4 +5341,28 @@ fn review_activity_reads_the_head_and_the_latest_reply_of_the_pr_author_only() {
         answer(json!({"state": "OPEN", "headRefOid": "nope", "author": {"login": "author"}}));
         assert!(rig.prs.review_activity("o/r", 7).await.is_err());
     });
+}
+
+#[test]
+fn automatic_council_pins_one_run_and_reports_only_confirmed_approvals() {
+    let task = fleet::daemon::prs::council_task(
+        "o/r",
+        7,
+        "https://github.com/o/r/pull/7",
+        HEAD,
+        None,
+        &CouncilSkills {
+            auto_verdict: true,
+            verify_fixes: None,
+        },
+    );
+    assert!(task.contains(&format!(
+        "run.mjs https://github.com/o/r/pull/7 --fleet-head {HEAD}"
+    )));
+    assert_eq!(task.matches("run.mjs").count(), 1);
+    assert!(!task.contains("--post"));
+    assert!(!task.contains("verify-fixes"));
+    assert!(task.contains("CLEAN with an approval link means approved, and without one clean."));
+    assert!(task.contains("fleet-review-result: "));
+    assert!(task.contains("fleet thread done"));
 }

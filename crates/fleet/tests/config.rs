@@ -609,6 +609,7 @@ fn takes_the_verify_fixes_skill_in_council_and_ignores_the_retired_marker() {
     let base = format!("timezone = \"UTC\"\n[binaries]\nnode = \"{node}\"\nherdr = \"{node}\"\n");
     for (council, verify_fixes) in [
         ("", None),
+        ("[council]\nauto-verdict = true\n", None),
         ("[council]\nmarker = \"review:v1\"\n", None),
         (
             "[council]\nmarker = \"review:v1\"\nverify-fixes = \"/verify-fixes\"\n",
@@ -619,6 +620,10 @@ fn takes_the_verify_fixes_skill_in_council_and_ignores_the_retired_marker() {
             &write_fleet(toml_fixture(format!("{base}{council}"))).config_dir(),
         ));
         assert_eq!(config.council.verify_fixes.as_deref(), verify_fixes);
+        assert_eq!(
+            config.council.auto_verdict,
+            council.contains("auto-verdict = true")
+        );
     }
 }
 
@@ -628,6 +633,15 @@ fn refuses_an_empty_verify_fixes_skill_and_unknown_keys_in_council() {
     let bin = temp_dir();
     let node = text(&fake_binary(bin.path(), "node"));
     let base = format!("timezone = \"UTC\"\n[binaries]\nnode = \"{node}\"\nherdr = \"{node}\"\n");
+    expect_refused(
+        &write_fleet(toml_fixture(format!(
+            "{base}[council]\nauto-verdict = true\nverify-fixes = \"/verify\"\n"
+        )))
+        .config_dir(),
+        &[
+            "fleet.toml: council: auto-verdict delegates verification to the council; remove verify-fixes",
+        ],
+    );
     expect_refused(
         &write_fleet(toml_fixture(format!(
             "{base}[council]\nverify-fixes = \"\"\n"

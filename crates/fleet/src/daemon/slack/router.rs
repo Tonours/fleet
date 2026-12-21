@@ -40,6 +40,7 @@ const OFFER: &str = "offer";
 const NO_PR: &str = "No PR found in this thread.";
 const NO_FIX_TICKET: &str = "name the ticket to fix.";
 const LONG_THREAD: &str = "this thread is too long to find the ticket, name it.";
+const PART_THREAD: &str = "Slack returned only part of this thread, name the ticket.";
 const TICKET_BUSY: &str = "a ticket is being written in this thread.";
 const FIX_BUSY: &str =
     "a ticket is being written in this thread; send the fix once its link is here.";
@@ -949,6 +950,9 @@ impl Slack {
             if cut {
                 return Err(LONG_THREAD.into());
             }
+            if read.gap || !read.messages.iter().any(|message| message["ts"] == root) {
+                return Err(PART_THREAD.into());
+            }
             for message in &messages {
                 let text = message["text"].as_str().unwrap_or_default();
                 let found = match message["from"].as_str() {
@@ -1000,6 +1004,14 @@ impl Slack {
         }
         let (messages, direct) = thread.unwrap_or((VecDeque::new(), true));
         let _claim = self.claim_ticket(&row.channel, root, FIX_BUSY)?;
+        // A ticket the thread read missed, its link posted after the fix, is not written twice.
+        if self
+            .storage
+            .posted_slack_ticket_at(&row.channel, root)
+            .map_err(|error| error.message().to_string())?
+        {
+            return Err(NO_FIX_TICKET.into());
+        }
         let mut params = investigation("ticket", row, root, messages);
         params["fix"] = json!({ "since": row.ts, "direct": direct });
         let label = (self.actions.investigate)(params).await?;

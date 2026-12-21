@@ -105,6 +105,12 @@ impl Threads {
                 parent.id
             )));
         }
+        if fix_discussion(parent.kind, &parent.slug) {
+            return Err(CallError::Refused(format!(
+                "thread start refused: thread {} drafts a ticket and starts no thread",
+                parent.id
+            )));
+        }
         if parent.state != ThreadState::Working && parent.state != ThreadState::Blocked {
             return Err(CallError::Refused(format!(
                 "thread start refused: thread {} is {}",

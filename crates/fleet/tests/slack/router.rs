@@ -10675,15 +10675,26 @@ fn a_fix_past_its_deadline_writes_nothing() {
     });
 }
 
-// it: a take a restart cut is not run again: the owner is told to check Linear, and the link is posted
+// it: a take a restart cut is not run again: its grant is dropped, the owner is told to check Linear, and the link is posted
 #[test]
 fn a_take_cut_by_a_restart_is_not_run_again() {
     run(async {
         let rig = fix_rig(true);
-        seed_created(&rig);
+        let issue = seed_created(&rig);
         assert!(rig.storage.begin_fix_take("th-3", &iso_string(T0)).unwrap());
+        let grant = fleet::storage::db::FixGrant {
+            ticket_id: issue.clone(),
+            identifier: "ENG-9".into(),
+            project: "app".into(),
+            team: "ENG".into(),
+            content: "hash".into(),
+            reopened: false,
+            created_at: iso_string(T0),
+        };
+        rig.storage.grant_fix(&grant).unwrap();
         sweep_review(&rig).await;
         assert!(fix_calls().is_empty());
+        assert_eq!(rig.storage.fix_grant(&issue).unwrap(), None);
         assert_eq!(
             fix_replies(&rig),
             [
@@ -10862,6 +10873,48 @@ fn a_keyless_fix_starts_the_discussion_that_writes_its_ticket() {
             );
         }
         assert_eq!(starts().len(), count);
+        rig.slack.stop().await;
+    });
+}
+
+// it: a keyless fix writes no ticket when Slack returns part of the thread, or when the thread's ticket posted its link after the fix
+#[test]
+fn a_keyless_fix_writes_no_ticket_the_thread_may_hold() {
+    run(async {
+        let rig = rig();
+        let root = json!({"user": "U0OWNER", "ts": "5.0", "text": "export fails"});
+        let gap = json!({"ok": true, "has_more": true, "messages": [root]});
+        fs::write(rig.fake.path("replies.1"), format!("{gap}\n200 ")).unwrap();
+        serve_thread(
+            &rig,
+            2,
+            json!([{"user": "U0OWNER", "ts": "5.01", "text": "reply"}]),
+        );
+        serve_thread(&rig, 3, json!([root]));
+        let part = "Not started: Slack returned only part of this thread, name the ticket.";
+        for ts in ["5.1", "5.2"] {
+            ask_in_thread(&rig, ts, "fix").await;
+            assert_eq!(
+                rig.private_in("C9").last(),
+                Some(&("5.0".to_string(), part.to_string())),
+                "{ts}"
+            );
+        }
+        rig.storage
+            .insert_slack_ticket("th-9", "C9", "5.0", &iso_string(T0))
+            .unwrap();
+        rig.storage
+            .settle_slack_ticket("th-9", "done", &iso_string(T0))
+            .unwrap();
+        ask_in_thread(&rig, "5.3", "fix").await;
+        assert_eq!(
+            rig.private_in("C9").last(),
+            Some(&(
+                "5.0".to_string(),
+                "Not started: name the ticket to fix.".to_string()
+            ))
+        );
+        assert!(starts().is_empty());
         rig.slack.stop().await;
     });
 }

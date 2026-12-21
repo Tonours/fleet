@@ -247,6 +247,21 @@ impl Storage {
         })
     }
 
+    /// Whether a ticket request of a Slack thread posted its link, or may have.
+    pub fn posted_slack_ticket_at(
+        &self,
+        channel: &str,
+        root_ts: &str,
+    ) -> Result<bool, StorageError> {
+        self.with("read posted slack ticket", |conn| {
+            exists(
+                conn,
+                "SELECT 1 FROM slack_tickets WHERE channel = ? AND root_ts = ? AND state = 'done'",
+                params![channel, root_ts],
+            )
+        })
+    }
+
     /// One fix transition: `set` applies only where `when` holds on a pending fix row with
     /// no reply yet; true when it changed the row.
     fn fix_step(

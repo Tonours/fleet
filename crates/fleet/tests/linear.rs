@@ -5464,6 +5464,8 @@ fn a_fix_draft_reads_only_a_strict_final_line() {
         draft_line(&json!({ "team": "ENG", "title": " ", "description": "D" })),
         draft_line(&json!({ "team": "ENG", "title": "T", "description": 3 })),
         draft_line(&json!(["ENG", "T", "D"])),
+        r#"fleet-ticket-draft: {"team":"ENG","title":"T","title":"U","description":"D"}"#
+            .to_string(),
     ];
     for report in refused {
         assert_eq!(fix_draft(&report), None, "{report}");
@@ -5720,6 +5722,7 @@ fn a_fix_lookup_tells_missing_from_unknown() {
             ),
             (missing, FixLookup::Missing),
             (json!({ "data": { "issue": null } }), FixLookup::Missing),
+            (json!({ "data": {} }), FixLookup::Unknown),
             (
                 json!({ "data": null, "errors": [{ "message": "rate limited" }] }),
                 FixLookup::Unknown,
@@ -5814,7 +5817,11 @@ fn a_created_fix_is_granted_only_when_direct() {
                 direct,
                 "the thread is read again only for a direct take"
             );
-            assert_eq!(fake.grant(FIX_ID).is_some(), granted);
+            assert_eq!(
+                fake.grant(FIX_ID).map(|grant| grant.created_at),
+                granted.then(|| "2026-10-27T08:00:00.000Z".to_string()),
+                "the grant runs from the owner's message"
+            );
             assert_eq!(
                 fake.fix_takes(),
                 vec![
@@ -5830,7 +5837,8 @@ fn a_created_fix_is_granted_only_when_direct() {
 fn a_created_fix_changed_before_the_take_is_left_alone() {
     run(async {
         type Change = fn(&mut Value);
-        let changes: [Change; 9] = [
+        let changes: [Change; 10] = [
+            |issue| issue["id"] = json!("another-issue"),
             |issue| issue["title"] = json!("Fix ENG-7 now"),
             |issue| issue["description"] = json!("The login page loops!"),
             |issue| issue["description"] = Value::Null,
@@ -5906,6 +5914,24 @@ fn a_created_fix_take_fails_closed() {
             linear.fix_take(&fix_take_of(true), owner_only(true)).await,
             "Not started: Fleet is paused."
         );
+    });
+}
+
+/// A team that maps no live Fleet project is not taken, even for an issue Fleet created.
+#[test]
+fn a_created_fix_of_a_team_fleet_does_not_take_is_left_alone() {
+    run(async {
+        let fake = fake();
+        fake.respond("fixread", &created_read());
+        let mut deps = fake.deps(LinearMode::Shadow);
+        deps.now = Some(Rc::new(|| FIX_SINCE_MS + 60_000));
+        let linear = create_linear(deps);
+        assert_eq!(
+            linear.fix_take(&fix_take_of(true), owner_only(true)).await,
+            "Not started: project app does not start Linear tickets."
+        );
+        assert!(fake.fix_takes().is_empty());
+        assert_eq!(fake.grant(FIX_ID), None);
     });
 }
 

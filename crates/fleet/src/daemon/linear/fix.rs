@@ -269,8 +269,8 @@ impl Linear {
         }))
     }
 
-    /// The grant this fix records for the intake.
-    fn fix_grant(&self, read: &FixRead, plan: &FixPlan) -> FixGrant {
+    /// The grant this fix records for the intake, fresh from `created_at`.
+    fn fix_grant(&self, read: &FixRead, plan: &FixPlan, created_at: String) -> FixGrant {
         FixGrant {
             ticket_id: read.found.id.clone(),
             identifier: read.found.issue.identifier.clone(),
@@ -278,7 +278,7 @@ impl Linear {
             team: read.found.team.key.clone(),
             content: fix_hash(&snapshot_text(&read.found.issue)),
             reopened: false,
-            created_at: self.iso(),
+            created_at,
         }
     }
 
@@ -341,7 +341,8 @@ impl Linear {
             Ok(plan) => plan,
             Err(refused) => return Ok(Err(refused)),
         };
-        self.storage().grant_fix(&self.fix_grant(&read, &plan))?;
+        self.storage()
+            .grant_fix(&self.fix_grant(&read, &plan, self.iso()))?;
         if self.halted()? {
             self.storage().drop_fix_grant(&read.found.id)?;
             return Ok(Err("Fleet is paused.".to_string()));
@@ -504,7 +505,10 @@ impl Linear {
                 return FixLookup::Unknown;
             }
         };
-        let issue = &data["issue"];
+        let Some(issue) = data.get("issue") else {
+            self.log(&format!("linear: fix issue {id}: invalid reply"));
+            return FixLookup::Unknown;
+        };
         if issue.is_null() {
             return FixLookup::Missing;
         }
@@ -550,7 +554,8 @@ impl Linear {
         };
         let name = read.found.issue.identifier.clone();
         let plan = match self.fix_checks(&read, |found| {
-            let same = found.team.id == take.team_id
+            let same = found.id == take.issue_id
+                && found.team.id == take.team_id
                 && found.issue.title == take.title
                 && found.issue.description.as_deref() == Some(take.description.as_str())
                 && found.priority == Some(0.0)
@@ -575,8 +580,17 @@ impl Linear {
         if self.late(deadline) {
             return late();
         }
+        let team = &read.found.team.key;
+        if !self.team_takes(team) {
+            return Ok(Err(format!(
+                "team {team} is not a team Fleet takes tickets from."
+            )));
+        }
         if direct {
-            self.storage().grant_fix(&self.fix_grant(&read, &plan))?;
+            // The grant ends with the fix's deadline, two hours after the owner's message.
+            let since = iso_string(deadline - FIX_GRANT_TTL_MS);
+            self.storage()
+                .grant_fix(&self.fix_grant(&read, &plan, since))?;
             if self.halted()? {
                 self.storage().drop_fix_grant(&read.found.id)?;
                 return Ok(Err("Fleet is paused.".to_string()));

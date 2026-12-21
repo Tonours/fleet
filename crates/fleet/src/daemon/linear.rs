@@ -979,27 +979,33 @@ pub fn fix_draft(report: &str) -> Option<FixDraft> {
         let json = line
             .trim_end_matches(['\r', ' ', '\t'])
             .strip_prefix(DRAFT_PREFIX)?;
-        let Value::Object(map) = serde_json::from_str::<Value>(json).ok()? else {
+        // A typed read refuses a repeated or unknown key, which a map would let pass, but
+        // takes an array too.
+        if !json.trim_start().starts_with('{') {
             return None;
-        };
-        let text = |key: &str| map.get(key).and_then(Value::as_str).map(str::to_string);
-        let (Some(team), Some(title), Some(description)) =
-            (text("team"), text("title"), text("description"))
-        else {
-            return None;
-        };
+        }
+        #[derive(serde::Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Line {
+            team: String,
+            title: String,
+            description: String,
+        }
+        let Line {
+            team,
+            title,
+            description,
+        } = serde_json::from_str(json).ok()?;
         let title_ok = !js_trim(&title).is_empty()
             && title.chars().count() <= DRAFT_TITLE_MAX
             && !title.contains(['\n', '\r']);
         let description_ok = !js_trim(&description).is_empty()
             && description.chars().count() <= DRAFT_DESCRIPTION_MAX;
-        (map.len() == 3 && TEAM_KEY.is_match(&team) && title_ok && description_ok).then_some(
-            FixDraft {
-                team,
-                title,
-                description,
-            },
-        )
+        (TEAM_KEY.is_match(&team) && title_ok && description_ok).then_some(FixDraft {
+            team,
+            title,
+            description,
+        })
     };
     let lines: Vec<&str> = report.lines().collect();
     let body = lines

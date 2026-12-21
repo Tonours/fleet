@@ -138,6 +138,10 @@ impl Slack {
             return self.post_fix(row, fix);
         }
         if fix.take_at.is_some() {
+            // A grant the cut take recorded is the owner's go only for a take that finished.
+            if let Some(issue) = &fix.issue {
+                self.storage.drop_fix_grant(issue)?;
+            }
             let key = fix.key.as_deref().unwrap_or("the ticket");
             let text = format!(
                 "Not sure Fleet took {key}: a restart cut the fix. Check it in Linear, then send @fleet fix in the thread if needed."

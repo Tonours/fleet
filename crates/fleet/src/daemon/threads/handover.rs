@@ -223,6 +223,11 @@ impl Threads {
         };
         let harness = given.unwrap_or(thread.harness.unwrap_or(project.thread_harness.kind));
         pi_model(harness, model.as_deref())?;
+        if fix_discussion(thread.kind, &thread.slug) && harness != HarnessKind::Claude {
+            return Err(CallError::Refused(format!(
+                "thread {id} drafts a ticket and runs only on Claude"
+            )));
+        }
         if !matches!(
             thread.state,
             ThreadState::Working

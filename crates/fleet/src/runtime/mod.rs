@@ -244,6 +244,18 @@ pub struct AgentStart<'a> {
     pub args: &'a [String],
 }
 
+/// A pane opened for one agent, in the workspace it joins or in a new one.
+#[derive(Debug, Clone)]
+pub struct AgentPane<'a> {
+    pub workspace_id: Option<&'a str>,
+    pub cwd: &'a str,
+    pub label: &'a str,
+    pub env: &'a [(String, String)],
+    pub name: &'a str,
+    pub kind: &'a str,
+    pub args: &'a [String],
+}
+
 #[derive(Debug, Clone, Copy)]
 pub struct PromptOptions {
     pub timeout_ms: u64,
@@ -314,6 +326,17 @@ pub trait PaneRuntime {
         label: &'a str,
         env: &'a [(String, String)],
     ) -> LocalFuture<'a, Result<WorkspaceCreated, RuntimeError>>;
+    /// Opens the pane of an agent. The runtime may launch the agent with it:
+    /// `agent_start` on that pane then only waits until the agent is ready.
+    fn agent_pane<'a>(
+        &'a self,
+        pane: AgentPane<'a>,
+    ) -> LocalFuture<'a, Result<WorkspaceCreated, RuntimeError>> {
+        match pane.workspace_id {
+            Some(workspace) => self.tab_create(workspace, pane.cwd, pane.label, pane.env),
+            None => self.workspace_create(pane.cwd, pane.label, pane.env),
+        }
+    }
     fn workspace_close<'a>(
         &'a self,
         workspace_id: &'a str,

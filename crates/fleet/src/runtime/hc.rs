@@ -1,15 +1,15 @@
 use crate::exec::{ExecError, ExecOptions, command_line, exec_file, shell_quote};
 use crate::runtime::{
-    AgentInfo, AgentStart, AgentStatus, Capabilities, Identity, MetadataReport, PaneEntry,
-    PaneObservation, PaneProcess, PaneProcesses, PaneRuntime, PromptOptions, ReadOptions,
-    ReadSource, RuntimeError, SHELLS, Sound, WorkspaceCreated, WorkspaceEntry,
+    AgentInfo, AgentPane, AgentStart, AgentStatus, Capabilities, Identity, MetadataReport,
+    PaneEntry, PaneObservation, PaneProcess, PaneProcesses, PaneRuntime, PromptOptions,
+    ReadOptions, ReadSource, RuntimeError, SHELLS, Sound, WorkspaceCreated, WorkspaceEntry,
     code as runtime_code,
 };
 use crate::tools::registry::LocalFuture;
 use regex::Regex;
 use serde_json::{Map, Value, json};
 use std::cell::{Cell, RefCell};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::process::Stdio;
 use std::rc::Rc;
 use std::sync::LazyLock;
@@ -44,12 +44,17 @@ const START_POLL_MS: u64 = 100;
 /// it, before the start counts that command as ended: a shell function
 /// wrapping the agent can hold the shell between two of its programs.
 const START_EXITED_SETTLE_MS: i64 = 3_000;
+/// The same for a pane opened with its agent, whose shell also reads its
+/// startup files in that time and can run programs from them.
+const LAUNCH_EXITED_SETTLE_MS: i64 = 10_000;
 const FOREGROUND_SAMPLE_WAIT_MS: i64 = 3_000;
 const HC_NAME_MAX_CHARS: usize = 32;
 const NAME_TRIES: usize = 9;
 const HC_OLDEST_TESTED: &str = "0.1.0";
 const HC_NEWEST_TESTED_PATCH: u64 = 17;
 const RESET: &str = "hc_reset";
+/// The shells checked to give their first command its own process group and the terminal.
+const LAUNCHING_SHELLS: [&str; 2] = ["zsh", "bash"];
 static HC_TESTED: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^0\.1\.(\d+)$").expect("valid pattern"));
 
@@ -81,6 +86,8 @@ pub struct Hc {
     options: HcOptions,
     native_notifier: Option<std::path::PathBuf>,
     workspaces_opened: Cell<u64>,
+    /// When each pane launched its agent, until `agent_start` waits for it.
+    launched: RefCell<HashMap<String, i64>>,
     observation_generation: Arc<AtomicU64>,
     reads: RefCell<Option<Rc<HcConnection>>>,
     writes: RefCell<Option<Rc<HcConnection>>>,
@@ -89,6 +96,35 @@ pub struct Hc {
 }
 
 type Json = Map<String, Value>;
+
+/// The agent a new terminal starts with.
+struct Launch {
+    argv: Vec<String>,
+    name: String,
+    kind: String,
+}
+
+fn agent_command(kind: &str, args: &[String]) -> String {
+    std::iter::once(kind)
+        .chain(args.iter().map(String::as_str))
+        .map(shell_quote)
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// A login shell that runs the agent, then becomes the pane's shell. The trap
+/// keeps an interrupted agent from ending the shell, and `fg` brings back a
+/// suspended one, which no prompt could.
+fn launch_argv(shell: &str, kind: &str, args: &[String]) -> Vec<String> {
+    let line = format!(
+        "trap : INT; {}; while fg 2>/dev/null; do :; done; exec {} -l",
+        agent_command(kind, args),
+        shell_quote(shell)
+    );
+    [shell, "-l", "-i", "-c", &line]
+        .map(str::to_string)
+        .to_vec()
+}
 
 struct Terminal(Json);
 
@@ -293,6 +329,7 @@ pub fn create_hc(options: HcOptions) -> Hc {
         options,
         native_notifier: None,
         workspaces_opened: Cell::new(0),
+        launched: RefCell::new(HashMap::new()),
         observation_generation: Arc::new(AtomicU64::new(0)),
         reads: RefCell::new(None),
         writes: RefCell::new(None),
@@ -723,7 +760,7 @@ impl Hc {
         cwd: &str,
         label: &str,
         env: &[(String, String)],
-        program: Option<&[String]>,
+        launch: Option<&Launch>,
     ) -> Result<WorkspaceCreated, RuntimeError> {
         let env: Json = env
             .iter()
@@ -746,8 +783,11 @@ impl Hc {
                 "no_parent": true,
                 "no_notify": true,
             });
-            if let Some(program) = program {
-                params["argv"] = json!(program);
+            if let Some(launch) = launch {
+                params["argv"] = json!(launch.argv);
+                params["labels"][AGENT_LABEL] = json!(launch.name);
+                params["labels"][KIND_LABEL] = json!(launch.kind);
+                params["labels"][PID_LABEL] = json!("");
             }
             match self.call("terminal.run", params, DEFAULT_DEADLINE_MS).await {
                 Ok(created) => {
@@ -803,7 +843,50 @@ impl Hc {
         self.open(workspace_id, &space, cwd, label, env, None).await
     }
 
+    pub async fn agent_pane(&self, pane: AgentPane<'_>) -> Result<WorkspaceCreated, RuntimeError> {
+        let launch = self.shell().map(|shell| Launch {
+            argv: launch_argv(&shell, pane.kind, pane.args),
+            name: pane.name.to_string(),
+            kind: pane.kind.to_string(),
+        });
+        let (workspace, space) = match pane.workspace_id {
+            Some(id) => (
+                id.to_string(),
+                space_of(&self.workspace_terminals(id).await?),
+            ),
+            None => (self.new_workspace_id(), pane.label.to_string()),
+        };
+        let launched_at = now_ms();
+        let created = self
+            .open(
+                &workspace,
+                &space,
+                pane.cwd,
+                pane.label,
+                pane.env,
+                launch.as_ref(),
+            )
+            .await?;
+        if launch.is_some() {
+            self.launched
+                .borrow_mut()
+                .insert(created.pane_id.clone(), launched_at);
+        }
+        Ok(created)
+    }
+
+    /// The shell hc opens too, when it can take the agent as its first command.
+    fn shell(&self) -> Option<String> {
+        let shell = match self.options.env.iter().find(|(key, _)| key == "SHELL") {
+            Some((_, shell)) => shell.clone(),
+            None => std::env::var("SHELL").ok()?,
+        };
+        let name = shell.strip_prefix('/')?.rsplit('/').next()?;
+        LAUNCHING_SHELLS.contains(&name).then_some(shell)
+    }
+
     async fn close(&self, terminal: &str) -> Result<(), RuntimeError> {
+        self.launched.borrow_mut().remove(terminal);
         let killed = self
             .get(terminal)
             .await
@@ -848,7 +931,7 @@ impl Hc {
     async fn inventory(&self) -> Result<crate::runtime::ReapInventory, RuntimeError> {
         let mut terminals = self.list(json!({})).await?;
         terminals.sort_by_key(Terminal::created_ms);
-        let mut panes = std::collections::HashMap::new();
+        let mut panes = HashMap::new();
         for terminal in &terminals {
             if let Some(workspace) = terminal.label(WORKSPACE_LABEL) {
                 panes
@@ -909,6 +992,16 @@ impl Hc {
 
     pub async fn agent_start(&self, start: AgentStart<'_>) -> Result<AgentInfo, RuntimeError> {
         let timeout = start.timeout_ms.unwrap_or(DEFAULT_START_TIMEOUT_MS);
+        let launched_at = self.launched.borrow_mut().remove(start.pane_id);
+        let (since, settle) = match launched_at {
+            Some(at) => (at, LAUNCH_EXITED_SETTLE_MS),
+            None => (self.type_agent(&start).await?, START_EXITED_SETTLE_MS),
+        };
+        self.agent_ready(&start, since, settle, timeout).await
+    }
+
+    /// Types the agent's command in the pane's shell, and says when.
+    async fn type_agent(&self, start: &AgentStart<'_>) -> Result<i64, RuntimeError> {
         if !self.sampled_pane(start.pane_id).await?.shell_in_front() {
             return Err(failure(
                 runtime_code::PANE_BUSY,
@@ -923,15 +1016,10 @@ impl Hc {
             json!({ AGENT_LABEL: start.name, KIND_LABEL: start.kind, PID_LABEL: "" }),
         )
         .await?;
-        let command_line = std::iter::once(start.kind)
-            .chain(start.args.iter().map(String::as_str))
-            .map(shell_quote)
-            .collect::<Vec<_>>()
-            .join(" ");
         let typed_at = now_ms();
         self.call(
             "terminal.send",
-            json!({"terminal": start.pane_id, "text": command_line, "force": true}),
+            json!({"terminal": start.pane_id, "text": agent_command(start.kind, start.args), "force": true}),
             DEFAULT_DEADLINE_MS,
         )
         .await
@@ -948,12 +1036,22 @@ impl Hc {
                 error
             }
         })?;
+        Ok(typed_at)
+    }
+
+    async fn agent_ready(
+        &self,
+        start: &AgentStart<'_>,
+        since: i64,
+        settle: i64,
+        timeout: u64,
+    ) -> Result<AgentInfo, RuntimeError> {
         let deadline = now_ms() + timeout as i64;
         let mut left_shell = false;
         let mut back_since: Option<i64> = None;
         loop {
             let pane = self.live_pane(start.pane_id).await?;
-            let reported = pane.status_changed_ms().is_some_and(|at| at >= typed_at);
+            let reported = pane.status_changed_ms().is_some_and(|at| at >= since);
             let shell = pane.shell_in_front();
             if reported && !shell {
                 if pane.status() == AgentStatus::Blocked {
@@ -970,7 +1068,7 @@ impl Hc {
             }
             if shell && left_shell {
                 let since = *back_since.get_or_insert_with(now_ms);
-                if now_ms() - since >= START_EXITED_SETTLE_MS {
+                if now_ms() - since >= settle {
                     return Err(failure(
                         runtime_code::AGENT_EXITED,
                         format!(
@@ -1296,6 +1394,13 @@ impl PaneRuntime for Hc {
         env: &'a [(String, String)],
     ) -> LocalFuture<'a, Result<WorkspaceCreated, RuntimeError>> {
         Box::pin(Hc::tab_create(self, workspace_id, cwd, label, env))
+    }
+
+    fn agent_pane<'a>(
+        &'a self,
+        pane: AgentPane<'a>,
+    ) -> LocalFuture<'a, Result<WorkspaceCreated, RuntimeError>> {
+        Box::pin(Hc::agent_pane(self, pane))
     }
 
     fn workspace_close<'a>(

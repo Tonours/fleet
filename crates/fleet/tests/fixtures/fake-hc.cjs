@@ -65,11 +65,17 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
   }
   if (mode === 'stderr') process.stderr.write('diagnostic'.repeat(8192));
   if (mode === 'rpc-error') return emit(JSON.stringify({ jsonrpc: '2.0', id: request.id, error: { code: -1, message: 'terminal not found', data: { kind: 'not_found' } } }) + '\n', false);
+  // Reads and writes use two connections, so the running agent is a file.
+  if (request.method === 'terminal.send' || request.params.argv) fs.writeFileSync(`${root}/agent`, String(Date.now()));
+  const agent = fs.existsSync(`${root}/agent`) && { status: { state: 'idle' }, status_ms: Number(fs.readFileSync(`${root}/agent`, 'utf8')) };
+  const front = agent ? { ...agent, foreground: { pid: 43, name: 'node' } } : { foreground: { pid: 42, name: 'zsh' } };
   const result = request.method === 'terminal.list'
     ? { terminals: [{ address: key, state: 'live', labels: { 'fleet.workspace': key } }] }
     : request.method === 'terminal.get'
-      ? { address: request.params.terminal, state: 'live', pid: 42, foreground: { pid: 42, name: 'zsh' } }
-      : {};
+      ? { address: request.params.terminal, state: 'live', pid: 42, ...front }
+      : request.method === 'terminal.run'
+        ? { address: 't1' }
+        : {};
   const reply = JSON.stringify({ jsonrpc: '2.0', id: request.id, result, ...(mode === 'stdout-drip' ? { padding: 'x'.repeat(512 * 1024) } : {}) }) + '\n';
   if (mode === 'wrong-id') return emit(JSON.stringify({ jsonrpc: '2.0', id: null, result }) + '\n', false);
   if (mode === 'late-old-id' && previous !== undefined) {

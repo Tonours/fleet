@@ -11,9 +11,9 @@ use fake_runtime::FakeRuntime;
 use fleet::runtime::hc::{HcOptions, create_hc, hc_newer_than_tested};
 use fleet::runtime::herdr::{HerdrOptions, create_herdr};
 use fleet::runtime::{
-    AgentInfo, AgentStart, AgentStatus, Capabilities, Identity, MetadataReport, PaneRuntime,
-    PromptOptions, ReadOptions, ReadSource, RuntimeError, Sound, WorkspaceCreated, WorkspaceEntry,
-    code as runtime_code,
+    AgentInfo, AgentPane, AgentStart, AgentStatus, Capabilities, Identity, MetadataReport,
+    PaneRuntime, PromptOptions, ReadOptions, ReadSource, RuntimeError, Sound, WorkspaceCreated,
+    WorkspaceEntry, code as runtime_code,
 };
 use hc::IsolatedHc;
 use platform::{FakeHerdr, fake_herdr};
@@ -256,6 +256,39 @@ impl Rig {
             .await
     }
 
+    async fn open_with_agent(
+        &self,
+        workspace_id: Option<&str>,
+        name: &str,
+    ) -> (WorkspaceCreated, AgentInfo) {
+        let args = ["--model".to_string(), "m1".to_string()];
+        let created = self
+            .runtime
+            .agent_pane(AgentPane {
+                workspace_id,
+                cwd: &self.cwd(),
+                label: "fleet:a",
+                env: &[],
+                name,
+                kind: KIND,
+                args: &args,
+            })
+            .await
+            .expect("agent pane");
+        let info = self
+            .runtime
+            .agent_start(AgentStart {
+                name,
+                kind: KIND,
+                pane_id: &created.pane_id,
+                timeout_ms: Some(START_TIMEOUT_MS),
+                args: &args,
+            })
+            .await
+            .expect("agent start");
+        (created, info)
+    }
+
     async fn started(&self, env: &[(String, String)]) -> (WorkspaceCreated, AgentInfo) {
         let created = self.create("fleet:a", env).await;
         let info = self.start_in(&created.pane_id).await.expect("agent start");
@@ -332,6 +365,42 @@ async fn starts_an_agent_inside_the_pane_shell(rig: Rig) {
     let shell = processes.shell_pid.expect("shell pid");
     assert!(processes.foreground_process_group_id.is_some());
     assert_ne!(processes.foreground_process_group_id, Some(shell));
+}
+
+async fn opens_a_pane_with_its_agent(rig: Rig) {
+    let (first, info) = rig.open_with_agent(None, AGENT).await;
+    assert_eq!(info.name.as_deref(), Some(AGENT));
+    assert_eq!(info.status, AgentStatus::Idle);
+    assert_eq!(info.pane_id, first.pane_id);
+    let processes = rig
+        .runtime
+        .pane_process_info(&first.pane_id)
+        .await
+        .expect("process info");
+    assert_ne!(processes.foreground_process_group_id, processes.shell_pid);
+    assert_eq!(
+        rig.prompt("reply pong-43").await.expect("prompt"),
+        AgentStatus::Idle
+    );
+    assert!(rig.recent(AGENT).await.contains("pong-43"));
+
+    let (second, info) = rig
+        .open_with_agent(Some(&first.workspace_id), "fleet-beside")
+        .await;
+    assert_eq!(second.workspace_id, first.workspace_id);
+    assert_ne!(second.pane_id, first.pane_id);
+    assert_eq!(info.name.as_deref(), Some("fleet-beside"));
+
+    assert_eq!(rig.prompt("exit").await.expect("prompt"), AgentStatus::Done);
+    rig.settles(None).await;
+    let panes = rig
+        .runtime
+        .pane_list(&first.workspace_id)
+        .await
+        .expect("panes");
+    assert_eq!(panes.len(), 2, "the shell outlives its agent");
+    let restarted = rig.start_in(&first.pane_id).await.expect("start again");
+    assert_eq!(restarted.pane_id, first.pane_id);
 }
 
 async fn finds_the_agent_by_name_and_by_pane(rig: Rig) {
@@ -596,6 +665,7 @@ macro_rules! contract {
 
 contract!(
     starts_an_agent_inside_the_pane_shell,
+    opens_a_pane_with_its_agent,
     finds_the_agent_by_name_and_by_pane,
     prompts_and_reads_the_reply,
     refuses_a_prompt_while_the_agent_is_blocked,

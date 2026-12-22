@@ -1,5 +1,6 @@
 use fleet::runtime::hc::{Hc, HcOptions, create_hc};
-use serde_json::Value;
+use fleet::runtime::{AgentPane, AgentStart, AgentStatus};
+use serde_json::{Value, json};
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
@@ -17,6 +18,10 @@ impl Rig {
     }
 
     fn with_health(health: Option<fleet::health::Recorder>) -> Self {
+        Self::build(health, "/bin/zsh")
+    }
+
+    fn build(health: Option<fleet::health::Recorder>, shell: &str) -> Self {
         let parent = std::env::var_os("FLEET_TEST_TMP")
             .map(std::path::PathBuf::from)
             .unwrap_or_else(std::env::temp_dir);
@@ -41,10 +46,13 @@ impl Rig {
             hc: create_hc(HcOptions {
                 health,
                 binary: binary.to_string_lossy().into_owned(),
-                env: vec![(
-                    "FAKE_HC_ROOT".into(),
-                    root.path().to_string_lossy().into_owned(),
-                )],
+                env: vec![
+                    (
+                        "FAKE_HC_ROOT".into(),
+                        root.path().to_string_lossy().into_owned(),
+                    ),
+                    ("SHELL".into(), shell.into()),
+                ],
                 ..HcOptions::default()
             }),
             root,
@@ -68,6 +76,44 @@ impl Rig {
             .iter()
             .filter_map(|e| e["spawn"].as_u64().map(|p| p as u32))
             .collect()
+    }
+
+    fn calls(&self, method: &str) -> Vec<Value> {
+        self.events()
+            .into_iter()
+            .map(|event| event["request"].clone())
+            .filter(|request| request["method"] == method)
+            .map(|request| request["params"].clone())
+            .collect()
+    }
+
+    async fn start_agent(&self) {
+        let args = ["--label".to_string(), "it's mine".to_string()];
+        let created = self
+            .hc
+            .agent_pane(AgentPane {
+                workspace_id: None,
+                cwd: "/repo",
+                label: "fleet:a",
+                env: &[],
+                name: "fleet-a",
+                kind: "claude",
+                args: &args,
+            })
+            .await
+            .unwrap();
+        let info = self
+            .hc
+            .agent_start(AgentStart {
+                name: "fleet-a",
+                kind: "claude",
+                pane_id: &created.pane_id,
+                timeout_ms: Some(3_000),
+                args: &args,
+            })
+            .await
+            .unwrap();
+        assert_eq!(info.status, AgentStatus::Idle);
     }
 
     async fn requests(&self, count: usize) {
@@ -549,5 +595,61 @@ async fn cancellation_during_a_fragmented_frame_preserves_the_parser() {
     rig.mode("");
     assert!(rig.hc.server_running().await.unwrap());
     assert_eq!(rig.pids().len(), 1);
+    rig.hc.shutdown().await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn opens_a_pane_with_its_agent_and_types_nothing() {
+    let rig = Rig::build(None, "/bin/zsh");
+    rig.start_agent().await;
+    let [run] = &rig.calls("terminal.run")[..] else {
+        panic!("one terminal: {:?}", rig.events());
+    };
+    assert_eq!(
+        run["argv"],
+        json!([
+            "/bin/zsh",
+            "-l",
+            "-i",
+            "-c",
+            r"trap : INT; 'claude' '--label' 'it'\''s mine'; while fg 2>/dev/null; do :; done; exec '/bin/zsh' -l"
+        ])
+    );
+    assert_eq!(run["labels"]["fleet.agent"], "fleet-a");
+    assert_eq!(run["labels"]["fleet.kind"], "claude");
+    assert_eq!(rig.calls("terminal.send"), [] as [Value; 0]);
+    assert_eq!(
+        rig.calls("terminal.label"),
+        [json!({"terminal": "t1", "labels": {"fleet.pid": "43"}})]
+    );
+    rig.hc.shutdown().await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn types_the_agent_in_a_shell_fleet_cannot_launch_it_from() {
+    let rig = Rig::build(None, "/usr/bin/fish");
+    rig.start_agent().await;
+    let run = &rig.calls("terminal.run")[0];
+    assert!(run["argv"].is_null(), "{run}");
+    assert!(run["labels"]["fleet.agent"].is_null(), "{run}");
+    let sent = rig.calls("terminal.send");
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0]["text"], r"'claude' '--label' 'it'\''s mine'");
+    rig.hc.shutdown().await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn restarts_an_agent_in_its_pane_by_typing_it() {
+    let rig = Rig::build(None, "/bin/bash");
+    rig.start_agent().await;
+    let restart = AgentStart {
+        name: "fleet-a",
+        kind: "claude",
+        pane_id: "t1",
+        timeout_ms: Some(200),
+        args: &[],
+    };
+    let busy = rig.hc.agent_start(restart).await.unwrap_err();
+    assert_eq!(busy.code, "agent_pane_busy", "the first agent is in front");
     rig.hc.shutdown().await;
 }

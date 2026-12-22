@@ -13,8 +13,8 @@ use crate::harness::run::{
 use crate::ids::uuid_v4;
 use crate::peer::native::ProcessTable;
 use crate::runtime::{
-    AgentStart, AgentStatus, PaneEntry, PaneObservation, PaneRuntime, PromptOptions, ReadOptions,
-    ReadSource, RuntimeError, SHELLS, WorkspaceCreated, code as runtime_code,
+    AgentPane, AgentStart, AgentStatus, PaneEntry, PaneObservation, PaneRuntime, PromptOptions,
+    ReadOptions, ReadSource, RuntimeError, SHELLS, WorkspaceCreated, code as runtime_code,
 };
 use crate::storage::db::{
     PaneFields, SessionEnd, SessionLabel, SessionOutcome, SessionRecord, Storage, StorageError,
@@ -847,11 +847,21 @@ impl Panes {
     async fn open_pane(
         &self,
         request: &PaneRequest,
+        args: &[String],
         env: &[(String, String)],
         root: Option<&ThreadRecord>,
         opened: &mut Option<Opened>,
     ) -> CallResult<Result<WorkspaceCreated, String>> {
         let thread = self.thread_of(request.thread.as_deref())?;
+        let agent = AgentPane {
+            workspace_id: None,
+            cwd: &request.cwd,
+            label: "",
+            env,
+            name: &request.name,
+            kind: request.harness.kind.as_str(),
+            args,
+        };
         let borrowed = match root {
             Some(root) => self.topic_workspace(&root.id)?,
             None => None,
@@ -863,7 +873,11 @@ impl Panes {
             match self
                 .deps
                 .herdr
-                .tab_create(&workspace, &request.cwd, &tab_label, env)
+                .agent_pane(AgentPane {
+                    workspace_id: Some(&workspace),
+                    label: &tab_label,
+                    ..agent.clone()
+                })
                 .await
             {
                 Ok(created) => {
@@ -880,7 +894,10 @@ impl Panes {
         match self
             .deps
             .herdr
-            .workspace_create(&request.cwd, &workspace_label, env)
+            .agent_pane(AgentPane {
+                label: &workspace_label,
+                ..agent
+            })
             .await
         {
             Ok(created) => {
@@ -995,7 +1012,9 @@ impl Panes {
             Some(lock) => Some(lock.lock().await),
             None => None,
         };
-        let created = self.open_pane(request, &env, root.as_ref(), opened).await;
+        let created = self
+            .open_pane(request, args, &env, root.as_ref(), opened)
+            .await;
         let recorded = match created {
             Ok(Ok(created)) => self
                 .deps

@@ -644,3 +644,35 @@ test('the bottom margin of a list is there from its first frame', { tag: '@flow'
   expect(then).toBe('44px');
   expect(first).toBe(then);
 });
+
+for (const width of [900, 1440]) {
+  test(`no control moves once a space shows, at ${width} px`, { tag: '@flow' }, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    const rig = await open(page, personal, true, true);
+    await expect(field(page)).toBeVisible();
+    // GitHub does not answer: what the detail says of its reading is there from the first frame.
+    const { release } = rig.holdRequest('personal');
+    for (const key of ['p', '2', 'p', '1']) {
+      const [first, then] = await page.evaluate(async (key) => {
+        const places = () =>
+          [...document.querySelectorAll<HTMLElement>('main :is(button, a, input, textarea, summary, [data-item])')]
+            .filter((el) => el.checkVisibility({ visibilityProperty: true }) && el.getClientRects().length)
+            .map((el) => {
+              const { left, top } = el.getBoundingClientRect();
+              const name = el.getAttribute('aria-label') ?? el.textContent!.trim().slice(0, 40);
+              return `${el.tagName} ${name} ${Math.round(left)},${Math.round(top)}`;
+            });
+        const shown = document.querySelector<HTMLElement>('main section[aria-label]:not([hidden])')!;
+        document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+        for (let i = 0; i < 200 && !shown.hidden; i++) await Promise.resolve();
+        const first = places();
+        await new Promise((done) => setTimeout(done, 400));
+        return [first, places()];
+      }, key);
+      expect(first.length, key).toBeGreaterThan(1);
+      // A control may still arrive, like the message field. None that shows moves.
+      expect(then, key).toEqual(expect.arrayContaining(first));
+    }
+    release();
+  });
+}

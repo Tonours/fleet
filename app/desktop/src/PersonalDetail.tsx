@@ -325,9 +325,11 @@ export function PersonalDetail({
     }
   }
   const valid = !!pr.head && /^[0-9a-f]{40}$/i.test(pr.head);
+  // Said from the first frame, before the space reads: the line would move what is below it.
+  const unread = valid && !stale && !problem && !busy && !page;
   useEffect(() => {
-    if (active && valid && !stale && !problem && !busy && !page) void load('detail');
-  }, [active, valid, stale, problem, busy, page]);
+    if (active && unread) void load('detail');
+  }, [active, unread]);
   const sortedChecks = detail
     ? [...detail.checks.items].sort((a, b) => checkRank(a.status) - checkRank(b.status))
     : [];
@@ -412,7 +414,7 @@ export function PersonalDetail({
               </code>
               <span>· GitHub lu le {dateLabel(page.at, now)}</span>
             </p>
-          ) : busy ? (
+          ) : busy || unread ? (
             <p role="status" className="m-0 text-xs text-muted-foreground">
               Lecture en cours…
             </p>

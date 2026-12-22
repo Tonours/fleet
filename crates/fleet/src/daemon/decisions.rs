@@ -418,12 +418,16 @@ pub(super) fn question_views(
     at: Option<i64>,
     take: usize,
 ) -> Result<(Value, Value), StorageError> {
-    let mut questions = db.escalated_questions()?;
-    let total = questions.len();
-    if at.is_none() {
-        questions.truncate(take);
-    }
-    let facts = Facts::of(db, questions, at.is_some())?;
+    let ranked = at.is_some();
+    let read = db.reuse("question facts", format!("{ranked} {take}"), || {
+        let mut questions = db.escalated_questions()?;
+        let total = questions.len();
+        if !ranked {
+            questions.truncate(take);
+        }
+        Ok::<_, StorageError>((total, Facts::of(db, questions, ranked)?))
+    })?;
+    let (total, facts) = &*read;
     let fields = |q: &QuestionRecord| {
         let asker = match &q.from {
             QuestionFrom::Agent(name) => name.clone(),

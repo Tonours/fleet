@@ -9,6 +9,7 @@ use fleet::storage::db::{PrState, SessionOutcome, ThreadPr, ThreadState};
 use fleet::time::skew_clock;
 use serde_json::{Value, json};
 use std::path::Path;
+use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 const HOUR_MS: u64 = 3_600_000;
@@ -182,6 +183,16 @@ impl Fleet {
             deps.gh = Some(gh);
             deps.quiet_pr_ms = None;
         });
+        // `gh` finds the PRs of a branch only from a checkout with a remote.
+        let origin = "https://github.com/acme/app.git";
+        for args in [&["init", "-q"][..], &["remote", "add", "origin", origin]] {
+            let status = Command::new("git")
+                .arg("-C")
+                .arg(&env.dir)
+                .args(args)
+                .status();
+            assert!(status.expect("run git").success(), "{args:?}");
+        }
         let raw = rusqlite::Connection::open(format!("{}/fleet.sqlite", env.dir))
             .expect("open the database");
         for index in 0..=IDLE + CHECKS_RUNNING {

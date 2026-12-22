@@ -7,9 +7,10 @@ use super::asks::{
 };
 use super::panes::{PaneStateFn, PaneStatus};
 use super::pr_overview::{PrFeed, PrRead, overview_json};
-use super::progress::{Phase, progress};
+use super::progress::{Phase, Sample, progress};
 use super::shows::question_seen;
 use super::socket::{CallError, CallResult};
+use crate::board::json::object;
 use crate::board::render::clean;
 use crate::config::schema::{FleetSpec, HarnessKind};
 use crate::exec::join_all;
@@ -23,12 +24,12 @@ use crate::storage::db::board_rows::BoardRows;
 use crate::storage::db::{
     OneShotRow, Page, PrState, ProposalRecord, ProposalStatus, QuestionRecord, ReviewRecord,
     STEP_SAMPLE, SampleKey, SessionKind, SessionRecord, SlackReviewStatus, Storage, StorageError,
-    ThreadRecord, ThreadState, ThreadStep, TicketRecord, TicketState, wake_label,
+    ThreadRecord, ThreadState, TicketRecord, TicketState, wake_label,
 };
 use crate::time::{iso_string, now_ms};
 use serde_json::{Map, Value, json};
 use std::cell::RefCell;
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, hash_map::Entry};
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -357,8 +358,12 @@ fn sources_json(storage: &Storage, now: i64) -> Vec<Value> {
 
 fn listed(items: Vec<Value>, total: i64) -> Value {
     let more = total - i64::try_from(items.len()).unwrap_or(0);
-    json!({ "items": items, "more": more })
+    object([("items", Value::Array(items)), ("more", more.into())])
 }
+
+/// The first one-shot to leave the window that `OLDEST_SHOT` opens.
+const OLDEST_SHOT: &str =
+    "SELECT min(ended_at) FROM sessions WHERE kind = 'one-shot' AND ended_at > ?";
 
 fn ticket_json(ticket: &TicketRecord) -> Value {
     json!({
@@ -393,14 +398,15 @@ fn add_progress(
     rows: &BoardRows,
     records: &[ThreadRecord],
     views: &mut [Value],
-    samples: &mut HashMap<SampleKey, Vec<Vec<ThreadStep>>>,
+    samples: &mut HashMap<SampleKey, Sample>,
     now: i64,
 ) -> CallResult<()> {
     for (thread, view) in records.iter().zip(views.iter_mut()) {
         let steps = rows.steps.get(&thread.id).map_or(&[][..], Vec::as_slice);
         let resolved = thread.state == ThreadState::Resolved;
-        let sample: &[Vec<ThreadStep>] = if resolved || steps.is_empty() {
-            &[]
+        let none = Sample::default();
+        let sample = if resolved || steps.is_empty() {
+            &none
         } else {
             let key = SampleKey {
                 project: thread.project.clone(),
@@ -408,11 +414,16 @@ fn add_progress(
                 repo: thread.repo.is_some(),
                 pr: thread.pr.is_some(),
             };
-            if !samples.contains_key(&key) {
-                let rows = storage.step_sample(&key, STEP_SAMPLE)?;
-                samples.insert(key.clone(), rows);
+            match samples.entry(key) {
+                Entry::Occupied(sample) => sample.into_mut(),
+                Entry::Vacant(slot) => {
+                    let key = slot.key();
+                    let rows = storage.reuse("step sample", format!("{key:?}"), || {
+                        storage.step_sample(key, STEP_SAMPLE)
+                    })?;
+                    slot.insert(Sample::of(&rows, now))
+                }
             }
-            samples.get(&key).map_or(&[], Vec::as_slice)
         };
         let phase = if resolved {
             Phase::Resolved
@@ -459,7 +470,7 @@ fn one_shot_json(shot: &OneShotRow) -> Value {
 /// Longest proposal args the snapshot carries, in characters.
 const ARGS_CHARS: usize = 4000;
 
-fn queued(page: Page<ProposalRecord>, desktop: bool) -> Value {
+fn queued(page: &Page<ProposalRecord>, desktop: bool) -> Value {
     listed(
         page.items
             .iter()
@@ -688,11 +699,15 @@ async fn snapshot_phases(
                         (|| -> CallResult<_> {
                             let mut collect = |mut input: BoardInput| {
                                 if has_reviewer {
-                                    input.pr_reviews = Some(storage.reviews_in_orgs(
-                                        crate::storage::db::REVIEW_STATES,
-                                        20,
-                                        &input.github_orgs,
-                                    )?);
+                                    let orgs = &input.github_orgs;
+                                    let states = crate::storage::db::REVIEW_STATES;
+                                    input.pr_reviews = Some(
+                                        storage
+                                            .reuse("pr reviews", format!("{orgs:?}"), || {
+                                                storage.reviews_in_orgs(states, 20, orgs)
+                                            })?
+                                            .to_vec(),
+                                    );
                                 }
                                 render_snapshot(storage, &fleet, input, &mut next)
                             };
@@ -850,7 +865,7 @@ fn render_snapshot(
         prs,
         sources,
     } = input;
-    let threads = storage.live_threads(None, LIMIT)?;
+    let threads = storage.reuse("live threads", "", || storage.live_threads(None, LIMIT))?;
     let pr_reviews = pr_reviews.map(|mut records| {
         records.retain(|pr| super::gh::in_orgs(&github_orgs, &pr.repo));
         records
@@ -870,26 +885,35 @@ fn render_snapshot(
             }
         }
     }
-    let kept = storage.kept_threads(LIMIT)?;
-    let asks = storage.open_ask_counts()?;
+    let kept = storage.reuse("kept threads", "", || storage.kept_threads(LIMIT))?;
+    let asks = storage.reuse("open asks", "", || storage.open_ask_counts())?;
     let brief = if desktop {
         None
     } else {
         storage.latest_brief()?
     };
     let since = iso_string(now - DECIDED_MS);
-    let recent = storage.recent_families(&since, LIMIT)?;
+    let recent = storage.reuse_since(
+        "recent families",
+        "",
+        &since,
+        "SELECT min(resolved_at) FROM threads WHERE resolved_at >= ?",
+        || storage.recent_families(&since, LIMIT),
+    )?;
     let records = threads
         .items
         .iter()
         .chain(&recent.items)
         .chain(&kept.items)
         .collect::<Vec<_>>();
-    let rows = storage.board_rows(&records)?;
+    let ids: Vec<_> = records.iter().map(|thread| thread.id.as_str()).collect();
+    let rows = storage.reuse("board rows", format!("{ids:?}"), || {
+        storage.board_rows(&records)
+    })?;
     let blocked_total = i64::try_from(blocked.len()).unwrap_or(0);
 
     let take = LIMIT as usize;
-    let relays = storage.live_relays()?;
+    let relays = storage.reuse("live relays", "", || storage.live_relays())?;
     let relay_of = |id: &str| {
         relays
             .iter()
@@ -972,13 +996,19 @@ fn render_snapshot(
     phase("rest");
     let mut agents = Vec::new();
     for agent in &fleet.agents {
-        let tick = storage.last_tick(&agent.name)?;
-        let failed = storage.last_failed_tick(&agent.name)?;
-        let shot = storage.last_one_shot(&agent.name)?.filter(|shot| {
+        let runs = storage.reuse("agent runs", &agent.name, || {
+            Ok::<_, StorageError>((
+                storage.last_tick(&agent.name)?,
+                storage.last_failed_tick(&agent.name)?,
+                storage.last_one_shot(&agent.name)?,
+            ))
+        })?;
+        let (tick, failed, shot) = &*runs;
+        let shot = shot.as_ref().filter(|shot| {
             tick.as_ref()
                 .is_none_or(|tick| shot.started_at > tick.tick.admitted_at)
         });
-        let last_run = match (shot, &tick) {
+        let last_run = match (shot, tick) {
             (Some(shot), _) => {
                 json!({ "kind": "one-shot", "at": shot.started_at, "outcome": shot.outcome })
             }
@@ -993,7 +1023,7 @@ fn render_snapshot(
             "name": agent.name,
             "project": agent.project,
             "lastRun": last_run,
-            "lastTick": tick.map(|tick| json!({
+            "lastTick": tick.as_ref().map(|tick| json!({
                 "id": tick.tick.id,
                 "trigger": tick.tick.trigger,
                 "slot": tick.tick.slot,
@@ -1001,7 +1031,7 @@ fn render_snapshot(
                 "outcome": to_json(&tick.outcome),
                 "endedAt": tick.ended_at,
             })),
-            "lastError": failed.map(|failed| json!({
+            "lastError": failed.as_ref().map(|failed| json!({
                 "id": failed.tick.tick.id,
                 "trigger": failed.tick.tick.trigger,
                 "admittedAt": failed.tick.tick.admitted_at,
@@ -1014,19 +1044,35 @@ fn render_snapshot(
     }
     let (questions, decisions) =
         super::decisions::question_views(storage, desktop.then_some(now), take)?;
-    let review_requests = storage.recent_slack_reviews_in_orgs(&since, LIMIT, &github_orgs)?;
+    let review_requests = storage.reuse_since(
+        "review requests",
+        format!("{github_orgs:?}"),
+        &since,
+        "SELECT min(reacted_at) FROM slack_reviews WHERE reacted_at >= ?",
+        || storage.recent_slack_reviews_in_orgs(&since, LIMIT, &github_orgs),
+    )?;
     let decided = if desktop {
         vec![]
     } else {
         storage.decided_since(&since)?
     };
-    let tickets = storage.board_tickets(&OPEN_TICKETS, &CLOSED_TICKETS, &since, LIMIT)?;
+    let tickets = storage.reuse_since(
+        "board tickets",
+        "",
+        &since,
+        "SELECT min(updated_at) FROM tickets WHERE updated_at >= ?",
+        || storage.board_tickets(&OPEN_TICKETS, &CLOSED_TICKETS, &since, LIMIT),
+    )?;
     let shot_since = iso_string(now - ONE_SHOT_MS);
     let one_shots = if desktop {
-        let omitted = (storage.recent_shot_count(&shot_since)? - LIMIT).max(0);
-        listed(vec![], omitted)
+        let count = storage.reuse_since("shot count", "", &shot_since, OLDEST_SHOT, || {
+            storage.recent_shot_count(&shot_since)
+        })?;
+        listed(vec![], (*count - LIMIT).max(0))
     } else {
-        let shots = storage.recent_one_shots(&shot_since, LIMIT)?;
+        let shots = storage.reuse_since("one shots", "", &shot_since, OLDEST_SHOT, || {
+            storage.recent_one_shots(&shot_since, LIMIT)
+        })?;
         listed(shots.items.iter().map(one_shot_json).collect(), shots.total)
     };
     let prs = match prs {
@@ -1049,49 +1095,65 @@ fn render_snapshot(
             paused,
         )?)
     };
-    let mut snapshot = json!({
-        "at": at,
-        "scheduledTasks":tasks,
-        "timezone": fleet.timezone,
-        "paused": paused,
-        "daemon": {
-            "pid": pid,
-            "startedAt": started_at,
-            "rssBytes": rss_bytes,
-        },
-        "needsYou": {
-            "unknown": queued(storage.owner_queue(ProposalStatus::Unknown, LIMIT)?, desktop),
-            "proposals": queued(storage.owner_queue(ProposalStatus::Pending, LIMIT)?, desktop),
-            "questions": questions,
-            "blocked": listed(blocked.into_iter().take(take).collect(), blocked_total),
-            "kept": listed(kept_items, kept.total),
-
-        },
-        "decided": decided,
-        "tickets": listed(
-            tickets.items.iter().map(ticket_json).collect(),
-            tickets.total,
+    let waiting = |status: ProposalStatus| {
+        storage
+            .reuse("owner queue", status.as_str(), || {
+                storage.owner_queue(status, LIMIT)
+            })
+            .map(|page| queued(&page, desktop))
+    };
+    let needs_you = object([
+        ("unknown", waiting(ProposalStatus::Unknown)?),
+        ("proposals", waiting(ProposalStatus::Pending)?),
+        ("questions", questions),
+        (
+            "blocked",
+            listed(blocked.into_iter().take(take).collect(), blocked_total),
         ),
-        "recent": listed(recent_items, recent.total),
-        "panes": panes,
-        "threads": listed(thread_items, threads.total),
-        "agents": agents,
-        "oneShots": one_shots,
-        "sources": sources,
-        "reviews": watch.map_or(Value::Null, |watch| to_json(&watch)),
-        "prReviews": pr_reviews.map_or(Value::Null, |records| to_json(&records)),
-        "prs": prs,
-        "reviewRequests": listed(review_requests.items.iter().map(review_request_json).collect(), review_requests.total),
-        "brief": brief.map(|brief| json!({
-            "id": brief.id,
-            "since": brief.since,
-            "until": brief.until,
-            "createdAt": brief.created_at,
-            "synthesis": brief.synthesis,
-            "note": brief.note,
-            "changes": brief.changes,
-        })),
-    });
+        ("kept", listed(kept_items, kept.total)),
+    ]);
+    let ticket_items = tickets.items.iter().map(ticket_json).collect();
+    let request_items = review_requests.items.iter().map(review_request_json);
+    let mut snapshot = object([
+        ("at", at.into()),
+        ("scheduledTasks", tasks),
+        ("timezone", json!(fleet.timezone)),
+        ("paused", paused.into()),
+        (
+            "daemon",
+            json!({"pid": pid, "startedAt": started_at, "rssBytes": rss_bytes}),
+        ),
+        ("needsYou", needs_you),
+        ("decided", to_json(&decided)),
+        ("tickets", listed(ticket_items, tickets.total)),
+        ("recent", listed(recent_items, recent.total)),
+        ("panes", Value::Array(panes)),
+        ("threads", listed(thread_items, threads.total)),
+        ("agents", Value::Array(agents)),
+        ("oneShots", one_shots),
+        ("sources", Value::Array(sources)),
+        ("reviews", to_json(&watch)),
+        ("prReviews", to_json(&pr_reviews)),
+        ("prs", prs),
+        (
+            "reviewRequests",
+            listed(request_items.collect(), review_requests.total),
+        ),
+        (
+            "brief",
+            brief.map_or(Value::Null, |brief| {
+                json!({
+                    "id": brief.id,
+                    "since": brief.since,
+                    "until": brief.until,
+                    "createdAt": brief.created_at,
+                    "synthesis": brief.synthesis,
+                    "note": brief.note,
+                    "changes": brief.changes,
+                })
+            }),
+        ),
+    ]);
     if storage.desktop_quiet()? {
         snapshot["desktopQuiet"] = json!(true);
     }
@@ -1105,14 +1167,15 @@ fn render_snapshot(
             records: if desktop {
                 threads
                     .items
-                    .into_iter()
-                    .chain(recent.items)
-                    .chain(kept.items)
+                    .iter()
+                    .chain(&recent.items)
+                    .chain(&kept.items)
+                    .cloned()
                     .collect()
             } else {
                 Vec::new()
             },
-            relations: rows.links,
+            relations: Rc::clone(&rows.links),
         },
         raw: snapshot,
         now,

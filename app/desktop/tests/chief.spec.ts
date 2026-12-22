@@ -1944,6 +1944,56 @@ for (const [gap, changed] of [[155, true], [0, false], [0, true]] as const) {
   }
 }
 
+for (const gap of [0, 155]) {
+  test(`A decision detail failing again at once never moves the visible message, gap=${gap} @flow`, async ({ page }) => {
+    await page.clock.install();
+    // React schedules on setImmediate when there is one. As a microtask, it leaves no room
+    // for a frame between the error leaving and coming back.
+    await page.addInitScript(() => {
+      Object.assign(window, { setImmediate: (run: () => void) => queueMicrotask(run) });
+    });
+    const rig = await open(page, board => {
+      board.needsYou.questions.items = board.needsYou.questions.items.slice(0, 1);
+    }, true, true, {
+      eligible: false,
+      prepare(chat) {
+        seedMessages(chat, 9);
+        const handle = chat.handle;
+        chat.handle = request => request.decision ? 'timeout' : handle(request);
+      },
+    });
+    const card = askCard(page);
+    const warning = card.locator('[data-tone=warning]').filter({ hasText: 'Lecture impossible' });
+    await expect(warning).toBeVisible();
+    const message = page.locator('[data-part=message]').nth(7);
+    await expect(message).toBeAttached();
+    await page.getByRole('main').evaluate((el, gap) => { el.scrollTop = el.scrollHeight - el.clientHeight - gap; }, gap);
+    await page.clock.runFor(200);
+    // Refuse inside the page: a reply from the test process usually takes a frame or more.
+    const retries = await page.evaluateHandle(() => {
+      const bridge = (window as Window & typeof globalThis & {
+        __TAURI_INTERNALS__: { invoke(name: string, args: { request?: { decision?: unknown } }): Promise<unknown> };
+      }).__TAURI_INTERNALS__;
+      const invoke = bridge.invoke;
+      const retries = { count: 0 };
+      bridge.invoke = async (name, args) => {
+        if (!args.request?.decision) return invoke(name, args);
+        retries.count++;
+        throw 'timeout';
+      };
+      return retries;
+    });
+    const top = () => message.evaluate(el => el.getBoundingClientRect().top);
+    const initial = await top();
+    rig.state.latest++;
+    await page.clock.fastForward(5100);
+    await expect.poll(() => retries.evaluate(r => r.count)).toBeGreaterThan(0);
+    await expect(warning).toBeVisible();
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    expect(Math.abs(await top() - initial)).toBeLessThanOrEqual(1);
+  });
+}
+
 for (const [gap, shrink] of [[155, false], [155, true], [0, true]] as const) {
   test(`A decision resize still pending when the board arrives is applied once, gap=${gap}, shrink=${shrink} @flow`, async ({ page }) => {
     await page.clock.install();

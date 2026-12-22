@@ -479,6 +479,8 @@ impl Slack {
                 if !run.own && (run.verify_started_at.is_some() || read_before) {
                     return Reading::Unread;
                 }
+                // Same verdict: the report's own link, not the one an earlier reading gave.
+                let stored = stored.filter(|stored| stored.verdict != result.verdict);
                 Reading::Held(stored.unwrap_or(result), None)
             }
         }
@@ -717,8 +719,9 @@ impl Slack {
 
     /// The reaction a message shows for the reviews it carries: `None` when it
     /// is not carrying `item` any more, `Some(None)` while one is pending. A
-    /// verdict whose reply was never tried may still change, so it counts as
-    /// pending: the last review delivered sets the reaction.
+    /// verdict whose reply was never tried, or that waits for GitHub, may still
+    /// change, so it counts as pending: the last review delivered sets the
+    /// reaction.
     fn message_reaction(
         &self,
         item: &str,
@@ -742,10 +745,11 @@ impl Slack {
                     .storage
                     .slack_post_of(SlackKind::Review, &review.thread, "")?
                     .is_some()
-                || self
-                    .storage
-                    .slack_sending(SlackKind::Review, &review.thread, "")?
-                    .is_some();
+                || review.verify_started_at.is_none()
+                    && self
+                        .storage
+                        .slack_sending(SlackKind::Review, &review.thread, "")?
+                        .is_some();
             results.push(result.filter(|_| settled));
         }
         if results.iter().any(Option::is_none) {

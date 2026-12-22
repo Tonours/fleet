@@ -7155,6 +7155,112 @@ fn a_changed_verdict_leaves_one_reaction_on_a_shared_message() {
     });
 }
 
+// it: during an outage, a shared message shows no verdict whose reply is in doubt
+#[test]
+fn an_outage_never_shows_a_doubtful_request_for_changes_on_a_shared_message() {
+    run(async {
+        let rig = rig();
+        ask_in_thread(
+            &rig,
+            "5.1",
+            "review https://github.com/o/r/pull/7 https://github.com/o/r/pull/8",
+        )
+        .await;
+        POSTED_REVIEW
+            .with(|answer| *answer.borrow_mut() = Ok(held(7, PostedVerdict::ChangesRequested)));
+        rig.queue(
+            "chat.postMessage",
+            r#"{"ok":false,"error":"internal_error"}"#,
+            "500 ",
+        );
+        for ts in ["6.2", "6.3"] {
+            rig.queue(
+                "chat.postMessage",
+                &format!(r#"{{"ok":true,"channel":"C9","ts":"{ts}"}}"#),
+                "200 ",
+            );
+        }
+        finish_thread_report(&rig, "th-2", CLEAN_REPORT, true);
+        sweep_review(&rig).await;
+        POSTED_REVIEW.with(|answer| *answer.borrow_mut() = Err(OUTAGE.to_string()));
+        finish_thread_report(&rig, "th-2-2", CLEAN_REPORT, true);
+        for _ in 0..2 {
+            sweep_review(&rig).await;
+        }
+        assert_eq!(review_results(&rig).len(), 2);
+        for ts in ["5.0", "5.1"] {
+            assert_eq!(shown_on(&rig, ts), ["eyes"], "{ts}");
+        }
+        POSTED_REVIEW.with(|answer| *answer.borrow_mut() = Ok(None));
+        wait_check();
+        rig.queue("auth.test", r#"{"ok":true,"bot_id":"B0FLEET"}"#, "200 ");
+        for _ in 0..8 {
+            rig.queue(
+                "conversations.replies",
+                r#"{"ok":true,"messages":[],"has_more":false,"response_metadata":{"next_cursor":""}}"#,
+                "200 ",
+            );
+        }
+        for _ in 0..4 {
+            sweep_review(&rig).await;
+            wait_check();
+        }
+        assert!(rig.storage.pending_slack_reviews().unwrap().is_empty());
+        for ts in ["5.0", "5.1"] {
+            assert_eq!(shown_on(&rig, ts), ["ok_hand"], "{ts}");
+        }
+        rig.slack.stop().await;
+    });
+}
+
+// it: during an outage, a reply sent again links what the report cites, not an earlier reading
+#[test]
+fn an_outage_links_the_review_the_report_cites() {
+    run(async {
+        for outage in [true, false] {
+            let rig = rig();
+            ask_in_thread(&rig, "5.1", "review https://github.com/o/r/pull/7").await;
+            let read = held(7, PostedVerdict::ChangesRequested);
+            let cited = "https://github.com/o/r/pull/7#pullrequestreview-5";
+            let url = read.clone().unwrap().url;
+            assert_ne!(url, cited);
+            POSTED_REVIEW.with(|answer| *answer.borrow_mut() = Ok(read));
+            rig.queue(
+                "chat.postMessage",
+                r#"{"ok":false,"error":"ratelimited"}"#,
+                "429 0",
+            );
+            rig.queue(
+                "chat.postMessage",
+                r#"{"ok":true,"channel":"C9","ts":"6.1"}"#,
+                "200 ",
+            );
+            finish_review_report(
+                &rig,
+                &format!(
+                    r#"fleet-review-result: {{"verdict":"changes-requested","summary":"Fix the check","review_url":"{cited}"}}"#
+                ),
+                true,
+            );
+            sweep_review(&rig).await;
+            if outage {
+                POSTED_REVIEW.with(|answer| *answer.borrow_mut() = Err(OUTAGE.to_string()));
+            }
+            sweep_review(&rig).await;
+            let results = review_results(&rig);
+            assert_eq!(results.len(), 2);
+            let sent = results[1].to_string();
+            let (linked, other) = if outage {
+                (cited, &*url)
+            } else {
+                (&*url, cited)
+            };
+            assert!(sent.contains(linked) && !sent.contains(other), "{sent}");
+            rig.slack.stop().await;
+        }
+    });
+}
+
 // it: a review whose discussion runs again stays in review once GitHub drops its verdict
 #[test]
 fn a_relaunched_review_never_repeats_a_lifted_request_for_changes() {

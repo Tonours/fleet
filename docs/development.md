@@ -194,7 +194,7 @@ gh release download <tag> --repo Tonours/fleet --pattern fleet-macos-arm64.tar.g
 tar -xzf fleet-macos-arm64.tar.gz
 ```
 
-The manual `sh scripts/publish-dist.sh <commit>` command supplies the plugin's existing `dist` channel when needed. It publishes only a commit whose newest push CI run on `main` succeeded with its `macos` job: `scripts/main-ci-green.sh` checks that before the build and again right before the push, waits for a run still in progress, and needs an authenticated `gh`. It refuses a cancelled run, and a run whose latest attempt did not run `macos` again. Re-running the failed jobs is enough: `macos` then runs again, and every check has passed on that commit. The plugin fetches that channel and requires a matching checkout SHA. See [Operations](operations.md#prebuilt-from-the-dist-branch).
+The manual `sh scripts/publish-dist.sh <commit>` command supplies the plugin's existing `dist` channel when needed. It publishes only a commit whose newest push CI run on `main` succeeded with its `macos` job: `scripts/main-ci-green.sh` checks that before the build and again right before the push, waits for a run still in progress, and needs an authenticated `gh`. It refuses a cancelled run, and a run whose latest attempt did not run `macos` again. Re-run all the jobs of that run: re-running only the failed ones leaves `macos` out unless a macOS job was among them. The plugin fetches that channel and requires a matching checkout SHA. See [Operations](operations.md#prebuilt-from-the-dist-branch).
 
 ### Runners
 

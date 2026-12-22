@@ -298,14 +298,19 @@ fn runs_clippy_and_the_full_suite_on_macos() {
     assert_eq!(workflow["defaults"]["run"]["shell"].as_str(), Some("bash"));
     let rust = steps(&workflow, "macos-lint")
         .into_iter()
-        .find(|step| step["with"]["components"].as_str() == Some("clippy"));
-    assert!(rust.is_some(), "install clippy in the lint job");
+        .find(|step| {
+            step["uses"]
+                .as_str()
+                .is_some_and(|action| action.starts_with("dtolnay/rust-toolchain@"))
+        })
+        .expect("a toolchain in the lint job");
+    assert_eq!(rust["with"]["components"].as_str(), Some("clippy"));
     assert_eq!(
         macos_commands(&workflow, "macos-lint"),
         [
             "cargo clippy --locked --all-targets -- -D warnings",
-            "cargo build --locked --examples",
-            "cargo test --locked --no-fail-fast --doc"
+            "cargo build --config .github/cargo.toml --locked --examples",
+            "cargo test --config .github/cargo.toml --locked --no-fail-fast --doc"
         ]
     );
 
@@ -328,7 +333,7 @@ fn runs_clippy_and_the_full_suite_on_macos() {
                 shards.len()
             )
             .as_str(),
-            "cargo test --locked --no-fail-fast $targets",
+            "cargo test --config .github/cargo.toml --locked --no-fail-fast $targets",
             "echo \"shard-${{ matrix.shard }}=passed\" >> \"$GITHUB_OUTPUT\""
         ]
     );

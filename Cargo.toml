@@ -7,10 +7,6 @@ edition = "2024"
 version = "0.1.1"
 license = "MIT"
 
-# Backtraces keep their file and line. Full debug data slows every build and link of the test binaries.
-[profile.dev]
-debug = "line-tables-only"
-
 [profile.release]
 opt-level = 3
 lto = "thin"

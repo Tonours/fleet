@@ -55,12 +55,22 @@ const CRATE = { args: ['--lib', '--bins'], seconds: 37 };
 /** Cargo's flag for each kind of target that --lib and --bins leave out. */
 const FLAGS = { test: '--test', example: '--example', bench: '--bench' };
 
+/** The features Cargo turns on by itself: `default` and what it leads to. */
+function defaultFeatures(features) {
+  const on = new Set(['default']);
+  for (const name of on) for (const next of features[name] ?? []) on.add(next);
+  return on;
+}
+
 /** What `cargo test` runs besides the library and the binaries, as Cargo itself lists it. */
 export function testTargets(root) {
   const args = ['metadata', '--no-deps', '--locked', '--format-version', '1'];
   const { packages } = JSON.parse(execFileSync('cargo', args, { cwd: root, encoding: 'utf8', maxBuffer: 2 ** 26 }));
   return packages
-    .flatMap(({ targets }) => targets)
+    .flatMap(({ features, targets }) => {
+      const on = defaultFeatures(features);
+      return targets.filter(target => (target['required-features'] ?? []).every(feature => on.has(feature)));
+    })
     .filter(({ kind, test }) => test && FLAGS[kind[0]])
     .map(({ kind, name }) => ({ flag: FLAGS[kind[0]], name }))
     .sort((a, b) => (a.name < b.name ? -1 : 1));

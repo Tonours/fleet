@@ -78,8 +78,8 @@ jobs:
       - name: Lint, build the examples and run the doc tests
         run: |
           cargo clippy --locked --all-targets -- -D warnings
-          cargo build --locked --examples
-          cargo test --locked --no-fail-fast --doc
+          cargo build --config .github/cargo.toml --locked --examples
+          cargo test --config .github/cargo.toml --locked --no-fail-fast --doc
 
   macos-tests:
     runs-on: macos-15
@@ -106,7 +106,7 @@ jobs:
         id: suite
         run: |
           targets="$(node scripts/test-shard.mjs ${{ matrix.shard }} 3)"
-          cargo test --locked --no-fail-fast $targets
+          cargo test --config .github/cargo.toml --locked --no-fail-fast $targets
           echo "shard-${{ matrix.shard }}=passed" >> "$GITHUB_OUTPUT"
 
   # The one macOS verdict that main-ci-green.sh and the release workflow read.

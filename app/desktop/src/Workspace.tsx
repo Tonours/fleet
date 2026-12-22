@@ -40,7 +40,7 @@ import { isDesktopMessageAvailable } from './dialogueState';
 import { Decision } from './Decision';
 import { Help } from './Help';
 import { singleKeys, useSingleKeys } from './singleKeys';
-import { holdTracking, trackingPlace } from './reviewTracking';
+import { holdTracking, trackingPlace } from './ReviewTracking';
 import { type Detail, type Draft, display, hasDecisionDraft, peek, pendingId } from './decisions';
 import { broughtBack, inView } from './inView';
 import { behindModal, focusTitle, ReturnFocus } from './modal';
@@ -394,9 +394,9 @@ export const Workspace = memo(function Workspace(props: Props) {
   const [notice, setNotice] = useState(d.feed.reset);
   const positions = useRef<Partial<Record<Space, Position>>>({});
   const move = useRef(false);
-  // The place kept in Reviews belongs to the review that was being read.
+  // The place kept in Reviews belongs to the review that was being read, not its focus.
   const readAnotherReview = useCallback(() => {
-    delete positions.current.reviews;
+    positions.current.reviews = { top: 0, focus: positions.current.reviews?.focus };
     if (main.current) main.current.scrollTop = 0;
   }, [main]);
   const landed = useRef<{ focus: Element | null; top: number }>(null);

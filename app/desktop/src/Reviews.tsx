@@ -30,6 +30,7 @@ import {
 import type { Loaded } from './Palette';
 import type { DiscussionAction } from './Conversation';
 import { githubDate, heading, sentence } from './Work';
+import { ReviewTracking } from './ReviewTracking';
 
 const plain = (s: string) => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
 
@@ -675,7 +676,7 @@ export function Reviews({
                   {intervention(selected.causes) || 'Aucune alerte dans ce relevé.'}
                 </p>
               </div>
-              <div data-part="review-tracking" className="border-t border-border pt-6">
+              <ReviewTracking>
                 <h3 className="m-0 mb-5 text-sm font-semibold text-foreground">Suivi automatique</h3>
                 <div className="space-y-5">
                   {group.observations.map((w, i) => {
@@ -714,7 +715,7 @@ export function Reviews({
                       ))}
                   </Disclosure>
                 )}
-              </div>
+              </ReviewTracking>
             </div>
           </section>
           <aside

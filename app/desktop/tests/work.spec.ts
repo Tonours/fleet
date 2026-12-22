@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
-import type { Attempt, Watch } from '../src/desktop';
+import type { Attempt, HistoryKey, Watch } from '../src/desktop';
 import { journal, open } from './rig';
 
 const own = (page: Page) => page.getByRole('region', { name: 'Mes PR' });
@@ -69,12 +69,13 @@ async function openReviews(
   watch: Partial<Watch>[] = [],
   desktop = false,
   requests: { repo: string; number: number; title: string }[] = [],
+  next: HistoryKey | null = null,
 ) {
   const rig = await open(page, (b) => {
     const d = b.desktop;
     const base = { ...d.history.items[2], state: 'resolved', verdict: 'approved', delivery: 'done' };
     d.history.items = rows.map((row, i) => ({ ...base, id: 'r' + i, head: sha('a'), ...row }));
-    d.history.next = null;
+    d.history.next = next;
     d.watch = watch.map((w) => ({
       repo: 'atelier/docs',
       number: 1,
@@ -599,6 +600,73 @@ for (const away of [false, true])
       await expect.poll(async () => Math.abs((await place()) - above)).toBeLessThanOrEqual(1);
     });
   }
+
+test('I1 · an older attempt read again leaves the passage in place', { tag: '@flow' }, async ({ page }) => {
+  await page.clock.install();
+  await page.setViewportSize({ width: 1024, height: 480 });
+  const rows = Array.from({ length: 14 }, (_, i) => ({
+    number: 1,
+    id: 'attempt-' + i,
+    state: i ? 'resolved' : 'failed',
+    note: 'Note ' + i + '.',
+  }));
+  await openReviews(page, rows, [], true, [], { epoch: 'demo', at: '2020-01-02T00:00:00Z', id: 'last' });
+  // The daemon keeps answering the same older attempt, whose reactions end up lost.
+  await page.evaluate(
+    (item) => {
+      const native = window as unknown as {
+        older: { delivery: string; reads: number };
+        __TAURI_INTERNALS__: { invoke: (name: string, query: unknown) => Promise<unknown> };
+      };
+      const { invoke } = native.__TAURI_INTERNALS__;
+      native.older = { delivery: 'pending', reads: 0 };
+      native.__TAURI_INTERNALS__.invoke = async (name, query) => {
+        if (name !== 'reviews') return invoke(name, query);
+        native.older.reads++;
+        return { version: 1, epoch: 'demo', reset: false, next: null, total: 15, items: [{ ...item, delivery: native.older.delivery }] };
+      };
+    },
+    {
+      id: 'older', repo: 'atelier/docs', number: 1, head: sha('a'), at: '2020-01-01T00:00:00Z', state: 'resolved',
+      attempts: null, note: null, verdict: 'approved', approved: false, posted: true, verifying: false,
+    },
+  );
+  const detail = page.locator('[data-part=reviews-desk] [aria-label="Détail de la review"]');
+  await page.getByRole('button', { name: 'Charger les anciens essais' }).click();
+  await expect(detail.locator('[data-part=outcome]')).toHaveCount(15);
+  const passage = detail.locator('[data-part=outcome]').filter({ hasText: 'Note 6.' });
+  const place = () =>
+    passage.evaluate((el) => Math.round(el.getBoundingClientRect().top - el.closest('main')!.getBoundingClientRect().top));
+  await passage.evaluate((el) => {
+    const main = el.closest('main')!;
+    main.scrollTop += el.getBoundingClientRect().top - main.getBoundingClientRect().top - 100;
+  });
+  expect(await place()).toBe(100);
+  await page.evaluate(() => {
+    (window as unknown as { older: { delivery: string } }).older.delivery = 'unavailable';
+  });
+  await page.clock.fastForward(5100);
+  await expect(detail.getByText('Vérifier la présence du message dans Slack.')).toHaveCount(1);
+  expect(Math.abs((await place()) - 100)).toBeLessThanOrEqual(1);
+});
+
+test('I1 · leaving after another review was opened gives its row the focus back', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 650 });
+  await openReviews(page, Array.from({ length: 12 }, (_, n) => ({ number: n + 1 })), [], true);
+  const rows = reviews(page).locator('button[data-item]');
+  const space = (name: string) => page.getByRole('button', { name, exact: true });
+  await rows.nth(9).click();
+  await page.keyboard.press('j');
+  await expect(rows.nth(10)).toBeFocused();
+  await page.keyboard.press('1');
+  await page.keyboard.press('2');
+  await expect(rows.nth(10)).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(rows.nth(10)).toHaveAttribute('aria-current', 'true');
+  await space('Fleet').click();
+  await space('Reviews').click();
+  await expect(rows.nth(10)).toBeFocused();
+});
 
 for (const width of [900, 1280])
   test(`I1 · ${width} · a review requested without a title is named by its PR`, { tag: '@flow' }, async ({ page }) => {

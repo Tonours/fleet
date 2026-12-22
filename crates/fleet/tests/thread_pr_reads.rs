@@ -249,13 +249,21 @@ fn a_checkout_on_another_repository_is_read_alone() {
                 ],
                 vec!["pr list", "pr list"],
             ),
-            // `gh` reads this name as "github".
+            // Without `ssh`, `gh` drops this address and reads the other remote.
             (
                 vec![
-                    ("origin", "https://github.com/acme/app.git"),
-                    ("gİthub", "https://github.com/other/app.git"),
+                    ("origin", "ssh://git@ssh.github.com:443/acme/app.git"),
+                    ("fork", "https://github.com/other/app.git"),
                 ],
                 vec!["pr list", "pr list"],
+            ),
+            // Whatever the names, there is one repository to read.
+            (
+                vec![
+                    ("upstream", "https://github.com/acme/app.git"),
+                    ("ssh", "git@github.com:Acme/App.git"),
+                ],
+                vec!["api graphql"],
             ),
             // The logins of `gh` decide between two hosts.
             (
@@ -347,8 +355,8 @@ fn the_repository_of_a_worktree_is_the_one_gh_would_read() {
                     "remote.origin.url".to_string(),
                     "https://github.com/acme/moved.git",
                 )],
-                // The address of the repository comes first, and `gh` reads that one.
-                vec!["api graphql"],
+                // Two addresses for one remote: only `gh` can tell.
+                vec!["pr list", "pr list"],
             ),
         ] {
             let t = setup().await;

@@ -36,31 +36,22 @@ pub(super) struct KnownPr {
 }
 
 /// The repository `gh` chooses, from what `git remote -v` and the
-/// `gh-resolved` settings say.
-fn chosen_repository(remotes: &str, resolved: &str) -> Option<String> {
-    let addresses = remotes.lines().filter_map(|line| line.split_once('\t'));
-    let named = |remote: &str, name: &str| remote.eq_ignore_ascii_case(name);
-    // `gh` prefers these names to `origin`. It lowers letters outside ASCII too,
-    // like the one of "gİthub", so such a name can be one of them.
-    let preferred =
-        |remote: &str| !remote.is_ascii() || named(remote, "upstream") || named(remote, "github");
-    // With remotes on several hosts, its login settings decide which one it reads.
-    let elsewhere = |address: &str| {
-        let url = address.split_once(" (").map_or(address, |(url, _)| url);
-        !GITHUB_ORIGIN.is_match(url.trim())
-    };
-    if !resolved.is_empty()
-        || addresses
-            .clone()
-            .any(|(remote, address)| preferred(remote) || elsewhere(address))
-    {
+/// `gh-resolved` settings say. Its rules between several repositories depend on
+/// names, logins and SSH settings, so only `gh` can tell unless there is just one.
+fn only_repository(remotes: &str, resolved: &str) -> Option<String> {
+    if !resolved.is_empty() {
         return None;
     }
     // Git can add the filter of a partial clone after `(fetch)`.
-    let url = addresses
-        .filter(|(remote, _)| named(remote, "origin"))
-        .find_map(|(_, address)| Some(address.split_once(" (fetch)")?.0))?;
-    Some(GITHUB_ORIGIN.captures(url.trim())?[1].to_string())
+    let mut repositories = remotes.lines().map(|line| {
+        let (_, address) = line.split_once('\t')?;
+        let url = address.split_once(" (").map_or(address, |(url, _)| url);
+        Some(GITHUB_ORIGIN.captures(url.trim())?[1].to_lowercase())
+    });
+    let first = repositories.next()??;
+    repositories
+        .all(|other| other.as_ref() == Some(&first))
+        .then_some(first)
 }
 
 impl Threads {
@@ -118,12 +109,14 @@ impl Threads {
         if ["GH_REPO", "GH_HOST"].map(std::env::var_os) != [None, None] {
             return None;
         }
-        // Git applies its own `insteadOf` rules to the addresses it lists here.
-        let remotes = self.git(&["-C", checkout, "remote", "-v"]).await.ok()?;
+        // Git applies its own `insteadOf` rules to the addresses it lists here, and
+        // `gh` takes the Git of the `PATH`, whose settings can differ from Fleet's.
+        let remotes = ["-C", checkout, "remote", "-v"];
+        let remotes = self.git_with("git", &remotes).await.ok()?;
         // Without this setting Git answers nothing and fails.
         let resolved = ["-C", checkout, "config", "--get-regexp", r"\.gh-resolved$"];
-        let resolved = self.git(&resolved).await.unwrap_or_default();
-        chosen_repository(&remotes, &resolved)
+        let resolved = self.git_with("git", &resolved).await.unwrap_or_default();
+        only_repository(&remotes, &resolved)
     }
 
     /// Whether `gh`, run in the checkout, would still look for the PR's branch

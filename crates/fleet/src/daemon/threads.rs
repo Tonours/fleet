@@ -2735,9 +2735,13 @@ impl Threads {
     }
 
     async fn git(&self, args: &[&str]) -> Result<String, String> {
+        self.git_with(&self.git, args).await
+    }
+
+    async fn git_with(&self, git: &str, args: &[&str]) -> Result<String, String> {
         let args: Vec<String> = args.iter().map(|arg| (*arg).to_string()).collect();
         read_command(
-            &self.git,
+            git,
             &args,
             GIT_TIMEOUT_MS,
             Some(&ReadCommandOptions {

@@ -140,10 +140,10 @@ test('A running step can grow in place, and the reader can resume following', { 
 });
 
 test('Revealing the resume control never moves the reader', { tag: '@flow' }, async ({ page }) => {
-  const rig = await open(page, b => { b.needsYou.questions.items = []; }, true, true);
-  seedMessages(rig.chat, 10);
-  await rig.refresh();
+  await open(page, b => { b.needsYou.questions.items = []; }, true, true, { prepare: chat => seedMessages(chat, 10) });
   const main = page.getByRole('main');
+  // An empty transcript cannot scroll, and the messages then open at the end: nobody has left it yet.
+  await expect(page.locator('[data-part=message]').last()).toContainText('Tour 9');
   const composer = page.getByRole('textbox', { name: 'Message à Fleet' });
   const resume = page.getByRole('button', { name: 'Dernier message' });
   const long = 'Ligne\n'.repeat(12);

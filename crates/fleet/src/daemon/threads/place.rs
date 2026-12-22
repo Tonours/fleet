@@ -118,6 +118,8 @@ impl Threads {
             ));
         }
         free?;
+        // The project's memory and its state may have grown meanwhile.
+        self.handoff_of(&with_branch, project)?;
         *placed = Some((branch.clone(), base.clone()));
         let resumed = named && self.local_branch(repo, &branch).await;
         let added = if resumed {

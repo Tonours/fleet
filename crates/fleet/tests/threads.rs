@@ -3091,7 +3091,7 @@ fn reads_the_prs_of_a_named_branch_while_it_fetches_the_base() {
             &[
                 "config",
                 "remote.origin.uploadpack",
-                &upload.to_string_lossy(),
+                &format!("'{}'", upload.display()),
             ],
         );
         let head = repo.commit("two");
@@ -3112,6 +3112,44 @@ fn reads_the_prs_of_a_named_branch_while_it_fetches_the_base() {
         assert_eq!(
             git(&repo.clone, &["branch", "--list", "feat/eng-2-taken"]),
             ""
+        );
+    });
+}
+
+// it: creates no worktree when the handoff goes over its bound while the PRs are read
+#[test]
+fn creates_no_worktree_when_the_handoff_grows_over_its_bound_while_the_prs_are_read() {
+    run(async {
+        let repo = repos();
+        let gh = fake_gh();
+        gh.set(&json!({ "prs": [] }));
+        let asked = gh.binary.with_file_name("gh-calls.jsonl");
+        let read = asked.clone();
+        let binary = gh.binary.to_string_lossy().into_owned();
+        let env = setup_with(
+            vec![project_with(|spec| {
+                spec.repos = vec![repo.clone.clone()];
+                spec.instructions = "i".repeat(240 * 1024);
+            })],
+            |deps| {
+                deps.gh = Some(binary);
+                deps.context = Rc::new(move |_| {
+                    let size = if read.exists() { 20 * 1024 } else { 1 };
+                    Ok(json!({ "note": "n".repeat(size) }))
+                });
+            },
+        );
+        let named = params(&[("branch", json!("feat/eng-1-grown"))]);
+        let text = refused(&env, &owner(), &named).await;
+        assert!(text.ends_with("bytes, over 262144"), "{text}");
+        assert!(asked.exists());
+        assert_eq!(
+            git(&repo.clone, &["branch", "--list", "feat/eng-1-grown"]),
+            ""
+        );
+        assert_eq!(
+            git(&repo.clone, &["worktree", "list"]).split('\n').count(),
+            1
         );
     });
 }

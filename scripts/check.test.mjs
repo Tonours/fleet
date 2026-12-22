@@ -46,7 +46,7 @@ function check(t, { system = 'Darwin', macos = '14.0', node = '24', shard = '--s
     'dpkg-deb': 'exit 0',
     swift: 'record "$@"',
     node: `[ "$1" = -p ] && { echo ${node}; exit; }\n[ "$1" != scripts/test-shard.mjs ] || echo "${shard}"\nrecord "$@"`,
-    cargo: 'record "$@"',
+    cargo: '[ -z "${CARGO_TARGET_DIR-}${CARGO_BUILD_TARGET_DIR-}" ] && record "$@"',
     npm: 'record "$@"',
     npx: 'record "$@"',
   };
@@ -109,9 +109,9 @@ for (const system of ['macOS', 'Linux']) {
 }
 
 test('it says what it leaves to CI', t => {
-  assert.match(check(t).stdout, /check: passed.*\n.*left to CI, which has Linux: the check of the library there and the build of the desktop app\n$/);
+  assert.match(check(t).stdout, /check: passed.*\n.*left to CI, which has Linux: the check of the library there and the build of the desktop app\n.*left to CI on every machine: the secret scan and the visual comparison\n$/);
   const { stdout, commands } = check(t, linux);
-  assert.match(stdout, /check: passed.*\n.*left to CI.*: the daemon suite, the layout in WKWebView and the daemon restart\n$/);
+  assert.match(stdout, /check: passed.*\n.*left to CI.*: the daemon suite, the examples, the doc tests, the layout in WKWebView and the daemon restart\n.*left to CI on every machine: the secret scan and the visual comparison\n$/);
   assert.ok(!commands.some(command => command.startsWith('.: node scripts/test-shard.mjs')));
 });
 
@@ -137,6 +137,13 @@ test('an exported CDPATH does not send it to another project', t => {
   const { status, commands } = check(t, { env: { CDPATH: elsewhere } });
   assert.equal(status, 0);
   assert.deepEqual(commands, usual.commands);
+});
+
+// The demo and the restart test look for the binaries where Cargo puts them by default.
+test('a build folder chosen in the environment is left aside', t => {
+  for (const name of ['CARGO_TARGET_DIR', 'CARGO_BUILD_TARGET_DIR']) {
+    assert.equal(check(t, { env: { [name]: '/elsewhere' } }).status, 0);
+  }
 });
 
 for (const [system, options] of [['macOS', {}], ['Linux', linux]]) {

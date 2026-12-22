@@ -3,6 +3,8 @@
 set -eu
 # An exported CDPATH would send the relative folders below to another project.
 unset CDPATH
+# The demo and the restart test look for the binaries where Cargo puts them by default.
+unset CARGO_TARGET_DIR CARGO_BUILD_TARGET_DIR
 cd "$(dirname "$0")/.."
 
 refuse() {
@@ -79,11 +81,12 @@ echo
 echo "check: passed, with what this machine can run"
 if [ "$mac" = true ]; then
 	echo "check: left to CI, which has Linux: the check of the library there and the build of the desktop app"
-	exit
+else
+	echo "check: left to CI, which has macOS: the daemon suite, the examples, the doc tests, the layout in WKWebView and the daemon restart"
 fi
-echo "check: left to CI, which has macOS: the daemon suite, the layout in WKWebView and the daemon restart"
+echo "check: left to CI on every machine: the secret scan and the visual comparison"
 if [ "$window" = false ]; then
 	echo "check: not run: the native window, its demo and its package. Install the packages that .github/workflows/desktop.yml lists"
-elif [ "$debian" = false ]; then
+elif [ "$mac" = false ] && [ "$debian" = false ]; then
 	echo "check: not run: the reading of the package by dpkg-deb, which is missing here"
 fi

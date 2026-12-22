@@ -849,6 +849,8 @@ export const Workspace = memo(function Workspace(props: Props) {
       if (target !== row) target.tabIndex = -1;
       target.scrollIntoView({ block: 'center' });
       target.focus({ preventScroll: true });
+      // This row stays in sight on its own. What it opens is read from its title.
+      if (row.matches('[data-part=reviews-desk] button[data-item]')) main.current.scrollTop = 0;
     } else if (goal.target) {
       setAbsent(goal.question ? 'Décision' : goal.space === 'chief' ? 'Vérification' : 'Pull request');
       main.current.scrollTop = 0;

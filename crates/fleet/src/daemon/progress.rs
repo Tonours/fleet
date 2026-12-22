@@ -71,13 +71,38 @@ fn median(mut values: Vec<i64>) -> i64 {
     }
 }
 
+/// What the comparable resolved threads took, worked out once for every thread
+/// they are compared with. A thread with a row that does not parse is left out.
+#[derive(Default)]
+pub struct Sample {
+    size: usize,
+    middles: [i64; 3],
+}
+
+impl Sample {
+    pub fn of(rows: &[Vec<ThreadStep>], now: i64) -> Self {
+        let known: Vec<[i64; 3]> = rows
+            .iter()
+            .filter_map(|thread| active(thread, now))
+            .collect();
+        if known.is_empty() {
+            return Self::default();
+        }
+        Self {
+            size: known.len(),
+            middles: std::array::from_fn(|slot| {
+                median(known.iter().map(|thread| thread[slot]).collect())
+            }),
+        }
+    }
+}
+
 /// The recorded steps of a thread, with an estimate while it is unresolved;
 /// once its PR merged, only the current step's remainder is left.
-/// `None` when it has no stage row. `sample` is the rows of each comparable
-/// resolved thread; one with a row that does not parse is left out.
+/// `None` when it has no stage row.
 pub fn progress(
     steps: &[ThreadStep],
-    sample: &[Vec<ThreadStep>],
+    sample: &Sample,
     now: i64,
     phase: Phase,
 ) -> Option<ThreadProgress> {
@@ -93,17 +118,11 @@ pub fn progress(
         .find(|step| step.kind == "wait")
         .is_some_and(|step| step.value == "open");
     let spent = active(steps, now);
-    let known: Vec<[i64; 3]> = sample
-        .iter()
-        .filter_map(|thread| active(thread, now))
-        .collect();
+    let middles = sample.middles;
     let estimate = match (spent, STEPS.iter().position(|step| *step == current)) {
         (Some(spent), Some(at))
-            if phase != Phase::Resolved && !waiting && known.len() >= MIN_SAMPLE =>
+            if phase != Phase::Resolved && !waiting && sample.size >= MIN_SAMPLE =>
         {
-            let middles: Vec<i64> = (0..STEPS.len())
-                .map(|slot| median(known.iter().map(|thread| thread[slot]).collect()))
-                .collect();
             let late = spent[at] > middles[at];
             let mut remaining = if late { 0 } else { middles[at] - spent[at] };
             if phase == Phase::Open {
@@ -140,7 +159,7 @@ pub fn progress(
             review: spent[2],
         },
         waiting,
-        sample: i64::try_from(known.len()).unwrap_or(0),
+        sample: i64::try_from(sample.size).unwrap_or(0),
         estimate,
     })
 }
@@ -152,6 +171,15 @@ mod tests {
 
     const MIN: i64 = 60_000;
     const T0: i64 = 1_800_000_000_000;
+
+    fn progress(
+        steps: &[ThreadStep],
+        rows: &[Vec<ThreadStep>],
+        now: i64,
+        phase: Phase,
+    ) -> Option<ThreadProgress> {
+        super::progress(steps, &Sample::of(rows, now), now, phase)
+    }
 
     fn row(kind: &str, value: &str, at: i64) -> ThreadStep {
         ThreadStep {

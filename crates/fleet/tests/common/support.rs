@@ -306,6 +306,10 @@ impl FakeGh {
             .expect("write gh state");
     }
 
+    pub fn forget_calls(&self) {
+        let _ = fs::remove_file(self.root.path().join("gh-calls.jsonl"));
+    }
+
     pub fn calls(&self) -> Vec<Value> {
         let Ok(text) = fs::read_to_string(self.root.path().join("gh-calls.jsonl")) else {
             return Vec::new();

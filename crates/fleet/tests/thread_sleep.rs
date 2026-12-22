@@ -971,6 +971,56 @@ fn stays_awake_when_its_pr_head_is_not_its_branch_head_logged_once_per_pair() {
     });
 }
 
+// A push can come after a read shared with other threads.
+#[test]
+fn reads_its_pr_alone_before_it_sleeps() {
+    run(async {
+        let t = setup();
+        let origin = "https://github.com/acme/app.git";
+        git(&t.dir, &["remote", "add", "origin", origin]);
+        t.t1();
+        t.thread("t2", Some("feat/2"), false);
+        let url = |number: i64| format!("https://github.com/acme/app/pull/{number}");
+        let found = |number: i64, branch: &str, head: &str| {
+            pr(&[
+                ("number", json!(number)),
+                ("url", json!(url(number))),
+                ("headRefName", json!(branch)),
+                ("headRefOid", json!(head)),
+                ("isDraft", json!(false)),
+                ("author", json!({ "login": "owner" })),
+                ("reviews", json!([])),
+            ])
+        };
+        for (id, number) in [("t1", 7), ("t2", 2)] {
+            let known = ThreadPr {
+                number,
+                url: url(number),
+                state: PrState::Open,
+                waiting: None,
+            };
+            t.env.storage.set_thread_pr(id, Some(&known)).expect("pr");
+        }
+        let prs = [found(7, BRANCH, &t.head), found(2, "feat/2", &t.head)];
+        t.gh.set(&json!({ "prs": prs }));
+        t.env.threads.pr_sweep().await.expect("sweep");
+        t.gh.forget_calls();
+        let pushed = found(7, BRANCH, &"a".repeat(40));
+        t.gh.set(&json!({
+            "prs": prs,
+            "routes": [{
+                "argv": ["pr", "list", "--head", BRANCH],
+                "stdout": json!([pushed]).to_string(),
+            }],
+        }));
+        t.cycle().await;
+        let first = |call: &Value| format!("{} {}", call["argv"][0], call["argv"][1]);
+        let calls: Vec<_> = t.gh.calls().iter().map(first).collect();
+        assert_eq!(calls, [r#""pr" "list""#; 2]);
+        assert_eq!(t.state(), ThreadState::Working);
+    });
+}
+
 // it: stays awake when its branch head cannot be read, logged once per error
 #[test]
 fn stays_awake_when_its_branch_head_cannot_be_read_logged_once_per_error() {

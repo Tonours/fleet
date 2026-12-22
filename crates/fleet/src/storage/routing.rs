@@ -338,6 +338,7 @@ impl Storage {
             health: RefCell::default(),
             review_followup: Default::default(),
             conn: RefCell::new(Some(conn)),
+            reuse: read_only.then(RefCell::default),
             specialists: RefCell::default(),
             live_starts: RefCell::default(),
             reads: RefCell::default(),

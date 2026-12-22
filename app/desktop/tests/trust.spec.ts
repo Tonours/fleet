@@ -272,6 +272,52 @@ test('G5b · the queue leads to the accesses and back, one private list at a tim
   expect(chat.queue.calls).toHaveLength(3);
 });
 
+for (const early of [true, false])
+  test(`G5b · Escape ${early ? 'before' : 'after'} the first focus of a queue reached from the accesses returns to its opener`, { tag: '@flow' }, async ({ page }) => {
+    // A dialog takes its first focus in an animation frame, which a busy machine can delay past a key press.
+    await page.addInitScript(() => {
+      const request = window.requestAnimationFrame.bind(window);
+      const held: FrameRequestCallback[] = [];
+      let holding = false;
+      window.requestAnimationFrame = (frame) => (holding ? -held.push(frame) : request(frame));
+      window.addEventListener('test:hold-frames', () => {
+        holding = true;
+      });
+      window.addEventListener('test:run-frames', () => {
+        holding = false;
+        for (const frame of held.splice(0)) frame(performance.now());
+      });
+    });
+    const frames = (step: 'hold' | 'run') =>
+      page.evaluate((type) => void window.dispatchEvent(new Event(type)), `test:${step}-frames`);
+    const { chat } = await start(page, {
+      attention: true,
+      adjust: (b) => {
+        empty(b);
+        b.needsYou.trust.more = 3;
+      },
+    });
+    chat.queue.items = entries('unknown', 2, now, 'u');
+    const all = page.getByRole('button', { name: 'Toutes les demandes' });
+    await all.click();
+    await queue(page).getByRole('button', { name: 'Voir les accès par dépôt' }).click();
+    await expect(rows(page)).toHaveCount(3);
+    await frames('hold');
+    await view(page).getByRole('button', { name: 'Retour aux demandes' }).click();
+    await expect(queue(page).locator('[data-reference]')).toHaveCount(2);
+    const dismiss = queue(page).getByRole('button', { name: 'Fermer' });
+    await expect(dismiss).not.toBeFocused();
+    if (!early) {
+      await frames('run');
+      await expect(dismiss).toBeFocused();
+    }
+    await page.keyboard.press('Escape');
+    await expect(queue(page)).toHaveCount(0);
+    await expect(all).toBeFocused();
+    if (early) await frames('run');
+    await expect(all).toBeFocused();
+  });
+
 test('G5b · after an error the way back still reads nothing by itself', { tag: '@flow' }, async ({ page }) => {
   const rig = await start(page, { attention: true });
   await page.getByRole('button', { name: 'Toutes les demandes' }).click();

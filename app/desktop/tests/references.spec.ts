@@ -146,13 +146,21 @@ test('Revealing the resume control never moves the reader', { tag: '@flow' }, as
   const main = page.getByRole('main');
   const composer = page.getByRole('textbox', { name: 'Message à Fleet' });
   const resume = page.getByRole('button', { name: 'Dernier message' });
-  for (const [height, draft] of [[720, ''], [480, ''], [480, 'Ligne\n'.repeat(12)]] as const) {
+  const long = 'Ligne\n'.repeat(12);
+  for (const [height, draft, file] of [[720, ''], [480, ''], [480, long], [480, long, 'notes.txt']] as const) {
     await page.setViewportSize({ width: 1280, height });
     await composer.fill(draft);
+    if (file) {
+      await page.locator('input[type=file]').setInputFiles({ name: file, mimeType: 'text/plain', buffer: Buffer.from('x') });
+      await expect(page.locator('[data-part=composer]')).toContainText(file);
+    }
     await composer.blur();
     const held = await main.evaluate(el => el.scrollTop = el.scrollHeight - el.clientHeight - 120);
     await expect(resume).toBeVisible();
     await resume.scrollIntoViewIfNeeded();
+    expect(await main.evaluate(el => el.scrollTop)).toBeCloseTo(held, 0);
+    await expect(resume).toBeInViewport({ ratio: 1 });
+    await resume.focus();
     expect(await main.evaluate(el => el.scrollTop)).toBeCloseTo(held, 0);
     await expect(resume).toBeInViewport({ ratio: 1 });
   }

@@ -516,6 +516,31 @@ test('I1 · filtering to another review shows it from its title', { tag: '@flow'
   await expect(filter).toBeFocused();
 });
 
+for (const from of ['Reviews', 'Fleet'])
+  test(`I1 · the review being read, searched from ${from}, keeps its place`, { tag: '@flow' }, async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 650 });
+    await openReviews(
+      page,
+      [1, 2].flatMap((number) => Array.from({ length: 14 }, () => ({ number, delivery: 'unavailable' as const }))),
+      [],
+      true,
+    );
+    const main = page.getByRole('main');
+    const row = reviews(page).locator('button[data-item]').filter({ hasText: '#2' });
+    const title = reviews(page).getByRole('region', { name: 'Détail de la review' }).getByRole('heading', { level: 2 });
+    await row.click();
+    await expect(title).toHaveText('atelier/docs #2');
+    expect(await main.evaluate((el) => (el.scrollTop = 850))).toBe(850);
+    if (from !== 'Reviews') await page.getByRole('button', { name: from, exact: true }).click();
+    await page.keyboard.press('Control+k');
+    await page.getByRole('searchbox', { name: 'Rechercher une destination' }).fill('atelier/docs #2');
+    await page.keyboard.press('Enter');
+    await expect(row).toBeFocused();
+    await expect(title).toHaveText('atelier/docs #2');
+    await expect(reviews(page).locator('button[data-item][aria-current]')).toBeInViewport({ ratio: 1 });
+    expect(await main.evaluate((el) => el.scrollTop)).toBe(850);
+  });
+
 for (const width of [900, 1280])
   test(`I1 · ${width} · a review requested without a title is named by its PR`, { tag: '@flow' }, async ({ page }) => {
     await page.setViewportSize({ width, height: 650 });

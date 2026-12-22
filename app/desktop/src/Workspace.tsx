@@ -387,6 +387,11 @@ export const Workspace = memo(function Workspace(props: Props) {
   const [notice, setNotice] = useState(d.feed.reset);
   const positions = useRef<Partial<Record<Space, Position>>>({});
   const move = useRef(false);
+  // The place kept in Reviews belongs to the review that was being read.
+  const readAnotherReview = useCallback(() => {
+    delete positions.current.reviews;
+    if (main.current) main.current.scrollTop = 0;
+  }, [main]);
   const landed = useRef<{ focus: Element | null; top: number }>(null);
   // A space not redrawn yet still holds the actions of an earlier drawing.
   const shown = useRef(space);
@@ -847,10 +852,11 @@ export const Workspace = memo(function Workspace(props: Props) {
           ? section?.querySelector<HTMLElement>('[aria-label="Détail GitHub"] h2') ?? row
           : row;
       if (target !== row) target.tabIndex = -1;
+      const { scrollTop } = main.current;
       target.scrollIntoView({ block: 'center' });
       target.focus({ preventScroll: true });
-      // This row stays in sight on its own. What it opens is read from its title.
-      if (row.matches('[data-part=reviews-desk] button[data-item]')) main.current.scrollTop = 0;
+      // The list holding this row stays in sight: only the list scrolls, not the review being read.
+      if (row.matches('[data-part=reviews-desk] button[data-item]')) main.current.scrollTop = scrollTop;
     } else if (goal.target) {
       setAbsent(goal.question ? 'Décision' : goal.space === 'chief' ? 'Vérification' : 'Pull request');
       main.current.scrollTop = 0;
@@ -1403,6 +1409,7 @@ export const Workspace = memo(function Workspace(props: Props) {
             active={settled === 'reviews'}
             loaded={loaded}
             jump={reviewJump}
+            readAnother={readAnotherReview}
             talkAbout={discussion}
           />
           )}

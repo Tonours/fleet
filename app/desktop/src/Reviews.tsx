@@ -357,6 +357,7 @@ export function Reviews({
   active,
   loaded,
   jump,
+  readAnother,
   talkAbout,
 }: Scope & {
   retry: () => void;
@@ -364,6 +365,8 @@ export function Reviews({
   /** What this space currently lists, for the palette. */
   loaded: RefObject<Loaded[]>;
   jump?: { target?: string };
+  /** Called when this space shows another review than the last one read. */
+  readAnother: () => void;
   talkAbout?: DiscussionAction;
 }) {
   const desktop = useDesktop();
@@ -489,14 +492,13 @@ export function Reviews({
     }
   }, [active, desktop, d.dialogue, group, selectedPull]);
   // Only the reader changes the review shown here. Another one is read from its title.
-  const desk = useRef<HTMLDivElement>(null);
   const shown = active && desktop && d.dialogue && group ? pullKey('reviews', group) : undefined;
   const lastShown = useRef(shown);
   useLayoutEffect(() => {
     if (!shown || shown === lastShown.current) return;
-    if (lastShown.current) desk.current?.closest('main')?.scrollTo({ top: 0 });
+    if (lastShown.current) readAnother();
     lastShown.current = shown;
-  }, [shown]);
+  }, [shown, readAnother]);
   const missing = selectedPull && !selected && (
     <p role="status" className="px-5 py-4 text-sm/5">
       {items.some(item => pullKey('reviews', item.group) === selectedPull)
@@ -517,7 +519,6 @@ export function Reviews({
     const shortSha = latestSha ? latestSha.slice(0, 9) : undefined;
     return (
       <div
-        ref={desk}
         data-anchor
         data-part="reviews-desk"
         data-interactive="true"

@@ -69,7 +69,12 @@ export function testTargets(root) {
   return packages
     .flatMap(({ features, targets }) => {
       const on = defaultFeatures(features);
-      return targets.filter(target => (target['required-features'] ?? []).every(feature => on.has(feature)));
+      return targets.filter(({ name, 'required-features': required = [] }) => {
+        const foreign = required.find(feature => feature.includes('/'));
+        // Skipping it could hide a test that `cargo test` runs.
+        if (foreign) throw new Error(`${name} requires ${foreign}, a feature of a dependency, which this script cannot resolve. Name a feature of the package in required-features`);
+        return required.every(feature => on.has(feature));
+      });
     })
     .filter(({ kind, test }) => test && FLAGS[kind[0]])
     .map(({ kind, name }) => ({ flag: FLAGS[kind[0]], name }))

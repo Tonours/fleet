@@ -976,7 +976,10 @@ export function Conversation({
     const distance = () => main.scrollHeight - main.clientHeight - main.scrollTop;
     let pinned = distance() < 48;
     const composer = main.querySelector<HTMLElement>('[data-part=composer]');
+    // Behind another space, `main` shows and scrolls that one.
+    const hidden = () => !list.getClientRects().length;
     const onScroll = () => {
+      if (hidden()) return;
       pinned = distance() < 48;
       const visibleBottom =
         composer && getComputedStyle(composer).position === 'sticky'
@@ -986,7 +989,7 @@ export function Conversation({
     };
     onScroll();
     const observer = new ResizeObserver(() => {
-      if (pinned && !main.querySelector('details[open]:focus-within') && distance() > 0)
+      if (pinned && !hidden() && !main.querySelector('details[open]:focus-within') && distance() > 0)
         main.scrollTop = main.scrollHeight;
       onScroll();
     });

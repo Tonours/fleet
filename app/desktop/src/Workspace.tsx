@@ -60,13 +60,13 @@ import { isRecent, Personal } from './Work';
 
 /**
  * Keeps native disclosure state and scroll anchors mounted while hidden. A hidden
- * space is redrawn after the visible one, so that it only has to appear when it is
- * asked for. A lost access is the exception: its content goes at once.
+ * space is redrawn after the visible one when the owner moves, so that it only has
+ * to appear when it is asked for. What the daemon says (`from`) is drawn at once.
  */
-function Tab({ active, access, children }: { active: boolean; access: string; children: React.ReactNode }) {
+function Tab({ active, from, children }: { active: boolean; from: Props; children: React.ReactNode }) {
   const later = useDeferredValue(children);
-  const drawn = useDeferredValue(access);
-  return active || access !== drawn || !later ? children : later;
+  const drawn = useDeferredValue(from);
+  return active || from !== drawn || !later ? children : later;
 }
 
 /** A private observation of its own, apart from the queue. */
@@ -262,7 +262,6 @@ export const Workspace = memo(function Workspace(props: Props) {
   const drawn = useDeferredValue(space);
   const [direct, setDirect] = useState(true);
   const settled = direct ? space : drawn;
-  const current = useRef(space);
   // The other spaces wait for the first paint of this one.
   const [complete, setComplete] = useState(false);
   useEffect(() => {
@@ -350,7 +349,7 @@ export const Workspace = memo(function Workspace(props: Props) {
   const [notice, setNotice] = useState(d.feed.reset);
   const positions = useRef<Partial<Record<Space, Position>>>({});
   const move = useRef(false);
-  const landed = useRef<Element>(null);
+  const landed = useRef<{ focus: Element | null; top: number }>(null);
   const [picked, pick] = useState<QuestionEntry | undefined>(() =>
     pending ? undefined : present(board).questionEntries[0],
   );
@@ -460,14 +459,14 @@ export const Workspace = memo(function Workspace(props: Props) {
     defer(quiet);
     setAbsent(undefined);
     setBlockedBySend(undefined);
-    if (to === current.current || !main.current) return;
+    if (to === space || !main.current) return;
     const active = dialog === 'search' ? before.current : document.activeElement;
     const focus =
       active instanceof HTMLElement && main.current.contains(active)
         ? active
-        : positions.current[current.current]?.focus;
-    positions.current[current.current] = remember(main.current, focus);
-    if (current.current === 'chief') {
+        : positions.current[space]?.focus;
+    positions.current[space] = remember(main.current, focus);
+    if (space === 'chief') {
       setRevealComposer(false);
       visitAlerts(0);
     }
@@ -475,12 +474,10 @@ export const Workspace = memo(function Workspace(props: Props) {
     // A space that has been opened stays mounted: leaving it at once must not reset it.
     setComplete(true);
     landed.current = null;
-    current.current = to;
     setDirect(inside);
     setSpace(to);
   }
 
-  const access = JSON.stringify([props.disabled, Object.entries(d).filter(([, right]) => typeof right === 'boolean')]);
   const canMessage = !props.disabled && !board.paused && isDesktopMessageAvailable(d) && conversationAvailable !== false;
   const discussion = d.dialogue ? { open: talkAbout, label: canMessage ? 'En parler à Fleet' : 'Préparer un brouillon' } : undefined;
 
@@ -739,11 +736,12 @@ export const Workspace = memo(function Workspace(props: Props) {
   useLayoutEffect(() => {
     if (!move.current || !main.current) return;
     // What the space draws once settled can move the reading position. It is
-    // placed again, unless the focus has gone elsewhere in between.
-    if (!landed.current || landed.current === document.activeElement) {
+    // placed again, unless the reader has moved in between.
+    const at = landed.current;
+    if (!at || (at.focus === document.activeElement && at.top === main.current.scrollTop)) {
       restore(main.current, positions.current[space]);
     }
-    landed.current = settled === space ? null : document.activeElement;
+    landed.current = settled === space ? null : { focus: document.activeElement, top: main.current.scrollTop };
     move.current = settled !== space;
   }, [space, settled, main]);
 
@@ -820,7 +818,7 @@ export const Workspace = memo(function Workspace(props: Props) {
     )) return;
     const item = e.target.closest<HTMLElement>('[data-item]');
     if (key === '?') setDialog('help');
-    else if (Object.hasOwn(shortcuts, key)) go(shortcuts[key], false, false);
+    else if (Object.hasOwn(shortcuts, key)) flushSync(() => go(shortcuts[key], false, false));
     else if (key === 'h' && space === 'personal') setRecent(!recent);
     else if (key === 'escape') {
       const open = e.target.closest('details[open]');
@@ -1052,7 +1050,6 @@ export const Workspace = memo(function Workspace(props: Props) {
       )}
 
       <section ref={fleetRef} hidden={space !== 'chief'} aria-label="Fleet" className="flex min-h-[calc(100dvh-7.5rem)] flex-col">
-        <Tab active={space === 'chief'} access={access}>
         {space === 'chief' && prioritySlot && readingBookmark && createPortal(
           <Button
             type="button"
@@ -1085,6 +1082,7 @@ export const Workspace = memo(function Workspace(props: Props) {
             </button>,
             prioritySlot,
         )}
+        <Tab active={space === 'chief'} from={props}>
         <div data-anchor className="mb-2 flex min-h-11 flex-wrap items-center justify-between gap-1 short:mb-1.5 short:min-h-8">
           <div className="flex items-center gap-2 text-[0.8125rem] text-muted-foreground">
             <h1 className="m-0 text-sm font-medium tracking-tight">Fleet</h1>
@@ -1293,7 +1291,7 @@ export const Workspace = memo(function Workspace(props: Props) {
       </section>
 
       <section hidden={space !== 'personal'} aria-label="Mes PR">
-        <Tab active={space === 'personal' && (settled === 'personal' || !complete)} access={access}>
+        <Tab active={space === 'personal' && (settled === 'personal' || !complete)} from={props}>
           {(complete || space === 'personal') && (
             <Personal
               visible={settled === 'personal'}
@@ -1312,7 +1310,7 @@ export const Workspace = memo(function Workspace(props: Props) {
       </section>
 
       <section hidden={space !== 'reviews'} aria-label="Reviews">
-        <Tab active={space === 'reviews' && (settled === 'reviews' || !complete)} access={access}>
+        <Tab active={space === 'reviews' && (settled === 'reviews' || !complete)} from={props}>
           {(complete || space === 'reviews') && (
           <Reviews
             {...props}

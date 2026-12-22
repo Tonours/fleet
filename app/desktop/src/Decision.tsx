@@ -854,7 +854,7 @@ export function Decision({
   }, [idle, returned]);
   useLayoutEffect(() => {
     // Back from another space before a newer board: nothing says this decision changed.
-    if (!receipt && read.current === poll) return;
+    if (!receipt && !operation && read.current === poll) return;
     if (!receipt || receipt.recipients.some((r) => r.state === 'pending')) void load();
   }, [scope.board, poll, scope.disabled, idle]);
   useLayoutEffect(() => {

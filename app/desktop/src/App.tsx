@@ -310,7 +310,10 @@ export default function App() {
             className="w-auto max-w-[65vw] @min-[15rem]:max-w-[30vw]"
             aria-label="Source Fleet"
             value={target}
-            onChange={(event) => setTarget(event.currentTarget.value as Target)}
+            onChange={(event) => {
+              asked.current = false;
+              setTarget(event.currentTarget.value as Target);
+            }}
           >
             {(Object.keys(names) as Target[]).map((id) => (
               <option key={id} value={id}>

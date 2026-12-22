@@ -195,6 +195,22 @@ test('4.1.3 · a refresh that Fleet refuses promises no retry', { tag: '@flow' }
   await expect(page.getByText('Nouvel essai automatique', { exact: true })).toHaveCount(0);
 });
 
+test('4.1.3 · a refresh left for another source is not said for that source', { tag: '@flow' }, async ({ page }) => {
+  const rig = await open(page, undefined, true, true);
+  const said = page.locator('[data-part=status] [aria-live=polite]');
+  const left = rig.holdRequest('snapshot');
+  await page.getByRole('button', { name: 'Actualiser', exact: true }).click();
+  await expect.poll(() => left.waiting()).toBeTruthy();
+  const other = rig.holdRequest('snapshot');
+  await page.getByRole('combobox', { name: 'Source Fleet' }).selectOption({ index: 1 });
+  await expect.poll(() => other.waiting()).toBeTruthy();
+  other.release(rig.snapshot());
+  await expect(page.locator('[data-part=status]').getByRole('status')).toHaveText('Lecture seule');
+  await expect(said).toHaveText('');
+  await page.getByRole('button', { name: 'Actualiser', exact: true }).click();
+  await expect(said).toHaveText('Relevé actualisé');
+});
+
 test('4.1.3 · what starts to wait on the owner is said without a focus move', { tag: '@flow' }, async ({ page }) => {
   await page.clock.install({ time: new Date('2026-07-13T10:00:00Z') });
   let arrived = false;

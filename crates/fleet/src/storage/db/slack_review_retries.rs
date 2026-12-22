@@ -1,5 +1,6 @@
 //! Reviews that ended without a verdict and start again by themselves (migration 99): one row per
 //! request that needed another attempt, moved with it to each new discussion.
+use super::review_followup::follow_push_on;
 use super::slack_reviews::reset_statuses;
 use super::*;
 
@@ -276,10 +277,11 @@ impl Storage {
     }
 
     /// The owner asks for the review `asked` of a PR that may have one. A review that runs
-    /// on that commit answers it. Else the request waiting for its next attempt starts it
-    /// now, with all its attempts and time back; so does one that failed or that the owner
-    /// stopped, as long as nothing told it to Slack. What GitHub held when the owner asked is
-    /// no answer to that request.
+    /// answers it: it restarts by itself when it finds the PR moved, but not once it has a verdict
+    /// on the older commit: a follow-up then reviews the push. Else the
+    /// request waiting for its next attempt starts it now, with all its attempts and time back;
+    /// so does one that failed or that the owner stopped, as long as nothing told it to Slack.
+    /// What GitHub held when the owner asked is no answer to that request.
     pub fn hasten_slack_review_retry(
         &self,
         asked: &SlackReview,
@@ -287,19 +289,23 @@ impl Storage {
     ) -> Result<Option<String>, StorageError> {
         self.with("hasten slack review retry", |conn| {
             transaction(conn, true, || {
-                let running: Option<String> = query_one(
+                let running = query_one(
                     conn,
-                    "SELECT r.thread FROM slack_reviews r JOIN threads t ON t.id = r.thread
-                     WHERE lower(r.repo) = lower(?) AND r.number = ? AND lower(r.reviewer) = lower(?) AND r.head = ?
+                    "SELECT r.* FROM slack_reviews r JOIN threads t ON t.id = r.thread
+                     WHERE lower(r.repo) = lower(?) AND r.number = ? AND lower(r.reviewer) = lower(?)
                      AND r.reaction = 'pending' AND r.own = 0 AND r.executor = 'thread' AND r.result IS NULL
                      AND t.state NOT IN ('failed', 'resolved')
                      ORDER BY r.created_at DESC LIMIT 1",
-                    params![asked.repo, asked.number, asked.reviewer, asked.head],
-                    |row| row.get(0),
+                    params![asked.repo, asked.number, asked.reviewer],
+                    slack_review_row,
                 )?;
-                if let Some(thread) = running {
-                    renew_on(conn, &thread, now)?;
-                    return Ok(Some(thread));
+                if let Some(running) = running {
+                    renew_on(conn, &running.thread, now)?;
+                    if running.head != asked.head {
+                        let at = parse_ms(now).unwrap_or_else(now_ms);
+                        follow_push_on(conn, &running, asked, at)?;
+                    }
+                    return Ok(Some(running.thread));
                 }
                 let ended: Vec<(String, bool, bool, bool)> = query_all(
                     conn,

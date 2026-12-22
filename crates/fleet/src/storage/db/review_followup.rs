@@ -40,6 +40,101 @@ fn followup_row(row: &Row<'_>) -> rusqlite::Result<ReviewFollowup> {
     })
 }
 
+/// Follows the PR of `review` from the Slack thread it was asked in: its session read `head` and
+/// the replies made before `started_at`.
+pub(super) fn open_followup_on(
+    conn: &Connection,
+    review: &SlackReview,
+    head: &str,
+    started_at: i64,
+    now: i64,
+) -> Res<()> {
+    execute(
+        conn,
+                "INSERT INTO review_followups (channel, root_ts, request_ts, repo, number, thread, head, verified_head, verified_at, replied_at, last_event_at, runs, state, reason, updated_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7, ?8, ?8, ?9, 0, 'open', NULL, ?10)
+                 ON CONFLICT (channel, root_ts, repo, number) DO UPDATE SET
+                   request_ts = excluded.request_ts, thread = excluded.thread, head = excluded.head,
+                   verified_head = excluded.verified_head, verified_at = excluded.verified_at,
+                   replied_at = excluded.replied_at, last_event_at = excluded.last_event_at,
+                   runs = 0, reason = iif(state = 'open', reason, NULL), state = 'open', updated_at = excluded.updated_at",
+                params![
+                    review.channel,
+                    review.root_ts,
+                    review.request_ts,
+                    review.repo,
+                    review.number,
+                    review.thread,
+                    head,
+                    started_at,
+                    now,
+                    iso_string(now_ms())
+                ],
+            )?;
+    Ok(())
+}
+
+/// Follows the push that `asked` found during the review `running`: in that review's own Slack
+/// thread, where its verdict goes too, else where the owner asked. One follow-up per running
+/// review: a second one would review the same push without posting there.
+pub(super) fn follow_push_on(
+    conn: &Connection,
+    running: &SlackReview,
+    asked: &SlackReview,
+    now: i64,
+) -> Res<()> {
+    let followed = execute(
+        conn,
+        "UPDATE review_followups SET runs = 0 WHERE thread = ? AND state = 'open' AND channel <> ''",
+        [&running.thread],
+    )?;
+    if followed > 0 {
+        return Ok(());
+    }
+    execute(
+        conn,
+        "UPDATE review_followups SET state = 'closed', reason = 'replaced', updated_at = ?
+         WHERE thread = ? AND state = 'open'",
+        params![iso_string(now_ms()), running.thread],
+    )?;
+    let place = if running.channel.is_empty() {
+        asked
+    } else {
+        running
+    };
+    // An automatic run has no message of its own.
+    let request_ts = if place
+        .request_ts
+        .starts_with(|first: char| first.is_ascii_digit())
+    {
+        &place.request_ts
+    } else {
+        &place.root_ts
+    };
+    let followed = SlackReview {
+        thread: running.thread.clone(),
+        request_ts: request_ts.clone(),
+        ..place.clone()
+    };
+    let findings = exists(
+        conn,
+        "SELECT 1 FROM review_followups
+         WHERE channel = ? AND root_ts = ? AND repo = ? AND number = ?
+         AND state = 'open' AND reason IS NULL",
+        params![place.channel, place.root_ts, place.repo, place.number],
+    )?;
+    open_followup_on(conn, &followed, &running.head, now, now)?;
+    // Told apart from one that findings opened: it ends when the owner stops the review.
+    if !findings {
+        execute(
+            conn,
+            "UPDATE review_followups SET reason = 'asked' WHERE thread = ? AND state = 'open'",
+            [&running.thread],
+        )?;
+    }
+    Ok(())
+}
+
 impl Storage {
     /// Opens, or reopens from scratch, the follow-up of a Slack review that ended with findings.
     /// `started_at` is when that review started: replies before it are already covered.
@@ -50,29 +145,7 @@ impl Storage {
         now: i64,
     ) -> Result<(), StorageError> {
         self.with("open review follow-up", |conn| {
-            execute(
-                conn,
-                "INSERT INTO review_followups (channel, root_ts, request_ts, repo, number, thread, head, verified_head, verified_at, replied_at, last_event_at, runs, state, reason, updated_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7, ?8, ?8, ?9, 0, 'open', NULL, ?10)
-                 ON CONFLICT (channel, root_ts, repo, number) DO UPDATE SET
-                   request_ts = excluded.request_ts, thread = excluded.thread, head = excluded.head,
-                   verified_head = excluded.verified_head, verified_at = excluded.verified_at,
-                   replied_at = excluded.replied_at, last_event_at = excluded.last_event_at,
-                   runs = 0, state = 'open', reason = NULL, updated_at = excluded.updated_at",
-                params![
-                    review.channel,
-                    review.root_ts,
-                    review.request_ts,
-                    review.repo,
-                    review.number,
-                    review.thread,
-                    review.head,
-                    started_at,
-                    now,
-                    iso_string(now_ms())
-                ],
-            )?;
-            Ok(())
+            open_followup_on(conn, review, &review.head, started_at, now)
         })
     }
 
@@ -115,6 +188,32 @@ impl Storage {
         })
     }
 
+    /// The owner stopped the review `thread`: the push its asker found is not reviewed either. A
+    /// follow-up that findings opened goes on.
+    pub fn stop_asked_followup(&self, thread: &str) -> Result<(), StorageError> {
+        self.with("stop asked follow-up", |conn| {
+            execute(
+                conn,
+                "UPDATE review_followups SET state = 'closed', reason = 'stopped', updated_at = ?
+                 WHERE thread = ? AND state = 'open' AND reason = 'asked'",
+                params![iso_string(now_ms()), thread],
+            )?;
+            Ok(())
+        })
+    }
+
+    /// The review `thread` had findings: its follow-up goes on like any other that findings opened.
+    pub fn keep_asked_followup(&self, thread: &str) -> Result<(), StorageError> {
+        self.with("keep asked follow-up", |conn| {
+            execute(
+                conn,
+                "UPDATE review_followups SET reason = NULL WHERE thread = ? AND state = 'open'",
+                [thread],
+            )?;
+            Ok(())
+        })
+    }
+
     /// An approval or a replacement may have arrived during the PR lookup.
     pub(crate) fn followup_current(&self, followup: &ReviewFollowup) -> Result<bool, StorageError> {
         self.with("recheck review follow-up", |c| {
@@ -138,6 +237,30 @@ impl Storage {
                 [],
                 followup_row,
             )
+        })
+    }
+
+    /// Whether a review started after the one `followup` tracks gave a verdict on the head it
+    /// wants reviewed, whoever asked for it.
+    pub fn followup_answered(&self, followup: &ReviewFollowup) -> Result<bool, StorageError> {
+        self.with("read the review answering a follow-up", |conn| {
+            Ok(query_one(
+                conn,
+                "SELECT 1 FROM slack_reviews WHERE lower(repo) = lower(?1) AND number = ?2 AND head = ?3
+                 AND created_at > ?4 AND reaction <> 'pending' AND executor = 'thread' AND own = 0
+                 AND lower(reviewer) = (SELECT lower(reviewer) FROM slack_reviews WHERE thread = ?5)
+                 AND json_valid(result) AND json_extract(result, '$.verdict') NOT IN ('failed', 'inconclusive')
+                 LIMIT 1",
+                params![
+                    followup.repo,
+                    followup.number,
+                    followup.head,
+                    iso_string(followup.verified_at),
+                    followup.thread
+                ],
+                |_| Ok(()),
+            )?
+            .is_some())
         })
     }
 

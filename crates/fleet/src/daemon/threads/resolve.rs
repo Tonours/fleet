@@ -97,9 +97,7 @@ impl Threads {
         }
         let is_chief = matches!(role, Actor::Exchange(_));
         let thread_id = thread.id.clone();
-        let res = self
-            .resolve_record(thread, no_report, reason, discard)
-            .await?;
+        let res = self.stop_record(thread, no_report, reason, discard).await?;
         if is_chief && !res.already {
             let _ = self.storage.record_autonomous(
                 "thread",
@@ -132,8 +130,34 @@ impl Threads {
     ) -> CallResult<ThreadResolveResult> {
         let (thread, no_report, reason, discard) = self.resolve_target(params)?;
         let thread = self.follow_review(thread, discard).await?;
-        self.resolve_record(thread, no_report, reason, discard)
-            .await
+        self.stop_record(thread, no_report, reason, discard).await
+    }
+
+    /// A resolve someone asked for, unlike the one that frees a name for the next round.
+    async fn stop_record(
+        self: &Rc<Self>,
+        thread: ThreadRecord,
+        no_report: bool,
+        reason: Option<String>,
+        discard: bool,
+    ) -> CallResult<ThreadResolveResult> {
+        let id = thread.id.clone();
+        let stops = !discard && self.review_pending(&id)?;
+        let result = self
+            .resolve_record(thread, no_report, reason, discard)
+            .await?;
+        if stops {
+            self.storage.stop_asked_followup(&id)?;
+        }
+        Ok(result)
+    }
+
+    /// A requested review that has no verdict yet.
+    fn review_pending(&self, id: &str) -> CallResult<bool> {
+        Ok(self
+            .storage
+            .slack_review(id)?
+            .is_some_and(|review| !review.own && review.reaction == "pending"))
     }
 
     fn resolve_target(
@@ -209,11 +233,7 @@ impl Threads {
         let no_report = no_report && thread.kind == ThreadKind::Discussion;
         // A resolve stops a requested review that has no verdict yet, even once its last
         // session ended: the reason says so. A discard only drops the worktree.
-        let pending = !discard
-            && self
-                .storage
-                .slack_review(&id)?
-                .is_some_and(|review| !review.own && review.reaction == "pending");
+        let pending = !discard && self.review_pending(&id)?;
         let reason = reason.or_else(|| pending.then(|| "abandoned".to_string()));
         if thread.state == ThreadState::Starting && !self.storage.mission_draining(&id)? {
             return Err(CallError::Other(format!("thread {id} is starting")));

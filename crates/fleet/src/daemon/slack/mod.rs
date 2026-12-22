@@ -656,6 +656,13 @@ impl Slack {
         Some(token)
     }
 
+    /// Whether both tokens are there: a result has nowhere to go without them.
+    async fn reaches_slack(&self) -> bool {
+        let unread = self.status.get() == SlackStatus::Disconnected(SlackReason::NoToken)
+            && self.reader.borrow().is_some();
+        !unread && self.bot_token().await.is_some()
+    }
+
     fn drop_token(&self) {
         *self.token.borrow_mut() = None;
         *self.bot_user.borrow_mut() = None;
@@ -731,12 +738,8 @@ impl Slack {
         }
         // A ticket reply expires without any Slack call, token or not.
         self.expire_tickets()?;
-        if self.status.get() == SlackStatus::Disconnected(SlackReason::NoToken)
-            && self.reader.borrow().is_some()
-        {
-            return Ok(());
-        }
-        if self.bot_token().await.is_none() {
+        if !self.reaches_slack().await {
+            self.enqueue(Request::FollowReviews);
             return Ok(());
         }
         for review in slack {

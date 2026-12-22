@@ -95,22 +95,22 @@ impl Threads {
         self.once(&self.awake, id, line, line);
     }
 
+    /// Since when the agent rests, once that is long enough to end its session.
+    pub(super) fn idle_enough(&self, thread: &ThreadRecord) -> Option<i64> {
+        let since = self.idle.borrow().get(&thread.id).copied()?;
+        let long = now_ms() - since >= self.sleep_after_ms;
+        (long && thread.state == ThreadState::Working).then_some(since)
+    }
+
     pub(super) async fn fall_asleep(
         self: &Rc<Self>,
         thread: &ThreadRecord,
         branch: &str,
         gh: &GhPr,
     ) -> CallResult<()> {
-        let since = self.idle.borrow().get(&thread.id).copied();
-        let Some(since) = since else {
+        let Some(since) = self.idle_enough(thread) else {
             return Ok(());
         };
-        if now_ms() - since < self.sleep_after_ms {
-            return Ok(());
-        }
-        if thread.state != ThreadState::Working {
-            return Ok(());
-        }
         let head = match self
             .git(&[
                 "-C",

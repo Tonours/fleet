@@ -8,6 +8,7 @@ mod mission;
 use mission::{MISSION_HELD, SUPERSEDED};
 mod place;
 mod prune;
+mod pulls;
 mod questions;
 mod queue;
 mod relay;
@@ -56,7 +57,9 @@ use crate::harness::kinds::{
     DEFAULT_LIMIT_TOKENS, effective_context_limit, effective_model, format_token_limit_exceeded,
     only_permissions, with_effort, with_model, with_pi_guard,
 };
-use crate::harness::run::{READ_COMMAND_BYTES, ReadCommandOptions, read_command};
+use crate::harness::run::{
+    READ_COMMAND_BYTES, ReadCommandOptions, read_command, read_command_or_partial,
+};
 use crate::harness::transcripts::{ContextSize, Failed, Turn};
 use crate::ids::{random_bytes, ulid};
 use crate::peer::caller::Caller;
@@ -2408,6 +2411,8 @@ pub struct Threads {
     quiet_pr_ms: i64,
     busy_wait_ms: u64,
     pr_reads: RefCell<HashMap<String, i64>>,
+    /// What the last read of a thread alone answered.
+    read_alone: RefCell<HashMap<String, GhPr>>,
     sleep_after_ms: i64,
     start_grace_ms: i64,
     start_failures: RefCell<HashMap<String, (i64, i64, i64)>>,
@@ -2417,6 +2422,9 @@ pub struct Threads {
     last_errors: Seen,
     not_typed: Seen,
     pr_errors: Seen,
+    /// Halved each time a group fails, and doubled again after calm sweeps.
+    prs_per_read: Cell<usize>,
+    calm_sweeps: Cell<u32>,
     settings_errors: Seen,
     awake: Seen,
     idle: RefCell<HashMap<String, i64>>,
@@ -2617,6 +2625,7 @@ pub fn create_threads(deps: ThreadDeps) -> Rc<Threads> {
             as i64,
         busy_wait_ms: deps.busy_wait_ms.unwrap_or(BUSY_WAIT_MS),
         pr_reads: RefCell::new(HashMap::new()),
+        read_alone: RefCell::new(HashMap::new()),
         sleep_after_ms: deps.sleep_after_ms.map_or(SLEEP_AFTER_MS, |ms| ms as i64),
         start_grace_ms: deps.start_grace_ms.map_or(START_GRACE_MS, |ms| ms as i64),
         start_failures: RefCell::new(HashMap::new()),
@@ -2630,6 +2639,8 @@ pub fn create_threads(deps: ThreadDeps) -> Rc<Threads> {
         last_errors: RefCell::new(HashMap::new()),
         not_typed: RefCell::new(HashMap::new()),
         pr_errors: RefCell::new(HashMap::new()),
+        prs_per_read: Cell::new(pulls::PRS_PER_READ),
+        calm_sweeps: Cell::new(0),
         settings_errors: RefCell::new(HashMap::new()),
         jobs: RefCell::new(None),
         setup_env: RefCell::new(Vec::new()),
@@ -2724,9 +2735,13 @@ impl Threads {
     }
 
     async fn git(&self, args: &[&str]) -> Result<String, String> {
+        self.git_with(&self.git, args).await
+    }
+
+    async fn git_with(&self, git: &str, args: &[&str]) -> Result<String, String> {
         let args: Vec<String> = args.iter().map(|arg| (*arg).to_string()).collect();
         read_command(
-            &self.git,
+            git,
             &args,
             GIT_TIMEOUT_MS,
             Some(&ReadCommandOptions {
@@ -2781,6 +2796,8 @@ impl Threads {
                     &format!("name={name}"),
                     "-F",
                     &format!("number={number}"),
+                    "--hostname",
+                    "github.com",
                 ],
                 cwd,
             )
@@ -2810,6 +2827,17 @@ impl Threads {
     }
 
     async fn gh_read(&self, gh: &str, args: &[&str], cwd: &str) -> Result<String, String> {
+        self.gh_read_or_partial(gh, args, cwd)
+            .await
+            .map_err(|(error, _)| error)
+    }
+
+    async fn gh_read_or_partial(
+        &self,
+        gh: &str,
+        args: &[&str],
+        cwd: &str,
+    ) -> Result<String, (String, String)> {
         let args: Vec<String> = args.iter().map(|arg| (*arg).to_string()).collect();
         let options = ReadCommandOptions {
             health: self.storage.health_recorder(),
@@ -2817,8 +2845,12 @@ impl Threads {
             env: Some(env_with_gh()),
             stdin: None,
         };
-        let read = read_command(gh, &args, GH_TIMEOUT_MS, Some(&options)).await;
-        super::gh::checked(read, |line| self.log(line))
+        let read = read_command_or_partial(gh, &args, GH_TIMEOUT_MS, Some(&options)).await;
+        let (read, partial) = match read {
+            Ok(output) => (Ok(output), String::new()),
+            Err((error, partial)) => (Err(error), partial),
+        };
+        super::gh::checked(read, |line| self.log(line)).map_err(|error| (error, partial))
     }
 
     fn fail(&self, id: &str, error: &str) -> ThreadError {

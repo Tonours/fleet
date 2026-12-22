@@ -1,10 +1,15 @@
 //! Internal read-only desktop protocol. Share the board's transaction and work identities.
 use super::socket::{CallError, CallResult};
-use crate::board::{json::board_json, model::Snapshot, render::clean};
+use crate::board::{
+    json::{board_json, object},
+    model::Snapshot,
+    render::clean,
+};
 use crate::storage::db::{HistoryKey, JournalWindow, Storage};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
+use std::rc::Rc;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -73,30 +78,52 @@ pub(super) fn mission(storage: &Storage, id: &str) -> CallResult<Value> {
 fn page(storage: &Storage, w: &Window) -> CallResult<Value> {
     let epoch = storage.journal_epoch()?;
     let limit = size(w.limit)?;
-    let mut window = storage.journal_window(w.before, w.after, limit)?;
+    let read = |before: Option<i64>, after: Option<i64>| {
+        storage.reuse("journal", format!("{before:?} {after:?} {limit}"), || {
+            storage.journal_window(before, after, limit)
+        })
+    };
+    let (mut before, mut after) = (w.before, w.after);
+    let mut events = read(before, after)?;
+    let (newest, floor) = (events.newest, events.floor);
     let mut reset = false;
     if let Some(c) = &w.cursor {
         reset = c.epoch != epoch
-            || (window.floor.is_some_and(|floor| c.seq >= floor)
+            || (floor.is_some_and(|floor| c.seq >= floor)
                 && storage.journal_witness(c.seq)? != c.witness);
     }
-    if w.cursor.as_ref().is_some_and(|c| c.seq > window.newest)
-        || w.before.or(w.after).is_some_and(|n| n > window.newest)
+    if w.cursor.as_ref().is_some_and(|c| c.seq > newest)
+        || w.before.or(w.after).is_some_and(|n| n > newest)
     {
         reset = true;
     }
-    if reset && (w.before.is_some() || w.after.is_some()) {
-        window = storage.journal_window(None, None, limit)?;
+    if reset && (before.is_some() || after.is_some()) {
+        (before, after) = (None, None);
+        events = read(before, after)?;
     }
+    let key = format!("{before:?} {after:?} {limit} {:?}", w.threads);
+    let page = storage.reuse("journal page", key, || {
+        events_json(storage, &epoch, &w.threads, &events)
+    })?;
+    let mut page = Rc::unwrap_or_clone(page);
+    page["reset"] = json!(reset);
+    Ok(page)
+}
+
+fn events_json(
+    storage: &Storage,
+    epoch: &str,
+    asked: &[String],
+    window: &JournalWindow,
+) -> CallResult<Value> {
     let JournalWindow {
         newest,
         floor,
-        events,
-    } = window;
+        ref events,
+    } = *window;
     let first = events.first().map(|e| e.seq);
     let last = events.last().map(|e| e.seq);
-    let ids: Vec<_> = w
-        .threads
+    let ids: Vec<_> = asked
         .iter()
         .chain(events.iter().filter_map(|e| e.thread.as_ref()))
         .map(String::as_str)
@@ -130,7 +157,7 @@ fn page(storage: &Storage, w: &Window) -> CallResult<Value> {
         .collect::<Vec<_>>();
     Ok(
         json!({"version":1,"cursor":{"epoch":epoch,"seq":newest,"witness":storage.journal_witness(newest)?},
-        "reset":reset,"truncated":floor.map_or(newest>0,|n|n>1),
+        "truncated":floor.map_or(newest>0,|n|n>1),
         "first":first,"last":last,"older":first.zip(floor).is_some_and(|(lo,min)|lo>min),
         "newer":last.is_some_and(|hi|hi<newest),"events":rows,"links":links}),
     )
@@ -182,7 +209,7 @@ pub(super) struct BoardData {
     pub github_orgs: Vec<String>,
     pub decisions: Value,
     pub records: Vec<crate::storage::db::ThreadRecord>,
-    pub relations: crate::storage::db::board_rows::ThreadLinks,
+    pub relations: std::rc::Rc<crate::storage::db::board_rows::ThreadLinks>,
 }
 pub(super) fn attach(
     storage: &Storage,
@@ -224,20 +251,26 @@ pub(super) fn attach_projection(
         relations,
     }: BoardData,
 ) -> CallResult<Value> {
-    let Projection { shared, now, more } = projection;
+    let Projection {
+        mut shared,
+        now,
+        more,
+    } = projection;
     let mut missions = Vec::new();
     let mut feed = page(storage, w)?;
-    let mut others = shared["others"].as_array().cloned().unwrap_or_default();
+    let history = storage.reuse("review history", format!("{github_orgs:?}"), || {
+        history(storage, &History::default(), &github_orgs)
+    })?;
+    let mut others = taken(&mut shared["others"]);
+    let stages = taken(&mut shared["stages"]);
     let threads: BTreeMap<_, _> = records.iter().map(|t| (t.id.as_str(), t)).collect();
     let root_of = |id: &str| {
         threads
             .get(id)
             .map(|t| relations.parent(t).unwrap_or(&t.id))
     };
-    let topics: Vec<_> = shared["stages"]
-        .as_array()
-        .into_iter()
-        .flatten()
+    let topics: Vec<_> = stages
+        .iter()
         .flat_map(|stage| stage["topics"].as_array().into_iter().flatten())
         .collect();
     let ids: Vec<_> = topics
@@ -249,10 +282,15 @@ pub(super) fn attach_projection(
         .iter()
         .filter_map(|t| t["members"][0]["id"].as_str().and_then(root_of))
         .collect();
-    let families = storage.work_results(&roots, now, true)?;
-    let results = storage.work_results(&ids, now, false)?;
-    let activities = storage.work_activities(&ids)?;
-    for topic in topics {
+    let families = storage.known_results(&roots, now, true)?;
+    let results = storage.known_results(&ids, now, false)?;
+    let activities = storage.reuse("work activities", format!("{ids:?}"), || {
+        storage.work_activities(&ids)
+    })?;
+    let topics = stages
+        .into_iter()
+        .flat_map(|mut stage| taken(&mut stage["topics"]));
+    for mut topic in topics {
         if topic["kind"] == "blocked" {
             others.push(json!({"session":topic["id"], "name":topic["name"], "state":"blocked"}));
         }
@@ -264,7 +302,7 @@ pub(super) fn attach_projection(
         }
         // The CLI is authoritative for displayed topics. Its ticket window
         // is smaller than the journal's historical lookup.
-        let mut members = topic["members"].as_array().cloned().unwrap_or_default();
+        let mut members = taken(&mut topic["members"]);
         // The board only retains recently finished workers. Their earlier
         // successes still belong to the live coordinator's work.
         let root = members
@@ -286,8 +324,23 @@ pub(super) fn attach_projection(
                 member["success"] = json!(result);
             }
         }
-        missions.push(json!({"root":root,"id":topic["workId"],"name":topic["name"],"fact":topic["fact"],
-            "ticket":topic["ticket"],"members":members,"success":family_success,"decisions":topic["decisions"].as_array().into_iter().flatten().map(|d|&d["id"]).collect::<Vec<_>>()}));
+        let root = json!(root);
+        let decisions = taken(&mut topic["decisions"]).into_iter();
+        missions.push(object([
+            ("root", root),
+            ("id", topic["workId"].take()),
+            ("name", topic["name"].take()),
+            ("fact", topic["fact"].take()),
+            ("ticket", topic["ticket"].take()),
+            ("members", Value::Array(members)),
+            ("success", json!(family_success)),
+            (
+                "decisions",
+                decisions
+                    .map(|mut decision| decision["id"].take())
+                    .collect(),
+            ),
+        ]));
     }
     let links = feed["links"].take();
     if let Some(events) = feed["events"].as_array_mut() {
@@ -307,11 +360,29 @@ pub(super) fn attach_projection(
         + raw["needsYou"]["questions"]["more"]
             .as_u64()
             .unwrap_or_default();
-    raw["desktop"] = json!({"version":1,"missionActivity":true,"feed":feed,"githubOrgs":github_orgs,"history":history(storage,&History::default(),&github_orgs)?,
-        "missions":missions,"agents":shared["agents"],"others":others,
-        "moreLive":shared["moreLive"],"moreWork":shared["moreWork"],"hidden":hidden,
-        "watch":shared["reviewDetails"]["watched"],"watchError":shared["reviewDetails"]["error"].is_string(),
-        "watchMore":shared["reviewDetails"]["more"],"requestsMore":shared["reviewDetails"]["requestsMore"]});
+    let watched = &mut shared["reviewDetails"];
+    let watch = [
+        ("watch", watched["watched"].take()),
+        ("watchError", watched["error"].is_string().into()),
+        ("watchMore", watched["more"].take()),
+        ("requestsMore", watched["requestsMore"].take()),
+    ];
+    raw["desktop"] = object([
+        ("version", 1.into()),
+        ("missionActivity", true.into()),
+        ("feed", feed),
+        ("githubOrgs", json!(github_orgs)),
+        ("history", (*history).clone()),
+        ("missions", Value::Array(missions)),
+        ("agents", shared["agents"].take()),
+        ("others", Value::Array(others)),
+        ("moreLive", shared["moreLive"].take()),
+        ("moreWork", shared["moreWork"].take()),
+        ("hidden", hidden.into()),
+    ]);
+    for (name, value) in watch {
+        raw["desktop"][name] = value;
+    }
     retain_fields(
         &mut raw,
         &[
@@ -401,6 +472,13 @@ pub(super) fn attach_projection(
         );
     }
     Ok(raw)
+}
+
+fn taken(list: &mut Value) -> Vec<Value> {
+    match list.take() {
+        Value::Array(items) => items,
+        _ => Vec::new(),
+    }
 }
 
 fn retain_fields(value: &mut Value, fields: &[&str]) {

@@ -27,6 +27,11 @@ test('2.1.4 · single-key shortcuts turn off, and stay off', { tag: '@flow' }, a
   // A hint for a key that does nothing would lie.
   await expect(page.locator('[data-part=shortcut-hint]')).toHaveCount(0);
   await expect(page.locator('[aria-keyshortcuts="P"], [aria-keyshortcuts="1"]')).toHaveCount(0);
+  await page.keyboard.press('Control+k');
+  const palette = page.getByRole('dialog', { name: 'Rechercher' });
+  await expect(palette.getByRole('option').first()).toBeVisible();
+  await expect(palette.locator('[role=option] kbd')).toHaveCount(0);
+  await page.keyboard.press('Escape');
 
   // The keys of a decision only act inside its card: they stay.
   await card(page).getByRole('heading').first().focus();
@@ -193,6 +198,10 @@ test('4.1.3 · a refresh that Fleet refuses promises no retry', { tag: '@flow' }
   await expect(page.getByRole('textbox', { name: 'Message à Fleet' })).toHaveCount(0);
   await expect(page.locator('[data-part=status] [aria-live=polite]')).toHaveText('');
   await expect(page.getByText('Nouvel essai automatique', { exact: true })).toHaveCount(0);
+  const other = rig.holdRequest('snapshot');
+  await page.getByRole('combobox', { name: 'Source Fleet' }).selectOption({ index: 1 });
+  await expect.poll(() => other.waiting()).toBeTruthy();
+  await expect(page.locator('[data-part=status] [aria-live=polite]')).toHaveText('');
 });
 
 test('4.1.3 · a refresh left for another source is not said for that source', { tag: '@flow' }, async ({ page }) => {

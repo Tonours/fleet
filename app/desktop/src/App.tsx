@@ -276,7 +276,7 @@ export default function App() {
   }, [retry]);
   useEffect(() => {
     if (loading) return;
-    setRefreshed(!asked.current ? '' : error ? 'Nouvel essai automatique' : 'Relevé actualisé');
+    setRefreshed(!asked.current ? '' : !error ? 'Relevé actualisé' : board ? 'Nouvel essai automatique' : '');
     asked.current = false;
   }, [loading, error]);
   // Rebuilding the feed for a cursor reset must not throw away quota drafts.
@@ -312,6 +312,7 @@ export default function App() {
             value={target}
             onChange={(event) => {
               asked.current = false;
+              setRefreshed('');
               setTarget(event.currentTarget.value as Target);
             }}
           >
@@ -359,7 +360,7 @@ export default function App() {
           </StatusLabel>
           {board && error && <span>Nouvel essai automatique</span>}
           <span aria-live="polite" className="sr-only">
-            {(board || !error) && refreshed}
+            {refreshed}
           </span>
           {board && (error || board.paused) && hasLocalDraft && (
             <span data-part="draft-preserved" className="font-medium text-foreground">

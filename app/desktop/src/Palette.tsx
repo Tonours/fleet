@@ -9,6 +9,7 @@ import { Kbd } from '#components/ui/kbd';
 import { observedAgents, type AgentExactRef } from './agents';
 import { present, type Question, type Target, type VerificationKind } from './board';
 import { keyOf, pullKey, spaces, type Reading, type Space } from './desktop';
+import { useSingleKeys } from './singleKeys';
 
 export interface VerificationGoal {
   kind?: VerificationKind;
@@ -253,6 +254,7 @@ export function Palette({
 }) {
   const [{ groups, agentCount }] = useState(() => list(board, loaded, target, connection, offline, committed));
   const [query, setQuery] = useState('');
+  const letters = useSingleKeys();
   const input = useRef<HTMLInputElement>(null);
   const words = plain(query).split(/\s+/).filter(Boolean);
   const shown = groups
@@ -348,7 +350,7 @@ export function Palette({
                       {entry.detail}
                     </span>
                   )}
-                  {!entry.target && <Kbd aria-hidden>{keyOf(entry.space)}</Kbd>}
+                  {!entry.target && letters && <Kbd aria-hidden>{keyOf(entry.space)}</Kbd>}
                 </Command.Item>
               ))}
             </Command.Group>

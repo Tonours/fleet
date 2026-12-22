@@ -83,12 +83,75 @@ pub struct Hc {
     workspaces_opened: Cell<u64>,
     observation_generation: Arc<AtomicU64>,
     reads: RefCell<Option<Rc<HcConnection>>>,
-    writes: RefCell<Option<Rc<HcConnection>>>,
+    writes: RefCell<WriteLanes>,
     stopped: Cell<bool>,
     warned_newer: Cell<bool>,
 }
 
 type Json = Map<String, Value>;
+
+/// hc answers one request at a time per stream and holds a send while its
+/// terminal prints. Terminals written to at the same time get a stream each.
+const WRITE_LANES: usize = 4;
+
+#[derive(Debug, Default)]
+struct WriteLanes {
+    connections: [Option<Rc<HcConnection>>; WRITE_LANES],
+    terminals: BTreeMap<String, LaneUse>,
+}
+
+#[derive(Debug)]
+struct LaneUse {
+    lane: usize,
+    writes: usize,
+}
+
+impl WriteLanes {
+    /// The lane that already serves the terminal, to keep its writes in order,
+    /// or else the least used one.
+    fn join(&mut self, terminal: &str) -> usize {
+        // hc may still be typing a write whose answer was lost. The next one to
+        // that terminal waits on the same lane until the stream is gone.
+        let unanswered = self.connections.each_ref().map(|connection| {
+            connection
+                .as_ref()
+                .is_some_and(|connection| connection.replacing())
+        });
+        self.terminals
+            .retain(|_, held| held.writes > 0 || unanswered[held.lane]);
+        let mut used = [0; WRITE_LANES];
+        for held in self.terminals.values() {
+            used[held.lane] += held.writes;
+        }
+        let free = (0..WRITE_LANES).min_by_key(|&lane| used[lane]).unwrap_or(0);
+        let held = self
+            .terminals
+            .entry(terminal.to_string())
+            .or_insert(LaneUse {
+                lane: free,
+                writes: 0,
+            });
+        held.writes += 1;
+        held.lane
+    }
+
+    fn leave(&mut self, terminal: &str) {
+        if let Some(held) = self.terminals.get_mut(terminal) {
+            held.writes -= 1;
+        }
+    }
+}
+
+struct LaneGuard<'a> {
+    lanes: &'a RefCell<WriteLanes>,
+    terminal: String,
+}
+
+impl Drop for LaneGuard<'_> {
+    fn drop(&mut self) {
+        self.lanes.borrow_mut().leave(&self.terminal);
+    }
+}
 
 struct Terminal(Json);
 
@@ -295,7 +358,7 @@ pub fn create_hc(options: HcOptions) -> Hc {
         workspaces_opened: Cell::new(0),
         observation_generation: Arc::new(AtomicU64::new(0)),
         reads: RefCell::new(None),
-        writes: RefCell::new(None),
+        writes: RefCell::default(),
         stopped: Cell::new(false),
         warned_newer: Cell::new(false),
     }
@@ -332,21 +395,29 @@ impl Hc {
     }
 
     pub(crate) fn metadata_generation(&self) -> u64 {
-        let generation = |slot: &RefCell<Option<Rc<HcConnection>>>| {
-            slot.borrow().as_ref().map_or(0, |connection| {
-                connection.shared.generation.load(Ordering::Acquire)
-            })
-        };
-        generation(&self.reads).wrapping_add(generation(&self.writes))
+        self.connections()
+            .iter()
+            .map(|connection| connection.shared.generation.load(Ordering::Acquire))
+            .fold(0, u64::wrapping_add)
+    }
+
+    fn connections(&self) -> Vec<Rc<HcConnection>> {
+        let writes = self.writes.borrow();
+        self.reads
+            .borrow()
+            .iter()
+            .chain(writes.connections.iter().flatten())
+            .cloned()
+            .collect()
     }
 
     pub async fn shutdown(&self) {
         self.stopped.set(true);
-        let connections = [self.reads.borrow().clone(), self.writes.borrow().clone()];
-        for connection in connections.iter().flatten() {
+        let connections = self.connections();
+        for connection in &connections {
             connection.stop();
         }
-        for connection in connections.into_iter().flatten() {
+        for connection in connections {
             let mut finished = connection.finished.clone();
             let _ = finished.wait_for(|done| *done).await;
         }
@@ -534,30 +605,18 @@ impl Hc {
                 .ok_or_else(|| failure("hc_failed", format!("hc {method}: no reply")))?;
             return decode_reply(method, reply);
         }
-        let slot = if mutation { &self.writes } else { &self.reads };
-        let connection = {
-            let mut slot = slot.borrow_mut();
-            Rc::clone(slot.get_or_insert_with(|| {
-                Rc::new(HcConnection::start(
-                    self.options.binary.clone(),
-                    self.env(),
-                    self.options.health.as_ref().map(|health| {
-                        let sink = health.command_spawn_sink(&self.options.binary);
-                        Arc::new(move |success, duration| {
-                            sink.record(
-                                if success {
-                                    crate::health::Outcome::Ok
-                                } else {
-                                    crate::health::Outcome::Failed
-                                },
-                                duration,
-                            );
-                        }) as SpawnObserver
-                    }),
-                    Arc::clone(&self.observation_generation),
-                    mutation,
-                ))
-            }))
+        let _lane;
+        let connection = if mutation {
+            let terminal = params["terminal"].as_str().unwrap_or_default();
+            let mut writes = self.writes.borrow_mut();
+            let lane = writes.join(terminal);
+            _lane = LaneGuard {
+                lanes: &self.writes,
+                terminal: terminal.to_string(),
+            };
+            self.connection(&mut writes.connections[lane], true)
+        } else {
+            self.connection(&mut self.reads.borrow_mut(), false)
         };
         let shown = command_line(&self.options.binary, &["connect".to_string()]);
         let deadline = Instant::now() + Duration::from_millis(deadline_ms);
@@ -576,6 +635,34 @@ impl Hc {
                 error
             }
         })
+    }
+
+    fn connection(
+        &self,
+        slot: &mut Option<Rc<HcConnection>>,
+        serial_writes: bool,
+    ) -> Rc<HcConnection> {
+        Rc::clone(slot.get_or_insert_with(|| {
+            Rc::new(HcConnection::start(
+                self.options.binary.clone(),
+                self.env(),
+                self.options.health.as_ref().map(|health| {
+                    let sink = health.command_spawn_sink(&self.options.binary);
+                    Arc::new(move |success, duration| {
+                        sink.record(
+                            if success {
+                                crate::health::Outcome::Ok
+                            } else {
+                                crate::health::Outcome::Failed
+                            },
+                            duration,
+                        );
+                    }) as SpawnObserver
+                }),
+                Arc::clone(&self.observation_generation),
+                serial_writes,
+            ))
+        }))
     }
 
     async fn get(&self, terminal: &str) -> Result<Terminal, RuntimeError> {
@@ -1528,7 +1615,7 @@ impl HcConnection {
         serial_writes: bool,
     ) -> Self {
         let shared = Arc::new(SharedConnection::default());
-        // hc executes mutations serially. Keep queued writes off the pipe
+        // hc executes a stream's mutations serially. Keep queued writes off the pipe
         // so one failed generation cannot fail an unsubmitted mutation.
         let capacity = if serial_writes {
             1
@@ -1651,6 +1738,12 @@ impl HcConnection {
                 Err(read_timeout(shown, deadline_ms))
             }
         }
+    }
+
+    /// Whether this stream is being taken down with a request it never answered.
+    fn replacing(&self) -> bool {
+        let state = self.shared.state.lock().unwrap();
+        state.reset || state.retiring
     }
 
     fn stop(&self) {
@@ -2174,6 +2267,169 @@ done
         assert_eq!(requests.matches("cancelled").count(), 1);
         assert_eq!(requests.lines().count(), 8);
         hc.shutdown().await;
+    }
+
+    /// Answers every request at once, except on a terminal with a `<name>.held` file.
+    struct HeldTerminals {
+        dir: tempfile::TempDir,
+        hc: Hc,
+    }
+
+    impl HeldTerminals {
+        fn new(held: &[&str]) -> Self {
+            let dir = tempfile::tempdir().unwrap();
+            let binary = dir.path().join("hc");
+            let script = format!(
+                r#"#!/bin/sh
+cd '{root}'
+while read -r request; do
+  id=${{request#*\"id\":}}
+  id=${{id%%,*}}
+  terminal=${{request#*\"terminal\":\"}}
+  terminal=${{terminal%%\"*}}
+  method=${{request#*\"method\":\"}}
+  method=${{method%%\"*}}
+  printf '%s %s %s\n' "$$" "$method" "$terminal" >> requests
+  while [ -f "$terminal.held" ]; do sleep 0.01; done
+  printf '{{"jsonrpc":"2.0","id":%s,"result":{{}}}}\n' "$id"
+done
+"#,
+                root = dir.path().display(),
+            );
+            std::fs::write(&binary, script).unwrap();
+            std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o755)).unwrap();
+            std::fs::write(dir.path().join("requests"), "").unwrap();
+            for terminal in held {
+                std::fs::write(dir.path().join(format!("{terminal}.held")), "").unwrap();
+            }
+            let hc = create_hc(HcOptions {
+                binary: binary.to_string_lossy().into_owned(),
+                ..Default::default()
+            });
+            Self { dir, hc }
+        }
+
+        fn release(&self, terminal: &str) {
+            std::fs::remove_file(self.dir.path().join(format!("{terminal}.held"))).unwrap();
+        }
+
+        /// The process that took each request, then its method and terminal.
+        fn requests(&self) -> Vec<(String, String)> {
+            std::fs::read_to_string(self.dir.path().join("requests"))
+                .unwrap()
+                .lines()
+                .map(|line| line.split_once(' ').unwrap())
+                .map(|(process, request)| (process.to_string(), request.to_string()))
+                .collect()
+        }
+
+        async fn process_of(&self, request: &str) -> String {
+            tokio::time::timeout(Duration::from_secs(5), async {
+                loop {
+                    let found = self
+                        .requests()
+                        .into_iter()
+                        .find(|(_, seen)| seen == request);
+                    if let Some((process, _)) = found {
+                        break process;
+                    }
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                }
+            })
+            .await
+            .unwrap_or_else(|_| panic!("{request} never reached hc: {:?}", self.requests()))
+        }
+
+        async fn write(&self, method: &str, terminal: &str) -> Result<Value, RuntimeError> {
+            self.hc
+                .call(method, json!({ "terminal": terminal }), 10_000)
+                .await
+        }
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_terminal_that_holds_a_send_delays_only_its_own_writes() {
+        let rig = HeldTerminals::new(&["busy"]);
+        let (send, keys, ()) = tokio::join!(
+            rig.write("terminal.send", "busy"),
+            async {
+                rig.process_of("terminal.send busy").await;
+                rig.write("terminal.keys", "busy").await
+            },
+            async {
+                rig.process_of("terminal.send busy").await;
+                for terminal in ["quiet", "other"] {
+                    tokio::time::timeout(
+                        Duration::from_secs(5),
+                        rig.write("terminal.send", terminal),
+                    )
+                    .await
+                    .unwrap_or_else(|_| panic!("{terminal} waited for the busy terminal"))
+                    .unwrap();
+                }
+                let seen: Vec<_> = rig.requests().into_iter().map(|(_, seen)| seen).collect();
+                assert_eq!(
+                    seen,
+                    [
+                        "terminal.send busy",
+                        "terminal.send quiet",
+                        "terminal.send other"
+                    ],
+                    "the keys follow the send on their own terminal"
+                );
+                rig.release("busy");
+            }
+        );
+        send.unwrap();
+        keys.unwrap();
+        assert_eq!(rig.requests()[3].1, "terminal.keys busy");
+        rig.hc.shutdown().await;
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn writes_one_after_the_other_share_a_process() {
+        let rig = HeldTerminals::new(&[]);
+        for terminal in ["one", "two", "three"] {
+            rig.write("terminal.send", terminal).await.unwrap();
+        }
+        let first = rig.process_of("terminal.send one").await;
+        assert!(rig.requests().iter().all(|(process, _)| *process == first));
+        rig.hc.shutdown().await;
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_write_never_overtakes_an_unanswered_one_to_its_terminal() {
+        let rig = HeldTerminals::new(&["first", "left"]);
+        let first = rig.write("terminal.send", "first");
+        tokio::pin!(first);
+        let mut left = Box::pin(rig.write("terminal.send", "left"));
+        let (free, abandoned) = tokio::select! {
+            biased;
+            _ = &mut first => panic!("the first terminal is held"),
+            _ = &mut left => panic!("the left terminal is held"),
+            processes = async {
+                (
+                    rig.process_of("terminal.send first").await,
+                    rig.process_of("terminal.send left").await,
+                )
+            } => processes,
+        };
+        assert_ne!(free, abandoned);
+        rig.release("first");
+        first.await.unwrap();
+        drop(left);
+        rig.release("left");
+        rig.write("terminal.keys", "left").await.unwrap();
+        let next = rig.process_of("terminal.keys left").await;
+        assert_ne!(next, free, "the free process cannot know of the lost send");
+        assert_ne!(next, abandoned, "a process with a lost answer is retired");
+        rig.write("terminal.send", "first").await.unwrap();
+        assert_eq!(
+            rig.hc.writes.borrow().terminals.len(),
+            1,
+            "a settled terminal is forgotten"
+        );
+        rig.hc.shutdown().await;
     }
 
     #[tokio::test(flavor = "current_thread")]

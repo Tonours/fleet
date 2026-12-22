@@ -7,7 +7,9 @@ impl Storage {
     }
     pub(crate) fn board_version(&self) -> Result<i64, StorageError> {
         self.with("read board generation", |conn| {
-            Ok(conn.query_row("PRAGMA data_version", [], |row| row.get(0))?)
+            Ok(conn
+                .prepare_cached("PRAGMA data_version")?
+                .query_row([], |row| row.get(0))?)
         })
     }
 

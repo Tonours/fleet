@@ -322,6 +322,15 @@ pub fn feed_json(fetched: Result<Value, (&str, String)>, home: Option<&str>) -> 
     }
 }
 
+/// An object that takes its parts. `json!` copies every value it is given, which
+/// costs a large answer one copy per level.
+pub(crate) fn object<const N: usize>(parts: [(&str, Value); N]) -> Value {
+    parts
+        .into_iter()
+        .map(|(name, part)| (name.to_string(), part))
+        .collect()
+}
+
 /// The panel's view of a snapshot; `Err` when its timezone is unusable. A
 /// question's options are left out (answered in the board, which reveals
 /// hidden characters) unless the panel shows them as they are.
@@ -339,37 +348,64 @@ pub fn board_json(snapshot: &Snapshot, home: Option<&str>) -> Result<Value, Stri
                 .filter(|topic| topic.stage == stage)
                 .map(|topic| {
                     let (work_id, ticket) = work_identity(snapshot, topic);
-                    let link = ticket.map(|t| ticket_link(&t.identifier, &t.title, t.url.as_deref()))
-                        .or_else(|| topic.members.iter().find_map(|m| m.thread.ticket.as_ref())
-                            .map(|t| ticket_link(&t.identifier, &t.title, t.url.as_deref())));
-                    json!({
-                        "kind": kind_key(topic.kind),
-                        "id": topic.id,
-                        "workId": work_id,
-                        "nextActor": topic.next_actor(snapshot),
-                        "name": topic.name,
-                        "fact": topic.fact,
-                        "age": topic.age,
-                        "excerpt": topic.excerpt,
-                        "sessions": topic.panes.iter().map(|pane| pane.session.clone()).collect::<Vec<_>>(),
-                        "decisions": topic.decisions.iter().map(|item| decision(snapshot, item)).collect::<Vec<_>>(),
-                        "proposal": proposal(snapshot, topic),
-                        "members": topic.members.iter().map(|item| member(snapshot, item)).collect::<Vec<_>>(),
-                        "ciHistory": topic.members.iter().flat_map(|member| member.thread.ci_history.iter()
-                            .map(|incident| clean(&incident.timeline(&snapshot.at)))).collect::<Vec<_>>(),
-                        "ticketState": topic.ticket_state,
-                        "project": ticket.map(|t| clean(&t.project)),
-                        "ticket": link,
-                    })
+                    let link = ticket
+                        .map(|t| ticket_link(&t.identifier, &t.title, t.url.as_deref()))
+                        .or_else(|| {
+                            topic
+                                .members
+                                .iter()
+                                .find_map(|m| m.thread.ticket.as_ref())
+                                .map(|t| ticket_link(&t.identifier, &t.title, t.url.as_deref()))
+                        });
+                    let decisions = topic.decisions.iter().map(|item| decision(snapshot, item));
+                    let members = topic.members.iter().map(|item| member(snapshot, item));
+                    object([
+                        ("kind", json!(kind_key(topic.kind))),
+                        ("id", json!(topic.id)),
+                        ("workId", json!(work_id)),
+                        ("nextActor", json!(topic.next_actor(snapshot))),
+                        ("name", json!(topic.name)),
+                        ("fact", json!(topic.fact)),
+                        ("age", json!(topic.age)),
+                        ("excerpt", json!(topic.excerpt)),
+                        (
+                            "sessions",
+                            topic
+                                .panes
+                                .iter()
+                                .map(|pane| pane.session.clone())
+                                .collect(),
+                        ),
+                        ("decisions", decisions.collect()),
+                        ("proposal", proposal(snapshot, topic)),
+                        ("members", members.collect()),
+                        (
+                            "ciHistory",
+                            topic
+                                .members
+                                .iter()
+                                .flat_map(|member| {
+                                    member
+                                        .thread
+                                        .ci_history
+                                        .iter()
+                                        .map(|incident| clean(&incident.timeline(&snapshot.at)))
+                                })
+                                .collect(),
+                        ),
+                        ("ticketState", json!(topic.ticket_state)),
+                        ("project", json!(ticket.map(|t| clean(&t.project)))),
+                        ("ticket", link.unwrap_or_default()),
+                    ])
                 })
                 .collect();
             (!group.is_empty()).then(|| {
-                json!({
-                    "stage": stage_key(stage),
-                    "title": stage.title(),
-                    "count": group.len(),
-                    "topics": group,
-                })
+                object([
+                    ("stage", json!(stage_key(stage))),
+                    ("title", json!(stage.title())),
+                    ("count", json!(group.len())),
+                    ("topics", Value::Array(group)),
+                ])
             })
         })
         .collect();
@@ -405,47 +441,51 @@ pub fn board_json(snapshot: &Snapshot, home: Option<&str>) -> Result<Value, Stri
             "changes": brief.changes.iter().map(|line| clean(line)).collect::<Vec<_>>(),
         })
     });
-    let mut board = json!({
-        "ok": true,
-        "version": 1,
-        "clock": time.at(&snapshot.at),
-        "at": snapshot.at,
-        "paused": snapshot.paused,
-        "need": need_count(snapshot, &all),
-        "hidden": hidden_needs(snapshot),
-        "moreWork": snapshot.threads.more.saturating_add(snapshot.tickets.more).saturating_add(snapshot.recent.more).saturating_add(snapshot.one_shots.more),
-        "moreLive": snapshot.threads.more.saturating_add(snapshot.tickets.more),
-        "daemonMb": rounded_mb(snapshot),
-        "stages": stages,
-        "decided": snapshot.decided.len(),
-        "decidedItems": snapshot
-            .decided
-            .iter()
-            .map(|decision| {
-                json!({
-                    "at": time.at(&decision.at),
-                    "by": clean(&decision.by),
-                    "what": clean(&decision.what),
-                    "answer": clean(&decision.answer),
-                    "kind": decision.kind,
-                    "project": decision.project.as_deref().map(clean),
-                    "from": decision.from.as_deref().map(clean),
-                    "note": decision.note.as_deref().map(clean),
-                })
-            })
-            .collect::<Vec<_>>(),
-        "sources": snapshot.sources.iter().map(|source| json!({
+    let decided = snapshot.decided.iter().map(|decision| {
+        json!({
+            "at": time.at(&decision.at),
+            "by": clean(&decision.by),
+            "what": clean(&decision.what),
+            "answer": clean(&decision.answer),
+            "kind": decision.kind,
+            "project": decision.project.as_deref().map(clean),
+            "from": decision.from.as_deref().map(clean),
+            "note": decision.note.as_deref().map(clean),
+        })
+    });
+    let sources = snapshot.sources.iter().map(|source| {
+        json!({
             "name": clean(&source.name),
             "readAt": source.read_at,
             "limitMs": source.limit_ms,
             "stale": source.stale,
-        })).collect::<Vec<_>>(),
-        "reviews": review_count(snapshot),
-        "reviewDetails": review_details(snapshot),
-        "others": others,
-        "agents": agents,
-        "brief": brief,
+        })
     });
+    let more_live = snapshot.threads.more.saturating_add(snapshot.tickets.more);
+    let more_work = more_live
+        .saturating_add(snapshot.recent.more)
+        .saturating_add(snapshot.one_shots.more);
+    let mut board = object([
+        ("ok", json!(true)),
+        ("version", json!(1)),
+        ("clock", json!(time.at(&snapshot.at))),
+        ("at", json!(snapshot.at)),
+        ("paused", json!(snapshot.paused)),
+        ("need", json!(need_count(snapshot, &all))),
+        ("hidden", json!(hidden_needs(snapshot))),
+        ("moreWork", json!(more_work)),
+        ("moreLive", json!(more_live)),
+        ("daemonMb", json!(rounded_mb(snapshot))),
+        ("stages", Value::Array(stages)),
+        ("decided", json!(snapshot.decided.len())),
+        ("decidedItems", decided.collect()),
+        ("sources", sources.collect()),
+        ("reviews", json!(review_count(snapshot))),
+        ("reviewDetails", review_details(snapshot)),
+        ("others", Value::Array(others)),
+        ("agents", Value::Array(agents)),
+        ("brief", brief.unwrap_or_default()),
+    ]);
     if let Some(tasks) = &snapshot.scheduled_tasks {
         board["scheduledTasks"] = json!(tasks);
     }

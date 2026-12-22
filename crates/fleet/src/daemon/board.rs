@@ -519,7 +519,7 @@ fn review_request_json(status: &SlackReviewStatus) -> Value {
     json!({
         "id": review.thread, "repo": review.repo, "number": review.number, "head": review.head,
         "executor": to_json(&review.executor), "threadState": status.thread_state.as_ref().map(to_json),
-        "intake": intake, "verifying": review.result.is_some() && !posted,
+        "intake": intake, "verifying": (review.result.is_some() || review.verify_started_at.is_some()) && !posted,
         "verdict": verdict, "delivery": review.reaction,
         "createdAt": review.created_at, "completedAt": review.reacted_at,
     })

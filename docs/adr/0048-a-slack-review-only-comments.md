@@ -13,6 +13,8 @@ A review with no finding gets its own `clean` verdict instead of `approved`: :ok
 
 `approved` stays readable for reviews already stored or running at the upgrade, always with GitHub's confirmation. `[council] marker` no longer does anything; the key is still accepted so a host that sets it keeps starting.
 
+Amended 2026-12-22: with `[council] auto-verdict = true`, off by default, the owner lets a requested review approve or request changes with their account, and accepts the misses above. On their host 19 of 44 requested reviews had ended without a clear answer. Without the option, a review still only comments. Either way the verdict in Slack is the one GitHub holds for the reviewed commit, not the one the report words: an approval the owner gives by hand during the review counts too.
+
 ## Considered options
 
 - Keep approving when nothing is found: the reviewer's misses would become approvals.

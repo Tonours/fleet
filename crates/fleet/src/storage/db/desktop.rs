@@ -107,7 +107,8 @@ impl Storage {
                   SELECT 'request:'||r.thread,r.repo,r.number,r.head,r.created_at,t.state,NULL,NULL,
                          CASE WHEN json_valid(r.result) THEN json_extract(r.result,'$.verdict') END,
                          p.item IS NOT NULL, p.item IS NOT NULL OR r.reaction!='pending',
-                         CASE WHEN r.channel='' THEN NULL ELSE r.reaction END,r.result IS NOT NULL
+                         CASE WHEN r.channel='' THEN NULL ELSE r.reaction END,
+                         r.result IS NOT NULL OR r.verify_started_at IS NOT NULL
                     FROM slack_reviews r LEFT JOIN threads t ON t.id=r.thread
                     LEFT JOIN slack_posts p ON p.kind='review' AND p.item=r.thread AND p.generation=''
                    WHERE r.own=0 AND {request_scope} {request} ORDER BY r.created_at DESC,r.thread DESC LIMIT ?4

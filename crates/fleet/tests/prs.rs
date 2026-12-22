@@ -1728,17 +1728,21 @@ fn slack_review() -> fleet::storage::db::SlackReview {
 }
 
 fn approval_answers(rig: &Rig, reviews: Value, head: &str) {
+    pr_answers(rig, reviews, head, "OPEN");
+}
+
+fn pr_answers(rig: &Rig, reviews: Value, head: &str, state: &str) {
     rig.gh.set(&json!({"routes":[
         {"argv":["api","repos/o/r/pulls/7/reviews?per_page=100","--paginate","--slurp"],"stdout":reviews.to_string()},
         {"argv":["pr","view","7","--repo","o/r","--json","headRefOid"],"stdout":json!({"headRefOid":head}).to_string()},
-        {"argv":["pr","view","7","--repo","o/r","--json","state,isDraft,headRefOid"],"stdout":json!({"state":"OPEN","isDraft":false,"headRefOid":head}).to_string()},
+        {"argv":["pr","view","7","--repo","o/r","--json","state,isDraft,headRefOid"],"stdout":json!({"state":state,"isDraft":false,"headRefOid":head}).to_string()},
         {"argv":["api","user","--jq",".login"],"stdout":"me\n"},
     ]}));
 }
 
 #[test]
 fn watcher_completion_reuses_exact_head_approval_and_ignores_later_comments() {
-    use fleet::daemon::prs::Approval;
+    use fleet::daemon::prs::{Approval, Posted, PostedVerdict};
     use fleet::storage::db::SlackReviewExecutor;
     run(async {
         let rig = rig(&[]);
@@ -1763,7 +1767,10 @@ fn watcher_completion_reuses_exact_head_approval_and_ignores_later_comments() {
         );
         assert_eq!(
             rig.prs.posted_review(&row).await.unwrap(),
-            Some("https://github.com/o/r/pull/7#pullrequestreview-6".into())
+            Some(Posted {
+                url: "https://github.com/o/r/pull/7#pullrequestreview-3".into(),
+                verdict: PostedVerdict::Approved,
+            })
         );
         approval_answers(
             &rig,
@@ -1813,6 +1820,46 @@ fn slack_approval_requires_a_new_actual_approval_by_the_actor_on_the_unchanged_h
                 Approval::Pending,
             ),
             (
+                json!([[
+                    review(6, "APPROVED", "me", HEAD),
+                    review(7, "COMMENTED", "me", HEAD)
+                ]]),
+                HEAD.to_string(),
+                Approval::Confirmed("https://github.com/o/r/pull/7#pullrequestreview-6".into()),
+            ),
+            (
+                json!([[
+                    review(6, "APPROVED", "me", HEAD),
+                    review(7, "DISMISSED", "me", HEAD)
+                ]]),
+                HEAD.to_string(),
+                Approval::Pending,
+            ),
+            (
+                json!([[
+                    review(6, "APPROVED", "me", HEAD),
+                    review(7, "CHANGES_REQUESTED", "me", "old-head")
+                ]]),
+                HEAD.to_string(),
+                Approval::Pending,
+            ),
+            (
+                json!([[
+                    review(6, "APPROVED", "me", HEAD),
+                    review(7, "DISMISSED", "me", "old-head")
+                ]]),
+                HEAD.to_string(),
+                Approval::Pending,
+            ),
+            (
+                json!([[
+                    review(6, "APPROVED", "me", HEAD),
+                    review(7, "APPROVED", "me", "old-head")
+                ]]),
+                HEAD.to_string(),
+                Approval::Confirmed("https://github.com/o/r/pull/7#pullrequestreview-6".into()),
+            ),
+            (
                 json!([[review(6, "APPROVED", "me", "old-head")]]),
                 HEAD.to_string(),
                 Approval::Pending,
@@ -1847,33 +1894,170 @@ fn slack_approval_requires_a_new_actual_approval_by_the_actor_on_the_unchanged_h
 }
 
 #[test]
-fn posted_review_links_the_newest_submitted_review_by_the_reviewer_since_the_start() {
+fn posted_review_returns_the_verdict_the_reviewer_holds_on_the_reviewed_commit() {
+    use fleet::daemon::prs::{
+        Posted,
+        PostedVerdict::{self, Approved, ChangesRequested, Commented},
+    };
     run(async {
         let rig = rig(&[]);
-        let review =
-            |id, state, who| json!({"id":id,"state":state,"user":{"login":who},"commit_id":HEAD});
-        let link = |id| {
-            Some(format!(
-                "https://github.com/o/r/pull/7#pullrequestreview-{id}"
-            ))
+        let moved = "b".repeat(40);
+        let on = |id, state, who, head: &str| json!({"id":id,"state":state,"user":{"login":who},"commit_id":head});
+        let review = |id, state, who| on(id, state, who, HEAD);
+        let posted = |id, verdict: PostedVerdict| {
+            Some(Posted {
+                url: format!("https://github.com/o/r/pull/7#pullrequestreview-{id}"),
+                verdict,
+            })
         };
-        for (reviews, expected) in [
-            (json!([[review(6, "COMMENTED", "ME")]]), link(6)),
-            (json!([[review(5, "COMMENTED", "me")]]), None),
-            (json!([[review(6, "COMMENTED", "someone")]]), None),
-            (json!([[review(6, "PENDING", "me")]]), None),
+        for (name, reviews, head, expected) in [
             (
+                "comment",
+                json!([[review(6, "COMMENTED", "ME")]]),
+                HEAD,
+                posted(6, Commented),
+            ),
+            (
+                "before the start",
+                json!([[review(5, "CHANGES_REQUESTED", "me")]]),
+                HEAD,
+                None,
+            ),
+            (
+                "another account",
+                json!([[review(6, "CHANGES_REQUESTED", "someone")]]),
+                HEAD,
+                None,
+            ),
+            (
+                "another commit",
+                json!([[on(6, "CHANGES_REQUESTED", "me", &moved)]]),
+                HEAD,
+                None,
+            ),
+            (
+                "not submitted",
+                json!([[review(6, "PENDING", "me")]]),
+                HEAD,
+                None,
+            ),
+            (
+                "a later comment keeps the verdict",
                 json!([
                     [review(6, "CHANGES_REQUESTED", "me")],
                     [review(8, "COMMENTED", "me"), review(9, "PENDING", "me")]
                 ]),
-                link(8),
+                HEAD,
+                posted(6, ChangesRequested),
+            ),
+            (
+                "the latest verdict wins",
+                json!([[
+                    review(8, "APPROVED", "me"),
+                    review(6, "CHANGES_REQUESTED", "me")
+                ]]),
+                HEAD,
+                posted(8, Approved),
+            ),
+            (
+                "a dismissed verdict is only a comment",
+                json!([[review(6, "APPROVED", "me"), review(7, "DISMISSED", "me")]]),
+                HEAD,
+                posted(7, Commented),
+            ),
+            (
+                "a push keeps the requested changes",
+                json!([[review(6, "CHANGES_REQUESTED", "me")]]),
+                &moved,
+                posted(6, ChangesRequested),
+            ),
+            (
+                "a push drops the approval",
+                json!([[review(6, "APPROVED", "me")]]),
+                &moved,
+                None,
+            ),
+            (
+                "an approval of the pushed commit lifts the requested changes",
+                json!([[
+                    review(6, "CHANGES_REQUESTED", "me"),
+                    on(8, "APPROVED", "me", &moved)
+                ]]),
+                &moved,
+                None,
+            ),
+            (
+                "a dismissal on the pushed commit drops the older approval",
+                json!([[
+                    review(6, "APPROVED", "me"),
+                    on(8, "DISMISSED", "me", &moved)
+                ]]),
+                HEAD,
+                None,
+            ),
+            (
+                "an approval on the pushed commit keeps the older one",
+                json!([[review(6, "APPROVED", "me"), on(8, "APPROVED", "me", &moved)]]),
+                HEAD,
+                posted(6, Approved),
+            ),
+            (
+                "a comment on the pushed commit keeps the requested changes",
+                json!([[
+                    review(6, "CHANGES_REQUESTED", "me"),
+                    on(8, "COMMENTED", "me", &moved)
+                ]]),
+                &moved,
+                posted(6, ChangesRequested),
+            ),
+            (
+                "changes requested again on the pushed commit",
+                json!([[
+                    review(6, "CHANGES_REQUESTED", "me"),
+                    on(8, "CHANGES_REQUESTED", "me", &moved)
+                ]]),
+                &moved,
+                posted(6, ChangesRequested),
+            ),
+            (
+                "changes requested on a later commit hold once the branch is back",
+                json!([[
+                    review(6, "APPROVED", "me"),
+                    on(8, "CHANGES_REQUESTED", "me", &moved)
+                ]]),
+                HEAD,
+                posted(8, ChangesRequested),
+            ),
+            (
+                "an approval of a later commit leaves the one of this commit",
+                json!([[review(6, "APPROVED", "me"), on(8, "APPROVED", "me", &moved)]]),
+                HEAD,
+                posted(6, Approved),
+            ),
+            (
+                "a push drops the comment",
+                json!([[review(6, "COMMENTED", "me")]]),
+                &moved,
+                None,
             ),
         ] {
-            approval_answers(&rig, reviews, HEAD);
+            approval_answers(&rig, reviews, head);
             assert_eq!(
                 rig.prs.posted_review(&slack_review()).await.unwrap(),
-                expected
+                expected,
+                "{name}"
+            );
+        }
+        for (state, expected) in [
+            ("APPROVED", posted(6, Approved)),
+            ("CHANGES_REQUESTED", posted(6, ChangesRequested)),
+            ("COMMENTED", None),
+        ] {
+            pr_answers(&rig, json!([[review(6, state, "me")]]), HEAD, "MERGED");
+            assert_eq!(
+                rig.prs.posted_review(&slack_review()).await.unwrap(),
+                expected,
+                "merged since, {state}"
             );
         }
     });

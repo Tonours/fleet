@@ -156,6 +156,18 @@ impl Storage {
         })
     }
 
+    /// The verdict is settled: a later outage waits its full delay again.
+    pub fn end_slack_review_verification(&self, thread: &str) -> Result<(), StorageError> {
+        self.with("end slack review verification", |conn| {
+            execute(
+                conn,
+                "UPDATE slack_reviews SET verify_started_at = NULL WHERE thread = ? AND verify_started_at IS NOT NULL",
+                [thread],
+            )?;
+            Ok(())
+        })
+    }
+
     pub fn set_slack_review_result(&self, thread: &str, result: &str) -> Result<(), StorageError> {
         self.with("set slack review result", |conn| {
             execute(
@@ -167,13 +179,66 @@ impl Storage {
         })
     }
 
+    /// Replaces a result whose reply has not left. A changed verdict cleans the
+    /// attached messages again: an interrupted delivery may have reacted there.
     pub fn update_unposted_slack_review_result(
         &self,
         thread: &str,
         result: &str,
     ) -> Result<bool, StorageError> {
+        self.revise_unposted_slack_review(thread, Some(result))
+    }
+
+    /// Forgets a result GitHub no longer holds, as long as its reply has not left.
+    pub fn withdraw_unposted_slack_review_result(
+        &self,
+        thread: &str,
+    ) -> Result<bool, StorageError> {
+        self.revise_unposted_slack_review(thread, None)
+    }
+
+    fn revise_unposted_slack_review(
+        &self,
+        thread: &str,
+        result: Option<&str>,
+    ) -> Result<bool, StorageError> {
+        let verdict = |text: &str| {
+            serde_json::from_str::<serde_json::Value>(text)
+                .ok()
+                .and_then(|result| result["verdict"].as_str().map(str::to_string))
+        };
         self.with("refresh unposted slack review", |conn| {
-            Ok(execute(conn, "UPDATE slack_reviews SET result = ? WHERE thread = ? AND NOT EXISTS (SELECT 1 FROM slack_posts WHERE kind='review' AND item=? AND generation='') AND NOT EXISTS (SELECT 1 FROM slack_sending WHERE kind='review' AND item=? AND generation='')", params![result,thread,thread,thread])? == 1)
+            transaction(conn, true, || {
+                let before: Option<String> = query_one(
+                    conn,
+                    "SELECT result FROM slack_reviews WHERE thread = ?",
+                    [thread],
+                    |row| row.get(0),
+                )?
+                .flatten();
+                if execute(conn, "UPDATE slack_reviews SET result = ? WHERE thread = ? AND NOT EXISTS (SELECT 1 FROM slack_posts WHERE kind='review' AND item=? AND generation='') AND NOT EXISTS (SELECT 1 FROM slack_sending WHERE kind='review' AND item=? AND generation='')", params![result,thread,thread,thread])? != 1 {
+                    return Ok(false);
+                }
+                if before.is_some_and(|before| verdict(&before) != result.and_then(verdict)) {
+                    // The request and its parent may show the earlier verdict too.
+                    execute(
+                        conn,
+                        "INSERT OR IGNORE INTO slack_review_sources(thread,channel,ts,eyes_done,reset_status)
+                         SELECT thread, channel, ts, 1, 1 FROM (
+                             SELECT thread, channel, request_ts AS ts FROM slack_reviews WHERE thread = ?1
+                             UNION
+                             SELECT thread, channel, root_ts AS ts FROM slack_reviews WHERE thread = ?1
+                         ) WHERE channel <> '' AND ts GLOB '[0-9]*'",
+                        [thread],
+                    )?;
+                    execute(
+                        conn,
+                        "UPDATE slack_review_sources SET reset_status = 1 WHERE thread = ?",
+                        [thread],
+                    )?;
+                }
+                Ok(true)
+            })
         })
     }
 

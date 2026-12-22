@@ -5572,6 +5572,14 @@ fn v38_slack_rows_and_review_delivery_state_survive_upgrade_and_reopen() {
         Some("2026-11-02T01:00:00.000Z")
     );
     assert_eq!(restored.result.as_deref(), Some("first result"));
+    reopened.end_slack_review_verification("review-2").unwrap();
+    let waiting = || {
+        let review = reopened.slack_review("review-1").unwrap().unwrap();
+        review.verify_started_at
+    };
+    assert!(waiting().is_some(), "another review keeps its wait");
+    reopened.end_slack_review_verification("review-1").unwrap();
+    assert_eq!(waiting(), None);
     reopened
         .insert_slack_post(&NewSlackPost {
             channel: "C2".into(),
@@ -5672,6 +5680,87 @@ fn a_slack_review_origin_is_admitted_atomically_with_its_discussion() {
             .is_err()
     );
     assert!(reopened.thread("atomic-2").unwrap().is_none());
+}
+
+// it: a result replaced before its reply cleans the attached messages only when its verdict changed
+#[test]
+fn a_changed_verdict_cleans_the_attached_messages_again() {
+    use fleet::storage::db::{SlackReview, SlackReviewExecutor};
+    let dir = temp_dir();
+    let storage = open(&db_path(&dir));
+    let result = |verdict: &str, summary: &str| {
+        serde_json::json!({"verdict": verdict, "summary": summary, "review_url": null}).to_string()
+    };
+    for (number, next, sending, replaced, reset) in [
+        (1, "approved", false, true, true),
+        (2, "changes-requested", false, true, false),
+        (3, "approved", true, false, false),
+    ] {
+        let id = format!("review-{number}");
+        let own = format!("1.{number}");
+        storage
+            .insert_slack_review(&SlackReview {
+                thread: id.clone(),
+                channel: "C1".into(),
+                root_ts: own.clone(),
+                request_ts: own.clone(),
+                repo: "o/r".into(),
+                number,
+                head: "a".repeat(40),
+                reviewer: "me".into(),
+                own: false,
+                baseline_review: 0,
+                executor: SlackReviewExecutor::Thread,
+                receipt: None,
+                created_at: now_iso(),
+                verify_started_at: None,
+                result: None,
+                reaction: "pending".into(),
+                reacted_at: None,
+            })
+            .unwrap();
+        storage
+            .attach_slack_review_source(&id, "C2", &format!("{number}.0"))
+            .unwrap();
+        let first = result("changes-requested", "first");
+        storage.set_slack_review_result(&id, &first).unwrap();
+        if sending {
+            storage
+                .begin_slack_sending(SlackKind::Review, &id, "", "C1", &now_iso())
+                .unwrap();
+        }
+        let source = storage.slack_review_sources(&id).unwrap()[0].id;
+        storage.mark_slack_review_source_reset(source).unwrap();
+        let second = result(next, "second");
+        assert_eq!(
+            storage
+                .update_unposted_slack_review_result(&id, &second)
+                .unwrap(),
+            replaced
+        );
+        let kept = storage.slack_review(&id).unwrap().unwrap().result.unwrap();
+        assert_eq!(kept, if replaced { second } else { first });
+        let sources = || -> Vec<(String, String, bool)> {
+            storage
+                .slack_review_sources(&id)
+                .unwrap()
+                .into_iter()
+                .map(|source| (source.channel, source.ts, source.reset_status))
+                .collect()
+        };
+        let mut expected = vec![("C2".to_string(), format!("{number}.0"), reset)];
+        if reset {
+            expected.push(("C1".into(), own.clone(), true));
+        }
+        assert_eq!(sources(), expected, "its own message is cleaned as well");
+        assert_eq!(
+            storage.withdraw_unposted_slack_review_result(&id).unwrap(),
+            !sending
+        );
+        let left = storage.slack_review(&id).unwrap().unwrap().result;
+        assert_eq!(left.is_none(), !sending);
+        assert_eq!(sources().iter().all(|source| source.2), !sending);
+    }
 }
 
 // it: only a message that asks for its PR anew replaces its review, and the earlier result stays

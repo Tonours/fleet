@@ -3,6 +3,7 @@ use crate::support::{Fake, fake, write_script};
 use fleet::config::schema::{AgentSpec, HarnessKind, HarnessProfile, SlackConfig};
 use fleet::daemon::daemon::{DaemonOneShotResult, OneShotRequest};
 use fleet::daemon::exchange::{Actor, actor, actor_label, owner_or_chief};
+use fleet::daemon::prs::{Approval, Posted, PostedVerdict};
 use fleet::daemon::slack::api::SlackApi;
 use fleet::daemon::slack::{Accepted, ChiefDeps, Slack, SlackOptions, create_slack};
 use fleet::daemon::socket::{CallError, CallResult, LocalFuture};
@@ -481,7 +482,7 @@ thread_local! {
     static REFUSE_REVIEW: Cell<Option<i64>> = const { Cell::new(None) };
     static APPROVAL_HANDLER: RefCell<Option<fleet::daemon::slack::ReviewApprovalFn>> = const { RefCell::new(None) };
     static POSTED_HANDLER: RefCell<Option<fleet::daemon::slack::ReviewPostedFn>> = const { RefCell::new(None) };
-    static POSTED_REVIEW: RefCell<Result<Option<String>, String>> = const { RefCell::new(Ok(None)) };
+    static POSTED_REVIEW: RefCell<Result<Option<Posted>, String>> = const { RefCell::new(Ok(None)) };
     static APPROVALS: RefCell<std::collections::VecDeque<Result<fleet::daemon::prs::Approval, String>>> = const { RefCell::new(std::collections::VecDeque::new()) };
     static ACTIVITY_HANDLER: RefCell<Option<fleet::daemon::slack::ReviewActivityFn>> = const { RefCell::new(None) };
     static PR_ACTIVITY: RefCell<Result<fleet::daemon::prs::ReviewActivity, String>> = const { RefCell::new(Err(String::new())) };
@@ -489,6 +490,13 @@ thread_local! {
     static REVIEW_OWN: Cell<bool> = const { Cell::new(false) };
     static TICKET_RESULT: RefCell<fleet::daemon::slack::TicketResult> = const { RefCell::new(fleet::daemon::slack::TicketResult::Waiting) };
     static FIX: RefCell<FixFake> = RefCell::new(FixFake::default());
+}
+
+fn commented(url: &str) -> Posted {
+    Posted {
+        url: url.into(),
+        verdict: PostedVerdict::Commented,
+    }
 }
 
 /// What the faked Linear side of a keyless fix answers, and the calls it got.
@@ -1410,9 +1418,9 @@ fn shortcut_delivery_anchors_in_owner_dm_and_only_returns_a_fixed_final_verdict(
             }
             if posted {
                 POSTED_REVIEW.with(|value| {
-                    *value.borrow_mut() = Ok(Some(
-                        "https://github.com/o/r/pull/7#pullrequestreview-6".into(),
-                    ))
+                    *value.borrow_mut() = Ok(Some(commented(
+                        "https://github.com/o/r/pull/7#pullrequestreview-6",
+                    )))
                 });
             }
             if expires {
@@ -1881,6 +1889,9 @@ fn shortcut_reselection_after_gc_clears_old_verdict() {
             pending,
             "duplicate assignment must not repeat reset"
         );
+        POSTED_REVIEW.with(|answer| {
+            *answer.borrow_mut() = Ok(held(7, PostedVerdict::ChangesRequested));
+        });
         rig.storage
             .set_slack_review_result(
                 &new.thread,
@@ -1925,6 +1936,9 @@ fn shortcut_reassignment_keeps_the_new_review_status() {
                         (original.channel, original.ts)
                     };
                     if old_done {
+                        POSTED_REVIEW.with(|answer| {
+                            *answer.borrow_mut() = Ok(held(7, PostedVerdict::ChangesRequested));
+                        });
                         rig.storage.set_slack_review_result(&old.thread, &json!({"verdict":"changes-requested","summary":"old feedback","review_url":null}).to_string()).unwrap();
                         sweep_review(&rig).await;
                         sweep_review(&rig).await;
@@ -1970,6 +1984,9 @@ fn shortcut_reassignment_keeps_the_new_review_status() {
                             .unwrap()
                     );
                     if ready {
+                        POSTED_REVIEW.with(|answer| {
+                            *answer.borrow_mut() = Ok(held(7, PostedVerdict::ChangesRequested));
+                        });
                         rig.storage.set_slack_review_result(&new.thread,&json!({"verdict":"changes-requested","summary":"new feedback","review_url":null}).to_string()).unwrap();
                     }
                     let from = rig.calls();
@@ -2036,6 +2053,9 @@ fn shortcut_reassignment_keeps_the_new_review_status() {
                                 .count(),
                             usize::from(old_done)
                         );
+                        POSTED_REVIEW.with(|answer| {
+                            *answer.borrow_mut() = Ok(held(7, PostedVerdict::ChangesRequested));
+                        });
                         rig.storage.set_slack_review_result(&new.thread,&json!({"verdict":"changes-requested","summary":"new feedback","review_url":null}).to_string()).unwrap();
                         sweep_review(&rig).await;
                         sweep_review(&rig).await;
@@ -2073,6 +2093,9 @@ fn shortcut_source_can_be_reclaimed_by_a_new_anchor() {
             rig.send(source_shortcut()).await;
             let old = rig.storage.slack_review("th-2").unwrap().unwrap();
             let source = rig.storage.slack_review_sources(&old.thread).unwrap()[0].clone();
+            POSTED_REVIEW.with(|answer| {
+                *answer.borrow_mut() = Ok(held(7, PostedVerdict::ChangesRequested));
+            });
             rig.storage
                 .set_slack_review_result(
                     &old.thread,
@@ -2131,6 +2154,9 @@ fn shortcut_source_can_be_reclaimed_by_a_new_anchor() {
                 new.thread
             );
             if unavailable {
+                POSTED_REVIEW.with(|answer| {
+                    *answer.borrow_mut() = Ok(held(7, PostedVerdict::ChangesRequested));
+                });
                 rig.storage
                     .set_slack_review_result(
                         &new.thread,
@@ -2172,6 +2198,9 @@ fn shortcut_source_can_be_reclaimed_by_a_new_anchor() {
                 );
             } else {
                 assert!(rig.storage.slack_review_sources(&new.thread).unwrap()[0].eyes_done);
+                POSTED_REVIEW.with(|answer| {
+                    *answer.borrow_mut() = Ok(held(7, PostedVerdict::ChangesRequested));
+                });
                 rig.storage
                     .set_slack_review_result(
                         &new.thread,
@@ -2337,9 +2366,9 @@ fn shortcut_target_cardinality_and_ambiguous_source_transport_keep_the_dm_author
         let rig = rig();
         rig.send(source_shortcut()).await;
         POSTED_REVIEW.with(|value| {
-            *value.borrow_mut() = Ok(Some(
-                "https://github.com/o/r/pull/7#pullrequestreview-6".into(),
-            ))
+            *value.borrow_mut() = Ok(Some(commented(
+                "https://github.com/o/r/pull/7#pullrequestreview-6",
+            )))
         });
         finish_review_report(
             &rig,
@@ -6391,6 +6420,956 @@ fn a_multi_pr_mention_starts_one_review_per_pr_with_an_aggregate_reaction() {
     });
 }
 
+fn held(number: i64, verdict: PostedVerdict) -> Option<Posted> {
+    Some(Posted {
+        url: format!("https://github.com/o/r/pull/{number}#pullrequestreview-9"),
+        verdict,
+    })
+}
+
+const CLEAN_REPORT: &str =
+    r#"fleet-review-result: {"verdict":"clean","summary":"rien","review_url":null}"#;
+
+// it: a message shared by two reviews waits for the approval GitHub has not confirmed yet
+#[test]
+fn a_shared_message_waits_for_an_unconfirmed_approval() {
+    run(async {
+        let rig = rig();
+        ask_in_thread(
+            &rig,
+            "5.1",
+            "review https://github.com/o/r/pull/7 https://github.com/o/r/pull/8",
+        )
+        .await;
+        POSTED_HANDLER.with(|handler| {
+            *handler.borrow_mut() = Some(Rc::new(|run| {
+                Box::pin(async move { Ok(held(run.number, PostedVerdict::Approved)) })
+            }))
+        });
+        let confirmed = Rc::new(Cell::new(false));
+        APPROVAL_HANDLER.with(|handler| {
+            let confirmed = Rc::clone(&confirmed);
+            *handler.borrow_mut() = Some(Rc::new(move |run| {
+                let answer = if run.number == 8 || confirmed.get() {
+                    Approval::Confirmed(held(run.number, PostedVerdict::Approved).unwrap().url)
+                } else {
+                    Approval::Pending
+                };
+                Box::pin(async move { Ok(answer) })
+            }))
+        });
+        for (id, ts) in [("th-2", "6.1"), ("th-2-2", "6.2")] {
+            finish_thread_report(&rig, id, CLEAN_REPORT, true);
+            rig.queue(
+                "chat.postMessage",
+                &json!({"ok":true,"channel":"C9","ts":ts}).to_string(),
+                "200 ",
+            );
+        }
+        let checked = |rig: &Rig| {
+            rig.reacted_in("C9")
+                .iter()
+                .any(|(_, name)| name == "white_check_mark")
+        };
+        sweep_review(&rig).await;
+        sweep_review(&rig).await;
+        assert_eq!(review_results(&rig).len(), 1);
+        assert!(!checked(&rig), "PR 7 is not confirmed");
+        let waiting = rig.storage.slack_review("th-2").unwrap().unwrap();
+        assert_eq!(waiting.result, None);
+        assert!(waiting.verify_started_at.is_some());
+        confirmed.set(true);
+        sweep_review(&rig).await;
+        assert_eq!(review_results(&rig).len(), 2);
+        assert!(checked(&rig));
+        rig.slack.stop().await;
+    });
+}
+
+// it: the status sent back to a shortcut and its link come from the same reading of GitHub
+#[test]
+fn a_shortcut_return_never_links_an_approval_as_findings() {
+    run(async {
+        let rig = rig();
+        rig.send(source_shortcut()).await;
+        let reads = Rc::new(Cell::new(0));
+        POSTED_HANDLER.with(|handler| {
+            let reads = Rc::clone(&reads);
+            *handler.borrow_mut() = Some(Rc::new(move |run| {
+                reads.set(reads.get() + 1);
+                let mut posted = held(run.number, PostedVerdict::ChangesRequested).unwrap();
+                if reads.get() > 1 {
+                    posted = Posted {
+                        url: "https://github.com/o/r/pull/7#pullrequestreview-10".into(),
+                        verdict: PostedVerdict::Approved,
+                    };
+                }
+                Box::pin(async move { Ok(Some(posted)) })
+            }))
+        });
+        finish_review_report(&rig, CLEAN_REPORT, true);
+        sweep_review(&rig).await;
+        let hooks = rig.sent("SecretReturn123");
+        assert_eq!(hooks.len(), 2);
+        let text = hooks[1]["text"].as_str().unwrap();
+        assert!(text.starts_with("Des retours restent à corriger"), "{text}");
+        assert!(text.ends_with("#pullrequestreview-9"), "{text}");
+        rig.slack.stop().await;
+    });
+}
+
+// it: a verdict Slack refused is read again on GitHub before it is sent
+#[test]
+fn a_refused_verdict_is_read_again_before_it_is_sent() {
+    run(async {
+        let rig = rig();
+        ask_in_thread(&rig, "5.1", "review https://github.com/o/r/pull/7").await;
+        POSTED_REVIEW
+            .with(|answer| *answer.borrow_mut() = Ok(held(7, PostedVerdict::ChangesRequested)));
+        finish_review_report(&rig, CLEAN_REPORT, true);
+        rig.queue(
+            "chat.postMessage",
+            r#"{"ok":false,"error":"ratelimited"}"#,
+            "429 0",
+        );
+        rig.queue(
+            "chat.postMessage",
+            r#"{"ok":true,"channel":"C9","ts":"6.1"}"#,
+            "200 ",
+        );
+        sweep_review(&rig).await;
+        assert!(rig.storage.open_review_followups().unwrap().is_empty());
+        POSTED_REVIEW.with(|answer| *answer.borrow_mut() = Ok(held(7, PostedVerdict::Approved)));
+        APPROVAL_HANDLER.with(|handler| {
+            *handler.borrow_mut() = Some(Rc::new(|run| {
+                let url = held(run.number, PostedVerdict::Approved).unwrap().url;
+                Box::pin(async move { Ok(Approval::Confirmed(url)) })
+            }))
+        });
+        for _ in 0..3 {
+            sweep_review(&rig).await;
+        }
+        let results = review_results(&rig);
+        let text = results.last().unwrap()["text"].as_str().unwrap();
+        assert!(text.starts_with("La PR est approuvée sur GitHub"), "{text}");
+        assert!(rig.storage.open_review_followups().unwrap().is_empty());
+        assert_eq!(
+            rig.reacted_in("C9"),
+            review_reactions(&["eyes", "white_check_mark"])
+        );
+        rig.slack.stop().await;
+    });
+}
+
+// it: a request for changes lifted between two attempts gives way to the report
+#[test]
+fn a_lifted_request_for_changes_is_not_announced() {
+    run(async {
+        let rig = rig();
+        ask_in_thread(&rig, "5.1", "review https://github.com/o/r/pull/7").await;
+        POSTED_REVIEW
+            .with(|answer| *answer.borrow_mut() = Ok(held(7, PostedVerdict::ChangesRequested)));
+        finish_review_report(&rig, CLEAN_REPORT, true);
+        rig.queue(
+            "chat.postMessage",
+            r#"{"ok":false,"error":"ratelimited"}"#,
+            "429 0",
+        );
+        rig.queue(
+            "chat.postMessage",
+            r#"{"ok":true,"channel":"C9","ts":"6.1"}"#,
+            "200 ",
+        );
+        sweep_review(&rig).await;
+        POSTED_REVIEW.with(|answer| *answer.borrow_mut() = Ok(held(7, PostedVerdict::Commented)));
+        for _ in 0..3 {
+            sweep_review(&rig).await;
+        }
+        let results = review_results(&rig);
+        let text = results.last().unwrap()["text"].as_str().unwrap();
+        assert!(text.starts_with("rien"), "{text}");
+        assert!(rig.storage.open_review_followups().unwrap().is_empty());
+        assert_eq!(rig.reacted_in("C9"), review_reactions(&["eyes", "ok_hand"]));
+        rig.slack.stop().await;
+    });
+}
+
+// it: an approval read once outlives a GitHub outage, and the report's error never replaces it
+#[test]
+fn an_outage_never_turns_a_seen_approval_into_an_error() {
+    run(async {
+        let rig = rig();
+        ask_in_thread(&rig, "5.1", "review https://github.com/o/r/pull/7").await;
+        POSTED_REVIEW.with(|answer| *answer.borrow_mut() = Ok(held(7, PostedVerdict::Approved)));
+        finish_review_report(&rig, "no result line", true);
+        rig.queue(
+            "chat.postMessage",
+            r#"{"ok":true,"channel":"C9","ts":"6.1"}"#,
+            "200 ",
+        );
+        APPROVAL_HANDLER.with(|handler| {
+            *handler.borrow_mut() = Some(Rc::new(|_| {
+                Box::pin(async { Err("error connecting to api.github.com".to_string()) })
+            }))
+        });
+        sweep_review(&rig).await;
+        POSTED_REVIEW.with(|answer| {
+            *answer.borrow_mut() = Err("error connecting to api.github.com".to_string())
+        });
+        sweep_review(&rig).await;
+        let waiting = rig.storage.slack_review("th-2").unwrap().unwrap();
+        assert_eq!(waiting.result, None);
+        POSTED_REVIEW.with(|answer| *answer.borrow_mut() = Ok(held(7, PostedVerdict::Approved)));
+        APPROVAL_HANDLER.with(|handler| {
+            *handler.borrow_mut() = Some(Rc::new(|run| {
+                let url = held(run.number, PostedVerdict::Approved).unwrap().url;
+                Box::pin(async move { Ok(Approval::Confirmed(url)) })
+            }))
+        });
+        sweep_review(&rig).await;
+        assert_eq!(
+            rig.reacted_in("C9"),
+            review_reactions(&["eyes", "white_check_mark"])
+        );
+        rig.slack.stop().await;
+    });
+}
+
+// it: a confirmed approval whose reply was refused waits for GitHub, which may have dropped it
+#[test]
+fn a_confirmed_approval_waits_for_github_after_an_outage() {
+    run(async {
+        for lifted in [false, true] {
+            let rig = rig();
+            ask_in_thread(&rig, "5.1", "review https://github.com/o/r/pull/7").await;
+            POSTED_REVIEW
+                .with(|answer| *answer.borrow_mut() = Ok(held(7, PostedVerdict::Approved)));
+            APPROVAL_HANDLER.with(|handler| {
+                *handler.borrow_mut() = Some(Rc::new(|run| {
+                    let url = held(run.number, PostedVerdict::Approved).unwrap().url;
+                    Box::pin(async move { Ok(Approval::Confirmed(url)) })
+                }))
+            });
+            rig.queue(
+                "chat.postMessage",
+                r#"{"ok":false,"error":"ratelimited"}"#,
+                "429 0",
+            );
+            finish_review_report(&rig, CLEAN_REPORT, true);
+            sweep_review(&rig).await;
+            let refused = rig.storage.slack_review("th-2").unwrap().unwrap();
+            assert!(refused.result.unwrap().contains("approved"));
+            POSTED_REVIEW.with(|answer| *answer.borrow_mut() = Err(OUTAGE.to_string()));
+            approvals_answer(false);
+            rig.queue(
+                "chat.postMessage",
+                r#"{"ok":true,"channel":"C9","ts":"6.1"}"#,
+                "200 ",
+            );
+            for _ in 0..2 {
+                sweep_review(&rig).await;
+            }
+            assert_eq!(rig.reacted_in("C9"), review_reactions(&["eyes"]));
+            assert_eq!(review_results(&rig).len(), 1, "sent during the outage");
+            POSTED_REVIEW.with(|answer| {
+                *answer.borrow_mut() = Ok(if lifted {
+                    None
+                } else {
+                    held(7, PostedVerdict::Approved)
+                })
+            });
+            approvals_answer(true);
+            sweep_review(&rig).await;
+            let verdict = if lifted {
+                "ok_hand"
+            } else {
+                "white_check_mark"
+            };
+            assert_eq!(
+                rig.reacted_in("C9"),
+                review_reactions(&["eyes", verdict]),
+                "lifted: {lifted}"
+            );
+            rig.slack.stop().await;
+        }
+    });
+}
+
+// it: a shared message shows no verdict from a review whose reply Slack refused
+#[test]
+fn a_shared_message_ignores_a_verdict_not_delivered_yet() {
+    run(async {
+        let rig = rig();
+        ask_in_thread(
+            &rig,
+            "5.1",
+            "review https://github.com/o/r/pull/7 https://github.com/o/r/pull/8",
+        )
+        .await;
+        let seven = Rc::new(Cell::new(PostedVerdict::Approved));
+        POSTED_HANDLER.with(|handler| {
+            let seven = Rc::clone(&seven);
+            *handler.borrow_mut() = Some(Rc::new(move |run| {
+                let verdict = if run.number == 7 {
+                    seven.get()
+                } else {
+                    PostedVerdict::Approved
+                };
+                Box::pin(async move { Ok(held(run.number, verdict)) })
+            }))
+        });
+        APPROVAL_HANDLER.with(|handler| {
+            *handler.borrow_mut() = Some(Rc::new(|run| {
+                let url = held(run.number, PostedVerdict::Approved).unwrap().url;
+                Box::pin(async move { Ok(Approval::Confirmed(url)) })
+            }))
+        });
+        for _ in 0..2 {
+            rig.queue(
+                "chat.postMessage",
+                r#"{"ok":false,"error":"ratelimited"}"#,
+                "429 0",
+            );
+        }
+        for ts in ["6.1", "6.2"] {
+            rig.queue(
+                "chat.postMessage",
+                &json!({"ok":true,"channel":"C9","ts":ts}).to_string(),
+                "200 ",
+            );
+        }
+        finish_thread_report(&rig, "th-2", CLEAN_REPORT, true);
+        sweep_review(&rig).await;
+        finish_thread_report(&rig, "th-2-2", CLEAN_REPORT, true);
+        sweep_review(&rig).await;
+        assert_eq!(
+            review_results(&rig).last().unwrap()["text"]
+                .as_str()
+                .map(|text| text.contains("pull/8")),
+            Some(true)
+        );
+        seven.set(PostedVerdict::ChangesRequested);
+        for _ in 0..4 {
+            sweep_review(&rig).await;
+        }
+        let reacted = rig.reacted_in("C9");
+        for ts in ["5.1", "5.0"] {
+            let shows = |name: &str| reacted.contains(&(ts.to_string(), name.to_string()));
+            assert!(shows("table_tennis_paddle_and_ball"), "{reacted:?}");
+            assert!(!shows("white_check_mark"), "{reacted:?}");
+        }
+        rig.slack.stop().await;
+    });
+}
+
+// it: a verdict read again after a refused send replaces the one read before, even through an outage
+#[test]
+fn an_outage_keeps_the_newest_verdict_read() {
+    run(async {
+        let rig = rig();
+        ask_in_thread(&rig, "5.1", "review https://github.com/o/r/pull/7").await;
+        POSTED_REVIEW
+            .with(|answer| *answer.borrow_mut() = Ok(held(7, PostedVerdict::ChangesRequested)));
+        finish_review_report(&rig, CLEAN_REPORT, true);
+        for _ in 0..2 {
+            rig.queue(
+                "chat.postMessage",
+                r#"{"ok":false,"error":"ratelimited"}"#,
+                "429 0",
+            );
+        }
+        rig.queue(
+            "chat.postMessage",
+            r#"{"ok":true,"channel":"C9","ts":"6.1"}"#,
+            "200 ",
+        );
+        sweep_review(&rig).await;
+        POSTED_REVIEW.with(|answer| *answer.borrow_mut() = Ok(held(7, PostedVerdict::Commented)));
+        sweep_review(&rig).await;
+        let refused = review_results(&rig).len();
+        POSTED_REVIEW.with(|answer| {
+            *answer.borrow_mut() = Err("error connecting to api.github.com".to_string())
+        });
+        for _ in 0..3 {
+            sweep_review(&rig).await;
+        }
+        let results = review_results(&rig);
+        assert!(results.len() > refused, "sent during the outage");
+        let text = results.last().unwrap()["text"].as_str().unwrap();
+        assert!(text.starts_with("rien"), "{text}");
+        assert_eq!(rig.reacted_in("C9"), review_reactions(&["eyes", "ok_hand"]));
+        rig.slack.stop().await;
+    });
+}
+
+/// The reactions left on message `ts` of C9, sorted.
+fn shown_on(rig: &Rig, ts: &str) -> Vec<String> {
+    let mut shown = std::collections::BTreeSet::new();
+    for n in 1..=rig.calls() {
+        let call = rig.fake.read(&format!("call.{n}"));
+        let url = crate::support::config_value(&call, "url").remove(0);
+        let bodies = crate::support::config_value(&call, "data-binary");
+        let Some(Ok(body)) = bodies
+            .first()
+            .map(|body| serde_json::from_str::<Value>(body))
+        else {
+            continue;
+        };
+        if body["channel"] != "C9" || body["timestamp"] != ts {
+            continue;
+        }
+        let name = body["name"].as_str().unwrap().to_string();
+        if url.ends_with("/reactions.add") {
+            shown.insert(name);
+        } else if url.ends_with("/reactions.remove") {
+            shown.remove(&name);
+        }
+    }
+    shown.into_iter().collect()
+}
+
+const OUTAGE: &str = "error connecting to api.github.com";
+
+const APPROVED_REPORT: &str = "fleet-review-result: {\"verdict\":\"approved\",\"summary\":\"Approved on GitHub.\",\"review_url\":null}";
+
+/// Every approval check confirms the approval, or finds GitHub out of reach.
+fn approvals_answer(confirmed: bool) {
+    APPROVAL_HANDLER.with(|handler| {
+        *handler.borrow_mut() = Some(Rc::new(move |run| {
+            let url = held(run.number, PostedVerdict::Approved).unwrap().url;
+            Box::pin(async move {
+                if confirmed {
+                    Ok(Approval::Confirmed(url))
+                } else {
+                    Err(OUTAGE.to_string())
+                }
+            })
+        }))
+    });
+}
+
+/// PR 7 changes are requested, and Slack refuses the reply; the next one passes.
+async fn refused_request_for_changes(rig: &Rig) {
+    ask_in_thread(rig, "5.1", "review https://github.com/o/r/pull/7").await;
+    POSTED_REVIEW
+        .with(|answer| *answer.borrow_mut() = Ok(held(7, PostedVerdict::ChangesRequested)));
+    finish_review_report(rig, CLEAN_REPORT, true);
+    rig.queue(
+        "chat.postMessage",
+        r#"{"ok":false,"error":"ratelimited"}"#,
+        "429 0",
+    );
+    rig.queue(
+        "chat.postMessage",
+        r#"{"ok":true,"channel":"C9","ts":"6.1"}"#,
+        "200 ",
+    );
+    sweep_review(rig).await;
+    assert_eq!(review_results(rig).len(), 1);
+}
+
+// it: an approval read after a refused request for changes replaces it, even when GitHub then goes away
+#[test]
+fn an_outage_never_brings_back_the_changes_an_approval_lifted() {
+    run(async {
+        let rig = rig();
+        refused_request_for_changes(&rig).await;
+        POSTED_REVIEW.with(|answer| *answer.borrow_mut() = Ok(held(7, PostedVerdict::Approved)));
+        APPROVAL_HANDLER.with(|handler| {
+            *handler.borrow_mut() = Some(Rc::new(|_| Box::pin(async { Err(OUTAGE.to_string()) })))
+        });
+        sweep_review(&rig).await;
+        POSTED_REVIEW.with(|answer| *answer.borrow_mut() = Err(OUTAGE.to_string()));
+        for _ in 0..2 {
+            sweep_review(&rig).await;
+        }
+        assert_eq!(review_results(&rig).len(), 1, "sent during the outage");
+        POSTED_REVIEW.with(|answer| *answer.borrow_mut() = Ok(held(7, PostedVerdict::Approved)));
+        APPROVAL_HANDLER.with(|handler| {
+            *handler.borrow_mut() = Some(Rc::new(|run| {
+                let url = held(run.number, PostedVerdict::Approved).unwrap().url;
+                Box::pin(async move { Ok(Approval::Confirmed(url)) })
+            }))
+        });
+        for _ in 0..2 {
+            sweep_review(&rig).await;
+        }
+        let results = review_results(&rig);
+        assert_eq!(results.len(), 2);
+        let text = results[1]["text"].as_str().unwrap();
+        assert!(text.contains("approved"), "{text}");
+        rig.slack.stop().await;
+    });
+}
+
+// it: a relaunched review whose changes were lifted sends nothing, even when GitHub then goes away
+#[test]
+fn an_outage_never_brings_back_a_request_for_changes_github_dropped() {
+    use fleet::storage::db::{ThreadFields, ThreadState};
+    run(async {
+        for lifted in [true, false] {
+            let rig = rig();
+            refused_request_for_changes(&rig).await;
+            rig.storage
+                .set_thread_state("th-2", ThreadState::Working, &ThreadFields::default())
+                .unwrap();
+            if lifted {
+                POSTED_REVIEW.with(|answer| *answer.borrow_mut() = Ok(None));
+                sweep_review(&rig).await;
+            }
+            POSTED_REVIEW.with(|answer| *answer.borrow_mut() = Err(OUTAGE.to_string()));
+            for _ in 0..3 {
+                sweep_review(&rig).await;
+            }
+            assert_eq!(review_results(&rig).len(), 1, "sent during the outage");
+            POSTED_REVIEW.with(|answer| {
+                *answer.borrow_mut() = Ok(if lifted {
+                    None
+                } else {
+                    held(7, PostedVerdict::ChangesRequested)
+                })
+            });
+            sweep_review(&rig).await;
+            assert_eq!(review_results(&rig).len(), 1, "sent while it still runs");
+            finish_review_report(&rig, CLEAN_REPORT, true);
+            sweep_review(&rig).await;
+            let verdict = if lifted {
+                "ok_hand"
+            } else {
+                "table_tennis_paddle_and_ball"
+            };
+            assert_eq!(rig.reacted_in("C9"), review_reactions(&["eyes", verdict]));
+            rig.slack.stop().await;
+        }
+    });
+}
+
+// it: an approval a push made stale is not announced because its last check failed
+#[test]
+fn a_failed_check_never_announces_an_approval_github_no_longer_shows() {
+    run(async {
+        for reachable in [false, true] {
+            let rig = rig();
+            ask_in_thread(&rig, "5.1", "review https://github.com/o/r/pull/7").await;
+            POSTED_REVIEW
+                .with(|answer| *answer.borrow_mut() = Ok(held(7, PostedVerdict::Approved)));
+            approvals_answer(true);
+            rig.queue(
+                "chat.postMessage",
+                r#"{"ok":false,"error":"ratelimited"}"#,
+                "429 0",
+            );
+            rig.queue(
+                "chat.postMessage",
+                r#"{"ok":true,"channel":"C9","ts":"6.1"}"#,
+                "200 ",
+            );
+            finish_review_report(&rig, APPROVED_REPORT, true);
+            sweep_review(&rig).await;
+            assert_eq!(review_results(&rig).len(), 1);
+            if !reachable {
+                POSTED_REVIEW.with(|answer| *answer.borrow_mut() = Ok(None));
+                approvals_answer(false);
+            }
+            for _ in 0..2 {
+                sweep_review(&rig).await;
+            }
+            assert_eq!(review_results(&rig).len(), if reachable { 2 } else { 1 });
+            rig.slack.stop().await;
+        }
+    });
+}
+
+// it: an approval stored before an update is announced only once GitHub shows it
+#[test]
+fn a_stored_approval_waits_for_github() {
+    run(async {
+        for report in [CLEAN_REPORT, APPROVED_REPORT] {
+            let rig = rig();
+            ask_in_thread(&rig, "5.1", "review https://github.com/o/r/pull/7").await;
+            finish_review_report(&rig, report, true);
+            rig.storage
+                .set_slack_review_result(
+                    "th-2",
+                    r#"{"verdict":"approved","summary":"Approved on GitHub.","review_url":null}"#,
+                )
+                .unwrap();
+            POSTED_REVIEW.with(|answer| *answer.borrow_mut() = Err(OUTAGE.to_string()));
+            approvals_answer(false);
+            for _ in 0..2 {
+                sweep_review(&rig).await;
+            }
+            assert!(review_results(&rig).is_empty(), "{report}");
+            POSTED_REVIEW
+                .with(|answer| *answer.borrow_mut() = Ok(held(7, PostedVerdict::Approved)));
+            approvals_answer(true);
+            sweep_review(&rig).await;
+            assert_eq!(
+                rig.reacted_in("C9"),
+                review_reactions(&["eyes", "white_check_mark"])
+            );
+            rig.slack.stop().await;
+        }
+    });
+}
+
+// it: a request for changes lifted while its reply was in doubt is not sent again blindly
+#[test]
+fn an_outage_never_resends_a_doubtful_request_for_changes() {
+    run(async {
+        let rig = rig();
+        ask_in_thread(&rig, "5.1", "review https://github.com/o/r/pull/7").await;
+        POSTED_REVIEW
+            .with(|answer| *answer.borrow_mut() = Ok(held(7, PostedVerdict::ChangesRequested)));
+        rig.queue(
+            "chat.postMessage",
+            r#"{"ok":false,"error":"internal_error"}"#,
+            "500 ",
+        );
+        rig.queue(
+            "chat.postMessage",
+            r#"{"ok":true,"channel":"C9","ts":"6.2"}"#,
+            "200 ",
+        );
+        finish_review_report(&rig, CLEAN_REPORT, true);
+        sweep_review(&rig).await;
+        POSTED_REVIEW.with(|answer| *answer.borrow_mut() = Ok(held(7, PostedVerdict::Commented)));
+        sweep_review(&rig).await;
+        POSTED_REVIEW.with(|answer| *answer.borrow_mut() = Err(OUTAGE.to_string()));
+        wait_check();
+        rig.queue("auth.test", r#"{"ok":true,"bot_id":"B0FLEET"}"#, "200 ");
+        for _ in 0..6 {
+            rig.queue(
+                "conversations.replies",
+                r#"{"ok":true,"messages":[],"has_more":false,"response_metadata":{"next_cursor":""}}"#,
+                "200 ",
+            );
+        }
+        for _ in 0..3 {
+            sweep_review(&rig).await;
+            wait_check();
+        }
+        assert_eq!(review_results(&rig).len(), 1, "sent during the outage");
+        POSTED_REVIEW.with(|answer| *answer.borrow_mut() = Ok(held(7, PostedVerdict::Commented)));
+        for _ in 0..2 {
+            sweep_review(&rig).await;
+        }
+        let results = review_results(&rig);
+        assert_eq!(results.len(), 2);
+        let text = results[1]["text"].as_str().unwrap();
+        assert!(text.starts_with("rien"), "{text}");
+        rig.slack.stop().await;
+    });
+}
+
+// it: each outage waits its full delay, and one that lasts asks the owner to look
+#[test]
+fn an_outage_that_lasts_ends_in_a_notice_and_a_short_one_leaves_no_trace() {
+    run(async {
+        let rig = rig();
+        refused_request_for_changes(&rig).await;
+        POSTED_REVIEW.with(|answer| *answer.borrow_mut() = Err(OUTAGE.to_string()));
+        sweep_review(&rig).await;
+        let waiting = rig.storage.slack_review("th-2").unwrap().unwrap();
+        assert!(waiting.verify_started_at.is_some());
+        assert_eq!(waiting.result, None);
+        ROUTER_NOW.with(|clock| clock.set(T0 + 11 * 60_000));
+        sweep_review(&rig).await;
+        assert_eq!(review_results(&rig).len(), 1);
+        assert_eq!(review_diagnostics(&rig).len(), 1);
+        rig.slack.stop().await;
+    });
+    run(async {
+        let rig = rig();
+        refused_request_for_changes(&rig).await;
+        POSTED_REVIEW.with(|answer| *answer.borrow_mut() = Err(OUTAGE.to_string()));
+        sweep_review(&rig).await;
+        POSTED_REVIEW
+            .with(|answer| *answer.borrow_mut() = Ok(held(7, PostedVerdict::ChangesRequested)));
+        sweep_review(&rig).await;
+        let sent = rig.storage.slack_review("th-2").unwrap().unwrap();
+        assert_eq!(sent.verify_started_at, None);
+        assert_eq!(review_results(&rig).len(), 2);
+        rig.slack.stop().await;
+    });
+}
+
+// it: a verdict that changed once its reply proved absent leaves one reaction on a shared message
+#[test]
+fn a_changed_verdict_leaves_one_reaction_on_a_shared_message() {
+    run(async {
+        let rig = rig();
+        ask_in_thread(
+            &rig,
+            "5.1",
+            "review https://github.com/o/r/pull/7 https://github.com/o/r/pull/8",
+        )
+        .await;
+        let lifted = Rc::new(Cell::new(false));
+        POSTED_HANDLER.with(|handler| {
+            let lifted = Rc::clone(&lifted);
+            *handler.borrow_mut() = Some(Rc::new(move |run| {
+                let verdict = if run.number == 7 && !lifted.get() {
+                    PostedVerdict::ChangesRequested
+                } else {
+                    PostedVerdict::Commented
+                };
+                Box::pin(async move { Ok(held(run.number, verdict)) })
+            }))
+        });
+        rig.queue(
+            "chat.postMessage",
+            r#"{"ok":false,"error":"internal_error"}"#,
+            "500 ",
+        );
+        for ts in ["6.2", "6.3"] {
+            rig.queue(
+                "chat.postMessage",
+                &format!(r#"{{"ok":true,"channel":"C9","ts":"{ts}"}}"#),
+                "200 ",
+            );
+        }
+        finish_thread_report(&rig, "th-2", CLEAN_REPORT, true);
+        sweep_review(&rig).await;
+        finish_thread_report(&rig, "th-2-2", CLEAN_REPORT, true);
+        sweep_review(&rig).await;
+        lifted.set(true);
+        wait_check();
+        rig.queue("auth.test", r#"{"ok":true,"bot_id":"B0FLEET"}"#, "200 ");
+        for _ in 0..8 {
+            rig.queue(
+                "conversations.replies",
+                r#"{"ok":true,"messages":[],"has_more":false,"response_metadata":{"next_cursor":""}}"#,
+                "200 ",
+            );
+        }
+        for _ in 0..4 {
+            sweep_review(&rig).await;
+            wait_check();
+        }
+        assert!(rig.storage.pending_slack_reviews().unwrap().is_empty());
+        for ts in ["5.0", "5.1"] {
+            assert_eq!(shown_on(&rig, ts), ["ok_hand"], "{ts}");
+        }
+        rig.slack.stop().await;
+    });
+}
+
+// it: during an outage, a shared message shows no verdict whose reply is in doubt
+#[test]
+fn an_outage_never_shows_a_doubtful_request_for_changes_on_a_shared_message() {
+    run(async {
+        let rig = rig();
+        ask_in_thread(
+            &rig,
+            "5.1",
+            "review https://github.com/o/r/pull/7 https://github.com/o/r/pull/8",
+        )
+        .await;
+        POSTED_REVIEW
+            .with(|answer| *answer.borrow_mut() = Ok(held(7, PostedVerdict::ChangesRequested)));
+        rig.queue(
+            "chat.postMessage",
+            r#"{"ok":false,"error":"internal_error"}"#,
+            "500 ",
+        );
+        for ts in ["6.2", "6.3"] {
+            rig.queue(
+                "chat.postMessage",
+                &format!(r#"{{"ok":true,"channel":"C9","ts":"{ts}"}}"#),
+                "200 ",
+            );
+        }
+        finish_thread_report(&rig, "th-2", CLEAN_REPORT, true);
+        sweep_review(&rig).await;
+        POSTED_REVIEW.with(|answer| *answer.borrow_mut() = Err(OUTAGE.to_string()));
+        finish_thread_report(&rig, "th-2-2", CLEAN_REPORT, true);
+        for _ in 0..2 {
+            sweep_review(&rig).await;
+        }
+        assert_eq!(review_results(&rig).len(), 2);
+        for ts in ["5.0", "5.1"] {
+            assert_eq!(shown_on(&rig, ts), ["eyes"], "{ts}");
+        }
+        POSTED_REVIEW.with(|answer| *answer.borrow_mut() = Ok(None));
+        wait_check();
+        rig.queue("auth.test", r#"{"ok":true,"bot_id":"B0FLEET"}"#, "200 ");
+        for _ in 0..8 {
+            rig.queue(
+                "conversations.replies",
+                r#"{"ok":true,"messages":[],"has_more":false,"response_metadata":{"next_cursor":""}}"#,
+                "200 ",
+            );
+        }
+        for _ in 0..4 {
+            sweep_review(&rig).await;
+            wait_check();
+        }
+        assert!(rig.storage.pending_slack_reviews().unwrap().is_empty());
+        for ts in ["5.0", "5.1"] {
+            assert_eq!(shown_on(&rig, ts), ["ok_hand"], "{ts}");
+        }
+        rig.slack.stop().await;
+    });
+}
+
+// it: during an outage, a reply sent again links what the report cites, not an earlier reading
+#[test]
+fn an_outage_links_the_review_the_report_cites() {
+    run(async {
+        for outage in [true, false] {
+            let rig = rig();
+            ask_in_thread(&rig, "5.1", "review https://github.com/o/r/pull/7").await;
+            let read = held(7, PostedVerdict::ChangesRequested);
+            let cited = "https://github.com/o/r/pull/7#pullrequestreview-5";
+            let url = read.clone().unwrap().url;
+            assert_ne!(url, cited);
+            POSTED_REVIEW.with(|answer| *answer.borrow_mut() = Ok(read));
+            rig.queue(
+                "chat.postMessage",
+                r#"{"ok":false,"error":"ratelimited"}"#,
+                "429 0",
+            );
+            rig.queue(
+                "chat.postMessage",
+                r#"{"ok":true,"channel":"C9","ts":"6.1"}"#,
+                "200 ",
+            );
+            finish_review_report(
+                &rig,
+                &format!(
+                    r#"fleet-review-result: {{"verdict":"changes-requested","summary":"Fix the check","review_url":"{cited}"}}"#
+                ),
+                true,
+            );
+            sweep_review(&rig).await;
+            if outage {
+                POSTED_REVIEW.with(|answer| *answer.borrow_mut() = Err(OUTAGE.to_string()));
+            }
+            sweep_review(&rig).await;
+            let results = review_results(&rig);
+            assert_eq!(results.len(), 2);
+            let sent = results[1].to_string();
+            let (linked, other) = if outage {
+                (cited, &*url)
+            } else {
+                (&*url, cited)
+            };
+            assert!(sent.contains(linked) && !sent.contains(other), "{sent}");
+            rig.slack.stop().await;
+        }
+    });
+}
+
+// it: a review whose discussion runs again stays in review once GitHub drops its verdict
+#[test]
+fn a_relaunched_review_never_repeats_a_lifted_request_for_changes() {
+    use fleet::storage::db::{ThreadFields, ThreadState};
+    run(async {
+        for (relaunched, lifted) in [(true, true), (true, false), (false, true)] {
+            let rig = rig();
+            ask_in_thread(&rig, "5.1", "review https://github.com/o/r/pull/7").await;
+            POSTED_REVIEW
+                .with(|answer| *answer.borrow_mut() = Ok(held(7, PostedVerdict::ChangesRequested)));
+            finish_review_report(&rig, CLEAN_REPORT, true);
+            rig.queue(
+                "chat.postMessage",
+                r#"{"ok":false,"error":"ratelimited"}"#,
+                "429 0",
+            );
+            rig.queue(
+                "chat.postMessage",
+                r#"{"ok":true,"channel":"C9","ts":"6.1"}"#,
+                "200 ",
+            );
+            sweep_review(&rig).await;
+            if relaunched {
+                rig.storage
+                    .set_thread_state("th-2", ThreadState::Working, &ThreadFields::default())
+                    .unwrap();
+            }
+            if lifted {
+                POSTED_REVIEW.with(|answer| *answer.borrow_mut() = Ok(None));
+            }
+            for _ in 0..3 {
+                sweep_review(&rig).await;
+            }
+            let shown = match (relaunched, lifted) {
+                (true, true) => vec!["eyes"],
+                (_, false) => vec!["eyes", "table_tennis_paddle_and_ball"],
+                (false, true) => vec!["eyes", "ok_hand"],
+            };
+            assert_eq!(rig.reacted_in("C9"), review_reactions(&shown));
+            rig.slack.stop().await;
+        }
+    });
+}
+
+// it: a shared message settles once every reply left, even one Slack never confirmed
+#[test]
+fn a_shared_message_settles_with_a_reply_slack_never_confirmed() {
+    run(async {
+        let rig = rig();
+        ask_in_thread(
+            &rig,
+            "5.1",
+            "review https://github.com/o/r/pull/7 https://github.com/o/r/pull/8",
+        )
+        .await;
+        POSTED_HANDLER.with(|handler| {
+            *handler.borrow_mut() = Some(Rc::new(|run| {
+                Box::pin(async move { Ok(held(run.number, PostedVerdict::ChangesRequested)) })
+            }))
+        });
+        rig.queue(
+            "chat.postMessage",
+            r#"{"ok":false,"error":"internal_error"}"#,
+            "500 ",
+        );
+        for _ in 0..8 {
+            rig.queue(
+                "conversations.replies",
+                r#"{"ok":false,"error":"missing_scope"}"#,
+                "200 ",
+            );
+        }
+        rig.queue(
+            "chat.postMessage",
+            r#"{"ok":true,"channel":"C9","ts":"6.2"}"#,
+            "200 ",
+        );
+        finish_thread_report(&rig, "th-2", CLEAN_REPORT, true);
+        sweep_review(&rig).await;
+        assert!(
+            rig.storage
+                .slack_sending(SlackKind::Review, "th-2", "")
+                .unwrap()
+                .is_some()
+        );
+        let shown = |rig: &Rig| {
+            let mut shown = rig.reacted_in("C9");
+            shown.sort();
+            shown.dedup();
+            shown
+        };
+        let sorted = |names: &[&str]| {
+            let mut expected = review_reactions(names);
+            expected.sort();
+            expected
+        };
+        assert_eq!(shown(&rig), sorted(&["eyes"]));
+        finish_thread_report(&rig, "th-2-2", CLEAN_REPORT, true);
+        for _ in 0..3 {
+            sweep_review(&rig).await;
+        }
+        assert_eq!(
+            shown(&rig),
+            sorted(&["eyes", "table_tennis_paddle_and_ball"])
+        );
+        rig.slack.stop().await;
+    });
+}
+
 // it: a refused PR does not block the others, and the reply says which started and which did not
 #[test]
 fn a_refused_pr_of_a_multi_pr_mention_does_not_block_the_others() {
@@ -6720,9 +7699,9 @@ fn a_replaced_review_leaves_the_follow_up_to_the_new_one() {
         }
         assert_eq!(starts().len(), 2);
         POSTED_REVIEW.with(|value| {
-            *value.borrow_mut() = Ok(Some(
-                "https://github.com/o/r/pull/7#pullrequestreview-6".into(),
-            ))
+            *value.borrow_mut() = Ok(Some(commented(
+                "https://github.com/o/r/pull/7#pullrequestreview-6",
+            )))
         });
         finish_review_report(&rig, FINDINGS, true);
         for _ in 0..3 {
@@ -6756,9 +7735,9 @@ fn a_review_replaced_during_its_delivery_leaves_the_follow_up_to_the_new_one() {
         rig.send(reaction("U0OWNER", "eyes", "C9", "5.0", FRESH))
             .await;
         POSTED_REVIEW.with(|value| {
-            *value.borrow_mut() = Ok(Some(
-                "https://github.com/o/r/pull/7#pullrequestreview-6".into(),
-            ))
+            *value.borrow_mut() = Ok(Some(commented(
+                "https://github.com/o/r/pull/7#pullrequestreview-6",
+            )))
         });
         finish_review_report(
             &rig,
@@ -7431,7 +8410,7 @@ fn a_failed_review_that_posted_on_github_reports_the_posted_feedback() {
         let rig = rig();
         ask_in_thread(&rig, "5.1", "review https://github.com/o/r/pull/7").await;
         let url = "https://github.com/o/r/pull/7#pullrequestreview-9";
-        POSTED_REVIEW.with(|answer| *answer.borrow_mut() = Ok(Some(url.to_string())));
+        POSTED_REVIEW.with(|answer| *answer.borrow_mut() = Ok(Some(commented(url))));
         fail_review_thread(&rig);
         rig.queue(
             "chat.postMessage",
@@ -7456,6 +8435,119 @@ fn a_failed_review_that_posted_on_github_reports_the_posted_feedback() {
         );
         assert_eq!(rig.sent("reactions.remove")[0]["timestamp"], "5.1");
         rig.slack.stop().await;
+    });
+}
+
+// it: the verdict in Slack is the one GitHub holds, whatever the report says
+#[test]
+fn a_review_ends_with_the_verdict_github_holds() {
+    const URL: &str = "https://github.com/o/r/pull/7#pullrequestreview-9";
+    const CHECK: &str = "white_check_mark";
+    const FEEDBACK: &str = "table_tennis_paddle_and_ball";
+    use PostedVerdict::{Approved, ChangesRequested, Commented};
+    run(async {
+        for (report, posted, reaction, summary) in [
+            (
+                None,
+                Some(ChangesRequested),
+                FEEDBACK,
+                "Des retours sont postés sur la PR",
+            ),
+            (
+                None,
+                Some(Approved),
+                CHECK,
+                "La PR est approuvée sur GitHub",
+            ),
+            (
+                Some("inconclusive"),
+                Some(ChangesRequested),
+                FEEDBACK,
+                "Des retours sont postés sur la PR",
+            ),
+            (
+                Some("clean"),
+                Some(ChangesRequested),
+                FEEDBACK,
+                "Des retours sont postés sur la PR",
+            ),
+            (
+                Some("clean"),
+                Some(Approved),
+                CHECK,
+                "La PR est approuvée sur GitHub",
+            ),
+            (
+                Some("approved"),
+                Some(ChangesRequested),
+                FEEDBACK,
+                "Des retours sont postés sur la PR",
+            ),
+            (Some("approved"), Some(Approved), CHECK, "REPORT SUMMARY"),
+            (
+                Some("changes-requested"),
+                Some(ChangesRequested),
+                FEEDBACK,
+                "REPORT SUMMARY",
+            ),
+            (
+                Some("changes-requested"),
+                Some(Commented),
+                FEEDBACK,
+                "REPORT SUMMARY",
+            ),
+            (Some("clean"), Some(Commented), "ok_hand", "REPORT SUMMARY"),
+            (Some("clean"), None, "ok_hand", "REPORT SUMMARY"),
+        ] {
+            let case = format!("{report:?} {posted:?}");
+            let rig = rig();
+            ask_in_thread(&rig, "5.1", "review https://github.com/o/r/pull/7").await;
+            POSTED_REVIEW.with(|answer| {
+                *answer.borrow_mut() = Ok(posted.map(|verdict| Posted {
+                    url: URL.into(),
+                    verdict,
+                }))
+            });
+            if posted == Some(Approved) {
+                APPROVALS.with(|answers| {
+                    answers
+                        .borrow_mut()
+                        .push_back(Ok(Approval::Confirmed(URL.into())))
+                });
+            }
+            match report {
+                Some(verdict) => finish_review_report(
+                    &rig,
+                    &format!(
+                        r#"fleet-review-result: {{"verdict":"{verdict}","summary":"REPORT SUMMARY","review_url":null}}"#
+                    ),
+                    true,
+                ),
+                None => fail_review_thread(&rig),
+            }
+            rig.queue(
+                "chat.postMessage",
+                r#"{"ok":true,"channel":"C9","ts":"6.1"}"#,
+                "200 ",
+            );
+            sweep_review(&rig).await;
+            let results = review_results(&rig);
+            assert_eq!(results.len(), 1, "{case}");
+            let text = results[0]["text"].as_str().unwrap();
+            assert!(text.starts_with(summary), "{case}: {text}");
+            assert_eq!(
+                text.contains(URL),
+                matches!(posted, Some(Approved | ChangesRequested)),
+                "{case}: {text}"
+            );
+            assert_eq!(
+                rig.reacted_in("C9"),
+                review_reactions(&["eyes", reaction]),
+                "{case}"
+            );
+            assert!(review_diagnostics(&rig).is_empty(), "{case}");
+            rig.slack.stop().await;
+        }
     });
 }
 

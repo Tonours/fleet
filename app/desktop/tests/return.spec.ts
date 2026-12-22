@@ -8,8 +8,8 @@ const read = (page: Page) => block(page).getByText('Marqué comme lu');
 type Prepare = NonNullable<NonNullable<Parameters<typeof open>[4]>['prepare']>;
 
 /** Open Fleet with return recap, holding mark acknowledgements until `confirm`. */
-async function start(page: Page, prepare?: Prepare) {
-  const rig = await open(page, undefined, true, false, { prepare });
+async function start(page: Page, prepare?: Prepare, adjust?: Parameters<typeof open>[1]) {
+  const rig = await open(page, adjust, true, false, { prepare });
   await expect(block(page)).toBeVisible();
   const marks: unknown[] = [];
   let confirm!: () => void;
@@ -50,6 +50,22 @@ test('AC-3 · return recap starts collapsed and is acknowledged only on explicit
   confirm();
   await expect(read(page)).toHaveCSS('visibility', 'visible');
   expect(chat.reads.get('feed')).toBe(1200);
+});
+
+test('AC-3 · four keys open the recap, read it and mark it as read', { tag: '@flow' }, async ({ page }) => {
+  const { marks, confirm } = await start(page);
+  await expect(block(page)).toContainText('Depuis ton retour');
+  await page.keyboard.press('j');
+  await expect(block(page).locator('summary')).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(block(page).locator('details')).toHaveAttribute('open', '');
+  await page.keyboard.press('Tab');
+  await expect(lu(page)).toBeFocused();
+  expect(marks).toHaveLength(0);
+  await page.keyboard.press('Enter');
+  await expect.poll(() => marks.length).toBe(1);
+  confirm();
+  await expect(read(page)).toHaveCSS('visibility', 'visible');
 });
 
 test('AC-3 · a failed acknowledgement leaves Lu recoverable, and leaving clears the read banner', { tag: '@flow' }, async ({ page }) => {
@@ -195,6 +211,8 @@ test('G1 · an older daemon keeps one plain line and acknowledges the whole inte
   const { marks, confirm, chat } = await start(page, (peer) => (peer.state.paged = false));
   await expect(block(page)).toContainText('Depuis ton retour · 47 nouvelles de mission.');
   await expect(block(page).locator('details, summary')).toHaveCount(0);
+  await page.keyboard.press('j');
+  await expect(lu(page)).toBeFocused();
   await lu(page).click();
   await expect.poll(() => marks.length).toBe(1);
   expect(marks[0]).not.toHaveProperty('through');
@@ -202,6 +220,34 @@ test('G1 · an older daemon keeps one plain line and acknowledges the whole inte
   confirm();
   await expect(read(page)).toHaveCSS('visibility', 'visible');
   expect(chat.reads.get('feed')).toBe(1200);
+});
+
+test('G1 · in pause, j and k pass the acknowledgement that cannot be given', { tag: '@flow' }, async ({ page }) => {
+  await start(
+    page,
+    (peer) => (peer.state.paged = false),
+    (b) => {
+      b.paused = true;
+      b.needsYou.trust = { items: [{ project: 'api' }, { project: 'web' }, { project: 'docs' }], more: 0 };
+    },
+  );
+  await expect(lu(page)).toBeDisabled();
+  // The acknowledgement is the last row here: from the end, `k` starts at the one before.
+  const rows = await page.evaluate(() => {
+    const rows = [...document.querySelectorAll<HTMLElement>('main [data-item]')].filter(
+      (el) => el.getClientRects().length && !el.matches('details:not([open]) details > summary'),
+    );
+    return { total: rows.length, disabled: rows.findIndex((el) => el.matches(':disabled')) };
+  });
+  expect(rows.disabled).toBe(rows.total - 1);
+  const reached = new Set<number>();
+  for (let i = 1; i < rows.total; i++) {
+    await page.keyboard.press('k');
+    reached.add(await page.evaluate(() =>
+      [...document.querySelectorAll('main [data-item]')].indexOf(document.activeElement!)));
+  }
+  expect(reached).not.toContain(-1);
+  expect(reached.size).toBe(rows.total - 1);
 });
 
 test('G1 · archived repair wording from an older daemon reads as unverified', { tag: '@flow' }, async ({ page }) => {

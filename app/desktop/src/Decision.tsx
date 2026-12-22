@@ -983,6 +983,7 @@ export function Decision({
       <div
         ref={cardRef}
         data-part="ask-decision"
+        data-settled={receipt && !next ? '' : undefined}
         aria-busy={busy}
         className="decision-surface group/decision"
         onKeyDown={(e) => {
@@ -1215,11 +1216,21 @@ export function Decision({
                   </Button>
                 )}
                 {current.options.length > 0 && (
-                  <span className="ml-auto hidden items-center gap-1.5 text-xs text-muted-foreground sm:inline-flex group-has-[textarea:focus]/decision:hidden">
+                  <span className="ml-auto hidden items-center gap-1.5 text-xs text-muted-foreground sm:inline-flex sm:group-focus-within/decision:hidden [body:has(:is(input,textarea):focus)_&]:hidden">
+                    <Kbd aria-hidden>1</Kbd>
+                    <span>répondre au clavier</span>
+                  </span>
+                )}
+                {current.options.length > 0 && (
+                  <span className="ml-auto hidden items-center gap-1.5 text-xs text-muted-foreground sm:group-has-[:is(h2,[data-option-input],[data-option-other]):focus]/decision:inline-flex">
                     <Kbd aria-hidden>{maxKey === 1 ? '1' : `1–${maxKey}`}</Kbd>
                     <span>choisir</span>
-                    <Kbd aria-hidden>Entrée</Kbd>
-                    <span>{count === 1 ? 'envoyer' : draft.step + 1 === count ? 'relire' : 'continuer'}</span>
+                    {ready(current, draft.answers[draft.step]) && (
+                      <span className="hidden items-center gap-1.5 group-has-[[data-option-input]:focus]/decision:inline-flex">
+                        <Kbd aria-hidden>Entrée</Kbd>
+                        <span>{count === 1 ? 'envoyer' : draft.step + 1 === count ? 'relire' : 'continuer'}</span>
+                      </span>
+                    )}
                   </span>
                 )}
               </div>

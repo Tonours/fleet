@@ -251,6 +251,15 @@ const spaceIcons = {
   reviews: ListChecks,
 };
 
+/** What waits on the owner is above or below the part of Fleet that shows. */
+function priorityOutOfView(scroller: HTMLElement, fleet: HTMLElement) {
+  const primary = fleet.querySelector('[data-part=priority]') ?? fleet.querySelector('[data-part=verifications]');
+  if (!primary) return false;
+  const view = scroller.getBoundingClientRect();
+  const rect = primary.getBoundingClientRect();
+  return rect.height > 0 && (rect.bottom <= view.top + 12 || rect.top >= view.bottom - 12);
+}
+
 export const Workspace = memo(function Workspace(props: Props) {
   const { board, main, retry, announce, onDraftStateChange } = props;
   const clock = useContext(PollClock);
@@ -670,20 +679,11 @@ export const Workspace = memo(function Workspace(props: Props) {
       return;
     }
     const measure = () => {
-      const primary =
-        fleet.querySelector<HTMLElement>('[data-part=priority]') ??
-        fleet.querySelector<HTMLElement>('[data-part=verifications]');
-      if (!primary || !queueCue) {
-        setPriorityOffscreen(false);
-        return;
-      }
-      const mainRect = scroller.getBoundingClientRect();
-      const rect = primary.getBoundingClientRect();
-      const off = rect.height > 0 && (rect.bottom <= mainRect.top + 12 || rect.top >= mainRect.bottom - 12);
+      const off = !!queueCue && priorityOutOfView(scroller, fleet);
       setPriorityOffscreen(off);
       if (off && scroller.scrollTop > 24) {
         const transcript = fleet.querySelector<HTMLElement>('[data-part=transcript]');
-        if (transcript && transcript.getBoundingClientRect().top <= mainRect.top + 24) {
+        if (transcript && transcript.getBoundingClientRect().top <= scroller.getBoundingClientRect().top + 24) {
           setReadingBookmark(null);
         }
       }
@@ -716,17 +716,20 @@ export const Workspace = memo(function Workspace(props: Props) {
     // A detail may have arrived in this frame, before its resize notification.
     const transcript = fleet.querySelector<HTMLElement>('[data-part=transcript]');
     if (transcript) anchorTranscript(transcript, scroller);
-    const bookmark = captureReadingBookmark(scroller, lastReadingFocus.current);
-    flushSync(() => {
-      setReadingBookmark(bookmark);
-      setPriorityOffscreen(false);
-    });
+    // In view already, nothing is left behind to come back to. Measured now: a scroll may not have been handled yet.
+    if (priorityOutOfView(scroller, fleet)) {
+      const bookmark = captureReadingBookmark(scroller, lastReadingFocus.current);
+      flushSync(() => {
+        setReadingBookmark(bookmark);
+        setPriorityOffscreen(false);
+      });
+    }
     if (pointer) scroller.setAttribute('data-pointer-focus', '');
     else scroller.removeAttribute('data-pointer-focus');
     scroller.scrollTop = 0;
     const heading =
       fleet.querySelector<HTMLElement>(
-        '[data-part=priority] [data-part=ask-decision] :is(h1, h2), [data-part=priority] [data-part=readonly-decision] :is(h1, h2), [data-part=verifications] [data-part=verification-lead] h2',
+        '[data-part=priority] [data-part=ask-decision]:not([data-settled]) :is(h1, h2), [data-part=priority] [data-part=readonly-decision] :is(h1, h2), [data-part=verifications] [data-part=verification-lead] h2',
       ) ??
       fleet.querySelector<HTMLElement>('[data-part=priority], [data-part=verifications]');
     if (heading) {
@@ -864,8 +867,11 @@ export const Workspace = memo(function Workspace(props: Props) {
     )) return;
     const item = e.target.closest<HTMLElement>('[data-item]');
     if (key === '?') setDialog('help');
-    else if (Object.hasOwn(shortcuts, key)) flushSync(() => go(shortcuts[key], false, false));
-    else if (key === 'h' && space === 'personal') setRecent(!recent);
+    else if (Object.hasOwn(shortcuts, key)) {
+      const jump = shortcuts[key] === 'chief' && space === 'chief' && queueCue && !e.repeat;
+      flushSync(() => go(shortcuts[key], false, false));
+      if (jump) jumpToPriority(false);
+    } else if (key === 'h' && space === 'personal') setRecent(!recent);
     else if (key === 'escape') {
       const open = e.target.closest('details[open]');
       if (open instanceof HTMLDetailsElement) {
@@ -875,7 +881,7 @@ export const Workspace = memo(function Workspace(props: Props) {
       else go('chief');
     } else if (key === 'j' || key === 'k') {
       const items = [...(main.current?.querySelectorAll<HTMLElement>('[data-item]') ?? [])].filter(
-        (el) => el.getClientRects().length && !el.matches('details:not([open]) details > summary'),
+        (el) => el.getClientRects().length && !el.matches(':disabled, details:not([open]) details > summary'),
       );
       const index = item ? items.indexOf(item) : -1;
       const next = index === -1 ? (key === 'j' ? 0 : items.length - 1) : index + (key === 'j' ? 1 : -1);

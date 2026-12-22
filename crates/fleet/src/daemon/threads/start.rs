@@ -1023,7 +1023,11 @@ impl Threads {
             ),
             None => task,
         };
-        if let Some(crate::storage::db::SlackStart::Review(review)) = &mut slack {
+        if let Some(
+            crate::storage::db::SlackStart::Review(review)
+            | crate::storage::db::SlackStart::ReviewAgain(review),
+        ) = &mut slack
+        {
             review.thread = id.clone();
         }
         // GitHub preparation can yield while a compatible config write

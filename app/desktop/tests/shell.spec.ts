@@ -114,7 +114,13 @@ test('from the title of a decision, Space reads on and p leaves', { tag: '@flow'
   await expect(heading).toBeFocused();
   await page.keyboard.press('Space');
   await expect(heading).not.toBeInViewport();
-  const read = await top();
+  // The browser animates the scroll and shortens a second one pressed before it ends.
+  let read = -1;
+  await expect.poll(async () => {
+    const before = read;
+    read = await top();
+    return read === before;
+  }).toBe(true);
   await page.keyboard.press('Space');
   await expect.poll(top).toBeGreaterThan(read + 100);
   await expect(heading).toBeFocused();

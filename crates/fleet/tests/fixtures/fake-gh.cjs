@@ -134,6 +134,15 @@ if (routed?.becomes) {
 	state.routes = routed.becomes;
 	writeFileSync(statePath, JSON.stringify(state));
 }
+// `awaits`: a file something else must write before GitHub answers.
+const waited = Date.now();
+while (answer.awaits && !existsSync(answer.awaits)) {
+	if (Date.now() - waited > 5000) {
+		process.stderr.write(`${answer.awaits} never came`);
+		process.exit(1);
+	}
+	Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
+}
 setTimeout(() => {
 	if (answer.stderr !== undefined) process.stderr.write(answer.stderr);
 	process.stdout.write(answer.stdout ?? JSON.stringify(found ?? state.prs ?? []));

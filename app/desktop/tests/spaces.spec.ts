@@ -240,8 +240,11 @@ test('the way back to a decision leaves with Fleet', { tag: '@flow' }, async ({ 
   const rig = await open(page, undefined, true, true);
   seedMessages(rig.chat, 9);
   await rig.refresh();
-  await expect(page.locator('[data-part=transcript]')).toBeVisible();
-  await page.getByRole('main').evaluate((main) => (main.scrollTop = main.scrollHeight));
+  const main = page.getByRole('main');
+  // The board refresh can finish before the separate conversation read. Without
+  // the messages the page is too short for the decision to leave the view.
+  await expect(main.locator('[data-part=message]')).toHaveCount(9);
+  await main.evaluate((main) => (main.scrollTop = main.scrollHeight));
   const cue = page.locator('[data-part=offscreen-priority]');
   await expect(cue).toBeVisible();
   const kept = await page.evaluate(async () => {

@@ -90,7 +90,7 @@ impl Storage {
                     return Err(Failure::Message(status.fact().into()));
                 }
             }
-            if matches!(slack, Some(SlackStart::Review(review)) if review.thread != thread.id || thread.kind != Some(ThreadKind::Discussion)) {
+            if matches!(slack, Some(SlackStart::Review(review) | SlackStart::ReviewAgain(review)) if review.thread != thread.id || thread.kind != Some(ThreadKind::Discussion)) {
                 return Err(Failure::Message("a Slack review must bind its admitted discussion".into()));
             }
             let at = now();
@@ -139,7 +139,10 @@ impl Storage {
                 execute(conn,"UPDATE threads SET pr_number=?,pr_url=?,pr_state=? WHERE id=?",params![number,url,PrState::Open,thread.id])?;
             }
             match slack {
-                Some(SlackStart::Review(review)) => insert_slack_review_on(conn, review)?,
+                Some(SlackStart::Review(review)) => insert_slack_review_on(conn, review, false)?,
+                Some(SlackStart::ReviewAgain(review)) => {
+                    insert_slack_review_on(conn, review, true)?;
+                }
                 Some(SlackStart::Origin) => {
                     execute(
                         conn,

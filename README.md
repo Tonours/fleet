@@ -152,9 +152,7 @@ The glossary is [`CONTEXT.md`](CONTEXT.md), and the decisions are in [`docs/adr/
 ## Development
 
 ```sh
-cargo fmt --check
-cargo clippy --all-targets -- -D warnings
-cargo test
+sh scripts/check.sh
 ```
 
 You need macOS, a stable Rust toolchain and node 24. See [Development](docs/development.md).

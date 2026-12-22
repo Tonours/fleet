@@ -4,9 +4,12 @@ fleet is one Rust workspace, `crates/fleet`, with five installed binaries (`flee
 
 ## Requirements
 
-- macOS 11 or later, with the Command Line Tools (`xcode-select --install`).
-- A stable Rust toolchain. macOS builds also use `xcrun swiftc`, `sips`, `iconutil` and `codesign`, supplied by macOS and its Command Line Tools.
-- node 24: the fakes in `crates/fleet/tests/fixtures/*.cjs` run on it.
+- macOS 14 or later, the oldest that Playwright's Chromium supports, with the Command Line Tools (`xcode-select --install`). Fleet itself runs from macOS 11.
+- A stable Rust toolchain with `rustfmt` and `clippy`. macOS builds also use `xcrun swiftc`, `sips`, `iconutil` and `codesign`, supplied by macOS and its Command Line Tools.
+- node 24 with its npm: the fakes in `crates/fleet/tests/fixtures/*.cjs` run on it.
+- [jq](https://jqlang.org/download), which macOS 15 and later include.
+- On Linux, a C compiler, `pkg-config` and OpenSSL's development files: `sudo apt install build-essential pkg-config libssl-dev` on Debian and Ubuntu.
+- On a minimal Linux, the system libraries of Playwright's Chromium too. After `npm ci` in `app/desktop`, run `npx playwright install-deps chromium` there: it uses `sudo` and `apt`.
 
 ## Code map
 
@@ -57,11 +60,19 @@ The owner or live chief pane can explicitly invoke `fleet review`; authenticated
 
 ## Checks
 
+From a new clone, once the [requirements](#requirements) are there:
+
 ```sh
-cargo fmt --check
-cargo clippy --all-targets -- -D warnings
-cargo test
+git clone https://github.com/Tonours/fleet.git
+cd fleet
+sh scripts/check.sh
 ```
+
+The script runs the commands of CI as CI writes them, cheapest first: the format, the helper scripts, clippy, the desktop interface, its native window and its package, then the whole Rust suite. It downloads the npm dependencies and Playwright's Chromium. It stops at the first failure and prints the command to run alone. The secret scan and the visual comparison stay in CI.
+
+Off macOS it leaves out the daemon suite, the examples, the doc tests and the two desktop checks that need macOS. On Linux it builds the native window when the packages that the [desktop CI job](../.github/workflows/desktop.yml) lists are installed, and reads the package when `dpkg-deb` is there. Its last lines say what it left out. CI runs the desktop checks only when a pull request, or a push to `main`, changes the paths listed at the top of that job.
+
+While you work, run the test file of what you change: `cargo test --test <file>`, or `npx playwright test tests/<name>.spec.ts` in `app/desktop` after `npm run build`.
 
 Each CI run, on a push to `main` or a pull request, has seven jobs, and one of them runs on three machines. Four checks run on GitHub-hosted Ubuntu: `node --test scripts/*.test.mjs scripts/daily-improvement/*.test.mjs`, which covers the helper scripts; `cargo fmt --check`; `cargo check --locked -p fleet --lib` with the architecture and CI policy tests; and a pinned `gitleaks` scan of the checked-out history. On GitHub-hosted macOS, `macos-lint` runs `cargo clippy --locked --all-targets -- -D warnings`, builds the examples and runs the doc tests, and three `macos-tests` machines share the other targets of `cargo test --locked --no-fail-fast`. `scripts/test-shard.mjs` deals the targets Cargo lists: a new test joins a machine without being declared, and `node scripts/test-shard.mjs 1 3` prints a share. The `macos` job passes when the lint and the three shares passed. Deliver a commit whose CI run passed, `macos` job included. A published GitHub release builds the macOS binaries and attaches them only once that CI run has passed for the tagged commit (see [Release](#release)). Superseded PR runs are cancelled. Each main commit has its own concurrency group, so newer commits do not replace its running or queued checks. `cargo run --bin fleet-daemon` runs the daemon in the foreground.
 

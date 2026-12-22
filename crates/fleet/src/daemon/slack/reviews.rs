@@ -28,6 +28,8 @@ pub struct ReviewOrigin {
     pub root_ts: String,
     pub request_ts: String,
     pub created_at: String,
+    /// The message may already have a review of this PR, which this one replaces.
+    pub again: bool,
 }
 
 impl ReviewOrigin {
@@ -40,7 +42,13 @@ impl ReviewOrigin {
             root_ts: request_ts.clone(),
             request_ts,
             created_at,
+            again: false,
         }
+    }
+
+    /// Whether the owner asked for this review, rather than a follow-up starting it by itself.
+    pub fn asked(&self) -> bool {
+        !followup::is_run(&self.request_ts)
     }
 }
 
@@ -596,10 +604,10 @@ impl Slack {
         run: &SlackReview,
         phrase: &str,
     ) -> std::result::Result<Option<(String, String)>, StorageError> {
-        let request = if followup::is_run(&run.request_ts) {
-            &run.root_ts
-        } else {
+        let request = if followup::is_message(&run.request_ts) {
             &run.request_ts
+        } else {
+            &run.root_ts
         };
         if self
             .storage
@@ -771,7 +779,7 @@ impl Slack {
         }
         let mut targets = Vec::new();
         if !local {
-            if !followup::is_run(&run.request_ts) {
+            if followup::is_message(&run.request_ts) {
                 targets.push((run.channel.as_str(), run.request_ts.as_str()));
             }
             if run.root_ts != run.request_ts {
@@ -837,7 +845,10 @@ impl Slack {
         {
             return Ok(());
         }
-        self.settle_followup(&run, &result)?;
+        // Its message may have asked again while the verdict was being delivered.
+        if let Some(run) = self.storage.slack_review(item)? {
+            self.settle_followup(&run, &result)?;
+        }
         self.storage.finish_slack_review_reaction(
             item,
             unavailable,
@@ -859,7 +870,11 @@ impl Slack {
         if run.channel.is_empty() || run.own || run.executor != SlackReviewExecutor::Thread {
             return Ok(());
         }
-        let requested = !followup::is_run(&run.request_ts);
+        let requested = followup::is_message(&run.request_ts);
+        // Its message asked again: the follow-up belongs to the review that replaced this one.
+        if !requested && !followup::is_run(&run.request_ts) {
+            return Ok(());
+        }
         let opens = match result.verdict {
             Verdict::Approved => {
                 self.storage.close_review_followup(

@@ -1894,7 +1894,8 @@ fn a_council_refuses_admission_without_its_review_snapshot() {
 }
 
 #[test]
-fn a_council_refuses_a_head_only_while_the_accounts_latest_review_there_is_an_approval() {
+fn an_automatic_council_refuses_a_head_only_while_the_accounts_latest_review_there_is_an_approval()
+{
     const OTHER_HEAD: &str = "0000000000000000000000000000000000000000";
     run(async {
         let rig = rig(&["o/r"]);
@@ -1981,7 +1982,13 @@ fn a_council_refuses_a_head_only_while_the_accounts_latest_review_there_is_an_ap
                     "stdout": reviews.to_string(),
                 },
             ]}));
-            let result = rig.prs.council("o/r", 7, Some("ops")).await;
+            let target = rig.prs.review_target("o/r", 7).await.expect(name);
+            let start = |asked| {
+                rig.prs
+                    .council_params_with(&target, Some("ops"), None, asked)
+            };
+            assert!(start(true).await.is_ok(), "{name}");
+            let result = start(false).await;
             if refused {
                 assert_eq!(
                     result.err(),
@@ -1990,6 +1997,37 @@ fn a_council_refuses_a_head_only_while_the_accounts_latest_review_there_is_an_ap
             } else {
                 assert!(result.is_ok(), "{name}");
             }
+        }
+    });
+}
+
+#[test]
+fn starts_a_council_review_on_a_head_the_account_already_reviewed() {
+    run(async {
+        let rig = rig(&["o/r"]);
+        for state in ["APPROVED", "CHANGES_REQUESTED", "COMMENTED"] {
+            rig.gh.set(&json!({ "routes": [
+                {
+                    "argv": ["pr", "view", "7", "--repo", "o/r", "--json", COUNCIL],
+                    "stdout": json!({
+                        "state": "OPEN", "author": {"login": "someone"}, "headRefName": "fix-7",
+                        "headRefOid": HEAD, "url": "https://github.com/o/r/pull/7",
+                    }).to_string(),
+                },
+                { "argv": ["api", "user", "--jq", ".login"], "stdout": "me\n" },
+                {
+                    "argv": ["api", "repos/o/r/pulls/7/reviews?per_page=100", "--paginate", "--slurp"],
+                    "stdout": json!([[{
+                        "id": 9, "state": state, "commit_id": HEAD, "user": {"login": "me"},
+                    }]]).to_string(),
+                },
+            ]}));
+            let review = rig.prs.council("o/r", 7, Some("ops")).await.expect(state);
+            assert_eq!(
+                (review.head.as_str(), review.baseline_review),
+                (HEAD, 9),
+                "{state}"
+            );
         }
     });
 }
@@ -3461,7 +3499,7 @@ fn the_worker_fallback_refuses_a_pr_the_review_watcher_lists() {
         let params = |source: Option<&'static str>| {
             let prs = Rc::clone(&rig.prs);
             let target = target.clone();
-            async move { prs.council_params_with(&target, None, source).await }
+            async move { prs.council_params_with(&target, None, source, true).await }
         };
         let source: &'static str = Box::leak(source.to_string().into_boxed_str());
         assert_eq!(params(Some(source)).await.unwrap()["project"], "p1");
@@ -5326,7 +5364,11 @@ fn review_activity_reads_the_head_and_the_latest_reply_of_the_pr_author_only() {
                 review("stale", "APPROVED", &old, 3),
                 review("changed", "APPROVED", HEAD, 4),
                 review("changed", "CHANGES_REQUESTED", HEAD, 5),
-                review("dismissed", "DISMISSED", HEAD, 6)
+                review("dismissed", "DISMISSED", HEAD, 6),
+                review("reversed", "CHANGES_REQUESTED", HEAD, 8),
+                review("reversed", "APPROVED", HEAD, 7),
+                review("revoked", "APPROVED", HEAD, 9),
+                review("revoked", "DISMISSED", HEAD, 10)
             ]
         }));
         assert_eq!(

@@ -165,7 +165,7 @@ impl Slack {
             channel: channel.to_string(),
             ts: ts.to_string(),
         });
-        match self.start_from("review", &row, root).await {
+        match self.start_from("review", &row, root, true).await {
             Ok(started) => self.reply_plain(channel, root, &format!("Started {started}"), None),
             Err(error) => {
                 for target in &targets {

@@ -9,8 +9,8 @@ use fleet::daemon::automations::DispatchError;
 use fleet::daemon::gh;
 use fleet::daemon::pr_overview::{PrRead, PrSlot};
 use fleet::daemon::prs::{
-    Prs, PrsDeps, create_prs, parse_search, pr_ready, pr_slug, prs_with_projects, safe_branch,
-    thread_task, verdict,
+    PostedReview, Prs, PrsDeps, create_prs, parse_search, pr_ready, pr_slug, prs_with_projects,
+    safe_branch, thread_task, verdict,
 };
 use fleet::storage::db::{
     EventChanges, EventKind, NewEvent, NewThread, OwnerEvent, Storage, ThreadFields, ThreadState,
@@ -1763,7 +1763,10 @@ fn watcher_completion_reuses_exact_head_approval_and_ignores_later_comments() {
         );
         assert_eq!(
             rig.prs.posted_review(&row).await.unwrap(),
-            Some("https://github.com/o/r/pull/7#pullrequestreview-6".into())
+            Some(PostedReview {
+                url: "https://github.com/o/r/pull/7#pullrequestreview-6".into(),
+                passed: false,
+            })
         );
         approval_answers(
             &rig,
@@ -1853,9 +1856,10 @@ fn posted_review_links_the_newest_submitted_review_by_the_reviewer_since_the_sta
         let review =
             |id, state, who| json!({"id":id,"state":state,"user":{"login":who},"commit_id":HEAD});
         let link = |id| {
-            Some(format!(
-                "https://github.com/o/r/pull/7#pullrequestreview-{id}"
-            ))
+            Some(PostedReview {
+                url: format!("https://github.com/o/r/pull/7#pullrequestreview-{id}"),
+                passed: false,
+            })
         };
         for (reviews, expected) in [
             (json!([[review(6, "COMMENTED", "ME")]]), link(6)),
@@ -1875,6 +1879,74 @@ fn posted_review_links_the_newest_submitted_review_by_the_reviewer_since_the_sta
                 rig.prs.posted_review(&slack_review()).await.unwrap(),
                 expected
             );
+        }
+    });
+}
+
+#[test]
+fn posted_review_passes_only_on_a_pass_comment_without_findings() {
+    const CLEAN: &str = "Passed /validator run 7-20261222143618-me: nothing blocking posted, 0 preferential or code style, 0 suppressed below `all`. Small tier: correctness was read inline.\n<!-- claudine:v1 {} -->";
+    run(async {
+        let rig = rig(&[]);
+        let review = |id, state, body: &str| json!({"id":id,"state":state,"body":body,"user":{"login":"me"},"commit_id":HEAD});
+        for (name, reviews, passed) in [
+            ("clean", json!([[review(6, "COMMENTED", CLEAN)]]), true),
+            (
+                "after a spec comment",
+                json!([[
+                    review(6, "COMMENTED", "**Spec**: conforms."),
+                    review(7, "COMMENTED", CLEAN)
+                ]]),
+                true,
+            ),
+            (
+                "preferential",
+                json!([[review(
+                    6,
+                    "COMMENTED",
+                    &CLEAN.replace("0 preferential", "1 preferential")
+                )]]),
+                false,
+            ),
+            (
+                "ten preferential",
+                json!([[review(
+                    6,
+                    "COMMENTED",
+                    &CLEAN.replace("0 preferential", "10 preferential")
+                )]]),
+                false,
+            ),
+            (
+                "other PR",
+                json!([[review(6, "COMMENTED", &CLEAN.replace("run 7-", "run 8-"))]]),
+                false,
+            ),
+            (
+                "quoted",
+                json!([[review(6, "COMMENTED", &format!("> {CLEAN}"))]]),
+                false,
+            ),
+            (
+                "comment after the pass",
+                json!([[
+                    review(6, "COMMENTED", CLEAN),
+                    review(7, "COMMENTED", "one more thing")
+                ]]),
+                false,
+            ),
+            (
+                "changes requested before the pass",
+                json!([[
+                    review(6, "CHANGES_REQUESTED", "fix this"),
+                    review(7, "COMMENTED", CLEAN)
+                ]]),
+                false,
+            ),
+        ] {
+            approval_answers(&rig, reviews, HEAD);
+            let posted = rig.prs.posted_review(&slack_review()).await.unwrap();
+            assert_eq!(posted.unwrap().passed, passed, "{name}");
         }
     });
 }

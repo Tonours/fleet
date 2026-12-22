@@ -1663,6 +1663,46 @@ fn source_shortcut() -> Value {
     }})
 }
 
+// it: Slack delivering one shortcut use twice starts one review, and a new use starts another
+#[test]
+fn a_shortcut_delivered_twice_starts_one_review() {
+    run(async {
+        let rig = rig();
+        let used = |at: &str| {
+            let mut shortcut = source_shortcut();
+            shortcut["payload"]["action_ts"] = json!(at);
+            shortcut
+        };
+        let anchors = || {
+            rig.sent("chat.postMessage")
+                .iter()
+                .filter(|body| {
+                    body["text"].as_str().is_some_and(|text| {
+                        text.starts_with("Review de https://github.com/o/r/pull/7")
+                    })
+                })
+                .count()
+        };
+        rig.send(used("1794245100.000100")).await;
+        finish_review_report(
+            &rig,
+            r#"fleet-review-result: {"verdict":"clean","summary":"rien","review_url":null}"#,
+            true,
+        );
+        sweep_review(&rig).await;
+        sweep_review(&rig).await;
+        assert_eq!(
+            rig.storage.slack_review("th-2").unwrap().unwrap().reaction,
+            "done"
+        );
+        rig.send(used("1794245100.000100")).await;
+        assert_eq!((starts().len(), anchors()), (1, 1));
+        rig.send(used("1794245200.000100")).await;
+        assert_eq!((starts().len(), anchors()), (2, 2));
+        rig.slack.stop().await;
+    });
+}
+
 // it: selecting the existing anchor of a pending review does not duplicate its verdict reaction
 #[test]
 fn shortcut_source_equal_to_anchor_is_deduplicated() {
@@ -6578,12 +6618,13 @@ fn a_redelivered_event_triggers_once() {
     });
 }
 
-// it: a second :eyes: on a message starts a new review, whether the first one ended or still runs
+// it: a second :eyes: on a message starts a new review, whether the first verdict is delivered
+// or still waits to be
 #[test]
 fn eyes_put_again_on_a_reviewed_message_start_a_new_review() {
     const CLEAN: &str =
         r#"fleet-review-result: {"verdict":"clean","summary":"rien","review_url":null}"#;
-    for (ended, thread) in [(true, None), (false, None), (true, Some("4.0"))] {
+    for (delivered, thread) in [(true, None), (false, None), (true, Some("4.0"))] {
         run(async move {
             let rig = eyes_rig(true);
             let asked = || {
@@ -6600,13 +6641,13 @@ fn eyes_put_again_on_a_reviewed_message_start_a_new_review() {
             asked();
             rig.send(reaction("U0OWNER", "eyes", "C9", "5.0", FRESH))
                 .await;
-            if ended {
-                finish_review_report(&rig, CLEAN, true);
+            finish_review_report(&rig, CLEAN, true);
+            if delivered {
                 sweep_review(&rig).await;
                 sweep_review(&rig).await;
-                let first = rig.storage.slack_review("th-2").unwrap().unwrap();
-                assert_eq!(first.reaction, "done");
             }
+            let first = rig.storage.slack_review("th-2").unwrap().unwrap();
+            assert_eq!(first.reaction == "done", delivered);
             asked();
             rig.send(reaction(
                 "U0OWNER",
@@ -6628,14 +6669,12 @@ fn eyes_put_again_on_a_reviewed_message_start_a_new_review() {
                 rig.storage.slack_message_reviews("C9", "5.0").unwrap()[0].thread,
                 "th-2-2"
             );
-            if ended {
+            if delivered {
                 assert!(
                     rig.sent("reactions.remove")[from..]
                         .iter()
                         .any(|body| { body["timestamp"] == "5.0" && body["name"] == "ok_hand" })
                 );
-            } else {
-                finish_review_report(&rig, CLEAN, true);
             }
             finish_thread_report(&rig, "th-2-2", CLEAN, true);
             for _ in 0..3 {
@@ -6643,7 +6682,7 @@ fn eyes_put_again_on_a_reviewed_message_start_a_new_review() {
             }
             for id in ["th-2", "th-2-2"] {
                 let review = rig.storage.slack_review(id).unwrap().unwrap();
-                assert_eq!(review.reaction, "done", "{id} {ended} {thread:?}");
+                assert_eq!(review.reaction, "done", "{id} {delivered} {thread:?}");
                 assert!(review.result.unwrap().contains("clean"));
             }
             assert!(
@@ -6655,6 +6694,46 @@ fn eyes_put_again_on_a_reviewed_message_start_a_new_review() {
             rig.slack.stop().await;
         });
     }
+}
+
+// it: a replaced review whose verdict comes late leaves the follow-up to the review that replaced it
+#[test]
+fn a_replaced_review_leaves_the_follow_up_to_the_new_one() {
+    const FINDINGS: &str =
+        r#"fleet-review-result: {"verdict":"commented","summary":"un retour","review_url":null}"#;
+    run(async {
+        let rig = eyes_rig(true);
+        for at in [FRESH, "1792000002.000100"] {
+            pr_message(&rig, LINK);
+            rig.send(reaction("U0OWNER", "eyes", "C9", "5.0", at)).await;
+        }
+        assert_eq!(starts().len(), 2);
+        POSTED_REVIEW.with(|value| {
+            *value.borrow_mut() = Ok(Some(
+                "https://github.com/o/r/pull/7#pullrequestreview-6".into(),
+            ))
+        });
+        finish_review_report(&rig, FINDINGS, true);
+        for _ in 0..3 {
+            sweep_review(&rig).await;
+        }
+        assert_eq!(
+            rig.storage.slack_review("th-2").unwrap().unwrap().reaction,
+            "done"
+        );
+        assert!(rig.storage.open_review_followups().unwrap().is_empty());
+        finish_thread_report(&rig, "th-2-2", FINDINGS, true);
+        for _ in 0..3 {
+            sweep_review(&rig).await;
+        }
+        let open = rig.storage.open_review_followups().unwrap();
+        assert_eq!(open.len(), 1);
+        assert_eq!(
+            (open[0].thread.as_str(), open[0].request_ts.as_str()),
+            ("th-2-2", "5.0")
+        );
+        rig.slack.stop().await;
+    });
 }
 
 #[test]
@@ -6961,6 +7040,61 @@ fn a_pr_link_with_a_question_still_goes_to_the_chief_with_the_button() {
         assert_eq!(
             rig.storage.slack_inbox(DM, "7.9").unwrap().unwrap().kind,
             SlackInboxKind::Chief
+        );
+        rig.slack.stop().await;
+    });
+}
+
+// it: a button that joined a running review does not start another one once that review ended
+#[test]
+fn a_second_click_after_a_joined_review_ended_starts_nothing() {
+    run(async {
+        let (rig, _chief) = chief_rig(Some(interlocutor()), says("It is risky."));
+        rig.slack.start();
+        rig.send(message(
+            "U0OWNER",
+            "7.1",
+            "review https://github.com/o/r/pull/7",
+            json!({}),
+        ))
+        .await;
+        rig.send(message(
+            "U0OWNER",
+            "7.5",
+            "is <https://github.com/o/r/pull/7> risky?",
+            json!({}),
+        ))
+        .await;
+        rig.settled().await;
+        JOIN_REVIEWS.with(|join| join.set(true));
+        rig.send(click("U0OWNER", "7.6", "review:7.5")).await;
+        rig.settled().await;
+        assert!(
+            rig.storage
+                .slack_review_sources("th-2")
+                .unwrap()
+                .iter()
+                .any(|source| source.ts == "7.5")
+        );
+        finish_review_report(
+            &rig,
+            r#"fleet-review-result: {"verdict":"clean","summary":"rien","review_url":null}"#,
+            true,
+        );
+        sweep_review(&rig).await;
+        sweep_review(&rig).await;
+        assert_eq!(
+            rig.storage.slack_review("th-2").unwrap().unwrap().reaction,
+            "done"
+        );
+        JOIN_REVIEWS.with(|join| join.set(false));
+        rig.send(click("U0OWNER", "7.7", "review:7.5")).await;
+        rig.settled().await;
+        assert_eq!(starts().len(), 1);
+        assert!(
+            rig.replies()
+                .iter()
+                .any(|text| text.contains("already asked for a review"))
         );
         rig.slack.stop().await;
     });

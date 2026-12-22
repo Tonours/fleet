@@ -90,22 +90,6 @@ impl Storage {
         })
     }
 
-    /// The review a Slack message started, if any.
-    pub fn slack_review_from(
-        &self,
-        channel: &str,
-        request_ts: &str,
-    ) -> Result<Option<SlackReview>, StorageError> {
-        self.with("read slack review by request", |conn| {
-            query_one(
-                conn,
-                "SELECT * FROM slack_reviews WHERE channel = ? AND request_ts = ?",
-                params![channel, request_ts],
-                slack_review_row,
-            )
-        })
-    }
-
     pub fn slack_review(&self, thread: &str) -> Result<Option<SlackReview>, StorageError> {
         self.with("read slack review", |conn| {
             query_one(

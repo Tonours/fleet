@@ -824,16 +824,22 @@ impl Slack {
     /// The `Review` button: the same admission route as the text command, for
     /// the owner's DM message the button was offered under.
     async fn click_review(&self, channel: &str, ts: &str) -> Result<(), StorageError> {
-        let row = self
+        let offered = self
             .storage
             .slack_inbox(channel, ts)?
-            .filter(|row| offerable(row).is_some());
-        let Some(row) = row else {
+            .and_then(|row| Some((offerable(&row)?, row)));
+        let Some(((repo, number), row)) = offered else {
             self.say(channel, ts, NOT_TRACKED);
             return Ok(());
         };
-        // A message anchors one review: a later click leaves its verdict alone.
-        if let Some(run) = self.storage.slack_review_from(&row.channel, &row.ts)? {
+        // A message carries one review of its PR, started or joined: a later click leaves its
+        // verdict alone.
+        if let Some(run) = self
+            .storage
+            .slack_message_reviews(&row.channel, &row.ts)?
+            .into_iter()
+            .find(|run| run.number == number && run.repo.eq_ignore_ascii_case(&repo))
+        {
             self.say(
                 channel,
                 ts,

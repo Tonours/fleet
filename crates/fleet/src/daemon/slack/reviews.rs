@@ -862,7 +862,11 @@ impl Slack {
         if run.channel.is_empty() || run.own || run.executor != SlackReviewExecutor::Thread {
             return Ok(());
         }
-        let requested = !followup::is_run(&run.request_ts);
+        let requested = followup::is_message(&run.request_ts);
+        // Its message asked again: the follow-up belongs to the review that replaced this one.
+        if !requested && !followup::is_run(&run.request_ts) {
+            return Ok(());
+        }
         let opens = match result.verdict {
             Verdict::Approved => {
                 self.storage.close_review_followup(

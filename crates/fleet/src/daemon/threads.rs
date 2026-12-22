@@ -131,7 +131,8 @@ const WAKE_SLACK_BYTES: usize = 4096;
 const GIT_TIMEOUT_MS: u64 = 60_000;
 const HANDOFF_TIMEOUT_MS: i64 = 30_000;
 const SWEEP_MS: u64 = 10_000;
-const PR_SWEEP_MS: u64 = 60_000;
+/// How often the daemon looks at the PRs of its threads.
+pub const PR_SWEEP_MS: u64 = 60_000;
 const QUIET_PR_SWEEPS: u64 = 5;
 const BUSY_WAIT_MS: u64 = 30_000;
 const BUSY_POLL_MS: u64 = 50;

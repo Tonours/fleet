@@ -26,6 +26,7 @@ fleet runs agents and task threads through herdr on your Mac. Start with [How fl
 | [herdr-core](hc.md) | Run fleet's panes on herdr-core (`hc`) instead of herdr, and decide from the herdr desktop app's Spaces list and window. |
 | [Output compression](context-compression.md) | Read large logs and JSON through the Caveman reader, and run the compression pilot. |
 | [Development](development.md) | Find each feature in the code, understand its enforcement boundaries, build, test and release fleet. |
+| [Speed](performance.md) | Replay the six timings the owner waits for and compare two versions of Fleet. |
 
 When something breaks, see [troubleshooting](../skills/fleet/references/troubleshooting.md).
 

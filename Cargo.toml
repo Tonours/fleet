@@ -13,3 +13,9 @@ lto = "thin"
 codegen-units = 1
 strip = true
 panic = "unwind"
+
+# Only ratios between two bench builds count, so build time wins over the last percent.
+[profile.bench]
+lto = "off"
+codegen-units = 16
+incremental = true

@@ -4,7 +4,7 @@ Diagnose before you change anything. Each step reads. The fixes that write belon
 
 ## The daemon does not answer
 
-`fleet: cannot reach the fleet daemon at <socket>: <reason>` (exit 1). The socket is `~/Library/Application Support/fleet/fleet.sock` (`FLEET_DATA_DIR`, `FLEET_SOCKET`).
+`fleet: cannot reach the fleet daemon at <socket>: <reason>` (exit 1). The owner can check `fleet logs daemon --no-follow`, which reads the daemon's log file without the daemon. The socket is `~/Library/Application Support/fleet/fleet.sock` (`FLEET_DATA_DIR`, `FLEET_SOCKET`).
 
 1. `launchctl print gui/$(id -u)/com.tonours.fleet`: is the launchd agent loaded, its `state`, its last exit code.
 2. `tail -n 50 ~/Library/Logs/fleet/daemon.log`: the daemon's own reason (a configuration that does not load, a crash).
@@ -13,12 +13,12 @@ Diagnose before you change anything. Each step reads. The fixes that write belon
 
 ## A command is refused
 
-Exit 1 with the reason on stderr. The refusal is the rule. Never retry it from another shell, without `FLEET_SESSION_ID`, under `nohup` or any other way around.
+Exit 1 with the reason on stderr, then the next step after a `;` when there is one. The table quotes the reason only. The refusal is the rule. Never retry it from another shell, without `FLEET_SESSION_ID`, under `nohup` or any other way around.
 
 | Message | Meaning |
 | --- | --- |
 | `owner action refused: caller descends from fleet session <id>; run it from a terminal outside fleet panes` | An owner command from a session that is not the interlocutor's or an open coordinator's: a worker, another agent, an ended or replaced session. Workers are always refused. Ask with `fleet question` or in your answer. |
-| `owner action refused: cannot verify the caller` | The daemon could not classify the process. Run it from a plain terminal, not a sandbox. |
+| `owner action refused: cannot verify the caller` | The daemon could not classify the process, or fleet gives it no authority on purpose (a review observer, a `fleet run` job). An agent stops there and says so in its answer; the owner reads the reason in the daemon log. |
 | `thread start refused: only the owner or chief-of-staff starts a thread` | Only the owner, the interlocutor's exchange pane, or a coordinator thread for its own worker threads. A one-shot of the chief is refused: in Slack, use `start <project> <task>`. |
 | `thread start refused: only the owner or chief-of-staff starts a thread with --plan` | `--plan` is for the owner and the interlocutor, not a thread. |
 | `question refused: --plan is for a thread started with --plan` | `fleet question --plan` only from the live session of a thread started with `--plan`. |
@@ -36,11 +36,11 @@ Exit 1 with the reason on stderr. The refusal is the rule. Never retry it from a
 | `<command> takes 0 arguments: pass the text with --text <text> or --text-file <path>` | A usage error, exit 2 with the usage: `fleet question` and `fleet remember` take their text by flag, not as an argument. |
 | `session <id> is no longer the session of thread <thread>` | `fleet remember` from an ended or replaced session of the thread. |
 | `ask cycle: <agent> is already in the stack …` | The ask would loop back through the chain; answer from what you know. |
-| `unknown agent <name>`, `unknown thread <id>` | Not in the configuration, or not a live thread: `fleet context` lists both. |
+| `unknown agent <name>`, `unknown thread <id>` | Not in the configuration, or not a live thread: `fleet context`, if you may run it, lists both. |
 | `fleet is paused`, `the fleet is paused` | The kill switch is on: only the owner resumes (`fleet resume`). |
 | `thread done refused: …`, `write the report to <path> first` | Only a discussion's own open session ends it, once its report is written. |
 | `answer-worker refused: …` | Only a coordinator's own session answers, and only a question one of its workers asked (`question <id> is not a worker's question for its coordinator` otherwise, `session <id> is not the coordinator of thread <worker>` for another coordinator). A worker's question goes to the decider once its coordinator is resolved or failed. |
-| `answer-question refused: question <id> is thread <thread>'s own; the owner or the interlocutor answers it` | A thread cannot answer its own question. Wait for the answer or `fleet withdraw-question`. |
+| `answer-question refused: question <id> is thread <thread>'s own; the owner or the interlocutor answers it` | A thread never answers its own question, open or not. Leave an open one to whom it was asked. |
 | `question <id> is not open`, `question <id> has no options to recommend`, `recommend must be one of the options of question <id>: …` | `fleet escalate` only takes an open question, and `--recommend` only an option key of it. |
 | `fleet: do not poll CI or the PR; end your turn: …` | `fleet hook` (or, on Pi, the `fleet-guard` extension asking it) denied a `gh pr checks --watch`, a `gh run watch`, a `sleep` or `until` loop around `gh pr checks`, `gh pr view` or `gh pr status`, a Monitor on them or a CronCreate naming a PR or CI. End your turn, fleet wakes you on failed checks, on green checks of a draft PR and on reviews. |
 | `fleet: <tool> is not in this agent's allow list` | On Pi, fleet-guard asked `fleet hook`, and the agent's `allow` list does not admit that tool, or that Bash command is not one plain command matching an entry (no `;`, `&&`, `|`, redirection, `$` or backtick). Run one listed command at a time; the owner adds an entry to `allow` in the agent file. |

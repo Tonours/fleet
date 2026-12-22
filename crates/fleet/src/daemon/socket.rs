@@ -279,6 +279,34 @@ fn same(error: String) -> Refusal {
     }
 }
 
+/// What the caller does after `error`, when one step is right for it. Only the
+/// reply carries it: the message itself is also logged and recorded as a reason.
+/// What a session may run is up to its harness, so the step for one says "if".
+fn next_step(
+    method: &str,
+    params: Option<&Value>,
+    error: &CallError,
+    caller: Option<&Caller>,
+) -> String {
+    let lists = match error {
+        CallError::Refused(_)
+            if method == "note" && params.is_some_and(|p| p["text"].is_string()) =>
+        {
+            return "; put the text in your answer instead".into();
+        }
+        CallError::Range(why) if why.starts_with("unknown thread ") => "lists the live threads",
+        CallError::Range(why) if why.starts_with("unknown project ") => "lists the projects",
+        _ => return String::new(),
+    };
+    match caller {
+        Some(Caller::Owner) => format!("; `fleet context` {lists}"),
+        Some(Caller::Session { .. }) => {
+            format!("; `fleet context`, if you may run it, {lists}")
+        }
+        _ => String::new(),
+    }
+}
+
 fn claim_refusal(claim: &str, caller: &Caller) -> Option<Refusal> {
     match caller {
         Caller::Session { session_id } => (session_id != claim).then(|| {
@@ -714,6 +742,16 @@ impl Inner {
                         "{}; the process scan is late, retry shortly",
                         error.message()
                     ));
+                    return reply;
+                }
+                let step = next_step(
+                    method_name,
+                    object.and_then(|map| map.get("params")),
+                    &error,
+                    classified.borrow().as_ref(),
+                );
+                if !step.is_empty() {
+                    reply["error"] = json!(format!("{}{step}", error.message()));
                 }
                 reply
             }
@@ -1873,7 +1911,18 @@ mod health_tests {
         for line in [r#"{"method":"owner"}"#, r#"{"method":"session"}"#] {
             let reply = ask(&failed, line).await;
             assert_eq!(reply["code"], "forbidden", "{line}: {reply}");
-            assert!(!reply["error"].as_str().unwrap().contains("retry"));
+            let error = reply["error"].as_str().unwrap();
+            assert!(!error.contains("retry"));
+            // A role limit made some callers unverified: never a way around it.
+            assert!(
+                !error.contains("sandbox") && !error.contains("outside"),
+                "{error}"
+            );
+        }
+        for line in [r#"{"method":"checks"}"#, r#"{"method":"refuses"}"#] {
+            let reply = ask(&failed, line).await;
+            assert_eq!(reply["code"], "refused", "{reply}");
+            assert_eq!(reply["error"], "refused by the handler", "{line}");
         }
         assert!(ran.get(), "available methods ran");
     }

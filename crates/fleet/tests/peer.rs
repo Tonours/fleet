@@ -957,6 +957,92 @@ fn refuses_session_commands_from_the_owner_and_from_an_unverifiable_caller_loggi
     });
 }
 
+// it: adds the next step to the reply of a verified caller, and keeps the log to the cause
+#[test]
+fn a_next_step_reaches_only_a_verified_caller_and_never_the_log() {
+    run(async {
+        let next = |classify: Classify| {
+            let lines: Rc<RefCell<Vec<String>>> = Rc::new(RefCell::new(Vec::new()));
+            let mut methods = Methods::new();
+            for (name, error) in [
+                ("steer", CallError::range("unknown thread t9")),
+                ("context", CallError::range("unknown project p9")),
+                ("other", CallError::range("unknown question q9")),
+                ("note", CallError::refused("note refused: no thread")),
+            ] {
+                let error = RefCell::new(Some(error));
+                methods.insert(
+                    name.into(),
+                    sync_method(Access::Any, move |context| {
+                        (context.caller)();
+                        Err(error.borrow_mut().take().expect("one call"))
+                    }),
+                );
+            }
+            let mut options = SocketServerOptions::new(classify, Rc::new(|_| {}));
+            let sink = Rc::clone(&lines);
+            options.log = Rc::new(move |line: &str| sink.borrow_mut().push(line.to_string()));
+            let socket = create_socket_server(methods, options);
+            let dir = temp_dir();
+            let path = dir.path().join("s.sock");
+            socket.listen(&path).expect("listen");
+            Served {
+                path,
+                lines,
+                fatal: Rc::default(),
+                socket,
+                _dir: dir,
+            }
+        };
+        for (classify, command) in [
+            (owner_caller(), Some("`fleet context`")),
+            (session("s1"), Some("`fleet context`, if you may run it,")),
+            (unknown_caller(), None),
+        ] {
+            let served = next(classify);
+            let step = |lists: &str| {
+                command.map_or_else(String::new, |command| format!("; {command} {lists}"))
+            };
+            for (method, cause, step) in [
+                ("steer", "unknown thread t9", step("lists the live threads")),
+                ("context", "unknown project p9", step("lists the projects")),
+                ("other", "unknown question q9", String::new()),
+            ] {
+                let reply = served.call(json!({ "method": method })).await;
+                assert_eq!(reply["error"], json!(format!("{cause}{step}")));
+            }
+            let reply = served
+                .call(json!({"method": "note", "params": {"text": "x"}}))
+                .await;
+            assert_eq!(
+                reply["error"],
+                "note refused: no thread; put the text in your answer instead"
+            );
+            assert!(
+                served
+                    .lines
+                    .borrow()
+                    .iter()
+                    .any(|line| line.starts_with("note refused: no thread"))
+            );
+            for line in served.lines.borrow().iter() {
+                assert!(
+                    !line.contains("fleet context") && !line.contains("your answer"),
+                    "{line}"
+                );
+            }
+            served.close();
+        }
+        // Clearing a note has no text to put anywhere.
+        let served = next(session("s1"));
+        let reply = served
+            .call(json!({"method": "note", "params": {"clear": true}}))
+            .await;
+        assert_eq!(reply["error"], "note refused: no thread");
+        served.close();
+    });
+}
+
 // it: hands the classified session to a session method and refuses it owner methods
 #[test]
 fn hands_the_classified_session_to_a_session_method_and_refuses_it_owner_methods() {

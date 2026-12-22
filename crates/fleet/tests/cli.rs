@@ -157,6 +157,15 @@ fn logs_sends_its_filters_without_a_session_and_refuses_bad_ones_before_connecti
             assert_eq!(fleet(&args, &count.env()).await.status, 2, "{args:?}");
         }
         assert_eq!(count.connections(), 0);
+        // This daemon runs, and hangs up: its log is not the answer.
+        let cut = fleet(&["logs", "--no-follow"], &count.env()).await;
+        assert_eq!(cut.status, 1);
+        assert!(
+            cut.stderr.starts_with("fleet: daemon unreachable: ")
+                && !cut.stderr.contains("fleet logs"),
+            "{}",
+            cut.stderr
+        );
         let dir = temp_dir();
         let missing = fleet(
             &["logs", "--no-follow"],
@@ -165,7 +174,10 @@ fn logs_sends_its_filters_without_a_session_and_refuses_bad_ones_before_connecti
         .await;
         assert_eq!(missing.status, 1);
         assert!(
-            missing.stderr.starts_with("fleet: daemon unreachable: "),
+            missing.stderr.starts_with("fleet: daemon unreachable: ")
+                && missing
+                    .stderr
+                    .ends_with("; the owner can check `fleet logs daemon --no-follow`\n"),
             "{}",
             missing.stderr
         );
@@ -196,6 +208,31 @@ fn logs_daemon_prints_the_end_of_the_daemon_log() {
         .await;
         assert_eq!(result.status, 0, "{}", result.stderr);
         assert_eq!(result.stdout, "one\ntwo\n");
+    });
+}
+
+// it: tells a daemon log it cannot read from one that is absent
+#[test]
+fn logs_daemon_tells_an_unreadable_log_from_an_absent_one() {
+    run(async {
+        let home = temp_dir();
+        let path = fleet::service::daemon_log(home.path());
+        // A directory in its place fails to read for root too, unlike a mode.
+        fs::create_dir_all(&path).unwrap();
+        let unreadable = fleet(
+            &["logs", "daemon", "--no-follow"],
+            &[("HOME", text(home.path()))],
+        )
+        .await;
+        assert_eq!(unreadable.status, 1);
+        assert_eq!(unreadable.stdout, "");
+        let cause = format!("fleet: cannot read the daemon log at {}: ", path.display());
+        assert!(
+            unreadable.stderr.starts_with(&cause) && unreadable.stderr.len() > cause.len() + 1,
+            "{}",
+            unreadable.stderr
+        );
+        assert!(!unreadable.stderr.contains("no daemon log"));
     });
 }
 
@@ -525,7 +562,7 @@ fn reads_the_context_of_the_fleet_and_of_a_project() {
         assert!(p1.get("projects").is_none());
         assert_eq!(
             fleet(&["context", "p9"], &env).await,
-            failed("fleet: unknown project p9\n")
+            failed("fleet: unknown project p9; `fleet context` lists the projects\n")
         );
         assert_eq!(fleet(&["context", "--memory"], &env).await.stdout, "null\n");
         d.stop().await;
@@ -622,7 +659,7 @@ fn reports_refusals_and_errors_on_stderr_with_exit_1() {
         );
         assert_eq!(
             fleet(&["thread", "resolve", "t-x"], &env).await,
-            failed("fleet: unknown thread t-x\n")
+            failed("fleet: unknown thread t-x; `fleet context` lists the live threads\n")
         );
         assert_eq!(fleet(&["thread", "done"], &env).await, failed(NOT_SESSION));
         assert_eq!(
@@ -1055,6 +1092,64 @@ fn rejects_bad_usage_with_exit_2_before_connecting() {
             flag.stderr
                 .starts_with("fleet: Option '--project' does not take an argument\n")
         );
+    });
+}
+
+// it: a usage error prints the usage of its own command, and the whole list only when no command is given
+#[test]
+fn a_usage_error_prints_the_usage_of_its_own_command_only() {
+    run(async {
+        let counting = counting_server();
+        let cases: [(&[&str], &str); 9] = [
+            (
+                &["nope"],
+                "fleet: unknown command nope\nusage: fleet <command>\n`fleet --help` lists every command\n",
+            ),
+            (
+                &["--json", "logs"],
+                "fleet: unknown command --json\nusage: fleet <command>\n`fleet --help` lists every command\n",
+            ),
+            (
+                &["note"],
+                "fleet: note needs --text <text> or --clear, not both\nusage: fleet <command>\n  note (--text <text> | --clear)\n",
+            ),
+            (
+                &["--compact", "ask-result"],
+                "fleet: ask-result takes 1 argument\nusage: fleet <command>\n  ask-result <ask-id>\n",
+            ),
+            (
+                &["thread", "cost"],
+                "fleet: thread cost needs a second argument\nusage: fleet <command>\n  thread cost <thread>\n",
+            ),
+            (
+                &["ask", "--pretty", "thread"],
+                "fleet: missing --request or --request-file\nusage: fleet <command>\n  ask <agent> (--request <text> | --request-file <path>) [--wait]\n  ask thread <thread> (--request <text> | --request-file <path>) [--wait]\n",
+            ),
+            (
+                &["ask", "thread"],
+                "fleet: missing --request or --request-file\nusage: fleet <command>\n  ask <agent> (--request <text> | --request-file <path>) [--wait]\n  ask thread <thread> (--request <text> | --request-file <path>) [--wait]\n",
+            ),
+            (
+                &["logs daemon"],
+                "fleet: unknown command logs daemon\nusage: fleet <command>\n`fleet --help` lists every command\n",
+            ),
+            (
+                &["queue", "nope"],
+                "fleet: queue expects no argument, remove <item-id>, max <name> <n> or hold <name> on|off\nusage: fleet <command>\n  queue\n  queue remove <item-id>\n  queue max <name> <n>\n  queue hold <name> on|off\n",
+            ),
+        ];
+        for (args, stderr) in cases {
+            let ran = fleet(args, &counting.env()).await;
+            assert_eq!(ran.status, 2, "{args:?}");
+            assert_eq!(ran.stderr, stderr, "{args:?}");
+        }
+        let bare = fleet(&[], &counting.env()).await;
+        assert_eq!(bare.status, 2);
+        assert_eq!(
+            bare.stderr,
+            format!("fleet: missing command\n{}\n", fleet::cli::run::USAGE)
+        );
+        assert_eq!(counting.connections(), 0);
     });
 }
 
@@ -1698,7 +1793,7 @@ fn names_the_socket_it_cannot_reach_from_fleet_socket_fleet_data_dir_or_the_defa
             };
             assert_eq!(status, 1);
             let pattern = format!(
-                "^fleet: cannot reach the fleet daemon at {}: .*ENOENT",
+                "^fleet: cannot reach the fleet daemon at {}: .*ENOENT.*; the owner can check `fleet logs daemon --no-follow`\n$",
                 regex::escape(&socket)
             );
             assert!(

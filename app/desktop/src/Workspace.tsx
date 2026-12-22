@@ -18,6 +18,7 @@ import {
   startTransition,
   useCallback,
   useContext,
+  useDeferredValue,
   useEffect,
   useEffectEvent,
   useLayoutEffect,
@@ -57,12 +58,16 @@ import { useReturn } from './Return';
 import { Reviews } from './Reviews';
 import { isRecent, Personal } from './Work';
 
-// Keep native disclosure state and scroll anchors mounted while hidden.
-// Always render both visibility transitions, including the latest callbacks.
-const Tab = memo(
-  ({ children }: { active: boolean; children: React.ReactNode; access: string }) => <>{children}</>,
-  (prev, next) => !prev.active && !next.active && prev.access === next.access,
-);
+/**
+ * Keeps native disclosure state and scroll anchors mounted while hidden. A hidden
+ * space is redrawn after the visible one, so that it only has to appear when it is
+ * asked for. A lost access is the exception: its content goes at once.
+ */
+function Tab({ active, access, children }: { active: boolean; access: string; children: React.ReactNode }) {
+  const later = useDeferredValue(children);
+  const drawn = useDeferredValue(access);
+  return active || access !== drawn || !later ? children : later;
+}
 
 /** A private observation of its own, apart from the queue. */
 type Private = 'access' | 'blockages';
@@ -246,12 +251,18 @@ const spaceIcons = {
   reviews: ListChecks,
 };
 
-export function Workspace(props: Props) {
+export const Workspace = memo(function Workspace(props: Props) {
   const { board, main, retry, announce, onDraftStateChange } = props;
   const clock = useContext(PollClock);
   const d = board.desktop;
   const outbox = useChiefQueue(props);
   const [space, setSpace] = useState<Space>('chief');
+  // A space first appears as it was last drawn, then takes its new role. One that
+  // is asked for something in it, like a pull request, takes both at once.
+  const drawn = useDeferredValue(space);
+  const [direct, setDirect] = useState(true);
+  const settled = direct ? space : drawn;
+  const current = useRef(space);
   // The other spaces wait for the first paint of this one.
   const [complete, setComplete] = useState(false);
   useEffect(() => {
@@ -339,6 +350,7 @@ export function Workspace(props: Props) {
   const [notice, setNotice] = useState(d.feed.reset);
   const positions = useRef<Partial<Record<Space, Position>>>({});
   const move = useRef(false);
+  const landed = useRef<Element>(null);
   const [picked, pick] = useState<QuestionEntry | undefined>(() =>
     pending ? undefined : present(board).questionEntries[0],
   );
@@ -444,27 +456,31 @@ export function Workspace(props: Props) {
   // ADR 0046: at most one filled (variant="default") CTA visible across `main`.
   const hasFilledDecisionCta = !!activeDecision && (!showingReceipt || hasAnotherActionable);
 
-  function go(to: Space, quiet = false) {
+  function go(to: Space, quiet = false, inside = true) {
     defer(quiet);
     setAbsent(undefined);
     setBlockedBySend(undefined);
-    if (to === space || !main.current) return;
+    if (to === current.current || !main.current) return;
     const active = dialog === 'search' ? before.current : document.activeElement;
     const focus =
       active instanceof HTMLElement && main.current.contains(active)
         ? active
-        : positions.current[space]?.focus;
-    positions.current[space] = remember(main.current, focus);
-    if (space === 'chief') {
+        : positions.current[current.current]?.focus;
+    positions.current[current.current] = remember(main.current, focus);
+    if (current.current === 'chief') {
       setRevealComposer(false);
       visitAlerts(0);
     }
     move.current = true;
     // A space that has been opened stays mounted: leaving it at once must not reset it.
     setComplete(true);
+    landed.current = null;
+    current.current = to;
+    setDirect(inside);
     setSpace(to);
   }
 
+  const access = JSON.stringify([props.disabled, Object.entries(d).filter(([, right]) => typeof right === 'boolean')]);
   const canMessage = !props.disabled && !board.paused && isDesktopMessageAvailable(d) && conversationAvailable !== false;
   const discussion = d.dialogue ? { open: talkAbout, label: canMessage ? 'En parler à Fleet' : 'Préparer un brouillon' } : undefined;
 
@@ -721,9 +737,15 @@ export function Workspace(props: Props) {
 
   useLayoutEffect(() => announce(spaces[space]), [space, announce]);
   useLayoutEffect(() => {
-    if (move.current && main.current) restore(main.current, positions.current[space]);
-    move.current = false;
-  }, [space, main]);
+    if (!move.current || !main.current) return;
+    // What the space draws once settled can move the reading position. It is
+    // placed again, unless the focus has gone elsewhere in between.
+    if (!landed.current || landed.current === document.activeElement) {
+      restore(main.current, positions.current[space]);
+    }
+    landed.current = settled === space ? null : document.activeElement;
+    move.current = settled !== space;
+  }, [space, settled, main]);
 
   // A slow conversation must not reclaim focus after a new interaction.
   useLayoutEffect(() => {
@@ -798,7 +820,7 @@ export function Workspace(props: Props) {
     )) return;
     const item = e.target.closest<HTMLElement>('[data-item]');
     if (key === '?') setDialog('help');
-    else if (Object.hasOwn(shortcuts, key)) go(shortcuts[key]);
+    else if (Object.hasOwn(shortcuts, key)) go(shortcuts[key], false, false);
     else if (key === 'h' && space === 'personal') setRecent(!recent);
     else if (key === 'escape') {
       const open = e.target.closest('details[open]');
@@ -815,7 +837,8 @@ export function Workspace(props: Props) {
       const next = index === -1 ? (key === 'j' ? 0 : items.length - 1) : index + (key === 'j' ? 1 : -1);
       items[next]?.focus();
     } else if (key === '/') {
-      go('chief');
+      // The message field may still be there, hidden: show it before the focus.
+      flushSync(() => go('chief'));
       const box = main.current?.querySelector<HTMLTextAreaElement>('[data-part=composer] textarea');
       if (box) box.focus();
       else if (d.dialogue) setRevealComposer(true);
@@ -876,7 +899,7 @@ export function Workspace(props: Props) {
                       onClick={(e) => {
                         if (e.detail > 0) main.current?.setAttribute('data-pointer-focus', '');
                         else main.current?.removeAttribute('data-pointer-focus');
-                        go(id);
+                        go(id, false, false);
                       }}
                     >
                       <Icon aria-hidden className="hidden size-4 stroke-[1.6] @min-[67rem]:block" />
@@ -1018,9 +1041,9 @@ export function Workspace(props: Props) {
         </p>
       )}
 
-      {space === 'chief' && (
+      {(space === 'chief' || settled === 'chief') && (
         <AgentOverview
-          hidden={!!pane}
+          hidden={!!pane || space !== 'chief'}
           roster={roster}
           onInspect={inspectAgent}
           onCheckBlockages={openBlockages}
@@ -1029,6 +1052,7 @@ export function Workspace(props: Props) {
       )}
 
       <section ref={fleetRef} hidden={space !== 'chief'} aria-label="Fleet" className="flex min-h-[calc(100dvh-7.5rem)] flex-col">
+        <Tab active={space === 'chief'} access={access}>
         {space === 'chief' && prioritySlot && readingBookmark && createPortal(
           <Button
             type="button"
@@ -1265,15 +1289,16 @@ export function Workspace(props: Props) {
             )}
           </div>
         )}
+        </Tab>
       </section>
 
       <section hidden={space !== 'personal'} aria-label="Mes PR">
-        <Tab active={space === 'personal'} access={JSON.stringify([props.disabled, d.dialogue, d.personalDetail, d.proofs, d.reviewRequest, complete])}>
+        <Tab active={space === 'personal' && (settled === 'personal' || !complete)} access={access}>
           {(complete || space === 'personal') && (
             <Personal
-              visible={space === 'personal'}
+              visible={settled === 'personal'}
               {...props}
-              active={space === 'personal' && !result}
+              active={settled === 'personal' && !result}
               recent={recent}
               setRecent={setRecent}
               resetFilter={personalReset}
@@ -1287,17 +1312,19 @@ export function Workspace(props: Props) {
       </section>
 
       <section hidden={space !== 'reviews'} aria-label="Reviews">
-        {(complete || space === 'reviews') && (
+        <Tab active={space === 'reviews' && (settled === 'reviews' || !complete)} access={access}>
+          {(complete || space === 'reviews') && (
           <Reviews
             {...props}
-            active={space === 'reviews'}
+            active={settled === 'reviews'}
             loaded={loaded}
             jump={reviewJump}
             talkAbout={discussion}
           />
-        )}
+          )}
+        </Tab>
       </section>
     </div>
     </ThreadLinks.Provider>
   );
-}
+});

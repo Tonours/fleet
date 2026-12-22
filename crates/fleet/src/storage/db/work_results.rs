@@ -1,5 +1,6 @@
 //! Verified outcomes are independent of status messages and live sessions.
 use super::*;
+use std::rc::Rc;
 
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -54,6 +55,37 @@ impl Storage {
         now: i64,
     ) -> Result<Option<WorkResult>, StorageError> {
         Ok(self.work_results(&[root], now, true)?.remove(root))
+    }
+
+    /// `work_results`, read again only after a commit or once the clock reaches a
+    /// result dated later than the last read.
+    pub(crate) fn known_results(
+        &self,
+        ids: &[&str],
+        now: i64,
+        family: bool,
+    ) -> Result<Rc<BTreeMap<String, WorkResult>>, StorageError> {
+        if ids.is_empty() {
+            return Ok(Rc::default());
+        }
+        self.reuse_until(
+            "work results",
+            format!("{family} {ids:?}"),
+            &now,
+            || {
+                self.with("read the next dated result", |c| {
+                    Ok(query_value(
+                        c,
+                        "SELECT min(observed) FROM work_results WHERE observed>?2 AND thread IN (
+                         SELECT value FROM json_each(?1) UNION ALL
+                         SELECT id FROM threads WHERE ?3 AND parent IN (SELECT value FROM json_each(?1)))",
+                        params![json_text(ids)?, now, family],
+                    )?
+                    .flatten())
+                })
+            },
+            || self.work_results(ids, now, family),
+        )
     }
 
     pub(crate) fn work_results(

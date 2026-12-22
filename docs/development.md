@@ -5,7 +5,7 @@ fleet is one Rust workspace, `crates/fleet`, with five installed binaries (`flee
 ## Requirements
 
 - macOS 11 or later, with the Command Line Tools (`xcode-select --install`).
-- A stable Rust toolchain. macOS builds also use `xcrun swiftc`, `sips`, `iconutil` and `codesign`, supplied by macOS and its Command Line Tools.
+- A stable Rust toolchain with `rustfmt` and `clippy`. macOS builds also use `xcrun swiftc`, `sips`, `iconutil` and `codesign`, supplied by macOS and its Command Line Tools.
 - node 24: the fakes in `crates/fleet/tests/fixtures/*.cjs` run on it.
 
 ## Code map
@@ -65,7 +65,9 @@ cd fleet
 sh scripts/check.sh
 ```
 
-The script runs what CI runs, cheapest first: the format, the helper scripts, clippy, the desktop interface and its native shell, then the whole Rust suite. It downloads the npm dependencies and Playwright's Chromium, nothing else to prepare. It stops at the first failure and prints the command to run alone. Off macOS it leaves out the daemon suite and the native window, and says so.
+The script runs the builds and the tests of CI, cheapest first: the format, the helper scripts, clippy, the desktop interface, its native window and its package, then the whole Rust suite. It downloads the npm dependencies and Playwright's Chromium. It stops at the first failure and prints the command to run alone. Only the secret scan stays in CI.
+
+Off macOS it leaves out the daemon suite. On Linux it builds the native window when the packages that the [desktop CI job](../.github/workflows/desktop.yml) lists are installed. It says what it left out.
 
 While you work, run the test file of what you change: `cargo test --test <file>`, or `npx playwright test tests/<name>.spec.ts` in `app/desktop` after `npm run build`.
 

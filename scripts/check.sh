@@ -1,6 +1,8 @@
 #!/bin/sh
 # Run on this checkout what CI runs, cheapest first, and stop at the first failure.
 set -eu
+# An exported CDPATH would send the relative folders below to another project.
+unset CDPATH
 cd "$(dirname "$0")/.."
 
 refuse() {
@@ -26,24 +28,41 @@ if [ "$(uname -s)" = Darwin ]; then
 fi
 
 step . 'cargo fmt --check'
-step app/desktop/src-tauri 'cargo fmt --check'
+step ./app/desktop/src-tauri 'cargo fmt --check'
 step . 'npm ci --ignore-scripts --no-fund --no-audit --prefix scripts/daily-improvement'
 step . 'node --test scripts/*.test.mjs scripts/daily-improvement/*.test.mjs'
 step . 'cargo clippy --locked --all-targets -- -D warnings'
-step app/desktop 'npm ci --no-fund --no-audit'
-step app/desktop 'npm run check'
-step app/desktop 'npx playwright install --only-shell chromium'
-step app/desktop 'npm test'
+step ./app/desktop 'npm ci --no-fund --no-audit'
+step ./app/desktop 'npm run check'
+step ./app/desktop 'npx playwright install --only-shell chromium'
+step ./app/desktop 'npm run test:components'
+step ./app/desktop 'npm run test:flows'
 
+window=true
 if [ "$mac" = false ]; then
 	step . 'cargo test --locked --test architecture --test ci --test docs'
-	echo
-	echo "check: passed, without the daemon suite and the native window: they need macOS, and CI runs them on your pull request"
-	exit 0
+	pkg-config --exists webkit2gtk-4.1 ayatana-appindicator3-0.1 librsvg-2.0 2>/dev/null || window=false
 fi
+if [ "$window" = true ]; then
+	[ "$mac" = false ] || step ./app/desktop 'swift tests/layout.swift'
+	step ./app/desktop/src-tauri 'cargo clippy --locked --all-targets -- -D warnings'
+	step ./app/desktop/src-tauri 'cargo test --locked'
+	step ./app/desktop/src-tauri 'cargo build --locked --bins'
+	step ./app/desktop 'node tests/demo.mjs --check'
+	if [ "$mac" = true ]; then
+		step ./app/desktop 'cargo build --manifest-path ../../Cargo.toml --locked --bin fleet-daemon --bin fleet'
+		step ./app/desktop 'node tests/restart.mjs'
+	fi
+	step ./app/desktop 'npm run package'
+fi
+[ "$mac" = false ] || step . 'cargo test --locked --no-fail-fast'
 
-step app/desktop/src-tauri 'cargo clippy --locked --all-targets -- -D warnings'
-step app/desktop/src-tauri 'cargo test --locked'
-step . 'cargo test --locked --no-fail-fast'
 echo
-echo "check: passed"
+if [ "$mac" = true ]; then
+	echo "check: passed"
+elif [ "$window" = true ]; then
+	echo "check: passed, without the daemon suite: it needs macOS, and CI runs it on your pull request"
+else
+	echo "check: passed, without the daemon suite, which needs macOS, nor the native window: CI runs both on your pull request"
+	echo "check: to build the window here, install the packages that .github/workflows/desktop.yml lists"
+fi

@@ -57,11 +57,17 @@ The owner or live chief pane can explicitly invoke `fleet review`; authenticated
 
 ## Checks
 
+From a new clone, once the [requirements](#requirements) are there:
+
 ```sh
-cargo fmt --check
-cargo clippy --all-targets -- -D warnings
-cargo test
+git clone https://github.com/Tonours/fleet.git
+cd fleet
+sh scripts/check.sh
 ```
+
+The script runs what CI runs, cheapest first: the format, the helper scripts, clippy, the desktop interface and its native shell, then the whole Rust suite. It downloads the npm dependencies and Playwright's Chromium, nothing else to prepare. It stops at the first failure and prints the command to run alone. Off macOS it leaves out the daemon suite and the native window, and says so.
+
+While you work, run the test file of what you change: `cargo test --test <file>`, or `npx playwright test tests/<name>.spec.ts` in `app/desktop` after `npm run build`.
 
 Each CI run, on a push to `main` or a pull request, has five jobs. Four run on GitHub-hosted Ubuntu: `node --test scripts/*.test.mjs scripts/daily-improvement/*.test.mjs`, which covers the helper scripts; `cargo fmt --check`; `cargo check --locked -p fleet --lib` with the architecture and CI policy tests; and a pinned `gitleaks` scan of the checked-out history. The `macos` job runs `cargo clippy --locked --all-targets -- -D warnings` and `cargo test --locked --no-fail-fast` on GitHub-hosted macOS. Deliver a commit whose CI run passed, `macos` job included. A published GitHub release builds the macOS binaries and attaches them only once that CI run has passed for the tagged commit (see [Release](#release)). Superseded PR runs are cancelled. Each main commit has its own concurrency group, so newer commits do not replace its running or queued checks. `cargo run --bin fleet-daemon` runs the daemon in the foreground.
 

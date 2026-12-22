@@ -867,8 +867,8 @@ export const Workspace = memo(function Workspace(props: Props) {
       return;
     }
     // Global shortcuts never fire inside inputs (including radios/checkboxes), textareas, or inline AskDecisionCard.
-    // Its title is no control: the keys that the decision leaves work from there.
-    if (!e.target.matches('[data-part=ask-decision] :is(h2, h3)') && e.target.closest(
+    // Its title is no control: the letters work from there. The digits stay with its options.
+    if ((/^\d$/.test(key) || !e.target.matches('[data-part=ask-decision] :is(h2, h3)')) && e.target.closest(
       'input, textarea, select, [role=combobox]:not([data-part=decision-picker]), [role=listbox], [role=menu], [contenteditable=true], [data-part=ask-decision]',
     )) return;
     const item = e.target.closest<HTMLElement>('[data-item]');

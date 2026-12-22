@@ -438,6 +438,7 @@ test('a digit shows an option below the window before it chooses it', { tag: '@f
   await expect(second).not.toBeInViewport();
   await page.keyboard.press('2');
   await expect(second).toBeInViewport();
+  await expect(second.locator('input')).toBeFocused();
   await expect(c.locator('input:checked')).toHaveCount(0);
   await page.keyboard.press('2');
   await expect(second.locator('input')).toBeChecked();

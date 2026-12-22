@@ -169,7 +169,7 @@ function Question({
       if (choice) {
         e.preventDefault();
         e.stopPropagation();
-        if (broughtBack(choice)) return;
+        if (broughtBack(choice)) return choice.focus({ preventScroll: true });
         if (idx === ordered.length) return openCustom();
         toggleOption(ordered[idx].option.key);
         choice.focus();

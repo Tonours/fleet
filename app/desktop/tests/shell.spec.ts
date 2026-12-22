@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { open, reviewChoices, seedMessages } from './rig';
+import { personal } from './personal';
 
 // Show the scrollbars, which the runner hides: their width is what used to shift the column.
 test.use({
@@ -120,6 +121,43 @@ test('from the title of a decision, Space reads on and p leaves', { tag: '@flow'
   await expect(heading).toBeFocused();
   await page.keyboard.press('p');
   await expect(page.locator('nav [aria-current=page]')).toContainText('Mes PR');
+});
+
+test('a digit past the last option leaves the decision open', { tag: '@flow' }, async ({ page }) => {
+  await open(page, undefined, true, true, { eligible: true });
+  const card = page.locator('[data-part=ask-decision]');
+  const heading = card.getByRole('heading').first();
+  await page.getByRole('main').focus();
+  await page.keyboard.press('1');
+  await expect(heading).toBeFocused();
+  expect(await card.locator('input[data-option-input], button[data-option-other]').count()).toBeLessThan(4);
+  await page.keyboard.press('4');
+  await expect(heading).toBeFocused();
+  await expect(page.locator('nav [aria-current=page]')).toContainText('Fleet');
+  await expect(card.locator('input:checked')).toHaveCount(0);
+});
+
+test('Enter shows a review scrolled out of its list before it opens it', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 700 });
+  await open(page, (board) => {
+    personal(board);
+    board.prs!.requests = Array.from({ length: 24 }, (_, i) => ({ repo: 'atelier/app', number: 100 + i, title: `Avis ${i} de plus` }));
+  }, true, true);
+  await page.keyboard.press('2');
+  const row = page.getByRole('region', { name: 'Reviews' }).locator('[data-item]', { hasText: 'Avis 20 de plus' });
+  await row.focus();
+  await expect(row).toBeInViewport();
+  await row.evaluate((el) => {
+    let list = el.parentElement!;
+    while (list.scrollHeight <= list.clientHeight || getComputedStyle(list).overflowY !== 'auto') list = list.parentElement!;
+    list.scrollTop = 0;
+  });
+  await expect(row).not.toBeInViewport();
+  await page.keyboard.press('Enter');
+  await expect(row).toBeInViewport();
+  await expect(row).not.toHaveAttribute('aria-current');
+  await page.keyboard.press('Enter');
+  await expect(row).toHaveAttribute('aria-current', 'true');
 });
 
 test('1 offers the way back when only the foot of the decision was in view', { tag: '@flow' }, async ({ page }) => {

@@ -272,20 +272,16 @@ impl Slack {
         {
             return self.deliver_review(item).await;
         }
-        let known = stored.is_some();
-        let reported = match stored {
-            Some(result) => result,
-            None => match self.completed_review(&run).await? {
-                Some(result) => result,
-                None => return self.deliver_review(item).await,
-            },
-        };
         // The verdict and its link come from one reading. A stored error is
         // final: its reaction may already show.
-        let (result, link) = if known && reported.is_error() {
-            (reported, None)
-        } else {
-            self.posted_instead(&run, reported).await
+        let (result, link) = match stored {
+            Some(result) if result.is_error() => (result, None),
+            stored => {
+                let Some(reported) = self.completed_review(&run).await?.or(stored.clone()) else {
+                    return self.deliver_review(item).await;
+                };
+                self.posted_instead(&run, reported, stored).await
+            }
         };
         let Some(result) = self.verify_result(&run, result).await? else {
             return Ok(());
@@ -377,11 +373,18 @@ impl Slack {
     }
 
     /// GitHub holds the verdict: the report only words it, and stands alone
-    /// when the account neither approved nor requested changes. Also returns
+    /// when the account neither approved nor requested changes. `stored` is the
+    /// verdict an earlier attempt settled: it holds while GitHub cannot be read,
+    /// and gives way to the report once GitHub no longer holds it. Also returns
     /// the link of the review found there.
-    async fn posted_instead(&self, run: &SlackReview, result: Result) -> (Result, Option<String>) {
+    async fn posted_instead(
+        &self,
+        run: &SlackReview,
+        result: Result,
+        stored: Option<Result>,
+    ) -> (Result, Option<String>) {
         if run.executor != SlackReviewExecutor::Thread || run.own && !result.is_error() {
-            return (result, None);
+            return (stored.unwrap_or(result), None);
         }
         match (self.actions.review_posted)(run.clone()).await {
             Ok(Some(Posted { url, verdict })) if review_link(&url, run) => {
@@ -409,12 +412,24 @@ impl Slack {
                 };
                 (result, Some(url))
             }
+            Ok(_) if result.is_error() => (stored.unwrap_or(result), None),
             Ok(_) => (result, None),
             Err(error) => {
                 (self.log)(&format!(
                     "slack: review {} posted review lookup failed: {error}",
                     run.thread
                 ));
+                // An approval was read earlier and awaits its confirmation,
+                // which ends after `VERIFY_MS`: the report must not replace it.
+                let result = match stored {
+                    Some(stored) => stored,
+                    None if run.verify_started_at.is_some() && !run.own => Result {
+                        verdict: Verdict::Approved,
+                        summary: POSTED_APPROVAL.to_string(),
+                        review_url: None,
+                    },
+                    None => result,
+                };
                 (result, None)
             }
         }
@@ -654,7 +669,9 @@ impl Slack {
     }
 
     /// The reaction a message shows for the reviews it carries: `None` when it
-    /// is not carrying `item` any more, `Some(None)` while one is pending.
+    /// is not carrying `item` any more, `Some(None)` while one is pending. A
+    /// verdict not delivered yet may still change, so it counts as pending: the
+    /// last review delivered sets the reaction.
     fn message_reaction(
         &self,
         item: &str,
@@ -665,15 +682,21 @@ impl Slack {
         if !reviews.iter().any(|review| review.thread == item) {
             return Ok(None);
         }
-        let results: Vec<Option<Result>> = reviews
-            .iter()
-            .map(|review| {
-                review
-                    .result
-                    .as_deref()
-                    .and_then(|text| serde_json::from_str(text).ok())
-            })
-            .collect();
+        let mut results: Vec<Option<Result>> = Vec::with_capacity(reviews.len());
+        for review in &reviews {
+            let result = review
+                .result
+                .as_deref()
+                .and_then(|text| serde_json::from_str::<Result>(text).ok());
+            let settled = review.thread == item
+                || review.reaction != "pending"
+                || result.as_ref().is_some_and(Result::is_error)
+                || self
+                    .storage
+                    .slack_post_of(SlackKind::Review, &review.thread, "")?
+                    .is_some();
+            results.push(result.filter(|_| settled));
+        }
         if results.iter().any(Option::is_none) {
             return Ok(Some(None));
         }

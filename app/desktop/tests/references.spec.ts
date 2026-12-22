@@ -164,6 +164,14 @@ test('Revealing the resume control never moves the reader', { tag: '@flow' }, as
     expect(await main.evaluate(el => el.scrollTop)).toBeCloseTo(held, 0);
     await expect(resume).toBeInViewport({ ratio: 1 });
   }
+  // One pixel shorter, the composer scrolls away with the text: revealing the control must not reach the end.
+  await page.setViewportSize({ width: 1280, height: 479 });
+  await resume.blur();
+  await main.evaluate(el => el.scrollTop = el.scrollHeight - el.clientHeight - 400);
+  await expect(resume).toBeAttached();
+  await resume.evaluate(el => el.scrollIntoView({ block: 'nearest' }));
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  await expect(resume).toBeInViewport({ ratio: 0.9 });
 });
 
 test('The wide Fleet overview tracks actual agents without moving the conversation', { tag: '@flow' }, async ({ page }) => {

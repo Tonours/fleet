@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { open } from './rig';
+import { open, seedMessages } from './rig';
 
 const block = (page: Page) => page.locator('[data-part=return]');
 const lu = (page: Page) => block(page).getByRole('button', { name: 'Lu', exact: true });
@@ -220,6 +220,24 @@ test('G1 · an older daemon keeps one plain line and acknowledges the whole inte
   confirm();
   await expect(read(page)).toHaveCSS('visibility', 'visible');
   expect(chat.reads.get('feed')).toBe(1200);
+});
+
+test('G1 · Lu scrolled out of view is shown again before Enter acknowledges', { tag: '@flow' }, async ({ page }) => {
+  const { marks } = await start(page, (peer) => {
+    peer.state.paged = false;
+    seedMessages(peer, 9);
+  });
+  await page.keyboard.press('j');
+  await expect(lu(page)).toBeFocused();
+  await page.getByRole('main').evaluate((el) => {
+    el.scrollTop = el.scrollTop > 200 ? 0 : el.scrollHeight;
+  });
+  await expect(lu(page)).not.toBeInViewport();
+  await page.keyboard.press('Enter');
+  await expect(lu(page)).toBeInViewport();
+  expect(marks).toHaveLength(0);
+  await page.keyboard.press('Enter');
+  await expect.poll(() => marks.length).toBe(1);
 });
 
 test('G1 · in pause, j and k pass the acknowledgement that cannot be given', { tag: '@flow' }, async ({ page }) => {

@@ -260,6 +260,16 @@ function priorityOutOfView(scroller: HTMLElement, fleet: HTMLElement) {
   return rect.height > 0 && (rect.bottom <= view.top + 12 || rect.top >= view.bottom - 12);
 }
 
+/** Bring a control back when it was wholly out of view. A key must not act on what one cannot see. */
+function broughtBack(target: HTMLElement, scroller: HTMLElement) {
+  const row = target.closest('label') ?? target;
+  const { left, top, width, height } = row.getBoundingClientRect();
+  if ([2, height / 2, height - 2].some((y) => row.contains(document.elementFromPoint(left + width / 2, top + y)))) return false;
+  const before = scroller.scrollTop;
+  row.scrollIntoView({ block: 'nearest' });
+  return scroller.scrollTop !== before;
+}
+
 export const Workspace = memo(function Workspace(props: Props) {
   const { board, main, retry, announce, onDraftStateChange } = props;
   const clock = useContext(PollClock);
@@ -903,6 +913,28 @@ export const Workspace = memo(function Workspace(props: Props) {
     document.addEventListener('keydown', key);
     return () => document.removeEventListener('keydown', key);
   }, []);
+
+  useLayoutEffect(() => {
+    const scroller = main.current;
+    if (!scroller) return;
+    let held = false;
+    // Before the control itself: the focus stays on it when the pointer scrolls it away.
+    const show = (e: KeyboardEvent) => {
+      held &&= e.repeat;
+      if (!(e.target instanceof HTMLElement) || !/^(Enter| |[1-9])$/.test(e.key)) return;
+      if (!held) {
+        if (e.isComposing || e.altKey || e.ctrlKey || e.metaKey || e.target.matches('textarea, input[type=text]')) return;
+        if (!e.target.closest('[data-part=ask-decision]') && !(e.target.matches('[data-item]') && !/\d/.test(e.key))) return;
+        held = broughtBack(e.target, scroller);
+        if (!held) return;
+        scroller.removeAttribute('data-pointer-focus');
+      }
+      e.preventDefault();
+      e.stopPropagation();
+    };
+    scroller.addEventListener('keydown', show, true);
+    return () => scroller.removeEventListener('keydown', show, true);
+  }, [main]);
 
   // Reserve the header space across all tabs so polling cannot move their targets.
   const activityCue = space === 'chief' && count > 0 && (

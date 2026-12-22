@@ -68,6 +68,41 @@ test('1 on Fleet moves to the decision that waits, then answers it', { tag: '@fl
   await expect(options.nth(1)).toBeChecked();
 });
 
+test('a choice scrolled out of view is shown again before a key acts on it', { tag: '@flow' }, async ({ page }) => {
+  const rig = await open(page, undefined, true, true, { eligible: true, prepare: (chat) => seedMessages(chat, 9) });
+  const card = page.locator('[data-part=ask-decision]');
+  const main = page.getByRole('main');
+  const away = () => main.evaluate((el) => {
+    el.scrollTop = el.scrollHeight;
+  });
+  const calls = rig.chat.decisions.calls;
+  const step = card.getByText(/^Question \d sur/);
+  await main.focus();
+  await page.keyboard.press('1');
+  await expect(card.getByRole('heading').first()).toBeFocused();
+  await away();
+  await expect(card.getByRole('heading').first()).not.toBeInViewport();
+  await page.keyboard.press('2');
+  await expect(card.getByRole('heading').first()).toBeInViewport();
+  await expect(card.locator('input:checked')).toHaveCount(0);
+  await page.keyboard.press('2');
+  const chosen = card.locator('input:checked');
+  await expect(chosen).toBeFocused();
+  const before = await step.textContent();
+  await away();
+  await expect(chosen).not.toBeInViewport();
+  const sent = calls.length;
+  await page.keyboard.down('Enter');
+  // A held key repeats: it only shows the choice.
+  await page.keyboard.down('Enter');
+  await page.keyboard.up('Enter');
+  await expect(chosen).toBeInViewport();
+  await expect(step).toHaveText(before!);
+  expect(calls).toHaveLength(sent);
+  await page.keyboard.press('Enter');
+  await expect(step).not.toHaveText(before!);
+});
+
 test('a hint names a key only where that key works', { tag: '@flow' }, async ({ page }) => {
   await open(page, undefined, true, true);
   const card = page.locator('[data-part=ask-decision]');

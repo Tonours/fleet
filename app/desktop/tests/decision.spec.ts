@@ -406,6 +406,25 @@ test(
   },
 );
 
+test('the card names Enter to send only while an answer can be sent', { tag: '@flow' }, async ({ page }) => {
+  let paused = false;
+  const rig = await open(page, (b) => (b.paused = paused), true, true, {
+    prepare: (chat) => rewrite(chat, (d) => (d.questions = d.questions.slice(0, 1))),
+  });
+  const c = page.locator('[data-part=ask-decision]');
+  const send = c.getByText('envoyer', { exact: true });
+  await c.getByRole('radio').first().check();
+  await expect(send).toBeVisible();
+  paused = true;
+  await rig.refresh();
+  await expect(c.getByRole('button', { name: 'Envoyer la réponse' })).toHaveAttribute('aria-disabled', 'true');
+  await c.getByRole('radio').first().focus();
+  await expect(c.getByText('choisir', { exact: true })).toBeVisible();
+  await expect(send).toBeHidden();
+  await page.keyboard.press('Enter');
+  expect(rig.chat.decisions.calls).toEqual([]);
+});
+
 test(
   'G7 · keyboard journey covers comparison, free text, multiple bounds, single fix, interruption, stale revision, receipt and next decision without unintended submit',
   { tag: '@flow' },

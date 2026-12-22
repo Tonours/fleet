@@ -1059,7 +1059,7 @@ export function Decision({
               )}
               <div className="flex flex-wrap items-center gap-2">
                 {next && (
-                  <Button variant="default" onClick={() => open(next.id!)}>
+                  <Button data-action="next-decision" variant="default" onClick={() => open(next.id!)}>
                     Décision suivante
                   </Button>
                 )}
@@ -1225,7 +1225,7 @@ export function Decision({
                   <span className="ml-auto hidden items-center gap-1.5 text-xs text-muted-foreground sm:group-has-[:is(h2,[data-option-input],[data-option-other]):focus]/decision:inline-flex">
                     <Kbd aria-hidden>{maxKey === 1 ? '1' : `1–${maxKey}`}</Kbd>
                     <span>choisir</span>
-                    {ready(current, draft.answers[draft.step]) && (
+                    {ready(current, draft.answers[draft.step]) && !(count === 1 && sendDisabled) && (
                       <span className="hidden items-center gap-1.5 group-has-[[data-option-input]:focus]/decision:inline-flex">
                         <Kbd aria-hidden>Entrée</Kbd>
                         <span>{count === 1 ? 'envoyer' : draft.step + 1 === count ? 'relire' : 'continuer'}</span>

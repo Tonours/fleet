@@ -250,6 +250,26 @@ test('G1 · in pause, j and k pass the acknowledgement that cannot be given', { 
   expect(reached.size).toBe(rows.total - 1);
 });
 
+test('G1 · once read, the hidden acknowledgement is no longer a stop for j and k', { tag: '@flow' }, async ({ page }) => {
+  await start(
+    page,
+    (peer) => {
+      peer.state.paged = false;
+      const original = peer.handle;
+      peer.handle = ((q: Parameters<typeof original>[0]) => {
+        const reply = original(q);
+        return q.read ? Object.assign({}, reply, { archive: [] }) : reply;
+      }) as typeof original;
+    },
+    (b) => (b.needsYou.trust = { items: [{ project: 'api' }, { project: 'web' }], more: 0 }),
+  ).then((rig) => rig.confirm());
+  await lu(page).click();
+  await expect(read(page)).toHaveCSS('visibility', 'visible');
+  await page.getByRole('main').focus();
+  await page.keyboard.press('k');
+  await expect(page.locator('main [data-item]:focus')).toHaveCount(1);
+});
+
 test('G1 · archived repair wording from an older daemon reads as unverified', { tag: '@flow' }, async ({ page }) => {
   await start(page, (peer) => {
     peer.state.paged = false;

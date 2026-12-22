@@ -305,7 +305,7 @@ export function useReturn(scope: Scope & { retry: () => void }, space: Space) {
               <Button
                 ref={readButton}
                 data-action="read"
-                data-item={detailed ? undefined : ''}
+                data-item={detailed || read ? undefined : ''}
                 variant="ghost"
                 className={cn('h-7 px-2.5 text-xs', read && 'invisible')}
                 disabled={!enabled || scope.board.paused || blocked}

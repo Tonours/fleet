@@ -115,6 +115,50 @@ test('1 on Fleet passes a receipt to reach the verification that waits', { tag: 
   await expect(page.locator('[data-part=verification-lead] h2')).toBeFocused();
 });
 
+test('1 on Fleet passes a receipt to reach the decision that waits', { tag: '@flow' }, async ({ page }) => {
+  const rig = await open(page, undefined, true, true);
+  const card = await reviewChoices(page);
+  await card.getByRole('button', { name: 'Envoyer les 3 réponses' }).click();
+  await expect(card.getByText('Réponses enregistrées')).toBeVisible();
+  await rig.refresh();
+  await page.getByRole('main').focus();
+  await page.keyboard.press('1');
+  await expect(card.getByRole('button', { name: 'Décision suivante' })).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(card.getByText('Réponses enregistrées')).toHaveCount(0);
+  await expect(card.getByRole('heading').first()).toBeFocused();
+});
+
+test('1 on Fleet shows what it focuses in a short window with large text', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 900, height: 420 });
+  let answered = false;
+  const rig = await open(
+    page,
+    b => {
+      b.needsYou.unknown = { items: [{ agent: 'slack', summary: 'Envoi Slack incertain' }], more: 0 };
+      if (answered) b.needsYou.questions = { items: [], more: 0 };
+    },
+    true,
+    true,
+  );
+  await zoom(page, 24);
+  const card = await reviewChoices(page);
+  answered = true;
+  await card.getByRole('button', { name: 'Envoyer les 3 réponses' }).click();
+  await expect(card.getByText('Réponses enregistrées')).toBeVisible();
+  await rig.refresh();
+  await page.getByRole('main').focus();
+  await page.keyboard.press('1');
+  const lead = page.locator('[data-part=verification-lead] h2');
+  await expect(lead).toBeFocused();
+  await expect(lead).toBeInViewport({ ratio: 1 });
+  // Seen, not only inside the window: nothing is drawn over it.
+  expect(await lead.evaluate(el => {
+    const { left, top, width, height } = el.getBoundingClientRect();
+    return el.contains(document.elementFromPoint(left + width / 2, top + height / 2));
+  })).toBe(true);
+});
+
 test('1 pressed right after a scroll keeps the place to come back to', { tag: '@flow' }, async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   const rig = await open(page, undefined, true, true);

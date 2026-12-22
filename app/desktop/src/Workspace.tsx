@@ -728,6 +728,8 @@ export const Workspace = memo(function Workspace(props: Props) {
     else scroller.removeAttribute('data-pointer-focus');
     scroller.scrollTop = 0;
     const heading =
+      // An answered card keeps its place with the way to the next decision.
+      fleet.querySelector<HTMLElement>('[data-part=priority] [data-action=next-decision]') ??
       fleet.querySelector<HTMLElement>(
         '[data-part=priority] [data-part=ask-decision]:not([data-settled]) :is(h1, h2), [data-part=priority] [data-part=readonly-decision] :is(h1, h2), [data-part=verifications] [data-part=verification-lead] h2',
       ) ??
@@ -735,6 +737,8 @@ export const Workspace = memo(function Workspace(props: Props) {
     if (heading) {
       if (heading.tabIndex < 0) heading.tabIndex = -1;
       heading.focus({ preventScroll: true });
+      // From the top, what waits may still be below a short window.
+      heading.scrollIntoView({ block: 'nearest' });
     } else {
       scroller.focus({ preventScroll: true });
     }

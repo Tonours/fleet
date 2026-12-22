@@ -13,6 +13,7 @@ import { Kbd } from '#components/ui/kbd';
 import { Textarea } from '#components/ui/textarea';
 import { cn } from '#lib/utils';
 import { exchange, operationId } from './dialogue';
+import { broughtBack } from './inView';
 import { takeFirstDecision } from './firstDecision';
 import {
   compare,
@@ -164,18 +165,14 @@ function Question({
 
     if (desk && /^[1-9]$/.test(e.key) && ordered.length > 0) {
       const idx = Number(e.key) - 1;
-      if (idx < ordered.length) {
+      const choice = groupRef.current?.querySelectorAll<HTMLElement>('input[data-option-input], button[data-option-other]')[idx];
+      if (choice) {
         e.preventDefault();
         e.stopPropagation();
+        broughtBack(choice);
+        if (idx === ordered.length) return openCustom();
         toggleOption(ordered[idx].option.key);
-        const inputs = groupRef.current?.querySelectorAll<HTMLInputElement>('input[data-option-input]');
-        inputs?.[idx]?.focus();
-        return;
-      }
-      if (!multiple && idx === ordered.length) {
-        e.preventDefault();
-        e.stopPropagation();
-        openCustom();
+        choice.focus();
         return;
       }
     }
@@ -983,6 +980,7 @@ export function Decision({
       <div
         ref={cardRef}
         data-part="ask-decision"
+        data-settled={receipt && !next ? '' : undefined}
         aria-busy={busy}
         className="decision-surface group/decision"
         onKeyDown={(e) => {
@@ -1058,7 +1056,7 @@ export function Decision({
               )}
               <div className="flex flex-wrap items-center gap-2">
                 {next && (
-                  <Button variant="default" onClick={() => open(next.id!)}>
+                  <Button data-action="next-decision" variant="default" onClick={() => open(next.id!)}>
                     Décision suivante
                   </Button>
                 )}
@@ -1215,11 +1213,21 @@ export function Decision({
                   </Button>
                 )}
                 {current.options.length > 0 && (
-                  <span className="ml-auto hidden items-center gap-1.5 text-xs text-muted-foreground sm:inline-flex group-has-[textarea:focus]/decision:hidden">
+                  <span className="ml-auto hidden items-center gap-1.5 text-xs text-muted-foreground sm:inline-flex sm:group-focus-within/decision:hidden [body:has(:is(input,textarea):focus)_&]:hidden">
+                    <Kbd aria-hidden>1</Kbd>
+                    <span>répondre au clavier</span>
+                  </span>
+                )}
+                {current.options.length > 0 && (
+                  <span className="ml-auto hidden items-center gap-1.5 text-xs text-muted-foreground sm:group-has-[:is(h2,[data-option-input],[data-option-other]):focus]/decision:inline-flex">
                     <Kbd aria-hidden>{maxKey === 1 ? '1' : `1–${maxKey}`}</Kbd>
                     <span>choisir</span>
-                    <Kbd aria-hidden>Entrée</Kbd>
-                    <span>{count === 1 ? 'envoyer' : draft.step + 1 === count ? 'relire' : 'continuer'}</span>
+                    {ready(current, draft.answers[draft.step]) && !(count === 1 && sendDisabled) && (
+                      <span className="hidden items-center gap-1.5 group-has-[[data-option-input]:focus]/decision:inline-flex">
+                        <Kbd aria-hidden>Entrée</Kbd>
+                        <span>{count === 1 ? 'envoyer' : draft.step + 1 === count ? 'relire' : 'continuer'}</span>
+                      </span>
+                    )}
                   </span>
                 )}
               </div>

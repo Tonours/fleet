@@ -5,9 +5,10 @@ const groups: [string, [string[], string][]][] = [
   [
     'Espaces',
     [
-      [['1'], 'Fleet (Chief of Staff)'],
+      [['1'], 'Fleet, puis ce qui t’attend'],
       [['P'], 'Mes PR'],
       [['2'], 'Reviews'],
+      [['J', 'K'], 'Élément suivant, précédent'],
     ],
   ],
   [
@@ -24,6 +25,7 @@ const groups: [string, [string[], string][]][] = [
     [
       [['Entrée'], 'Envoyer le message'],
       [['Maj Entrée'], 'Sauter une ligne'],
+      [['/'], 'Écrire à Fleet'],
       [['Ctrl/⌘ K'], 'Rechercher une décision, une PR ou un agent'],
       [['H'], 'Dans Mes PR, dernière heure seulement'],
       [['?'], 'Afficher cette aide'],

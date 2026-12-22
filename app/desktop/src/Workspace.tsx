@@ -40,6 +40,7 @@ import { isDesktopMessageAvailable } from './dialogueState';
 import { Decision } from './Decision';
 import { Help } from './Help';
 import { type Detail, type Draft, display, hasDecisionDraft, peek, pendingId } from './decisions';
+import { broughtBack, inView } from './inView';
 import { behindModal, focusTitle, ReturnFocus } from './modal';
 import { Palette, type Goal, type Loaded } from './Palette';
 import { Access } from './AccessDialog';
@@ -250,6 +251,15 @@ const spaceIcons = {
   personal: GitPullRequest,
   reviews: ListChecks,
 };
+
+/** What waits on the owner is above or below the part of Fleet that shows. */
+function priorityOutOfView(scroller: HTMLElement, fleet: HTMLElement) {
+  const primary = fleet.querySelector('[data-part=priority]') ?? fleet.querySelector('[data-part=verifications]');
+  if (!primary) return false;
+  const view = scroller.getBoundingClientRect();
+  const rect = primary.getBoundingClientRect();
+  return rect.height > 0 && (rect.bottom <= view.top + 12 || rect.top >= view.bottom - 12);
+}
 
 export const Workspace = memo(function Workspace(props: Props) {
   const { board, main, retry, announce, onDraftStateChange } = props;
@@ -670,20 +680,11 @@ export const Workspace = memo(function Workspace(props: Props) {
       return;
     }
     const measure = () => {
-      const primary =
-        fleet.querySelector<HTMLElement>('[data-part=priority]') ??
-        fleet.querySelector<HTMLElement>('[data-part=verifications]');
-      if (!primary || !queueCue) {
-        setPriorityOffscreen(false);
-        return;
-      }
-      const mainRect = scroller.getBoundingClientRect();
-      const rect = primary.getBoundingClientRect();
-      const off = rect.height > 0 && (rect.bottom <= mainRect.top + 12 || rect.top >= mainRect.bottom - 12);
+      const off = !!queueCue && priorityOutOfView(scroller, fleet);
       setPriorityOffscreen(off);
       if (off && scroller.scrollTop > 24) {
         const transcript = fleet.querySelector<HTMLElement>('[data-part=transcript]');
-        if (transcript && transcript.getBoundingClientRect().top <= mainRect.top + 24) {
+        if (transcript && transcript.getBoundingClientRect().top <= scroller.getBoundingClientRect().top + 24) {
           setReadingBookmark(null);
         }
       }
@@ -716,22 +717,29 @@ export const Workspace = memo(function Workspace(props: Props) {
     // A detail may have arrived in this frame, before its resize notification.
     const transcript = fleet.querySelector<HTMLElement>('[data-part=transcript]');
     if (transcript) anchorTranscript(transcript, scroller);
-    const bookmark = captureReadingBookmark(scroller, lastReadingFocus.current);
-    flushSync(() => {
-      setReadingBookmark(bookmark);
-      setPriorityOffscreen(false);
-    });
+    const heading =
+      // An answered card keeps its place with the way to the next decision.
+      fleet.querySelector<HTMLElement>('[data-part=priority] [data-action=next-decision]') ??
+      fleet.querySelector<HTMLElement>(
+        '[data-part=priority] [data-part=ask-decision]:not([data-settled]) :is(h1, h2), [data-part=priority] [data-part=readonly-decision] :is(h1, h2), [data-part=verifications] [data-part=verification-lead] h2',
+      ) ??
+      fleet.querySelector<HTMLElement>('[data-part=priority], [data-part=verifications]');
+    // In view already, nothing is left behind to come back to. Measured now: a scroll may not have been handled yet.
+    if (priorityOutOfView(scroller, fleet) || (scroller.scrollTop > 0 && heading && !inView(heading))) {
+      const bookmark = captureReadingBookmark(scroller, lastReadingFocus.current);
+      flushSync(() => {
+        setReadingBookmark(bookmark);
+        setPriorityOffscreen(false);
+      });
+    }
     if (pointer) scroller.setAttribute('data-pointer-focus', '');
     else scroller.removeAttribute('data-pointer-focus');
     scroller.scrollTop = 0;
-    const heading =
-      fleet.querySelector<HTMLElement>(
-        '[data-part=priority] [data-part=ask-decision] :is(h1, h2), [data-part=priority] [data-part=readonly-decision] :is(h1, h2), [data-part=verifications] [data-part=verification-lead] h2',
-      ) ??
-      fleet.querySelector<HTMLElement>('[data-part=priority], [data-part=verifications]');
     if (heading) {
       if (heading.tabIndex < 0) heading.tabIndex = -1;
       heading.focus({ preventScroll: true });
+      // From the top, what waits may still be below a short window.
+      heading.scrollIntoView({ block: 'nearest' });
     } else {
       scroller.focus({ preventScroll: true });
     }
@@ -859,13 +867,17 @@ export const Workspace = memo(function Workspace(props: Props) {
       return;
     }
     // Global shortcuts never fire inside inputs (including radios/checkboxes), textareas, or inline AskDecisionCard.
-    if (e.target.closest(
+    // Its title is no control: the letters work from there. The digits stay with its options.
+    if ((/^\d$/.test(key) || !e.target.matches('[data-part=ask-decision] :is(h2, h3)')) && e.target.closest(
       'input, textarea, select, [role=combobox]:not([data-part=decision-picker]), [role=listbox], [role=menu], [contenteditable=true], [data-part=ask-decision]',
     )) return;
     const item = e.target.closest<HTMLElement>('[data-item]');
     if (key === '?') setDialog('help');
-    else if (Object.hasOwn(shortcuts, key)) flushSync(() => go(shortcuts[key], false, false));
-    else if (key === 'h' && space === 'personal') setRecent(!recent);
+    else if (Object.hasOwn(shortcuts, key)) {
+      const jump = shortcuts[key] === 'chief' && space === 'chief' && queueCue && !e.repeat;
+      flushSync(() => go(shortcuts[key], false, false));
+      if (jump) jumpToPriority(false);
+    } else if (key === 'h' && space === 'personal') setRecent(!recent);
     else if (key === 'escape') {
       const open = e.target.closest('details[open]');
       if (open instanceof HTMLDetailsElement) {
@@ -875,7 +887,7 @@ export const Workspace = memo(function Workspace(props: Props) {
       else go('chief');
     } else if (key === 'j' || key === 'k') {
       const items = [...(main.current?.querySelectorAll<HTMLElement>('[data-item]') ?? [])].filter(
-        (el) => el.getClientRects().length && !el.matches('details:not([open]) details > summary'),
+        (el) => el.getClientRects().length && !el.matches(':disabled, details:not([open]) details > summary'),
       );
       const index = item ? items.indexOf(item) : -1;
       const next = index === -1 ? (key === 'j' ? 0 : items.length - 1) : index + (key === 'j' ? 1 : -1);
@@ -893,6 +905,27 @@ export const Workspace = memo(function Workspace(props: Props) {
     document.addEventListener('keydown', key);
     return () => document.removeEventListener('keydown', key);
   }, []);
+
+  useLayoutEffect(() => {
+    const scroller = main.current;
+    if (!scroller) return;
+    let held = false;
+    // Before the control itself: the focus stays on it when the pointer scrolls it away.
+    const show = (e: KeyboardEvent) => {
+      held &&= e.repeat;
+      if (!(e.target instanceof HTMLElement) || !/^(Enter| )$/.test(e.key)) return;
+      if (!held) {
+        if (e.altKey || e.ctrlKey || e.metaKey || !e.target.matches('button, summary, a, input:not([type=text], [type=search])')) return;
+        held = broughtBack(e.target);
+        if (!held) return;
+        scroller.removeAttribute('data-pointer-focus');
+      }
+      e.preventDefault();
+      e.stopPropagation();
+    };
+    scroller.addEventListener('keydown', show, true);
+    return () => scroller.removeEventListener('keydown', show, true);
+  }, [main]);
 
   // Reserve the header space across all tabs so polling cannot move their targets.
   const activityCue = space === 'chief' && count > 0 && (

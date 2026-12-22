@@ -406,6 +406,53 @@ test(
   },
 );
 
+test('the card names Enter to send only while an answer can be sent', { tag: '@flow' }, async ({ page }) => {
+  let paused = false;
+  const rig = await open(page, (b) => (b.paused = paused), true, true, {
+    prepare: (chat) => rewrite(chat, (d) => (d.questions = d.questions.slice(0, 1))),
+  });
+  const c = page.locator('[data-part=ask-decision]');
+  const send = c.getByText('envoyer', { exact: true });
+  await c.getByRole('radio').first().check();
+  await expect(send).toBeVisible();
+  paused = true;
+  await rig.refresh();
+  await expect(c.getByRole('button', { name: 'Envoyer la réponse' })).toHaveAttribute('aria-disabled', 'true');
+  await c.getByRole('radio').first().focus();
+  await expect(c.getByText('choisir', { exact: true })).toBeVisible();
+  await expect(send).toBeHidden();
+  await page.keyboard.press('Enter');
+  expect(rig.chat.decisions.calls).toEqual([]);
+});
+
+test('a digit shows the option it chooses below the window, and Enter sends that one', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 900, height: 650 });
+  const rig = await open(page, undefined, true, true, {
+    prepare: (chat) =>
+      rewrite(chat, (d) => {
+        d.questions = [
+          { ...d.questions[0], options: Array.from({ length: 9 }, (_, i) => ({ key: `o${i + 1}`, label: `Option ${i + 1}\nUne\nDeux\nTrois` })) },
+        ];
+      }),
+  });
+  const c = page.locator('[data-part=ask-decision]');
+  const last = c.locator('[data-part=option]').nth(8);
+  await page.getByRole('main').focus();
+  await page.keyboard.press('1');
+  await expect(c.getByRole('heading').first()).toBeFocused();
+  await page.keyboard.press('1');
+  await expect(c.locator('[data-part=option]').first().locator('input')).toBeChecked();
+  await expect(last).not.toBeInViewport();
+  await page.keyboard.press('9');
+  await expect(last).toBeInViewport();
+  await expect(last.locator('input')).toBeFocused();
+  await expect(last.locator('input')).toBeChecked();
+  await expect(c.locator('input:checked')).toHaveCount(1);
+  await page.keyboard.press('Enter');
+  await expect.poll(() => JSON.stringify(rig.chat.decisions.calls)).toContain('o9');
+  expect(JSON.stringify(rig.chat.decisions.calls)).not.toContain('"o1"');
+});
+
 test(
   'G7 · keyboard journey covers comparison, free text, multiple bounds, single fix, interruption, stale revision, receipt and next decision without unintended submit',
   { tag: '@flow' },

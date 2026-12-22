@@ -23,7 +23,6 @@ import {
   type Target,
 } from './board';
 import { useSnapshot } from './useSnapshot';
-import { cn } from '#lib/utils';
 
 function guidance(error: Failure, target: Target) {
   switch (error) {
@@ -277,8 +276,7 @@ export default function App() {
   }, [retry]);
   useEffect(() => {
     if (loading) return;
-    if (error) setRefreshed('');
-    else if (asked.current) setRefreshed('Relevé actualisé');
+    setRefreshed(!asked.current ? '' : error ? 'Nouvel essai automatique' : 'Relevé actualisé');
     asked.current = false;
   }, [loading, error]);
   // Rebuilding the feed for a cursor reset must not throw away quota drafts.
@@ -356,8 +354,9 @@ export default function App() {
                     : 'Lecture seule'
                   : 'Connexion…'}
           </StatusLabel>
-          <span aria-live="polite" className={cn(!(board && error) && 'sr-only')}>
-            {board && error ? 'Nouvel essai automatique' : refreshed}
+          {board && error && <span>Nouvel essai automatique</span>}
+          <span aria-live="polite" className="sr-only">
+            {(board || !error) && refreshed}
           </span>
           {board && (error || board.paused) && hasLocalDraft && (
             <span data-part="draft-preserved" className="font-medium text-foreground">

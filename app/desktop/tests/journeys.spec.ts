@@ -146,6 +146,9 @@ test('2.4.3 · a refused answer leaves the focus where the reader went', { tag: 
   await expect(input).toBeFocused();
 });
 
+const retrying = (page: Page) =>
+  page.locator('[data-part=status] span:not([aria-live])').getByText('Nouvel essai automatique', { exact: true });
+
 test('4.1.3 · a refresh is said when asked for, never on a poll', { tag: '@flow' }, async ({ page }) => {
   await page.clock.install({ time: new Date('2026-07-13T10:00:00Z') });
   const rig = await open(page, undefined, true, true);
@@ -158,11 +161,38 @@ test('4.1.3 · a refresh is said when asked for, never on a poll', { tag: '@flow
   rig.state.offline = true;
   await page.getByRole('button', { name: 'Actualiser', exact: true }).click();
   await expect(said).toHaveText('Nouvel essai automatique');
-  await expect(said).toBeInViewport();
+  await expect(retrying(page)).toBeInViewport();
   rig.state.offline = false;
   await page.clock.fastForward(60_000);
   await expect(page.locator('[data-part=status]').getByRole('status')).toHaveText('Connecté');
   await expect(said).toHaveText('');
+  await expect(retrying(page)).toHaveCount(0);
+});
+
+test('4.1.3 · a poll that fails shows its retry without saying it', { tag: '@flow' }, async ({ page }) => {
+  await page.clock.install({ time: new Date('2026-07-13T10:00:00Z') });
+  const rig = await open(page, undefined, true, true);
+  const said = page.locator('[data-part=status] [aria-live=polite]');
+  rig.state.offline = true;
+  await page.clock.fastForward(5100);
+  await expect(retrying(page)).toBeInViewport();
+  await expect(said).toHaveText('');
+  await page.clock.fastForward(60_000);
+  await expect(retrying(page)).toBeInViewport();
+  await expect(said).toHaveText('');
+  await page.getByRole('button', { name: 'Actualiser', exact: true }).click();
+  await expect(said).toHaveText('Nouvel essai automatique');
+});
+
+test('4.1.3 · a refresh that Fleet refuses promises no retry', { tag: '@flow' }, async ({ page }) => {
+  const rig = await open(page, undefined, true, true);
+  const held = rig.holdRequest('snapshot');
+  await page.getByRole('button', { name: 'Actualiser', exact: true }).click();
+  await expect.poll(() => held.waiting()).toBeTruthy();
+  held.release('refused');
+  await expect(page.getByRole('textbox', { name: 'Message à Fleet' })).toHaveCount(0);
+  await expect(page.locator('[data-part=status] [aria-live=polite]')).toHaveText('');
+  await expect(page.getByText('Nouvel essai automatique', { exact: true })).toHaveCount(0);
 });
 
 test('4.1.3 · what starts to wait on the owner is said without a focus move', { tag: '@flow' }, async ({ page }) => {

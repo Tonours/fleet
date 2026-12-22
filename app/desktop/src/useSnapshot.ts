@@ -3,6 +3,7 @@ import { anchorTranscript, rememberTranscriptTop } from './transcriptAnchor';
 import type { Cursor } from './desktop';
 import { useMemo, useCallback, useLayoutEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
+import { drawWithFirstDecision } from './firstDecision';
 import { invoke } from '@tauri-apps/api/core';
 import { failureOf, type Failure, type Snapshot, type Target } from './board';
 
@@ -12,6 +13,20 @@ interface Reading {
 }
 
 const empty: Reading = { board: null, error: null };
+
+declare global {
+  interface Window {
+    /** The read of this computer that `first-read.js` started before this code was loaded. */
+    firstRead?: Promise<Snapshot>;
+  }
+}
+
+/** Taken even when it is of no use: an old reading must not come back later. */
+function takeFirstRead() {
+  const started = window.firstRead;
+  delete window.firstRead;
+  return started;
+}
 
 export function useSnapshot() {
   const [target, setTarget] = useState<Target>('local');
@@ -31,7 +46,6 @@ export function useSnapshot() {
   useLayoutEffect(() => {
     const main = feed.current!;
     context.current = {};
-    main.scrollTop = 0;
     setReading(empty);
     setPrivateDenied(false);
     setLoading(true);
@@ -43,6 +57,9 @@ export function useSnapshot() {
     let timer: ReturnType<typeof setTimeout>;
     let delay = 5000;
     let lastFailure: 'busy' | 'connection' | null = null;
+    const started = takeFirstRead();
+    let drawn = false;
+    let first = target === 'local' && !document.hidden ? started : undefined;
 
     async function read(manual = false) {
       if (pending) {
@@ -67,7 +84,9 @@ export function useSnapshot() {
       let next: Snapshot | null = null;
       let error: Failure | null = null;
       try {
-        next = await invoke<Snapshot>('snapshot', { target, ...context.current });
+        const reading = first ?? invoke<Snapshot>('snapshot', { target, ...context.current });
+        first = undefined;
+        next = await reading;
       } catch (reason) {
         error = failureOf(reason);
       }
@@ -121,7 +140,12 @@ export function useSnapshot() {
         setReading((previous) => ({ board: terminal ? null : (next ?? previous.board), error }));
         setLoading(false);
       };
-      if (anchor || next) flushSync(commit);
+      if (next?.desktop && !drawn) {
+        drawn = true;
+        const { denyPrivate, stop } = actions;
+        const scope = { target, board: { ...next, desktop: next.desktop }, disabled: false, denyPrivate, stop };
+        drawWithFirstDecision(scope, () => flushSync(commit));
+      } else if (anchor || next) flushSync(commit);
       else commit();
       if (anchor?.isConnected && offset !== undefined) {
         main.scrollTop += anchor.getBoundingClientRect().top - offset;
@@ -167,6 +191,7 @@ export function useSnapshot() {
     return () => {
       document.removeEventListener('visibilitychange', visibility);
       active = false;
+      main.scrollTop = 0;
       actions.stop = actions.refresh = () => {};
       clearTimeout(timer);
     };

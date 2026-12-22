@@ -25,7 +25,20 @@ function copiedLicenses(): Plugin {
   };
 }
 
+/** The window loads and parses these files side by side, which one large file does not allow. */
+const groups = [
+  { name: 'react', test: /node_modules\/(react|react-dom|scheduler)\// },
+  { name: 'components', test: /node_modules\/(@base-ui|@floating-ui|cmdk|@radix-ui|lucide-react|tailwind-merge)\// },
+  { name: 'libraries', test: /node_modules\// },
+];
+
 export default defineConfig({
   plugins: [tailwindcss(), copiedLicenses()],
-  build: { target: 'es2022', license: { fileName: licenses } },
+  build: {
+    target: 'es2022',
+    // Its `fetch` calls are refused by the CSP on Safari 16.4. The imports load the same files.
+    modulePreload: { polyfill: false },
+    license: { fileName: licenses },
+    rolldownOptions: { output: { codeSplitting: { groups } } },
+  },
 });

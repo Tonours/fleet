@@ -2,7 +2,7 @@ use super::blocks::{escaped, plain};
 use super::followup;
 use super::writer::Reaction;
 use super::{Request, Slack};
-use crate::daemon::prs::{Approval, ReviewActivity};
+use crate::daemon::prs::{Approval, PostedReview, ReviewActivity};
 use crate::daemon::threads::{read_report, report_path};
 use crate::storage::db::{
     SlackInboxKind, SlackKind, SlackReview, SlackReviewExecutor, StorageError, ThreadState,
@@ -20,6 +20,7 @@ const VERIFY_MS: i64 = 10 * 60_000;
 pub(crate) const DIAGNOSTIC: &str = "diagnostic";
 const PUBLIC_ERROR: &str = "Une erreur est survenue pendant la review";
 const POSTED: &str = "Des retours sont postés sur la PR";
+const PASSED: &str = "Rien à signaler sur ce commit";
 const FOLLOWUP_DONE: &str = "\nToutes les corrections sont vérifiées, le suivi s'arrête.";
 const FOLLOWUP_CLEAN: &str = "\nLe suivi s'arrête, sauf si la PR a bougé depuis.";
 
@@ -60,7 +61,7 @@ pub type ReviewApprovalFn =
 pub type ReviewPostedFn = Rc<
     dyn Fn(
         SlackReview,
-    ) -> Pin<Box<dyn Future<Output = std::result::Result<Option<String>, String>>>>,
+    ) -> Pin<Box<dyn Future<Output = std::result::Result<Option<PostedReview>, String>>>>,
 >;
 
 pub type ReviewActivityFn = Rc<
@@ -279,14 +280,15 @@ impl Slack {
             } else if result.verdict == Verdict::Approved {
                 SourceProof::Checked(result.review_url.clone())
             } else if result.verdict == Verdict::Clean {
-                // A clean review posts nothing on GitHub: the PR itself is the link.
+                // A clean review has no finding to link: the PR itself is the link.
                 SourceProof::Checked(Some(pr_url(&run)))
             } else if self.source_returns.borrow().contains_key(item) {
                 SourceProof::Checked(
                     (self.actions.review_posted)(run.clone())
                         .await
                         .ok()
-                        .flatten(),
+                        .flatten()
+                        .map(|posted| posted.url),
                 )
             } else {
                 SourceProof::Deferred
@@ -361,14 +363,19 @@ impl Slack {
             return result;
         }
         match (self.actions.review_posted)(run.clone()).await {
-            Ok(Some(url)) if review_link(&url, run) => {
+            Ok(Some(PostedReview { url, passed })) if review_link(&url, run) => {
                 (self.log)(&format!(
                     "slack: review {} ended without a verdict but posted {url}",
                     run.thread
                 ));
+                let (verdict, summary) = if passed {
+                    (Verdict::Clean, PASSED)
+                } else {
+                    (Verdict::Commented, POSTED)
+                };
                 Result {
-                    verdict: Verdict::Commented,
-                    summary: POSTED.to_string(),
+                    verdict,
+                    summary: summary.to_string(),
                     review_url: Some(url),
                 }
             }

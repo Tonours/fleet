@@ -3,6 +3,7 @@ use crate::support::{Fake, fake, write_script};
 use fleet::config::schema::{AgentSpec, HarnessKind, HarnessProfile, SlackConfig};
 use fleet::daemon::daemon::{DaemonOneShotResult, OneShotRequest};
 use fleet::daemon::exchange::{Actor, actor, actor_label, owner_or_chief};
+use fleet::daemon::prs::PostedReview;
 use fleet::daemon::slack::api::SlackApi;
 use fleet::daemon::slack::{Accepted, ChiefDeps, Slack, SlackOptions, create_slack};
 use fleet::daemon::socket::{CallError, CallResult, LocalFuture};
@@ -473,7 +474,7 @@ thread_local! {
     static REFUSE_REVIEW: Cell<Option<i64>> = const { Cell::new(None) };
     static APPROVAL_HANDLER: RefCell<Option<fleet::daemon::slack::ReviewApprovalFn>> = const { RefCell::new(None) };
     static POSTED_HANDLER: RefCell<Option<fleet::daemon::slack::ReviewPostedFn>> = const { RefCell::new(None) };
-    static POSTED_REVIEW: RefCell<Result<Option<String>, String>> = const { RefCell::new(Ok(None)) };
+    static POSTED_REVIEW: RefCell<Result<Option<PostedReview>, String>> = const { RefCell::new(Ok(None)) };
     static APPROVALS: RefCell<std::collections::VecDeque<Result<fleet::daemon::prs::Approval, String>>> = const { RefCell::new(std::collections::VecDeque::new()) };
     static ACTIVITY_HANDLER: RefCell<Option<fleet::daemon::slack::ReviewActivityFn>> = const { RefCell::new(None) };
     static PR_ACTIVITY: RefCell<Result<fleet::daemon::prs::ReviewActivity, String>> = const { RefCell::new(Err(String::new())) };
@@ -1402,9 +1403,8 @@ fn shortcut_delivery_anchors_in_owner_dm_and_only_returns_a_fixed_final_verdict(
             }
             if posted {
                 POSTED_REVIEW.with(|value| {
-                    *value.borrow_mut() = Ok(Some(
-                        "https://github.com/o/r/pull/7#pullrequestreview-6".into(),
-                    ))
+                    *value.borrow_mut() =
+                        posted_review("https://github.com/o/r/pull/7#pullrequestreview-6", false)
                 });
             }
             if expires {
@@ -2280,9 +2280,8 @@ fn shortcut_target_cardinality_and_ambiguous_source_transport_keep_the_dm_author
         let rig = rig();
         rig.send(source_shortcut()).await;
         POSTED_REVIEW.with(|value| {
-            *value.borrow_mut() = Ok(Some(
-                "https://github.com/o/r/pull/7#pullrequestreview-6".into(),
-            ))
+            *value.borrow_mut() =
+                posted_review("https://github.com/o/r/pull/7#pullrequestreview-6", false)
         });
         finish_review_report(
             &rig,
@@ -7125,6 +7124,13 @@ fn a_failed_review_keeps_the_daemon_error_in_the_owner_alert() {
     });
 }
 
+fn posted_review(url: &str, passed: bool) -> Result<Option<PostedReview>, String> {
+    Ok(Some(PostedReview {
+        url: url.to_string(),
+        passed,
+    }))
+}
+
 fn fail_review_thread(rig: &Rig) {
     rig.storage
         .set_thread_state(
@@ -7145,7 +7151,7 @@ fn a_failed_review_that_posted_on_github_reports_the_posted_feedback() {
         let rig = rig();
         ask_in_thread(&rig, "5.1", "review https://github.com/o/r/pull/7").await;
         let url = "https://github.com/o/r/pull/7#pullrequestreview-9";
-        POSTED_REVIEW.with(|answer| *answer.borrow_mut() = Ok(Some(url.to_string())));
+        POSTED_REVIEW.with(|answer| *answer.borrow_mut() = posted_review(url, false));
         fail_review_thread(&rig);
         rig.queue(
             "chat.postMessage",
@@ -7169,6 +7175,39 @@ fn a_failed_review_that_posted_on_github_reports_the_posted_feedback() {
             review_reactions(&["eyes", "table_tennis_paddle_and_ball"])
         );
         assert_eq!(rig.sent("reactions.remove")[0]["timestamp"], "5.1");
+        rig.slack.stop().await;
+    });
+}
+
+// it: an inconclusive review whose run passed without findings is clean, and opens no follow-up
+#[test]
+fn an_inconclusive_review_that_passed_on_github_is_clean() {
+    run(async {
+        let rig = rig();
+        ask_in_thread(&rig, "5.1", "review https://github.com/o/r/pull/7").await;
+        let url = "https://github.com/o/r/pull/7#pullrequestreview-9";
+        POSTED_REVIEW.with(|answer| *answer.borrow_mut() = posted_review(url, true));
+        finish_review_report(
+            &rig,
+            "fleet-review-result: {\"verdict\":\"inconclusive\",\"summary\":\"runner INCOMPLETE\",\"review_url\":null}",
+            true,
+        );
+        rig.queue(
+            "chat.postMessage",
+            r#"{"ok":true,"channel":"C9","ts":"6.1"}"#,
+            "200 ",
+        );
+        sweep_review(&rig).await;
+        let results = review_results(&rig);
+        assert_eq!(results.len(), 1);
+        let text = results[0]["text"].as_str().unwrap();
+        assert!(text.starts_with("Rien à signaler sur ce commit"), "{text}");
+        assert!(text.contains("rien à signaler, pas d'approval"), "{text}");
+        assert!(text.contains(url), "{text}");
+        assert!(!text.contains("INCOMPLETE"), "{text}");
+        assert!(review_diagnostics(&rig).is_empty());
+        assert_eq!(rig.reacted_in("C9"), review_reactions(&["eyes", "ok_hand"]));
+        assert!(rig.storage.open_review_followups().unwrap().is_empty());
         rig.slack.stop().await;
     });
 }

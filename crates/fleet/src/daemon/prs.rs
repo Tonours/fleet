@@ -223,6 +223,14 @@ pub struct Council {
     pub baseline_review: i64,
 }
 
+/// The newest review the reviewing account posted since the run started.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PostedReview {
+    pub url: String,
+    /// The run passed with no finding and no request, it only could not approve.
+    pub passed: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Approval {
     Confirmed(String),
@@ -2603,17 +2611,24 @@ impl Prs {
         Ok(pages.into_iter().flatten().collect())
     }
 
-    pub async fn posted_review(&self, run: &SlackReview) -> Result<Option<String>, String> {
+    pub async fn posted_review(&self, run: &SlackReview) -> Result<Option<PostedReview>, String> {
         let reviews = self.review_history(&run.repo, run.number).await?;
-        let posted = reviews
+        let posted: Vec<&Value> = reviews
             .iter()
             .filter(|review| submitted_since(run, review))
             .filter(|review| review["commit_id"].as_str() == Some(run.head.as_str()))
-            .filter_map(|review| review["id"].as_i64())
-            .max();
-        let Some(id) = posted else {
+            .collect();
+        let Some((id, latest)) = posted
+            .iter()
+            .filter_map(|review| Some((review["id"].as_i64()?, review)))
+            .max_by_key(|(id, _)| *id)
+        else {
             return Ok(None);
         };
+        let passed = passed_without_findings(run.number, latest)
+            && !posted
+                .iter()
+                .any(|review| review["state"] == "CHANGES_REQUESTED");
         let current = self
             .view(&run.repo, run.number, "state,isDraft,headRefOid")
             .await?;
@@ -2625,10 +2640,13 @@ impl Prs {
         {
             return Ok(None);
         }
-        Ok(Some(format!(
-            "https://github.com/{}/pull/{}#pullrequestreview-{id}",
-            run.repo, run.number
-        )))
+        Ok(Some(PostedReview {
+            url: format!(
+                "https://github.com/{}/pull/{}#pullrequestreview-{id}",
+                run.repo, run.number
+            ),
+            passed,
+        }))
     }
 
     pub async fn slack_approval(&self, run: &SlackReview) -> Result<Approval, String> {
@@ -3178,6 +3196,32 @@ fn watcher_checks(
         }
     }
     Ok(snapshot.capped(repo, number))
+}
+
+/// The comment an unattended review run leaves when it passes but may not approve, with no
+/// finding posted: `Passed /<skill> run <pr>-<time>-<account>: nothing blocking posted, 0 …`.
+/// Its line does not count a refactor request or a question about the ticket, only its marker does.
+fn passed_without_findings(number: i64, review: &Value) -> bool {
+    static PASSED: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(
+            r"^Passed /[\w-]+ run (\d+)-\d{14}-[\w-]+: nothing blocking posted, 0 preferential or code style,",
+        )
+        .unwrap()
+    });
+    static MARKER: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"<!-- [\w-]+:v1 (\{.*\}) -->").unwrap());
+    let body = review["body"].as_str().unwrap_or_default();
+    let asks_nothing = MARKER
+        .captures(body)
+        .and_then(|marker| serde_json::from_str::<Value>(&marker[1]).ok())
+        .is_some_and(|run| {
+            run["refactor"] != "requested" && run["lenses"]["linear"] != "ambiguous"
+        });
+    review["state"] == "COMMENTED"
+        && asks_nothing
+        && PASSED
+            .captures(body)
+            .is_some_and(|run| run[1] == number.to_string())
 }
 
 fn submitted_since(run: &SlackReview, review: &Value) -> bool {

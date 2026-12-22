@@ -1,0 +1,20 @@
+name: check-proof
+on:
+  push:
+    branches: [ci/check-command-proof]
+permissions:
+  contents: read
+jobs:
+  new-clone:
+    runs-on: macos-15
+    timeout-minutes: 90
+    steps:
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+        with:
+          toolchain: stable
+          components: rustfmt, clippy
+      - run: git clone https://github.com/Tonours/fleet.git
+      - run: cd fleet && git checkout bc400d1f7aeae1058d141d2ea2df6d8d640adc17 && sh scripts/check.sh

@@ -92,12 +92,12 @@ pub fn journal(
                 } else {
                     ""
                 };
-                output.stderr(&format!("fleet: {}{next}\n", unreachable_text(&error)));
+                output.stderr(&format!("fleet: {}{next}\n", no_answer_text(&error)));
                 return 1;
             }
             Err(error) => {
                 if !told {
-                    output.stderr(&format!("fleet: {}, retrying\n", unreachable_text(&error)));
+                    output.stderr(&format!("fleet: {}, retrying\n", no_answer_text(&error)));
                     told = true;
                 }
             }
@@ -109,8 +109,11 @@ pub fn journal(
     }
 }
 
-fn unreachable_text(error: &ClientError) -> String {
-    format!("daemon unreachable: {error}")
+fn no_answer_text(error: &ClientError) -> String {
+    match error {
+        ClientError::Timeout(reason) => format!("daemon is busy: {reason}"),
+        _ => format!("daemon unreachable: {error}"),
+    }
 }
 
 /// Ends an unreachable daemon's error: its log is a file, read without it.
@@ -289,6 +292,18 @@ mod tests {
             "seq": seq, "at": "2026-12-02T09:05:07.123Z", "kind": "ask",
             "thread": thread, "slug": slug, "project": null, "subject": null, "text": text,
         })
+    }
+
+    #[test]
+    fn a_slow_daemon_is_busy_and_not_unreachable() {
+        assert_eq!(
+            no_answer_text(&ClientError::Timeout("no answer within 10000 ms".into())),
+            "daemon is busy: no answer within 10000 ms"
+        );
+        assert_eq!(
+            no_answer_text(&ClientError::Unreachable("no socket".into())),
+            "daemon unreachable: no socket"
+        );
     }
 
     #[test]

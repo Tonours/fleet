@@ -122,29 +122,30 @@ options: [--compact | --pretty] (daemon commands; not watchdog or hook)";
 /// The part of [`USAGE`] a usage error of `argv` prints: the lines of its
 /// command, so the cause stays on the screen. Everything without a command.
 fn usage_of(argv: &[String]) -> String {
-    let mut words = argv
+    let words: Vec<&str> = argv
         .iter()
         .map(String::as_str)
-        .skip_while(|word| matches!(*word, "--compact" | "--pretty"));
-    let Some(name) = words.next() else {
+        .filter(|word| !matches!(*word, "--compact" | "--pretty"))
+        .take(2)
+        .collect();
+    if words.is_empty() {
         return USAGE.to_string();
-    };
-    let lines_of = |command: &str| -> Vec<&str> {
+    }
+    let lines_of = |command: &[&str]| -> Vec<&str> {
         USAGE
             .lines()
             .filter(|line| {
-                line.strip_prefix("  ")
-                    .and_then(|line| line.strip_prefix(command))
-                    .is_some_and(|rest| rest.is_empty() || rest.starts_with(' '))
+                line.strip_prefix("  ").is_some_and(|line| {
+                    line.split(' ')
+                        .take(command.len())
+                        .eq(command.iter().copied())
+                })
             })
             .collect()
     };
-    let mut lines = words
-        .next()
-        .map(|second| lines_of(&format!("{name} {second}")))
-        .unwrap_or_default();
+    let mut lines = lines_of(&words);
     if lines.is_empty() {
-        lines = lines_of(name);
+        lines = lines_of(&words[..1]);
     }
     if lines.is_empty() {
         lines.push("`fleet --help` lists every command");

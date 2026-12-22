@@ -1,0 +1,80 @@
+# Speed
+
+Six timings the owner waits for, how to replay them, and the values frozen before any optimization.
+
+| Timing | What it measures | Command |
+| --- | --- | --- |
+| P1 | GitHub commands per hour for the PRs of 30 threads, and seconds until a new review decision or a finished check is stored | `cargo bench --bench speed -- p1` |
+| P2 | `thread-start` on a named branch, from the request until the agent has read its task | `cargo bench --bench speed -- p2` |
+| P3 | One message to an agent, from the request until the agent has read it | `cargo bench --bench speed -- p3` |
+| P4 | `board` and `desktop-snapshot` over the socket, on a database of the owner's size, with one write every three reads and the last write in every answer | `cargo bench --bench speed -- p4` |
+| P5 | First macOS job start to last macOS job end, on green first attempts of CI | `sh scripts/ci-duration.sh [branch] [runs] [push or pull_request]` |
+| P6 | Desktop interface in Chromium: opening until the list can be clicked, and changing space | `cd app/desktop && npm run build && npx playwright test --grep @speed` |
+
+P2 and P3 stop when the call has answered and the agent has read its message, whichever comes last.
+
+Each command prints the number of trials, the p50 and the p95. A trial that loses a message, a review decision or a write stops the run. P5 reads GitHub through `gh`, and fails when it finds fewer than 30 runs. The others run offline, on Linux or macOS, in temporary folders and with synthetic data.
+
+## Frozen reference
+
+Commit `a312657`, 2026-12-22, AMD Ryzen 7 2700 (16 threads), Linux 7.3, Rust 1.100.1, Node 26.14. The machine was busy with other work: load average 10 to 36.
+
+| Measure | n | p50 | p95 |
+| --- | --- | --- | --- |
+| P1 gh commands per hour, online | 30 | 568 | 568 |
+| P1 gh commands per hour, offline | 30 | 1,800 | 1,800 |
+| P1 time until a review decision is seen | 150 | 150 s | 270 s |
+| P1 time until a check result is seen | 150 | 30 s | 30 s |
+| P2 thread start, named branch | 30 | 7,846 ms | 7,963 ms |
+| P3 message to a terminal that just printed | 30 | 980 ms | 981 ms |
+| P3 message to a quiet terminal | 30 | 221 ms | 224 ms |
+| P3 three messages to three quiet terminals | 30 | 625 ms | 627 ms |
+| P4 board | 200 | 21 ms | 46 ms |
+| P4 desktop snapshot | 200 | 33 ms | 56 ms |
+| P5 macOS checks on a push | 40 | 1,728 s | 1,984 s |
+| P6 open to usable list | 40 | 402 ms | 447 ms |
+| P6 change space, all three | 120 | 36 ms | 47 ms |
+| P6 change to Mes PR | 40 | 40 ms | 53 ms |
+| P6 change to Reviews | 40 | 24 ms | 29 ms |
+| P6 change to Fleet | 40 | 39 ms | 46 ms |
+
+P5 covers the 40 green first attempts on `main` that end with run 50884941842.
+
+These values stay as they are. A change that misses its target is reported as a miss.
+
+Two rows were added on the same commit after the freeze, which they do not change:
+
+| Measure | n | p50 | p95 |
+| --- | --- | --- | --- |
+| P4 board, alone | 30 | 37 ms | 49 ms |
+| P4 desktop snapshot, alone | 30 | 45 ms | 66 ms |
+
+## Compare two versions
+
+P4 and P6 move with the load of the machine: runs of the same commit gave 21 to 33 ms for the board and 402 to 670 ms for the opening. Compare versions in one sitting, never against the table alone.
+
+- P1 to P4: `cargo bench --bench speed --no-run` prints the path of the binary. Keep the one of each version and run them in turn: `<binary> --bench p4`.
+- P6: `SPEED_BUILDS="base=<dist>,head=<dist>" npx playwright test --grep @speed` alternates two builds trial by trial.
+
+## What the doubles stand for
+
+`gh`, `git fetch`, `claude`, `hc` and the startup of the shell are replaced; Fleet, SQLite and the other `git` commands are real. The latencies come from the owner's Mac.
+
+| Double | Behavior |
+| --- | --- |
+| `gh` | Answers after 1,300 ms in P2. In P1 only the number of commands counts, so it answers at once. It also answers one GraphQL query that names several PRs, so a batched read is measured by the same run. It refuses a command or a field it does not know, and the run stops. Offline, it fails as `gh` does without a network. |
+| `git fetch` | Takes 2,600 ms, then runs the real fetch. The base branch moves before every start. |
+| the shell | Takes 200 ms to start and reads no file of the machine. |
+| `claude` | Reports itself ready after 1,500 ms and records each message it reads. |
+| `hc` | A message takes 200 ms, and waits until the terminal has printed nothing for 1 s, for 5 s at most. |
+
+The `hc` double was checked against `hc` 0.1.23: 227 ms against 202 ms for a quiet terminal, 1,001 ms against 1,017 ms for one that just printed.
+
+## What the timings leave out
+
+- P1 covers the sweep of the threads' PRs, about 85% of the GitHub commands on the owner's Mac when online. The PR list and the reviews are not in it. The clock is simulated and advances by `PR_SWEEP_MS`, the timer of the daemon. The bench calls the sweep itself, so the timer loop is not exercised.
+- P4 reads follow each other by 20 ms, so most reuse the terminals the daemon observed less than a second ago. The two "alone" rows leave 1.1 s between reads, like a lone app that polls, and pay for a new observation.
+- P6 runs the built interface with a Tauri bridge that answers from a fixture. The native window and the socket are not in it. The opening stops its clock when the list can be clicked, up to a frame before it is painted, for both builds alike.
+- The `bench` profile has no link-time optimization, unlike a release.
+
+The numbers prove a ratio between two versions of Fleet. They do not predict a time on the owner's Mac: `fleet metrics` reports means there, and `health: slow` lines only cover calls over one second.

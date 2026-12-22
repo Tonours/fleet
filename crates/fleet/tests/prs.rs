@@ -1894,79 +1894,10 @@ fn a_council_refuses_admission_without_its_review_snapshot() {
 }
 
 #[test]
-fn a_council_refuses_a_head_only_while_the_accounts_latest_review_there_is_an_approval() {
-    const OTHER_HEAD: &str = "0000000000000000000000000000000000000000";
+fn starts_a_council_review_on_a_head_the_account_already_reviewed() {
     run(async {
         let rig = rig(&["o/r"]);
-        type Review = (i64, &'static str, &'static str, &'static str);
-        let cases: [(&str, Vec<Review>, bool); 12] = [
-            ("approved", vec![(9, "Me", HEAD, "APPROVED")], true),
-            ("comment only", vec![(9, "me", HEAD, "COMMENTED")], false),
-            ("other account", vec![(9, "other", HEAD, "APPROVED")], false),
-            ("other head", vec![(9, "me", OTHER_HEAD, "APPROVED")], false),
-            (
-                "approved then changes requested",
-                vec![
-                    (9, "me", HEAD, "APPROVED"),
-                    (10, "me", HEAD, "CHANGES_REQUESTED"),
-                ],
-                false,
-            ),
-            (
-                "approved then dismissed",
-                vec![(9, "me", HEAD, "APPROVED"), (10, "me", HEAD, "DISMISSED")],
-                false,
-            ),
-            (
-                "approval dismissed",
-                vec![(9, "me", HEAD, "DISMISSED")],
-                false,
-            ),
-            (
-                "approved here, newer change request on another head",
-                vec![
-                    (9, "me", HEAD, "APPROVED"),
-                    (10, "me", OTHER_HEAD, "CHANGES_REQUESTED"),
-                ],
-                true,
-            ),
-            (
-                "changes requested then approved",
-                vec![
-                    (9, "me", HEAD, "CHANGES_REQUESTED"),
-                    (10, "me", HEAD, "APPROVED"),
-                ],
-                true,
-            ),
-            (
-                "approved then commented",
-                vec![(9, "me", HEAD, "APPROVED"), (10, "me", HEAD, "COMMENTED")],
-                true,
-            ),
-            (
-                "latest listed first",
-                vec![
-                    (10, "me", HEAD, "CHANGES_REQUESTED"),
-                    (9, "me", HEAD, "APPROVED"),
-                ],
-                false,
-            ),
-            (
-                "another account's later change request",
-                vec![
-                    (9, "me", HEAD, "APPROVED"),
-                    (10, "other", HEAD, "CHANGES_REQUESTED"),
-                ],
-                true,
-            ),
-        ];
-        for (name, history, refused) in cases {
-            let reviews = json!([history
-                .iter()
-                .map(|(id, who, commit, state)| json!({
-                    "id": id, "state": state, "commit_id": commit, "user": {"login": who},
-                }))
-                .collect::<Vec<_>>()]);
+        for state in ["APPROVED", "CHANGES_REQUESTED", "COMMENTED"] {
             rig.gh.set(&json!({ "routes": [
                 {
                     "argv": ["pr", "view", "7", "--repo", "o/r", "--json", COUNCIL],
@@ -1978,18 +1909,17 @@ fn a_council_refuses_a_head_only_while_the_accounts_latest_review_there_is_an_ap
                 { "argv": ["api", "user", "--jq", ".login"], "stdout": "me\n" },
                 {
                     "argv": ["api", "repos/o/r/pulls/7/reviews?per_page=100", "--paginate", "--slurp"],
-                    "stdout": reviews.to_string(),
+                    "stdout": json!([[{
+                        "id": 9, "state": state, "commit_id": HEAD, "user": {"login": "me"},
+                    }]]).to_string(),
                 },
             ]}));
-            let result = rig.prs.council("o/r", 7, Some("ops")).await;
-            if refused {
-                assert_eq!(
-                    result.err(),
-                    Some("You already approved this PR at this head".to_string())
-                );
-            } else {
-                assert!(result.is_ok(), "{name}");
-            }
+            let review = rig.prs.council("o/r", 7, Some("ops")).await.expect(state);
+            assert_eq!(
+                (review.head.as_str(), review.baseline_review),
+                (HEAD, 9),
+                "{state}"
+            );
         }
     });
 }

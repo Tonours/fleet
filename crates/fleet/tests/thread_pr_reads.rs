@@ -249,7 +249,12 @@ fn a_checkout_on_another_repository_is_read_alone() {
                 ],
                 vec!["pr list", "pr list"],
             ),
-            // Without `ssh`, `gh` drops this address and reads the other remote.
+            // Without `ssh`, `gh` drops this address: it then finds no repository,
+            // or reads the other remote.
+            (
+                vec![("origin", "ssh://git@ssh.github.com:443/acme/app.git")],
+                vec!["pr list", "pr list"],
+            ),
             (
                 vec![
                     ("origin", "ssh://git@ssh.github.com:443/acme/app.git"),

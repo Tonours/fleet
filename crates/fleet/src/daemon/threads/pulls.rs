@@ -39,7 +39,8 @@ pub(super) struct KnownPr {
 /// `gh-resolved` settings say. Its rules between several repositories depend on
 /// names, logins and SSH settings, so only `gh` can tell unless there is just one.
 fn only_repository(remotes: &str, resolved: &str) -> Option<String> {
-    if !resolved.is_empty() {
+    // `gh` needs `ssh` to know that `ssh.github.com` is GitHub, else it drops it.
+    if !resolved.is_empty() || remotes.contains("ssh.github.com") {
         return None;
     }
     // Git can add the filter of a partial clone after `(fetch)`.

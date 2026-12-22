@@ -612,7 +612,7 @@ impl Slack {
                 trigger_id,
             } => {
                 if let Some(ts) = value.strip_prefix(&format!("{REVIEW_ACTION}:")) {
-                    self.click_review(&channel, ts).await
+                    self.click_review(&channel, ts, &trigger_id).await
                 } else if value.starts_with("words:") {
                     self.open_modal(&channel, &message_ts, &value, &trigger_id)
                         .await
@@ -768,7 +768,7 @@ impl Slack {
     async fn command(&self, row: &SlackInboxRow, thread: &str) {
         let (reply, ok) = match row.target.as_deref() {
             Some(name @ ("start" | "review" | "investigate" | "ticket")) => {
-                match self.start_from(name, row, thread).await {
+                match self.start_from(name, row, thread, false).await {
                     Ok(started) => (format!("Started {started}"), true),
                     Err(error) => (format!("Not started: {error}"), false),
                 }
@@ -823,25 +823,28 @@ impl Slack {
 
     /// The `Review` button: the same admission route as the text command, for
     /// the owner's DM message the button was offered under.
-    async fn click_review(&self, channel: &str, ts: &str) -> Result<(), StorageError> {
-        let row = self
+    async fn click_review(
+        &self,
+        channel: &str,
+        ts: &str,
+        trigger_id: &str,
+    ) -> Result<(), StorageError> {
+        let offered = self
             .storage
             .slack_inbox(channel, ts)?
             .filter(|row| offerable(row).is_some());
-        let Some(row) = row else {
+        let Some(row) = offered else {
             self.say(channel, ts, NOT_TRACKED);
             return Ok(());
         };
-        // A message anchors one review: a later click leaves its verdict alone.
-        if let Some(run) = self.storage.slack_review_from(&row.channel, &row.ts)? {
-            self.say(
-                channel,
-                ts,
-                &format!(
-                    "This message already asked for a review ({}). Send the link again or run `fleet review` for a new one.",
-                    run.thread
-                ),
-            );
+        // Slack may deliver one click twice, and each delivery would start a review.
+        if trigger_id.is_empty()
+            || !self.storage.claim_reaction_trigger(
+                &row.channel,
+                &row.ts,
+                &format!("click-{trigger_id}"),
+            )?
+        {
             return Ok(());
         }
         // The chief's ✅ on this message would read as an approval once it
@@ -851,7 +854,7 @@ impl Slack {
             ts: row.ts.clone(),
             name: "white_check_mark",
         });
-        match self.start_from("review", &row, ts).await {
+        match self.start_from("review", &row, ts, true).await {
             Ok(label) => self.reply_plain(channel, ts, &format!("Started {label}"), None),
             Err(error) => self.reply_plain(
                 channel,
@@ -884,6 +887,7 @@ impl Slack {
         root: &str,
         repo: String,
         number: i64,
+        again: bool,
     ) -> Result<String, String> {
         let started = (self.actions.review)(
             json!({ "repo": repo, "number": number }),
@@ -892,6 +896,7 @@ impl Slack {
                 root_ts: root.to_string(),
                 request_ts: row.ts.clone(),
                 created_at: iso_string((self.now)()),
+                again,
             },
         )
         .await?;
@@ -1037,6 +1042,7 @@ impl Slack {
         name: &str,
         row: &SlackInboxRow,
         root: &str,
+        again: bool,
     ) -> Result<String, String> {
         let in_thread = row.thread_ts.is_some();
         match name {
@@ -1072,12 +1078,12 @@ impl Slack {
                 }
                 if prs.len() < 2 {
                     let (repo, number) = prs.pop().ok_or(NO_PR)?;
-                    return self.review_pr(row, root, repo, number).await;
+                    return self.review_pr(row, root, repo, number, again).await;
                 }
                 let mut started = Vec::new();
                 let mut refused = Vec::new();
                 for (repo, number) in prs {
-                    match self.review_pr(row, root, repo.clone(), number).await {
+                    match self.review_pr(row, root, repo.clone(), number, again).await {
                         Ok(label) => started.push(label),
                         Err(error) => {
                             refused.push(format!("Pas lancée : {repo}#{number} ({error})"))

@@ -1,5 +1,6 @@
 //! Reviews started by the owner's :eyes: reaction (migration 77): the moment the feature was
-//! first enabled, and one row per reaction event already acted on.
+//! first enabled, and one row per reaction event already acted on. The review shortcut keeps its
+//! uses there too, as `shortcut-<action_ts>`.
 use super::*;
 
 impl Storage {
@@ -20,7 +21,7 @@ impl Storage {
         })
     }
 
-    /// Records one reaction event; `false` when it was already acted on.
+    /// Records one reaction event or shortcut use; `false` when it was already acted on.
     pub fn claim_reaction_trigger(
         &self,
         channel: &str,

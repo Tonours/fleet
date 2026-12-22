@@ -2521,17 +2521,19 @@ impl Prs {
         target: &ReviewTarget,
         fallback: Option<&str>,
     ) -> Result<Value, String> {
-        self.council_params_with(target, fallback, None).await
+        self.council_params_with(target, fallback, None, true).await
     }
 
-    /// [`Self::council_params`], also refusing a PR the review watcher lists.
+    /// [`Self::council_params`], also refusing a PR the review watcher lists and, for a run
+    /// nobody `asked` for, a head the reviewer approved.
     pub async fn council_params_with(
         &self,
         target: &ReviewTarget,
         fallback: Option<&str>,
         watcher_dir: Option<&str>,
+        asked: bool,
     ) -> Result<Value, String> {
-        if target.approved_at_head {
+        if !asked && target.approved_at_head {
             return Err("You already approved this PR at this head".into());
         }
         if !target.own

@@ -36,7 +36,7 @@ impl Storage {
 
     pub fn insert_slack_review(&self, row: &SlackReview) -> Result<(), StorageError> {
         self.with("insert slack review", |conn| {
-            transaction(conn, false, || insert_slack_review_on(conn, row))
+            transaction(conn, false, || insert_slack_review_on(conn, row, false))
         })
     }
 
@@ -87,22 +87,6 @@ impl Storage {
     ) -> Result<Option<SlackReview>, StorageError> {
         self.with("read active slack review", |conn| {
             query_one(conn, "SELECT * FROM slack_reviews WHERE lower(repo) = lower(?) AND number = ? AND head = ? AND lower(reviewer) = lower(?) AND reaction = 'pending' AND executor = 'thread' ORDER BY created_at LIMIT 1", params![repo,number,head,reviewer], slack_review_row)
-        })
-    }
-
-    /// The review a Slack message started, if any.
-    pub fn slack_review_from(
-        &self,
-        channel: &str,
-        request_ts: &str,
-    ) -> Result<Option<SlackReview>, StorageError> {
-        self.with("read slack review by request", |conn| {
-            query_one(
-                conn,
-                "SELECT * FROM slack_reviews WHERE channel = ? AND request_ts = ?",
-                params![channel, request_ts],
-                slack_review_row,
-            )
         })
     }
 

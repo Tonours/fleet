@@ -12,6 +12,7 @@ pub struct ReviewShortcut {
     target: Option<(String, i64)>,
     channel: String,
     ts: String,
+    use_id: String,
     link: String,
     response: Option<ResponseUrl>,
     received_at: i64,
@@ -81,6 +82,11 @@ impl ReviewShortcut {
             target: (text.len() <= 96 * 1024).then(|| one_pr(text)).flatten(),
             channel: channel.into(),
             ts: ts.into(),
+            use_id: ["action_ts", "trigger_id"]
+                .iter()
+                .filter_map(|key| value[*key].as_str())
+                .find(|id| !id.is_empty() && id.len() <= 128)?
+                .into(),
             link,
             response,
             received_at: now,
@@ -110,6 +116,14 @@ impl Slack {
         let Some(dm) = self.dm_channel().await? else {
             return Ok(());
         };
+        // Slack may deliver one use of the shortcut twice, and each delivery would start a review.
+        if !self.storage.claim_reaction_trigger(
+            &shortcut.channel,
+            &shortcut.ts,
+            &format!("shortcut-{}", shortcut.use_id),
+        )? {
+            return Ok(());
+        }
         let text = format!(
             "Review de https://github.com/{repo}/pull/{number}\n{}",
             shortcut.link
@@ -143,6 +157,7 @@ impl Slack {
                 root_ts: anchor.into(),
                 request_ts: anchor.into(),
                 created_at: iso_string((self.now)()),
+                again: false,
             },
         )
         .await;

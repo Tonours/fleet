@@ -5674,6 +5674,51 @@ fn a_slack_review_origin_is_admitted_atomically_with_its_discussion() {
     assert!(reopened.thread("atomic-2").unwrap().is_none());
 }
 
+// it: only a message that asks for its PR anew replaces its review, and the earlier result stays
+#[test]
+fn a_review_asked_again_replaces_the_one_of_the_same_message() {
+    use fleet::storage::db::{SlackReview, SlackReviewExecutor, SlackStart};
+    let dir = temp_dir();
+    let storage = open(&db_path(&dir));
+    let admit = |id: &str, number: i64, start: fn(Box<SlackReview>) -> SlackStart| {
+        let mut thread = new_thread(id);
+        thread.slug = id.into();
+        thread.kind = Some(fleet::storage::db::ThreadKind::Discussion);
+        let review = SlackReview {
+            thread: id.into(),
+            channel: "C1".into(),
+            root_ts: "1.0".into(),
+            request_ts: "1.0".into(),
+            repo: "o/r".into(),
+            number,
+            head: "a".repeat(40),
+            reviewer: "me".into(),
+            own: false,
+            baseline_review: 0,
+            executor: SlackReviewExecutor::Thread,
+            receipt: None,
+            created_at: now_iso(),
+            verify_started_at: None,
+            result: None,
+            reaction: "pending".into(),
+            reacted_at: None,
+        };
+        storage.record_thread_with_slack(&thread, Some(&start(Box::new(review))))
+    };
+    admit("first", 7, SlackStart::Review).unwrap();
+    admit("neighbor", 8, SlackStart::Review).unwrap();
+    assert!(admit("refused", 7, SlackStart::Review).is_err());
+    admit("second", 7, SlackStart::ReviewAgain).unwrap();
+    admit("third", 7, SlackStart::ReviewAgain).unwrap();
+
+    let request = |id: &str| storage.slack_review(id).unwrap().map(|row| row.request_ts);
+    assert_eq!(request("first").as_deref(), Some("replaced-first"));
+    assert_eq!(request("second").as_deref(), Some("replaced-second"));
+    assert_eq!(request("third").as_deref(), Some("1.0"));
+    assert_eq!(request("neighbor").as_deref(), Some("1.0"));
+    assert_eq!(request("refused"), None);
+}
+
 // it: (no TS counterpart) a database file written by the TS build opens and reads back
 #[test]
 fn opens_ts_database() {

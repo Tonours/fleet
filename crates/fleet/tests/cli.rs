@@ -1100,7 +1100,7 @@ fn rejects_bad_usage_with_exit_2_before_connecting() {
 fn a_usage_error_prints_the_usage_of_its_own_command_only() {
     run(async {
         let counting = counting_server();
-        let cases: [(&[&str], &str); 8] = [
+        let cases: [(&[&str], &str); 9] = [
             (
                 &["nope"],
                 "fleet: unknown command nope\nusage: fleet <command>\n`fleet --help` lists every command\n",
@@ -1123,6 +1123,10 @@ fn a_usage_error_prints_the_usage_of_its_own_command_only() {
             ),
             (
                 &["ask", "--pretty", "thread"],
+                "fleet: missing --request or --request-file\nusage: fleet <command>\n  ask <agent> (--request <text> | --request-file <path>) [--wait]\n  ask thread <thread> (--request <text> | --request-file <path>) [--wait]\n",
+            ),
+            (
+                &["ask", "thread"],
                 "fleet: missing --request or --request-file\nusage: fleet <command>\n  ask <agent> (--request <text> | --request-file <path>) [--wait]\n  ask thread <thread> (--request <text> | --request-file <path>) [--wait]\n",
             ),
             (

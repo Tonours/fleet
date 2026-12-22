@@ -120,8 +120,8 @@ pub const USAGE: &str = "usage: fleet <command>
 options: [--compact | --pretty] (daemon commands; not watchdog or hook)";
 
 /// The part of [`USAGE`] a usage error of `argv` prints: the lines of its
-/// command, so the cause stays on the screen: of its two first words when they
-/// follow each other, else of the first one. Everything without a command.
+/// command, so the cause stays on the screen: those its two first words can be
+/// when they follow each other, else all of them. Everything without a command.
 fn usage_of(argv: &[String]) -> String {
     let words: Vec<&str> = argv
         .iter()
@@ -137,9 +137,12 @@ fn usage_of(argv: &[String]) -> String {
             .lines()
             .filter(|line| {
                 line.strip_prefix("  ").is_some_and(|line| {
-                    line.split(' ')
-                        .take(command.len())
-                        .eq(command.iter().copied())
+                    let mut form = line.split(' ');
+                    command.iter().all(|word| {
+                        form.next().is_some_and(|part| {
+                            part == *word || part.starts_with('<') && !word.starts_with('-')
+                        })
+                    })
                 })
             })
             .collect()

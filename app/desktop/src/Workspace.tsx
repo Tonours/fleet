@@ -40,6 +40,7 @@ import { isDesktopMessageAvailable } from './dialogueState';
 import { Decision } from './Decision';
 import { Help } from './Help';
 import { type Detail, type Draft, display, hasDecisionDraft, peek, pendingId } from './decisions';
+import { broughtBack, inView } from './inView';
 import { behindModal, focusTitle, ReturnFocus } from './modal';
 import { Palette, type Goal, type Loaded } from './Palette';
 import { Access } from './AccessDialog';
@@ -258,16 +259,6 @@ function priorityOutOfView(scroller: HTMLElement, fleet: HTMLElement) {
   const view = scroller.getBoundingClientRect();
   const rect = primary.getBoundingClientRect();
   return rect.height > 0 && (rect.bottom <= view.top + 12 || rect.top >= view.bottom - 12);
-}
-
-/** Bring a control back when it was wholly out of view. A key must not act on what one cannot see. */
-function broughtBack(target: HTMLElement, scroller: HTMLElement) {
-  const row = target.closest('label') ?? target;
-  const { left, top, width, height } = row.getBoundingClientRect();
-  if ([2, height / 2, height - 2].some((y) => row.contains(document.elementFromPoint(left + width / 2, top + y)))) return false;
-  const before = scroller.scrollTop;
-  row.scrollIntoView({ block: 'nearest' });
-  return scroller.scrollTop !== before;
 }
 
 export const Workspace = memo(function Workspace(props: Props) {
@@ -726,8 +717,15 @@ export const Workspace = memo(function Workspace(props: Props) {
     // A detail may have arrived in this frame, before its resize notification.
     const transcript = fleet.querySelector<HTMLElement>('[data-part=transcript]');
     if (transcript) anchorTranscript(transcript, scroller);
+    const heading =
+      // An answered card keeps its place with the way to the next decision.
+      fleet.querySelector<HTMLElement>('[data-part=priority] [data-action=next-decision]') ??
+      fleet.querySelector<HTMLElement>(
+        '[data-part=priority] [data-part=ask-decision]:not([data-settled]) :is(h1, h2), [data-part=priority] [data-part=readonly-decision] :is(h1, h2), [data-part=verifications] [data-part=verification-lead] h2',
+      ) ??
+      fleet.querySelector<HTMLElement>('[data-part=priority], [data-part=verifications]');
     // In view already, nothing is left behind to come back to. Measured now: a scroll may not have been handled yet.
-    if (priorityOutOfView(scroller, fleet)) {
+    if (priorityOutOfView(scroller, fleet) || (scroller.scrollTop > 0 && heading && !inView(heading))) {
       const bookmark = captureReadingBookmark(scroller, lastReadingFocus.current);
       flushSync(() => {
         setReadingBookmark(bookmark);
@@ -737,13 +735,6 @@ export const Workspace = memo(function Workspace(props: Props) {
     if (pointer) scroller.setAttribute('data-pointer-focus', '');
     else scroller.removeAttribute('data-pointer-focus');
     scroller.scrollTop = 0;
-    const heading =
-      // An answered card keeps its place with the way to the next decision.
-      fleet.querySelector<HTMLElement>('[data-part=priority] [data-action=next-decision]') ??
-      fleet.querySelector<HTMLElement>(
-        '[data-part=priority] [data-part=ask-decision]:not([data-settled]) :is(h1, h2), [data-part=priority] [data-part=readonly-decision] :is(h1, h2), [data-part=verifications] [data-part=verification-lead] h2',
-      ) ??
-      fleet.querySelector<HTMLElement>('[data-part=priority], [data-part=verifications]');
     if (heading) {
       if (heading.tabIndex < 0) heading.tabIndex = -1;
       heading.focus({ preventScroll: true });
@@ -876,7 +867,8 @@ export const Workspace = memo(function Workspace(props: Props) {
       return;
     }
     // Global shortcuts never fire inside inputs (including radios/checkboxes), textareas, or inline AskDecisionCard.
-    if (e.target.closest(
+    // Its title is no control: the keys that the decision leaves work from there.
+    if (!e.target.matches('[data-part=ask-decision] :is(h2, h3)') && e.target.closest(
       'input, textarea, select, [role=combobox]:not([data-part=decision-picker]), [role=listbox], [role=menu], [contenteditable=true], [data-part=ask-decision]',
     )) return;
     const item = e.target.closest<HTMLElement>('[data-item]');
@@ -921,11 +913,10 @@ export const Workspace = memo(function Workspace(props: Props) {
     // Before the control itself: the focus stays on it when the pointer scrolls it away.
     const show = (e: KeyboardEvent) => {
       held &&= e.repeat;
-      if (!(e.target instanceof HTMLElement) || !/^(Enter| |[1-9])$/.test(e.key)) return;
+      if (!(e.target instanceof HTMLElement) || !/^(Enter| )$/.test(e.key)) return;
       if (!held) {
-        if (e.isComposing || e.altKey || e.ctrlKey || e.metaKey || e.target.matches('textarea, input[type=text]')) return;
-        if (!e.target.closest('[data-part=ask-decision]') && !(e.target.matches('[data-item]') && !/\d/.test(e.key))) return;
-        held = broughtBack(e.target, scroller);
+        if (e.altKey || e.ctrlKey || e.metaKey || !e.target.matches('button, summary, a, input:not([type=text], [type=search])')) return;
+        held = broughtBack(e.target);
         if (!held) return;
         scroller.removeAttribute('data-pointer-focus');
       }

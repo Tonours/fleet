@@ -240,6 +240,21 @@ test('G1 · Lu scrolled out of view is shown again before Enter acknowledges', {
   await expect.poll(() => marks.length).toBe(1);
 });
 
+test('G1 · Lu of the opened recap is shown again before Enter acknowledges', { tag: '@flow' }, async ({ page }) => {
+  const { marks } = await start(page, (peer) => seedMessages(peer, 24));
+  await block(page).locator('summary').click();
+  await expect(lu(page)).toBeEnabled();
+  await lu(page).focus();
+  await expect(lu(page)).not.toHaveAttribute('data-item');
+  await page.getByRole('main').evaluate((el) => {
+    el.scrollTop = el.scrollTop > 200 ? 0 : el.scrollHeight;
+  });
+  await expect(lu(page)).not.toBeInViewport();
+  await page.keyboard.press('Enter');
+  await expect(lu(page)).toBeInViewport();
+  expect(marks).toHaveLength(0);
+});
+
 test('G1 · in pause, j and k pass the acknowledgement that cannot be given', { tag: '@flow' }, async ({ page }) => {
   await start(
     page,

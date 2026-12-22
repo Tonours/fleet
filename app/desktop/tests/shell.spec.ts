@@ -103,6 +103,42 @@ test('a choice scrolled out of view is shown again before a key acts on it', { t
   await expect(step).not.toHaveText(before!);
 });
 
+test('from the title of a decision, Space reads on and p leaves', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 1000, height: 650 });
+  await open(page, undefined, true, true, { eligible: true, prepare: (chat) => seedMessages(chat, 24) });
+  const main = page.getByRole('main');
+  const top = () => main.evaluate((el) => el.scrollTop);
+  const heading = page.locator('[data-part=ask-decision]').getByRole('heading').first();
+  await main.focus();
+  await page.keyboard.press('1');
+  await expect(heading).toBeFocused();
+  await page.keyboard.press('Space');
+  await expect(heading).not.toBeInViewport();
+  const read = await top();
+  await page.keyboard.press('Space');
+  await expect.poll(top).toBeGreaterThan(read + 100);
+  await expect(heading).toBeFocused();
+  await page.keyboard.press('p');
+  await expect(page.locator('nav [aria-current=page]')).toContainText('Mes PR');
+});
+
+test('1 offers the way back when only the foot of the decision was in view', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 1000, height: 650 });
+  await open(page, undefined, true, true, { eligible: true, prepare: (chat) => seedMessages(chat, 24) });
+  const main = page.getByRole('main');
+  const card = page.locator('[data-part=priority]');
+  await main.focus();
+  await main.evaluate((el) => {
+    el.scrollTop += el.querySelector('[data-part=priority]')!.getBoundingClientRect().bottom - el.getBoundingClientRect().top - 35;
+  });
+  const before = await main.evaluate((el) => el.scrollTop);
+  await expect(card).toBeInViewport();
+  await page.keyboard.press('1');
+  await expect(card.getByRole('heading').first()).toBeFocused();
+  await page.getByRole('button', { name: 'Revenir à la lecture' }).click();
+  await expect.poll(async () => Math.abs((await main.evaluate((el) => el.scrollTop)) - before)).toBeLessThan(3);
+});
+
 test('a hint names a key only where that key works', { tag: '@flow' }, async ({ page }) => {
   await open(page, undefined, true, true);
   const card = page.locator('[data-part=ask-decision]');

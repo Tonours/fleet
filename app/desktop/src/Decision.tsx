@@ -13,6 +13,7 @@ import { Kbd } from '#components/ui/kbd';
 import { Textarea } from '#components/ui/textarea';
 import { cn } from '#lib/utils';
 import { exchange, operationId } from './dialogue';
+import { broughtBack } from './inView';
 import { takeFirstDecision } from './firstDecision';
 import {
   compare,
@@ -164,18 +165,14 @@ function Question({
 
     if (desk && /^[1-9]$/.test(e.key) && ordered.length > 0) {
       const idx = Number(e.key) - 1;
-      if (idx < ordered.length) {
+      const choice = groupRef.current?.querySelectorAll<HTMLElement>('input[data-option-input], button[data-option-other]')[idx];
+      if (choice) {
         e.preventDefault();
         e.stopPropagation();
+        if (broughtBack(choice)) return;
+        if (idx === ordered.length) return openCustom();
         toggleOption(ordered[idx].option.key);
-        const inputs = groupRef.current?.querySelectorAll<HTMLInputElement>('input[data-option-input]');
-        inputs?.[idx]?.focus();
-        return;
-      }
-      if (!multiple && idx === ordered.length) {
-        e.preventDefault();
-        e.stopPropagation();
-        openCustom();
+        choice.focus();
         return;
       }
     }

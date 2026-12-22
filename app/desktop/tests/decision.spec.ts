@@ -425,6 +425,24 @@ test('the card names Enter to send only while an answer can be sent', { tag: '@f
   expect(rig.chat.decisions.calls).toEqual([]);
 });
 
+test('a digit shows an option below the window before it chooses it', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 1000, height: 525 });
+  await open(page, undefined, true, true, {
+    prepare: (chat) => rewrite(chat, (d) => (d.questions[0].options[0].label = Array(24).fill('Une ligne').join('\n'))),
+  });
+  const c = page.locator('[data-part=ask-decision]');
+  const second = c.locator('[data-part=option]').nth(1);
+  await page.getByRole('main').focus();
+  await page.keyboard.press('1');
+  await expect(c.getByRole('heading').first()).toBeFocused();
+  await expect(second).not.toBeInViewport();
+  await page.keyboard.press('2');
+  await expect(second).toBeInViewport();
+  await expect(c.locator('input:checked')).toHaveCount(0);
+  await page.keyboard.press('2');
+  await expect(second.locator('input')).toBeChecked();
+});
+
 test(
   'G7 · keyboard journey covers comparison, free text, multiple bounds, single fix, interruption, stale revision, receipt and next decision without unintended submit',
   { tag: '@flow' },

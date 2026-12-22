@@ -6635,6 +6635,61 @@ fn an_outage_never_turns_a_seen_approval_into_an_error() {
     });
 }
 
+// it: a confirmed approval whose reply was refused survives an outage, not GitHub taking it back
+#[test]
+fn a_confirmed_approval_survives_an_outage_until_its_reply_leaves() {
+    run(async {
+        for lifted in [false, true] {
+            let rig = rig();
+            ask_in_thread(&rig, "5.1", "review https://github.com/o/r/pull/7").await;
+            POSTED_REVIEW
+                .with(|answer| *answer.borrow_mut() = Ok(held(7, PostedVerdict::Approved)));
+            APPROVAL_HANDLER.with(|handler| {
+                *handler.borrow_mut() = Some(Rc::new(|run| {
+                    let url = held(run.number, PostedVerdict::Approved).unwrap().url;
+                    Box::pin(async move { Ok(Approval::Confirmed(url)) })
+                }))
+            });
+            rig.queue(
+                "chat.postMessage",
+                r#"{"ok":false,"error":"ratelimited"}"#,
+                "429 0",
+            );
+            finish_review_report(&rig, CLEAN_REPORT, true);
+            sweep_review(&rig).await;
+            let refused = rig.storage.slack_review("th-2").unwrap().unwrap();
+            assert!(refused.result.unwrap().contains("approved"));
+            POSTED_REVIEW.with(|answer| {
+                *answer.borrow_mut() = Err("error connecting to api.github.com".to_string())
+            });
+            APPROVAL_HANDLER.with(|handler| {
+                *handler.borrow_mut() = Some(Rc::new(move |_| {
+                    Box::pin(async move {
+                        if lifted {
+                            Ok(Approval::Pending)
+                        } else {
+                            Err("error connecting to api.github.com".to_string())
+                        }
+                    })
+                }))
+            });
+            rig.queue(
+                "chat.postMessage",
+                r#"{"ok":true,"channel":"C9","ts":"6.1"}"#,
+                "200 ",
+            );
+            sweep_review(&rig).await;
+            let seen = if lifted {
+                review_reactions(&["eyes"])
+            } else {
+                review_reactions(&["eyes", "white_check_mark"])
+            };
+            assert_eq!(rig.reacted_in("C9"), seen, "lifted: {lifted}");
+            rig.slack.stop().await;
+        }
+    });
+}
+
 // it: a shared message shows no verdict from a review whose reply Slack refused
 #[test]
 fn a_shared_message_ignores_a_verdict_not_delivered_yet() {

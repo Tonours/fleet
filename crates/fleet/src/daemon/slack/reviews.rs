@@ -488,6 +488,11 @@ impl Slack {
         if run.executor == SlackReviewExecutor::Watcher {
             return Ok(Some(result));
         }
+        let confirmed = run
+            .result
+            .as_deref()
+            .and_then(|stored| serde_json::from_str::<Result>(stored).ok())
+            .is_some_and(|stored| stored.verdict == Verdict::Approved);
         let now = (self.now)();
         self.storage
             .begin_slack_review_verification(&run.thread, &iso_string(now))?;
@@ -503,6 +508,8 @@ impl Slack {
             Ok(Approval::Moved) => Ok(Some(Result::inconclusive(
                 "La PR a changé depuis la review ; ce commit n’est pas approuvé.",
             ))),
+            // An earlier pass confirmed it and only its reply is missing.
+            Err(_) if confirmed => Ok(Some(result)),
             _ => {
                 let since = refreshed
                     .verify_started_at

@@ -935,8 +935,8 @@ impl Storage {
         })
     }
 
-    /// Records why the chief resolved a thread.
-    pub fn set_resolve_reason(&self, id: &str, reason: &str) -> Result<(), StorageError> {
+    /// Records why a thread is resolved; `None` drops the reason of an earlier resolve.
+    pub fn set_resolve_reason(&self, id: &str, reason: Option<&str>) -> Result<(), StorageError> {
         self.with("set resolve reason", |conn| {
             execute(
                 conn,

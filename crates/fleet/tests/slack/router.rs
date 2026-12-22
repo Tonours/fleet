@@ -293,6 +293,9 @@ fn acting(
                 });
             }
             let head = REVIEW_HEAD.with(|head| head.borrow().clone());
+            if let Some(Err(error)) = origin.retry.as_ref().map(|retry| retry.check_head(&head)) {
+                return Box::pin(async move { Err(error) });
+            }
             if origin.retry.is_none()
                 && JOIN_REVIEWS.with(Cell::get)
                 && let Some(existing) = storage
@@ -336,9 +339,9 @@ fn acting(
                 reaction: "pending".into(),
                 reacted_at: None,
             };
-            let review = if let Some(from) = retry {
+            let review = if let Some(retry) = retry {
                 fleet::storage::db::SlackStart::ReviewRetry {
-                    from,
+                    from: retry.thread,
                     review: Box::new(review),
                 }
             } else if again {
@@ -346,31 +349,40 @@ fn acting(
             } else {
                 fleet::storage::db::SlackStart::Review(Box::new(review))
             };
-            storage
-                .record_thread_with_slack(
-                    &fleet::storage::db::NewThread {
-                        id: id.clone(),
-                        project: "p1".into(),
-                        slug: format!("r-7-council-{n}"),
-                        repo: None,
-                        dir: project
-                            .join("discussions")
-                            .join(&id)
-                            .to_string_lossy()
-                            .into_owned(),
-                        task: "review".into(),
-                        created_by: "owner".into(),
-                        kind: Some(fleet::storage::db::ThreadKind::Discussion),
-                        parent: None,
-                        model: None,
-                        effort: None,
-                        harness: None,
-                        profile: None,
-                        done_when: None,
-                    },
-                    Some(&review),
-                )
-                .unwrap();
+            let recorded = storage.record_thread_with_slack(
+                &fleet::storage::db::NewThread {
+                    id: id.clone(),
+                    project: "p1".into(),
+                    slug: format!("r-7-council-{n}"),
+                    repo: None,
+                    dir: project
+                        .join("discussions")
+                        .join(&id)
+                        .to_string_lossy()
+                        .into_owned(),
+                    task: "review".into(),
+                    created_by: "owner".into(),
+                    kind: Some(fleet::storage::db::ThreadKind::Discussion),
+                    parent: None,
+                    model: None,
+                    effort: None,
+                    harness: None,
+                    profile: None,
+                    done_when: None,
+                },
+                Some(&review),
+            );
+            if let Err(error) = recorded {
+                let error = error.message().to_string();
+                return Box::pin(async move { Err(error) });
+            }
+            if LAUNCH_FAILS.with(Cell::take) {
+                let failed = fleet::storage::db::ThreadState::Failed;
+                storage
+                    .set_thread_state(&id, failed, &fleet::storage::db::ThreadFields::default())
+                    .unwrap();
+                return Box::pin(async { Err("no pane".into()) });
+            }
             Box::pin(async move {
                 Ok(fleet::daemon::slack::ReviewStarted {
                     label: format!("p1/r-7-council ({id})"),
@@ -490,6 +502,8 @@ thread_local! {
     static INVESTIGATE_GATE: RefCell<Option<Rc<tokio::sync::Notify>>> = const { RefCell::new(None) };
     static JOIN_REVIEWS: Cell<bool> = const { Cell::new(false) };
     static REFUSE_REVIEW: Cell<Option<i64>> = const { Cell::new(None) };
+    /// The next review is admitted, then no pane opens for it.
+    static LAUNCH_FAILS: Cell<bool> = const { Cell::new(false) };
     static APPROVAL_HANDLER: RefCell<Option<fleet::daemon::slack::ReviewApprovalFn>> = const { RefCell::new(None) };
     static POSTED_HANDLER: RefCell<Option<fleet::daemon::slack::ReviewPostedFn>> = const { RefCell::new(None) };
     static POSTED_REVIEW: RefCell<Result<Option<Posted>, String>> = const { RefCell::new(Ok(None)) };
@@ -8191,8 +8205,27 @@ fn finish_thread_report(rig: &Rig, id: &str, text: &str, done: bool) {
         .unwrap();
 }
 
+/// Gives the review of `id` a session, as a discussion that opened has.
+fn opened(rig: &Rig, id: &str) -> String {
+    let session = format!("s-{id}");
+    if rig.storage.session(&session).unwrap().is_none() {
+        let (run, _) = rig.storage.begin_run(1).unwrap();
+        rig.storage
+            .begin_session(&session, run.id, "claude", None, None, None, None)
+            .unwrap();
+    }
+    let state = rig.storage.thread(id).unwrap().unwrap().state;
+    let fields = fleet::storage::db::ThreadFields {
+        error: None,
+        session_id: Some(session.clone()),
+    };
+    rig.storage.set_thread_state(id, state, &fields).unwrap();
+    session
+}
+
 /// The review of `id` already failed four times: no other attempt follows this one.
 fn last_attempt(rig: &Rig, id: &str) {
+    opened(rig, id);
     let db = rusqlite::Connection::open(rig._db.path().join("fleet.sqlite")).unwrap();
     db.execute(
         "INSERT INTO slack_review_retries (thread, attempt, due_at, result) VALUES (?, 4, NULL, '{}')",

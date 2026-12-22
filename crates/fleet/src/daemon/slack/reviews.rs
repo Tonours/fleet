@@ -17,7 +17,7 @@ use std::rc::Rc;
 
 mod retry;
 
-use retry::Next;
+use retry::{After, Next};
 
 const PREFIX: &str = "fleet-review-result: ";
 const VERIFY_MS: i64 = 10 * 60_000;
@@ -28,6 +28,23 @@ const POSTED_APPROVAL: &str = "La PR est approuvée sur GitHub";
 const FOLLOWUP_DONE: &str = "\nToutes les corrections sont vérifiées, le suivi s'arrête.";
 const FOLLOWUP_CLEAN: &str = "\nLe suivi s'arrête, sauf si la PR a bougé depuis.";
 
+/// A review that ended without a verdict and starts again.
+pub struct RetriedReview {
+    pub thread: String,
+    /// The commit on which GitHub was seen to hold no verdict: only that one starts.
+    pub head: String,
+}
+
+impl RetriedReview {
+    pub fn check_head(&self, head: &str) -> std::result::Result<(), String> {
+        if self.head == head {
+            Ok(())
+        } else {
+            Err("la PR a changé pendant la relance".into())
+        }
+    }
+}
+
 pub struct ReviewOrigin {
     pub channel: String,
     pub root_ts: String,
@@ -35,8 +52,8 @@ pub struct ReviewOrigin {
     pub created_at: String,
     /// The message may already have a review of this PR, which this one replaces.
     pub again: bool,
-    /// The discussion that ended without a verdict and whose request this one takes over.
-    pub retry: Option<String>,
+    /// The review whose request this one takes over.
+    pub retry: Option<RetriedReview>,
 }
 
 impl ReviewOrigin {
@@ -305,14 +322,14 @@ impl Slack {
         // The verdict and its link come from one reading. A stored error is
         // final: its reaction may already show.
         let mut unfinished = None;
-        let (result, link) = match last_error.or(stored) {
+        let (mut result, link) = match last_error.or(stored) {
             Some(result) if result.is_error() => (result, None),
             stored => {
                 let reported = self.completed_review(&run).await?;
                 if reported.is_none() && stored.is_none() {
                     return self.deliver_review(item).await;
                 }
-                unfinished = Some(reported.as_ref().is_some_and(Result::is_error));
+                unfinished = Some(reported.clone().filter(Result::is_error));
                 match self
                     .posted_instead(&run, reported, stored.clone(), found)
                     .await
@@ -326,16 +343,22 @@ impl Slack {
                 }
             }
         };
-        let Some(result) = self.verify_result(&run, result).await? else {
-            return self.withdraw_result(item).await;
+        result = match self.verify_result(&run, result).await? {
+            Some(result) => result,
+            None => return self.withdraw_result(item).await,
         };
         // Under auto-verdict a finished run approves or requests changes: the
         // comment a failed one left is no verdict.
-        let again = unfinished.is_some_and(|failed| {
-            result.is_error() || self.auto_verdict && failed && result.verdict == Verdict::Commented
-        });
-        if again && self.try_again_later(&run, &result)? {
-            return self.deliver_review(item).await;
+        if let Some(failure) = unfinished {
+            let no_verdict =
+                failure.filter(|_| self.auto_verdict && result.verdict == Verdict::Commented);
+            if result.is_error() || no_verdict.is_some() {
+                match (self.try_again_later(&run, &result)?, no_verdict) {
+                    (After::Planned, _) => return self.deliver_review(item).await,
+                    (After::Exhausted, Some(failure)) => result = failure,
+                    _ => {}
+                }
+            }
         }
         if !result.is_error() {
             self.storage.end_slack_review_verification(item)?;

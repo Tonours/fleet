@@ -5872,7 +5872,7 @@ fn another_attempt_takes_over_the_review_request() {
         .unwrap();
     assert!(
         storage
-            .schedule_slack_review_retry("first", DUE, "lost")
+            .schedule_slack_review_retry("first", DUE, "lost", true)
             .unwrap()
     );
     let retry = |from: &str, id: &str, number: i64| {
@@ -5900,6 +5900,14 @@ fn another_attempt_takes_over_the_review_request() {
         assert!(retry(from, id, number).is_err(), "{id}");
         assert!(storage.thread(id).unwrap().is_none(), "{id}");
     }
+    assert!(
+        retry("first", "refused-running", 7).is_err(),
+        "its discussion still runs"
+    );
+    let failed = fleet::storage::db::ThreadState::Failed;
+    storage
+        .set_thread_state("first", failed, &Default::default())
+        .unwrap();
     retry("first", "second", 7).unwrap();
     assert!(
         retry("second", "refused-4", 7).is_err(),
@@ -5959,7 +5967,9 @@ fn a_review_waits_for_its_next_attempt_only_while_its_verdict_is_unsent() {
     );
     for id in ["sent", "sending", "done"] {
         assert!(
-            !storage.schedule_slack_review_retry(id, DUE, "e").unwrap(),
+            !storage
+                .schedule_slack_review_retry(id, DUE, "e", true)
+                .unwrap(),
             "{id}"
         );
         assert!(storage.slack_review_retry(id).unwrap().is_none(), "{id}");
@@ -5972,7 +5982,7 @@ fn a_review_waits_for_its_next_attempt_only_while_its_verdict_is_unsent() {
     for attempt in 1..=2 {
         assert!(
             storage
-                .schedule_slack_review_retry("waiting", DUE, "e")
+                .schedule_slack_review_retry("waiting", DUE, "e", true)
                 .unwrap()
         );
         let row = storage.slack_review_retry("waiting").unwrap().unwrap();
@@ -5989,7 +5999,7 @@ fn a_review_waits_for_its_next_attempt_only_while_its_verdict_is_unsent() {
     let row = storage.slack_review_retry("waiting").unwrap().unwrap();
     assert_eq!((row.attempt, row.due_at.as_deref()), (2, Some(later)));
     storage
-        .end_slack_review_retry("waiting", &"c".repeat(40))
+        .end_slack_review_retry("waiting", &"c".repeat(40), None)
         .unwrap();
     storage
         .postpone_slack_review_retry("waiting", later)
@@ -6002,6 +6012,37 @@ fn a_review_waits_for_its_next_attempt_only_while_its_verdict_is_unsent() {
     );
 }
 
+// it: a run that never opened costs no attempt; the end of the wait is stored with the result that
+// closes the review, which replaces no verdict
+#[test]
+fn a_review_that_stops_waiting_keeps_the_result_that_closes_it() {
+    let dir = temp_dir();
+    let storage = open(&db_path(&dir));
+    waiting_review(&storage, "waiting", 7);
+    for (counted, attempt) in [(false, 0), (true, 1), (false, 1)] {
+        assert!(
+            storage
+                .schedule_slack_review_retry("waiting", DUE, "e", counted)
+                .unwrap()
+        );
+        let row = storage.slack_review_retry("waiting").unwrap().unwrap();
+        assert_eq!(row.attempt, attempt);
+    }
+    for (result, kept) in [
+        (None, None),
+        (Some("over"), Some("over")),
+        (Some("late"), Some("over")),
+    ] {
+        storage
+            .end_slack_review_retry("waiting", &"c".repeat(40), result)
+            .unwrap();
+        let row = storage.slack_review_retry("waiting").unwrap().unwrap();
+        assert_eq!(row.due_at, None);
+        let review = storage.slack_review("waiting").unwrap().unwrap();
+        assert_eq!(review.result.as_deref(), kept);
+    }
+}
+
 // it: asking again starts the waiting attempt of this PR and reviewer now; another PR, another
 // account and a running review are left alone
 #[test]
@@ -6012,7 +6053,11 @@ fn asking_again_starts_the_waiting_review_now() {
         waiting_review(&storage, id, number);
     }
     for id in ["waiting", "neighbor"] {
-        assert!(storage.schedule_slack_review_retry(id, DUE, "e").unwrap());
+        assert!(
+            storage
+                .schedule_slack_review_retry(id, DUE, "e", true)
+                .unwrap()
+        );
     }
     let now = "2026-12-22T10:00:30.000Z";
     let ask = |number: i64, reviewer: &str| {
@@ -6074,7 +6119,7 @@ fn a_waiting_review_is_not_a_failed_thread() {
     assert_eq!(shown()["waiting"], "failed");
     assert!(
         storage
-            .schedule_slack_review_retry("waiting", DUE, "e")
+            .schedule_slack_review_retry("waiting", DUE, "e", true)
             .unwrap()
     );
     let after = shown();

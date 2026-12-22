@@ -14,14 +14,17 @@ fn retry_row(row: &Row<'_>) -> rusqlite::Result<SlackReviewRetry> {
 }
 
 /// Moves the pending request of `from`, with the messages, attempts and follow-up it
-/// carries, to the discussion `review` admits.
+/// carries, to the discussion `review` admits. Refused when `from` runs, or when the
+/// owner stopped it: GitHub was read since that was last checked.
 pub(super) fn take_over_on(conn: &Connection, from: &str, review: &SlackReview) -> Res<()> {
     conn.execute_batch("PRAGMA defer_foreign_keys = ON")?;
     if execute(
         conn,
         "UPDATE slack_reviews SET thread = ?, head = ?, reviewer = ?, verify_started_at = NULL, result = NULL
          WHERE thread = ? AND reaction = 'pending' AND lower(repo) = lower(?) AND number = ?
-         AND thread IN (SELECT thread FROM slack_review_retries WHERE due_at IS NOT NULL)",
+         AND thread IN (SELECT thread FROM slack_review_retries WHERE due_at IS NOT NULL)
+         AND thread NOT IN (SELECT id FROM threads WHERE state NOT IN ('failed', 'resolved')
+           OR state = 'resolved' AND done_at IS NULL AND resolve_reason IS NOT 'superseded')",
         params![
             review.thread,
             review.head,
@@ -69,13 +72,14 @@ impl Storage {
         })
     }
 
-    /// Counts one more attempt of a pending request and drops the error it had
-    /// stored; `false` once its verdict left for Slack.
+    /// Plans one more attempt of a pending request and drops the error it had
+    /// stored; `counted` when the last one ran. `false` once its verdict left for Slack.
     pub fn schedule_slack_review_retry(
         &self,
         thread: &str,
         due_at: &str,
         result: &str,
+        counted: bool,
     ) -> Result<bool, StorageError> {
         self.with("schedule slack review retry", |conn| {
             transaction(conn, true, || {
@@ -89,9 +93,9 @@ impl Storage {
                 }
                 execute(
                     conn,
-                    "INSERT INTO slack_review_retries (thread, attempt, due_at, result) VALUES (?1, 1, ?2, ?3)
-                     ON CONFLICT (thread) DO UPDATE SET attempt = attempt + 1, due_at = excluded.due_at, result = excluded.result",
-                    params![thread, due_at, result],
+                    "INSERT INTO slack_review_retries (thread, attempt, due_at, result) VALUES (?1, ?4, ?2, ?3)
+                     ON CONFLICT (thread) DO UPDATE SET attempt = attempt + excluded.attempt, due_at = excluded.due_at, result = excluded.result",
+                    params![thread, due_at, result, counted],
                 )?;
                 Ok(true)
             })
@@ -114,8 +118,14 @@ impl Storage {
         })
     }
 
-    /// Ends the wait of a request that needs no other run, read at `head`.
-    pub fn end_slack_review_retry(&self, thread: &str, head: &str) -> Result<(), StorageError> {
+    /// Ends the wait of a request that needs no other run, read at `head`, with the
+    /// `result` that closes it when no verdict will come.
+    pub fn end_slack_review_retry(
+        &self,
+        thread: &str,
+        head: &str,
+        result: Option<&str>,
+    ) -> Result<(), StorageError> {
         self.with("end slack review retry", |conn| {
             transaction(conn, true, || {
                 execute(
@@ -125,8 +135,8 @@ impl Storage {
                 )?;
                 execute(
                     conn,
-                    "UPDATE slack_reviews SET head = ? WHERE thread = ? AND reaction = 'pending'",
-                    params![head, thread],
+                    "UPDATE slack_reviews SET head = ?, result = coalesce(result, ?) WHERE thread = ? AND reaction = 'pending'",
+                    params![head, result, thread],
                 )?;
                 Ok(())
             })
@@ -134,7 +144,7 @@ impl Storage {
     }
 
     /// The owner asked for a review of this PR again: the request already waiting
-    /// for its next attempt starts it now, with all its attempts back.
+    /// for its next attempt starts it now, with all its attempts and time back.
     pub fn hasten_slack_review_retry(
         &self,
         repo: &str,
@@ -155,6 +165,11 @@ impl Storage {
                     execute(
                         conn,
                         "UPDATE slack_review_retries SET attempt = 0, due_at = ? WHERE thread = ?",
+                        params![now, thread],
+                    )?;
+                    execute(
+                        conn,
+                        "UPDATE slack_reviews SET created_at = ? WHERE thread = ?",
                         params![now, thread],
                     )?;
                 }

@@ -193,7 +193,7 @@ impl Threads {
         if thread.state == ThreadState::Resolved && thread.kept.is_none() {
             // A reason given late, or lost to a stop after the resolve, still lands.
             if let Some(reason) = &reason {
-                self.storage.set_resolve_reason(&id, reason)?;
+                self.storage.set_resolve_reason(&id, Some(reason))?;
             }
             return Ok(ThreadResolveResult::already(&thread));
         }
@@ -206,13 +206,24 @@ impl Threads {
         if self.inflight.borrow().contains(&id) {
             return Err(CallError::Other(format!("thread {id} is busy; try again")));
         }
+        // Written before the resolve: a stop between the two would leave a review
+        // that starts again looking like one the owner stopped.
+        let before = thread.resolve_reason;
+        let kept = thread.state == ThreadState::Resolved;
+        let reason = reason.or_else(|| before.clone().filter(|_| kept));
+        if reason != before {
+            self.storage.set_resolve_reason(&id, reason.as_deref())?;
+        }
         let step = self
             .held(
                 &id,
                 self.resolve_step(&id, ThreadResolution::Owner, None, no_report, discard),
             )
-            .await?;
-        let Some((done, report)) = step else {
+            .await;
+        if !matches!(step, Ok(Some(_))) && reason != before {
+            self.storage.set_resolve_reason(&id, before.as_deref())?;
+        }
+        let Some((done, report)) = step? else {
             return match self.storage.thread(&id)? {
                 Some(thread) if thread.state == ThreadState::Resolved => {
                     Ok(ThreadResolveResult::already(&thread))
@@ -223,9 +234,6 @@ impl Threads {
                 ))),
             };
         };
-        if let Some(reason) = &reason {
-            self.storage.set_resolve_reason(&id, reason)?;
-        }
         Ok(ThreadResolveResult {
             thread: id,
             resolution: done.resolution,

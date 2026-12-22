@@ -1684,6 +1684,50 @@ fn supersede_settled_review_frees_the_slug_of_a_round_with_a_verdict_only() {
     });
 }
 
+// it: the reason is stored before the thread is resolved, so a stop in between cannot lose it; it
+// goes away when the resolve fails, and an earlier one never stands for a later resolve
+#[test]
+fn a_resolve_reason_is_stored_before_the_resolve() {
+    run(async {
+        let env = setup(vec![project()]);
+        let council = || params(&[("slug", json!("r-7")), ("discussion", json!(true))]);
+        let resolve = |id: &str, reason: Option<&str>| {
+            let mut fields = json!({"id": id, "noReport": true});
+            if let Some(reason) = reason {
+                fields["reason"] = json!(reason);
+            }
+            let threads = env.threads.clone();
+            async move { threads.resolve(Some(&fields)).await }
+        };
+        let started_one = started(&env, &council()).await.thread;
+        *env.panes.end_error.borrow_mut() = Some("no answer".into());
+        assert!(resolve(&started_one, Some("superseded")).await.is_err());
+        assert_eq!(env.thread(&started_one).resolve_reason, None);
+        *env.panes.end_error.borrow_mut() = None;
+        env.storage
+            .set_resolve_reason(&started_one, Some("superseded"))
+            .unwrap();
+        resolve(&started_one, None).await.expect("resolve");
+        assert_eq!(env.thread(&started_one).resolve_reason, None);
+
+        let next = started(&env, &council()).await.thread;
+        rusqlite::Connection::open(format!("{}/fleet.sqlite", env.dir))
+            .unwrap()
+            .execute_batch(
+                "CREATE TRIGGER reason_first BEFORE UPDATE OF state ON threads
+                 WHEN NEW.state = 'resolved' AND NEW.resolve_reason IS NULL
+                 BEGIN SELECT RAISE(ABORT, 'no reason yet'); END;",
+            )
+            .unwrap();
+        resolve(&next, Some("superseded")).await.expect("resolve");
+        let old = env.thread(&next);
+        assert_eq!(
+            (old.state, old.resolve_reason.as_deref()),
+            (ThreadState::Resolved, Some("superseded"))
+        );
+    });
+}
+
 // it: a review about to start again gives its name without a verdict, unless it runs or another
 // discussion holds that name
 #[test]

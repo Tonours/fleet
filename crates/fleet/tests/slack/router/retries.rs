@@ -10,10 +10,11 @@ async fn requested(rig: &Rig) {
     ask_in_thread(rig, "5.1", "review https://github.com/o/r/pull/7").await;
 }
 
+/// The run of `id` got a session, then died.
 fn fail(rig: &Rig, id: &str) {
     let lost = ThreadFields {
-        error: Some("worker launch failed".to_string()),
-        ..Default::default()
+        error: Some("its session was lost".to_string()),
+        session_id: Some(opened(rig, id)),
     };
     rig.storage
         .set_thread_state(id, ThreadState::Failed, &lost)
@@ -311,5 +312,210 @@ fn a_failed_followup_run_starts_again() {
         sweep_at(&rig, 9).await;
         assert_eq!(request_reaction(&rig), "white_check_mark");
         rig.slack.stop().await;
+    });
+}
+
+// it: a pause or a GitHub hold longer than three days ends the review; a shorter one does not
+#[test]
+fn a_pause_longer_than_three_days_ends_the_review() {
+    run(async {
+        for (minute, told) in [(72 * 60 - 1, 0), (72 * 60 + 1, 1)] {
+            let rig = rig();
+            requested(&rig).await;
+            fail(&rig, "th-2");
+            sweep_at(&rig, 0).await;
+            rig.storage.set_paused(true).unwrap();
+            sweep_at(&rig, minute).await;
+            assert_eq!(review_diagnostics(&rig).len(), told, "{minute}");
+            rig.storage.set_paused(false).unwrap();
+            sweep_at(&rig, minute + 1).await;
+            assert_eq!(starts().len(), 2 - told, "{minute}");
+            rig.slack.stop().await;
+        }
+    });
+}
+
+// it: asking again gives the waiting review three new days
+#[test]
+fn asking_again_gives_the_review_its_time_back() {
+    run(async {
+        let rig = rig();
+        requested(&rig).await;
+        fail(&rig, "th-2");
+        sweep_at(&rig, 0).await;
+        rig.storage.set_paused(true).unwrap();
+        let asked = iso_string(T0 + 71 * 60 * 60_000);
+        let waiting = rig
+            .storage
+            .hasten_slack_review_retry("o/r", 7, "me", &asked);
+        assert_eq!(waiting.unwrap().as_deref(), Some("th-2"));
+        sweep_at(&rig, 73 * 60).await;
+        silent(&rig);
+        sweep_at(&rig, 144 * 60).await;
+        assert_eq!(review_diagnostics(&rig).len(), 1);
+        rig.slack.stop().await;
+    });
+}
+
+// it: a discussion that never opened costs no attempt and waits longer each time; one that opened
+// costs one
+#[test]
+fn a_review_that_never_opened_costs_no_attempt() {
+    run(async {
+        let rig = rig();
+        requested(&rig).await;
+        fail(&rig, "th-2");
+        sweep_at(&rig, 0).await;
+        let mut minute = 1;
+        for n in 2..=8 {
+            LAUNCH_FAILS.with(|fails| fails.set(true));
+            sweep_at(&rig, minute).await;
+            assert_eq!(starts().len(), n);
+            sweep_at(&rig, minute).await;
+            let id = format!("th-2-{n}");
+            let retry = rig.storage.slack_review_retry(&id).unwrap().unwrap();
+            assert_eq!(retry.attempt, 1, "{id}");
+            let wait = (minute * 30_000).clamp(60_000, 120 * 60_000);
+            let due = iso_string(T0 + minute * 60_000 + wait);
+            assert_eq!(retry.due_at, Some(due), "{id}");
+            silent(&rig);
+            minute += wait.div_euclid(60_000) + 1;
+        }
+        sweep_at(&rig, minute).await;
+        fail(&rig, "th-2-9");
+        sweep_at(&rig, minute).await;
+        let retry = rig.storage.slack_review_retry("th-2-9").unwrap().unwrap();
+        assert_eq!(retry.attempt, 2);
+        rig.slack.stop().await;
+    });
+}
+
+// it: a review that cannot open for three days ends
+#[test]
+fn a_review_that_never_opens_ends_after_three_days() {
+    run(async {
+        let rig = rig();
+        requested(&rig).await;
+        fail(&rig, "th-2");
+        sweep_at(&rig, 0).await;
+        LAUNCH_FAILS.with(|fails| fails.set(true));
+        sweep_at(&rig, 72 * 60).await;
+        assert!(review_diagnostics(&rig).is_empty());
+        sweep_at(&rig, 72 * 60 + 1).await;
+        sweep_at(&rig, 90 * 60).await;
+        assert_eq!(review_diagnostics(&rig).len(), 1);
+        assert_eq!(starts().len(), 2);
+        rig.slack.stop().await;
+    });
+}
+
+// it: the shortcut that asked still gets the verdict when an attempt was admitted but did not open
+#[test]
+fn a_shortcut_gets_the_verdict_after_an_attempt_that_never_opened() {
+    run(async {
+        let rig = rig();
+        rig.send(source_shortcut()).await;
+        fail(&rig, "th-2");
+        sweep_at(&rig, 0).await;
+        LAUNCH_FAILS.with(|fails| fails.set(true));
+        sweep_at(&rig, 1).await;
+        sweep_at(&rig, 1).await;
+        sweep_at(&rig, 2).await;
+        assert_eq!(starts().len(), 3);
+        let before = rig.sent("SecretReturn123").len();
+        POSTED_REVIEW
+            .with(|answer| *answer.borrow_mut() = Ok(held(7, PostedVerdict::ChangesRequested)));
+        finish_thread_report(&rig, "th-2-3", &review_report("changes-requested"), true);
+        sweep_at(&rig, 3).await;
+        assert_eq!(rig.sent("SecretReturn123").len(), before + 1);
+        rig.slack.stop().await;
+    });
+}
+
+// it: a review the owner stops while GitHub is read does not start again; one freed for its next
+// attempt does
+#[test]
+fn a_review_stopped_during_the_github_reading_does_not_start_again() {
+    run(async {
+        for (reason, expected) in [(None, 1), (Some("superseded"), 2)] {
+            let rig = rig();
+            requested(&rig).await;
+            fail(&rig, "th-2");
+            sweep_at(&rig, 0).await;
+            let storage = Rc::clone(&rig.storage);
+            ACTIVITY_HANDLER.with(|handler| {
+                *handler.borrow_mut() = Some(Rc::new(move |_, _| {
+                    storage
+                        .resolve_thread(
+                            "th-2",
+                            &fleet::storage::db::Resolved {
+                                resolution: fleet::storage::db::ThreadResolution::Owner,
+                                head: None,
+                                kept: None,
+                            },
+                        )
+                        .unwrap();
+                    storage.set_resolve_reason("th-2", reason).unwrap();
+                    Box::pin(async { Ok(pr_activity(FIRST_HEAD, None)) })
+                }));
+            });
+            sweep_at(&rig, 1).await;
+            sweep_at(&rig, 10).await;
+            let pending = rig.storage.pending_slack_reviews().unwrap();
+            assert_eq!(pending.len(), expected - 1, "{reason:?}");
+            assert_eq!(review_diagnostics(&rig).len(), 2 - expected, "{reason:?}");
+            rig.slack.stop().await;
+        }
+    });
+}
+
+// it: a commit pushed between the reading and the start is read first
+#[test]
+fn an_attempt_starts_only_on_the_commit_it_read() {
+    run(async {
+        let rig = rig();
+        requested(&rig).await;
+        fail(&rig, "th-2");
+        sweep_at(&rig, 0).await;
+        REVIEW_HEAD.with(|head| *head.borrow_mut() = SECOND_HEAD.to_string());
+        sweep_at(&rig, 1).await;
+        assert_eq!(starts().len(), 1);
+        silent(&rig);
+        push(SECOND_HEAD);
+        sweep_at(&rig, 6).await;
+        assert_eq!(starts().len(), 2);
+        assert_eq!(
+            rig.storage.pending_slack_reviews().unwrap()[0].head,
+            SECOND_HEAD
+        );
+        rig.slack.stop().await;
+    });
+}
+
+// it: with auto-verdict, a review that used all its attempts ends without a verdict even when a lost
+// run left comments; without it the comments settle it
+#[test]
+fn comments_of_the_last_lost_run_are_no_verdict_with_auto_verdict() {
+    run(async {
+        for auto_verdict in [true, false] {
+            AUTO_VERDICT.with(|auto| auto.set(auto_verdict));
+            let rig = rig();
+            requested(&rig).await;
+            last_attempt(&rig, "th-2");
+            POSTED_REVIEW
+                .with(|answer| *answer.borrow_mut() = Ok(held(7, PostedVerdict::Commented)));
+            fail(&rig, "th-2");
+            sweep_at(&rig, 0).await;
+            sweep_at(&rig, 1).await;
+            assert_eq!(starts().len(), 1);
+            let shown = if auto_verdict {
+                "x"
+            } else {
+                "table_tennis_paddle_and_ball"
+            };
+            assert_eq!(shown_on(&rig, "5.1"), [shown]);
+            assert_eq!(review_diagnostics(&rig).len(), usize::from(auto_verdict));
+            rig.slack.stop().await;
+        }
     });
 }

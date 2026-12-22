@@ -39,6 +39,7 @@ import { type Cursor, type Scope, type Space, keyOf, pullKey, shortcuts, spaces 
 import { isDesktopMessageAvailable } from './dialogueState';
 import { Decision } from './Decision';
 import { Help } from './Help';
+import { singleKeys, useSingleKeys } from './singleKeys';
 import { type Detail, type Draft, display, hasDecisionDraft, peek, pendingId } from './decisions';
 import { broughtBack, inView } from './inView';
 import { behindModal, focusTitle, ReturnFocus } from './modal';
@@ -416,6 +417,7 @@ export const Workspace = memo(function Workspace(props: Props) {
   } = presented;
   const pendingExtra = !!pending && !visibleQuestions.some((q) => q.id === pending);
   const queueCue = queueCueSummary(presented, pendingExtra);
+  const letters = useSingleKeys();
   const blocked = board.needsYou.blocked.items.length + omitted.counts.blocked;
   const trust = board.needsYou.trust.items.length + omitted.counts.trust;
   // The observation the known needs call for comes first.
@@ -866,6 +868,7 @@ export const Workspace = memo(function Workspace(props: Props) {
       }
       return;
     }
+    if (key.length === 1 && !singleKeys()) return;
     // Global shortcuts never fire inside inputs (including radios/checkboxes), textareas, or inline AskDecisionCard.
     // Its title is no control: the letters work from there. The digits stay with its options.
     if ((/^\d$/.test(key) || !e.target.matches('[data-part=ask-decision] :is(h2, h3)')) && e.target.closest(
@@ -971,7 +974,7 @@ export const Workspace = memo(function Workspace(props: Props) {
                       variant="ghost"
                       className="group relative h-8 min-w-6 shrink-0 gap-2 rounded-[0.625rem] px-1 text-xs/5 hover:bg-secondary aria-[current]:bg-surface-strong aria-[current]:font-semibold aria-[current]:text-foreground @min-[34rem]:px-2 @min-[34rem]:text-[0.8125rem]/5 @min-[50rem]:h-[2.1875rem] @min-[67rem]:px-3 @min-[67rem]:text-sm"
                       aria-current={space === id ? 'page' : undefined}
-                      aria-keyshortcuts={key}
+                      aria-keyshortcuts={letters ? key : undefined}
                       aria-describedby={id === 'chief' && waiting ? 'waiting' : undefined}
                       onClick={(e) => {
                         if (e.detail > 0) main.current?.setAttribute('data-pointer-focus', '');
@@ -991,14 +994,14 @@ export const Workspace = memo(function Workspace(props: Props) {
                           />
                         )}
                       </span>
-                      <span
+                      {letters && <span
                         aria-hidden
                         data-part="shortcut-hint"
                         className="pointer-events-none absolute top-full left-1/2 z-20 mt-1 hidden -translate-x-1/2 items-center gap-1 rounded-md border border-border bg-popover px-1.5 py-0.5 text-xs font-normal whitespace-nowrap text-muted-foreground shadow-sm @min-[50rem]:group-hover:inline-flex @min-[50rem]:group-focus-visible:inline-flex"
                       >
                         <span>Touche</span>
                         <Kbd>{key}</Kbd>
-                      </span>
+                      </span>}
                     </Button>
                   </Fragment>
                 );
@@ -1022,7 +1025,7 @@ export const Workspace = memo(function Workspace(props: Props) {
               variant="ghost"
               size="icon"
               aria-label="Raccourcis"
-              aria-keyshortcuts="?"
+              aria-keyshortcuts={letters ? '?' : undefined}
               onClick={() => setDialog('help')}
             >
               <CircleHelp className="size-4" />
@@ -1030,6 +1033,8 @@ export const Workspace = memo(function Workspace(props: Props) {
           </>,
           nav,
         )}
+      {/* A decision that arrives is said once, politely: the card itself never takes the focus. */}
+      <p role="status" data-part="waiting-news" className="sr-only">{queueCue?.label}</p>
       {notice && (
         <p role="status">
           Journal réinitialisé · La continuité de lecture est interrompue.{' '}

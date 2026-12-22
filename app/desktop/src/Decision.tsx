@@ -14,6 +14,7 @@ import { Textarea } from '#components/ui/textarea';
 import { cn } from '#lib/utils';
 import { exchange, operationId } from './dialogue';
 import { broughtBack } from './inView';
+import { useSingleKeys } from './singleKeys';
 import { takeFirstDecision } from './firstDecision';
 import {
   compare,
@@ -649,6 +650,7 @@ export function Decision({
   const inlineHeading = useRef<HTMLHeadingElement>(null);
   const keyHandlerRef = useRef<((e: KeyboardEvent<HTMLElement>) => void) | null>(null);
   const moveFocus = useRef(false);
+  const letters = useSingleKeys();
   const [editingFromReview, setEditingFromReview] = useState(false);
   const initial = useRef(initialDetail);
   const live = useRef(false);
@@ -857,6 +859,11 @@ export function Decision({
       moveFocus.current = false;
     }
   }, [step, draft?.checkedRevision, conflict?.revision, receipt?.operation]);
+  useLayoutEffect(() => {
+    if (!moveFocus.current) return;
+    (inline === undefined ? heading : inlineHeading).current?.focus();
+    moveFocus.current = false;
+  }, [refused, problem]);
 
   async function send() {
     const canSendInlineSingle =
@@ -888,6 +895,8 @@ export function Decision({
     }
     setProblem('');
     setRefused('');
+    // The button that sends goes away with the send.
+    const held = inline === undefined || !!cardRef.current?.contains(document.activeElement);
     setOperation(op);
     sending.current = true;
     setBusy(true);
@@ -921,6 +930,7 @@ export function Decision({
       }
     } catch (error) {
       if (!live.current) return;
+      moveFocus.current = held && document.activeElement === document.body;
       if (error === 'rejected') {
         forget(op);
         setRefused('Envoi refusé. Vérifie la taille des réponses et l’état de Fleet.');
@@ -1212,7 +1222,7 @@ export function Decision({
                     Retour
                   </Button>
                 )}
-                {current.options.length > 0 && (
+                {letters && current.options.length > 0 && (
                   <span className="ml-auto hidden items-center gap-1.5 text-xs text-muted-foreground sm:inline-flex sm:group-focus-within/decision:hidden [body:has(:is(input,textarea):focus)_&]:hidden">
                     <Kbd aria-hidden>1</Kbd>
                     <span>répondre au clavier</span>
@@ -1322,12 +1332,12 @@ export function Decision({
     >
       <div className="grid gap-3.5">
         {scope.disabled && view && !operation && (
-          <StatusLabel as="p" tone="warning">
+          <StatusLabel as="p" tone="warning" role="status">
             Hors connexion · Envoi suspendu
           </StatusLabel>
         )}
         {scope.board.paused && (
-          <StatusLabel as="p" tone="warning">
+          <StatusLabel as="p" tone="warning" role="status">
             Fleet en pause · Envoi suspendu
           </StatusLabel>
         )}

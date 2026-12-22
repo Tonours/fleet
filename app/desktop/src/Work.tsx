@@ -27,6 +27,7 @@ import { waitingFor } from './activity';
 import { dateLabel } from './board';
 import type { ReviewResult } from './proofs';
 import { Requests } from './ExistingRequests';
+import { useSingleKeys } from './singleKeys';
 import { identity } from './requests';
 import {
   label,
@@ -867,6 +868,7 @@ export function Personal({
       toggleRef.current?.focus({ preventScroll: true });
     }
   }, [listOpen]);
+  const letters = useSingleKeys();
   const prWords = plain(prQuery).split(/\s+/).filter(Boolean);
   const { at } = usePoll(visible && recent);
   const recentGroups = useMemo(() => (prs?.groups ?? []).map((group) => ({
@@ -923,12 +925,12 @@ export function Personal({
           <input
             type="checkbox"
             className="m-0 accent-foreground"
-            aria-keyshortcuts="H"
+            aria-keyshortcuts={letters ? 'H' : undefined}
             checked={recent}
             onChange={(e) => setRecent(e.currentTarget.checked)}
           />
           Dernière heure
-          <Kbd aria-hidden>H</Kbd>
+          {letters && <Kbd aria-hidden>H</Kbd>}
         </label>
       </div>
       <p data-anchor className="mt-1 text-xs">

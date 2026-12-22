@@ -2,7 +2,7 @@ import { ReferenceScope } from './WebLink';
 import { PollClock, usePoll } from './pollClock';
 import type { Reading } from './desktop';
 import { RefreshCw } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { StatusLabel } from '#components/status-label';
 import { Button } from '#components/ui/button';
 import { Dialog } from '#components/ui/dialog';
@@ -266,6 +266,19 @@ export default function App() {
     setDraftOwner(present ? workspaceKey : undefined);
   }, [workspaceKey]);
   const [diagnosticsOpen, setDiagnosticsOpen] = useState(false);
+  // Only a refresh someone asked for is said. The regular reads stay silent.
+  const asked = useRef(false);
+  const [refreshed, setRefreshed] = useState('');
+  const refresh = useCallback(() => {
+    asked.current = true;
+    setRefreshed('');
+    retry();
+  }, [retry]);
+  useEffect(() => {
+    if (loading) return;
+    setRefreshed(!asked.current ? '' : !error ? 'Relevé actualisé' : board ? 'Nouvel essai automatique' : '');
+    asked.current = false;
+  }, [loading, error]);
   // Rebuilding the feed for a cursor reset must not throw away quota drafts.
   const drafts = useMemo(() => new Map<string, Draft>(), [target, board?.desktop?.feed.cursor.epoch]);
   useEffect(() => {
@@ -297,7 +310,11 @@ export default function App() {
             className="w-auto max-w-[65vw] @min-[15rem]:max-w-[30vw]"
             aria-label="Source Fleet"
             value={target}
-            onChange={(event) => setTarget(event.currentTarget.value as Target)}
+            onChange={(event) => {
+              asked.current = false;
+              setRefreshed('');
+              setTarget(event.currentTarget.value as Target);
+            }}
           >
             {(Object.keys(names) as Target[]).map((id) => (
               <option key={id} value={id}>
@@ -311,7 +328,7 @@ export default function App() {
             aria-label="Actualiser"
             title="Actualiser"
             aria-disabled={loading}
-            onClick={retry}
+            onClick={refresh}
           >
             <RefreshCw className="size-4" />
           </Button>
@@ -342,6 +359,9 @@ export default function App() {
                   : 'Connexion…'}
           </StatusLabel>
           {board && error && <span>Nouvel essai automatique</span>}
+          <span aria-live="polite" className="sr-only">
+            {refreshed}
+          </span>
           {board && (error || board.paused) && hasLocalDraft && (
             <span data-part="draft-preserved" className="font-medium text-foreground">
               Brouillon local conservé

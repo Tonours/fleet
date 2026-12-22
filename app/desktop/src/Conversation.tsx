@@ -1392,6 +1392,8 @@ export function Conversation({
       (isPending && !queueing)
     )
       return;
+    // The send button is about to be disabled: keep the focus in the form.
+    if (document.activeElement instanceof HTMLButtonElement) composerInput.current?.focus({ preventScroll: true });
     setFeedback('');
     setMissingPending(undefined);
     const op = operationId();
@@ -1967,7 +1969,7 @@ export function Conversation({
                   multiple
                   disabled={!canStageFiles}
                   aria-label="Sélectionner des fichiers à joindre"
-                  className="sr-only"
+                  hidden
                   onChange={(e) => {
                     if (canStageFiles && e.target.files?.length) void addFiles(e.target.files);
                     e.target.value = '';

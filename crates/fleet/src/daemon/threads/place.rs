@@ -44,6 +44,27 @@ impl Threads {
         Ok(base)
     }
 
+    /// Refuses a named branch that already has a PR.
+    async fn without_pr(&self, repo: &str, branch: Option<&str>) -> CallResult<()> {
+        let (Some(branch), Some(gh)) = (branch, &self.gh) else {
+            return Ok(());
+        };
+        let args = [
+            "pr", "list", "--head", branch, "--state", "all", "--json", "number", "--limit", "1",
+        ];
+        let listed = self.gh_read(gh, &args, repo).await;
+        match listed.and_then(|output| first_pr_number(&output)) {
+            Err(error) => Err(CallError::Other(format!(
+                "cannot read the PRs of branch {branch}: {}",
+                short(&error)
+            ))),
+            Ok(Some(number)) => Err(CallError::Other(format!(
+                "branch {branch} already has PR #{number}"
+            ))),
+            Ok(None) => Ok(()),
+        }
+    }
+
     async fn place(
         &self,
         thread: &ThreadRecord,
@@ -73,61 +94,33 @@ impl Threads {
             return Ok(());
         };
         let base = self.base_of(repo).await?;
-        if let (Some(branch), Some(gh)) = (branch, &self.gh) {
-            let listed = self
-                .gh_read(
-                    gh,
-                    &[
-                        "pr", "list", "--head", branch, "--state", "all", "--json", "number",
-                        "--limit", "1",
-                    ],
-                    repo,
-                )
-                .await
-                .and_then(|output| first_pr_number(&output));
-            match listed {
-                Err(error) => {
-                    return Err(CallError::Other(format!(
-                        "cannot read the PRs of branch {branch}: {}",
-                        short(&error)
-                    )));
-                }
-                Ok(Some(number)) => {
-                    return Err(CallError::Other(format!(
-                        "branch {branch} already has PR #{number}"
-                    )));
-                }
-                Ok(None) => {}
-            }
-        }
         let named = branch.is_some();
-        let branch = branch.map_or_else(
+        let new = branch.map_or_else(
             || format!("fleet/{}-{}", thread.id, thread.slug),
             str::to_string,
         );
-        *placed = Some((branch.clone(), base.clone()));
-        let name = &base["origin/".len()..];
         let mut with_branch = Placed::from(thread);
-        with_branch.branch = Some(branch.clone());
+        with_branch.branch = Some(new.clone());
         with_branch.base = Some(base.clone());
         self.handoff_of(&with_branch, project)?;
-        if let Err(error) = self
-            .git(&[
-                "-C",
-                repo,
-                "fetch",
-                "--quiet",
-                "origin",
-                &format!("+refs/heads/{name}:refs/remotes/origin/{name}"),
-            ])
-            .await
-        {
+        let name = &base["origin/".len()..];
+        let refspec = format!("+refs/heads/{name}:refs/remotes/origin/{name}");
+        let fetch = ["-C", repo, "fetch", "--quiet", "origin", &refspec];
+        // Both ask GitHub and neither needs the other. A refusal still waits for the
+        // fetch: killing git there can leave a lock that blocks every later fetch.
+        let (free, fetched) = tokio::join!(self.without_pr(repo, branch), self.git(&fetch));
+        let branch = new;
+        if let Err(error) = &fetched {
             self.log(&format!(
                 "thread {}: cannot fetch {base}, starting from the local ref: {}",
                 thread.id,
-                short(&error)
+                short(error)
             ));
         }
+        free?;
+        // The project's memory and its state may have grown meanwhile.
+        self.handoff_of(&with_branch, project)?;
+        *placed = Some((branch.clone(), base.clone()));
         let resumed = named && self.local_branch(repo, &branch).await;
         let added = if resumed {
             self.log(&format!(

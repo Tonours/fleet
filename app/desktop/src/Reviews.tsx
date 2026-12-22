@@ -30,6 +30,7 @@ import {
 import type { Loaded } from './Palette';
 import type { DiscussionAction } from './Conversation';
 import { githubDate, heading, sentence } from './Work';
+import { ReviewTracking } from './ReviewTracking';
 
 const plain = (s: string) => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
 
@@ -287,7 +288,7 @@ function Review({
       summary={
         <span className="review-summary">
           <span className="min-w-0">
-            <PullTitle text={title ?? group.pull} />
+            <PullTitle text={title || group.pull} />
             {title && <span className="mt-0.5 block font-mono text-xs text-muted-foreground">{group.pull}</span>}
           </span>
           {latest ? <time>{requestedAt && 'Demande · '}{dateLabel(latest.at!, at)}</time> : <span aria-hidden />}
@@ -357,6 +358,7 @@ export function Reviews({
   active,
   loaded,
   jump,
+  readAnother,
   talkAbout,
 }: Scope & {
   retry: () => void;
@@ -364,6 +366,8 @@ export function Reviews({
   /** What this space currently lists, for the palette. */
   loaded: RefObject<Loaded[]>;
   jump?: { target?: string };
+  /** Called when this space shows another review than the last one read. */
+  readAnother: () => void;
   talkAbout?: DiscussionAction;
 }) {
   const desktop = useDesktop();
@@ -488,6 +492,14 @@ export function Reviews({
       setSelectedPull(pullKey('reviews', group));
     }
   }, [active, desktop, d.dialogue, group, selectedPull]);
+  // Only the reader changes the review shown here. Another one is read from its title.
+  const shown = active && desktop && d.dialogue && group ? pullKey('reviews', group) : undefined;
+  const lastShown = useRef(shown);
+  useLayoutEffect(() => {
+    if (!shown || shown === lastShown.current) return;
+    if (lastShown.current) readAnother();
+    lastShown.current = shown;
+  }, [shown, readAnother]);
   const missing = selectedPull && !selected && (
     <p role="status" className="px-5 py-4 text-sm/5">
       {items.some(item => pullKey('reviews', item.group) === selectedPull)
@@ -653,16 +665,18 @@ export function Reviews({
                 <time className="shrink-0">Relevé à {dateLabel(board.at, board.at)}</time>
               </div>
               <div className="pt-3 pb-6">
-                <h2 className="m-0 text-[clamp(1.625rem,2.1cqw,2.35rem)] leading-[1.18] font-semibold tracking-[-0.035em] text-foreground">
-                  {selected.headline}.
-                </h2>
+                <PullTitle text={group.requested?.title || group.pull} detail />
                 {group.requested?.author && (
-                  <p className="mt-2.5 mb-0 max-w-[65ch] text-[0.9375rem]/6 text-muted-foreground">
+                  <p className="mt-1.5 mb-0 text-sm text-muted-foreground">
                     Auteur de la PR · {group.requested.author}
                   </p>
                 )}
+                <h3 className="mt-5 mb-0 text-base/6 font-semibold text-foreground">{selected.headline}</h3>
+                <p className="mt-1 mb-0 max-w-[65ch] text-[0.9375rem]/6 text-foreground">
+                  {intervention(selected.causes) || 'Aucune alerte dans ce relevé.'}
+                </p>
               </div>
-              <div className="border-t border-border pt-6">
+              <ReviewTracking>
                 <h3 className="m-0 mb-5 text-sm font-semibold text-foreground">Suivi automatique</h3>
                 <div className="space-y-5">
                   {group.observations.map((w, i) => {
@@ -701,7 +715,7 @@ export function Reviews({
                       ))}
                   </Disclosure>
                 )}
-              </div>
+              </ReviewTracking>
             </div>
           </section>
           <aside
@@ -718,21 +732,9 @@ export function Reviews({
                 <PullTitle text={group.requested.title} />
               </div>
             )}
-            {group.requested?.author && (
-              <div className="mt-5 pt-1">
-                <h3 className="text-sm font-semibold text-foreground">Auteur</h3>
-                <p className="mt-1 text-sm text-muted-foreground">{group.requested.author}</p>
-              </div>
-            )}
             <div className="mt-5 pt-1">
               <h3 className="text-sm font-semibold text-foreground">Révision observée</h3>
               <p className="mt-1 font-mono text-xs text-muted-foreground">{shortSha ?? (selected.candidates.length ? unknownOrder : 'Inconnue')}</p>
-            </div>
-            <div className="mt-5 pt-1">
-              <h3 className="text-sm font-semibold text-foreground">Intervention</h3>
-              <p className="mt-1 text-sm text-muted-foreground">
-                {intervention(selected.causes) || 'Aucune alerte dans ce relevé.'}
-              </p>
             </div>
             {talkAbout && (
               <div className="mt-5 pt-1">

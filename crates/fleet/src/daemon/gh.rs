@@ -35,6 +35,13 @@ pub fn transient(error: &str) -> bool {
     .any(|marker| lower.contains(marker))
 }
 
+/// GitHub was never reached, so asking again now fails the same way. Another
+/// host that is out of reach says nothing of GitHub.
+pub fn unreachable(error: &str) -> bool {
+    error.contains("api.github.com")
+        && (error.contains("error connecting to ") || error.contains("dial tcp"))
+}
+
 pub fn checked(read: Result<String, String>, log: impl Fn(&str)) -> Result<String, String> {
     if let Err(error) = &read {
         let lower = error.to_lowercase();
@@ -55,7 +62,24 @@ pub fn checked(read: Result<String, String>, log: impl Fn(&str)) -> Result<Strin
 
 #[cfg(test)]
 mod tests {
-    use super::{in_orgs, transient};
+    use super::{in_orgs, transient, unreachable};
+
+    #[test]
+    fn only_github_out_of_reach_is_an_outage() {
+        for said in [
+            "error connecting to api.github.com",
+            "Post \"https://api.github.com/graphql\": dial tcp: no such host",
+        ] {
+            assert!(unreachable(said), "{said}");
+        }
+        for said in [
+            "error connecting to git.acme.test",
+            "Post \"https://git.acme.test/api/graphql\": dial tcp: no such host",
+            "Post \"https://api.github.com/graphql\": HTTP 502",
+        ] {
+            assert!(!unreachable(said), "{said}");
+        }
+    }
 
     #[test]
     fn transient_reads_only_the_stderr_of_gh() {

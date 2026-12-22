@@ -139,6 +139,25 @@ test('A running step can grow in place, and the reader can resume following', { 
   await expect.poll(gap).toBeLessThan(2);
 });
 
+test('Revealing the resume control never moves the reader', { tag: '@flow' }, async ({ page }) => {
+  const rig = await open(page, b => { b.needsYou.questions.items = []; }, true, true);
+  seedMessages(rig.chat, 10);
+  await rig.refresh();
+  const main = page.getByRole('main');
+  const composer = page.getByRole('textbox', { name: 'Message à Fleet' });
+  const resume = page.getByRole('button', { name: 'Dernier message' });
+  for (const [height, draft] of [[720, ''], [480, ''], [480, 'Ligne\n'.repeat(12)]] as const) {
+    await page.setViewportSize({ width: 1280, height });
+    await composer.fill(draft);
+    await composer.blur();
+    const held = await main.evaluate(el => el.scrollTop = el.scrollHeight - el.clientHeight - 120);
+    await expect(resume).toBeVisible();
+    await resume.scrollIntoViewIfNeeded();
+    expect(await main.evaluate(el => el.scrollTop)).toBeCloseTo(held, 0);
+    await expect(resume).toBeInViewport({ ratio: 1 });
+  }
+});
+
 test('The wide Fleet overview tracks actual agents without moving the conversation', { tag: '@flow' }, async ({ page }) => {
   let running = true;
   await page.setViewportSize({width: 1680,height:850});

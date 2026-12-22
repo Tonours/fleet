@@ -1810,13 +1810,15 @@ export function Conversation({
                 (main || stickyComposer) && 'bottom-0 z-10 [@media(min-height:30rem)]:sticky',
               )}
             >
+              {/* The button lies in the scroll padding that main keeps for this composer.
+                  Its scroll margins lift it out: revealing it would scroll to the end and remove it. */}
               {away && (
                 <button
                   type="button"
                   data-part="follow-latest"
                   aria-label="Dernier message"
                   title="Revenir au dernier message"
-                  className="absolute -top-10 right-1 flex size-8 min-[56rem]:-right-11 cursor-pointer items-center justify-center rounded-full bg-(--raised) text-foreground shadow-(--shadow-overlay) hover:bg-secondary"
+                  className="absolute -top-10 right-1 flex size-8 scroll-mt-9 -scroll-mb-16 min-[56rem]:-right-11 cursor-pointer items-center justify-center rounded-full bg-(--raised) text-foreground shadow-(--shadow-overlay) hover:bg-secondary"
                   onClick={() => {
                     const el = scroller();
                     if (el) el.scrollTop = el.scrollHeight;

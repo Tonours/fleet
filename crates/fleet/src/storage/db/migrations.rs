@@ -3,7 +3,7 @@ use super::*;
 
 /// The migrations, 1 to 23 verbatim from `src/storage/db.ts`; migration `n` takes the
 /// database from `user_version` `n - 1` to `n`.
-pub const MIGRATIONS: [&str; 98] = [
+pub const MIGRATIONS: [&str; 99] = [
     r##"CREATE TABLE daemon_runs (
 		id INTEGER PRIMARY KEY AUTOINCREMENT,
 		pid INTEGER NOT NULL,
@@ -1250,6 +1250,12 @@ CREATE INDEX ticks_ended ON ticks (ended_at);"##,
     ALTER TABLE slack_tickets ADD COLUMN fix_settled_at TEXT;
     ALTER TABLE linear_fix_grants ADD COLUMN grant_id TEXT;
     CREATE INDEX slack_tickets_root ON slack_tickets(channel, root_ts) WHERE state = 'pending';"##,
+    r##"CREATE TABLE slack_review_retries (
+        thread TEXT PRIMARY KEY REFERENCES slack_reviews(thread) ON DELETE CASCADE,
+        attempt INTEGER NOT NULL,
+        due_at TEXT,
+        result TEXT NOT NULL
+    );"##,
 ];
 
 /// `SCHEMA_VERSION`.

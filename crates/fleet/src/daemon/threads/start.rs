@@ -1025,7 +1025,8 @@ impl Threads {
         };
         if let Some(
             crate::storage::db::SlackStart::Review(review)
-            | crate::storage::db::SlackStart::ReviewAgain(review),
+            | crate::storage::db::SlackStart::ReviewAgain(review)
+            | crate::storage::db::SlackStart::ReviewRetry { review, .. },
         ) = &mut slack
         {
             review.thread = id.clone();

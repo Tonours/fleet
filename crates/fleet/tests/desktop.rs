@@ -76,6 +76,25 @@ fn r02_pages_both_ways_and_detects_restores_and_retention() {
 }
 
 #[test]
+fn r02_a_reset_does_not_read_the_threads_of_the_page_it_drops() {
+    let (_dir, store, raw) = fixture();
+    raw.execute_batch(
+        "INSERT INTO threads (id,project,slug,dir,task,state,created_by,created_at,updated_at)
+         VALUES ('bad','api','bad','/tmp',x'ff','working','owner','2026','2026');
+         INSERT INTO journal (at,kind,thread,subject,text) VALUES
+         ('2026','wake','bad','w','old'),('2026','wake','pruned','w','new');",
+    )
+    .unwrap();
+    let mut cursor = feed(&store, Some(&json!({"limit":1}))).unwrap()["cursor"].clone();
+    let old = |cursor: &Value| feed(&store, Some(&json!({"cursor":cursor,"before":2,"limit":1})));
+    assert!(old(&cursor).is_err());
+    cursor["epoch"] = json!("restored");
+    let page = old(&cursor).unwrap();
+    assert_eq!(page["reset"], true);
+    assert_eq!(page["events"][0]["text"], "new");
+}
+
+#[test]
 fn r04_history_keeps_old_retries_and_separates_proof_from_delivery() {
     let (_dir, store, raw) = fixture();
     for i in 1..=23 {

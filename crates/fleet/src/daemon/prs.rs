@@ -227,7 +227,7 @@ pub struct Council {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PostedReview {
     pub url: String,
-    /// The run passed with no finding, it only could not approve.
+    /// The run passed with no finding and no request, it only could not approve.
     pub passed: bool,
 }
 
@@ -3200,6 +3200,7 @@ fn watcher_checks(
 
 /// The comment an unattended review run leaves when it passes but may not approve, with no
 /// finding posted: `Passed /<skill> run <pr>-<time>-<account>: nothing blocking posted, 0 …`.
+/// Its line does not count a refactor request or a question about the ticket, only its marker does.
 fn passed_without_findings(number: i64, review: &Value) -> bool {
     static PASSED: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(
@@ -3207,10 +3208,19 @@ fn passed_without_findings(number: i64, review: &Value) -> bool {
         )
         .unwrap()
     });
+    static MARKER: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"<!-- [\w-]+:v1 (\{.*\}) -->").unwrap());
+    let body = review["body"].as_str().unwrap_or_default();
+    let asks_nothing = MARKER
+        .captures(body)
+        .and_then(|marker| serde_json::from_str::<Value>(&marker[1]).ok())
+        .is_some_and(|run| {
+            run["refactor"] != "requested" && run["lenses"]["linear"] != "ambiguous"
+        });
     review["state"] == "COMMENTED"
-        && review["body"]
-            .as_str()
-            .and_then(|body| PASSED.captures(body))
+        && asks_nothing
+        && PASSED
+            .captures(body)
             .is_some_and(|run| run[1] == number.to_string())
 }
 

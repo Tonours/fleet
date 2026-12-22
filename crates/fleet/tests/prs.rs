@@ -1885,7 +1885,7 @@ fn posted_review_links_the_newest_submitted_review_by_the_reviewer_since_the_sta
 
 #[test]
 fn posted_review_passes_only_on_a_pass_comment_without_findings() {
-    const CLEAN: &str = "Passed /validator run 7-20261222143618-me: nothing blocking posted, 0 preferential or code style, 0 suppressed below `all`. Small tier: correctness was read inline.\n<!-- claudine:v1 {} -->";
+    const CLEAN: &str = "Passed /validator run 7-20261222143618-me: nothing blocking posted, 0 preferential or code style, 0 suppressed below `all`. Small tier: correctness was read inline.\n<!-- claudine:v1 {\"refactor\":\"not-triggered\",\"lenses\":{\"linear\":\"ran\"}} -->";
     run(async {
         let rig = rig(&[]);
         let review = |id, state, body: &str| json!({"id":id,"state":state,"body":body,"user":{"login":"me"},"commit_id":HEAD});
@@ -1906,6 +1906,29 @@ fn posted_review_passes_only_on_a_pass_comment_without_findings() {
                     "COMMENTED",
                     &CLEAN.replace("0 preferential", "1 preferential")
                 )]]),
+                false,
+            ),
+            (
+                "refactor requested",
+                json!([[review(
+                    6,
+                    "COMMENTED",
+                    &CLEAN.replace("not-triggered", "requested")
+                )]]),
+                false,
+            ),
+            (
+                "question about the ticket",
+                json!([[review(
+                    6,
+                    "COMMENTED",
+                    &CLEAN.replace(r#""linear":"ran""#, r#""linear":"ambiguous""#)
+                )]]),
+                false,
+            ),
+            (
+                "no marker",
+                json!([[review(6, "COMMENTED", CLEAN.lines().next().unwrap())]]),
                 false,
             ),
             (

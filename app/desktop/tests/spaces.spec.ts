@@ -341,6 +341,29 @@ test('an action drawn while its space was hidden still changes space', { tag: '@
   await expect(page.locator('[data-part=reference-chip]')).toContainText('Réf · Review');
 });
 
+for (const by of ['its label', 'the option itself']) {
+  test(`an option clicked by ${by} right after a move is chosen`, { tag: '@flow' }, async ({ page }) => {
+    await open(page, undefined, true, true);
+    const option = page.locator('[data-part=ask-decision]').getByRole('radio').last();
+    await expect(option).toBeEnabled();
+    await expect(option).not.toBeChecked();
+    await page.keyboard.press('p');
+    await expect(here(page)).toContainText('Mes PR');
+    await page.waitForTimeout(200);
+    await page.evaluate(async (byLabel) => {
+      const fleet = document.querySelector<HTMLElement>('section[aria-label="Fleet"]')!;
+      document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: '1', bubbles: true, cancelable: true }));
+      // Only microtasks: Fleet must not have settled yet.
+      for (let i = 0; i < 200 && fleet.hidden; i++) await Promise.resolve();
+      const options = fleet.querySelectorAll<HTMLInputElement>('[data-part=ask-decision] input[type=radio]');
+      const last = options[options.length - 1];
+      (byLabel ? last.labels![0] : last).click();
+    }, by === 'its label');
+    await expect(here(page)).toContainText('Fleet');
+    await expect(option).toBeChecked();
+  });
+}
+
 test('an answer read behind another space does not scroll it', { tag: '@flow' }, async ({ page }) => {
   await page.setViewportSize({ width: 900, height: 650 });
   const rig = await open(

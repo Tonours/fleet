@@ -277,9 +277,16 @@ export const Workspace = memo(function Workspace(props: Props) {
   // What the owner does applies to the space as it is now, not as it was last drawn.
   useLayoutEffect(() => {
     const inputs = ['keydown', 'pointerdown', 'click'];
-    for (const input of inputs) window.addEventListener(input, settle, true);
+    const act = (event: Event) => {
+      // The browser ticks an option before its click is heard. Drawing now would
+      // untick it, and React would see no choice.
+      const ticked = event.type === 'click' && event.target instanceof HTMLInputElement
+        && (event.target.type === 'radio' || event.target.type === 'checkbox');
+      if (!ticked) settle();
+    };
+    for (const input of inputs) window.addEventListener(input, act, true);
     return () => {
-      for (const input of inputs) window.removeEventListener(input, settle, true);
+      for (const input of inputs) window.removeEventListener(input, act, true);
     };
   }, [settle]);
   // The other spaces wait for the first paint of this one.

@@ -22,6 +22,9 @@ use std::rc::Rc;
 use std::time::Duration;
 use tempfile::TempDir;
 
+#[path = "router/retries.rs"]
+mod retries;
+
 const TOKEN: &str = "xoxb-abcdefghij0123456789";
 const T0: i64 = 1_792_000_000_000;
 const DM: &str = "D0DMCHAN";
@@ -180,6 +183,7 @@ fn rig_policy(
             fake.path("security").to_str().expect("path"),
         ),
         config,
+        auto_verdict: AUTO_VERDICT.with(Cell::take),
         timezone: "UTC".to_string(),
         log: {
             let lines = Rc::clone(&lines);
@@ -289,7 +293,8 @@ fn acting(
                 });
             }
             let head = REVIEW_HEAD.with(|head| head.borrow().clone());
-            if JOIN_REVIEWS.with(Cell::get)
+            if origin.retry.is_none()
+                && JOIN_REVIEWS.with(Cell::get)
                 && let Some(existing) = storage
                     .pending_slack_review_for(&repo, number, &head, "me")
                     .unwrap()
@@ -311,7 +316,7 @@ fn acting(
             } else {
                 format!("th-2-{n}")
             };
-            let again = origin.again;
+            let (again, retry) = (origin.again, origin.retry);
             let review = fleet::storage::db::SlackReview {
                 thread: id.clone(),
                 channel: origin.channel,
@@ -331,7 +336,12 @@ fn acting(
                 reaction: "pending".into(),
                 reacted_at: None,
             };
-            let review = if again {
+            let review = if let Some(from) = retry {
+                fleet::storage::db::SlackStart::ReviewRetry {
+                    from,
+                    review: Box::new(review),
+                }
+            } else if again {
                 fleet::storage::db::SlackStart::ReviewAgain(Box::new(review))
             } else {
                 fleet::storage::db::SlackStart::Review(Box::new(review))
@@ -488,6 +498,7 @@ thread_local! {
     static PR_ACTIVITY: RefCell<Result<fleet::daemon::prs::ReviewActivity, String>> = const { RefCell::new(Err(String::new())) };
     static REVIEW_HEAD: RefCell<String> = const { RefCell::new(String::new()) };
     static REVIEW_OWN: Cell<bool> = const { Cell::new(false) };
+    static AUTO_VERDICT: Cell<bool> = const { Cell::new(false) };
     static TICKET_RESULT: RefCell<fleet::daemon::slack::TicketResult> = const { RefCell::new(fleet::daemon::slack::TicketResult::Waiting) };
     static FIX: RefCell<FixFake> = RefCell::new(FixFake::default());
 }
@@ -7068,6 +7079,7 @@ fn an_outage_that_lasts_ends_in_a_notice_and_a_short_one_leaves_no_trace() {
     run(async {
         let rig = rig();
         refused_request_for_changes(&rig).await;
+        last_attempt(&rig, "th-2");
         POSTED_REVIEW.with(|answer| *answer.borrow_mut() = Err(OUTAGE.to_string()));
         sweep_review(&rig).await;
         let waiting = rig.storage.slack_review("th-2").unwrap().unwrap();
@@ -8179,6 +8191,16 @@ fn finish_thread_report(rig: &Rig, id: &str, text: &str, done: bool) {
         .unwrap();
 }
 
+/// The review of `id` already failed four times: no other attempt follows this one.
+fn last_attempt(rig: &Rig, id: &str) {
+    let db = rusqlite::Connection::open(rig._db.path().join("fleet.sqlite")).unwrap();
+    db.execute(
+        "INSERT INTO slack_review_retries (thread, attempt, due_at, result) VALUES (?, 4, NULL, '{}')",
+        [id],
+    )
+    .unwrap();
+}
+
 /// Lets two monotonic minutes pass, so the check of an uncertain send may begin.
 fn wait_check() {
     ROUTER_MONO.with(|clock| clock.set(clock.get() + 120_000));
@@ -8220,6 +8242,7 @@ fn review_execution_details_only_go_to_the_owner_destination() {
             );
             rig.slack.start();
             ask_in_thread(&rig, "5.1", "review https://github.com/o/r/pull/7").await;
+            last_attempt(&rig, "th-2");
             finish_review_report(
                 &rig,
                 &format!(
@@ -8281,6 +8304,7 @@ fn review_diagnostics_fall_back_to_a_dm_when_owner_channel_matches_the_source() 
     run(async {
         let rig = rig();
         ask_in_thread(&rig, "5.1", "review https://github.com/o/r/pull/7").await;
+        last_attempt(&rig, "th-2");
         finish_review_report(
             &rig,
             r#"fleet-review-result: {"verdict":"inconclusive","summary":"Codex login failed","review_url":null}"#,
@@ -8316,6 +8340,7 @@ fn review_owner_diagnostic_is_delivered_after_a_failed_attempt() {
     run(async {
         let rig = rig();
         ask_in_thread(&rig, "5.1", "review https://github.com/o/r/pull/7").await;
+        last_attempt(&rig, "th-2");
         finish_review_report(
             &rig,
             r#"fleet-review-result: {"verdict":"inconclusive","summary":"Codex login failed","review_url":null}"#,
@@ -8365,6 +8390,7 @@ fn a_failed_review_keeps_the_daemon_error_in_the_owner_alert() {
     run(async {
         let rig = rig();
         ask_in_thread(&rig, "5.1", "review https://github.com/o/r/pull/7").await;
+        last_attempt(&rig, "th-2");
         rig.storage
             .set_thread_state(
                 "th-2",
@@ -8557,6 +8583,7 @@ fn a_failed_posted_review_lookup_keeps_the_error_result() {
     run(async {
         let rig = rig();
         ask_in_thread(&rig, "5.1", "review https://github.com/o/r/pull/7").await;
+        last_attempt(&rig, "th-2");
         POSTED_REVIEW.with(|answer| *answer.borrow_mut() = Err("gh is down".to_string()));
         fail_review_thread(&rig);
         rig.queue(
@@ -8584,6 +8611,7 @@ fn a_failed_review_requested_from_a_dm_posts_the_public_error_there() {
     run(async {
         let rig = rig();
         ask_in_thread(&rig, "5.1", "review https://github.com/o/r/pull/7").await;
+        last_attempt(&rig, "th-2");
         let db = rusqlite::Connection::open(rig._db.path().join("fleet.sqlite")).unwrap();
         db.execute(
             "UPDATE slack_reviews SET channel='D9' WHERE thread='th-2'",
@@ -8620,6 +8648,7 @@ fn a_dm_review_whose_request_was_deleted_settles_without_its_reply() {
     run(async {
         let rig = rig();
         ask_in_thread(&rig, "5.1", "review https://github.com/o/r/pull/7").await;
+        last_attempt(&rig, "th-2");
         let db = rusqlite::Connection::open(rig._db.path().join("fleet.sqlite")).unwrap();
         db.execute(
             "UPDATE slack_reviews SET channel='D9' WHERE thread='th-2'",
@@ -8697,6 +8726,7 @@ fn review_owner_diagnostic_retries_after_restart_without_reposting_publicly() {
     run(async {
         let rig = rig();
         ask_in_thread(&rig, "5.1", "review https://github.com/o/r/pull/7").await;
+        last_attempt(&rig, "th-2");
         finish_review_report(
             &rig,
             r#"fleet-review-result: {"verdict":"inconclusive","summary":"Codex login failed, relaunch after login","review_url":null}"#,
@@ -8746,6 +8776,7 @@ fn review_owner_diagnostic_reconciles_only_in_owner_history() {
     run(async {
         let rig = rig();
         ask_in_thread(&rig, "5.1", "review https://github.com/o/r/pull/7").await;
+        last_attempt(&rig, "th-2");
         finish_review_report(
             &rig,
             r#"fleet-review-result: {"verdict":"inconclusive","summary":"Codex login failed","review_url":null}"#,
@@ -8969,6 +9000,7 @@ fn review_completion_replies_with_the_verdict_and_reacts_on_request_and_parent()
         ] {
             let rig = rig();
             ask_in_thread(&rig, "5.1", "review https://github.com/o/r/pull/7").await;
+            last_attempt(&rig, "th-2");
             let origin = rig.storage.slack_review("th-2").unwrap().unwrap();
             assert_eq!(
                 (
@@ -9073,6 +9105,7 @@ fn review_completion_never_guesses_approval_from_a_report_or_stopped_run() {
         ] {
             let rig = rig();
             ask_in_thread(&rig, "5.1", "review https://github.com/o/r/pull/7").await;
+            last_attempt(&rig, "th-2");
             finish_review_report(&rig, report, done);
             sweep_review(&rig).await;
             assert!(review_results(&rig).is_empty());
@@ -9136,6 +9169,7 @@ fn review_approval_expiry_and_a_moved_head_are_inconclusive() {
         for moved in [false, true] {
             let rig = rig();
             ask_in_thread(&rig, "5.1", "review https://github.com/o/r/pull/7").await;
+            last_attempt(&rig, "th-2");
             finish_review_report(
                 &rig,
                 "fleet-review-result: {\"verdict\":\"approved\",\"summary\":\"Clean.\",\"review_url\":null}",
@@ -9264,6 +9298,7 @@ fn own_prs_and_failed_review_discussions_never_receive_an_approval_check() {
         ] {
             let rig = rig();
             ask_in_thread(&rig, "5.1", "review https://github.com/o/r/pull/7").await;
+            last_attempt(&rig, "th-2");
             if own {
                 let db = rusqlite::Connection::open(rig._db.path().join("fleet.sqlite")).unwrap();
                 db.execute("UPDATE slack_reviews SET own=1 WHERE thread='th-2'", [])
@@ -9454,6 +9489,7 @@ fn assert_delayed_review_delivery(status: &str) {
     run(async {
         let rig = rig();
         ask_in_thread(&rig, "5.1", "review https://github.com/o/r/pull/7").await;
+        last_attempt(&rig, "th-2");
         finish_review_report(
             &rig,
             "fleet-review-result: {\"verdict\":\"approved\",\"summary\":\"Approval published.\",\"review_url\":null}",
@@ -11368,6 +11404,7 @@ fn followup_run_without_report_keeps_ping_pong_and_the_followup() {
         at_minute(6);
         sweep_review(&rig).await;
         assert_eq!(starts().len(), 2);
+        last_attempt(&rig, "th-2-2");
         rig.storage
             .set_thread_state(
                 "th-2-2",

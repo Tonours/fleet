@@ -1602,7 +1602,7 @@ fn supersede_settled_review_frees_the_slug_of_a_round_with_a_verdict_only() {
             let threads = env.threads.clone();
             async move {
                 threads
-                    .supersede_settled_review("p1", "r-7-council", repo, number)
+                    .supersede_settled_review("p1", "r-7-council", repo, number, None)
                     .await
                     .expect("supersede");
             }
@@ -1681,6 +1681,66 @@ fn supersede_settled_review_frees_the_slug_of_a_round_with_a_verdict_only() {
             .expect("closed");
         supersede("o/r", 7).await;
         assert_eq!(env.thread(&next.thread).state, ThreadState::Resolved);
+    });
+}
+
+// it: a review about to start again gives its name without a verdict, unless it runs or another
+// discussion holds that name
+#[test]
+fn a_review_that_starts_again_frees_its_own_slug_only() {
+    run(async {
+        let env = setup(vec![project()]);
+        let council = || params(&[("slug", json!("r-7-council")), ("discussion", json!(true))]);
+        let first = started(&env, &council()).await;
+        env.storage
+            .insert_slack_review(&SlackReview {
+                thread: first.thread.clone(),
+                channel: "D0DMCHAN".into(),
+                root_ts: "1.0".into(),
+                request_ts: "1.0".into(),
+                repo: "o/r".into(),
+                number: 7,
+                head: "a".repeat(40),
+                reviewer: "me".into(),
+                own: false,
+                baseline_review: 0,
+                executor: SlackReviewExecutor::Thread,
+                receipt: None,
+                created_at: "2026-12-04T08:00:00.000Z".into(),
+                verify_started_at: None,
+                result: None,
+                reaction: "pending".into(),
+                reacted_at: None,
+            })
+            .expect("review row");
+        let supersede = |retried: String| {
+            let threads = env.threads.clone();
+            async move {
+                threads
+                    .supersede_settled_review("p1", "r-7-council", "o/r", 7, Some(&retried))
+                    .await
+                    .expect("supersede");
+            }
+        };
+        let set_state = |state| {
+            env.storage
+                .set_thread_state(&first.thread, state, &ThreadFields::default())
+                .expect("state");
+        };
+        set_state(ThreadState::Working);
+        supersede(first.thread.clone()).await;
+        assert_eq!(env.thread(&first.thread).state, ThreadState::Working);
+        set_state(ThreadState::Failed);
+        supersede("another".into()).await;
+        assert_eq!(env.thread(&first.thread).state, ThreadState::Failed);
+        supersede(first.thread.clone()).await;
+        let old = env.thread(&first.thread);
+        assert_eq!(
+            (old.state, old.resolve_reason.as_deref()),
+            (ThreadState::Resolved, Some("superseded"))
+        );
+        let next = started(&env, &council()).await;
+        assert_ne!(next.thread, first.thread);
     });
 }
 

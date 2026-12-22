@@ -15,6 +15,10 @@ use std::path::Path;
 use std::pin::Pin;
 use std::rc::Rc;
 
+mod retry;
+
+use retry::Next;
+
 const PREFIX: &str = "fleet-review-result: ";
 const VERIFY_MS: i64 = 10 * 60_000;
 pub(crate) const DIAGNOSTIC: &str = "diagnostic";
@@ -31,6 +35,8 @@ pub struct ReviewOrigin {
     pub created_at: String,
     /// The message may already have a review of this PR, which this one replaces.
     pub again: bool,
+    /// The discussion that ended without a verdict and whose request this one takes over.
+    pub retry: Option<String>,
 }
 
 impl ReviewOrigin {
@@ -44,6 +50,7 @@ impl ReviewOrigin {
             request_ts,
             created_at,
             again: false,
+            retry: None,
         }
     }
 
@@ -252,7 +259,7 @@ impl Slack {
     async fn stage_review(&self, item: &str) -> std::result::Result<(), StorageError> {
         // What an earlier pass prepared and could not send is read again here.
         *self.prepared.borrow_mut() = None;
-        let Some(run) = self.storage.slack_review(item)? else {
+        let Some(mut run) = self.storage.slack_review(item)? else {
             return Ok(());
         };
         if run.reaction != "pending" {
@@ -264,6 +271,18 @@ impl Slack {
             .is_some()
         {
             return self.deliver_review(item).await;
+        }
+        let mut found = None;
+        let mut last_error = None;
+        match self.next_attempt(&run).await? {
+            Next::None => {}
+            Next::Wait => return self.deliver_review(item).await,
+            Next::Moved => return Ok(()),
+            Next::Settle(current, posted) => {
+                run = *current;
+                found = posted;
+            }
+            Next::GiveUp(result) => last_error = Some(result),
         }
         let stored = match run.result.as_deref().map(serde_json::from_str::<Result>) {
             Some(Err(_)) => return Ok(()),
@@ -285,14 +304,19 @@ impl Slack {
         }
         // The verdict and its link come from one reading. A stored error is
         // final: its reaction may already show.
-        let (result, link) = match stored {
+        let mut unfinished = None;
+        let (result, link) = match last_error.or(stored) {
             Some(result) if result.is_error() => (result, None),
             stored => {
                 let reported = self.completed_review(&run).await?;
                 if reported.is_none() && stored.is_none() {
                     return self.deliver_review(item).await;
                 }
-                match self.posted_instead(&run, reported, stored.clone()).await {
+                unfinished = Some(reported.as_ref().is_some_and(Result::is_error));
+                match self
+                    .posted_instead(&run, reported, stored.clone(), found)
+                    .await
+                {
                     Reading::Held(result, link) => (result, link),
                     Reading::Gone => return self.withdraw_result(item).await,
                     Reading::Unread => match self.unconfirmed(&run)? {
@@ -305,6 +329,14 @@ impl Slack {
         let Some(result) = self.verify_result(&run, result).await? else {
             return self.withdraw_result(item).await;
         };
+        // Under auto-verdict a finished run approves or requests changes: the
+        // comment a failed one left is no verdict.
+        let again = unfinished.is_some_and(|failed| {
+            result.is_error() || self.auto_verdict && failed && result.verdict == Verdict::Commented
+        });
+        if again && self.try_again_later(&run, &result)? {
+            return self.deliver_review(item).await;
+        }
         if !result.is_error() {
             self.storage.end_slack_review_verification(item)?;
         }
@@ -416,6 +448,7 @@ impl Slack {
         run: &SlackReview,
         reported: Option<Result>,
         stored: Option<Result>,
+        found: Option<Posted>,
     ) -> Reading {
         let Some(result) = reported.clone().or(stored.clone()) else {
             return Reading::Gone;
@@ -435,7 +468,11 @@ impl Slack {
                 .filter(|result| !result.is_error())
                 .or(stored.clone().filter(|result| !decision(result)))
         };
-        match (self.actions.review_posted)(run.clone()).await {
+        let posted = match found {
+            Some(posted) => Ok(Some(posted)),
+            None => (self.actions.review_posted)(run.clone()).await,
+        };
+        match posted {
             Ok(Some(Posted { url, verdict })) if review_link(&url, run) => {
                 let (verdict, summary) = match verdict {
                     PostedVerdict::Approved => (Verdict::Approved, POSTED_APPROVAL),

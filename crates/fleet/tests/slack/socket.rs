@@ -110,6 +110,7 @@ fn rig(url: &str) -> Rig {
             fake.path("curl").to_str().expect("path"),
             fake.path("security").to_str().expect("path"),
         ),
+        auto_verdict: false,
         config: SlackConfig {
             owner: "U0OWNER".to_string(),
             channel: None,

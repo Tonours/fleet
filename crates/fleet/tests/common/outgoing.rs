@@ -36,6 +36,7 @@ fn messenger_with_storage(f: &Fake, storage: Rc<Storage>) -> Rc<Slack> {
         storage: storage.clone(),
         api: SlackApi::new(&bin("test-post"), &bin("test-helper")),
         config,
+        auto_verdict: false,
         timezone: "UTC".into(),
         log: Rc::new(|_| {}),
         on_fatal: Rc::new(|e| panic!("{}", e.message())),

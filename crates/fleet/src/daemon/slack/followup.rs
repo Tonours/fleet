@@ -122,6 +122,7 @@ impl Slack {
             request_ts: format!("{RUN_PREFIX}{}", crate::ids::uuid_v4()),
             created_at: iso_string(now),
             again: false,
+            retry: None,
         };
         let params = json!({"repo": followup.repo, "number": followup.number});
         let started = match (self.actions.review)(params, origin).await {

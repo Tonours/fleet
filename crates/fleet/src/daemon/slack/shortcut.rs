@@ -158,6 +158,7 @@ impl Slack {
                 request_ts: anchor.into(),
                 created_at: iso_string((self.now)()),
                 again: false,
+                retry: None,
             },
         )
         .await;

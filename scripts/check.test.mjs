@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -32,29 +32,32 @@ function workflow(file, system, folder, jobs) {
 const desktopWorkflow = system => workflow('desktop.yml', system, 'app/desktop');
 const helpers = '.: node --test scripts/*.test.mjs scripts/daily-improvement/*.test.mjs';
 
-function check(t, { system = 'Darwin', node = '24', without = [], failing = '', env = {} } = {}) {
+function check(t, { system = 'Darwin', macos = '14.0', node = '24', shard = '--shard 1 of 1', without = [], failing = '', env = {} } = {}) {
   const bin = mkdtempSync(join(tmpdir(), 'fleet-check-'));
   t.after(() => rmSync(bin, { recursive: true }));
   const log = join(bin, 'log');
+  const stop = failing.replace(/^[^:]*/, folder => join(root, folder));
   const fakes = {
     uname: `echo ${system}`,
+    sw_vers: `echo ${macos}`,
     xcrun: 'exit 0',
+    jq: 'exit 0',
     'pkg-config': 'exit 0',
     'dpkg-deb': 'exit 0',
     swift: 'record "$@"',
-    node: `[ "$1" = -p ] && { echo ${node}; exit; }\n[ "$1" != scripts/test-shard.mjs ] || echo "--shard $2 of $3"\nrecord "$@"`,
+    node: `[ "$1" = -p ] && { echo ${node}; exit; }\n[ "$1" != scripts/test-shard.mjs ] || echo "${shard}"\nrecord "$@"`,
     cargo: 'record "$@"',
     npm: 'record "$@"',
     npx: 'record "$@"',
   };
   for (const [name, body] of Object.entries(fakes).filter(([name]) => !without.includes(name))) {
-    const record = `record() { line="$PWD: ${name} $*"; echo "$line" >> "${log}"; [ "${name} $*" != "${failing}" ]; }`;
+    const record = `record() { line="$PWD: ${name} $*"; echo "$line" >> "${log}"; [ "$line" != "${stop}" ]; }`;
     writeFileSync(join(bin, name), `#!/bin/sh\n${record}\n${body}\n`);
     chmodSync(join(bin, name), 0o755);
   }
   for (const name of ['sh', 'dirname']) {
     const real = ['/bin', '/usr/bin'].map(folder => join(folder, name)).find(existsSync);
-    const note = name === 'sh' ? `[ "$1" = -c ] || { echo "$PWD: sh $*" >> "${log}"; exit; }\n` : '';
+    const note = name === 'sh' ? `[ "$1" = -c ] || { line="$PWD: sh $*"; echo "$line" >> "${log}"; [ "$line" != "${stop}" ]; exit; }\n` : '';
     writeFileSync(join(bin, name), `#!/bin/sh\n${note}exec ${real} "$@"\n`);
     chmodSync(join(bin, name), 0o755);
   }
@@ -71,7 +74,7 @@ function check(t, { system = 'Darwin', node = '24', without = [], failing = '', 
   };
 }
 
-const linux = { system: 'Linux', without: ['xcrun', 'swift'] };
+const linux = { system: 'Linux', without: ['sw_vers', 'xcrun', 'swift'] };
 
 for (const system of ['macOS', 'Linux']) {
   test(`on ${system} it runs the desktop workflow, in its order and nothing of the other system`, t => {
@@ -98,14 +101,15 @@ for (const system of ['macOS', 'Linux']) {
     assert.ok(expected.includes(helpers));
     assert.equal(expected.some(command => command.endsWith('--no-fail-fast --shard 1 of 1')), system === 'macOS');
     assert.deepEqual(expected.filter(command => command !== helpers && !commands.includes(command)), []);
-    const ran = commands.find(command => command.startsWith('.: node --test'));
-    assert.match(ran, /scripts\/check\.test\.mjs/);
-    assert.match(ran, /scripts\/daily-improvement\/\S+\.test\.mjs/);
+    const ran = commands.find(command => command.startsWith('.: node --test '));
+    const files = ['scripts', 'scripts/daily-improvement'].flatMap(folder =>
+      readdirSync(join(root, folder)).filter(name => name.endsWith('.test.mjs')).map(name => `${folder}/${name}`));
+    assert.deepEqual(ran.split(' ').slice(3).sort(), files.sort());
   });
 }
 
 test('it says what it leaves to CI', t => {
-  assert.match(check(t).stdout, /check: passed.*\n.*left to CI: the build of the desktop app on Linux\n$/);
+  assert.match(check(t).stdout, /check: passed.*\n.*left to CI, which has Linux: the check of the library there and the build of the desktop app\n$/);
   const { stdout, commands } = check(t, linux);
   assert.match(stdout, /check: passed.*\n.*left to CI.*: the daemon suite, the layout in WKWebView and the daemon restart\n$/);
   assert.ok(!commands.some(command => command.startsWith('.: node scripts/test-shard.mjs')));
@@ -135,8 +139,24 @@ test('an exported CDPATH does not send it to another project', t => {
   assert.deepEqual(commands, usual.commands);
 });
 
-test('a failure stops the run and names the command to repeat', t => {
-  const { status, stderr, commands } = check(t, { failing: 'npm run check' });
+for (const [system, options] of [['macOS', {}], ['Linux', linux]]) {
+  test(`on ${system} the failure of any command stops the run`, t => {
+    for (const command of check(t, options).commands) {
+      const { status, commands } = check(t, { ...options, failing: command });
+      assert.deepEqual([status, commands.at(-1)], [1, command]);
+    }
+  });
+}
+
+test('without a test target it stops instead of letting Cargo choose', t => {
+  const { status, stderr, commands } = check(t, { shard: '' });
+  assert.equal(status, 1);
+  assert.equal(commands.at(-1), '.: node scripts/test-shard.mjs 1 1');
+  assert.match(stderr, /failed: targets=/);
+});
+
+test('a failure names the command to repeat', t => {
+  const { status, stderr, commands } = check(t, { failing: 'app/desktop: npm run check' });
   assert.equal(status, 1);
   assert.equal(commands.at(-1), 'app/desktop: npm run check');
   assert.match(stderr, /failed: npm run check\n.*\(cd \.\/app\/desktop && npm run check\)/);
@@ -145,6 +165,9 @@ test('a failure stops the run and names the command to repeat', t => {
 for (const [name, options, expected] of [
   ['cargo is missing', { without: ['cargo'] }, /cargo is missing\n.*rustup\.rs/],
   ['node is missing', { without: ['node'] }, /node is missing\n.*nodejs\.org/],
+  ['npm is missing', { without: ['npm'] }, /npm is missing\n.*Node 24.*nodejs\.org/],
+  ['jq is missing', { without: ['jq'] }, /jq is missing\n.*jqlang\.org/],
+  ['macOS is too old for the browser', { macos: '13.7.8' }, /macOS 13\.7\.8 has no Chromium.*\n.*macOS 14 or later/],
   ['node is older than in CI', { node: '22' }, /node 22 is not the version CI runs\n.*Node 24: https:\/\/nodejs\.org/],
   ['node is newer than in CI', { node: '26' }, /node 26 is not the version CI runs\n.*Node 24: https:\/\/nodejs\.org/],
   ['the Command Line Tools are missing', { without: ['xcrun'] }, /Command Line Tools are missing\n.*xcode-select --install/],

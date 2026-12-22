@@ -19,11 +19,16 @@ step() {
 
 command -v cargo >/dev/null 2>&1 || refuse "cargo is missing" "install stable Rust: https://rustup.rs"
 command -v node >/dev/null 2>&1 || refuse "node is missing" "install Node 24: https://nodejs.org"
+command -v npm >/dev/null 2>&1 || refuse "npm is missing" "install it: it comes with Node 24 from https://nodejs.org, and is a package of its own on some Linux systems"
+# Without it the tests of main-ci-green.sh are skipped, and nothing says so.
+command -v jq >/dev/null 2>&1 || refuse "jq is missing" "install it: https://jqlang.org/download"
 major=$(node -p 'process.versions.node.split(".")[0]')
 [ "$major" = 24 ] || refuse "node $major is not the version CI runs" "install Node 24: https://nodejs.org"
 mac=false
 if [ "$(uname -s)" = Darwin ]; then
 	mac=true
+	version=$(sw_vers -productVersion)
+	[ "${version%%.*}" -ge 14 ] || refuse "macOS $version has no Chromium for the desktop tests" "run it on macOS 14 or later"
 	xcrun --find swiftc >/dev/null 2>&1 || refuse "the Command Line Tools are missing" "run: xcode-select --install"
 fi
 
@@ -66,13 +71,14 @@ fi
 if [ "$mac" = true ]; then
 	step . 'cargo build --config .github/cargo.toml --locked --examples'
 	step . 'cargo test --config .github/cargo.toml --locked --no-fail-fast --doc'
-	step . 'cargo test --config .github/cargo.toml --locked --no-fail-fast $(node scripts/test-shard.mjs 1 1)'
+	# Without a target Cargo would run its own selection: an empty list is a failure.
+	step . 'targets="$(node scripts/test-shard.mjs 1 1)" && test -n "$targets" && cargo test --config .github/cargo.toml --locked --no-fail-fast $targets'
 fi
 
 echo
 echo "check: passed, with what this machine can run"
 if [ "$mac" = true ]; then
-	echo "check: left to CI: the build of the desktop app on Linux"
+	echo "check: left to CI, which has Linux: the check of the library there and the build of the desktop app"
 	exit
 fi
 echo "check: left to CI, which has macOS: the daemon suite, the layout in WKWebView and the daemon restart"

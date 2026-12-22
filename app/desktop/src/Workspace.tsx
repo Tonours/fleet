@@ -40,7 +40,7 @@ import { isDesktopMessageAvailable } from './dialogueState';
 import { Decision } from './Decision';
 import { Help } from './Help';
 import { singleKeys, useSingleKeys } from './singleKeys';
-import { holdPassage, type Passage, reviewPassages } from './reviewPassage';
+import { holdTracking, trackingPlace } from './reviewTracking';
 import { type Detail, type Draft, display, hasDecisionDraft, peek, pendingId } from './decisions';
 import { broughtBack, inView } from './inView';
 import { behindModal, focusTitle, ReturnFocus } from './modal';
@@ -96,7 +96,7 @@ interface Props extends Scope {
   onDraftStateChange?: (hasDraft: boolean) => void;
 }
 
-type Position = { top: number; focus?: HTMLElement; anchor?: HTMLElement; offset?: number; passages?: Passage[] };
+type Position = { top: number; focus?: HTMLElement; anchor?: HTMLElement; offset?: number; tracking?: number };
 
 type ReadingBookmark = {
   scrollTop: number;
@@ -205,22 +205,24 @@ function remember(main: HTMLElement, focus?: HTMLElement): Position {
       if (anchor) return { top: main.scrollTop, focus, anchor, offset: anchor.getBoundingClientRect().top - top };
     }
   }
-  const passages = reviewPassages(main);
-  // The focus is often on the row of the list, which stays in sight on its own.
-  if (passages.length) return { top: main.scrollTop, focus, passages };
   const candidates = main.querySelectorAll<HTMLElement>(
     '[data-part=workspace] > :not([hidden]) [data-anchor]',
   );
-  const anchor =
-    bounds && bounds.bottom > top && bounds.top < main.getBoundingClientRect().bottom
-      ? focus
-      : [...candidates].find((el) => el.getBoundingClientRect().bottom > top);
+  const focused = bounds && bounds.bottom > top && bounds.top < main.getBoundingClientRect().bottom;
+  const tracking = trackingPlace(main);
+  // The focus is often on the row of the list, which stays in sight on its own.
+  if (tracking !== undefined && !(focused && focus?.closest('[data-part=review-tracking]'))) {
+    return { top: main.scrollTop, focus, tracking };
+  }
+  const anchor = focused
+    ? focus
+    : [...candidates].find((el) => el.getBoundingClientRect().bottom > top);
   return { top: main.scrollTop, focus, anchor, offset: anchor && anchor.getBoundingClientRect().top - top };
 }
 
 function restore(main: HTMLElement, position?: Position) {
   main.scrollTop = position?.top ?? 0;
-  if (position?.passages && position.top > 0) holdPassage(main, position.passages);
+  if (position?.tracking !== undefined) holdTracking(main, position.tracking);
   if (position?.anchor?.isConnected && position.offset !== undefined && position.top > 0) {
     main.scrollTop +=
       position.anchor.getBoundingClientRect().top - main.getBoundingClientRect().top - position.offset;

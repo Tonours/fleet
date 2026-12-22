@@ -138,7 +138,6 @@ function Facts({ run, badge = false }: { run: ReviewRun; badge?: boolean }) {
 function Outcome({ run, latest }: { run: ReviewRun; latest?: string }) {
   return (
     <div
-      data-passage={run.id}
       data-part="outcome"
       className="rounded-md border border-border bg-surface-subtle/50 px-3.5 py-2.5"
     >
@@ -655,7 +654,7 @@ export function Reviews({
             aria-label="Détail de la review"
             className="min-w-0 px-[clamp(1.5rem,3cqw,4rem)] pb-10 min-h-[calc(100dvh-6.625rem)]"
           >
-            <div data-part="review-detail" className="mx-auto max-w-[54rem]">
+            <div className="mx-auto max-w-[54rem]">
               <div className="flex h-14 items-center justify-between gap-3 text-xs text-muted-foreground">
                 <span className="flex min-w-0 items-center gap-1.5">
                   <span className="truncate">{group.repo}</span>
@@ -665,27 +664,25 @@ export function Reviews({
                 <time className="shrink-0">Relevé à {dateLabel(board.at, board.at)}</time>
               </div>
               <div className="pt-3 pb-6">
-                <div data-passage="title">
-                  <PullTitle text={group.requested?.title || group.pull} detail />
-                </div>
+                <PullTitle text={group.requested?.title || group.pull} detail />
                 {group.requested?.author && (
-                  <p data-passage="author" className="mt-1.5 mb-0 text-sm text-muted-foreground">
+                  <p className="mt-1.5 mb-0 text-sm text-muted-foreground">
                     Auteur de la PR · {group.requested.author}
                   </p>
                 )}
-                <h3 data-passage="status" className="mt-5 mb-0 text-base/6 font-semibold text-foreground">{selected.headline}</h3>
-                <p data-passage="intervention" className="mt-1 mb-0 max-w-[65ch] text-[0.9375rem]/6 text-foreground">
+                <h3 className="mt-5 mb-0 text-base/6 font-semibold text-foreground">{selected.headline}</h3>
+                <p className="mt-1 mb-0 max-w-[65ch] text-[0.9375rem]/6 text-foreground">
                   {intervention(selected.causes) || 'Aucune alerte dans ce relevé.'}
                 </p>
               </div>
-              <div className="border-t border-border pt-6">
+              <div data-part="review-tracking" className="border-t border-border pt-6">
                 <h3 className="m-0 mb-5 text-sm font-semibold text-foreground">Suivi automatique</h3>
                 <div className="space-y-5">
                   {group.observations.map((w, i) => {
                     const bad = w.state === 'failed';
                     const ok = w.state === 'done' || w.state === 'reviewed';
                     return (
-                      <div key={'obs:' + i} data-passage={'obs:' + i} className="flex items-start gap-3.5">
+                      <div key={'obs:' + i} className="flex items-start gap-3.5">
                         <ReviewStepIcon status={bad ? 'bad' : ok ? 'ok' : 'wait'} />
                         <div className="min-w-0 flex-1">
                           <div className="flex items-baseline justify-between gap-3">

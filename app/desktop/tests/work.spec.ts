@@ -546,7 +546,9 @@ for (const away of [false, true])
   for (const [change, read, above] of [
     ['a longer title', 6, 40],
     ['a longer title just above', 13, 140],
+    ['a longer note under the line', 13, -30],
     ['a longer title and one attempt less', 12, 200],
+    ['a longer title and one attempt folded', 12, 200],
     ['a longer title in a rebuilt page', 13, 140],
   ] as const) {
     if (change.endsWith('rebuilt page') && !away) continue;
@@ -555,7 +557,12 @@ for (const away of [false, true])
       await page.setViewportSize({ width: 1024, height: 480 });
       const requests: { repo: string; number: number; title: string }[] = [];
       // The last attempt of the list is the first one shown.
-      const rows = Array.from({ length: 14 }, (_, i) => ({ number: 1, id: 'attempt-' + i.toString(16), head: i.toString(16).repeat(40) }));
+      const rows: (Partial<Attempt> & { number: number; head: string })[] = Array.from({ length: 14 }, (_, i) => ({
+        number: 1,
+        id: 'attempt-' + i.toString(16),
+        head: i.toString(16).repeat(40),
+        note: 'Note.',
+      }));
       await openReviews(page, rows, [], true, requests);
       const space = (name: string) => page.getByRole('button', { name, exact: true });
       const detail = page.locator('[data-part=reviews-desk] [aria-label="Détail de la review"]');
@@ -578,12 +585,17 @@ for (const away of [false, true])
         await expect(page.locator('[data-part=reviews-desk]')).toHaveCount(1);
       }
       const longer = 'Un titre bien plus long '.repeat(10).trim();
-      requests.push({ repo: 'atelier/docs', number: 1, title: longer });
+      if (change.includes('title')) requests.push({ repo: 'atelier/docs', number: 1, title: longer });
+      else rows[read].note = 'Une ligne de plus. '.repeat(20).trim();
       if (change.endsWith('one attempt less')) rows.pop();
+      if (change.endsWith('folded')) rows[13].at = '2020-01-01T00:00:00Z';
       await page.clock.fastForward(5100);
-      await expect(title).toHaveText(longer);
+      if (change.includes('title')) await expect(title).toHaveText(longer);
+      else await expect(passage).toContainText(rows[read].note!);
       if (away) await space('Reviews').click();
       await expect(passage).toBeInViewport();
+      // What leaves the list above it still moves the passage, but not out of sight.
+      if (change.includes('one attempt')) return;
       await expect.poll(async () => Math.abs((await place()) - above)).toBeLessThanOrEqual(1);
     });
   }

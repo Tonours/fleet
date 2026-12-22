@@ -9,23 +9,28 @@ import { fileURLToPath } from 'node:url';
 const script = fileURLToPath(new URL('./check.sh', import.meta.url));
 const root = dirname(dirname(script));
 
-// What desktop.yml runs on one system. The .deb check is left out: package.mjs already makes it.
-function desktopWorkflow(system) {
-  const workflow = readFileSync(join(root, '.github/workflows/desktop.yml'), 'utf8');
+// The commands one workflow runs on one system, as "folder: command".
+function workflow(file, system, folder, jobs) {
+  const text = readFileSync(join(root, '.github/workflows', file), 'utf8');
   const commands = [];
-  for (const step of workflow.slice(workflow.indexOf('    steps:\n')).split(/^ {6}- /m)) {
-    const only = step.match(/if: runner\.os == '(\w+)'/)?.[1];
-    if (only && only !== system) continue;
-    if (/apt-get|dpkg-deb/.test(step)) continue;
-    const folder = step.match(/working-directory: (\S+)/)?.[1] ?? 'app/desktop';
-    const run = step.match(/^ *run: \|\n([^]*)|^ *run: (.+)/m);
-    if (!run) continue;
-    for (const line of (run[1] ?? run[2]).split('\n').map(line => line.trim()).filter(Boolean)) {
-      commands.push(`${folder}: ${line}`);
+  for (const job of text.slice(text.indexOf('\njobs:\n')).split(/^ {2}(?=[\w-]+:\n)/m).slice(1)) {
+    if (jobs && !jobs.includes(job.slice(0, job.indexOf(':')))) continue;
+    for (const step of job.slice(job.indexOf('    steps:\n')).split(/^ {6}- /m)) {
+      const only = step.match(/if: runner\.os == '(\w+)'/)?.[1];
+      if ((only && only !== system) || /apt-get/.test(step)) continue;
+      const run = step.match(/^ *run: \|\n([^]*)|^ *run: (.+)/m);
+      if (!run) continue;
+      const where = step.match(/working-directory: (\S+)/)?.[1] ?? folder;
+      for (const line of (run[1] ?? run[2]).split('\n').map(line => line.trim())) {
+        if (/^(cargo|node|npm|npx|sh|swift) /.test(line)) commands.push(`${where}: ${line}`);
+      }
     }
   }
   return commands;
 }
+
+const desktopWorkflow = system => workflow('desktop.yml', system, 'app/desktop');
+const helpers = '.: node --test scripts/*.test.mjs scripts/daily-improvement/*.test.mjs';
 
 function check(t, { system = 'Darwin', node = '24', without = [], failing = '', env = {} } = {}) {
   const bin = mkdtempSync(join(tmpdir(), 'fleet-check-'));
@@ -35,8 +40,9 @@ function check(t, { system = 'Darwin', node = '24', without = [], failing = '', 
     uname: `echo ${system}`,
     xcrun: 'exit 0',
     'pkg-config': 'exit 0',
+    'dpkg-deb': 'exit 0',
     swift: 'record "$@"',
-    node: `[ "$1" = -p ] && { echo ${node}; exit; }\nrecord "$@"`,
+    node: `[ "$1" = -p ] && { echo ${node}; exit; }\n[ "$1" != scripts/test-shard.mjs ] || echo "--shard $2 of $3"\nrecord "$@"`,
     cargo: 'record "$@"',
     npm: 'record "$@"',
     npx: 'record "$@"',
@@ -48,7 +54,8 @@ function check(t, { system = 'Darwin', node = '24', without = [], failing = '', 
   }
   for (const name of ['sh', 'dirname']) {
     const real = ['/bin', '/usr/bin'].map(folder => join(folder, name)).find(existsSync);
-    writeFileSync(join(bin, name), `#!/bin/sh\nexec ${real} "$@"\n`);
+    const note = name === 'sh' ? `[ "$1" = -c ] || { echo "$PWD: sh $*" >> "${log}"; exit; }\n` : '';
+    writeFileSync(join(bin, name), `#!/bin/sh\n${note}exec ${real} "$@"\n`);
     chmodSync(join(bin, name), 0o755);
   }
   const { status, stdout, stderr } = spawnSync('/bin/sh', [script], { env: { PATH: bin, ...env }, encoding: 'utf8' });
@@ -64,42 +71,58 @@ function check(t, { system = 'Darwin', node = '24', without = [], failing = '', 
   };
 }
 
+const linux = { system: 'Linux', without: ['xcrun', 'swift'] };
+
 for (const system of ['macOS', 'Linux']) {
-  test(`on ${system} it runs every command of the desktop workflow`, t => {
-    const { status, commands } = check(t, system === 'macOS' ? {} : { system, without: ['xcrun', 'swift'] });
+  test(`on ${system} it runs the desktop workflow, in its order and nothing of the other system`, t => {
+    const { status, commands } = check(t, system === 'macOS' ? {} : linux);
     assert.equal(status, 0);
-    const expected = desktopWorkflow(system);
+    const [expected, other] = [desktopWorkflow(system), desktopWorkflow(system === 'macOS' ? 'Linux' : 'macOS')];
     assert.ok(expected.includes('app/desktop: npm run package'));
-    assert.equal(expected.includes('app/desktop: swift tests/layout.swift'), system === 'macOS');
-    assert.deepEqual(expected.filter(command => !commands.includes(command)), []);
+    assert.equal(expected.includes('app/desktop: node tests/restart.mjs'), system === 'macOS');
+    assert.equal(expected.includes('app/desktop: sh tests/deb.sh'), system === 'Linux');
+    // The format comes first here: it is the cheapest step.
+    const format = 'app/desktop/src-tauri: cargo fmt --check';
+    assert.ok(commands.includes(format));
+    assert.deepEqual(commands.filter(command => expected.includes(command) && command !== format), expected.filter(command => command !== format));
+    assert.deepEqual(commands.filter(command => other.includes(command) && !expected.includes(command)), []);
+  });
+
+  test(`on ${system} it runs the Rust and helper commands of ci.yml as they are written there`, t => {
+    const { commands } = check(t, system === 'macOS' ? {} : linux);
+    const mac = ['macos-lint', 'macos-tests'];
+    const expected = [
+      ...workflow('ci.yml', system, '.', ['node', 'format', ...(system === 'macOS' ? mac : ['linux-library'])]),
+      '.: cargo check --locked -p fleet --lib',
+    ].map(command => command.replace(' $targets', ' --shard 1 of 1'));
+    assert.ok(expected.includes(helpers));
+    assert.equal(expected.some(command => command.endsWith('--no-fail-fast --shard 1 of 1')), system === 'macOS');
+    assert.deepEqual(expected.filter(command => command !== helpers && !commands.includes(command)), []);
+    const ran = commands.find(command => command.startsWith('.: node --test'));
+    assert.match(ran, /scripts\/check\.test\.mjs/);
+    assert.match(ran, /scripts\/daily-improvement\/\S+\.test\.mjs/);
   });
 }
 
-test('on macOS it lints, tests the helpers and runs the whole Rust suite', t => {
-  const { stdout, commands } = check(t);
-  assert.match(stdout, /check: passed\n$/);
-  for (const command of [
-    '.: cargo fmt --check',
-    '.: cargo clippy --locked --all-targets -- -D warnings',
-    '.: cargo test --locked --no-fail-fast',
-  ]) assert.ok(commands.includes(command), command);
-  const helpers = commands.find(command => command.startsWith('.: node --test'));
-  assert.match(helpers, /scripts\/check\.test\.mjs/);
-  assert.match(helpers, /scripts\/daily-improvement\/\S+\.test\.mjs/);
-});
-
-test('elsewhere it says that the daemon suite did not run', t => {
-  const { status, stdout, commands } = check(t, { system: 'Linux', without: ['xcrun', 'swift'] });
-  assert.equal(status, 0);
-  assert.match(stdout, /without the daemon suite: it needs macOS/);
-  assert.ok(!commands.includes('.: cargo test --locked --no-fail-fast'));
+test('it says what it leaves to CI', t => {
+  assert.match(check(t).stdout, /check: passed.*\n.*left to CI: the build of the desktop app on Linux\n$/);
+  const { stdout, commands } = check(t, linux);
+  assert.match(stdout, /check: passed.*\n.*left to CI.*: the daemon suite, the layout in WKWebView and the daemon restart\n$/);
+  assert.ok(!commands.some(command => command.startsWith('.: node scripts/test-shard.mjs')));
 });
 
 test('without the window libraries it says so and where to find them', t => {
-  const { status, stdout, commands } = check(t, { system: 'Linux', without: ['xcrun', 'swift', 'pkg-config'] });
+  const { status, stdout, commands } = check(t, { ...linux, without: [...linux.without, 'pkg-config'] });
   assert.equal(status, 0);
-  assert.match(stdout, /nor the native window: .*\n.*desktop\.yml/);
+  assert.match(stdout, /not run: the native window, its demo and its package\. .*desktop\.yml/);
   assert.ok(!commands.some(command => command.startsWith('app/desktop/src-tauri: cargo clippy')));
+});
+
+test('without dpkg-deb it says that the package was not read', t => {
+  const { status, stdout, commands } = check(t, { ...linux, without: [...linux.without, 'dpkg-deb'] });
+  assert.equal(status, 0);
+  assert.match(stdout, /not run: the reading of the package by dpkg-deb/);
+  assert.ok(!commands.includes('app/desktop: sh tests/deb.sh'));
 });
 
 test('an exported CDPATH does not send it to another project', t => {

@@ -4,9 +4,10 @@ fleet is one Rust workspace, `crates/fleet`, with five installed binaries (`flee
 
 ## Requirements
 
-- macOS 11 or later, with the Command Line Tools (`xcode-select --install`).
+- macOS 13.5 or later, the oldest that Node 24 supports, with the Command Line Tools (`xcode-select --install`). Fleet itself runs from macOS 11.
 - A stable Rust toolchain with `rustfmt` and `clippy`. macOS builds also use `xcrun swiftc`, `sips`, `iconutil` and `codesign`, supplied by macOS and its Command Line Tools.
 - node 24: the fakes in `crates/fleet/tests/fixtures/*.cjs` run on it.
+- On a minimal Linux, the system libraries of Playwright's Chromium. After `npm ci` in `app/desktop`, run `npx playwright install-deps chromium` there: it uses `sudo` and `apt`.
 
 ## Code map
 
@@ -65,9 +66,9 @@ cd fleet
 sh scripts/check.sh
 ```
 
-The script runs the builds and the tests of CI, cheapest first: the format, the helper scripts, clippy, the desktop interface, its native window and its package, then the whole Rust suite. It downloads the npm dependencies and Playwright's Chromium. It stops at the first failure and prints the command to run alone. Only the secret scan stays in CI.
+The script runs the commands of CI as CI writes them, cheapest first: the format, the helper scripts, clippy, the desktop interface, its native window and its package, then the whole Rust suite. It downloads the npm dependencies and Playwright's Chromium. It stops at the first failure and prints the command to run alone. The secret scan and the visual comparison stay in CI.
 
-Off macOS it leaves out the daemon suite. On Linux it builds the native window when the packages that the [desktop CI job](../.github/workflows/desktop.yml) lists are installed. It says what it left out.
+Off macOS it leaves out the daemon suite and the two desktop checks that need macOS. On Linux it builds the native window when the packages that the [desktop CI job](../.github/workflows/desktop.yml) lists are installed, and reads the package when `dpkg-deb` is there. Its last lines say what it left out. CI runs the desktop checks only on a pull request that changes the paths listed at the top of that job.
 
 While you work, run the test file of what you change: `cargo test --test <file>`, or `npx playwright test tests/<name>.spec.ts` in `app/desktop` after `npm run build`.
 

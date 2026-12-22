@@ -130,7 +130,8 @@ fn runs_every_job_on_a_hosted_runner_for_every_event() {
         .iter()
         .map(|(name, job)| {
             let name = name.as_str().expect("job name");
-            assert!(job["if"].is_null(), "{name} runs for every event");
+            let condition = (name == "macos").then_some("${{ always() }}");
+            assert_eq!(job["if"].as_str(), condition, "{name} runs for every event");
             (name, job["runs-on"].as_str().expect("runs-on"))
         })
         .collect();
@@ -140,7 +141,9 @@ fn runs_every_job_on_a_hosted_runner_for_every_event() {
             ("node", "ubuntu-latest"),
             ("format", "ubuntu-latest"),
             ("linux-library", "ubuntu-latest"),
-            ("macos", "macos-15"),
+            ("macos-lint", "macos-15"),
+            ("macos-tests", "macos-15"),
+            ("macos", "ubuntu-latest"),
             ("gitleaks", "ubuntu-latest"),
         ]
     );
@@ -152,8 +155,8 @@ fn compiles_on_linux_and_publishes_no_artifacts() {
     let jobs = workflow["jobs"].as_mapping().expect("jobs");
     assert_eq!(
         jobs.len(),
-        5,
-        "keep Node tests, Rust formatting, the Linux library check, the macOS suite and gitleaks"
+        7,
+        "keep Node tests, Rust formatting, the Linux library check, the macOS lint, suite and verdict, and gitleaks"
     );
     assert_eq!(
         workflow["jobs"]["node"]["runs-on"].as_str(),
@@ -195,10 +198,8 @@ fn compiles_on_linux_and_publishes_no_artifacts() {
         ]
     );
     let format = steps(&workflow, "format");
-    let macos = steps(&workflow, "macos");
-    let gitleaks = steps(&workflow, "gitleaks");
-    let every_step = node.iter().chain(&format).chain(&linux).chain(&macos);
-    for step in every_step.chain(&gitleaks) {
+    let jobs = jobs.keys().map(|name| name.as_str().expect("job name"));
+    for step in jobs.flat_map(|name| steps(&workflow, name)) {
         assert!(
             !step["uses"]
                 .as_str()
@@ -236,16 +237,13 @@ fn scans_the_checked_out_history_with_a_pinned_gitleaks() {
     );
 }
 
-#[test]
-fn runs_clippy_and_the_full_suite_on_macos() {
-    let workflow = workflow();
-    assert!(workflow["env"].is_null());
-    for key in ["continue-on-error", "env"] {
-        assert!(workflow["jobs"]["macos"][key].is_null(), "{key} on the job");
+/// The commands of a macOS job that nothing can skip, soften or redirect.
+fn macos_commands(workflow: &Value, job: &str) -> Vec<String> {
+    for key in ["continue-on-error", "env", "if", "needs", "defaults"] {
+        assert!(workflow["jobs"][job][key].is_null(), "{key} on {job}");
     }
-    let macos = steps(&workflow, "macos");
-    assert_eq!(workflow["defaults"]["run"]["shell"].as_str(), Some("bash"));
-    for step in &macos {
+    let steps = steps(workflow, job);
+    for step in &steps {
         for key in [
             "if",
             "continue-on-error",
@@ -257,44 +255,111 @@ fn runs_clippy_and_the_full_suite_on_macos() {
         }
     }
     let position = |prefix: &str| {
-        macos
+        steps
             .iter()
             .position(|step| {
                 step["uses"]
                     .as_str()
                     .is_some_and(|action| action.starts_with(prefix))
             })
-            .unwrap_or_else(|| panic!("{prefix} step in the macOS job"))
+            .unwrap_or_else(|| panic!("{prefix} step in {job}"))
     };
     let node = position("actions/setup-node@");
-    assert_eq!(macos[node]["with"]["node-version"].as_u64(), Some(24));
+    assert_eq!(steps[node]["with"]["node-version"].as_u64(), Some(24));
     let rust = position("dtolnay/rust-toolchain@");
-    assert_eq!(macos[rust]["with"]["components"].as_str(), Some("clippy"));
-    let cargo = macos
+    let cargo = steps
         .iter()
         .position(|step| {
             step["run"]
                 .as_str()
                 .is_some_and(|command| command.contains("cargo "))
         })
-        .expect("cargo step in the macOS job");
+        .unwrap_or_else(|| panic!("cargo step in {job}"));
     assert!(
         node < cargo && rust < cargo,
-        "set up Node and Rust before cargo"
+        "set up Node and Rust before cargo in {job}"
     );
-    let commands: Vec<&str> = macos
+    steps
         .iter()
         .flat_map(|step| step["run"].as_str().unwrap_or_default().lines())
         .map(str::trim)
         .filter(|command| !command.is_empty())
-        .collect();
+        .map(str::to_string)
+        .collect()
+}
+
+#[test]
+fn runs_clippy_and_the_full_suite_on_macos() {
+    let workflow = workflow();
+    assert!(workflow["env"].is_null());
+    assert_eq!(workflow["defaults"]["run"]["shell"].as_str(), Some("bash"));
+    let rust = steps(&workflow, "macos-lint")
+        .into_iter()
+        .find(|step| step["with"]["components"].as_str() == Some("clippy"));
+    assert!(rust.is_some(), "install clippy in the lint job");
     assert_eq!(
-        commands,
+        macos_commands(&workflow, "macos-lint"),
         [
             "cargo clippy --locked --all-targets -- -D warnings",
-            "cargo test --locked --no-fail-fast"
+            "cargo test --locked --doc"
         ]
     );
+
+    let strategy = &workflow["jobs"]["macos-tests"]["strategy"];
+    assert_eq!(strategy["fail-fast"].as_bool(), Some(false));
+    let matrix = strategy["matrix"].as_mapping().expect("matrix");
+    assert_eq!(matrix.len(), 1, "no include or exclude can drop a shard");
+    let shards: Vec<u64> = strategy["matrix"]["shard"]
+        .as_sequence()
+        .expect("shards")
+        .iter()
+        .map(|shard| shard.as_u64().expect("shard number"))
+        .collect();
+    assert!(shards.iter().copied().eq(1..=shards.len() as u64));
+    assert_eq!(
+        macos_commands(&workflow, "macos-tests"),
+        [
+            format!(
+                "targets=\"$(node scripts/test-shard.mjs ${{{{ matrix.shard }}}} {})\"",
+                shards.len()
+            )
+            .as_str(),
+            "cargo test --locked --no-fail-fast $targets"
+        ]
+    );
+}
+
+#[test]
+fn gives_one_macos_verdict_from_the_lint_and_every_shard() {
+    let workflow = workflow();
+    let verdict = &workflow["jobs"]["macos"];
+    assert!(verdict["continue-on-error"].is_null());
+    assert_eq!(
+        verdict["needs"],
+        serde_yaml_ng::to_value(["macos-lint", "macos-tests"]).expect("needs")
+    );
+    let steps = steps(&workflow, "macos");
+    assert_eq!(steps.len(), 1);
+    for key in ["if", "continue-on-error", "shell"] {
+        assert!(steps[0][key].is_null(), "{key} on the verdict");
+    }
+    let command = steps[0]["run"].as_str().expect("verdict command");
+    let passes = |lint: &str, tests: &str| {
+        let filled = command
+            .replace("${{ needs.macos-lint.result }}", lint)
+            .replace("${{ needs.macos-tests.result }}", tests);
+        assert!(!filled.contains("${{"), "{filled}");
+        Command::new("bash")
+            .args(["-e", "-c", &filled])
+            .status()
+            .expect("run the verdict")
+            .success()
+    };
+    assert!(passes("success", "success"));
+    for result in ["failure", "cancelled", "skipped"] {
+        assert!(!passes(result, "success"), "lint {result}");
+        assert!(!passes("success", result), "tests {result}");
+    }
 }
 
 #[test]

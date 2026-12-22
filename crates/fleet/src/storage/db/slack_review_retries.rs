@@ -103,19 +103,28 @@ impl Storage {
         })
     }
 
-    /// Moves the start of a waiting attempt without counting another one.
+    /// Moves the start of a waiting attempt without counting another one. A start that
+    /// failed may have freed the name of its discussion, which reads as failed again.
     pub fn postpone_slack_review_retry(
         &self,
         thread: &str,
         due_at: &str,
     ) -> Result<(), StorageError> {
         self.with("postpone slack review retry", |conn| {
-            execute(
-                conn,
-                "UPDATE slack_review_retries SET due_at = ? WHERE thread = ? AND due_at IS NOT NULL",
-                params![due_at, thread],
-            )?;
-            Ok(())
+            transaction(conn, true, || {
+                execute(
+                    conn,
+                    "UPDATE slack_review_retries SET due_at = ? WHERE thread = ? AND due_at IS NOT NULL",
+                    params![due_at, thread],
+                )?;
+                execute(
+                    conn,
+                    "UPDATE threads SET state = 'failed', error = 'its review could not start again', resolution = NULL, resolved_at = NULL, resolved_head = NULL, resolve_reason = NULL, kept = NULL, updated_at = ?
+                     WHERE id = ? AND state = 'resolved' AND resolve_reason = ?",
+                    params![now(), thread, FREED_FOR_RETRY],
+                )?;
+                Ok(())
+            })
         })
     }
 

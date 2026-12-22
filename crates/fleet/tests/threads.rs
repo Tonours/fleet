@@ -1783,19 +1783,25 @@ fn a_review_that_starts_again_frees_its_own_slug_only() {
             (old.state, old.resolve_reason.as_deref()),
             (ThreadState::Resolved, Some("retried"))
         );
+
+        // The start that needed the name failed: the discussion is failed again, and the
+        // next attempt frees its name again.
+        let due = "2026-12-04T09:01:00.000Z";
+        assert!(
+            env.storage
+                .schedule_slack_review_retry(&first.thread, due, "{}", true)
+                .expect("waiting")
+        );
+        env.storage
+            .postpone_slack_review_retry(&first.thread, due)
+            .expect("postponed");
+        assert_eq!(env.thread(&first.thread).state, ThreadState::Failed);
+        supersede(first.thread.clone()).await;
+        assert_eq!(env.thread(&first.thread).state, ThreadState::Resolved);
         let next = started(&env, &council()).await;
         assert_ne!(next.thread, first.thread);
 
-        // The owner cannot give that reason, and stops the wait by resolving it too, even
-        // once the discussion ended.
-        env.storage
-            .mark_thread_done(&first.thread, "2026-12-04T09:00:00.000Z")
-            .expect("done");
-        assert!(
-            env.storage
-                .schedule_slack_review_retry(&first.thread, "2026-12-04T09:01:00.000Z", "{}", true)
-                .expect("waiting")
-        );
+        // The owner cannot give that reason, and stops the wait by resolving it too.
         let resolve = |reason: Option<&str>| {
             let mut fields = json!({"id": first.thread});
             if let Some(reason) = reason {
@@ -1810,6 +1816,70 @@ fn a_review_that_starts_again_frees_its_own_slug_only() {
             env.thread(&first.thread).resolve_reason.as_deref(),
             Some("abandoned")
         );
+    });
+}
+
+// it: resolving a requested review that has no verdict yet stops it, even once its session ended;
+// a settled one and a review of the owner's own PR get no such reason
+#[test]
+fn resolving_a_review_without_a_verdict_says_the_owner_stopped_it() {
+    run(async {
+        for (own, settled, expected) in [
+            (false, false, Some("abandoned")),
+            (false, true, None),
+            (true, false, None),
+        ] {
+            let env = setup(vec![project()]);
+            let round = started(
+                &env,
+                &params(&[("slug", json!("r-7-council")), ("discussion", json!(true))]),
+            )
+            .await;
+            env.storage
+                .insert_slack_review(&SlackReview {
+                    thread: round.thread.clone(),
+                    channel: "D0DMCHAN".into(),
+                    root_ts: "1.0".into(),
+                    request_ts: "1.0".into(),
+                    repo: "o/r".into(),
+                    number: 7,
+                    head: "a".repeat(40),
+                    reviewer: "me".into(),
+                    own,
+                    baseline_review: 0,
+                    executor: SlackReviewExecutor::Thread,
+                    receipt: None,
+                    created_at: "2026-12-04T08:00:00.000Z".into(),
+                    verify_started_at: None,
+                    result: None,
+                    reaction: "pending".into(),
+                    reacted_at: None,
+                })
+                .expect("review row");
+            if settled {
+                rusqlite::Connection::open(format!("{}/fleet.sqlite", env.dir))
+                    .expect("open")
+                    .execute("UPDATE slack_reviews SET reaction = 'done'", [])
+                    .expect("settled");
+            }
+            assert!(
+                env.storage
+                    .mark_thread_done(&round.thread, "2026-12-04T09:00:00.000Z")
+                    .expect("done")
+            );
+            env.threads
+                .resolve(Some(&json!({"id": round.thread, "noReport": true})))
+                .await
+                .expect("resolved");
+            let thread = env.thread(&round.thread);
+            assert_eq!(thread.state, ThreadState::Resolved);
+            assert!(thread.done_at.is_some());
+            assert_eq!(
+                thread.resolve_reason.as_deref(),
+                expected,
+                "{own} {settled}"
+            );
+        }
     });
 }
 

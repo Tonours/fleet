@@ -187,13 +187,13 @@ impl Threads {
     ) -> CallResult<ThreadResolveResult> {
         let id = thread.id.clone();
         let no_report = no_report && thread.kind == ThreadKind::Discussion;
-        // A resolve stops a review that waits for its next attempt, even once its last
+        // A resolve stops a requested review that has no verdict yet, even once its last
         // session ended: the reason says so.
-        let waits = self
+        let pending = self
             .storage
-            .slack_review_retry(&id)?
-            .is_some_and(|retry| retry.due_at.is_some());
-        let reason = reason.or_else(|| waits.then(|| "abandoned".to_string()));
+            .slack_review(&id)?
+            .is_some_and(|review| !review.own && review.reaction == "pending");
+        let reason = reason.or_else(|| pending.then(|| "abandoned".to_string()));
         if thread.state == ThreadState::Starting && !self.storage.mission_draining(&id)? {
             return Err(CallError::Other(format!("thread {id} is starting")));
         }

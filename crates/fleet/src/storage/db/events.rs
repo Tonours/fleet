@@ -507,13 +507,12 @@ impl Storage {
         })
     }
 
-    /// A failed review is left out while its request is pending: Slack tells its outcome. One
-    /// that nothing starts again is told, even resolved to free its name.
+    /// A failed review is left out while its request is pending: Slack tells its outcome.
     pub fn failed_threads(&self, since: &str) -> Result<Vec<ThreadRecord>, StorageError> {
         self.with("read failed threads", |conn| {
             query_all(
                 conn,
-                &format!("SELECT * FROM threads t WHERE updated_at >= ? AND state = 'failed' AND {NOT_A_PENDING_REVIEW} OR {STUCK_REVIEW} ORDER BY updated_at, rowid"),
+                &format!("SELECT * FROM threads t WHERE updated_at >= ? AND state = 'failed' AND {NOT_A_PENDING_REVIEW} ORDER BY updated_at, rowid"),
                 params![since],
                 thread_row,
             )

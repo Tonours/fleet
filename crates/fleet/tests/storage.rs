@@ -6146,27 +6146,31 @@ fn a_waiting_review_is_not_a_failed_thread() {
     assert_eq!((hidden(-120), hidden(9), hidden(11)), (true, true, false));
     assert_eq!(shown()["waiting"], "failed");
 
-    // Its name may have been freed for that attempt: it is told all the same.
-    let state = |state: &str| {
+    // Its name was freed for an attempt that could not start: it is told all the same. One
+    // the owner stopped is not.
+    let resolved = |reason: &str| {
         rusqlite::Connection::open(db_path(&dir))
             .unwrap()
             .execute(
-                "UPDATE threads SET state = ?1 WHERE id = 'waiting'",
-                [state],
+                "UPDATE threads SET state = 'resolved', resolve_reason = ?1 WHERE id = 'waiting'",
+                [reason],
             )
             .unwrap();
     };
-    state("resolved");
-    let told = || ids(storage.failed_threads("2026-01-01").unwrap());
-    assert_eq!(told(), ["plain", "settled", "waiting"]);
+    let postponed = |minutes: i64| {
+        let at = fleet::time::iso_string(fleet::time::now_ms() + minutes * 60_000);
+        storage.postpone_slack_review_retry("waiting", &at).unwrap();
+        let failed = ids(storage.failed_threads("2026-01-01").unwrap());
+        assert_eq!(failed, ids(storage.failed_threads_for_decider().unwrap()));
+        failed.contains(&"waiting".to_string())
+    };
+    resolved("abandoned");
+    assert!(!postponed(-11));
+    resolved("retried");
+    assert!(postponed(-11));
     assert_eq!(shown()["waiting"], "failed");
-    let soon = fleet::time::iso_string(fleet::time::now_ms());
-    storage
-        .schedule_slack_review_retry("waiting", &soon, "e", true)
-        .unwrap();
-    assert_eq!(told(), ["plain", "settled"]);
+    assert!(!postponed(5));
     assert_eq!(shown()["waiting"], "starting");
-    state("failed");
     let db = rusqlite::Connection::open(db_path(&dir)).unwrap();
     db.execute("DELETE FROM slack_review_retries", []).unwrap();
     assert_eq!(storage.failed_threads("2026-01-01").unwrap().len(), 2);

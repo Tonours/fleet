@@ -447,18 +447,24 @@ fn a_review_stopped_during_the_github_reading_does_not_start_again() {
             (false, None, 1),
             (false, Some("superseded"), 1),
             (false, Some("retried"), 2),
+            (true, None, 2),
             (true, Some("abandoned"), 1),
             (true, Some("retried"), 2),
         ] {
             let rig = rig();
             requested(&rig).await;
-            fail(&rig, "th-2");
-            sweep_at(&rig, 0).await;
             if ended {
                 rig.storage
-                    .mark_thread_done("th-2", &iso_string(T0))
+                    .set_thread_state("th-2", ThreadState::Working, &ThreadFields::default())
                     .unwrap();
+                assert!(
+                    rig.storage
+                        .mark_thread_done("th-2", &iso_string(T0))
+                        .unwrap()
+                );
             }
+            fail(&rig, "th-2");
+            sweep_at(&rig, 0).await;
             let storage = Rc::clone(&rig.storage);
             ACTIVITY_HANDLER.with(|handler| {
                 *handler.borrow_mut() = Some(Rc::new(move |_, _| {

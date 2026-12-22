@@ -32,3 +32,8 @@ unicode-width = "0.2.2"
 [dev-dependencies]
 tempfile = "3.27.0"
 tokio = { version = "1.54.1", features = ["test-util"] }
+
+[[bench]]
+name = "speed"
+path = "benches/speed/main.rs"
+harness = false

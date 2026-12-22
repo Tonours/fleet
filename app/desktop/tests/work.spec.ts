@@ -506,6 +506,8 @@ test('I1 · filtering to another review shows it from its title', { tag: '@flow'
   const main = page.getByRole('main');
   const title = reviews(page).getByRole('region', { name: 'Détail de la review' }).getByRole('heading', { level: 2 });
   const filter = reviews(page).getByRole('searchbox', { name: 'Filtrer les reviews' });
+  // Like a reader, start from the field: the click settles the space, a bare fill does not.
+  await filter.click();
   await filter.fill('#8');
   await expect(title).toHaveText('atelier/docs #8');
   expect(await main.evaluate((el) => (el.scrollTop = 850))).toBe(850);

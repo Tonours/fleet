@@ -240,6 +240,7 @@ test('the way back to a decision leaves with Fleet', { tag: '@flow' }, async ({ 
   const rig = await open(page, undefined, true, true);
   seedMessages(rig.chat, 9);
   await rig.refresh();
+  await expect(page.locator('[data-part=transcript]')).toBeVisible();
   await page.getByRole('main').evaluate((main) => (main.scrollTop = main.scrollHeight));
   const cue = page.locator('[data-part=offscreen-priority]');
   await expect(cue).toBeVisible();

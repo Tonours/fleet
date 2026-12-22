@@ -42,6 +42,8 @@ export function focusTitle() {
  * Remember what had the focus. The returned function hands it back once the
  * dialog is gone: to the opener, else to its row, else to wherever the same pull
  * request (`data-pull`) is listed by now, else to the title of the space.
+ * Another dialog can open in the same update. Nothing behind it takes the focus:
+ * it would keep it if that dialog closed before its own first focus, a frame later.
  */
 export function holdFocus() {
   const active = document.activeElement;
@@ -72,7 +74,12 @@ export function holdFocus() {
           )
         : [];
       for (const el of [opener, row, ...moved])
-        if (el instanceof HTMLElement && el.isConnected && el.getClientRects().length) {
+        if (
+          el instanceof HTMLElement &&
+          el.isConnected &&
+          el.getClientRects().length &&
+          (!modalOpen() || el.closest(layers))
+        ) {
           // A deferred answer can change the height above its opener. Restore once.
           if (el === opener && desk && top != null)
             desk.scrollTop += el.getBoundingClientRect().top - top;
@@ -95,7 +102,7 @@ export function holdFocus() {
             return;
           }
         }
-      focusTitle();
+      if (!modalOpen()) focusTitle();
     });
 }
 

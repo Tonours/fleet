@@ -1,41 +1,71 @@
-import { readdirSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 /** Seconds on the hosted macOS runner. They balance the shards; a stale value costs time, never a test. */
 const SECONDS = {
-  linear: 218,
-  slack: 172,
-  storage: 78,
-  control: 64,
-  prs: 56,
-  ahead: 51,
-  exchange: 48,
-  thread_resolve: 40,
-  interruptions: 38,
-  threads: 37,
-  pane: 36,
-  thread_wake: 35,
-  thread_prune: 33,
-  cli: 25,
-  thread_handover: 23,
-  thread_relay: 23,
-  watchdog: 21,
-  thread_rotate: 20,
+  slack: 210,
+  linear: 207,
+  storage: 87,
+  ahead: 64,
+  prs: 63,
+  control: 62,
+  thread_resolve: 51,
+  exchange: 43,
+  pane: 38,
+  threads: 35,
+  thread_prune: 34,
+  interruptions: 32,
+  thread_wake: 28,
+  cli: 27,
+  thread_handover: 26,
+  thread_rotate: 22,
+  thread_questions: 22,
+  watchdog: 22,
+  thread_queue: 21,
+  thread_relay: 19,
+  recap: 19,
+  reviews: 18,
+  routines: 17,
+  thread_sleep: 17,
+  board: 16,
+  ticks: 15,
+  service: 15,
+  thread_specialist: 15,
+  config_files: 14,
+  jobs: 14,
+  daemon: 14,
+  decisions: 14,
+  pane_observation: 14,
+  thread_failed: 12,
+  thread_steps: 12,
+  thread_setup: 12,
+  health: 11,
+  hc_connection: 11,
+  proposals: 11,
+  asks: 11,
+  notifications: 10,
+  thread_review: 10,
 };
-const UNKNOWN_SECONDS = 6;
-/** Everything `cargo test` covers besides tests/*.rs, doc tests aside: cargo runs those alone. */
-const CRATE = { args: ['--lib', '--bins', '--examples'], seconds: 43 };
+const UNKNOWN_SECONDS = 3;
+/** Building and linking one more test binary. */
+const LINK_SECONDS = 1;
+/** The library and the binaries. The lint job builds the examples and runs the doc tests. */
+const CRATE = { args: ['--lib', '--bins'], seconds: 37 };
 
-export function testTargets(directory) {
-  return readdirSync(directory, { withFileTypes: true })
-    .filter(entry => entry.isFile() && entry.name.endsWith('.rs'))
-    .map(entry => entry.name.slice(0, -'.rs'.length))
+/** The integration tests Cargo itself knows, a tests/<name>/main.rs or a declared target included. */
+export function testTargets(root) {
+  const args = ['metadata', '--no-deps', '--locked', '--format-version', '1'];
+  const { packages } = JSON.parse(execFileSync('cargo', args, { cwd: root, encoding: 'utf8', maxBuffer: 2 ** 26 }));
+  const targets = packages.flatMap(({ targets }) => targets);
+  return targets
+    .filter(({ kind, test }) => kind.includes('test') && test)
+    .map(({ name }) => name)
     .sort();
 }
 
 /** The cargo arguments of each shard: every target in exactly one, the longest placed first. */
 export function shards(targets, count) {
-  const work = [CRATE, ...targets.map(name => ({ args: ['--test', name], seconds: SECONDS[name] ?? UNKNOWN_SECONDS }))]
+  const work = [CRATE, ...targets.map(name => ({ args: ['--test', name], seconds: (SECONDS[name] ?? UNKNOWN_SECONDS) + LINK_SECONDS }))]
     .sort((a, b) => b.seconds - a.seconds);
   const loads = Array.from({ length: count }, () => ({ args: [], seconds: 0 }));
   for (const { args, seconds } of work) {
@@ -43,6 +73,8 @@ export function shards(targets, count) {
     lightest.args.push(...args);
     lightest.seconds += seconds;
   }
+  // Without a target, `cargo test` would run the whole suite and hide the mistake.
+  if (loads.some(({ args }) => !args.length)) throw new Error(`${work.length} groups of tests cannot fill ${count} shards`);
   return loads.map(load => load.args);
 }
 
@@ -52,6 +84,5 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     console.error('test-shard: name a shard and their number: node scripts/test-shard.mjs 1 3');
     process.exit(1);
   }
-  const directory = fileURLToPath(new URL('../crates/fleet/tests', import.meta.url));
-  console.log(shards(testTargets(directory), count)[shard - 1].join(' '));
+  console.log(shards(testTargets(fileURLToPath(new URL('..', import.meta.url))), count)[shard - 1].join(' '));
 }

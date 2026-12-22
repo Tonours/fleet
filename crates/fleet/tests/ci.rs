@@ -301,7 +301,8 @@ fn runs_clippy_and_the_full_suite_on_macos() {
         macos_commands(&workflow, "macos-lint"),
         [
             "cargo clippy --locked --all-targets -- -D warnings",
-            "cargo test --locked --doc"
+            "cargo build --locked --examples",
+            "cargo test --locked --no-fail-fast --doc"
         ]
     );
 

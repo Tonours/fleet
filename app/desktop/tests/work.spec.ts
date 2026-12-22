@@ -426,9 +426,13 @@ test('I1 · review heading and thread state are independent of Slack reactions',
   await page.setViewportSize({ width: 1280, height: 800 });
   await openReviews(page, [{ number: 1, state: 'working', approved: false, verdict: 'commented', delivery: 'unavailable' }], [], true);
   const panel = reviews(page);
-  await expect(panel.getByRole('region', { name: 'Détail de la review' }).getByRole('heading', { level: 2 })).toContainText('Commentaire', { timeout: 1500 });
+  const detail = panel.getByRole('region', { name: 'Détail de la review' });
+  // What the PR is, then where it stands, then what to do.
+  await expect(detail.getByRole('heading', { level: 2 })).toHaveText('atelier/docs #1');
+  await expect(detail.getByRole('heading', { level: 3 }).first()).toContainText('Commentaire', { timeout: 1500 });
   await expect(panel.locator('[data-part=outcome]')).toContainText('Fil de travail · En cours');
-  await expect(panel.getByRole('complementary', { name: 'PR d’un collègue' })).toContainText('Vérifier la présence du message dans Slack');
+  await expect(detail).toContainText('Vérifier la présence du message dans Slack');
+  await expect(panel.getByText(/Vérifier la présence du message dans Slack/)).toHaveCount(1);
 });
 
 for (const width of [900, 1280]) {

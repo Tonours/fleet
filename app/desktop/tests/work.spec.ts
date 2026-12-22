@@ -68,6 +68,7 @@ async function openReviews(
   rows: (Partial<Attempt> & { number: number })[],
   watch: Partial<Watch>[] = [],
   desktop = false,
+  requests: { repo: string; number: number; title: string }[] = [],
 ) {
   const rig = await open(page, (b) => {
     const d = b.desktop;
@@ -84,7 +85,7 @@ async function openReviews(
       state: 'done',
       ...w,
     }));
-    b.prs!.requests = [];
+    b.prs!.requests = [...requests];
   }, desktop);
   const calls = journal(rig.chat);
   if (desktop) await page.getByRole('button', { name: 'Reviews', exact: true }).click();
@@ -539,6 +540,35 @@ for (const from of ['Reviews', 'Fleet'])
     await expect(title).toHaveText('atelier/docs #2');
     await expect(reviews(page).locator('button[data-item][aria-current]')).toBeInViewport({ ratio: 1 });
     expect(await main.evaluate((el) => el.scrollTop)).toBe(850);
+  });
+
+for (const away of [false, true])
+  test(`I1 · a longer title read ${away ? 'from Fleet' : 'meanwhile'} leaves the passage in place`, { tag: '@flow' }, async ({ page }) => {
+    await page.clock.install();
+    await page.setViewportSize({ width: 1024, height: 480 });
+    const requests: { repo: string; number: number; title: string }[] = [];
+    await openReviews(page, Array.from({ length: 14 }, () => ({ number: 1 })), [], true, requests);
+    const space = (name: string) => page.getByRole('button', { name, exact: true });
+    const panel = page.locator('[data-part=reviews-desk]');
+    const detail = panel.locator('[aria-label="Détail de la review"]');
+    const title = detail.locator('h2');
+    const passage = detail.locator('[data-part=outcome]').nth(7);
+    await expect(title).toHaveText('atelier/docs #1');
+    await reviews(page).locator('button[data-item]').click();
+    await passage.evaluate((el) => {
+      const main = el.closest('main')!;
+      main.scrollTop += el.getBoundingClientRect().top - main.getBoundingClientRect().top - 40;
+    });
+    const top = () => passage.evaluate((el) => Math.round(el.getBoundingClientRect().top));
+    const before = await top();
+    if (away) await space('Fleet').click();
+    const longer = 'Un titre bien plus long '.repeat(12).trim();
+    requests.push({ repo: 'atelier/docs', number: 1, title: longer });
+    await page.clock.fastForward(5100);
+    await expect(title).toHaveText(longer);
+    if (away) await space('Reviews').click();
+    await expect(passage).toBeInViewport();
+    await expect.poll(async () => Math.abs((await top()) - before)).toBeLessThanOrEqual(1);
   });
 
 for (const width of [900, 1280])

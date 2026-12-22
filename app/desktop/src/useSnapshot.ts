@@ -21,6 +21,15 @@ declare global {
   }
 }
 
+/** The blocks of the open review. Its title and status sit above them and can change height. */
+export function reviewPassages(main: HTMLElement) {
+  return [
+    ...main.querySelectorAll<HTMLElement>(
+      '[data-part=workspace] > :not([hidden]) [data-part=review-detail] [data-anchor]',
+    ),
+  ].filter((el) => el.getClientRects().length > 0);
+}
+
 /** Taken even when it is of no use: an old reading must not come back later. */
 function takeFirstRead() {
   const started = window.firstRead;
@@ -109,13 +118,11 @@ export function useSnapshot() {
       const columnAnchors = main.querySelectorAll(
         '[data-part=workspace] > :not([hidden]) [data-part=feed-column] > [data-anchor]',
       );
-      const candidates = columnAnchors.length
-        ? Array.from(columnAnchors)
-        : Array.from(
-            main.querySelectorAll(
-              ':scope > :not([data-part=workspace]), [data-part=workspace] > :not([hidden]) > [data-anchor]',
-            ),
-          );
+      const passages = reviewPassages(main);
+      const blocks = passages.length
+        ? passages
+        : main.querySelectorAll(':scope > :not([data-part=workspace]), [data-part=workspace] > :not([hidden]) > [data-anchor]');
+      const candidates = Array.from<Element>(columnAnchors.length ? columnAnchors : blocks);
       // A returning decision can shrink to a placeholder before its detail arrives.
       // Settle any private resize still awaiting its observer, then capture
       // the transcript before scrollTop is clamped by the new board.

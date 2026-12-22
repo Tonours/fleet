@@ -40,6 +40,7 @@ import { isDesktopMessageAvailable } from './dialogueState';
 import { Decision } from './Decision';
 import { Help } from './Help';
 import { singleKeys, useSingleKeys } from './singleKeys';
+import { reviewPassages } from './useSnapshot';
 import { type Detail, type Draft, display, hasDecisionDraft, peek, pendingId } from './decisions';
 import { broughtBack, inView } from './inView';
 import { behindModal, focusTitle, ReturnFocus } from './modal';
@@ -204,13 +205,16 @@ function remember(main: HTMLElement, focus?: HTMLElement): Position {
       if (anchor) return { top: main.scrollTop, focus, anchor, offset: anchor.getBoundingClientRect().top - top };
     }
   }
-  const candidates = main.querySelectorAll<HTMLElement>(
-    '[data-part=workspace] > :not([hidden]) [data-anchor]',
-  );
+  const passages = reviewPassages(main);
+  const candidates = passages.length
+    ? passages
+    : [...main.querySelectorAll<HTMLElement>('[data-part=workspace] > :not([hidden]) [data-anchor]')];
+  // The list of reviews stays in sight on its own: its row says nothing of the passage being read.
+  const reading = !passages.length || focus?.closest('[data-part=review-detail]');
   const anchor =
-    bounds && bounds.bottom > top && bounds.top < main.getBoundingClientRect().bottom
+    reading && bounds && bounds.bottom > top && bounds.top < main.getBoundingClientRect().bottom
       ? focus
-      : [...candidates].find((el) => el.getBoundingClientRect().bottom > top);
+      : candidates.find((el) => el.getBoundingClientRect().bottom > top);
   return { top: main.scrollTop, focus, anchor, offset: anchor && anchor.getBoundingClientRect().top - top };
 }
 

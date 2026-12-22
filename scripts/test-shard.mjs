@@ -55,28 +55,15 @@ const CRATE = { args: ['--lib', '--bins'], seconds: 37 };
 /** Cargo's flag for each kind of target that --lib and --bins leave out. */
 const FLAGS = { test: '--test', example: '--example', bench: '--bench' };
 
-/** The features Cargo turns on by itself: `default` and what it leads to. */
-function defaultFeatures(features) {
-  const on = new Set(['default']);
-  for (const name of on) for (const next of features[name] ?? []) on.add(next);
-  return on;
-}
-
 /** What `cargo test` runs besides the library and the binaries, as Cargo itself lists it. */
 export function testTargets(root) {
   const args = ['metadata', '--no-deps', '--locked', '--format-version', '1'];
   const { packages } = JSON.parse(execFileSync('cargo', args, { cwd: root, encoding: 'utf8', maxBuffer: 2 ** 26 }));
-  return packages
-    .flatMap(({ features, targets }) => {
-      const on = defaultFeatures(features);
-      return targets.filter(({ name, 'required-features': required = [] }) => {
-        const foreign = required.find(feature => feature.includes('/'));
-        // Skipping it could hide a test that `cargo test` runs.
-        if (foreign) throw new Error(`${name} requires ${foreign}, a feature of a dependency, which this script cannot resolve. Name a feature of the package in required-features`);
-        return required.every(feature => on.has(feature));
-      });
-    })
-    .filter(({ kind, test }) => test && FLAGS[kind[0]])
+  const targets = packages.flatMap(({ targets }) => targets).filter(({ kind, test }) => test && FLAGS[kind[0]]);
+  // Only Cargo knows which features are on. Guessing could hide a test that `cargo test` runs.
+  const gated = targets.find(target => target['required-features']?.length);
+  if (gated) throw new Error(`${gated.name} has required-features, which this script cannot resolve. Gate its content with #![cfg(feature = "...")] instead`);
+  return targets
     .map(({ kind, name }) => ({ flag: FLAGS[kind[0]], name }))
     .sort((a, b) => (a.name < b.name ? -1 : 1));
 }

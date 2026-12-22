@@ -24,31 +24,29 @@ test('a new test file joins a shard without being declared', () => {
   assert.deepEqual(spread, [['--test', 'linear'], ['--lib', '--bins', '--test', 'brand_new']]);
 });
 
-test('the targets that cargo test would choose are found, whatever their file or feature', t => {
+test('the targets that cargo test would choose are found, whatever their file', t => {
   const root = mkdtempSync(join(tmpdir(), 'test-shard-'));
   t.after(() => rmSync(root, { recursive: true }));
   for (const folder of ['src', 'tests/in_folder', 'elsewhere', 'examples']) mkdirSync(join(root, folder), { recursive: true });
   for (const file of ['src/lib.rs', 'tests/plain.rs', 'tests/in_folder/main.rs', 'elsewhere/declared.rs', 'examples/tested.rs', 'examples/built.rs']) writeFileSync(join(root, file), '');
-  writeFileSync(join(root, 'Cargo.toml'), '[package]\nname = "probe"\nversion = "0.0.0"\nedition = "2024"\n[[test]]\nname = "declared"\npath = "elsewhere/declared.rs"\n[[test]]\nname = "wanted"\npath = "elsewhere/declared.rs"\nrequired-features = ["inner"]\n[[test]]\nname = "left_out"\npath = "elsewhere/declared.rs"\nrequired-features = ["inner", "extra"]\n[features]\ndefault = ["outer"]\nouter = ["inner"]\ninner = []\nextra = []\n[[example]]\nname = "tested"\ntest = true\n');
+  writeFileSync(join(root, 'Cargo.toml'), '[package]\nname = "probe"\nversion = "0.0.0"\nedition = "2024"\n[[test]]\nname = "declared"\npath = "elsewhere/declared.rs"\n[[example]]\nname = "tested"\ntest = true\n');
   writeFileSync(join(root, 'Cargo.lock'), 'version = 4\n\n[[package]]\nname = "probe"\nversion = "0.0.0"\n');
   assert.deepEqual(testTargets(root), [
     { flag: '--test', name: 'declared' },
     { flag: '--test', name: 'in_folder' },
     { flag: '--test', name: 'plain' },
     { flag: '--example', name: 'tested' },
-    { flag: '--test', name: 'wanted' },
   ]);
 });
 
-test('a target that needs a feature of a dependency is refused, since cargo may run it', t => {
+test('a target behind a feature is refused, since cargo may run it', t => {
   const root = mkdtempSync(join(tmpdir(), 'test-shard-'));
   t.after(() => rmSync(root, { recursive: true }));
-  for (const folder of ['src', 'tests', 'bar/src']) mkdirSync(join(root, folder), { recursive: true });
-  for (const file of ['src/lib.rs', 'tests/wanted.rs', 'bar/src/lib.rs']) writeFileSync(join(root, file), '');
-  writeFileSync(join(root, 'bar/Cargo.toml'), '[package]\nname = "bar"\nversion = "0.0.0"\nedition = "2024"\n[features]\na = []\n');
-  writeFileSync(join(root, 'Cargo.toml'), '[package]\nname = "probe"\nversion = "0.0.0"\nedition = "2024"\n[dependencies]\nbar = { path = "bar", features = ["a"] }\n[[test]]\nname = "wanted"\nrequired-features = ["bar/a"]\n');
-  writeFileSync(join(root, 'Cargo.lock'), 'version = 4\n\n[[package]]\nname = "bar"\nversion = "0.0.0"\n\n[[package]]\nname = "probe"\nversion = "0.0.0"\ndependencies = [\n "bar",\n]\n');
-  assert.throws(() => testTargets(root), /wanted requires bar\/a, .*required-features/);
+  for (const folder of ['src', 'tests']) mkdirSync(join(root, folder));
+  for (const file of ['src/lib.rs', 'tests/wanted.rs']) writeFileSync(join(root, file), '');
+  writeFileSync(join(root, 'Cargo.toml'), '[package]\nname = "probe"\nversion = "0.0.0"\nedition = "2024"\n[features]\ndefault = ["on"]\non = []\n[[test]]\nname = "wanted"\nrequired-features = ["on"]\n');
+  writeFileSync(join(root, 'Cargo.lock'), 'version = 4\n\n[[package]]\nname = "probe"\nversion = "0.0.0"\n');
+  assert.throws(() => testTargets(root), /wanted has required-features/);
 });
 
 test('a shard without a target is refused, since cargo would run everything', () => {

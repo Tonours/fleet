@@ -435,6 +435,51 @@ test('I1 · review heading and thread state are independent of Slack reactions',
   await expect(panel.getByText(/Vérifier la présence du message dans Slack/)).toHaveCount(1);
 });
 
+test('I1 · choosing another review shows it from its title, a poll does not move the reader', { tag: '@flow' }, async ({ page }) => {
+  await page.clock.install({ time: new Date('2026-07-13T10:00:00Z') });
+  await page.setViewportSize({ width: 1280, height: 650 });
+  await openReviews(
+    page,
+    [1, 2].flatMap((number) => Array.from({ length: 14 }, () => ({ number, delivery: 'unavailable' as const }))),
+    [],
+    true,
+  );
+  const panel = reviews(page);
+  const main = page.getByRole('main');
+  const title = panel.getByRole('region', { name: 'Détail de la review' }).getByRole('heading', { level: 2 });
+  await expect(title).toHaveText('atelier/docs #1');
+  const far = () => main.evaluate((el) => (el.scrollTop = 850));
+  expect(await far()).toBe(850);
+  await page.clock.fastForward(5100);
+  await expect.poll(() => main.evaluate((el) => el.scrollTop)).toBe(850);
+  await panel.locator('button[data-item]').filter({ hasText: '#2' }).click();
+  await expect(title).toHaveText('atelier/docs #2');
+  await expect(title).toBeInViewport({ ratio: 1 });
+  await far();
+  await panel.locator('button[data-item]').filter({ hasText: '#1' }).press('Enter');
+  await expect(title).toHaveText('atelier/docs #1');
+  await expect(title).toBeInViewport({ ratio: 1 });
+});
+
+for (const width of [900, 1280])
+  test(`I1 · ${width} · a review requested without a title is named by its PR`, { tag: '@flow' }, async ({ page }) => {
+    await page.setViewportSize({ width, height: 650 });
+    await open(
+      page,
+      (b) => {
+        b.prs!.requests = [{ repo: 'atelier/app', number: 7, title: '' }];
+      },
+      true,
+    );
+    await page.getByRole('button', { name: 'Reviews', exact: true }).click();
+    const named =
+      width === 900
+        ? reviews(page).locator('summary[data-item] strong').filter({ hasText: 'atelier/app #7' })
+        : reviews(page).getByRole('region', { name: 'Détail de la review' }).getByRole('heading', { level: 2 });
+    if (width > 900) await reviews(page).locator('button[data-item]').filter({ hasText: '#7' }).click();
+    await expect(named).toHaveText('atelier/app #7');
+  });
+
 for (const width of [900, 1280]) {
   test(`I1 · ${width} · distinguish disagreement from a shared review verdict`, { tag: '@flow' }, async ({ page }) => {
     await page.setViewportSize({ width, height: 650 });

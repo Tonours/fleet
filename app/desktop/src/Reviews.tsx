@@ -287,7 +287,7 @@ function Review({
       summary={
         <span className="review-summary">
           <span className="min-w-0">
-            <PullTitle text={title ?? group.pull} />
+            <PullTitle text={title || group.pull} />
             {title && <span className="mt-0.5 block font-mono text-xs text-muted-foreground">{group.pull}</span>}
           </span>
           {latest ? <time>{requestedAt && 'Demande · '}{dateLabel(latest.at!, at)}</time> : <span aria-hidden />}
@@ -594,7 +594,10 @@ export function Reviews({
                           size="row"
                           aria-current={activeRow ? 'true' : undefined}
                           className="desk-row"
-                          onClick={() => setSelectedPull(key)}
+                          onClick={(e) => {
+                            setSelectedPull(key);
+                            e.currentTarget.closest('main')?.scrollTo({ top: 0 });
+                          }}
                         >
                           <span className="flex items-baseline justify-between gap-2 text-xs text-muted-foreground">
                             <span className="truncate">{item.group.repo}</span>
@@ -653,7 +656,7 @@ export function Reviews({
                 <time className="shrink-0">Relevé à {dateLabel(board.at, board.at)}</time>
               </div>
               <div className="pt-3 pb-6">
-                <PullTitle text={group.requested?.title ?? group.pull} detail />
+                <PullTitle text={group.requested?.title || group.pull} detail />
                 {group.requested?.author && (
                   <p className="mt-1.5 mb-0 text-sm text-muted-foreground">
                     Auteur de la PR · {group.requested.author}

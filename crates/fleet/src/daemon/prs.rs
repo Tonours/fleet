@@ -230,6 +230,20 @@ pub enum Approval {
     Moved,
 }
 
+/// What the reviewer's account left on GitHub for a reviewed commit.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Posted {
+    pub url: String,
+    pub verdict: PostedVerdict,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PostedVerdict {
+    Approved,
+    ChangesRequested,
+    Commented,
+}
+
 fn text_at<'a>(value: &'a Value, pointer: &str) -> Option<&'a str> {
     value.pointer(pointer).and_then(Value::as_str)
 }
@@ -2605,32 +2619,54 @@ impl Prs {
         Ok(pages.into_iter().flatten().collect())
     }
 
-    pub async fn posted_review(&self, run: &SlackReview) -> Result<Option<String>, String> {
-        let reviews = self.review_history(&run.repo, run.number).await?;
-        let posted = reviews
+    /// The verdict GitHub holds for `run`, or its newest comment review when
+    /// the account neither approved nor requested changes.
+    pub async fn posted_review(&self, run: &SlackReview) -> Result<Option<Posted>, String> {
+        let history = self.review_history(&run.repo, run.number).await?;
+        let mut reviews: Vec<(i64, &str)> = history
             .iter()
             .filter(|review| submitted_since(run, review))
             .filter(|review| review["commit_id"].as_str() == Some(run.head.as_str()))
-            .filter_map(|review| review["id"].as_i64())
-            .max();
-        let Some(id) = posted else {
+            .filter_map(|review| Some((review["id"].as_i64()?, review["state"].as_str()?)))
+            .collect();
+        reviews.sort_unstable();
+        let Some(&(newest, _)) = reviews.last() else {
             return Ok(None);
         };
+        let posted = |id: i64, verdict| {
+            Some(Posted {
+                url: format!(
+                    "https://github.com/{}/pull/{}#pullrequestreview-{id}",
+                    run.repo, run.number
+                ),
+                verdict,
+            })
+        };
+        let decision = reviews
+            .iter()
+            .rev()
+            .find(|(_, state)| matches!(*state, "APPROVED" | "CHANGES_REQUESTED" | "DISMISSED"));
+        // A push does not lift a request for changes: it stands without asking for the PR.
+        if let Some(&(id, "CHANGES_REQUESTED")) = decision {
+            return Ok(posted(id, PostedVerdict::ChangesRequested));
+        }
         let current = self
             .view(&run.repo, run.number, "state,isDraft,headRefOid")
             .await?;
+        if current["headRefOid"].as_str() != Some(run.head.as_str()) {
+            return Ok(None);
+        }
+        if let Some(&(id, "APPROVED")) = decision {
+            return Ok(posted(id, PostedVerdict::Approved));
+        }
         let me = self.gh(&["api", "user", "--jq", ".login"]).await?;
         if current["state"] != "OPEN"
             || current["isDraft"] != false
-            || current["headRefOid"].as_str() != Some(run.head.as_str())
             || !js_trim(&me).eq_ignore_ascii_case(&run.reviewer)
         {
             return Ok(None);
         }
-        Ok(Some(format!(
-            "https://github.com/{}/pull/{}#pullrequestreview-{id}",
-            run.repo, run.number
-        )))
+        Ok(posted(newest, PostedVerdict::Commented))
     }
 
     pub async fn slack_approval(&self, run: &SlackReview) -> Result<Approval, String> {

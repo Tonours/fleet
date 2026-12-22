@@ -3,6 +3,7 @@ use crate::support::{Fake, fake, write_script};
 use fleet::config::schema::{AgentSpec, HarnessKind, HarnessProfile, SlackConfig};
 use fleet::daemon::daemon::{DaemonOneShotResult, OneShotRequest};
 use fleet::daemon::exchange::{Actor, actor, actor_label, owner_or_chief};
+use fleet::daemon::prs::{Approval, Posted, PostedVerdict};
 use fleet::daemon::slack::api::SlackApi;
 use fleet::daemon::slack::{Accepted, ChiefDeps, Slack, SlackOptions, create_slack};
 use fleet::daemon::socket::{CallError, CallResult, LocalFuture};
@@ -481,7 +482,7 @@ thread_local! {
     static REFUSE_REVIEW: Cell<Option<i64>> = const { Cell::new(None) };
     static APPROVAL_HANDLER: RefCell<Option<fleet::daemon::slack::ReviewApprovalFn>> = const { RefCell::new(None) };
     static POSTED_HANDLER: RefCell<Option<fleet::daemon::slack::ReviewPostedFn>> = const { RefCell::new(None) };
-    static POSTED_REVIEW: RefCell<Result<Option<String>, String>> = const { RefCell::new(Ok(None)) };
+    static POSTED_REVIEW: RefCell<Result<Option<Posted>, String>> = const { RefCell::new(Ok(None)) };
     static APPROVALS: RefCell<std::collections::VecDeque<Result<fleet::daemon::prs::Approval, String>>> = const { RefCell::new(std::collections::VecDeque::new()) };
     static ACTIVITY_HANDLER: RefCell<Option<fleet::daemon::slack::ReviewActivityFn>> = const { RefCell::new(None) };
     static PR_ACTIVITY: RefCell<Result<fleet::daemon::prs::ReviewActivity, String>> = const { RefCell::new(Err(String::new())) };
@@ -489,6 +490,13 @@ thread_local! {
     static REVIEW_OWN: Cell<bool> = const { Cell::new(false) };
     static TICKET_RESULT: RefCell<fleet::daemon::slack::TicketResult> = const { RefCell::new(fleet::daemon::slack::TicketResult::Waiting) };
     static FIX: RefCell<FixFake> = RefCell::new(FixFake::default());
+}
+
+fn commented(url: &str) -> Posted {
+    Posted {
+        url: url.into(),
+        verdict: PostedVerdict::Commented,
+    }
 }
 
 /// What the faked Linear side of a keyless fix answers, and the calls it got.
@@ -1410,9 +1418,9 @@ fn shortcut_delivery_anchors_in_owner_dm_and_only_returns_a_fixed_final_verdict(
             }
             if posted {
                 POSTED_REVIEW.with(|value| {
-                    *value.borrow_mut() = Ok(Some(
-                        "https://github.com/o/r/pull/7#pullrequestreview-6".into(),
-                    ))
+                    *value.borrow_mut() = Ok(Some(commented(
+                        "https://github.com/o/r/pull/7#pullrequestreview-6",
+                    )))
                 });
             }
             if expires {
@@ -2337,9 +2345,9 @@ fn shortcut_target_cardinality_and_ambiguous_source_transport_keep_the_dm_author
         let rig = rig();
         rig.send(source_shortcut()).await;
         POSTED_REVIEW.with(|value| {
-            *value.borrow_mut() = Ok(Some(
-                "https://github.com/o/r/pull/7#pullrequestreview-6".into(),
-            ))
+            *value.borrow_mut() = Ok(Some(commented(
+                "https://github.com/o/r/pull/7#pullrequestreview-6",
+            )))
         });
         finish_review_report(
             &rig,
@@ -6720,9 +6728,9 @@ fn a_replaced_review_leaves_the_follow_up_to_the_new_one() {
         }
         assert_eq!(starts().len(), 2);
         POSTED_REVIEW.with(|value| {
-            *value.borrow_mut() = Ok(Some(
-                "https://github.com/o/r/pull/7#pullrequestreview-6".into(),
-            ))
+            *value.borrow_mut() = Ok(Some(commented(
+                "https://github.com/o/r/pull/7#pullrequestreview-6",
+            )))
         });
         finish_review_report(&rig, FINDINGS, true);
         for _ in 0..3 {
@@ -6756,9 +6764,9 @@ fn a_review_replaced_during_its_delivery_leaves_the_follow_up_to_the_new_one() {
         rig.send(reaction("U0OWNER", "eyes", "C9", "5.0", FRESH))
             .await;
         POSTED_REVIEW.with(|value| {
-            *value.borrow_mut() = Ok(Some(
-                "https://github.com/o/r/pull/7#pullrequestreview-6".into(),
-            ))
+            *value.borrow_mut() = Ok(Some(commented(
+                "https://github.com/o/r/pull/7#pullrequestreview-6",
+            )))
         });
         finish_review_report(
             &rig,
@@ -7431,7 +7439,7 @@ fn a_failed_review_that_posted_on_github_reports_the_posted_feedback() {
         let rig = rig();
         ask_in_thread(&rig, "5.1", "review https://github.com/o/r/pull/7").await;
         let url = "https://github.com/o/r/pull/7#pullrequestreview-9";
-        POSTED_REVIEW.with(|answer| *answer.borrow_mut() = Ok(Some(url.to_string())));
+        POSTED_REVIEW.with(|answer| *answer.borrow_mut() = Ok(Some(commented(url))));
         fail_review_thread(&rig);
         rig.queue(
             "chat.postMessage",
@@ -7456,6 +7464,119 @@ fn a_failed_review_that_posted_on_github_reports_the_posted_feedback() {
         );
         assert_eq!(rig.sent("reactions.remove")[0]["timestamp"], "5.1");
         rig.slack.stop().await;
+    });
+}
+
+// it: the verdict in Slack is the one GitHub holds, whatever the report says
+#[test]
+fn a_review_ends_with_the_verdict_github_holds() {
+    const URL: &str = "https://github.com/o/r/pull/7#pullrequestreview-9";
+    const CHECK: &str = "white_check_mark";
+    const FEEDBACK: &str = "table_tennis_paddle_and_ball";
+    use PostedVerdict::{Approved, ChangesRequested, Commented};
+    run(async {
+        for (report, posted, reaction, summary) in [
+            (
+                None,
+                Some(ChangesRequested),
+                FEEDBACK,
+                "Des retours sont postés sur la PR",
+            ),
+            (
+                None,
+                Some(Approved),
+                CHECK,
+                "La PR est approuvée sur GitHub",
+            ),
+            (
+                Some("inconclusive"),
+                Some(ChangesRequested),
+                FEEDBACK,
+                "Des retours sont postés sur la PR",
+            ),
+            (
+                Some("clean"),
+                Some(ChangesRequested),
+                FEEDBACK,
+                "Des retours sont postés sur la PR",
+            ),
+            (
+                Some("clean"),
+                Some(Approved),
+                CHECK,
+                "La PR est approuvée sur GitHub",
+            ),
+            (
+                Some("approved"),
+                Some(ChangesRequested),
+                FEEDBACK,
+                "Des retours sont postés sur la PR",
+            ),
+            (Some("approved"), Some(Approved), CHECK, "REPORT SUMMARY"),
+            (
+                Some("changes-requested"),
+                Some(ChangesRequested),
+                FEEDBACK,
+                "REPORT SUMMARY",
+            ),
+            (
+                Some("changes-requested"),
+                Some(Commented),
+                FEEDBACK,
+                "REPORT SUMMARY",
+            ),
+            (Some("clean"), Some(Commented), "ok_hand", "REPORT SUMMARY"),
+            (Some("clean"), None, "ok_hand", "REPORT SUMMARY"),
+        ] {
+            let case = format!("{report:?} {posted:?}");
+            let rig = rig();
+            ask_in_thread(&rig, "5.1", "review https://github.com/o/r/pull/7").await;
+            POSTED_REVIEW.with(|answer| {
+                *answer.borrow_mut() = Ok(posted.map(|verdict| Posted {
+                    url: URL.into(),
+                    verdict,
+                }))
+            });
+            if posted == Some(Approved) {
+                APPROVALS.with(|answers| {
+                    answers
+                        .borrow_mut()
+                        .push_back(Ok(Approval::Confirmed(URL.into())))
+                });
+            }
+            match report {
+                Some(verdict) => finish_review_report(
+                    &rig,
+                    &format!(
+                        r#"fleet-review-result: {{"verdict":"{verdict}","summary":"REPORT SUMMARY","review_url":null}}"#
+                    ),
+                    true,
+                ),
+                None => fail_review_thread(&rig),
+            }
+            rig.queue(
+                "chat.postMessage",
+                r#"{"ok":true,"channel":"C9","ts":"6.1"}"#,
+                "200 ",
+            );
+            sweep_review(&rig).await;
+            let results = review_results(&rig);
+            assert_eq!(results.len(), 1, "{case}");
+            let text = results[0]["text"].as_str().unwrap();
+            assert!(text.starts_with(summary), "{case}: {text}");
+            assert_eq!(
+                text.contains(URL),
+                matches!(posted, Some(Approved | ChangesRequested)),
+                "{case}: {text}"
+            );
+            assert_eq!(
+                rig.reacted_in("C9"),
+                review_reactions(&["eyes", reaction]),
+                "{case}"
+            );
+            assert!(review_diagnostics(&rig).is_empty(), "{case}");
+            rig.slack.stop().await;
+        }
     });
 }
 

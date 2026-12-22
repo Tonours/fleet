@@ -2,7 +2,7 @@ use super::blocks::{escaped, plain};
 use super::followup;
 use super::writer::Reaction;
 use super::{Request, Slack};
-use crate::daemon::prs::{Approval, ReviewActivity};
+use crate::daemon::prs::{Approval, Posted, PostedVerdict, ReviewActivity};
 use crate::daemon::threads::{read_report, report_path};
 use crate::storage::db::{
     SlackInboxKind, SlackKind, SlackReview, SlackReviewExecutor, StorageError, ThreadState,
@@ -20,6 +20,7 @@ const VERIFY_MS: i64 = 10 * 60_000;
 pub(crate) const DIAGNOSTIC: &str = "diagnostic";
 const PUBLIC_ERROR: &str = "Une erreur est survenue pendant la review";
 const POSTED: &str = "Des retours sont postés sur la PR";
+const POSTED_APPROVAL: &str = "La PR est approuvée sur GitHub";
 const FOLLOWUP_DONE: &str = "\nToutes les corrections sont vérifiées, le suivi s'arrête.";
 const FOLLOWUP_CLEAN: &str = "\nLe suivi s'arrête, sauf si la PR a bougé depuis.";
 
@@ -68,7 +69,7 @@ pub type ReviewApprovalFn =
 pub type ReviewPostedFn = Rc<
     dyn Fn(
         SlackReview,
-    ) -> Pin<Box<dyn Future<Output = std::result::Result<Option<String>, String>>>>,
+    ) -> Pin<Box<dyn Future<Output = std::result::Result<Option<Posted>, String>>>>,
 >;
 
 pub type ReviewActivityFn = Rc<
@@ -294,7 +295,8 @@ impl Slack {
                     (self.actions.review_posted)(run.clone())
                         .await
                         .ok()
-                        .flatten(),
+                        .flatten()
+                        .map(|posted| posted.url),
                 )
             } else {
                 SourceProof::Deferred
@@ -364,19 +366,33 @@ impl Slack {
         Ok(Some(result))
     }
 
+    /// GitHub holds the verdict: the report only words it, and stands alone
+    /// when the account neither approved nor requested changes.
     async fn posted_instead(&self, run: &SlackReview, result: Result) -> Result {
-        if run.executor != SlackReviewExecutor::Thread || !result.is_error() {
+        if run.executor != SlackReviewExecutor::Thread || run.own && !result.is_error() {
             return result;
         }
         match (self.actions.review_posted)(run.clone()).await {
-            Ok(Some(url)) if review_link(&url, run) => {
+            Ok(Some(Posted { url, verdict })) if review_link(&url, run) => {
+                let (verdict, summary) = match verdict {
+                    PostedVerdict::Approved => (Verdict::Approved, POSTED_APPROVAL),
+                    PostedVerdict::ChangesRequested => (Verdict::ChangesRequested, POSTED),
+                    PostedVerdict::Commented if result.is_error() => (Verdict::Commented, POSTED),
+                    PostedVerdict::Commented => return result,
+                };
+                if result.verdict == verdict {
+                    return Result {
+                        review_url: Some(url),
+                        ..result
+                    };
+                }
                 (self.log)(&format!(
-                    "slack: review {} ended without a verdict but posted {url}",
-                    run.thread
+                    "slack: review {} reported {:?} but GitHub holds {verdict:?} at {url}",
+                    run.thread, result.verdict
                 ));
                 Result {
-                    verdict: Verdict::Commented,
-                    summary: POSTED.to_string(),
+                    verdict,
+                    summary: summary.to_string(),
                     review_url: Some(url),
                 }
             }

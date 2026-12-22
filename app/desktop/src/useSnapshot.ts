@@ -1,4 +1,5 @@
 import { createClock } from './pollClock';
+import { holdPassage, reviewPassages } from './reviewPassage';
 import { anchorTranscript, rememberTranscriptTop } from './transcriptAnchor';
 import type { Cursor } from './desktop';
 import { useMemo, useCallback, useLayoutEffect, useRef, useState } from 'react';
@@ -19,15 +20,6 @@ declare global {
     /** The read of this computer that `first-read.js` started before this code was loaded. */
     firstRead?: Promise<Snapshot>;
   }
-}
-
-/** The blocks of the open review. Its title and status sit above them and can change height. */
-export function reviewPassages(main: HTMLElement) {
-  return [
-    ...main.querySelectorAll<HTMLElement>(
-      '[data-part=workspace] > :not([hidden]) [data-part=review-detail] [data-anchor]',
-    ),
-  ].filter((el) => el.getClientRects().length > 0);
 }
 
 /** Taken even when it is of no use: an old reading must not come back later. */
@@ -118,11 +110,13 @@ export function useSnapshot() {
       const columnAnchors = main.querySelectorAll(
         '[data-part=workspace] > :not([hidden]) [data-part=feed-column] > [data-anchor]',
       );
-      const passages = reviewPassages(main);
-      const blocks = passages.length
-        ? passages
-        : main.querySelectorAll(':scope > :not([data-part=workspace]), [data-part=workspace] > :not([hidden]) > [data-anchor]');
-      const candidates = Array.from<Element>(columnAnchors.length ? columnAnchors : blocks);
+      const candidates = columnAnchors.length
+        ? Array.from(columnAnchors)
+        : Array.from(
+            main.querySelectorAll(
+              ':scope > :not([data-part=workspace]), [data-part=workspace] > :not([hidden]) > [data-anchor]',
+            ),
+          );
       // A returning decision can shrink to a placeholder before its detail arrives.
       // Settle any private resize still awaiting its observer, then capture
       // the transcript before scrollTop is clamped by the new board.
@@ -137,6 +131,7 @@ export function useSnapshot() {
           ? candidates.find((el) => el.getBoundingClientRect().bottom > top)
           : undefined;
       const offset = anchor?.getBoundingClientRect().top;
+      const passages = main.scrollTop > 0 ? reviewPassages(main) : [];
       if (next && main.querySelector('[data-part=empty] button:focus')) main.focus({ preventScroll: true });
       if (terminal || (next && !next.desktop)) context.current = {};
       const commit = () => {
@@ -154,7 +149,8 @@ export function useSnapshot() {
         drawWithFirstDecision(scope, () => flushSync(commit));
       } else if (anchor || next) flushSync(commit);
       else commit();
-      if (anchor?.isConnected && offset !== undefined) {
+      if (passages.length) holdPassage(main, passages);
+      else if (anchor?.isConnected && offset !== undefined) {
         main.scrollTop += anchor.getBoundingClientRect().top - offset;
       }
       // flushSync includes layout updates such as clearing a detail error.

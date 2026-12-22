@@ -138,7 +138,7 @@ function Facts({ run, badge = false }: { run: ReviewRun; badge?: boolean }) {
 function Outcome({ run, latest }: { run: ReviewRun; latest?: string }) {
   return (
     <div
-      data-anchor
+      data-passage={run.id}
       data-part="outcome"
       className="rounded-md border border-border bg-surface-subtle/50 px-3.5 py-2.5"
     >
@@ -664,15 +664,17 @@ export function Reviews({
                 </span>
                 <time className="shrink-0">Relevé à {dateLabel(board.at, board.at)}</time>
               </div>
-              <div data-anchor className="pt-3 pb-6">
-                <PullTitle text={group.requested?.title || group.pull} detail />
+              <div className="pt-3 pb-6">
+                <div data-passage="title">
+                  <PullTitle text={group.requested?.title || group.pull} detail />
+                </div>
                 {group.requested?.author && (
-                  <p className="mt-1.5 mb-0 text-sm text-muted-foreground">
+                  <p data-passage="author" className="mt-1.5 mb-0 text-sm text-muted-foreground">
                     Auteur de la PR · {group.requested.author}
                   </p>
                 )}
-                <h3 className="mt-5 mb-0 text-base/6 font-semibold text-foreground">{selected.headline}</h3>
-                <p className="mt-1 mb-0 max-w-[65ch] text-[0.9375rem]/6 text-foreground">
+                <h3 data-passage="status" className="mt-5 mb-0 text-base/6 font-semibold text-foreground">{selected.headline}</h3>
+                <p data-passage="intervention" className="mt-1 mb-0 max-w-[65ch] text-[0.9375rem]/6 text-foreground">
                   {intervention(selected.causes) || 'Aucune alerte dans ce relevé.'}
                 </p>
               </div>
@@ -683,7 +685,7 @@ export function Reviews({
                     const bad = w.state === 'failed';
                     const ok = w.state === 'done' || w.state === 'reviewed';
                     return (
-                      <div key={'obs:' + i} data-anchor className="flex items-start gap-3.5">
+                      <div key={'obs:' + i} data-passage={'obs:' + i} className="flex items-start gap-3.5">
                         <ReviewStepIcon status={bad ? 'bad' : ok ? 'ok' : 'wait'} />
                         <div className="min-w-0 flex-1">
                           <div className="flex items-baseline justify-between gap-3">

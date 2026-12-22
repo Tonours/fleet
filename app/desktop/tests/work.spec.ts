@@ -543,33 +543,50 @@ for (const from of ['Reviews', 'Fleet'])
   });
 
 for (const away of [false, true])
-  test(`I1 · a longer title read ${away ? 'from Fleet' : 'meanwhile'} leaves the passage in place`, { tag: '@flow' }, async ({ page }) => {
-    await page.clock.install();
-    await page.setViewportSize({ width: 1024, height: 480 });
-    const requests: { repo: string; number: number; title: string }[] = [];
-    await openReviews(page, Array.from({ length: 14 }, () => ({ number: 1 })), [], true, requests);
-    const space = (name: string) => page.getByRole('button', { name, exact: true });
-    const panel = page.locator('[data-part=reviews-desk]');
-    const detail = panel.locator('[aria-label="Détail de la review"]');
-    const title = detail.locator('h2');
-    const passage = detail.locator('[data-part=outcome]').nth(7);
-    await expect(title).toHaveText('atelier/docs #1');
-    await reviews(page).locator('button[data-item]').click();
-    await passage.evaluate((el) => {
-      const main = el.closest('main')!;
-      main.scrollTop += el.getBoundingClientRect().top - main.getBoundingClientRect().top - 40;
+  for (const [change, read, above] of [
+    ['a longer title', 6, 40],
+    ['a longer title just above', 13, 140],
+    ['a longer title and one attempt less', 12, 200],
+    ['a longer title in a rebuilt page', 13, 140],
+  ] as const) {
+    if (change.endsWith('rebuilt page') && !away) continue;
+    test(`I1 · ${change} read ${away ? 'from Fleet' : 'meanwhile'} leaves the passage in place`, { tag: '@flow' }, async ({ page }) => {
+      await page.clock.install();
+      await page.setViewportSize({ width: 1024, height: 480 });
+      const requests: { repo: string; number: number; title: string }[] = [];
+      // The last attempt of the list is the first one shown.
+      const rows = Array.from({ length: 14 }, (_, i) => ({ number: 1, id: 'attempt-' + i.toString(16), head: i.toString(16).repeat(40) }));
+      await openReviews(page, rows, [], true, requests);
+      const space = (name: string) => page.getByRole('button', { name, exact: true });
+      const detail = page.locator('[data-part=reviews-desk] [aria-label="Détail de la review"]');
+      const title = detail.locator('h2');
+      const passage = detail.locator('[data-part=outcome]').filter({ hasText: rows[read].head });
+      await expect(title).toHaveText('atelier/docs #1');
+      await reviews(page).locator('button[data-item]').click();
+      await passage.evaluate((el, above) => {
+        const main = el.closest('main')!;
+        main.scrollTop += el.getBoundingClientRect().top - main.getBoundingClientRect().top - above;
+      }, above);
+      const place = () =>
+        passage.evaluate((el) => Math.round(el.getBoundingClientRect().top - el.closest('main')!.getBoundingClientRect().top));
+      expect(await place()).toBe(above);
+      if (away) await space('Fleet').click();
+      if (change.endsWith('rebuilt page')) {
+        await page.setViewportSize({ width: 900, height: 480 });
+        await expect(page.locator('[data-part=reviews-desk]')).toHaveCount(0);
+        await page.setViewportSize({ width: 1024, height: 480 });
+        await expect(page.locator('[data-part=reviews-desk]')).toHaveCount(1);
+      }
+      const longer = 'Un titre bien plus long '.repeat(10).trim();
+      requests.push({ repo: 'atelier/docs', number: 1, title: longer });
+      if (change.endsWith('one attempt less')) rows.pop();
+      await page.clock.fastForward(5100);
+      await expect(title).toHaveText(longer);
+      if (away) await space('Reviews').click();
+      await expect(passage).toBeInViewport();
+      await expect.poll(async () => Math.abs((await place()) - above)).toBeLessThanOrEqual(1);
     });
-    const top = () => passage.evaluate((el) => Math.round(el.getBoundingClientRect().top));
-    const before = await top();
-    if (away) await space('Fleet').click();
-    const longer = 'Un titre bien plus long '.repeat(12).trim();
-    requests.push({ repo: 'atelier/docs', number: 1, title: longer });
-    await page.clock.fastForward(5100);
-    await expect(title).toHaveText(longer);
-    if (away) await space('Reviews').click();
-    await expect(passage).toBeInViewport();
-    await expect.poll(async () => Math.abs((await top()) - before)).toBeLessThanOrEqual(1);
-  });
+  }
 
 for (const width of [900, 1280])
   test(`I1 · ${width} · a review requested without a title is named by its PR`, { tag: '@flow' }, async ({ page }) => {

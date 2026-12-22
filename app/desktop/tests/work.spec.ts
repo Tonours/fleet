@@ -491,6 +491,31 @@ for (const from of ['Reviews', 'Fleet'])
     }
   });
 
+test('I1 · filtering to another review shows it from its title', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 650 });
+  await openReviews(
+    page,
+    Array.from({ length: 8 }, (_, n) => n + 1).flatMap((number) =>
+      Array.from({ length: 14 }, () => ({ number, delivery: 'unavailable' as const })),
+    ),
+    [],
+    true,
+  );
+  const main = page.getByRole('main');
+  const title = reviews(page).getByRole('region', { name: 'Détail de la review' }).getByRole('heading', { level: 2 });
+  const filter = reviews(page).getByRole('searchbox', { name: 'Filtrer les reviews' });
+  await filter.fill('#8');
+  await expect(title).toHaveText('atelier/docs #8');
+  expect(await main.evaluate((el) => (el.scrollTop = 850))).toBe(850);
+  await filter.fill('docs #8');
+  await expect(title).toHaveText('atelier/docs #8');
+  expect(await main.evaluate((el) => el.scrollTop)).toBe(850);
+  await filter.fill('#3');
+  await expect(title).toHaveText('atelier/docs #3');
+  await expect(title).toBeInViewport({ ratio: 1 });
+  await expect(filter).toBeFocused();
+});
+
 for (const width of [900, 1280])
   test(`I1 · ${width} · a review requested without a title is named by its PR`, { tag: '@flow' }, async ({ page }) => {
     await page.setViewportSize({ width, height: 650 });

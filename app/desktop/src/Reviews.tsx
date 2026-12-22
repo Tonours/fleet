@@ -488,6 +488,15 @@ export function Reviews({
       setSelectedPull(pullKey('reviews', group));
     }
   }, [active, desktop, d.dialogue, group, selectedPull]);
+  // Only the reader changes the review shown here. Another one is read from its title.
+  const desk = useRef<HTMLDivElement>(null);
+  const shown = active && desktop && d.dialogue && group ? pullKey('reviews', group) : undefined;
+  const lastShown = useRef(shown);
+  useLayoutEffect(() => {
+    if (!shown || shown === lastShown.current) return;
+    if (lastShown.current) desk.current?.closest('main')?.scrollTo({ top: 0 });
+    lastShown.current = shown;
+  }, [shown]);
   const missing = selectedPull && !selected && (
     <p role="status" className="px-5 py-4 text-sm/5">
       {items.some(item => pullKey('reviews', item.group) === selectedPull)
@@ -508,6 +517,7 @@ export function Reviews({
     const shortSha = latestSha ? latestSha.slice(0, 9) : undefined;
     return (
       <div
+        ref={desk}
         data-anchor
         data-part="reviews-desk"
         data-interactive="true"
@@ -594,10 +604,7 @@ export function Reviews({
                           size="row"
                           aria-current={activeRow ? 'true' : undefined}
                           className="desk-row"
-                          onClick={(e) => {
-                            setSelectedPull(key);
-                            e.currentTarget.closest('main')?.scrollTo({ top: 0 });
-                          }}
+                          onClick={() => setSelectedPull(key)}
                         >
                           <span className="flex items-baseline justify-between gap-2 text-xs text-muted-foreground">
                             <span className="truncate">{item.group.repo}</span>

@@ -249,7 +249,9 @@ fn focuses_the_oldest_open_questions_pane_first_else_the_first_blocked_pane_in_s
         for session in ["p3", "p4"] {
             assert_eq!(
                 named.go(Some(json!({"session": session}))).await,
-                Err(format!("no open pane session {session}"))
+                Err(format!(
+                    "no open pane session {session}; `fleet topo` lists them"
+                ))
             );
         }
         assert_eq!(
@@ -274,7 +276,9 @@ fn says_when_no_pane_session_needs_the_owner_or_the_named_one_is_not_open_refuse
         for session in ["old", "bare", "shot", "nope"] {
             assert_eq!(
                 jumping.go(Some(json!({"session": session}))).await,
-                Err(format!("no open pane session {session}"))
+                Err(format!(
+                    "no open pane session {session}; `fleet topo` lists them"
+                ))
             );
         }
         assert_eq!(

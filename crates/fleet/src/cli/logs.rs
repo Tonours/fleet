@@ -87,7 +87,10 @@ pub fn journal(
                 return 1;
             }
             Err(error) if !follow => {
-                output.stderr(&format!("fleet: {}\n", unreachable_text(&error)));
+                output.stderr(&format!(
+                    "fleet: {}{SEE_DAEMON_LOG}\n",
+                    unreachable_text(&error)
+                ));
                 return 1;
             }
             Err(error) => {
@@ -107,6 +110,9 @@ pub fn journal(
 fn unreachable_text(error: &ClientError) -> String {
     format!("daemon unreachable: {error}")
 }
+
+/// Ends an unreachable daemon's error: its log is a file, read without it.
+pub const SEE_DAEMON_LOG: &str = "; see why with `fleet logs daemon --no-follow`";
 
 /// The `timeline` params: the filters, then the cursor once a page came.
 pub fn params(filter: &Map<String, Value>, cursor: &Cursor) -> Value {
@@ -183,7 +189,10 @@ pub fn daemon_log(path: &Path, follow: bool, output: &mut dyn Output) -> i32 {
                 told = false;
             }
             None if !follow => {
-                output.stderr(&format!("fleet: no daemon log at {}\n", path.display()));
+                output.stderr(&format!(
+                    "fleet: no daemon log at {}; install the daemon with `herdr plugin action invoke fleet-setup --plugin fleet`\n",
+                    path.display()
+                ));
                 return 1;
             }
             None if !told => {

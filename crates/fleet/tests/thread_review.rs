@@ -205,7 +205,7 @@ fn refuses_a_closed_pr_a_fork_a_bare_number_in_several_repos_and_a_worker() {
         assert!(matches!(
             worker,
             Err(ThreadError::Call(CallError::Refused(ref text)))
-                if text == "thread start refused: a thread starts no discussion"
+                if text == "thread start refused: a thread starts no discussion; ask with `fleet question`"
         ));
     });
 }

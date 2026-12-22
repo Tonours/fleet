@@ -165,7 +165,10 @@ fn logs_sends_its_filters_without_a_session_and_refuses_bad_ones_before_connecti
         .await;
         assert_eq!(missing.status, 1);
         assert!(
-            missing.stderr.starts_with("fleet: daemon unreachable: "),
+            missing.stderr.starts_with("fleet: daemon unreachable: ")
+                && missing
+                    .stderr
+                    .ends_with("; see why with `fleet logs daemon --no-follow`\n"),
             "{}",
             missing.stderr
         );
@@ -185,7 +188,10 @@ fn logs_daemon_prints_the_end_of_the_daemon_log() {
         assert_eq!(absent.status, 1);
         assert_eq!(
             absent.stderr,
-            format!("fleet: no daemon log at {}\n", path.display())
+            format!(
+                "fleet: no daemon log at {}; install the daemon with `herdr plugin action invoke fleet-setup --plugin fleet`\n",
+                path.display()
+            )
         );
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(&path, "one\ntwo\n").unwrap();
@@ -397,7 +403,7 @@ fn write(dir: &Path, name: &str, content: &str) -> String {
     text(&path).to_string()
 }
 
-const NOT_SESSION: &str = "fleet: session command refused: the caller is not a fleet session\n";
+const NOT_SESSION: &str = "fleet: session command refused: the caller is not a fleet session; run it in a session's pane: `fleet jump <session-id>` opens one\n";
 
 #[test]
 fn hello_prints_an_older_daemons_unknown_method_refusal() {
@@ -525,7 +531,7 @@ fn reads_the_context_of_the_fleet_and_of_a_project() {
         assert!(p1.get("projects").is_none());
         assert_eq!(
             fleet(&["context", "p9"], &env).await,
-            failed("fleet: unknown project p9\n")
+            failed("fleet: unknown project p9; `fleet context` lists the projects\n")
         );
         assert_eq!(fleet(&["context", "--memory"], &env).await.stdout, "null\n");
         d.stop().await;
@@ -622,7 +628,7 @@ fn reports_refusals_and_errors_on_stderr_with_exit_1() {
         );
         assert_eq!(
             fleet(&["thread", "resolve", "t-x"], &env).await,
-            failed("fleet: unknown thread t-x\n")
+            failed("fleet: unknown thread t-x; `fleet context` lists the live threads\n")
         );
         assert_eq!(fleet(&["thread", "done"], &env).await, failed(NOT_SESSION));
         assert_eq!(
@@ -1055,6 +1061,49 @@ fn rejects_bad_usage_with_exit_2_before_connecting() {
             flag.stderr
                 .starts_with("fleet: Option '--project' does not take an argument\n")
         );
+    });
+}
+
+// it: a usage error prints the usage of its own command, and the whole list only when no command is given
+#[test]
+fn a_usage_error_prints_the_usage_of_its_own_command_only() {
+    run(async {
+        let counting = counting_server();
+        let more = "run `fleet --help` for every command";
+        let cases: [(&[&str], &str); 5] = [
+            (
+                &["nope"],
+                "fleet: unknown command nope\nusage: fleet <command>\n",
+            ),
+            (
+                &["note"],
+                "fleet: note needs --text <text> or --clear, not both\nusage: fleet <command>\n  note (--text <text> | --clear)\n",
+            ),
+            (
+                &["--compact", "ask-result"],
+                "fleet: ask-result takes 1 argument\nusage: fleet <command>\n  ask-result <ask-id>\n",
+            ),
+            (
+                &["thread", "cost"],
+                "fleet: thread cost needs a second argument\nusage: fleet <command>\n  thread cost <thread>\n",
+            ),
+            (
+                &["queue", "nope"],
+                "fleet: queue expects no argument, remove <item-id>, max <name> <n> or hold <name> on|off\nusage: fleet <command>\n  queue\n  queue remove <item-id>\n  queue max <name> <n>\n  queue hold <name> on|off\n",
+            ),
+        ];
+        for (args, stderr) in cases {
+            let ran = fleet(args, &counting.env()).await;
+            assert_eq!(ran.status, 2, "{args:?}");
+            assert_eq!(ran.stderr, format!("{stderr}{more}\n"), "{args:?}");
+        }
+        let bare = fleet(&[], &counting.env()).await;
+        assert_eq!(bare.status, 2);
+        assert_eq!(
+            bare.stderr,
+            format!("fleet: missing command\n{}\n", fleet::cli::run::USAGE)
+        );
+        assert_eq!(counting.connections(), 0);
     });
 }
 
@@ -1655,7 +1704,7 @@ fn runs_the_owner_s_proposal_commands_against_the_daemon() {
         );
         assert_eq!(
             fleet(&["jump", "nope"], &env).await,
-            failed("fleet: no open pane session nope\n")
+            failed("fleet: no open pane session nope; `fleet topo` lists them\n")
         );
         d.stop().await;
     });
@@ -1698,7 +1747,7 @@ fn names_the_socket_it_cannot_reach_from_fleet_socket_fleet_data_dir_or_the_defa
             };
             assert_eq!(status, 1);
             let pattern = format!(
-                "^fleet: cannot reach the fleet daemon at {}: .*ENOENT",
+                "^fleet: cannot reach the fleet daemon at {}: .*ENOENT.*; see why with `fleet logs daemon --no-follow`\n$",
                 regex::escape(&socket)
             );
             assert!(

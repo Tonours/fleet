@@ -73,7 +73,7 @@ pub fn owner_or_exchange(
                     Ok(session_id.clone())
                 }
                 _ => Err(CallError::refused(format!(
-                    "{action} refused: only the owner or {INTERLOCUTOR} {does}"
+                    "{action} refused: only the owner or {INTERLOCUTOR} {does}{ASK_FOR_IT}"
                 ))),
             }
         }
@@ -286,6 +286,9 @@ pub fn owner_or_session(storage: &Storage, caller: &Caller, action: &str) -> Cal
         },
     }
 }
+
+/// Ends a refusal of what a session may not do itself but may ask for.
+pub const ASK_FOR_IT: &str = "; ask with `fleet question`";
 
 pub const INTERLOCUTOR_LABEL: &str = "interlocutor";
 

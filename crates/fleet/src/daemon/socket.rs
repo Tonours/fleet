@@ -279,6 +279,19 @@ fn same(error: String) -> Refusal {
     }
 }
 
+pub const NOT_A_SESSION: &str = "session command refused: the caller is not a fleet session";
+pub const RUN_IN_A_PANE: &str = "; run it in a session's pane: `fleet jump <session-id>` opens one";
+
+/// What an unverified caller does next. Why it is unverified stays in the log:
+/// only the owner reads it.
+fn unverified_next(late: bool) -> &'static str {
+    if late {
+        "; the process scan is late, retry shortly"
+    } else {
+        "; run it outside any sandbox or `fleet run` job"
+    }
+}
+
 fn claim_refusal(claim: &str, caller: &Caller) -> Option<Refusal> {
     match caller {
         Caller::Session { session_id } => (session_id != claim).then(|| {
@@ -346,9 +359,10 @@ fn access_refusal(
     }
     match classified {
         Caller::Session { .. } => None,
-        Caller::Owner => Some(same(
-            "session command refused: the caller is not a fleet session".to_string(),
-        )),
+        Caller::Owner => Some(Refusal {
+            error: format!("{NOT_A_SESSION}{RUN_IN_A_PANE}"),
+            log: NOT_A_SESSION.to_string(),
+        }),
         Caller::Unknown { reason } => Some(same(format!(
             "session command refused: cannot verify the caller ({reason})"
         ))),
@@ -625,14 +639,11 @@ impl Inner {
         // A late scan leaves the caller unclassified, not forbidden: tell the
         // client it may retry.
         let unverified = |mut refusal: Refusal, rule: &str, caller: Option<Caller>| {
-            if late {
-                refusal
-                    .error
-                    .push_str("; the process scan is late, retry shortly");
-                refuse("unavailable", refusal, rule, caller)
-            } else {
-                refuse("forbidden", refusal, rule, caller)
+            if late || matches!(caller, Some(Caller::Unknown { .. })) {
+                refusal.error.push_str(unverified_next(late));
             }
+            let code = if late { "unavailable" } else { "forbidden" };
+            refuse(code, refusal, rule, caller)
         };
         if (self.options.stopping)() {
             return response(id, Err(("error", "fleet is stopping".to_string())));
@@ -703,17 +714,16 @@ impl Inner {
             Err(error) => {
                 let mut reply = self.failure(id, method_name, &error, classified.borrow().clone());
                 // The handler asked who called and refused an unverified
-                // caller because the scan was late: the same retryable case.
-                if late
-                    && asked.get()
+                // caller: it gets the same next step, and a late scan is the
+                // same retryable case.
+                if asked.get()
                     && matches!(error, CallError::Refused(_))
                     && matches!(&*classified.borrow(), Some(Caller::Unknown { .. }))
                 {
-                    reply["code"] = json!("unavailable");
-                    reply["error"] = json!(format!(
-                        "{}; the process scan is late, retry shortly",
-                        error.message()
-                    ));
+                    if late {
+                        reply["code"] = json!("unavailable");
+                    }
+                    reply["error"] = json!(format!("{}{}", error.message(), unverified_next(late)));
                 }
                 reply
             }
@@ -761,10 +771,8 @@ impl Inner {
         ) else {
             return reply;
         };
-        if retry {
-            refused
-                .error
-                .push_str("; the process scan is late, retry shortly");
+        if matches!(caller, Caller::Unknown { .. }) {
+            refused.error.push_str(unverified_next(retry));
         }
         let code = if retry { "unavailable" } else { "forbidden" };
         refuse(code, refused, "owner-recheck", Some(caller.clone()))
@@ -1873,8 +1881,23 @@ mod health_tests {
         for line in [r#"{"method":"owner"}"#, r#"{"method":"session"}"#] {
             let reply = ask(&failed, line).await;
             assert_eq!(reply["code"], "forbidden", "{line}: {reply}");
-            assert!(!reply["error"].as_str().unwrap().contains("retry"));
+            let error = reply["error"].as_str().unwrap();
+            assert!(!error.contains("retry"));
+            assert!(
+                error.ends_with("; run it outside any sandbox or `fleet run` job"),
+                "{error}"
+            );
         }
+        // The same next step when the handler itself refused the caller, and
+        // none when it refused for its own reasons.
+        let reply = ask(&failed, r#"{"method":"checks"}"#).await;
+        assert_eq!(reply["code"], "refused", "{reply}");
+        assert_eq!(
+            reply["error"],
+            "refused by the handler; run it outside any sandbox or `fleet run` job"
+        );
+        let reply = ask(&failed, r#"{"method":"refuses"}"#).await;
+        assert_eq!(reply["error"], "refused by the handler", "{reply}");
         assert!(ran.get(), "available methods ran");
     }
 

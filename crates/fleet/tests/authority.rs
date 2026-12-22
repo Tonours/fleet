@@ -357,7 +357,12 @@ fn accepts_a_progress_note_only_from_the_open_session_of_the_thread_it_writes_to
     t.session("s-old", true, None, Some("t1"));
     for session in ["s-old", "s-t3", "alpha-pane", "one-shot", "nobody"] {
         let refused = note(session, "hijack").expect_err(session);
-        assert!(refused.message().starts_with("note refused:"), "{session}");
+        assert_eq!(
+            refused.message(),
+            format!(
+                "note refused: session {session} is not the open session of a thread; put the text in your answer instead"
+            )
+        );
     }
     assert_eq!(kept("t1").as_deref(), Some("review round 1"));
     assert_eq!(kept("t3"), None);

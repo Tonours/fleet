@@ -135,7 +135,7 @@ fn starts_a_top_level_thread_that_coordinates_nothing() {
         assert_eq!(
             start(&env, &pane, "child").await,
             Err(format!(
-                "thread start refused: thread {id} was started by specialist {BACKEND} and starts no thread"
+                "thread start refused: thread {id} was started by specialist {BACKEND} and starts no thread; ask with `fleet question`"
             ))
         );
         assert_eq!(label(&env, &pane), Err(REFUSED.to_string()));
@@ -413,7 +413,7 @@ fn refuses_a_specialist_that_answers_its_own_question() {
         assert_eq!(
             answer("q1"),
             Err(format!(
-                "answer-question refused: question q1 is specialist {BACKEND}'s own; the owner or the interlocutor answers it"
+                "answer-question refused: question q1 is specialist {BACKEND}'s own; the owner or the interlocutor answers it: end your turn and wait"
             ))
         );
         answer("q2").expect("another specialist's question");
@@ -1165,7 +1165,7 @@ fn repository_asks_follow_a_worktrees_origin_instead_of_the_common_origin() {
     });
 }
 
-const STEER_REFUSED: &str = "thread steer refused: only the owner, chief-of-staff, the specialist that started the thread or its coordinator steers it";
+const STEER_REFUSED: &str = "thread steer refused: only the owner, chief-of-staff, the specialist that started the thread or its coordinator steers it; ask with `fleet question`";
 
 fn steer(env: &Env, session: &str, thread: &str) -> Result<Value, String> {
     fleet::daemon::routing::steer(

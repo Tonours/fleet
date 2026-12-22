@@ -301,7 +301,7 @@ fn refuses_an_unverifiable_caller_and_leaves_the_handler_untouched() {
         for name in ["a.sock", "b.sock"] {
             assert_eq!(
                 call(&dir.path().join(name), json!({"method": "act"})).await,
-                json!({"ok": false, "code": "forbidden", "error": "owner action refused: cannot verify the caller"})
+                json!({"ok": false, "code": "forbidden", "error": "owner action refused: cannot verify the caller; run it outside any sandbox or `fleet run` job"})
             );
         }
         assert!(!called.get());
@@ -923,15 +923,15 @@ fn refuses_session_commands_from_the_owner_and_from_an_unverifiable_caller_loggi
         let unknown = serve(unknown_caller(), default_methods(), None);
         assert_eq!(
             owner.call(json!({"method": "ask"})).await,
-            json!({"ok": false, "code": "forbidden", "error": "session command refused: the caller is not a fleet session"})
+            json!({"ok": false, "code": "forbidden", "error": "session command refused: the caller is not a fleet session; run it in a session's pane: `fleet jump <session-id>` opens one"})
         );
         assert_eq!(
             unknown.call(json!({"method": "ask"})).await,
-            json!({"ok": false, "code": "forbidden", "error": "session command refused: cannot verify the caller (test)"})
+            json!({"ok": false, "code": "forbidden", "error": "session command refused: cannot verify the caller (test); run it outside any sandbox or `fleet run` job"})
         );
         assert_eq!(
             unknown.call(json!({"method": "act"})).await,
-            json!({"ok": false, "code": "forbidden", "error": "owner action refused: cannot verify the caller"})
+            json!({"ok": false, "code": "forbidden", "error": "owner action refused: cannot verify the caller; run it outside any sandbox or `fleet run` job"})
         );
         let looked = owner.call(json!({"method": "look"})).await;
         assert_eq!(looked["ok"], json!(true));
@@ -1059,7 +1059,7 @@ fn checks_a_session_claim_on_every_access_class() {
                 unknown
                     .call(json!({"method": method, "session": "s9"}))
                     .await,
-                json!({"ok": false, "code": "forbidden", "error": "caller claims session s9 but cannot be verified (test)"})
+                json!({"ok": false, "code": "forbidden", "error": "caller claims session s9 but cannot be verified (test); run it outside any sandbox or `fleet run` job"})
             );
             for claim in [json!(""), json!(7), Value::Null] {
                 assert_eq!(

@@ -639,6 +639,12 @@ fn truncated_old_proposal_and_question_recall_past_100_item_context_cap() {
             let err = recall(&rig.storage, &caller, Some(&json!({ "proposal": "p000" })))
                 .expect_err("unauthorized proposal recall must fail");
             assert!(matches!(err, CallError::Refused(_)), "got {err:?}");
+            // Only a session may run `fleet question`.
+            assert_eq!(
+                err.message().ends_with("; ask with `fleet question`"),
+                matches!(caller, Caller::Session { .. }),
+                "{err:?}"
+            );
         }
 
         // Same bias check for 105 open questions: oldest (q000) has 10 KiB text

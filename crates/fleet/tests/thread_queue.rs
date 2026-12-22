@@ -413,7 +413,7 @@ fn queues_for_whoever_may_start_and_lets_a_coordinator_at_eight_queue_a_ninth() 
         assert_eq!(
             enqueue(&env, &as_session("s2"), "x", "q", &[]).await,
             Err(format!(
-                "thread start refused: thread {worker} was started by thread {lead} and starts no thread"
+                "thread start refused: thread {worker} was started by thread {lead} and starts no thread; ask with `fleet question`"
             ))
         );
         assert_eq!(
@@ -423,13 +423,15 @@ fn queues_for_whoever_may_start_and_lets_a_coordinator_at_eight_queue_a_ninth() 
         assert_eq!(
             enqueue(&env, &as_session("nobody"), "x", "q", &[]).await,
             Err(format!(
-                "thread start refused: only the owner or {INTERLOCUTOR} starts a thread"
+                "thread start refused: only the owner or {INTERLOCUTOR} starts a thread; ask with `fleet question`"
             ))
         );
         set(&env, &lead, ThreadState::Sleeping);
         assert_eq!(
             enqueue(&env, &as_session("s1"), "later", "q", &[]).await,
-            Err(format!("thread start refused: thread {lead} is sleeping"))
+            Err(format!(
+                "thread start refused: thread {lead} is sleeping: only a working or blocked thread starts one; end your turn instead"
+            ))
         );
         assert_eq!(live(&env), before);
         assert_eq!(env.storage.queue_items().expect("items").len(), 1);
@@ -632,7 +634,7 @@ fn fails_an_item_whose_slug_went_live_and_starts_the_next_in_the_same_pass() {
         assert_eq!(
             failed.error,
             Some(format!(
-                "thread start refused: p1/a is already a live thread ({holder})"
+                "thread start refused: p1/a is already a live thread ({holder}): start it under another slug"
             ))
         );
         assert_eq!(state(&env, &second), QueuedStartState::Started);
@@ -928,14 +930,15 @@ fn sets_a_queue_cap_from_one_to_eight_for_exactly_who_may_start_a_thread() {
             );
             assert_eq!(cap(), value);
         }
-        let only =
-            format!("thread start refused: only the owner or {INTERLOCUTOR} starts a thread");
+        let only = format!(
+            "thread start refused: only the owner or {INTERLOCUTOR} starts a thread; ask with `fleet question`"
+        );
         assert_eq!(max(as_session("decider"), "q", json!(2)), Err(only.clone()));
         assert_eq!(max(as_session("asked"), "q", json!(2)), Err(only));
         assert_eq!(
             max(as_session("s2"), "q", json!(2)),
             Err(format!(
-                "thread start refused: thread {worker} was started by thread {lead} and starts no thread"
+                "thread start refused: thread {worker} was started by thread {lead} and starts no thread; ask with `fleet question`"
             ))
         );
         assert_eq!(
@@ -987,7 +990,7 @@ fn sets_a_queue_hold_on_or_off_for_whoever_may_start_without_touching_its_cap() 
         assert_eq!(
             hold(as_session("s2"), json!({ "queue": "q", "hold": true })),
             Err(format!(
-                "thread start refused: thread {worker} was started by thread {lead} and starts no thread"
+                "thread start refused: thread {worker} was started by thread {lead} and starts no thread; ask with `fleet question`"
             ))
         );
         for value in [json!("on"), json!(1), Value::Null] {
@@ -1069,7 +1072,7 @@ fn refuses_at_queue_time_a_pr_a_bad_name_a_queued_or_live_slug_and_a_held_ticket
         assert_eq!(
             enqueue(&env, &owner(), "eng-1760", "q", &[]).await,
             Err(format!(
-                "thread start refused: p1/eng-1760 is already a live thread ({holder})"
+                "thread start refused: p1/eng-1760 is already a live thread ({holder}): start it under another slug"
             ))
         );
         assert_eq!(

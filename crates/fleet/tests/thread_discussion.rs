@@ -352,7 +352,7 @@ fn lets_a_discussions_own_session_end_it() {
         );
         assert_eq!(
             done(&owner(), json!({})).expect_err("refused").message(),
-            "thread done refused: only a discussion's own session ends it"
+            "thread done refused: only a discussion's own session ends it; end your turn instead"
         );
         assert_eq!(
             done(&own, json!({ "id": d.id }))
@@ -449,7 +449,7 @@ fn lets_a_discussions_own_session_end_it() {
         );
         assert_eq!(
             done(&own, json!({})).expect_err("refused").message(),
-            "thread done refused: only a discussion's own session ends it"
+            "thread done refused: only a discussion's own session ends it; end your turn instead"
         );
     });
 }

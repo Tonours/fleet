@@ -169,7 +169,7 @@ fn lets_a_coordinator_start_a_worker_in_another_project() {
         assert_eq!(
             refused,
             Err(format!(
-                "thread start refused: thread {part} was started by thread {lead} and starts no thread"
+                "thread start refused: thread {part} was started by thread {lead} and starts no thread; ask with `fleet question`"
             ))
         );
     });
@@ -202,7 +202,7 @@ fn a_fix_discussion_starts_no_thread_and_stays_on_claude() {
         assert_eq!(
             refused,
             Err(format!(
-                "thread start refused: thread {fix} drafts a ticket and starts no thread"
+                "thread start refused: thread {fix} drafts a ticket and starts no thread; ask with `fleet question`"
             ))
         );
         env.panes.set_screen("s1", "❯");
@@ -1332,7 +1332,7 @@ fn lets_the_owner_and_the_chief_but_no_thread_start_a_thread_on_a_pr() {
         };
         assert_eq!(
             on_pr(as_session("s1")).await,
-            Err("thread start refused: a thread starts no thread on a PR".to_string())
+            Err("thread start refused: a thread starts no thread on a PR; ask with `fleet question`".to_string())
         );
         let past = Err("--pr needs a repo".to_string());
         assert_eq!(on_pr(owner()).await, past);

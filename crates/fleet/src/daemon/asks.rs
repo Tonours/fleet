@@ -124,7 +124,9 @@ pub(super) fn unique_thread(
     mut found: Vec<ThreadRecord>,
 ) -> CallResult<ThreadRecord> {
     match found.len() {
-        0 => Err(CallError::range(format!("unknown thread {reference}"))),
+        0 => Err(CallError::range(format!(
+            "unknown thread {reference}; `fleet context` lists the live threads"
+        ))),
         1 => Ok(found.remove(0)),
         _ => Err(CallError::range(format!(
             "thread {reference} is ambiguous: {}",
@@ -1476,7 +1478,12 @@ impl Asks {
         let params = record(params)?;
         let (_, thread) = self
             .thread_caller(session_id, &[ThreadState::Working, ThreadState::Blocked])
-            .map_err(|error| CallError::refused(format!("note refused: {}", error.message())))?;
+            .map_err(|error| {
+                CallError::refused(format!(
+                    "note refused: {}; put the text in your answer instead",
+                    error.message()
+                ))
+            })?;
         if params.get("clear") == Some(&Value::Bool(true)) {
             if params.contains_key("text") {
                 return Err(CallError::other("give a note or clear, not both"));
@@ -1673,14 +1680,14 @@ impl Asks {
             && by == format!("thread:{thread}")
         {
             return Err(CallError::refused(format!(
-                "answer-question refused: question {id} is thread {thread}'s own; the owner or the interlocutor answers it"
+                "answer-question refused: question {id} is thread {thread}'s own; the owner or the interlocutor answers it: wait, or drop it with `fleet withdraw-question {id}`"
             )));
         }
         if let QuestionFrom::Agent(agent) = &question.from
             && by == format!("specialist:{agent}")
         {
             return Err(CallError::refused(format!(
-                "answer-question refused: question {id} is specialist {agent}'s own; the owner or the interlocutor answers it"
+                "answer-question refused: question {id} is specialist {agent}'s own; the owner or the interlocutor answers it: end your turn and wait"
             )));
         }
         if by != "owner"
@@ -1785,7 +1792,11 @@ impl Asks {
         let project = match &slug {
             Some(slug) => match self.project(slug) {
                 Some(project) => Some(project),
-                None => return Err(CallError::range(format!("unknown project {slug}"))),
+                None => {
+                    return Err(CallError::range(format!(
+                        "unknown project {slug}; `fleet context` lists the projects"
+                    )));
+                }
             },
             None => None,
         };

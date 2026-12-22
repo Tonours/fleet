@@ -95,25 +95,25 @@ impl Threads {
         };
         if let Some(agent) = self.storage.specialist_of(&parent)? {
             return Err(CallError::Refused(format!(
-                "thread start refused: thread {} was started by specialist {agent} and starts no thread",
+                "thread start refused: thread {} was started by specialist {agent} and starts no thread{ASK_FOR_IT}",
                 parent.id
             )));
         }
         if let Some(grand) = &parent.parent {
             return Err(CallError::Refused(format!(
-                "thread start refused: thread {} was started by thread {grand} and starts no thread",
+                "thread start refused: thread {} was started by thread {grand} and starts no thread{ASK_FOR_IT}",
                 parent.id
             )));
         }
         if fix_discussion(parent.kind, &parent.slug) {
             return Err(CallError::Refused(format!(
-                "thread start refused: thread {} drafts a ticket and starts no thread",
+                "thread start refused: thread {} drafts a ticket and starts no thread{ASK_FOR_IT}",
                 parent.id
             )));
         }
         if parent.state != ThreadState::Working && parent.state != ThreadState::Blocked {
             return Err(CallError::Refused(format!(
-                "thread start refused: thread {} is {}",
+                "thread start refused: thread {} is {}: only a working or blocked thread starts one; end your turn instead",
                 parent.id, parent.state
             )));
         }
@@ -229,7 +229,7 @@ impl Threads {
             .find(|thread| thread.state != ThreadState::Resolved);
         match (live, holders.first()) {
             (Some(live), _) => Err(CallError::Refused(format!(
-                "thread start refused: {slug}/{name} is already a live thread ({})",
+                "thread start refused: {slug}/{name} is already a live thread ({}): start it under another slug",
                 live.id
             ))),
             (None, Some(kept)) => Err(CallError::Refused(format!(
@@ -624,13 +624,16 @@ impl Threads {
         }
         let slug = text(&fields, "project")?;
         if parent.is_some() && fields.get("discussion") == Some(&Value::Bool(true)) {
-            return Err(CallError::Refused(
-                "thread start refused: a thread starts no discussion".into(),
-            )
+            return Err(CallError::Refused(format!(
+                "thread start refused: a thread starts no discussion{ASK_FOR_IT}"
+            ))
             .into());
         }
         let Some(project) = self.projects.get(&slug) else {
-            return Err(CallError::Range(format!("unknown project {slug}")).into());
+            return Err(CallError::Range(format!(
+                "unknown project {slug}; `fleet context` lists the projects"
+            ))
+            .into());
         };
         if let Some(relay) = project
             .relay
@@ -723,9 +726,9 @@ impl Threads {
             },
         };
         if pr.is_some() && parent.is_some() {
-            return Err(CallError::Refused(
-                "thread start refused: a thread starts no thread on a PR".into(),
-            )
+            return Err(CallError::Refused(format!(
+                "thread start refused: a thread starts no thread on a PR{ASK_FOR_IT}"
+            ))
             .into());
         }
         if pr.is_some() && repo.is_none() && (!discussion || project.repos.is_empty()) {
@@ -758,7 +761,7 @@ impl Threads {
         };
         if plan && parent.is_some() {
             return Err(CallError::Refused(
-                "thread start refused: only the owner or chief-of-staff starts a thread with --plan".into(),
+                "thread start refused: only the owner or chief-of-staff starts a thread with --plan; start it without --plan".into(),
             )
             .into());
         }

@@ -2,7 +2,7 @@ use super::proposals::MEMORY_TOOL;
 use super::socket::{CallError, CallResult};
 use crate::board::detail::HIDDEN;
 use crate::exec::shell_quote;
-use crate::harness::allow::allowed;
+use crate::harness::allow::{allowed, not_allowed, outside_allow};
 use crate::json::{js_stringify, sha256_hex};
 use crate::storage::db::{ProposalRecord, QuestionOption, QuestionRecord};
 use regex::Regex;
@@ -496,11 +496,8 @@ pub fn hook_refusal(input: &str, allow: Option<&[String]>) -> Option<HookRefusal
             Some(allow) if !allowed(allow, tool, command, &paths) => (
                 RULE_ALLOW,
                 match paths.as_slice() {
-                    [] => format!("fleet: {tool} is not in this agent's allow list"),
-                    paths => format!(
-                        "fleet: {tool} on {} is outside this agent's allow list",
-                        paths.join(", ")
-                    ),
+                    [] => not_allowed(tool),
+                    paths => outside_allow(tool, &paths.join(", ")),
                 },
             ),
             _ => return None,

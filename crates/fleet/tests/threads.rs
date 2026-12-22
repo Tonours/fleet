@@ -882,7 +882,7 @@ fn starts_a_thread_from_the_chiefs_slack_one_shot_only() {
             assert_eq!(
                 refused(&env, &as_session(session), &params(&[("slug", json!("y"))])).await,
                 format!(
-                    "RefusedError: thread start refused: only the owner or {INTERLOCUTOR} starts a thread"
+                    "RefusedError: thread start refused: only the owner or {INTERLOCUTOR} starts a thread; ask with `fleet question`"
                 ),
                 "{session}"
             );
@@ -983,7 +983,7 @@ fn steers_a_thread_from_the_chiefs_slack_one_shot_only() {
             assert_eq!(
                 steer(session).expect_err(session),
                 format!(
-                    "thread steer refused: only the owner, {INTERLOCUTOR}, the specialist that started the thread or its coordinator steers it"
+                    "thread steer refused: only the owner, {INTERLOCUTOR}, the specialist that started the thread or its coordinator steers it; ask with `fleet question`"
                 ),
                 "{session}"
             );
@@ -1032,7 +1032,7 @@ fn refuses_unknown_callers_other_sessions_bad_params_a_pause_and_a_stopping_daem
             assert_eq!(
                 refused(&env, &as_session(session), &params(&[])).await,
                 format!(
-                    "RefusedError: thread start refused: only the owner or {INTERLOCUTOR} starts a thread"
+                    "RefusedError: thread start refused: only the owner or {INTERLOCUTOR} starts a thread; ask with `fleet question`"
                 )
             );
         }
@@ -1063,7 +1063,7 @@ fn refuses_unknown_callers_other_sessions_bad_params_a_pause_and_a_stopping_daem
         );
         assert_eq!(
             by_owner(params(&[("project", json!("nope"))])).await,
-            "RangeError: unknown project nope"
+            "RangeError: unknown project nope; `fleet context` lists the projects"
         );
         let bad_slug = Regex::new("^(RangeError: slug must match|Error: )").expect("pattern");
         for slug in ["Fix", "-a", "a_b", &"a".repeat(31), ""] {
@@ -1308,7 +1308,7 @@ fn stores_plan_from_the_owner_and_refuses_it_from_a_thread_or_when_not_a_boolean
                 &params(&[("slug", json!("c")), ("plan", json!(true))])
             )
             .await,
-            "RefusedError: thread start refused: only the owner or chief-of-staff starts a thread with --plan"
+            "RefusedError: thread start refused: only the owner or chief-of-staff starts a thread with --plan; start it without --plan"
         );
     });
 }
@@ -1522,7 +1522,7 @@ fn refuses_a_slug_a_live_thread_of_the_project_has_counting_a_kept_one_and_reuse
         assert_eq!(
             refused(&env, &owner(), &params(&[])).await,
             format!(
-                "RefusedError: thread start refused: p1/fix-login is already a live thread ({})",
+                "RefusedError: thread start refused: p1/fix-login is already a live thread ({}): start it under another slug",
                 first.thread
             )
         );
@@ -1594,7 +1594,7 @@ fn supersede_settled_review_frees_the_slug_of_a_round_with_a_verdict_only() {
             )
             .expect("failed");
         let live = format!(
-            "RefusedError: thread start refused: p1/r-7-council is already a live thread ({})",
+            "RefusedError: thread start refused: p1/r-7-council is already a live thread ({}): start it under another slug",
             first.thread
         );
         let supersede = |repo: &'static str, number: i64| {
@@ -1967,7 +1967,7 @@ fn starts_an_owner_turn_chief_pane_start_on_a_linear_ticket_without_approval() {
             )
             .await,
             format!(
-                "RefusedError: thread start refused: only the owner or {INTERLOCUTOR} starts a thread"
+                "RefusedError: thread start refused: only the owner or {INTERLOCUTOR} starts a thread; ask with `fleet question`"
             ),
             "an ended chief pane carries no owner request"
         );
@@ -2950,7 +2950,7 @@ fn refuses_a_worker_start_from_the_session_a_sleeping_thread_still_holds() {
             )
             .await,
             format!(
-                "RefusedError: thread start refused: thread {} is sleeping",
+                "RefusedError: thread start refused: thread {} is sleeping: only a working or blocked thread starts one; end your turn instead",
                 parent.thread
             )
         );
@@ -2975,12 +2975,12 @@ fn refuses_a_discussion_a_workers_own_start_and_a_ninth_open_worker() {
         let s1 = as_session("s1");
         assert_eq!(
             refused(&env, &s1, &params(&[("discussion", json!(true))])).await,
-            "RefusedError: thread start refused: a thread starts no discussion"
+            "RefusedError: thread start refused: a thread starts no discussion; ask with `fleet question`"
         );
         assert_eq!(
             refused(&env, &as_session("s2"), &params(&[])).await,
             format!(
-                "RefusedError: thread start refused: thread {} was started by thread {} and starts no thread",
+                "RefusedError: thread start refused: thread {} was started by thread {} and starts no thread; ask with `fleet question`",
                 child.thread, parent.thread
             )
         );
@@ -2997,7 +2997,7 @@ fn refuses_a_discussion_a_workers_own_start_and_a_ninth_open_worker() {
         assert_eq!(
             refused(&env, &s1, &params(&[])).await,
             format!(
-                "RefusedError: thread start refused: thread {} is sleeping",
+                "RefusedError: thread start refused: thread {} is sleeping: only a working or blocked thread starts one; end your turn instead",
                 parent.thread
             )
         );
@@ -3058,7 +3058,7 @@ fn refuses_a_discussion_a_workers_own_start_and_a_ninth_open_worker() {
         assert_eq!(
             refused(&env, &as_session("oneshot"), &params(&[])).await,
             format!(
-                "RefusedError: thread start refused: only the owner or {INTERLOCUTOR} starts a thread"
+                "RefusedError: thread start refused: only the owner or {INTERLOCUTOR} starts a thread; ask with `fleet question`"
             )
         );
     });
@@ -4132,7 +4132,7 @@ fn starts_a_thread_for_the_owner_and_for_chief_of_staff_from_its_exchange_and_le
             json!({
                 "status": 1,
                 "stdout": "",
-                "stderr": "fleet: thread start refused: a thread starts no discussion\n"
+                "stderr": "fleet: thread start refused: a thread starts no discussion; ask with `fleet question`\n"
             })
         );
         let board = rig.owner(json!({ "method": "board" })).await;

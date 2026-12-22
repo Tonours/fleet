@@ -422,7 +422,7 @@ fn keeps_a_merged_branch_with_commits_after_the_pr_head_until_the_owner_resolves
         );
         assert_eq!(
             t.refused(json!({ "id": "p2/login" })).await.message(),
-            "unknown thread p2/login"
+            "unknown thread p2/login; `fleet context` lists the live threads"
         );
     });
 }
@@ -829,9 +829,15 @@ fn resolves_a_thread_by_its_slug_or_project_slug_names_the_ambiguous_ones_and_ta
         let t = setup(None, false);
         let error = t.refused(json!({ "id": "ghost" })).await;
         assert!(matches!(error, CallError::Range(_)), "{error:?}");
-        assert_eq!(error.message(), "unknown thread ghost");
+        assert_eq!(
+            error.message(),
+            "unknown thread ghost; `fleet context` lists the live threads"
+        );
         let error = t.refused(json!({ "id": "p2/login" })).await;
-        assert_eq!(error.message(), "unknown thread p2/login");
+        assert_eq!(
+            error.message(),
+            "unknown thread p2/login; `fleet context` lists the live threads"
+        );
         t.new_thread("t2", "login", &format!("{}/threads/t2", t.project_dir));
         t.t.storage
             .set_thread_state("t2", ThreadState::Working, &ThreadFields::default())
@@ -1041,7 +1047,10 @@ fn refuses_the_owners_call_for_a_bad_param_an_unknown_starting_busy_or_stopping_
         let _ = t.refused(json!({})).await;
         let error = t.refused(json!({ "id": "t9" })).await;
         assert!(matches!(error, CallError::Range(_)), "{error:?}");
-        assert_eq!(error.message(), "unknown thread t9");
+        assert_eq!(
+            error.message(),
+            "unknown thread t9; `fleet context` lists the live threads"
+        );
         let gate = Done::new();
         *t.t.panes.end_gate.borrow_mut() = Some(gate.clone());
         let first = {

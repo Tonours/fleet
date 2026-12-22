@@ -1560,7 +1560,7 @@ fn refuses_a_thread_answering_its_own_question_and_lets_another_coordinator_answ
         assert_eq!(
             by("s1").expect_err("own"),
             format!(
-                "answer-question refused: question {own} is thread t1's own; the owner or the interlocutor answers it"
+                "answer-question refused: question {own} is thread t1's own; the owner or the interlocutor answers it: wait, or drop it with `fleet withdraw-question {own}`"
             )
         );
         assert_eq!(

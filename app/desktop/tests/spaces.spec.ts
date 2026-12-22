@@ -365,38 +365,48 @@ test('an answer read behind another space does not scroll it', { tag: '@flow' },
     const native = (window as unknown as { __TAURI_INTERNALS__: { invoke: (name: string, query: unknown) => Promise<unknown> } })
       .__TAURI_INTERNALS__;
     const invoke = native.invoke;
-    let give!: () => void;
-    const given = new Promise<void>((resolve) => (give = resolve));
-    const held = { ready: false, give };
+    const held = { ready: false, give: () => {} };
     Object.assign(window, { held });
     native.invoke = async (name, query) => {
       const answer = await invoke(name, query);
       if (name === 'exchange' && 'conversation' in (query as { request: object }).request) {
-        held.ready = true;
-        await given;
+        await new Promise<void>((resolve) => {
+          held.give = resolve;
+          held.ready = true;
+        });
       }
       return answer;
     };
   });
-  await page.keyboard.press('1');
-  await expect(here(page)).toContainText('Fleet');
-  await page.waitForFunction(() => (window as unknown as { held: { ready: boolean } }).held.ready);
-  const [drawn, top] = await page.evaluate(async () => {
-    const main = document.querySelector('main')!;
-    const fleet = document.querySelector('section[aria-label="Fleet"]')!;
-    let drawn = false;
-    new MutationObserver(() => {
-      if ((fleet as HTMLElement).hidden && fleet.querySelector('[data-part=message]')) drawn = true;
-    }).observe(fleet, { childList: true, subtree: true });
-    document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'p', bubbles: true, cancelable: true }));
-    (window as unknown as { held: { give: () => void } }).held.give();
-    const frame = () => new Promise((resolve) => requestAnimationFrame(resolve));
-    for (let i = 0; i < 200 && !drawn; i++) await frame();
-    await frame();
-    return [drawn, main.scrollTop];
-  });
+  // The conversation leaves with Fleet's redraw: on a busy machine that can come
+  // before the answer, and the move is then made again.
+  let drawn = false;
+  for (let turn = 0; turn < 10 && !drawn; turn++) {
+    await page.keyboard.press('1');
+    await expect(here(page)).toContainText('Fleet');
+    await page.waitForFunction(() => (window as unknown as { held: { ready: boolean } }).held.ready);
+    const seen = await page.evaluate(async () => {
+      const { held } = window as unknown as { held: { ready: boolean; give: () => void } };
+      const main = document.querySelector('main')!;
+      const fleet = document.querySelector<HTMLElement>('section[aria-label="Fleet"]')!;
+      let drawn = false;
+      const watch = new MutationObserver(() => {
+        if (fleet.hidden && fleet.querySelector('[data-part=message]')) drawn = true;
+      });
+      watch.observe(fleet, { childList: true, subtree: true });
+      document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'p', bubbles: true, cancelable: true }));
+      held.ready = false;
+      held.give();
+      const frame = () => new Promise((resolve) => requestAnimationFrame(resolve));
+      for (let i = 0; i < 30 && !drawn; i++) await frame();
+      await frame();
+      watch.disconnect();
+      return { drawn, top: main.scrollTop };
+    });
+    expect(seen.top).toBe(300);
+    drawn = seen.drawn;
+  }
   expect(drawn).toBe(true);
-  expect(top).toBe(300);
 });
 
 test('the focus is not lost with a row that leaves the list on the way back', { tag: '@flow' }, async ({ page }) => {
@@ -527,6 +537,51 @@ test('a row stays in view when those above it left the list on the way back', { 
   await expect(page.locator('section[aria-label="Mes PR"] summary', { hasText: 'Bientôt ancienne' })).toHaveCount(0);
   await expect(row).toBeFocused();
   await expect(row).toBeInViewport({ ratio: 1 });
+});
+
+test('a key right after a move acts on the list as it is now', { tag: '@flow' }, async ({ page }) => {
+  const now = Date.parse('2026-12-15T10:00:00Z');
+  let elapsed = 0;
+  let reads = 0;
+  await page.clock.install({ time: now });
+  await open(
+    page,
+    (board) => {
+      reads++;
+      board.at = new Date(now + elapsed).toISOString();
+      const [group] = board.prs!.groups!;
+      group.items = Array.from({ length: 70 }, (_, i) => ({
+        ...group.items[0],
+        number: 500 + i,
+        title: i < 10 ? `Récente ${i}` : `Bientôt ancienne ${i}`,
+        updatedAt: new Date(i < 10 ? now : now - 59 * 60000).toISOString(),
+      }));
+    },
+    true,
+    true,
+    { now },
+  );
+  const rows = page.locator('section[aria-label="Mes PR"] [data-item]');
+  await page.keyboard.press('p');
+  await page.keyboard.press('h');
+  await expect(rows.filter({ hasText: 'Bientôt ancienne' })).toHaveCount(60);
+  await page.waitForTimeout(200);
+  await page.keyboard.press('2');
+  await expect(here(page)).toContainText('Reviews');
+  await page.waitForTimeout(200);
+  for (elapsed of [0, 65_000]) {
+    const before = reads;
+    await page.clock.fastForward(5100);
+    await expect.poll(() => reads).toBeGreaterThan(before);
+    await page.waitForTimeout(200);
+  }
+  await page.evaluate(() => {
+    for (const key of ['p', 'k']) {
+      document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+    }
+  });
+  await expect(rows.filter({ hasText: 'Bientôt ancienne' })).toHaveCount(0);
+  await expect(rows.last()).toBeFocused();
 });
 
 test('the bottom margin of a list is there from its first frame', { tag: '@flow' }, async ({ page }) => {

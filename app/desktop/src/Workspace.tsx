@@ -267,6 +267,21 @@ export const Workspace = memo(function Workspace(props: Props) {
   const settling = useRef(false);
   const [finished, finish] = useState(0);
   const from = useMemo(() => ({ props, finished }), [props, finished]);
+  const settle = useCallback(() => {
+    if (!settling.current) return;
+    flushSync(() => {
+      setDirect(true);
+      finish((n) => n + 1);
+    });
+  }, []);
+  // What the owner does applies to the space as it is now, not as it was last drawn.
+  useLayoutEffect(() => {
+    const inputs = ['keydown', 'pointerdown', 'click'];
+    for (const input of inputs) window.addEventListener(input, settle, true);
+    return () => {
+      for (const input of inputs) window.removeEventListener(input, settle, true);
+    };
+  }, [settle]);
   // The other spaces wait for the first paint of this one.
   const [complete, setComplete] = useState(false);
   useEffect(() => {
@@ -474,12 +489,7 @@ export const Workspace = memo(function Workspace(props: Props) {
     if (!main.current) return;
     // Each space sees every move: one that is left and asked for again before
     // it was redrawn would otherwise not know, and would not read its facts again.
-    if (settling.current) {
-      flushSync(() => {
-        setDirect(true);
-        finish((n) => n + 1);
-      });
-    }
+    settle();
     const active = dialog === 'search' ? before.current : document.activeElement;
     const focus =
       active instanceof HTMLElement && main.current.contains(active)

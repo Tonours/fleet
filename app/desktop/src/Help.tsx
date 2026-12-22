@@ -1,5 +1,6 @@
 import { Dialog } from '#components/ui/dialog';
 import { Kbd } from '#components/ui/kbd';
+import { setSingleKeys, useSingleKeys } from './singleKeys';
 
 const groups: [string, [string[], string][]][] = [
   [
@@ -42,6 +43,7 @@ const groups: [string, [string[], string][]][] = [
 ];
 
 export function Help({ close }: { close: () => void }) {
+  const letters = useSingleKeys();
   return (
     <Dialog
       label="Raccourcis"
@@ -69,6 +71,20 @@ export function Help({ close }: { close: () => void }) {
           </section>
         ))}
       </div>
+      <label className="mt-5 flex cursor-pointer items-start gap-2 border-t border-border pt-4 text-[0.8125rem]/5">
+        <input
+          type="checkbox"
+          className="mt-0.75 mb-0 accent-foreground"
+          checked={letters}
+          onChange={(e) => setSingleKeys(e.currentTarget.checked)}
+        />
+        <span>
+          Raccourcis à une touche
+          <small className="block text-xs/5 text-muted-foreground">
+            À désactiver avec la dictée vocale. Les touches d’une décision et Ctrl/⌘ K restent actives.
+          </small>
+        </span>
+      </label>
     </Dialog>
   );
 }

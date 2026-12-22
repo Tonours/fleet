@@ -193,6 +193,7 @@
     padding: 0.6875rem 0.8125rem;
     border-radius: 0.75rem;
   }
+  .desk-row:focus-visible { outline-offset: -2px }
   .desk-row:hover { background: var(--secondary); box-shadow: none }
   .desk-row[aria-current] { background: var(--raised); box-shadow: var(--lift) }
   .desk-row[aria-current]::before {

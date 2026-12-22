@@ -277,10 +277,14 @@ impl Slack {
         let (result, link) = match stored {
             Some(result) if result.is_error() => (result, None),
             stored => {
-                let Some(reported) = self.completed_review(&run).await?.or(stored.clone()) else {
+                let reported = self.completed_review(&run).await?;
+                if reported.is_none() && stored.is_none() {
                     return self.deliver_review(item).await;
-                };
-                self.posted_instead(&run, reported, stored).await
+                }
+                match self.posted_instead(&run, reported, stored.clone()).await {
+                    Some(found) => found,
+                    None => return self.deliver_review(item).await,
+                }
             }
         };
         let Some(result) = self.verify_result(&run, result).await? else {
@@ -288,10 +292,13 @@ impl Slack {
         };
         // Only a confirmed approval is stored: another review sharing the
         // message reads this result to choose its reaction.
-        self.storage.set_slack_review_result(
-            item,
-            &serde_json::to_string(&result).expect("serializable review result"),
-        )?;
+        let text = serde_json::to_string(&result).expect("serializable review result");
+        if run.result.is_none() {
+            self.storage.set_slack_review_result(item, &text)?;
+        } else {
+            self.storage
+                .update_unposted_slack_review_result(item, &text)?;
+        }
         let Some(original) = self.storage.slack_review(item)?.and_then(|run| run.result) else {
             return Ok(());
         };
@@ -375,31 +382,47 @@ impl Slack {
     /// GitHub holds the verdict: the report only words it, and stands alone
     /// when the account neither approved nor requested changes. `stored` is the
     /// verdict an earlier attempt settled: it holds while GitHub cannot be read,
-    /// and gives way to the report once GitHub no longer holds it. Also returns
-    /// the link of the review found there.
+    /// and a decision GitHub no longer holds is dropped. Also returns the link of
+    /// the review found there, or nothing while a relaunched discussion has no
+    /// report and GitHub no verdict.
     async fn posted_instead(
         &self,
         run: &SlackReview,
-        result: Result,
+        reported: Option<Result>,
         stored: Option<Result>,
-    ) -> (Result, Option<String>) {
+    ) -> Option<(Result, Option<String>)> {
+        let result = reported.clone().or(stored.clone())?;
         if run.executor != SlackReviewExecutor::Thread || run.own && !result.is_error() {
-            return (stored.unwrap_or(result), None);
+            return Some((stored.unwrap_or(result), None));
         }
+        let undecided = || {
+            let decision = |result: &Result| {
+                matches!(
+                    result.verdict,
+                    Verdict::Approved | Verdict::ChangesRequested
+                )
+            };
+            reported
+                .clone()
+                .filter(|result| !result.is_error())
+                .or(stored.clone().filter(|result| !decision(result)))
+        };
         match (self.actions.review_posted)(run.clone()).await {
             Ok(Some(Posted { url, verdict })) if review_link(&url, run) => {
                 let (verdict, summary) = match verdict {
                     PostedVerdict::Approved => (Verdict::Approved, POSTED_APPROVAL),
                     PostedVerdict::ChangesRequested => (Verdict::ChangesRequested, POSTED),
-                    PostedVerdict::Commented if result.is_error() => (Verdict::Commented, POSTED),
-                    PostedVerdict::Commented => return (result, Some(url)),
+                    PostedVerdict::Commented => match undecided() {
+                        Some(result) => return Some((result, Some(url))),
+                        None => (Verdict::Commented, POSTED),
+                    },
                 };
                 if result.verdict == verdict {
                     let result = Result {
                         review_url: Some(url.clone()),
                         ..result
                     };
-                    return (result, Some(url));
+                    return Some((result, Some(url)));
                 }
                 (self.log)(&format!(
                     "slack: review {} reported {:?} but GitHub holds {verdict:?} at {url}",
@@ -410,10 +433,9 @@ impl Slack {
                     summary: summary.to_string(),
                     review_url: Some(url.clone()),
                 };
-                (result, Some(url))
+                Some((result, Some(url)))
             }
-            Ok(_) if result.is_error() => (stored.unwrap_or(result), None),
-            Ok(_) => (result, None),
+            Ok(_) => undecided().or(reported).map(|result| (result, None)),
             Err(error) => {
                 (self.log)(&format!(
                     "slack: review {} posted review lookup failed: {error}",
@@ -430,7 +452,7 @@ impl Slack {
                     },
                     None => result,
                 };
-                (result, None)
+                Some((result, None))
             }
         }
     }
@@ -670,8 +692,8 @@ impl Slack {
 
     /// The reaction a message shows for the reviews it carries: `None` when it
     /// is not carrying `item` any more, `Some(None)` while one is pending. A
-    /// verdict not delivered yet may still change, so it counts as pending: the
-    /// last review delivered sets the reaction.
+    /// verdict whose reply was never tried may still change, so it counts as
+    /// pending: the last review delivered sets the reaction.
     fn message_reaction(
         &self,
         item: &str,
@@ -694,6 +716,10 @@ impl Slack {
                 || self
                     .storage
                     .slack_post_of(SlackKind::Review, &review.thread, "")?
+                    .is_some()
+                || self
+                    .storage
+                    .slack_sending(SlackKind::Review, &review.thread, "")?
                     .is_some();
             results.push(result.filter(|_| settled));
         }

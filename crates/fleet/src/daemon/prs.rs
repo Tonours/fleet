@@ -2628,13 +2628,20 @@ impl Prs {
     /// the account neither approved nor requested changes.
     pub async fn posted_review(&self, run: &SlackReview) -> Result<Option<Posted>, String> {
         let history = self.review_history(&run.repo, run.number).await?;
-        let mut reviews: Vec<(i64, &str)> = history
+        let mut submitted: Vec<(i64, &str, bool)> = history
             .iter()
             .filter(|review| submitted_since(run, review))
-            .filter(|review| review["commit_id"].as_str() == Some(run.head.as_str()))
-            .filter_map(|review| Some((review["id"].as_i64()?, review["state"].as_str()?)))
+            .filter_map(|review| {
+                let reviewed = review["commit_id"].as_str() == Some(run.head.as_str());
+                Some((review["id"].as_i64()?, review["state"].as_str()?, reviewed))
+            })
             .collect();
-        reviews.sort_unstable();
+        submitted.sort_unstable();
+        let reviews: Vec<(i64, &str)> = submitted
+            .iter()
+            .filter(|(_, _, reviewed)| *reviewed)
+            .map(|&(id, state, _)| (id, state))
+            .collect();
         let Some(&(newest, _)) = reviews.last() else {
             return Ok(None);
         };
@@ -2648,8 +2655,16 @@ impl Prs {
             })
         };
         let decision = reviews.iter().rev().find(|(_, state)| decides(state));
-        // A push does not lift a request for changes: it stands without asking for the PR.
-        if let Some(&(id, "CHANGES_REQUESTED")) = decision {
+        // A push does not lift a request for changes, only a later decision does,
+        // whatever its commit: it stands without asking for the PR.
+        let blocks = submitted
+            .iter()
+            .rev()
+            .find(|(_, state, _)| decides(state))
+            .is_some_and(|(_, state, _)| *state == "CHANGES_REQUESTED");
+        if let Some(&(id, "CHANGES_REQUESTED")) = decision
+            && blocks
+        {
             return Ok(posted(id, PostedVerdict::ChangesRequested));
         }
         let current = self

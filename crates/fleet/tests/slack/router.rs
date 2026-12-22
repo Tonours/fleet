@@ -1889,6 +1889,9 @@ fn shortcut_reselection_after_gc_clears_old_verdict() {
             pending,
             "duplicate assignment must not repeat reset"
         );
+        POSTED_REVIEW.with(|answer| {
+            *answer.borrow_mut() = Ok(held(7, PostedVerdict::ChangesRequested));
+        });
         rig.storage
             .set_slack_review_result(
                 &new.thread,
@@ -1933,6 +1936,9 @@ fn shortcut_reassignment_keeps_the_new_review_status() {
                         (original.channel, original.ts)
                     };
                     if old_done {
+                        POSTED_REVIEW.with(|answer| {
+                            *answer.borrow_mut() = Ok(held(7, PostedVerdict::ChangesRequested));
+                        });
                         rig.storage.set_slack_review_result(&old.thread, &json!({"verdict":"changes-requested","summary":"old feedback","review_url":null}).to_string()).unwrap();
                         sweep_review(&rig).await;
                         sweep_review(&rig).await;
@@ -1978,6 +1984,9 @@ fn shortcut_reassignment_keeps_the_new_review_status() {
                             .unwrap()
                     );
                     if ready {
+                        POSTED_REVIEW.with(|answer| {
+                            *answer.borrow_mut() = Ok(held(7, PostedVerdict::ChangesRequested));
+                        });
                         rig.storage.set_slack_review_result(&new.thread,&json!({"verdict":"changes-requested","summary":"new feedback","review_url":null}).to_string()).unwrap();
                     }
                     let from = rig.calls();
@@ -2044,6 +2053,9 @@ fn shortcut_reassignment_keeps_the_new_review_status() {
                                 .count(),
                             usize::from(old_done)
                         );
+                        POSTED_REVIEW.with(|answer| {
+                            *answer.borrow_mut() = Ok(held(7, PostedVerdict::ChangesRequested));
+                        });
                         rig.storage.set_slack_review_result(&new.thread,&json!({"verdict":"changes-requested","summary":"new feedback","review_url":null}).to_string()).unwrap();
                         sweep_review(&rig).await;
                         sweep_review(&rig).await;
@@ -2081,6 +2093,9 @@ fn shortcut_source_can_be_reclaimed_by_a_new_anchor() {
             rig.send(source_shortcut()).await;
             let old = rig.storage.slack_review("th-2").unwrap().unwrap();
             let source = rig.storage.slack_review_sources(&old.thread).unwrap()[0].clone();
+            POSTED_REVIEW.with(|answer| {
+                *answer.borrow_mut() = Ok(held(7, PostedVerdict::ChangesRequested));
+            });
             rig.storage
                 .set_slack_review_result(
                     &old.thread,
@@ -2139,6 +2154,9 @@ fn shortcut_source_can_be_reclaimed_by_a_new_anchor() {
                 new.thread
             );
             if unavailable {
+                POSTED_REVIEW.with(|answer| {
+                    *answer.borrow_mut() = Ok(held(7, PostedVerdict::ChangesRequested));
+                });
                 rig.storage
                     .set_slack_review_result(
                         &new.thread,
@@ -2180,6 +2198,9 @@ fn shortcut_source_can_be_reclaimed_by_a_new_anchor() {
                 );
             } else {
                 assert!(rig.storage.slack_review_sources(&new.thread).unwrap()[0].eyes_done);
+                POSTED_REVIEW.with(|answer| {
+                    *answer.borrow_mut() = Ok(held(7, PostedVerdict::ChangesRequested));
+                });
                 rig.storage
                     .set_slack_review_result(
                         &new.thread,
@@ -6677,6 +6698,155 @@ fn a_shared_message_ignores_a_verdict_not_delivered_yet() {
             assert!(shows("table_tennis_paddle_and_ball"), "{reacted:?}");
             assert!(!shows("white_check_mark"), "{reacted:?}");
         }
+        rig.slack.stop().await;
+    });
+}
+
+// it: a verdict read again after a refused send replaces the one read before, even through an outage
+#[test]
+fn an_outage_keeps_the_newest_verdict_read() {
+    run(async {
+        let rig = rig();
+        ask_in_thread(&rig, "5.1", "review https://github.com/o/r/pull/7").await;
+        POSTED_REVIEW
+            .with(|answer| *answer.borrow_mut() = Ok(held(7, PostedVerdict::ChangesRequested)));
+        finish_review_report(&rig, CLEAN_REPORT, true);
+        for _ in 0..2 {
+            rig.queue(
+                "chat.postMessage",
+                r#"{"ok":false,"error":"ratelimited"}"#,
+                "429 0",
+            );
+        }
+        rig.queue(
+            "chat.postMessage",
+            r#"{"ok":true,"channel":"C9","ts":"6.1"}"#,
+            "200 ",
+        );
+        sweep_review(&rig).await;
+        POSTED_REVIEW.with(|answer| *answer.borrow_mut() = Ok(held(7, PostedVerdict::Commented)));
+        sweep_review(&rig).await;
+        let refused = review_results(&rig).len();
+        POSTED_REVIEW.with(|answer| {
+            *answer.borrow_mut() = Err("error connecting to api.github.com".to_string())
+        });
+        for _ in 0..3 {
+            sweep_review(&rig).await;
+        }
+        let results = review_results(&rig);
+        assert!(results.len() > refused, "sent during the outage");
+        let text = results.last().unwrap()["text"].as_str().unwrap();
+        assert!(text.starts_with("rien"), "{text}");
+        assert_eq!(rig.reacted_in("C9"), review_reactions(&["eyes", "ok_hand"]));
+        rig.slack.stop().await;
+    });
+}
+
+// it: a review whose discussion runs again stays in review once GitHub drops its verdict
+#[test]
+fn a_relaunched_review_never_repeats_a_lifted_request_for_changes() {
+    use fleet::storage::db::{ThreadFields, ThreadState};
+    run(async {
+        for (relaunched, lifted) in [(true, true), (true, false), (false, true)] {
+            let rig = rig();
+            ask_in_thread(&rig, "5.1", "review https://github.com/o/r/pull/7").await;
+            POSTED_REVIEW
+                .with(|answer| *answer.borrow_mut() = Ok(held(7, PostedVerdict::ChangesRequested)));
+            finish_review_report(&rig, CLEAN_REPORT, true);
+            rig.queue(
+                "chat.postMessage",
+                r#"{"ok":false,"error":"ratelimited"}"#,
+                "429 0",
+            );
+            rig.queue(
+                "chat.postMessage",
+                r#"{"ok":true,"channel":"C9","ts":"6.1"}"#,
+                "200 ",
+            );
+            sweep_review(&rig).await;
+            if relaunched {
+                rig.storage
+                    .set_thread_state("th-2", ThreadState::Working, &ThreadFields::default())
+                    .unwrap();
+            }
+            if lifted {
+                POSTED_REVIEW.with(|answer| *answer.borrow_mut() = Ok(None));
+            }
+            for _ in 0..3 {
+                sweep_review(&rig).await;
+            }
+            let shown = match (relaunched, lifted) {
+                (true, true) => vec!["eyes"],
+                (_, false) => vec!["eyes", "table_tennis_paddle_and_ball"],
+                (false, true) => vec!["eyes", "ok_hand"],
+            };
+            assert_eq!(rig.reacted_in("C9"), review_reactions(&shown));
+            rig.slack.stop().await;
+        }
+    });
+}
+
+// it: a shared message settles once every reply left, even one Slack never confirmed
+#[test]
+fn a_shared_message_settles_with_a_reply_slack_never_confirmed() {
+    run(async {
+        let rig = rig();
+        ask_in_thread(
+            &rig,
+            "5.1",
+            "review https://github.com/o/r/pull/7 https://github.com/o/r/pull/8",
+        )
+        .await;
+        POSTED_HANDLER.with(|handler| {
+            *handler.borrow_mut() = Some(Rc::new(|run| {
+                Box::pin(async move { Ok(held(run.number, PostedVerdict::ChangesRequested)) })
+            }))
+        });
+        rig.queue(
+            "chat.postMessage",
+            r#"{"ok":false,"error":"internal_error"}"#,
+            "500 ",
+        );
+        for _ in 0..8 {
+            rig.queue(
+                "conversations.replies",
+                r#"{"ok":false,"error":"missing_scope"}"#,
+                "200 ",
+            );
+        }
+        rig.queue(
+            "chat.postMessage",
+            r#"{"ok":true,"channel":"C9","ts":"6.2"}"#,
+            "200 ",
+        );
+        finish_thread_report(&rig, "th-2", CLEAN_REPORT, true);
+        sweep_review(&rig).await;
+        assert!(
+            rig.storage
+                .slack_sending(SlackKind::Review, "th-2", "")
+                .unwrap()
+                .is_some()
+        );
+        let shown = |rig: &Rig| {
+            let mut shown = rig.reacted_in("C9");
+            shown.sort();
+            shown.dedup();
+            shown
+        };
+        let sorted = |names: &[&str]| {
+            let mut expected = review_reactions(names);
+            expected.sort();
+            expected
+        };
+        assert_eq!(shown(&rig), sorted(&["eyes"]));
+        finish_thread_report(&rig, "th-2-2", CLEAN_REPORT, true);
+        for _ in 0..3 {
+            sweep_review(&rig).await;
+        }
+        assert_eq!(
+            shown(&rig),
+            sorted(&["eyes", "table_tennis_paddle_and_ball"])
+        );
         rig.slack.stop().await;
     });
 }

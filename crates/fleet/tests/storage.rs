@@ -5674,6 +5674,70 @@ fn a_slack_review_origin_is_admitted_atomically_with_its_discussion() {
     assert!(reopened.thread("atomic-2").unwrap().is_none());
 }
 
+// it: a result replaced before its reply cleans the attached messages only when its verdict changed
+#[test]
+fn a_changed_verdict_cleans_the_attached_messages_again() {
+    use fleet::storage::db::{SlackReview, SlackReviewExecutor};
+    let dir = temp_dir();
+    let storage = open(&db_path(&dir));
+    let result = |verdict: &str, summary: &str| {
+        serde_json::json!({"verdict": verdict, "summary": summary, "review_url": null}).to_string()
+    };
+    for (number, next, sending, replaced, reset) in [
+        (1, "approved", false, true, true),
+        (2, "changes-requested", false, true, false),
+        (3, "approved", true, false, false),
+    ] {
+        let id = format!("review-{number}");
+        storage
+            .insert_slack_review(&SlackReview {
+                thread: id.clone(),
+                channel: "C1".into(),
+                root_ts: "1.0".into(),
+                request_ts: "1.0".into(),
+                repo: "o/r".into(),
+                number,
+                head: "a".repeat(40),
+                reviewer: "me".into(),
+                own: false,
+                baseline_review: 0,
+                executor: SlackReviewExecutor::Thread,
+                receipt: None,
+                created_at: now_iso(),
+                verify_started_at: None,
+                result: None,
+                reaction: "pending".into(),
+                reacted_at: None,
+            })
+            .unwrap();
+        storage
+            .attach_slack_review_source(&id, "C2", &format!("{number}.0"))
+            .unwrap();
+        let first = result("changes-requested", "first");
+        storage.set_slack_review_result(&id, &first).unwrap();
+        if sending {
+            storage
+                .begin_slack_sending(SlackKind::Review, &id, "", "C1", &now_iso())
+                .unwrap();
+        }
+        let source = storage.slack_review_sources(&id).unwrap()[0].id;
+        storage.mark_slack_review_source_reset(source).unwrap();
+        let second = result(next, "second");
+        assert_eq!(
+            storage
+                .update_unposted_slack_review_result(&id, &second)
+                .unwrap(),
+            replaced
+        );
+        let kept = storage.slack_review(&id).unwrap().unwrap().result.unwrap();
+        assert_eq!(kept, if replaced { second } else { first });
+        assert_eq!(
+            storage.slack_review_sources(&id).unwrap()[0].reset_status,
+            reset
+        );
+    }
+}
+
 // it: only a message that asks for its PR anew replaces its review, and the earlier result stays
 #[test]
 fn a_review_asked_again_replaces_the_one_of_the_same_message() {

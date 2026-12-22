@@ -167,13 +167,39 @@ impl Storage {
         })
     }
 
+    /// Replaces a result whose reply has not left. A changed verdict cleans the
+    /// attached messages again: an interrupted delivery may have reacted there.
     pub fn update_unposted_slack_review_result(
         &self,
         thread: &str,
         result: &str,
     ) -> Result<bool, StorageError> {
+        let verdict = |text: &str| {
+            serde_json::from_str::<serde_json::Value>(text)
+                .ok()
+                .and_then(|result| result["verdict"].as_str().map(str::to_string))
+        };
         self.with("refresh unposted slack review", |conn| {
-            Ok(execute(conn, "UPDATE slack_reviews SET result = ? WHERE thread = ? AND NOT EXISTS (SELECT 1 FROM slack_posts WHERE kind='review' AND item=? AND generation='') AND NOT EXISTS (SELECT 1 FROM slack_sending WHERE kind='review' AND item=? AND generation='')", params![result,thread,thread,thread])? == 1)
+            transaction(conn, true, || {
+                let before: Option<String> = query_one(
+                    conn,
+                    "SELECT result FROM slack_reviews WHERE thread = ?",
+                    [thread],
+                    |row| row.get(0),
+                )?
+                .flatten();
+                if execute(conn, "UPDATE slack_reviews SET result = ? WHERE thread = ? AND NOT EXISTS (SELECT 1 FROM slack_posts WHERE kind='review' AND item=? AND generation='') AND NOT EXISTS (SELECT 1 FROM slack_sending WHERE kind='review' AND item=? AND generation='')", params![result,thread,thread,thread])? != 1 {
+                    return Ok(false);
+                }
+                if before.is_some_and(|before| verdict(&before) != verdict(result)) {
+                    execute(
+                        conn,
+                        "UPDATE slack_review_sources SET reset_status = 1 WHERE thread = ?",
+                        [thread],
+                    )?;
+                }
+                Ok(true)
+            })
         })
     }
 

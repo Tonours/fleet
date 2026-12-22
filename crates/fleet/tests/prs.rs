@@ -1954,6 +1954,33 @@ fn posted_review_returns_the_verdict_the_reviewer_holds_on_the_reviewed_commit()
                 None,
             ),
             (
+                "an approval of the pushed commit lifts the requested changes",
+                json!([[
+                    review(6, "CHANGES_REQUESTED", "me"),
+                    on(8, "APPROVED", "me", &moved)
+                ]]),
+                &moved,
+                None,
+            ),
+            (
+                "a comment on the pushed commit keeps the requested changes",
+                json!([[
+                    review(6, "CHANGES_REQUESTED", "me"),
+                    on(8, "COMMENTED", "me", &moved)
+                ]]),
+                &moved,
+                posted(6, ChangesRequested),
+            ),
+            (
+                "changes requested again on the pushed commit",
+                json!([[
+                    review(6, "CHANGES_REQUESTED", "me"),
+                    on(8, "CHANGES_REQUESTED", "me", &moved)
+                ]]),
+                &moved,
+                posted(6, ChangesRequested),
+            ),
+            (
                 "a push drops the comment",
                 json!([[review(6, "COMMENTED", "me")]]),
                 &moved,

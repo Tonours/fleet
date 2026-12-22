@@ -130,8 +130,11 @@ fn runs_every_job_on_a_hosted_runner_for_every_event() {
         .iter()
         .map(|(name, job)| {
             let name = name.as_str().expect("job name");
-            let condition = (name == "macos").then_some("${{ always() }}");
-            assert_eq!(job["if"].as_str(), condition, "{name} runs for every event");
+            if name == "macos" {
+                assert_eq!(job["if"].as_str(), Some("${{ always() }}"));
+            } else {
+                assert!(job["if"].is_null(), "{name} runs for every event");
+            }
             (name, job["runs-on"].as_str().expect("runs-on"))
         })
         .collect();
@@ -325,9 +328,22 @@ fn runs_clippy_and_the_full_suite_on_macos() {
                 shards.len()
             )
             .as_str(),
-            "cargo test --locked --no-fail-fast $targets"
+            "cargo test --locked --no-fail-fast $targets",
+            "echo \"shard-${{ matrix.shard }}=passed\" >> \"$GITHUB_OUTPUT\""
         ]
     );
+    let outputs = workflow["jobs"]["macos-tests"]["outputs"]
+        .as_mapping()
+        .expect("outputs");
+    let signed: Vec<(&str, &str)> = pairs(&workflow["jobs"]["macos-tests"]["outputs"]);
+    assert_eq!(outputs.len(), shards.len());
+    for (shard, (name, value)) in shards.iter().zip(signed) {
+        assert_eq!(name, format!("shard-{shard}"));
+        assert_eq!(
+            value,
+            format!("${{{{ steps.suite.outputs.shard-{shard} }}}}")
+        );
+    }
 }
 
 #[test]
@@ -345,10 +361,11 @@ fn gives_one_macos_verdict_from_the_lint_and_every_shard() {
         assert!(steps[0][key].is_null(), "{key} on the verdict");
     }
     let command = steps[0]["run"].as_str().expect("verdict command");
-    let passes = |lint: &str, tests: &str| {
+    let passes = |lint: &str, tests: &str, signed: &str| {
         let filled = command
             .replace("${{ needs.macos-lint.result }}", lint)
-            .replace("${{ needs.macos-tests.result }}", tests);
+            .replace("${{ needs.macos-tests.result }}", tests)
+            .replace("${{ join(needs.macos-tests.outputs.*, ' ') }}", signed);
         assert!(!filled.contains("${{"), "{filled}");
         Command::new("bash")
             .args(["-e", "-c", &filled])
@@ -356,10 +373,14 @@ fn gives_one_macos_verdict_from_the_lint_and_every_shard() {
             .expect("run the verdict")
             .success()
     };
-    assert!(passes("success", "success"));
+    let all = "passed passed passed";
+    assert!(passes("success", "success", all));
+    for signed in ["", "passed passed", "passed  passed"] {
+        assert!(!passes("success", "success", signed), "signed {signed:?}");
+    }
     for result in ["failure", "cancelled", "skipped"] {
-        assert!(!passes(result, "success"), "lint {result}");
-        assert!(!passes("success", result), "tests {result}");
+        assert!(!passes(result, "success", all), "lint {result}");
+        assert!(!passes("success", result, all), "tests {result}");
     }
 }
 

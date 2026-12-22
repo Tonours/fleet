@@ -88,6 +88,10 @@ jobs:
       fail-fast: false
       matrix:
         shard: [1, 2, 3]
+    outputs:
+      shard-1: ${{ steps.suite.outputs.shard-1 }}
+      shard-2: ${{ steps.suite.outputs.shard-2 }}
+      shard-3: ${{ steps.suite.outputs.shard-3 }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
@@ -99,9 +103,11 @@ jobs:
         with:
           toolchain: stable
       - name: Run a third of the test targets
+        id: suite
         run: |
           targets="$(node scripts/test-shard.mjs ${{ matrix.shard }} 3)"
           cargo test --locked --no-fail-fast $targets
+          echo "shard-${{ matrix.shard }}=passed" >> "$GITHUB_OUTPUT"
 
   # The one macOS verdict that main-ci-green.sh and the release workflow read.
   macos:
@@ -110,8 +116,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
+      # GitHub can report a matrix as successful when one of its machines never started, so each shard signs.
       - name: Require the lint and every shard
-        run: test "${{ needs.macos-lint.result }} ${{ needs.macos-tests.result }}" = "success success"
+        run: |
+          test "${{ needs.macos-lint.result }} ${{ needs.macos-tests.result }}" = "success success"
+          test "${{ join(needs.macos-tests.outputs.*, ' ') }}" = "passed passed passed"
 
   gitleaks:
     runs-on: ubuntu-latest

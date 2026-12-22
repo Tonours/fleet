@@ -49,23 +49,26 @@ const SECONDS = {
 const UNKNOWN_SECONDS = 3;
 /** Building and linking one more test binary. */
 const LINK_SECONDS = 1;
-/** The library and the binaries. The lint job builds the examples and runs the doc tests. */
+/** The library and the binaries. The lint job builds every example and runs the doc tests. */
 const CRATE = { args: ['--lib', '--bins'], seconds: 37 };
 
-/** The integration tests Cargo itself knows, a tests/<name>/main.rs or a declared target included. */
+/** Cargo's flag for each kind of target that --lib and --bins leave out. */
+const FLAGS = { test: '--test', example: '--example', bench: '--bench' };
+
+/** What `cargo test` runs besides the library and the binaries, as Cargo itself lists it. */
 export function testTargets(root) {
   const args = ['metadata', '--no-deps', '--locked', '--format-version', '1'];
   const { packages } = JSON.parse(execFileSync('cargo', args, { cwd: root, encoding: 'utf8', maxBuffer: 2 ** 26 }));
-  const targets = packages.flatMap(({ targets }) => targets);
-  return targets
-    .filter(({ kind, test }) => kind.includes('test') && test)
-    .map(({ name }) => name)
-    .sort();
+  return packages
+    .flatMap(({ targets }) => targets)
+    .filter(({ kind, test }) => test && FLAGS[kind[0]])
+    .map(({ kind, name }) => ({ flag: FLAGS[kind[0]], name }))
+    .sort((a, b) => (a.name < b.name ? -1 : 1));
 }
 
 /** The cargo arguments of each shard: every target in exactly one, the longest placed first. */
 export function shards(targets, count) {
-  const work = [CRATE, ...targets.map(name => ({ args: ['--test', name], seconds: (SECONDS[name] ?? UNKNOWN_SECONDS) + LINK_SECONDS }))]
+  const work = [CRATE, ...targets.map(({ flag, name }) => ({ args: [flag, name], seconds: (SECONDS[name] ?? UNKNOWN_SECONDS) + LINK_SECONDS }))]
     .sort((a, b) => b.seconds - a.seconds);
   const loads = Array.from({ length: count }, () => ({ args: [], seconds: 0 }));
   for (const { args, seconds } of work) {

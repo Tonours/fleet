@@ -2657,13 +2657,14 @@ impl Prs {
         let decision = reviews.iter().rev().find(|(_, state)| decides(state));
         // A push does not lift a request for changes, only a later decision does,
         // whatever its commit: it stands without asking for the PR.
-        let blocks = submitted
+        let blocking = submitted
             .iter()
             .rev()
             .find(|(_, state, _)| decides(state))
-            .is_some_and(|(_, state, _)| *state == "CHANGES_REQUESTED");
+            .filter(|(_, state, _)| *state == "CHANGES_REQUESTED")
+            .map(|&(id, _, _)| id);
         if let Some(&(id, "CHANGES_REQUESTED")) = decision
-            && blocks
+            && blocking.is_some()
         {
             return Ok(posted(id, PostedVerdict::ChangesRequested));
         }
@@ -2672,6 +2673,9 @@ impl Prs {
             .await?;
         if current["headRefOid"].as_str() != Some(run.head.as_str()) {
             return Ok(None);
+        }
+        if let Some(id) = blocking {
+            return Ok(posted(id, PostedVerdict::ChangesRequested));
         }
         if let Some(&(id, "APPROVED")) = decision {
             return Ok(posted(id, PostedVerdict::Approved));
@@ -2694,9 +2698,12 @@ impl Prs {
         let latest = reviews
             .iter()
             .filter(|review| {
+                // Another commit's approval says nothing of this one, but its
+                // request for changes stands whatever the commit.
                 submitted_since(run, review)
                     && review["state"].as_str().is_some_and(decides)
                     && (run.executor == SlackReviewExecutor::Watcher
+                        || review["state"] == "CHANGES_REQUESTED"
                         || review["commit_id"].as_str() == Some(run.head.as_str()))
             })
             .max_by_key(|review| review["id"].as_i64());

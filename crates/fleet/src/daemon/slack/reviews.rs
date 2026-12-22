@@ -241,6 +241,8 @@ impl Slack {
     }
 
     async fn stage_review(&self, item: &str) -> std::result::Result<(), StorageError> {
+        // What an earlier pass prepared and could not send is read again here.
+        *self.prepared.borrow_mut() = None;
         let Some(run) = self.storage.slack_review(item)? else {
             return Ok(());
         };
@@ -283,12 +285,12 @@ impl Slack {
                 }
                 match self.posted_instead(&run, reported, stored.clone()).await {
                     Some(found) => found,
-                    None => return self.deliver_review(item).await,
+                    None => return self.withdraw_result(item).await,
                 }
             }
         };
         let Some(result) = self.verify_result(&run, result).await? else {
-            return Ok(());
+            return self.withdraw_result(item).await;
         };
         // Only a confirmed approval is stored: another review sharing the
         // message reads this result to choose its reaction.
@@ -322,6 +324,16 @@ impl Slack {
             source,
         });
         self.deliver_review(item).await
+    }
+
+    /// GitHub no longer holds the stored verdict and nothing replaces it yet: a
+    /// later outage must not bring it back. A reply Slack never confirmed is
+    /// looked for first, since it settles the review if it left.
+    async fn withdraw_result(&self, item: &str) -> std::result::Result<(), StorageError> {
+        self.storage.withdraw_unposted_slack_review_result(item)?;
+        self.deliver_review(item).await?;
+        self.storage.withdraw_unposted_slack_review_result(item)?;
+        Ok(())
     }
 
     async fn deliver_review(&self, item: &str) -> std::result::Result<(), StorageError> {

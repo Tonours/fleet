@@ -5689,12 +5689,13 @@ fn a_changed_verdict_cleans_the_attached_messages_again() {
         (3, "approved", true, false, false),
     ] {
         let id = format!("review-{number}");
+        let own = format!("1.{number}");
         storage
             .insert_slack_review(&SlackReview {
                 thread: id.clone(),
                 channel: "C1".into(),
-                root_ts: "1.0".into(),
-                request_ts: "1.0".into(),
+                root_ts: own.clone(),
+                request_ts: own.clone(),
                 repo: "o/r".into(),
                 number,
                 head: "a".repeat(40),
@@ -5731,10 +5732,26 @@ fn a_changed_verdict_cleans_the_attached_messages_again() {
         );
         let kept = storage.slack_review(&id).unwrap().unwrap().result.unwrap();
         assert_eq!(kept, if replaced { second } else { first });
+        let sources = || -> Vec<(String, String, bool)> {
+            storage
+                .slack_review_sources(&id)
+                .unwrap()
+                .into_iter()
+                .map(|source| (source.channel, source.ts, source.reset_status))
+                .collect()
+        };
+        let mut expected = vec![("C2".to_string(), format!("{number}.0"), reset)];
+        if reset {
+            expected.push(("C1".into(), own.clone(), true));
+        }
+        assert_eq!(sources(), expected, "its own message is cleaned as well");
         assert_eq!(
-            storage.slack_review_sources(&id).unwrap()[0].reset_status,
-            reset
+            storage.withdraw_unposted_slack_review_result(&id).unwrap(),
+            !sending
         );
+        let left = storage.slack_review(&id).unwrap().unwrap().result;
+        assert_eq!(left.is_none(), !sending);
+        assert_eq!(sources().iter().all(|source| source.2), !sending);
     }
 }
 

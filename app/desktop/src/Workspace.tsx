@@ -18,6 +18,7 @@ import {
   startTransition,
   useCallback,
   useContext,
+  useDeferredValue,
   useEffect,
   useEffectEvent,
   useLayoutEffect,
@@ -57,12 +58,16 @@ import { useReturn } from './Return';
 import { Reviews } from './Reviews';
 import { isRecent, Personal } from './Work';
 
-// Keep native disclosure state and scroll anchors mounted while hidden.
-// Always render both visibility transitions, including the latest callbacks.
-const Tab = memo(
-  ({ children }: { active: boolean; children: React.ReactNode; access: string }) => <>{children}</>,
-  (prev, next) => !prev.active && !next.active && prev.access === next.access,
-);
+/**
+ * Keeps native disclosure state and scroll anchors mounted while hidden. A hidden
+ * space is redrawn after the visible one when the owner moves, so that it only has
+ * to appear when it is asked for. A change of `from` is drawn at once.
+ */
+function Tab({ active, from, children }: { active: boolean; from: object; children: React.ReactNode }) {
+  const later = useDeferredValue(children);
+  const drawn = useDeferredValue(from);
+  return active || from !== drawn || !later ? children : later;
+}
 
 /** A private observation of its own, apart from the queue. */
 type Private = 'access' | 'blockages';
@@ -246,12 +251,44 @@ const spaceIcons = {
   reviews: ListChecks,
 };
 
-export function Workspace(props: Props) {
+export const Workspace = memo(function Workspace(props: Props) {
   const { board, main, retry, announce, onDraftStateChange } = props;
   const clock = useContext(PollClock);
   const d = board.desktop;
   const outbox = useChiefQueue(props);
   const [space, setSpace] = useState<Space>('chief');
+  // A space first appears as it was last drawn, then takes its new role. One that
+  // is asked for something in it, like a pull request, takes both at once.
+  const drawn = useDeferredValue(space);
+  const [direct, setDirect] = useState(true);
+  const settled = direct ? space : drawn;
+  const [moves, setMoves] = useState(0);
+  const unsettled = moves !== useDeferredValue(moves);
+  const settling = useRef(false);
+  const [finished, finish] = useState(0);
+  const from = useMemo(() => ({ props, finished }), [props, finished]);
+  const settle = useCallback(() => {
+    if (!settling.current) return;
+    flushSync(() => {
+      setDirect(true);
+      finish((n) => n + 1);
+    });
+  }, []);
+  // What the owner does applies to the space as it is now, not as it was last drawn.
+  useLayoutEffect(() => {
+    const inputs = ['keydown', 'pointerdown', 'click'];
+    const act = (event: Event) => {
+      // The browser ticks an option before its click is heard. Drawing now would
+      // untick it, and React would see no choice.
+      const ticked = event.type === 'click' && event.target instanceof HTMLInputElement
+        && (event.target.type === 'radio' || event.target.type === 'checkbox');
+      if (!ticked) settle();
+    };
+    for (const input of inputs) window.addEventListener(input, act, true);
+    return () => {
+      for (const input of inputs) window.removeEventListener(input, act, true);
+    };
+  }, [settle]);
   // The other spaces wait for the first paint of this one.
   const [complete, setComplete] = useState(false);
   useEffect(() => {
@@ -339,6 +376,9 @@ export function Workspace(props: Props) {
   const [notice, setNotice] = useState(d.feed.reset);
   const positions = useRef<Partial<Record<Space, Position>>>({});
   const move = useRef(false);
+  const landed = useRef<{ focus: Element | null; top: number }>(null);
+  // A space not redrawn yet still holds the actions of an earlier drawing.
+  const shown = useRef(space);
   const [picked, pick] = useState<QuestionEntry | undefined>(() =>
     pending ? undefined : present(board).questionEntries[0],
   );
@@ -444,24 +484,36 @@ export function Workspace(props: Props) {
   // ADR 0046: at most one filled (variant="default") CTA visible across `main`.
   const hasFilledDecisionCta = !!activeDecision && (!showingReceipt || hasAnotherActionable);
 
-  function go(to: Space, quiet = false) {
+  function go(to: Space, quiet = false, inside = true) {
     defer(quiet);
     setAbsent(undefined);
     setBlockedBySend(undefined);
-    if (to === space || !main.current) return;
+    const from = shown.current;
+    if (to === from) {
+      if (inside) setDirect(true);
+      return;
+    }
+    if (!main.current) return;
+    // Each space sees every move: one that is left and asked for again before
+    // it was redrawn would otherwise not know, and would not read its facts again.
+    settle();
     const active = dialog === 'search' ? before.current : document.activeElement;
     const focus =
       active instanceof HTMLElement && main.current.contains(active)
         ? active
-        : positions.current[space]?.focus;
-    positions.current[space] = remember(main.current, focus);
-    if (space === 'chief') {
+        : positions.current[from]?.focus;
+    positions.current[from] = remember(main.current, focus);
+    if (from === 'chief') {
       setRevealComposer(false);
       visitAlerts(0);
     }
     move.current = true;
     // A space that has been opened stays mounted: leaving it at once must not reset it.
     setComplete(true);
+    landed.current = null;
+    // The last hour goes by without redrawing the list: rows may have left it.
+    setDirect(inside || (recent && to === 'personal'));
+    setMoves((n) => n + 1);
     setSpace(to);
   }
 
@@ -719,11 +771,25 @@ export function Workspace(props: Props) {
     }
   }
 
-  useLayoutEffect(() => announce(spaces[space]), [space, announce]);
   useLayoutEffect(() => {
-    if (move.current && main.current) restore(main.current, positions.current[space]);
-    move.current = false;
-  }, [space, main]);
+    shown.current = space;
+    announce(spaces[space]);
+  }, [space, announce]);
+  useLayoutEffect(() => {
+    settling.current = unsettled;
+  }, [unsettled]);
+  useLayoutEffect(() => {
+    if (!move.current || !main.current) return;
+    // What the space draws once settled can move the reading position. It is
+    // placed again, unless the reader has moved in between.
+    const at = landed.current;
+    const focus = document.activeElement;
+    if (!at || (at.focus === focus && at.top === main.current.scrollTop)) {
+      restore(main.current, positions.current[space]);
+    }
+    landed.current = settled === space ? null : { focus: document.activeElement, top: main.current.scrollTop };
+    move.current = settled !== space;
+  }, [space, settled, main]);
 
   // A slow conversation must not reclaim focus after a new interaction.
   useLayoutEffect(() => {
@@ -798,7 +864,7 @@ export function Workspace(props: Props) {
     )) return;
     const item = e.target.closest<HTMLElement>('[data-item]');
     if (key === '?') setDialog('help');
-    else if (Object.hasOwn(shortcuts, key)) go(shortcuts[key]);
+    else if (Object.hasOwn(shortcuts, key)) flushSync(() => go(shortcuts[key], false, false));
     else if (key === 'h' && space === 'personal') setRecent(!recent);
     else if (key === 'escape') {
       const open = e.target.closest('details[open]');
@@ -815,7 +881,8 @@ export function Workspace(props: Props) {
       const next = index === -1 ? (key === 'j' ? 0 : items.length - 1) : index + (key === 'j' ? 1 : -1);
       items[next]?.focus();
     } else if (key === '/') {
-      go('chief');
+      // The message field may still be there, hidden: show it before the focus.
+      flushSync(() => go('chief'));
       const box = main.current?.querySelector<HTMLTextAreaElement>('[data-part=composer] textarea');
       if (box) box.focus();
       else if (d.dialogue) setRevealComposer(true);
@@ -876,7 +943,7 @@ export function Workspace(props: Props) {
                       onClick={(e) => {
                         if (e.detail > 0) main.current?.setAttribute('data-pointer-focus', '');
                         else main.current?.removeAttribute('data-pointer-focus');
-                        go(id);
+                        go(id, false, false);
                       }}
                     >
                       <Icon aria-hidden className="hidden size-4 stroke-[1.6] @min-[67rem]:block" />
@@ -1018,9 +1085,9 @@ export function Workspace(props: Props) {
         </p>
       )}
 
-      {space === 'chief' && (
+      {(space === 'chief' || settled === 'chief') && (
         <AgentOverview
-          hidden={!!pane}
+          hidden={!!pane || space !== 'chief'}
           roster={roster}
           onInspect={inspectAgent}
           onCheckBlockages={openBlockages}
@@ -1061,6 +1128,7 @@ export function Workspace(props: Props) {
             </button>,
             prioritySlot,
         )}
+        <Tab active={space === 'chief'} from={from}>
         <div data-anchor className="mb-2 flex min-h-11 flex-wrap items-center justify-between gap-1 short:mb-1.5 short:min-h-8">
           <div className="flex items-center gap-2 text-[0.8125rem] text-muted-foreground">
             <h1 className="m-0 text-sm font-medium tracking-tight">Fleet</h1>
@@ -1265,15 +1333,16 @@ export function Workspace(props: Props) {
             )}
           </div>
         )}
+        </Tab>
       </section>
 
       <section hidden={space !== 'personal'} aria-label="Mes PR">
-        <Tab active={space === 'personal'} access={JSON.stringify([props.disabled, d.dialogue, d.personalDetail, d.proofs, d.reviewRequest, complete])}>
+        <Tab active={space === 'personal' && (settled === 'personal' || !complete)} from={from}>
           {(complete || space === 'personal') && (
             <Personal
-              visible={space === 'personal'}
+              visible={settled === 'personal'}
               {...props}
-              active={space === 'personal' && !result}
+              active={settled === 'personal' && !result}
               recent={recent}
               setRecent={setRecent}
               resetFilter={personalReset}
@@ -1287,17 +1356,19 @@ export function Workspace(props: Props) {
       </section>
 
       <section hidden={space !== 'reviews'} aria-label="Reviews">
-        {(complete || space === 'reviews') && (
+        <Tab active={space === 'reviews' && (settled === 'reviews' || !complete)} from={from}>
+          {(complete || space === 'reviews') && (
           <Reviews
             {...props}
-            active={space === 'reviews'}
+            active={settled === 'reviews'}
             loaded={loaded}
             jump={reviewJump}
             talkAbout={discussion}
           />
-        )}
+          )}
+        </Tab>
       </section>
     </div>
     </ThreadLinks.Provider>
   );
-}
+});

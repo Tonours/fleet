@@ -65,6 +65,8 @@ async function unsettled(page: Page) {
   const rig = await open(page, later, true, true);
   seedMessages(rig.chat, 2);
   await page.keyboard.press('p');
+  // The composer saves its draft until it leaves, which would erase the one below.
+  await expect(page.locator('[data-part=composer]')).toHaveCount(0);
   const { epoch } = rig.state;
   const message = { ...pendingMessage, epoch, previous: rig.chat.turns.at(-1)!.seq };
   rig.chat.handle({ message });

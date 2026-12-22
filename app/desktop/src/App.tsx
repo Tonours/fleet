@@ -396,7 +396,7 @@ export default function App() {
         ref={feed}
         tabIndex={0}
         aria-label={board?.desktop && space ? 'Fleet · ' + space : 'Activité Fleet'}
-        className="column min-h-0 min-w-0 flex-1 [@media(min-height:30rem)]:has-[[data-sticky]:not(:focus-within)]:scroll-pb-[calc(var(--composer,10.75rem)+0.25rem)] has-[[data-part=composer]]:pb-0 overflow-y-auto pt-2.5 pb-11 wrap-anywhere focus-visible:outline-1 focus-visible:-outline-offset-1 [overflow-anchor:none] [scrollbar-gutter:stable] [scrollbar-width:thin]"
+        className="column min-h-0 min-w-0 flex-1 [@media(min-height:30rem)]:has-[section:not([hidden])_[data-sticky]:not(:focus-within)]:scroll-pb-[calc(var(--composer,10.75rem)+0.25rem)] has-[section:not([hidden])_[data-part=composer]]:pb-0 overflow-y-auto pt-2.5 pb-11 wrap-anywhere focus-visible:outline-1 focus-visible:-outline-offset-1 [overflow-anchor:none] [scrollbar-gutter:stable] [scrollbar-width:thin]"
       >
         {board?.desktop ? (
           <ReferenceScope board={board as Reading}>

@@ -906,7 +906,9 @@ export function Conversation({
     el.style.height = 'auto';
     el.style.height = `${Math.min(el.scrollHeight, 220)}px`;
   }, [draft]);
-  const scroller = () => transcript.current?.closest('main') ?? undefined;
+  // Behind another space, `main` shows and scrolls that one.
+  const hidden = () => !!transcript.current && !transcript.current.getClientRects().length;
+  const scroller = () => (hidden() ? undefined : transcript.current?.closest('main') ?? undefined);
   useLayoutEffect(() => {
     const list = transcript.current;
     const main = list?.closest('main');
@@ -985,6 +987,7 @@ export function Conversation({
     let pinned = distance() < 48;
     const composer = main.querySelector<HTMLElement>('[data-part=composer]');
     const onScroll = () => {
+      if (hidden()) return;
       pinned = distance() < 48;
       const visibleBottom =
         composer && getComputedStyle(composer).position === 'sticky'
@@ -996,8 +999,8 @@ export function Conversation({
     const observer = new ResizeObserver(() => {
       // The scroll padding of main must stop below the button that hangs from the composer:
       // revealing a button inside it would scroll to the end and remove the button.
-      if (composer) main.style.setProperty('--composer', `${composer.offsetHeight}px`);
-      if (pinned && !main.querySelector('details[open]:focus-within') && distance() > 0)
+      if (composer && !hidden()) main.style.setProperty('--composer', `${composer.offsetHeight}px`);
+      if (pinned && !hidden() && !main.querySelector('details[open]:focus-within') && distance() > 0)
         main.scrollTop = main.scrollHeight;
       onScroll();
     });

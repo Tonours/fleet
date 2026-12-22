@@ -1083,6 +1083,8 @@ pub struct SlackReviewSource {
 pub enum SlackStart {
     /// A Slack review run bound to its discussion.
     Review(Box<SlackReview>),
+    /// The same, for a message whose earlier review of the PR it replaces.
+    ReviewAgain(Box<SlackReview>),
     /// A discussion started by a Slack command: its questions stay in the owner's DM.
     Origin,
     /// A ticket discussion started by a Slack command, as `Origin`, that owes its Slack
@@ -2194,7 +2196,15 @@ fn slack_inbox_row(row: &Row<'_>) -> rusqlite::Result<SlackInboxRow> {
     })
 }
 
-fn insert_slack_review_on(conn: &Connection, row: &SlackReview) -> Res<()> {
+/// `again`: the message asks for this PR anew, so its earlier review gives up its key and keeps
+/// its thread and its result. Without it a second row for the same request is refused.
+fn insert_slack_review_on(conn: &Connection, row: &SlackReview, again: bool) -> Res<()> {
+    let asked_again = again
+        && execute(
+            conn,
+            "UPDATE slack_reviews SET request_ts = 'replaced-' || thread WHERE channel = ? AND request_ts = ? AND repo = ? AND number = ?",
+            params![row.channel, row.request_ts, row.repo, row.number],
+        )? == 1;
     execute(
         conn,
         "INSERT INTO slack_reviews (thread,channel,root_ts,request_ts,repo,number,head,reviewer,own,baseline_review,created_at,executor,receipt) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
@@ -2226,8 +2236,10 @@ fn insert_slack_review_on(conn: &Connection, row: &SlackReview) -> Res<()> {
                  SELECT channel, root_ts AS ts FROM slack_reviews WHERE thread <> ?1 AND channel = ?2 AND root_ts IN (?3, ?4)
                  UNION
                  SELECT channel, request_ts AS ts FROM slack_reviews WHERE thread <> ?1 AND channel = ?2 AND request_ts IN (?3, ?4)
+                 UNION
+                 SELECT ?2, ?3 WHERE ?5
              )",
-            params![row.thread, row.channel, row.request_ts, row.root_ts],
+            params![row.thread, row.channel, row.request_ts, row.root_ts, asked_again],
         )?;
         execute(
             conn,

@@ -2792,6 +2792,11 @@ pub async fn start_daemon(options: DaemonOptions) -> Result<Daemon, StartupError
                         reaction: "pending".into(),
                         reacted_at: None,
                     };
+                    let review = if origin.again {
+                        crate::storage::db::SlackStart::ReviewAgain(Box::new(row))
+                    } else {
+                        crate::storage::db::SlackStart::Review(Box::new(row))
+                    };
                     let mut params = prs
                         .council_params_with(&target, fallback.as_deref(), watcher_dir.as_deref())
                         .await?;
@@ -2806,11 +2811,7 @@ pub async fn start_daemon(options: DaemonOptions) -> Result<Daemon, StartupError
                         .await
                         .map_err(|e| e.message().to_string())?;
                     let started = threads
-                        .start_with_slack(
-                            &Caller::Owner,
-                            Some(&params),
-                            Some(crate::storage::db::SlackStart::Review(Box::new(row))),
-                        )
+                        .start_with_slack(&Caller::Owner, Some(&params), Some(review))
                         .await
                         .map_err(|e| e.message().to_string())?;
                     Ok(super::slack::ReviewStarted {

@@ -19,6 +19,12 @@ pub(super) fn is_run(request_ts: &str) -> bool {
     request_ts.starts_with(RUN_PREFIX)
 }
 
+/// Whether a `request_ts` is a Slack message: a follow-up run has none, and a review whose
+/// message asked again gave it up.
+pub(super) fn is_message(request_ts: &str) -> bool {
+    request_ts.starts_with(|first: char| first.is_ascii_digit())
+}
+
 impl Slack {
     pub(super) async fn follow_reviews(&self) -> Result<(), StorageError> {
         let followups = self.storage.open_review_followups()?;
@@ -115,6 +121,7 @@ impl Slack {
             root_ts: followup.root_ts.clone(),
             request_ts: format!("{RUN_PREFIX}{}", crate::ids::uuid_v4()),
             created_at: iso_string(now),
+            again: false,
         };
         let params = json!({"repo": followup.repo, "number": followup.number});
         let started = match (self.actions.review)(params, origin).await {

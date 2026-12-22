@@ -5256,7 +5256,11 @@ fn review_activity_reads_the_head_and_the_latest_reply_of_the_pr_author_only() {
                 review("stale", "APPROVED", &old, 3),
                 review("changed", "APPROVED", HEAD, 4),
                 review("changed", "CHANGES_REQUESTED", HEAD, 5),
-                review("dismissed", "DISMISSED", HEAD, 6)
+                review("dismissed", "DISMISSED", HEAD, 6),
+                review("reversed", "CHANGES_REQUESTED", HEAD, 8),
+                review("reversed", "APPROVED", HEAD, 7),
+                review("revoked", "APPROVED", HEAD, 9),
+                review("revoked", "DISMISSED", HEAD, 10)
             ]
         }));
         assert_eq!(

@@ -143,6 +143,7 @@ impl Slack {
                 root_ts: anchor.into(),
                 request_ts: anchor.into(),
                 created_at: iso_string((self.now)()),
+                again: false,
             },
         )
         .await;

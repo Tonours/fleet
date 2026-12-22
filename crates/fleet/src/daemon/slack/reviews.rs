@@ -28,6 +28,8 @@ pub struct ReviewOrigin {
     pub root_ts: String,
     pub request_ts: String,
     pub created_at: String,
+    /// The message may already have a review of this PR, which this one replaces.
+    pub again: bool,
 }
 
 impl ReviewOrigin {
@@ -40,6 +42,7 @@ impl ReviewOrigin {
             root_ts: request_ts.clone(),
             request_ts,
             created_at,
+            again: false,
         }
     }
 }
@@ -596,10 +599,10 @@ impl Slack {
         run: &SlackReview,
         phrase: &str,
     ) -> std::result::Result<Option<(String, String)>, StorageError> {
-        let request = if followup::is_run(&run.request_ts) {
-            &run.root_ts
-        } else {
+        let request = if followup::is_message(&run.request_ts) {
             &run.request_ts
+        } else {
+            &run.root_ts
         };
         if self
             .storage
@@ -771,7 +774,7 @@ impl Slack {
         }
         let mut targets = Vec::new();
         if !local {
-            if !followup::is_run(&run.request_ts) {
+            if followup::is_message(&run.request_ts) {
                 targets.push((run.channel.as_str(), run.request_ts.as_str()));
             }
             if run.root_ts != run.request_ts {

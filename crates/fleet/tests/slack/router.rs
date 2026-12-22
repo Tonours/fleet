@@ -309,8 +309,33 @@ fn acting(
             } else {
                 format!("th-2-{n}")
             };
+            let again = origin.again;
+            let review = fleet::storage::db::SlackReview {
+                thread: id.clone(),
+                channel: origin.channel,
+                root_ts: origin.root_ts,
+                request_ts: origin.request_ts,
+                repo,
+                number,
+                head,
+                reviewer: "me".into(),
+                own: REVIEW_OWN.with(Cell::get),
+                baseline_review: 5,
+                executor: fleet::storage::db::SlackReviewExecutor::Thread,
+                receipt: None,
+                created_at: origin.created_at,
+                verify_started_at: None,
+                result: None,
+                reaction: "pending".into(),
+                reacted_at: None,
+            };
+            let review = if again {
+                fleet::storage::db::SlackStart::ReviewAgain(Box::new(review))
+            } else {
+                fleet::storage::db::SlackStart::Review(Box::new(review))
+            };
             storage
-                .record_thread_with_slack_review(
+                .record_thread_with_slack(
                     &fleet::storage::db::NewThread {
                         id: id.clone(),
                         project: "p1".into(),
@@ -331,25 +356,7 @@ fn acting(
                         profile: None,
                         done_when: None,
                     },
-                    Some(&fleet::storage::db::SlackReview {
-                        thread: id.clone(),
-                        channel: origin.channel,
-                        root_ts: origin.root_ts,
-                        request_ts: origin.request_ts,
-                        repo,
-                        number,
-                        head,
-                        reviewer: "me".into(),
-                        own: REVIEW_OWN.with(Cell::get),
-                        baseline_review: 5,
-                        executor: fleet::storage::db::SlackReviewExecutor::Thread,
-                        receipt: None,
-                        created_at: origin.created_at,
-                        verify_started_at: None,
-                        result: None,
-                        reaction: "pending".into(),
-                        reacted_at: None,
-                    }),
+                    Some(&review),
                 )
                 .unwrap();
             Box::pin(async move {
@@ -6569,6 +6576,85 @@ fn a_redelivered_event_triggers_once() {
         assert_eq!(owner_removals(&rig).len(), 1);
         rig.slack.stop().await;
     });
+}
+
+// it: a second :eyes: on a message starts a new review, whether the first one ended or still runs
+#[test]
+fn eyes_put_again_on_a_reviewed_message_start_a_new_review() {
+    const CLEAN: &str =
+        r#"fleet-review-result: {"verdict":"clean","summary":"rien","review_url":null}"#;
+    for (ended, thread) in [(true, None), (false, None), (true, Some("4.0"))] {
+        run(async move {
+            let rig = eyes_rig(true);
+            let asked = || {
+                let mut message = json!({"user": "U0A", "ts": "5.0", "text": LINK});
+                if let Some(root) = thread {
+                    message["thread_ts"] = json!(root);
+                }
+                rig.queue(
+                    "conversations.replies",
+                    &json!({"ok": true, "messages": [message]}).to_string(),
+                    "200 ",
+                );
+            };
+            asked();
+            rig.send(reaction("U0OWNER", "eyes", "C9", "5.0", FRESH))
+                .await;
+            if ended {
+                finish_review_report(&rig, CLEAN, true);
+                sweep_review(&rig).await;
+                sweep_review(&rig).await;
+                let first = rig.storage.slack_review("th-2").unwrap().unwrap();
+                assert_eq!(first.reaction, "done");
+            }
+            asked();
+            rig.send(reaction(
+                "U0OWNER",
+                "eyes",
+                "C9",
+                "5.0",
+                "1792000002.000100",
+            ))
+            .await;
+            assert_eq!(starts().len(), 2);
+            let from = rig.sent("reactions.remove").len();
+            sweep_review(&rig).await;
+            let again = rig.storage.slack_review("th-2-2").unwrap().unwrap();
+            assert_eq!(
+                (again.request_ts.as_str(), again.channel.as_str()),
+                ("5.0", "C9")
+            );
+            assert_eq!(
+                rig.storage.slack_message_reviews("C9", "5.0").unwrap()[0].thread,
+                "th-2-2"
+            );
+            if ended {
+                assert!(
+                    rig.sent("reactions.remove")[from..]
+                        .iter()
+                        .any(|body| { body["timestamp"] == "5.0" && body["name"] == "ok_hand" })
+                );
+            } else {
+                finish_review_report(&rig, CLEAN, true);
+            }
+            finish_thread_report(&rig, "th-2-2", CLEAN, true);
+            for _ in 0..3 {
+                sweep_review(&rig).await;
+            }
+            for id in ["th-2", "th-2-2"] {
+                let review = rig.storage.slack_review(id).unwrap().unwrap();
+                assert_eq!(review.reaction, "done", "{id} {ended} {thread:?}");
+                assert!(review.result.unwrap().contains("clean"));
+            }
+            assert!(
+                rig.sent("reactions.add")
+                    .iter()
+                    .all(|body| body["timestamp"] == "5.0" || body["timestamp"] == "4.0")
+            );
+            assert_eq!(rig.sent("reactions.add").last().unwrap()["name"], "ok_hand");
+            rig.slack.stop().await;
+        });
+    }
 }
 
 #[test]

@@ -101,8 +101,8 @@ On messages the bot can access, Fleet adds 👀 while the review is pending, the
 
 One route serves every entry: this shortcut, the text command and mention, and
 `fleet review <pr-url>` ([CLI](cli.md#fleet-review-pr-url)), which the chief also
-runs. A PR already followed at the same commit is linked, never reviewed twice,
-whichever entry asked first. A request made with `fleet review` has no Slack channel: Fleet posts nothing for it, but a Slack message that joins it gets the status reactions and a shortcut return.
+runs. A PR with a review still running at the same commit is linked, whichever entry
+asked first; once it ended, asking again starts a new review of the same commit. A request made with `fleet review` has no Slack channel: Fleet posts nothing for it, but a Slack message that joins it gets the status reactions and a shortcut return.
 
 Slack's [shortcut guide](https://docs.slack.dev/interactivity/implementing-shortcuts/) and [interaction responses](https://docs.slack.dev/interactivity/handling-user-interaction/) describe the mechanism.
 

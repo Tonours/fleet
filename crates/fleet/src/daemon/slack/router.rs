@@ -768,7 +768,7 @@ impl Slack {
     async fn command(&self, row: &SlackInboxRow, thread: &str) {
         let (reply, ok) = match row.target.as_deref() {
             Some(name @ ("start" | "review" | "investigate" | "ticket")) => {
-                match self.start_from(name, row, thread).await {
+                match self.start_from(name, row, thread, false).await {
                     Ok(started) => (format!("Started {started}"), true),
                     Err(error) => (format!("Not started: {error}"), false),
                 }
@@ -851,7 +851,7 @@ impl Slack {
             ts: row.ts.clone(),
             name: "white_check_mark",
         });
-        match self.start_from("review", &row, ts).await {
+        match self.start_from("review", &row, ts, false).await {
             Ok(label) => self.reply_plain(channel, ts, &format!("Started {label}"), None),
             Err(error) => self.reply_plain(
                 channel,
@@ -884,6 +884,7 @@ impl Slack {
         root: &str,
         repo: String,
         number: i64,
+        again: bool,
     ) -> Result<String, String> {
         let started = (self.actions.review)(
             json!({ "repo": repo, "number": number }),
@@ -892,6 +893,7 @@ impl Slack {
                 root_ts: root.to_string(),
                 request_ts: row.ts.clone(),
                 created_at: iso_string((self.now)()),
+                again,
             },
         )
         .await?;
@@ -1037,6 +1039,7 @@ impl Slack {
         name: &str,
         row: &SlackInboxRow,
         root: &str,
+        again: bool,
     ) -> Result<String, String> {
         let in_thread = row.thread_ts.is_some();
         match name {
@@ -1072,12 +1075,12 @@ impl Slack {
                 }
                 if prs.len() < 2 {
                     let (repo, number) = prs.pop().ok_or(NO_PR)?;
-                    return self.review_pr(row, root, repo, number).await;
+                    return self.review_pr(row, root, repo, number, again).await;
                 }
                 let mut started = Vec::new();
                 let mut refused = Vec::new();
                 for (repo, number) in prs {
-                    match self.review_pr(row, root, repo.clone(), number).await {
+                    match self.review_pr(row, root, repo.clone(), number, again).await {
                         Ok(label) => started.push(label),
                         Err(error) => {
                             refused.push(format!("Pas lancée : {repo}#{number} ({error})"))

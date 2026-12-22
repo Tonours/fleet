@@ -36,7 +36,7 @@ impl Storage {
 
     pub fn insert_slack_review(&self, row: &SlackReview) -> Result<(), StorageError> {
         self.with("insert slack review", |conn| {
-            transaction(conn, false, || insert_slack_review_on(conn, row))
+            transaction(conn, false, || insert_slack_review_on(conn, row, false))
         })
     }
 

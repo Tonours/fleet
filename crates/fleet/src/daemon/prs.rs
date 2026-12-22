@@ -196,6 +196,9 @@ pub struct ReviewTarget {
     pub baseline_review: i64,
     /// The reviewer already submitted a review at this head.
     pub reviewed_at_head: bool,
+    /// The reviewer's effective review on this head is an approval: the latest of its
+    /// approvals, change requests and dismissals there. A comment review does not change it.
+    pub approved_at_head: bool,
 }
 
 /// What a Slack review follow-up watches on a PR.
@@ -206,8 +209,8 @@ pub struct ReviewActivity {
     pub head: String,
     /// The latest comment or review by the PR author, in milliseconds.
     pub replied_at: Option<i64>,
-    /// The logins whose effective review on this head is an approval: the latest of their
-    /// approvals, change requests and dismissals there. A comment review does not change it.
+    /// The logins whose effective review on this head is an approval, as in
+    /// [`ReviewTarget::approved_at_head`].
     pub approved_by: Vec<String>,
 }
 
@@ -2345,6 +2348,20 @@ impl Prs {
                     .as_str()
                     .is_some_and(|who| who.eq_ignore_ascii_case(reviewer))
         });
+        let approved_at_head = reviews
+            .iter()
+            .filter(|review| {
+                review["commit_id"].as_str() == Some(head)
+                    && matches!(
+                        review["state"].as_str(),
+                        Some("APPROVED" | "CHANGES_REQUESTED" | "DISMISSED")
+                    )
+                    && review["user"]["login"]
+                        .as_str()
+                        .is_some_and(|who| who.eq_ignore_ascii_case(reviewer))
+            })
+            .max_by_key(|review| review["id"].as_i64().unwrap_or(0))
+            .is_some_and(|review| review["state"].as_str() == Some("APPROVED"));
         Ok(ReviewTarget {
             repo: repo.to_string(),
             number,
@@ -2356,6 +2373,7 @@ impl Prs {
             own,
             baseline_review,
             reviewed_at_head,
+            approved_at_head,
         })
     }
 
@@ -2503,16 +2521,21 @@ impl Prs {
         target: &ReviewTarget,
         fallback: Option<&str>,
     ) -> Result<Value, String> {
-        self.council_params_with(target, fallback, None).await
+        self.council_params_with(target, fallback, None, true).await
     }
 
-    /// [`Self::council_params`], also refusing a PR the review watcher lists.
+    /// [`Self::council_params`], also refusing a PR the review watcher lists and, for a run
+    /// nobody `asked` for, a head the reviewer approved.
     pub async fn council_params_with(
         &self,
         target: &ReviewTarget,
         fallback: Option<&str>,
         watcher_dir: Option<&str>,
+        asked: bool,
     ) -> Result<Value, String> {
+        if !asked && target.approved_at_head {
+            return Err("You already approved this PR at this head".into());
+        }
         if !target.own
             && let Some(dir) = watcher_dir
         {

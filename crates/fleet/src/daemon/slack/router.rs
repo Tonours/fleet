@@ -612,7 +612,7 @@ impl Slack {
                 trigger_id,
             } => {
                 if let Some(ts) = value.strip_prefix(&format!("{REVIEW_ACTION}:")) {
-                    self.click_review(&channel, ts).await
+                    self.click_review(&channel, ts, &trigger_id).await
                 } else if value.starts_with("words:") {
                     self.open_modal(&channel, &message_ts, &value, &trigger_id)
                         .await
@@ -823,31 +823,28 @@ impl Slack {
 
     /// The `Review` button: the same admission route as the text command, for
     /// the owner's DM message the button was offered under.
-    async fn click_review(&self, channel: &str, ts: &str) -> Result<(), StorageError> {
+    async fn click_review(
+        &self,
+        channel: &str,
+        ts: &str,
+        trigger_id: &str,
+    ) -> Result<(), StorageError> {
         let offered = self
             .storage
             .slack_inbox(channel, ts)?
-            .and_then(|row| Some((offerable(&row)?, row)));
-        let Some(((repo, number), row)) = offered else {
+            .filter(|row| offerable(row).is_some());
+        let Some(row) = offered else {
             self.say(channel, ts, NOT_TRACKED);
             return Ok(());
         };
-        // A message carries one review of its PR, started or joined: a later click leaves its
-        // verdict alone.
-        if let Some(run) = self
-            .storage
-            .slack_message_reviews(&row.channel, &row.ts)?
-            .into_iter()
-            .find(|run| run.number == number && run.repo.eq_ignore_ascii_case(&repo))
+        // Slack may deliver one click twice, and each delivery would start a review.
+        if trigger_id.is_empty()
+            || !self.storage.claim_reaction_trigger(
+                &row.channel,
+                &row.ts,
+                &format!("click-{trigger_id}"),
+            )?
         {
-            self.say(
-                channel,
-                ts,
-                &format!(
-                    "This message already asked for a review ({}). Send the link again or run `fleet review` for a new one.",
-                    run.thread
-                ),
-            );
             return Ok(());
         }
         // The chief's ✅ on this message would read as an approval once it
@@ -857,7 +854,7 @@ impl Slack {
             ts: row.ts.clone(),
             name: "white_check_mark",
         });
-        match self.start_from("review", &row, ts, false).await {
+        match self.start_from("review", &row, ts, true).await {
             Ok(label) => self.reply_plain(channel, ts, &format!("Started {label}"), None),
             Err(error) => self.reply_plain(
                 channel,

@@ -45,6 +45,11 @@ impl ReviewOrigin {
             again: false,
         }
     }
+
+    /// Whether the owner asked for this review, rather than a follow-up starting it by itself.
+    pub fn asked(&self) -> bool {
+        !followup::is_run(&self.request_ts)
+    }
 }
 
 pub struct ReviewStarted {
@@ -840,7 +845,10 @@ impl Slack {
         {
             return Ok(());
         }
-        self.settle_followup(&run, &result)?;
+        // Its message may have asked again while the verdict was being delivered.
+        if let Some(run) = self.storage.slack_review(item)? {
+            self.settle_followup(&run, &result)?;
+        }
         self.storage.finish_slack_review_reaction(
             item,
             unavailable,

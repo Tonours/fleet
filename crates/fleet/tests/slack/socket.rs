@@ -757,7 +757,7 @@ fn assert_watcher_route(entry: &str) {
                 let envelope = json!({"type":"interactive","envelope_id":"FIRST","payload":{
                     "type":"message_action","callback_id":"fleet_review","user":{"id":"U0OWNER"},
                     "team":{"id":"T123","domain":"team"},"channel":{"id":"C123ACCESS"},
-                    "message_ts":"1794245000.000001","message":{"text":"https://github.com/o/r/pull/7"},
+                    "message_ts":"1794245000.000001","action_ts":"1794245100.000100","trigger_id":"1.2.shortcut","message":{"text":"https://github.com/o/r/pull/7"},
                     "response_url":"https://hooks.slack.com/app-actions/T123/123/PrivateReturn123"
                 }});
                 send(ws, envelope).await;

@@ -1894,6 +1894,114 @@ fn a_council_refuses_admission_without_its_review_snapshot() {
 }
 
 #[test]
+fn an_automatic_council_refuses_a_head_only_while_the_accounts_latest_review_there_is_an_approval()
+{
+    const OTHER_HEAD: &str = "0000000000000000000000000000000000000000";
+    run(async {
+        let rig = rig(&["o/r"]);
+        type Review = (i64, &'static str, &'static str, &'static str);
+        let cases: [(&str, Vec<Review>, bool); 12] = [
+            ("approved", vec![(9, "Me", HEAD, "APPROVED")], true),
+            ("comment only", vec![(9, "me", HEAD, "COMMENTED")], false),
+            ("other account", vec![(9, "other", HEAD, "APPROVED")], false),
+            ("other head", vec![(9, "me", OTHER_HEAD, "APPROVED")], false),
+            (
+                "approved then changes requested",
+                vec![
+                    (9, "me", HEAD, "APPROVED"),
+                    (10, "me", HEAD, "CHANGES_REQUESTED"),
+                ],
+                false,
+            ),
+            (
+                "approved then dismissed",
+                vec![(9, "me", HEAD, "APPROVED"), (10, "me", HEAD, "DISMISSED")],
+                false,
+            ),
+            (
+                "approval dismissed",
+                vec![(9, "me", HEAD, "DISMISSED")],
+                false,
+            ),
+            (
+                "approved here, newer change request on another head",
+                vec![
+                    (9, "me", HEAD, "APPROVED"),
+                    (10, "me", OTHER_HEAD, "CHANGES_REQUESTED"),
+                ],
+                true,
+            ),
+            (
+                "changes requested then approved",
+                vec![
+                    (9, "me", HEAD, "CHANGES_REQUESTED"),
+                    (10, "me", HEAD, "APPROVED"),
+                ],
+                true,
+            ),
+            (
+                "approved then commented",
+                vec![(9, "me", HEAD, "APPROVED"), (10, "me", HEAD, "COMMENTED")],
+                true,
+            ),
+            (
+                "latest listed first",
+                vec![
+                    (10, "me", HEAD, "CHANGES_REQUESTED"),
+                    (9, "me", HEAD, "APPROVED"),
+                ],
+                false,
+            ),
+            (
+                "another account's later change request",
+                vec![
+                    (9, "me", HEAD, "APPROVED"),
+                    (10, "other", HEAD, "CHANGES_REQUESTED"),
+                ],
+                true,
+            ),
+        ];
+        for (name, history, refused) in cases {
+            let reviews = json!([history
+                .iter()
+                .map(|(id, who, commit, state)| json!({
+                    "id": id, "state": state, "commit_id": commit, "user": {"login": who},
+                }))
+                .collect::<Vec<_>>()]);
+            rig.gh.set(&json!({ "routes": [
+                {
+                    "argv": ["pr", "view", "7", "--repo", "o/r", "--json", COUNCIL],
+                    "stdout": json!({
+                        "state": "OPEN", "author": {"login": "someone"}, "headRefName": "fix-7",
+                        "headRefOid": HEAD, "url": "https://github.com/o/r/pull/7",
+                    }).to_string(),
+                },
+                { "argv": ["api", "user", "--jq", ".login"], "stdout": "me\n" },
+                {
+                    "argv": ["api", "repos/o/r/pulls/7/reviews?per_page=100", "--paginate", "--slurp"],
+                    "stdout": reviews.to_string(),
+                },
+            ]}));
+            let target = rig.prs.review_target("o/r", 7).await.expect(name);
+            let start = |asked| {
+                rig.prs
+                    .council_params_with(&target, Some("ops"), None, asked)
+            };
+            assert!(start(true).await.is_ok(), "{name}");
+            let result = start(false).await;
+            if refused {
+                assert_eq!(
+                    result.err(),
+                    Some("You already approved this PR at this head".to_string())
+                );
+            } else {
+                assert!(result.is_ok(), "{name}");
+            }
+        }
+    });
+}
+
+#[test]
 fn starts_a_council_review_on_a_head_the_account_already_reviewed() {
     run(async {
         let rig = rig(&["o/r"]);
@@ -3391,7 +3499,7 @@ fn the_worker_fallback_refuses_a_pr_the_review_watcher_lists() {
         let params = |source: Option<&'static str>| {
             let prs = Rc::clone(&rig.prs);
             let target = target.clone();
-            async move { prs.council_params_with(&target, None, source).await }
+            async move { prs.council_params_with(&target, None, source, true).await }
         };
         let source: &'static str = Box::leak(source.to_string().into_boxed_str());
         assert_eq!(params(Some(source)).await.unwrap()["project"], "p1");

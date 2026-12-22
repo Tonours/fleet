@@ -2773,6 +2773,7 @@ pub async fn start_daemon(options: DaemonOptions) -> Result<Daemon, StartupError
                             thread: run.thread,
                         });
                     }
+                    let asked = origin.asked();
                     let row = SlackReview {
                         thread: String::new(),
                         channel: origin.channel,
@@ -2798,7 +2799,12 @@ pub async fn start_daemon(options: DaemonOptions) -> Result<Daemon, StartupError
                         crate::storage::db::SlackStart::Review(Box::new(row))
                     };
                     let mut params = prs
-                        .council_params_with(&target, fallback.as_deref(), watcher_dir.as_deref())
+                        .council_params_with(
+                            &target,
+                            fallback.as_deref(),
+                            watcher_dir.as_deref(),
+                            asked,
+                        )
                         .await?;
                     on_claude(&mut params);
                     threads

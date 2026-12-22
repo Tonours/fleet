@@ -18,6 +18,7 @@ use super::panes::{
 use super::socket::{CallError, CallResult, LocalFuture};
 use super::tasks::{Done, spawn_eager};
 use crate::config::schema::{AgentSpec, HarnessProfile, harness_value};
+use crate::harness::allow::allowed;
 use crate::harness::kinds::{
     can_prepare_rotation_at, effective_context_limit, format_token_limit_exceeded,
 };
@@ -73,7 +74,7 @@ pub fn owner_or_exchange(
                     Ok(session_id.clone())
                 }
                 _ => Err(CallError::refused(format!(
-                    "{action} refused: only the owner or {INTERLOCUTOR} {does}{ASK_FOR_IT}"
+                    "{action} refused: only the owner or {INTERLOCUTOR} {does}"
                 ))),
             }
         }
@@ -164,6 +165,26 @@ pub fn is_desktop_chief(storage: &Storage, caller: &Caller) -> Result<bool, Stor
             .as_deref()
             .is_some_and(|chain| chain.starts_with(DESKTOP_CHAIN))
     }))
+}
+
+/// Whether the `allow` list of `session_id`'s agent admits `command`; a session
+/// of no agent has no list.
+pub fn may_run(
+    storage: &Storage,
+    agents: &[AgentSpec],
+    session_id: &str,
+    command: &str,
+) -> Result<bool, StorageError> {
+    let Some(session) = storage.session(session_id)? else {
+        return Ok(false);
+    };
+    let Some(name) = session.agent else {
+        return Ok(true);
+    };
+    Ok(agents
+        .iter()
+        .find(|agent| agent.name == name)
+        .is_some_and(|agent| agent.allow.is_empty() || allowed(&agent.allow, "Bash", command, &[])))
 }
 
 /// Session gate for Desktop Chief, Advice and Proposal chains. Public hello
@@ -286,9 +307,6 @@ pub fn owner_or_session(storage: &Storage, caller: &Caller, action: &str) -> Cal
         },
     }
 }
-
-/// Ends a refusal of what a session may not do itself but may ask for.
-pub const ASK_FOR_IT: &str = "; ask with `fleet question`";
 
 pub const INTERLOCUTOR_LABEL: &str = "interlocutor";
 

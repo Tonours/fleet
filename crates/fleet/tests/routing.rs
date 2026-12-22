@@ -883,20 +883,7 @@ fn source_recall_and_ask_reads_are_private_to_recipients_and_controllers() {
         )
         .expect_err("a chief one-shot reads colleagues' text")
         .message()
-        .contains("steers it; ask with `fleet question`")
-    );
-    assert!(
-        steer(
-            &db,
-            &Caller::Unknown {
-                reason: "test".into()
-            },
-            Some(&json!({"id":"t1","request":"x"})),
-        )
-        .expect_err("an unverified caller steers nothing")
-        .message()
-        .ends_with("steers it"),
-        "an unverified caller may not run `fleet question`"
+        .ends_with("or its coordinator steers it")
     );
     steer(
         &db,

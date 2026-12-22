@@ -1560,7 +1560,7 @@ fn refuses_a_thread_answering_its_own_question_and_lets_another_coordinator_answ
         assert_eq!(
             by("s1").expect_err("own"),
             format!(
-                "answer-question refused: question {own} is thread t1's own; the owner or the interlocutor answers it: wait, or drop it with `fleet withdraw-question {own}`"
+                "answer-question refused: question {own} is thread t1's own; the owner or the interlocutor answers it"
             )
         );
         assert_eq!(
@@ -2514,5 +2514,40 @@ fn option_renders_belong_to_one_version_and_never_appear_in_the_index() {
         assert_eq!(conflict["state"], "conflict");
         assert!(!conflict.to_string().contains(&a));
         assert_ne!(conflict["revision"], current["revision"]);
+    });
+}
+
+// it: refuses a self-answer with who answers it, never with a withdrawal the daemon may refuse
+#[test]
+fn a_refused_self_answer_never_advises_a_withdrawal() {
+    run(async {
+        let t = rig();
+        thread(&t, "t1", Some("s1"));
+        let from = || QuestionFrom::Thread("t1".into());
+        record_other(&t, "qb", from(), "breaker:rotated");
+        record_other(&t, "qr", from(), "relay:go:abc");
+        let settled = id_of(&asked(&t, "s1", "Settled?"));
+        answer(&t, json!({ "id": settled, "key": "a" }));
+        for id in ["qb", "qr", settled.as_str()] {
+            let refused = t
+                .asks
+                .answer_by(
+                    &support::as_session("s1"),
+                    Some(&json!({ "id": id, "text": "yes" })),
+                )
+                .expect_err("own");
+            assert_eq!(
+                refused.message(),
+                format!(
+                    "answer-question refused: question {id} is thread t1's own; the owner or the interlocutor answers it"
+                )
+            );
+            withdraw(&t, "s1", id).expect_err("no withdrawal either");
+        }
+        // The one the message names still answers.
+        assert_eq!(
+            answer(&t, json!({ "id": "qr", "text": "go" })).status,
+            QuestionStatus::Answered
+        );
     });
 }

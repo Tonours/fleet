@@ -15,7 +15,7 @@ The socket is `FLEET_SOCKET`, else `$FLEET_DATA_DIR/fleet.sock`, else `~/Library
 | 1 | The daemon refused, cannot be reached, or an input file cannot be read, is not JSON (`propose`) or is out of bounds. The reason is on stderr. |
 | 2 | Usage error. The usage of that command follows, or the whole list when no command is given. |
 
-An error says the cause first, then the next command or action when there is one: ``fleet: unknown thread t9; `fleet context` lists the live threads``. These pages quote only the cause.
+An error says the cause first, then the next step when one holds for the caller: ``fleet: unknown thread t9; `fleet context` lists the live threads``. An agent whose `allow` list leaves that command out gets the cause alone. These pages quote only the cause.
 
 `fleet --help`, `fleet help` and `fleet <command> --help` print the usage on stdout and exit 0.
 
@@ -206,12 +206,12 @@ The daemon journal as lines, `HH:MM:SS kind name text` in local time, oldest fir
 
 - `--thread <id>` keeps one thread's events, `--project <slug>` the events of that project's threads, `--since <window>` (a positive integer of `s`, `m`, `h` or `d`, at most `36500d`) the events of that recent window. They combine; an empty or invalid value is a usage error before any connection.
 - More than 500 events between two reads print as the newest 500 after one line `... N earlier events not shown` (they stay in the journal). A journal reset or a restarted daemon with a new journal prints `--- journal reset ---`, then the newest page.
-- An unreachable daemon prints `fleet: daemon unreachable: <reason>, retrying` once and keeps asking; with `--no-follow` it prints the reason, sends you to `fleet logs daemon --no-follow` and exits 1. A refusal from the daemon prints `fleet: <error>` and exits 1, except `unavailable` (the daemon could not identify the caller yet): following prints `fleet: <error>, retrying` once and keeps asking; with `--no-follow` it asks once more after one second before it prints the refusal and exits 1.
+- An unreachable daemon prints `fleet: daemon unreachable: <reason>, retrying` once and keeps asking; with `--no-follow` it prints the reason, says the owner can check `fleet logs daemon --no-follow` and exits 1. A refusal from the daemon prints `fleet: <error>` and exits 1, except `unavailable` (the daemon could not identify the caller yet): following prints `fleet: <error>, retrying` once and keeps asking; with `--no-follow` it asks once more after one second before it prints the refusal and exits 1.
 - The time is dimmed on a terminal, unless `NO_COLOR` is set or `TERM=dumb`. Kinds, names and texts print without control characters.
 
 ### fleet logs daemon [--no-follow]
 
-The last 50 lines of the daemon log (`~/Library/Logs/fleet/daemon.log`), then each new line every 500 ms until Ctrl-C. A truncated or replaced file prints from its start. A missing file prints `fleet: no daemon log at <path>, waiting` once and its lines once it appears; with `--no-follow` it prints `fleet: no daemon log at <path>` with the command that installs the daemon, and exits 1. It reads the file only and never calls the daemon. It takes no filter.
+The last 50 lines of the daemon log (`~/Library/Logs/fleet/daemon.log`), then each new line every 500 ms until Ctrl-C. A truncated or replaced file prints from its start. A missing file prints `fleet: no daemon log at <path>, waiting` once and its lines once it appears; with `--no-follow` it prints `fleet: no daemon log at <path>` and exits 1. A file that exists but cannot be read says `fleet: cannot read the daemon log at <path>: <reason>` instead, in both modes. It reads the file only and never calls the daemon. It takes no filter.
 
 ### fleet ask-result \<ask-id\>
 

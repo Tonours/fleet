@@ -256,7 +256,7 @@ impl Threads {
         };
         let refused = || {
             CallError::Refused(
-                "thread done refused: only a discussion's own session ends it; end your turn instead".into(),
+                "thread done refused: only a discussion's own session ends it".into(),
             )
         };
         let (Some(session), Some(thread)) = (session, thread) else {
@@ -276,7 +276,7 @@ impl Threads {
         }
         if thread.state != ThreadState::Working && thread.state != ThreadState::Blocked {
             return Err(CallError::Refused(format!(
-                "thread done refused: discussion {} is {}: only a working or blocked one ends this way; end your turn instead",
+                "thread done refused: discussion {} is {}",
                 thread.id, thread.state
             )));
         }
@@ -326,13 +326,13 @@ impl Threads {
         }
         if thread.state != ThreadState::Working && thread.state != ThreadState::Blocked {
             return Err(CallError::Refused(format!(
-                "thread done refused: thread {id} is {}: only a working or blocked one ends this way; end your turn instead",
+                "thread done refused: thread {id} is {}",
                 thread.state
             )));
         }
         if let Some(pr) = thread.pr.as_ref().filter(|pr| pr.state == PrState::Open) {
             return Err(CallError::Refused(format!(
-                "thread done refused: thread {id} has an open PR (#{}): its PR ends it; end your turn, fleet wakes you when the PR changes",
+                "thread done refused: thread {id} has an open PR (#{}): its PR ends it",
                 pr.number
             )));
         }

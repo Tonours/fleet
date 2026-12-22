@@ -910,7 +910,7 @@ fn assembles_the_context_of_a_project_of_the_fleet_and_of_the_caller() {
         assert_eq!(froms(&p2), ["gamma"]);
         assert_eq!(
             context(&unit, &Caller::Owner, json!({"project": "p9"})),
-            Err("unknown project p9; `fleet context` lists the projects".into())
+            Err("unknown project p9".into())
         );
         let alpha = Caller::Session {
             session_id: "alpha".into(),

@@ -105,9 +105,7 @@ impl Jump {
                 match target {
                     Some(target) if self.state_of(&target.id).await? != State::Gone => target,
                     _ => {
-                        return Err(CallError::range(format!(
-                            "no open pane session {session}; `fleet topo` lists them"
-                        )));
+                        return Err(CallError::range(format!("no open pane session {session}")));
                     }
                 }
             }

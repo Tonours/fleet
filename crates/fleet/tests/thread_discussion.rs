@@ -352,7 +352,7 @@ fn lets_a_discussions_own_session_end_it() {
         );
         assert_eq!(
             done(&owner(), json!({})).expect_err("refused").message(),
-            "thread done refused: only a discussion's own session ends it; end your turn instead"
+            "thread done refused: only a discussion's own session ends it"
         );
         assert_eq!(
             done(&own, json!({ "id": d.id }))
@@ -449,7 +449,7 @@ fn lets_a_discussions_own_session_end_it() {
         );
         assert_eq!(
             done(&own, json!({})).expect_err("refused").message(),
-            "thread done refused: only a discussion's own session ends it; end your turn instead"
+            "thread done refused: only a discussion's own session ends it"
         );
     });
 }
@@ -894,10 +894,9 @@ fn records_a_done_claim_as_one_question_to_the_chief() {
             )
             .expect("pr");
         let said = claim(&own, json!("third proof")).expect_err("refused");
-        assert!(
-            said.message().contains("has an open PR"),
-            "{}",
-            said.message()
+        assert_eq!(
+            said.message(),
+            "thread done refused: thread t7 has an open PR (#3): its PR ends it"
         );
         assert_eq!(r.t.storage.decider_questions(10).expect("q").len(), 1);
         assert_eq!(

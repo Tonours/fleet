@@ -486,11 +486,11 @@ fn an_allow_list_admits_read_only_tools_listed_tools_and_plain_matching_commands
         assert_eq!(
             denied["hookSpecificOutput"]["permissionDecisionReason"],
             format!(
-                "fleet: {name} is not in this agent's allow list; {}, or say in your answer that the owner must add it to `allow`",
+                "fleet: {name} is not in this agent's allow list{}; the owner can change that list",
                 if name == "Bash" {
-                    "run one plain command it lists"
+                    ": only one plain command it names runs"
                 } else {
-                    "use a tool it lists"
+                    ""
                 }
             ),
             "{name}: {command}"
@@ -622,14 +622,14 @@ fn an_edit_rule_admits_writes_strictly_inside_its_folder_with_no_symlink_and_nam
             Some(shown) if shown.is_empty() => assert_eq!(
                 reason,
                 format!(
-                    "fleet: {name} is not in this agent's allow list; use a tool it lists, or say in your answer that the owner must add it to `allow`"
+                    "fleet: {name} is not in this agent's allow list; the owner can change that list"
                 ),
                 "{input}"
             ),
             Some(shown) => assert_eq!(
                 reason,
                 format!(
-                    "fleet: {name} on {shown} is outside this agent's allow list; write where it allows, or say in your answer that the owner must add it to `allow`"
+                    "fleet: {name} on {shown} is outside this agent's allow list; the owner can change that list"
                 ),
                 "{input}"
             ),

@@ -416,15 +416,15 @@ fn finds_the_thread_by_its_id_first_else_by_project_slug_or_a_live_slug_kept_one
         assert_eq!(ask(&t, "login", "x").await, Err(ambiguous.to_string()));
         assert_eq!(
             ask(&t, "nothing", "x").await,
-            Err("unknown thread nothing; `fleet context` lists the live threads".into())
+            Err("unknown thread nothing".into())
         );
         assert_eq!(
             ask(&t, "p3/login", "x").await,
-            Err("unknown thread p3/login; `fleet context` lists the live threads".into())
+            Err("unknown thread p3/login".into())
         );
         assert_eq!(
             ask(&t, "gone", "x").await,
-            Err("unknown thread gone; `fleet context` lists the live threads".into())
+            Err("unknown thread gone".into())
         );
         assert_eq!(
             ask(&t, "p1/done", "x").await,

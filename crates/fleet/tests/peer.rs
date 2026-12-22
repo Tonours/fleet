@@ -301,7 +301,7 @@ fn refuses_an_unverifiable_caller_and_leaves_the_handler_untouched() {
         for name in ["a.sock", "b.sock"] {
             assert_eq!(
                 call(&dir.path().join(name), json!({"method": "act"})).await,
-                json!({"ok": false, "code": "forbidden", "error": "owner action refused: cannot verify the caller; run it outside any sandbox or `fleet run` job"})
+                json!({"ok": false, "code": "forbidden", "error": "owner action refused: cannot verify the caller"})
             );
         }
         assert!(!called.get());
@@ -923,15 +923,15 @@ fn refuses_session_commands_from_the_owner_and_from_an_unverifiable_caller_loggi
         let unknown = serve(unknown_caller(), default_methods(), None);
         assert_eq!(
             owner.call(json!({"method": "ask"})).await,
-            json!({"ok": false, "code": "forbidden", "error": "session command refused: the caller is not a fleet session; run it in a session's pane: `fleet jump <session-id>` opens one"})
+            json!({"ok": false, "code": "forbidden", "error": "session command refused: the caller is not a fleet session"})
         );
         assert_eq!(
             unknown.call(json!({"method": "ask"})).await,
-            json!({"ok": false, "code": "forbidden", "error": "session command refused: cannot verify the caller (test); run it outside any sandbox or `fleet run` job"})
+            json!({"ok": false, "code": "forbidden", "error": "session command refused: cannot verify the caller (test)"})
         );
         assert_eq!(
             unknown.call(json!({"method": "act"})).await,
-            json!({"ok": false, "code": "forbidden", "error": "owner action refused: cannot verify the caller; run it outside any sandbox or `fleet run` job"})
+            json!({"ok": false, "code": "forbidden", "error": "owner action refused: cannot verify the caller"})
         );
         let looked = owner.call(json!({"method": "look"})).await;
         assert_eq!(looked["ok"], json!(true));
@@ -954,6 +954,101 @@ fn refuses_session_commands_from_the_owner_and_from_an_unverifiable_caller_loggi
         );
         owner.close();
         unknown.close();
+    });
+}
+
+// it: adds the next step to the reply of a caller that may run it, and keeps the log to the cause
+#[test]
+fn a_next_step_reaches_only_a_caller_that_may_run_it_and_never_the_log() {
+    run(async {
+        let next = |classify: Classify| {
+            let lines: Rc<RefCell<Vec<String>>> = Rc::new(RefCell::new(Vec::new()));
+            let mut methods = Methods::new();
+            for (name, error) in [
+                ("steer", CallError::range("unknown thread t9")),
+                ("context", CallError::range("unknown project p9")),
+                ("other", CallError::range("unknown question q9")),
+                ("note", CallError::refused("note refused: no thread")),
+            ] {
+                let error = RefCell::new(Some(error));
+                methods.insert(
+                    name.into(),
+                    sync_method(Access::Any, move |context| {
+                        (context.caller)();
+                        Err(error.borrow_mut().take().expect("one call"))
+                    }),
+                );
+            }
+            let mut options = SocketServerOptions::new(classify, Rc::new(|_| {}));
+            options.may_run =
+                Rc::new(|session, command| session == "free" && command == "fleet context");
+            let sink = Rc::clone(&lines);
+            options.log = Rc::new(move |line: &str| sink.borrow_mut().push(line.to_string()));
+            let socket = create_socket_server(methods, options);
+            let dir = temp_dir();
+            let path = dir.path().join("s.sock");
+            socket.listen(&path).expect("listen");
+            Served {
+                path,
+                lines,
+                fatal: Rc::default(),
+                socket,
+                _dir: dir,
+            }
+        };
+        for (classify, may) in [
+            (owner_caller(), true),
+            (session("free"), true),
+            (session("limited"), false),
+            (unknown_caller(), false),
+        ] {
+            let served = next(classify);
+            let step = |text: &str| if may { text.to_string() } else { String::new() };
+            for (method, cause, step) in [
+                (
+                    "steer",
+                    "unknown thread t9",
+                    step("; `fleet context` lists the live threads"),
+                ),
+                (
+                    "context",
+                    "unknown project p9",
+                    step("; `fleet context` lists the projects"),
+                ),
+                ("other", "unknown question q9", String::new()),
+            ] {
+                let reply = served.call(json!({ "method": method })).await;
+                assert_eq!(reply["error"], json!(format!("{cause}{step}")));
+            }
+            let reply = served
+                .call(json!({"method": "note", "params": {"text": "x"}}))
+                .await;
+            assert_eq!(
+                reply["error"],
+                "note refused: no thread; put the text in your answer instead"
+            );
+            assert!(
+                served
+                    .lines
+                    .borrow()
+                    .iter()
+                    .any(|line| line.starts_with("note refused: no thread"))
+            );
+            for line in served.lines.borrow().iter() {
+                assert!(
+                    !line.contains("fleet context") && !line.contains("your answer"),
+                    "{line}"
+                );
+            }
+            served.close();
+        }
+        // Clearing a note has no text to put anywhere.
+        let served = next(session("free"));
+        let reply = served
+            .call(json!({"method": "note", "params": {"clear": true}}))
+            .await;
+        assert_eq!(reply["error"], "note refused: no thread");
+        served.close();
     });
 }
 
@@ -1059,7 +1154,7 @@ fn checks_a_session_claim_on_every_access_class() {
                 unknown
                     .call(json!({"method": method, "session": "s9"}))
                     .await,
-                json!({"ok": false, "code": "forbidden", "error": "caller claims session s9 but cannot be verified (test); run it outside any sandbox or `fleet run` job"})
+                json!({"ok": false, "code": "forbidden", "error": "caller claims session s9 but cannot be verified (test)"})
             );
             for claim in [json!(""), json!(7), Value::Null] {
                 assert_eq!(

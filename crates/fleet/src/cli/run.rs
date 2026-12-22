@@ -147,7 +147,7 @@ fn usage_of(argv: &[String]) -> String {
         lines = lines_of(name);
     }
     lines.insert(0, "usage: fleet <command>");
-    lines.push("run `fleet --help` for every command");
+    lines.push("`fleet --help` lists every command");
     lines.join("\n")
 }
 
@@ -1775,7 +1775,7 @@ fn no_reply_text(error: &ClientError, socket: &Path) -> String {
             socket.to_string_lossy()
         ),
         ClientError::Timeout(reason) => format!(
-            "daemon is busy: {reason}; the command may still run: check with `fleet context` before you run it again"
+            "daemon is busy: {reason}; the command may still run: check its effect before you repeat it"
         ),
         ClientError::Failed(reason) => reason.clone(),
     }
@@ -1977,16 +1977,16 @@ mod tests {
         assert!(matches!(parse(&args), Err(Refusal::Input(_))));
     }
     #[test]
-    fn a_call_without_a_reply_names_the_next_command() {
+    fn a_call_without_a_reply_names_the_next_step() {
         let socket = Path::new("/run/fleet.sock");
         for (error, text) in [
             (
                 ClientError::Unreachable("connect ENOENT".into()),
-                "cannot reach the fleet daemon at /run/fleet.sock: connect ENOENT; see why with `fleet logs daemon --no-follow`",
+                "cannot reach the fleet daemon at /run/fleet.sock: connect ENOENT; the owner can check `fleet logs daemon --no-follow`",
             ),
             (
                 ClientError::Timeout("no answer within 10000 ms".into()),
-                "daemon is busy: no answer within 10000 ms; the command may still run: check with `fleet context` before you run it again",
+                "daemon is busy: no answer within 10000 ms; the command may still run: check its effect before you repeat it",
             ),
         ] {
             assert_eq!(no_reply_text(&error, socket), text);

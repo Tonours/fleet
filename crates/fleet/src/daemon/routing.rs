@@ -1,7 +1,5 @@
 use super::asks::{MAX_ASK_BYTES, bytes_between, record, text, thread_of_ref, to_json};
-use super::exchange::{
-    ASK_FOR_IT, Actor, INTERLOCUTOR, actor, actor_label, owner_or_chief, owner_or_pane,
-};
+use super::exchange::{Actor, INTERLOCUTOR, actor, actor_label, owner_or_chief, owner_or_pane};
 use super::socket::{CallError, CallResult};
 use crate::json::sha256_hex;
 use crate::peer::caller::Caller;
@@ -92,7 +90,7 @@ pub fn controls_thread(
         return Ok(());
     }
     Err(CallError::refused(
-        "thread control refused: only its current session, its coordinator, its specialist or the owner controls a thread; ask with `fleet question`",
+        "thread control refused: only its current session, its coordinator, its specialist or the owner controls a thread",
     ))
 }
 
@@ -263,7 +261,7 @@ pub fn steer(storage: &Storage, caller: &Caller, params: Option<&Value>) -> Call
                     (from, decision, Some(actor))
                 }
                 Ok(_) | Err(CallError::Refused(_)) => {
-                    return Err(refusal(caller, STEER_REFUSED));
+                    return Err(CallError::refused(STEER_REFUSED));
                 }
                 Err(error) => return Err(error),
             },
@@ -283,7 +281,7 @@ pub fn steer(storage: &Storage, caller: &Caller, params: Option<&Value>) -> Call
     if let Some(actor) = &controller
         && !actor_controls(storage, actor, &thread)?
     {
-        return Err(refusal(caller, STEER_REFUSED));
+        return Err(CallError::refused(STEER_REFUSED));
     }
     if !matches!(
         thread.state,
@@ -361,15 +359,6 @@ pub fn can_read_question(
     }
 }
 
-/// The refusal of what `caller` may not read or do. Only a session may run the
-/// `fleet question` it is sent to.
-fn refusal(caller: &Caller, why: &str) -> CallError {
-    match caller {
-        Caller::Session { .. } => CallError::refused(format!("{why}{ASK_FOR_IT}")),
-        _ => CallError::refused(why),
-    }
-}
-
 pub fn recall(
     storage: &Storage,
     caller: &Caller,
@@ -403,8 +392,7 @@ pub fn recall(
     }
     if let Some(id) = proposal {
         if matches!(caller, Caller::Unknown { .. }) {
-            return Err(refusal(
-                caller,
+            return Err(CallError::refused(
                 "proposal recall is private to its author and controllers",
             ));
         }
@@ -415,8 +403,7 @@ pub fn recall(
             None => trusted_reader(storage, caller)?,
         };
         if !allowed {
-            return Err(refusal(
-                caller,
+            return Err(CallError::refused(
                 "proposal recall is private to its author and controllers",
             ));
         }
@@ -429,8 +416,7 @@ pub fn recall(
     }
     if let Some(id) = question {
         if matches!(caller, Caller::Unknown { .. }) {
-            return Err(refusal(
-                caller,
+            return Err(CallError::refused(
                 "question recall is private to its author and controllers",
             ));
         }
@@ -440,8 +426,7 @@ pub fn recall(
             None => trusted_reader(storage, caller)?,
         };
         if !allowed {
-            return Err(refusal(
-                caller,
+            return Err(CallError::refused(
                 "question recall is private to its author and controllers",
             ));
         }
@@ -472,8 +457,7 @@ pub fn recall(
             allowed |= can_read_thread(storage, caller, target)?;
         }
         if !allowed {
-            return Err(refusal(
-                caller,
+            return Err(CallError::refused(
                 "source event is private to its recipients and controllers",
             ));
         }
@@ -489,8 +473,7 @@ pub fn recall(
     }
     let target = thread_of_ref(storage, thread.unwrap_or_default())?;
     if !can_read_thread(storage, caller, &target.id)? {
-        return Err(refusal(
-            caller,
+        return Err(CallError::refused(
             "thread recall is private to its current session and controllers",
         ));
     }

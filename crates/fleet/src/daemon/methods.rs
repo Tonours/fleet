@@ -11,7 +11,7 @@ use super::desktop_blockages::DesktopBlockages;
 use super::exchange::{INTERLOCUTOR, actor, owner_or_exchange};
 use super::jobs::Jobs;
 use super::panes::{PaneStateFn, Panes};
-use super::socket::{Access, CallError, CallResult, Methods, NOT_A_SESSION, RUN_IN_A_PANE};
+use super::socket::{Access, CallError, CallResult, Methods};
 use super::tasks::Slot;
 use super::threads::cost::Cost;
 use crate::config::checks::check_start_in;
@@ -1512,7 +1512,9 @@ pub(super) fn socket_methods(deps: MethodDeps<'_>) -> Methods {
 fn session_of(caller: &Caller) -> CallResult<String> {
     match caller {
         Caller::Session { session_id } => Ok(session_id.clone()),
-        _ => Err(CallError::other(format!("{NOT_A_SESSION}{RUN_IN_A_PANE}"))),
+        _ => Err(CallError::other(
+            "session command refused: the caller is not a fleet session",
+        )),
     }
 }
 

@@ -154,29 +154,27 @@ pub fn can_write_path(allow: &[String], path: &str) -> bool {
     }
 }
 
-/// Ends every refusal of an `allow` list: only the owner changes that list.
-const OWNER_ADDS_IT: &str = "or say in your answer that the owner must add it to `allow`";
+/// Ends every refusal of an `allow` list with who can act on it.
+const OWNER_CHANGES_IT: &str = "; the owner can change that list";
 
-/// Why a write of `paths` is denied, and what to do instead.
+/// Why a write of `paths` is denied, and who can act on it.
 pub fn outside_allow(tool: &str, paths: &str) -> String {
-    format!(
-        "fleet: {tool} on {paths} is outside this agent's allow list; write where it allows, {OWNER_ADDS_IT}"
-    )
+    format!("fleet: {tool} on {paths} is outside this agent's allow list{OWNER_CHANGES_IT}")
 }
 
-/// Why a call of `tool` is denied, and what to do instead.
+/// Why a call of `tool` is denied, and who can act on it.
 pub fn not_allowed(tool: &str) -> String {
-    let instead = if tool == "Bash" {
-        "run one plain command it lists"
+    let rule = if tool == "Bash" {
+        ": only one plain command it names runs"
     } else {
-        "use a tool it lists"
+        ""
     };
-    format!("fleet: {tool} is not in this agent's allow list; {instead}, {OWNER_ADDS_IT}")
+    format!("fleet: {tool} is not in this agent's allow list{rule}{OWNER_CHANGES_IT}")
 }
 
 /// Whether `error` of [`write_allowed_file`] is a refusal, not a failed write.
 pub fn is_write_refusal(error: &str) -> bool {
-    error.ends_with(OWNER_ADDS_IT) || error.starts_with("fleet: refusing ")
+    error.ends_with(OWNER_CHANGES_IT) || error.starts_with("fleet: refusing ")
 }
 
 /// Atomically enforce `allow` and write `content` to `path`.

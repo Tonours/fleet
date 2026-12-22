@@ -1,10 +1,10 @@
 mod common;
 
 use common::temp_dir;
-use fleet::config::schema::FleetSpec;
+use fleet::config::schema::{AgentSpec, FleetSpec, HarnessKind, HarnessProfile};
 use fleet::daemon::asks::{Asks, AsksOptions, create_asks};
 use fleet::daemon::exchange::{
-    Actor, INTERLOCUTOR, actor, owner_or_exchange, owner_or_pane, owner_or_session,
+    Actor, INTERLOCUTOR, actor, may_run, owner_or_exchange, owner_or_pane, owner_or_session,
 };
 use fleet::daemon::routing::trusted_reader;
 use fleet::peer::caller::Caller;
@@ -359,9 +359,7 @@ fn accepts_a_progress_note_only_from_the_open_session_of_the_thread_it_writes_to
         let refused = note(session, "hijack").expect_err(session);
         assert_eq!(
             refused.message(),
-            format!(
-                "note refused: session {session} is not the open session of a thread; put the text in your answer instead"
-            )
+            format!("note refused: session {session} is not the open session of a thread")
         );
     }
     assert_eq!(kept("t1").as_deref(), Some("review round 1"));
@@ -470,4 +468,53 @@ fn report_waits_use_the_question_id_and_do_not_discard_success_for_finished_work
     let update = json!({"phase":"code","nextStep":"Run tests","dependencies":[{"kind":"agent","target":"t2","reason":"Check"}],
         "success":{"reference":"run-2","label":"Export","revision":"rev","completed":fleet::time::now_ms()}});
     asks.report_work("s-t1", Some(&update)).unwrap();
+}
+
+// it: finds a command runnable for a session unless its agent's allow list leaves it out
+#[test]
+fn a_session_may_run_what_its_agents_allow_list_admits() {
+    let t = setup();
+    let agent = |name: &str, allow: &[&str]| AgentSpec {
+        harness_profile: None,
+        pane_profile: None,
+        specialist: None,
+        slack: false,
+        name: name.into(),
+        role: name.into(),
+        harness: HarnessProfile {
+            kind: HarnessKind::Pi,
+            model: None,
+            args: None,
+            context_limit: None,
+        },
+        project: None,
+        triggers: Vec::new(),
+        tools: Vec::new(),
+        autonomy: Vec::new(),
+        can_ask: Vec::new(),
+        allow: allow.iter().map(ToString::to_string).collect(),
+    };
+    let agents = [
+        agent("open", &[]),
+        agent("listed", &["Bash(fleet context:*)"]),
+        agent("limited", &["Bash(fleet status:*)"]),
+    ];
+    for name in ["open", "listed", "limited", "removed"] {
+        t.session(name, false, Some(name), None);
+    }
+    t.session("worker", true, None, None);
+    for (session, expected) in [
+        ("open", true),
+        ("listed", true),
+        ("limited", false),
+        ("removed", false),
+        ("worker", true),
+        ("nobody", false),
+    ] {
+        assert_eq!(
+            may_run(&t.storage, &agents, session, "fleet context").expect("read"),
+            expected,
+            "{session}"
+        );
+    }
 }

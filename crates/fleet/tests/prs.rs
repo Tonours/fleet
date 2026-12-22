@@ -1728,10 +1728,14 @@ fn slack_review() -> fleet::storage::db::SlackReview {
 }
 
 fn approval_answers(rig: &Rig, reviews: Value, head: &str) {
+    pr_answers(rig, reviews, head, "OPEN");
+}
+
+fn pr_answers(rig: &Rig, reviews: Value, head: &str, state: &str) {
     rig.gh.set(&json!({"routes":[
         {"argv":["api","repos/o/r/pulls/7/reviews?per_page=100","--paginate","--slurp"],"stdout":reviews.to_string()},
         {"argv":["pr","view","7","--repo","o/r","--json","headRefOid"],"stdout":json!({"headRefOid":head}).to_string()},
-        {"argv":["pr","view","7","--repo","o/r","--json","state,isDraft,headRefOid"],"stdout":json!({"state":"OPEN","isDraft":false,"headRefOid":head}).to_string()},
+        {"argv":["pr","view","7","--repo","o/r","--json","state,isDraft,headRefOid"],"stdout":json!({"state":state,"isDraft":false,"headRefOid":head}).to_string()},
         {"argv":["api","user","--jq",".login"],"stdout":"me\n"},
     ]}));
 }
@@ -1812,6 +1816,22 @@ fn slack_approval_requires_a_new_actual_approval_by_the_actor_on_the_unchanged_h
             ),
             (
                 json!([[review(6, "CHANGES_REQUESTED", "me", HEAD)]]),
+                HEAD.to_string(),
+                Approval::Pending,
+            ),
+            (
+                json!([[
+                    review(6, "APPROVED", "me", HEAD),
+                    review(7, "COMMENTED", "me", HEAD)
+                ]]),
+                HEAD.to_string(),
+                Approval::Confirmed("https://github.com/o/r/pull/7#pullrequestreview-6".into()),
+            ),
+            (
+                json!([[
+                    review(6, "APPROVED", "me", HEAD),
+                    review(7, "DISMISSED", "me", HEAD)
+                ]]),
                 HEAD.to_string(),
                 Approval::Pending,
             ),
@@ -1945,6 +1965,18 @@ fn posted_review_returns_the_verdict_the_reviewer_holds_on_the_reviewed_commit()
                 rig.prs.posted_review(&slack_review()).await.unwrap(),
                 expected,
                 "{name}"
+            );
+        }
+        for (state, expected) in [
+            ("APPROVED", posted(6, Approved)),
+            ("CHANGES_REQUESTED", posted(6, ChangesRequested)),
+            ("COMMENTED", None),
+        ] {
+            pr_answers(&rig, json!([[review(6, state, "me")]]), HEAD, "MERGED");
+            assert_eq!(
+                rig.prs.posted_review(&slack_review()).await.unwrap(),
+                expected,
+                "merged since, {state}"
             );
         }
     });

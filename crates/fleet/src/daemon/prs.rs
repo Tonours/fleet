@@ -244,6 +244,11 @@ pub enum PostedVerdict {
     Commented,
 }
 
+/// A later comment leaves the reviewer's decision standing.
+fn decides(state: &str) -> bool {
+    matches!(state, "APPROVED" | "CHANGES_REQUESTED" | "DISMISSED")
+}
+
 fn text_at<'a>(value: &'a Value, pointer: &str) -> Option<&'a str> {
     value.pointer(pointer).and_then(Value::as_str)
 }
@@ -2642,10 +2647,7 @@ impl Prs {
                 verdict,
             })
         };
-        let decision = reviews
-            .iter()
-            .rev()
-            .find(|(_, state)| matches!(*state, "APPROVED" | "CHANGES_REQUESTED" | "DISMISSED"));
+        let decision = reviews.iter().rev().find(|(_, state)| decides(state));
         // A push does not lift a request for changes: it stands without asking for the PR.
         if let Some(&(id, "CHANGES_REQUESTED")) = decision {
             return Ok(posted(id, PostedVerdict::ChangesRequested));
@@ -2678,14 +2680,9 @@ impl Prs {
             .iter()
             .filter(|review| {
                 submitted_since(run, review)
-                    && if run.executor == SlackReviewExecutor::Watcher {
-                        matches!(
-                            review["state"].as_str(),
-                            Some("APPROVED" | "CHANGES_REQUESTED" | "DISMISSED")
-                        )
-                    } else {
-                        review["commit_id"].as_str() == Some(run.head.as_str())
-                    }
+                    && review["state"].as_str().is_some_and(decides)
+                    && (run.executor == SlackReviewExecutor::Watcher
+                        || review["commit_id"].as_str() == Some(run.head.as_str()))
             })
             .max_by_key(|review| review["id"].as_i64());
         let current = self.view(&run.repo, run.number, "headRefOid").await?;

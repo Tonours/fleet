@@ -6399,6 +6399,147 @@ fn a_multi_pr_mention_starts_one_review_per_pr_with_an_aggregate_reaction() {
     });
 }
 
+fn held(number: i64, verdict: PostedVerdict) -> Option<Posted> {
+    Some(Posted {
+        url: format!("https://github.com/o/r/pull/{number}#pullrequestreview-9"),
+        verdict,
+    })
+}
+
+const CLEAN_REPORT: &str =
+    r#"fleet-review-result: {"verdict":"clean","summary":"rien","review_url":null}"#;
+
+// it: a message shared by two reviews waits for the approval GitHub has not confirmed yet
+#[test]
+fn a_shared_message_waits_for_an_unconfirmed_approval() {
+    run(async {
+        let rig = rig();
+        ask_in_thread(
+            &rig,
+            "5.1",
+            "review https://github.com/o/r/pull/7 https://github.com/o/r/pull/8",
+        )
+        .await;
+        POSTED_HANDLER.with(|handler| {
+            *handler.borrow_mut() = Some(Rc::new(|run| {
+                Box::pin(async move { Ok(held(run.number, PostedVerdict::Approved)) })
+            }))
+        });
+        let confirmed = Rc::new(Cell::new(false));
+        APPROVAL_HANDLER.with(|handler| {
+            let confirmed = Rc::clone(&confirmed);
+            *handler.borrow_mut() = Some(Rc::new(move |run| {
+                let answer = if run.number == 8 || confirmed.get() {
+                    Approval::Confirmed(held(run.number, PostedVerdict::Approved).unwrap().url)
+                } else {
+                    Approval::Pending
+                };
+                Box::pin(async move { Ok(answer) })
+            }))
+        });
+        for (id, ts) in [("th-2", "6.1"), ("th-2-2", "6.2")] {
+            finish_thread_report(&rig, id, CLEAN_REPORT, true);
+            rig.queue(
+                "chat.postMessage",
+                &json!({"ok":true,"channel":"C9","ts":ts}).to_string(),
+                "200 ",
+            );
+        }
+        let checked = |rig: &Rig| {
+            rig.reacted_in("C9")
+                .iter()
+                .any(|(_, name)| name == "white_check_mark")
+        };
+        sweep_review(&rig).await;
+        sweep_review(&rig).await;
+        assert_eq!(review_results(&rig).len(), 1);
+        assert!(!checked(&rig), "PR 7 is not confirmed");
+        let waiting = rig.storage.slack_review("th-2").unwrap().unwrap();
+        assert_eq!(waiting.result, None);
+        assert!(waiting.verify_started_at.is_some());
+        confirmed.set(true);
+        sweep_review(&rig).await;
+        assert_eq!(review_results(&rig).len(), 2);
+        assert!(checked(&rig));
+        rig.slack.stop().await;
+    });
+}
+
+// it: the status sent back to a shortcut and its link come from the same reading of GitHub
+#[test]
+fn a_shortcut_return_never_links_an_approval_as_findings() {
+    run(async {
+        let rig = rig();
+        rig.send(source_shortcut()).await;
+        let reads = Rc::new(Cell::new(0));
+        POSTED_HANDLER.with(|handler| {
+            let reads = Rc::clone(&reads);
+            *handler.borrow_mut() = Some(Rc::new(move |run| {
+                reads.set(reads.get() + 1);
+                let mut posted = held(run.number, PostedVerdict::ChangesRequested).unwrap();
+                if reads.get() > 1 {
+                    posted = Posted {
+                        url: "https://github.com/o/r/pull/7#pullrequestreview-10".into(),
+                        verdict: PostedVerdict::Approved,
+                    };
+                }
+                Box::pin(async move { Ok(Some(posted)) })
+            }))
+        });
+        finish_review_report(&rig, CLEAN_REPORT, true);
+        sweep_review(&rig).await;
+        let hooks = rig.sent("SecretReturn123");
+        assert_eq!(hooks.len(), 2);
+        let text = hooks[1]["text"].as_str().unwrap();
+        assert!(text.starts_with("Des retours restent à corriger"), "{text}");
+        assert!(text.ends_with("#pullrequestreview-9"), "{text}");
+        rig.slack.stop().await;
+    });
+}
+
+// it: a verdict Slack refused is read again on GitHub before it is sent
+#[test]
+fn a_refused_verdict_is_read_again_before_it_is_sent() {
+    run(async {
+        let rig = rig();
+        ask_in_thread(&rig, "5.1", "review https://github.com/o/r/pull/7").await;
+        POSTED_REVIEW
+            .with(|answer| *answer.borrow_mut() = Ok(held(7, PostedVerdict::ChangesRequested)));
+        finish_review_report(&rig, CLEAN_REPORT, true);
+        rig.queue(
+            "chat.postMessage",
+            r#"{"ok":false,"error":"ratelimited"}"#,
+            "429 0",
+        );
+        rig.queue(
+            "chat.postMessage",
+            r#"{"ok":true,"channel":"C9","ts":"6.1"}"#,
+            "200 ",
+        );
+        sweep_review(&rig).await;
+        assert!(rig.storage.open_review_followups().unwrap().is_empty());
+        POSTED_REVIEW.with(|answer| *answer.borrow_mut() = Ok(held(7, PostedVerdict::Approved)));
+        APPROVAL_HANDLER.with(|handler| {
+            *handler.borrow_mut() = Some(Rc::new(|run| {
+                let url = held(run.number, PostedVerdict::Approved).unwrap().url;
+                Box::pin(async move { Ok(Approval::Confirmed(url)) })
+            }))
+        });
+        for _ in 0..3 {
+            sweep_review(&rig).await;
+        }
+        let results = review_results(&rig);
+        let text = results.last().unwrap()["text"].as_str().unwrap();
+        assert!(text.starts_with("La PR est approuvée sur GitHub"), "{text}");
+        assert!(rig.storage.open_review_followups().unwrap().is_empty());
+        assert_eq!(
+            rig.reacted_in("C9"),
+            review_reactions(&["eyes", "white_check_mark"])
+        );
+        rig.slack.stop().await;
+    });
+}
+
 // it: a refused PR does not block the others, and the reply says which started and which did not
 #[test]
 fn a_refused_pr_of_a_multi_pr_mention_does_not_block_the_others() {

@@ -40,6 +40,7 @@ import { isDesktopMessageAvailable } from './dialogueState';
 import { Decision } from './Decision';
 import { Help } from './Help';
 import { singleKeys, useSingleKeys } from './singleKeys';
+import { holdTracking, trackingPlace } from './ReviewTracking';
 import { type Detail, type Draft, display, hasDecisionDraft, peek, pendingId } from './decisions';
 import { broughtBack, inView } from './inView';
 import { behindModal, focusTitle, ReturnFocus } from './modal';
@@ -95,7 +96,7 @@ interface Props extends Scope {
   onDraftStateChange?: (hasDraft: boolean) => void;
 }
 
-type Position = { top: number; focus?: HTMLElement; anchor?: HTMLElement; offset?: number };
+type Position = { top: number; focus?: HTMLElement; anchor?: HTMLElement; offset?: number; tracking?: number };
 
 type ReadingBookmark = {
   scrollTop: number;
@@ -207,15 +208,21 @@ function remember(main: HTMLElement, focus?: HTMLElement): Position {
   const candidates = main.querySelectorAll<HTMLElement>(
     '[data-part=workspace] > :not([hidden]) [data-anchor]',
   );
-  const anchor =
-    bounds && bounds.bottom > top && bounds.top < main.getBoundingClientRect().bottom
-      ? focus
-      : [...candidates].find((el) => el.getBoundingClientRect().bottom > top);
+  const focused = bounds && bounds.bottom > top && bounds.top < main.getBoundingClientRect().bottom;
+  const tracking = trackingPlace(main);
+  // The focus is often on the row of the list, which stays in sight on its own.
+  if (tracking !== undefined && !(focused && focus?.closest('[data-part=review-tracking]'))) {
+    return { top: main.scrollTop, focus, tracking };
+  }
+  const anchor = focused
+    ? focus
+    : [...candidates].find((el) => el.getBoundingClientRect().bottom > top);
   return { top: main.scrollTop, focus, anchor, offset: anchor && anchor.getBoundingClientRect().top - top };
 }
 
 function restore(main: HTMLElement, position?: Position) {
   main.scrollTop = position?.top ?? 0;
+  if (position?.tracking !== undefined) holdTracking(main, position.tracking);
   if (position?.anchor?.isConnected && position.offset !== undefined && position.top > 0) {
     main.scrollTop +=
       position.anchor.getBoundingClientRect().top - main.getBoundingClientRect().top - position.offset;
@@ -387,6 +394,11 @@ export const Workspace = memo(function Workspace(props: Props) {
   const [notice, setNotice] = useState(d.feed.reset);
   const positions = useRef<Partial<Record<Space, Position>>>({});
   const move = useRef(false);
+  // The place kept in Reviews belongs to the review that was being read, not its focus.
+  const readAnotherReview = useCallback(() => {
+    positions.current.reviews = { top: 0, focus: positions.current.reviews?.focus };
+    if (main.current) main.current.scrollTop = 0;
+  }, [main]);
   const landed = useRef<{ focus: Element | null; top: number }>(null);
   // A space not redrawn yet still holds the actions of an earlier drawing.
   const shown = useRef(space);
@@ -847,8 +859,11 @@ export const Workspace = memo(function Workspace(props: Props) {
           ? section?.querySelector<HTMLElement>('[aria-label="Détail GitHub"] h2') ?? row
           : row;
       if (target !== row) target.tabIndex = -1;
+      const { scrollTop } = main.current;
       target.scrollIntoView({ block: 'center' });
       target.focus({ preventScroll: true });
+      // The list holding this row stays in sight: only the list scrolls, not the review being read.
+      if (row.matches('[data-part=reviews-desk] button[data-item]')) main.current.scrollTop = scrollTop;
     } else if (goal.target) {
       setAbsent(goal.question ? 'Décision' : goal.space === 'chief' ? 'Vérification' : 'Pull request');
       main.current.scrollTop = 0;
@@ -1401,6 +1416,7 @@ export const Workspace = memo(function Workspace(props: Props) {
             active={settled === 'reviews'}
             loaded={loaded}
             jump={reviewJump}
+            readAnother={readAnotherReview}
             talkAbout={discussion}
           />
           )}

@@ -1,4 +1,5 @@
 import { createClock } from './pollClock';
+import { holdTracking, trackingPlace } from './ReviewTracking';
 import { anchorTranscript, rememberTranscriptTop } from './transcriptAnchor';
 import type { Cursor } from './desktop';
 import { useMemo, useCallback, useLayoutEffect, useRef, useState } from 'react';
@@ -130,6 +131,7 @@ export function useSnapshot() {
           ? candidates.find((el) => el.getBoundingClientRect().bottom > top)
           : undefined;
       const offset = anchor?.getBoundingClientRect().top;
+      const tracking = trackingPlace(main);
       if (next && main.querySelector('[data-part=empty] button:focus')) main.focus({ preventScroll: true });
       if (terminal || (next && !next.desktop)) context.current = {};
       const commit = () => {
@@ -147,7 +149,8 @@ export function useSnapshot() {
         drawWithFirstDecision(scope, () => flushSync(commit));
       } else if (anchor || next) flushSync(commit);
       else commit();
-      if (anchor?.isConnected && offset !== undefined) {
+      if (tracking !== undefined) holdTracking(main, tracking);
+      else if (anchor?.isConnected && offset !== undefined) {
         main.scrollTop += anchor.getBoundingClientRect().top - offset;
       }
       // flushSync includes layout updates such as clearing a detail error.

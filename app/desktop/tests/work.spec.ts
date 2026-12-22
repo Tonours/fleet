@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
-import type { Attempt, Watch } from '../src/desktop';
+import type { Attempt, HistoryKey, Watch } from '../src/desktop';
 import { journal, open } from './rig';
 
 const own = (page: Page) => page.getByRole('region', { name: 'Mes PR' });
@@ -68,12 +68,14 @@ async function openReviews(
   rows: (Partial<Attempt> & { number: number })[],
   watch: Partial<Watch>[] = [],
   desktop = false,
+  requests: { repo: string; number: number; title: string }[] = [],
+  next: HistoryKey | null = null,
 ) {
   const rig = await open(page, (b) => {
     const d = b.desktop;
     const base = { ...d.history.items[2], state: 'resolved', verdict: 'approved', delivery: 'done' };
     d.history.items = rows.map((row, i) => ({ ...base, id: 'r' + i, head: sha('a'), ...row }));
-    d.history.next = null;
+    d.history.next = next;
     d.watch = watch.map((w) => ({
       repo: 'atelier/docs',
       number: 1,
@@ -84,7 +86,7 @@ async function openReviews(
       state: 'done',
       ...w,
     }));
-    b.prs!.requests = [];
+    b.prs!.requests = [...requests];
   }, desktop);
   const calls = journal(rig.chat);
   if (desktop) await page.getByRole('button', { name: 'Reviews', exact: true }).click();
@@ -426,10 +428,266 @@ test('I1 · review heading and thread state are independent of Slack reactions',
   await page.setViewportSize({ width: 1280, height: 800 });
   await openReviews(page, [{ number: 1, state: 'working', approved: false, verdict: 'commented', delivery: 'unavailable' }], [], true);
   const panel = reviews(page);
-  await expect(panel.getByRole('region', { name: 'Détail de la review' }).getByRole('heading', { level: 2 })).toContainText('Commentaire', { timeout: 1500 });
+  const detail = panel.getByRole('region', { name: 'Détail de la review' });
+  // What the PR is, then where it stands, then what to do.
+  await expect(detail.getByRole('heading', { level: 2 })).toHaveText('atelier/docs #1');
+  await expect(detail.getByRole('heading', { level: 3 }).first()).toContainText('Commentaire', { timeout: 1500 });
   await expect(panel.locator('[data-part=outcome]')).toContainText('Fil de travail · En cours');
-  await expect(panel.getByRole('complementary', { name: 'PR d’un collègue' })).toContainText('Vérifier la présence du message dans Slack');
+  await expect(detail).toContainText('Vérifier la présence du message dans Slack');
+  await expect(panel.getByText(/Vérifier la présence du message dans Slack/)).toHaveCount(1);
 });
+
+test('I1 · choosing another review shows it from its title, a poll does not move the reader', { tag: '@flow' }, async ({ page }) => {
+  await page.clock.install({ time: new Date('2026-07-13T10:00:00Z') });
+  await page.setViewportSize({ width: 1280, height: 650 });
+  await openReviews(
+    page,
+    [1, 2].flatMap((number) => Array.from({ length: 14 }, () => ({ number, delivery: 'unavailable' as const }))),
+    [],
+    true,
+  );
+  const panel = reviews(page);
+  const main = page.getByRole('main');
+  const title = panel.getByRole('region', { name: 'Détail de la review' }).getByRole('heading', { level: 2 });
+  await expect(title).toHaveText('atelier/docs #1');
+  const far = () => main.evaluate((el) => (el.scrollTop = 850));
+  expect(await far()).toBe(850);
+  await page.clock.fastForward(5100);
+  await expect.poll(() => main.evaluate((el) => el.scrollTop)).toBe(850);
+  await panel.locator('button[data-item]').filter({ hasText: '#2' }).click();
+  await expect(title).toHaveText('atelier/docs #2');
+  await expect(title).toBeInViewport({ ratio: 1 });
+  await far();
+  await panel.locator('button[data-item]').filter({ hasText: '#1' }).press('Enter');
+  await expect(title).toHaveText('atelier/docs #1');
+  await expect(title).toBeInViewport({ ratio: 1 });
+});
+
+for (const from of ['Reviews', 'Fleet'])
+  test(`I1 · a review searched from ${from} opens on its title`, { tag: '@flow' }, async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 650 });
+    await openReviews(
+      page,
+      Array.from({ length: 12 }, (_, n) => n + 1).flatMap((number) =>
+        Array.from({ length: 14 }, () => ({ number, delivery: 'unavailable' as const })),
+      ),
+      [],
+      true,
+    );
+    const panel = reviews(page);
+    const main = page.getByRole('main');
+    const title = panel.getByRole('region', { name: 'Détail de la review' }).getByRole('heading', { level: 2 });
+    await expect(title).toBeVisible();
+    expect(await main.evaluate((el) => (el.scrollTop = 850))).toBe(850);
+    if (from !== 'Reviews') await page.getByRole('button', { name: from, exact: true }).click();
+    for (const number of [12, 2]) {
+      await page.keyboard.press('Control+k');
+      await page.getByRole('searchbox', { name: 'Rechercher une destination' }).fill(`atelier/docs #${number}`);
+      await page.keyboard.press('Enter');
+      const row = panel.locator('button[data-item]').filter({ hasText: new RegExp(`#${number}(?!\\d)`) });
+      await expect(title).toHaveText(`atelier/docs #${number}`);
+      await expect(row).toBeFocused();
+      await expect(title).toBeInViewport({ ratio: 1 });
+      await expect(row).toBeInViewport({ ratio: 1 });
+      await main.evaluate((el) => (el.scrollTop = 850));
+    }
+  });
+
+test('I1 · filtering to another review shows it from its title', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 650 });
+  await openReviews(
+    page,
+    Array.from({ length: 8 }, (_, n) => n + 1).flatMap((number) =>
+      Array.from({ length: 14 }, () => ({ number, delivery: 'unavailable' as const })),
+    ),
+    [],
+    true,
+  );
+  const main = page.getByRole('main');
+  const title = reviews(page).getByRole('region', { name: 'Détail de la review' }).getByRole('heading', { level: 2 });
+  const filter = reviews(page).getByRole('searchbox', { name: 'Filtrer les reviews' });
+  // Like a reader, start from the field: the click settles the space, a bare fill does not.
+  await filter.click();
+  await filter.fill('#8');
+  await expect(title).toHaveText('atelier/docs #8');
+  expect(await main.evaluate((el) => (el.scrollTop = 850))).toBe(850);
+  await filter.fill('docs #8');
+  await expect(title).toHaveText('atelier/docs #8');
+  expect(await main.evaluate((el) => el.scrollTop)).toBe(850);
+  await filter.fill('#3');
+  await expect(title).toHaveText('atelier/docs #3');
+  await expect(title).toBeInViewport({ ratio: 1 });
+  await expect(filter).toBeFocused();
+});
+
+for (const from of ['Reviews', 'Fleet'])
+  test(`I1 · the review being read, searched from ${from}, keeps its place`, { tag: '@flow' }, async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 650 });
+    await openReviews(
+      page,
+      [1, 2].flatMap((number) => Array.from({ length: 14 }, () => ({ number, delivery: 'unavailable' as const }))),
+      [],
+      true,
+    );
+    const main = page.getByRole('main');
+    const row = reviews(page).locator('button[data-item]').filter({ hasText: '#2' });
+    const title = reviews(page).getByRole('region', { name: 'Détail de la review' }).getByRole('heading', { level: 2 });
+    await row.click();
+    await expect(title).toHaveText('atelier/docs #2');
+    expect(await main.evaluate((el) => (el.scrollTop = 850))).toBe(850);
+    if (from !== 'Reviews') await page.getByRole('button', { name: from, exact: true }).click();
+    await page.keyboard.press('Control+k');
+    await page.getByRole('searchbox', { name: 'Rechercher une destination' }).fill('atelier/docs #2');
+    await page.keyboard.press('Enter');
+    await expect(row).toBeFocused();
+    await expect(title).toHaveText('atelier/docs #2');
+    await expect(reviews(page).locator('button[data-item][aria-current]')).toBeInViewport({ ratio: 1 });
+    expect(await main.evaluate((el) => el.scrollTop)).toBe(850);
+  });
+
+for (const away of [false, true])
+  for (const [change, read, above] of [
+    ['a longer title', 6, 40],
+    ['a longer title just above', 13, 140],
+    ['a longer note under the line', 13, -30],
+    ['a longer title and one attempt less', 12, 200],
+    ['a longer title and one attempt folded', 12, 200],
+    ['a longer title in a rebuilt page', 13, 140],
+  ] as const) {
+    if (change.endsWith('rebuilt page') && !away) continue;
+    test(`I1 · ${change} read ${away ? 'from Fleet' : 'meanwhile'} leaves the passage in place`, { tag: '@flow' }, async ({ page }) => {
+      await page.clock.install();
+      await page.setViewportSize({ width: 1024, height: 480 });
+      const requests: { repo: string; number: number; title: string }[] = [];
+      // The last attempt of the list is the first one shown.
+      const rows: (Partial<Attempt> & { number: number; head: string })[] = Array.from({ length: 14 }, (_, i) => ({
+        number: 1,
+        id: 'attempt-' + i.toString(16),
+        head: i.toString(16).repeat(40),
+        note: 'Note.',
+      }));
+      await openReviews(page, rows, [], true, requests);
+      const space = (name: string) => page.getByRole('button', { name, exact: true });
+      const detail = page.locator('[data-part=reviews-desk] [aria-label="Détail de la review"]');
+      const title = detail.locator('h2');
+      const passage = detail.locator('[data-part=outcome]').filter({ hasText: rows[read].head });
+      await expect(title).toHaveText('atelier/docs #1');
+      await reviews(page).locator('button[data-item]').click();
+      await passage.evaluate((el, above) => {
+        const main = el.closest('main')!;
+        main.scrollTop += el.getBoundingClientRect().top - main.getBoundingClientRect().top - above;
+      }, above);
+      const place = () =>
+        passage.evaluate((el) => Math.round(el.getBoundingClientRect().top - el.closest('main')!.getBoundingClientRect().top));
+      expect(await place()).toBe(above);
+      if (away) await space('Fleet').click();
+      if (change.endsWith('rebuilt page')) {
+        await page.setViewportSize({ width: 900, height: 480 });
+        await expect(page.locator('[data-part=reviews-desk]')).toHaveCount(0);
+        await page.setViewportSize({ width: 1024, height: 480 });
+        await expect(page.locator('[data-part=reviews-desk]')).toHaveCount(1);
+      }
+      const longer = 'Un titre bien plus long '.repeat(10).trim();
+      if (change.includes('title')) requests.push({ repo: 'atelier/docs', number: 1, title: longer });
+      else rows[read].note = 'Une ligne de plus. '.repeat(20).trim();
+      if (change.endsWith('one attempt less')) rows.pop();
+      if (change.endsWith('folded')) rows[13].at = '2020-01-01T00:00:00Z';
+      await page.clock.fastForward(5100);
+      if (change.includes('title')) await expect(title).toHaveText(longer);
+      else await expect(passage).toContainText(rows[read].note!);
+      if (away) await space('Reviews').click();
+      await expect(passage).toBeInViewport();
+      // What leaves the list above it still moves the passage, but not out of sight.
+      if (change.includes('one attempt')) return;
+      await expect.poll(async () => Math.abs((await place()) - above)).toBeLessThanOrEqual(1);
+    });
+  }
+
+test('I1 · an older attempt read again leaves the passage in place', { tag: '@flow' }, async ({ page }) => {
+  await page.clock.install();
+  await page.setViewportSize({ width: 1024, height: 480 });
+  const rows = Array.from({ length: 14 }, (_, i) => ({
+    number: 1,
+    id: 'attempt-' + i,
+    state: i ? 'resolved' : 'failed',
+    note: 'Note ' + i + '.',
+  }));
+  await openReviews(page, rows, [], true, [], { epoch: 'demo', at: '2020-01-02T00:00:00Z', id: 'last' });
+  // The daemon keeps answering the same older attempt, whose reactions end up lost.
+  await page.evaluate(
+    (item) => {
+      const native = window as unknown as {
+        older: { delivery: string; reads: number };
+        __TAURI_INTERNALS__: { invoke: (name: string, query: unknown) => Promise<unknown> };
+      };
+      const { invoke } = native.__TAURI_INTERNALS__;
+      native.older = { delivery: 'pending', reads: 0 };
+      native.__TAURI_INTERNALS__.invoke = async (name, query) => {
+        if (name !== 'reviews') return invoke(name, query);
+        native.older.reads++;
+        return { version: 1, epoch: 'demo', reset: false, next: null, total: 15, items: [{ ...item, delivery: native.older.delivery }] };
+      };
+    },
+    {
+      id: 'older', repo: 'atelier/docs', number: 1, head: sha('a'), at: '2020-01-01T00:00:00Z', state: 'resolved',
+      attempts: null, note: null, verdict: 'approved', approved: false, posted: true, verifying: false,
+    },
+  );
+  const detail = page.locator('[data-part=reviews-desk] [aria-label="Détail de la review"]');
+  await page.getByRole('button', { name: 'Charger les anciens essais' }).click();
+  await expect(detail.locator('[data-part=outcome]')).toHaveCount(15);
+  const passage = detail.locator('[data-part=outcome]').filter({ hasText: 'Note 6.' });
+  const place = () =>
+    passage.evaluate((el) => Math.round(el.getBoundingClientRect().top - el.closest('main')!.getBoundingClientRect().top));
+  await passage.evaluate((el) => {
+    const main = el.closest('main')!;
+    main.scrollTop += el.getBoundingClientRect().top - main.getBoundingClientRect().top - 100;
+  });
+  expect(await place()).toBe(100);
+  await page.evaluate(() => {
+    (window as unknown as { older: { delivery: string } }).older.delivery = 'unavailable';
+  });
+  await page.clock.fastForward(5100);
+  await expect(detail.getByText('Vérifier la présence du message dans Slack.')).toHaveCount(1);
+  expect(Math.abs((await place()) - 100)).toBeLessThanOrEqual(1);
+});
+
+test('I1 · leaving after another review was opened gives its row the focus back', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 650 });
+  await openReviews(page, Array.from({ length: 12 }, (_, n) => ({ number: n + 1 })), [], true);
+  const rows = reviews(page).locator('button[data-item]');
+  const space = (name: string) => page.getByRole('button', { name, exact: true });
+  await rows.nth(9).click();
+  await page.keyboard.press('j');
+  await expect(rows.nth(10)).toBeFocused();
+  await page.keyboard.press('1');
+  await page.keyboard.press('2');
+  await expect(rows.nth(10)).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(rows.nth(10)).toHaveAttribute('aria-current', 'true');
+  await space('Fleet').click();
+  await space('Reviews').click();
+  await expect(rows.nth(10)).toBeFocused();
+});
+
+for (const width of [900, 1280])
+  test(`I1 · ${width} · a review requested without a title is named by its PR`, { tag: '@flow' }, async ({ page }) => {
+    await page.setViewportSize({ width, height: 650 });
+    await open(
+      page,
+      (b) => {
+        b.prs!.requests = [{ repo: 'atelier/app', number: 7, title: '' }];
+      },
+      true,
+    );
+    await page.getByRole('button', { name: 'Reviews', exact: true }).click();
+    const named =
+      width === 900
+        ? reviews(page).locator('summary[data-item] strong').filter({ hasText: 'atelier/app #7' })
+        : reviews(page).getByRole('region', { name: 'Détail de la review' }).getByRole('heading', { level: 2 });
+    if (width > 900) await reviews(page).locator('button[data-item]').filter({ hasText: '#7' }).click();
+    await expect(named).toHaveText('atelier/app #7');
+  });
 
 for (const width of [900, 1280]) {
   test(`I1 · ${width} · distinguish disagreement from a shared review verdict`, { tag: '@flow' }, async ({ page }) => {

@@ -25,7 +25,7 @@ pub(super) fn take_over_on(conn: &Connection, from: &str, review: &SlackReview) 
          WHERE thread = ? AND reaction = 'pending' AND lower(repo) = lower(?) AND number = ?
          AND thread IN (SELECT thread FROM slack_review_retries WHERE due_at IS NOT NULL)
          AND thread NOT IN (SELECT id FROM threads WHERE state NOT IN ('failed', 'resolved')
-           OR state = 'resolved' AND done_at IS NULL AND resolve_reason IS NOT '{FREED_FOR_RETRY}')"),
+           OR state = 'resolved' AND coalesce(resolve_reason <> '{FREED_FOR_RETRY}', done_at IS NULL))"),
         params![
             review.thread,
             review.head,

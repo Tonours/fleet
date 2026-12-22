@@ -1786,7 +1786,16 @@ fn a_review_that_starts_again_frees_its_own_slug_only() {
         let next = started(&env, &council()).await;
         assert_ne!(next.thread, first.thread);
 
-        // The owner cannot give that reason, and stops the wait by resolving it too.
+        // The owner cannot give that reason, and stops the wait by resolving it too, even
+        // once the discussion ended.
+        env.storage
+            .mark_thread_done(&first.thread, "2026-12-04T09:00:00.000Z")
+            .expect("done");
+        assert!(
+            env.storage
+                .schedule_slack_review_retry(&first.thread, "2026-12-04T09:01:00.000Z", "{}", true)
+                .expect("waiting")
+        );
         let resolve = |reason: Option<&str>| {
             let mut fields = json!({"id": first.thread});
             if let Some(reason) = reason {
@@ -1797,7 +1806,10 @@ fn a_review_that_starts_again_frees_its_own_slug_only() {
         };
         assert!(resolve(Some("retried")).await.is_err());
         assert!(resolve(None).await.expect("already resolved").already);
-        assert_eq!(env.thread(&first.thread).resolve_reason, None);
+        assert_eq!(
+            env.thread(&first.thread).resolve_reason.as_deref(),
+            Some("abandoned")
+        );
     });
 }
 

@@ -1,5 +1,6 @@
 use super::pulls::{KnownPr, PRS_PER_READ, PrReading, same_answer};
 use super::*;
+use crate::storage::db::SlackReviewExecutor;
 use std::time::Instant;
 
 /// What a call shared with other threads says of one thread's PR.
@@ -608,8 +609,16 @@ impl Threads {
     }
 
     /// Records a wake that gives a lost session's thread a new session, unless
-    /// it already had `LOST_RELAUNCHES` of them in the window.
+    /// it already had `LOST_RELAUNCHES` of them in the window. A pending Slack review
+    /// gets none: it starts again by itself, once GitHub was read for a verdict.
     pub(super) fn relaunch_lost(&self, id: &str) -> CallResult<bool> {
+        if self.storage.slack_review(id)?.is_some_and(|review| {
+            review.reaction == "pending"
+                && !review.own
+                && review.executor == SlackReviewExecutor::Thread
+        }) {
+            return Ok(false);
+        }
         let since = iso_string(now_ms() - LIMIT_WINDOW_MS);
         let prefix = format!("{id}:lost:");
         // A relaunch no pane started for yet (the runtime is down, a start

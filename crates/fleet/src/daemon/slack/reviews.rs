@@ -30,17 +30,26 @@ const FOLLOWUP_CLEAN: &str = "\nLe suivi s'arrête, sauf si la PR a bougé depui
 
 /// A review that ended without a verdict and starts again.
 pub struct RetriedReview {
-    pub thread: String,
-    /// The commit on which GitHub was seen to hold no verdict: only that one starts.
-    pub head: String,
+    /// Its head is the commit on which GitHub was seen to hold no verdict: only that one starts.
+    pub run: SlackReview,
+    pub auto_verdict: bool,
 }
 
 impl RetriedReview {
-    pub fn check_head(&self, head: &str) -> std::result::Result<(), String> {
-        if self.head == head {
-            Ok(())
-        } else {
+    /// Whether `posted`, read on GitHub, ends this review with no other run.
+    pub(super) fn answered_by(&self, posted: &Posted) -> bool {
+        review_link(&posted.url, &self.run)
+            && !(self.auto_verdict && posted.verdict == PostedVerdict::Commented)
+    }
+
+    /// Refuses a start when a push or an answer came since: the next pass reads GitHub again.
+    pub fn check(&self, head: &str, posted: Option<&Posted>) -> std::result::Result<(), String> {
+        if self.run.head != head {
             Err("la PR a changé pendant la relance".into())
+        } else if posted.is_some_and(|posted| self.answered_by(posted)) {
+            Err("un verdict vient d'arriver sur la PR".into())
+        } else {
+            Ok(())
         }
     }
 }

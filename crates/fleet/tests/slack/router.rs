@@ -293,7 +293,12 @@ fn acting(
                 });
             }
             let head = REVIEW_HEAD.with(|head| head.borrow().clone());
-            if let Some(Err(error)) = origin.retry.as_ref().map(|retry| retry.check_head(&head)) {
+            if let Some(Err(error)) = origin.retry.as_ref().map(|retry| {
+                retry.check(
+                    &head,
+                    LATE_REVIEW.with(|late| late.borrow().clone()).as_ref(),
+                )
+            }) {
                 return Box::pin(async move { Err(error) });
             }
             if origin.retry.is_none()
@@ -341,7 +346,7 @@ fn acting(
             };
             let review = if let Some(retry) = retry {
                 fleet::storage::db::SlackStart::ReviewRetry {
-                    from: retry.thread,
+                    from: retry.run.thread,
                     review: Box::new(review),
                 }
             } else if again {
@@ -422,6 +427,7 @@ fn acting(
     });
     PR_ACTIVITY.with(|answer| *answer.borrow_mut() = Ok(pr_activity(FIRST_HEAD, None)));
     REVIEW_HEAD.with(|head| *head.borrow_mut() = FIRST_HEAD.to_string());
+    LATE_REVIEW.with(|late| *late.borrow_mut() = None);
     REVIEW_OWN.with(|own| own.set(false));
     actions.investigate = Rc::new(|params| {
         STARTS.with(|starts| starts.borrow_mut().push(("investigate", params)));
@@ -511,6 +517,7 @@ thread_local! {
     static ACTIVITY_HANDLER: RefCell<Option<fleet::daemon::slack::ReviewActivityFn>> = const { RefCell::new(None) };
     static PR_ACTIVITY: RefCell<Result<fleet::daemon::prs::ReviewActivity, String>> = const { RefCell::new(Err(String::new())) };
     static REVIEW_HEAD: RefCell<String> = const { RefCell::new(String::new()) };
+    static LATE_REVIEW: RefCell<Option<Posted>> = const { RefCell::new(None) };
     static REVIEW_OWN: Cell<bool> = const { Cell::new(false) };
     static AUTO_VERDICT: Cell<bool> = const { Cell::new(false) };
     static TICKET_RESULT: RefCell<fleet::daemon::slack::TicketResult> = const { RefCell::new(fleet::daemon::slack::TicketResult::Waiting) };

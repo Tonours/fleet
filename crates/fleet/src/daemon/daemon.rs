@@ -2737,10 +2737,9 @@ pub async fn start_daemon(options: DaemonOptions) -> Result<Daemon, StartupError
                     }
                     let prs = prs.ok_or("gh is not set up.")?;
                     let target = prs.review_target(&repo, number).await?;
-                    // A verdict may already stand on a commit nobody checked: the
-                    // next pass reads it first.
                     if let Some(retry) = &origin.retry {
-                        retry.check_head(&target.head)?;
+                        let posted = prs.posted_review(&retry.run).await?;
+                        retry.check(&target.head, posted.as_ref())?;
                     }
                     // Another author's PR goes through the review watcher: a
                     // review request on GitHub, nothing stored (works without [slack]).
@@ -2826,7 +2825,7 @@ pub async fn start_daemon(options: DaemonOptions) -> Result<Daemon, StartupError
                     };
                     let review = if let Some(retry) = &origin.retry {
                         crate::storage::db::SlackStart::ReviewRetry {
-                            from: retry.thread.clone(),
+                            from: retry.run.thread.clone(),
                             review: Box::new(row),
                         }
                     } else if origin.again {
@@ -2849,7 +2848,7 @@ pub async fn start_daemon(options: DaemonOptions) -> Result<Daemon, StartupError
                             params["slug"].as_str().unwrap_or_default(),
                             &repo,
                             number,
-                            origin.retry.as_ref().map(|retry| retry.thread.as_str()),
+                            origin.retry.as_ref().map(|retry| retry.run.thread.as_str()),
                         )
                         .await
                         .map_err(|e| e.message().to_string())?;

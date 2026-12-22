@@ -10,8 +10,8 @@ use fleet::daemon::panes::{PaneStartResult, PaneStatus};
 use fleet::daemon::socket::CallError;
 use fleet::harness::transcripts::{ContextSize, Failed, Turn};
 use fleet::storage::db::{
-    Handover, NewThread, NewWake, PaneFields, SessionEnd, SessionOutcome, ThreadFields,
-    ThreadState, WakeRecord, WakeRuleName,
+    Handover, NewThread, NewWake, PaneFields, SessionEnd, SessionOutcome, SlackReview,
+    SlackReviewExecutor, ThreadFields, ThreadState, WakeRecord, WakeRuleName,
 };
 use fleet::time::{iso_string, now_ms};
 use scripted::{IDLE, Scripted, WORKING, scripted};
@@ -613,6 +613,53 @@ fn fails_a_working_thread_whose_session_ended_on_the_second_sweep() {
             let t = setup("pi", None);
             t.end(outcome);
             t.lost().await;
+        }
+    });
+}
+
+// it: a lost review of another author's PR fails at once, since it starts again by itself; one of
+// the owner's PR, or one already settled, is relaunched as any thread
+#[test]
+fn a_lost_review_that_starts_again_by_itself_is_not_relaunched() {
+    run(async {
+        for (own, reaction, relaunched) in [
+            (false, "pending", false),
+            (true, "pending", true),
+            (false, "done", true),
+        ] {
+            let t = setup("pi", None);
+            t.env
+                .storage
+                .insert_slack_review(&SlackReview {
+                    thread: "t1".into(),
+                    channel: "D0DMCHAN".into(),
+                    root_ts: "1.0".into(),
+                    request_ts: "1.0".into(),
+                    repo: "o/r".into(),
+                    number: 7,
+                    head: "a".repeat(40),
+                    reviewer: "me".into(),
+                    own,
+                    baseline_review: 0,
+                    executor: SlackReviewExecutor::Thread,
+                    receipt: None,
+                    created_at: "2026-12-04T08:00:00.000Z".into(),
+                    verify_started_at: None,
+                    result: None,
+                    reaction: "pending".into(),
+                    reacted_at: None,
+                })
+                .expect("review row");
+            t.sql(&format!("UPDATE slack_reviews SET reaction = '{reaction}'"));
+            t.end(SessionOutcome::Crashed);
+            t.sweep().await;
+            t.sweep().await;
+            let state = if relaunched {
+                ThreadState::Working
+            } else {
+                ThreadState::Failed
+            };
+            assert_eq!(t.state(), state, "{own} {reaction}");
         }
     });
 }

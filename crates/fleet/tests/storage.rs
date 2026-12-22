@@ -6119,7 +6119,12 @@ fn a_waiting_review_is_not_a_failed_thread() {
     assert_eq!(shown()["waiting"], "failed");
     assert!(
         storage
-            .schedule_slack_review_retry("waiting", DUE, "e", true)
+            .schedule_slack_review_retry(
+                "waiting",
+                &fleet::time::iso_string(fleet::time::now_ms()),
+                "e",
+                true
+            )
             .unwrap()
     );
     let after = shown();
@@ -6139,6 +6144,29 @@ fn a_waiting_review_is_not_a_failed_thread() {
         !failed.contains(&"waiting".to_string())
     };
     assert_eq!((hidden(-120), hidden(9), hidden(11)), (true, true, false));
+    assert_eq!(shown()["waiting"], "failed");
+
+    // Its name may have been freed for that attempt: it is told all the same.
+    let state = |state: &str| {
+        rusqlite::Connection::open(db_path(&dir))
+            .unwrap()
+            .execute(
+                "UPDATE threads SET state = ?1 WHERE id = 'waiting'",
+                [state],
+            )
+            .unwrap();
+    };
+    state("resolved");
+    let told = || ids(storage.failed_threads("2026-01-01").unwrap());
+    assert_eq!(told(), ["plain", "settled", "waiting"]);
+    assert_eq!(shown()["waiting"], "failed");
+    let soon = fleet::time::iso_string(fleet::time::now_ms());
+    storage
+        .schedule_slack_review_retry("waiting", &soon, "e", true)
+        .unwrap();
+    assert_eq!(told(), ["plain", "settled"]);
+    assert_eq!(shown()["waiting"], "starting");
+    state("failed");
     let db = rusqlite::Connection::open(db_path(&dir)).unwrap();
     db.execute("DELETE FROM slack_review_retries", []).unwrap();
     assert_eq!(storage.failed_threads("2026-01-01").unwrap().len(), 2);

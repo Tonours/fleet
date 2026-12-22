@@ -2525,9 +2525,14 @@ const NOT_A_PENDING_REVIEW: &str = "NOT EXISTS (SELECT 1 FROM slack_reviews p
     WHERE p.thread = t.id AND p.reaction = 'pending' AND p.executor = 'thread' AND p.own = 0
     AND julianday(coalesce(w.due_at, t.updated_at)) > julianday('now', '-10 minutes'))";
 
+/// On `threads t`: its review waits for an attempt nothing starts. It may be resolved by then.
+const STUCK_REVIEW: &str = "EXISTS (SELECT 1 FROM slack_review_retries w
+    WHERE w.thread = t.id AND julianday(w.due_at) <= julianday('now', '-10 minutes'))";
+
 /// The state shown for the discussion `t` of review request `r`: one waiting for its next
-/// attempt is starting, whatever became of the previous one.
-const REVIEW_THREAD_STATE: &str = "CASE WHEN EXISTS (SELECT 1 FROM slack_review_retries w WHERE w.thread = r.thread AND w.due_at IS NOT NULL) THEN 'starting' ELSE t.state END";
+/// attempt is starting, or failed when nothing starts it, whatever became of the previous one.
+const REVIEW_THREAD_STATE: &str = "coalesce((SELECT CASE WHEN julianday(w.due_at) > julianday('now', '-10 minutes') THEN 'starting' ELSE 'failed' END
+    FROM slack_review_retries w WHERE w.thread = r.thread AND w.due_at IS NOT NULL), t.state)";
 
 /// One column of the first row, `None` without a row.
 fn query_value<T: FromSql>(conn: &Connection, sql: &str, params: impl Params) -> Res<Option<T>> {

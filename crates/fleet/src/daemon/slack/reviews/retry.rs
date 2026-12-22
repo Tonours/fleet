@@ -1,8 +1,8 @@
 //! A review that ends without a verdict starts again by itself: the owner waits for a verdict and
 //! has nothing to restart by hand.
 use super::{
-    PostedVerdict, Result, RetriedReview, ReviewOrigin, Slack, SlackReview, SlackReviewExecutor,
-    StorageError, ThreadState, Verdict, iso_string, parse_ms, review_link,
+    Result, RetriedReview, ReviewOrigin, Slack, SlackReview, SlackReviewExecutor, StorageError,
+    ThreadState, Verdict, iso_string, parse_ms,
 };
 use crate::daemon::prs::Posted;
 use crate::storage::db::{FREED_FOR_RETRY, SlackReviewRetry};
@@ -152,15 +152,15 @@ impl Slack {
             run.head.clone()
         };
         // The run may have posted its verdict before it failed.
-        let probe = SlackReview {
-            head: head.clone(),
-            ..run.clone()
+        let attempt = RetriedReview {
+            run: SlackReview {
+                head: head.clone(),
+                ..run.clone()
+            },
+            auto_verdict: self.auto_verdict,
         };
-        match (self.actions.review_posted)(probe).await {
-            Ok(Some(posted))
-                if review_link(&posted.url, run)
-                    && !(self.auto_verdict && posted.verdict == PostedVerdict::Commented) =>
-            {
+        match (self.actions.review_posted)(attempt.run.clone()).await {
+            Ok(Some(posted)) if attempt.answered_by(&posted) => {
                 return self.settle(run, &head, Some(posted));
             }
             Ok(_) => {}
@@ -169,16 +169,16 @@ impl Slack {
         if !activity.open {
             return self.give_up(run, &retry, Some("La PR est fermée ou mergée"));
         }
+        if expired(run, (self.now)()) {
+            return self.postpone(run, &retry, "la demande a plus de trois jours");
+        }
         let origin = ReviewOrigin {
             channel: run.channel.clone(),
             root_ts: run.root_ts.clone(),
             request_ts: run.request_ts.clone(),
             created_at: run.created_at.clone(),
             again: false,
-            retry: Some(RetriedReview {
-                thread: run.thread.clone(),
-                head,
-            }),
+            retry: Some(attempt),
         };
         let params = json!({"repo": run.repo, "number": run.number});
         match (self.actions.review)(params, origin).await {
@@ -279,12 +279,14 @@ impl Slack {
         Ok(Next::GiveUp(result))
     }
 
-    /// Resolved before its session ended, and not to free its name for another attempt.
+    /// Resolved before its session ended, or with a reason: only the one that frees its
+    /// name for another attempt is not a stop.
     fn stopped_by_owner(&self, thread: &str) -> std::result::Result<bool, StorageError> {
         Ok(self.storage.thread(thread)?.is_some_and(|thread| {
             thread.state == ThreadState::Resolved
-                && thread.done_at.is_none()
-                && thread.resolve_reason.as_deref() != Some(FREED_FOR_RETRY)
+                && thread
+                    .resolve_reason
+                    .map_or(thread.done_at.is_none(), |reason| reason != FREED_FOR_RETRY)
         }))
     }
 }
@@ -296,5 +298,5 @@ fn due_at(run: &SlackReview, at: i64) -> String {
 }
 
 fn expired(run: &SlackReview, now: i64) -> bool {
-    parse_ms(&run.created_at).is_none_or(|asked| now - asked > GIVE_UP_MS)
+    parse_ms(&run.created_at).is_none_or(|asked| now - asked >= GIVE_UP_MS)
 }

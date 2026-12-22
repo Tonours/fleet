@@ -191,11 +191,15 @@ fn an_outage_costs_no_attempt() {
                     sweep_at(&rig, 72 * 60 + 1).await;
                     let told = review_diagnostics(&rig);
                     assert_eq!(told.len(), 1);
-                    let why = if refused { "PR fermée" } else { OUTAGE };
+                    let why = if refused {
+                        "plus de trois jours"
+                    } else {
+                        OUTAGE
+                    };
                     assert!(told[0].to_string().contains(why), "{}", told[0]);
                 }
                 down(false);
-                sweep_at(&rig, 72 * 60 + 10).await;
+                sweep_at(&rig, if lasts { 72 * 60 + 10 } else { 60 }).await;
                 assert_eq!(starts().len(), if lasts { 1 } else { 2 });
                 rig.slack.stop().await;
             }
@@ -321,7 +325,7 @@ fn a_failed_followup_run_starts_again() {
 #[test]
 fn a_pause_longer_than_three_days_ends_the_review() {
     run(async {
-        for (minute, told) in [(72 * 60 - 1, 0), (72 * 60 + 1, 1)] {
+        for (minute, told) in [(72 * 60 - 2, 0), (72 * 60, 1)] {
             let rig = rig();
             requested(&rig).await;
             fail(&rig, "th-2");
@@ -401,9 +405,9 @@ fn a_review_that_never_opens_ends_after_three_days() {
         fail(&rig, "th-2");
         sweep_at(&rig, 0).await;
         LAUNCH_FAILS.with(|fails| fails.set(true));
-        sweep_at(&rig, 72 * 60).await;
+        sweep_at(&rig, 72 * 60 - 1).await;
         assert!(review_diagnostics(&rig).is_empty());
-        sweep_at(&rig, 72 * 60 + 1).await;
+        sweep_at(&rig, 72 * 60).await;
         sweep_at(&rig, 90 * 60).await;
         assert_eq!(review_diagnostics(&rig).len(), 1);
         assert_eq!(starts().len(), 2);
@@ -439,11 +443,22 @@ fn a_shortcut_gets_the_verdict_after_an_attempt_that_never_opened() {
 #[test]
 fn a_review_stopped_during_the_github_reading_does_not_start_again() {
     run(async {
-        for (reason, expected) in [(None, 1), (Some("superseded"), 1), (Some("retried"), 2)] {
+        for (ended, reason, expected) in [
+            (false, None, 1),
+            (false, Some("superseded"), 1),
+            (false, Some("retried"), 2),
+            (true, Some("abandoned"), 1),
+            (true, Some("retried"), 2),
+        ] {
             let rig = rig();
             requested(&rig).await;
             fail(&rig, "th-2");
             sweep_at(&rig, 0).await;
+            if ended {
+                rig.storage
+                    .mark_thread_done("th-2", &iso_string(T0))
+                    .unwrap();
+            }
             let storage = Rc::clone(&rig.storage);
             ACTIVITY_HANDLER.with(|handler| {
                 *handler.borrow_mut() = Some(Rc::new(move |_, _| {
@@ -464,8 +479,12 @@ fn a_review_stopped_during_the_github_reading_does_not_start_again() {
             sweep_at(&rig, 1).await;
             sweep_at(&rig, 10).await;
             let pending = rig.storage.pending_slack_reviews().unwrap();
-            assert_eq!(pending.len(), expected - 1, "{reason:?}");
-            assert_eq!(review_diagnostics(&rig).len(), 2 - expected, "{reason:?}");
+            assert_eq!(pending.len(), expected - 1, "{ended} {reason:?}");
+            assert_eq!(
+                review_diagnostics(&rig).len(),
+                2 - expected,
+                "{ended} {reason:?}"
+            );
             rig.slack.stop().await;
         }
     });
@@ -582,7 +601,36 @@ fn a_late_reading_does_not_end_a_review_asked_again() {
     });
 }
 
-// it: an attempt planned close to the third day does not put off the end of the review
+// it: a verdict posted between the reading and the start is read, not reviewed again; a comment
+// review is one only without auto-verdict
+#[test]
+fn an_attempt_does_not_start_over_a_verdict_just_posted() {
+    run(async {
+        for (auto, verdict, waits) in [
+            (false, PostedVerdict::ChangesRequested, true),
+            (true, PostedVerdict::ChangesRequested, true),
+            (false, PostedVerdict::Commented, true),
+            (true, PostedVerdict::Commented, false),
+        ] {
+            AUTO_VERDICT.with(|on| on.set(auto));
+            let rig = rig();
+            requested(&rig).await;
+            fail(&rig, "th-2");
+            sweep_at(&rig, 0).await;
+            LATE_REVIEW.with(|late| *late.borrow_mut() = held(7, verdict));
+            sweep_at(&rig, 1).await;
+            silent(&rig);
+            POSTED_REVIEW.with(|answer| *answer.borrow_mut() = Ok(held(7, verdict)));
+            sweep_at(&rig, 6).await;
+            assert_eq!(starts().len(), 2 - usize::from(waits), "{auto} {verdict:?}");
+            assert_eq!(review_results(&rig).len(), usize::from(waits));
+            rig.slack.stop().await;
+        }
+    });
+}
+
+// it: an attempt planned close to the third day neither puts off the end of the review nor starts
+// after it
 #[test]
 fn a_planned_attempt_does_not_outlive_the_three_days() {
     run(async {
@@ -601,9 +649,9 @@ fn a_planned_attempt_does_not_outlive_the_three_days() {
             sweep_at(&rig, 72 * 60 - 1).await;
             silent(&rig);
             rig.storage.set_paused(paused).unwrap();
-            sweep_at(&rig, 72 * 60 + 1).await;
-            assert_eq!(review_diagnostics(&rig).len(), usize::from(paused));
-            assert_eq!(starts().len(), 2 - usize::from(paused));
+            sweep_at(&rig, 72 * 60).await;
+            assert_eq!(review_diagnostics(&rig).len(), 1);
+            assert_eq!(starts().len(), 1);
             rig.slack.stop().await;
         }
     });

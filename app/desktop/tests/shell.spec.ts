@@ -69,7 +69,7 @@ test('1 on Fleet moves to the decision that waits, then answers it', { tag: '@fl
   await expect(options.nth(1)).toBeChecked();
 });
 
-test('a choice scrolled out of view is shown again before a key acts on it', { tag: '@flow' }, async ({ page }) => {
+test('a choice scrolled out of view is shown when a digit makes it and before Enter sends it', { tag: '@flow' }, async ({ page }) => {
   const rig = await open(page, undefined, true, true, { eligible: true, prepare: (chat) => seedMessages(chat, 9) });
   const card = page.locator('[data-part=ask-decision]');
   const main = page.getByRole('main');
@@ -84,11 +84,10 @@ test('a choice scrolled out of view is shown again before a key acts on it', { t
   await away();
   await expect(card.getByRole('heading').first()).not.toBeInViewport();
   await page.keyboard.press('2');
-  await expect(card.getByRole('heading').first()).toBeInViewport();
-  await expect(card.locator('input:checked')).toHaveCount(0);
-  await page.keyboard.press('2');
   const chosen = card.locator('input:checked');
+  await expect(chosen).toBeInViewport();
   await expect(chosen).toBeFocused();
+  await expect(card.locator('[data-part=option]').nth(1).locator('input')).toBeChecked();
   const before = await step.textContent();
   await away();
   await expect(chosen).not.toBeInViewport();

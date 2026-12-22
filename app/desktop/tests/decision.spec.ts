@@ -425,23 +425,32 @@ test('the card names Enter to send only while an answer can be sent', { tag: '@f
   expect(rig.chat.decisions.calls).toEqual([]);
 });
 
-test('a digit shows an option below the window before it chooses it', { tag: '@flow' }, async ({ page }) => {
-  await page.setViewportSize({ width: 1000, height: 525 });
-  await open(page, undefined, true, true, {
-    prepare: (chat) => rewrite(chat, (d) => (d.questions[0].options[0].label = Array(24).fill('Une ligne').join('\n'))),
+test('a digit shows the option it chooses below the window, and Enter sends that one', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 900, height: 650 });
+  const rig = await open(page, undefined, true, true, {
+    prepare: (chat) =>
+      rewrite(chat, (d) => {
+        d.questions = [
+          { ...d.questions[0], options: Array.from({ length: 9 }, (_, i) => ({ key: `o${i + 1}`, label: `Option ${i + 1}\nUne\nDeux\nTrois` })) },
+        ];
+      }),
   });
   const c = page.locator('[data-part=ask-decision]');
-  const second = c.locator('[data-part=option]').nth(1);
+  const last = c.locator('[data-part=option]').nth(8);
   await page.getByRole('main').focus();
   await page.keyboard.press('1');
   await expect(c.getByRole('heading').first()).toBeFocused();
-  await expect(second).not.toBeInViewport();
-  await page.keyboard.press('2');
-  await expect(second).toBeInViewport();
-  await expect(second.locator('input')).toBeFocused();
-  await expect(c.locator('input:checked')).toHaveCount(0);
-  await page.keyboard.press('2');
-  await expect(second.locator('input')).toBeChecked();
+  await page.keyboard.press('1');
+  await expect(c.locator('[data-part=option]').first().locator('input')).toBeChecked();
+  await expect(last).not.toBeInViewport();
+  await page.keyboard.press('9');
+  await expect(last).toBeInViewport();
+  await expect(last.locator('input')).toBeFocused();
+  await expect(last.locator('input')).toBeChecked();
+  await expect(c.locator('input:checked')).toHaveCount(1);
+  await page.keyboard.press('Enter');
+  await expect.poll(() => JSON.stringify(rig.chat.decisions.calls)).toContain('o9');
+  expect(JSON.stringify(rig.chat.decisions.calls)).not.toContain('"o1"');
 });
 
 test(

@@ -243,6 +243,7 @@ mod asks;
 pub(crate) mod board_rows;
 mod events;
 mod fix_grants;
+mod reuse;
 pub use fix_grants::FixGrant;
 mod migrations;
 pub(crate) mod proposals;
@@ -2650,6 +2651,8 @@ pub struct Storage {
     pub(crate) review_followup: std::cell::Cell<bool>,
     health: RefCell<Option<crate::health::Recorder>>,
     conn: RefCell<Option<Connection>>,
+    /// Results a read-only connection may give again; none on the others.
+    reuse: Option<RefCell<reuse::Reuse>>,
     /// The agents the config marks as specialists, with the repos each
     /// lists. The daemon sets it once at start (a config change restarts
     /// it); until then no session is one.
@@ -2693,6 +2696,7 @@ impl Storage {
             review_followup: Default::default(),
             health: RefCell::default(),
             conn: RefCell::new(Some(conn)),
+            reuse: None,
             specialists: RefCell::default(),
             live_starts: RefCell::default(),
             reads: RefCell::default(),

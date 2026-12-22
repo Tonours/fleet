@@ -61,7 +61,7 @@ jobs:
           cargo check --locked -p fleet --lib
           cargo test --locked --test architecture --test ci
 
-  macos:
+  macos-lint:
     runs-on: macos-15
     timeout-minutes: 60
     steps:
@@ -75,10 +75,52 @@ jobs:
         with:
           toolchain: stable
           components: clippy
-      - name: Lint and test on macOS
+      - name: Lint, build the examples and run the doc tests
         run: |
           cargo clippy --locked --all-targets -- -D warnings
-          cargo test --locked --no-fail-fast
+          cargo build --config .github/cargo.toml --locked --examples
+          cargo test --config .github/cargo.toml --locked --no-fail-fast --doc
+
+  macos-tests:
+    runs-on: macos-15
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
+    outputs:
+      shard-1: ${{ steps.suite.outputs.shard-1 }}
+      shard-2: ${{ steps.suite.outputs.shard-2 }}
+      shard-3: ${{ steps.suite.outputs.shard-3 }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+        with:
+          toolchain: stable
+      - name: Run a third of the test targets
+        id: suite
+        run: |
+          targets="$(node scripts/test-shard.mjs ${{ matrix.shard }} 3)"
+          cargo test --config .github/cargo.toml --locked --no-fail-fast $targets
+          echo "shard-${{ matrix.shard }}=passed" >> "$GITHUB_OUTPUT"
+
+  # The one macOS verdict that main-ci-green.sh and the release workflow read.
+  macos:
+    if: ${{ always() }}
+    needs: [macos-lint, macos-tests]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      # GitHub can report a matrix as successful when one of its machines never started, so each shard signs.
+      - name: Require the lint and every shard
+        run: |
+          test "${{ needs.macos-lint.result }} ${{ needs.macos-tests.result }}" = "success success"
+          test "${{ join(needs.macos-tests.outputs.*, ' ') }}" = "passed passed passed"
 
   gitleaks:
     runs-on: ubuntu-latest

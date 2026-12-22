@@ -1,5 +1,6 @@
 //! Relations used for one board render. Keep these maps local to the read.
 use super::*;
+use std::rc::Rc;
 
 pub(crate) struct ThreadLinks {
     open_parents: HashSet<String>,
@@ -30,7 +31,7 @@ struct CiRead {
 
 pub(crate) struct BoardRows {
     ci: BTreeMap<String, CiRead>,
-    pub links: ThreadLinks,
+    pub links: Rc<ThreadLinks>,
     pub sessions: BTreeMap<String, SessionRecord>,
     pub steps: BTreeMap<String, Vec<ThreadStep>>,
     pub incidents: BTreeMap<String, Vec<CiIncident>>,
@@ -106,7 +107,7 @@ impl Storage {
     }
 
     pub(crate) fn board_rows(&self, threads: &[&ThreadRecord]) -> Result<BoardRows, StorageError> {
-        let links = self.thread_links(threads.iter().copied())?;
+        let links = Rc::new(self.thread_links(threads.iter().copied())?);
         let ids: HashSet<_> = threads.iter().map(|t| &t.id).collect();
         let session_ids: HashSet<_> = threads
             .iter()

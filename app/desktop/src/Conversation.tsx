@@ -913,7 +913,7 @@ export function Conversation({
     const workspace = list?.closest('[data-part=workspace]');
     if (!list || !main || !workspace) return;
     rememberTranscriptTop(list, main);
-    const observer = new ResizeObserver(() => {
+    const settle = () => {
       // With an empty transcript a late decision can push the entire composer
       // below the fold. Follow an explicit jump only until the reader moves.
       const keepComposer = revealedAt.current === main.scrollTop && document.activeElement === composerInput.current;
@@ -924,9 +924,17 @@ export function Conversation({
       } else {
         revealedAt.current = null;
       }
-    });
+    };
+    const observer = new ResizeObserver(settle);
     observer.observe(workspace);
-    return () => observer.disconnect();
+    // A retried detail can hide its error and fail again within one frame: the size
+    // ends unchanged, so ResizeObserver stays silent, but scrollTop was already moved.
+    const mutations = new MutationObserver(settle);
+    mutations.observe(workspace, { childList: true, characterData: true, subtree: true });
+    return () => {
+      observer.disconnect();
+      mutations.disconnect();
+    };
   }, [page?.id]);
   const [storageIssue, setStorageIssue] = useState(false);
   const alive = useRef(true);
@@ -986,6 +994,9 @@ export function Conversation({
     };
     onScroll();
     const observer = new ResizeObserver(() => {
+      // The scroll padding of main must stop below the button that hangs from the composer:
+      // revealing a button inside it would scroll to the end and remove the button.
+      if (composer) main.style.setProperty('--composer', `${composer.offsetHeight}px`);
       if (pinned && !main.querySelector('details[open]:focus-within') && distance() > 0)
         main.scrollTop = main.scrollHeight;
       onScroll();
@@ -1805,6 +1816,7 @@ export function Conversation({
           ) : paging ? null : (
             <div
               data-part="composer"
+              data-sticky={main || stickyComposer ? '' : undefined}
               className={cn(
                 'relative mt-auto bg-background pt-3 pb-4 short:py-2',
                 (main || stickyComposer) && 'bottom-0 z-10 [@media(min-height:30rem)]:sticky',

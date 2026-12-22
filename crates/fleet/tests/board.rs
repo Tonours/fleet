@@ -2476,6 +2476,62 @@ fn lists_the_open_and_recently_closed_tickets_and_the_threads_resolved_in_the_la
 }
 
 #[test]
+fn a_worker_board_follows_each_commit_and_drops_what_the_clock_passed() {
+    run(async {
+        let seeded = seeded();
+        let storage = &seeded.storage;
+        let moment = real_now();
+        let done_at = |id: &str, identifier: &str, hours: i64| {
+            let at = iso(moment - hours * 60 * MINUTE);
+            storage
+                .record_ticket(&new_ticket(id, identifier, id, TicketState::Done, &at))
+                .expect("ticket");
+        };
+        done_at("early", "ENG-1", 20);
+        storage
+            .record_thread(&new_thread("over", "over", None))
+            .expect("thread");
+        storage
+            .set_thread_state("over", ThreadState::Working, &ThreadFields::default())
+            .expect("state");
+        let merged = Resolved {
+            resolution: ThreadResolution::Merged,
+            head: None,
+            kept: None,
+        };
+        storage.resolve_thread("over", &merged).expect("resolve");
+        let mut board = deps(
+            storage,
+            spec_of(&fleet_dir()),
+            pane_fn(Box::new(|_| Ok(PaneStatus::Gone))),
+        );
+        let clock = Rc::new(std::cell::Cell::new(moment));
+        let read = Rc::clone(&clock);
+        board.now = Some(Rc::new(move || read.get()));
+        board.worker = Some(fleet::daemon::board::BoardWorker::new(
+            seeded._dir.path().join("fleet.sqlite"),
+            seeded._dir.path().join("trust.json"),
+            false,
+        ));
+        let shown = async || {
+            let view = board_snapshot(&board).await.expect("worker board");
+            (ids_of(&view["tickets"]), ids_of(&view["recent"]))
+        };
+        let over = || vec!["over".to_string()];
+        assert_eq!(shown().await, (vec!["early".into()], over()));
+        assert_eq!(shown().await, (vec!["early".into()], over()));
+        done_at("late", "ENG-2", 1);
+        assert_eq!(shown().await.0.len(), 2);
+        clock.set(moment + 5 * 60 * MINUTE);
+        assert_eq!(shown().await, (vec!["late".into()], over()));
+        clock.set(moment + 25 * 60 * MINUTE);
+        assert_eq!(shown().await, (vec![], vec![]));
+        clock.set(moment);
+        assert_eq!(shown().await.0.len(), 2);
+    });
+}
+
+#[test]
 fn shows_a_pending_proposal_in_needs_you_once_the_decider_left_it() {
     let Seeded { storage, _dir, .. } = seeded();
     storage.record_proposal(&proposal("P1")).expect("record");

@@ -584,6 +584,51 @@ test('a key right after a move acts on the list as it is now', { tag: '@flow' },
   await expect(rows.last()).toBeFocused();
 });
 
+test('the last hour has moved on from the first frame of a list', { tag: '@flow' }, async ({ page }) => {
+  const now = Date.parse('2026-12-15T10:00:00Z');
+  let elapsed = 0;
+  let reads = 0;
+  await page.clock.install({ time: now });
+  await open(
+    page,
+    (board) => {
+      reads++;
+      board.at = new Date(now + elapsed).toISOString();
+      const [group] = board.prs!.groups!;
+      group.items = ['Bientôt ancienne', 'Récente'].map((title, i) => ({
+        ...group.items[0],
+        number: 500 + i,
+        title,
+        updatedAt: new Date(i ? now : now - 59 * 60000).toISOString(),
+      }));
+    },
+    true,
+    true,
+    { now },
+  );
+  const rows = page.locator('section[aria-label="Mes PR"] [data-item]');
+  await page.keyboard.press('p');
+  await page.keyboard.press('h');
+  await expect(rows).toHaveCount(2);
+  await page.keyboard.press('2');
+  await expect(here(page)).toContainText('Reviews');
+  await page.waitForTimeout(200);
+  for (elapsed of [0, 65_000]) {
+    const before = reads;
+    await page.clock.fastForward(5100);
+    await expect.poll(() => reads).toBeGreaterThan(before);
+    await page.waitForTimeout(200);
+  }
+  // A mouse press this early lands on the row that stays, not on one about to leave.
+  const first = await page.evaluate(async () => {
+    const mine = document.querySelector<HTMLElement>('section[aria-label="Mes PR"]')!;
+    document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'p', bubbles: true, cancelable: true }));
+    for (let i = 0; i < 200 && mine.hidden; i++) await Promise.resolve();
+    return [...mine.querySelectorAll('[data-item]')].map((row) => row.textContent!.includes('Récente'));
+  });
+  expect(first).toEqual([true]);
+});
+
 test('the bottom margin of a list is there from its first frame', { tag: '@flow' }, async ({ page }) => {
   await open(page, undefined, true, true);
   await expect(field(page)).toBeVisible();

@@ -504,7 +504,8 @@ export const Workspace = memo(function Workspace(props: Props) {
     // A space that has been opened stays mounted: leaving it at once must not reset it.
     setComplete(true);
     landed.current = null;
-    setDirect(inside);
+    // The last hour goes by without redrawing the list: rows may have left it.
+    setDirect(inside || (recent && to === 'personal'));
     setMoves((n) => n + 1);
     setSpace(to);
   }
@@ -776,14 +777,9 @@ export const Workspace = memo(function Workspace(props: Props) {
     // placed again, unless the reader has moved in between.
     const at = landed.current;
     const focus = document.activeElement;
-    // The row that had the focus may have left the list meanwhile.
-    const lost = !!at && focus === document.body && at.focus !== focus;
-    const { scrollTop: top, scrollHeight, clientHeight } = main.current;
-    // A list that got shorter brings the end up to the reader, who has not moved.
-    const still = !!at && (at.top === top || (top < at.top && scrollHeight - clientHeight - top < 1));
-    if (!at || ((lost || at.focus === focus) && still)) {
+    if (!at || (at.focus === focus && at.top === main.current.scrollTop)) {
       restore(main.current, positions.current[space]);
-    } else if (lost) main.current.focus({ preventScroll: true });
+    }
     landed.current = settled === space ? null : { focus: document.activeElement, top: main.current.scrollTop };
     move.current = settled !== space;
   }, [space, settled, main]);

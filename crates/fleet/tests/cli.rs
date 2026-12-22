@@ -1122,8 +1122,8 @@ fn a_usage_error_prints_the_usage_of_its_own_command_only() {
                 "fleet: thread cost needs a second argument\nusage: fleet <command>\n  thread cost <thread>\n",
             ),
             (
-                &["thread", "--pretty", "cost"],
-                "fleet: thread cost needs a second argument\nusage: fleet <command>\n  thread cost <thread>\n",
+                &["ask", "--pretty", "thread"],
+                "fleet: missing --request or --request-file\nusage: fleet <command>\n  ask <agent> (--request <text> | --request-file <path>) [--wait]\n  ask thread <thread> (--request <text> | --request-file <path>) [--wait]\n",
             ),
             (
                 &["logs daemon"],

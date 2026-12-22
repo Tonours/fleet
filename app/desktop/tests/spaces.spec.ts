@@ -410,6 +410,9 @@ test('an answer read behind another space does not scroll it', { tag: '@flow' },
     await page.waitForFunction(() => (window as unknown as { held: { ready: boolean } }).held.ready);
     const seen = await page.evaluate(async () => {
       const { held } = window as unknown as { held: { ready: boolean; give: () => void } };
+      // A key pressed before Fleet has settled closes the conversation at once.
+      // A still page may never call back on its own.
+      await new Promise((resolve) => requestIdleCallback(resolve, { timeout: 1000 }));
       const main = document.querySelector('main')!;
       const fleet = document.querySelector<HTMLElement>('section[aria-label="Fleet"]')!;
       let drawn = false;

@@ -154,6 +154,29 @@ pub fn can_write_path(allow: &[String], path: &str) -> bool {
     }
 }
 
+/// Ends every refusal of an `allow` list with who can act on it.
+const OWNER_CHANGES_IT: &str = "; the owner can change that list";
+
+/// Why a write of `paths` is denied, and who can act on it.
+pub fn outside_allow(tool: &str, paths: &str) -> String {
+    format!("fleet: {tool} on {paths} is outside this agent's allow list{OWNER_CHANGES_IT}")
+}
+
+/// Why a call of `tool` is denied, and who can act on it.
+pub fn not_allowed(tool: &str) -> String {
+    let rule = if tool == "Bash" {
+        ": only one plain command it names runs"
+    } else {
+        ""
+    };
+    format!("fleet: {tool} is not in this agent's allow list{rule}{OWNER_CHANGES_IT}")
+}
+
+/// Whether `error` of [`write_allowed_file`] is a refusal, not a failed write.
+pub fn is_write_refusal(error: &str) -> bool {
+    error.ends_with(OWNER_CHANGES_IT) || error.starts_with("fleet: refusing ")
+}
+
 /// Atomically enforce `allow` and write `content` to `path`.
 ///
 /// For exact-file (`Edit(//<file>)`) and folder-scoped (`Edit(//<folder>/**)`
@@ -167,9 +190,8 @@ pub fn can_write_path(allow: &[String], path: &str) -> bool {
 pub fn write_allowed_file(allow: &[String], path: &str, content: &[u8]) -> Result<(), String> {
     match classify_write_grant(allow, path) {
         Some(WriteGrant::ExactFile) => {
-            let (parents, file_name) = split_clean_abs(path).ok_or_else(|| {
-                format!("fleet: Write on {path} is outside this agent's allow list")
-            })?;
+            let (parents, file_name) =
+                split_clean_abs(path).ok_or_else(|| outside_allow("Write", path))?;
             let parent_fd = open_verified_parent_dir(&parents, None)?;
             write_no_follow_in_dir(&parent_fd, file_name, content, 0o600)
         }
@@ -186,15 +208,12 @@ pub fn write_allowed_file(allow: &[String], path: &str, content: &[u8]) -> Resul
                 .map_err(|err| format!("fleet: cannot write {path}: {err}"))
         }
         Some(WriteGrant::Folder(folder)) => {
-            let (parents, file_name) = split_clean_abs(path).ok_or_else(|| {
-                format!("fleet: Write on {path} is outside this agent's allow list")
-            })?;
+            let (parents, file_name) =
+                split_clean_abs(path).ok_or_else(|| outside_allow("Write", path))?;
             let parent_fd = open_verified_parent_dir(&parents, Some(folder_create_from(folder)))?;
             write_no_follow_in_dir(&parent_fd, file_name, content, 0o644)
         }
-        None => Err(format!(
-            "fleet: Write on {path} is outside this agent's allow list"
-        )),
+        None => Err(outside_allow("Write", path)),
     }
 }
 

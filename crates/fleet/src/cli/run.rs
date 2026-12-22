@@ -5,7 +5,7 @@
 //! request goes through the blocking [`crate::client`], so a caller that
 //! shares a thread with a daemon must run [`run`] off that thread.
 
-use super::logs::{self, Logs};
+use super::logs::{self, Logs, SEE_DAEMON_LOG};
 use super::v8_json;
 use crate::board::json::feed_json;
 use crate::board::render::{needs_text, topic_names, topo_text};
@@ -25,6 +25,7 @@ use std::collections::HashMap;
 use std::ffi::OsString;
 use std::fs;
 use std::io::IsTerminal;
+use std::path::Path;
 use std::time::{Duration, Instant};
 
 /// Where the CLI writes (`Output` of the TS).
@@ -117,6 +118,45 @@ pub const USAGE: &str = "usage: fleet <command>
   react <slack-message> [--remove <emoji>]... [--add <emoji>]...
   hook
 options: [--compact | --pretty] (daemon commands; not watchdog or hook)";
+
+/// The part of [`USAGE`] a usage error of `argv` prints: the lines of its
+/// command, so the cause stays on the screen: those its two first words can be
+/// when they follow each other, else all of them. Everything without a command.
+fn usage_of(argv: &[String]) -> String {
+    let words: Vec<&str> = argv
+        .iter()
+        .map(String::as_str)
+        .skip_while(|word| matches!(*word, "--compact" | "--pretty"))
+        .take(2)
+        .collect();
+    if words.is_empty() {
+        return USAGE.to_string();
+    }
+    let lines_of = |command: &[&str]| -> Vec<&str> {
+        USAGE
+            .lines()
+            .filter(|line| {
+                line.strip_prefix("  ").is_some_and(|line| {
+                    let mut form = line.split(' ');
+                    command.iter().all(|word| {
+                        form.next().is_some_and(|part| {
+                            part == *word || part.starts_with('<') && !word.starts_with('-')
+                        })
+                    })
+                })
+            })
+            .collect()
+    };
+    let mut lines = lines_of(&words);
+    if lines.is_empty() {
+        lines = lines_of(&words[..1]);
+    }
+    if lines.is_empty() {
+        lines.push("`fleet --help` lists every command");
+    }
+    lines.insert(0, "usage: fleet <command>");
+    lines.join("\n")
+}
 
 /// `UsageError` (exit 2, usage printed) or `InputError` (exit 1).
 enum Refusal {
@@ -1735,6 +1775,19 @@ fn request_read(
     Err(failure.unwrap_or_else(timeout))
 }
 
+fn no_reply_text(error: &ClientError, socket: &Path) -> String {
+    match error {
+        ClientError::Unreachable(reason) => format!(
+            "cannot reach the fleet daemon at {}: {reason}{SEE_DAEMON_LOG}",
+            socket.to_string_lossy()
+        ),
+        ClientError::Timeout(reason) => format!(
+            "daemon is busy: {reason}; the command may still run: if it changes something, check that before you repeat it"
+        ),
+        ClientError::Failed(reason) => reason.clone(),
+    }
+}
+
 pub fn run(argv: &[String], env: &dyn Fn(&str) -> Option<String>, output: &mut dyn Output) -> i32 {
     if argv.first().is_some_and(|first| first == "help")
         || argv
@@ -1748,7 +1801,7 @@ pub fn run(argv: &[String], env: &dyn Fn(&str) -> Option<String>, output: &mut d
     let call = match parse(argv) {
         Ok(call) => call,
         Err(Refusal::Usage(message)) => {
-            output.stderr(&format!("fleet: {message}\n{USAGE}\n"));
+            output.stderr(&format!("fleet: {message}\n{}\n", usage_of(argv)));
             return 2;
         }
         Err(Refusal::Input(message)) => {
@@ -1839,17 +1892,7 @@ pub fn run(argv: &[String], env: &dyn Fn(&str) -> Option<String>, output: &mut d
     let reply = match reply {
         Ok(reply) => reply,
         Err(error) => {
-            let reason = error.to_string();
-            output.stderr(&if matches!(error, ClientError::Unreachable(_)) {
-                format!(
-                    "fleet: cannot reach the fleet daemon at {}: {reason}\n",
-                    socket.to_string_lossy()
-                )
-            } else if matches!(error, ClientError::Timeout(_)) {
-                format!("fleet: daemon is busy: {reason}\n")
-            } else {
-                format!("fleet: {reason}\n")
-            });
+            output.stderr(&format!("fleet: {}\n", no_reply_text(&error, &socket)));
             return 1;
         }
     };
@@ -1940,6 +1983,23 @@ mod tests {
         fs::write(&file, vec![0; 300 * 1024 + 1]).unwrap();
         assert!(matches!(parse(&args), Err(Refusal::Input(_))));
     }
+    #[test]
+    fn a_call_without_a_reply_names_the_next_step() {
+        let socket = Path::new("/run/fleet.sock");
+        for (error, text) in [
+            (
+                ClientError::Unreachable("connect ENOENT".into()),
+                "cannot reach the fleet daemon at /run/fleet.sock: connect ENOENT; the owner can check `fleet logs daemon --no-follow`",
+            ),
+            (
+                ClientError::Timeout("no answer within 10000 ms".into()),
+                "daemon is busy: no answer within 10000 ms; the command may still run: if it changes something, check that before you repeat it",
+            ),
+        ] {
+            assert_eq!(no_reply_text(&error, socket), text);
+        }
+    }
+
     #[test]
     fn only_read_commands_hedge_within_the_default_deadline() {
         assert!(repeatable_read("status", TIMEOUT_MS));

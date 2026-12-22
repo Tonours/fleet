@@ -2,7 +2,7 @@
 
 use std::cell::RefCell;
 use std::fs::File;
-use std::io::{Read, Seek, SeekFrom};
+use std::io::{self, Read, Seek, SeekFrom};
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
@@ -51,7 +51,7 @@ pub fn tail(path: &Path, rows: usize) -> Vec<String> {
                 {
                     return Some(lines.clone());
                 }
-                let lines = tail_of(&mut file, info.len(), rows)?;
+                let lines = tail_of(&mut file, info.len(), rows).ok()?;
                 last.replace(Some((key, lines.clone())));
                 Some(lines)
             })
@@ -62,13 +62,13 @@ pub fn tail(path: &Path, rows: usize) -> Vec<String> {
 /// The last `rows` lines of the first `length` bytes of `file`, without
 /// control characters. The cut first line of the window is dropped unless it
 /// is the only one.
-pub fn tail_of(file: &mut File, length: u64, rows: usize) -> Option<Vec<String>> {
+pub fn tail_of(file: &mut File, length: u64, rows: usize) -> io::Result<Vec<String>> {
     read_tail(file, length, rows, true)
 }
 
-fn read_tail(file: &mut File, length: u64, rows: usize, retry: bool) -> Option<Vec<String>> {
+fn read_tail(file: &mut File, length: u64, rows: usize, retry: bool) -> io::Result<Vec<String>> {
     if rows == 0 {
-        return Some(Vec::new());
+        return Ok(Vec::new());
     }
     let floor = length.saturating_sub(WINDOW_BYTES);
     let mut start = length;
@@ -77,16 +77,16 @@ fn read_tail(file: &mut File, length: u64, rows: usize, retry: bool) -> Option<V
     while start > floor && breaks <= rows {
         let count = (start - floor).min(4096);
         start -= count;
-        file.seek(SeekFrom::Start(start)).ok()?;
+        file.seek(SeekFrom::Start(start))?;
         let offset = bytes.len();
         bytes.resize(offset + count as usize, 0);
         let chunk = &mut bytes[offset..];
         if let Err(error) = file.read_exact(chunk) {
-            if retry && error.kind() == std::io::ErrorKind::UnexpectedEof {
-                let current = file.metadata().ok()?.len();
+            if retry && error.kind() == io::ErrorKind::UnexpectedEof {
+                let current = file.metadata()?.len();
                 return read_tail(file, current.min(length), rows, false);
             }
-            return None;
+            return Err(error);
         }
         breaks += chunk.iter().filter(|&&b| b == b'\n').count();
         chunk.reverse();
@@ -98,7 +98,7 @@ fn read_tail(file: &mut File, length: u64, rows: usize, retry: bool) -> Option<V
         lines.remove(0);
     }
     let from = lines.len().saturating_sub(rows);
-    Some(lines[from..].iter().map(|line| printable(line)).collect())
+    Ok(lines[from..].iter().map(|line| printable(line)).collect())
 }
 
 /// `line` without its control characters.

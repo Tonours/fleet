@@ -125,7 +125,7 @@ fn usage_of(argv: &[String]) -> String {
     let mut words = argv
         .iter()
         .map(String::as_str)
-        .skip_while(|word| word.starts_with("--"));
+        .skip_while(|word| matches!(*word, "--compact" | "--pretty"));
     let Some(name) = words.next() else {
         return USAGE.to_string();
     };
@@ -1777,7 +1777,7 @@ fn no_reply_text(error: &ClientError, socket: &Path) -> String {
             socket.to_string_lossy()
         ),
         ClientError::Timeout(reason) => format!(
-            "daemon is busy: {reason}; the command may still run: check its effect before you repeat it"
+            "daemon is busy: {reason}; the command may still run: if it changes something, check that before you repeat it"
         ),
         ClientError::Failed(reason) => reason.clone(),
     }
@@ -1988,7 +1988,7 @@ mod tests {
             ),
             (
                 ClientError::Timeout("no answer within 10000 ms".into()),
-                "daemon is busy: no answer within 10000 ms; the command may still run: check its effect before you repeat it",
+                "daemon is busy: no answer within 10000 ms; the command may still run: if it changes something, check that before you repeat it",
             ),
         ] {
             assert_eq!(no_reply_text(&error, socket), text);

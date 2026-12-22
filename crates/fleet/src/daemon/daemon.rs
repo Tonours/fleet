@@ -2388,17 +2388,6 @@ pub async fn start_daemon(options: DaemonOptions) -> Result<Daemon, StartupError
             }
         })
     };
-    socket_options.may_run = {
-        let storage = Rc::clone(&storage);
-        let on_fatal = Rc::clone(&on_fatal);
-        let agents = config.agents.clone();
-        Rc::new(move |id: &str, command: &str| {
-            super::exchange::may_run(&storage, &agents, id, command).unwrap_or_else(|error| {
-                on_fatal(&error);
-                false
-            })
-        })
-    };
     socket_options.desktop_gate = Some({
         let storage = Rc::clone(&storage);
         let on_fatal = Rc::clone(&on_fatal);

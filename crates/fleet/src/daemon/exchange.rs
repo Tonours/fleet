@@ -17,8 +17,7 @@ use super::panes::{
 };
 use super::socket::{CallError, CallResult, LocalFuture};
 use super::tasks::{Done, spawn_eager};
-use crate::config::schema::{AgentSpec, HarnessKind, HarnessProfile, harness_value};
-use crate::harness::allow::allowed;
+use crate::config::schema::{AgentSpec, HarnessProfile, harness_value};
 use crate::harness::kinds::{
     can_prepare_rotation_at, effective_context_limit, format_token_limit_exceeded,
 };
@@ -165,34 +164,6 @@ pub fn is_desktop_chief(storage: &Storage, caller: &Caller) -> Result<bool, Stor
             .as_deref()
             .is_some_and(|chain| chain.starts_with(DESKTOP_CHAIN))
     }))
-}
-
-/// Whether `session_id` is known to be allowed `command`: the `allow` list of
-/// its agent admits it, or it has none. On Pi a list may also come from the
-/// arguments of its profile, so there only a list that admits it is proof.
-pub fn may_run(
-    storage: &Storage,
-    agents: &[AgentSpec],
-    session_id: &str,
-    command: &str,
-) -> Result<bool, StorageError> {
-    let Some(session) = storage.session(session_id)? else {
-        return Ok(false);
-    };
-    let unlisted = session.harness != HarnessKind::Pi.as_str();
-    let Some(name) = session.agent else {
-        return Ok(unlisted);
-    };
-    Ok(agents
-        .iter()
-        .find(|agent| agent.name == name)
-        .is_some_and(|agent| {
-            if agent.allow.is_empty() {
-                unlisted
-            } else {
-                allowed(&agent.allow, "Bash", command, &[])
-            }
-        }))
 }
 
 /// Session gate for Desktop Chief, Advice and Proposal chains. Public hello

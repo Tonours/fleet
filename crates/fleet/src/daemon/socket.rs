@@ -243,8 +243,6 @@ pub struct SocketServerOptions {
     /// their declared access class in the wire manifest.
     pub skip_caller_scan: HashSet<String>,
     pub acts_as_owner: Rc<dyn Fn(&str) -> bool>,
-    /// Whether a session's own `allow` list lets it run a command.
-    pub may_run: Rc<dyn Fn(&str, &str) -> bool>,
     /// Centralized session/method refusal run before handler dispatch (e.g. Desktop Chief allowlist).
     pub desktop_gate: Option<DesktopGate>,
     pub log: Rc<dyn Fn(&str)>,
@@ -261,7 +259,6 @@ impl SocketServerOptions {
             prepare_caller: None,
             skip_caller_scan: HashSet::new(),
             acts_as_owner: Rc::new(|_| false),
-            may_run: Rc::new(|_, _| false),
             desktop_gate: None,
             log: Rc::new(|_| {}),
             stopping: Rc::new(|| false),
@@ -284,31 +281,29 @@ fn same(error: String) -> Refusal {
 
 /// What the caller does after `error`, when one step is right for it. Only the
 /// reply carries it: the message itself is also logged and recorded as a reason.
+/// What a session may run is up to its harness, so the step for one says "if".
 fn next_step(
     method: &str,
     params: Option<&Value>,
     error: &CallError,
     caller: Option<&Caller>,
-    may_run: &dyn Fn(&str, &str) -> bool,
-) -> &'static str {
-    let step = match error {
+) -> String {
+    let lists = match error {
         CallError::Refused(_)
             if method == "note" && params.is_some_and(|p| p["text"].is_string()) =>
         {
-            return "; put the text in your answer instead";
+            return "; put the text in your answer instead".into();
         }
-        CallError::Range(why) if why.starts_with("unknown thread ") => {
-            "; `fleet context` lists the live threads"
-        }
-        CallError::Range(why) if why.starts_with("unknown project ") => {
-            "; `fleet context` lists the projects"
-        }
-        _ => return "",
+        CallError::Range(why) if why.starts_with("unknown thread ") => "lists the live threads",
+        CallError::Range(why) if why.starts_with("unknown project ") => "lists the projects",
+        _ => return String::new(),
     };
     match caller {
-        Some(Caller::Owner) => step,
-        Some(Caller::Session { session_id }) if may_run(session_id, "fleet context") => step,
-        _ => "",
+        Some(Caller::Owner) => format!("; `fleet context` {lists}"),
+        Some(Caller::Session { .. }) => {
+            format!("; `fleet context`, if you may run it, {lists}")
+        }
+        _ => String::new(),
     }
 }
 
@@ -754,7 +749,6 @@ impl Inner {
                     object.and_then(|map| map.get("params")),
                     &error,
                     classified.borrow().as_ref(),
-                    self.options.may_run.as_ref(),
                 );
                 if !step.is_empty() {
                     reply["error"] = json!(format!("{}{step}", error.message()));

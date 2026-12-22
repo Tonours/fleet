@@ -15,7 +15,7 @@ The socket is `FLEET_SOCKET`, else `$FLEET_DATA_DIR/fleet.sock`, else `~/Library
 | 1 | The daemon refused, cannot be reached, or an input file cannot be read, is not JSON (`propose`) or is out of bounds. The reason is on stderr. |
 | 2 | Usage error. The usage of that command follows, or the whole list when no command is given. |
 
-An error says the cause first, then the next step when one holds for the caller: ``fleet: unknown thread t9; `fleet context` lists the live threads``. An agent whose `allow` list leaves that command out gets the cause alone. These pages quote only the cause.
+An error says the cause first, then the next step when one holds for the caller: ``fleet: unknown thread t9; `fleet context` lists the live threads``. A session reads ``; `fleet context`, if you may run it, lists the live threads``: what it may run depends on its harness and its `allow` list. These pages quote only the cause.
 
 `fleet --help`, `fleet help` and `fleet <command> --help` print the usage on stdout and exit 0.
 

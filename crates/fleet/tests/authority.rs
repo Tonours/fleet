@@ -1,10 +1,10 @@
 mod common;
 
 use common::temp_dir;
-use fleet::config::schema::{AgentSpec, FleetSpec, HarnessKind, HarnessProfile};
+use fleet::config::schema::FleetSpec;
 use fleet::daemon::asks::{Asks, AsksOptions, create_asks};
 use fleet::daemon::exchange::{
-    Actor, INTERLOCUTOR, actor, may_run, owner_or_exchange, owner_or_pane, owner_or_session,
+    Actor, INTERLOCUTOR, actor, owner_or_exchange, owner_or_pane, owner_or_session,
 };
 use fleet::daemon::routing::trusted_reader;
 use fleet::peer::caller::Caller;
@@ -468,65 +468,4 @@ fn report_waits_use_the_question_id_and_do_not_discard_success_for_finished_work
     let update = json!({"phase":"code","nextStep":"Run tests","dependencies":[{"kind":"agent","target":"t2","reason":"Check"}],
         "success":{"reference":"run-2","label":"Export","revision":"rev","completed":fleet::time::now_ms()}});
     asks.report_work("s-t1", Some(&update)).unwrap();
-}
-
-// it: finds a command runnable for a session unless its agent's allow list leaves it out
-#[test]
-fn a_session_may_run_what_its_agents_allow_list_admits() {
-    let t = setup();
-    let agent = |name: &str, allow: &[&str]| AgentSpec {
-        harness_profile: None,
-        pane_profile: None,
-        specialist: None,
-        slack: false,
-        name: name.into(),
-        role: name.into(),
-        harness: HarnessProfile {
-            kind: HarnessKind::Pi,
-            model: None,
-            args: None,
-            context_limit: None,
-        },
-        project: None,
-        triggers: Vec::new(),
-        tools: Vec::new(),
-        autonomy: Vec::new(),
-        can_ask: Vec::new(),
-        allow: allow.iter().map(ToString::to_string).collect(),
-    };
-    let agents = [
-        agent("open", &[]),
-        agent("listed", &["Bash(fleet context:*)"]),
-        agent("limited", &["Bash(fleet status:*)"]),
-    ];
-    for name in ["open", "listed", "limited", "removed"] {
-        t.session(name, false, Some(name), None);
-    }
-    t.session("worker", true, None, None);
-    for (id, agent) in [
-        ("pi-open", Some("open")),
-        ("pi-listed", Some("listed")),
-        ("pi-worker", None),
-    ] {
-        t.storage
-            .begin_session(id, t.run, "pi", None, agent, None, None)
-            .expect("session");
-    }
-    for (session, expected) in [
-        ("pi-open", false),
-        ("pi-listed", true),
-        ("pi-worker", false),
-        ("open", true),
-        ("listed", true),
-        ("limited", false),
-        ("removed", false),
-        ("worker", true),
-        ("nobody", false),
-    ] {
-        assert_eq!(
-            may_run(&t.storage, &agents, session, "fleet context").expect("read"),
-            expected,
-            "{session}"
-        );
-    }
 }

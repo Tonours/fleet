@@ -1100,10 +1100,14 @@ fn rejects_bad_usage_with_exit_2_before_connecting() {
 fn a_usage_error_prints_the_usage_of_its_own_command_only() {
     run(async {
         let counting = counting_server();
-        let cases: [(&[&str], &str); 5] = [
+        let cases: [(&[&str], &str); 6] = [
             (
                 &["nope"],
                 "fleet: unknown command nope\nusage: fleet <command>\n`fleet --help` lists every command\n",
+            ),
+            (
+                &["--json", "logs"],
+                "fleet: unknown command --json\nusage: fleet <command>\n`fleet --help` lists every command\n",
             ),
             (
                 &["note"],

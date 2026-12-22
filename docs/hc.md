@@ -5,8 +5,9 @@ fleet runs its panes on herdr-core (`hc`) when `runtime = "hc"`, and on herdr by
 The daemon runs its `hc connect` children lazily. Reads (`terminal.get`,
 `terminal.list`, `terminal.read`, `server.status`, `server.info`) share one.
 Mutations use up to four more, one for each terminal being written to: a
-terminal that is still printing delays only its own writes. Writes to one
-terminal keep their order, and a timed-out write is never replayed. A
+terminal that is still printing delays only its own writes, unless more than
+four are written to at once and share a child. Writes to one terminal keep
+their order, and a timed-out write is never replayed. A
 read reset by another read's timeout is sent once more on the next connection,
 within its own deadline. A
 `terminal.send` that waits keeps its own one-shot process.

@@ -110,6 +110,15 @@ impl WriteLanes {
     /// The lane that already serves the terminal, to keep its writes in order,
     /// or else the least used one.
     fn join(&mut self, terminal: &str) -> usize {
+        // hc may still be typing a write whose answer was lost. The next one to
+        // that terminal waits on the same lane until the stream is gone.
+        let unanswered = self.connections.each_ref().map(|connection| {
+            connection
+                .as_ref()
+                .is_some_and(|connection| connection.replacing())
+        });
+        self.terminals
+            .retain(|_, held| held.writes > 0 || unanswered[held.lane]);
         let mut used = [0; WRITE_LANES];
         for held in self.terminals.values() {
             used[held.lane] += held.writes;
@@ -127,18 +136,8 @@ impl WriteLanes {
     }
 
     fn leave(&mut self, terminal: &str) {
-        let Some(held) = self.terminals.get_mut(terminal) else {
-            return;
-        };
-        held.writes -= 1;
-        let (lane, idle) = (held.lane, held.writes == 0);
-        // hc may still be typing a write whose answer was lost. The next one to
-        // this terminal waits on the same lane until that stream is gone.
-        let settled = self.connections[lane]
-            .as_ref()
-            .is_none_or(|connection| !connection.replacing());
-        if idle && settled {
-            self.terminals.remove(terminal);
+        if let Some(held) = self.terminals.get_mut(terminal) {
+            held.writes -= 1;
         }
     }
 }
@@ -2424,6 +2423,12 @@ done
         let next = rig.process_of("terminal.keys left").await;
         assert_ne!(next, free, "the free process cannot know of the lost send");
         assert_ne!(next, abandoned, "a process with a lost answer is retired");
+        rig.write("terminal.send", "first").await.unwrap();
+        assert_eq!(
+            rig.hc.writes.borrow().terminals.len(),
+            1,
+            "a settled terminal is forgotten"
+        );
         rig.hc.shutdown().await;
     }
 
